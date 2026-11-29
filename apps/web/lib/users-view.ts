@@ -72,6 +72,16 @@ export function invitableRoles(reader: Pick<Reader, "role"> | null | undefined):
   return roles.includes("masterkey") ? roles.filter((r) => r !== "masterkey") : roles;
 }
 
+/**
+ * Whether the invite dialog says who invites a standard user: shown to a
+ * sender offered Super Admin but not Standard User — a masterkey, who does
+ * not assign standard users (INC-2.6 §6; ruling R3) and needs a super admin
+ * of the company first (§7.1 step 6, §7.2 step 3; owner, 2026-11-30).
+ */
+export function showsStandardUserInviteNote(roles: readonly UserRole[]): boolean {
+  return roles.includes("super_admin") && !roles.includes("standard_user");
+}
+
 /** The roles a role change offers: a masterkey's targets, never Masterkey; nobody else changes roles. */
 export function roleChangeOptions(reader: Pick<Reader, "role"> | null | undefined): readonly UserRole[] {
   if (!reader || !can(reader.role, "users.set_role")) return NO_ROLES;

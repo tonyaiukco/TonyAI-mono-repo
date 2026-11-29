@@ -70,6 +70,7 @@ import {
   companySelection,
   initialDraft,
   invitableRoles,
+  showsStandardUserInviteNote,
   invitationNote,
   invitePayload,
   isCarriedOver,
@@ -941,6 +942,11 @@ function InviteDialog({
               </Select>
             </div>
           </div>
+          {showsStandardUserInviteNote(roles) ? (
+            <p className="text-xs text-muted-foreground" data-testid="invite-standard-user-note">
+              {t("inviteDialog.standardUserNote")}
+            </p>
+          ) : null}
           {role && kind !== "wholeOrganisation" ? (
             <AccessPicker
               role={role}

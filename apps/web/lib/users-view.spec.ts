@@ -24,6 +24,7 @@ import {
   initialDraft,
   initialRoleChoice,
   invitableRoles,
+  showsStandardUserInviteNote,
   invitationNote,
   invitePayload,
   isCarriedOver,
@@ -289,6 +290,14 @@ describe('The invitation offers the roles its sender may assign', () => {
     for (const role of ['masterkey', 'super_admin', 'standard_user', 'auditor'] as const) {
       expect(invitableRoles(reader(role))).not.toContain('masterkey');
     }
+  });
+
+  // Owner, 2026-11-30: a masterkey is told who invites a standard user.
+  it('tells a masterkey that a super admin of the company invites standard users, and nobody else', () => {
+    expect(showsStandardUserInviteNote(invitableRoles(masterkey))).toBe(true);
+    expect(showsStandardUserInviteNote(invitableRoles(reader('super_admin')))).toBe(false);
+    expect(showsStandardUserInviteNote(invitableRoles(reader('standard_user')))).toBe(false);
+    expect(showsStandardUserInviteNote(invitableRoles(reader('auditor')))).toBe(false);
   });
 
   it('Choosing Auditor: the whole-parent-company note in place of the picker, and no access sent', () => {
