@@ -34,6 +34,18 @@ export class CalculationsController {
   // company, as it saves (review of 3547cd7e): the company's gas composition
   // is the provenance of its own records, never of a category it cannot enter.
   preview(@CurrentUser() user: RequestUser, @Body() dto: CalculationInputDto): Promise<ActivityCalculationSnapshot> {
+    // In the save's order (review of fbe36698): the company, then the
+    // category, then what the record must name — so a company the caller
+    // cannot reach is the plain 404 and an unticked category the 403, never
+    // masked by the 422 below.
+    let subsidiaryId: string | undefined;
+    if (dto.subsidiaryId) {
+      subsidiaryId = dto.subsidiaryId.toLowerCase();
+      if (!user.accessibleSubsidiaryIds.includes(subsidiaryId)) {
+        throw new ResourceNotFoundError('subsidiary_not_found');
+      }
+      assertCategoryGranted(user, subsidiaryId, dto.category);
+    }
     // Specification v2.1 §2.3: a preview is of a record to be saved, and a new
     // Türkiye mobile record names its mode — 422, as the save answers, never
     // `no_factor`. Asked here, not in the engine: a pre-LP3-03 draft may still
@@ -42,13 +54,8 @@ export class CalculationsController {
       const types = recordActivityTypesFor(dto.category).map((t) => t.value);
       throw new ActivityTypeRequiredError(`A ${dto.category} record must name its activity type. Accepted: ${types.join(', ')}.`);
     }
-    if (dto.subsidiaryId) {
-      const subsidiaryId = dto.subsidiaryId.toLowerCase();
-      if (!user.accessibleSubsidiaryIds.includes(subsidiaryId)) {
-        throw new ResourceNotFoundError('subsidiary_not_found');
-      }
-      assertCategoryGranted(user, subsidiaryId, dto.category);
-      return this.service.compute({ ...dto, subsidiaryId, organisationId: user.organisationId ?? null });
+    if (subsidiaryId) {
+      return this.service.compute({ ...dto, subsidiaryId }, { organisationId: user.organisationId ?? null });
     }
     return this.service.compute(dto);
   }

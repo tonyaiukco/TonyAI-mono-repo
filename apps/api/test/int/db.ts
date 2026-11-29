@@ -467,9 +467,8 @@ export async function pricedCalculation(
       // As the record path prices it: its company's gas composition, read in
       // the company's organisation (calc-engine-v2-1-conformance).
       subsidiaryId: row.subsidiaryId,
-      organisationId: subsidiary.organisationId,
     },
-    { enforceCategoryUnit: false },
+    { enforceCategoryUnit: false, organisationId: subsidiary.organisationId },
   );
   return calculation as unknown as Prisma.InputJsonValue;
 }

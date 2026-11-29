@@ -349,7 +349,16 @@ export class CalculationsService {
      *  chosen now. The category map is new, so a record saved before it (gas in
      *  MWh, say) would otherwise 400 on any edit — including one that never
      *  touched the unit — and tell the user to change a historical figure. */
-    options: { enforceCategoryUnit?: boolean } = {},
+    options: {
+      enforceCategoryUnit?: boolean;
+      /**
+       * The organisation `input.subsidiaryId` was established in, server-side
+       * only (the preview's caller, the record's company) — never a client's
+       * field: the composition is read in it, so a company moved meanwhile
+       * reads nothing of another organisation. Without it none is read.
+       */
+      organisationId?: string | null;
+    } = {},
   ): Promise<ActivityCalculationSnapshot> {
     if (!Number.isFinite(input.value)) {
       throw new BadRequestException('value must be a finite number');
@@ -604,7 +613,7 @@ export class CalculationsService {
       const rows = await readReleaseParameters(this.prisma, factor.release.id);
       // Before the composition defaults are loaded the company's values are
       // not read: the figure is the factor's alone, as before the rule.
-      const leak = leakageComposition(rows, carriesGasComposition(rows) ? await this.companyGasComposition(input) : null);
+      const leak = leakageComposition(rows, carriesGasComposition(rows) ? await this.companyGasComposition(input, options.organisationId ?? null) : null);
       if (leak === null || leak.ratio === null) {
         priced = steps;
       } else {
@@ -715,10 +724,10 @@ export class CalculationsService {
    * alone: a company moved to another organisation meanwhile reads as having
    * none for the earlier one (review of 75f16994). No organisation, no read.
    */
-  private async companyGasComposition(input: CalculationInput): Promise<CompanyGasComposition | null> {
-    if (!input.subsidiaryId || !input.organisationId) return null;
+  private async companyGasComposition(input: CalculationInput, organisationId: string | null): Promise<CompanyGasComposition | null> {
+    if (!input.subsidiaryId || !organisationId) return null;
     return this.prisma.networkGasComposition.findFirst({
-      where: { subsidiaryId: input.subsidiaryId, reportingYear: input.reportingYear, organisationId: input.organisationId },
+      where: { subsidiaryId: input.subsidiaryId, reportingYear: input.reportingYear, organisationId },
       select: { densityKgPerSm3: true, methaneShare: true },
     });
   }

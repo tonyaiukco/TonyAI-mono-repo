@@ -205,8 +205,7 @@ describe('draft repricing after the errata of specification v2.1', () => {
     const priced = async (over: typeof r410a | typeof diesel | typeof leakage) => (await engine.compute({
       category: over.category, activityType: over.activityType, geographyCode: 'TR', reportingYear: YEAR, reportingPeriod: 'annual',
       value: over.activityValue, unit: over.activityUnit, parameters: over.parameters, subsidiaryId: tenant.subsidiaryId,
-      organisationId: tenant.organisationId,
-    } as never)) as CalculationResultV3;
+    } as never, { organisationId: tenant.organisationId })) as CalculationResultV3;
 
     const now = { r410a: await priced(r410a), diesel: await priced(diesel), leakage: await priced(leakage) };
     expect(now.r410a.factorValue).toBe(2255.5);

@@ -706,10 +706,9 @@ describe('ActivityRecordsService — create stores the calc snapshot', () => {
         parameters: null,
         // Its gas composition prices TR leakage (calc-engine-v2-1-conformance), read in its organisation.
         subsidiaryId: 'sub-1',
-        organisationId: expect.any(String),
       },
       // A create always chooses its unit, so the category/unit map applies.
-      { enforceCategoryUnit: true },
+      expect.objectContaining({ enforceCategoryUnit: true }),
     );
     // Snapshot + derived scope persisted on the row.
     const createArg = prisma.activityRecord.create.mock.calls[0][0];
@@ -3003,7 +3002,7 @@ describe('ActivityRecordsService — transition rules', () => {
 
     expect(calc.compute).toHaveBeenCalledWith(
       expect.objectContaining({ unit: 'MWh' }),
-      { enforceCategoryUnit: false },
+      expect.objectContaining({ enforceCategoryUnit: false }),
     );
   });
 
@@ -3557,7 +3556,7 @@ describe('ActivityRecordsService — anomaly detection (VAR §4)', () => {
     // factor — a fabricated figure carrying full factor provenance.
     expect(calc.compute).toHaveBeenCalledWith(
       expect.objectContaining({ category: 'Electricity', unit: 'cubic_metres' }),
-      { enforceCategoryUnit: true },
+      expect.objectContaining({ enforceCategoryUnit: true }),
     );
   });
 
@@ -4957,7 +4956,7 @@ describe('ActivityRecordsService — the stored unit is the vocabulary spelling'
     expect(prisma.activityRecord.create.mock.calls[0][0].data.activityUnit).toBe('kWh');
     expect(calc.compute).toHaveBeenCalledWith(
       expect.objectContaining({ unit: 'kw h' }),
-      { enforceCategoryUnit: true },
+      expect.objectContaining({ enforceCategoryUnit: true }),
     );
   });
 
@@ -5001,7 +5000,7 @@ describe('ActivityRecordsService — the stored unit is the vocabulary spelling'
     expect(prisma.activityRecord.update.mock.calls[0][0].data.activityUnit).toBe('MWh');
     expect(calc.compute).toHaveBeenCalledWith(
       expect.objectContaining({ unit: 'MWH' }),
-      { enforceCategoryUnit: true },
+      expect.objectContaining({ enforceCategoryUnit: true }),
     );
   });
 
@@ -5033,7 +5032,7 @@ describe('ActivityRecordsService — the stored unit is the vocabulary spelling'
     // chosen now, so the category/unit map is not re-policed on a mere edit.
     expect(calc.compute).toHaveBeenCalledWith(
       expect.objectContaining({ unit: 'kw h' }),
-      { enforceCategoryUnit: false },
+      expect.objectContaining({ enforceCategoryUnit: false }),
     );
   });
 });
@@ -5320,7 +5319,7 @@ describe('ActivityRecordsService — activity type (LP3-03)', () => {
     await service.create(standardUser(), { ...FUEL_DTO, activityType: 'diesel' });
     expect(calc.compute).toHaveBeenCalledWith(
       expect.objectContaining({ category: 'Fuel', activityType: 'diesel' }),
-      { enforceCategoryUnit: true },
+      expect.objectContaining({ enforceCategoryUnit: true }),
     );
     expect(prisma.activityRecord.create.mock.calls[0][0].data.activityType).toBe('diesel');
     expect(prisma.activityRecord.findMany.mock.calls[0][0].where).toMatchObject({ category: 'Fuel', activityType: 'diesel' });
@@ -5503,9 +5502,8 @@ describe('ActivityRecordsService — K11: submit and approve recompute the figur
         reportingPeriod: expect.any(String),
         parameters: null,
         subsidiaryId: expect.any(String),
-        organisationId: expect.any(String),
       },
-      { enforceCategoryUnit: false },
+      expect.objectContaining({ enforceCategoryUnit: false }),
     );
     expect(prisma.location.findUnique).toHaveBeenCalledWith({ where: { id: 'loc-1' } });
   });
@@ -5730,7 +5728,7 @@ describe('ActivityRecordsService — K11: submit and approve recompute the figur
       .mockResolvedValueOnce(seen)
       .mockResolvedValueOnce({ ...seen, activityValue: 50000, updatedAt: new Date('2026-02-01T00:00:00.000Z') });
     await expect(service.submit(standardUser(), 'rec-k')).rejects.toBeInstanceOf(RecordChangedError);
-    expect(calc.compute).toHaveBeenCalledWith(expect.objectContaining({ value: 45000 }), { enforceCategoryUnit: false });
+    expect(calc.compute).toHaveBeenCalledWith(expect.objectContaining({ value: 45000 }), expect.objectContaining({ enforceCategoryUnit: false }));
     expect(prisma.activityRecord.update).not.toHaveBeenCalled();
   });
 
@@ -5961,7 +5959,7 @@ describe('ActivityRecordsService — a typed category’s record names its type 
     // `unspecified` instead, a diesel record would be refused by every recompute.
     expect(typed.calc.compute).toHaveBeenCalledWith(
       expect.objectContaining({ category: 'Fuel', activityType: 'diesel', unit: 'litres' }),
-      { enforceCategoryUnit: false },
+      expect.objectContaining({ enforceCategoryUnit: false }),
     );
     const water = arrange(untyped('Water', { activityUnit: 'cubic_metres' }));
     water.prisma.activityRecord.findUnique.mockResolvedValue(

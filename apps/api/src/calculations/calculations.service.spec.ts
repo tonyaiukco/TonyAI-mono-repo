@@ -2712,7 +2712,9 @@ describe('CalculationsService.compute — gas-network leakage by company (specif
   });
   const composition = new Map<string, { densityKgPerSm3: number; methaneShare: number }>();
   const leakage = (over: Record<string, unknown> = {}) =>
-    ({ category: 'Fugitive Gas', geographyCode: 'TR', reportingYear: 2025, value: 100, unit: 'standard_cubic_metres', subsidiaryId: 'company-a', organisationId: 'org-a', ...over }) as never;
+    ({ category: 'Fugitive Gas', geographyCode: 'TR', reportingYear: 2025, value: 100, unit: 'standard_cubic_metres', subsidiaryId: 'company-a', ...over }) as never;
+  // The organisation is the server's option, never an input field (review of fbe36698).
+  const IN_ORG = { organisationId: 'org-a' } as const;
 
   beforeEach(() => {
     composition.clear();
@@ -2736,7 +2738,7 @@ describe('CalculationsService.compute — gas-network leakage by company (specif
 
   it('prices a release without the default composition by its factor alone, byte-identical to the snapshot before the rule', async () => {
     composition.set('company-a|2025', { densityKgPerSm3: 0.75, methaneShare: 0.96 });
-    const result = await engine.compute(leakage());
+    const result = await engine.compute(leakage(), IN_ORG);
     await expect(`${JSON.stringify(result, null, 2)}\n`).toMatchFileSnapshot('./leakage-without-composition.snapshot.json');
     // The company's values are not even read without the defaults.
     expect(prisma.networkGasComposition.findFirst).not.toHaveBeenCalled();
@@ -2748,7 +2750,7 @@ describe('CalculationsService.compute — gas-network leakage by company (specif
     });
 
     it('prices a company with no composition of its own at the default, citing both parameters (1,925.46 kgCO2e)', async () => {
-      const result = (await engine.compute(leakage())) as CalculationResultV3;
+      const result = (await engine.compute(leakage(), IN_ORG)) as CalculationResultV3;
       expect(result.kgCo2e).toBeCloseTo(1925.46, 2);
       expect(result.kgCo2e).toBeCloseTo(100 * (273 / 288) * 0.7409 * 0.92 * 29.8, 10);
       expect(result).toMatchObject({ normalizedValue: 100, conversionApplied: false });
@@ -2765,7 +2767,7 @@ describe('CalculationsService.compute — gas-network leakage by company (specif
 
     it('prices a company with its own 2025 composition of 0.75 and 0.96 at 2,033.85 kgCO2e, the values recorded as the company\'s', async () => {
       composition.set('company-a|2025', { densityKgPerSm3: 0.75, methaneShare: 0.96 });
-      const result = (await engine.compute(leakage())) as CalculationResultV3;
+      const result = (await engine.compute(leakage(), IN_ORG)) as CalculationResultV3;
       expect(result.kgCo2e).toBeCloseTo(2033.85, 2);
       expect(Math.abs(result.kgCo2e - 100 * (273 / 288) * 0.75 * 0.96 * 29.8) / result.kgCo2e).toBeLessThan(1e-14);
       const ratio = (0.75 * 0.96) / (0.7409 * 0.92);
@@ -2786,25 +2788,25 @@ describe('CalculationsService.compute — gas-network leakage by company (specif
       composition.set('company-a|2025', { densityKgPerSm3: 0.75, methaneShare: 0.96 });
       // Another year, another company, no company, and the company read in an
       // organisation it has left, or with none (review of 75f16994).
-      for (const input of [
-        leakage({ reportingYear: 2024 }), leakage({ subsidiaryId: 'company-b' }), leakage({ subsidiaryId: undefined }),
-        leakage({ organisationId: 'org-b' }), leakage({ organisationId: undefined }),
-      ]) {
-        const result = (await engine.compute(input)) as CalculationResultV3;
+      for (const [input, organisationId] of [
+        [leakage({ reportingYear: 2024 }), 'org-a'], [leakage({ subsidiaryId: 'company-b' }), 'org-a'], [leakage({ subsidiaryId: undefined }), 'org-a'],
+        [leakage(), 'org-b'], [leakage(), null],
+      ] as const) {
+        const result = (await engine.compute(input, { organisationId })) as CalculationResultV3;
         expect(result.kgCo2e).toBeCloseTo(1925.457094, 5);
         expect(result.parameters.map((p) => p.origin)).toEqual(['default', 'default']);
       }
     });
 
     it('meets golden value 8 and GV-7: 84,783.36 Sm³ at the default is 1,632.467220 t', async () => {
-      const result = (await engine.compute(leakage({ value: 84783.36 }))) as CalculationResultV3;
+      const result = (await engine.compute(leakage({ value: 84783.36 }), IN_ORG)) as CalculationResultV3;
       expect(result.tCo2e.toFixed(6)).toBe('1632.467220');
       expect(Math.abs(result.kgCo2e - 1632467.22) / 1632467.22).toBeLessThan(0.005);
     });
 
     it('refuses a record that names a density or a methane share', async () => {
       const code = (parameters: object) =>
-        engine.compute(leakage({ parameters })).then(() => null, (e: { code?: string }) => e.code);
+        engine.compute(leakage({ parameters }), IN_ORG).then(() => null, (e: { code?: string }) => e.code);
       expect(await code({ networkGasDensityKgPerSm3: 0.75 })).toBe('parameters_not_applicable');
       expect(await code({ volumeCorrectionFactor: 1 })).toBe('parameters_not_applicable');
       expect(prisma.networkGasComposition.findFirst).not.toHaveBeenCalled();
@@ -2812,7 +2814,7 @@ describe('CalculationsService.compute — gas-network leakage by company (specif
 
     it('refuses a release holding one default without the other as a library defect', async () => {
       prisma.library.parameters = [parameter('network_gas_density', 0.7409, 'kg/Sm3')];
-      const failure = await engine.compute(leakage()).then(() => null, (e: unknown) => e);
+      const failure = await engine.compute(leakage(), IN_ORG).then(() => null, (e: unknown) => e);
       expect(failure).toBeInstanceOf(FactorLibraryConflictError);
       expect((failure as { code: string }).code).toBe('parameter_missing');
     });
@@ -2885,5 +2887,3 @@ describe('CalculationsService.compute — the reference vectors of specification
     expect((15973.75 * 2.307825 / 1000).toFixed(6)).toBe('36.864620');
   });
 });
-
-

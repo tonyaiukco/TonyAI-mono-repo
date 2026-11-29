@@ -53,7 +53,7 @@ describe('CalculationsController.preview — a standard user\'s categories', () 
     const controller = new CalculationsController({ compute } as unknown as CalculationsService);
     const electricity = { ...leakage(OWN.toUpperCase()), category: 'Electricity', unit: 'kWh' } as CalculationInputDto;
     await controller.preview(entry, electricity);
-    expect(compute).toHaveBeenCalledWith(expect.objectContaining({ subsidiaryId: OWN }));
+    expect(compute).toHaveBeenCalledWith(expect.objectContaining({ subsidiaryId: OWN }), expect.anything());
   });
 });
 
@@ -75,10 +75,35 @@ describe('CalculationsController.preview — a Türkiye mobile record without it
   });
 
   it('passes the caller\'s organisation with a named company, never one a client sent', async () => {
-    const compute = vi.fn(async () => ({ kgCo2e: 1 }));
+    const compute = vi.fn(async (..._args: unknown[]) => ({ kgCo2e: 1 }));
     const controller = new CalculationsController({ compute } as unknown as CalculationsService);
     const user = { accessibleSubsidiaryIds: ['own-company'], organisationId: 'org-1', role: 'masterkey' } as unknown as RequestUser;
     await controller.preview(user, { ...mobile('UK'), category: 'Electricity', unit: 'kWh', subsidiaryId: 'own-company' } as CalculationInputDto);
-    expect(compute).toHaveBeenCalledWith(expect.objectContaining({ subsidiaryId: 'own-company', organisationId: 'org-1' }));
+    expect(compute).toHaveBeenCalledWith(expect.objectContaining({ subsidiaryId: 'own-company' }), { organisationId: 'org-1' });
+    expect(compute.mock.calls[0][0]).not.toHaveProperty('organisationId');
+  });
+});
+
+// Review of fbe36698: the save's order — the company, the category, then the mode.
+describe('CalculationsController.preview — the order of its refusals', () => {
+  const OWN = '22222222-2222-2222-2222-222222220001';
+  const untypedMobile = (subsidiaryId: string) =>
+    ({ category: 'Mobile Combustion', geographyCode: 'TR', reportingYear: 2025, value: 100, unit: 'litres', subsidiaryId }) as CalculationInputDto;
+  const controller = new CalculationsController({ compute: vi.fn() } as unknown as CalculationsService);
+  const refusalOf = (user: RequestUser, dto: CalculationInputDto) => { try { controller.preview(user, dto); return null; } catch (e) { return e; } };
+
+  it('answers an unreachable company 404 before the missing mode', () => {
+    const user = makeStandardUser({ accessibleSubsidiaryIds: [OWN] });
+    expect(refusalOf(user, untypedMobile('99999999-0000-0000-0000-000000000001'))).toBeInstanceOf(ResourceNotFoundError);
+  });
+
+  it('answers an unticked category 403 before the missing mode', () => {
+    const user = makeStandardUser({ accessibleSubsidiaryIds: [OWN], categoryGrants: { [OWN]: ['Electricity'] } });
+    expect(refusalOf(user, untypedMobile(OWN))).toBeInstanceOf(CategoryNotGrantedError);
+  });
+
+  it('answers the missing mode 422 once the company and the category are the caller\'s', () => {
+    const user = makeStandardUser({ accessibleSubsidiaryIds: [OWN] });
+    expect(refusalOf(user, untypedMobile(OWN))).toBeInstanceOf(ActivityTypeRequiredError);
   });
 });
