@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { RequestUser } from '../auth/auth.types';
 import { ResourceNotFoundError } from '../common/api-error';
+import { CategoryNotGrantedError } from '../activity-records/record-scope';
+import { makeStandardUser } from '../../test/helpers';
 import { CalculationsController } from './calculations.controller';
 import type { CalculationsService } from './calculations.service';
 import type { CalculationInputDto } from './dto/calculation-input.dto';
@@ -28,5 +30,28 @@ describe('CalculationsController.preview — the named company', () => {
     const controller = new CalculationsController({ compute } as unknown as CalculationsService);
     expect(() => controller.preview(user, leakage('another-organisations-company'))).toThrow(ResourceNotFoundError);
     expect(compute).not.toHaveBeenCalled();
+  });
+});
+
+// Review of 3547cd7e: the category a standard user may enter, and an upper-case id.
+describe('CalculationsController.preview — a standard user\'s categories', () => {
+  const OWN = '22222222-2222-2222-2222-222222220001';
+  const entry = makeStandardUser({ accessibleSubsidiaryIds: [OWN], categoryGrants: { [OWN]: ['Electricity'] } });
+  const leakage = (subsidiaryId?: string) =>
+    ({ category: 'Fugitive Gas', geographyCode: 'TR', reportingYear: 2025, value: 100, unit: 'standard_cubic_metres', subsidiaryId }) as CalculationInputDto;
+
+  it('refuses a company-bound preview of a category not ticked on its grant, and prices nothing', () => {
+    const compute = vi.fn();
+    const controller = new CalculationsController({ compute } as unknown as CalculationsService);
+    expect(() => controller.preview(entry, leakage(OWN))).toThrow(CategoryNotGrantedError);
+    expect(compute).not.toHaveBeenCalled();
+  });
+
+  it('prices a ticked category, and reads an upper-case company id as the same company', async () => {
+    const compute = vi.fn(async () => ({ kgCo2e: 1 }));
+    const controller = new CalculationsController({ compute } as unknown as CalculationsService);
+    const electricity = { ...leakage(OWN.toUpperCase()), category: 'Electricity', unit: 'kWh' } as CalculationInputDto;
+    await controller.preview(entry, electricity);
+    expect(compute).toHaveBeenCalledWith(expect.objectContaining({ subsidiaryId: OWN }));
   });
 });

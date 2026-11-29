@@ -113,6 +113,8 @@
     "normalised": "Normalleştirilmiş",
     "gasComposition": "Gaz bileşimi",
     "gasCompositionValue": "Şirketin kendi {density} kg/Sm³ yoğunluğu ve {share} metan oranı: hacim × {ratio}",
+    "marketBased": "Piyasa bazlı",
+    "noMarketBased": "Piyasa bazlı sonuç bulunmamaktadır",
     "source": "Kaynak",
     "version": "Faktör Sürümü",
     "sealedOn": "Paketin mühürlenme tarihi",

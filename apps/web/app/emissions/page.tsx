@@ -1447,6 +1447,10 @@ function EmissionsAnalysisPageInner() {
                           <Row label={t('drawer.gasComposition')} value={t('drawer.gasCompositionValue', gasCompositionWords(scaling, locale))} />
                         ) : null;
                       })()}
+                      {/* Specification v2.1 §2.6: no market data is entered, so there is no market-based result. */}
+                      {selectedRecord.calculation.category === 'Electricity' && (
+                        <Row label={t('drawer.marketBased')} value={t('drawer.noMarketBased')} />
+                      )}
                       <Row label={t('drawer.source')} value={selectedRecord.calculation.source} />
                       <Row label={t('drawer.version')} value={selectedRecord.calculation.version} />
                       {(() => {

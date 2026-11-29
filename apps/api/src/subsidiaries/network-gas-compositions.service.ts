@@ -12,6 +12,8 @@ import type { RequestUser } from '../auth/auth.types';
 import { CalculationsService } from '../calculations/calculations.service';
 import { ResourceNotFoundError } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
+import { lockNetworkGasComposition } from '../calculations/network-gas-lock';
+import { lockCompanyInOrganisation } from '../central-reporting/record-entities';
 
 /**
  * A company's network gas composition per reporting year
@@ -82,9 +84,12 @@ export class NetworkGasCompositionsService {
   ): Promise<NetworkGasCompositionDTO> {
     return this.prisma.$transaction(async (tx) => {
       const key = { subsidiaryId_reportingYear: { subsidiaryId, reportingYear } };
-      // Held until the audit row is written, so a concurrent change waits and
-      // its audit row's "before" is this one's "after" (architect review P3-2).
-      await lockComposition(tx, subsidiaryId, reportingYear);
+      // The company stays in the caller's organisation while this writes (a
+      // move waits), and one write per company and year at a time, its row
+      // there or not yet: a concurrent change waits, and its audit row's
+      // "before" is this one's "after" (reviews of 3547cd7e).
+      await this.lockCompany(tx, user, subsidiaryId);
+      await lockNetworkGasComposition(tx, subsidiaryId, reportingYear, 'exclusive');
       const before = await tx.networkGasComposition.findUnique({ where: key });
       const values = { densityKgPerSm3: input.densityKgPerSm3, methaneShare: input.methaneShare };
       const row = before
@@ -119,7 +124,8 @@ export class NetworkGasCompositionsService {
     await this.subsidiaryInScope(user, subsidiaryId);
     await this.prisma.$transaction(async (tx) => {
       const key = { subsidiaryId_reportingYear: { subsidiaryId, reportingYear } };
-      await lockComposition(tx, subsidiaryId, reportingYear);
+      await this.lockCompany(tx, user, subsidiaryId);
+      await lockNetworkGasComposition(tx, subsidiaryId, reportingYear, 'exclusive');
       const before = await tx.networkGasComposition.findUnique({ where: key });
       if (!before) return;
       await tx.networkGasComposition.delete({ where: key });
@@ -142,21 +148,30 @@ export class NetworkGasCompositionsService {
     }
   }
 
-  /** The company, if the caller reaches it; otherwise answered as unknown, without a query. */
+  /** The company, locked FOR KEY SHARE in the caller's organisation, or answered as unknown. */
+  private async lockCompany(tx: Prisma.TransactionClient, user: RequestUser, subsidiaryId: string): Promise<void> {
+    if (!(await lockCompanyInOrganisation(tx, subsidiaryId, user.organisationId))) {
+      throw new ResourceNotFoundError('subsidiary_not_found');
+    }
+  }
+
+  /**
+   * The company, if the caller reaches it and it is in the caller's
+   * organisation (a company moved to another one since the caller's grants
+   * were read answers as unknown); otherwise unknown, without a query.
+   */
   private async subsidiaryInScope(user: RequestUser, subsidiaryId: string) {
-    if (!user.accessibleSubsidiaryIds.includes(subsidiaryId)) throw new ResourceNotFoundError('subsidiary_not_found');
-    const subsidiary = await this.prisma.subsidiary.findUnique({
-      where: { id: subsidiaryId },
+    // Never an unset organisation in the filter: Prisma drops it and reads any company.
+    if (!user.organisationId || !user.accessibleSubsidiaryIds.includes(subsidiaryId)) {
+      throw new ResourceNotFoundError('subsidiary_not_found');
+    }
+    const subsidiary = await this.prisma.subsidiary.findFirst({
+      where: { id: subsidiaryId, organisationId: user.organisationId },
       select: { id: true, organisationId: true, geographyCode: true },
     });
     if (!subsidiary) throw new ResourceNotFoundError('subsidiary_not_found');
     return subsidiary;
   }
-}
-
-/** Locks a company's year row, if it exists, for the rest of the transaction. */
-async function lockComposition(tx: Prisma.TransactionClient, subsidiaryId: string, reportingYear: number): Promise<void> {
-  await tx.$queryRaw`SELECT id FROM network_gas_compositions WHERE subsidiary_id = ${subsidiaryId}::uuid AND reporting_year = ${reportingYear} FOR UPDATE`;
 }
 
 const valuesOf = (row: Pick<NetworkGasComposition, 'densityKgPerSm3' | 'methaneShare'>) => ({

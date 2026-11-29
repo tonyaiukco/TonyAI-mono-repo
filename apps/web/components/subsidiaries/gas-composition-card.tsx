@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { can, type Locale, type NetworkGasCompositionsDTO, type UserRole } from "@/lib/types";
 import { useErrorToast, useStableErrorToast } from "@/lib/i18n/hooks";
-import { formatNumber } from "@/lib/i18n/number";
+import { formatDecimalInput, formatNumber } from "@/lib/i18n/number";
 import { gasCompositionRows, readGasComposition, type GasCompositionRow } from "@/lib/network-gas-view";
 
 /**
@@ -59,10 +59,11 @@ export function GasCompositionCard({ subsidiaryId, role }: { subsidiaryId: strin
 
   function startEdit(row: GasCompositionRow) {
     const start = row.own ?? row.fallback;
+    // Lossless, in the reader's locale: a value left untouched goes back exactly as stored.
     setEditing({
       year: row.year,
-      density: start ? number(start.densityKgPerSm3) : "",
-      share: start ? number(start.methaneShare) : "",
+      density: start ? formatDecimalInput(start.densityKgPerSm3, locale) : "",
+      share: start ? formatDecimalInput(start.methaneShare, locale) : "",
     });
   }
 

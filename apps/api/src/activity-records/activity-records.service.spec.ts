@@ -7653,3 +7653,30 @@ describe("the owner's review of WP8 (2026-11-26)", () => {
   });
 });
 
+
+// Review of 3547cd7e (P1): a leakage figure recomputed before the record's lock
+// is checked again under the composition's lock at submit and approve.
+describe('ActivityRecordsService — a leakage figure priced with a composition the company no longer holds', () => {
+  const company = [
+    { name: 'networkGasDensityKgPerSm3', value: 0.75, origin: 'company_profile' },
+    { name: 'networkGasMethaneShare', value: 0.96, origin: 'company_profile' },
+  ];
+  it.each(['submit', 'approve'] as const)('%s refuses it calculation_stale, and %s passes while the values still hold', async (operation) => {
+    for (const [held, refused] of [[{ densityKgPerSm3: 0.74, methaneShare: 0.96 }, true], [{ densityKgPerSm3: 0.75, methaneShare: 0.96 }, false]] as const) {
+      const { prisma, calc, service } = build(1);
+      const priced = { ...calc.snapshot, snapshotSchema: 3, refrigerantTerms: null, parameterRows: [], parameters: company };
+      calc.compute.mockResolvedValue(priced);
+      prisma.activityRecord.findUnique.mockResolvedValue(makeRecord({
+        id: 'rec-g', category: 'Fugitive Gas', scope: 1, activityType: null, activityUnit: 'standard_cubic_metres',
+        calculation: priced, status: operation === 'submit' ? ActivityRecordStatus.draft : ActivityRecordStatus.submitted, createdBy: 'user-entry',
+      } as unknown as Partial<ActivityRecord>));
+      prisma.activityRecord.update.mockImplementation(({ data }: any) => makeRecord({ id: 'rec-g', ...data }));
+      // The check runs on the transaction's client, under the record's lock.
+      Object.assign(prisma.tx, { networkGasComposition: { findUnique: vi.fn().mockResolvedValue(held) } });
+      const act = operation === 'submit' ? service.submit(standardUser(), 'rec-g') : service.approve(superAdmin(), 'rec-g');
+      const error = await act.then(() => null, (e: unknown) => e);
+      if (refused) expect(error).toBeInstanceOf(CalculationStaleError);
+      else expect(error).not.toBeInstanceOf(CalculationStaleError);
+    }
+  });
+});

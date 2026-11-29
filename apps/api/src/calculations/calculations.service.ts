@@ -3,8 +3,7 @@ import {
   CalculationInputError,
   FactorLibraryConflictError,
   NoEmissionFactorError,
-  type CoverageRefusalCode,
-} from './errors';
+  type CoverageRefusalCode, ActivityTypeRequiredError } from './errors';
 import type { EmissionFactor, FactorRelease, UnitConversion } from '@tonyai/db';
 import {
   CALCULATION_GAS,
@@ -400,6 +399,16 @@ export class CalculationsService {
       );
     }
 
+    // Specification v2.1 §2.3: the vehicle mode chooses a Türkiye mobile
+    // record's chain, so without it the record cannot be processed — 422, the
+    // record path's own answer, never a factor library gap (`no_factor`) a
+    // preview would otherwise report (review of 3547cd7e).
+    if (input.category === 'Mobile Combustion' && recordType === null && usesTrCalculationRules(input.geographyCode)) {
+      const types = recordActivityTypesFor(input.category).map((t) => t.value);
+      throw new ActivityTypeRequiredError(
+        `A ${input.category} record must name its activity type. Accepted: ${types.join(', ')}.`,
+      );
+    }
     // The vocabulary spelling (`kWh`, not `kwh`): path resolution classifies a
     // unit by exact match.
     const unit = storedUnit(input.unit);

@@ -80,6 +80,7 @@ import { CalculationsService } from '../calculations/calculations.service';
 import { storedUnit } from '../calculations/storable-unit';
 import { compareSnapshots } from '../calculations/snapshot-staleness';
 import { ActivityTypeRequiredError, CalculationInputError } from '../calculations/errors';
+import { compositionStillCurrent } from '../calculations/network-gas-lock';
 import type { RequestUser } from '../auth/auth.types';
 import { AuditService } from '../audit/audit.service';
 import { EvidenceService } from '../evidence/evidence.service';
@@ -801,6 +802,25 @@ export class ActivityRecordsService {
     }
     if (why === null) return;
     this.logger.warn(`calculation_stale: ${operation} of record ${locked.id} refused — ${why}`);
+    throw new CalculationStaleError();
+  }
+
+  /**
+   * K11 for a company's gas composition (calc-engine-v2-1-conformance; review
+   * of 3547cd7e): the recompute ran before the record's lock, so a composition
+   * written in between would otherwise let a figure of the earlier values be
+   * committed. Read again under the composition's shared lock; a write waits
+   * for this commit, or this read waits for that one and sees it.
+   */
+  private async assertCompositionCurrent(
+    tx: Prisma.TransactionClient,
+    operation: 'submit' | 'approve',
+    locked: ActivityRecord,
+    recomputed: Recomputed,
+  ): Promise<void> {
+    if (!recomputed.ok) return;
+    if (await compositionStillCurrent(tx, locked.subsidiaryId, locked.reportingYear, recomputed.calculation)) return;
+    this.logger.warn(`calculation_stale: ${operation} of record ${locked.id} refused — the gas composition changed`);
     throw new CalculationStaleError();
   }
 
@@ -1786,6 +1806,7 @@ export class ActivityRecordsService {
     // K11: the figure the anomaly gate reads, and the one this submit hands
     // to review, is the one the engine gives now — or nothing moves.
     this.assertFresh('submit', seen, record, recomputed);
+    await this.assertCompositionCurrent(tx, 'submit', record, recomputed);
     // Anomaly gate (VAR §2.2 / §4.3 / §8): re-evaluate against the baseline as of
     // submit time — a comparable period may have been committed since the draft
     // was saved. The API is the final enforcement layer, so it recomputes rather
@@ -2018,6 +2039,7 @@ export class ActivityRecordsService {
     // figure rewritten outside the API, is refused here — the reviewer
     // returns the record and its author saves it again (L4).
     this.assertFresh('approve', seen, record, recomputed);
+    await this.assertCompositionCurrent(tx, 'approve', record, recomputed);
     // Clear any earlier rejection note: an approved record showing last
     // round's rejection reason would misread as "approved, but rejected".
     return this.transition(tx, decider, record, ActivityRecordStatus.approved, {

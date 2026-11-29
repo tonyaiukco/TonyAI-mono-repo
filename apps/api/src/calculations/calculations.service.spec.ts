@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { BadRequestException, UnprocessableEntityException } from '@nestjs/common';
-import { CalculationInputError, FactorLibraryConflictError, NoEmissionFactorError } from './errors';
+import { ActivityTypeRequiredError, CalculationInputError, FactorLibraryConflictError, NoEmissionFactorError } from './errors';
 import type { EmissionFactor, FactorRelease, UnitConversion } from '@tonyai/db';
 import {
   ACTIVITY_UNITS,
@@ -2877,5 +2877,21 @@ describe('CalculationsService.compute — the reference vectors of specification
     expect(await tonnes({ category: 'Mobile Combustion', activityType: 'on_road_petrol', value: 15973.75, unit: 'litres' })).not.toBe('36.864620');
     expect(await tonnes({ category: 'Mobile Combustion', activityType: 'on_road_diesel', value: 3784.51, unit: 'litres' })).not.toBe('10.090242');
     expect((15973.75 * 2.307825 / 1000).toFixed(6)).toBe('36.864620');
+  });
+});
+
+// Review of 3547cd7e: a preview and a record answer an untyped Türkiye mobile record alike.
+describe('CalculationsService.compute — a Türkiye mobile record without its vehicle mode', () => {
+  it('answers 422 activity_type_required before any lookup, and only in Türkiye', async () => {
+    const prisma = createFactorPrismaMock();
+    const engine = new CalculationsService(prisma as unknown as PrismaService, ALLOW_PLACEHOLDERS);
+    const mobile = (geographyCode: string) =>
+      engine.compute({ category: 'Mobile Combustion', geographyCode, reportingYear: 2025, value: 100, unit: 'litres' } as never)
+        .then(() => null, (e: unknown) => e);
+    const tr = await mobile('TR');
+    expect(tr).toBeInstanceOf(ActivityTypeRequiredError);
+    expect((tr as ActivityTypeRequiredError).getStatus()).toBe(422);
+    expect(prisma.emissionFactor.findMany).not.toHaveBeenCalled();
+    expect(await mobile('UK')).not.toBeInstanceOf(ActivityTypeRequiredError);
   });
 });

@@ -477,6 +477,8 @@
     "normalisedInput": "Normalised input",
     "gasComposition": "Gas composition",
     "gasCompositionValue": "The company's own {density} kg/Sm³ and methane share {share}: the volume × {ratio}",
+    "marketBased": "Market-based",
+    "noMarketBased": "No market-based result",
     "activity": "Activity",
     "methodology": "Methodology",
     "source": "Source",

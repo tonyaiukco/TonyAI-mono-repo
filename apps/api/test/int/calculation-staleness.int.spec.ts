@@ -172,6 +172,33 @@ function logged(): string[] {
   return warn.mock.calls.map((c) => String(c[0]));
 }
 
+// Review of 3547cd7e: a figure committed BEFORE an erratum is loaded keeps its
+// snapshot, figure and citation through the load (the errata spec can only
+// prove a re-run, its editions being loaded by every spec's setup).
+describe('a committed figure across the first load of an erratum', () => {
+  it('stays byte-identical and keeps citing the edition the erratum withdraws', async () => {
+    const first = await load([NATURAL_GAS(0.2)]);
+    const calculation = await new CalculationsService(runtime, INT_FACTOR_POLICY).compute({
+      category: 'Natural Gas', geographyCode: 'UK', reportingYear: YEAR, value: 100, unit: 'kWh',
+    } as never);
+    expect(calculation).toMatchObject({ kgCo2e: 20, version: first });
+    const approved = await createRecord(owner, tenant, {
+      category: 'Natural Gas', scope: 1, reportingYear: YEAR, reportingPeriod: 'monthly', periodValue: 'March',
+      activityValue: 100, activityUnit: 'kWh', status: ActivityRecordStatus.approved,
+      calculation: calculation as unknown as Prisma.InputJsonValue,
+    });
+
+    await erratum(first, [NATURAL_GAS(0.25)]);
+
+    const after = await row(approved.id);
+    expect(after.calculation).toEqual(approved.calculation);
+    expect(after.updatedAt).toEqual(approved.updatedAt);
+    expect(after.calculation).toMatchObject({ kgCo2e: 20, version: first, factorRelease: { edition: first } });
+    const withdrawn = await owner.factorRelease.findFirstOrThrow({ where: { publisher: FIXTURE, edition: first } });
+    expect(withdrawn.status).toBe('withdrawn');
+  });
+});
+
 describe('K11 — an erratum between save and submit', () => {
   it('refuses the submit (calculation_stale) and moves nothing; saving the draft again recalculates it, audited old → new, and it submits', async () => {
     const first = await load([NATURAL_GAS(0.2)]);

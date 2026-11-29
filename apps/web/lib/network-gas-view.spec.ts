@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { gasCompositionRows, gasCompositionWords, readGasComposition } from "./network-gas-view";
+import { formatDecimalInput } from "@/lib/i18n/number";
 import { MESSAGES } from "@/messages";
 import { createTranslator } from "use-intl/core";
 
@@ -57,5 +58,27 @@ describe("the scaled leakage volume's composition row", () => {
     const words = gasCompositionWords({ densityKgPerSm3: 0.75, methaneShare: 0.96, ratio: (0.75 * 0.96) / (0.7409 * 0.92) }, locale);
     expect(t("dataEntry.preview.gasCompositionValue", words)).toBe(expected);
     expect(t("emissions.drawer.gasCompositionValue", words)).toBe(expected);
+  });
+});
+
+// Review of 3547cd7e: specification v2.1 §2.6 on screen.
+describe("an electricity figure's market-based result", () => {
+  it.each([
+    ["en", "No market-based result"],
+    ["tr", "Piyasa bazlı sonuç bulunmamaktadır"],
+  ] as const)("%s says there is none, on the preview and the Emissions drawer", (locale, expected) => {
+    const t = createTranslator({ locale, messages: MESSAGES[locale] });
+    expect(t("dataEntry.preview.noMarketBased")).toBe(expected);
+    expect(t("emissions.drawer.noMarketBased")).toBe(expected);
+  });
+});
+
+// Review of 3547cd7e: a value opened for editing and saved untouched is the stored one.
+describe("an opened composition, saved untouched", () => {
+  it.each(["en", "tr"] as const)("%s reads back exactly what was stored", (locale) => {
+    for (const [density, share] of [[0.73068, 0.92], [0.7409000000000001, 0.9600000000000001], [0.1 + 0.2, 1]]) {
+      const read = readGasComposition(formatDecimalInput(density, locale), formatDecimalInput(share, locale), locale);
+      expect(read).toEqual({ ok: true, value: { densityKgPerSm3: density, methaneShare: share } });
+    }
   });
 });

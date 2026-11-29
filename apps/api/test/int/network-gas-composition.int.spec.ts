@@ -7,6 +7,7 @@ import { CalculationsService } from '../../src/calculations/calculations.service
 import { ResourceNotFoundError } from '../../src/common/api-error';
 import type { PrismaService } from '../../src/prisma/prisma.service';
 import { NetworkGasCompositionsService } from '../../src/subsidiaries/network-gas-compositions.service';
+import { compositionStillCurrent } from '../../src/calculations/network-gas-lock';
 import { NETWORK_GAS_DENSITY_INPUT, type CalculationResultV3 } from '@tonyai/shared-types';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { attachEvidence, connect, connectOwner, createRecord, createTenant, pricedCalculation, type Tenant } from './db';
@@ -127,6 +128,29 @@ describe('a company\'s network gas composition (calc-engine-v2-1-conformance)', 
     expect(withdrawn?.diff).toMatchObject({ before: { densityKgPerSm3: 0.73068, methaneShare: 0.92 }, after: null });
     const fresh = snapshotOf(await leakageDraft(tenant.subsidiaryId, 2025, 'May'));
     expect(fresh.kgCo2e).toBeCloseTo(kgOf(0.7409, 0.92), 9);
+  });
+
+  // Review of 3547cd7e (P1): a figure recomputed before the record's lock is
+  // checked again under the composition's lock, so one priced with values the
+  // company no longer holds is never committed — a first write included.
+  it('holds a recomputed figure current only while the company holds the values it was priced with', async () => {
+    const engine = new CalculationsService(runtime, INT_FACTOR_POLICY);
+    const price = () => engine.compute({
+      category: 'Fugitive Gas', geographyCode: 'TR', reportingYear: 2024, value: 100, unit: 'standard_cubic_metres',
+      subsidiaryId: tenant.subsidiaryId,
+    } as never);
+    const current = (snapshot: unknown) =>
+      runtime.$transaction((tx) => compositionStillCurrent(tx, tenant.subsidiaryId, 2024, snapshot as never));
+    const atDefault = await price();
+    expect(await current(atDefault)).toBe(true);
+    await compositions.put(tenant.users.superAdmin, tenant.subsidiaryId, 2024, { densityKgPerSm3: 0.75, methaneShare: 0.96 });
+    expect(await current(atDefault)).toBe(false);
+    const atCompany = await price();
+    expect(await current(atCompany)).toBe(true);
+    await compositions.put(tenant.users.superAdmin, tenant.subsidiaryId, 2024, { densityKgPerSm3: 0.74, methaneShare: 0.96 });
+    expect(await current(atCompany)).toBe(false);
+    await compositions.remove(tenant.users.superAdmin, tenant.subsidiaryId, 2024);
+    expect(await current(atDefault)).toBe(true);
   });
 
   it('lets no user of a second organisation read or write it, nor preview with it', async () => {

@@ -3343,6 +3343,10 @@ function PreviewCard({
                   />
                 ) : null;
               })()}
+              {/* Specification v2.1 §2.6: no certificate or supplier factor is entered, so there is no market-based result. */}
+              {preview.category === "Electricity" && (
+                <Row label={t("preview.marketBased")} value={t("preview.noMarketBased")} />
+              )}
               {isProvenanceSnapshot(preview) && (
                 <Row label={t("preview.activity")} value={activityLabel(preview.category, preview.activityType, t)} />
               )}

@@ -48,11 +48,20 @@ function build() {
       store.delete(`${subsidiaryId}|${reportingYear}`);
     }),
   };
+  // Every company is org-1's, unless a test moves one (`movedTo`).
+  const movedTo = new Map<string, string>();
+  const orgOf = (id: string) => movedTo.get(id) ?? 'org-1';
   const prisma = {
     networkGasComposition: composition,
-    subsidiary: { findUnique: vi.fn(async (args: { where: { id: string } }) => ({ id: args.where.id, organisationId: 'org-1', geographyCode: 'TR' })) },
+    subsidiary: {
+      findFirst: vi.fn(async (args: { where: { id: string; organisationId: string } }) =>
+        orgOf(args.where.id) === args.where.organisationId ? { id: args.where.id, organisationId: orgOf(args.where.id), geographyCode: 'TR' } : null),
+    },
     $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) => work(prisma)),
-    $queryRaw: vi.fn(async (..._args: unknown[]) => []),
+    // lockCompanyInOrganisation's FOR KEY SHARE read: the company and its organisation.
+    $queryRaw: vi.fn(async (_strings: unknown, ...values: unknown[]) => [{ id: values[0] as string, organisationId: orgOf(values[0] as string) }]),
+    // The composition's advisory lock.
+    $executeRaw: vi.fn(async (..._args: unknown[]) => 1),
   };
   const audit = { record: vi.fn(async () => undefined) };
   const calculations = {
@@ -61,7 +70,7 @@ function build() {
   const service = new NetworkGasCompositionsService(
     prisma as unknown as PrismaService, calculations as unknown as CalculationsService, audit as unknown as AuditService,
   );
-  return { service, prisma, audit, store, calculations };
+  return { service, prisma, audit, store, calculations, movedTo };
 }
 
 const userOf = (role: UserRole): RequestUser =>
@@ -76,7 +85,7 @@ describe('NetworkGasCompositionsService — who writes', () => {
       await expect(service.put(userOf(role), 'sub-1', 2025, VALUES)).rejects.toBeInstanceOf(ForbiddenException);
       await expect(service.remove(userOf(role), 'sub-1', 2025)).rejects.toBeInstanceOf(ForbiddenException);
       expect(prisma.$transaction).not.toHaveBeenCalled();
-      expect(prisma.subsidiary.findUnique).not.toHaveBeenCalled();
+      expect(prisma.subsidiary.findFirst).not.toHaveBeenCalled();
       expect(audit.record).not.toHaveBeenCalled();
     },
   );
@@ -92,8 +101,9 @@ describe('NetworkGasCompositionsService — who writes', () => {
     expect(dto).toMatchObject({ subsidiaryId: 'sub-1', reportingYear: 2025, ...VALUES, updatedBy: user.id });
     expect(store.get('sub-1|2025')).toMatchObject({ organisationId: 'org-1', createdBy: user.id });
     expect(audit.record).toHaveBeenCalledTimes(1);
-    // The year's row is locked before it is read (architect review P3-2).
-    expect(String(prisma.$queryRaw.mock.calls[0][0])).toContain('FOR UPDATE');
+    // The company is locked in the organisation, and the year on its advisory key, before the row is read.
+    expect(String(prisma.$queryRaw.mock.calls[0][0])).toContain('FOR KEY SHARE');
+    expect(String(prisma.$executeRaw.mock.calls[0][0])).toContain('pg_advisory_xact_lock(');
     expect(audit.record).toHaveBeenCalledWith(user, {
       action: 'create', entity: 'network_gas_composition', entityId: 'composition-new',
       diff: { subsidiaryId: 'sub-1', reportingYear: 2025, before: null, after: VALUES },
@@ -126,7 +136,7 @@ describe('NetworkGasCompositionsService — who writes', () => {
     const { service, prisma, audit } = build();
     await expect(service.put(makeSuperAdmin(), 'sub-3', 2025, VALUES)).rejects.toBeInstanceOf(ResourceNotFoundError);
     await expect(service.remove(makeSuperAdmin(), 'another-org-company', 2025)).rejects.toBeInstanceOf(ResourceNotFoundError);
-    expect(prisma.subsidiary.findUnique).not.toHaveBeenCalled();
+    expect(prisma.subsidiary.findFirst).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(audit.record).not.toHaveBeenCalled();
   });
@@ -136,7 +146,7 @@ describe('NetworkGasCompositionsService — who reads', () => {
   it('refuses a standard user as forbidden, before its scope is asked', async () => {
     const { service, prisma } = build();
     await expect(service.list(makeStandardUser(), 'sub-1')).rejects.toBeInstanceOf(ForbiddenException);
-    expect(prisma.subsidiary.findUnique).not.toHaveBeenCalled();
+    expect(prisma.subsidiary.findFirst).not.toHaveBeenCalled();
   });
 
   it.each(['masterkey', 'auditor', 'super_admin'] as const)('lets a %s read a company in its scope, with the defaults beside', async (role) => {
@@ -192,5 +202,24 @@ describe('NetworkGasCompositionsService — a race on a first write', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       action: 'update', diff: expect.objectContaining({ before: { densityKgPerSm3: 0.73068, methaneShare: 0.92 } }),
     }), expect.anything());
+  });
+});
+
+// Review of 3547cd7e: a company moved to another organisation since the caller's grants were read.
+describe('NetworkGasCompositionsService — a company that moved organisation', () => {
+  it('answers it as unknown to a read and a write, and writes nothing', async () => {
+    const { service, movedTo, store, audit } = build();
+    movedTo.set('sub-1', 'org-2');
+    await expect(service.list(makeAuditor(), 'sub-1')).rejects.toBeInstanceOf(ResourceNotFoundError);
+    await expect(service.put(makeSuperAdmin(), 'sub-1', 2025, VALUES)).rejects.toBeInstanceOf(ResourceNotFoundError);
+    expect(store.size).toBe(0);
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('refuses a write whose company moves between the read and the lock', async () => {
+    const { service, prisma, store } = build();
+    prisma.$queryRaw.mockResolvedValueOnce([{ id: 'sub-1', organisationId: 'org-2' }]);
+    await expect(service.put(makeSuperAdmin(), 'sub-1', 2025, VALUES)).rejects.toBeInstanceOf(ResourceNotFoundError);
+    expect(store.size).toBe(0);
   });
 });

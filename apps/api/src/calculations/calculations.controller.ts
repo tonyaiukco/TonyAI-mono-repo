@@ -9,6 +9,7 @@ import type {
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/auth.types';
 import { ResourceNotFoundError } from '../common/api-error';
+import { assertCategoryGranted } from '../activity-records/record-scope';
 import { CalculationsService } from './calculations.service';
 import { CalculationInputDto } from './dto/calculation-input.dto';
 import { ListFactorsQueryDto } from './dto/list-factors-query.dto';
@@ -27,9 +28,17 @@ export class CalculationsController {
   // explicit "not calculated" shape rather than refusing the Data Entry form.
   // A named company is the caller's own or answered as unknown, so no preview
   // reads another company's gas composition (calc-engine-v2-1-conformance).
+  // A standard user previews only a category ticked on its grant of that
+  // company, as it saves (review of 3547cd7e): the company's gas composition
+  // is the provenance of its own records, never of a category it cannot enter.
   preview(@CurrentUser() user: RequestUser, @Body() dto: CalculationInputDto): Promise<ActivityCalculationSnapshot> {
-    if (dto.subsidiaryId && !user.accessibleSubsidiaryIds.includes(dto.subsidiaryId)) {
-      throw new ResourceNotFoundError('subsidiary_not_found');
+    if (dto.subsidiaryId) {
+      const subsidiaryId = dto.subsidiaryId.toLowerCase();
+      if (!user.accessibleSubsidiaryIds.includes(subsidiaryId)) {
+        throw new ResourceNotFoundError('subsidiary_not_found');
+      }
+      assertCategoryGranted(user, subsidiaryId, dto.category);
+      return this.service.compute({ ...dto, subsidiaryId });
     }
     return this.service.compute(dto);
   }
