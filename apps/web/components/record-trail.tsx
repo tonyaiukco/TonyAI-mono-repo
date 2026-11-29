@@ -115,8 +115,9 @@ export function RecordTrail({
  * rules at package level), in the same dialog over the batch sheet.
  * `revision` names the batch's state as the sheet shows it: when it moves
  * while the history is open (the decider's opening takes the batch into
- * review, answering after the history was asked for), the history is read
- * again, so it never stops a step short of the sheet.
+ * review, or the author's file or declaration step answers after the history
+ * was asked for), the history is read again, so it never stops a step short
+ * of the sheet.
  */
 export function FuelBatchTrail({
   batchId,

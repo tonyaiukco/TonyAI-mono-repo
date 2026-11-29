@@ -62,6 +62,12 @@ export function BatchSheet({
   const tAssistant = useTranslations("evidenceAssistant");
   const tTrail = useTranslations("recordTrail");
   const [trailOpen, setTrailOpen] = useState(false);
+  /**
+   * Every step this sheet has seen land on the batch: a file attached or
+   * removed and a declaration saved change neither its status nor its submit
+   * time, and an open history must still be read again (third review, P2).
+   */
+  const [steps, setSteps] = useState(0);
   const tMonths = useTranslations("periods.values");
   const tStatus = useTranslations("recordStatus.label");
   const tTypes = useTranslations("dataEntry.activityTypes");
@@ -130,6 +136,7 @@ export function BatchSheet({
           onChanged();
           if (!isCurrent(token)) return;
           setBatch(reviewed);
+          setSteps((n) => n + 1);
         }
         await loadRows(id, 0, token);
       } catch (error) {
@@ -155,6 +162,7 @@ export function BatchSheet({
       toast.success(done);
       onChanged();
       if (!isCurrent(token)) return;
+      setSteps((n) => n + 1);
       if (close) {
         onClose();
         return;
@@ -453,8 +461,9 @@ export function BatchSheet({
       </SheetContent>
       <FuelBatchTrail
         batchId={batch?.id ?? null}
-        // A step that lands while the history is open (the opening's take into review) re-reads it.
-        revision={batch ? `${batch.status}|${batch.submittedAt ?? ""}` : undefined}
+        // Any step that lands while the history is open (the opening's take into
+        // review, a file attached or removed, a declaration saved) re-reads it.
+        revision={batch ? `${batch.status}|${batch.submittedAt ?? ""}|${steps}` : undefined}
         open={trailOpen && batch !== null}
         onOpenChange={setTrailOpen}
       />

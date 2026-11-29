@@ -872,7 +872,27 @@ counts until it changes:
 - a draft or a returned record: its author corrects its period or deletes it;
 - a submitted or under-review record: its decider returns it (a submitted one its
   author may recall instead), then its author corrects or deletes it as above;
-- an approved record: voided with a reason.
+- an approved record: a masterkey voids it with a reason;
+- a locked record (its period closed): a masterkey unlocks the period (the
+  record goes back to approved), voids it with a reason, and locks the period
+  again. A locked record cannot be voided as it stands.
+
+**A record that belongs to a fuel batch** (`activity_records.fuel_batch_id` set)
+is acted on through its batch: editing, deleting, submitting, recalling or
+deciding the record alone is refused (`409 record_in_batch`). Find the batch
+(`GET /api/v1/activity-records/:id` names it), then:
+
+- the batch open (draft or returned) or brought back to it (its decider returns
+  it; a submitted one its author may recall): on a tanker batch its author may
+  move the declared year or month off the overlap (`PATCH
+  /fuel-batches/:id/declarations`; its records are rebuilt); otherwise its
+  author, or a masterkey, withdraws the batch with a reason. A withdrawal takes
+  **every** record of the batch, not only the overlapping one, so settle the
+  batch's other records with the owner first; rows that should stay are entered
+  again afterwards;
+- the batch approved: a masterkey voids the overlapping record with a reason
+  (a void is not refused for a batched record), unlocking its period first if
+  it is locked, as above.
 
 Then run the read again, until it answers 0.
 
