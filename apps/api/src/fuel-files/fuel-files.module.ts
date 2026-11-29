@@ -3,6 +3,7 @@ import { AuditModule } from '../audit/audit.module';
 import { EvidenceModule } from '../evidence/evidence.module';
 import { EvidenceAssistantModule } from '../evidence-assistant/evidence-assistant.module';
 import { ActivityRecordsModule } from '../activity-records/activity-records.module';
+import { FuelBatchAuditTrailService } from '../fuel-batches/fuel-batch-audit-trail.service';
 import { FuelBatchFormationService } from '../fuel-batches/fuel-batch-formation.service';
 import { FuelBatchesController } from '../fuel-batches/fuel-batches.controller';
 import { FuelBatchesService } from '../fuel-batches/fuel-batches.service';
@@ -16,7 +17,7 @@ import { FuelUploadsService } from './fuel-uploads.service';
 @Module({
   imports: [AuditModule, ActivityRecordsModule, EvidenceModule, EvidenceAssistantModule],
   controllers: [FuelFilesController, FuelAccountsController, FuelBatchesController],
-  providers: [FuelFilesService, FuelUploadsService, FuelAccountsService, FuelBatchFormationService, FuelBatchesService],
+  providers: [FuelFilesService, FuelUploadsService, FuelAccountsService, FuelBatchFormationService, FuelBatchesService, FuelBatchAuditTrailService],
   exports: [FuelUploadsService, FuelAccountsService],
 })
 export class FuelFilesModule {}

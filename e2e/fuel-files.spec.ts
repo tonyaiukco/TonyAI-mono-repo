@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Page, type Route } from '@playwright/test';
 import enFuel from '../apps/web/messages/en/fuelFiles.json';
 import enErrors from '../apps/web/messages/en/errors.json';
 import {
@@ -181,9 +181,30 @@ test('a file attached to a batch backs every record of it, and the batch is subm
   const sheet = page.getByRole('dialog');
   await expect(sheet.getByText(enFuel.batches.records, { exact: true })).toBeVisible();
 
-  // ── One file for the batch: both its records carry it.
+  // ── One file for the batch: both its records carry it. The upload is held,
+  // so the author opens the batch's history before it lands (third review, P2).
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const upload = async (route: Route) => {
+    if (route.request().method() === 'POST') await held;
+    await route.continue();
+  };
+  await page.route('**/api/v1/evidence', upload);
+  const uploaded = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/api/v1/evidence'));
   await sheet.locator('input[type="file"]').setInputFiles(EVIDENCE_FIXTURE);
   await sheet.getByRole('button', { name: enFuel.batches.attach }).click();
+  await page.getByTestId('batch-sheet-history').click();
+  const history = page.getByTestId('fuel-batch-trail');
+  const events = history.getByTestId('record-trail-event');
+  await expect(events.first()).toHaveAttribute('data-kind', 'created');
+  await expect(history.locator('[data-kind="evidence_attached"]')).toHaveCount(0);
+  // The upload lands while the history is open: it is read again.
+  release();
+  expect((await uploaded).ok()).toBe(true);
+  await page.unroute('**/api/v1/evidence', upload);
+  await expect(history.locator('[data-kind="evidence_attached"]')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(history).toBeHidden();
   await expect(page.getByText(enFuel.batches.attached)).toBeVisible();
   await expect(sheet.getByRole('button', { name: 'sample-invoice.pdf' })).toBeVisible();
   const detail = await getFuelBatch(request, token, shared.id);

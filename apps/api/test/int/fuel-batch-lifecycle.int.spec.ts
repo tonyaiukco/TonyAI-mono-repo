@@ -7,6 +7,8 @@ import { errorCodeOf } from '../../src/common/api-error';
 import type { PrismaService } from '../../src/prisma/prisma.service';
 import { FuelBatchFormationService } from '../../src/fuel-batches/fuel-batch-formation.service';
 import { FuelBatchesService } from '../../src/fuel-batches/fuel-batches.service';
+import { FuelBatchAuditTrailService } from '../../src/fuel-batches/fuel-batch-audit-trail.service';
+import { ForbiddenException } from '@nestjs/common';
 import { FuelFilesService } from '../../src/fuel-files/fuel-files.service';
 import { FuelUploadsService } from '../../src/fuel-files/fuel-uploads.service';
 import { ReportsService } from '../../src/reports/reports.service';
@@ -670,5 +672,84 @@ describe('the card-fuel attribution follows the report\'s selection (task 8.2)',
     expect(await flag(undefined, { scope: 2 })).toBe(false);
     expect(await flag(undefined, { scope: 3 })).toBe(false);
     expect(await flag(undefined, { category: 'Electricity' })).toBe(false);
+  });
+});
+
+describe('a fuel batch\'s history (INC-2.6 §1.2, Decisions 2026-11-28 (fourth))', () => {
+  const trail = () => new FuelBatchAuditTrailService(runtime, services().batches);
+
+  it('tells the whole story from the database: formed, declarations, file, submits, review, return, self-approval', async () => {
+    const user = await masterkey();
+    const id = await formedBatch(user, ['03.03.2025', '04.03.2025'], 'OZK-TR');
+    const s = services();
+    await s.batches.changeDeclarations(user, id, { usage: 'off_road' });
+    const file = await s.evidence.uploadForFuelBatch(user, id, pdfFile());
+    await s.batches.submit(user, id, 'New site generator');
+    await s.batches.recall(user, id);
+    const first = await s.batches.submit(user, id);
+    await s.batches.startReview(user, id, first.submittedAt);
+    await s.batches.reject(user, id, 'Wrong usage', first.submittedAt);
+    const second = await s.batches.submit(user, id);
+    await s.batches.approve(user, id, second.submittedAt);
+
+    // The decider's read: the super_admin granted the batch's company.
+    const answer = await trail().read(tenant.users.superAdmin, id);
+    expect(answer).toMatchObject({ batchId: id, truncated: false });
+    expect(answer.events.map((e) => e.kind)).toEqual([
+      'created',
+      'edited',
+      'evidence_attached',
+      'submitted',
+      'recalled',
+      'resubmitted',
+      'review_started',
+      'returned',
+      'resubmitted',
+      'self_approved',
+    ]);
+    const [created, edited, attached, submitted, , , , returned, resubmitted] = answer.events;
+    expect(created.changes).toEqual([
+      { field: 'rows', before: null, after: 2 },
+      { field: 'litres', before: null, after: '200' },
+    ]);
+    expect(edited.changes).toEqual([{ field: 'usage', before: 'on_road', after: 'off_road' }]);
+    expect(attached.changes).toEqual([{ field: 'file', before: null, after: 'invoice.pdf' }]);
+    expect(submitted).toMatchObject({ submission: 1, reason: 'New site generator' });
+    expect(returned.reason).toBe('Wrong usage');
+    expect(resubmitted).toMatchObject({ submission: 3, reason: null });
+    // The submit rows carry their numbers, so a trail cut at the cap stays numbered right.
+    const submits = await owner.auditLog.findMany({ where: { entity: 'fuel_batch', entityId: id, action: 'submit' }, orderBy: { createdAt: 'asc' } });
+    expect(submits.map((r) => (r.diff as { submission?: number }).submission)).toEqual([1, 2, 3]);
+    for (const event of answer.events) expect(event.actor?.role).toBe('masterkey');
+    // Nothing of the stored diffs but the allow-list: no file, import or user id.
+    const text = JSON.stringify(answer);
+    for (const id_ of [file.id, user.id, tenant.users.superAdmin.id]) expect(text).not.toContain(id_);
+  });
+
+  it('a standard user is refused a batch another formed; another organisation\'s reader is refused as an unknown batch', async () => {
+    const user = await masterkey();
+    const id = await formedBatch(user, ['05.03.2025'], 'OZK-TS');
+    // The standard user can read the batch (every category of its company) but not its history.
+    await expect(services().batches.visible(tenant.users.standardUser, id)).resolves.toMatchObject({ id });
+    await expect(trail().read(tenant.users.standardUser, id)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(trail().read(tenant.users.auditor, id)).resolves.toMatchObject({ batchId: id });
+    // A super_admin with no grant on the batch's company: as an unknown batch.
+    const ungranted = { ...tenant.users.superAdmin, accessibleSubsidiaryIds: [] };
+    expect(errorCodeOf(await trail().read(ungranted, id).catch((e: unknown) => e))).toBe('fuel_batch_not_found');
+    const other = await createTenant();
+    try {
+      const outsider = await trail().read(other.users.masterkey, id).catch((e: unknown) => e);
+      expect(errorCodeOf(outsider)).toBe('fuel_batch_not_found');
+    } finally {
+      await other.cleanup();
+    }
+  });
+
+  it('a standard user reads the history of the batch they formed', async () => {
+    const author = tenant.users.standardUser;
+    const id = await formedBatch(author, ['06.03.2025'], 'OZK-TA');
+    const answer = await trail().read(author, id);
+    expect(answer.events.map((e) => e.kind)).toEqual(['created']);
+    expect(answer.events[0].actor?.role).toBe('standard_user');
   });
 });

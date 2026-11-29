@@ -355,8 +355,18 @@ export class FuelBatchesService {
           {
             action: action === 'approve' && batch.createdBy === user.id ? 'self_approve' : action,
             entity: 'fuel_batch',
-            entityId: id,
-            diff: { transition: { from: batch.status, to: updated.status }, records: seenRecords.length, ...(updated.reviewNote && action === 'reject' ? { reviewNote: updated.reviewNote } : {}) },
+            // The stored id, never the path's spelling: the trail reads the row by it.
+            entityId: batch.id,
+            // A submit carries its number and its variance reason, as a record's
+            // submit row does, so the batch's history numbers and names it even
+            // when earlier events are cut off (INC-2.6 §1.2).
+            diff: {
+              transition: { from: batch.status, to: updated.status },
+              records: seenRecords.length,
+              ...(updated.reviewNote && action === 'reject' ? { reviewNote: updated.reviewNote } : {}),
+              ...(action === 'submit' ? { submission: updated.submissionCount } : {}),
+              ...(updated.varianceReason && action === 'submit' ? { varianceReason: updated.varianceReason } : {}),
+            },
           },
           tx,
         );
@@ -554,7 +564,7 @@ export class FuelBatchesService {
         await lockAuthorAccess(tx, user, batch.subsidiaryId, batch.category, 'edit');
         await this.audit.record(
           user,
-          { action: 'update', entity: 'fuel_batch', entityId: id, diff: { declarations: { before, after } } },
+          { action: 'update', entity: 'fuel_batch', entityId: batch.id, diff: { declarations: { before, after } } },
           tx,
         );
       }, STEP_TX);
@@ -600,7 +610,7 @@ export class FuelBatchesService {
         });
         await this.audit.record(
           user,
-          { action: 'retract', entity: 'fuel_batch', entityId: id, diff: { reason: reason.trim(), rows: rows?.rows ?? 0, litres: rows?.litres ?? '0', records: records.length } },
+          { action: 'retract', entity: 'fuel_batch', entityId: batch.id, diff: { reason: reason.trim(), rows: rows?.rows ?? 0, litres: rows?.litres ?? '0', records: records.length } },
           tx,
         );
       }, STEP_TX);

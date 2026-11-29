@@ -378,3 +378,19 @@ describe('a bulk submit takes its outcome from the step’s commit (fourth revie
     expect(detail).not.toHaveBeenCalled();
   });
 });
+
+describe('a batch step\'s audit row, as the batch\'s history reads it (INC-2.6 §1.2)', () => {
+  it('names the stored id whatever the path\'s spelling, and a submit carries its number and variance reason', async () => {
+    const h = harness(batchOf({ submissionCount: 1 } as Partial<FuelBatch>));
+    await h.service.submit(user('standard_user'), BATCH.toUpperCase(), '  New generator  ');
+    expect(h.audit.record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'submit',
+        entityId: BATCH,
+        diff: expect.objectContaining({ submission: 2, varianceReason: 'New generator' }),
+      }),
+      h.tx,
+    );
+  });
+});

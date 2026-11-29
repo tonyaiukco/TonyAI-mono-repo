@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createTranslator } from "use-intl/core";
 import { MESSAGES } from "@/messages";
 import type { Locale, RecordTrailEventKind } from "@/lib/types";
-import { RECORD_TRAIL_EVENT_KINDS } from "@/lib/types";
+import { FUEL_BATCH_TRAIL_EVENT_KINDS, RECORD_TRAIL_EVENT_KINDS } from "@/lib/types";
 import { recordWordsFor } from "@/lib/i18n/testing";
 import {
   formatTrailChange,
@@ -171,5 +171,53 @@ describe("record trail — the second owner review", () => {
   it("words the legacy unspecified fuel as the other screens do", () => {
     const copy = { t: tFor("tr"), locale: "tr" as const, root: rootFor("tr") };
     expect(formatTrailValue("activityType", "unspecified", copy)).toBe(MESSAGES.tr.dataEntry.notSpecifiedLegacy);
+  });
+});
+
+describe("fuel batch trail (INC-2.6 §1.2)", () => {
+  it("labels every batch kind in both languages, each with a mark and a colour", () => {
+    for (const locale of ["en", "tr"] as const) {
+      const t = tFor(locale);
+      for (const kind of FUEL_BATCH_TRAIL_EVENT_KINDS) {
+        expect(trailKindLabel({ kind, action: kind }, t)).not.toBe("");
+        expect(TRAIL_KIND_STYLE[kind]).toBeDefined();
+      }
+    }
+    const styles = FUEL_BATCH_TRAIL_EVENT_KINDS.map((k) => TRAIL_KIND_STYLE[k]);
+    expect(new Set(styles.map((s) => s.mark)).size).toBe(styles.length);
+    expect(new Set(styles.map((s) => s.dot)).size).toBe(styles.length);
+    // A batch's recall and withdrawal in the fuel screens' words (QA review):
+    // the sheet's recall message and its withdrawn badge.
+    const fuel = (locale: Locale) =>
+      createTranslator({ locale, messages: MESSAGES[locale], namespace: "fuelFiles" }) as unknown as TrailTranslator;
+    for (const locale of ["en", "tr"] as const) {
+      const t = tFor(locale);
+      const withdrawn = trailKindLabel({ kind: "withdrawn", action: "retract" }, t, "fuel_batch");
+      const recalled = trailKindLabel({ kind: "recalled", action: "recall" }, t, "fuel_batch");
+      expect(withdrawn).toBe(fuel(locale)("batchStatus.withdrawn"));
+      expect(recalled).not.toBe(withdrawn);
+    }
+    expect(trailKindLabel({ kind: "recalled", action: "recall" }, tFor("tr"), "fuel_batch")).toBe("Geri alındı");
+    expect(fuel("tr")("batches.recalled")).toContain("geri alındı");
+    expect(trailKindLabel({ kind: "self_approved", action: "self_approve" }, tFor("tr"), "fuel_batch")).toBe("Kendi paketini onayladı");
+    // A record's words are unchanged.
+    expect(trailKindLabel({ kind: "recalled", action: "recall" }, tFor("tr"))).toBe("Geri çekildi");
+  });
+
+  it("words a batch's declarations by the fuel screens' words, a month by its name and a year ungrouped", () => {
+    const copy = (locale: Locale) => ({ t: tFor(locale), locale, root: rootFor(locale) });
+    expect(formatTrailChange("usage", "on_road", "off_road", copy("tr"))).toEqual({ before: "Karayolu", after: "Arazi (yol dışı)" });
+    expect(formatTrailValue("fuel", "diesel", copy("en"))).toBe("Diesel");
+    expect(formatTrailChange("month", 3, 4, copy("en"))).toEqual({ before: "March", after: "April" });
+    expect(formatTrailValue("year", 2026, copy("tr"))).toBe("2026");
+    // Litres from the stored decimal's text, every digit, as the batch sheet prints them (formatLitres).
+    expect(formatTrailValue("litres", "1200.5", copy("tr"))).toBe("1.200,5");
+    expect(formatTrailValue("litres", "50.0000001", copy("en"))).toBe("50.0000001");
+    expect(formatTrailValue("litres", "50.0000001", copy("tr"))).toBe("50,0000001");
+    expect(formatTrailChange("litres", null, "9007199254740993.5", copy("en")).after).toBe("9,007,199,254,740,993.5");
+    // A month out of range is shown as the number it is.
+    expect(formatTrailValue("month", 13, copy("en"))).toBe("13");
+    expect(trailFieldLabel("litres", tFor("tr"))).toBe("Litre");
+    expect(trailFieldLabel("file", tFor("en"))).toBe("File");
   });
 });

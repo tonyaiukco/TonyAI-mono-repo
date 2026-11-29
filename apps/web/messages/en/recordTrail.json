@@ -7,6 +7,11 @@
   "empty": "Nothing has been recorded for this record yet.",
   "error": "The history could not be read.",
   "refused": "You cannot read this record's history.",
+  "batchOpenLabel": "Open the history of this fuel batch",
+  "batchTitle": "Fuel batch history",
+  "batchSubtitle": "Every recorded step of the batch, oldest first. A change of its declarations shows each one before and after.",
+  "batchEmpty": "Nothing has been recorded for this batch yet.",
+  "batchRefused": "You cannot read this batch's history.",
   "retry": "Try again",
   "truncated": "Only the latest {count} events are shown; earlier events were left out.",
   "marked": "Chosen on the audit page",
@@ -32,6 +37,14 @@
     "approved": "Approved",
     "voided": "Voided",
     "other": "{action}",
+    "self_approved": "Self-approved",
+    "rows_added": "Rows added",
+    "evidence_attached": "Evidence attached",
+    "evidence_detached": "Evidence removed",
+    "withdrawn": "Withdrawn"
+  },
+  "batchKinds": {
+    "recalled": "Recalled",
     "self_approved": "Self-approved"
   },
   "actions": {
@@ -71,6 +84,13 @@
       "supplier": "Supplier",
       "utility_provider": "Supplier",
       "notes": "Notes"
-    }
+    },
+    "rows": "Rows",
+    "litres": "Litres",
+    "usage": "Usage",
+    "fuel": "Fuel",
+    "year": "Year",
+    "month": "Month",
+    "file": "File"
   }
 }

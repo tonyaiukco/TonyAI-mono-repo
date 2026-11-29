@@ -665,7 +665,7 @@ export const ROLE_CAPABILITIES = Object.freeze({
   /** Every import batch of the organisation; the others see their own. */
   'import_batch.read_all': ['masterkey', 'auditor'],
   'audit.read': ['masterkey', 'auditor'],
-  /** Any readable record's trail; a standard user reads only its own. */
+  /** Any readable record's or fuel batch's trail; a standard user reads only its own. */
   'record_trail.read_any': ['masterkey', 'auditor', 'super_admin'],
   /** A super_admin lists the standard users of its companies. */
   'users.list': ['masterkey', 'super_admin'],
@@ -766,6 +766,19 @@ export function mayReadRecordTrail(
   if (!user || !record) return false;
   if (can(user.role, 'record_trail.read_any')) return true;
   return user.role === 'standard_user' && record.createdBy === user.id;
+}
+
+/**
+ * Who may read a fuel batch's history (`GET /fuel-batches/:id/audit-trail`),
+ * given they can read the batch: the record's rule at package level
+ * (INC-2.6 §1.2) — the organisation-wide roles and the deciders any batch
+ * they can read, a standard user only a batch they formed.
+ */
+export function mayReadFuelBatchTrail(
+  user: { id: string; role: string } | null | undefined,
+  batch: { createdBy: string } | null | undefined,
+): boolean {
+  return mayReadRecordTrail(user, batch);
 }
 
 /**
@@ -7351,6 +7364,60 @@ export interface RecordAuditTrailDTO {
 }
 
 export const RECORD_TRAIL_MAX_EVENTS = 500;
+
+/**
+ * The kinds of event one fuel batch's trail lists (INC-2.6 §1.2: a bulk
+ * package follows the record's rules at package level, its history included).
+ * The record's kinds where a batch takes the same step, and four of its own:
+ * rows joining an open batch, a file attached or taken off, and the
+ * withdrawal. A batch is never voided.
+ */
+export const FUEL_BATCH_TRAIL_EVENT_KINDS = [
+  'created',
+  'rows_added',
+  'edited',
+  'evidence_attached',
+  'evidence_detached',
+  'submitted',
+  'resubmitted',
+  'recalled',
+  'review_started',
+  'returned',
+  'approved',
+  'self_approved',
+  'withdrawn',
+  'other',
+] as const;
+export type FuelBatchTrailEventKind = (typeof FUEL_BATCH_TRAIL_EVENT_KINDS)[number];
+
+/** Any kind a trail shows, a record's or a fuel batch's. */
+export type TrailEventKind = RecordTrailEventKind | FuelBatchTrailEventKind;
+
+/**
+ * One event of a fuel batch's history, shaped as a record's. `changes` holds:
+ * on `created` and `rows_added`, the `rows` the step added (a number) and the
+ * `litres` (the stored decimal's text, never a float, as the batch's own
+ * figures are), with no value before; on `edited`, the declarations it changed (`usage`, and on a
+ * tanker batch `fuel`, `year`, `month`); on `evidence_attached` and
+ * `evidence_detached`, the `file` by its name. `reason` is the submit's variance reason, the return's note
+ * or the withdrawal's reason.
+ */
+export interface FuelBatchTrailEventDTO extends Omit<RecordTrailEventDTO, 'kind' | 'reason' | 'changes'> {
+  kind: FuelBatchTrailEventKind;
+  /** The submit's variance reason, the return's note or the withdrawal's reason. */
+  reason: string | null;
+  /** `created`, `rows_added`, `edited`, `evidence_attached` and `evidence_detached` events; empty on every other kind. */
+  changes: RecordTrailChangeDTO[];
+}
+
+/** `GET /fuel-batches/:id/audit-trail`. */
+export interface FuelBatchAuditTrailDTO {
+  batchId: string;
+  /** Oldest first; at most `RECORD_TRAIL_MAX_EVENTS`, the newest ones. */
+  events: FuelBatchTrailEventDTO[];
+  /** True when earlier events were left out. */
+  truncated: boolean;
+}
 
 /** Filters accepted by `GET /audit`. */
 export interface ListAuditParams {

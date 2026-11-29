@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
-import { CheckCircle2, Loader2, Paperclip, RotateCcw, Send, Trash2, Undo2, XCircle } from "lucide-react";
+import { CheckCircle2, History, Loader2, Paperclip, RotateCcw, Send, Trash2, Undo2, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,6 +19,7 @@ import { batchActions, batchTitle, isRevised, reviewKey, takesIntoReview, type V
 import {
   FILE_FUELS,
   FUEL_USAGES,
+  mayReadFuelBatchTrail,
   PERIOD_VALUES,
   type FileFuel,
   type FuelBatchDetailDTO,
@@ -28,6 +29,7 @@ import {
 } from "@/lib/types";
 import { formatLitres } from "./common";
 import { EvidenceAssistantPanel } from "./evidence-assistant-panel";
+import { FuelBatchTrail } from "@/components/record-trail";
 import { splitSummary, type AssistantKey } from "@/lib/evidence-assistant-view";
 import type { EvidenceSplitDTO } from "@/lib/types";
 
@@ -58,6 +60,14 @@ export function BatchSheet({
 }) {
   const t = useTranslations("fuelFiles");
   const tAssistant = useTranslations("evidenceAssistant");
+  const tTrail = useTranslations("recordTrail");
+  const [trailOpen, setTrailOpen] = useState(false);
+  /**
+   * Every step this sheet has seen land on the batch: a file attached or
+   * removed and a declaration saved change neither its status nor its submit
+   * time, and an open history must still be read again (third review, P2).
+   */
+  const [steps, setSteps] = useState(0);
   const tMonths = useTranslations("periods.values");
   const tStatus = useTranslations("recordStatus.label");
   const tTypes = useTranslations("dataEntry.activityTypes");
@@ -104,6 +114,7 @@ export function BatchSheet({
     const token = ++opening.current;
     setBatch(null);
     setRows(null);
+    setTrailOpen(false);
     setReason("");
     setVariance("");
     setSplit(null);
@@ -125,6 +136,7 @@ export function BatchSheet({
           onChanged();
           if (!isCurrent(token)) return;
           setBatch(reviewed);
+          setSteps((n) => n + 1);
         }
         await loadRows(id, 0, token);
       } catch (error) {
@@ -150,6 +162,7 @@ export function BatchSheet({
       toast.success(done);
       onChanged();
       if (!isCurrent(token)) return;
+      setSteps((n) => n + 1);
       if (close) {
         onClose();
         return;
@@ -194,6 +207,20 @@ export function BatchSheet({
                   usage: t(`usages.${batch.usage}`),
                 })}
               </SheetDescription>
+              {/* The batch's history (INC-2.6 §1.2): the record's trail at package level. */}
+              {mayReadFuelBatchTrail(viewer, batch) && (
+                <Button
+                  variant="link"
+                  size="sm"
+                  className="h-auto self-start p-0 text-xs gap-1"
+                  onClick={() => setTrailOpen(true)}
+                  aria-label={tTrail("batchOpenLabel")}
+                  data-testid="batch-sheet-history"
+                >
+                  <History className="h-3.5 w-3.5" aria-hidden="true" />
+                  {tTrail("open")}
+                </Button>
+              )}
             </SheetHeader>
 
             <dl className="grid grid-cols-2 gap-3 text-sm">
@@ -432,6 +459,14 @@ export function BatchSheet({
           </div>
         )}
       </SheetContent>
+      <FuelBatchTrail
+        batchId={batch?.id ?? null}
+        // Any step that lands while the history is open (the opening's take into
+        // review, a file attached or removed, a declaration saved) re-reads it.
+        revision={batch ? `${batch.status}|${batch.submittedAt ?? ""}|${steps}` : undefined}
+        open={trailOpen && batch !== null}
+        onOpenChange={setTrailOpen}
+      />
     </Sheet>
   );
 }

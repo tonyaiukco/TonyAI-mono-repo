@@ -1,6 +1,7 @@
-import { UNSPECIFIED_ACTIVITY_TYPE, type RecordTrailEventDTO, type RecordTrailEventKind, type RecordTrailValue } from "@/lib/types";
+import { PERIOD_VALUES, UNSPECIFIED_ACTIVITY_TYPE, type RecordTrailValue, type TrailEventKind } from "@/lib/types";
 import type { Locale } from "@/lib/types";
 import { formatNumber } from "@/lib/i18n/number";
+import { formatLitresText } from "@/lib/fuel-upload-view";
 import type { RecordWords } from "@/lib/vocabulary";
 
 /**
@@ -22,7 +23,7 @@ export interface TrailTranslator {
  * looks for — each have a colour no other kind uses.
  */
 export const TRAIL_KIND_STYLE: Readonly<
-  Record<RecordTrailEventKind, { mark: string; dot: string; text: string }>
+  Record<TrailEventKind, { mark: string; dot: string; text: string }>
 > = {
   created: { mark: "plus", dot: "bg-[#64748B]", text: "text-[#334155]" },
   edited: { mark: "pencil", dot: "bg-[#2563EB]", text: "text-[#1D4ED8]" },
@@ -37,11 +38,23 @@ export const TRAIL_KIND_STYLE: Readonly<
   // the timeline never takes it for an ordinary approval.
   self_approved: { mark: "user-check", dot: "bg-[#C026D3]", text: "text-[#A21CAF]" },
   voided: { mark: "ban", dot: "bg-[#374151]", text: "text-[#111827]" },
+  // A fuel batch's own steps (INC-2.6 §1.2).
+  rows_added: { mark: "rows", dot: "bg-[#475569]", text: "text-[#334155]" },
+  evidence_attached: { mark: "paperclip", dot: "bg-[#0D9488]", text: "text-[#0F766E]" },
+  evidence_detached: { mark: "unlink", dot: "bg-[#78716C]", text: "text-[#57534E]" },
+  withdrawn: { mark: "trash", dot: "bg-[#1F2937]", text: "text-[#111827]" },
   other: { mark: "dot", dot: "bg-[#9CA3AF]", text: "text-[#4B5563]" },
 };
 
 /** An event's headline: its kind, or for `other` the action's own label. */
-export function trailKindLabel(event: Pick<RecordTrailEventDTO, "kind" | "action">, t: TrailTranslator): string {
+export function trailKindLabel(
+  event: { kind: TrailEventKind; action: string },
+  t: TrailTranslator,
+  subject: "record" | "fuel_batch" = "record",
+): string {
+  // A batch's steps in the fuel screens' words (`batchKinds`), where they differ
+  // from a record's: its recall is "Geri al", its withdrawal "Geri çek".
+  if (subject === "fuel_batch" && t.has(`batchKinds.${event.kind}`)) return t(`batchKinds.${event.kind}`);
   if (event.kind !== "other") return t(`kinds.${event.kind}`);
   const known = `actions.${event.action}`;
   return t.has(known) ? t(known) : t("kinds.other", { action: event.action });
@@ -81,6 +94,9 @@ export function trailValueKey(field: string, value: string): string | null {
   if (field === "activityType" && value === UNSPECIFIED_ACTIVITY_TYPE) return "dataEntry.notSpecifiedLegacy";
   if (field === "activityType") return `dataEntry.activityTypes.${value}`;
   if (field === "activityUnit") return `units.label.${value}`;
+  // A fuel batch's declarations (INC-2.6 §1.2): the fuel screens' words.
+  if (field === "usage") return `fuelFiles.usages.${value}`;
+  if (field === "fuel") return `fuelFiles.fuels.${value}`;
   if (field === "parameters.cvBasis") return `dataEntry.inputs.cvBasis.${value}`;
   if (field === "parameters.selfGenerationSource") return `dataEntry.inputs.selfGeneration.sources.${value}`;
   if (/^parameters\.equipment\.\d+\.equipmentType$/.test(field)) return `dataEntry.equipmentTypes.${value}`;
@@ -133,8 +149,17 @@ export function formatTrailValue(field: string, value: RecordTrailValue, copy: T
   if (typeof value === "boolean") return t(value ? "yes" : "no");
   if (typeof value === "number") {
     // A year is a label, never grouped.
-    if (field === "reportingYear") return String(value);
+    if (field === "reportingYear" || field === "year") return String(value);
+    // A fuel batch's month (1–12) by its name.
+    const month = field === "month" && Number.isInteger(value) ? PERIOD_VALUES.monthly[value - 1] : undefined;
+    if (month && root?.has(`periods.values.${month}`)) return root(`periods.values.${month}`);
     return numberText(field, value, locale).text;
+  }
+  // A fuel batch's litres: the stored decimal's text, every digit, as the
+  // batch's own figures print it (`formatLitres`), never through a float.
+  if (field === "litres") {
+    const separator = formatNumber(1.5, locale, { minimumFractionDigits: 1 }).replace(/\d/g, "");
+    return formatLitresText(value, (whole) => formatNumber(whole, locale, { maximumFractionDigits: 0 }), separator);
   }
   if (words && field === "periodValue") return words.period(value);
   if (words && field === "category") return words.category(value);
@@ -155,7 +180,7 @@ export function formatTrailChange(
 ): { before: string; after: string } {
   let b = formatTrailValue(field, before, copy);
   let a = formatTrailValue(field, after, copy);
-  if (typeof before === "number" && typeof after === "number" && before !== after && field !== "reportingYear") {
+  if (typeof before === "number" && typeof after === "number" && before !== after && !["reportingYear", "year", "month"].includes(field)) {
     let digits = Math.max(numberText(field, before, copy.locale).digits, numberText(field, after, copy.locale).digits);
     while (a === b && digits < LAST_DIGITS) {
       digits += 1;

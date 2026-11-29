@@ -2,6 +2,7 @@ import { test, expect, type APIRequestContext, type Page } from '@playwright/tes
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import enFuel from '../apps/web/messages/en/fuelFiles.json';
+import enTrail from '../apps/web/messages/en/recordTrail.json';
 import {
   API_BASE,
   APPROVER_EMAIL,
@@ -207,9 +208,49 @@ test('a central reporter\'s batch awaits the owning company\'s super_admin, and 
 
   // ── 5. Approve: expected total unchanged at T0 + X′.
   test.info().annotations.push({ type: 'expected', description: `approval: ${T0 + X2} (no change)` });
+  // The opening's take into review is held, so the decider asks for the
+  // batch's history before it lands (second review of the branch, P2).
+  const reviewRoute = `**/fuel-batches/${batch.id}/review`;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(reviewRoute, async (route) => {
+    await held;
+    await route.continue();
+  });
   const reopened = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/fuel-batches/${batch.id}/review`));
   await row.click();
+  await expect(sheet.getByRole('heading').first()).toContainText(enFuel.batchStatus.submitted);
+
+  // The decider reads the batch's history (INC-2.6 §1.2): every step, the
+  // return's reason and the usage change before → after, then closes it.
+  await page.getByTestId('batch-sheet-history').click();
+  const history = page.getByTestId('fuel-batch-trail');
+  await expect(history.getByRole('heading')).toHaveText(enTrail.batchTitle);
+  const events = history.getByTestId('record-trail-event');
+  await expect(events).toHaveCount(7);
+  // The take into review lands while the history is open: it is read again.
+  release();
   expect((await reopened).status()).toBe(200);
+  await page.unroute(reviewRoute);
+  await expect(events).toHaveCount(8);
+  expect(await events.evaluateAll((els) => els.map((e) => e.getAttribute('data-kind')))).toEqual([
+    'created',
+    'evidence_attached',
+    'submitted',
+    'review_started',
+    'returned',
+    'edited',
+    'resubmitted',
+    'review_started',
+  ]);
+  await expect(events.nth(4)).toContainText(REASON);
+  const usage = events.nth(5).locator('[data-testid="record-trail-change"][data-field="usage"]');
+  await expect(usage).toContainText(enFuel.usages.on_road);
+  await expect(usage).toContainText(enFuel.usages.off_road);
+  await page.keyboard.press('Escape');
+  await expect(history).toBeHidden();
+  await expect(sheet.getByRole('heading').first()).toContainText(enFuel.batchStatus.under_review);
+
   await sheet.getByRole('button', { name: enFuel.batches.approve, exact: true }).click();
   await expect(page.getByText(enFuel.batches.approved)).toBeVisible();
   const approved = await getFuelBatch(request, approver, batch.id);
