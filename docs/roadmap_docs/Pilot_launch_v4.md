@@ -18,7 +18,9 @@ into the planning file and this file stops being updated.
 | `tonyai_INC-2.8_…` (Rev.3) | Fuel bulk ingestion: Shell, Petrol Ofisi and tanker adapters, account mapping, batch review |
 | `tonyai_INC-2.9_…` (Rev.3) | Bulk framework, evidence reading rules, review-queue evidence assistant (fuel only at go-live) |
 
-The five documents are the owner's originals (Turkish), tracked in the repository since `204618d4`.
+The five documents are the owner's originals (Turkish), tracked in the repository since `204618d4`. The go-live
+readiness review Rev.3 (`TONYAI_GoLive_Readiness_Review.md`, English) that fixed them is tracked from 11-30; its audit
+against the repository is under the planning file's Open questions (2026-11-30).
 
 ## 2. Where the code stands (measured 2026-11-24, `main` at `3ff43127`)
 
@@ -202,5 +204,6 @@ moves INC-2.8 §7's "before every release" gate to QA. A difference QA finds com
 2026-11-29): OpenSpec `calc-engine-v2-1-conformance`, branch `feat/calc-engine-v2-1-conformance`, one PR on the
 owner's word: #374. It brings the two gas errata, the sum rule back (BUG-17's vector 129.60 t, so the handover note's WP2
 row is corrected), a company's own gas composition for leakage, the 422 for a mobile record without its mode, four
-decimals on a record's figure and six fire suppression evidence documents. After the deploy the owner loads the two
-errata in order and runs `draft-reprice`; QA retests GV-1 to GV-9, the 129.60 t vector and one company's composition.
+decimals on a record's figure and six fire suppression evidence documents. Merged 11-29 (`fd875796`, QA `ci110-1`); the two
+errata were loaded in order and `draft-reprice` applied on hosted QA the same evening; the owner's retest passed 11-30,
+and the package awaits the QA team's approval without holding the plan.
