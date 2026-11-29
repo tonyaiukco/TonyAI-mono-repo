@@ -18,7 +18,9 @@ into the planning file and this file stops being updated.
 | `tonyai_INC-2.8_…` (Rev.3) | Fuel bulk ingestion: Shell, Petrol Ofisi and tanker adapters, account mapping, batch review |
 | `tonyai_INC-2.9_…` (Rev.3) | Bulk framework, evidence reading rules, review-queue evidence assistant (fuel only at go-live) |
 
-The five documents are the owner's originals (Turkish), tracked in the repository since `204618d4`.
+The five documents are the owner's originals (Turkish), tracked in the repository since `204618d4`. The go-live
+readiness review Rev.3 (`TONYAI_GoLive_Readiness_Review.md`, English) that fixed them is tracked from 11-30; its audit
+against the repository is under the planning file's Open questions (2026-11-30).
 
 ## 2. Where the code stands (measured 2026-11-24, `main` at `3ff43127`)
 
