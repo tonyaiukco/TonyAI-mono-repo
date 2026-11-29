@@ -996,7 +996,11 @@ export class ActivityRecordsService {
     if (!user.accessibleSubsidiaryIds.includes(subsidiaryId)) return null;
     if (locationId) {
       const site = await client.location.findUnique({ where: { id: locationId }, select: { subsidiaryId: true, geographyCode: true } });
-      return site && site.subsidiaryId === subsidiaryId ? site.geographyCode : null;
+      // A site that is not the named company's answers as the record path
+      // answers it, the plain 404 — never a 400 about the type first (review of
+      // 75f16994) — and its geography is never read for the record.
+      if (!site || site.subsidiaryId !== subsidiaryId) throw new ResourceNotFoundError('location_not_found');
+      return site.geographyCode;
     }
     const company = await client.subsidiary.findUnique({ where: { id: subsidiaryId }, select: { geographyCode: true } });
     return company?.geographyCode ?? null;

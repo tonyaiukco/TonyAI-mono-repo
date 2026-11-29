@@ -5,7 +5,6 @@ import {
   NETWORK_GAS_METHANE_SHARE_INPUT,
   type ActivityCalculationSnapshot,
 } from '@tonyai/shared-types';
-import { NUMBER_TOLERANCE } from './snapshot-staleness';
 
 type Raw = Pick<Prisma.TransactionClient, '$executeRaw'>;
 
@@ -31,7 +30,6 @@ export async function lockNetworkGasComposition(
   }
 }
 
-const close = (a: number, b: number) => a === b || Math.abs(a - b) <= NUMBER_TOLERANCE * Math.max(Math.abs(a), Math.abs(b));
 
 /**
  * Whether a recomputed leakage figure was priced with the composition the
@@ -57,5 +55,8 @@ export async function compositionStillCurrent(
     select: { densityKgPerSm3: true, methaneShare: true },
   });
   if (!row) return density.origin === 'default' && share.origin === 'default';
-  return density.origin === 'company_profile' && close(density.value, row.densityKgPerSm3) && close(share.value, row.methaneShare);
+  // Exactly: both values are the stored doubles, and the snapshot's basis text
+  // names them, so any change — however small — is a different figure
+  // (review of 75f16994).
+  return density.origin === 'company_profile' && density.value === row.densityKgPerSm3 && share.value === row.methaneShare;
 }

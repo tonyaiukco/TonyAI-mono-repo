@@ -2400,6 +2400,13 @@ export interface CalculationInput {
    * release's default; the API refuses a company the caller cannot reach.
    */
   subsidiaryId?: string | null;
+  /**
+   * The organisation `subsidiaryId` was established in, set by the server (the
+   * preview's caller, the record's company), never by a client: the composition
+   * is read in it, so a company moved meanwhile reads nothing of another
+   * organisation. Without it no composition is read.
+   */
+  organisationId?: string | null;
 }
 
 /**

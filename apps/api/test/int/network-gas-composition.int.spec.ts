@@ -137,7 +137,7 @@ describe('a company\'s network gas composition (calc-engine-v2-1-conformance)', 
     const engine = new CalculationsService(runtime, INT_FACTOR_POLICY);
     const price = () => engine.compute({
       category: 'Fugitive Gas', geographyCode: 'TR', reportingYear: 2024, value: 100, unit: 'standard_cubic_metres',
-      subsidiaryId: tenant.subsidiaryId,
+      subsidiaryId: tenant.subsidiaryId, organisationId: tenant.organisationId,
     } as never);
     const current = (snapshot: unknown) =>
       runtime.$transaction((tx) => compositionStillCurrent(tx, tenant.subsidiaryId, 2024, snapshot as never));

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { BadRequestException, UnprocessableEntityException } from '@nestjs/common';
-import { ActivityTypeRequiredError, CalculationInputError, FactorLibraryConflictError, NoEmissionFactorError } from './errors';
+import { CalculationInputError, FactorLibraryConflictError, NoEmissionFactorError } from './errors';
 import type { EmissionFactor, FactorRelease, UnitConversion } from '@tonyai/db';
 import {
   ACTIVITY_UNITS,
@@ -2702,7 +2702,7 @@ describe('CalculationsService.compute — an Electricity self-generation block (
 // calc-engine-v2-1-conformance, task 3.4 (specification v2.1 §2.4; design
 // decision 3): gas-network leakage priced with the company's composition.
 describe('CalculationsService.compute — gas-network leakage by company (specification v2.1 §2.4)', () => {
-  let prisma: FactorPrismaMock & { networkGasComposition: { findUnique: ReturnType<typeof vi.fn> } };
+  let prisma: FactorPrismaMock & { networkGasComposition: { findFirst: ReturnType<typeof vi.fn> } };
   let engine: CalculationsService;
   const release = makeRelease({ id: 'release-leakage-fixture', status: 'authoritative', edition: 'LEAKAGE FIXTURE' });
   const DEFAULT_FACTOR = (273 / 288) * 0.7409 * 0.92 * 29.8;
@@ -2712,15 +2712,16 @@ describe('CalculationsService.compute — gas-network leakage by company (specif
   });
   const composition = new Map<string, { densityKgPerSm3: number; methaneShare: number }>();
   const leakage = (over: Record<string, unknown> = {}) =>
-    ({ category: 'Fugitive Gas', geographyCode: 'TR', reportingYear: 2025, value: 100, unit: 'standard_cubic_metres', subsidiaryId: 'company-a', ...over }) as never;
+    ({ category: 'Fugitive Gas', geographyCode: 'TR', reportingYear: 2025, value: 100, unit: 'standard_cubic_metres', subsidiaryId: 'company-a', organisationId: 'org-a', ...over }) as never;
 
   beforeEach(() => {
     composition.clear();
     prisma = Object.assign(createFactorPrismaMock(), {
       networkGasComposition: {
-        findUnique: vi.fn(async (args: { where: { subsidiaryId_reportingYear: { subsidiaryId: string; reportingYear: number } } }) => {
-          const { subsidiaryId, reportingYear } = args.where.subsidiaryId_reportingYear;
-          const row = composition.get(`${subsidiaryId}|${reportingYear}`);
+        // Every company here is org-a's: a read in another organisation finds nothing.
+        findFirst: vi.fn(async (args: { where: { subsidiaryId: string; reportingYear: number; organisationId: string } }) => {
+          const { subsidiaryId, reportingYear, organisationId } = args.where;
+          const row = organisationId === 'org-a' ? composition.get(`${subsidiaryId}|${reportingYear}`) : undefined;
           return row ? { subsidiaryId, reportingYear, ...row } : null;
         }),
       },
@@ -2738,7 +2739,7 @@ describe('CalculationsService.compute — gas-network leakage by company (specif
     const result = await engine.compute(leakage());
     await expect(`${JSON.stringify(result, null, 2)}\n`).toMatchFileSnapshot('./leakage-without-composition.snapshot.json');
     // The company's values are not even read without the defaults.
-    expect(prisma.networkGasComposition.findUnique).not.toHaveBeenCalled();
+    expect(prisma.networkGasComposition.findFirst).not.toHaveBeenCalled();
   });
 
   describe('with the release\'s default composition', () => {
@@ -2776,14 +2777,19 @@ describe('CalculationsService.compute — gas-network leakage by company (specif
         { name: NETWORK_GAS_DENSITY_INPUT, value: 0.75, origin: 'company_profile' },
         { name: NETWORK_GAS_METHANE_SHARE_INPUT, value: 0.96, origin: 'company_profile' },
       ]);
-      expect(prisma.networkGasComposition.findUnique).toHaveBeenCalledWith(expect.objectContaining({
-        where: { subsidiaryId_reportingYear: { subsidiaryId: 'company-a', reportingYear: 2025 } },
+      expect(prisma.networkGasComposition.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+        where: { subsidiaryId: 'company-a', reportingYear: 2025, organisationId: 'org-a' },
       }));
     });
 
     it('prices a year the company holds no composition for, and another company, at the default', async () => {
       composition.set('company-a|2025', { densityKgPerSm3: 0.75, methaneShare: 0.96 });
-      for (const input of [leakage({ reportingYear: 2024 }), leakage({ subsidiaryId: 'company-b' }), leakage({ subsidiaryId: undefined })]) {
+      // Another year, another company, no company, and the company read in an
+      // organisation it has left, or with none (review of 75f16994).
+      for (const input of [
+        leakage({ reportingYear: 2024 }), leakage({ subsidiaryId: 'company-b' }), leakage({ subsidiaryId: undefined }),
+        leakage({ organisationId: 'org-b' }), leakage({ organisationId: undefined }),
+      ]) {
         const result = (await engine.compute(input)) as CalculationResultV3;
         expect(result.kgCo2e).toBeCloseTo(1925.457094, 5);
         expect(result.parameters.map((p) => p.origin)).toEqual(['default', 'default']);
@@ -2801,7 +2807,7 @@ describe('CalculationsService.compute — gas-network leakage by company (specif
         engine.compute(leakage({ parameters })).then(() => null, (e: { code?: string }) => e.code);
       expect(await code({ networkGasDensityKgPerSm3: 0.75 })).toBe('parameters_not_applicable');
       expect(await code({ volumeCorrectionFactor: 1 })).toBe('parameters_not_applicable');
-      expect(prisma.networkGasComposition.findUnique).not.toHaveBeenCalled();
+      expect(prisma.networkGasComposition.findFirst).not.toHaveBeenCalled();
     });
 
     it('refuses a release holding one default without the other as a library defect', async () => {
@@ -2880,18 +2886,4 @@ describe('CalculationsService.compute — the reference vectors of specification
   });
 });
 
-// Review of 3547cd7e: a preview and a record answer an untyped Türkiye mobile record alike.
-describe('CalculationsService.compute — a Türkiye mobile record without its vehicle mode', () => {
-  it('answers 422 activity_type_required before any lookup, and only in Türkiye', async () => {
-    const prisma = createFactorPrismaMock();
-    const engine = new CalculationsService(prisma as unknown as PrismaService, ALLOW_PLACEHOLDERS);
-    const mobile = (geographyCode: string) =>
-      engine.compute({ category: 'Mobile Combustion', geographyCode, reportingYear: 2025, value: 100, unit: 'litres' } as never)
-        .then(() => null, (e: unknown) => e);
-    const tr = await mobile('TR');
-    expect(tr).toBeInstanceOf(ActivityTypeRequiredError);
-    expect((tr as ActivityTypeRequiredError).getStatus()).toBe(422);
-    expect(prisma.emissionFactor.findMany).not.toHaveBeenCalled();
-    expect(await mobile('UK')).not.toBeInstanceOf(ActivityTypeRequiredError);
-  });
-});
+

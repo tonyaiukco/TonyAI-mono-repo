@@ -60,8 +60,15 @@ function build() {
     $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) => work(prisma)),
     // lockCompanyInOrganisation's FOR KEY SHARE read: the company and its organisation.
     $queryRaw: vi.fn(async (_strings: unknown, ...values: unknown[]) => [{ id: values[0] as string, organisationId: orgOf(values[0] as string) }]),
-    // The composition's advisory lock.
+    // The organisation's admin lock and the composition's advisory lock.
     $executeRaw: vi.fn(async (..._args: unknown[]) => 1),
+    // lockAndReadActor's re-read of the actor: the super_admin as it stands now.
+    profile: {
+      findUnique: vi.fn(async () => ({
+        role: 'super_admin', organisationId: 'org-1', disabledAt: null, organisation: { offboardedAt: null },
+        subsidiaryAccess: [{ subsidiaryId: 'sub-1' }, { subsidiaryId: 'sub-2' }],
+      })),
+    },
   };
   const audit = { record: vi.fn(async () => undefined) };
   const calculations = {
@@ -103,7 +110,9 @@ describe('NetworkGasCompositionsService — who writes', () => {
     expect(audit.record).toHaveBeenCalledTimes(1);
     // The company is locked in the organisation, and the year on its advisory key, before the row is read.
     expect(String(prisma.$queryRaw.mock.calls[0][0])).toContain('FOR KEY SHARE');
-    expect(String(prisma.$executeRaw.mock.calls[0][0])).toContain('pg_advisory_xact_lock(');
+    expect(prisma.$executeRaw.mock.calls.map((c) => String(c[0]))).toEqual(
+      expect.arrayContaining([expect.stringContaining('pg_advisory_xact_lock(')]),
+    );
     expect(audit.record).toHaveBeenCalledWith(user, {
       action: 'create', entity: 'network_gas_composition', entityId: 'composition-new',
       diff: { subsidiaryId: 'sub-1', reportingYear: 2025, before: null, after: VALUES },
@@ -221,5 +230,23 @@ describe('NetworkGasCompositionsService — a company that moved organisation', 
     prisma.$queryRaw.mockResolvedValueOnce([{ id: 'sub-1', organisationId: 'org-2' }]);
     await expect(service.put(makeSuperAdmin(), 'sub-1', 2025, VALUES)).rejects.toBeInstanceOf(ResourceNotFoundError);
     expect(store.size).toBe(0);
+  });
+});
+
+// Review of 75f16994: a role or grant withdrawn while the request waited.
+describe('NetworkGasCompositionsService — the actor as it stands at the write', () => {
+  it.each([
+    ['a role withdrawn', { role: 'standard_user', subsidiaryAccess: [{ subsidiaryId: 'sub-1' }] }, ForbiddenException],
+    ['the company\'s grant withdrawn', { role: 'super_admin', subsidiaryAccess: [{ subsidiaryId: 'sub-2' }] }, ResourceNotFoundError],
+  ] as const)('refuses a write after %s, and writes nothing', async (_case, now, refusal) => {
+    const { service, prisma, store, audit } = build();
+    prisma.profile.findUnique.mockResolvedValue({
+      organisationId: 'org-1', disabledAt: null, organisation: { offboardedAt: null }, ...now,
+    } as never);
+    await expect(service.put(makeSuperAdmin(), 'sub-1', 2025, VALUES)).rejects.toBeInstanceOf(refusal);
+    store.set('sub-1|2025', ROW());
+    await expect(service.remove(makeSuperAdmin(), 'sub-1', 2025)).rejects.toBeInstanceOf(refusal);
+    expect(store.get('sub-1|2025')).toMatchObject(VALUES);
+    expect(audit.record).not.toHaveBeenCalled();
   });
 });

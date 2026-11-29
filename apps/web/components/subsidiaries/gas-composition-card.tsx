@@ -53,6 +53,13 @@ export function GasCompositionCard({ subsidiaryId, role }: { subsidiaryId: strin
     if (canRead) void load();
   }, [canRead, load]);
 
+  // A value opened in one language is never read back in another: "0.75"
+  // opened in English and saved after a switch to Turkish would not be 0.75,
+  // and "1.234" would be 1,234 (review of 75f16994). The edit is closed.
+  useEffect(() => {
+    setEditing(null);
+  }, [locale]);
+
   if (!canRead) return null;
 
   const number = (n: number) => formatNumber(n, locale, { maximumSignificantDigits: 15 });

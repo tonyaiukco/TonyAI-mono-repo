@@ -704,8 +704,9 @@ describe('ActivityRecordsService — create stores the calc snapshot', () => {
         unit: 'kWh',
         reportingPeriod: 'annual',
         parameters: null,
-        // Its gas composition prices TR leakage (calc-engine-v2-1-conformance).
+        // Its gas composition prices TR leakage (calc-engine-v2-1-conformance), read in its organisation.
         subsidiaryId: 'sub-1',
+        organisationId: expect.any(String),
       },
       // A create always chooses its unit, so the category/unit map applies.
       { enforceCategoryUnit: true },
@@ -5502,6 +5503,7 @@ describe('ActivityRecordsService — K11: submit and approve recompute the figur
         reportingPeriod: expect.any(String),
         parameters: null,
         subsidiaryId: expect.any(String),
+        organisationId: expect.any(String),
       },
       { enforceCategoryUnit: false },
     );
@@ -5926,6 +5928,9 @@ describe('ActivityRecordsService — a typed category’s record names its type 
       prisma.location.findUnique.mockResolvedValue({ id: 'site-foreign', subsidiaryId: 'another-company', geographyCode: 'TR' });
       const refused = await service.create(standardUser(), siteDto('site-foreign')).then(() => null, (e: unknown) => e);
       expect(refused).not.toBeInstanceOf(ActivityTypeRequiredError);
+      // The plain 404 the record path gives it, before any word on the type (review of 75f16994).
+      expect(refused).toBeInstanceOf(ResourceNotFoundError);
+      expect((refused as ResourceNotFoundError).code).toBe('location_not_found');
     });
   });
 

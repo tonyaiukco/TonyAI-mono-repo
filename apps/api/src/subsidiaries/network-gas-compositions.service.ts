@@ -14,6 +14,7 @@ import { ResourceNotFoundError } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
 import { lockNetworkGasComposition } from '../calculations/network-gas-lock';
 import { lockCompanyInOrganisation } from '../central-reporting/record-entities';
+import { lockAndReadActor } from '../auth/access-admin.service';
 
 /**
  * A company's network gas composition per reporting year
@@ -43,8 +44,11 @@ export class NetworkGasCompositionsService {
       throw new ForbiddenException('Your role may not read gas compositions');
     }
     const subsidiary = await this.subsidiaryInScope(user, subsidiaryId);
+    // The organisation in the query that returns the values, not only in the
+    // company's read before it: a company moved meanwhile returns nothing of
+    // the other organisation (review of 75f16994).
     const rows = await this.prisma.networkGasComposition.findMany({
-      where: { subsidiaryId },
+      where: { subsidiaryId, organisationId: subsidiary.organisationId },
       orderBy: { reportingYear: 'desc' },
     });
     const years = [...new Set([...selectableReportingYears(), ...rows.map((r) => r.reportingYear)])].sort((a, b) => b - a);
@@ -148,8 +152,16 @@ export class NetworkGasCompositionsService {
     }
   }
 
-  /** The company, locked FOR KEY SHARE in the caller's organisation, or answered as unknown. */
+  /**
+   * The actor as it stands now, under the organisation's administrative lock
+   * (`lockAndReadActor`): a role or grant withdrawn while the request waited
+   * no longer writes (review of 75f16994). Then the company, locked FOR KEY
+   * SHARE in the organisation — a move waits — or answered as unknown.
+   */
   private async lockCompany(tx: Prisma.TransactionClient, user: RequestUser, subsidiaryId: string): Promise<void> {
+    if (!user.organisationId) throw new ResourceNotFoundError('subsidiary_not_found');
+    const actor = await lockAndReadActor(tx, user, user.organisationId, 'network_gas_composition.write');
+    if (actor.scope !== null && !actor.scope.has(subsidiaryId)) throw new ResourceNotFoundError('subsidiary_not_found');
     if (!(await lockCompanyInOrganisation(tx, subsidiaryId, user.organisationId))) {
       throw new ResourceNotFoundError('subsidiary_not_found');
     }

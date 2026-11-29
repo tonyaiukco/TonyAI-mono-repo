@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { RequestUser } from '../auth/auth.types';
 import { ResourceNotFoundError } from '../common/api-error';
+import { ActivityTypeRequiredError } from './errors';
 import { CategoryNotGrantedError } from '../activity-records/record-scope';
 import { makeStandardUser } from '../../test/helpers';
 import { CalculationsController } from './calculations.controller';
@@ -53,5 +54,31 @@ describe('CalculationsController.preview — a standard user\'s categories', () 
     const electricity = { ...leakage(OWN.toUpperCase()), category: 'Electricity', unit: 'kWh' } as CalculationInputDto;
     await controller.preview(entry, electricity);
     expect(compute).toHaveBeenCalledWith(expect.objectContaining({ subsidiaryId: OWN }));
+  });
+});
+
+// Review of 75f16994: the 422 for an untyped Türkiye mobile record is the
+// preview's, so a pre-LP3-03 draft may still be edited untyped.
+describe('CalculationsController.preview — a Türkiye mobile record without its vehicle mode', () => {
+  const mobile = (geographyCode: string) =>
+    ({ category: 'Mobile Combustion', geographyCode, reportingYear: 2025, value: 100, unit: 'litres' }) as CalculationInputDto;
+  it('answers 422 activity_type_required before pricing, and only in Türkiye', async () => {
+    const compute = vi.fn(async () => ({ kgCo2e: 1 }));
+    const controller = new CalculationsController({ compute } as unknown as CalculationsService);
+    const user = { accessibleSubsidiaryIds: [] } as unknown as RequestUser;
+    const refused = (() => { try { controller.preview(user, mobile('TR')); return null; } catch (e) { return e; } })();
+    expect(refused).toBeInstanceOf(ActivityTypeRequiredError);
+    expect((refused as ActivityTypeRequiredError).getStatus()).toBe(422);
+    expect(compute).not.toHaveBeenCalled();
+    await controller.preview(user, mobile('UK'));
+    expect(compute).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes the caller\'s organisation with a named company, never one a client sent', async () => {
+    const compute = vi.fn(async () => ({ kgCo2e: 1 }));
+    const controller = new CalculationsController({ compute } as unknown as CalculationsService);
+    const user = { accessibleSubsidiaryIds: ['own-company'], organisationId: 'org-1', role: 'masterkey' } as unknown as RequestUser;
+    await controller.preview(user, { ...mobile('UK'), category: 'Electricity', unit: 'kWh', subsidiaryId: 'own-company' } as CalculationInputDto);
+    expect(compute).toHaveBeenCalledWith(expect.objectContaining({ subsidiaryId: 'own-company', organisationId: 'org-1' }));
   });
 });

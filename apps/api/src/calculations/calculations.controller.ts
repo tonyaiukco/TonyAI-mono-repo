@@ -9,6 +9,8 @@ import type {
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/auth.types';
 import { ResourceNotFoundError } from '../common/api-error';
+import { recordActivityTypesFor, usesTrCalculationRules } from '@tonyai/shared-types';
+import { ActivityTypeRequiredError } from './errors';
 import { assertCategoryGranted } from '../activity-records/record-scope';
 import { CalculationsService } from './calculations.service';
 import { CalculationInputDto } from './dto/calculation-input.dto';
@@ -32,13 +34,21 @@ export class CalculationsController {
   // company, as it saves (review of 3547cd7e): the company's gas composition
   // is the provenance of its own records, never of a category it cannot enter.
   preview(@CurrentUser() user: RequestUser, @Body() dto: CalculationInputDto): Promise<ActivityCalculationSnapshot> {
+    // Specification v2.1 §2.3: a preview is of a record to be saved, and a new
+    // Türkiye mobile record names its mode — 422, as the save answers, never
+    // `no_factor`. Asked here, not in the engine: a pre-LP3-03 draft may still
+    // be edited untyped in its own category (review of 75f16994).
+    if (dto.category === 'Mobile Combustion' && !dto.activityType && usesTrCalculationRules(dto.geographyCode)) {
+      const types = recordActivityTypesFor(dto.category).map((t) => t.value);
+      throw new ActivityTypeRequiredError(`A ${dto.category} record must name its activity type. Accepted: ${types.join(', ')}.`);
+    }
     if (dto.subsidiaryId) {
       const subsidiaryId = dto.subsidiaryId.toLowerCase();
       if (!user.accessibleSubsidiaryIds.includes(subsidiaryId)) {
         throw new ResourceNotFoundError('subsidiary_not_found');
       }
       assertCategoryGranted(user, subsidiaryId, dto.category);
-      return this.service.compute({ ...dto, subsidiaryId });
+      return this.service.compute({ ...dto, subsidiaryId, organisationId: user.organisationId ?? null });
     }
     return this.service.compute(dto);
   }

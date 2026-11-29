@@ -3,7 +3,7 @@ import {
   CalculationInputError,
   FactorLibraryConflictError,
   NoEmissionFactorError,
-  type CoverageRefusalCode, ActivityTypeRequiredError } from './errors';
+  type CoverageRefusalCode } from './errors';
 import type { EmissionFactor, FactorRelease, UnitConversion } from '@tonyai/db';
 import {
   CALCULATION_GAS,
@@ -399,16 +399,6 @@ export class CalculationsService {
       );
     }
 
-    // Specification v2.1 §2.3: the vehicle mode chooses a Türkiye mobile
-    // record's chain, so without it the record cannot be processed — 422, the
-    // record path's own answer, never a factor library gap (`no_factor`) a
-    // preview would otherwise report (review of 3547cd7e).
-    if (input.category === 'Mobile Combustion' && recordType === null && usesTrCalculationRules(input.geographyCode)) {
-      const types = recordActivityTypesFor(input.category).map((t) => t.value);
-      throw new ActivityTypeRequiredError(
-        `A ${input.category} record must name its activity type. Accepted: ${types.join(', ')}.`,
-      );
-    }
     // The vocabulary spelling (`kWh`, not `kwh`): path resolution classifies a
     // unit by exact match.
     const unit = storedUnit(input.unit);
@@ -719,11 +709,16 @@ export class CalculationsService {
     return defaults;
   }
 
-  /** The record's company's own network gas composition for its year, or none. */
+  /**
+   * The record's company's own network gas composition for its year, or none —
+   * read in the organisation the caller established, never by the company's id
+   * alone: a company moved to another organisation meanwhile reads as having
+   * none for the earlier one (review of 75f16994). No organisation, no read.
+   */
   private async companyGasComposition(input: CalculationInput): Promise<CompanyGasComposition | null> {
-    if (!input.subsidiaryId) return null;
-    return this.prisma.networkGasComposition.findUnique({
-      where: { subsidiaryId_reportingYear: { subsidiaryId: input.subsidiaryId, reportingYear: input.reportingYear } },
+    if (!input.subsidiaryId || !input.organisationId) return null;
+    return this.prisma.networkGasComposition.findFirst({
+      where: { subsidiaryId: input.subsidiaryId, reportingYear: input.reportingYear, organisationId: input.organisationId },
       select: { densityKgPerSm3: true, methaneShare: true },
     });
   }
