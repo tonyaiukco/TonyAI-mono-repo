@@ -97,6 +97,33 @@ test('a new line starts on grams; 6000 g previews and saves as 6 kg', async ({ p
   }
 });
 
+// Specification v2.1 §2.5 A (GV-9's rule): a refill is added whole to the
+// capacity estimate. 6 kg × 10% + 1 kg = 1.6 kg × 10 kgCO2e/kg = 16 kgCO2e.
+test('a refilled extinguisher previews and saves its estimate plus its refill', async ({ page, request }) => {
+  await startFire(page, en.activityTypes.CO2);
+  await page.getByLabel(`${fire.capacity} (g)`).fill('6000');
+  await page.getByLabel(`${fire.refill} (g)`).fill('1000');
+  await expect(page.getByTestId('equipment-total')).toHaveValue('6');
+  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.016');
+
+  await page.getByRole('button', { name: en.saveDraft }).click();
+  await expect(page.getByText(en.draftSaved)).toBeVisible();
+  const token = await getAccessToken(request, ENTRY_EMAIL);
+  let id: string | null = null;
+  try {
+    id = await findRecordId(request, token, { subsidiaryId: SUB.logistics, ...QUERY });
+    const record = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) })).json();
+    expect(record.parameters).toEqual({
+      equipment: [{ equipmentType: 'fire_extinguisher', capacityKg: 6, refillKg: 1, leakRateChoice: 'default' }],
+    });
+    expect(record.calculation.kgCo2e).toBeCloseTo(16, 9);
+    expect(record.calculation.refrigerantTerms[0]).not.toHaveProperty('pricedBy');
+  } finally {
+    if (id) await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) });
+    else await deleteSaved(request).catch(() => {});
+  }
+});
+
 test('a unit change clears its line and leaves the other line alone', async ({ page }) => {
   await startFire(page, en.activityTypes.CO2);
   await page.getByLabel(`${fire.capacity} (g)`).fill('6000');

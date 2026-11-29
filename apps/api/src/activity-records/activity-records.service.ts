@@ -63,6 +63,7 @@ import {
   electricitySupplierIssues,
   recordParameterShape,
   recordActivityTypesFor,
+  usesTrCalculationRules,
   REPORTING_PERIODS,
   recordParty,
 } from '@tonyai/shared-types';
@@ -78,7 +79,7 @@ import {
 import { CalculationsService } from '../calculations/calculations.service';
 import { storedUnit } from '../calculations/storable-unit';
 import { compareSnapshots } from '../calculations/snapshot-staleness';
-import { CalculationInputError } from '../calculations/errors';
+import { ActivityTypeRequiredError, CalculationInputError } from '../calculations/errors';
 import type { RequestUser } from '../auth/auth.types';
 import { AuditService } from '../audit/audit.service';
 import { EvidenceService } from '../evidence/evidence.service';
@@ -141,9 +142,16 @@ export { periodOrdinal } from './activity-record-calculation';
  * in its own category, and — with no exemption — at submit and approve
  * (decision C8, LP4-02 B2).
  */
-function assertActivityTypeNamed(category: string, activityType: string | null): void {
+function assertActivityTypeNamed(category: string, activityType: string | null, geographyCode: string | null = null): void {
   const types = recordActivityTypesFor(category);
   if (types.length > 0 && activityType === null) {
+    // Specification v2.1 §2.3: a Türkiye mobile record without its vehicle
+    // mode is 422 (design decision 8); the code and the sentence are the same.
+    if (category === 'Mobile Combustion' && geographyCode !== null && usesTrCalculationRules(geographyCode)) {
+      throw new ActivityTypeRequiredError(
+        `A ${category} record must name its activity type. Accepted: ${types.map((t) => t.value).join(', ')}.`,
+      );
+    }
     throw new CalculationInputError(
       'activity_type_required',
       `A ${category} record must name its activity type. Accepted: ${types.map((t) => t.value).join(', ')}.`,
@@ -949,6 +957,31 @@ export class ActivityRecordsService {
    * Public rather than private because that IS the point of the extraction —
    * `create` is the only caller today, and the next one is outside this class.
    */
+  /**
+   * The geography of an untyped Mobile Combustion record, the one case whose
+   * refusal depends on it (specification v2.1 §2.3: 422 in Türkiye); null for
+   * anything else, and for a company or site the caller cannot reach, so the
+   * status never says where another tenant's company is. The record path's
+   * own tenant checks still answer such a company with its 404.
+   */
+  private async untypedGeography(
+    client: Pick<Prisma.TransactionClient, 'subsidiary' | 'location'>,
+    user: RequestUser,
+    category: string,
+    activityType: string | null,
+    subsidiaryId: string,
+    locationId: string | null | undefined,
+  ): Promise<string | null> {
+    if (category !== 'Mobile Combustion' || activityType !== null) return null;
+    if (!user.accessibleSubsidiaryIds.includes(subsidiaryId)) return null;
+    if (locationId) {
+      const site = await client.location.findUnique({ where: { id: locationId }, select: { subsidiaryId: true, geographyCode: true } });
+      return site && site.subsidiaryId === subsidiaryId ? site.geographyCode : null;
+    }
+    const company = await client.subsidiary.findUnique({ where: { id: subsidiaryId }, select: { geographyCode: true } });
+    return company?.geographyCode ?? null;
+  }
+
   async previewCreate(
     user: RequestUser,
     dto: CreateActivityRecordDto,
@@ -1016,7 +1049,7 @@ export class ActivityRecordsService {
     // A NEW record in a typed category names its fuel or gas (LP3-03). Records
     // written before LP3-03 stay untyped; no new one joins them.
     const activityType = dto.activityType ?? null;
-    assertActivityTypeNamed(dto.category, activityType);
+    assertActivityTypeNamed(dto.category, activityType, await this.untypedGeography(this.prisma, user, dto.category, activityType, dto.subsidiaryId, dto.locationId));
     assertRecordParameters(dto.category, dto.parameters);
     assertElectricitySupplier(dto.category, dto.input);
     // The reads below answer about the company — its period, its slot, its
@@ -1311,7 +1344,7 @@ export class ActivityRecordsService {
     const storedType = existing.activityType ?? null;
     const activityType = dto.activityType !== undefined ? dto.activityType : storedType;
     if (!(storedType === null && activityType === null && category === existing.category)) {
-      assertActivityTypeNamed(category, activityType);
+      assertActivityTypeNamed(category, activityType, await this.untypedGeography(this.prisma, user, category, activityType, existing.subsidiaryId, locationId));
     }
     // Refused rather than cleared when a record moves category: the user clears
     // them by sending null, as with the activity type above.
@@ -1748,7 +1781,8 @@ export class ActivityRecordsService {
     // fuel or gas. A pre-LP3-03 record may be edited untyped, and a direct
     // writer may insert one; neither is submitted so. Before K11, so the
     // answer names the remedy — choose the type — not "save again".
-    assertActivityTypeNamed(record.category, record.activityType ?? null);
+    assertActivityTypeNamed(record.category, record.activityType ?? null,
+      await this.untypedGeography(tx, user, record.category, record.activityType ?? null, record.subsidiaryId, record.locationId));
     // K11: the figure the anomaly gate reads, and the one this submit hands
     // to review, is the one the engine gives now — or nothing moves.
     this.assertFresh('submit', seen, record, recomputed);
@@ -1978,7 +2012,8 @@ export class ActivityRecordsService {
     }
     // C8, as at submit: an untyped record of a typed category — one
     // submitted before the rule — is returned to its author to name its type.
-    assertActivityTypeNamed(record.category, record.activityType ?? null);
+    assertActivityTypeNamed(record.category, record.activityType ?? null,
+      await this.untypedGeography(tx, user, record.category, record.activityType ?? null, record.subsidiaryId, record.locationId));
     // K11: a factor release published or withdrawn since the submit, or a
     // figure rewritten outside the API, is refused here — the reviewer
     // returns the record and its author saves it again (L4).

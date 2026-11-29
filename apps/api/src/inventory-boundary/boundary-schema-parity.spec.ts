@@ -61,12 +61,12 @@ describe('the inventory boundary schema and shared-types agree', () => {
     expect(block).toMatch(/ELSE "activity_type" IS NULL\s+END/);
   });
 
-  it('on Fire Suppression: a Scope 1 typed category with its four activity types (UAT round 4, BUG-12)', () => {
+  it('on Fire Suppression: a Scope 1 typed category with its five activity types (UAT round 4, BUG-12; specification v2.1)', () => {
     expect(SCOPE_1_2).toContain('Fire Suppression');
     const block = sql.slice(definitionOf('inventory_sources_mapping_check'));
     const fire = /WHEN 'Fire Suppression' THEN "activity_type" IS NOT NULL\s+AND "activity_type" IN \(([^)]*)\)/.exec(block);
     expect(fire).not.toBeNull();
-    expect([...fire![1].matchAll(/'([^']*)'/g)].map((m) => m[1])).toEqual(['CO2', 'HFC-227ea', 'SF6', 'dry_powder_or_foam']);
+    expect([...fire![1].matchAll(/'([^']*)'/g)].map((m) => m[1])).toEqual(['CO2', 'HFC-227ea', 'FK-5-1-12', 'SF6', 'dry_powder_or_foam']);
     expect(INVENTORY_CATEGORIES).toContain('Fire Suppression');
   });
 

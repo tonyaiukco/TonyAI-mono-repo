@@ -1219,6 +1219,8 @@ function DataEntryPageInner() {
           unit: activityUnit,
           reportingPeriod,
           parameters: recordParameters,
+          // Its gas composition prices TR leakage (calc-engine-v2-1-conformance).
+          subsidiaryId: selectedSubsidiary.id,
         });
         if (!active) return;
         setPreview(result);

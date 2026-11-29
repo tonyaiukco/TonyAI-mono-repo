@@ -464,6 +464,8 @@ export async function pricedCalculation(
       reportingYear: row.reportingYear,
       value: row.activityValue,
       unit: row.activityUnit,
+      // As the record path prices it: its company's gas composition (calc-engine-v2-1-conformance).
+      subsidiaryId: row.subsidiaryId,
     },
     { enforceCategoryUnit: false },
   );

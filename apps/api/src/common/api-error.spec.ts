@@ -681,3 +681,18 @@ describe('failureCode', () => {
     ).toBeNull();
   });
 });
+
+// calc-engine-v2-1-conformance (specification v2.1 §2.3): a Türkiye mobile
+// record without its vehicle mode keeps its code on a 422; any other code
+// thrown at a status not its own still loses it.
+describe('toErrorBody — activity_type_required on 422', () => {
+  it('keeps the code on 422 and on 400', () => {
+    expect(toErrorBody(422, { statusCode: 422, message: 'name its type', code: 'activity_type_required' }).code).toBe('activity_type_required');
+    expect(toErrorBody(400, { statusCode: 400, message: 'name its type', code: 'activity_type_required' }).code).toBe('activity_type_required');
+  });
+
+  it('still drops a code thrown at a status it does not answer with', () => {
+    expect(toErrorBody(409, { statusCode: 409, message: 'x', code: 'activity_type_required' }).code).not.toBe('activity_type_required');
+    expect(toErrorBody(422, { statusCode: 422, message: 'x', code: 'unit_not_for_category' }).code).not.toBe('unit_not_for_category');
+  });
+});

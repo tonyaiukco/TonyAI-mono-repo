@@ -224,6 +224,11 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   // D5, revised (owner, 2026-11-27): an organisation's dedupe key, created on
   // its first fuel upload and read on every one — never updated or deleted.
   fuel_dedupe_keys: ['SELECT', 'INSERT'],
+  // calc-engine-v2-1-conformance (design decision 4): a company's network gas
+  // composition, written and withdrawn (DELETE) by a granted super_admin.
+  // UPDATE on the values and who changed them only (RUNTIME_COLUMN_UPDATES):
+  // a row's company, year and creator never change.
+  network_gas_compositions: ['SELECT', 'INSERT', 'DELETE'],
   // Prisma's migration history: neither readable nor writable.
   _prisma_migrations: [],
 });
@@ -256,6 +261,8 @@ export const RUNTIME_COLUMN_INSERTS = Object.freeze({
 
 /** Column-level UPDATE grants on tables whose table-level UPDATE is withheld. */
 export const RUNTIME_COLUMN_UPDATES = Object.freeze({
+  // calc-engine-v2-1-conformance: a year's values replaced.
+  network_gas_compositions: ['density_kg_per_sm3', 'methane_share', 'updated_by', 'updated_at'],
   // inc28-fuel-bulk (D7, D8, D9, D13): a mapping confirmed or changed; a
   // batch's declarations, lifecycle and withdrawal; a row re-stated, taken
   // over, declared (a tanker delivery's fuel and period), put in a batch or
@@ -1181,7 +1188,8 @@ export const INTEGRITY_CHECKS = Object.freeze([
   ['inventory_sources', 'inventory_sources_decision_check', '1c7ffcfe38222b37c40d68f642315667'],
   ['inventory_sources', 'inventory_sources_included_key_check', '8dd7ef5d1dcbce5b18d5ce7e1cb88f4a'],
   ['inventory_sources', 'inventory_sources_location_key_check', 'a12859b8651bbff6733c214dce008b93'],
-  ['inventory_sources', 'inventory_sources_mapping_check', 'ae5466f9d2178bb3ec40f77d93ee78a9'],
+  // calc-engine-v2-1-conformance: R-600a, R-123 and FK-5-1-12 (20261129120000_calc_v2_1_catalogue).
+  ['inventory_sources', 'inventory_sources_mapping_check', 'e4025ad366610ebc439fbddccca85fce'],
   ['inventory_sources', 'inventory_sources_name_check', '89abd8a30af4e8ea9fe6138919107443'],
   // LP3-04 PR C: what a retained dataset row is (V5).
   ['report_datasets', 'report_datasets_fingerprint_check', '63204d1bbd98e2266744f4d2a7eb9a0c'],
@@ -1210,7 +1218,8 @@ export const INTEGRITY_CHECKS = Object.freeze([
   ['unit_conversions', 'unit_conversions_units_check', 'beeb2e7d9604ac1218b01390e2f1e6cb'],
   // LP4-02: factor_parameters CHECKs
   ['factor_parameters', 'factor_parameters_text_check', 'cadaec00182803028e60114b35441b1e'],
-  ['factor_parameters', 'factor_parameters_value_check', '358e0e70df506a850b60caf8c1db861d'],
+  // calc-engine-v2-1-conformance: the network gas composition keys (20261129120000_calc_v2_1_catalogue).
+  ['factor_parameters', 'factor_parameters_value_check', '39ba657e7e69e4b0a958cc12ebd05da4'],
   // inc26-group-tree (D2): only the root has no parent, and it is the
   // holding; the share percent is a percentage.
   ['subsidiaries', 'subsidiaries_root_check', '09210997478fc6effe8bb45885cca4f8'],

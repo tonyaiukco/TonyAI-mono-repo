@@ -367,7 +367,7 @@ describe('the copy that warns about drafts', () => {
 
   it('names the tonnage it is about to write', () => {
     expect(applyConfirmation(report({ accepted: [accepted({ tCo2e: 1.5 })] }))).toContain(
-      '1.500 tCO₂e',
+      '1.5000 tCO₂e',
     );
   });
 
@@ -653,13 +653,13 @@ describe('retry advice', () => {
 describe('tonnesLabel', () => {
   it('states a whole-set figure plainly', () => {
     expect(tonnesLabel([accepted({ tCo2e: 1.5 }), accepted({ tCo2e: 1.5 })])).toBe(
-      '3.000 tCO₂e',
+      '3.0000 tCO₂e',
     );
   });
 
   it('says how much of the set a partial figure covers', () => {
     // A Water + Electricity file yields one figure and one row count, and an
-    // unqualified "4.000 tCO₂e" beside "40 rows" reads as the total for all
+    // unqualified "4.0000 tCO₂e" beside "40 rows" reads as the total for all
     // forty. Avoiding `?? 0` per row and then re-creating it in the aggregate
     // is the same defect one layer up — and this is a number someone pastes
     // into a report.
@@ -668,7 +668,7 @@ describe('tonnesLabel', () => {
       accepted({ tCo2e: null }),
       accepted({ tCo2e: null }),
     ]);
-    expect(label).toContain('4.000 tCO₂e');
+    expect(label).toContain('4.0000 tCO₂e');
     expect(label).toMatch(/1 of 3 rows/);
     expect(label).toMatch(/2 have no calculated figure/);
   });
@@ -676,7 +676,7 @@ describe('tonnesLabel', () => {
   it('agrees the verb when one row has no figure', () => {
     // Measured: "16.105 tCO₂e across 1 of 2 rows; 1 have no calculated figure".
     expect(tonnesLabel([accepted({ tCo2e: 4 }), accepted({ tCo2e: null })])).toBe(
-      '4.000 tCO₂e across 1 of 2 rows; 1 has no calculated figure',
+      '4.0000 tCO₂e across 1 of 2 rows; 1 has no calculated figure',
     );
   });
 });

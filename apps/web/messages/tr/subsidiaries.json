@@ -271,5 +271,30 @@
     "itemShare": "{name} (%{share}) — öz kaynak şirketi olarak Kapsam 1 ve 2 dışında",
     "loading": "Yükleniyor…",
     "loadFailed": "Sınır dışında bırakılanlar yüklenemedi."
+  },
+  "gasComposition": {
+    "title": "Şebeke gazı bileşimi",
+    "hint": "Bu şirketin şebeke kaçağının raporlama yılına göre hesaplandığı gaz yoğunluğu ve metan oranı (spesifikasyon v2.1 §2.4). Kendi değeri olmayan bir yıl, faktör kütüphanesinin varsayılanını kullanır. Bir değişiklik yalnızca yeni ve yeniden kaydedilen kayıtları hesaplar.",
+    "loading": "Gaz bileşimi yükleniyor…",
+    "loadFailed": "Gaz bileşimi yüklenemedi.",
+    "year": "Yıl",
+    "density": "Gaz yoğunluğu (kg/Sm³)",
+    "share": "Metan oranı",
+    "actions": "İşlemler",
+    "own": "Şirketin kendi değeri",
+    "default": "varsayılan",
+    "noDefault": "Faktör kütüphanesinde bu yıl için varsayılan yok",
+    "densityFor": "{year} için gaz yoğunluğu (kg/Sm³)",
+    "shareFor": "{year} için metan oranı",
+    "edit": "Düzenle",
+    "editFor": "{year} gaz bileşimini düzenle",
+    "withdraw": "Geri çek",
+    "withdrawFor": "{year} gaz bileşimini geri çek",
+    "save": "Kaydet",
+    "cancel": "İptal",
+    "saved": "{year} gaz bileşimi kaydedildi.",
+    "withdrawn": "{year} gaz bileşimi geri çekildi; yıl varsayılanı kullanır.",
+    "densityInvalid": "Sıfırdan büyük bir gaz yoğunluğu girin (kg/Sm³).",
+    "shareInvalid": "Sıfırdan büyük ve en fazla 1 olan bir metan oranını kesir olarak girin (92 değil, 0,92)."
   }
 }

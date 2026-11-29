@@ -7,6 +7,7 @@ import {
   type Locale,
   type NaturalGasRecordParameters,
   type RefrigerantRecordParameters,
+  tonnesFixedDisplayOptions,
 } from '@/lib/types';
 import { formatNumber, formatReadAmount } from '@/lib/i18n/number';
 import type { ViewCopy } from '@/lib/i18n/view-translator';
@@ -470,7 +471,7 @@ export function tonnesLabel(rows: BulkUploadAcceptedRow[], copy: BulkUploadCopy,
   if (total === null) return t('tonnes.none');
   const counted = rows.filter((r) => r.tCo2e !== null).length;
   const figure = t('tonnes.figure', {
-    value: formatNumber(total, locale, { minimumFractionDigits: 3, maximumFractionDigits: 3 }),
+    value: formatNumber(total, locale, tonnesFixedDisplayOptions(total)),
   });
   if (counted === rows.length) return figure;
   const missing = rows.length - counted;

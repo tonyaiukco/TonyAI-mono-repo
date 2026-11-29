@@ -6,6 +6,9 @@ import type {
   ReleaseParametersDTO,
   SealedFactorReleaseDTO,
 } from '@tonyai/shared-types';
+import { CurrentUser } from '../auth/current-user.decorator';
+import type { RequestUser } from '../auth/auth.types';
+import { ResourceNotFoundError } from '../common/api-error';
 import { CalculationsService } from './calculations.service';
 import { CalculationInputDto } from './dto/calculation-input.dto';
 import { ListFactorsQueryDto } from './dto/list-factors-query.dto';
@@ -22,7 +25,12 @@ export class CalculationsController {
   // The preview mirrors what would be STORED, so it returns the same union the
   // record does: an invoice-tracked category with no factor previews as the
   // explicit "not calculated" shape rather than refusing the Data Entry form.
-  preview(@Body() dto: CalculationInputDto): Promise<ActivityCalculationSnapshot> {
+  // A named company is the caller's own or answered as unknown, so no preview
+  // reads another company's gas composition (calc-engine-v2-1-conformance).
+  preview(@CurrentUser() user: RequestUser, @Body() dto: CalculationInputDto): Promise<ActivityCalculationSnapshot> {
+    if (dto.subsidiaryId && !user.accessibleSubsidiaryIds.includes(dto.subsidiaryId)) {
+      throw new ResourceNotFoundError('subsidiary_not_found');
+    }
     return this.service.compute(dto);
   }
 

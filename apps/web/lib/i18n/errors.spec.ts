@@ -307,3 +307,18 @@ describe("apiError — what api.ts keeps from a failed response", () => {
     expect(proxy).toMatchObject({ status: 413, message: "API 413", code: undefined });
   });
 });
+
+// calc-engine-v2-1-conformance (specification v2.1 §2.3): a Türkiye mobile
+// record without its vehicle mode answers 422; Data Entry's sentence is the
+// code's, as on the 400.
+describe("activity_type_required on a 422", () => {
+  it.each(["en", "tr"] as const)("%s reads the code from the body and says exactly what the 400 says", async (locale) => {
+    const body = (status: number) =>
+      new Response(JSON.stringify({ statusCode: status, code: "activity_type_required", message: "A Mobile Combustion record must name its activity type." }), { status });
+    const e = await apiError(body(422));
+    expect(e.status).toBe(422);
+    expect(e.code).toBe("activity_type_required");
+    expect(describe_(e, locale)).toEqual(describe_(await apiError(body(400)), locale));
+    if (locale === "tr") expect(describe_(e, locale).title).toBe(MESSAGES.tr.errors.codes.activity_type_required);
+  });
+});

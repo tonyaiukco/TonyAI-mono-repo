@@ -78,11 +78,11 @@ describe('a record\'s calculation inputs and Scope 2\'s method in the live repor
     });
     const workbook = excelLedgerRow(dry, tr);
     expect(workbook).toContain('Yangın söndürme');
-    expect(workbook).toContain('Kuru toz / köpük (sera gazı içermez)');
+    expect(workbook).toContain('Kuru toz / köpük / su (sera gazı içermez)');
     expect(workbook).toContain(0);
     const pdf = pdfLedgerRow(dry, tr);
     expect(pdf).toContain('Yangın söndürme');
-    expect(pdf).toContain('Kuru toz / köpük (sera gazı içermez)');
+    expect(pdf).toContain('Kuru toz / köpük / su (sera gazı içermez)');
     const csv = cells(csvLedgerRow(dry));
     expect(csv).toContain('Fire Suppression');
     expect(csv).toContain('dry_powder_or_foam');

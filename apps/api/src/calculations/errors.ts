@@ -135,3 +135,19 @@ export class FactorLibraryConflictError extends ConflictException {
     this.code = code;
   }
 }
+
+/**
+ * A Türkiye Mobile Combustion record that names no vehicle mode (422,
+ * specification v2.1 §2.3; calc-engine-v2-1-conformance design decision 8):
+ * the mode chooses the per-litre chain, so the record cannot be processed
+ * without it. The code is `activity_type_required`, as for every other typed
+ * category, which answers it with 400 (`CalculationInputError`); the second
+ * status is registered in `API_ERROR_ALSO_STATUS`.
+ */
+export class ActivityTypeRequiredError extends UnprocessableEntityException {
+  readonly code = 'activity_type_required' as const;
+
+  constructor(message: string) {
+    super({ statusCode: 422, error: 'Unprocessable Entity', message, code: 'activity_type_required' } satisfies CalculationRefusalBody);
+  }
+}

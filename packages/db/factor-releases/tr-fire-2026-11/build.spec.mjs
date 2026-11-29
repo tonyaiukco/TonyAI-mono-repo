@@ -46,7 +46,10 @@ describe('the fire suppression release file (uat4-fire-suppression-entry)', () =
       expect(f.dataYear).toBe(f.reportingYear);
     }
     expect([...new Set(fire.factors.map((f) => f.reportingYear))]).toEqual([2024, 2025, 2026]);
-    const types = recordActivityTypesFor('Fire Suppression').map((t) => t.value);
+    // The category's types when this edition was built; FK-5-1-12 joined the
+    // catalogue with specification v2.1, and its erratum prices it.
+    const types = recordActivityTypesFor('Fire Suppression').map((t) => t.value).filter((t) => t !== 'FK-5-1-12');
+    expect(types).toEqual(['CO2', 'HFC-227ea', 'SF6', 'dry_powder_or_foam']);
     for (const year of [2024, 2025, 2026]) {
       expect(fire.factors.filter((f) => f.reportingYear === year).map((f) => f.activityType).sort()).toEqual([...types].sort());
     }

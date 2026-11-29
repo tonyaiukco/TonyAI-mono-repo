@@ -22,6 +22,7 @@ import { Transform } from 'class-transformer';
 import { IsActivityUnit } from '../is-activity-unit.decorator';
 import { storableUnit } from '../storable-unit';
 import { codedConstraint } from '../../common/coded-validation.pipe';
+import { ID_SHAPE_MESSAGE, UUID_SHAPE } from '../../common/parse-uuid-param.pipe';
 import { ACTIVITY_TYPE_SHAPE, ACTIVITY_TYPE_SHAPE_MESSAGE } from '../activity-type';
 import { IsValidRecordParameters } from '../../activity-records/dto/record-parameters.dto';
 
@@ -110,4 +111,14 @@ export class CalculationInputDto {
   @IsOptional()
   @IsValidRecordParameters()
   parameters?: RecordParameters | null;
+
+  // calc-engine-v2-1-conformance: the record's company, so TR gas-network
+  // leakage is priced with its composition (specification v2.1 §2.4). The
+  // controller refuses a company the caller cannot reach as not found.
+  // The record DTOs' id shape, never `@IsUUID()`: that asks for an RFC version
+  // nibble the seed's and older ids do not carry.
+  @IsOptional()
+  @IsString()
+  @Matches(UUID_SHAPE, { message: ID_SHAPE_MESSAGE })
+  subsidiaryId?: string | null;
 }

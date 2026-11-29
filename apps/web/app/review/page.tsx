@@ -74,6 +74,7 @@ import {
   type Locale,
   type SubsidiaryDTO,
   holdsRecords,
+  tonnesDisplayOptions,
 } from "@/lib/types";
 import { appendById, isStaleCursor } from "@/lib/cursor-pages";
 import { readEvidencePage, sharedWithNote } from "@/lib/evidence-view";
@@ -783,7 +784,7 @@ export default function ReviewPage() {
                             <TableCell className="text-right text-sm font-mono">
                               {formatTCo2e(
                                 row.calculation,
-                                (v) => formatNumber(v, locale, { maximumFractionDigits: 3 }),
+                                (v) => formatNumber(v, locale, tonnesDisplayOptions(v)),
                                 tCommon("notCalculated"),
                               )}
                             </TableCell>
@@ -1019,7 +1020,7 @@ export default function ReviewPage() {
                 <span className="text-muted-foreground">{t("sheet.emissions")}</span>
                 <span className="col-span-2 font-mono">
                   {isCalculated(selected.calculation) ? (
-                    t("tonnes", { value: formatNumber(selected.calculation.tCo2e, locale, { maximumFractionDigits: 3 }) })
+                    t("tonnes", { value: formatNumber(selected.calculation.tCo2e, locale, tonnesDisplayOptions(selected.calculation.tCo2e)) })
                   ) : (
                     <span className="font-sans text-muted-foreground">
                       {tCommon("notCalculated")}

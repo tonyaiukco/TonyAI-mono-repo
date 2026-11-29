@@ -1,5 +1,7 @@
 import { describe, it, expect, expectTypeOf } from 'vitest';
 import {
+  API_ERROR_ALSO_STATUS,
+  isApiErrorStatus,
   API_ERROR_CODES,
   API_ERROR_PARAMS,
   API_ERROR_STATUS,
@@ -133,5 +135,16 @@ describe('locales', () => {
     for (const value of ['EN', 'tr-TR', 'de', '', ' en', null, undefined, 1]) {
       expect(isLocale(value), String(value)).toBe(false);
     }
+  });
+});
+
+// calc-engine-v2-1-conformance (specification v2.1 §2.3, design decision 8).
+describe('a code with a stated second status', () => {
+  it('lets activity_type_required answer 422 beside its 400, and no other code a second status', () => {
+    expect(isApiErrorStatus('activity_type_required', 400)).toBe(true);
+    expect(isApiErrorStatus('activity_type_required', 422)).toBe(true);
+    expect(isApiErrorStatus('activity_type_required', 409)).toBe(false);
+    expect(isApiErrorStatus('no_factor', 400)).toBe(false);
+    expect(Object.keys(API_ERROR_ALSO_STATUS)).toEqual(['activity_type_required']);
   });
 });

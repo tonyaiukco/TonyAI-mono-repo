@@ -22,6 +22,17 @@ import { loadTrReleases } from './tr-releases';
  */
 
 
+/**
+ * The live TR editions once the errata of specification v2.1 are loaded
+ * (calc-engine-v2-1-conformance): the IPCC rows come from the TR package
+ * erratum and the fire suppression erratum; the ETKB release of the sealed
+ * package is not superseded.
+ */
+const SEALED = 'TONYAI-EF-TR-UK-2026.11-AR6-SEALED';
+const V21 = 'TONYAI-EF-TR-2026.11-AR6-V2.1';
+const FIRE_V21 = 'TONYAI-EF-TR-FIRE-2026.11-AR6-V2.1';
+const editionOf = (publisher: string) => (publisher === 'ETKB' ? SEALED : V21);
+
 let engine: CalculationsService;
 let owner: PrismaService;
 /** Every committed record's figure, as it stood before this spec loaded anything. */
@@ -82,21 +93,57 @@ describe('the TR factor package against its golden values (LP4-02 PR5, task 5.2)
     const result = await priced(input);
     expect(Math.abs(result.kgCo2e - expected) / expected).toBeLessThan(0.005);
     // Priced from the package itself, authoritative on every link.
-    expect(result.factorRelease).toMatchObject({ status: 'authoritative', edition: 'TONYAI-EF-TR-UK-2026.11-AR6-SEALED' });
+    expect(result.factorRelease).toMatchObject({ status: 'authoritative', edition: editionOf(result.factorRelease.publisher) });
     expect(['IPCC', 'ETKB']).toContain(result.factorRelease.publisher);
     if (result.conversion) expect(result.conversion.release.status).toBe('authoritative');
   });
 
-  it('BUG-17 uses only the refill against the sealed TR release', async () => {
+  // Task 6.1: specification v2.1 §3, through the loaded errata and the engine,
+  // to six decimals of a tonne, with the document's exact inputs.
+  it.each([
+    ['GV-1 grid electricity 2025', tr({ value: 4180.559066 }), '1.814363', SEALED],
+    ['GV-2 grid electricity 2024', tr({ value: 4180.559066, reportingYear: 2024 }), '1.847807', SEALED],
+    ['GV-3 natural gas, billed GCV 9,349.174', tr({ category: 'Natural Gas', value: 73.95310345, unit: 'standard_cubic_metres', parameters: { billedGcvKcalPerSm3: 9349.174 } }), '0.140369', V21],
+    ['GV-4 natural gas, default NCV', tr({ category: 'Natural Gas', value: 100, unit: 'standard_cubic_metres' }), '0.193833', V21],
+    ['GV-5 on-road petrol', tr({ category: 'Mobile Combustion', activityType: 'on_road_petrol', value: 15973.75, unit: 'litres' }), '36.864618', V21],
+    ['GV-6 on-road diesel', tr({ category: 'Mobile Combustion', activityType: 'on_road_diesel', value: 3784.51, unit: 'litres' }), '10.090240', V21],
+    ['GV-7 gas-network leakage at the default composition', tr({ category: 'Fugitive Gas', value: 84783.36, unit: 'standard_cubic_metres' }), '1632.467220', V21],
+    ['GV-8 a fixed FM200 system of 40 kg', tr({
+      category: 'Fire Suppression', activityType: 'HFC-227ea', value: 40, unit: 'kg', reportingPeriod: 'annual',
+      parameters: { equipment: [{ equipmentType: 'fire_suppression_system', capacityKg: 40, refillKg: 0, leakRateChoice: 'default' }] },
+    }), '2.880000', FIRE_V21],
+    ['GV-9 CO2 extinguishers of 50 kg with a refill of 5 kg', tr({
+      category: 'Fire Suppression', activityType: 'CO2', value: 50, unit: 'kg', reportingPeriod: 'annual',
+      parameters: { equipment: [{ equipmentType: 'fire_extinguisher', capacityKg: 50, refillKg: 5, leakRateChoice: 'default' }] },
+    }), '0.007000', FIRE_V21],
+    ['GV-9 without the refill', tr({
+      category: 'Fire Suppression', activityType: 'CO2', value: 50, unit: 'kg', reportingPeriod: 'annual',
+      parameters: { equipment: [{ equipmentType: 'fire_extinguisher', capacityKg: 50, refillKg: 0, leakRateChoice: 'default' }] },
+    }), '0.002000', FIRE_V21],
+  ])('%s is met to six decimals (specification v2.1 §3)', async (_name, input, expected, edition) => {
+    const result = await priced(input);
+    expect(result.tCo2e.toFixed(6)).toBe(expected);
+    expect((result.kgCo2e / 1000).toFixed(6)).toBe(expected);
+    expect(result.factorRelease).toMatchObject({ status: 'authoritative', edition });
+  });
+
+  it('meets GV-5 and GV-6 by the full chain, not a six-decimal combined factor (§1 row 1)', async () => {
+    const petrol = await priced(tr({ category: 'Mobile Combustion', activityType: 'on_road_petrol', value: 15973.75, unit: 'litres' }));
+    const diesel = await priced(tr({ category: 'Mobile Combustion', activityType: 'on_road_diesel', value: 3784.51, unit: 'litres' }));
+    expect(petrol.tCo2e.toFixed(6)).not.toBe('36.864620');
+    expect(diesel.tCo2e.toFixed(6)).not.toBe('10.090242');
+  });
+
+  // Specification v2.1 §2.5 A: the estimate plus the refill, as before BUG-17.
+  it('BUG-17\'s vector is 129.60 t again: the estimate plus the refill, no line marked', async () => {
     const result = await priced(tr({
       category: 'Refrigerants', activityType: 'HFC-227ea', value: 50, unit: 'kg', reportingPeriod: 'annual',
       parameters: { equipment: [{ equipmentType: 'fire_suppression_system', capacityKg: 50, refillKg: 35, leakRateChoice: 'default' }] },
     }));
-    expect(result.factorRelease).toMatchObject({
-      status: 'authoritative', edition: 'TONYAI-EF-TR-UK-2026.11-AR6-SEALED',
-    });
-    expect(result.kgCo2e).toBe(126000);
-    expect(result.refrigerantTerms).toMatchObject([{ pricedBy: 'refill', leakedKg: 1, refillKg: 35 }]);
+    expect(result.factorRelease).toMatchObject({ status: 'authoritative', edition: V21 });
+    expect(result.kgCo2e).toBe(129600);
+    expect(result.refrigerantTerms).toMatchObject([{ leakedKg: 1, refillKg: 35 }]);
+    expect(result.refrigerantTerms?.[0]).not.toHaveProperty('pricedBy');
   });
 
   it('records each input of the gas chain and the FM200 rate with its origin', async () => {
@@ -122,8 +169,8 @@ describe('the TR factor package against its golden values (LP4-02 PR5, task 5.2)
     expect(result.kgCo2e).toBeLessThanOrEqual(182.8);
     expect(result.parameters).toEqual([{ name: 'grossToNetRatio', value: 8250 / 9155, origin: 'derived' }]);
     expect(result.parameterRows.map((r) => [r.key, r.value, r.edition])).toEqual([
-      ['reference_ncv', 8250, 'TONYAI-EF-TR-UK-2026.11-AR6-SEALED'],
-      ['reference_gcv', 9155, 'TONYAI-EF-TR-UK-2026.11-AR6-SEALED'],
+      ['reference_ncv', 8250, V21],
+      ['reference_gcv', 9155, V21],
     ]);
     expect(result.conversion).toBeNull();
     // 1 MWh gross to the same ±0.01 kg: a wrong gas row (the CO2-only one) passes ±0.5% (qa-auditor N3).
@@ -139,7 +186,6 @@ describe('the TR factor package against its golden values (LP4-02 PR5, task 5.2)
   // a self-generation block is never priced; Scope 2 is the grid import × the
   // year's grid factor, location-based.
   const within = (actual: number, expected: number) => expect(Math.abs(actual - expected) / expected).toBeLessThan(0.005);
-  const SEALED_EDITION = 'TONYAI-EF-TR-UK-2026.11-AR6-SEALED';
 
   it('GV-SG-1: 600,000 kWh imported beside 400,000 kWh of solar is 260,400 kg in Scope 2', async () => {
     const block = {
@@ -149,7 +195,7 @@ describe('the TR factor package against its golden values (LP4-02 PR5, task 5.2)
     within(result.kgCo2e, 260_400);
     expect(result.scope).toBe(2);
     expect(result.scope2Method).toBe('location');
-    expect(result.factorRelease).toMatchObject({ status: 'authoritative', edition: SEALED_EDITION });
+    expect(result.factorRelease).toMatchObject({ status: 'authoritative', edition: SEALED });
     expect(result.parameters).toEqual([
       { name: 'selfGeneratedKwh', value: 400_000, origin: 'user' },
       { name: 'facilityConsumptionKwh', value: 1_000_000, origin: 'user' },
@@ -174,7 +220,7 @@ describe('the TR factor package against its golden values (LP4-02 PR5, task 5.2)
     expect(electricity.scope).toBe(2);
     expect(gas.scope).toBe(1);
     for (const result of [electricity, gas]) {
-      expect(result.factorRelease).toMatchObject({ status: 'authoritative', edition: SEALED_EDITION });
+      expect(result.factorRelease).toMatchObject({ status: 'authoritative', edition: editionOf(result.factorRelease.publisher) });
     }
   });
 
@@ -182,7 +228,7 @@ describe('the TR factor package against its golden values (LP4-02 PR5, task 5.2)
     const shown = await engine.releaseParameters({ category: 'Natural Gas', geographyCode: 'TR', year: 2025, unit: 'kWh' });
     const value = (key: string) => shown.parameters.find((p) => p.key === key)?.value;
     expect([value('reference_ncv'), value('reference_gcv')]).toEqual([8250, 9155]);
-    expect(shown.release?.edition).toBe('TONYAI-EF-TR-UK-2026.11-AR6-SEALED');
+    expect(shown.release?.edition).toBe(V21);
     const result = await priced(tr({ category: 'Natural Gas', value: 1000, unit: 'kWh', parameters: { cvBasis: 'gross' } }));
     expect(result.factorRelease.id).toBe(shown.release?.id);
   });

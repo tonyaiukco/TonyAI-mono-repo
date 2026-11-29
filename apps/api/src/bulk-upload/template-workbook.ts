@@ -339,7 +339,7 @@ export async function buildTemplateWorkbook(
     'capacityKg',
     'Refrigerants and Fire Suppression: the installed capacity of that equipment type, in kilograms (never grams). Write 0 for none. Leave activityValue blank on these rows: the record\'s quantity is the sum of its capacityKg.',
   ]);
-  reference.addRow(['refillKg', 'Refrigerants and Fire Suppression: the mass refilled in the year, in kilograms (never grams). A positive refill is the released mass. Write 0 to use the capacity estimate.']);
+  reference.addRow(['refillKg', 'Refrigerants and Fire Suppression: the mass refilled in the year, in kilograms (never grams). It is added whole to the capacity estimate (capacity × leak rate), never multiplied by the leak rate. Write 0 for none.']);
   reference.addRow([
     'leakRateChoice',
     `Blank or default for the equipment type's default leak rate. Refrigerants: alternative only for ${EQUIPMENT_TYPES_WITH_ALTERNATIVE.join(' and ')}. Fire Suppression: always the default.`,

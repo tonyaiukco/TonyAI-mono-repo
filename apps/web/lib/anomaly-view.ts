@@ -9,6 +9,7 @@ import {
   REFRIGERANT_LINE_CEILING_KG,
   unitSymbol,
   type Locale,
+  tonnesDisplayOptions,
 } from '@/lib/types';
 
 /**
@@ -98,10 +99,10 @@ export type AnomalyKey =
 
 export type AnomalyTranslator = ViewTranslator<AnomalyKey>;
 
-/** tCO₂e as the rest of the app prints it — three decimals, no trailing noise,
- *  no grouping (the English text the screens showed before LP4-04). */
+/** tCO₂e as a record's figure is shown (`tonnesDisplayOptions`) — no trailing
+ *  noise, no grouping (the English text the screens showed before LP4-04). */
 function tonnes(value: number, t: AnomalyTranslator, locale: Locale): string {
-  return t('tonnes', { value: formatNumber(value, locale, { maximumFractionDigits: 3, useGrouping: false }) });
+  return t('tonnes', { value: formatNumber(value, locale, { ...tonnesDisplayOptions(value), useGrouping: false }) });
 }
 
 export function anomalyStatement(record: AnomalyVerdictFields, t: AnomalyTranslator, locale: Locale): AnomalyStatement {

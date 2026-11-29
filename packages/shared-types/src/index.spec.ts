@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   inventoryReportingPeriodsFor,
   tonnesDisplayOptions,
+  tonnesFixedDisplayOptions,
   EQUIPMENT_TYPES,
   EQUIPMENT_TYPES_WITH_ALTERNATIVE,
   isRecordActivityTypeAllowed,
@@ -1834,7 +1835,9 @@ describe('offeredActivityTypes', () => {
       expect(offered).not.toContain('HFC-227ea');
       expect(offered).not.toContain('SF6');
       expect(offered).toContain('R-410A');
-      expect(offered).toHaveLength(10);
+      expect(offered).toContain('R-600a');
+      expect(offered).toContain('R-123');
+      expect(offered).toHaveLength(12);
     }
     // A stored record keeps its gas: the record rule is unchanged.
     expect(isRecordActivityTypeAllowed('Refrigerants', 'HFC-227ea')).toBe(true);
@@ -1843,7 +1846,7 @@ describe('offeredActivityTypes', () => {
 
   it('offers Fire Suppression its whole list', () => {
     for (const geography of ['TR', 'UK', null]) {
-      expect(values('Fire Suppression', geography)).toEqual(['CO2', 'HFC-227ea', 'SF6', 'dry_powder_or_foam']);
+      expect(values('Fire Suppression', geography)).toEqual(['CO2', 'HFC-227ea', 'FK-5-1-12', 'SF6', 'dry_powder_or_foam']);
     }
     expect(isRecordActivityTypeAllowed('Fire Suppression', 'R-410A')).toBe(false);
     expect(isRecordActivityTypeAllowed('Refrigerants', 'CO2')).toBe(false);
@@ -1863,13 +1866,26 @@ describe('offeredActivityTypes', () => {
 describe('display and cadence rules for Fire Suppression (PR #360 re-review)', () => {
   const fmt = (n: number) => new Intl.NumberFormat('en-GB', tonnesDisplayOptions(n)).format(n);
 
-  it('shows a small non-zero tCO2e with its digits and keeps three decimals otherwise', () => {
-    expect(fmt(0.00024)).toBe('0.00024');
+  // Specification v2.1 §2.1 (calc-engine-v2-1-conformance): four decimals.
+  it('shows a record\'s tCO2e to four decimals, and a figure below the last one with its digits', () => {
+    expect(fmt(0.007)).toBe('0.007');
+    expect(fmt(0.0070004)).toBe('0.007');
+    expect(fmt(0.00024)).toBe('0.0002');
+    expect(fmt(0.00000228)).toBe('0.00000228');
     expect(fmt(0)).toBe('0');
-    expect(fmt(0.22584)).toBe('0.226');
+    expect(fmt(0.22584)).toBe('0.2258');
     expect(fmt(126)).toBe('126');
-    expect(fmt(0.001)).toBe('0.001');
+    expect(fmt(0.0001)).toBe('0.0001');
     expect(fmt(-0.0000123456)).toBe('-0.0000123');
+    expect(new Intl.NumberFormat('tr-TR', tonnesDisplayOptions(0.007)).format(0.007)).toBe('0,007');
+  });
+
+  it('prints exactly four decimals where a sentence printed a fixed number', () => {
+    const fixed = (n: number) => new Intl.NumberFormat('en-GB', tonnesFixedDisplayOptions(n)).format(n);
+    expect(fixed(1.5)).toBe('1.5000');
+    expect(fixed(0.007)).toBe('0.0070');
+    expect(fixed(0.00000228)).toBe('0.00000228');
+    expect(fixed(0)).toBe('0');
   });
 
   it('attributes the capacity-method categories annually only, every other category at any cadence', () => {

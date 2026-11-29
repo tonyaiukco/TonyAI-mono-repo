@@ -327,9 +327,9 @@ describe('the void path in Turkish', () => {
 
   it('names the same tonnage with Turkish separators', () => {
     const r = record({ calculation: calculated(1234.5) });
-    expect(voidConsequenceWith(r, 'TonyAI Mfg', tr).headline).toBe('Bu işlem envanterden 1.234,500 tCO₂e çıkarır.');
-    expect(voidSuccessMessageWith(r, tr)).toBe('Geri çekildi — 1.234,500 tCO₂e envanterden çıktı.');
-    expect(voidConsequenceWith(r, 'TonyAI Mfg', voidCopy('en')).headline).toBe('This removes 1,234.500 tCO₂e from the inventory.');
+    expect(voidConsequenceWith(r, 'TonyAI Mfg', tr).headline).toBe('Bu işlem envanterden 1.234,5000 tCO₂e çıkarır.');
+    expect(voidSuccessMessageWith(r, tr)).toBe('Geri çekildi — 1.234,5000 tCO₂e envanterden çıktı.');
+    expect(voidConsequenceWith(r, 'TonyAI Mfg', voidCopy('en')).headline).toBe('This removes 1,234.5000 tCO₂e from the inventory.');
   });
 
   it("words the record's own values and entity in Turkish", () => {

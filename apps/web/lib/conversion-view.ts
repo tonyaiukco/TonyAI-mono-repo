@@ -43,7 +43,9 @@ export function conversionNote(snapshot: ActivityCalculationSnapshot | null,
   // entered, never the row's multiplier or its derivation from the default.
   const inputs = 'parameters' in snapshot ? snapshot.parameters : [];
   const ncv = inputs.find((p) => p.name === 'ncvKcalPerSm3');
-  if (ncv && snapshot.conversionFactor !== undefined) {
+  // An NCV is the release's, the user's or derived; never a company's value
+  // (that origin is the network gas composition's, calc-engine-v2-1-conformance).
+  if (ncv && ncv.origin !== 'company_profile' && snapshot.conversionFactor !== undefined) {
     const volume = inputs.find((p) => p.name === 'volumeCorrectionFactor');
     return translate('conversionNote.ncvDetail', {
       fromUnit: unitSymbol(snapshot.inputUnit),

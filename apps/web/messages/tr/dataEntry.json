@@ -99,6 +99,8 @@
     "R-448A": "R-448A",
     "R-449A": "R-449A",
     "R-1234yf": "R-1234yf",
+    "R-600a": "R-600a (izobütan)",
+    "R-123": "R-123 (HCFC-123)",
     "gas_network_leakage": "Şebeke doğal gaz kaçağı",
     "lng": "LNG",
     "coal": "Kömür",
@@ -109,9 +111,10 @@
     "off_road_diesel": "Yol dışı – dizel",
     "R-22": "R-22 (HCFC-22)",
     "HFC-227ea": "FM200 (HFC-227ea)",
+    "FK-5-1-12": "Novec 1230 (FK-5-1-12)",
     "SF6": "SF6 (kükürt hekzaflorür)",
     "CO2": "CO2 (karbondioksit)",
-    "dry_powder_or_foam": "Kuru toz / köpük (sera gazı içermez)",
+    "dry_powder_or_foam": "Kuru toz / köpük / su (sera gazı içermez)",
     "marine_gas_oil": "Deniz motorini (MGO, gemiler)"
   },
   "equipmentTypes": {
@@ -184,7 +187,7 @@
       "ncv_and_gcv": "Alt ısıl değer ya da faturadaki üst ısıl değer girin; ikisini birden değil."
     },
     "equipmentTitle": "Bu gazı içeren ekipmanlar",
-    "equipmentHelp": "Yılın tamamı için her ekipman türüne bir satır girin. Dolum yapıldıysa salınan miktar dolum miktarına eşittir. Dolum yapılmadıysa miktar, kurulu kapasite ve kaçak oranıyla tahmin edilir.",
+    "equipmentHelp": "Yılın tamamı için her ekipman türüne bir satır girin. Her satır, kurulu kapasite × kaçak oranı artı dolum miktarı üzerinden hesaplanır. Dolum miktarı tamamıyla sayılır: tahmine eklenir, kaçak oranıyla hiçbir zaman çarpılmaz.",
     "equipmentType": "Ekipman türü",
     "chooseEquipment": "Ekipman seçin",
     "capacity": "Kurulu kapasite (kg)",
@@ -272,8 +275,8 @@
       "annualOnly": "Türkiye'deki yangın söndürme kayıtları yıllıktır, çünkü kaçak oranları yıllıktır.",
       "otherGas": "Diğer gaz",
       "otherGasStatement": "Faktör kütüphanesinin fiyatlamadığı bir gaz girilemez ve hiçbir zaman tahmin edilmez. Listeden bir gaz seçin ya da gazın kütüphaneye eklenmesi için yöneticinize başvurun.",
-      "noGreenhouseGas": "Kuru toz ve köpük sera gazı içermez, bu nedenle bu kaydın değeri 0'dır. Ekipmanı ve kanıtı yine de kaydedilir.",
-      "noGreenhouseGasOption": "Kuru toz ve köpük sera gazı içermez. Kayıt ekipmanını ve kanıtını korur; değeri, önizleme hesapladıktan sonra faktör kütüphanesinden gelir."
+      "noGreenhouseGas": "Kuru toz, köpük ve su sera gazı içermez, bu nedenle bu kaydın değeri 0'dır. Ekipmanı ve kanıtı yine de kaydedilir.",
+      "noGreenhouseGasOption": "Kuru toz, köpük ve su sera gazı içermez. Kayıt ekipmanını ve kanıtını korur; değeri, önizleme hesapladıktan sonra faktör kütüphanesinden gelir."
     }
   },
   "invalidLinkYear": "Bu bağlantıdaki raporlama yılı geçerli değil; bu yüzden bağlantı uygulanmadı.",

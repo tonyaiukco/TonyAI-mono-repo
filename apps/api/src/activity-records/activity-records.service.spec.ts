@@ -51,6 +51,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { errorCodeOf } from '../common/api-error';
 import { CalculationsService } from '../calculations/calculations.service';
 import {
+  ActivityTypeRequiredError,
   CalculationInputError,
   FactorLibraryConflictError,
   NoEmissionFactorError,
@@ -703,6 +704,8 @@ describe('ActivityRecordsService — create stores the calc snapshot', () => {
         unit: 'kWh',
         reportingPeriod: 'annual',
         parameters: null,
+        // Its gas composition prices TR leakage (calc-engine-v2-1-conformance).
+        subsidiaryId: 'sub-1',
       },
       // A create always chooses its unit, so the category/unit map applies.
       { enforceCategoryUnit: true },
@@ -5498,6 +5501,7 @@ describe('ActivityRecordsService — K11: submit and approve recompute the figur
         unit: 'kWh',
         reportingPeriod: expect.any(String),
         parameters: null,
+        subsidiaryId: expect.any(String),
       },
       { enforceCategoryUnit: false },
     );
@@ -5827,28 +5831,103 @@ describe('ActivityRecordsService — a typed category’s record names its type 
     return ctx;
   }
 
-  async function refusalOf(promise: Promise<unknown>) {
+  async function refusalOf(promise: Promise<unknown>, status = 400) {
     const error = await promise.then(
       () => null,
       (e: unknown) => e,
     );
-    expect(error).toBeInstanceOf(CalculationInputError);
+    expect(error).toBeInstanceOf(status === 422 ? ActivityTypeRequiredError : CalculationInputError);
     expect((error as CalculationInputError).code).toBe('activity_type_required');
+    expect((error as CalculationInputError).getStatus()).toBe(status);
     return error as CalculationInputError;
   }
 
-  it.each(['Fuel', 'Mobile Combustion', 'Refrigerants'])(
+  it.each(['Fuel', 'Refrigerants'])(
     'submit refuses an untyped %s draft whose figure is otherwise fresh — 400 activity_type_required, nothing written',
     async (category) => {
       const { prisma, calc, service } = build(1);
       const record = untyped(category, { calculation: calc.snapshot });
       prisma.activityRecord.findUnique.mockResolvedValue(record);
-      const error = await refusalOf(service.submit(standardUser(), 'rec-t'));
-      expect(error.getStatus()).toBe(400);
+      await refusalOf(service.submit(standardUser(), 'rec-t'));
       expect(prisma.activityRecord.update).not.toHaveBeenCalled();
       expect(audit.record).not.toHaveBeenCalled();
     },
   );
+
+  // Specification v2.1 §2.3 (calc-engine-v2-1-conformance, design decision 8).
+  describe('a Türkiye Mobile Combustion record without its vehicle mode answers 422', () => {
+    it('at submit, nothing written', async () => {
+      const { prisma, calc, service } = build(1);
+      prisma.activityRecord.findUnique.mockResolvedValue(untyped('Mobile Combustion', { calculation: calc.snapshot }));
+      await refusalOf(service.submit(standardUser(), 'rec-t'), 422);
+      expect(prisma.activityRecord.update).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+    });
+
+    it('at approve', async () => {
+      const { prisma, calc, service } = build(1);
+      prisma.activityRecord.findUnique.mockResolvedValue(
+        untyped('Mobile Combustion', { status: ActivityRecordStatus.submitted, calculation: calc.snapshot }),
+      );
+      await refusalOf(service.approve(superAdmin(), 'rec-t'), 422);
+      expect(prisma.activityRecord.update).not.toHaveBeenCalled();
+    });
+
+    it('at create and at an edit that clears the type, nothing written', async () => {
+      const { prisma, calc, service } = build(1);
+      const dto = {
+        subsidiaryId: 'sub-1', reportingYear: 2025, reportingPeriod: 'monthly', periodValue: 'January',
+        category: 'Mobile Combustion', activityValue: 10, activityUnit: 'litres',
+      } as never;
+      await refusalOf(service.create(standardUser(), dto), 422);
+      prisma.activityRecord.findUnique.mockResolvedValue(
+        untyped('Mobile Combustion', { activityType: 'on_road_diesel', calculation: calc.snapshot }),
+      );
+      await refusalOf(service.update(standardUser(), 'rec-t', { activityType: null } as never), 422);
+      expect(prisma.activityRecord.create).not.toHaveBeenCalled();
+      expect(prisma.activityRecord.update).not.toHaveBeenCalled();
+    });
+
+    it('answers 400 outside Türkiye, and for a company the caller cannot reach without reading where it is', async () => {
+      const { prisma, calc, service } = build(1);
+      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ geographyCode: 'UK' }));
+      prisma.activityRecord.findUnique.mockResolvedValue(untyped('Mobile Combustion', { calculation: calc.snapshot }));
+      await refusalOf(service.submit(standardUser(), 'rec-t'), 400);
+
+      // Another tenant's company is the plain 404, never a 422 that would say it is in Türkiye.
+      const fresh = build(1);
+      const foreign = {
+        subsidiaryId: 'foreign-company', reportingYear: 2025, reportingPeriod: 'monthly', periodValue: 'January',
+        category: 'Mobile Combustion', activityValue: 10, activityUnit: 'litres',
+      } as never;
+      const refused = await fresh.service.create(standardUser(), foreign).then(() => null, (e: unknown) => e);
+      expect(refused).toBeInstanceOf(ResourceNotFoundError);
+      expect(refused).not.toBeInstanceOf(ActivityTypeRequiredError);
+      // Its geography is never even read (qa-auditor P3-2).
+      expect(fresh.prisma.subsidiary.findUnique).not.toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'foreign-company' } }));
+    });
+
+    // qa-auditor P3-1: a site decides the geography, and only a site of the named company.
+    const siteDto = (locationId: string) => ({
+      subsidiaryId: 'sub-1', locationId, reportingYear: 2025, reportingPeriod: 'monthly', periodValue: 'January',
+      category: 'Mobile Combustion', activityValue: 10, activityUnit: 'litres',
+    }) as never;
+
+    it('answers 422 for a Türkiye site of a company elsewhere', async () => {
+      const { prisma, service } = build(1);
+      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ geographyCode: 'UK' }));
+      prisma.location.findUnique.mockResolvedValue({ id: 'site-tr', subsidiaryId: 'sub-1', geographyCode: 'TR' });
+      await refusalOf(service.create(standardUser(), siteDto('site-tr')), 422);
+    });
+
+    it('never reads another company\'s Türkiye site as this record\'s geography', async () => {
+      const { prisma, service } = build(1);
+      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ geographyCode: 'UK' }));
+      prisma.location.findUnique.mockResolvedValue({ id: 'site-foreign', subsidiaryId: 'another-company', geographyCode: 'TR' });
+      const refused = await service.create(standardUser(), siteDto('site-foreign')).then(() => null, (e: unknown) => e);
+      expect(refused).not.toBeInstanceOf(ActivityTypeRequiredError);
+    });
+  });
 
   it('approve refuses an untyped Fuel record submitted before the rule — the reviewer returns it', async () => {
     const { prisma, calc, service } = build(1);

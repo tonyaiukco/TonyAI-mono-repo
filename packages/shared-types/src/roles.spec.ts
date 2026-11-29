@@ -116,6 +116,8 @@ const MATRIX: Record<Capability, string> = {
   'fuel_account.confirm_granted': 'MS..',
   'fuel_account.read_all': 'M..A',
   'fuel_rows.take_over': 'M...',
+  'network_gas_composition.read': 'MS.A',
+  'network_gas_composition.write': '.S..',
 };
 const COLUMN: Record<UserRole, number> = { masterkey: 0, super_admin: 1, standard_user: 2, auditor: 3 };
 

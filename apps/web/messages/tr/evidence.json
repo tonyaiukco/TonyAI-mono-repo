@@ -14,7 +14,11 @@
     "intro": "Bir yangın söndürme kaydı gönderilmeden önce en az bir destekleyici dosya gerektirir. Kabul edilen belgeler:",
     "trackingSheet": "Ekipman takip çizelgesi (tüp ve sistemlerin listesi)",
     "drawings": "Sistem çizimleri",
-    "photos": "Ekipmanın ya da etiketinin fotoğrafları"
+    "photos": "Ekipmanın ya da etiketinin fotoğrafları",
+    "inventoryList": "İmzalı yangın ekipman envanter listesi",
+    "inspectionForm": "Periyodik basınç ya da bakım kontrol formu",
+    "serviceReport": "Dolum ya da tatbikat servis tutanağı",
+    "noInvoice": "Fatura aranmaz: değer, kurulu kapasiteden hesaplanır."
   },
   "shareShortcut": {
     "button": "Bu belgeyi yılın diğer gaz kayıtlarına da ekle",

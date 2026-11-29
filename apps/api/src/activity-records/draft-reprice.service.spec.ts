@@ -8,10 +8,13 @@ import legacy from '../calculations/refrigerant-sum-rule.fixtures.json';
 import type { PrismaService } from '../prisma/prisma.service';
 import { DraftRepriceService } from './draft-reprice.service';
 
-const old = legacy.bothMasses as CalculationResultV3;
-const fresh: CalculationResultV3 = {
-  ...old, normalizedValue: 35, kgCo2e: 126000, tCo2e: 126,
-  refrigerantTerms: old.refrigerantTerms?.map((term) => ({ ...term, pricedBy: 'refill' })) ?? [],
+// Specification v2.1 restored the sum: the recalculation is the first sum
+// rule's snapshot (129.6 t); a stored snapshot written while a refill
+// replaced the estimate is marked and holds 126 t (calc-engine-v2-1-conformance).
+const fresh = legacy.bothMasses as CalculationResultV3;
+const old: CalculationResultV3 = {
+  ...fresh, normalizedValue: 35, kgCo2e: 126000, tCo2e: 126,
+  refrigerantTerms: fresh.refrigerantTerms?.map((term) => ({ ...term, pricedBy: 'refill' })) ?? [],
 };
 const parameters = {
   equipment: [{ equipmentType: 'fire_suppression_system', capacityKg: 50, refillKg: 35, leakRateChoice: 'default' }],
@@ -64,7 +67,7 @@ describe('the operator draft reprice service', () => {
     const h = harness();
     const report = await h.service.run(false);
     expect(report.records).toEqual([
-      { id: 'open', status: 'draft', beforeTCo2e: 129.6, afterTCo2e: 126, outcome: 'would_reprice' },
+      { id: 'open', status: 'draft', beforeTCo2e: 126, afterTCo2e: 129.6, outcome: 'would_reprice' },
     ]);
     expect(h.db.subsidiary.findUnique).toHaveBeenCalledWith({ where: { id: 'sub-1' } });
     expect(h.db.$transaction).not.toHaveBeenCalled();
@@ -82,7 +85,7 @@ describe('the operator draft reprice service', () => {
     });
     expect(h.audit.recordSystem).toHaveBeenCalledWith({
       action: 'reprice', entity: 'activity_record', entityId: 'returned', organisationId: 'org-1',
-      diff: { before: { tCo2e: 129.6 }, after: { tCo2e: 126 } },
+      diff: { before: { tCo2e: 126 }, after: { tCo2e: 129.6 } },
     }, h.tx);
     expect(h.tx.activityRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ subsidiaryId: 'sub-1' }),
@@ -91,16 +94,53 @@ describe('the operator draft reprice service', () => {
     expect(h.audit.recordSystem).toHaveBeenCalledTimes(2);
   });
 
-  it('distinguishes legacy, new and unclassified review-queue records', async () => {
+  it('lists stale review-queue records, and apart those it cannot compare or recalculate, writing none', async () => {
+    const legacySnapshot = { tCo2e: 1, factorId: 'f-old', geographyCode: 'TR' };
     const h = harness([
-      row('legacy', 'submitted'), row('new', 'under_review', fresh), row('incomplete', 'under_review', {}),
-      row('partial', 'under_review', { ...fresh, refrigerantTerms: [] }), row('committed', 'approved'),
+      row('stale', 'submitted'), row('current', 'under_review', fresh), row('refused', 'submitted'),
+      row('legacy', 'under_review', legacySnapshot), row('committed', 'approved'), row('locked', 'locked'), row('voided', 'voided'),
     ]);
+    h.engine.compute.mockReset();
+    h.engine.compute
+      .mockResolvedValueOnce(fresh) // stale
+      .mockResolvedValueOnce(fresh) // current
+      .mockRejectedValueOnce(new BadRequestException({ code: 'record_parameters_invalid' })) // refused
+      .mockResolvedValueOnce(fresh); // legacy
     const report = await h.service.run(true);
-    expect(report.reviewQueue.sumRule.map((item) => item.id)).toEqual(['legacy']);
-    expect(report.reviewQueue.unclassified.map((item) => item.id)).toEqual(['incomplete', 'partial']);
-    expect(h.engine.compute).not.toHaveBeenCalled();
+    expect(report.reviewQueue.stale).toEqual([{ id: 'stale', status: 'submitted', tCo2e: 126 }]);
+    expect(report.reviewQueue.uncomparable).toEqual([
+      { id: 'refused', status: 'submitted', tCo2e: 126, reason: 'record_parameters_invalid' },
+      { id: 'legacy', status: 'under_review', tCo2e: 1, reason: 'legacy_snapshot' },
+    ]);
+    expect(report.counts).toMatchObject({ stale_review: 1, uncomparable_review: 2, repriced: 0 });
+    expect(report.records).toEqual([]);
+    expect(h.engine.compute).toHaveBeenCalledTimes(4);
     expect(h.db.$transaction).not.toHaveBeenCalled();
+    expect(h.audit.recordSystem).not.toHaveBeenCalled();
+  });
+
+  it('selects every Türkiye category, by the geography its figure was priced in, and nothing uncalculated', async () => {
+    const diesel = { ...fresh, category: 'Mobile Combustion', refrigerantTerms: null } as CalculationResultV3;
+    const h = harness([
+      row('tr-diesel', 'draft', { ...diesel, version: 'withdrawn edition' }),
+      row('uk', 'draft', { ...old, geographyCode: 'UK' }),
+      row('uncalculated', 'draft', { snapshotSchema: 1, reasonCode: 'no_emission_factor', geographyCode: 'TR' }),
+    ]);
+    h.engine.compute.mockResolvedValue(diesel);
+    const report = await h.service.run(false);
+    expect(report.records.map((r) => [r.id, r.outcome])).toEqual([['tr-diesel', 'would_reprice']]);
+  });
+
+  it('re-prices a fuel batch\'s draft inside a step of its batch, its figure alone', async () => {
+    const h = harness([{ ...row('batched'), fuelBatchId: 'batch-1' } as ActivityRecord]);
+    const report = await h.service.run(true);
+    expect(report.records).toEqual([{ id: 'batched', status: 'draft', beforeTCo2e: 126, afterTCo2e: 129.6, outcome: 'repriced' }]);
+    expect(h.tx.activityRecord.update).toHaveBeenCalledWith({ where: { id: 'batched', status: 'draft' }, data: { calculation: fresh } });
+    // The batch step is declared after the row lock, inside the same transaction.
+    const declared = h.tx.$queryRaw.mock.calls.find((call) => String(call[0]).includes('tonyai.fuel_batch_step'));
+    expect(declared).toBeDefined();
+    expect(declared![1]).toBe('batch-1');
+    expect(h.audit.recordSystem).toHaveBeenCalledTimes(1);
   });
 
   it('reports locked periods and engine refusals without a write', async () => {

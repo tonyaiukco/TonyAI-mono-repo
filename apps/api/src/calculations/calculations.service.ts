@@ -23,6 +23,7 @@ import {
   TR_NATURAL_GAS_UNITS,
   usesTrCalculationRules,
   yearPolicyOf,
+  type NetworkGasDefaultDTO,
 } from '@tonyai/shared-types';
 import type {
   ActivityCalculationSnapshot,
@@ -65,6 +66,9 @@ import type { CaptureSnapshot } from '../common/capture-snapshot';
 import { NUMBER_TOLERANCE } from './snapshot-staleness';
 import {
   capacityMethod,
+  carriesGasComposition,
+  leakageComposition,
+  type CompanyGasComposition,
   naturalGasChain,
   naturalGasEnergyChain,
   snapshotParameterRow,
@@ -406,11 +410,15 @@ export class CalculationsService {
         ? 'natural_gas'
         : isCapacityMethodCategory(input.category)
           ? 'refrigerant'
-          : null;
+          : input.category === 'Fugitive Gas'
+            ? 'leakage'
+            : null;
     // An Electricity record's self-generation block is accepted in every
     // geography, checked here and never priced (self-gen-model, design 4).
     const isElectricity = recordParameterShape(input.category) === 'electricity';
-    if (parameters !== null && trRule === null && !isElectricity) {
+    // Leakage takes no record parameter either: the gas composition is the
+    // company's, never the record's (specification v2.1 §2.4).
+    if (parameters !== null && (trRule === null || trRule === 'leakage') && !isElectricity) {
       throw new CalculationInputError(
         'parameters_not_applicable',
         `${input.category} in ${input.geographyCode} takes no record parameters.`,
@@ -592,6 +600,28 @@ export class CalculationsService {
       refrigerantTerms = method.terms;
       parameterRows = method.rowsUsed.map(snapshotParameterRow);
       priced = { normalizedValue: method.massKg, normalizedUnit: 'kg', conversionApplied: false };
+    } else if (trRule === 'leakage') {
+      const steps = normalize(input.value, input.unit, input.category, conversion);
+      const rows = await readReleaseParameters(this.prisma, factor.release.id);
+      // Before the composition defaults are loaded the company's values are
+      // not read: the figure is the factor's alone, as before the rule.
+      const leak = leakageComposition(rows, carriesGasComposition(rows) ? await this.companyGasComposition(input) : null);
+      if (leak === null || leak.ratio === null) {
+        priced = steps;
+      } else {
+        priced = {
+          ...steps,
+          normalizedValue: steps.normalizedValue * leak.ratio,
+          conversionApplied: true,
+          conversionFactor: (steps.conversionFactor ?? 1) * leak.ratio,
+          // Joined, never replaced: a unit step's own basis stays readable.
+          conversionBasis: [steps.conversionBasis, leak.basis].filter((b): b is string => Boolean(b)).join('; '),
+        };
+      }
+      if (leak !== null) {
+        inputs = leak.inputs;
+        parameterRows = leak.rowsUsed.map(snapshotParameterRow);
+      }
     } else {
       priced = normalize(input.value, input.unit, input.category, conversion);
     }
@@ -654,6 +684,39 @@ export class CalculationsService {
       refrigerantTerms,
     };
     return snapshot;
+  }
+
+  /**
+   * The default network gas composition the live release carries for each of
+   * `years` in `geographyCode` (specification v2.1 §2.4), read from the release
+   * that prices that year's leakage; a year whose release carries none, or a
+   * geography outside the TR rules, is left out.
+   */
+  async networkGasDefaults(geographyCode: string, years: readonly number[]): Promise<NetworkGasDefaultDTO[]> {
+    if (!usesTrCalculationRules(geographyCode)) return [];
+    const defaults: NetworkGasDefaultDTO[] = [];
+    for (const reportingYear of years) {
+      const path = await this.lookupFactorPath(
+        { category: 'Fugitive Gas', activityType: factorActivityTypeFor('Fugitive Gas', null), geographyCode, reportingYear },
+        'standard_cubic_metres',
+      );
+      if (!path.ok) continue;
+      const rows = await readReleaseParameters(this.prisma, path.factor.release.id);
+      const leak = carriesGasComposition(rows) ? leakageComposition(rows, null) : null;
+      if (!leak) continue;
+      const [density, share] = leak.inputs;
+      defaults.push({ reportingYear, densityKgPerSm3: density.value, methaneShare: share.value, edition: path.factor.release.edition });
+    }
+    return defaults;
+  }
+
+  /** The record's company's own network gas composition for its year, or none. */
+  private async companyGasComposition(input: CalculationInput): Promise<CompanyGasComposition | null> {
+    if (!input.subsidiaryId) return null;
+    return this.prisma.networkGasComposition.findUnique({
+      where: { subsidiaryId_reportingYear: { subsidiaryId: input.subsidiaryId, reportingYear: input.reportingYear } },
+      select: { densityKgPerSm3: true, methaneShare: true },
+    });
   }
 
   /**

@@ -34,6 +34,16 @@ import { useErrorToast, useRecordWords, useStableErrorToast } from "@/lib/i18n/h
 import { formatNumber } from "@/lib/i18n/number";
 import type { Locale } from "@/lib/types";
 
+/** The documents a fire suppression record accepts (INC-2.9 §2; specification v2.1 §2.5 B 4), in the order shown. */
+export const FIRE_SUPPRESSION_EVIDENCE = [
+  "trackingSheet",
+  "drawings",
+  "photos",
+  "inventoryList",
+  "inspectionForm",
+  "serviceReport",
+] as const;
+
 const ACCEPT = ".pdf,.jpg,.jpeg,.png,.xlsx,.csv";
 
 function iconFor(mime: string) {
@@ -125,15 +135,17 @@ function RequiredNote({ category }: { category: string }) {
           </ul>
         </div>
       ) : category === "Fire Suppression" ? (
-        // Its own accepted documents (UAT round 4, BUG-12; INC-2.9 §2), never
-        // the refrigerant list: the same for every gas, dry powder included.
-        <div>
+        // Its own accepted documents (UAT round 4, BUG-12; INC-2.9 §2;
+        // specification v2.1 §2.5 B 4), never the refrigerant list: the same
+        // for every gas, dry powder included. No invoice is asked for.
+        <div data-testid="fire-suppression-evidence">
           <p>{t("fireSuppressionNote.intro")}</p>
           <ul className="mt-1 list-disc space-y-0.5 pl-5">
-            <li>{t("fireSuppressionNote.trackingSheet")}</li>
-            <li>{t("fireSuppressionNote.drawings")}</li>
-            <li>{t("fireSuppressionNote.photos")}</li>
+            {FIRE_SUPPRESSION_EVIDENCE.map((key) => (
+              <li key={key}>{t(`fireSuppressionNote.${key}`)}</li>
+            ))}
           </ul>
+          <p className="mt-1">{t("fireSuppressionNote.noInvoice")}</p>
         </div>
       ) : (
         <span>{t("requiredNote")}</span>

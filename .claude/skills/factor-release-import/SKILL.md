@@ -37,7 +37,12 @@ migration `20261011120000_lp4_02_loader` (the seal, the role, its guards) and
    `billed_gcv_max`, a pair, the plausibility range of a billed GCV — each key
    in its one unit, `PARAMETER_UNITS`). A TR net Sm³ → kWh conversion needs
    `reference_ncv` (its multiplier must equal `reference_ncv × 4.184 / 3,600`)
-   and `reference_gcv`; a TR refrigerant factor needs a default leak rate. An authoritative release carries `sourceUrl`
+   and `reference_gcv`; a TR refrigerant factor needs a default leak rate. The
+  default network gas composition, `network_gas_density` (kg/Sm3) and
+  `network_gas_methane_share` (a fraction, at most 1), is a pair: a file holding
+  one without the other is refused, and where a file holds them its TR leakage
+  factor must be `273/288 × density × share × 29.8` of them (specification v2.1
+  §2.4). A file with neither, like the first TR release, stays valid. An authoritative release carries `sourceUrl`
    (https), `licence`, `publishedAt`, `reviewedBy` (a firm or role) and
    `reviewedAt` (after publication), and its `gwpSet` — **one GWP set per
    inventory year** (D09), the set the sources declare. A factor is quoted per
@@ -68,8 +73,14 @@ migration `20261011120000_lp4_02_loader` (the seal, the role, its guards) and
    fire suppression supplement, UAT round 4 BUG-12; Decisions 2026-11-24
    (fifth)). Each supersedes nothing and overlaps nothing; the fire edition
    repeats the package's three fire device leak rates, so a correction to one of
-   them supersedes two editions. A TR-package erratum then takes IPCC ordinal
-   4+ but ETKB 2.
+   them supersedes two editions. Then the two errata of specification v2.1
+   (`TONY-CALC-ENGINE-SPEC-V2.1`, calc-engine-v2-1-conformance), in this order:
+   `tr-2026-11-v2-1/ipcc.json` (ordinal 4,
+   `--supersedes=TONYAI-EF-TR-UK-2026.11-AR6-SEALED`, IPCC only; the ETKB
+   release of that edition stays live) BEFORE `tr-fire-2026-11-v2-1/ipcc-fire.json`
+   (ordinal 5, `--supersedes=TONYAI-EF-TR-FIRE-2026.11-AR6`). The next IPCC
+   erratum takes ordinal 6+; an ETKB one takes 2. Loading the TR erratum moves
+   every open Türkiye Scope 1 record (rule 8): run `draft-reprice` after it.
 6. **`--operator` names a firm or a role, never a person** — it is recorded as
    the actor of every event in `factor_release_events` and as a withdrawal's
    `withdrawn_by`.
@@ -97,8 +108,14 @@ sealed package's figures (`docs/md_docs/Revision MD.md`) with its arithmetic in
 the build, a value leaves design D6's table at six decimals, or the contract
 finds an issue; `apps/api/test/int/tr-factor-package.int.spec.ts` loads both
 through the loader and prices the package's §5 golden values within ±0.5%. A
-correction is an erratum: change the build, a new edition and ordinal, and
-`--supersedes`.
+correction is an erratum: a new build directory that imports the superseded
+build's tables and changes only what the correction states, a new edition and
+ordinal, and `--supersedes`. `tr-2026-11-v2-1/` and `tr-fire-2026-11-v2-1/`
+are the pattern: each spec proves every other row equal to the superseded
+file's, every corrected or added row cites the correcting document by section
+and repository path, and the vectors hold to six decimals. The superseded
+build and its JSON are never touched: the loader compares a file with its
+loaded rows on a re-run.
 
 ## Steps
 
