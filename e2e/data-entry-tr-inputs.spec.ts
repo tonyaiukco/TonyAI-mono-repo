@@ -110,7 +110,8 @@ test('natural gas: the NCV opens on the release default, and a billed GCV derive
   const note = page.getByTestId('conversion-note');
   await expect(note).toContainText('7,500');
   await expect(note).toContainText(en.conversionNote.ncvOrigin.derived);
-  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.174');
+  // Four decimals (specification v2.1 §2.1): 0.174333 t.
+  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.1743');
 
   await page.getByRole('button', { name: en.saveDraft }).click();
   await expect(page.getByText(en.draftSaved)).toBeVisible();
@@ -165,21 +166,25 @@ test('refrigerant: one annual record of equipment lines, priced on the alternati
   });
 });
 
-for (const rate of ['default', 'alternative'] as const) {
-  test(`refrigerant: a positive refill prices the preview and save with the ${rate} rate`, async ({ page, request }) => {
+// Specification v2.1 §2.5 A: a line is its capacity × its rate plus its
+// refill, the refill whole. 10 kg at the fixture's 5% + 1 kg = 1.5 kg; at the
+// 50% alternative, 5 kg + 1 kg = 6 kg (1,000 kgCO2e per kg).
+for (const [rate, tonnes] of [['default', 1.5], ['alternative', 6]] as const) {
+  test(`refrigerant: a positive refill is added to the estimate in the preview and the save, with the ${rate} rate`, async ({ page, request }) => {
     await startRefrigerant(page);
     await page.getByLabel(en.inputs.refill).fill('1');
     if (rate === 'alternative') {
       await page.getByRole('combobox', { name: `${en.inputs.leakRate} 1` }).click();
       await page.getByRole('option', { name: en.inputs.alternativeRate.replace('{rate}', '50%'), exact: true }).click();
     }
-    await expect(page.getByTestId('preview-tco2e')).toHaveText('1');
+    await expect(page.getByTestId('preview-tco2e')).toHaveText(String(tonnes));
 
     await page.getByRole('button', { name: en.saveDraft }).click();
     await expect(page.getByText(en.draftSaved)).toBeVisible();
     await readAndDelete(request, { category: 'Refrigerants', reportingPeriod: 'annual', periodValue: 'Annual' }, (record) => {
-      expect(record.calculation.kgCo2e).toBe(1000);
-      expect(record.calculation.refrigerantTerms).toMatchObject([{ pricedBy: 'refill', leakRateChoice: rate }]);
+      expect(record.calculation.kgCo2e).toBeCloseTo(tonnes * 1000, 9);
+      expect(record.calculation.refrigerantTerms).toMatchObject([{ leakRateChoice: rate, refillKg: 1 }]);
+      expect((record.calculation.refrigerantTerms as object[])[0]).not.toHaveProperty('pricedBy');
     });
   });
 }

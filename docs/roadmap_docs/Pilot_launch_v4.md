@@ -196,3 +196,11 @@ moves INC-2.8 §7's "before every release" gate to QA. A difference QA finds com
 **Handover (11-29, Claude Code):** every package merged; the fix after WP10 (#371) and a fuel batch's history
 (#372, QA `ci108-1`) merged too; the whole e2e suite passed 345/345 on built servers; QA's checklist for the
 11-30 acceptance test is [`docs/uat/v4_qa_handover.md`](../uat/v4_qa_handover.md).
+
+**After the handover (11-29, Claude Code): specification v2.1.** The reviewer's corrected calculation specification
+(`TONY-CALC-ENGINE-SPEC-V2.1`, in `docs/uat/v4/`) is followed as the v4 documents state it (owner, Decisions
+2026-11-29): OpenSpec `calc-engine-v2-1-conformance`, branch `feat/calc-engine-v2-1-conformance`, one PR on the
+owner's word: #374. It brings the two gas errata, the sum rule back (BUG-17's vector 129.60 t, so the handover note's WP2
+row is corrected), a company's own gas composition for leakage, the 422 for a mobile record without its mode, four
+decimals on a record's figure and six fire suppression evidence documents. After the deploy the owner loads the two
+errata in order and runs `draft-reprice`; QA retests GV-1 to GV-9, the 129.60 t vector and one company's composition.

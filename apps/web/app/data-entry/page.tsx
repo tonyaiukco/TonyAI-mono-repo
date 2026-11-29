@@ -188,7 +188,9 @@ import {
   recordParameterShape,
   selfGenerationBalance,
   usesTrCalculationRules,
+  networkGasScaling,
 } from "@/lib/types";
+import { gasCompositionWords } from "@/lib/network-gas-view";
 import { appendById, readPages } from "@/lib/cursor-pages";
 import { uploadHeldFiles } from "@/lib/held-evidence";
 import {
@@ -1219,6 +1221,8 @@ function DataEntryPageInner() {
           unit: activityUnit,
           reportingPeriod,
           parameters: recordParameters,
+          // Its gas composition prices TR leakage (calc-engine-v2-1-conformance).
+          subsidiaryId: selectedSubsidiary.id,
         });
         if (!active) return;
         setPreview(result);
@@ -3329,6 +3333,20 @@ function PreviewCard({
                 label={t("preview.normalisedInput")}
                 value={`${numberFmt.format(preview.normalizedValue)} ${unitSymbol(preview.normalizedUnit)}`}
               />
+              {(() => {
+                // Leakage scaled by the company's gas composition (calc-engine-v2-1-conformance).
+                const scaling = networkGasScaling(preview);
+                return scaling ? (
+                  <Row
+                    label={t("preview.gasComposition")}
+                    value={t("preview.gasCompositionValue", gasCompositionWords(scaling, locale))}
+                  />
+                ) : null;
+              })()}
+              {/* Specification v2.1 §2.6: no certificate or supplier factor is entered, so there is no market-based result. */}
+              {preview.category === "Electricity" && (
+                <Row label={t("preview.marketBased")} value={t("preview.noMarketBased")} />
+              )}
               {isProvenanceSnapshot(preview) && (
                 <Row label={t("preview.activity")} value={activityLabel(preview.category, preview.activityType, t)} />
               )}

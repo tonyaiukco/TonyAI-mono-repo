@@ -166,32 +166,32 @@ model Profile {
 }
 
 model Organisation {
-  id                  String              @id @default(uuid()) @db.Uuid
-  legalName           String              @map("legal_name")
-  tradingName         String?             @map("trading_name")
-  country             String
-  geographyCode       String              @map("geography_code")
-  sector              String?
-  reportingCurrency   String              @default("EUR") @map("reporting_currency")
-  subsidiaries        Subsidiary[]
-  profiles            Profile[]
-  importBatches       ImportBatch[]
-  fuelAccounts        FuelAccount[]
-  fuelBatches         FuelBatch[]
-  fuelRows            FuelRow[]
-  fuelDedupeKey       FuelDedupeKey?
-  inventoryBoundaries InventoryBoundary[]
-  reportDatasets      ReportDataset[]
-  reportIssuances     ReportIssuance[]
+  id                    String                @id @default(uuid()) @db.Uuid
+  legalName             String                @map("legal_name")
+  tradingName           String?               @map("trading_name")
+  country               String
+  geographyCode         String                @map("geography_code")
+  sector                String?
+  reportingCurrency     String                @default("EUR") @map("reporting_currency")
+  subsidiaries          Subsidiary[]
+  profiles              Profile[]
+  importBatches         ImportBatch[]
+  fuelAccounts          FuelAccount[]
+  fuelBatches           FuelBatch[]
+  fuelRows              FuelRow[]
+  fuelDedupeKey         FuelDedupeKey?
+  inventoryBoundaries   InventoryBoundary[]
+  reportDatasets        ReportDataset[]
+  reportIssuances       ReportIssuance[]
   /// Set by the operator CLI's `offboard` (K6, D21): every user is disabled and
   /// the guard refuses the organisation's members; the start of D21's 90-day
   /// retention clock. The deletion itself is not built (it waits for D24).
-  offboardedAt        DateTime?           @map("offboarded_at") @db.Timestamptz(6)
+  offboardedAt          DateTime?             @map("offboarded_at") @db.Timestamptz(6)
   /// When this organisation's accounts were carried to the role model of
   /// INC-2.6 (inc26-roles-approval-chain); null for one created after it. A
   /// `super_admin` stored on an audit row before it was the earlier,
   /// organisation-wide administrator (`displayRole`).
-  roleModelChangedAt  DateTime?           @map("role_model_changed_at") @db.Timestamptz(6)
+  roleModelChangedAt    DateTime?             @map("role_model_changed_at") @db.Timestamptz(6)
   /// One approach for the group (INC-2.6 §3, RD4), set by the masterkey;
   /// `equity_share` is announced, not stored.
   consolidationApproach ConsolidationApproach @default(operational_control) @map("consolidation_approach")
@@ -199,9 +199,9 @@ model Organisation {
   /// onboarding D8); null while it is open. The runtime role may set it, never
   /// insert it, so every organisation is born unfinished; those that existed
   /// when the wizard shipped were stamped finished by its migration (C1).
-  onboardingCompletedAt DateTime?           @map("onboarding_completed_at") @db.Timestamptz(6)
-  createdAt           DateTime            @default(now()) @map("created_at")
-  updatedAt           DateTime            @updatedAt @map("updated_at")
+  onboardingCompletedAt DateTime?             @map("onboarding_completed_at") @db.Timestamptz(6)
+  createdAt             DateTime              @default(now()) @map("created_at")
+  updatedAt             DateTime              @updatedAt @map("updated_at")
 
   @@map("organisations")
 }
@@ -273,65 +273,67 @@ enum InvitationStatus {
 }
 
 model Subsidiary {
-  id                  String                        @id @default(uuid()) @db.Uuid
-  organisationId      String                        @map("organisation_id") @db.Uuid
-  organisation        Organisation                  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  legalName           String                        @map("legal_name")
-  tradingName         String?                       @map("trading_name")
-  location            String?
-  geographyCode       String                        @map("geography_code")
-  businessArea        String?                       @map("business_area")
-  sector              String?
+  id                     String                        @id @default(uuid()) @db.Uuid
+  organisationId         String                        @map("organisation_id") @db.Uuid
+  organisation           Organisation                  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  legalName              String                        @map("legal_name")
+  tradingName            String?                       @map("trading_name")
+  location               String?
+  geographyCode          String                        @map("geography_code")
+  businessArea           String?                       @map("business_area")
+  sector                 String?
   // Who to contact about this entity's reporting (round-1 UAT SUB-2). Nullable:
   // every existing row predates them, and a subsidiary is legally identifiable
   // without them. `designatedPerson` is the NAME and already existed — it is
   // rendered read-only as "responsible" in the tracking matrix — but until WP16
   // nothing could write it, so all five seeded rows say "Seed Admin".
-  designatedPerson    String?                       @map("designated_person")
-  contactEmail        String?                       @map("contact_email")
-  contactPhone        String?                       @map("contact_phone")
-  reportingStatus     SubsidiaryStatus              @default(pending) @map("reporting_status")
-  includedScopes      Int[]                         @default([1, 2]) @map("included_scopes")
+  designatedPerson       String?                       @map("designated_person")
+  contactEmail           String?                       @map("contact_email")
+  contactPhone           String?                       @map("contact_phone")
+  reportingStatus        SubsidiaryStatus              @default(pending) @map("reporting_status")
+  includedScopes         Int[]                         @default([1, 2]) @map("included_scopes")
   // Defaults to `subsidiary` so no existing row changes meaning. Both write
   // paths refuse `location` without at least one location: the denominator
   // would be `0 × 12 = 0`, every slot is then vacuously covered, and a
   // subsidiary holding one stray record would read as complete.
-  trackingGranularity TrackingGranularity           @default(subsidiary) @map("tracking_granularity")
+  trackingGranularity    TrackingGranularity           @default(subsidiary) @map("tracking_granularity")
   // The group tree (inc26-group-tree, INC-2.6 §2). Null only at the root, the
   // organisation's one `holding`. The key is composite with the organisation,
   // so a parent of another organisation cannot be stored; RESTRICT, so a node
   // with a child is not deleted. Placement, cycles, moves and closed nodes are
   // held by the `subsidiaries_tree_shape` trigger (TA018) for every writer.
-  parentId            String?                       @map("parent_id") @db.Uuid
-  parent              Subsidiary?                   @relation("SubsidiaryTree", fields: [parentId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
-  children            Subsidiary[]                  @relation("SubsidiaryTree")
+  parentId               String?                       @map("parent_id") @db.Uuid
+  parent                 Subsidiary?                   @relation("SubsidiaryTree", fields: [parentId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  children               Subsidiary[]                  @relation("SubsidiaryTree")
   // Fixed at creation: the runtime role holds no UPDATE grant on it.
-  nodeType            SubsidiaryNodeType            @default(company) @map("node_type")
-  control             SubsidiaryControl             @default(controlled)
+  nodeType               SubsidiaryNodeType            @default(company) @map("node_type")
+  control                SubsidiaryControl             @default(controlled)
   // 0–100, optional, inert: no figure, total, roll-up or rule reads it.
-  sharePercent        Decimal?                      @map("share_percent") @db.Decimal(5, 2)
-  naceCode            String?                       @map("nace_code")
+  sharePercent           Decimal?                      @map("share_percent") @db.Decimal(5, 2)
+  naceCode               String?                       @map("nace_code")
   // The role that created the node through the product; null for a node
   // carried over from before the tree. Never updated by the runtime role.
-  createdByRole       UserRole?                     @map("created_by_role")
-  locations           Location[]
-  inventoryBoundaries InventoryBoundarySubsidiary[]
-  access              UserSubsidiaryAccess[]
-  activityRecords     ActivityRecord[]
+  createdByRole          UserRole?                     @map("created_by_role")
+  locations              Location[]
+  inventoryBoundaries    InventoryBoundarySubsidiary[]
+  access                 UserSubsidiaryAccess[]
+  activityRecords        ActivityRecord[]
   /// Records of other companies this company entered as a central reporter's
   /// main company (`activity_records.reported_by_subsidiary_id`).
-  reportedRecords     ActivityRecord[]              @relation("ActivityRecordReportedBy")
-  fuelAccounts        FuelAccount[]
-  fuelBatches         FuelBatch[]                   @relation("FuelBatchSubsidiary")
+  reportedRecords        ActivityRecord[]              @relation("ActivityRecordReportedBy")
+  fuelAccounts           FuelAccount[]
+  fuelBatches            FuelBatch[]                   @relation("FuelBatchSubsidiary")
   /// Fuel batches whose records this company entered as a central reporter's main company.
-  fuelBatchesReportedBy FuelBatch[]                 @relation("FuelBatchReportedBy")
-  fuelRows            FuelRow[]
-  periodLocks         PeriodLock[]
-  targets             Target[]
-  denominators        SubsidiaryDenominator[]
-  evidence            Evidence[]
-  createdAt           DateTime                      @default(now()) @map("created_at")
-  updatedAt           DateTime                      @updatedAt @map("updated_at")
+  fuelBatchesReportedBy  FuelBatch[]                   @relation("FuelBatchReportedBy")
+  fuelRows               FuelRow[]
+  periodLocks            PeriodLock[]
+  targets                Target[]
+  denominators           SubsidiaryDenominator[]
+  // calc-engine-v2-1-conformance: its own network gas composition per year (specification v2.1 §2.4).
+  networkGasCompositions NetworkGasComposition[]
+  evidence               Evidence[]
+  createdAt              DateTime                      @default(now()) @map("created_at")
+  updatedAt              DateTime                      @updatedAt @map("updated_at")
 
   // The target of `user_subsidiary_access`'s composite foreign key (LP1-03).
   @@unique([id, organisationId])
@@ -411,7 +413,7 @@ model ActivityRecord {
   // record's equipment lines. A database
   // CHECK holds their shape; audited with the record and frozen with its inputs
   // once committed. The TR rules read them (D11).
-  parameters                Json?    @map("parameters")
+  parameters                Json?                    @map("parameters")
   calculation               Json // immutable calc-engine snapshot (tCo2e + factor traceability)
   createdBy                 String                   @map("created_by") @db.Uuid
   anomalyFlag               Boolean                  @default(false) @map("anomaly_flag")
@@ -552,33 +554,33 @@ enum ImportBatchStatus {
 // counts is an interrupted import — the FK, not the counts, says which records
 // it produced. `storagePath` null means the source file is not retained.
 model ImportBatch {
-  id             String            @id @default(uuid()) @db.Uuid
-  organisationId String            @map("organisation_id") @db.Uuid
-  organisation   Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  uploadedBy     String            @map("uploaded_by") @db.Uuid
-  subsidiaryIds  String[]          @map("subsidiary_ids") @db.Uuid
-  fileName       String            @map("file_name")
-  fileFormat     String            @map("file_format")
-  sizeBytes      Int               @map("size_bytes")
+  id               String            @id @default(uuid()) @db.Uuid
+  organisationId   String            @map("organisation_id") @db.Uuid
+  organisation     Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  uploadedBy       String            @map("uploaded_by") @db.Uuid
+  subsidiaryIds    String[]          @map("subsidiary_ids") @db.Uuid
+  fileName         String            @map("file_name")
+  fileFormat       String            @map("file_format")
+  sizeBytes        Int               @map("size_bytes")
   // Lowercase hex, CHECKed in the database (LP1-02 migration).
-  sha256         String            @db.Char(64)
+  sha256           String            @db.Char(64)
   // Unique: one object backs one batch (LP1-02), so removing an object can
   // never take bytes another row still points at.
-  storagePath    String?           @unique @map("storage_path")
-  status         ImportBatchStatus @default(processing)
-  totalRows      Int               @map("total_rows")
-  acceptedCount  Int?              @map("accepted_count")
-  rejectedCount  Int?              @map("rejected_count")
-  completedAt    DateTime?         @map("completed_at")
+  storagePath      String?           @unique @map("storage_path")
+  status           ImportBatchStatus @default(processing)
+  totalRows        Int               @map("total_rows")
+  acceptedCount    Int?              @map("accepted_count")
+  rejectedCount    Int?              @map("rejected_count")
+  completedAt      DateTime?         @map("completed_at")
   // What was uploaded (inc28-fuel-bulk D1): the TonyAI template, or a fuel
   // source (`IMPORT_SOURCES`, CHECKed). A fuel import keeps no Storage object
   // (C19) and names no company in `subsidiaryIds`; its rows do.
-  source         String            @default("template")
-  records        ActivityRecord[]
-  fuelRows       FuelRow[]
-  fuelRowsBySource FuelRow[]       @relation("FuelRowImportSource")
-  createdAt      DateTime          @default(now()) @map("created_at")
-  updatedAt      DateTime          @updatedAt @map("updated_at")
+  source           String            @default("template")
+  records          ActivityRecord[]
+  fuelRows         FuelRow[]
+  fuelRowsBySource FuelRow[]         @relation("FuelRowImportSource")
+  createdAt        DateTime          @default(now()) @map("created_at")
+  updatedAt        DateTime          @updatedAt @map("updated_at")
 
   // Targets of `fuel_rows`' composite foreign keys: a row's import is of its
   // organisation and of its source, which then never changes.
@@ -600,28 +602,28 @@ model ImportBatch {
 // owner/service-role backend, which enforces access and type/size/content
 // validation.
 model Evidence {
-  id           String                   @id @default(uuid()) @db.Uuid
-  subsidiaryId String                   @map("subsidiary_id") @db.Uuid
-  subsidiary   Subsidiary               @relation(fields: [subsidiaryId], references: [id], onDelete: Cascade)
+  id             String                   @id @default(uuid()) @db.Uuid
+  subsidiaryId   String                   @map("subsidiary_id") @db.Uuid
+  subsidiary     Subsidiary               @relation(fields: [subsidiaryId], references: [id], onDelete: Cascade)
   // Object key in the `evidence` bucket. Unique: one object backs one file
   // row, so removing an object can never take bytes another row points at.
-  storagePath  String                   @unique @map("storage_path")
-  fileName     String                   @map("file_name")
-  mimeType     String                   @map("mime_type")
-  sizeBytes    Int                      @map("size_bytes")
+  storagePath    String                   @unique @map("storage_path")
+  fileName       String                   @map("file_name")
+  mimeType       String                   @map("mime_type")
+  sizeBytes      Int                      @map("size_bytes")
   // SHA-256 of the bytes as uploaded (lowercase hex, CHECKed in the
   // database) — the file's content identity,
   // checked against Storage by `storage:reconcile --verify`. Null on files
   // uploaded before LP1-02: unverified, never back-filled with a guess.
-  sha256       String?                  @db.Char(64)
-  uploadedBy   String                   @map("uploaded_by") @db.Uuid
+  sha256         String?                  @db.Char(64)
+  uploadedBy     String                   @map("uploaded_by") @db.Uuid
   // The original upload's digest and inclusive page range for a split PDF.
-  sourceSha256   String?                @map("source_sha256") @db.Char(64)
-  sourcePageFrom Int?                   @map("source_page_from")
-  sourcePageTo   Int?                   @map("source_page_to")
-  readings     EvidenceReading[]
-  links        ActivityRecordEvidence[]
-  createdAt    DateTime                 @default(now()) @map("created_at")
+  sourceSha256   String?                  @map("source_sha256") @db.Char(64)
+  sourcePageFrom Int?                     @map("source_page_from")
+  sourcePageTo   Int?                     @map("source_page_to")
+  readings       EvidenceReading[]
+  links          ActivityRecordEvidence[]
+  createdAt      DateTime                 @default(now()) @map("created_at")
 
   @@unique([id, subsidiaryId])
   @@index([subsidiaryId])
@@ -737,6 +739,35 @@ model SubsidiaryDenominator {
   @@unique([subsidiaryId, year, metric])
   @@index([subsidiaryId])
   @@map("subsidiary_denominators")
+}
+
+// calc-engine-v2-1-conformance (specification v2.1 §1 row 4, §2.4; design
+// decision 4): a company's own network gas density and methane share for one
+// reporting year. Its Fugitive Gas records of that year are priced with them;
+// a year with no row uses the factor release's default parameters. Written
+// and withdrawn by a super_admin granted the company (one audit row each),
+// read by the masterkey and auditors of the organisation and by granted
+// super_admins. The composite key keeps a row in its company's organisation;
+// it goes with its company, as the company's denominators do.
+model NetworkGasComposition {
+  id              String     @id @default(uuid()) @db.Uuid
+  organisationId  String     @map("organisation_id") @db.Uuid
+  subsidiaryId    String     @map("subsidiary_id") @db.Uuid
+  subsidiary      Subsidiary @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: Restrict)
+  reportingYear   Int        @map("reporting_year")
+  // kg per standard m³; above zero (CHECK).
+  densityKgPerSm3 Float      @map("density_kg_per_sm3")
+  // A fraction: above zero, at most 1 (CHECK).
+  methaneShare    Float      @map("methane_share")
+  // No FK, like `createdBy` elsewhere: a profile's removal never rewrites who set a value.
+  createdBy       String     @map("created_by") @db.Uuid
+  updatedBy       String     @map("updated_by") @db.Uuid
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([subsidiaryId, reportingYear])
+  @@index([organisationId])
+  @@map("network_gas_compositions")
 }
 
 // An explicit grant of one subsidiary to one profile — how a data_entry user
@@ -1219,11 +1250,11 @@ model ReportDataset {
   content                 String
   issuances               ReportIssuance[]
 
-  @@index([organisationId, reportingYear, capturedAt(sort: Desc)])
-  @@index([boundaryId, organisationId])
   // The target of a later same-organisation key (an issuance, LP3-04 PR D),
   // in place before the table holds retained rows.
   @@unique([id, organisationId])
+  @@index([organisationId, reportingYear, capturedAt(sort: Desc)])
+  @@index([boundaryId, organisationId])
   @@map("report_datasets")
 }
 
@@ -1291,27 +1322,27 @@ model ReportIssuance {
 // no company; `proposed`: the tool's name match (C4), changing nothing until a
 // person confirms it; `confirmed`: the owning company (C5, D7).
 model FuelAccount {
-  id             String       @id @default(uuid()) @db.Uuid
-  organisationId String       @map("organisation_id") @db.Uuid
-  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  source         String
-  code           String
+  id              String       @id @default(uuid()) @db.Uuid
+  organisationId  String       @map("organisation_id") @db.Uuid
+  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  source          String
+  code            String
   // Display only: the account is its source and code.
-  name           String
-  subsidiaryId   String?      @map("subsidiary_id") @db.Uuid
-  subsidiary     Subsidiary?  @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
-  state          String       @default("unmatched")
+  name            String
+  subsidiaryId    String?      @map("subsidiary_id") @db.Uuid
+  subsidiary      Subsidiary?  @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  state           String       @default("unmatched")
   // Who confirmed the mapping, and when; no FK, like `createdBy`.
-  confirmedBy    String?      @map("confirmed_by") @db.Uuid
-  confirmedAt    DateTime?    @map("confirmed_at") @db.Timestamptz(6)
+  confirmedBy     String?      @map("confirmed_by") @db.Uuid
+  confirmedAt     DateTime?    @map("confirmed_at") @db.Timestamptz(6)
   // The uploader who first sent the account, or the masterkey who added it.
-  createdBy      String       @map("created_by") @db.Uuid
-  batches        FuelBatch[]  @relation("FuelBatchAccount")
-  rows           FuelRow[]    @relation("FuelRowAccount")
-  rowsBySource   FuelRow[]    @relation("FuelRowAccountSource")
-  batchesBySource FuelBatch[] @relation("FuelBatchAccountSource")
-  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdBy       String       @map("created_by") @db.Uuid
+  batches         FuelBatch[]  @relation("FuelBatchAccount")
+  rows            FuelRow[]    @relation("FuelRowAccount")
+  rowsBySource    FuelRow[]    @relation("FuelRowAccountSource")
+  batchesBySource FuelBatch[]  @relation("FuelBatchAccountSource")
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@unique([organisationId, source, code])
   // Targets of the batches' and rows' composite foreign keys.
@@ -1327,44 +1358,44 @@ model FuelAccount {
 // joins an open batch of the same holder and usage, or forms the next
 // `sequence` (C9). Its status moves with its records in one transaction (D9).
 model FuelBatch {
-  id              String           @id @default(uuid()) @db.Uuid
-  organisationId  String           @map("organisation_id") @db.Uuid
-  organisation    Organisation     @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  subsidiaryId    String           @map("subsidiary_id") @db.Uuid
-  subsidiary      Subsidiary       @relation("FuelBatchSubsidiary", fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  id                     String           @id @default(uuid()) @db.Uuid
+  organisationId         String           @map("organisation_id") @db.Uuid
+  organisation           Organisation     @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  subsidiaryId           String           @map("subsidiary_id") @db.Uuid
+  subsidiary             Subsidiary       @relation("FuelBatchSubsidiary", fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
   // The reporting company its records were written for (TA025), kept on the
   // batch so a withdrawn batch, whose records are gone, or one whose every
   // record was voided still names it (fourth review of WP9 PR B). Null while
   // the batch is its own company's; set with its first records, never cleared.
-  reportedBySubsidiaryId String?   @map("reported_by_subsidiary_id") @db.Uuid
-  reportedBySubsidiary Subsidiary? @relation("FuelBatchReportedBy", fields: [reportedBySubsidiaryId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
-  fuelAccountId   String           @map("fuel_account_id") @db.Uuid
-  fuelAccount     FuelAccount      @relation("FuelBatchAccount", fields: [fuelAccountId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
-  source          String
+  reportedBySubsidiaryId String?          @map("reported_by_subsidiary_id") @db.Uuid
+  reportedBySubsidiary   Subsidiary?      @relation("FuelBatchReportedBy", fields: [reportedBySubsidiaryId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  fuelAccountId          String           @map("fuel_account_id") @db.Uuid
+  fuelAccount            FuelAccount      @relation("FuelBatchAccount", fields: [fuelAccountId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  source                 String
   // The batch's source is its account's.
-  accountSource   FuelAccount      @relation("FuelBatchAccountSource", fields: [fuelAccountId, source], references: [id, source], onDelete: Restrict, onUpdate: Restrict)
-  invoiceRef      String           @map("invoice_ref")
-  sequence        Int
-  usage           String
-  category        String
+  accountSource          FuelAccount      @relation("FuelBatchAccountSource", fields: [fuelAccountId, source], references: [id, source], onDelete: Restrict, onUpdate: Restrict)
+  invoiceRef             String           @map("invoice_ref")
+  sequence               Int
+  usage                  String
+  category               String
   // The holder who formed it: its records' author (C8). No FK, like `createdBy`.
-  createdBy       String           @map("created_by") @db.Uuid
-  status          String           @default("draft")
-  submittedAt     DateTime?        @map("submitted_at") @db.Timestamptz(6)
-  submissionCount Int              @default(0) @map("submission_count")
-  reviewedBy      String?          @map("reviewed_by") @db.Uuid
-  reviewedAt      DateTime?        @map("reviewed_at") @db.Timestamptz(6)
-  reviewNote      String?          @map("review_note")
-  varianceReason  String?          @map("variance_reason")
-  withdrawnBy     String?          @map("withdrawn_by") @db.Uuid
-  withdrawnAt     DateTime?        @map("withdrawn_at") @db.Timestamptz(6)
-  withdrawnReason String?          @map("withdrawn_reason")
-  records         ActivityRecord[]
-  rowsByAccount   FuelRow[]        @relation("FuelRowBatchAccount")
-  rowsBySubsidiary FuelRow[]       @relation("FuelRowBatchSubsidiary")
-  rowsByInvoice   FuelRow[]        @relation("FuelRowBatchInvoice")
-  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdBy              String           @map("created_by") @db.Uuid
+  status                 String           @default("draft")
+  submittedAt            DateTime?        @map("submitted_at") @db.Timestamptz(6)
+  submissionCount        Int              @default(0) @map("submission_count")
+  reviewedBy             String?          @map("reviewed_by") @db.Uuid
+  reviewedAt             DateTime?        @map("reviewed_at") @db.Timestamptz(6)
+  reviewNote             String?          @map("review_note")
+  varianceReason         String?          @map("variance_reason")
+  withdrawnBy            String?          @map("withdrawn_by") @db.Uuid
+  withdrawnAt            DateTime?        @map("withdrawn_at") @db.Timestamptz(6)
+  withdrawnReason        String?          @map("withdrawn_reason")
+  records                ActivityRecord[]
+  rowsByAccount          FuelRow[]        @relation("FuelRowBatchAccount")
+  rowsBySubsidiary       FuelRow[]        @relation("FuelRowBatchSubsidiary")
+  rowsByInvoice          FuelRow[]        @relation("FuelRowBatchInvoice")
+  createdAt              DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@unique([fuelAccountId, invoiceRef, sequence])
   // Targets of the records' and rows' composite foreign keys.
@@ -1403,51 +1434,51 @@ model FuelDedupeKey {
 // what it was (`withdrawnState`); a later upload of its key names it in
 // `replacesId`.
 model FuelRow {
-  id             String       @id @default(uuid()) @db.Uuid
-  organisationId String       @map("organisation_id") @db.Uuid
-  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  id              String       @id @default(uuid()) @db.Uuid
+  organisationId  String       @map("organisation_id") @db.Uuid
+  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   // The import that first stored it.
-  importBatchId  String       @map("import_batch_id") @db.Uuid
-  importBatch    ImportBatch  @relation(fields: [importBatchId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  importBatchId   String       @map("import_batch_id") @db.Uuid
+  importBatch     ImportBatch  @relation(fields: [importBatchId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
   // A row's source is its import's.
-  importSource   ImportBatch  @relation("FuelRowImportSource", fields: [importBatchId, source], references: [id, source], onDelete: Restrict, onUpdate: Restrict)
-  holderId       String       @map("holder_id") @db.Uuid
-  source         String
-  dedupeDigest   String       @map("dedupe_digest") @db.Char(64)
-  fuelAccountId  String       @map("fuel_account_id") @db.Uuid
-  fuelAccount    FuelAccount  @relation("FuelRowAccount", fields: [fuelAccountId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
-  accountSource  FuelAccount  @relation("FuelRowAccountSource", fields: [fuelAccountId, source], references: [id, source], onDelete: Restrict, onUpdate: Restrict)
-  rawFuel        String?      @map("raw_fuel")
-  fuel           String?
-  usage          String
+  importSource    ImportBatch  @relation("FuelRowImportSource", fields: [importBatchId, source], references: [id, source], onDelete: Restrict, onUpdate: Restrict)
+  holderId        String       @map("holder_id") @db.Uuid
+  source          String
+  dedupeDigest    String       @map("dedupe_digest") @db.Char(64)
+  fuelAccountId   String       @map("fuel_account_id") @db.Uuid
+  fuelAccount     FuelAccount  @relation("FuelRowAccount", fields: [fuelAccountId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  accountSource   FuelAccount  @relation("FuelRowAccountSource", fields: [fuelAccountId, source], references: [id, source], onDelete: Restrict, onUpdate: Restrict)
+  rawFuel         String?      @map("raw_fuel")
+  fuel            String?
+  usage           String
   // Unconstrained `numeric`: the precision the file gives, kept (fuel-file-upload
   // "A quantity SHALL keep the precision the file gives").
-  litres         Decimal      @db.Decimal
+  litres          Decimal      @db.Decimal
   // As the file wrote it, no time zone (D4); null for a tanker delivery.
-  transactionAt  DateTime?    @map("transaction_at") @db.Timestamp(0)
-  year           Int
-  month          Int
-  invoiceRef     String       @map("invoice_ref")
-  fileRow        Int          @map("file_row")
-  state          String
-  holdReason     String?      @map("hold_reason")
-  subsidiaryId   String?      @map("subsidiary_id") @db.Uuid
-  subsidiary     Subsidiary?  @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
-  fuelBatchId    String?      @map("fuel_batch_id") @db.Uuid
+  transactionAt   DateTime?    @map("transaction_at") @db.Timestamp(0)
+  year            Int
+  month           Int
+  invoiceRef      String       @map("invoice_ref")
+  fileRow         Int          @map("file_row")
+  state           String
+  holdReason      String?      @map("hold_reason")
+  subsidiaryId    String?      @map("subsidiary_id") @db.Uuid
+  subsidiary      Subsidiary?  @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  fuelBatchId     String?      @map("fuel_batch_id") @db.Uuid
   // An assigned row's account and company are its batch's.
-  batchAccount   FuelBatch?   @relation("FuelRowBatchAccount", fields: [fuelBatchId, fuelAccountId], references: [id, fuelAccountId], onDelete: Restrict, onUpdate: Restrict)
-  batchSubsidiary FuelBatch?  @relation("FuelRowBatchSubsidiary", fields: [fuelBatchId, subsidiaryId], references: [id, subsidiaryId], onDelete: Restrict, onUpdate: Restrict)
+  batchAccount    FuelBatch?   @relation("FuelRowBatchAccount", fields: [fuelBatchId, fuelAccountId], references: [id, fuelAccountId], onDelete: Restrict, onUpdate: Restrict)
+  batchSubsidiary FuelBatch?   @relation("FuelRowBatchSubsidiary", fields: [fuelBatchId, subsidiaryId], references: [id, subsidiaryId], onDelete: Restrict, onUpdate: Restrict)
   // … and its invoice the batch's (B9: a batch is one invoice).
-  batchInvoice   FuelBatch?   @relation("FuelRowBatchInvoice", fields: [fuelBatchId, invoiceRef], references: [id, invoiceRef], onDelete: Restrict, onUpdate: Restrict)
-  withdrawnBy    String?      @map("withdrawn_by") @db.Uuid
-  withdrawnAt    DateTime?    @map("withdrawn_at") @db.Timestamptz(6)
-  withdrawnReason String?     @map("withdrawn_reason")
-  withdrawnState String?      @map("withdrawn_state")
-  replacesId     String?      @map("replaces_id") @db.Uuid
-  replaces       FuelRow?     @relation("FuelRowReplaces", fields: [replacesId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
-  replacedBy     FuelRow[]    @relation("FuelRowReplaces")
-  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  batchInvoice    FuelBatch?   @relation("FuelRowBatchInvoice", fields: [fuelBatchId, invoiceRef], references: [id, invoiceRef], onDelete: Restrict, onUpdate: Restrict)
+  withdrawnBy     String?      @map("withdrawn_by") @db.Uuid
+  withdrawnAt     DateTime?    @map("withdrawn_at") @db.Timestamptz(6)
+  withdrawnReason String?      @map("withdrawn_reason")
+  withdrawnState  String?      @map("withdrawn_state")
+  replacesId      String?      @map("replaces_id") @db.Uuid
+  replaces        FuelRow?     @relation("FuelRowReplaces", fields: [replacesId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  replacedBy      FuelRow[]    @relation("FuelRowReplaces")
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@unique([id, organisationId])
   @@index([importBatchId, state])

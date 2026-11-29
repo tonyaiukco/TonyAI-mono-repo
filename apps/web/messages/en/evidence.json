@@ -14,7 +14,11 @@
     "intro": "A fire suppression record needs at least one supporting file before it can be submitted. Accepted documents:",
     "trackingSheet": "Equipment tracking sheet (the register of extinguishers and systems)",
     "drawings": "System drawings",
-    "photos": "Photographs of the equipment or its label"
+    "photos": "Photographs of the equipment or its label",
+    "inventoryList": "Signed fire equipment inventory list",
+    "inspectionForm": "Periodic pressure or maintenance inspection form",
+    "serviceReport": "Refill or drill service report",
+    "noInvoice": "No invoice is asked for: the figure comes from the installed capacity."
   },
   "shareShortcut": {
     "button": "Attach this document to the year's other gas records",

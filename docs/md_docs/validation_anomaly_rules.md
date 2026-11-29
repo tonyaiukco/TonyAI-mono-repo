@@ -125,8 +125,9 @@ revise any of them.
   compared. A line is above its ceiling when its capacity is over 500 kg or its
   refill is over its refill ceiling (owner, 2026-11-13). The refill limit
   follows US EPA 40 CFR 82.157's reporting trigger, a leak of 125% or more of
-  the full charge in a calendar year, used as a yardstick. A positive refill is
-  the line's whole released mass, so a refill typo directly changes the figure.
+  the full charge in a calendar year, used as a yardstick. A line's emission is
+  capacity × leak rate + refill (specification v2.1 §2.5 A), so a refill typo
+  moves the figure most.
   A refrigerant record without equipment lines (outside TR) has no ceiling.
 - **Fire Suppression** records are checked exactly as Refrigerants are (UAT
   round 4, BUG-12), dry powder and foam included: line by line, on the stored

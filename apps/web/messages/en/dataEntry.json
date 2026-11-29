@@ -99,6 +99,8 @@
     "R-448A": "R-448A",
     "R-449A": "R-449A",
     "R-1234yf": "R-1234yf",
+    "R-600a": "R-600a (isobutane)",
+    "R-123": "R-123 (HCFC-123)",
     "gas_network_leakage": "Gas network leakage",
     "lng": "LNG",
     "coal": "Coal",
@@ -109,9 +111,10 @@
     "off_road_diesel": "Off-road diesel",
     "R-22": "R-22 (HCFC-22)",
     "HFC-227ea": "FM200 (HFC-227ea)",
+    "FK-5-1-12": "Novec 1230 (FK-5-1-12)",
     "SF6": "SF6 (sulphur hexafluoride)",
     "CO2": "CO2 (carbon dioxide)",
-    "dry_powder_or_foam": "Dry powder / foam (no greenhouse gas)",
+    "dry_powder_or_foam": "Dry powder / foam / water (no greenhouse gas)",
     "marine_gas_oil": "Marine gas oil (MGO, vessels)"
   },
   "equipmentTypes": {
@@ -184,7 +187,7 @@
       "ncv_and_gcv": "Enter a net calorific value or a billed gross calorific value, not both."
     },
     "equipmentTitle": "Equipment holding this gas",
-    "equipmentHelp": "Enter one line per equipment type for the whole year. If it was refilled, the refill is the released mass. Otherwise the estimate uses its installed capacity and leak rate.",
+    "equipmentHelp": "Enter one line per equipment type for the whole year. Each line is priced on its installed capacity × its leak rate, plus its refill. The refill is counted whole: it is added to the estimate and never multiplied by the leak rate.",
     "equipmentType": "Equipment type",
     "chooseEquipment": "Choose equipment",
     "capacity": "Installed capacity (kg)",
@@ -272,8 +275,8 @@
       "annualOnly": "Fire suppression records in Türkiye are annual, because the leak rates are yearly.",
       "otherGas": "Other gas",
       "otherGasStatement": "A gas the factor library does not price cannot be entered, and it is never estimated. Choose a gas from the list, or ask your administrator to have the gas added to the library.",
-      "noGreenhouseGas": "Dry powder and foam hold no greenhouse gas, so this record's figure is 0. Its equipment and evidence are still recorded.",
-      "noGreenhouseGasOption": "Dry powder and foam hold no greenhouse gas. The record keeps its equipment and evidence; its figure comes from the factor library once the preview has calculated it."
+      "noGreenhouseGas": "Dry powder, foam and water hold no greenhouse gas, so this record's figure is 0. Its equipment and evidence are still recorded.",
+      "noGreenhouseGasOption": "Dry powder, foam and water hold no greenhouse gas. The record keeps its equipment and evidence; its figure comes from the factor library once the preview has calculated it."
     }
   },
   "invalidLinkYear": "This link's reporting year is not valid, so the link was not applied.",
@@ -472,6 +475,10 @@
     "recordedAs": "Recorded as",
     "geography": "Geography",
     "normalisedInput": "Normalised input",
+    "gasComposition": "Gas composition",
+    "gasCompositionValue": "The company's own {density} kg/Sm³ and methane share {share}: the volume × {ratio}",
+    "marketBased": "Market-based",
+    "noMarketBased": "No market-based result",
     "activity": "Activity",
     "methodology": "Methodology",
     "source": "Source",

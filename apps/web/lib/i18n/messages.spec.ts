@@ -123,7 +123,7 @@ describe("the catalogues", () => {
       // A fuel spelled alike (inc29-evidence-assistant, the manual record's line).
       'evidenceAssistant.fuels.lpg',
       ...['lpg', 'cng', 'lng', 'R-22', 'HFC-227ea', 'R-32', 'R-134a', 'R-404A', 'R-407C', 'R-407F',
-        'R-410A', 'R-448A', 'R-449A', 'R-1234yf'].map((key) => `dataEntry.activityTypes.${key}`),
+        'R-410A', 'R-448A', 'R-449A', 'R-1234yf', 'R-123', 'FK-5-1-12'].map((key) => `dataEntry.activityTypes.${key}`),
       // A unit, a file kind, a format with no words (LP4-03 PR B).
       ...['tonnes', 'columns.tco2e', 'coverage.gapCount', 'issued.downloadPdf', 'issued.downloadXlsx', 'issued.downloadCsv', 'issued.issuanceLine']
         .map((key) => `reports.${key}`),

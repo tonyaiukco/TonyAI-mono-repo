@@ -1,6 +1,8 @@
 import {
   GROSS_TO_NET_RATIO_INPUT,
   KWH_PER_KCAL,
+  NETWORK_GAS_DENSITY_INPUT,
+  NETWORK_GAS_METHANE_SHARE_INPUT,
   refrigerantTermMassKg,
   type NaturalGasRecordParameters,
   type RefrigerantEquipmentLine,
@@ -173,7 +175,13 @@ function rateFor(line: RefrigerantEquipmentLine, rows: readonly ReleaseParameter
   return row;
 }
 
-/** The refrigerant capacity method (D7), line by line. */
+/**
+ * The refrigerant capacity method (D7), line by line: each line releases
+ * `capacity × leak rate` plus its refill, the refill whole (specification
+ * v2.1 §2.5 A, GV-9). No line is marked `pricedBy: 'refill'` any more: that
+ * marker belongs to snapshots written from 24 to 29 November 2026, while a
+ * refill replaced the estimate, and `refrigerantTermMassKg` still reads them so.
+ */
 export function capacityMethod(parameters: RefrigerantRecordParameters, rows: readonly ReleaseParameter[]): CapacityMethod {
   const rowsUsed: ReleaseParameter[] = [];
   const terms = parameters.equipment.map((line): RefrigerantTerm => {
@@ -187,8 +195,74 @@ export function capacityMethod(parameters: RefrigerantRecordParameters, rows: re
       leakedKg: line.capacityKg * rate.value,
       refillKg: line.refillKg,
     };
-    if (line.capacityKg > 0 && line.refillKg > 0) term.pricedBy = 'refill';
     return term;
   });
   return { massKg: terms.reduce((sum, term) => sum + refrigerantTermMassKg(term), 0), terms, rowsUsed };
+}
+
+/** A company's own composition for the record's year (`network_gas_compositions`). */
+export interface CompanyGasComposition {
+  densityKgPerSm3: number;
+  methaneShare: number;
+}
+
+export interface LeakageComposition {
+  /** The priced volume's multiplier; null at the default composition. */
+  ratio: number | null;
+  basis: string | null;
+  inputs: SnapshotInput[];
+  rowsUsed: ReleaseParameter[];
+}
+
+/** Whether a release carries the default network gas composition (either key). */
+export function carriesGasComposition(rows: readonly ReleaseParameter[]): boolean {
+  return rows.some((r) => r.key === 'network_gas_density' || r.key === 'network_gas_methane_share');
+}
+
+/**
+ * Türkiye gas-network leakage (specification v2.1 §2.4; design decision 3).
+ * The release's per-Sm³ factor is `273/288 × default density × default share
+ * × 29.8`; a company's own composition scales the priced volume by
+ * `(density × share) ÷ (default density × default share)`, so the figure is
+ * `Sm³ × 273/288 × density × share × 29.8`. A release with neither default
+ * returns null: leakage is then priced by the factor alone, as before the rule.
+ * One default without the other is a library defect.
+ */
+export function leakageComposition(
+  rows: readonly ReleaseParameter[],
+  company: CompanyGasComposition | null,
+): LeakageComposition | null {
+  if (!carriesGasComposition(rows)) return null;
+  const density = rows.find((r) => r.key === 'network_gas_density' && r.subject === null && r.isDefault);
+  const share = rows.find((r) => r.key === 'network_gas_methane_share' && r.subject === null && r.isDefault);
+  if (!density || !share) {
+    throw new FactorLibraryConflictError(
+      'parameter_missing',
+      'The factor release holds one default of the network gas composition without the other.',
+    );
+  }
+  const rowsUsed = [density, share];
+  if (company === null) {
+    return {
+      ratio: null,
+      basis: null,
+      inputs: [
+        { name: NETWORK_GAS_DENSITY_INPUT, value: density.value, origin: 'default' },
+        { name: NETWORK_GAS_METHANE_SHARE_INPUT, value: share.value, origin: 'default' },
+      ],
+      rowsUsed,
+    };
+  }
+  const ratio = (company.densityKgPerSm3 * company.methaneShare) / (density.value * share.value);
+  return {
+    ratio,
+    basis:
+      `The company's network gas composition, ${company.densityKgPerSm3} kg/Sm³ and methane share ${company.methaneShare}, ` +
+      `over the release's default ${density.value} kg/Sm³ and ${share.value} (specification v2.1 §2.4)`,
+    inputs: [
+      { name: NETWORK_GAS_DENSITY_INPUT, value: company.densityKgPerSm3, origin: 'company_profile' },
+      { name: NETWORK_GAS_METHANE_SHARE_INPUT, value: company.methaneShare, origin: 'company_profile' },
+    ],
+    rowsUsed,
+  };
 }

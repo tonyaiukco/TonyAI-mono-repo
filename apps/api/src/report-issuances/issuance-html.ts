@@ -4,7 +4,6 @@ import {
   CATEGORY_ACTIVITY_TYPES,
   CATEGORY_SCOPE_MAP,
   UNSPECIFIED_ACTIVITY_TYPE,
-  tonnesDisplayOptions,
   isCalculated,
   LOCALE_FORMAT_TAGS,
   type Category,
@@ -41,7 +40,17 @@ import tr from './i18n/tr.json';
 // v6 (BUG-17): explains a refrigerant term priced on its refill.
 // v8 (inc28-fuel-bulk D17): the card-fuel attribution in the methodology note, from a schema 4
 // dataset that holds it; a dataset of an earlier schema renders as a schema 4 one whose flag is false (no statement).
-export const ISSUANCE_RENDERER = 'tonyai-issuance-pdf-v8';
+/**
+ * How the issued PDF shows a tCO2e figure, as `tonnesDisplayOptions` did before
+ * the record screens moved to four decimals (calc-engine-v2-1-conformance): the
+ * report renderers keep their wording, so a renderer version prints as it did.
+ * Three decimals, three significant digits below 0.001 t, a zero as 0.
+ */
+function issuedTonnesOptions(value: number): Intl.NumberFormatOptions {
+  return value !== 0 && Math.abs(value) < 0.001 ? { maximumSignificantDigits: 3 } : { maximumFractionDigits: 3 };
+}
+
+export const ISSUANCE_RENDERER = 'tonyai-issuance-pdf-v9';
 
 export interface IssuanceDocument {
   issuanceId: string;
@@ -154,7 +163,7 @@ export function buildIssuanceHtml(doc: IssuanceDocument): string {
     esc(names.entity(subsidiaryId, locationId, fallback));
   const companyName = (subsidiaryId: string): string => esc(names.company(subsidiaryId));
   // A small non-zero figure keeps its digits, so it never reads as a zero (PR #360 review).
-  const tco2e = (value: number): string => new Intl.NumberFormat(tag, tonnesDisplayOptions(value)).format(value);
+  const tco2e = (value: number): string => new Intl.NumberFormat(tag, issuedTonnesOptions(value)).format(value);
   const tonnes = (value: number | null): string => (value === null ? t('notCalculated') : tco2e(value));
 
   // --- Header and status

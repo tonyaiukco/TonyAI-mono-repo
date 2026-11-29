@@ -92,9 +92,22 @@ describe('CalculationInputDto', () => {
   });
 
   it('refuses an unknown field, as the real pipe does', () => {
-    expect(constraintsOn({ subsidiaryId: 'x' }, 'subsidiaryId')).toContain(
+    expect(constraintsOn({ locationId: 'x' }, 'locationId')).toContain(
       'whitelistValidation',
     );
+  });
+
+  // calc-engine-v2-1-conformance: the record's company, for its gas composition.
+  // Review of fbe36698: the organisation is the server's, never a client's field.
+  it('refuses an organisation sent by a client', () => {
+    expect(constraintsOn({ organisationId: '22222222-2222-2222-2222-222222220001' }, 'organisationId')).toContain('whitelistValidation');
+  });
+
+  it('takes the company as a UUID, and nothing else', () => {
+    expect(constraintsOn({ subsidiaryId: 'x' }, 'subsidiaryId')).toContain('matches');
+    expect(constraintsOn({ subsidiaryId: '22222222-2222-4222-8222-222222220001' }, 'subsidiaryId')).toEqual([]);
+    // The seed's ids carry no RFC version nibble, as a record's own subsidiaryId may not (e2e found it).
+    expect(constraintsOn({ subsidiaryId: '22222222-2222-2222-2222-222222220004' }, 'subsidiaryId')).toEqual([]);
   });
 });
 

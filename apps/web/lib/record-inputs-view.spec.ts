@@ -57,6 +57,7 @@ import {
   takesLineUnit,
   offersOtherGas,
   OTHER_GAS,
+  NO_GREENHOUSE_GAS,
   offersAlternative,
   recordInputMode,
   referenceValue,
@@ -1074,5 +1075,31 @@ describe('SelfGenerationInputs (self-gen-form)', () => {
     const tiny = render('en', { form: solar, balance: { importKwh: 0.004, expectedImportKwh: 0.003, warns: true } });
     expect(tiny).toContain('0.004 kWh');
     expect(tiny).toContain('0.003 kWh');
+  });
+});
+
+// calc-engine-v2-1-conformance, task 5.1 (specification v2.1 §2.5 B and D).
+describe('the gas lists of specification v2.1', () => {
+  it('offers fire suppression CO2, FM200, Novec 1230, SF6 and the no-greenhouse-gas option, and no refrigerant', () => {
+    const fire = offeredActivityTypes('Fire Suppression', 'TR').map((t) => t.value);
+    expect(fire).toEqual(['CO2', 'HFC-227ea', 'FK-5-1-12', 'SF6', NO_GREENHOUSE_GAS]);
+    expect(fire.some((value) => /^R-\d/.test(value))).toBe(false);
+  });
+
+  it('offers a refrigerant record R-600a, R-123 and R-1234yf', () => {
+    expect(offeredActivityTypes('Refrigerants', 'TR').map((t) => t.value)).toEqual(expect.arrayContaining(['R-600a', 'R-123', 'R-1234yf']));
+  });
+
+  it.each([
+    ['en', 'Dry powder / foam / water (no greenhouse gas)', 'Novec 1230 (FK-5-1-12)', 'R-600a (isobutane)'],
+    ['tr', 'Kuru toz / köpük / su (sera gazı içermez)', 'Novec 1230 (FK-5-1-12)', 'R-600a (izobütan)'],
+  ] as const)('labels them in %s, and a draft saved under the zero option\'s earlier label opens under the new one', (locale, zero, novec, isobutane) => {
+    const labels = MESSAGES[locale].dataEntry.activityTypes as Record<string, string>;
+    // The stored key never changed (design decision 1), so a draft keeps it.
+    expect(labels[NO_GREENHOUSE_GAS]).toBe(zero);
+    expect(labels['FK-5-1-12']).toBe(novec);
+    expect(labels['R-600a']).toBe(isobutane);
+    expect(labels['R-123']).toBe('R-123 (HCFC-123)');
+    expect(MESSAGES[locale].dataEntry.inputs.fireSuppression.noGreenhouseGas).toMatch(locale === 'en' ? /water/ : /su sera gazı/);
   });
 });

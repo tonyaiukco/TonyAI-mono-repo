@@ -52,8 +52,8 @@ import {
  * routes (#167, #168) take B's subsidiary as their selection, and must answer
  * it as they answer an unknown one — the echoed context aside, an empty answer,
  * the same compared headers and file name, and the same generation audit
- * contents (its generated id and time aside) but for the selection it records. Not covered here: the global `/factors` and
- * `/calculations/preview`, and Chromium — the PDF routes run with Puppeteer
+ * contents (its generated id and time aside) but for the selection it records. Not covered here: the global `/factors`,
+ * `/calculations/preview` without a company (with one, it is a row below), and Chromium — the PDF routes run with Puppeteer
  * replaced (below), so a real render's timeout, kill and recovery, an oversized
  * stream and a PDF's own metadata are not this file's proof (e2e renders for real).
  */
@@ -539,6 +539,18 @@ const ID_ROUTES: Route[] = [
   { name: 'GET /subsidiaries/:id/summary', method: 'GET', path: (i) => `/subsidiaries/${i.subsidiaryId}/summary`, own: { role: 'auditor' } },
   { name: 'PATCH /subsidiaries/:id', method: 'PATCH', path: (i) => `/subsidiaries/${i.subsidiaryId}`, body: () => ({ tradingName: 'renamed' }), own: { role: 'masterkey' } },
   { name: 'DELETE /subsidiaries/:id', method: 'DELETE', path: (i) => `/subsidiaries/${i.subsidiaryId}`, own: { role: 'masterkey', ok: differs } },
+  // calc-engine-v2-1-conformance: a company's network gas composition.
+  { name: 'GET /subsidiaries/:id/network-gas-compositions', method: 'GET', path: (i) => `/subsidiaries/${i.subsidiaryId}/network-gas-compositions`, own: { role: 'auditor' } },
+  {
+    name: 'PUT /subsidiaries/:id/network-gas-compositions/:year', method: 'PUT',
+    path: (i) => `/subsidiaries/${i.subsidiaryId}/network-gas-compositions/2025`,
+    body: () => ({ densityKgPerSm3: 0.75, methaneShare: 0.96 }), own: { role: 'superAdmin' },
+  },
+  {
+    name: 'DELETE /subsidiaries/:id/network-gas-compositions/:year', method: 'DELETE',
+    path: (i) => `/subsidiaries/${i.subsidiaryId}/network-gas-compositions/2025`,
+    own: { role: 'superAdmin', ok: (res) => res.status === 204 },
+  },
   // locations
   { name: 'GET /locations/:id', method: 'GET', path: (i) => `/locations/${i.locationId}`, own: { role: 'auditor' } },
   { name: 'PATCH /locations/:id', method: 'PATCH', path: (i) => `/locations/${i.locationId}`, body: () => ({ name: 'renamed' }), own: { role: 'masterkey' } },
@@ -552,6 +564,12 @@ const ID_ROUTES: Route[] = [
         locationId: (await owner.location.create({ data: { subsidiaryId: A.subsidiaryId, name: 'Int-test disposable site', geographyCode: 'UK' } })).id,
       }),
     },
+  },
+  // calc-engine-v2-1-conformance: a preview that names a company is priced with its gas composition.
+  {
+    name: 'POST /calculations/preview (a named company)', method: 'POST', path: () => '/calculations/preview',
+    body: (i) => ({ category: 'Fugitive Gas', geographyCode: 'TR', reportingYear: 2025, value: 100, unit: 'standard_cubic_metres', subsidiaryId: i.subsidiaryId }),
+    own: { role: 'standardUser', ok: differs },
   },
   { name: 'POST /locations', method: 'POST', path: () => '/locations', body: (i) => ({ subsidiaryId: i.subsidiaryId, name: 'New site', geographyCode: 'UK' }), own: { role: 'masterkey', ok: created } },
   // activity records

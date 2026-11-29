@@ -88,9 +88,11 @@ describe('marine gas oil on the supplementary IPCC edition (uat2-mgo-factor-edit
     expect(await code(mgo({ activityType: 'on_road_diesel', value: 1, unit: 'tonnes' }))).toBe('no_factor');
   });
 
-  it('leaves the TR package pricing a vehicle mode from its own edition (golden value 7)', async () => {
+  // The TR package's IPCC release is superseded by its erratum of specification
+  // v2.1 (ordinal 4, calc-engine-v2-1-conformance), which repeats this row.
+  it('leaves the TR package (its erratum) pricing a vehicle mode from its own edition (golden value 7)', async () => {
     const diesel = await priced(mgo({ activityType: 'on_road_diesel', value: 3784.51, unit: 'litres' }));
     expect(Math.abs(diesel.kgCo2e - 10090.24) / 10090.24).toBeLessThan(0.005);
-    expect(diesel.factorRelease).toMatchObject({ publisher: 'IPCC', ordinal: 1, edition: 'TONYAI-EF-TR-UK-2026.11-AR6-SEALED' });
+    expect(diesel.factorRelease).toMatchObject({ publisher: 'IPCC', ordinal: 4, edition: 'TONYAI-EF-TR-2026.11-AR6-V2.1' });
   });
 });

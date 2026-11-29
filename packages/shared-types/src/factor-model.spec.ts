@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
   ACTIVITY_UNITS,
@@ -23,6 +25,8 @@ import {
   FACTOR_STATUS_RANK,
   INTERNAL_FACTOR_PUBLISHERS,
   PARAMETER_KEYS,
+  PARAMETER_UNITS,
+  networkGasLeakageFactor,
   STANDARD_REFERENCE_CONDITIONS,
   UNIT_DIMENSIONS,
   UNSPECIFIED_ACTIVITY_TYPE,
@@ -1559,11 +1563,14 @@ describe('review round 1 — pinned tables (qa-auditor)', () => {
         implicit: undefined,
         values: [
           'R-22', 'R-32', 'R-134a', 'R-404A', 'R-407C', 'R-407F', 'R-410A', 'R-448A', 'R-449A', 'R-1234yf',
+          // Specification v2.1 §2.5 D.
+          'R-600a', 'R-123',
           'HFC-227ea', 'SF6',
         ],
       },
-      // UAT round 4 (BUG-12): Fire Suppression, exactly the fire edition's types.
-      'Fire Suppression': { implicit: undefined, values: ['CO2', 'HFC-227ea', 'SF6', 'dry_powder_or_foam'] },
+      // UAT round 4 (BUG-12): Fire Suppression, exactly the fire edition's types;
+      // FK-5-1-12 from specification v2.1 §2.5 B 1.
+      'Fire Suppression': { implicit: undefined, values: ['CO2', 'HFC-227ea', 'FK-5-1-12', 'SF6', 'dry_powder_or_foam'] },
       // LP4-02 PR2 task 2.2: Fugitive Gas category added.
       'Fugitive Gas': { implicit: 'gas_network_leakage', values: ['gas_network_leakage'] },
     });
@@ -1881,7 +1888,17 @@ describe('validateFactorReleaseImport — parameters (LP4-02)', () => {
   });
 
   it('exports the expected keys and equipment types', () => {
-    expect(PARAMETER_KEYS).toEqual(['billed_gcv_max', 'billed_gcv_min', 'leak_rate', 'reference_gcv', 'reference_ncv']);
+    expect(PARAMETER_KEYS).toEqual([
+      'billed_gcv_max',
+      'billed_gcv_min',
+      'leak_rate',
+      'network_gas_density',
+      'network_gas_methane_share',
+      'reference_gcv',
+      'reference_ncv',
+    ]);
+    expect(PARAMETER_UNITS.network_gas_density).toBe('kg/Sm3');
+    expect(PARAMETER_UNITS.network_gas_methane_share).toBe('fraction');
     expect(EQUIPMENT_TYPES).toContain('split_air_conditioner');
     expect(EQUIPMENT_TYPES).toContain('chiller');
     expect(EQUIPMENT_TYPES_WITH_ALTERNATIVE).toEqual(['split_air_conditioner', 'chiller']);
@@ -1964,6 +1981,69 @@ describe('validateFactorReleaseImport — parameters (LP4-02)', () => {
     ])('refuses %s', (_case, row, field) => {
       expect(issuesAt(release({ parameters: [row(), bound('billed_gcv_max', 10427)] }))).toContain(`parameters[0].${field}`);
     });
+  });
+
+  describe('the default network gas composition (specification v2.1 §2.4)', () => {
+    const density = (over: Record<string, unknown> = {}) =>
+      gcvParam({ key: 'network_gas_density', value: 0.7409, unit: 'kg/Sm3', source: 'SPEC FIXTURE — v2.1 §2.4', ...over });
+    const share = (over: Record<string, unknown> = {}) =>
+      gcvParam({ key: 'network_gas_methane_share', value: 0.92, unit: 'fraction', source: 'SPEC FIXTURE — v2.1 §2.4', ...over });
+    const leakage = (factorValue: number, over: Partial<FactorImportRow> = {}) =>
+      factorRow({
+        category: 'Fugitive Gas', activityType: 'gas_network_leakage', geographyCode: 'TR', normalizedUnit: 'standard_cubic_metres',
+        factorUnit: factorUnitFor('standard_cubic_metres'), calorificBasis: 'not_applicable', factorValue, ...over,
+      });
+    const implied = (273 / 288) * 0.7409 * 0.92 * 29.8;
+
+    it('computes the factor the composition implies', () => {
+      expect(networkGasLeakageFactor(0.7409, 0.92)).toBeCloseTo(19.254571, 6);
+      expect(networkGasLeakageFactor(0.7409, 0.92)).toBe(implied);
+    });
+
+    it('accepts the pair beside a leakage factor that agrees with it', () => {
+      expect(issuesAt(release({ factors: [leakage(implied)], parameters: [density(), share()] }))).toEqual([]);
+      expect(issuesAt(release({ factors: [leakage(implied), leakage(implied, { gas: 'CH4', gasCoverage: null })], parameters: [density(), share()] }))).toEqual([]);
+    });
+
+    it.each([
+      ['a density alone', () => [density()]],
+      ['a methane share alone', () => [share()]],
+    ])('refuses %s', (_case, parameters) => {
+      expect(issuesAt(release({ factors: [leakage(implied)], parameters: parameters() }))).toEqual(['parameters']);
+    });
+
+    it('refuses a methane share quoted as a percentage', () => {
+      expect(issuesAt(release({ factors: [leakage(implied)], parameters: [density(), share({ value: 92 })] }))).toContain('parameters[1].value');
+    });
+
+    it.each([
+      ['a density in another unit', () => density({ unit: 'kg/m3' }), 'unit'],
+      ['a zero density', () => density({ value: 0 }), 'value'],
+      ['a density with a subject', () => density({ subject: 'chiller' }), 'subject'],
+      ['an alternative density', () => density({ isDefault: false }), 'isDefault'],
+    ])('refuses %s', (_case, row, field) => {
+      expect(issuesAt(release({ factors: [leakage(implied)], parameters: [row(), share()] }))).toContain(`parameters[0].${field}`);
+    });
+
+    it('refuses a TR leakage factor that disagrees with its own composition', () => {
+      expect(issuesAt(release({ factors: [leakage(19.26)], parameters: [density(), share()] }))).toEqual(['factors[0].factorValue']);
+      expect(
+        issuesAt(release({ factors: [leakage(implied), leakage(19.2, { gas: 'CH4', gasCoverage: null })], parameters: [density(), share()] })),
+      ).toEqual(['factors[1].factorValue']);
+    });
+
+    it('asks nothing of a release with neither, or of another geography', () => {
+      expect(issuesAt(release({ factors: [leakage(19.26)] }))).toEqual([]);
+      expect(issuesAt(release({ factors: [leakage(19.26, { geographyCode: 'UK' })], parameters: [density(), share()] }))).toEqual([]);
+    });
+  });
+
+  it('the release files in the repository still validate unchanged', () => {
+    const dir = resolve(__dirname, '../../db/factor-releases');
+    const files = ['tr-2026-11/ipcc.json', 'tr-2026-11/etkb.json', 'tr-mgo-2026-11/ipcc-mgo.json', 'tr-fire-2026-11/ipcc-fire.json'];
+    for (const file of files) {
+      expect([file, validate(JSON.parse(readFileSync(join(dir, file), 'utf8')))]).toEqual([file, []]);
+    }
   });
 
   it('accepts a valid reference_gcv parameter', () => {

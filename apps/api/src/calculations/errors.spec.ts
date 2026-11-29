@@ -3,6 +3,7 @@ import { BadRequestException, ConflictException, NotFoundException, Unprocessabl
 import { CALCULATION_REFUSAL_CODES, CALCULATION_REFUSAL_STATUS } from '@tonyai/shared-types';
 import { toErrorBody } from '../common/api-error';
 import {
+  ActivityTypeRequiredError,
   CalculationInputError,
   COVERAGE_REFUSAL_CODES,
   FactorLibraryConflictError,
@@ -86,5 +87,15 @@ describe('calculation refusal classes', () => {
     expect(e.message).toBe('No emission factor found for category "Waste"');
     expect(e.code).toBe('no_factor');
     expect(e.coverage).toBeUndefined();
+  });
+});
+
+// qa-auditor P3-4: the 422 for a Türkiye mobile record says 422 in its body too.
+describe('ActivityTypeRequiredError', () => {
+  it('answers 422 with the code, its body and its status agreeing', () => {
+    const error = new ActivityTypeRequiredError('A Mobile Combustion record must name its activity type.');
+    expect(error.getStatus()).toBe(422);
+    expect(error.getResponse()).toMatchObject({ statusCode: 422, error: 'Unprocessable Entity', code: 'activity_type_required' });
+    expect(error.code).toBe('activity_type_required');
   });
 });

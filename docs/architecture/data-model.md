@@ -103,9 +103,19 @@ Two `ENABLE ALWAYS` triggers on `activity_records`, pinned in `runtime-role.mjs`
 | Trigger | Code | What it holds |
 | --- | --- | --- |
 | `activity_records_fuel_batch_fixed` | `TA028` | A record's batch is set at insert and never changes, even inside a step (`fuel_batch_fixed`) |
-| `activity_records_fuel_batch_step` | `TA029` | A record of a batch is inserted, changed or deleted only in a transaction that declared that batch for itself (`set_config('tonyai.fuel_batch_step', '<batch id>:' \|\| pg_current_xact_id(), true)`, the batch service's step; a declaration left on the session names an earlier transaction and is worth nothing). Two exceptions, each changing only its own columns (compared row to row): a void, and a period lock's `approved` ↔ `locked` flip. An API image from before batches never declares one, so it cannot edit, delete, submit or review a batch's record (`record_in_batch`); its void and period lock act as D9 allows, and its evidence links (`activity_record_evidence`) are not guarded. A guard against an earlier image and a slip, not against a caller holding the runtime role |
+| `activity_records_fuel_batch_step` | `TA029` | A record of a batch is inserted, changed or deleted only in a transaction that declared that batch for itself (`set_config('tonyai.fuel_batch_step', '<batch id>:' \|\| pg_current_xact_id(), true)`, the batch service's step, or the operator's `draft-reprice`, which re-prices an open record of the batch in its own declared step, its figure alone; a declaration left on the session names an earlier transaction and is worth nothing). Two exceptions, each changing only its own columns (compared row to row): a void, and a period lock's `approved` ↔ `locked` flip. An API image from before batches never declares one, so it cannot edit, delete, submit or review a batch's record (`record_in_batch`); its void and period lock act as D9 allows, and its evidence links (`activity_record_evidence`) are not guarded. A guard against an earlier image and a slip, not against a caller holding the runtime role |
 
 ---
+
+### Network gas composition (`calc-engine-v2-1-conformance`)
+
+A company's own gas density and methane share for one reporting year (specification v2.1 §1 row 4, §2.4), with which its TR gas-network leakage of that year is priced: `Sm³ × 273/288 × density × share × 29.8`. A year with no row uses the live factor release's default parameters `network_gas_density` (0.7409 kg/Sm³) and `network_gas_methane_share` (0.92), which only the TR package erratum `TONYAI-EF-TR-2026.11-AR6-V2.1` carries; a release without them prices leakage by its factor alone and reads no company value. Migration `20261129145010_calc_v2_1_network_gas_composition`.
+
+| Table | What it is | Key facts |
+| --- | --- | --- |
+| `network_gas_compositions` | One company's density (kg/Sm³) and methane share (a fraction) for one reporting year | Unique per company and year. The company is a composite key `(subsidiary_id, organisation_id)`, `ON DELETE CASCADE`: the rows go with their company, as its denominators do. A flat CHECK (`network_gas_compositions_values_check`) holds the density above zero and finite and the share above zero and at most 1, so a direct writer cannot store a zero or a share written as 92. `created_by`, `updated_by` and the timestamps say who set the values; no key to `profiles` |
+
+**Read at calculation time, never stored on a record but in its snapshot.** The engine reads the row of the record's company and year (`CalculationInput.subsidiaryId`) and scales the priced volume by `(density × share) ÷ (default density × default share)`; the snapshot lists both values as inputs with origin `company_profile` or `default`, cites the release's two parameter rows, and records the ratio as `conversionFactor`. Changing or withdrawing a row rewrites no record: an open record priced with the earlier values is stale (`calculation_stale`) until saved again or re-priced.
 
 ## Roles (RBAC)
 

@@ -1,12 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { isDeepStrictEqual } from 'node:util';
 import { ActivityRecordStatus, Prisma, type ActivityRecord } from '@tonyai/db';
-import { EDITABLE_RECORD_STATUSES, isCalculated, isProvenanceSnapshot, type ActivityCalculationSnapshot, type RefrigerantTerm } from '@tonyai/shared-types';
+import { EDITABLE_RECORD_STATUSES, isCalculated, usesTrCalculationRules, type ActivityCalculationSnapshot } from '@tonyai/shared-types';
 import { AuditService } from '../audit/audit.service';
 import { CalculationsService } from '../calculations/calculations.service';
 import { compareSnapshots } from '../calculations/snapshot-staleness';
+import { compositionStillCurrent } from '../calculations/network-gas-lock';
 import { PrismaService } from '../prisma/prisma.service';
-import { LIFECYCLE_TX, lockActivityRecordRow, lockPeriodsShared, periodOf, samePeriod } from './lifecycle-lock';
+import { declareFuelBatchStep, LIFECYCLE_TX, lockActivityRecordRow, lockPeriodsShared, periodOf, samePeriod } from './lifecycle-lock';
 import { ActivityRecordCalculation, sameEngineInputs } from './activity-record-calculation';
 
 type Outcome = 'would_reprice' | 'repriced' | 'up_to_date' | 'skipped' | 'refused';
@@ -24,37 +25,24 @@ interface ReviewRecord {
   id: string;
   status: ActivityRecordStatus;
   tCo2e: number | null;
+  /** Why it cannot be compared: the engine's refusal, or a snapshot from before provenance. */
+  reason?: string;
 }
 
 export interface DraftRepriceReport {
   mode: 'dry_run' | 'apply';
-  counts: Record<Outcome | 'sum_rule_review' | 'unclassified_review', number>;
+  counts: Record<Outcome | 'stale_review' | 'uncomparable_review', number>;
   records: RepriceRecord[];
-  reviewQueue: { sumRule: ReviewRecord[]; unclassified: ReviewRecord[] };
+  /**
+   * Records in review the command never writes: those whose figure is stale
+   * (refused `calculation_stale` at approval, returned to their authors), and
+   * apart those it cannot compare or recalculate.
+   */
+  reviewQueue: { stale: ReviewRecord[]; uncomparable: ReviewRecord[] };
 }
 
 const OPEN: readonly ActivityRecordStatus[] = EDITABLE_RECORD_STATUSES;
 const REVIEW: ActivityRecordStatus[] = ['submitted', 'under_review'];
-
-interface EquipmentMasses {
-  equipmentType: string;
-  capacityKg: number;
-  refillKg: number;
-}
-
-function hasBothMasses(line: unknown): line is EquipmentMasses {
-  if (!line || typeof line !== 'object') return false;
-  const { equipmentType, capacityKg, refillKg } = line as Partial<EquipmentMasses>;
-  return typeof equipmentType === 'string' &&
-    typeof capacityKg === 'number' && capacityKg > 0 &&
-    typeof refillKg === 'number' && refillKg > 0;
-}
-
-function affectedLines(parameters: ActivityRecord['parameters']): EquipmentMasses[] {
-  if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters)) return [];
-  const equipment: unknown = parameters.equipment;
-  return Array.isArray(equipment) ? equipment.filter(hasBothMasses) : [];
-}
 
 function tonnes(value: unknown): number | null {
   const snapshot = value as ActivityCalculationSnapshot | null;
@@ -73,26 +61,10 @@ function result(row: ActivityRecord, outcome: Outcome, calculation?: ActivityCal
   };
 }
 
-function reviewRule(
-  value: ActivityRecord['calculation'],
-  lines: readonly EquipmentMasses[],
-): 'sumRule' | 'unclassified' | null {
-  const snapshot = value as unknown as ActivityCalculationSnapshot;
-  if (!isProvenanceSnapshot(snapshot) || snapshot.snapshotSchema !== 3 || !Array.isArray(snapshot.refrigerantTerms)) {
-    return 'unclassified';
-  }
-
-  const terms: readonly RefrigerantTerm[] = snapshot.refrigerantTerms;
-  const affectedTerms = lines.map((line) => terms.find((term) =>
-    hasBothMasses(term) &&
-    term.equipmentType === line.equipmentType &&
-    term.capacityKg === line.capacityKg &&
-    term.refillKg === line.refillKg,
-  ));
-  if (affectedTerms.some((term) => !term || (term.pricedBy !== undefined && term.pricedBy !== 'refill'))) {
-    return 'unclassified';
-  }
-  return affectedTerms.some((term) => term?.pricedBy === undefined) ? 'sumRule' : null;
+/** A record priced under the Türkiye rules, by the geography its snapshot was priced in. */
+function pricedInTurkiye(value: ActivityRecord['calculation']): boolean {
+  const snapshot = value as unknown as ActivityCalculationSnapshot | null;
+  return isCalculated(snapshot) && usesTrCalculationRules(snapshot.geographyCode);
 }
 
 /** Operator-only service. It has no HTTP route and boots without the API's storage sweeper. */
@@ -108,38 +80,51 @@ export class DraftRepriceService {
     this.recordCalculation = new ActivityRecordCalculation(prisma, calculations);
   }
 
+  /**
+   * Every Türkiye record in an open or review status whose snapshot is
+   * calculated (calc-engine-v2-1-conformance, design decision 7): the errata
+   * of specification v2.1 withdraw the edition behind every TR Scope 1
+   * factor, and the refrigerant sum returned, so the recalculation decides
+   * what is stale — never a marker read from the snapshot.
+   */
   async run(apply: boolean): Promise<DraftRepriceReport> {
     const rows = await this.prisma.activityRecord.findMany({
-      where: {
-        category: 'Refrigerants',
-        status: { in: [...OPEN, ...REVIEW] },
-        parameters: { not: Prisma.DbNull },
-      },
+      where: { status: { in: [...OPEN, ...REVIEW] } },
       orderBy: { id: 'asc' },
     });
     const report: DraftRepriceReport = {
       mode: apply ? 'apply' : 'dry_run',
-      counts: { would_reprice: 0, repriced: 0, up_to_date: 0, skipped: 0, refused: 0, sum_rule_review: 0, unclassified_review: 0 },
+      counts: { would_reprice: 0, repriced: 0, up_to_date: 0, skipped: 0, refused: 0, stale_review: 0, uncomparable_review: 0 },
       records: [],
-      reviewQueue: { sumRule: [], unclassified: [] },
+      reviewQueue: { stale: [], uncomparable: [] },
     };
     for (const row of rows) {
-      const lines = affectedLines(row.parameters);
-      if (lines.length === 0) continue;
+      if (!pricedInTurkiye(row.calculation)) continue;
       if (REVIEW.includes(row.status)) {
-        const rule = reviewRule(row.calculation, lines);
-        if (rule) {
-          report.reviewQueue[rule].push({ id: row.id, status: row.status, tCo2e: tonnes(row.calculation) });
-          report.counts[rule === 'sumRule' ? 'sum_rule_review' : 'unclassified_review']++;
+        const review = await this.reviewed(row);
+        if (review) {
+          report.reviewQueue[review.list].push(review.record);
+          report.counts[review.list === 'stale' ? 'stale_review' : 'uncomparable_review']++;
         }
         continue;
       }
+      // Approved, locked and voided records are never written, nor read here.
       if (!OPEN.includes(row.status)) continue;
       const outcome = await this.reprice(row, apply);
       report.records.push(outcome);
       report.counts[outcome.outcome]++;
     }
     return report;
+  }
+
+  /** A record in review is read, never written: stale, apart when it cannot be compared, or nothing. */
+  private async reviewed(row: ActivityRecord): Promise<{ list: 'stale' | 'uncomparable'; record: ReviewRecord } | null> {
+    const base = { id: row.id, status: row.status, tCo2e: tonnes(row.calculation) };
+    const priced = await this.recordCalculation.recompute([row.subsidiaryId], row);
+    if (!priced.ok) return { list: 'uncomparable', record: { ...base, reason: priced.refusal } };
+    const comparison = compareSnapshots(row.calculation, priced.calculation);
+    if (comparison.legacy) return { list: 'uncomparable', record: { ...base, reason: 'legacy_snapshot' } };
+    return comparison.stale ? { list: 'stale', record: base } : null;
   }
 
   private async reprice(row: ActivityRecord, apply: boolean): Promise<RepriceRecord> {
@@ -175,23 +160,41 @@ export class DraftRepriceService {
       if (!isDeepStrictEqual(current.calculation, seen.calculation)) {
         return result(current, 'skipped', undefined, 'snapshot_changed');
       }
+      // The figure was recalculated before this transaction: a composition
+      // written since would be written over by the earlier values (review of
+      // 75f16994). Read again under its shared key, as a submit does.
+      if (!(await compositionStillCurrent(tx, current.subsidiaryId, current.reportingYear, calculation))) {
+        return result(current, 'skipped', undefined, 'composition_changed');
+      }
 
-      const anomaly = await this.recordCalculation.detectAnomalyFor(
-        calculation,
-        { ...current, excludeId: current.id },
-        current,
-        tx,
-      );
       const outcome = result(current, 'repriced', calculation);
-      await tx.activityRecord.update({
-        where: { id: current.id, status: current.status },
-        data: {
-          calculation: calculation as unknown as Prisma.InputJsonValue,
-          anomalyFlag: anomaly.anomalous,
-          anomalyBaselinePriorCount: anomaly.priorCount,
-          anomalyBaselineTCo2e: anomaly.baseline,
-        },
-      });
+      if (current.fuelBatchId) {
+        // A fuel batch's record is written only by a step of its batch (TA029),
+        // and its batch stores no figure of its own: re-priced as the batch's
+        // own rebuild re-prices it (`updateBatchQuantityLocked`), the figure
+        // alone; the batch judges its anomaly per invoice at submit (D12).
+        await declareFuelBatchStep(tx, current.fuelBatchId);
+        await tx.activityRecord.update({
+          where: { id: current.id, status: current.status },
+          data: { calculation: calculation as unknown as Prisma.InputJsonValue },
+        });
+      } else {
+        const anomaly = await this.recordCalculation.detectAnomalyFor(
+          calculation,
+          { ...current, excludeId: current.id },
+          current,
+          tx,
+        );
+        await tx.activityRecord.update({
+          where: { id: current.id, status: current.status },
+          data: {
+            calculation: calculation as unknown as Prisma.InputJsonValue,
+            anomalyFlag: anomaly.anomalous,
+            anomalyBaselinePriorCount: anomaly.priorCount,
+            anomalyBaselineTCo2e: anomaly.baseline,
+          },
+        });
+      }
       await this.audit.recordSystem({
         organisationId: current.subsidiary.organisationId,
         action: 'reprice',

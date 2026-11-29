@@ -23,10 +23,10 @@ const row = (tCo2e: number | null): BulkUploadAcceptedRow =>
   ({ row: 2, tCo2e, recordId: null, category: 'Electricity', activityType: null, activityValue: 1, activityUnit: 'kWh' }) as unknown as BulkUploadAcceptedRow;
 
 describe('the same quantity in both languages', () => {
-  it('a bulk total keeps its three decimals and its value; only the separators move', () => {
+  it('a bulk total keeps its four decimals and its value; only the separators move', () => {
     const rows = [row(1000), row(234.5)];
-    expect(tonnesLabel(rows, up('en'))).toBe('1,234.500 tCO₂e');
-    expect(tonnesLabel(rows, up('tr'))).toBe('1.234,500 tCO₂e');
+    expect(tonnesLabel(rows, up('en'))).toBe('1,234.5000 tCO₂e');
+    expect(tonnesLabel(rows, up('tr'))).toBe('1.234,5000 tCO₂e');
   });
 
   it('counts are grouped the Turkish way', () => {
@@ -112,7 +112,7 @@ describe('Turkish-only paths (English reads the same either way, so these pin th
     const headline = summarise(report, copyFor('errors', 'tr').t as never, up('tr')).headline;
     expect(headline).toBe('Satırların tümü (2 satır) içe aktarılacak.');
     expect(headline.match(/satır/gi)?.length).toBe(2);
-    expect(tonnesLabel([row(1), row(null)], up('tr'))).toBe('1,000 tCO₂e; 2 satır içinden 1 satır için. 1 satırın hesaplanmış değeri yok');
+    expect(tonnesLabel([row(1), row(null)], up('tr'))).toBe('1,0000 tCO₂e; 2 satır içinden 1 satır için. 1 satırın hesaplanmış değeri yok');
   });
 
   it('a file of the wrong kind lists the accepted kinds with the Turkish "or"', () => {

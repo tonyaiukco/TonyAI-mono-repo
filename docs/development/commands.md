@@ -45,20 +45,48 @@ made single entry judge overlapping periods. The answer is JSON (`pairs`,
 figures). It exits 0 when there is no pair and 2 when there is one, or on a
 failure. On hosted QA it runs in the API container (runbook 11).
 
-## Reprice drafts after the refrigerant refill rule
+## Reprice open records after a rule or edition change
 
 Build the API with `pnpm --filter @tonyai/api build`, then run
 `pnpm --filter @tonyai/api draft-reprice`. The command reads the runtime-role
-`DATABASE_URL` from the environment or `apps/api/.env`. It scans refrigerant
-records with a line that has both installed capacity and a positive refill.
+`DATABASE_URL` from the environment or `apps/api/.env`. It scans every record
+in `draft`, `rejected`, `submitted` or `under_review` whose stored figure was
+priced under the Türkiye rules (by its snapshot's geography) and recalculates
+it against the live library and the current rules; the comparison decides what
+is stale (calc-engine-v2-1-conformance, design decision 7). It has no marker
+rule of its own: a refrigerant line priced on its refill alone, a figure of a
+withdrawn edition and one priced at a corrected value are all simply stale.
 
 Start with the default dry run. Inspect the reported figures and skips before
 adding `--apply`. Applying to a database off loopback additionally requires
 `--allow-remote`. For hosted QA the owner runs the dry run and then releases the
 apply separately. Use local synthetic data for verification.
 
-Only open drafts and rejected records in unlocked periods can be updated.
-Every successful update carries a system audit row and a new anomaly verdict.
-Submitted and under-review sum-rule records are listed separately from
-unclassified ones. Approved, locked and voided records are excluded. A refusal
-returns a nonzero exit status and includes the refusal code in the report.
+Only open drafts and rejected records in unlocked periods are updated (`records`:
+`would_reprice` in a dry run, `repriced`, `up_to_date`, `skipped` with a reason —
+`locked_period`, `no_longer_open`, `inputs_changed`, `snapshot_changed` — or
+`refused` with the engine's code). Every update carries one `reprice` system
+audit row with the figure before and after, and a new anomaly verdict; a fuel
+batch's record is re-priced inside a step of its batch, its figure alone (the
+batch judges its anomaly per invoice), and the batch itself does not move.
+Submitted and under-review records are never written: `reviewQueue.stale` lists
+those whose figure is stale (they are refused `calculation_stale` at approval
+and return to their authors), and `reviewQueue.uncomparable` those that cannot
+be recalculated or compared, with the reason. Approved, locked and voided
+records are not read. A refusal returns a nonzero exit status and includes the
+refusal code in the report.
+
+**After the errata of specification v2.1 (hosted QA, the owner's release).**
+In this order: dry-run both erratum files; load
+`packages/db/factor-releases/tr-2026-11-v2-1/ipcc.json` with
+`--supersedes=TONYAI-EF-TR-UK-2026.11-AR6-SEALED`; load
+`packages/db/factor-releases/tr-fire-2026-11-v2-1/ipcc-fire.json` with
+`--supersedes=TONYAI-EF-TR-FIRE-2026.11-AR6` (IPCC ordinals 4 then 5; the
+order is permanent); then run `draft-reprice` as a dry run, read the counts and
+the review lists, and apply with `--apply --allow-remote`. Loading the TR
+erratum makes every open and in-review Türkiye Scope 1 record stale, at least in
+its provenance, until it is re-priced or saved again.
+
+**Never run an earlier image's `draft-reprice` after a rollback past this change:**
+before specification v2.1 the command re-priced refrigerant lines on their
+refill alone, so it would re-mark lines `pricedBy: 'refill'` and undo the sum.

@@ -18,7 +18,6 @@ import { attachEvidence, connect, connectLoader, connectOwner, createRecord, cre
 import { INT_FACTOR_POLICY, lifecycleServices } from './services';
 import { loadTrReleases } from './tr-releases';
 import { CalculationsService } from '../../src/calculations/calculations.service';
-import legacy from '../../src/calculations/refrigerant-sum-rule.fixtures.json';
 
 /**
  * K11 (LP4-02 PR B2; Decisions 2026-10-11 L4 and P6, 2026-10-13 C1–C7)
@@ -172,6 +171,33 @@ async function auditActions(id: string): Promise<string[]> {
 function logged(): string[] {
   return warn.mock.calls.map((c) => String(c[0]));
 }
+
+// Review of 3547cd7e: a figure committed BEFORE an erratum is loaded keeps its
+// snapshot, figure and citation through the load (the errata spec can only
+// prove a re-run, its editions being loaded by every spec's setup).
+describe('a committed figure across the first load of an erratum', () => {
+  it('stays byte-identical and keeps citing the edition the erratum withdraws', async () => {
+    const first = await load([NATURAL_GAS(0.2)]);
+    const calculation = await new CalculationsService(runtime, INT_FACTOR_POLICY).compute({
+      category: 'Natural Gas', geographyCode: 'UK', reportingYear: YEAR, value: 100, unit: 'kWh',
+    } as never);
+    expect(calculation).toMatchObject({ kgCo2e: 20, version: first });
+    const approved = await createRecord(owner, tenant, {
+      category: 'Natural Gas', scope: 1, reportingYear: YEAR, reportingPeriod: 'monthly', periodValue: 'March',
+      activityValue: 100, activityUnit: 'kWh', status: ActivityRecordStatus.approved,
+      calculation: calculation as unknown as Prisma.InputJsonValue,
+    });
+
+    await erratum(first, [NATURAL_GAS(0.25)]);
+
+    const after = await row(approved.id);
+    expect(after.calculation).toEqual(approved.calculation);
+    expect(after.updatedAt).toEqual(approved.updatedAt);
+    expect(after.calculation).toMatchObject({ kgCo2e: 20, version: first, factorRelease: { edition: first } });
+    const withdrawn = await owner.factorRelease.findFirstOrThrow({ where: { publisher: FIXTURE, edition: first } });
+    expect(withdrawn.status).toBe('withdrawn');
+  });
+});
 
 describe('K11 — an erratum between save and submit', () => {
   it('refuses the submit (calculation_stale) and moves nothing; saving the draft again recalculates it, audited old → new, and it submits', async () => {
@@ -617,40 +643,52 @@ describe('K11 and the TR rules (LP4-02, D5, D7, D11)', () => {
 });
 
 
-describe('K11 — BUG-17 refrigerant rule transition', () => {
+describe('K11 — the refrigerant rule returns to the sum (specification v2.1 §2.5 A)', () => {
   beforeAll(loadTrReleases);
 
-  it('refuses the submitted sum-rule snapshot and approves a no-refill snapshot', async () => {
+  it('refuses a submitted snapshot priced on the refill alone, and approves no-refill and no-capacity snapshots', async () => {
     await owner.subsidiary.update({ where: { id: tenant.subsidiaryId }, data: { geographyCode: 'TR' } });
     const engine = new CalculationsService(runtime, INT_FACTOR_POLICY);
     const draftInput = { category: 'Refrigerants', activityType: 'HFC-227ea', scope: 1,
       activityUnit: 'kg', reportingPeriod: 'annual', periodValue: 'Annual' };
+    const lines = (capacityKg: number, refillKg: number) =>
+      ({ equipment: [{ equipmentType: 'fire_suppression_system', capacityKg, refillKg, leakRateChoice: 'default' }] });
     const price = (year: number, capacityKg: number, refillKg: number) => engine.compute({
-      ...draftInput, geographyCode: 'TR', reportingYear: year, value: capacityKg, unit: 'kg',
-      parameters: { equipment: [{ equipmentType: 'fire_suppression_system', capacityKg, refillKg, leakRateChoice: 'default' }] },
+      ...draftInput, geographyCode: 'TR', reportingYear: year, value: capacityKg, unit: 'kg', parameters: lines(capacityKg, refillKg) as never,
     });
-    const old = legacy.bothMasses;
-    const current = await price(2025, 50, 35);
+    const current = (await price(2025, 50, 35)) as unknown as { refrigerantTerms: Record<string, unknown>[]; kgCo2e: number };
+    expect(current.kgCo2e).toBe(129600);
+    // As a snapshot written from 24 to 29 November 2026 holds it (BUG-17).
+    const marked = {
+      ...current, normalizedValue: 35, kgCo2e: 126000, tCo2e: 126,
+      refrigerantTerms: [{ ...current.refrigerantTerms[0], pricedBy: 'refill' }],
+    };
     const submitted = await createRecord(runtime, tenant, {
-      ...draftInput, reportingYear: 2025, activityValue: 50, status: 'submitted',
-      parameters: { equipment: [{ equipmentType: 'fire_suppression_system', capacityKg: 50, refillKg: 35, leakRateChoice: 'default' }] },
-      calculation: { ...current, normalizedValue: old.normalizedValue, kgCo2e: old.kgCo2e, tCo2e: old.tCo2e,
-        refrigerantTerms: old.refrigerantTerms } as unknown as Prisma.InputJsonValue,
+      ...draftInput, reportingYear: 2025, activityValue: 50, status: 'submitted', parameters: lines(50, 35),
+      calculation: marked as unknown as Prisma.InputJsonValue,
     });
-    const unaffected = await createRecord(runtime, tenant, {
-      ...draftInput, reportingYear: 2024, activityValue: 40, status: 'submitted',
-      parameters: { equipment: [{ equipmentType: 'fire_suppression_system', capacityKg: 40, refillKg: 0, leakRateChoice: 'default' }] },
+    const noRefill = await createRecord(runtime, tenant, {
+      ...draftInput, reportingYear: 2024, activityValue: 40, status: 'submitted', parameters: lines(40, 0),
       calculation: (await price(2024, 40, 0)) as unknown as Prisma.InputJsonValue,
     });
-    await attachEvidence(runtime, tenant, [submitted.id, unaffected.id]);
+    // Captured before the rule changed: identical under both rules.
+    const noCapacity = await createRecord(runtime, tenant, {
+      ...draftInput, reportingYear: 2026, activityValue: 0, status: 'submitted', parameters: lines(0, 2),
+      calculation: (await price(2026, 0, 2)) as unknown as Prisma.InputJsonValue,
+    });
+    await attachEvidence(runtime, tenant, [submitted.id, noRefill.id, noCapacity.id]);
     const before = await row(submitted.id);
     const beforeAudit = await auditActions(submitted.id);
     const { records } = lifecycleServices(runtime);
     await expect(records.approve(tenant.users.superAdmin, submitted.id)).rejects.toBeInstanceOf(CalculationStaleError);
     expect(await row(submitted.id)).toEqual(before);
     expect(await auditActions(submitted.id)).toEqual(beforeAudit);
-    await expect(records.approve(tenant.users.superAdmin, unaffected.id)).resolves.toMatchObject({
+    await expect(records.approve(tenant.users.superAdmin, noRefill.id)).resolves.toMatchObject({
       status: 'approved', calculation: { kgCo2e: 2880 },
+    });
+    await expect(records.approve(tenant.users.superAdmin, noCapacity.id)).resolves.toMatchObject({
+      status: 'approved', calculation: { normalizedValue: 2 },
     });
   });
 });
+

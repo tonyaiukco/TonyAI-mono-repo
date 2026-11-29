@@ -743,3 +743,30 @@ describe('detachEvidenceIds — the files an edit takes off its record (BUG-R2-0
     expect(parse(CreateActivityRecordDto, { detachEvidenceIds: [EV] }).errors.length).toBeGreaterThan(0);
   });
 });
+
+// calc-engine-v2-1-conformance (review of 3547cd7e): a leakage record that names
+// the gas composition is refused at the door — neither value is a record
+// parameter — through the real pipe, as an API client meets it.
+describe('a Fugitive Gas record naming a gas composition, through the real pipe', () => {
+  const pipe = new CodedValidationPipe(GLOBAL_VALIDATION_OPTIONS);
+  const body = (parameters: unknown) => ({
+    subsidiaryId: '22222222-2222-2222-2222-222222220001', reportingYear: 2025, reportingPeriod: 'monthly', periodValue: 'January',
+    category: 'Fugitive Gas', activityValue: 100, activityUnit: 'standard_cubic_metres', parameters,
+  });
+  const codeOf = async (parameters: unknown) =>
+    pipe.transform(body(parameters), { type: 'body', metatype: CreateActivityRecordDto as never }).then(
+      () => null,
+      (e: { getStatus(): number; getResponse(): { code: string } }) => `${e.getStatus()} ${e.getResponse().code}`,
+    );
+
+  it.each([
+    ['a density', { networkGasDensityKgPerSm3: 0.75 }],
+    ['a methane share', { networkGasMethaneShare: 0.96 }],
+  ])('refuses %s with 400 record_parameters_invalid', async (_what, parameters) => {
+    expect(await codeOf(parameters)).toBe('400 record_parameters_invalid');
+  });
+
+  it('admits the record without parameters', async () => {
+    expect(await codeOf(undefined)).toBeNull();
+  });
+});

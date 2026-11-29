@@ -188,8 +188,8 @@ describe('buildIssuanceHtml', () => {
   // UAT round 4, BUG-12: Fire Suppression is its own category in the ledger,
   // named in the document's language, and a dry powder record reads 0.
   it.each([
-    ['en', 'Fire Suppression', 'Refrigerants', 'Dry powder / foam (no greenhouse gas)', 'CO2 (carbon dioxide)'],
-    ['tr', 'Yangın söndürme', 'Soğutucu akışkanlar', 'Kuru toz / köpük (sera gazı içermez)', 'CO2 (karbondioksit)'],
+    ['en', 'Fire Suppression', 'Refrigerants', 'Dry powder / foam / water (no greenhouse gas)', 'CO2 (carbon dioxide)'],
+    ['tr', 'Yangın söndürme', 'Soğutucu akışkanlar', 'Kuru toz / köpük / su (sera gazı içermez)', 'CO2 (karbondioksit)'],
   ] as const)('%s names Fire Suppression and each record\'s gas, apart from Refrigerants, the zero as 0', (language, fire, refrigerants, dry, co2) => {
     const dataset = fireSuppressionDataset();
     const page = html(dataset, { language });
@@ -204,8 +204,8 @@ describe('buildIssuanceHtml', () => {
   // PR #360 re-review: a withdrawn record names its gas too; a small non-zero
   // figure keeps its digits beside a calculated zero.
   it.each([
-    ['en', 'Fire Suppression · Dry powder / foam (no greenhouse gas)', '0.00024'],
-    ['tr', 'Yangın söndürme · Kuru toz / köpük (sera gazı içermez)', '0,00024'],
+    ['en', 'Fire Suppression · Dry powder / foam / water (no greenhouse gas)', '0.00024'],
+    ['tr', 'Yangın söndürme · Kuru toz / köpük / su (sera gazı içermez)', '0,00024'],
   ] as const)('%s names a withdrawn record\'s gas, and prints 0.00024 t, not 0', (language, withdrawnName, small) => {
     const base = fireSuppressionDataset();
     const records = base.records.map((r) => {
@@ -251,7 +251,7 @@ describe('an Electricity self-generation block in the issued document (self-gen-
   });
 
   it('keeps the renderer version', () => {
-    expect(ISSUANCE_RENDERER).toBe('tonyai-issuance-pdf-v8');
+    expect(ISSUANCE_RENDERER).toBe('tonyai-issuance-pdf-v9');
   });
 });
 

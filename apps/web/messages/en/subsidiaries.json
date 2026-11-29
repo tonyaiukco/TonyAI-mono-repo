@@ -271,5 +271,30 @@
     "itemShare": "{name} ({share} %) — outside Scope 1 and 2 as an associate",
     "loading": "Loading…",
     "loadFailed": "The boundary exclusions could not be loaded."
+  },
+  "gasComposition": {
+    "title": "Network gas composition",
+    "hint": "The gas density and methane share this company's gas-network leakage is priced with, per reporting year (specification v2.1 §2.4). A year without its own values uses the factor library's default. A change prices new and re-saved records only.",
+    "loading": "Loading the gas composition…",
+    "loadFailed": "The gas composition could not be loaded.",
+    "year": "Year",
+    "density": "Gas density (kg/Sm³)",
+    "share": "Methane share",
+    "actions": "Actions",
+    "own": "Company's own",
+    "default": "default",
+    "noDefault": "No default in the factor library for this year",
+    "densityFor": "Gas density (kg/Sm³) for {year}",
+    "shareFor": "Methane share for {year}",
+    "edit": "Edit",
+    "editFor": "Edit the gas composition for {year}",
+    "withdraw": "Withdraw",
+    "withdrawFor": "Withdraw the gas composition for {year}",
+    "save": "Save",
+    "cancel": "Cancel",
+    "saved": "The gas composition for {year} was saved.",
+    "withdrawn": "The gas composition for {year} was withdrawn; the year uses the default.",
+    "densityInvalid": "Enter a gas density above zero, in kg/Sm³.",
+    "shareInvalid": "Enter a methane share above zero and at most 1, as a fraction (0.92, not 92)."
   }
 }

@@ -67,7 +67,10 @@ import { useReleaseSealDates } from '@/lib/use-release-seal-dates';
 import { useAuthStore } from '@/lib/store';
 import { useReportingContext } from '@/lib/use-reporting-context';
 import { ReportingContextBar, ReportingContextInvalid } from '@/components/reporting-context/reporting-context-bar';
-import { ACTIVITY_RECORD_SEARCH_MAX_LENGTH, CATEGORIES, CATEGORY_SCOPE_MAP, LOCALE_FORMAT_TAGS, can, entityLabel, isCalculated, mayCopyVoidedRecord, unitSymbol } from '@/lib/types';
+import { ACTIVITY_RECORD_SEARCH_MAX_LENGTH, CATEGORIES, CATEGORY_SCOPE_MAP, LOCALE_FORMAT_TAGS, can, entityLabel, isCalculated, mayCopyVoidedRecord, unitSymbol,
+  networkGasScaling,
+} from '@/lib/types';
+import { gasCompositionWords } from '@/lib/network-gas-view';
 import type { Category, Locale } from '@/lib/types';
 import { formatNumber, formatReadAmount } from '@/lib/i18n/number';
 import { showErrorToast, useActorWords, useDescribeError, useEntityWords, useRecordWords } from '@/lib/i18n/hooks';
@@ -1437,6 +1440,17 @@ function EmissionsAnalysisPageInner() {
                       <Row label={t('drawer.methodologyRow')} value={selectedRecord.calculation.methodology} />
                       <Row label={t('drawer.geography')} value={selectedRecord.calculation.geographyCode} />
                       <Row label={t('drawer.normalised')} value={`${formatReadAmount(selectedRecord.calculation.normalizedValue, locale)} ${unitSymbol(selectedRecord.calculation.normalizedUnit)}`} />
+                      {(() => {
+                        // Leakage scaled by the company's gas composition (calc-engine-v2-1-conformance).
+                        const scaling = networkGasScaling(selectedRecord.calculation);
+                        return scaling ? (
+                          <Row label={t('drawer.gasComposition')} value={t('drawer.gasCompositionValue', gasCompositionWords(scaling, locale))} />
+                        ) : null;
+                      })()}
+                      {/* Specification v2.1 §2.6: no market data is entered, so there is no market-based result. */}
+                      {selectedRecord.calculation.category === 'Electricity' && (
+                        <Row label={t('drawer.marketBased')} value={t('drawer.noMarketBased')} />
+                      )}
                       <Row label={t('drawer.source')} value={selectedRecord.calculation.source} />
                       <Row label={t('drawer.version')} value={selectedRecord.calculation.version} />
                       {(() => {

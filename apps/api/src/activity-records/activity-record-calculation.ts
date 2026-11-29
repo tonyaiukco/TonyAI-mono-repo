@@ -202,8 +202,11 @@ export class ActivityRecordCalculation {
         value: activityValue,
         unit: activityUnit,
         ...inputs,
+        // Its gas composition prices TR leakage (calc-engine-v2-1-conformance),
+        // read in the company's own organisation (a server-side option).
+        subsidiaryId,
       },
-      { enforceCategoryUnit: unitChosenNow },
+      { enforceCategoryUnit: unitChosenNow, organisationId: subsidiary.organisationId },
     );
     return { calculation, scope };
   }

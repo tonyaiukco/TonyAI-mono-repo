@@ -1,4 +1,4 @@
-import { entityLabel, isCalculated, VOID_REASON_MAX_LENGTH, VOID_REASON_MIN_LENGTH } from '@/lib/types';
+import { entityLabel, isCalculated, tonnesFixedDisplayOptions, VOID_REASON_MAX_LENGTH, VOID_REASON_MIN_LENGTH } from '@/lib/types';
 import type { EntityWords } from '@/lib/types';
 import type { ActivityRecordDTO } from '@/lib/types';
 import { formatNumber } from '@/lib/i18n/number';
@@ -45,9 +45,9 @@ export interface VoidCopy extends ViewCopy<VoidKey> {
   entity: EntityWords;
 }
 
-/** A tonnage as the void path names it: three decimals, the user's separators. */
+/** A tonnage as the void path names it: a record's figure (`tonnesDisplayOptions`), the user's separators. */
 function tonnes(value: number, copy: ViewCopy<VoidKey>): string {
-  return formatNumber(value, copy.locale, { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+  return formatNumber(value, copy.locale, tonnesFixedDisplayOptions(value));
 }
 
 /**

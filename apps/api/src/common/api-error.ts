@@ -2,6 +2,7 @@ import { HttpException, NotFoundException, UnprocessableEntityException } from '
 import {
   API_ERROR_PARAMS,
   API_ERROR_STATUS,
+  isApiErrorStatus,
   genericErrorCode,
   isApiErrorCode,
   type ApiErrorBody,
@@ -156,7 +157,7 @@ export function toErrorBody(status: number, raw: unknown): ApiErrorBody & Record
   // A code answers with its own status or not at all — a screen that keys
   // on `record_changed` must never see it on, say, a 400.
   const code: ApiErrorCode =
-    isApiErrorCode(rawCode) && API_ERROR_STATUS[rawCode] === status ? rawCode : genericErrorCode(status);
+    isApiErrorCode(rawCode) && isApiErrorStatus(rawCode, status) ? rawCode : genericErrorCode(status);
   if (code === 'query_too_broad') return { ...errorBody(code, QUERY_TOO_BROAD_MESSAGE) };
   const params = cleanParams(rawParams, code);
   return {

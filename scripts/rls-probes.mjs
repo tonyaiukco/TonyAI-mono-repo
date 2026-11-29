@@ -1024,6 +1024,82 @@ async function probeFuelTables(entryToken) {
   }
 }
 
+// calc-engine-v2-1-conformance (task 3.1): a company's network gas
+// composition. Planted by the owner for Energy (granted to approver@), Trading
+// (granted to nobody but the organisation-wide readers) and the foreign
+// organisation's company, in a year nothing else uses; removed in `finally`.
+const GAS_COMPOSITION_PROBE = {
+  energy: '7a5c0000-0000-4000-8000-000000000001',
+  trading: '7a5c0000-0000-4000-8000-000000000002',
+  foreign: '7a5c0000-0000-4000-8000-000000000003',
+  write: '7a5c0000-0000-4000-8000-000000000004',
+};
+const GAS_COMPOSITION_PROBE_YEAR = 2099;
+
+async function probeNetworkGasCompositions(entryToken) {
+  console.log('▸ network gas compositions (calc-engine-v2-1-conformance)');
+  const owner = await ownerDb();
+  const P = GAS_COMPOSITION_PROBE;
+  const ids = Object.values(P);
+  await owner.networkGasComposition.deleteMany({ where: { id: { in: ids } } });
+  try {
+    const admin = await profileByEmail(ADMIN_EMAIL);
+    const row = (id, organisationId, subsidiaryId) => ({
+      id, organisationId, subsidiaryId, reportingYear: GAS_COMPOSITION_PROBE_YEAR, densityKgPerSm3: 0.75, methaneShare: 0.96,
+      createdBy: admin.id, updatedBy: admin.id,
+    });
+    await owner.networkGasComposition.createMany({
+      data: [row(P.energy, admin.organisation_id, ENERGY), row(P.trading, admin.organisation_id, TRADING), row(P.foreign, FOREIGN_ORG, FOREIGN_SUB_ID)],
+    });
+    const seen = async (token) => {
+      const headers = { apikey: ANON };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const res = await fetch(`${URL_}/rest/v1/network_gas_compositions?select=id&id=in.(${ids.join(',')})`, { headers });
+      const body = await res.json();
+      return Array.isArray(body) ? body.map((r) => r.id).sort() : body;
+    };
+    const tokens = {
+      anon: null,
+      masterkey: await getToken(ADMIN_EMAIL),
+      auditor: await getToken(AUDITOR_EMAIL),
+      super_admin: await getToken(SUPER_ADMIN_EMAIL),
+      standard_user: entryToken,
+    };
+    const expected = {
+      anon: [],
+      // Organisation-wide, never the foreign organisation's.
+      masterkey: [P.energy, P.trading],
+      auditor: [P.energy, P.trading],
+      // Its granted Energy, not Trading.
+      super_admin: [P.energy],
+      // Granted Energy, but a standard user reads no composition.
+      standard_user: [],
+    };
+    for (const [role, want] of Object.entries(expected)) {
+      const got = await seen(tokens[role]);
+      check(
+        `network_gas_compositions: ${role} reads exactly its rows (never another organisation's, an ungranted company's, or any as a standard user)`,
+        JSON.stringify(got) === JSON.stringify([...want].sort()),
+        `seen=${JSON.stringify(got)}`,
+      );
+    }
+    for (const role of ['masterkey', 'super_admin']) {
+      const write = await fetch(`${URL_}/rest/v1/network_gas_compositions`, {
+        method: 'POST',
+        headers: { apikey: ANON, Authorization: `Bearer ${tokens[role]}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: P.write, organisation_id: admin.organisation_id, subsidiary_id: GAS, reporting_year: GAS_COMPOSITION_PROBE_YEAR,
+          density_kg_per_sm3: 0.75, methane_share: 0.96, created_by: subjectOf(tokens[role]), updated_by: subjectOf(tokens[role]),
+          updated_at: new Date().toISOString(),
+        }),
+      });
+      check(`network_gas_compositions: a signed-in ${role} cannot insert through PostgREST`, !write.ok, `status=${write.status}`);
+    }
+  } finally {
+    await owner.networkGasComposition.deleteMany({ where: { id: { in: ids } } });
+  }
+}
+
 // --- LP1-03: two organisations, all four roles, malformed grants ------------
 // A fixture of its own, independent of the seed: organisations X and Y, X with
 // two subsidiaries and Y with one, a record in each, and one user per role in
@@ -1565,6 +1641,7 @@ async function main() {
     await probeCategoryGrant(token);
     await probeCentralReporterGrant(token);
     await probeFuelTables(token);
+    await probeNetworkGasCompositions(token);
   } finally {
     await cleanupPeriodLocks();
     await cleanupImportBatches();

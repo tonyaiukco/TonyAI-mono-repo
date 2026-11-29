@@ -183,8 +183,8 @@ describe('the issued workbook', () => {
   // UAT round 4, BUG-12: the workbook names the category in its language; the
   // CSV in English, with the option's stored token; a dry powder record is 0.
   it.each([
-    ['en', 'Fire Suppression', 'Refrigerants', 'Dry powder / foam (no greenhouse gas)', 'Fuel or gas'],
-    ['tr', 'Yangın söndürme', 'Soğutucu akışkanlar', 'Kuru toz / köpük (sera gazı içermez)', 'Yakıt veya gaz'],
+    ['en', 'Fire Suppression', 'Refrigerants', 'Dry powder / foam / water (no greenhouse gas)', 'Fuel or gas'],
+    ['tr', 'Yangın söndürme', 'Soğutucu akışkanlar', 'Kuru toz / köpük / su (sera gazı içermez)', 'Yakıt veya gaz'],
   ] as const)('%s lists Fire Suppression records under their own category with their gas, the zero as 0', async (language, fire, refrigerants, dry, gasColumn) => {
     const dataset = fireSuppressionDataset();
     const document = doc(dataset, { language });
@@ -216,7 +216,7 @@ describe('the issued workbook', () => {
     const sheet = wb.worksheets.find((ws) => rowsOf(ws).some((r) => r[0] === 'fire-dry-powder' && r.includes('Entered twice')))!;
     const [header, ...rows] = rowsOf(sheet);
     expect(header[header.length - 1]).toBe('Yakıt veya gaz');
-    expect(rows.find((r) => r[0] === 'fire-dry-powder')![header.indexOf('Yakıt veya gaz')]).toBe('Kuru toz / köpük (sera gazı içermez)');
+    expect(rows.find((r) => r[0] === 'fire-dry-powder')![header.indexOf('Yakıt veya gaz')]).toBe('Kuru toz / köpük / su (sera gazı içermez)');
   });
 
   it('names its issuance, dataset, fingerprint and renderer, and says Scope 3 is not covered', async () => {
@@ -225,7 +225,7 @@ describe('the issued workbook', () => {
     expect(summary).toContainEqual(['Issuance', ISSUANCE_ID]);
     expect(summary).toContainEqual(['Dataset', dataset.datasetId]);
     expect(summary).toContainEqual(['Dataset fingerprint', `sha256:${dataset.fingerprint.hex}`, 'tonyai-report-dataset-v1']);
-    expect(ISSUED_TABLES_RENDERER).toBe('tonyai-issuance-tables-v7');
+    expect(ISSUED_TABLES_RENDERER).toBe('tonyai-issuance-tables-v8');
     expect(summary).toContainEqual(['Tables renderer', ISSUED_TABLES_RENDERER]);
     expect(summary).toContainEqual(['Scope 3', 'Scope 3 is not covered by this inventory.']);
   });

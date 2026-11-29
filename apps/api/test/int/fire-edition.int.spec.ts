@@ -20,12 +20,15 @@ import { loadTrReleases, readTrRelease } from './tr-releases';
  * UAT round 4, BUG-12 (OpenSpec `uat4-fire-suppression-entry`, task 4.3): the
  * supplementary fire suppression edition loaded through the loader beside the
  * TR package and the MGO edition, and fire suppression priced through the
- * engine. The expected figures are written out from the TR package's §4.6
- * (GWPs 1, 3,600, 25,200; rates 4%, 2%, 0.01%), not read from the builder.
+ * engine. The edition has since been superseded by the fire suppression
+ * erratum of specification v2.1 (calc-engine-v2-1-conformance), which prices
+ * the category now: GWPs 1, 3,600, 0.114 and 24,300, the same rates 4%, 2%,
+ * 0.01%, written out here rather than read from the builder.
  */
 
 const EDITION = 'TONYAI-EF-TR-FIRE-2026.11-AR6';
-const TR_EDITION = 'TONYAI-EF-TR-UK-2026.11-AR6-SEALED';
+const FIRE_V21 = 'TONYAI-EF-TR-FIRE-2026.11-AR6-V2.1';
+const TR_V21 = 'TONYAI-EF-TR-2026.11-AR6-V2.1';
 const MGO_EDITION = 'TONYAI-EF-TR-MGO-2026.11-AR6';
 
 let engine: CalculationsService;
@@ -57,54 +60,52 @@ async function priced(input: CalculationInput): Promise<CalculationResultV3> {
 const code = (input: CalculationInput) => engine.compute(input).then(() => null, (e: { code?: string }) => e.code ?? 'uncoded');
 
 describe('the fire suppression edition beside the TR package (uat4-fire-suppression-entry)', () => {
-  it('dry-runs and loads with no overlap and nothing superseded, leaving the three IPCC releases live', async () => {
+  // Loaded as IPCC ordinal 3 beside the TR package and the MGO edition, and
+  // since superseded by the fire suppression erratum of specification v2.1
+  // (ordinal 5, calc-engine-v2-1-conformance): it prices no new record, and
+  // the erratum holds its values with SF6 corrected and Novec 1230 added.
+  it('was loaded as ordinal 3 with nothing superseded, and is withdrawn by the erratum alone', async () => {
     const client = connectLoader();
     try {
       const loader = new FactorReleaseLoader(client, 'TonyAI Sustainability Team');
-      const dry = await loader.load(readTrRelease('ipcc-fire'), { apply: false });
-      expect(['would_load', 'already_loaded']).toContain(dry.outcome);
-      expect(dry.supersedes).toBeNull();
-      const applied = await loader.load(readTrRelease('ipcc-fire'), { apply: true });
-      expect(applied.outcome).toBe('already_loaded');
-      expect(applied).toMatchObject({ factors: 12, conversions: 0, parameters: 3, supersedes: null });
+      // A withdrawn edition is never loaded again.
+      await expect(loader.load(readTrRelease('ipcc-fire'), { apply: false })).rejects.toThrow(/withdrawn/);
     } finally {
       await client.$disconnect();
     }
     const ipcc = await db.factorRelease.findMany({
-      where: { publisher: 'IPCC', edition: { in: [TR_EDITION, MGO_EDITION, EDITION] } },
-      select: { edition: true, ordinal: true, status: true, withdrawnAt: true },
+      where: { publisher: 'IPCC', edition: { in: [MGO_EDITION, EDITION, FIRE_V21] } },
+      select: { edition: true, ordinal: true, status: true },
       orderBy: { ordinal: 'asc' },
     });
     expect(ipcc).toEqual([
-      { edition: TR_EDITION, ordinal: 1, status: 'authoritative', withdrawnAt: null },
-      { edition: MGO_EDITION, ordinal: 2, status: 'authoritative', withdrawnAt: null },
-      { edition: EDITION, ordinal: 3, status: 'authoritative', withdrawnAt: null },
+      { edition: MGO_EDITION, ordinal: 2, status: 'authoritative' },
+      { edition: EDITION, ordinal: 3, status: 'withdrawn' },
+      { edition: FIRE_V21, ordinal: 5, status: 'authoritative' },
     ]);
+    expect(await db.emissionFactor.count({ where: { release: { edition: EDITION, publisher: 'IPCC' } } })).toBe(12);
   });
 
-  // With the fire edition already loaded (beforeAll): a TR-priced figure is
-  // still priced by ordinal 1 and recomputes identically. That the load
-  // withdrew nothing is the release listing above (QA review).
-  it('keeps a draft priced by the TR package fresh with the fire edition loaded', async () => {
+  it('keeps a refrigerant draft fresh across a recalculation, priced by the TR package erratum', async () => {
     const refrigerant = {
       category: 'Refrigerants', activityType: 'R-410A', geographyCode: 'TR', reportingYear: 2025, reportingPeriod: 'annual',
       value: 10, unit: 'kg', parameters: { equipment: [{ ...line('split_air_conditioner', 10), leakRateChoice: 'default' }] },
     } as CalculationInput;
     const before = await priced(refrigerant);
-    expect(before.factorRelease).toMatchObject({ edition: TR_EDITION, ordinal: 1 });
+    expect(before.factorRelease).toMatchObject({ edition: TR_V21, ordinal: 4 });
     const after = await priced(refrigerant);
     expect(compareSnapshots(before, after)).toMatchObject({ stale: false, classes: [] });
   });
 
-  it('prices the five vectors from the loaded edition', async () => {
+  it('prices the vectors from the erratum: the sum, SF6 at 24,300, Novec 1230 and the zero', async () => {
     const fm200 = await priced(fire('HFC-227ea', line('fire_suppression_system', 40)));
     expect(fm200.kgCo2e).toBeCloseTo(2880, 6);
     expect(fm200.refrigerantTerms).toEqual([expect.objectContaining({ leakRate: 0.02, leakRateChoice: 'default' })]);
-    expect(fm200.factorRelease).toMatchObject({ publisher: 'IPCC', edition: EDITION, ordinal: 3, status: 'authoritative' });
+    expect(fm200.factorRelease).toMatchObject({ publisher: 'IPCC', edition: FIRE_V21, ordinal: 5, status: 'authoritative' });
 
     const refilled = await priced(fire('HFC-227ea', line('fire_suppression_system', 50, 35)));
-    expect(refilled.kgCo2e).toBeCloseTo(126000, 4);
-    expect(refilled.refrigerantTerms).toEqual([expect.objectContaining({ pricedBy: 'refill' })]);
+    expect(refilled.kgCo2e).toBeCloseTo(129600, 4);
+    expect(refilled.refrigerantTerms?.[0]).not.toHaveProperty('pricedBy');
 
     const co2 = await priced(fire('CO2', line('fire_extinguisher', 6)));
     expect(co2.kgCo2e).toBeCloseTo(0.24, 9);
@@ -112,33 +113,36 @@ describe('the fire suppression edition beside the TR package (uat4-fire-suppress
     expect(co2.parameterRows).toEqual([expect.objectContaining({ equipmentType: 'fire_extinguisher', value: 0.04, isDefault: true })]);
 
     const sf6 = await priced(fire('SF6', line('transformer_breaker', 10)));
-    expect(sf6.kgCo2e).toBeCloseTo(25.2, 6);
+    expect(sf6.kgCo2e).toBeCloseTo(24.3, 6);
+
+    const novec = await priced(fire('FK-5-1-12', line('fire_suppression_system', 100)));
+    expect(novec.kgCo2e).toBeCloseTo(0.228, 9);
 
     const dry = await priced(fire('dry_powder_or_foam', line('fire_extinguisher', 12)));
     expect(dry.kgCo2e).toBe(0);
     expect(dry.tCo2e).toBe(0);
     expect(dry.factorValue).toBe(0);
-    expect(dry.factorRelease.edition).toBe(EDITION);
-    expect(dry.source).toMatch(/UAT round 4, BUG-12/);
+    expect(dry.factorRelease.edition).toBe(FIRE_V21);
+    expect(dry.source).toMatch(/§2\.5 B 3/);
     expect(dry.source).not.toMatch(/Revision MD/);
   });
 
   it('prices every covered year, and fails closed in 2027', async () => {
     for (const reportingYear of [2024, 2025, 2026]) {
       const result = await priced({ ...fire('CO2', line('fire_extinguisher', 6)), reportingYear } as CalculationInput);
-      expect(result.factorRelease.edition).toBe(EDITION);
+      expect(result.factorRelease.edition).toBe(FIRE_V21);
     }
     expect(await code({ ...fire('CO2', line('fire_extinguisher', 6)), reportingYear: 2027 } as CalculationInput)).toBe('no_factor');
     expect(await code({ ...fire('dry_powder_or_foam', line('fire_extinguisher', 6)), reportingYear: 2027 } as CalculationInput)).toBe('no_factor');
   });
 
-  it('leaves a Refrigerants record of HFC-227ea priced by the TR package (golden value 9)', async () => {
+  it('leaves a Refrigerants record of HFC-227ea priced by the TR package erratum (golden value 9)', async () => {
     const result = await priced({
       category: 'Refrigerants', activityType: 'HFC-227ea', geographyCode: 'TR', reportingYear: 2025, reportingPeriod: 'annual',
       value: 40, unit: 'kg', parameters: { equipment: [line('fire_suppression_system', 40)] },
     } as CalculationInput);
     expect(result.kgCo2e).toBeCloseTo(2880, 6);
-    expect(result.factorRelease).toMatchObject({ edition: TR_EDITION, ordinal: 1 });
+    expect(result.factorRelease).toMatchObject({ edition: TR_V21, ordinal: 4 });
   });
 
   it('counts a final whose Fire Suppression records are all dry powder: not partial', async () => {

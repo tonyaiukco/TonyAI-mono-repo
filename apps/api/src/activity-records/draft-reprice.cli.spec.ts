@@ -32,8 +32,8 @@ describe('draft-reprice CLI', () => {
   it('prints refusals as a report and exits nonzero', async () => {
     const report: DraftRepriceReport = {
       mode: 'dry_run', counts: { would_reprice: 0, repriced: 0, up_to_date: 0, skipped: 0, refused: 1,
-        sum_rule_review: 0, unclassified_review: 0 },
-      records: [], reviewQueue: { sumRule: [], unclassified: [] },
+        stale_review: 0, uncomparable_review: 0 },
+      records: [], reviewQueue: { stale: [], uncomparable: [] },
     };
     const out = output();
     const execute = vi.fn().mockResolvedValue(report);

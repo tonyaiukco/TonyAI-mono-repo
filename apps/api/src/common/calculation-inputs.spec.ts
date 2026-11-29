@@ -146,3 +146,29 @@ describe('an Electricity self-generation block in a report (self-gen-model, desi
     }
   });
 });
+
+// calc-engine-v2-1-conformance, task 3.6 (specification v2.1 §2.4).
+describe('a leakage record\'s gas composition in a report', () => {
+  const leakage = (origin: 'default' | 'company_profile', density: number, share: number) => v3({ parameters: [
+    { name: 'networkGasDensityKgPerSm3', value: density, origin },
+    { name: 'networkGasMethaneShare', value: share, origin },
+  ] });
+
+  it.each([
+    ['en', REPORT_CATALOGUES.en], ['tr', REPORT_CATALOGUES.tr], ['en', ISSUANCE_CATALOGUES.en], ['tr', ISSUANCE_CATALOGUES.tr],
+  ] as const)('%s names the company\'s own values', (locale, catalogue) => {
+    const text = calculationInputs(leakage('company_profile', 0.75, 0.96), words(locale, catalogue));
+    expect(text).toBe(locale === 'en'
+      ? "network gas 0.75 kg/Sm³, methane share 0.96 (the company's own for the year)"
+      : 'şebeke gazı 0,75 kg/Sm³, metan oranı 0,96 (şirketin o yıla ait kendi değeri)');
+  });
+
+  it('names the release\'s default values as the default', () => {
+    expect(calculationInputs(leakage('default', 0.7409, 0.92), words('en')))
+      .toBe("network gas 0.7409 kg/Sm³, methane share 0.92 (the release's default)");
+  });
+
+  it('prints nothing for a leakage snapshot written before the rule', () => {
+    expect(calculationInputs(v3({}), words('en'))).toBe('');
+  });
+});

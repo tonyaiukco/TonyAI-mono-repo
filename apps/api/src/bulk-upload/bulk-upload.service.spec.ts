@@ -3219,10 +3219,13 @@ describe('BulkUploadService — activity types (LP3-03, LP4-02)', () => {
 
     it('refuses the whole file rather than check part of it, when its own slots hold more than the cap', async () => {
       // Through the API a slot holds at most one record per activity type
-      // (twelve refrigerants), so this takes records written around it. A
-      // partial answer would be the false clean dry run again.
+      // (fourteen refrigerants since specification v2.1), so this takes
+      // records written around it. A partial answer would be the false clean
+      // dry run again.
       const { prisma, records, service } = build();
-      const junk = elsewhere(BULK_UPLOAD_MAX_ROWS * 13 + 1).map((r) => ({ ...r, periodValue: 'January' }));
+      const widest = Math.max(...CATEGORIES.map((c) => recordActivityTypesFor(c).length));
+      expect(widest).toBe(14);
+      const junk = elsewhere(BULK_UPLOAD_MAX_ROWS * (widest + 1) + 1).map((r) => ({ ...r, periodValue: 'January' }));
       prisma.activityRecord.findMany.mockImplementation(table(junk));
 
       for (const options of [DRY, { dryRun: false }]) {

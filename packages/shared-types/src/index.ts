@@ -478,6 +478,10 @@ export const CATEGORY_ACTIVITY_TYPES: Partial<
       { value: 'R-448A', label: 'R-448A' },
       { value: 'R-449A', label: 'R-449A' },
       { value: 'R-1234yf', label: 'R-1234yf' },
+      // Specification v2.1 §2.5 D (TONY-CALC-ENGINE-SPEC-V2.1): gases the
+      // reference inventory prices that the TR package did not list.
+      { value: 'R-600a', label: 'R-600a (isobutane)' },
+      { value: 'R-123', label: 'R-123 (HCFC-123)' },
       { value: 'HFC-227ea', label: 'FM200 (HFC-227ea)' },
       { value: 'SF6', label: 'SF6 (sulphur hexafluoride)' },
     ],
@@ -491,8 +495,12 @@ export const CATEGORY_ACTIVITY_TYPES: Partial<
     types: [
       { value: 'CO2', label: 'CO2 (carbon dioxide)' },
       { value: 'HFC-227ea', label: 'FM200 (HFC-227ea)' },
+      // Specification v2.1 §2.5 B 1 and D: Novec 1230.
+      { value: 'FK-5-1-12', label: 'Novec 1230 (FK-5-1-12)' },
       { value: 'SF6', label: 'SF6 (sulphur hexafluoride)' },
-      { value: 'dry_powder_or_foam', label: 'Dry powder / foam (no greenhouse gas)' },
+      // Specification v2.1 §2.5 B 3: water agents hold no greenhouse gas
+      // either. The key stays: renaming it would rewrite committed records.
+      { value: 'dry_powder_or_foam', label: 'Dry powder / foam / water (no greenhouse gas)' },
     ],
   },
   // Fugitive emissions from gas network leakage: the volume of natural gas
@@ -692,6 +700,13 @@ export const ROLE_CAPABILITIES = Object.freeze({
   'fuel_account.read_all': ['masterkey', 'auditor'],
   /** Become the holder of an upload's unbatched rows (C8, D8), audited. */
   'fuel_rows.take_over': ['masterkey'],
+  /** Read a company's network gas composition (calc-engine-v2-1-conformance):
+   *  the masterkey and auditors the organisation's, a super_admin its granted
+   *  companies' by scope; a standard user none. */
+  'network_gas_composition.read': ['masterkey', 'super_admin', 'auditor'],
+  /** Write or withdraw it, for a granted company only (specification v2.1
+   *  §2.4 names the super_admin alone, so the masterkey does not). */
+  'network_gas_composition.write': ['super_admin'],
 } as const satisfies Record<string, readonly UserRole[]>);
 export type Capability = keyof typeof ROLE_CAPABILITIES;
 export const CAPABILITIES = Object.freeze(Object.keys(ROLE_CAPABILITIES)) as readonly Capability[];
@@ -1569,6 +1584,70 @@ export interface CreateDenominatorInput {
 
 export type UpdateDenominatorInput = Partial<Pick<CreateDenominatorInput, 'value' | 'unit'>>;
 
+// ---------------------------------------------------------------------------
+// Network gas composition (calc-engine-v2-1-conformance; specification v2.1
+// §1 row 4, §2.4): a company's own gas density and methane share per year,
+// with which its gas-network leakage of that year is priced.
+// ---------------------------------------------------------------------------
+
+/** One company's composition for one reporting year. */
+export interface NetworkGasCompositionDTO {
+  subsidiaryId: string;
+  reportingYear: number;
+  /** kg per standard m³, above zero. */
+  densityKgPerSm3: number;
+  /** A fraction, above zero and at most 1. */
+  methaneShare: number;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+/** The live factor release's default composition for a year, and the edition that carries it. */
+export interface NetworkGasDefaultDTO {
+  reportingYear: number;
+  densityKgPerSm3: number;
+  methaneShare: number;
+  edition: string;
+}
+
+/** GET /subsidiaries/:id/network-gas-compositions. */
+export interface NetworkGasCompositionsDTO {
+  subsidiaryId: string;
+  /** The years the company holds, newest first. */
+  compositions: NetworkGasCompositionDTO[];
+  /** The defaults of the offered years and of every year held, where a live release carries them. */
+  defaults: NetworkGasDefaultDTO[];
+}
+
+/** PUT /subsidiaries/:id/network-gas-compositions/:year. */
+export interface PutNetworkGasCompositionInput {
+  densityKgPerSm3: number;
+  methaneShare: number;
+}
+
+/** The snapshot input names a leakage calculation records (`SnapshotInput.name`). */
+export const NETWORK_GAS_DENSITY_INPUT = 'networkGasDensityKgPerSm3';
+export const NETWORK_GAS_METHANE_SHARE_INPUT = 'networkGasMethaneShare';
+
+/**
+ * The company composition a leakage figure was scaled by, or null: a snapshot
+ * priced at the release's default, or of any other kind, carries none. Its
+ * priced volume is the entered one × `ratio` (design decision 3), which a
+ * screen or a report names so "Normalised 102.5 Sm³" beside 100 entered reads
+ * as what it is.
+ */
+export function networkGasScaling(
+  snapshot: unknown,
+): { densityKgPerSm3: number; methaneShare: number; ratio: number } | null {
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  const s = snapshot as { parameters?: unknown; conversionFactor?: unknown };
+  if (!Array.isArray(s.parameters) || typeof s.conversionFactor !== 'number') return null;
+  const inputs = s.parameters as SnapshotInput[];
+  const density = inputs.find((p) => p.name === NETWORK_GAS_DENSITY_INPUT && p.origin === 'company_profile');
+  const share = inputs.find((p) => p.name === NETWORK_GAS_METHANE_SHARE_INPUT && p.origin === 'company_profile');
+  return density && share ? { densityKgPerSm3: density.value, methaneShare: share.value, ratio: s.conversionFactor } : null;
+}
+
 /** One metric's emissions intensity for a year (GET /intensity). */
 export interface IntensityMetricResultDTO {
   metric: IntensityMetricKey;
@@ -2314,6 +2393,13 @@ export interface CalculationInput {
   reportingPeriod?: string | null;
   /** The record's per-record inputs (LP4-02, D3). */
   parameters?: RecordParameters | null;
+  /**
+   * The record's company (calc-engine-v2-1-conformance): TR gas-network
+   * leakage is priced with its network gas composition for the year
+   * (specification v2.1 §2.4). A preview that names none is priced with the
+   * release's default; the API refuses a company the caller cannot reach.
+   */
+  subsidiaryId?: string | null;
 }
 
 /**
@@ -2839,8 +2925,12 @@ export interface CalculationResultV2 extends CalculationResult {
   conversion: UnitConversionSnapshot | null;
 }
 
-/** Where a per-record calculation input came from (D4). */
-export type SnapshotInputOrigin = 'default' | 'user' | 'derived';
+/**
+ * Where a per-record calculation input came from (D4). `company_profile` is a
+ * value the record's company holds for the record's year, set by a
+ * super_admin (the network gas composition, specification v2.1 §2.4).
+ */
+export type SnapshotInputOrigin = 'default' | 'user' | 'derived' | 'company_profile';
 
 /** One input a calculation used, with its origin. */
 export interface SnapshotInput {
@@ -2871,11 +2961,16 @@ export interface RefrigerantTerm {
   leakRate: number;
   leakedKg: number;
   refillKg: number;
-  /** Set when a positive refill replaces the estimate for a positive-capacity line. */
+  /**
+   * Set only on snapshots written from 24 to 29 November 2026, when a positive
+   * refill replaced the estimate for a positive-capacity line (BUG-17). Never
+   * written since specification v2.1 restored the sum; read so the figure
+   * those snapshots hold stays readable.
+   */
   pricedBy?: 'refill';
 }
 
-/** Read the mass priced in the snapshot. Unmarked terms keep the sum rule. */
+/** Read the mass priced in the snapshot: a marked term as its refill, an unmarked one as the estimate plus the refill. */
 export function refrigerantTermMassKg(term: RefrigerantTerm): number {
   return term.pricedBy === 'refill' ? term.refillKg : term.leakedKg + term.refillKg;
 }
@@ -3409,6 +3504,22 @@ export const API_ERROR_STATUS: Readonly<Record<ApiErrorCode, number>> = Object.f
 });
 
 export const API_ERROR_CODES = Object.freeze(Object.keys(API_ERROR_STATUS)) as readonly ApiErrorCode[];
+
+/**
+ * A code that also answers with a second status, where a document states it.
+ * One today: specification v2.1 §2.3 (calc-engine-v2-1-conformance, design
+ * decision 8) answers a Türkiye Mobile Combustion record that names no vehicle
+ * mode with 422; every other typed category without its type stays the 400
+ * `API_ERROR_STATUS` gives. The code and its message are the same.
+ */
+export const API_ERROR_ALSO_STATUS: Readonly<Partial<Record<ApiErrorCode, readonly number[]>>> = Object.freeze({
+  activity_type_required: Object.freeze([422]),
+});
+
+/** Whether `code` may answer with `status`: its own, or a second one stated above. */
+export function isApiErrorStatus(code: ApiErrorCode, status: number): boolean {
+  return API_ERROR_STATUS[code] === status || (API_ERROR_ALSO_STATUS[code] ?? []).includes(status);
+}
 
 /**
  * The params each code carries — at most these keys, and these every time
@@ -3947,6 +4058,9 @@ export const PARAMETER_KEYS = Object.freeze([
   'billed_gcv_max',
   'billed_gcv_min',
   'leak_rate',
+  // The default network gas composition (specification v2.1 §2.4): a pair.
+  'network_gas_density',
+  'network_gas_methane_share',
   'reference_gcv',
   'reference_ncv',
 ] as const);
@@ -3961,6 +4075,8 @@ export const PARAMETER_UNITS: Readonly<Record<ParameterKey, string>> = Object.fr
   billed_gcv_max: 'kcal/Sm3',
   billed_gcv_min: 'kcal/Sm3',
   leak_rate: 'fraction',
+  network_gas_density: 'kg/Sm3',
+  network_gas_methane_share: 'fraction',
   reference_gcv: 'kcal/Sm3',
   reference_ncv: 'kcal/Sm3',
 });
@@ -4046,13 +4162,21 @@ export function offeredEquipmentTypes(category: string): readonly EquipmentType[
 }
 
 /**
- * How a tCO2e figure is shown (PR #360 review): three decimals, except a
- * non-zero figure below 0.001 t, which takes three significant digits, so a
- * CO2 extinguisher's 0.00024 t never reads 0 beside a calculated zero. A zero
- * stays 0. Display only: stored figures are never rounded.
+ * How a record's tCO2e figure is shown (specification v2.1 §2.1;
+ * calc-engine-v2-1-conformance): up to four decimals, except a non-zero figure
+ * below 0.0001 t, which takes three significant digits, so a figure too small
+ * for four decimals never reads 0 beside a calculated zero (PR #360 review). A
+ * zero stays 0. Display only: stored figures are never rounded. Totals on the
+ * Emissions page, cards, charts and the report renderers keep their own.
  */
 export function tonnesDisplayOptions(value: number): Intl.NumberFormatOptions {
-  return value !== 0 && Math.abs(value) < 0.001 ? { maximumSignificantDigits: 3 } : { maximumFractionDigits: 3 };
+  return value !== 0 && Math.abs(value) < 0.0001 ? { maximumSignificantDigits: 3 } : { maximumFractionDigits: 4 };
+}
+
+/** As `tonnesDisplayOptions`, for a sentence that printed a fixed number of decimals (1.500): exactly four, a zero as 0. */
+export function tonnesFixedDisplayOptions(value: number): Intl.NumberFormatOptions {
+  if (value === 0) return { maximumFractionDigits: 0 };
+  return Math.abs(value) < 0.0001 ? { maximumSignificantDigits: 3 } : { minimumFractionDigits: 4, maximumFractionDigits: 4 };
 }
 
 /**
@@ -4405,6 +4529,16 @@ export function usesTrCalculationRules(geographyCode: string): boolean {
 
 /** kWh per kcal, definitional: 4.184 kJ per kcal, 3,600 kJ per kWh (D5). */
 export const KWH_PER_KCAL = 4.184 / 3600;
+
+/** Specification v2.1 §2.4: a standard m³ at 15 °C to 0 °C, exactly 273/288. */
+export const LEAKAGE_TEMPERATURE_RATIO = 273 / 288;
+/** Specification v2.1 §2.1: the AR6 GWP of fugitive methane. */
+export const FUGITIVE_CH4_GWP = 29.8;
+
+/** kgCO2e per standard m³ (15 °C) of leaked network gas of a given composition. */
+export function networkGasLeakageFactor(densityKgPerSm3: number, methaneShare: number): number {
+  return LEAKAGE_TEMPERATURE_RATIO * densityKgPerSm3 * methaneShare * FUGITIVE_CH4_GWP;
+}
 
 /** The vehicle modes a TR Mobile Combustion record names (D6), priced per litre. */
 export const MOBILE_MODE_ACTIVITY_TYPES = Object.freeze([
@@ -4915,6 +5049,9 @@ export function validateFactorReleaseImport(input: unknown): FactorImportIssue[]
       fail(at('value'), 'must be a finite, positive number');
     } else if (key === 'leak_rate' && row.value > 1) {
       fail(at('value'), 'a leak rate is a fraction, at most 1');
+    } else if (key === 'network_gas_methane_share' && row.value > 1) {
+      // 92 for 0.92 would price leakage a hundred times over.
+      fail(at('value'), 'a methane share is a fraction, at most 1');
     }
     const unit = PARAMETER_UNITS[key as ParameterKey];
     if (row.unit !== unit) fail(at('unit'), `must be ${unit} for ${key}`);
@@ -4991,6 +5128,25 @@ export function validateFactorReleaseImport(input: unknown): FactorImportIssue[]
     fail('parameters', 'billed_gcv_min and billed_gcv_max come together');
   } else if (typeof gcvMin?.value === 'number' && typeof gcvMax?.value === 'number' && !(gcvMin.value < gcvMax.value)) {
     fail('parameters', 'billed_gcv_min must be below billed_gcv_max');
+  }
+  // The default network gas composition is a pair (specification v2.1 §2.4).
+  // Where a file holds it, its TR leakage factor must be the one it implies,
+  // so the default and the factor can never disagree. A file holding neither
+  // (the first TR release) stays valid.
+  const density = parameterRow('network_gas_density');
+  const methaneShare = parameterRow('network_gas_methane_share');
+  if ((density === undefined) !== (methaneShare === undefined)) {
+    fail('parameters', 'network_gas_density and network_gas_methane_share come together');
+  } else if (typeof density?.value === 'number' && typeof methaneShare?.value === 'number') {
+    const expected = networkGasLeakageFactor(density.value, methaneShare.value);
+    factors.forEach((row, i) => {
+      if (!isObject(row) || row.category !== 'Fugitive Gas') return;
+      if (!usesTrCalculationRules(row.geographyCode as string)) return;
+      if (row.gas !== 'CO2e' && row.gas !== 'CH4') return;
+      if (typeof row.factorValue === 'number' && Math.abs(row.factorValue - expected) > 5e-7) {
+        fail(`factors[${i}].factorValue`, 'must be 273/288 × network_gas_density × network_gas_methane_share × 29.8, to six decimals');
+      }
+    });
   }
 
   return issues;
@@ -5897,8 +6053,8 @@ export const REFRIGERANT_LINE_CEILING_KG = 500;
  * installed capacity, capped at `REFRIGERANT_LINE_CEILING_KG` — or to the cap
  * alone when the line has no capacity, since "125% of nothing" would flag every
  * refill (owner, 2026-11-13, after the `security-rls` review found refill
- * unguarded). Under the refill rule, a positive refill is the line's entire
- * released mass, so an entry error directly changes the figure.
+ * unguarded). A line's emission is capacity × leak rate + REFILL (specification
+ * v2.1 §2.5 A), so a refill typo moves the figure most of all.
  *
  * The share is US EPA 40 CFR 82.157's reporting trigger — an owner reports an
  * appliance that leaks 125% or more of its full charge in a calendar year —
@@ -7180,6 +7336,11 @@ export const AUDIT_ENTITIES = [
   // inc28-fuel-bulk D5, revised: an organisation's fuel dedupe key created
   // (`create`); `entityId` is the organisation. The diff never holds the key.
   'fuel_dedupe_key',
+  // calc-engine-v2-1-conformance: a company's network gas composition for a
+  // year set, replaced (`create`, `update`) or withdrawn (`delete`); `entityId`
+  // is the row, the diff names the company, the year and the values before
+  // and after.
+  'network_gas_composition',
 ] as const;
 export type AuditEntity = (typeof AUDIT_ENTITIES)[number];
 

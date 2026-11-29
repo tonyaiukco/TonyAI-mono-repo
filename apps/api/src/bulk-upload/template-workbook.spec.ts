@@ -171,7 +171,7 @@ describe('buildTemplateWorkbook — the reference sheet', () => {
 
   it('says how to report for the whole subsidiary', async () => {
     expect(await referenceText()).toContain('Whole subsidiary');
-    expect(await referenceText()).toContain('A positive refill is the released mass. Write 0 to use the capacity estimate.');
+    expect(await referenceText()).toContain('It is added whole to the capacity estimate (capacity × leak rate), never multiplied by the leak rate. Write 0 for none.');
   });
 
   it('lists each typed category\'s activity types, and says the others leave the column blank', async () => {
@@ -186,10 +186,10 @@ describe('buildTemplateWorkbook — the reference sheet', () => {
     expect(text).toContain('Activity types, by category\ncategory | Accepted activityType');
     expect(text).toContain('Fuel | diesel, petrol, gas_oil, fuel_oil, burning_oil, lpg, lng, coal');
     expect(text).toContain('Mobile Combustion | diesel, petrol, lpg, cng, on_road_petrol, on_road_diesel, on_road_lpg, off_road_petrol, off_road_diesel, marine_gas_oil');
-    expect(text).toContain('Refrigerants | R-22, R-32, R-134a, R-404A, R-407C, R-407F, R-410A, R-448A, R-449A, R-1234yf, HFC-227ea, SF6');
+    expect(text).toContain('Refrigerants | R-22, R-32, R-134a, R-404A, R-407C, R-407F, R-410A, R-448A, R-449A, R-1234yf, R-600a, R-123, HFC-227ea, SF6');
     expect(text).toContain('Electricity | Leave blank: this category names no activity type.');
     // UAT round 4, BUG-12: the category, its gases and its devices, in kilograms.
-    expect(text).toContain('Fire Suppression | CO2, HFC-227ea, SF6, dry_powder_or_foam');
+    expect(text).toContain('Fire Suppression | CO2, HFC-227ea, FK-5-1-12, SF6, dry_powder_or_foam');
     expect(text).toContain('Fire Suppression: fire_extinguisher, fire_suppression_system, transformer_breaker.');
     expect(text).toContain('Refrigerants and Fire Suppression: the installed capacity of that equipment type, in kilograms (never grams).');
     expect(text).toContain('Refrigerants and Fire Suppression: the mass refilled in the year, in kilograms (never grams).');

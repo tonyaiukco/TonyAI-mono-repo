@@ -74,6 +74,7 @@ import {
   isSubmittable,
   recordActivityTypesFor,
   unitSymbol,
+  tonnesDisplayOptions,
 } from "@/lib/types";
 import type {
   ActivityRecordDTO,
@@ -864,7 +865,7 @@ export function RecordsTable({
                   <TableCell className={cn("text-right tabular-nums", voided && "line-through text-muted-foreground")}>
                     {formatTCo2e(
                       r.calculation,
-                      (v) => t("submissions.tonnes", { value: formatNumber(v, locale, { maximumFractionDigits: 3 }) }),
+                      (v) => t("submissions.tonnes", { value: formatNumber(v, locale, tonnesDisplayOptions(v)) }),
                       tCommon("notCalculated"),
                     )}
                   </TableCell>

@@ -354,3 +354,26 @@ describe('compareSnapshots across snapshot versions (LP4-02, D11)', () => {
     expect(compareSnapshots({ ...base, snapshotSchema: 3, parameters: [], parameterRows: [], refrigerantTerms: null }, v3)).toMatchObject({ stale: false });
   });
 });
+
+// Specification v2.1 §2.5 A restored the sum (calc-engine-v2-1-conformance):
+// a line marked refill-priced, written from 24 to 29 November 2026, differs
+// from a recalculation, and a line with no refill or no capacity does not.
+describe('compareSnapshots after the refrigerant sum returned', () => {
+  const term = { equipmentType: 'fire_suppression_system', leakRateChoice: 'default', capacityKg: 50, leakRate: 0.02, leakedKg: 1, refillKg: 35 };
+  const snapshot = (terms: unknown[], kgCo2e: number) =>
+    ({ factorId: 'f-1', category: 'Refrigerants', kgCo2e, tCo2e: kgCo2e / 1000, snapshotSchema: 3, parameters: [], parameterRows: [], refrigerantTerms: terms });
+
+  it('calls a marked both-masses snapshot stale in its figure against the sum', () => {
+    const recomputed = snapshot([term], 129600) as never;
+    expect(compareSnapshots(snapshot([{ ...term, pricedBy: 'refill' }], 126000), recomputed)).toMatchObject({
+      stale: true, classes: ['figure'],
+    });
+  });
+
+  it.each([
+    ['no refill', { ...term, refillKg: 0 }, 3600],
+    ['no capacity', { ...term, capacityKg: 0, leakedKg: 0 }, 126000],
+  ])('holds a snapshot with %s fresh: it is the same under both rules', (_case, line, kgCo2e) => {
+    expect(compareSnapshots(snapshot([line], kgCo2e), snapshot([line], kgCo2e) as never)).toMatchObject({ stale: false, classes: [] });
+  });
+});

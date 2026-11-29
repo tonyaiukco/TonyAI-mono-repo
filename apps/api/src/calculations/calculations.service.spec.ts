@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { BadRequestException, UnprocessableEntityException } from '@nestjs/common';
 import { CalculationInputError, FactorLibraryConflictError, NoEmissionFactorError } from './errors';
@@ -17,13 +19,14 @@ import {
   type ActivityCalculationSnapshot,
   type CalculationResult,
   type CalculationResultV3,
+  type FactorReleaseImport,
   type UncalculatedSnapshot,
 } from '@tonyai/shared-types';
 import { CalculationsService, FACTOR_CANDIDATE_CAP } from './calculations.service';
 import sumRuleFixtures from './refrigerant-sum-rule.fixtures.json';
 import { compareSnapshots } from './snapshot-staleness';
 import type { ElectricityRecordParameters } from '@tonyai/shared-types';
-import { EXPORTED_TO_GRID_KWH_INPUT, FACILITY_CONSUMPTION_KWH_INPUT, SELF_GENERATED_KWH_INPUT } from '@tonyai/shared-types';
+import { EXPORTED_TO_GRID_KWH_INPUT, FACILITY_CONSUMPTION_KWH_INPUT, NETWORK_GAS_DENSITY_INPUT, NETWORK_GAS_METHANE_SHARE_INPUT, SELF_GENERATED_KWH_INPUT } from '@tonyai/shared-types';
 import { CALLER_TEXT_QUOTE_MAX_LENGTH } from '../common/caller-text';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -2127,15 +2130,31 @@ describe('CalculationsService.compute — the TR rules (LP4-02, D5, D7, D11)', (
       }
     });
 
-    it('BUG-17: 50 kg of FM200 with 35 kg refilled prices 126 t and makes the sum-rule snapshot stale', async () => {
+    // Specification v2.1 §2.5 A restores the sum: the both-masses snapshot is
+    // again byte-identical to the one captured under the first sum rule.
+    it('50 kg of FM200 with 35 kg refilled prices 129.6 t on the estimate plus the refill, marking no line', async () => {
       const result = (await engine.compute(record(50, line({ capacityKg: 50, refillKg: 35 })))) as CalculationResultV3;
-      expect(result.kgCo2e).toBe(126000);
-      expect(result.refrigerantTerms).toEqual([
-        { ...sumRuleFixtures.bothMasses.refrigerantTerms[0], pricedBy: 'refill' },
-      ]);
-      expect(compareSnapshots(sumRuleFixtures.bothMasses, result)).toMatchObject({
-        stale: true, classes: expect.arrayContaining(['figure']),
-      });
+      expect(result.kgCo2e).toBe(129600);
+      expect(result.normalizedValue).toBe(36);
+      expect(result.refrigerantTerms?.[0]).not.toHaveProperty('pricedBy');
+      expect(JSON.stringify(result)).toBe(JSON.stringify(sumRuleFixtures.bothMasses));
+      expect(compareSnapshots(sumRuleFixtures.bothMasses, result)).toMatchObject({ stale: false, classes: [] });
+    });
+
+    it('makes a snapshot priced on the refill alone (BUG-17, marked) stale in its figure', async () => {
+      const marked = {
+        ...sumRuleFixtures.bothMasses, kgCo2e: 126000, tCo2e: 126, normalizedValue: 35,
+        refrigerantTerms: [{ ...sumRuleFixtures.bothMasses.refrigerantTerms[0], pricedBy: 'refill' }],
+      };
+      const result = await engine.compute(record(50, line({ capacityKg: 50, refillKg: 35 })));
+      expect(compareSnapshots(marked, result)).toMatchObject({ stale: true, classes: expect.arrayContaining(['figure']) });
+    });
+
+    it('adds a refill to the estimate at the alternative rate: 10 kg at 10% + 1 kg is 2 kg', async () => {
+      const result = (await engine.compute(record(10, line({ equipmentType: 'split_air_conditioner', capacityKg: 10, refillKg: 1, leakRateChoice: 'alternative' })))) as CalculationResultV3;
+      expect(result.normalizedValue).toBe(2);
+      expect(result.refrigerantTerms).toEqual([expect.objectContaining({ leakRate: 0.1, leakRateChoice: 'alternative', leakedKg: 1, refillKg: 1 })]);
+      expect(result.parameterRows).toEqual([expect.objectContaining({ equipmentType: 'split_air_conditioner', isDefault: false })]);
     });
 
     it('golden value 9: 40 kg of FM200 at 2%', async () => {
@@ -2223,11 +2242,20 @@ describe('CalculationsService.compute — the TR rules (LP4-02, D5, D7, D11)', (
       expect(result.factorId).toBe('factor-fire-HFC-227ea');
     });
 
-    it('prices 50 kg of FM200 with 35 kg refilled on the refill alone: 126,000 kgCO2e, the term marked', async () => {
+    it('prices 50 kg of FM200 with 35 kg refilled on the estimate plus the refill: 129,600 kgCO2e, no line marked', async () => {
       priceBy('HFC-227ea', 3600);
       const result = (await engine.compute(record('HFC-227ea', 50, line({ capacityKg: 50, refillKg: 35 })))) as CalculationResultV3;
-      expect(result.kgCo2e).toBeCloseTo(126000, 6);
-      expect(result.refrigerantTerms).toEqual([expect.objectContaining({ capacityKg: 50, refillKg: 35, pricedBy: 'refill' })]);
+      expect(result.kgCo2e).toBeCloseTo(129600, 6);
+      expect(result.refrigerantTerms).toEqual([expect.objectContaining({ capacityKg: 50, refillKg: 35 })]);
+      expect(result.refrigerantTerms?.[0]).not.toHaveProperty('pricedBy');
+    });
+
+    it('prices 50 kg of CO2 extinguishers with 5 kg refilled at 7 kgCO2e (GV-9), 2 kgCO2e without the refill', async () => {
+      priceBy('CO2', 1);
+      const refilled = (await engine.compute(record('CO2', 50, line({ equipmentType: 'fire_extinguisher', capacityKg: 50, refillKg: 5 })))) as CalculationResultV3;
+      expect(refilled.tCo2e.toFixed(6)).toBe('0.007000');
+      const plain = (await engine.compute(record('CO2', 50, line({ equipmentType: 'fire_extinguisher', capacityKg: 50 })))) as CalculationResultV3;
+      expect(plain.tCo2e.toFixed(6)).toBe('0.002000');
     });
 
     it('prices a 6 kg CO2 extinguisher at 0.24 kgCO2e (6 × 0.04 × 1)', async () => {
@@ -2668,5 +2696,194 @@ describe('CalculationsService.compute — an Electricity self-generation block (
         expect(result.kgCo2e).toBeCloseTo(260_400, 6);
       }
     });
+  });
+});
+
+// calc-engine-v2-1-conformance, task 3.4 (specification v2.1 §2.4; design
+// decision 3): gas-network leakage priced with the company's composition.
+describe('CalculationsService.compute — gas-network leakage by company (specification v2.1 §2.4)', () => {
+  let prisma: FactorPrismaMock & { networkGasComposition: { findFirst: ReturnType<typeof vi.fn> } };
+  let engine: CalculationsService;
+  const release = makeRelease({ id: 'release-leakage-fixture', status: 'authoritative', edition: 'LEAKAGE FIXTURE' });
+  const DEFAULT_FACTOR = (273 / 288) * 0.7409 * 0.92 * 29.8;
+  const parameter = (key: string, value: number, unit: string) => ({
+    id: `${key}-fixture`, releaseId: release.id, key, subject: null, value, unit, isDefault: true,
+    source: 'SPEC FIXTURE — v2.1 §2.4', methodology: null, release: { edition: release.edition },
+  });
+  const composition = new Map<string, { densityKgPerSm3: number; methaneShare: number }>();
+  const leakage = (over: Record<string, unknown> = {}) =>
+    ({ category: 'Fugitive Gas', geographyCode: 'TR', reportingYear: 2025, value: 100, unit: 'standard_cubic_metres', subsidiaryId: 'company-a', ...over }) as never;
+  // The organisation is the server's option, never an input field (review of fbe36698).
+  const IN_ORG = { organisationId: 'org-a' } as const;
+
+  beforeEach(() => {
+    composition.clear();
+    prisma = Object.assign(createFactorPrismaMock(), {
+      networkGasComposition: {
+        // Every company here is org-a's: a read in another organisation finds nothing.
+        findFirst: vi.fn(async (args: { where: { subsidiaryId: string; reportingYear: number; organisationId: string } }) => {
+          const { subsidiaryId, reportingYear, organisationId } = args.where;
+          const row = organisationId === 'org-a' ? composition.get(`${subsidiaryId}|${reportingYear}`) : undefined;
+          return row ? { subsidiaryId, reportingYear, ...row } : null;
+        }),
+      },
+    });
+    engine = new CalculationsService(prisma as unknown as PrismaService, ALLOW_PLACEHOLDERS);
+    useFactor(prisma, ...[2024, 2025].map((reportingYear) => makeFactor({
+      id: `factor-leakage-${reportingYear}`, release, category: 'Fugitive Gas', activityType: 'gas_network_leakage', geographyCode: 'TR',
+      reportingYear, dataYear: reportingYear, scope: 1, normalizedUnit: 'standard_cubic_metres', calorificBasis: 'not_applicable',
+      factorValue: Number(DEFAULT_FACTOR.toPrecision(16)), factorUnit: 'kgCO2e/Sm³',
+    })));
+  });
+
+  it('prices a release without the default composition by its factor alone, byte-identical to the snapshot before the rule', async () => {
+    composition.set('company-a|2025', { densityKgPerSm3: 0.75, methaneShare: 0.96 });
+    const result = await engine.compute(leakage(), IN_ORG);
+    await expect(`${JSON.stringify(result, null, 2)}\n`).toMatchFileSnapshot('./leakage-without-composition.snapshot.json');
+    // The company's values are not even read without the defaults.
+    expect(prisma.networkGasComposition.findFirst).not.toHaveBeenCalled();
+  });
+
+  describe('with the release\'s default composition', () => {
+    beforeEach(() => {
+      prisma.library.parameters = [parameter('network_gas_density', 0.7409, 'kg/Sm3'), parameter('network_gas_methane_share', 0.92, 'fraction')];
+    });
+
+    it('prices a company with no composition of its own at the default, citing both parameters (1,925.46 kgCO2e)', async () => {
+      const result = (await engine.compute(leakage(), IN_ORG)) as CalculationResultV3;
+      expect(result.kgCo2e).toBeCloseTo(1925.46, 2);
+      expect(result.kgCo2e).toBeCloseTo(100 * (273 / 288) * 0.7409 * 0.92 * 29.8, 10);
+      expect(result).toMatchObject({ normalizedValue: 100, conversionApplied: false });
+      expect(result).not.toHaveProperty('conversionFactor');
+      expect(result.parameters).toEqual([
+        { name: NETWORK_GAS_DENSITY_INPUT, value: 0.7409, origin: 'default' },
+        { name: NETWORK_GAS_METHANE_SHARE_INPUT, value: 0.92, origin: 'default' },
+      ]);
+      expect(result.parameterRows.map((r) => [r.key, r.value, r.releaseId])).toEqual([
+        ['network_gas_density', 0.7409, release.id],
+        ['network_gas_methane_share', 0.92, release.id],
+      ]);
+    });
+
+    it('prices a company with its own 2025 composition of 0.75 and 0.96 at 2,033.85 kgCO2e, the values recorded as the company\'s', async () => {
+      composition.set('company-a|2025', { densityKgPerSm3: 0.75, methaneShare: 0.96 });
+      const result = (await engine.compute(leakage(), IN_ORG)) as CalculationResultV3;
+      expect(result.kgCo2e).toBeCloseTo(2033.85, 2);
+      expect(Math.abs(result.kgCo2e - 100 * (273 / 288) * 0.75 * 0.96 * 29.8) / result.kgCo2e).toBeLessThan(1e-14);
+      const ratio = (0.75 * 0.96) / (0.7409 * 0.92);
+      expect(result).toMatchObject({ inputValue: 100, conversionApplied: true });
+      expect(result.normalizedValue).toBeCloseTo(100 * ratio, 12);
+      expect(result.conversionFactor).toBeCloseTo(ratio, 14);
+      expect(result.conversionBasis).toMatch(/0\.75 kg\/Sm³ and methane share 0\.96/);
+      expect(result.parameters).toEqual([
+        { name: NETWORK_GAS_DENSITY_INPUT, value: 0.75, origin: 'company_profile' },
+        { name: NETWORK_GAS_METHANE_SHARE_INPUT, value: 0.96, origin: 'company_profile' },
+      ]);
+      expect(prisma.networkGasComposition.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+        where: { subsidiaryId: 'company-a', reportingYear: 2025, organisationId: 'org-a' },
+      }));
+    });
+
+    it('prices a year the company holds no composition for, and another company, at the default', async () => {
+      composition.set('company-a|2025', { densityKgPerSm3: 0.75, methaneShare: 0.96 });
+      // Another year, another company, no company, and the company read in an
+      // organisation it has left, or with none (review of 75f16994).
+      for (const [input, organisationId] of [
+        [leakage({ reportingYear: 2024 }), 'org-a'], [leakage({ subsidiaryId: 'company-b' }), 'org-a'], [leakage({ subsidiaryId: undefined }), 'org-a'],
+        [leakage(), 'org-b'], [leakage(), null],
+      ] as const) {
+        const result = (await engine.compute(input, { organisationId })) as CalculationResultV3;
+        expect(result.kgCo2e).toBeCloseTo(1925.457094, 5);
+        expect(result.parameters.map((p) => p.origin)).toEqual(['default', 'default']);
+      }
+    });
+
+    it('meets golden value 8 and GV-7: 84,783.36 Sm³ at the default is 1,632.467220 t', async () => {
+      const result = (await engine.compute(leakage({ value: 84783.36 }), IN_ORG)) as CalculationResultV3;
+      expect(result.tCo2e.toFixed(6)).toBe('1632.467220');
+      expect(Math.abs(result.kgCo2e - 1632467.22) / 1632467.22).toBeLessThan(0.005);
+    });
+
+    it('refuses a record that names a density or a methane share', async () => {
+      const code = (parameters: object) =>
+        engine.compute(leakage({ parameters }), IN_ORG).then(() => null, (e: { code?: string }) => e.code);
+      expect(await code({ networkGasDensityKgPerSm3: 0.75 })).toBe('parameters_not_applicable');
+      expect(await code({ volumeCorrectionFactor: 1 })).toBe('parameters_not_applicable');
+      expect(prisma.networkGasComposition.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('refuses a release holding one default without the other as a library defect', async () => {
+      prisma.library.parameters = [parameter('network_gas_density', 0.7409, 'kg/Sm3')];
+      const failure = await engine.compute(leakage(), IN_ORG).then(() => null, (e: unknown) => e);
+      expect(failure).toBeInstanceOf(FactorLibraryConflictError);
+      expect((failure as { code: string }).code).toBe('parameter_missing');
+    });
+  });
+});
+
+// calc-engine-v2-1-conformance, task 6.1: specification v2.1 §3's nine
+// reference vectors through the engine, to six decimals of a tonne, on the
+// rows of the release files themselves (the two errata and the ETKB release).
+describe('CalculationsService.compute — the reference vectors of specification v2.1 §3', () => {
+  const RELEASES = resolve(__dirname, '../../../../packages/db/factor-releases');
+  const file = (path: string) => JSON.parse(readFileSync(resolve(RELEASES, path), 'utf8')) as FactorReleaseImport;
+  let engine: CalculationsService;
+
+  beforeEach(() => {
+    const prisma = Object.assign(createFactorPrismaMock(), {
+      networkGasComposition: { findUnique: vi.fn(async () => null) },
+    });
+    for (const [n, path] of ['tr-2026-11-v2-1/ipcc.json', 'tr-2026-11/etkb.json', 'tr-fire-2026-11-v2-1/ipcc-fire.json'].entries()) {
+      const { release: meta, factors, conversions, parameters } = file(path);
+      const release = makeRelease({
+        id: `release-v21-${n}`, publisher: meta.publisher, title: meta.title, edition: meta.edition, ordinal: meta.ordinal,
+        status: 'authoritative', gwpSet: meta.gwpSet,
+      });
+      prisma.library.factors.push(...factors.map((row) => makeFactor({ ...(row as Partial<FactorRow>), release })));
+      prisma.library.conversions.push(...conversions.map((row) => makeConversion({ ...(row as Partial<ConversionRow>), release })));
+      prisma.library.parameters.push(...parameters.map((row, i) => ({
+        id: `parameter-${n}-${i}`, releaseId: release.id, ...row, release: { edition: release.edition },
+      })));
+    }
+    engine = new CalculationsService(prisma as unknown as PrismaService, ALLOW_PLACEHOLDERS);
+  });
+
+  const tonnes = async (input: Record<string, unknown>) => {
+    const result = (await engine.compute({ geographyCode: 'TR', reportingYear: 2025, ...input } as never)) as CalculationResultV3;
+    return result.tCo2e.toFixed(6);
+  };
+  const line = (equipmentType: string, capacityKg: number, refillKg = 0) =>
+    ({ equipment: [{ equipmentType, capacityKg, refillKg, leakRateChoice: 'default' }] });
+
+  it.each([
+    ['GV-1 grid electricity 2025', { category: 'Electricity', value: 4180.559066, unit: 'kWh' }, '1.814363'],
+    ['GV-2 grid electricity 2024', { category: 'Electricity', value: 4180.559066, unit: 'kWh', reportingYear: 2024 }, '1.847807'],
+    ['GV-3 natural gas with a billed GCV of 9,349.174', {
+      category: 'Natural Gas', value: 73.95310345, unit: 'standard_cubic_metres', parameters: { billedGcvKcalPerSm3: 9349.174 },
+    }, '0.140369'],
+    ['GV-4 natural gas at the default NCV', { category: 'Natural Gas', value: 100, unit: 'standard_cubic_metres' }, '0.193833'],
+    ['GV-5 on-road petrol', { category: 'Mobile Combustion', activityType: 'on_road_petrol', value: 15973.75, unit: 'litres' }, '36.864618'],
+    ['GV-6 on-road diesel', { category: 'Mobile Combustion', activityType: 'on_road_diesel', value: 3784.51, unit: 'litres' }, '10.090240'],
+    ['GV-7 gas-network leakage', { category: 'Fugitive Gas', value: 84783.36, unit: 'standard_cubic_metres', subsidiaryId: 'company-a' }, '1632.467220'],
+    ['GV-8 a fixed FM200 system of 40 kg', {
+      category: 'Fire Suppression', activityType: 'HFC-227ea', value: 40, unit: 'kg', reportingPeriod: 'annual',
+      parameters: line('fire_suppression_system', 40),
+    }, '2.880000'],
+    ['GV-9 CO2 extinguishers of 50 kg with a refill of 5 kg', {
+      category: 'Fire Suppression', activityType: 'CO2', value: 50, unit: 'kg', reportingPeriod: 'annual',
+      parameters: line('fire_extinguisher', 50, 5),
+    }, '0.007000'],
+    ['GV-9 without the refill', {
+      category: 'Fire Suppression', activityType: 'CO2', value: 50, unit: 'kg', reportingPeriod: 'annual',
+      parameters: line('fire_extinguisher', 50),
+    }, '0.002000'],
+  ])('%s', async (_name, input, expected) => {
+    expect(await tonnes(input)).toBe(expected);
+  });
+
+  it('meets GV-5 and GV-6 by the chain, not by a six-decimal combined factor (36.864620, 10.090242)', async () => {
+    expect(await tonnes({ category: 'Mobile Combustion', activityType: 'on_road_petrol', value: 15973.75, unit: 'litres' })).not.toBe('36.864620');
+    expect(await tonnes({ category: 'Mobile Combustion', activityType: 'on_road_diesel', value: 3784.51, unit: 'litres' })).not.toBe('10.090242');
+    expect((15973.75 * 2.307825 / 1000).toFixed(6)).toBe('36.864620');
   });
 });

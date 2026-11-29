@@ -1,5 +1,7 @@
 import {
   GROSS_TO_NET_RATIO_INPUT,
+  NETWORK_GAS_DENSITY_INPUT,
+  NETWORK_GAS_METHANE_SHARE_INPUT,
   isProvenanceSnapshot,
   refrigerantTermMassKg,
   type ActivityCalculationSnapshot,
@@ -24,6 +26,8 @@ export type CalculationInputsKey =
   | 'inputsOriginDefault'
   | 'inputsOriginUser'
   | 'inputsOriginDerived'
+  | 'inputsOriginCompany'
+  | 'inputsGasComposition'
   | 'inputsBilledGcv'
   | 'inputsVolume'
   | 'inputsGrossToNet'
@@ -40,6 +44,7 @@ const ORIGIN_KEY = {
   default: 'inputsOriginDefault',
   user: 'inputsOriginUser',
   derived: 'inputsOriginDerived',
+  company_profile: 'inputsOriginCompany',
 } as const satisfies Record<string, CalculationInputsKey>;
 
 export function calculationInputs(calculation: unknown, words: CalculationInputsWords): string {
@@ -66,6 +71,16 @@ export function calculationInputs(calculation: unknown, words: CalculationInputs
       // A gross energy bill's reduction to net (ng-kwh-engine), by the factor
       // release's own reference values: a methodology step the reader must see.
       parts.push(words.text('inputsGrossToNet', { value: derived(input.value) }));
+    } else if (input.name === NETWORK_GAS_DENSITY_INPUT) {
+      // Gas-network leakage (calc-engine-v2-1-conformance, specification v2.1
+      // §2.4): the density and methane share it was priced with, the
+      // company's or the release's default.
+      const share = snapshot.parameters.find((p) => p.name === NETWORK_GAS_METHANE_SHARE_INPUT);
+      parts.push(words.text('inputsGasComposition', {
+        density: entered(input.value),
+        share: share ? entered(share.value) : '—',
+        origin: words.text(ORIGIN_KEY[input.origin]),
+      }));
     }
   }
   for (const term of snapshot.refrigerantTerms ?? []) {

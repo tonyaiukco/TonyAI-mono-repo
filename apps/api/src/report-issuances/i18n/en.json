@@ -134,6 +134,8 @@
   "inputsOriginDefault": "the release's default",
   "inputsOriginUser": "entered on the record",
   "inputsOriginDerived": "derived from the billed GCV",
+  "inputsOriginCompany": "the company's own for the year",
+  "inputsGasComposition": "network gas {density} kg/Sm³, methane share {share} ({origin})",
   "inputsBilledGcv": "billed GCV {value} kcal/Sm³",
   "inputsVolume": "volume correction ×{value}",
   "inputsGrossToNet": "gross to net ×{value} (the factor release's reference values)",
@@ -175,5 +177,6 @@
   "activity FM200 (HFC-227ea)": "FM200 (HFC-227ea)",
   "activity SF6 (sulphur hexafluoride)": "SF6 (sulphur hexafluoride)",
   "activity CO2 (carbon dioxide)": "CO2 (carbon dioxide)",
-  "activity Dry powder / foam (no greenhouse gas)": "Dry powder / foam (no greenhouse gas)"
+  "activity Dry powder / foam / water (no greenhouse gas)": "Dry powder / foam / water (no greenhouse gas)",
+  "activity R-600a (isobutane)": "R-600a (isobutane)"
 }
