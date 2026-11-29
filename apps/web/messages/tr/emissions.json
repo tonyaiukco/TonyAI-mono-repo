@@ -111,6 +111,8 @@
     "methodologyRow": "Metodoloji",
     "geography": "Coğrafya",
     "normalised": "Normalleştirilmiş",
+    "gasComposition": "Gaz bileşimi",
+    "gasCompositionValue": "Şirketin kendi {density} kg/Sm³ yoğunluğu ve {share} metan oranı: hacim × {ratio}",
     "source": "Kaynak",
     "version": "Faktör Sürümü",
     "sealedOn": "Paketin mühürlenme tarihi",

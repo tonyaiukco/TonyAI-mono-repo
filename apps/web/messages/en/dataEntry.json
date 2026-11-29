@@ -475,6 +475,8 @@
     "recordedAs": "Recorded as",
     "geography": "Geography",
     "normalisedInput": "Normalised input",
+    "gasComposition": "Gas composition",
+    "gasCompositionValue": "The company's own {density} kg/Sm³ and methane share {share}: the volume × {ratio}",
     "activity": "Activity",
     "methodology": "Methodology",
     "source": "Source",

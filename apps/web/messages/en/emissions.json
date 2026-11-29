@@ -111,6 +111,8 @@
     "methodologyRow": "Methodology",
     "geography": "Geography",
     "normalised": "Normalised",
+    "gasComposition": "Gas composition",
+    "gasCompositionValue": "The company's own {density} kg/Sm³ and methane share {share}: the volume × {ratio}",
     "source": "Source",
     "version": "Factor Version",
     "sealedOn": "Package sealed on",

@@ -28,6 +28,7 @@ import {
   isProvenanceSnapshot,
   PENDING_REVIEW_STATUSES,
   REPORT_TEMPLATES,
+  networkGasScaling,
 } from '@tonyai/shared-types';
 import * as ExcelJS from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
@@ -731,7 +732,7 @@ export class ReportsService {
           source: calc.source ?? '',
           version: calc.version ?? '',
           ...(calc.conversionBasis
-            ? { conversionBasis: calc.conversionBasis }
+            ? { conversionBasis: calc.conversionBasis, ...(networkGasScaling(snapshot) ? { gasComposition: true } : {}) }
             : {}),
         });
       }

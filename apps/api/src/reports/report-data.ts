@@ -225,6 +225,8 @@ export interface ReportFactorRow {
    *  basis is disclosed here because for natural gas it is an ASSUMPTION, not a
    *  definition, and a factor appendix that hides it is not audit-traceable. */
   conversionBasis?: string;
+  /** The basis is a company's network gas composition, not a unit step (calc-engine-v2-1-conformance). */
+  gasComposition?: boolean;
 }
 
 export interface ReportEvidenceRow {

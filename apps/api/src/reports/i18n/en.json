@@ -52,6 +52,7 @@
   "cardFuelAttribution": "Fuel bought with the group's fuel cards (Shell, Petrol Ofisi) is attributed to the company that holds the card account; this shifts emissions between the group's companies and never changes the group total.",
   "consolidationLine": "Consolidation approach: {approach}.",
   "unitConversion": "Unit conversion applied before this factor: {basis}",
+  "gasCompositionScaling": "Scaled by the company's network gas composition before this factor: {basis}",
   "evidenceHeading": "Evidence summary",
   "evidenceNote": "File names and counts of the supporting evidence attached to committed records (files live in secure storage; links are intentionally not embedded because they expire). One file can back several records; it is listed under each and marked, and {count, plural, one {# distinct file backs} other {# distinct files back}} these records.",
   "alsoBacks": "(also backs {others, plural, one {# other record} other {# other records}}; {here} in this report)",

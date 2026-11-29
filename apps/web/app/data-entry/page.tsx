@@ -188,7 +188,9 @@ import {
   recordParameterShape,
   selfGenerationBalance,
   usesTrCalculationRules,
+  networkGasScaling,
 } from "@/lib/types";
+import { gasCompositionWords } from "@/lib/network-gas-view";
 import { appendById, readPages } from "@/lib/cursor-pages";
 import { uploadHeldFiles } from "@/lib/held-evidence";
 import {
@@ -3331,6 +3333,16 @@ function PreviewCard({
                 label={t("preview.normalisedInput")}
                 value={`${numberFmt.format(preview.normalizedValue)} ${unitSymbol(preview.normalizedUnit)}`}
               />
+              {(() => {
+                // Leakage scaled by the company's gas composition (calc-engine-v2-1-conformance).
+                const scaling = networkGasScaling(preview);
+                return scaling ? (
+                  <Row
+                    label={t("preview.gasComposition")}
+                    value={t("preview.gasCompositionValue", gasCompositionWords(scaling, locale))}
+                  />
+                ) : null;
+              })()}
               {isProvenanceSnapshot(preview) && (
                 <Row label={t("preview.activity")} value={activityLabel(preview.category, preview.activityType, t)} />
               )}

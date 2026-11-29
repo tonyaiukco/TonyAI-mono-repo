@@ -3,6 +3,7 @@ import {
   inventoryReportingPeriodsFor,
   tonnesDisplayOptions,
   tonnesFixedDisplayOptions,
+  networkGasScaling,
   EQUIPMENT_TYPES,
   EQUIPMENT_TYPES_WITH_ALTERNATIVE,
   isRecordActivityTypeAllowed,
@@ -1897,3 +1898,19 @@ describe('display and cadence rules for Fire Suppression (PR #360 re-review)', (
   });
 });
 
+
+// calc-engine-v2-1-conformance: a leakage figure scaled by the company's composition.
+describe('networkGasScaling', () => {
+  const inputs = (origin: string) => [
+    { name: 'networkGasDensityKgPerSm3', value: 0.75, origin },
+    { name: 'networkGasMethaneShare', value: 0.96, origin },
+  ];
+  it('names the company\'s values and the volume\'s multiplier', () => {
+    expect(networkGasScaling({ parameters: inputs('company_profile'), conversionFactor: 1.0563 })).toEqual({ densityKgPerSm3: 0.75, methaneShare: 0.96, ratio: 1.0563 });
+  });
+  it('answers null at the default, and for any other snapshot', () => {
+    expect(networkGasScaling({ parameters: inputs('default') })).toBeNull();
+    expect(networkGasScaling({ parameters: [], conversionFactor: 9.588333 })).toBeNull();
+    expect(networkGasScaling(null)).toBeNull();
+  });
+});

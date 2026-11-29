@@ -4,7 +4,7 @@ import {
   type NetworkGasCompositionsDTO,
   type PutNetworkGasCompositionInput,
 } from "@/lib/types";
-import { parseLocaleDecimal } from "@/lib/i18n/number";
+import { formatNumber, parseLocaleDecimal } from "@/lib/i18n/number";
 
 /**
  * The company page's gas composition card (calc-engine-v2-1-conformance;
@@ -52,4 +52,16 @@ export function readGasComposition(
   const s = parseLocaleDecimal(share, locale);
   if (!s.ok || !(s.value > 0) || s.value > 1) return { ok: false, issue: "share_invalid" };
   return { ok: true, value: { densityKgPerSm3: d.value, methaneShare: s.value } };
+}
+
+/** The words of a scaled leakage figure's composition row: the company's values and the volume's multiplier. */
+export function gasCompositionWords(
+  scaling: { densityKgPerSm3: number; methaneShare: number; ratio: number },
+  locale: Locale,
+): { density: string; share: string; ratio: string } {
+  return {
+    density: formatNumber(scaling.densityKgPerSm3, locale, { maximumSignificantDigits: 15 }),
+    share: formatNumber(scaling.methaneShare, locale, { maximumSignificantDigits: 15 }),
+    ratio: formatNumber(scaling.ratio, locale, { maximumSignificantDigits: 6 }),
+  };
 }

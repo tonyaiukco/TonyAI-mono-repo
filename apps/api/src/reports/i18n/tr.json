@@ -52,6 +52,7 @@
   "cardFuelAttribution": "Grubun taşıt kartlarıyla (Shell, Petrol Ofisi) alınan yakıt, kart hesabını tutan şirkete atanır; bu, emisyonları grup şirketleri arasında kaydırır ve grup toplamını hiçbir zaman değiştirmez.",
   "consolidationLine": "Konsolidasyon yaklaşımı: {approach}.",
   "unitConversion": "Bu faktörden önce uygulanan birim dönüşümü: {basis}",
+  "gasCompositionScaling": "Bu faktörden önce şirketin şebeke gazı bileşimiyle ölçeklendi: {basis}",
   "evidenceHeading": "Kanıt özeti",
   "evidenceNote": "Sayılan kayıtlara eklenen destekleyici kanıtların dosya adları ve sayıları (dosyalar güvenli depolamada durur; bağlantılar süresi dolduğu için bilerek eklenmez). Bir dosya birden fazla kaydı destekleyebilir; her birinin altında listelenir ve işaretlenir. Bu kayıtları {count} ayrı dosya destekliyor.",
   "alsoBacks": "(başka {others} kaydı da destekliyor; bu raporda: {here})",

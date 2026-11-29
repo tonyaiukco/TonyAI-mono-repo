@@ -140,7 +140,7 @@ export function buildReportHtml(data: ReportData): string {
       <td class="num">${f.factorValue} ${esc(f.factorUnit)}</td><td>${esc(f.methodology)}</td>
       <td>${esc(f.source)}</td><td>${esc(f.release)} (${esc(f.version)})</td><td>${esc(f.standing)}</td></tr>${
         f.conversionBasis
-          ? `<tr><td colspan="7" class="note">${v.html('unitConversion', { basis: f.conversionBasis })}</td></tr>`
+          ? `<tr><td colspan="7" class="note">${v.html(f.gasComposition ? 'gasCompositionScaling' : 'unitConversion', { basis: f.conversionBasis })}</td></tr>`
           : ''
       }`,
     )

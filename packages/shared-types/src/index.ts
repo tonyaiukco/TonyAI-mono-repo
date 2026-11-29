@@ -1629,6 +1629,25 @@ export interface PutNetworkGasCompositionInput {
 export const NETWORK_GAS_DENSITY_INPUT = 'networkGasDensityKgPerSm3';
 export const NETWORK_GAS_METHANE_SHARE_INPUT = 'networkGasMethaneShare';
 
+/**
+ * The company composition a leakage figure was scaled by, or null: a snapshot
+ * priced at the release's default, or of any other kind, carries none. Its
+ * priced volume is the entered one × `ratio` (design decision 3), which a
+ * screen or a report names so "Normalised 102.5 Sm³" beside 100 entered reads
+ * as what it is.
+ */
+export function networkGasScaling(
+  snapshot: unknown,
+): { densityKgPerSm3: number; methaneShare: number; ratio: number } | null {
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  const s = snapshot as { parameters?: unknown; conversionFactor?: unknown };
+  if (!Array.isArray(s.parameters) || typeof s.conversionFactor !== 'number') return null;
+  const inputs = s.parameters as SnapshotInput[];
+  const density = inputs.find((p) => p.name === NETWORK_GAS_DENSITY_INPUT && p.origin === 'company_profile');
+  const share = inputs.find((p) => p.name === NETWORK_GAS_METHANE_SHARE_INPUT && p.origin === 'company_profile');
+  return density && share ? { densityKgPerSm3: density.value, methaneShare: share.value, ratio: s.conversionFactor } : null;
+}
+
 /** One metric's emissions intensity for a year (GET /intensity). */
 export interface IntensityMetricResultDTO {
   metric: IntensityMetricKey;

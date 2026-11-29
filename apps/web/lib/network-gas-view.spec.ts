@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { gasCompositionRows, readGasComposition } from "./network-gas-view";
+import { gasCompositionRows, gasCompositionWords, readGasComposition } from "./network-gas-view";
+import { MESSAGES } from "@/messages";
+import { createTranslator } from "use-intl/core";
 
 // calc-engine-v2-1-conformance, task 3.7 (specification v2.1 §2.4).
 describe("the company page's gas composition rows", () => {
@@ -43,5 +45,17 @@ describe("reading a typed gas composition", () => {
     ["text", "abc", "0.96", "density_invalid"],
   ] as const)("refuses %s", (_case, density, share, issue) => {
     expect(readGasComposition(density, share, "en")).toEqual({ ok: false, issue });
+  });
+});
+
+describe("the scaled leakage volume's composition row", () => {
+  it.each([
+    ["en", "The company's own 0.75 kg/Sm³ and methane share 0.96: the volume × 1.05629"],
+    ["tr", "Şirketin kendi 0,75 kg/Sm³ yoğunluğu ve 0,96 metan oranı: hacim × 1,05629"],
+  ] as const)("%s names the values and the multiplier", (locale, expected) => {
+    const t = createTranslator({ locale, messages: MESSAGES[locale] });
+    const words = gasCompositionWords({ densityKgPerSm3: 0.75, methaneShare: 0.96, ratio: (0.75 * 0.96) / (0.7409 * 0.92) }, locale);
+    expect(t("dataEntry.preview.gasCompositionValue", words)).toBe(expected);
+    expect(t("emissions.drawer.gasCompositionValue", words)).toBe(expected);
   });
 });

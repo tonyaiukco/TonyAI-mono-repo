@@ -2432,6 +2432,31 @@ describe('ReportsService — activity types and factor standing (LP3-03)', () =>
     }
   });
 
+  // calc-engine-v2-1-conformance (architect review P2-2): a leakage figure scaled
+  // by a company's gas composition is named as that, never as a unit conversion.
+  it('names a company gas composition as such in the factor appendix, beside a figure at the default', async () => {
+    const BASIS = "The company's network gas composition, 0.75 kg/Sm³ and methane share 0.96, over the release's default 0.7409 kg/Sm³ and 0.92 (specification v2.1 §2.4)";
+    const leak = (id: string, periodValue: string, company: boolean) => makeRecord({
+      id, category: 'Fugitive Gas', periodValue, activityUnit: 'standard_cubic_metres',
+      calculation: {
+        ...v2({ factorId: 'f-tr-leak', activityType: 'gas_network_leakage', geographyCode: 'TR', factorRelease: authoritativeRelease }),
+        snapshotSchema: 3, refrigerantTerms: null, parameterRows: [],
+        parameters: [
+          { name: 'networkGasDensityKgPerSm3', value: company ? 0.75 : 0.7409, origin: company ? 'company_profile' : 'default' },
+          { name: 'networkGasMethaneShare', value: company ? 0.96 : 0.92, origin: company ? 'company_profile' : 'default' },
+        ],
+        ...(company ? { conversionApplied: true, conversionFactor: (0.75 * 0.96) / (0.7409 * 0.92), conversionBasis: BASIS } : {}),
+      },
+    });
+    stubRecords(prisma, [leak('r-a', 'January', true), leak('r-b', 'February', false)]);
+    const data = await service.assemble(admin, q);
+    const lines = data.factors.filter((f) => f.category === 'Fugitive Gas');
+    expect(lines.map((f) => [f.conversionBasis ?? null, f.gasComposition ?? false]).sort()).toEqual([[BASIS, true], [null, false]].sort());
+    const html = buildReportHtml(data);
+    expect(html).toMatch(/Scaled by the company(&#39;|&#x27;|'|’)s network gas composition before this factor/);
+    expect(html).not.toContain('Unit conversion applied before this factor');
+  });
+
   it('calls a snapshot written before releases not authoritative, and says so when every figure is', async () => {
     stubRecords(prisma, [makeRecord()]);
     const data = await service.assemble(admin, q);

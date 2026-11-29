@@ -475,6 +475,8 @@
     "recordedAs": "Kaydedilen değer",
     "geography": "Coğrafya",
     "normalisedInput": "Normalleştirilmiş girdi",
+    "gasComposition": "Gaz bileşimi",
+    "gasCompositionValue": "Şirketin kendi {density} kg/Sm³ yoğunluğu ve {share} metan oranı: hacim × {ratio}",
     "activity": "Faaliyet",
     "methodology": "Metodoloji",
     "source": "Kaynak",
