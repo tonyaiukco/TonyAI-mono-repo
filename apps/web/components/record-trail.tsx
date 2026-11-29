@@ -101,6 +101,10 @@ export function RecordTrail({
   ...rest
 }: {
   recordId: string | null;
+  /** The record's state as its screen shows it; a change re-reads an open
+   *  trail (the review sheet's take into review, answering after the
+   *  history was asked for). */
+  revision?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   markedEventId?: string | null;

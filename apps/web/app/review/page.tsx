@@ -885,6 +885,8 @@ export default function ReviewPage() {
 
       <RecordTrail
         recordId={selected?.id ?? null}
+        // The opening's take into review can land while the history is open: it is read again.
+        revision={selected ? `${selected.status}|${selected.submittedAt ?? ""}` : undefined}
         open={trailOpen && !!selected}
         onOpenChange={setTrailOpen}
       />

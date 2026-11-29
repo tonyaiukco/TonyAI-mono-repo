@@ -76,6 +76,16 @@ test('the company\'s super admin reads a revised record\'s history from the revi
 
     await login(page, APPROVER_EMAIL);
     await page.goto('/review');
+    // The opening's take into review is held, so the history is asked for
+    // before it lands (the batch sheet's gap, found on PR #372's review).
+    const reviewRoute = `**/activity-records/${id}/review`;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(reviewRoute, async (route) => {
+      await held;
+      await route.continue();
+    });
+    const started = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/activity-records/${id}/review`));
     await page
       .locator('table tbody tr', { hasText: 'TonyAI Energy' })
       .filter({ hasText: `Q2 ${E2E_YEAR}` })
@@ -87,8 +97,14 @@ test('the company\'s super admin reads a revised record\'s history from the revi
 
     await page.getByTestId('review-sheet-history').click();
     const trail = page.getByTestId('record-trail');
-    await expect(trail.getByTestId('record-trail-event').first()).toBeVisible();
-    const kinds = await trail.getByTestId('record-trail-event').evaluateAll((els) => els.map((e) => e.getAttribute('data-kind')));
+    const events = trail.getByTestId('record-trail-event');
+    await expect(events).toHaveCount(5);
+    // The take into review lands while the history is open: it is read again.
+    release();
+    expect((await started).status()).toBe(200);
+    await page.unroute(reviewRoute);
+    await expect(events).toHaveCount(6);
+    const kinds = await events.evaluateAll((els) => els.map((e) => e.getAttribute('data-kind')));
     expect(kinds).toEqual(['created', 'submitted', 'recalled', 'edited', 'resubmitted', 'review_started']);
     const edit = trail.locator('[data-testid="record-trail-event"][data-kind="edited"]');
     await expect(edit).toContainText(enRecordTrail.kinds.edited);
