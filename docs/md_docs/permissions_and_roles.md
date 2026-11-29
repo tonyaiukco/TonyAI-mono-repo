@@ -57,7 +57,7 @@ Every row is a capability of `ROLE_CAPABILITIES` in `@tonyai/shared-types`, aske
 | `report.generate` | Live reports and exports (a super_admin within its companies) | ✅ | ✅ | ❌ | ✅ |
 | `import_batch.read_all` | Every import batch of the organisation (the others see their own) | ✅ | ❌ | ❌ | ✅ |
 | `audit.read` | The organisation-wide audit trail | ✅ | ❌ | ❌ | ✅ |
-| `record_trail.read_any` | Any readable record's history (a standard user reads its own records') | ✅ | ✅ | ❌ | ✅ |
+| `record_trail.read_any` | Any readable record's and fuel batch's history (a standard user reads its own records' and batches') | ✅ | ✅ | ❌ | ✅ |
 | `users.list` · `users.invite` · `users.set_access` | List, invite and set the access of accounts (`INVITABLE_ROLES`, `ACCESS_ASSIGNABLE_ROLES`: a masterkey super_admins and auditors, a super_admin standard users in its companies) | ✅ | ✅ | ❌ | ❌ |
 | `users.set_role` · `users.disable` | Change a role, disable or enable an account (never one's own) | ✅ | ❌ | ❌ | ❌ |
 | `onboarding.run` | Run a new organisation's setup wizard and finish it (INC-2.6 §7.1; `POST /organisation/onboarding/complete`) | ✅ | ❌ | ❌ | ❌ |

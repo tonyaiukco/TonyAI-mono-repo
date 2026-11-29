@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { EvidenceService } from '../evidence/evidence.service';
-import type { BulkSubmitFuelBatchesResultDTO, EvidenceAssistantDTO, FuelBatchDetailDTO, FuelBatchDTO, FuelBatchMetadataDTO, FuelBatchRowDTO } from '@tonyai/shared-types';
+import type { BulkSubmitFuelBatchesResultDTO, EvidenceAssistantDTO, FuelBatchAuditTrailDTO, FuelBatchDetailDTO, FuelBatchDTO, FuelBatchMetadataDTO, FuelBatchRowDTO } from '@tonyai/shared-types';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/auth.types';
 import { ParseUuidParamPipe } from '../common/parse-uuid-param.pipe';
@@ -9,6 +9,7 @@ import { RejectActivityRecordDto } from '../activity-records/dto/reject-activity
 import { BulkSubmitFuelBatchesDto, FuelBatchFiltersDto, FuelBatchRowsQueryDto, SubmitFuelBatchDto, UpdateFuelBatchDeclarationsDto, WithdrawFuelBatchDto } from './dto/fuel-batch.dto';
 import { FuelBatchesService } from './fuel-batches.service';
 import { EvidenceAssistantService } from '../evidence-assistant/evidence-assistant.service';
+import { FuelBatchAuditTrailService } from './fuel-batch-audit-trail.service';
 
 /** Fuel batches: the review unit (inc28-fuel-bulk D9, D10). */
 @Controller('fuel-batches')
@@ -17,6 +18,7 @@ export class FuelBatchesController {
     private readonly batches: FuelBatchesService,
     private readonly evidence: EvidenceService,
     private readonly assistant: EvidenceAssistantService,
+    private readonly trail: FuelBatchAuditTrailService,
   ) {}
 
   /**
@@ -58,6 +60,16 @@ export class FuelBatchesController {
   @Get(':id')
   detail(@CurrentUser() user: RequestUser, @Param('id', ParseUuidParamPipe) id: string): Promise<FuelBatchDetailDTO> {
     return this.batches.detail(user, id);
+  }
+
+  /**
+   * The batch's history (INC-2.6 §1.2): its audit rows as a timeline, oldest
+   * first. Scoped as the batch is (404 outside it); a standard user reads only
+   * a batch they formed (403).
+   */
+  @Get(':id/audit-trail')
+  auditTrail(@CurrentUser() user: RequestUser, @Param('id', ParseUuidParamPipe) id: string): Promise<FuelBatchAuditTrailDTO> {
+    return this.trail.read(user, id);
   }
 
   @Get(':id/rows')

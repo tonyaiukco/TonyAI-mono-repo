@@ -7,6 +7,7 @@ import type {
   FormFuelBatchesResultDTO,
   FuelAccountDTO,
   FuelBatchDTO,
+  FuelBatchAuditTrailDTO,
   FuelBatchDetailDTO,
   FuelBatchFilters,
   FuelBatchMetadataDTO,
@@ -1021,6 +1022,8 @@ export const api = {
   fuelBatchMetadata: (filters: FuelBatchFilters = {}) =>
     apiFetch<FuelBatchMetadataDTO>(`/fuel-batches/metadata${fuelBatchQuery(filters)}`),
   getFuelBatch: (id: string) => apiFetch<FuelBatchDetailDTO>(`/fuel-batches/${encodeURIComponent(id)}`),
+  getFuelBatchAuditTrail: (id: string) =>
+    apiFetch<FuelBatchAuditTrailDTO>(`/fuel-batches/${encodeURIComponent(id)}/audit-trail`),
   getFuelBatchEvidenceAssistant: (id: string) =>
     apiFetch<EvidenceAssistantDTO>(`/fuel-batches/${encodeURIComponent(id)}/evidence-assistant`),
   fuelBatchRows: (id: string, page: { offset?: number; limit?: number } = {}) => {

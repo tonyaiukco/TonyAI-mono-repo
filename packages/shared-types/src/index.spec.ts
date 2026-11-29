@@ -43,6 +43,8 @@ import {
   CATEGORY_UNITS,
   mayAuthorRecords,
   mayReadRecordTrail,
+  mayReadFuelBatchTrail,
+  FUEL_BATCH_TRAIL_EVENT_KINDS,
   RECORD_TRAIL_EVENT_KINDS,
   mayEditRecord,
   mayRecallRecord,
@@ -1381,6 +1383,35 @@ describe('mayReadRecordTrail — who reads one record\'s history (INC-2.6 §6, r
     expect(new Set(RECORD_TRAIL_EVENT_KINDS).size).toBe(RECORD_TRAIL_EVENT_KINDS.length);
     expect(RECORD_TRAIL_EVENT_KINDS.at(-1)).toBe('other');
     expect(RECORD_TRAIL_EVENT_KINDS).toContain('self_approved');
+  });
+});
+
+describe('mayReadFuelBatchTrail — who reads one fuel batch\'s history (INC-2.6 §1.2)', () => {
+  const batch = { createdBy: 'u-author' };
+
+  it.each([
+    ['masterkey', true],
+    ['auditor', true],
+    ['super_admin', true],
+  ])('%s reads any batch it can read → %s', (role, allowed) => {
+    expect(mayReadFuelBatchTrail({ id: 'someone-else', role }, batch)).toBe(allowed);
+  });
+
+  it('a standard user reads the batch they formed, never a colleague\'s', () => {
+    expect(mayReadFuelBatchTrail({ id: 'u-author', role: 'standard_user' }, batch)).toBe(true);
+    expect(mayReadFuelBatchTrail({ id: 'u-colleague', role: 'standard_user' }, batch)).toBe(false);
+  });
+
+  it('refuses an unknown role and a signed-out shell', () => {
+    expect(mayReadFuelBatchTrail({ id: 'u-author', role: 'data_entry' }, batch)).toBe(false);
+    expect(mayReadFuelBatchTrail(null, batch)).toBe(false);
+    expect(mayReadFuelBatchTrail({ id: 'u-author', role: 'standard_user' }, null)).toBe(false);
+  });
+
+  it('lists the batch kinds once each, `other` last, no `voided`', () => {
+    expect(new Set(FUEL_BATCH_TRAIL_EVENT_KINDS).size).toBe(FUEL_BATCH_TRAIL_EVENT_KINDS.length);
+    expect(FUEL_BATCH_TRAIL_EVENT_KINDS.at(-1)).toBe('other');
+    expect(FUEL_BATCH_TRAIL_EVENT_KINDS).not.toContain('voided' as never);
   });
 });
 

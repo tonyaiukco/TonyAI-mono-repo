@@ -7,6 +7,11 @@
   "empty": "Bu kayıt için henüz bir şey kaydedilmedi.",
   "error": "Geçmiş okunamadı.",
   "refused": "Bu kaydın geçmişini okuyamazsınız.",
+  "batchOpenLabel": "Bu yakıt paketinin geçmişini aç",
+  "batchTitle": "Yakıt paketi geçmişi",
+  "batchSubtitle": "Paketin kaydedilen her adımı, en eskiden başlayarak. Beyanlardaki bir değişiklik, her birini önceki ve sonraki değeriyle gösterir.",
+  "batchEmpty": "Bu paket için henüz bir şey kaydedilmedi.",
+  "batchRefused": "Bu paketin geçmişini okuyamazsınız.",
   "retry": "Yeniden dene",
   "truncated": "Yalnızca son {count} olay gösteriliyor; daha önceki olaylar dışarıda bırakıldı.",
   "marked": "Denetim sayfasında seçilen",
@@ -32,7 +37,15 @@
     "approved": "Onaylandı",
     "voided": "Geçersiz kılındı",
     "other": "{action}",
-    "self_approved": "Kendi kaydını onayladı"
+    "self_approved": "Kendi kaydını onayladı",
+    "rows_added": "Satır eklendi",
+    "evidence_attached": "Kanıt eklendi",
+    "evidence_detached": "Kanıt kaldırıldı",
+    "withdrawn": "Geri çekildi"
+  },
+  "batchKinds": {
+    "recalled": "Geri alındı",
+    "self_approved": "Kendi paketini onayladı"
   },
   "actions": {
     "reprice": "Rakam yeniden hesaplandı"
@@ -71,6 +84,13 @@
       "supplier": "Tedarikçi",
       "utility_provider": "Tedarikçi",
       "notes": "Notlar"
-    }
+    },
+    "rows": "Satır",
+    "litres": "Litre",
+    "usage": "Kullanım",
+    "fuel": "Yakıt",
+    "year": "Yıl",
+    "month": "Ay",
+    "file": "Dosya"
   }
 }

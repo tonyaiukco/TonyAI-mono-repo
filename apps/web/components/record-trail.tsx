@@ -8,11 +8,15 @@ import {
   CornerUpLeft,
   Dot,
   Eye,
+  Paperclip,
   Pencil,
   Plus,
   Repeat,
+  Rows3,
   Send,
+  Trash2,
   Undo2,
+  Unlink,
   UserCheck,
   type LucideIcon,
 } from "lucide-react";
@@ -29,7 +33,7 @@ import {
   TRAIL_KIND_STYLE,
   type TrailTranslator,
 } from "@/lib/record-trail-view";
-import { LOCALE_FORMAT_TAGS, type Locale, type RecordAuditTrailDTO } from "@/lib/types";
+import { LOCALE_FORMAT_TAGS, type FuelBatchTrailEventDTO, type Locale, type RecordTrailEventDTO } from "@/lib/types";
 
 const MARKS: Record<string, LucideIcon> = {
   plus: Plus,
@@ -42,12 +46,39 @@ const MARKS: Record<string, LucideIcon> = {
   check: Check,
   "user-check": UserCheck,
   ban: Ban,
+  rows: Rows3,
+  paperclip: Paperclip,
+  unlink: Unlink,
+  trash: Trash2,
   dot: Dot,
 };
 
+/** What a trail is of: a record or a fuel batch (INC-2.6 §1.2), each with its own words. */
+type TrailSubject = "record" | "fuel_batch";
+
+interface TrailAnswer {
+  events: Array<RecordTrailEventDTO | FuelBatchTrailEventDTO>;
+  truncated: boolean;
+}
+
+const SUBJECT = {
+  record: { title: "title", subtitle: "subtitle", empty: "empty", refused: "refused", testId: "record-trail" },
+  fuel_batch: {
+    title: "batchTitle",
+    subtitle: "batchSubtitle",
+    empty: "batchEmpty",
+    refused: "batchRefused",
+    testId: "fuel-batch-trail",
+  },
+} as const;
+
+function loadTrail(subject: TrailSubject, id: string): Promise<TrailAnswer> {
+  return subject === "record" ? api.getRecordAuditTrail(id) : api.getFuelBatchAuditTrail(id);
+}
+
 type TrailState =
   | { kind: "loading" }
-  | { kind: "ready"; trail: RecordAuditTrailDTO }
+  | { kind: "ready"; trail: TrailAnswer }
   | { kind: "refused" }
   | { kind: "error" };
 
@@ -67,13 +98,54 @@ function formatWhen(iso: string, locale: Locale): string {
  */
 export function RecordTrail({
   recordId,
+  ...rest
+}: {
+  recordId: string | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  markedEventId?: string | null;
+  onNotFound?: () => void;
+  onShowStored?: () => void;
+}) {
+  return <TrailDialog subject="record" id={recordId} {...rest} />;
+}
+
+/**
+ * One fuel batch's history (INC-2.6 §1.2: a bulk package follows the record's
+ * rules at package level), in the same dialog over the batch sheet.
+ * `revision` names the batch's state as the sheet shows it: when it moves
+ * while the history is open (the decider's opening takes the batch into
+ * review, answering after the history was asked for), the history is read
+ * again, so it never stops a step short of the sheet.
+ */
+export function FuelBatchTrail({
+  batchId,
+  revision,
+  open,
+  onOpenChange,
+}: {
+  batchId: string | null;
+  revision?: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return <TrailDialog subject="fuel_batch" id={batchId} revision={revision} open={open} onOpenChange={onOpenChange} />;
+}
+
+function TrailDialog({
+  subject,
+  id: subjectId,
+  revision,
   open,
   onOpenChange,
   markedEventId = null,
   onNotFound,
   onShowStored,
 }: {
-  recordId: string | null;
+  subject: TrailSubject;
+  id: string | null;
+  /** The subject's state as its screen shows it; a change re-reads an open trail. */
+  revision?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   markedEventId?: string | null;
@@ -95,7 +167,7 @@ export function RecordTrail({
   notFound.current = onNotFound;
 
   useEffect(() => {
-    if (!open || !recordId) return;
+    if (!open || !subjectId) return;
     const mine = ++seq.current;
     // Closed, or opened on another record, before this read answered: its
     // answer — a late 404 included — no longer speaks for the screen.
@@ -103,8 +175,7 @@ export function RecordTrail({
       if (seq.current === mine) seq.current += 1;
     };
     setState({ kind: "loading" });
-    api
-      .getRecordAuditTrail(recordId)
+    loadTrail(subject, subjectId)
       .then((trail) => {
         if (seq.current === mine) setState({ kind: "ready", trail });
       })
@@ -117,16 +188,17 @@ export function RecordTrail({
         setState({ kind: err instanceof ApiError && err.status === 403 ? "refused" : "error" });
       });
     return cleanup;
-  }, [open, recordId, attempt]);
+  }, [open, subject, subjectId, revision, attempt]);
 
   const tt = t as unknown as TrailTranslator;
+  const copy = SUBJECT[subject];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto" data-testid="record-trail">
+      <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto" data-testid={copy.testId}>
         <DialogHeader>
-          <DialogTitle>{t("title")}</DialogTitle>
-          <DialogDescription>{t("subtitle")}</DialogDescription>
+          <DialogTitle>{t(copy.title)}</DialogTitle>
+          <DialogDescription>{t(copy.subtitle)}</DialogDescription>
           {onShowStored && (
             <Button
               variant="link"
@@ -149,7 +221,7 @@ export function RecordTrail({
 
         {state.kind === "refused" && (
           <p className="text-sm text-muted-foreground" role="alert" data-testid="record-trail-refused">
-            {t("refused")}
+            {t(copy.refused)}
           </p>
         )}
 
@@ -164,7 +236,7 @@ export function RecordTrail({
 
         {state.kind === "ready" && state.trail.events.length === 0 && (
           <p className="text-sm text-muted-foreground" data-testid="record-trail-empty">
-            {t("empty")}
+            {t(copy.empty)}
           </p>
         )}
 
@@ -198,7 +270,7 @@ export function RecordTrail({
                       <Mark className="h-3.5 w-3.5" />
                     </span>
                     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <span className={cn("text-sm font-semibold", style.text)}>{trailKindLabel(event, tt)}</span>
+                      <span className={cn("text-sm font-semibold", style.text)}>{trailKindLabel(event, tt, subject)}</span>
                       {event.submission !== null && (
                         <span className="text-xs text-muted-foreground">{t("submission", { n: event.submission })}</span>
                       )}
@@ -227,7 +299,7 @@ export function RecordTrail({
                         <thead>
                           <tr className="text-left text-muted-foreground">
                             <th className="font-normal pr-2" scope="col">
-                              <span className="sr-only">{t("subtitle")}</span>
+                              <span className="sr-only">{t(copy.subtitle)}</span>
                             </th>
                             <th className="font-normal pr-2" scope="col">{t("before")}</th>
                             <th className="font-normal" scope="col">{t("after")}</th>

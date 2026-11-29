@@ -865,10 +865,16 @@ From a shell with no TTY, wrap it as for any `containerapp exec`
 (`script -q /dev/null … < /dev/null`). The answer is JSON. `"pairs": 0` (exit 0)
 is the acceptance evidence: record the count, the revision and the time. Each pair
 it names (exit 2) is settled with the owner through the record lifecycle, never in
-the database: a draft or a returned record is corrected or deleted by its author,
-a submitted one returned, an approved one voided with a reason — whichever of the
-two parties should not have entered the period — and the read is run again until it
-answers 0.
+the database, on the record of whichever of the two parties should not have entered
+the period. The read counts every status but `voided`, so a returned record still
+counts until it changes:
+
+- a draft or a returned record: its author corrects its period or deletes it;
+- a submitted or under-review record: its decider returns it (a submitted one its
+  author may recall instead), then its author corrects or deletes it as above;
+- an approved record: voided with a reason.
+
+Then run the read again, until it answers 0.
 
 ### Switching the evidence assistant off on hosted QA
 
