@@ -63,7 +63,8 @@
     "submit": "Daveti gönder",
     "submitting": "Gönderiliyor…",
     "superAdminHelp": "Süper yönetici yalnızca burada işaretlenen bağlı şirketlerde, tüm kategorilerde çalışır.",
-    "standardUserHelp": "Standart kullanıcı tek bir bağlı şirkette, yalnızca o şirket için işaretlenen kategorilerde çalışır."
+    "standardUserHelp": "Standart kullanıcı tek bir bağlı şirkette, yalnızca o şirket için işaretlenen kategorilerde çalışır.",
+    "standardUserNote": "Bağlı şirketin standart kullanıcılarını o şirketin süper yöneticisi davet eder. Standart kullanıcı eklemek için önce o şirkete bir süper yönetici davet edin."
   },
   "picker": {
     "heading": "Bu kullanıcının çalıştığı bağlı şirketler",

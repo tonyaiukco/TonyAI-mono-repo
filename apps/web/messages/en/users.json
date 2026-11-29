@@ -63,7 +63,8 @@
     "submit": "Send invitation",
     "submitting": "Sending…",
     "superAdminHelp": "A super admin works only in the subsidiaries ticked here, in every category.",
-    "standardUserHelp": "A standard user works in one subsidiary, only in the categories ticked for it."
+    "standardUserHelp": "A standard user works in one subsidiary, only in the categories ticked for it.",
+    "standardUserNote": "A super admin of the subsidiary invites its standard users. To add one, first invite a super admin for that subsidiary."
   },
   "picker": {
     "heading": "Subsidiaries this user works in",
