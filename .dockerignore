@@ -20,6 +20,10 @@ packages/db/generated
 .git
 .github
 .claude
+# Local tool caches: the OpenSpec CLI's agent files and the code-review-graph
+# database (hundreds of MB) would otherwise ride along in every build context.
+.agents
+.code-review-graph
 docs
 # Planning artifacts: no image reads them, and a spec-only commit must not rebuild one.
 openspec
