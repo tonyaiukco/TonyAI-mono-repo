@@ -925,7 +925,7 @@ export class ReportsService {
     // `reporting_entity` is INSERTED at position 2, so column ORDER changed:
     // anything reading this export by position rather than by column name (a
     // formula pinned to column G) now reads its neighbour. Documented as a
-    // one-time break in report_page.md and FR §5.4; from here on new columns
+    // one-time break in FR §5.4; from here on new columns
     // are appended, never inserted.
     //
     // The `voided_*` block is the suffix. Machine-readable identifiers use the
@@ -960,7 +960,7 @@ export class ReportsService {
     return isLocale(profile?.language) ? profile.language : DEFAULT_LOCALE;
   }
 
-  /** Generation log (report_page.md §10): one audit row per generated artifact.
+  /** Generation log (docs/api/reports-and-issuance.md): one audit row per generated artifact.
    *
    *  All three formats log `summary.recordCount` — the CSV used to log
    *  `records.length` instead. The two were provably equal (same query, same

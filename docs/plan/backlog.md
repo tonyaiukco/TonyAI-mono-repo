@@ -287,7 +287,7 @@ Phase 5 and the post-launch operations of the former planning file, verbatim. Th
 3. **WP12 — Supplier management** (depends on WP11)
 4. **WP14 — Analytics**, in the existing API first
 5. **Workflow notification emails** — WP9's submit/approve/reject events and anomaly alerts (LP7-05; moved out of the pilot 2026-09-27)
-6. Dark mode · the two missing report templates (`report_page.md` lists four) · FR §4.3 revision workflow · VAR §5.1 boundary checks · bulk review · spec reconciliation (routes, FR §6 `voided`)
+6. Dark mode · the two missing report templates (Subsidiary Comparison, Supplier ESG Scorecard) · FR §4.3 revision workflow · VAR §5.1 boundary checks · bulk review · spec reconciliation (routes, FR §6 `voided`)
 
 ### Post-launch operations **(launch-add)**
 

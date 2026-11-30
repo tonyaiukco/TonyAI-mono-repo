@@ -382,9 +382,9 @@ All 24 pre-existing files under `docs/` were included. No new document is counte
 | `data_models_and_json_mocks.md` (removed 2026-11-30) | Original entities/mock contracts; current Prisma/shared types supersede structural mismatches. |
 | [data_entry_page.md](../md_docs/data_entry_page.md) | Reporting entity, import, evidence and form acceptance; compared with current implemented pipeline. |
 | `overview_page.md` (removed 2026-11-30) | Tracking matrix and KPI intent; completeness and scope semantics. |
-| [emissions_page.md](../md_docs/emissions_page.md) | Analytics, history, targets/intensity and filter intent; year/context gap. |
-| [report_page.md](../md_docs/report_page.md) | Export/approval expectations; two-versus-four templates and final-report semantics. |
-| [subsidiaries_page.md](../md_docs/subsidiaries_page.md) | Hierarchy and management UX; compared with delivered control panels and missing top-level provisioning. |
+| `emissions_page.md` (removed 2026-11-30) | Analytics, history, targets/intensity and filter intent; year/context gap. |
+| `report_page.md` (removed 2026-11-30) | Export/approval expectations; two-versus-four templates and final-report semantics. |
+| `subsidiaries_page.md` (removed 2026-11-30) | Hierarchy and management UX; compared with delivered control panels and missing top-level provisioning. |
 | `suppliers_page.md` (removed 2026-11-30) | Retained product intent; explicitly outside the accepted pilot. |
 | `component_inventory_and_wireframes.md` (removed 2026-11-30) | Original screen/component scope; treated as design reference, not proof of deployed behaviour. |
 | [ui_spec.md](../md_docs/ui_spec.md) | UI consistency, presentation and state requirements; localisation remains unfinished. |

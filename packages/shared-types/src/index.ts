@@ -1531,7 +1531,7 @@ export interface TargetProgressDTO {
   nonAuthoritativeRecordCount: number;
 }
 
-/** The spec's four intensity denominators (emissions_page.md §2). */
+/** The five intensity denominator metrics (docs/architecture/data-model.md, `subsidiary_denominators`). */
 export type IntensityMetricKey =
   | 'area'
   | 'revenue'

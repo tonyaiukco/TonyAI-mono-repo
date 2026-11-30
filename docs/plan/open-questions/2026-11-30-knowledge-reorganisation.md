@@ -9,7 +9,7 @@
 - **`docs/development/ai-workflow.md`** omits that `frontend-engineer` also has Skill access (line 40) and still names "DEFRA/Türkiye/AIB" as the factor domain (line 15).
 - **`docs/md_docs/functional_requirements.md` §6** (lines 218–219) lacks the `voided` state and recall.
 - **`docs/md_docs/validation_anomaly_rules.md:252`** calls the first-period ceilings "demo thresholds"; they are fixed by team decision (UAT round 2, K4).
-- **`docs/md_docs/emissions_page.md:126`** describes the data-quality score as "in the prototype".
+- **`docs/md_docs/emissions_page.md:126`** described the data-quality score as "in the prototype". *Resolved: `prune-repo-dead-weight` removed the file.*
 - **`README.md`** says the product reports "across the UK, Türkiye and the EU"; the pilot prices Türkiye only.
 - **`infra/config/main-ruleset.json` differs from the live ruleset** `protect-main`: the file requires one approval and lacks `migration-diff`; the live ruleset requires none and includes `migration-diff`.
 - **Sidebar comments** (`apps/web/components/dashboard/sidebar.tsx:19` and `:31`) call audit and users "masterkey-only", while an auditor may read the audit trail and a super_admin may use the users page.

@@ -233,7 +233,8 @@ export class IntensityService {
    * denominators (honest — a metric only appears when it is configured, and its
    * emissions numerator is scoped to exactly those subsidiaries). Returns no
    * metrics when nothing is configured, so the Absolute/Intensity toggle stays
-   * gated (emissions_page.md §2: "only valid configured metrics should be shown").
+   * gated (docs/architecture/data-model.md, `subsidiary_denominators`: only a
+   * metric with a configured value is shown).
    */
   async intensity(
     user: RequestUser,

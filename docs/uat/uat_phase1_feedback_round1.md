@@ -8,7 +8,7 @@
 
 **Legend:** 🟥 functional gap / bug · 🟨 UX / interface adjustment · 🟦 new feature / capability
 
-**Related page specs:** Subsidiaries → [`subsidiaries_page.md`](../md_docs/subsidiaries_page.md) (`/dashboard/subsidiaries`) · Data Entry → [`data_entry_page.md`](../md_docs/data_entry_page.md) (`/dashboard/data-entry`) · Overview / Carbon Dashboard → `overview_page.md` (removed 2026-11-30) (`/dashboard/overview`) · Emissions → [`emissions_page.md`](../md_docs/emissions_page.md) (`/dashboard/emissions`) · Calculation methodology → [`calculation_logic.md`](../md_docs/calculation_logic.md).
+**Related page specs:** Subsidiaries → `subsidiaries_page.md` (removed 2026-11-30) (`/dashboard/subsidiaries`) · Data Entry → [`data_entry_page.md`](../md_docs/data_entry_page.md) (`/dashboard/data-entry`) · Overview / Carbon Dashboard → `overview_page.md` (removed 2026-11-30) (`/dashboard/overview`) · Emissions → `emissions_page.md` (removed 2026-11-30) (`/dashboard/emissions`) · Calculation methodology → [`calculation_logic.md`](../md_docs/calculation_logic.md).
 
 ---
 
