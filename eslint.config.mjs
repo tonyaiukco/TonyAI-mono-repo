@@ -235,9 +235,9 @@ export default tseslint.config(
   },
 
   {
-    // shadcn-generated primitives. Linted rather than ignored — they are 57 of
-    // the web workspace's 122 files, and ignoring them would blind the
-    // architecture rules across half the frontend — but held to a lower bar on
+    // shadcn-generated primitives. Linted rather than ignored — they are a large
+    // share of the web workspace's files, and ignoring them would blind the
+    // architecture rules across much of the frontend — but held to a lower bar on
     // the stylistic rules, since they are vendored code we do not author.
     files: ['apps/web/components/ui/**/*.{ts,tsx}'],
     rules: {
@@ -286,9 +286,8 @@ export default tseslint.config(
   },
 
   {
-    // shadcn generates these two alongside `components/ui`, and ships
-    // `use-toast.ts` twice (the copy under `components/ui` has no importer at
-    // all). Same vendored status, same relaxed bar.
+    // shadcn generates these two alongside `components/ui`. Same vendored
+    // status, same relaxed bar.
     files: ['apps/web/hooks/**/*.ts'],
     rules: {
       '@typescript-eslint/no-explicit-any': 'off',

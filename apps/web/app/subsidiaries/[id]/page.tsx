@@ -183,7 +183,7 @@ export default function SubsidiaryDetailPage() {
     }
     // Same reason as the register dialog: the geography decides which factor set
     // FUTURE records here resolve against, so it is confirmed rather than saved
-    // silently (`subsidiaries_page.md` §9).
+    // silently (`functional_requirements.md` §3.3).
     if (subsidiary.geographyCode !== form.geographyCode) {
       setGeoConfirm({ from: subsidiary.geographyCode, to: form.geographyCode });
       return;

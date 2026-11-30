@@ -329,7 +329,7 @@ function ReportsPageInner() {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             {/* Left: config + preview */}
             <div className="space-y-6 lg:col-span-2">
-              {/* Config bar (report_page.md §3) */}
+              {/* Config bar (docs/api/reports-and-issuance.md, live preview) */}
               <Card>
                 <CardHeader>
                   <CardTitle className="text-base">{t('configuration')}</CardTitle>
@@ -395,7 +395,7 @@ function ReportsPageInner() {
                 </div>
               )}
 
-              {/* Data warning (report_page.md §9) */}
+              {/* Data warning (docs/api/reports-and-issuance.md, live preview) */}
               {meta && meta.incompleteRatio > 0.15 && (
                 <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -403,7 +403,7 @@ function ReportsPageInner() {
                 </div>
               )}
 
-              {/* Preview canvas (report_page.md §4-§6) */}
+              {/* Preview canvas (docs/api/reports-and-issuance.md, live preview) */}
               {contextView.status === 'invalid' ? null : previewFailed ? (
                 <div
                   className="flex flex-col items-center gap-3 rounded-lg border border-border bg-card p-12 text-center text-sm"
@@ -497,7 +497,7 @@ function ReportsPageInner() {
                       </div>
                     </div>
 
-                    {/* Category breakdown (report_page.md §6) */}
+                    {/* Category breakdown */}
                     <div>
                       <h3 className="mb-2 text-sm font-semibold text-foreground">{t('byCategory')}</h3>
                       <table className="w-full text-sm">

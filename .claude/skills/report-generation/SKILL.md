@@ -25,8 +25,8 @@ Produce audit-ready file artifacts from live data. The **canonical exemplar** is
 - **Escape every user-influenced string** in the HTML builder (names can contain
   markup). Test it (`&lt;script&gt;`).
 - **Audit every generation** (`entity: 'report'`, `action: 'generate'`, diff =
-  template/filters/exportType/recordCount/withdrawnCount) — this IS the
-  generation log (report_page.md §10); no extra table needed. Record what the
+  template/filters/exportType/recordCount/voidedCount) — this IS the
+  generation log (`docs/api/reports-and-issuance.md`); no extra table needed. Record what the
   artifact DISCLOSED, not only what it counted: the record set moves afterwards,
   so a disclosure count is not recoverable from the data later.
 - **State what is absent, per format** (FR §5.4). Anything excluded from the

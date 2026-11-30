@@ -8,7 +8,30 @@ import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from cloud_smoke import cleanup, target_for, auth_call
+import candidate
 from pooler import SafeFailure
+from test_deploy_versions import inputs
+
+
+def fixture():
+    """A real candidate proof and the release contract it was made for."""
+    contract = inputs()
+    f, r = contract['foundation'], contract['release']
+    f.update(resource_group='preview-staging', prefix='preview', registry_name='previewregistry',
+             vault_name='preview-vault', default_domain='review.swedencentral.azurecontainerapps.io')
+    r.update(source_sha='01'*20, release_id='preview-r027',
+             api_digest='sha256:'+'12'*32, web_digest='sha256:'+'34'*32,
+             database_secret_version='56'*16,
+             backend_secret_version='78'*16)
+    env = {'SUPABASE_PROJECT_REF': r['supabase_project_ref'], 'PREFIX': f['prefix'],
+           'ACA_DEFAULT_DOMAIN': f['default_domain'], 'ACR_NAME': f['registry_name'],
+           'ACR_HOST': f['registry_name'] + '.azurecr.io',
+           'API_ORIGIN': 'https://' + f['prefix'] + '-staging-api.' + f['default_domain'],
+           'WEB_ORIGIN': 'https://' + f['prefix'] + '-staging-web.' + f['default_domain']}
+    with patch('candidate.clean_source'):
+        proof = candidate.create(r['source_sha'], r['api_digest'], r['web_digest'], env)
+        candidate.bind(proof, contract, r['source_sha'])  # the proof matches its contract
+    return proof, contract
 
 
 class CloudSmokeTests(unittest.TestCase):
@@ -124,7 +147,6 @@ class CloudSmokeTests(unittest.TestCase):
     def test_cleanup_only_cannot_accept_unresolved_unexpected_create_response(self):
         import tempfile
         from cloud_smoke import run
-        from test_prepare_release import fixture
         candidate, contract = fixture()
         journal = {'candidate': candidate, 'target': target_for(candidate),
                    'auth_create_observations': [{'matches_intent': False,
@@ -141,7 +163,6 @@ class CloudSmokeTests(unittest.TestCase):
     def test_cleanup_only_checks_journal_candidate_and_every_target_binding(self):
         import tempfile
         from cloud_smoke import run
-        from test_prepare_release import fixture
         candidate, contract = fixture()
         for defect in ('none', 'candidate', 'sourceSha', 'projectRef', 'web', 'api', 'supabase', 'mode',
                        'tenants-missing', 'tenants-count', 'userId', 'organisationId', 'subsidiaryId',
@@ -173,7 +194,6 @@ class CloudSmokeTests(unittest.TestCase):
 
     def test_fixture_requires_exact_owner_version_before_any_secret_read(self):
         from cloud_smoke import run
-        from test_prepare_release import fixture
         candidate, contract = fixture()
         from test_security_failures import GOOD_URL
         owner = GOOD_URL.replace('tonyai_runtime.', 'postgres.').replace(':6543/', ':5432/')
@@ -186,7 +206,6 @@ class CloudSmokeTests(unittest.TestCase):
 
     def test_fixture_refuses_runtime_url_before_verify_prompt_or_auth(self):
         from cloud_smoke import run
-        from test_prepare_release import fixture
         from test_security_failures import GOOD_URL
         candidate, contract = fixture()
         with patch('cloud_smoke.bind'), patch('cloud_smoke.secret', return_value=GOOD_URL) as secret, patch('cloud_smoke.verify', side_effect=SafeFailure('unreachable verification')) as verify, patch('cloud_smoke.getpass.getpass') as prompt, patch('cloud_smoke.auth_call') as auth:

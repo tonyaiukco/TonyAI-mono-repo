@@ -55,9 +55,6 @@ Every document under `docs/`, what it is for and its class. Start with [`status/
 | [`md_docs/validation_anomaly_rules.md`](md_docs/validation_anomaly_rules.md) | living | Validation and anomaly detection rules. |
 | [`md_docs/data_entry_page.md`](md_docs/data_entry_page.md) | living | Page spec: Data Entry. |
 | [`md_docs/ui_spec.md`](md_docs/ui_spec.md) | living | UI specification; §11 holds the tier-naming terminology rule. |
-| [`md_docs/emissions_page.md`](md_docs/emissions_page.md) | living | Page spec: Emissions. Code comments cite it; the change `prune-repo-dead-weight` removes it. |
-| [`md_docs/subsidiaries_page.md`](md_docs/subsidiaries_page.md) | living | Page spec: Subsidiaries. Code comments cite it; the change `prune-repo-dead-weight` removes it. |
-| [`md_docs/report_page.md`](md_docs/report_page.md) | living | Page spec: Reports. Code comments cite it; the change `prune-repo-dead-weight` removes it. |
 | [`uat/v4_qa_handover.md`](uat/v4_qa_handover.md) | living | What QA retests and accepts on hosted QA for the v4 sprint, check by check. |
 | [`uat/v4/tonyai_hesaplama_motoru_sapma_analizi_ve_kesin_spesifikasyon_v2_1.md`](uat/v4/tonyai_hesaplama_motoru_sapma_analizi_ve_kesin_spesifikasyon_v2_1.md) | source record | The reviewer's calculation specification v2.1 (`TONY-CALC-ENGINE-SPEC-V2.1`, Turkish original; read by a factor-release test; pinned by digest). |
 | [`uat/v4/tonyai_increment_v2.5_naturalgas_kwh_and_self_generation (1).md`](uat/v4/tonyai_increment_v2.5_naturalgas_kwh_and_self_generation%20%281%29.md) | source record | Increment v2.5: natural gas in kWh and self-generation (Turkish original). |
@@ -118,6 +115,9 @@ Removed on 2026-11-30 after a per-file check that each holds no open finding, ac
 | `md_docs/api_shapes_and_state_logic.md` | [`api/`](api/endpoints.md) and `@tonyai/shared-types`. |
 | `md_docs/data_models_and_json_mocks.md` | `packages/db/prisma/schema.prisma`, [`architecture/data-model.md`](architecture/data-model.md). |
 | `md_docs/overview_page.md` | `functional_requirements.md` §2 and [`api/reporting-context.md`](api/reporting-context.md). |
+| `md_docs/emissions_page.md` | `apps/web/app/emissions/`; the intensity denominators in [`architecture/data-model.md`](architecture/data-model.md). |
+| `md_docs/subsidiaries_page.md` | `apps/web/app/subsidiaries/`; roles in `permissions_and_roles.md`; the geography confirmation in `functional_requirements.md` §3.3. |
+| `md_docs/report_page.md` | [`api/reports-and-issuance.md`](api/reports-and-issuance.md) (the live preview, its data warning, the generation log); the export column contract in `functional_requirements.md` §5.4. |
 | `tech_docs/carbon_dashboard_design_explanation.md` | [`architecture/`](architecture/security.md) and the agent definitions in `.claude/agents/`. |
 | `tech_docs/tech_stack_ve_mimari_anlatimi.md` | The architecture section of the repository's `README.md`; [`architecture/security.md`](architecture/security.md). |
 | `tech_docs/technical_analysis.md` | The task cards in [`plan/backlog.md`](plan/backlog.md); `permissions_and_roles.md`. |

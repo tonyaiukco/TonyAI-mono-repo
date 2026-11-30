@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
  */
 const WEB_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SHIPPED_PATHS = [
-  ...["app", "components", "hooks", "lib", "messages", "public", "styles"],
+  ...["app", "components", "hooks", "lib", "messages", "public"],
   ...["proxy.ts", "instrumentation.ts", "instrumentation-client.ts", "next.config.mjs"],
   "../../packages/shared-types/src",
 ].map((path) => join(WEB_ROOT, path));

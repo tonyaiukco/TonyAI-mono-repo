@@ -100,6 +100,8 @@ Where applicable, use:
 ### 3.3 Regional Logic
 The system must select factors based on the registered geography of the subsidiary or organisation. Authoritative releases exist for Türkiye only. UK and EU have placeholder rows, priced only where `ALLOW_PLACEHOLDER_FACTORS=true` on a local database ([D-20261105-01](../decisions/log/2026-11.md#d-20261105-01)).
 
+A change of a company's or a facility's geography is confirmed before it is saved, never saved silently: the geography decides which factor set the records entered from then on resolve against, while a calculation already made keeps its factor snapshot.
+
 ### 3.4 Input Normalisation
 Inputs must be normalised to the correct calculation basis for the selected category before factor application.
 

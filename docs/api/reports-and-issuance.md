@@ -200,6 +200,24 @@ the URL (`?tab=issued`, kept beside the reporting context):
   `auditor` reads; a `super_admin` and a `standard_user` are told their role
   reads no issued report.
 
+**The live preview's layout and data warning.** A configuration bar (the
+template — Executive Summary or GHG Protocol Detail, the two that ship
+(`ReportTemplate`) —, the reporting context, the methodology-notes and
+evidence-summary options) above a preview of the document: the branded
+header, the metric tiles, the charts and the category breakdown. When more than 15% of the selection's Scope 1 and 2 records that
+are not withdrawn are `draft` or `rejected` (`incompleteRatio`; always 0 for a
+Scope 3 selection), the screen shows an
+amber warning and the PDF prints the same warning under its header: the
+report is not fit for final use.
+
+**The generation log.** Every generated live artifact — PDF, Excel or CSV —
+writes one `audit_log` row (`report` / `generate`, no entity id), which is the
+generation log; no other table holds it. Its diff carries the template, year,
+subsidiary, any scope or category filter, the export type, the snapshot time,
+the badge, the coverage, the language (not for CSV), `recordCount` and
+`voidedCount`, so what an artifact disclosed is recoverable after the records
+move. A `masterkey` and an `auditor` read it on `/audit` (`audit.read`).
+
 The dashboard's figure is **data entry progress**, never coverage, with the
 same coverage card beside it, and its Total is Scope 1 + 2 as every report's
 (Scope 3 on its own card, "Not covered — outside the total") — so are each

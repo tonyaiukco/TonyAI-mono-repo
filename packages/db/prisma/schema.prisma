@@ -720,8 +720,8 @@ model Target {
 
 // A configured intensity denominator for one subsidiary + year + metric (WP5).
 // Intensity = emissions / denominator (e.g. tCO₂e per M EUR revenue). Kept
-// per-year so intensity over time stays honest. Metric is one of the spec's four
-// (emissions_page.md §2): 'area' | 'revenue' | 'headcount' | 'production_output' | 'sales_output'.
+// per-year so intensity over time stays honest. Metric is one of five
+// (docs/architecture/data-model.md): 'area' | 'revenue' | 'headcount' | 'production_output' | 'sales_output'.
 // masterkey only; every write is audited. The Intensity toggle only offers
 // metrics that have a configured value for the year in view.
 model SubsidiaryDenominator {

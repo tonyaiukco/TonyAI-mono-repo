@@ -31,7 +31,7 @@ Postgres `public` schema (managed by Prisma); Supabase owns the `auth` schema. `
 | `activity_record_evidence` | Which records a file backs — `(activity_record_id, evidence_id)`, both foreign keys composite over `subsidiary_id` so a link never crosses subsidiaries |
 | `period_locks` | One closed reporting period for one subsidiary `(subsidiary, year, period, periodValue)` — period‑level state, because record status alone cannot block a *new* record |
 | `targets` | Subsidiary‑level reduction targets with a **declared** baseline (never a computed one) |
-| `subsidiary_denominators` | Per‑year intensity denominators `(subsidiary, year, metric)` so intensity over time stays comparable |
+| `subsidiary_denominators` | Per‑year intensity denominators `(subsidiary, year, metric)` so intensity over time stays comparable. The metric is one of `area`, `revenue`, `headcount`, `production_output`, `sales_output` (`IntensityMetricKey`), each configured by the organisation. The Emissions page reads them through `GET /intensity/context`, which offers a metric only when it has a configured value for the year and its companies have Scope 1 or 2 records, and offers only `revenue` when no single company is selected (`GROUP_INTENSITY_METRICS`); with none, the Emissions page's Intensity view is disabled for everyone but a `masterkey`, who opens it to configure the first value |
 
 An evidence file cut from a larger PDF carries `source_sha256`, `source_page_from`, and
 `source_page_to`. The three columns are nullable as a group. The source digest identifies the
