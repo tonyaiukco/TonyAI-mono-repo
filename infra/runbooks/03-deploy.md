@@ -405,6 +405,13 @@ LP2-02/03's actual image/login/export and readiness acceptance before release.
 
 ## 3.4 LP2-02 release sequence (D22/D23)
 
+> **Retired staging lane.** Its two dispatch workflows are deleted
+> ([D-20261130-05](../../docs/decisions/log/2026-11.md#d-20261130-05)); the
+> hosted QA environment deploys and rolls back as [runbook 11](11-qa-hosted.md)
+> describes. The setup, qualification and rollback notes below stay as the record
+> of the staging design and still describe the `staging` environment the paused
+> `qa-candidate.yml` uses.
+
 **No other E2E during a release.** Reserve the E2E window with the owner; avoid
 the nightly schedule and do not dispatch another branch/PR run until release
 qualification finishes. The shared concurrency group cancels an earlier run;
@@ -465,8 +472,8 @@ remains open. LP2-02 is not DONE until the exact deployed candidate passes below
   GitHub-hosted larger static-IP runners and workflow-restricted runner groups
   require an organization on Team/Enterprise; they are unavailable to this
   personal repository. An organization migration with a group restricted to
-  `candidate.yml` and `deploy-staging.yml` at `refs/heads/main` is a future
-  alternative requiring a reviewed change to the JIT-only preflight.
+  the release workflows at `refs/heads/main` is a future alternative requiring a
+  reviewed change to the JIT-only preflight.
 - Using the owner's GitHub administrator session (not the workflow token), run
   the read-only preflight below before federation and again before each release.
   The token must be able to read environment protections, rulesets including
@@ -493,80 +500,15 @@ remains open. LP2-02 is not DONE until the exact deployed candidate passes below
   self-hosted route's `qa-candidate.yml` is not used. No backend key, DB URL, password,
   refresh token or Terraform state belongs in a workflow input/variable/artifact.
 
-### Candidate → migration → approval → deployment
+### Candidate → migration → approval → deployment (retired)
 
-1. Merge with owner approval, then select a clean **main SHA**. Apply the §3.1
-   B1 staging gate here too: record B2's inclusion or the owner's explicit gap
-   acceptance before dispatching a candidate. Dispatch both `gh workflow run e2e.yml --ref main` and
-   `gh workflow run integration.yml --ref main`. Verify their `headSha` equals
-   the selected SHA; `main` can move between commands. Manual flow-changing PR
-   E2E runs remain required by D22. CI, full E2E and the real-PostgreSQL Integration
-   suite must all succeed on this SHA. Integration proves lifecycle concurrency,
-   rollback and audit atomicity (F10); unit tests do not replace it.
-   A newer pending/failed run supersedes an earlier green run. Nightly evidence
-   at another SHA cannot qualify this candidate.
-2. Dispatch `candidate.yml` on main. Its protected staging job uses OIDC, builds
-   both environment-bound images, labels their source SHA, pushes to ACR,
-   retrieves these build-result digests, scans the exact web digest, and uploads
-   `staging-candidate-<sha>` / `candidate.json`. It records the lockfile hash and
-   every migration name/content hash. **This is build/scan evidence, not smoke.**
-3. Download the candidate artifact from that successful run into a fresh directory:
-
-   ```bash
-   gh run download '<candidate-run-id>' --repo tonyaiukco/TonyAI-mono-repo --name 'staging-candidate-<full-sha>' --dir .infra-local/staging/candidate-download
-   ```
-
-   Use `.infra-local/staging/candidate-download/candidate.json` as the candidate
-   below (or copy it to the referenced immutable evidence path). Prepare the normal
-   application release manifest from section 3.1, using the exact two digests,
-   source SHA, target project, a new `release_id`, and exact secret version IDs.
-   From the candidate's clean checkout run:
-
-   ```bash
-   python3 infra/scripts/candidate.py verify --sha '<full-sha>' --candidate .infra-local/staging/candidate-download/candidate.json --inputs .infra-local/staging/release-r001.json
-   ```
-
-4. Review migration compatibility with the previous release. Run section 3.2
-   migration deploy/status and section 3.3 exact-secret verification as the
-   owner. Attach sanitised results and direct-secret version ID to the release
-   review. Neither workflow runs migrations or reads Key Vault values. Stop on
-   a failed/partial migration; no seed, reset, or automatic database rollback.
-5. Dispatch `deploy-staging.yml` on the **same main SHA**, supplying the successful
-   candidate **run ID** and reviewed public release JSON. If main has advanced,
-   build a new candidate; this workflow does not accept arbitrary checkout refs.
-   The unprotected `validate` job has no OIDC permission and publishes the
-   normalized manifest and its SHA-256 in the run's step summary **before** the
-   protected deployment job requests approval. The deployment job name includes
-   that hash. Open this summary from the workflow run; compare every field,
-   especially `vault_name`, `resource_group`, `release_id` and both secret version
-   IDs, with the independently selected release. Before approval, compare the
-   manifest hash, candidate artifact, CI/E2E/integration runs,
-   migration/secret checks, schema rollback plan and backend runner IP. The job
-   independently reads the candidate run's repository/branch/SHA/event/result,
-   checks the immutable artifact archive hash, refuses unknown entries, and
-   binds all provenance to the release and checkout, and re-derives the approved
-   manifest hash **before Azure login**.
-6. The protected job plans the application root into a private temporary file
-   and applies that exact plan without replanning. Approval authorizes the visible
-   manifest; it does **not** claim the reviewer inspected a Terraform plan. A
-   plan cannot be produced here before OIDC/state access. Plan files are deleted and
-   never uploaded. State stays in the Entra-authenticated application backend.
-   Independent ARM readback checks ready revisions, digests, secret versions,
-   managed identities and HTTPS origins. A failed readback stays failed; inspect
-   convergence and use `--verify-only`, never imperative Azure app mutation.
-
-The repository is public: workflow summaries, logs and candidate artifacts are
-public metadata, including resource/identity names, subscription IDs and secret
-**version IDs**. Never place secret values in them. The saved plan is not uploaded;
-Terraform's textual plan is still visible in the job log.
-
-If a job times out during apply, confirm the runner/process is terminated and no
-other writer holds the application state before recovering. From a trusted owner
-host initialize the same application backend with the same config; inspect the
-reported lock ID and run `terraform -chdir=infra/terraform/application force-unlock
-<lock-id>` interactively only after confirming it is stale. Never blindly break a
-live Azure lease. Review state and ARM readback before a new plan/apply; a timeout
-is an unknown outcome, not rollback or success. Do not download state into the PR.
+The two workflows this subsection dispatched, `candidate.yml` and
+`deploy-staging.yml`, were recorded unused by the owner
+([D-20261130-05](../../docs/decisions/log/2026-11.md#d-20261130-05)) and deleted
+by the repository-hygiene change that decision names. Hosted QA
+deploys from `main` through `deploy-qa.yml` and rolls back through
+`rollback-qa.yml`: [runbook 11](11-qa-hosted.md). The deleted steps are in the
+tag `planning-file-final` (`git show planning-file-final:infra/runbooks/03-deploy.md`).
 
 ### Qualify the actual deployed images
 

@@ -128,7 +128,7 @@ each — they ran even on the docs-only #249), its self-hosted steps, and the wh
 | `selfhost-checks.yml` *(new)* | — | **dispatch only**: the self-hosted steps and the R3 mutation shards moved unchanged from `infra.yml`, with their own aggregator |
 | `qa-infra.yml` | every `infra/**` change | **dispatch only**; the old triggers are kept in a comment |
 | `qa-candidate.yml`, five `r3-*.yml` | dispatch only | unchanged |
-| `ci.yml`, `integration.yml`, `e2e.yml`, `candidate.yml`, `deploy-staging.yml` | — | unchanged (the last two change in WP-6) |
+| `ci.yml`, `integration.yml`, `e2e.yml`, `candidate.yml`, `deploy-staging.yml` | — | unchanged (the last two change in WP-6); `candidate.yml` and `deploy-staging.yml` were deleted unused on 2026-11-30 ([D-20261130-05](../decisions/log/2026-11.md#d-20261130-05)) |
 
 `infra/tests/test_ci_durations.py` pins the pause: both paused workflows are
 dispatch-only, every check that left `infra.yml` is in `selfhost-checks.yml`, and
@@ -162,7 +162,7 @@ independent fresh-eyes pass of section 8 before the PR opens.
 | **WP-4** | — | **Not needed (O6):** QA follows K3: hosted QA prices with the authoritative TR releases loaded through the factor-release loader (dry run, then `--apply` as `tonyai_factor_loader`); placeholders are never accepted in the cloud. D3's placeholder release is superseded | — | 0 |
 | *Live* | — | Section 5, L1–L10 — owner-run, Claude Code prepares each command and reads the output with the owner | — | 2–3 days |
 | **WP-5** | `fix/hosted-qa-*` | Fixes found during the live steps, if any | as the fix needs | — |
-| **WP-6** | `feat/ci-deploy-oidc` | Later deploys from CI: GitHub OIDC federated credential (no client secret), the protected `staging` environment, `candidate.yml` and `deploy-staging.yml` able to run on a GitHub-hosted runner, `release_checks.py` still requiring green `ci.yml` / `e2e.yml` / `integration.yml` at the exact SHA; Log Analytics alerts on API 5xx and restarts | **review** | 1 day |
+| **WP-6** | `feat/ci-deploy-oidc` | Later deploys from CI: GitHub OIDC federated credential (no client secret), the protected `staging` environment, `candidate.yml` and `deploy-staging.yml` able to run on a GitHub-hosted runner (both deleted unused on 2026-11-30, [D-20261130-05](../decisions/log/2026-11.md#d-20261130-05); QA deploys through `deploy-qa.yml`), `release_checks.py` still requiring green `ci.yml` / `e2e.yml` / `integration.yml` at the exact SHA; Log Analytics alerts on API 5xx and restarts | **review** | 1 day |
 | **WP-8** | LP2-04 | Pilot production on the hosted route (section 7) | **review** | 2–3 days |
 
 *(WP-1 — the CI pause — was done in WP-0. There is no WP-7: nothing is retired.)*

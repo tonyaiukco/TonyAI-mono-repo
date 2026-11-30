@@ -129,7 +129,7 @@ describe('the flag stays out of deployed configuration', () => {
   it('is not named under infra/, in an image definition or in a deployment workflow', () => {
     const deployed = [
       ...filesUnder(join(repoRoot, 'infra')),
-      ...['apps/api/Dockerfile', 'apps/web/Dockerfile', '.github/workflows/candidate.yml', '.github/workflows/deploy-staging.yml'].map(
+      ...['apps/api/Dockerfile', 'apps/web/Dockerfile', '.github/workflows/deploy-qa.yml', '.github/workflows/rollback-qa.yml'].map(
         (f) => join(repoRoot, f),
       ),
     ];
