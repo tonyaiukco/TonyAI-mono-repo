@@ -13,7 +13,7 @@
 > self-hosted route described in the next paragraphs is **paused, not removed**: it resumes
 > on the owner's word after the pilot launch to move the Supabase side to Azure, and its CI
 > gates run only by hand meanwhile (before any change to `infra/` code). Plan and status:
-> [`docs/TMP_Supabase_Azure_Doc/tmp_supabase_azure_roadmap.md`](../docs/TMP_Supabase_Azure_Doc/tmp_supabase_azure_roadmap.md).
+> [`docs/plan/hosted-roadmap.md`](../docs/plan/hosted-roadmap.md).
 > WP-2 supplies the regional retarget, exact hosted-QA target/backend exception and
 > ACS Email foundation. L1 binds the checked-in exception to the reviewed subscription
 > and owner-selected dedicated backend `tonyaiqtqabe`. The

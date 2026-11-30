@@ -3,7 +3,7 @@
 This runbook is for the owner and assigned QA team. It prepares QA on Supabase
 Cloud Pro, Stockholm (`eu-north-1`), and Azure Container Apps, Sweden Central
 (`swedencentral`). It does not record a deployment or authorize a cloud action.
-Use the [hosted plan](../../docs/TMP_Supabase_Azure_Doc/tmp_supabase_azure_roadmap.md)
+Use the [hosted plan](../../docs/plan/hosted-roadmap.md)
 L1–L10 and runbooks 00–06. The paused self-hosted route is not a fallback to run.
 
 ## Access and URLs
@@ -724,7 +724,7 @@ with `--workflow deploy-qa.yml --all`.
 4. On a readback FAIL, inspect a foundation plan that fixes routing and re-pins
    `storage-verify` to the live API image. Apply it only on the owner's word, then
    read back again.
-5. Hand [the QA checklist](../../docs/uat/l10_hosted_acceptance.md) to QA with the
+5. Hand [the QA checklist](../../docs/uat/archive/l10_hosted_acceptance.md) to QA with the
    two new holdings and the defect process.
 
 **Session 2.** Map QA's report to the checklist's row IDs. Since the freeze was lifted

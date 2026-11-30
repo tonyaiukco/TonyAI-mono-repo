@@ -1,0 +1,6 @@
+# Open questions — R004-A1 owner-observation limit
+
+<!-- Moved verbatim from docs/roadmap_docs/project_status_roadmap_phases.md lines 2096–2097 at tag planning-file-final; only relative link targets were recomputed. -->
+
+**R004-A1 owner-observation limit (2026-11-02):** Owner reports R004-A1 at 2026-11-02 03:24 Europe/Istanbul (00:24 UTC, minute precision): successful first-admin login, expected dashboard name/role, authenticatedTR and exact r004 API /me200. URL establishes host/path only. Owner explicitly did not check/recollect private id/organisationId comparison: NOT_OBSERVED, no full A1 identity/access acceptance. Fresh-context/login-origin/continuity were not separately reported; do not infer them from approval. This is owner UI evidence, not independent runtime-digest/traffic proof. Approval consumed; no repeat login/read/email authorized. Original observation+clarification are frozen by /private/tmp/tonyai-r004-a1-original-observation-receipts.json (SHA256a128f88f104d80c90deb2d8598a8b01ddac40c4b37ab19fe3534490ea9f1586e); independent outcome QA/DevOps accept the observed subset only. Do not force a retry only to fill the missing field; carry the explicit identity/access gap into a later owner-approved check.
+

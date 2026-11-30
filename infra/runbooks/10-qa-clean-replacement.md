@@ -4,8 +4,8 @@
 > Supabase Cloud (Pro) + Azure Container Apps for the next two to three months; the
 > self-hosted route resumes on the owner's word after the pilot launch. Run nothing in
 > this runbook until then. See
-> [`docs/TMP_Supabase_Azure_Doc/tmp_supabase_azure_roadmap.md`](../../docs/TMP_Supabase_Azure_Doc/tmp_supabase_azure_roadmap.md)
-> and the paused plan [`docs/roadmap_docs/Azure_roadmap_plan.md`](../../docs/roadmap_docs/Azure_roadmap_plan.md).
+> [`docs/plan/hosted-roadmap.md`](../../docs/plan/hosted-roadmap.md)
+> and the paused plan [`docs/paused/selfhost/Azure_roadmap_plan.md`](../../docs/paused/selfhost/Azure_roadmap_plan.md).
 
 This is the design and locally implemented preparation following
 [PD-3 remediation](09-qa-integrity.md), not an approved live apply package.
@@ -1061,7 +1061,7 @@ The following are design requirements for the later backup/recovery package.
 The owner deferred the remaining detailed decisions for internal QA on 2026-10-18;
 they do not block the isolated R2 foundation. Record and resolve them before
 production. None creates resources or broadens R2's ten-create/one-subnet-update allowlist.
-The [Azure delivery plan, recovery track](../../docs/roadmap_docs/Azure_roadmap_plan.md#5-recovery-track-independent-workload-and-measurable-acceptance)
+The [Azure delivery plan, recovery track](../../docs/paused/selfhost/Azure_roadmap_plan.md#5-recovery-track-independent-workload-and-measurable-acceptance)
 sets the later implementation/review/apply sequence.
 
 | Boundary | Required frozen input and writer |

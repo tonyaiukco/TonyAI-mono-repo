@@ -4,7 +4,7 @@
 
 ## The AI subagent team
 
-TonyAI is built by a **simulated software team of specialised AI subagents**, each owning a clear slice of the codebase. A human Tech Lead orchestrates them, splits work, reviews output and integrates it. The definitions live in [`.claude/agents/`](../../.claude/agents) and are usable directly from Claude Code.
+TonyAI is built by a **simulated software team of specialised AI subagents**, each owning a clear slice of the codebase. Claude Code orchestrates them and plans the work; the owner reviews and merges every pull request ([D-20261107-02](../decisions/log/2026-11.md#d-20261107-02)). The definitions live in [`.claude/agents/`](../../.claude/agents) and are usable directly from Claude Code.
 
 | Subagent | Role | Owns |
 | --- | --- | --- |
@@ -41,5 +41,5 @@ The relevant subagents (`backend-integrator`, `architect`, `security-rls`) have 
 
 ## OpenSpec planning stays local
 
-Since 2026-11-25 (owner decision), the `openspec/` directory, which holds change proposals, designs, delta specs, tasks and their archive, is git-ignored. It is not committed or pushed, and earlier changes are no longer in the tree; they remain in the repository's history. A session plans and archives with the `opsx` commands in its own working copy. What a reader of the repository needs goes into the PR description, `docs/` and the planning file. A change is named there by its name, for example OpenSpec `uat4-fire-suppression-entry`, never by a path. Keep a backup outside the repository; a pull of the commit that untracked the folder deletes it from any other checkout that still had it.
+Since 2026-11-25 (owner decision), the `openspec/` directory, which holds change proposals, designs, delta specs, tasks and their archive, is git-ignored. It is not committed or pushed, and earlier changes are no longer in the tree; they remain in the repository's history. A session plans and archives with the `opsx` commands in its own working copy. What a reader of the repository needs goes into the PR description and `docs/`: a session starts by reading [`docs/status/STATUS.md`](../status/STATUS.md); the plan lives in [`docs/plan/`](../plan/) ([`launch-plan.md`](../plan/launch-plan.md), [`backlog.md`](../plan/backlog.md), [`execution-rules.md`](../plan/execution-rules.md)) and the decisions in [`docs/decisions/README.md`](../decisions/README.md). A change is named there by its name, for example OpenSpec `uat4-fire-suppression-entry`, never by a path. Keep a backup outside the repository; a pull of the commit that untracked the folder deletes it from any other checkout that still had it.
 

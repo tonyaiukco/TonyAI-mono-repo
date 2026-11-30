@@ -13,10 +13,10 @@ group's subsidiaries and sites. Every figure is traceable to the emission factor
 factor version it was calculated with, and every change leaves an audit record.
 
 > [!NOTE]
-> **Pilot scope (target 2027-02-01):** Scope 1 and Scope 2 on authoritative UK and
-> Türkiye emission factors, with a Turkish and English interface. Scope 3, supplier
-> management, report sharing and notification emails follow the pilot. Plan and status:
-> [`docs/roadmap_docs/project_status_roadmap_phases.md`](docs/roadmap_docs/project_status_roadmap_phases.md).
+> **Pilot scope:** Scope 1 and Scope 2 on authoritative Türkiye emission factors, with a
+> Turkish and English interface. Scope 3, supplier management, report sharing and
+> notification emails follow the pilot. Where the project stands:
+> [`docs/status/STATUS.md`](docs/status/STATUS.md); the plan: [`docs/plan/launch-plan.md`](docs/plan/launch-plan.md).
 
 ## Contents
 
@@ -99,7 +99,7 @@ How a request travels from sign-in to the database:
 - **Four roles:** `masterkey` (the whole organisation), `super_admin` (its assigned
   companies), `standard_user` (one main company, its assigned categories, and optionally a central reporter grant) and `auditor`
   (reads everything, changes nothing). Only a `masterkey` changes organisation
-  structure, and a record is approved along an approval chain set by who entered it.
+  structure, except that a `super_admin` creates a child company under a company it is granted, and a record is approved along an approval chain set by who entered it.
 - **Append-only audit log:** every change writes one row; nothing updates or deletes it.
 - **Immutable calculations:** emission factors are versioned and cite their source;
   a historic result never changes.
@@ -176,11 +176,12 @@ Run from the repository root.
 | --- | --- |
 | `pnpm setup` | One-command local bootstrap |
 | `pnpm dev` | Web and API in watch mode |
-| `pnpm build` · `pnpm typecheck` · `pnpm lint` | Build, type-check and lint the whole repo |
+| `pnpm build` · `pnpm typecheck` · `pnpm lint` · `pnpm lint:fix` | Build, type-check and lint (or fix) the whole repo |
+| `pnpm typecheck:e2e` | Type-check the Playwright suite |
 | `pnpm test` | Unit tests (Vitest, no database) |
 | `pnpm e2e` · `pnpm e2e:ui` | Playwright end-to-end tests (needs Supabase running) |
 | `pnpm rls:probe` | Live Row Level Security probes |
-| `pnpm db:migrate` · `db:deploy` · `db:seed` · `db:reset` | Database migrations and demo data |
+| `pnpm db:generate` · `db:migrate` · `db:deploy` · `db:seed` · `db:reset` | Prisma client, database migrations and demo data |
 | `pnpm docker:up` · `docker:down` | Containerised web and API against local Supabase |
 
 Operator tools (`onboarding`, `storage:reconcile`, `anomaly:probe`, `anomaly:recompute`,
@@ -209,7 +210,10 @@ does not use it. Limits and tuning keys are documented in `apps/api/.env.example
 | End to end (Playwright) | `pnpm e2e` |
 | RLS containment | `pnpm rls:probe` |
 
-CI runs lint, type-check, build and unit tests on every pull request. Details:
+On every pull request CI runs lint, type-check, build and unit tests, the RLS probes, the
+Docker image smoke and the migration-drift check; all four jobs must pass to merge.
+Integration tests run when the API or the schema changes; the full E2E suite runs nightly
+and on demand. Details:
 [`docs/development/testing.md`](docs/development/testing.md).
 
 ### Troubleshooting
@@ -232,7 +236,7 @@ packages/shared-types  Domain and API types: the single source of truth
 packages/db            Prisma schema, migrations, seed
 e2e/                   Playwright tests
 infra/                 Terraform, deploy scripts, runbooks
-docs/                  Product specs, API contracts, architecture, roadmap
+docs/                  Status, plan, decisions, API contracts, architecture, specs
 ```
 
 Module by module: [`docs/development/repository-layout.md`](docs/development/repository-layout.md).
@@ -266,7 +270,10 @@ Module by module: [`docs/development/repository-layout.md`](docs/development/rep
 | Observability | [`docs/architecture/observability.md`](docs/architecture/observability.md) |
 | Local setup, commands, testing, troubleshooting | [`docs/development/`](docs/development/) |
 | Product specifications | [`docs/md_docs/`](docs/md_docs/) |
-| Status, roadmap and decisions | [`docs/roadmap_docs/project_status_roadmap_phases.md`](docs/roadmap_docs/project_status_roadmap_phases.md) |
+| Status (read first) | [`docs/status/STATUS.md`](docs/status/STATUS.md) |
+| Launch plan, backlog, open questions | [`docs/plan/`](docs/plan/launch-plan.md) |
+| Decisions | [`docs/decisions/README.md`](docs/decisions/README.md) |
+| Every document, with its purpose | [`docs/README.md`](docs/README.md) |
 | Deployment and operations | [`infra/README.md`](infra/README.md), [`infra/staging-deployment.md`](infra/staging-deployment.md) |
 
 ## License

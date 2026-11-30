@@ -1,5 +1,5 @@
 # Page Spec: Subsidiaries Management
-**Route:** `/dashboard/subsidiaries`
+**Route:** `/subsidiaries`
 
 ## 1. Page Purpose
 This page manages the organisational hierarchy and reporting entities within the platform.
@@ -15,25 +15,25 @@ It allows authorised users to:
 
 ## 2. Access Rules
 
+### masterkey
+- reads and administers the whole organisation, except a company's network gas composition, which its super_admin writes
+- creates any node of the group tree, changes, moves or deletes a company and sets its control (`company.write`); sets the consolidation approach (`consolidation.write`)
+- creates, edits and deletes facilities (`location.write`)
+
 ### super_admin
-- full access
-- can add subsidiaries
-- can edit entity settings
-- can assign users
-- can update geography and reporting boundary
+- reads the companies it is granted
+- creates a `child_company` under a company it is granted, and is granted it in the same step (`company.create_child`)
+- creates, edits and deletes facilities in its granted companies (`location.write`)
+- writes its companies' inventory-boundary declarations in the open version (`boundary.write_granted`)
+- writes its granted companies' network gas composition (`network_gas_composition.write`)
+- no other structural edits
 
-### consultant
-- read access
-- may review entity details
-- may comment or flag issues if that feature is enabled
-- no structural edits by default
-
-### data_entry
-- read only list and detail access
+### standard_user
+- read only list and detail access to its granted companies
 - no create, edit, or delete
 
-### executive_viewer
-- read only access
+### auditor
+- read only access to the whole organisation
 
 ---
 
@@ -122,9 +122,9 @@ Use checkbox controls for:
 
 ### 6.5 User Assignment Summary
 Show:
-- assigned data entry users
-- assigned consultants
 - primary contact
+
+Access is set on the Users page (`users.set_access`), not on this page.
 
 ---
 
@@ -144,9 +144,9 @@ Use a multi step modal.
 - show short note explaining factor relevance
 
 ### Step 3: User Assignment
-- assign `data_entry` users
 - assign primary contact
-- optionally assign consultant visibility
+
+Access is set on the Users page (`users.set_access`), not in this modal.
 
 ### Step 4: Reporting Boundary
 - select included scopes
@@ -160,7 +160,7 @@ Use a multi step modal.
 `No subsidiaries found. Add your first reporting entity to begin.`
 
 ### Read Only State
-For `data_entry` and `executive_viewer`:
+For `standard_user` and `auditor`:
 - list view only
 - drawer visible
 - no edit controls

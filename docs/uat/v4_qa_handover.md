@@ -1,6 +1,6 @@
 # UAT v4 sprint: QA handover (2026-11-29)
 
-The v4 sprint ([`Pilot_launch_v4.md`](../roadmap_docs/Pilot_launch_v4.md)) is built and merged: work packages 1–10
+The v4 sprint ([`Pilot_launch_v4.md`](../plan/Pilot_launch_v4.md)) is built and merged: work packages 1–10
 (WP11 was dropped), the fix after WP10 (#371) and a fuel batch's history (#372). This note lists what QA retests
 and accepts on hosted QA, package by package, for the full acceptance test of Mon 11-30. The sources are the v4
 documents in [`docs/uat/v4/`](v4/); the bug numbers are

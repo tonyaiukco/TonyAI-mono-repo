@@ -5,12 +5,12 @@ the pilot run the database, Auth and Storage on **Supabase Cloud (Pro), North EU
 Stockholm (`eu-north-1`)** and the web and API on **Azure Container Apps in Sweden Central
 (`swedencentral`)**, built from scratch through the reviewed hosted
 path (runbooks 00–06; the `terraform/foundation` and `terraform/application` roots, not
-their `qa/` subfolders). Codex runs it; every live operation is owner-run or
+their `qa/` subfolders). Claude Code orchestrates it ([D-20261107-02](../docs/decisions/log/2026-11.md#d-20261107-02)); every live operation is owner-run or
 owner-approved. Plan, work packages and live operations:
-[`docs/TMP_Supabase_Azure_Doc/tmp_supabase_azure_roadmap.md`](../docs/TMP_Supabase_Azure_Doc/tmp_supabase_azure_roadmap.md).
+[`docs/plan/hosted-roadmap.md`](../docs/plan/hosted-roadmap.md).
 The staging deployment runbook (LP2-01) that used to sit in the root README:
 [`staging-deployment.md`](staging-deployment.md).
-**The self-hosted route described below is paused, not removed:** nothing in it is
+**The self-hosted route described below is paused, not removed** (what is paused and what live code still uses: [`PAUSED.md`](PAUSED.md)): nothing in it is
 executed until the owner resumes it after the pilot launch (to move the Supabase side
 to Azure). Its CI gates run only by hand — `selfhost-checks.yml` and `qa-infra.yml`
 (Actions → Run workflow); run them before merging any change to `scripts/`, `tests/`,
@@ -108,7 +108,7 @@ backend bootstrap and hosted Terraform invocation also bind the backend group/ac
 The paused backend's shared shape validator remains available, but the hosted writer
 refuses to adopt or reconfigure that backend. `config/deployment-policy.json` and the
 original subscription-refusal condition stay unchanged. Plan:
-[`docs/TMP_Supabase_Azure_Doc/tmp_supabase_azure_roadmap.md`](../docs/TMP_Supabase_Azure_Doc/tmp_supabase_azure_roadmap.md).
+[`docs/plan/hosted-roadmap.md`](../docs/plan/hosted-roadmap.md).
 
 Foundation's `email` block accepts only the owner's existing Entra client ID,
 service-principal object ID and tenant ID, plus optional domain settings. ACS Email

@@ -89,7 +89,7 @@ every column every sort names. Search escapes `%`, `_` and `\` itself: Prisma
 character in it is 400. Request logs keep `search` and `cursor` by name only —
 the cursor's filter digest is unkeyed, so a logged one would test guesses at the
 search. Case folding is the database's ILIKE, not Turkish: `İ`/`ı` do not fold
-to `i`/`I` (Open questions).
+to `i`/`I` ([open questions](../plan/open-questions/2026-09-21-triaged-list.md)).
 
 **Release and rollback (PR C).** Deploy the API and the web app together: an
 old tab's array client receives an envelope and fails visibly (its next action
@@ -270,7 +270,7 @@ at 1,212 rows; a record search and its cursor reach the request log as
 `[redacted]` (`Retry-After` was already exposed through CORS). Period-lock history moved from
 `reportingYear DESC, createdAt DESC` to `createdAt DESC, id DESC`, evidence from
 ascending to descending creation order. Still open: an import whose role
-backstop closes its batch `failed` writes no batch audit row (Open questions).
+backstop closes its batch `failed` writes no batch audit row ([open questions](../plan/open-questions/2026-09-21-triaged-list.md)).
 Neither the runtime guards nor the indexes establish production throughput,
 tenant isolation in PostgreSQL or cloud acceptance; those claims require their
 own live checks and LP5-03.

@@ -5,7 +5,7 @@
 > (`eu-north-1`)** and Azure Container Apps in **Sweden Central (`swedencentral`)**, in the
 > paused self-hosted QA's subscription but in its own resource groups (`tonyai-qatmp-*`),
 > prefix (`tonyaiqt`) and Terraform backend. Order and approvals:
-> [`docs/TMP_Supabase_Azure_Doc/tmp_supabase_azure_roadmap.md`](../../docs/TMP_Supabase_Azure_Doc/tmp_supabase_azure_roadmap.md)
+> [`docs/plan/hosted-roadmap.md`](../../docs/plan/hosted-roadmap.md)
 > section 5. WP-2 merged as #253; WP-3 merged as #254. Each live
 > operation still needs its own owner approval. WP-6 CI deployment is deferred.
 

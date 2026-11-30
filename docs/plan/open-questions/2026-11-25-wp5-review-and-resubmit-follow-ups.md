@@ -1,0 +1,17 @@
+# Open questions — WP5 review and resubmit follow-ups
+
+<!-- Moved verbatim from docs/roadmap_docs/project_status_roadmap_phases.md lines 1874–1886 at tag planning-file-final; only relative link targets were recomputed. -->
+
+**WP5 review and resubmit follow-ups (2026-11-25, `uat4-review-resubmit`; filed per the pre-pilot rule):**
+
+- **An author can still return their own record:** `reject` has no author check, by an existing requirement; the approval chain package (`inc26-roles-approval-chain`) decides who decides what.
+- **No release from `under_review`:** a reviewer who opens a record and walks away closes its author's recall for good (INC-2.6 §1.2 asks for exactly that); any reviewer can still return it. A release, hand-over or time-out is not built.
+- **Evidence and period-lock events are not in a record's history:** their audit rows are keyed by file or period, not by record; showing them needs rows keyed (or indexed) by record.
+- **The floor of 1 and the deploy window together:** a committed record with no submit row is floored at 1; if the old image resubmits it in the deploy window, its next submit is numbered one short, since the first submit left no row to count (owner's third review of WP5).
+- **The history's id match ignores case** (rows from before ids were canonicalised), so it cannot use the `(entity, entity_id)` index and reads through the organisation's audit rows; an expression index on `lower(entity_id)` would restore it if an organisation's log grows large.
+- **Deploy window:** between the migration and the new image, the old image submits without counting, so a record submitted in those minutes is one short until its next submit, which counts the record's `submit` rows (owner review of `52ceb7e8`); its "Revised" badge may be missing until then (QA is told in the deploy note).
+- **`executive_viewer` reads every record's history** under the design's reading of INC-2.6 §6; the earlier permissions page said "only if enabled". The owner to confirm.
+- **Smaller (`architect` review):** in a trail cut at 500 events, older unnumbered submits are numbered from the cut, and an older submit's variance reason cannot be restored when the snapshot holding it was cut; an `input` value once stored as the string "12.5" and later as the number 12.5 shows as a change; nothing in the database freezes `submission_count` or bounds it at zero (as `submitted_at` and `review_note` today); the trail read reuses the full record read (four extra queries); its refusal has only the generic `forbidden` code.
+- **Smaller (`security-rls` review):** `submission_count` is not frozen by the lifecycle trigger for committed records (only the API writes it, inside the submit's compare-and-set; RLS refuses `authenticated`); an author can return their own record and the trail then shows the return as the author's (see the first item).
+- **Smaller (`qa-auditor` review):** the author check in `startReview` is pinned after the role gate but not against the status re-gate or the period lock (only the refusal code would change; nothing is written either way); the review sheet's and queue's status badge uses the inline word ("under review") where the spec text says "Under review"; on the audit page an event older than a record's newest 500 is not marked in its timeline; an anomaly-flagged revised row and the Turkish "Revize" badge have no e2e case (the catalogue is pinned by a unit spec).
+

@@ -133,7 +133,7 @@ cross-organisation grant) and, if it has routes, to `apps/api/test/int/tenant-is
   need through a pinned definer in `public` instead, as `storage_catalogue_page`/`_has` read Storage's
   catalogue — and `checkReachableDefiners` fails on any SECURITY DEFINER the runtime or loader login can call,
   fire by a write, or fire by DDL (an event trigger) that does not pin `pg_temp` last. Grant roles to a login by
-  its name in probes (Open questions, "Supabase's own definers and the runtime and loader logins" (1)).
+  its name in probes ([open questions, triaged list](../../../docs/plan/open-questions/2026-09-21-triaged-list.md), "Supabase's own definers and the runtime and loader logins" (1)).
 - **Fingerprinted JSON goes in a `text` column, not `jsonb`:** Prisma rounds a double to 16 significant
   digits on a jsonb write (and jsonb reorders keys), so a hash recomputed from the stored value would not
   match. Keep small, guard-checked jsonb copies (a `context`) for SQL filters only.

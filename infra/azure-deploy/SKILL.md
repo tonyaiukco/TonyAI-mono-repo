@@ -4,7 +4,7 @@ description: Prepare or review TonyAI Azure Container Apps staging configuration
 ---
 
 Read the repository AGENTS.md, Part A of the status file, the hosted-phase plan
-(`docs/TMP_Supabase_Azure_Doc/tmp_supabase_azure_roadmap.md`) and the task card before acting.
+(`docs/plan/hosted-roadmap.md`) and the task card before acting.
 The task's cloud authorization controls execution; this recipe grants none.
 
 Use [infra/README.md](../README.md) to choose the relevant numbered runbook.

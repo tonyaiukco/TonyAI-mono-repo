@@ -1,0 +1,41 @@
+# Status
+
+Where the project stands, read at the start of every session. The orchestrator rewrites it in place in its own pull requests; it holds no dates (they are in [releases](releases.md) and the [decisions](../decisions/README.md)) and no narrative (that is in the pull requests).
+
+## Release
+
+- Hosted QA serves `main` at #376 as revision `ci112-1`. There is no production environment yet (LP2-04's production part).
+- Factor library on QA: the TR erratum (IPCC ordinal 4) and the fire-suppression erratum (IPCC ordinal 5) are live and sealed beside ETKB ordinal 1 and IPCC ordinal 2 (MGO); IPCC ordinals 1 and 3 are withdrawn. Loaded on `ci110-1` (#374).
+- Twelve records in review (ten submitted, two under review) are `calculation_stale` after the errata: each is refused at approval, and its approver returns it so the author saves it again.
+
+## In flight
+
+- The QA team's round on specification v2.1 (#374). The owner's own retest passed; the team's result is recorded when it comes.
+- QA's real-file acceptance: A1–A15 with the real fuel files and the reader's gate on the 27 golden invoices plus a shared one; no result recorded yet. Checklist: [`docs/uat/v4_qa_handover.md`](../uat/v4_qa_handover.md).
+- Converting the three carried-over standard-user accounts on hosted QA ([D-20261130-01](../decisions/log/2026-11.md#d-20261130-01)), on the owner's word.
+- Cards in progress: LP4-08 (the v4 sprint: every package's pull request merged, QA acceptance open), LP2-04 (QA part done; production deferred), LP3-04, LP4-05, LP0-02. Rows: [backlog](../plan/backlog.md).
+
+## Owed
+
+- **Owner:** when LP5-02 (the external penetration test and the lawyer) is planned ([D-20261130-04](../decisions/log/2026-11.md#d-20261130-04)).
+- **Owner:** LP2-04's production part, which G5 requires: the production domain name, a separate Supabase Cloud project, verified-domain email, zero demo rows.
+- **Owner:** a trial database-plus-Storage restore in an isolated Supabase project (LP5-03).
+- **Owner:** LP0-02's D20, D21 and D23 are provisional on legal review; D24 (the lawyer) and D08 (certificates) are open.
+- **Reviewer:** a plausibility range for a company's gas composition ([open question](../plan/open-questions/2026-11-29-specification-v2-1-follow-ups.md)).
+- **Reviewer:** two go-live pack documents are not in the repository, the Developer Handoff Index and the Program Roadmap ([open question](../plan/open-questions/2026-11-30-go-live-readiness-review-rev-3-against-the-repository.md)).
+
+## Next
+
+- LP5-01 (integrated regression and sign-off), LP5-03 (capacity and recovery) and LP5-04 (release manifest and handover) toward G5, without LP5-02.
+- Then LP6-01 (controlled opening) and LP6-02 (first close and pilot review).
+
+## Sequence
+
+The pilot, a second launch, G5, go-live — the owner's order ([D-20261130-04](../decisions/log/2026-11.md#d-20261130-04)); the owner keeps the dates. Gates and what each requires: [launch plan](../plan/launch-plan.md).
+
+## Where to look
+
+- A task: its card in the [backlog](../plan/backlog.md); how to work it: the [execution rules](../plan/execution-rules.md).
+- A decision: find its row in the [decision index](../decisions/README.md) and open that one entry, never a whole log.
+- Review follow-ups: the [open-questions index](../plan/open-questions/README.md), then the one group file of the package.
+- Releases: [releases.md](releases.md). Every document: [`docs/README.md`](../README.md). History: the tag `planning-file-final`.
