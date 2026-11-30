@@ -29,9 +29,10 @@ import {
  * §6; design Decision 9; BUG-R2-01's visible access kept): the access column
  * names each granted account's companies, and "Edit access" sits in the
  * access cell of the rows the reader may set — a masterkey's super_admin
- * rows, a super_admin's standard user rows. A masterkey invites super admins
- * (with companies) and auditors and changes roles; a super admin sets a
- * standard user's one company and its categories, and sees a carried-over
+ * and standard user rows, a super_admin's standard user rows. A masterkey
+ * invites every role (Phase 3, Bug Report v5 item 02) and changes roles; a
+ * masterkey or a super admin sets a standard user's one company and its
+ * categories, and a super admin sees a carried-over
  * account's companies as held. Empty selections are warned, never refused.
  *
  * No account is created: the seed's users are changed and put back to their
@@ -135,12 +136,12 @@ test('the access column names the grants; a masterkey edits a super admin\'s com
   await expect(row).toContainText(fill(enUsers.accessMore, { count: SEED_APPROVER_GRANTS.length - 3 }));
   await expect(row).toContainText(enUsers.roles.super_admin);
 
-  // A standard user's row is named but not the masterkey's to edit (ruling R3).
+  // A standard user's row is named and the masterkey's to edit too (Phase 3, item 02).
   const entryRow = rowOf(page, ENTRY_EMAIL);
   // Its main company, and its central reporter grant stated apart (inc26-central-reporter-onboarding).
   await expect(entryRow.getByTestId('user-access-names')).toHaveText(sortedNames(subs, [SEED_ENTRY_MAIN], 'en').join(', '));
   await expect(entryRow.getByTestId('user-access-grant')).toContainText(sortedNames(subs, [SEED_ENTRY_GRANT], 'en')[0]!);
-  await expect(entryRow.getByRole('button', { name: fill(enUsers.actions.editAccessFor, { name: entry.fullName }) })).toHaveCount(0);
+  await expect(entryRow.getByRole('button', { name: fill(enUsers.actions.editAccessFor, { name: entry.fullName }) })).toBeVisible();
   await expect(entryRow).toContainText(enUsers.roles.standard_user);
 
   // An auditor row has no access button and reads the whole parent company.
@@ -181,11 +182,15 @@ test('the masterkey invites a super admin or an auditor; the picker counts, sele
 
   await page.getByRole('button', { name: enUsers.invite }).click();
   const dialog = page.getByRole('dialog');
-  // Nobody invites a masterkey, and a masterkey does not invite standard users (ruling R1, R3).
+  // A masterkey invites every role (Phase 3, item 02); the dialog starts on Super Admin.
+  await expect(dialog.getByRole('combobox', { name: enUsers.inviteDialog.role })).toHaveText(enUsers.roles.super_admin);
   await dialog.getByRole('combobox', { name: enUsers.inviteDialog.role }).click();
-  await expect(page.getByRole('option')).toHaveText([enUsers.roles.super_admin, enUsers.roles.auditor]);
+  await expect(page.getByRole('option')).toHaveText([
+    enUsers.roles.masterkey, enUsers.roles.super_admin, enUsers.roles.standard_user, enUsers.roles.auditor,
+  ]);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('option')).toHaveCount(0);
+  await expect(dialog.getByTestId('invite-standard-user-note')).toHaveCount(0);
 
   const count = dialog.getByTestId('subsidiary-picker-count');
   await expect(dialog.getByText(enUsers.picker.heading)).toBeVisible();
@@ -212,6 +217,10 @@ test('the masterkey invites a super admin or an auditor; the picker counts, sele
   await pickByFieldLabel(page, enUsers.inviteDialog.role, enUsers.roles.auditor);
   await expect(dialog.getByTestId('invite-role-access-note')).toHaveText(enUsers.roleAccessNote.auditor);
   await expect(dialog.getByTestId('subsidiary-picker')).toHaveCount(0);
+  // Masterkey: the whole-parent-company note, no picker.
+  await pickByFieldLabel(page, enUsers.inviteDialog.role, enUsers.roles.masterkey);
+  await expect(dialog.getByTestId('invite-role-access-note')).toHaveText(enUsers.roleAccessNote.masterkey);
+  await expect(dialog.getByTestId('subsidiary-picker')).toHaveCount(0);
   await pickByFieldLabel(page, enUsers.inviteDialog.role, enUsers.roles.super_admin);
   await expect(count).toHaveText(fill(enUsers.picker.selectedCount, { count: 1, total: subs.length }));
 
@@ -232,8 +241,10 @@ test('a role change to Super Admin opens the access editor; the account starts w
   const roleDialog = page.getByRole('dialog', { name: fill(enUsers.roleDialog.title, { name: viewer.fullName }) });
   await expect(roleDialog.getByText(enUsers.roleDialog.description)).toBeVisible();
   await roleDialog.getByRole('combobox', { name: enUsers.columns.role }).click();
-  // Never Masterkey (ruling R1).
-  await expect(page.getByRole('option')).toHaveText([enUsers.roles.super_admin, enUsers.roles.standard_user, enUsers.roles.auditor]);
+  // Every role, Masterkey included (Phase 3, item 02).
+  await expect(page.getByRole('option')).toHaveText([
+    enUsers.roles.masterkey, enUsers.roles.super_admin, enUsers.roles.standard_user, enUsers.roles.auditor,
+  ]);
   await page.getByRole('option', { name: enUsers.roles.super_admin, exact: true }).click();
   await roleDialog.getByRole('button', { name: enUsers.roleDialog.submit }).click();
 
@@ -250,7 +261,7 @@ test('a role change to Super Admin opens the access editor; the account starts w
   expect(after.access).toEqual([]);
 });
 
-test('a standard user made by the masterkey is assigned by the super admin: one company, its categories', async ({ page }) => {
+test('a standard user made by the masterkey: the masterkey\'s access editor opens; closed, the super admin assigns one company and its categories', async ({ page }) => {
   const viewer = await seedUser(VIEWER_EMAIL);
   const subs = await subsidiaries();
 
@@ -263,11 +274,15 @@ test('a standard user made by the masterkey is assigned by the super admin: one 
   await roleDialog.getByRole('combobox', { name: enUsers.columns.role }).click();
   await page.getByRole('option', { name: enUsers.roles.standard_user, exact: true }).click();
   await roleDialog.getByRole('button', { name: enUsers.roleDialog.submit }).click();
-  // Not the masterkey's to assign: the screen says whose it is, and opens nothing.
-  await expect(page.getByText(enUsers.roleChangedStandardUser)).toBeVisible();
-  await expect(page.getByRole('dialog', { name: fill(enUsers.accessDialog.title, { name: viewer.fullName }) })).toHaveCount(0);
+  // The masterkey's access editor opens at once, asking for one company and its categories (Phase 3, item 02).
+  const mkDialog = page.getByRole('dialog', { name: fill(enUsers.accessDialog.title, { name: viewer.fullName }) });
+  await expect(mkDialog).toBeVisible();
+  await expect(mkDialog.getByText(enUsers.accessDialog.standardUserDescription)).toBeVisible();
+  await expect(mkDialog.getByText(enUsers.picker.singleHeading)).toBeVisible();
+  await mkDialog.getByRole('button', { name: enUsers.accessDialog.cancel }).click();
+  await expect(mkDialog).toHaveCount(0);
   await expect(adminRow.getByTestId('user-access-none')).toHaveText(enUsers.noAccess);
-  await expect(adminRow.getByRole('button', { name: fill(enUsers.actions.editAccessFor, { name: viewer.fullName }) })).toHaveCount(0);
+  await expect(adminRow.getByRole('button', { name: fill(enUsers.actions.editAccessFor, { name: viewer.fullName }) })).toBeVisible();
 
   // The super admin lists it (a standard user with no grant) and assigns it.
   await switchUser(page, APPROVER_EMAIL);

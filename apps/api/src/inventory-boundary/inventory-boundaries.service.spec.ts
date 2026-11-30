@@ -210,13 +210,29 @@ describe('InventoryBoundariesService', () => {
       expect(db.tx.auditLog.create).not.toHaveBeenCalled();
     });
 
-    it('a version with a gap: boundary_incomplete, and nothing written', async () => {
+    it('a version with a gap (a named source still undecided): boundary_incomplete, and nothing written', async () => {
       db.tx.inventoryBoundarySubsidiary.findMany.mockResolvedValue([{
         boundaryId: ID, organisationId: 'org-1', subsidiaryId: SUB_ID, firstMonth: 1, lastMonth: 12, subsidiaryName: null, geographyCode: null,
         subsidiary: { legalName: 'Alpha Ltd', tradingName: null, geographyCode: 'GB' },
       }]);
+      db.tx.inventorySource.findMany.mockResolvedValue([{
+        id: 'src-1', boundaryId: ID, organisationId: 'org-1', subsidiaryId: SUB_ID, locationId: null, locationKey: '00000000-0000-0000-0000-000000000000',
+        name: 'Meter', scope: 1, mapping: 'mapped', category: 'Natural Gas', activityType: null, unsupportedReason: null,
+        applicability: 'undetermined', reason: 'Unclear', reportingPeriod: null, evidenceReportingPeriod: null,
+      }]);
       await expect(service.confirm(admin, ID)).rejects.toSatisfy((e) => errorCodeOf(e) === 'boundary_incomplete');
       expect(db.tx.inventoryBoundary.update).not.toHaveBeenCalled();
+    });
+
+    it('a version declaring a company by ticks alone confirms (Phase 3, item 17)', async () => {
+      db.tx.inventoryBoundarySubsidiary.findMany.mockResolvedValue([{
+        boundaryId: ID, organisationId: 'org-1', subsidiaryId: SUB_ID, firstMonth: 1, lastMonth: 12, subsidiaryName: null, geographyCode: null,
+        subsidiary: { legalName: 'Alpha Ltd', tradingName: null, geographyCode: 'GB' },
+      }]);
+      db.tx.inventoryBoundary.update.mockResolvedValue(header({ decision: 'confirmed', decidedBy: 'u', decidedAt: new Date(), frozenAt: new Date() }));
+      const outcome = await service.confirm(admin, ID).then(() => 'confirmed', (e: unknown) => errorCodeOf(e) ?? String(e));
+      expect(outcome).not.toBe('boundary_incomplete');
+      expect(db.tx.inventoryBoundary.update).toHaveBeenCalled();
     });
   });
 

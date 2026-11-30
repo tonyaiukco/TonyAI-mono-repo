@@ -1,3 +1,5 @@
+import { companyLogoInvalid } from '../subsidiaries/company-logo-file';
+import { companyAlreadyRegistered } from '../subsidiaries/company-names';
 import 'reflect-metadata';
 import {
   BadRequestException,
@@ -71,6 +73,7 @@ import {
   InviteRefusalsExhaustedError,
   RegistrationCodeInvalidError,
   InvitationClosedError,
+  LastMasterkeyError,
   OwnAccountError,
   SessionRevokedError,
   StandardUserSingleCompanyError,
@@ -173,6 +176,9 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   account_disabled: () => new AccountDisabledError(),
   session_revoked: () => new SessionRevokedError(),
   own_account_forbidden: () => new OwnAccountError('disable'),
+  last_masterkey: () => new LastMasterkeyError(),
+  company_already_registered: () => companyAlreadyRegistered('Ahlatcı Metal Rafineri A.Ş.'),
+  company_logo_invalid: () => companyLogoInvalid(),
   access_role_mismatch: () => new AccessRoleMismatchError(),
   standard_user_single_company: () => new StandardUserSingleCompanyError(),
   email_unavailable: () => new EmailUnavailableError(),

@@ -1,4 +1,4 @@
-import { BULK_UPLOAD_MAX_SIZE_BYTES, EVIDENCE_MAX_SIZE_BYTES, FUEL_UPLOAD_MAX_SIZE_BYTES } from '@tonyai/shared-types';
+import { BULK_UPLOAD_MAX_SIZE_BYTES, COMPANY_LOGO_MAX_BYTES, EVIDENCE_MAX_SIZE_BYTES, FUEL_UPLOAD_MAX_SIZE_BYTES } from '@tonyai/shared-types';
 
 // Busboy refuses fileSize, fieldSize and parts at equality. Sentinels make
 // the public ceilings inclusive; the services also enforce the file ceiling.
@@ -14,3 +14,10 @@ export const SHARED_EVIDENCE_MULTIPART_LIMITS = limits(EVIDENCE_MAX_SIZE_BYTES, 
  * a hundred bytes of JSON each.
  */
 export const FUEL_MULTIPART_LIMITS = limits(FUEL_UPLOAD_MAX_SIZE_BYTES, 4, 262_144);
+/**
+ * A company logo (Phase 3, item 08): the file alone. The transport takes twice
+ * the logo's ceiling so a file a little over it reaches the service and is
+ * refused in plain words (`company_logo_invalid`), not as multer's "File too
+ * large"; the service enforces the 1 MiB itself.
+ */
+export const LOGO_MULTIPART_LIMITS = limits(COMPANY_LOGO_MAX_BYTES * 2, 1, 1_024);

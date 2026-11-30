@@ -1,6 +1,8 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
+import enErrors from '../apps/web/messages/en/errors.json';
 import {
-  ADMIN_EMAIL, API_BASE, E2E_YEAR, SUB, bearer, createCommittedRecord, deleteRecordsAsService, getAccessToken, login,
+  ADMIN2_EMAIL, ADMIN_EMAIL, API_BASE, E2E_YEAR, SUB, bearer, createCommittedRecord, deleteRecordsAsService, getAccessToken, login,
+  seenSubmittedAt,
 } from './helpers';
 
 /**
@@ -9,7 +11,8 @@ import {
  * TonyAI Gas, company-level Natural Gas, quarterly; `review-queue.spec.ts` also
  * writes this lane's Q1, which is safe only because this file runs first
  * (alphabetical, one worker) and removes its records — they go in `afterAll`; the switch target is TonyAI Mfg. The admin enters
- * them and, as their approver (a masterkey decides its own records, `recordApprover`), takes them into review.
+ * them and, as their approver (every masterkey decides a masterkey's records, `recordApprover`), takes them into review.
+ * The two-masterkey race (Phase 3, item 04) has its own lane: TonyAI Mfg, Natural Gas, Q1, deleted in `finally`.
  */
 const YEAR = E2E_YEAR;
 const created: string[] = [];
@@ -200,4 +203,52 @@ test('a failed evidence restart shows the error, offers no stale Load more, and 
   await expect(sheet.getByText('sample-invoice.pdf')).toBeVisible();
   await expect(sheet.getByText(/Could not load the evidence for this record/)).toHaveCount(0);
   expect(calls).toEqual(['first', 'stale-cursor', 'first', 'first']);
+});
+
+test('two masterkeys approving one record at once: one approval stored, the other shown the refresh message (Phase 3, item 04)', async ({ page, request }) => {
+  const admin = await getAccessToken(request, ADMIN_EMAIL);
+  const id = await createCommittedRecord(request, admin, {
+    subsidiaryId: SUB.mfg,
+    category: 'Natural Gas',
+    periodValue: 'Q1',
+    reportingYear: YEAR,
+    activityValue: 1100,
+    activityUnit: 'm3',
+  });
+  try {
+    const mfgName = await legalName(request, SUB.mfg);
+    await login(page, ADMIN2_EMAIL);
+    await page.goto('/review');
+    const row = page.locator('table tbody tr').filter({ hasText: `Q1 ${YEAR}` }).filter({ hasText: mfgName }).filter({ hasText: 'Natural Gas' });
+    const started = page.waitForResponse((r) => r.url().endsWith(`/activity-records/${id}/review`));
+    await row.click();
+    expect((await started).status()).toBe(200);
+
+    // Hold the second masterkey's approval at the network, then release it in
+    // the same tick as the first masterkey's: both reach the API together.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await page.route((url) => url.pathname.endsWith(`/activity-records/${id}/approve`), async (route) => {
+      await gate;
+      await route.continue();
+    });
+    const onScreen = page.waitForResponse((r) => r.url().endsWith(`/activity-records/${id}/approve`));
+    await page.getByRole('button', { name: 'Approve', exact: true }).click();
+    const seen = await seenSubmittedAt(request, admin, id);
+    const first = request.post(`${API_BASE}/activity-records/${id}/approve`, { headers: bearer(admin), data: { seenSubmittedAt: seen } });
+    release();
+    const [byApi, byScreen] = await Promise.all([first, onScreen]);
+
+    // Exactly one approval is stored, whichever arrived first.
+    expect([byApi.status(), byScreen.status()].sort()).toEqual([200, 409]);
+    const loser = byApi.status() === 409 ? byApi : byScreen;
+    expect((await loser.json()).code).toBe('record_changed');
+    if (byScreen.status() === 409) {
+      await expect(page.getByText(enErrors.codes.record_changed)).toBeVisible();
+    }
+    const stored = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(admin) })).json();
+    expect(stored.status).toBe('approved');
+  } finally {
+    await deleteRecordsAsService(request, [id]);
+  }
 });

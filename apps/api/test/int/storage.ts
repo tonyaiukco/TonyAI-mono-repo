@@ -42,6 +42,7 @@ export function tenantPrefixes(tenant: Pick<Tenant, 'subsidiaryId' | 'organisati
     evidence: `${tenant.subsidiaryId}/`,
     'import-sources': `${tenant.organisationId}/`,
     'report-artifacts': `${tenant.organisationId}/`,
+    'company-logos': `${tenant.organisationId}/`,
   };
 }
 

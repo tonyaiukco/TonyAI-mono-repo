@@ -17,14 +17,14 @@ const SERVER: Record<string, (n: number) => string> = {
     `This subsidiary is declared in ${n} confirmed or captured inventory boundary version(s), which record the inventory a report was issued from and never change, so a subsidiary declared in one stays. Set its status to "inactive" to retire it instead.`,
   reviewRecords: (n) => `${n} record(s) awaiting review`,
   openRecords: (n) => `${n} draft or returned record(s)`,
-  locationsHoldingForeignRecords: (n) => `${n} facility(ies) holding a record that belongs to another subsidiary`,
+  locationsHoldingForeignRecords: (n) => `${n} location(s) holding a record that belongs to another subsidiary`,
   periodLocks: (n) => `${n} closed reporting period(s)`,
   targets: (n) => `${n} reduction target(s)`,
   denominators: (n) => `${n} intensity denominator(s)`,
   openBoundaryVersions: (n) => `${n} open inventory boundary version(s) declaring it`,
   // inc26-group-tree (RD9): a child node and any facility block.
-  children: (n) => `${n} child company node(s)`,
-  locations: (n) => `${n} facility(ies)`,
+  children: (n) => `${n} company(ies) beneath it`,
+  locations: (n) => `${n} location(s)`,
   // inc26-central-reporter-onboarding: shown to an organisation-wide reader only.
   reportedRecords: (n) => `${n} record(s) of other companies naming it as their reporting company`,
   centralReporters: (n) => `${n} central reporter(s) whose main company it is`,
@@ -68,9 +68,9 @@ describe('deletableNote', () => {
 
 describe('locationCountLine', () => {
   it('counts the locations beside the name', () => {
-    expect(locationCountLine('Acme', 1, en)).toBe('Acme · 1 facility');
-    expect(locationCountLine('Acme', 2, en)).toBe('Acme · 2 facilities');
-    expect(locationCountLine('Acme', 1500, tr)).toBe('Acme · 1.500 tesis');
+    expect(locationCountLine('Acme', 1, en)).toBe('Acme · 1 location');
+    expect(locationCountLine('Acme', 2, en)).toBe('Acme · 2 locations');
+    expect(locationCountLine('Acme', 1500, tr)).toBe('Acme · 1.500 konum');
   });
 });
 

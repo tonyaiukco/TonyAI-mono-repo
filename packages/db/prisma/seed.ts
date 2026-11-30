@@ -460,6 +460,20 @@ async function ensureReportArtifactsBucket(): Promise<void> {
 }
 
 /**
+ * Create the private `company-logos` bucket if it does not already exist
+ * (Phase 3, Bug Report v5 item 08). Declared in `supabase/config.toml` too.
+ */
+async function ensureCompanyLogosBucket(): Promise<void> {
+  const { error } = await admin.storage.createBucket('company-logos', {
+    public: false,
+    // Bytes: 1 MiB, as config.toml and `LOGO_MAX_BYTES`.
+    fileSizeLimit: 1024 * 1024,
+    allowedMimeTypes: ['image/png', 'image/jpeg'],
+  });
+  if (error && !/exist/i.test(error.message)) throw error;
+}
+
+/**
  * Attach one placeholder evidence file to a record, idempotently. A file
  * belongs to the record's subsidiary and reaches the record through a link
  * (WP8 PR7); the seed gives each record its own file. The object key keeps
@@ -777,6 +791,9 @@ async function main() {
 
   console.log('Seeding auth users + profiles...');
   const adminId = await ensureAuthUser('admin@tonyai.local', SEED_PASSWORD, 'Tony Admin');
+  // A second masterkey (Phase 3, Bug Report v5 item 04): any masterkey decides
+  // another masterkey's record, so the two-masterkey scenarios need two.
+  const admin2Id = await ensureAuthUser('admin2@tonyai.local', SEED_PASSWORD, 'Mira Masterkey');
   const entryId = await ensureAuthUser('entry@tonyai.local', SEED_PASSWORD, 'Eda Entry');
   const reviewId = await ensureAuthUser('review@tonyai.local', SEED_PASSWORD, 'Cem Consultant');
   // The company-scoped super_admin of INC-2.6 §1 (inc26-roles-approval-chain):
@@ -794,6 +811,11 @@ async function main() {
     where: { id: adminId },
     update: { role: UserRole.masterkey, organisationId: ORG_ID },
     create: { id: adminId, email: 'admin@tonyai.local', fullName: 'Tony Admin', role: UserRole.masterkey, organisationId: ORG_ID },
+  });
+  await prisma.profile.upsert({
+    where: { id: admin2Id },
+    update: { role: UserRole.masterkey, organisationId: ORG_ID },
+    create: { id: admin2Id, email: 'admin2@tonyai.local', fullName: 'Mira Masterkey', role: UserRole.masterkey, organisationId: ORG_ID },
   });
 
   // The seed's carried-over standard user: two companies, every category, the
@@ -898,6 +920,7 @@ async function main() {
   await ensureEvidenceBucket();
   await ensureImportSourcesBucket();
   await ensureReportArtifactsBucket();
+  await ensureCompanyLogosBucket();
   let activityCount = 0;
   let evidenceCount = 0;
 
@@ -1273,7 +1296,8 @@ const LOCATION_ACTIVITY = [
 
   console.log('\nSeed complete.');
   const passwordLabel = process.env.TONYAI_TEST_PASSWORD === undefined ? SEED_PASSWORD : '<configured test password>';
-  console.log(`  masterkey     -> admin@tonyai.local / ${passwordLabel} (sees all 5 subsidiaries; decides super_admin records, its own, and the fallback)`);
+  console.log(`  masterkey     -> admin@tonyai.local / ${passwordLabel} (sees all 5 subsidiaries; decides super_admin records, every masterkey's, and the fallback)`);
+  console.log(`  masterkey     -> admin2@tonyai.local / ${passwordLabel} (the second masterkey; decides the same records as admin@)`);
   console.log(`  super_admin   -> approver@tonyai.local / ${passwordLabel} (granted 4 subsidiaries, not TonyAI Trading; decides standard users' records there)`);
   console.log(`  standard_user -> entry@tonyai.local / ${passwordLabel} (main company TonyAI Energy; central reporter for TonyAI Logistics; every category)`);
   console.log(`  auditor       -> review@tonyai.local / ${passwordLabel} (org-wide read only)`);

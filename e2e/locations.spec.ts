@@ -33,7 +33,7 @@ test.afterAll(async ({ playwright }) => {
 async function makeSubsidiary(request: import('@playwright/test').APIRequestContext, token: string, name: string) {
   const res = await request.post(`${API_BASE}/subsidiaries`, {
     headers: bearer(token),
-    data: { legalName: name, geographyCode: 'TR', reportingStatus: 'active' },
+    data: { legalName: name, tradingName: name, sector: 'E2E', geographyCode: 'TR', reportingStatus: 'active' },
   });
   expect(res.status()).toBe(201);
   return res.json();
@@ -45,7 +45,7 @@ test('a location with records cannot be deleted, and says how many', async ({ re
   try {
     const loc = await (await request.post(`${API_BASE}/locations`, {
       headers: bearer(token),
-      data: { subsidiaryId: sub.id, name: 'E2E Guarded Site', geographyCode: 'UK' },
+      data: { subsidiaryId: sub.id, name: 'E2E Guarded Site', geographyCode: 'UK', locationType: 'office' },
     })).json();
 
     // Before any record: deletable.
@@ -54,7 +54,7 @@ test('a location with records cannot be deleted, and says how many', async ({ re
 
     const loc2 = await (await request.post(`${API_BASE}/locations`, {
       headers: bearer(token),
-      data: { subsidiaryId: sub.id, name: 'E2E Guarded Site 2', geographyCode: 'UK' },
+      data: { subsidiaryId: sub.id, name: 'E2E Guarded Site 2', geographyCode: 'UK', locationType: 'office' },
     })).json();
     const rec = await (await request.post(`${API_BASE}/activity-records`, {
       headers: bearer(token),
@@ -157,7 +157,7 @@ test('a company with record-free facilities is not deleted: each facility goes f
   for (const name of ['E2E Facility A', 'E2E Facility B']) {
     made.push(await (await request.post(`${API_BASE}/locations`, {
       headers: bearer(token),
-      data: { subsidiaryId: sub.id, name, geographyCode: 'TR' },
+      data: { subsidiaryId: sub.id, name, geographyCode: 'TR', locationType: 'office' },
     })).json());
   }
 
@@ -192,7 +192,7 @@ test('a facility holding a record blocks through the record and as a facility', 
   const sub = await makeSubsidiary(request, token, 'E2E Test Co Loc With Records');
   const loc = await (await request.post(`${API_BASE}/locations`, {
     headers: bearer(token),
-    data: { subsidiaryId: sub.id, name: 'E2E Held Site', geographyCode: 'UK' },
+    data: { subsidiaryId: sub.id, name: 'E2E Held Site', geographyCode: 'UK', locationType: 'office' },
   })).json();
   await request.post(`${API_BASE}/activity-records`, {
     headers: bearer(token),
@@ -225,7 +225,7 @@ test('a disposable subsidiary can still be emptied and deleted', async ({ reques
 
   const loc = await (await request.post(`${API_BASE}/locations`, {
     headers: bearer(token),
-    data: { subsidiaryId: sub.id, name: 'E2E Disposable Site', geographyCode: 'UK' },
+    data: { subsidiaryId: sub.id, name: 'E2E Disposable Site', geographyCode: 'UK', locationType: 'office' },
   })).json();
   const draft = await (await request.post(`${API_BASE}/activity-records`, {
     headers: bearer(token),
@@ -257,7 +257,7 @@ test('locationName is a read-time field and never enters the audit trail', async
   const sub = await makeSubsidiary(request, token, 'E2E Test Co Audit Guard');
   const loc = await (await request.post(`${API_BASE}/locations`, {
     headers: bearer(token),
-    data: { subsidiaryId: sub.id, name: 'E2E Audited Site', geographyCode: 'UK' },
+    data: { subsidiaryId: sub.id, name: 'E2E Audited Site', geographyCode: 'UK', locationType: 'office' },
   })).json();
 
   const created = await (await request.post(`${API_BASE}/activity-records`, {
@@ -293,7 +293,7 @@ test('a standard user may not write locations', async ({ page, request }) => {
 
   const refused = await request.post(`${API_BASE}/locations`, {
     headers: bearer(entry),
-    data: { subsidiaryId: sub.id, name: 'E2E Nope', geographyCode: 'TR' },
+    data: { subsidiaryId: sub.id, name: 'E2E Nope', geographyCode: 'TR', locationType: 'office' },
   });
   expect(refused.status()).toBe(403);
 
@@ -301,7 +301,7 @@ test('a standard user may not write locations', async ({ page, request }) => {
   await login(page, ENTRY_EMAIL);
   await page.goto('/subsidiaries');
   await page.getByRole('button', { name: 'Manage facilities' }).first().click();
-  await expect(page.getByRole('button', { name: /^Add facility$/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^\+ Add location$/ })).toHaveCount(0);
 
   // No switchUser: the drawer overlay covers Sign out, and cleanup goes through
   // the API context, which carries its own admin token.
@@ -313,7 +313,7 @@ test('changing a location geography is confirmed, not silent', async ({ page, re
   const sub = await makeSubsidiary(request, token, 'E2E Test Co Geo Warn');
   const loc = await (await request.post(`${API_BASE}/locations`, {
     headers: bearer(token),
-    data: { subsidiaryId: sub.id, name: 'E2E Warn Site', geographyCode: 'TR' },
+    data: { subsidiaryId: sub.id, name: 'E2E Warn Site', geographyCode: 'TR', locationType: 'office' },
   })).json();
   try {
     await login(page, ADMIN_EMAIL);
@@ -323,7 +323,7 @@ test('changing a location geography is confirmed, not silent', async ({ page, re
     await page.getByRole('button', { name: 'Edit' }).first().click();
 
     await pickByFieldLabel(page, 'Geography *', 'United Kingdom (UK)');
-    await page.getByRole('button', { name: /Save facility|Update facility|Save/ }).first().click();
+    await page.getByRole('button', { name: /Save location|Save/ }).first().click();
 
     const alert = page.locator('[role="alertdialog"][data-state="open"]');
     await expect(alert.getByText(/Change geography from TR to UK\?/)).toBeVisible();

@@ -49,7 +49,7 @@ describe('createDefaultSubsidiary (UAT round 2, K1)', () => {
         tradingName: 'Örnek',
         sector: 'Food',
         geographyCode: 'TR',
-        reportingStatus: 'pending',
+        reportingStatus: 'active',
         includedScopes: [1, 2],
         trackingGranularity: 'subsidiary',
         // inc26-group-tree: the root — a controlled holding with no parent.
@@ -94,7 +94,7 @@ describe('createDefaultSubsidiary (UAT round 2, K1)', () => {
         geographyCode: 'TR',
         includedScopes: [1, 2],
         trackingGranularity: 'subsidiary',
-        reportingStatus: 'pending',
+        reportingStatus: 'active',
         nodeType: 'holding',
         control: 'controlled',
       },

@@ -1,6 +1,6 @@
 {
   "title": "Inventory boundary",
-  "subtitle": "The subsidiaries, facilities, categories and named sources a year's inventory covers",
+  "subtitle": "The subsidiaries, locations, categories and named sources a year's inventory covers",
   "readOnly": "Only a Masterkey can declare, confirm or delete a boundary. You can view it.",
   "grantedView": "You see only the subsidiaries you have access to; any other subsidiary this version declares is not shown.",
   "openExists": "Version {version} is open. Edit it, or delete it, before you start another.",
@@ -56,7 +56,7 @@
     "column": {
       "name": "Subsidiary",
       "months": "Months",
-      "sites": "Facilities",
+      "sites": "Locations",
       "sources": "Sources",
       "gaps": "Gaps",
       "actions": "Actions"
@@ -110,26 +110,26 @@
   },
   "editor": {
     "title": "{name} — version {version}",
-    "description": "The months, facilities, categories and named sources this subsidiary's inventory covers.",
+    "description": "The months, locations, categories and named sources this subsidiary's inventory covers.",
     "readOnly": "This declaration is read-only.",
     "company": "Whole subsidiary",
     "choose": "Choose…",
     "months": "Months in the inventory",
     "firstMonth": "First month",
     "lastMonth": "Last month",
-    "sites": "Facilities",
-    "sitesHint": "A declared facility is an entity of the inventory. Removing one removes its decisions and sources.",
-    "noLocations": "This subsidiary has no facilities.",
-    "noSitesDeclared": "No facility is declared.",
+    "sites": "Locations",
+    "sitesHint": "A declared location is an entity of the inventory. Removing one removes its decisions and sources.",
+    "noLocations": "This subsidiary has no locations.",
+    "noSitesDeclared": "No location is declared.",
     "siteFirstMonth": "First month at {site}",
     "siteLastMonth": "Last month at {site}",
     "categories": "Categories",
-    "categoriesHint": "For each category, choose whether it is attributed to the whole subsidiary or to its facilities and how often it is reported, then decide for each entity whether it is included.",
+    "categoriesHint": "For each category, choose whether it is attributed to the whole subsidiary or to its locations and how often it is reported, then decide for each entity whether it is included.",
     "level": "{category}: attributed to",
     "levelNone": "Not decided",
     "levels": {
       "company": "The whole subsidiary",
-      "sites": "Its facilities"
+      "sites": "Its locations"
     },
     "cadence": "{category}: reported",
     "notSelected": "not used by this attribution",
@@ -174,9 +174,9 @@
     "close": "Close",
     "issues": {
       "monthsOrder": "The last month comes before the first.",
-      "siteMonthsOrder": "The facility's last month comes before its first.",
-      "siteOutsideMonths": "A facility's months must lie within the subsidiary's.",
-      "siteNotDeclared": "This facility is not declared.",
+      "siteMonthsOrder": "The location's last month comes before its first.",
+      "siteOutsideMonths": "A location's months must lie within the subsidiary's.",
+      "siteNotDeclared": "This location is not declared.",
       "textRequired": "Required.",
       "textTooLong": "At most {max} characters.",
       "textInvalid": "Contains a character that is not allowed.",
@@ -188,5 +188,23 @@
       "policyRequired": "An included {category} source needs {category}'s attribution above.",
       "duplicateIncluded": "Another included source has the same entity, category and activity type."
     }
+  },
+  "table": {
+    "company": "Company",
+    "all": "All",
+    "allRow": "Tick every category of {name}",
+    "allColumn": "Tick {category} for every company",
+    "cell": "{category} for {name}",
+    "notOffered": "Not calculable in this company's geography",
+    "none": "No category can be calculated for {year} in these companies' geographies yet.",
+    "noCompanies": "No company holds records yet.",
+    "save": "Save",
+    "saved": "Inventory boundary saved",
+    "summary": "{entities} entities, {categories} categories selected.",
+    "noData": "No data will be entered for these entities: {names}",
+    "readOnly": "Only a Masterkey, or a Super Admin of this company while the year's boundary is open, changes it here.",
+    "newVersion": "The {year} boundary is confirmed; saving a change opens a new version of it.",
+    "title": "Inventory boundary {year}",
+    "loadFailed": "The inventory boundary could not be read. Reload the page to try again."
   }
 }

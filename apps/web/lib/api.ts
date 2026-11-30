@@ -108,6 +108,7 @@ import type {
   RejectInput,
   VoidInput,
   SubsidiaryDTO,
+  SubsidiaryLogoUrlDTO,
   SubsidiarySummaryDTO,
   UpdateActivityRecordInput,
   UpdateDenominatorInput,
@@ -631,6 +632,25 @@ export const api = {
     apiFetch<{ id: string; deleted: true }>(`/subsidiaries/${id}`, {
       method: "DELETE",
     }),
+  // --- A company's logo (Phase 3, Bug Report v5 item 08) ---
+  /** A short-lived signed URL of the logo, or `{ url: null }` when it has none. */
+  getSubsidiaryLogo: (id: string) =>
+    apiFetch<SubsidiaryLogoUrlDTO>(`/subsidiaries/${encodeURIComponent(id)}/logo`),
+  /** Set or replace the logo: a PNG or JPEG of at most 1 MB. Multipart, so the
+   *  browser sets the boundary; same auth and error shape as `apiFetch`. */
+  uploadSubsidiaryLogo: async (id: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch(`${BASE_URL}/subsidiaries/${encodeURIComponent(id)}/logo`, {
+      method: "PUT",
+      headers: await authHeaders(),
+      body: form,
+    });
+    if (!res.ok) throw await apiError(res);
+    return (await res.json()) as SubsidiaryLogoUrlDTO;
+  },
+  deleteSubsidiaryLogo: (id: string) =>
+    apiFetch<void>(`/subsidiaries/${encodeURIComponent(id)}/logo`, { method: "DELETE" }),
   // --- A company's network gas composition (calc-engine-v2-1-conformance) ---
   listNetworkGasCompositions: (subsidiaryId: string) =>
     apiFetch<NetworkGasCompositionsDTO>(`/subsidiaries/${encodeURIComponent(subsidiaryId)}/network-gas-compositions`),

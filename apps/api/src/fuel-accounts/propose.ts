@@ -1,22 +1,17 @@
+import { foldCompanyName } from '@tonyai/shared-types';
+
 /**
  * The tool's proposal for an account first seen (inc28-fuel-bulk C4,
  * fuel-account-mapping "The tool proposes a company and a person confirms
  * it"): a company is proposed only when exactly one candidate's name, compared
- * without regard to case or Turkish characters, equals the account's name,
+ * after `foldCompanyName` (case, Turkish characters, spaces, punctuation and
+ * company-type forms), equals the account's name,
  * contains it, or is contained in it. Anything else proposes nothing. A
  * proposal changes nothing until a person confirms it.
  */
 
-/** Case, Turkish characters and runs of spaces folded away: `ENERYA  KONYA` and `Enerya Konya` read alike. */
-export function foldCompanyName(name: string): string {
-  return name
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/ı/g, 'i')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+/** The shared company-name fold (case, Turkish letters, spaces, punctuation, company types). */
+export { foldCompanyName };
 
 export interface ProposalCandidate {
   id: string;

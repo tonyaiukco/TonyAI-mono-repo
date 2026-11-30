@@ -20,7 +20,7 @@ const render = (locale: 'en' | 'tr', props: Props) =>
   })).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 
 const PILOT: FactorCoverageDTO = {
-  entries: [2024, 2025, 2026].map((reportingYear) => ({ geographyCode: 'TR', reportingYear, statuses: ['authoritative'] })),
+  entries: [2024, 2025, 2026].map((reportingYear) => ({ geographyCode: 'TR', reportingYear, statuses: ['authoritative'], categories: [] })),
 };
 
 describe('FactorCoverageLegend (BUG-R2-09)', () => {
@@ -48,7 +48,7 @@ describe('FactorCoverageLegend (BUG-R2-09)', () => {
     ['tr', 'Birleşik Krallık (UK) 2026 (yer tutucu — resmi değil)', '2026 yılında Birleşik Krallık (UK) için kullanılan faktörler yer tutucudur ve resmi değildir.'],
   ] as const)('%s labels placeholder-only coverage and the record standing on it', (locale, range, selected) => {
     const coverage: FactorCoverageDTO = {
-      entries: [...PILOT.entries, { geographyCode: 'UK', reportingYear: 2026, statuses: ['placeholder'] }],
+      entries: [...PILOT.entries, { geographyCode: 'UK', reportingYear: 2026, statuses: ['placeholder'], categories: [] }],
     };
     const html = render(locale, { coverage, geography: 'UK', year: 2026 });
     expect(html).toContain(range);

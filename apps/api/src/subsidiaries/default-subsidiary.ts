@@ -9,7 +9,8 @@ import type { AuditService } from '../audit/audit.service';
  * before any facility exists.
  */
 export const DEFAULT_SUBSIDIARY_SETTINGS = Object.freeze({
-  reportingStatus: SubsidiaryStatus.pending,
+  // Phase 3 (Bug Report v5 item 08): a new company is active.
+  reportingStatus: SubsidiaryStatus.active,
   includedScopes: Object.freeze([1, 2]) as readonly number[],
   trackingGranularity: TrackingGranularity.subsidiary,
   // The root of the organisation's tree (inc26-group-tree): a controlled

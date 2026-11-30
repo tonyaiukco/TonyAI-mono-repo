@@ -6,6 +6,7 @@ const entry = (geographyCode: string, reportingYear: number, ...statuses: Factor
   geographyCode,
   reportingYear,
   statuses,
+  categories: [],
 });
 const of = (...entries: FactorCoverageEntry[]): FactorCoverageDTO => ({ entries });
 

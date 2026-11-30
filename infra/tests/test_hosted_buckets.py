@@ -15,6 +15,7 @@ EXPECTED = {
     'evidence': (10485760, ['application/pdf', 'image/jpeg', 'image/png', ops.XLSX, 'text/csv']),
     'import-sources': (2097152, ['text/csv', ops.XLSX]),
     'report-artifacts': (20971520, ['application/pdf']),
+    'company-logos': (1048576, ['image/png', 'image/jpeg']),
 }
 BASE = 'https://abcdefghijklmnopqrst.supabase.co/storage/v1'
 
@@ -39,7 +40,7 @@ class HostedBucketTests(unittest.TestCase):
             ops.provision_buckets(BASE, 'synthetic')
         return writes
 
-    def test_all_three_contracts_on_create_update_and_upgrade(self):
+    def test_every_contract_on_create_update_and_upgrade(self):
         self.assertEqual(ops.BUCKETS, EXPECTED)
         for existing in ([], list(EXPECTED), ['evidence', 'import-sources']):
             writes = self.reconcile(existing)

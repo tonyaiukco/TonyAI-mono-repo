@@ -1,3 +1,4 @@
+import enSubsidiaries from '../apps/web/messages/en/subsidiaries.json';
 import { test, expect } from '@playwright/test';
 import {
   login,
@@ -97,22 +98,24 @@ test.describe('Milestone-1 slice', () => {
     await page.getByRole('button', { name: 'Add Subsidiary' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('Add subsidiary')).toBeVisible();
-    // First text input in the dialog is "Legal name *".
-    await dialog.getByRole('textbox').first().fill(uniqueName);
-    // Round-1 SUB-3: the form asks for at least one operational location, and
-    // refuses without one.
+    // Phase 3 (items 08 and 09): legal name, short name and sector; a company needs no location.
+    await dialog.locator('#register-company-legal-name').fill(uniqueName);
     await dialog.getByRole('button', { name: 'Create' }).click();
-    await expect(page.getByText('Add at least one operational facility')).toBeVisible();
-    await dialog.getByLabel('Facility name').fill('E2E Smoke Site');
-    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByText(enSubsidiaries.form.tradingNameMissing)).toBeVisible();
+    await dialog.locator('#register-company-short-name').fill(`Smoke ${uniqueName.slice(-6)}`);
+    await dialog.getByRole('combobox', { name: enSubsidiaries.form.sector }).click();
+    await page.getByRole('option').first().click();
     await dialog.getByRole('button', { name: 'Create' }).click();
 
-    // Creating lands on the new subsidiary's own page, with the location it was
-    // created with already there — one transaction, not a follow-up write.
+    // Creating lands on the new subsidiary's own page; its first location is added there.
     await expect(page).toHaveURL(/\/subsidiaries\/[0-9a-f-]{36}$/);
     const createdId = page.url().split('/').pop() as string;
     await expect(page.getByRole('heading', { name: uniqueName })).toBeVisible();
-    await expect(page.getByText('E2E Smoke Site')).toBeVisible();
+    await page.getByLabel(enSubsidiaries.locations.name, { exact: true }).fill('E2E Smoke Site');
+    await page.getByRole('combobox', { name: enSubsidiaries.locations.type }).click();
+    await page.getByRole('option', { name: enSubsidiaries.locations.types.office, exact: true }).click();
+    await page.getByRole('button', { name: enSubsidiaries.locations.add }).click();
+    await expect(page.getByTestId('location-row').filter({ hasText: 'E2E Smoke Site' })).toBeVisible();
 
     // Back on the register the new row is there and the count grows by one.
     await page.goto('/subsidiaries');

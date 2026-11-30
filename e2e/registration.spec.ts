@@ -169,7 +169,7 @@ test.describe('self-service registration', () => {
     await row.getByRole('button', { name: 'Manage facilities' }).click();
     const nameField = page.getByRole('dialog').locator('div.space-y-2', { has: page.getByText('Name *', { exact: true }) });
     await nameField.getByRole('textbox').fill('E2E Registered Plant');
-    await page.getByRole('button', { name: 'Add facility', exact: true }).click();
+    await page.getByRole('button', { name: '+ Add location', exact: true }).click();
     await expect(page.getByRole('dialog').getByText('E2E Registered Plant')).toBeVisible();
     await page.keyboard.press('Escape');
 

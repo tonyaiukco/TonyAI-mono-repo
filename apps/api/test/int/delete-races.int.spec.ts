@@ -96,7 +96,7 @@ describe('a facility added while its company is being deleted', () => {
     const hold = holdBefore(runtime, 'Subsidiary', 'delete');
     const deleting = services(hold.client).subsidiaries.remove(admin, subsidiaryId);
     await hold.reached();
-    const adding = services(other).locations.create(admin, { subsidiaryId, name: 'Int late site', geographyCode: 'UK' });
+    const adding = services(other).locations.create(admin, { subsidiaryId, name: 'Int late site', geographyCode: 'UK', locationType: 'office' });
     adding.catch(() => undefined);
     hold.release();
 

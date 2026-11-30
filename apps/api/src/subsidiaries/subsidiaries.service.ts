@@ -1,3 +1,4 @@
+import { assertCompanyNamesUnregistered } from './company-names';
 import {
   BadRequestException,
   ConflictException,
@@ -11,10 +12,9 @@ import {
   type ActivityRecordStatus,
   type Subsidiary,
 } from '@tonyai/db';
-import { PENDING_REVIEW_STATUSES, admitsChild, can, mayBeAssociate } from '@tonyai/shared-types';
+import { PENDING_REVIEW_STATUSES, admitsChild, can } from '@tonyai/shared-types';
 import type {
   BoundaryExclusionDTO,
-  ControlChangeBlockerKind,
   ControlKind,
   NodeType,
   SubsidiaryBlockerCount,
@@ -27,7 +27,6 @@ import { AccessAdminService, lockAndReadActor } from '../auth/access-admin.servi
 import { CalculationsService } from '../calculations/calculations.service';
 import { assertPricedGeography } from '../common/priced-geography';
 import {
-  controlChangeBlocked,
   nodeMoveBlocked,
   nodePlacementInvalid,
   nodeTypeFixed,
@@ -258,17 +257,16 @@ export class SubsidiariesService {
       this.assertHasLocations(dto.locations?.length ?? 0);
     }
     const placement = await this.resolvePlacement(tx, user, dto);
-    const control: ControlKind = dto.control ?? 'controlled';
-    if (control === 'associate' && !mayBeAssociate(placement.nodeType)) {
-      throw nodePlacementInvalid('Only a company or a child company can be an associate; every other node is controlled.');
-    }
+    // Every company created from now on is controlled (Phase 3, item 08): the
+    // DTO accepts `controlled` alone.
+    const control: ControlKind = 'controlled';
     // A sector group is a label: it holds no facility and takes its parent's
     // geography unchecked, since nothing is ever priced for it (D10). Every
     // other node takes only a geography the factor library prices.
     let geographyCode = dto.geographyCode;
     if (placement.nodeType === 'sector_group') {
       if ((dto.locations?.length ?? 0) > 0) {
-        throw nodePlacementInvalid('A sector group holds no facility: add the facility to a company beneath it.');
+        throw nodePlacementInvalid('A sector group holds no location: add the location to a company beneath it.');
       }
       // Sent or not, its parent's (owner review of WP7, P2: a form whose
       // coverage read failed sends none).
@@ -287,6 +285,12 @@ export class SubsidiariesService {
     // demoted while this request waited creates nothing (owner's third review
     // of WP7, P2).
     else await lockAndReadActor(tx, user, user.organisationId as string, 'company.write');
+    // One name, one company (Phase 3, item 06): under the lock just taken.
+    if (placement.nodeType !== 'sector_group') {
+      await assertCompanyNamesUnregistered(
+        tx, user.organisationId as string, [dto.legalName, dto.tradingName], (sid) => SubsidiariesService.readable(user).has(sid),
+      );
+    }
     let created: Subsidiary;
     try {
       created = await tx.subsidiary.create({
@@ -301,14 +305,13 @@ export class SubsidiariesService {
           designatedPerson: dto.designatedPerson ?? null,
           contactEmail: dto.contactEmail ?? null,
           contactPhone: dto.contactPhone ?? null,
-          reportingStatus: (dto.reportingStatus ?? 'pending') as SubsidiaryStatus,
+          reportingStatus: (dto.reportingStatus ?? 'active') as SubsidiaryStatus,
           includedScopes: dto.includedScopes ?? [1, 2],
           trackingGranularity: (dto.trackingGranularity ??
             'subsidiary') as TrackingGranularity,
           parentId: placement.parentId,
           nodeType: placement.nodeType,
           control,
-          sharePercent: dto.sharePercent ?? null,
           naceCode: dto.naceCode ?? null,
           createdByRole: user.role,
         },
@@ -431,7 +434,6 @@ export class SubsidiariesService {
       await this.assertGranularityIsUsable(id, dto.trackingGranularity);
       data.trackingGranularity = dto.trackingGranularity as TrackingGranularity;
     }
-    if (dto.sharePercent !== undefined) data.sharePercent = dto.sharePercent;
     if (dto.naceCode !== undefined) data.naceCode = dto.naceCode;
     // In a transaction like create and delete. It was not, which left this
     // class half-atomic — a crash between the row write and the audit insert
@@ -493,7 +495,15 @@ export class SubsidiariesService {
         const newParent = await tx.subsidiary.findUnique({ where: { id: dto.parentId }, select: { geographyCode: true } });
         if (newParent) data.geographyCode = newParent.geographyCode;
       }
-      if (controlChanges && dto.control === 'associate') await this.assertMayBecomeAssociate(tx, current);
+      // A changed name must not be another company's (Phase 3, item 06); an
+      // unchanged one is never re-checked, so a stored duplicate stays editable.
+      if (current.nodeType !== 'sector_group') {
+        const renamed = [
+          dto.legalName !== undefined && dto.legalName !== current.legalName ? dto.legalName : null,
+          dto.tradingName !== undefined && dto.tradingName !== current.tradingName ? dto.tradingName : null,
+        ];
+        await assertCompanyNamesUnregistered(tx, organisationId, renamed, (sid) => SubsidiariesService.readable(user).has(sid), id);
+      }
       let row: Subsidiary;
       try {
         row = await tx.subsidiary.update({ where: { id }, data });
@@ -556,50 +566,6 @@ export class SubsidiariesService {
       )
       SELECT EXISTS (SELECT 1 FROM activity_records r WHERE r.subsidiary_id IN (SELECT id FROM down)) AS records`;
     if (records) throw nodeMoveBlocked();
-  }
-
-  /**
-   * Ticking associate (RD3): a company or child company only, and refused
-   * while it — or a facility of it — holds a record in any status, an account
-   * is assigned to it, it has a child node, or the newest inventory-boundary
-   * version of any reporting year declares it. The refusal names each kind;
-   * nothing is withdrawn or hidden silently. TA018 backs the first three.
-   */
-  private async assertMayBecomeAssociate(tx: Prisma.TransactionClient, node: Subsidiary): Promise<void> {
-    if (!mayBeAssociate(node.nodeType)) {
-      throw nodePlacementInvalid('Only a company or a child company can be an associate; every other node is controlled.');
-    }
-    const [records, assignments, children, declarations] = await Promise.all([
-      tx.activityRecord.count({ where: { subsidiaryId: node.id } }),
-      tx.userSubsidiaryAccess.count({ where: { subsidiaryId: node.id } }),
-      tx.subsidiary.count({ where: { parentId: node.id } }),
-      tx.inventoryBoundarySubsidiary.findMany({
-        where: { subsidiaryId: node.id },
-        select: { boundary: { select: { reportingYear: true, version: true } } },
-      }),
-    ]);
-    // A year's current boundary: its newest version (TA018 holds the same
-    // rule). An older version that declares it never becomes current again:
-    // deleting the open version after it is refused then (owner reviews of
-    // WP7; `InventoryBoundariesService.remove`, TA022).
-    let declaredInNewest = false;
-    for (const year of new Set(declarations.map((d) => d.boundary.reportingYear))) {
-      const newest = await tx.inventoryBoundary.findFirst({
-        where: { organisationId: node.organisationId, reportingYear: year },
-        orderBy: { version: 'desc' },
-        select: { version: true },
-      });
-      if (newest && declarations.some((d) => d.boundary.reportingYear === year && d.boundary.version === newest.version)) {
-        declaredInNewest = true;
-        break;
-      }
-    }
-    const kinds: ControlChangeBlockerKind[] = [];
-    if (records > 0) kinds.push('records');
-    if (assignments > 0) kinds.push('assignments');
-    if (children > 0) kinds.push('children');
-    if (declaredInNewest) kinds.push('boundaryDeclarations');
-    if (kinds.length > 0) throw controlChangeBlocked(kinds);
   }
 
   /**
@@ -902,14 +868,14 @@ export class SubsidiariesService {
     // A child node and any facility block (inc26-group-tree, RD9): the tree
     // lists a facility as a node, and a node with a child or a facility is
     // not deleted. A delete no longer removes facilities.
-    if (c.children > 0) add('children', `${c.children} child company node(s)`);
-    if (c.locations > 0) add('locations', `${c.locations} facility(ies)`);
+    if (c.children > 0) add('children', `${c.children} company(ies) beneath it`);
+    if (c.locations > 0) add('locations', `${c.locations} location(s)`);
     if (c.reviewRecords > 0) add('reviewRecords', `${c.reviewRecords} record(s) awaiting review`);
     if (c.openRecords > 0) add('openRecords', `${c.openRecords} draft or returned record(s)`);
     if (c.locationsHoldingForeignRecords > 0) {
       add(
         'locationsHoldingForeignRecords',
-        `${c.locationsHoldingForeignRecords} facility(ies) holding a record that belongs to another subsidiary`,
+        `${c.locationsHoldingForeignRecords} location(s) holding a record that belongs to another subsidiary`,
       );
     }
     if (c.periodLocks > 0) add('periodLocks', `${c.periodLocks} closed reporting period(s)`);

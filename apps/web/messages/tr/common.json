@@ -28,7 +28,7 @@
   "tco2e": "tCO₂e",
   "entity": {
     "wholeCompany": "Bağlı şirketin tamamı",
-    "unnamedSite": "Tesis (adı alınamadı)"
+    "unnamedSite": "Konum (adı alınamadı)"
   },
   "actor": {
     "deleted": "silinmiş kullanıcı",

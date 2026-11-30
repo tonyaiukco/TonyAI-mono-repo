@@ -320,7 +320,7 @@ test('a net kWh draft on a site created and re-classified after the page loaded 
   const admin = await getAccessToken(request, ADMIN_EMAIL);
   const made = await request.post(`${API_BASE}/locations`, {
     headers: bearer(admin),
-    data: { subsidiaryId: SUB.logistics, name: 'E2E ng-kwh re-classified site', geographyCode: 'TR' },
+    data: { subsidiaryId: SUB.logistics, name: 'E2E ng-kwh re-classified site', geographyCode: 'TR', locationType: 'office' },
   });
   expect(made.ok(), await made.text()).toBe(true);
   const site = (await made.json()) as { id: string };

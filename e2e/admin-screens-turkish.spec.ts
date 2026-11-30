@@ -41,19 +41,21 @@ test('Subsidiaries, Review and Audit speak Turkish', async ({ page }) => {
   await setLanguage('tr');
   await login(page, ADMIN_EMAIL);
 
-  // The register: heading, columns, a status in Turkish, both drawers.
+  // The register (Phase 3, item 10): heading, the company columns, a status in Turkish.
   await page.goto('/subsidiaries');
   await expect(page.getByRole('heading', { name: trSubsidiaries.list.title })).toBeVisible();
   await expect(page.getByText(trSubsidiaries.list.register, { exact: true })).toBeVisible();
-  await expect(page.getByRole('columnheader', { name: trSubsidiaries.list.columns.legalName })).toBeVisible();
-  const energy = page.getByTestId(`tree-row-${SUB.energy}`);
+  for (const column of [trSubsidiaries.list.columns.legalName, trSubsidiaries.register.shortName, trSubsidiaries.list.columns.sector, trSubsidiaries.register.parentCompany, trSubsidiaries.register.locations]) {
+    await expect(page.getByRole('columnheader', { name: column })).toBeVisible();
+  }
+  const energy = page.getByTestId(`register-row-${SUB.energy}`);
   await expect(energy.getByText(trSubsidiaryStatus.active, { exact: true })).toBeVisible();
+  await expect(page.getByText('Üst düğüm')).toHaveCount(0);
 
-  await energy.getByRole('button', { name: trSubsidiaries.list.manageLocations }).click();
-  await expect(page.getByRole('dialog').getByText(trSubsidiaries.locations.drawerTitle, { exact: true })).toBeVisible();
-  await page.keyboard.press('Escape');
-
-  await energy.getByRole('button', { name: trSubsidiaries.list.manageLocks }).click();
+  // The company page: its locations under "Konum / Şube", its period locks.
+  await page.goto(`/subsidiaries/${SUB.energy}`);
+  await expect(page.getByText(trSubsidiaries.locations.heading, { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: trSubsidiaries.detail.periods }).click();
   await expect(page.getByRole('dialog').getByText(trSubsidiaries.locks.title, { exact: true })).toBeVisible();
   await expect(page.getByText(trSubsidiaries.locks.closeTitle, { exact: true })).toBeVisible();
   // The form's period and value are named in Turkish; the value sent stays canonical.
@@ -103,7 +105,7 @@ test('a coded refusal is worded in Turkish, the English detail beneath it', asyn
   await setLanguage('tr');
   await login(page, ADMIN_EMAIL);
   await page.goto('/subsidiaries');
-  await page.getByTestId(`tree-row-${SUB.energy}`).getByRole('button', { name: trSubsidiaries.list.delete }).click();
+  await page.getByTestId(`register-row-${SUB.energy}`).getByRole('button', { name: trSubsidiaries.list.delete }).click();
   await expect(page.getByRole('alertdialog')).toContainText(trSubsidiaries.list.deleteTitle);
   await page.getByRole('alertdialog').getByRole('button', { name: trSubsidiaries.list.deleteConfirm, exact: true }).click();
 
@@ -113,5 +115,5 @@ test('a coded refusal is worded in Turkish, the English detail beneath it', asyn
   await expect(toast).toBeVisible();
   await expect(toast).toContainText('approved, locked or voided activity record(s)');
   // Still there.
-  await expect(page.getByTestId(`tree-row-${SUB.energy}`)).toBeVisible();
+  await expect(page.getByTestId(`register-row-${SUB.energy}`)).toBeVisible();
 });

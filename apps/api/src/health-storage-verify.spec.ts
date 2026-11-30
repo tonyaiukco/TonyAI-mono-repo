@@ -3,7 +3,7 @@ const exec = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', () => ({ execFile: exec }));
 import { classifyVerification, runStorageVerification } from './health-storage-verify.cli';
 
-const report = { buckets: { evidence: {}, 'import-sources': {}, 'report-artifacts': {} } };
+const report = { buckets: { evidence: {}, 'import-sources': {}, 'report-artifacts': {}, 'company-logos': {} } };
 afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); });
 describe('scheduled verification exit contract', () => {
   it.each([2, 3, -1])('rejects exit %i even with a valid report', (code) => {
@@ -14,7 +14,7 @@ describe('scheduled verification exit contract', () => {
     expect(classifyVerification(1, JSON.stringify(report))).toBe(1);
     expect(classifyVerification(0, JSON.stringify({ buckets: { evidence: {} } }))).toBe(2);
     expect(classifyVerification(0, JSON.stringify({ buckets: { 'import-sources': {} } }))).toBe(2);
-    for (const missing of ['evidence', 'import-sources', 'report-artifacts']) {
+    for (const missing of ['evidence', 'import-sources', 'report-artifacts', 'company-logos']) {
       const buckets = Object.fromEntries(Object.entries(report.buckets).filter(([name]) => name !== missing));
       expect(classifyVerification(0, JSON.stringify({ buckets }))).toBe(2);
     }

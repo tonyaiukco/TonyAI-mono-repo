@@ -28,7 +28,7 @@
   "tco2e": "tCO₂e",
   "entity": {
     "wholeCompany": "Whole subsidiary",
-    "unnamedSite": "Facility (name unavailable)"
+    "unnamedSite": "Location (name unavailable)"
   },
   "actor": {
     "deleted": "deleted user",

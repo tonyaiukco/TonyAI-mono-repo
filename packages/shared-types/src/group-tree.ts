@@ -24,7 +24,11 @@ export type ConsolidationApproach = (typeof CONSOLIDATION_APPROACHES)[number];
 export const UPCOMING_CONSOLIDATION_APPROACHES = ['equity_share'] as const;
 export type UpcomingConsolidationApproach = (typeof UPCOMING_CONSOLIDATION_APPROACHES)[number];
 
-/** A facility's optional type (§2 `location`). */
+/**
+ * A facility's type (§2 `location`): every value a stored facility may hold.
+ * `apartment` and `rms_station` stay readable and are no longer offered
+ * (Phase 3, Bug Report v5 item 09; see `OFFERED_LOCATION_TYPES`).
+ */
 export const LOCATION_TYPES = [
   'warehouse',
   'office',
@@ -36,8 +40,29 @@ export const LOCATION_TYPES = [
   'building',
   'apartment',
   'rms_station',
+  'station',
+  'other',
 ] as const;
 export type LocationType = (typeof LOCATION_TYPES)[number];
+
+/**
+ * The types a new facility takes (Phase 3, item 09), in the report's order:
+ * Ofis, Mağaza, Tesis, Fabrika, Depo, Rafineri, AVM, Bina, İstasyon, Diğer.
+ * A new facility states one; a stored one without a type stays valid.
+ */
+export const OFFERED_LOCATION_TYPES = [
+  'office',
+  'retail_shop',
+  'plant',
+  'factory',
+  'warehouse',
+  'refinery',
+  'mall',
+  'building',
+  'station',
+  'other',
+] as const satisfies readonly LocationType[];
+export type OfferedLocationType = (typeof OFFERED_LOCATION_TYPES)[number];
 
 /**
  * A NACE Rev. 2 code as written: a section letter (`C`), a division (`10`),

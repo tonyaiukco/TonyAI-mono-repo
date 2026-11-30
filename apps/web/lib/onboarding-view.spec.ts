@@ -10,8 +10,9 @@ import {
   approachWrite,
   boundaryCompanies,
   companyParents,
-  holdingAction,
-  holdingPassed,
+  organisationAction,
+  organisationPassed,
+  derivedAffiliated,
   maySeeStep,
   nextStep,
   onboardingRedirect,
@@ -59,40 +60,56 @@ describe('the gate (D9)', () => {
   });
 });
 
-describe('the steps, one per screen, in a fixed order (8.4)', () => {
-  it('has the eight steps of §7.1 in order', () => {
-    expect(ONBOARDING_STEPS).toEqual(['holding', 'approach', 'sectorGroups', 'companies', 'boundaries', 'superAdmins', 'centralReporter', 'finish']);
-    expect(nextStep('holding')).toBe('approach');
+describe('the steps, one per screen, in a fixed order (Phase 3, Bug Report v5 item 07)', () => {
+  it('runs organisation, sector groups, companies and locations, boundaries, consolidation, users, central reporter, finish', () => {
+    expect(ONBOARDING_STEPS).toEqual(['organisation', 'sectorGroups', 'companies', 'boundaries', 'approach', 'users', 'centralReporter', 'finish']);
+    expect(nextStep('organisation')).toBe('sectorGroups');
+    // Consolidation sits between the boundaries and the users.
+    expect(nextStep('boundaries')).toBe('approach');
+    expect(nextStep('approach')).toBe('users');
     expect(nextStep('finish')).toBeNull();
-    expect(previousStep('holding')).toBeNull();
+    expect(previousStep('organisation')).toBeNull();
   });
 
   it('shows a step only after every step before it is passed; a return starts at step 1', () => {
-    const passed = new Set<OnboardingStep>(['holding', 'approach']);
-    expect(maySeeStep('sectorGroups', passed)).toBe(true);
-    expect(maySeeStep('companies', passed)).toBe(false);
-    expect(maySeeStep('holding', new Set())).toBe(true);
-    expect(maySeeStep('approach', new Set())).toBe(false);
+    const passed = new Set<OnboardingStep>(['organisation', 'sectorGroups']);
+    expect(maySeeStep('companies', passed)).toBe(true);
+    expect(maySeeStep('boundaries', passed)).toBe(false);
+    expect(maySeeStep('organisation', new Set())).toBe(true);
+    expect(maySeeStep('sectorGroups', new Set())).toBe(false);
   });
 });
 
-describe('step 1: the holding (8.5, C11)', () => {
-  it('is not passed without a trading name or a root', () => {
-    expect(holdingAction(null, '   ')).toEqual({ kind: 'invalid' });
-    expect(holdingPassed(null)).toBe(false);
-    expect(holdingPassed({ tradingName: '' })).toBe(false);
-    expect(holdingPassed({ tradingName: 'Acme Holding' })).toBe(true);
+describe('step 1: the organisation (Phase 3, Bug Report v5 item 06)', () => {
+  it('is not passed without the legal name and the short name', () => {
+    expect(organisationAction(null, ' ', 'Metal')).toEqual({ kind: 'invalid', missing: 'legalName' });
+    expect(organisationAction(null, 'Ahlatcı Metal Rafineri A.Ş.', '  ')).toEqual({ kind: 'invalid', missing: 'shortName' });
+    expect(organisationPassed(null)).toBe(false);
+    expect(organisationPassed({ legalName: 'Ahlatcı Metal Rafineri A.Ş.', tradingName: null })).toBe(false);
+    expect(organisationPassed({ legalName: 'Ahlatcı Metal Rafineri A.Ş.', tradingName: 'Metal' })).toBe(true);
   });
 
-  it('creates the root through the first-company request when there is none', () => {
-    expect(holdingAction(null, ' Acme Holding ')).toEqual({ kind: 'create', tradingName: 'Acme Holding' });
+  it('creates the root with both names when the organisation has none', () => {
+    expect(organisationAction(null, ' Ahlatcı Metal Rafineri A.Ş. ', ' Metal ')).toEqual({
+      kind: 'create', legalName: 'Ahlatcı Metal Rafineri A.Ş.', tradingName: 'Metal',
+    });
   });
 
-  it('writes the trading name only when it differs (C8)', () => {
-    const root = node('root', 'holding', { tradingName: 'Acme Holding' });
-    expect(holdingAction(root, 'Acme Holding')).toEqual({ kind: 'none', id: 'root' });
-    expect(holdingAction(root, 'Acme Group')).toEqual({ kind: 'rename', id: 'root', tradingName: 'Acme Group' });
+  it('writes to the registered root only the names that changed, keeping its id (C8)', () => {
+    const root = node('root', 'holding', { legalName: 'Ahlatcı Metal Rafineri A.Ş.', tradingName: null });
+    expect(organisationAction(root, 'Ahlatcı Metal Rafineri A.Ş.', 'Metal')).toEqual({ kind: 'update', id: 'root', changes: { tradingName: 'Metal' } });
+    expect(organisationAction({ ...root, tradingName: 'Metal' }, 'Ahlatcı Metal Rafineri A.Ş.', 'Metal')).toEqual({ kind: 'none', id: 'root' });
+    expect(organisationAction({ ...root, tradingName: 'Metal' }, 'Ahlatcı Metal A.Ş.', 'Metal')).toEqual({
+      kind: 'update', id: 'root', changes: { legalName: 'Ahlatcı Metal A.Ş.' },
+    });
     expect(rootOf([node('a', 'company'), root])).toBe(root);
+  });
+
+  it('derives "Do you have affiliated companies?": Yes once a company other than the root exists, else asked again', () => {
+    const root = node('root', 'holding');
+    expect(derivedAffiliated([root])).toBeNull();
+    expect(derivedAffiliated([root, node('g', 'sector_group')])).toBeNull();
+    expect(derivedAffiliated([root, node('c', 'company')])).toBe('yes');
   });
 });
 

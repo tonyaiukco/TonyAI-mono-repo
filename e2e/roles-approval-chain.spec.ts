@@ -6,6 +6,7 @@ import enRecordTrail from '../apps/web/messages/en/recordTrail.json';
 import enReview from '../apps/web/messages/en/review.json';
 import enUsers from '../apps/web/messages/en/users.json';
 import {
+  ADMIN2_EMAIL,
   ADMIN_EMAIL,
   API_BASE,
   APPROVER_EMAIL,
@@ -23,6 +24,7 @@ import {
   getAccessToken,
   listAllPages,
   login,
+  pickByFieldLabel,
   readAuditSince,
   removeE2EInvitedAccounts,
   resetSeedAccess,
@@ -34,9 +36,10 @@ import {
  * INC-2.6 §1, §1.1, §6; design Decisions 6, 7, 9): who decides a pending
  * record is its `approver` — the company's super_admin for a standard user's
  * record, the masterkey for a super_admin's record and for a company with no
- * super_admin (TonyAI Trading, the seed's fallback company), and a masterkey
- * alone for its own record, audited `self_approve` and shown to the auditor as
- * "Self-approved". A standard user sees only the categories ticked on its
+ * super_admin (TonyAI Trading, the seed's fallback company), and any
+ * masterkey for a masterkey's record (Phase 3, Bug Report v5 item 04): the
+ * author's own approval is audited `self_approve` and shown to the auditor as
+ * "Self-approved", a second masterkey's is an ordinary `approve`. A standard user sees only the categories ticked on its
  * grant; an auditor decides nothing.
  *
  * Lanes (quarterly `E2E_YEAR`, whole company, each deleted in `finally`):
@@ -51,6 +54,7 @@ import {
  */
 
 const INVITED = `${E2E_INVITED_PREFIX}super-admin@tonyai.local`;
+const INVITED_STANDARD = `${E2E_INVITED_PREFIX}standard-user@tonyai.local`;
 
 async function restore() {
   const api = await playwrightRequest.newContext();
@@ -150,6 +154,33 @@ test('BUG-14: a masterkey invites a super admin for two companies through the us
   expect(invited).toMatchObject({ role: 'super_admin', status: 'invited' });
   expect(invited!.access.map((g) => g.subsidiaryId).sort()).toEqual([SUB.gas, SUB.mfg].sort());
   expect(invited!.access.every((g) => g.categories.length === 0)).toBe(true);
+});
+
+test('a masterkey invites a standard user straight into a company with no super admin (Phase 3, item 02)', async ({ page, request }) => {
+  const subs = (await (await request.get(`${API_BASE}/subsidiaries`, {
+    headers: bearer(await getAccessToken(request, ADMIN_EMAIL)),
+  })).json()) as SubsidiaryDTO[];
+  const trading = subs.find((s) => s.id === SUB.trading)!.legalName;
+
+  await login(page, ADMIN_EMAIL);
+  await page.goto('/users');
+  await expect(page.getByRole('heading', { name: enUsers.title })).toBeVisible();
+  await page.getByRole('button', { name: enUsers.invite }).click();
+  const dialog = page.getByRole('dialog', { name: enUsers.inviteDialog.title });
+  await dialog.getByLabel(enUsers.inviteDialog.email, { exact: true }).fill(INVITED_STANDARD);
+  await dialog.getByLabel(enUsers.inviteDialog.name, { exact: true }).fill('E2E Invited Standard User');
+  await pickByFieldLabel(page, enUsers.inviteDialog.role, enUsers.roles.standard_user);
+  await expect(dialog.getByTestId('invite-standard-user-note')).toHaveCount(0);
+  await dialog.getByRole('radio', { name: trading }).click();
+  await dialog.getByTestId('category-picker').getByRole('checkbox', { name: enCategories.Electricity }).click();
+  await dialog.getByRole('button', { name: enUsers.inviteDialog.submit }).click();
+  await expect(
+    page.getByText(enUsers.invited.replace('{email}', INVITED_STANDARD)).or(page.getByText(enUsers.invitedNotDelivered.replace('{email}', INVITED_STANDARD))),
+  ).toBeVisible();
+
+  const invited = (await usersAsAdmin(request)).find((u) => u.email === INVITED_STANDARD);
+  expect(invited).toMatchObject({ role: 'standard_user', status: 'invited' });
+  expect(invited!.access).toEqual([expect.objectContaining({ subsidiaryId: SUB.trading, categories: ['Electricity'] })]);
 });
 
 test("a standard user's record is decided by its company's super admin, not by the masterkey or an auditor", async ({ page, request }) => {
@@ -302,7 +333,7 @@ test('the fallback company: a standard user\'s record in TonyAI Trading, which h
   }
 });
 
-test('a masterkey decides its own record alone, as a self-approval the auditor reads as "Self-approved"', async ({ page, request }) => {
+test("a masterkey's record is approved by a second masterkey as an ordinary approval, never by the company's super admin", async ({ request }) => {
   const since = new Date(Date.now() - 60_000).toISOString();
   const id = await createCommittedRecord(request, await getAccessToken(request, ADMIN_EMAIL), {
     subsidiaryId: SUB.mfg,
@@ -313,8 +344,36 @@ test('a masterkey decides its own record alone, as a self-approval the auditor r
     varianceReason: 'e2e: approval chain lane',
   });
   try {
-    expect((await readRecord(request, id)).approver).toBe('author');
-    // Nobody else decides it: not the super admin of Mfg, not an auditor.
+    expect((await readRecord(request, id)).approver).toBe('masterkey');
+    const bySuperAdmin = await decide(request, APPROVER_EMAIL, id, 'approve');
+    expect(bySuperAdmin.status()).toBe(403);
+    expect(await bySuperAdmin.json()).toMatchObject({ code: 'not_record_approver', params: { approver: 'masterkey' } });
+
+    const bySecond = await decide(request, ADMIN2_EMAIL, id, 'approve');
+    expect(bySecond.status(), await bySecond.text()).toBe(200);
+    expect(await bySecond.json()).toMatchObject({ status: 'approved', reviewedByName: 'Mira Masterkey', createdByName: 'Tony Admin' });
+    const approvals = (await readAuditSince(request, { entity: 'activity_record', action: 'approve', since })).filter((r) => r.entityId === id);
+    expect(approvals).toHaveLength(1);
+    const selfApprovals = (await readAuditSince(request, { entity: 'activity_record', action: 'self_approve', since })).filter((r) => r.entityId === id);
+    expect(selfApprovals).toHaveLength(0);
+  } finally {
+    await deleteRecordsAsService(request, [id]);
+  }
+});
+
+test('a masterkey approving its own record makes a self-approval the auditor reads as "Self-approved"', async ({ page, request }) => {
+  const since = new Date(Date.now() - 60_000).toISOString();
+  const id = await createCommittedRecord(request, await getAccessToken(request, ADMIN_EMAIL), {
+    subsidiaryId: SUB.mfg,
+    category: 'Water',
+    periodValue: 'Q1',
+    activityValue: 50,
+    activityUnit: 'cubic_metres',
+    varianceReason: 'e2e: approval chain lane',
+  });
+  try {
+    expect((await readRecord(request, id)).approver).toBe('masterkey');
+    // Not the super admin of Mfg, not an auditor.
     const bySuperAdmin = await decide(request, APPROVER_EMAIL, id, 'approve');
     expect(bySuperAdmin.status()).toBe(403);
     expect((await bySuperAdmin.json()).code).toBe('not_record_approver');

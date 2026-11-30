@@ -63,8 +63,7 @@
     "submit": "Daveti gönder",
     "submitting": "Gönderiliyor…",
     "superAdminHelp": "Süper yönetici yalnızca burada işaretlenen bağlı şirketlerde, tüm kategorilerde çalışır.",
-    "standardUserHelp": "Standart kullanıcı tek bir bağlı şirkette, yalnızca o şirket için işaretlenen kategorilerde çalışır.",
-    "standardUserNote": "Bağlı şirketin standart kullanıcılarını o şirketin süper yöneticisi davet eder. Standart kullanıcı eklemek için önce o şirkete bir süper yönetici davet edin."
+    "standardUserHelp": "Standart kullanıcı tek bir bağlı şirkette, yalnızca o şirket için işaretlenen kategorilerde çalışır."
   },
   "picker": {
     "heading": "Bu kullanıcının çalıştığı bağlı şirketler",
@@ -89,7 +88,8 @@
     "withdrawn": "Kaydettiğinizde kaldırılacak"
   },
   "roleAccessNote": {
-    "auditor": "Denetçi ana şirketin tüm bağlı şirketlerini görür ve hiçbir şeyi değiştirmez. Bağlı şirket seçmek gerekmez."
+    "auditor": "Denetçi ana şirketin tüm bağlı şirketlerini görür ve hiçbir şeyi değiştirmez. Bağlı şirket seçmek gerekmez.",
+    "masterkey": "Masterkey ana şirketin tüm bağlı şirketlerini yönetir. Bağlı şirket seçmek gerekmez."
   },
   "invited": "Davet {email} adresine gönderildi",
   "invitedNotDelivered": "{email} eklendi, ancak davet e-postası gönderilemedi. Listeden yeniden gönderin.",
@@ -123,7 +123,6 @@
   "disabledToast": "{name} devre dışı bırakıldı",
   "enabledToast": "{name} etkinleştirildi. Yeniden giriş yapmak için “Şifrenizi mi unuttunuz?” ile yeni bir şifre belirlemesi gerekir.",
   "authSyncWarning": "Kaydedildi. Giriş engeli kısa süre içinde uygulanacak; uygulama hesabı her durumda reddediyor.",
-  "roleChangedStandardUser": "Kullanıcının bağlı şirketini ve kategorilerini o bağlı şirketin süper yöneticisi atar.",
   "errors": {
     "standardUserSingleCompany": "Standart kullanıcı yalnızca bir bağlı şirkette çalışır ve bu değişiklik ona bir bağlı şirket daha verirdi. Hiçbir şey değiştirilmedi.",
     "centralReporterNeedsMainEntity": "Merkezi raportör, yetkinin dışında tam olarak bir ana şirket tutar; bu değişiklik ona hiç ana şirket ya da birden fazla ana şirket bırakırdı. Hiçbir şey değiştirilmedi.",

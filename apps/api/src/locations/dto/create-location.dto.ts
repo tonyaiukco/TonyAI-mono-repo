@@ -1,7 +1,7 @@
 import { Transform } from 'class-transformer';
-import { IsIn, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { blankToNull } from '../../common/blank-to-null';
-import { GEOGRAPHY_CODES, LOCATION_TYPES, type LocationType } from '@tonyai/shared-types';
+import { GEOGRAPHY_CODES, OFFERED_LOCATION_TYPES, SUBSIDIARY_TEXT_MAX_LENGTH, type OfferedLocationType } from '@tonyai/shared-types';
 
 /**
  * Everything that describes WHAT a location is — the base, mirroring
@@ -30,9 +30,11 @@ export class CreateSubsidiaryLocationDto {
   @MinLength(1)
   name!: string;
 
+  /** Optional since Phase 3 (item 09): left out, the company's. */
+  @IsOptional()
   @IsString()
   @IsIn(GEOGRAPHY_CODES)
-  geographyCode!: string;
+  geographyCode?: string;
 
   @IsOptional()
   @Transform(blankToNull)
@@ -44,10 +46,17 @@ export class CreateSubsidiaryLocationDto {
   @IsString()
   authorizedPerson?: string | null;
 
-  /** Optional facility type (inc26-group-tree, RD12); `null` clears it. */
+  /** Required of a new facility (Phase 3, item 09): one of the ten offered
+   *  types; `apartment` and `rms_station` stay readable, never offered. */
+  @IsIn(OFFERED_LOCATION_TYPES as readonly string[])
+  locationType!: OfferedLocationType;
+
+  /** Optional city (Phase 3, item 09). */
   @IsOptional()
-  @IsIn(LOCATION_TYPES as readonly string[])
-  locationType?: LocationType | null;
+  @Transform(blankToNull)
+  @IsString()
+  @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
+  city?: string | null;
 }
 
 /**

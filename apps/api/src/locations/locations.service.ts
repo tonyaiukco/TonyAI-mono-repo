@@ -76,6 +76,7 @@ export class LocationsService {
       address: l.address,
       authorizedPerson: l.authorizedPerson,
       locationType: l.locationType,
+      city: l.city,
       createdAt: l.createdAt.toISOString(),
       updatedAt: l.updatedAt.toISOString(),
     };
@@ -180,21 +181,26 @@ export class LocationsService {
     // inc26-group-tree: a sector group is a label and holds no facility (the
     // database's TA021 holds the same for every writer), and a facility takes
     // only a geography the factor library prices (D10).
-    const node = await db.subsidiary.findUnique({ where: { id: parent.subsidiaryId }, select: { nodeType: true } });
+    const node = await db.subsidiary.findUnique({ where: { id: parent.subsidiaryId }, select: { nodeType: true, geographyCode: true } });
     if (node?.nodeType === 'sector_group') {
-      throw nodePlacementInvalid('A sector group holds no facility: add the facility to a company beneath it.');
+      throw nodePlacementInvalid('A sector group holds no location: add the location to a company beneath it.');
     }
-    await assertPricedGeography(this.calculations, input.geographyCode);
+    // A geography sent must be priced; none sent, the company's (Phase 3,
+    // item 09) — valid by the company's own rule, so not re-judged here.
+    if (input.geographyCode !== undefined) await assertPricedGeography(this.calculations, input.geographyCode);
+    const geographyCode = input.geographyCode ?? node?.geographyCode;
+    if (!geographyCode) throw new ResourceNotFoundError('subsidiary_not_found');
     let created: Location;
     try {
       created = await db.location.create({
         data: {
           subsidiaryId: parent.subsidiaryId,
           name: input.name,
-          geographyCode: input.geographyCode,
+          geographyCode,
           address: input.address ?? null,
           authorizedPerson: input.authorizedPerson ?? null,
           locationType: input.locationType ?? null,
+          city: input.city ?? null,
         },
       });
     } catch (e) {
@@ -286,6 +292,7 @@ export class LocationsService {
       data.authorizedPerson = dto.authorizedPerson;
     }
     if (dto.locationType !== undefined) data.locationType = dto.locationType;
+    if (dto.city !== undefined) data.city = dto.city;
 
     // Same as create and delete now: mutation and audit in one transaction.
     const updated = await this.prisma.$transaction(async (tx) => {

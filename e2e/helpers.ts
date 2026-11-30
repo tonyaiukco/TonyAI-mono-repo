@@ -15,10 +15,12 @@ import {
 
 export const PASSWORD = process.env.TONYAI_TEST_PASSWORD ?? 'TonyAI-CI!2026';
 /** The `masterkey` (INC-2.6 §1, "godmode"): the whole organisation, no grant.
- *  Decides its own records (a self-approval, audited `self_approve`), every
- *  super_admin's record, and every record of a company with no active
+ *  Decides every masterkey's record (its own as a self-approval, audited
+ *  `self_approve`), every super_admin's record, and every record of a company with no active
  *  super_admin (TonyAI Trading in the seed, the fallback company). */
 export const ADMIN_EMAIL = 'admin@tonyai.local';
+/** The seed's second masterkey (Phase 3, Bug Report v5 item 04): decides the same records as `ADMIN_EMAIL`. */
+export const ADMIN2_EMAIL = 'admin2@tonyai.local';
 /** The `standard_user`: Energy and Logistics, every category ticked — the
  *  seed's carried-over account with two companies (ruling R6). */
 export const ENTRY_EMAIL = 'entry@tonyai.local';
@@ -484,8 +486,8 @@ export async function seenSubmittedAt(request: APIRequestContext, token: string,
  * The seed account that decides a pending record, from the record's own
  * `approver` (`recordApprover`, INC-2.6 §1.1), read as the masterkey (who
  * reads the whole organisation): `masterkey` → `ADMIN_EMAIL`; `super_admin` →
- * `APPROVER_EMAIL`, the seed's one super_admin; `author` → the record's author,
- * a masterkey deciding its own record (`ADMIN_EMAIL` for the seed). A record
+ * `APPROVER_EMAIL`, the seed's one super_admin (a masterkey's own record is a
+ * `masterkey` record too, decided by any masterkey — Phase 3, item 04). A record
  * that states no approver is not pending, and that is an error here.
  */
 export async function recordDeciderEmail(request: APIRequestContext, id: string): Promise<string> {
@@ -498,12 +500,6 @@ export async function recordDeciderEmail(request: APIRequestContext, id: string)
       return ADMIN_EMAIL;
     case 'super_admin':
       return APPROVER_EMAIL;
-    case 'author': {
-      const users = await listAllPages<UserSummaryDTO>(request, admin, '/users');
-      const author = users.find((u) => u.id === record.createdBy);
-      if (!author) throw new Error(`the author ${record.createdBy} of ${id} is not a user of the organisation`);
-      return author.email;
-    }
     default:
       throw new Error(`record ${id} states no approver (status "${record.status}"): it is not pending`);
   }
@@ -2104,5 +2100,20 @@ export async function cleanupFuelFactorFixture(): Promise<void> {
         await tx.$executeRawUnsafe('DELETE FROM factor_releases WHERE id = $1::uuid', id);
       }
     }),
+  );
+}
+
+/**
+ * Makes a company a STORED associate, as the owner (Phase 3, Bug Report v5 item
+ * 08): no API write makes one any more, and a stored associate keeps every
+ * rule. TA018 still refuses it for a company in use. Local databases only.
+ */
+export async function storeAssociate(subsidiaryId: string, sharePercent: number | null = null): Promise<void> {
+  await withOwner((owner) =>
+    owner.$executeRawUnsafe(
+      `UPDATE subsidiaries SET control = 'associate', share_percent = $2::numeric WHERE id = $1::uuid`,
+      subsidiaryId,
+      sharePercent,
+    ),
   );
 }

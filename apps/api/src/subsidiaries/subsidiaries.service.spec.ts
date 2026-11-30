@@ -307,8 +307,8 @@ describe('SubsidiariesService', () => {
         legalName: 'New Co',
         geographyCode: 'UK',
         locations: [
-          { name: 'Istanbul HQ', geographyCode: 'TR' },
-          { name: 'Leeds Depot', geographyCode: 'UK', address: 'Holbeck' },
+          { name: 'Istanbul HQ', geographyCode: 'TR', locationType: 'office' },
+          { name: 'Leeds Depot', geographyCode: 'UK', address: 'Holbeck', locationType: 'warehouse' },
         ],
       });
 
@@ -351,7 +351,7 @@ describe('SubsidiariesService', () => {
         service.create(user, {
           legalName: 'New Co',
           geographyCode: 'UK',
-          locations: [{ name: 'Istanbul HQ', geographyCode: 'TR' }],
+          locations: [{ name: 'Istanbul HQ', geographyCode: 'TR', locationType: 'office' }],
         }),
       ).rejects.toThrow(/location insert failed/);
     });
@@ -369,15 +369,86 @@ describe('SubsidiariesService', () => {
       expect(audit.record).toHaveBeenCalledTimes(1);
     });
 
-    it('applies documented defaults (pending status, scopes [1,2]) for optional fields', async () => {
+    it('applies documented defaults (active status — Phase 3, item 08 — scopes [1,2]) for optional fields', async () => {
       const user = makeMasterkey();
       prisma.txClient.subsidiary.create.mockResolvedValue(makeSubsidiary({ id: 'sub-new' }));
             await service.create(user, dto);
 
       const createArg = prisma.txClient.subsidiary.create.mock.calls[0][0];
-      expect(createArg.data.reportingStatus).toBe('pending');
+      expect(createArg.data.reportingStatus).toBe('active');
       expect(createArg.data.includedScopes).toEqual([1, 2]);
       expect(createArg.data.organisationId).toBe(user.organisationId);
+    });
+  });
+
+  describe('a company name is registered once in an organisation (Phase 3, item 06)', () => {
+    const stored = [
+      { id: 'sub-1', legalName: 'Ahlatcı Metal Rafineri A.Ş.', tradingName: 'Metal' },
+      { id: 'sub-x', legalName: 'Gizli Holding A.Ş.', tradingName: null },
+    ];
+    const lockOrder = () => Math.min(
+      ...[...prisma.$executeRaw.mock.invocationCallOrder, ...prisma.txClient.$executeRaw.mock.invocationCallOrder],
+    );
+
+    it('refuses the legal name of another company, in its long form, naming the stored company — after the lock, nothing created', async () => {
+      prisma.txClient.subsidiary.findMany.mockResolvedValue(stored);
+      const e = await service.create(makeMasterkey(), { legalName: 'AHLATCI METAL RAFİNERİ ANONİM ŞİRKETİ', geographyCode: 'TR' as const })
+        .catch((err: unknown) => err);
+      expect(e).toBeInstanceOf(ConflictException);
+      expect((e as ConflictException).getResponse()).toMatchObject({
+        code: 'company_already_registered', params: { name: 'Ahlatcı Metal Rafineri A.Ş.' },
+      });
+      expect(prisma.txClient.subsidiary.create).not.toHaveBeenCalled();
+      // Read in the organisation only, sector groups aside, under the administrative lock.
+      expect(prisma.txClient.subsidiary.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { organisationId: 'org-1', nodeType: { not: 'sector_group' } },
+      }));
+      expect(lockOrder()).toBeLessThan(prisma.txClient.subsidiary.findMany.mock.invocationCallOrder[0]!);
+    });
+
+    it('refuses a short name equal to another company\'s short name in another case', async () => {
+      prisma.txClient.subsidiary.findMany.mockResolvedValue(stored);
+      const e = await service.create(makeMasterkey(), { legalName: 'Başka Şirket A.Ş.', tradingName: 'METAL', geographyCode: 'TR' as const })
+        .catch((err: unknown) => err);
+      expect((e as ConflictException).getResponse()).toMatchObject({ code: 'company_already_registered' });
+      expect(prisma.txClient.subsidiary.create).not.toHaveBeenCalled();
+    });
+
+    it('creates a company whose name only contains another\'s, and one holding a legal and a short name', async () => {
+      prisma.txClient.subsidiary.findMany.mockResolvedValue(stored);
+      prisma.txClient.subsidiary.create.mockResolvedValue(makeSubsidiary({ id: 'sub-new' }));
+      await service.create(makeMasterkey(), { legalName: 'Ahlatcı Metal A.Ş.', tradingName: 'Metal Kimya', geographyCode: 'TR' as const });
+      expect(prisma.txClient.subsidiary.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('never names a company the caller may not read: a super_admin hears the name it sent', async () => {
+      prisma.txClient.subsidiary.findMany.mockResolvedValue(stored);
+      prisma.txClient.subsidiary.findFirst.mockResolvedValue({ id: 'sub-1', nodeType: 'company', control: 'controlled', geographyCode: 'TR' });
+      const user = makeSuperAdmin({ accessibleSubsidiaryIds: ['sub-1'] });
+      const e = await service.create(user, { legalName: 'gizli holding AŞ', nodeType: 'child_company', parentId: 'sub-1', geographyCode: 'TR' as const })
+        .catch((err: unknown) => err);
+      expect((e as ConflictException).getResponse()).toMatchObject({ code: 'company_already_registered', params: { name: 'gizli holding AŞ' } });
+      expect(JSON.stringify((e as ConflictException).getResponse())).not.toContain('Gizli Holding');
+    });
+
+    it('refuses a rename to another company\'s name; the company itself is never compared with itself', async () => {
+      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-2', legalName: 'Enerya Konya', tradingName: null }));
+      prisma.txClient.subsidiary.findMany.mockResolvedValue(stored);
+      const e = await service.update(makeMasterkey(), 'sub-2', { legalName: 'Ahlatcı Metal Rafineri AŞ' }).catch((err: unknown) => err);
+      expect((e as ConflictException).getResponse()).toMatchObject({ code: 'company_already_registered' });
+      expect(prisma.txClient.subsidiary.update).not.toHaveBeenCalled();
+      expect(prisma.txClient.subsidiary.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { organisationId: 'org-1', nodeType: { not: 'sector_group' }, id: { not: 'sub-2' } },
+      }));
+    });
+
+    it('a stored duplicate edited without renaming: the change is stored, no name is checked', async () => {
+      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-2', legalName: 'Metal', tradingName: null }));
+      prisma.txClient.subsidiary.findMany.mockResolvedValue([{ id: 'sub-3', legalName: 'METAL', tradingName: null }]);
+      prisma.txClient.subsidiary.update.mockResolvedValue(makeSubsidiary({ id: 'sub-2', legalName: 'Metal', naceCode: '24.41' }));
+      await service.update(makeMasterkey(), 'sub-2', { legalName: 'Metal', naceCode: '24.41' });
+      expect(prisma.txClient.subsidiary.update).toHaveBeenCalledTimes(1);
+      expect(prisma.txClient.subsidiary.findMany).not.toHaveBeenCalled();
     });
   });
 
@@ -520,7 +591,7 @@ describe('SubsidiariesService', () => {
         legalName: 'Two Sites Ltd.',
         geographyCode: 'UK',
         trackingGranularity: 'location',
-        locations: [{ name: 'Site A', geographyCode: 'UK' }],
+        locations: [{ name: 'Site A', geographyCode: 'UK', locationType: 'office' }],
       } as never);
 
       expect(created.trackingGranularity).toBe('location');
@@ -860,7 +931,7 @@ describe('SubsidiariesService', () => {
       const e = await service.remove(user, 'sub-1').catch((err: unknown) => err);
       expect(e).toBeInstanceOf(ConflictException);
       expect(e).toMatchObject({ response: { code: 'subsidiary_in_use' } });
-      expect((e as Error).message).toMatch(/1 facility\(ies\)/);
+      expect((e as Error).message).toMatch(/1 location\(s\)/);
       expect(locations.deleteLocationForTrustedParent).not.toHaveBeenCalled();
       expect(prisma.txClient.location.findMany).not.toHaveBeenCalled();
       expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
@@ -874,7 +945,7 @@ describe('SubsidiariesService', () => {
 
       const e = await service.remove(user, 'sub-1').catch((err: unknown) => err);
       expect(e).toMatchObject({ response: { code: 'subsidiary_in_use' } });
-      expect((e as Error).message).toMatch(/1 child company node\(s\)/);
+      expect((e as Error).message).toMatch(/1 company\(ies\) beneath it/);
       expect(prisma.txClient.subsidiary.count).toHaveBeenCalledWith({ where: { parentId: 'sub-1' } });
       expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
       const s = await service.summary(user, 'sub-1');
@@ -915,7 +986,7 @@ describe('SubsidiariesService', () => {
       ]);
 
       const message = await refusal(service.remove(user, 'sub-1'));
-      expect(message).toMatch(/1 facility\(ies\) holding a record that belongs to another subsidiary/);
+      expect(message).toMatch(/1 location\(s\) holding a record that belongs to another subsidiary/);
       expect(message).toMatch(/the record has to move or go first/);
       expect(locations.deleteLocationForTrustedParent).not.toHaveBeenCalled();
       expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
@@ -1322,9 +1393,10 @@ describe('SubsidiariesService', () => {
       stubRead(prisma, (c) => c.subsidiaryDenominator.count, 1);
 
       const message = await refusal(service.remove(user, 'sub-1'));
-      // Plain locations are absent on purpose — the delete clears them, so
-      // listing them would be advice the user does not need to act on.
-      expect(message).not.toMatch(/2 location\(s\)/);
+      // A location blocks the delete since inc26-group-tree (RD9): named with
+      // the rest. (The earlier `not.toMatch` passed only because its pattern
+      // never met the old "facility(ies)" wording.)
+      expect(message).toMatch(/2 location\(s\)/);
       expect(message).toMatch(/1 closed reporting period\(s\)/);
       expect(message).toMatch(/1 reduction target\(s\)/);
       expect(message).toMatch(/1 intensity denominator\(s\)/);

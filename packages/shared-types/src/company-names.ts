@@ -1,0 +1,62 @@
+/**
+ * Company names compared for EQUALITY (Phase 3, Bug Report v5 items 06 and 13;
+ * design D5). Two names are the same company name when they match after
+ * folding away case, Turkish letter variants (ı/i, ş/s, ğ/g, ü/u, ö/o, ç/c),
+ * spaces and punctuation, with the written forms of one company type made
+ * equal: A.Ş. = AŞ = ANONİM ŞİRKETİ, LTD. ŞTİ. = LİMİTED ŞİRKETİ, and the
+ * abbreviations SAN. = SANAYİ, TİC. = TİCARET, DAĞ. = DAĞITIM. A company type
+ * is made equal, never removed: "Metal A.Ş." does not equal "Metal". The
+ * duplicate check on company names and the bulk upload's name match use this
+ * one rule, so the check is never finer than the match.
+ */
+
+/** Token sequences that spell one company-type form, replaced by one canonical token. */
+const COMPANY_TYPE_FORMS: readonly (readonly [readonly string[], string])[] = [
+  [['anonim', 'sirketi'], 'as'],
+  [['a', 's'], 'as'],
+  [['limited', 'sirketi'], 'ltdsti'],
+  [['ltd', 'sti'], 'ltdsti'],
+  [['san'], 'sanayi'],
+  [['tic'], 'ticaret'],
+  [['dag'], 'dagitim'],
+];
+
+/** Lowercase ASCII words: Turkish letters folded, diacritics dropped, punctuation a word break. */
+function words(name: string): string[] {
+  return name
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/ı/g, 'i')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter((w) => w.length > 0);
+}
+
+/**
+ * The folded form of a company name: equal folded forms are the same company
+ * name. Empty for a name with no letter or digit.
+ */
+export function foldCompanyName(name: string): string {
+  const input = words(name);
+  const out: string[] = [];
+  for (let i = 0; i < input.length; ) {
+    const form = COMPANY_TYPE_FORMS.find(([seq]) => seq.every((w, k) => input[i + k] === w));
+    if (form) {
+      out.push(form[1]);
+      i += form[0].length;
+    } else {
+      out.push(input[i]!);
+      i += 1;
+    }
+  }
+  return out.join('');
+}
+
+/** Whether two company names are the same name under `foldCompanyName`; a blank name equals nothing. */
+export function sameCompanyName(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  const fa = foldCompanyName(a);
+  return fa.length > 0 && fa === foldCompanyName(b);
+}

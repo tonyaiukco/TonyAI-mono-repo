@@ -4,6 +4,7 @@ One line per release that reached a hosted environment, newest first: the date o
 
 | Date | Env | Revision | Pull request | Retest / read-back |
 |---|---|---|---|---|
+| 2026-11-30 | QA | `ci114-3` | #378 | QA deploy run 46491743603 green on attempt 3: attempt 1 stopped on a transient migrate failure with nothing pending; attempt 2 failed on a transient Azure read in the drain and was rolled back (`ci114-2-rb`) |
 | 2026-11-29 | QA | `ci112-1` | #376 | QA deploy run 46322561539 green, serving `23b890d0`; no retest recorded |
 | 2026-11-29 | QA | `ci110-1` | #374 | Both errata loaded (TR ordinal 4, fire suppression ordinal 5; ordinals 1 and 3 withdrawn); 12 in-review records `calculation_stale`. Owner's retest 2026-11-30 passed (GV-1 to GV-9, the 129.60 t vector, a company's composition, the 422 for a mobile record without its mode, the card's views); the QA team's round is open |
 | 2026-11-29 | QA | `ci109-1` | #373 | The handover release QA's round runs on ([`v4_qa_handover.md`](../uat/v4_qa_handover.md)); QA deploy run 46213069893 green |

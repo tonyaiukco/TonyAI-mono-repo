@@ -6482,9 +6482,19 @@ describe('ActivityRecordsService — the approver chain (inc26-roles-approval-ch
       expect(onlyAuditRow().entry.action).toBe('approve');
     });
 
-    it("another masterkey's record: refused not_record_approver naming the author, the record stays submitted", async () => {
+    it("another masterkey's record: a second masterkey approves it, as an approval, not a self-approval (Phase 3, item 04)", async () => {
       const { prisma, service } = arrange({ createdBy: 'user-admin-2' });
-      expectNotApprover(await refusal(service.approve(masterkey(), 'rec-p', SEEN)), 'author');
+      const dto = await service.approve(masterkey(), 'rec-p', SEEN);
+      expect(dto.status).toBe(ActivityRecordStatus.approved);
+      expect(prisma.tx.activityRecord.update.mock.calls[0][0].data.reviewedBy).toBe('user-admin');
+      const { actor, entry } = onlyAuditRow();
+      expect(actor).toMatchObject({ id: 'user-admin', role: 'masterkey' });
+      expect(entry.action).toBe('approve');
+    });
+
+    it("a masterkey's record: refused to the company's super_admin, naming masterkey", async () => {
+      const { prisma, service } = arrange({ createdBy: 'user-admin-2' });
+      expectNotApprover(await refusal(service.approve(superAdmin(), 'rec-p', SEEN)), 'masterkey');
       nothingWritten(prisma);
     });
 
@@ -6697,10 +6707,13 @@ describe('ActivityRecordsService — the approver chain (inc26-roles-approval-ch
       nothingWritten(prisma);
     });
 
-    it("a masterkey returning another masterkey's record: not_record_approver naming the author", async () => {
-      const { prisma, service } = arrange({ createdBy: 'user-admin-2' });
-      expectNotApprover(await refusal(service.reject(masterkey(), 'rec-p', 'Wrong meter', SEEN)), 'author');
-      nothingWritten(prisma);
+    it("a masterkey returns another masterkey's record with a comment: audited as reject by a masterkey (Phase 3, item 04)", async () => {
+      const { service } = arrange({ createdBy: 'user-admin-2' });
+      const dto = await service.reject(masterkey(), 'rec-p', 'Wrong meter', SEEN);
+      expect(dto.status).toBe(ActivityRecordStatus.rejected);
+      const { actor, entry } = onlyAuditRow();
+      expect(actor).toMatchObject({ id: 'user-admin', role: 'masterkey' });
+      expect(entry.action).toBe('reject');
     });
 
     it('a super_admin taking their own record into review: self_review_forbidden, no reviewer, no audit row', async () => {
@@ -6789,7 +6802,7 @@ describe('ActivityRecordsService — the approver chain (inc26-roles-approval-ch
       ["a standard user's record in a company with an active super_admin", {}, () => undefined, 'super_admin'],
       ["a standard user's record in a company without one (the fallback)", {}, (p: PrismaMock) => p.people.delete('user-super-admin'), 'masterkey'],
       ["a super_admin's record", { createdBy: 'user-super-admin' }, () => undefined, 'masterkey'],
-      ["a masterkey's record", { createdBy: 'user-admin' }, () => undefined, 'author'],
+      ["a masterkey's record", { createdBy: 'user-admin' }, () => undefined, 'masterkey'],
     ] as const)('%s states %s, submitted or under review', async (_label, over, setup, approver) => {
       for (const status of [ActivityRecordStatus.submitted, ActivityRecordStatus.under_review]) {
         const { prisma, service } = arrange({ ...over, status });
@@ -6838,7 +6851,7 @@ describe('ActivityRecordsService — the approver chain (inc26-roles-approval-ch
       big.prisma.activityRecord.findMany.mockResolvedValueOnce(page(50));
       const items = (await big.service.listPage(masterkey(), { limit: 50 })).items;
       expect(items).toHaveLength(50);
-      expect(new Set(items.map((r) => r.approver))).toEqual(new Set(['super_admin', 'masterkey', 'author']));
+      expect(new Set(items.map((r) => r.approver))).toEqual(new Set(['super_admin', 'masterkey']));
       expect(approverQueries(big.prisma)).toEqual({ authors: 1, companies: 1 });
 
       const small = build();
@@ -6867,15 +6880,14 @@ describe('ActivityRecordsService — the approver chain (inc26-roles-approval-ch
       });
     });
 
-    it('a masterkey\'s page names its own records, the active super_admins\' and the unstaffed companies\' records', async () => {
+    it('a masterkey\'s page names every active masterkey\'s records, the active super_admins\' and the unstaffed companies\' records', async () => {
       const { prisma, service } = build();
       await service.listPage(masterkey(), { awaitingMyDecision: true });
       const mine = prisma.activityRecord.findMany.mock.calls[0][0].where.AND[1];
       expect(mine).toEqual({
         status: { in: ['submitted', 'under_review'] },
         OR: [
-          { createdBy: 'user-admin' },
-          { createdBy: { in: ['user-super-admin'] } },
+          { createdBy: { in: ['user-admin', 'user-admin-2', 'user-super-admin'] } },
           {
             AND: [
               { createdBy: { notIn: ['user-admin', 'user-admin-2', 'user-super-admin'] } },

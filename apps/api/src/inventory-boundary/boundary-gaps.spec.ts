@@ -30,52 +30,24 @@ describe('boundaryGaps — every rule a boundary breaks before any record is rea
   });
 
   describe('applicability_undetermined', () => {
-    it('a declared subsidiary × Scope 1/2 category with no policy — at the company entity', () => {
+    // Phase 3 (Bug Report v5 item 17; design D10): a boundary of ticks alone is
+    // complete. A declared company's category with no policy or cell is outside
+    // the boundary, and a missing or undetermined cell is no gap; only a named
+    // source still owes a decision.
+    it('is not raised for a declared company with no policy, no cell, or an undetermined one (D10)', () => {
       const rows = complete();
-      expect(gapsOf({ ...rows, policies: without(rows.policies, (p) => p.subsidiaryId === SUB && p.category === 'Fuel') }))
-        .toEqual([gap('applicability_undetermined', SUB, null, 'Fuel')]);
-    });
-
-    it('a subsidiary with no policy at all owes one per category', () => {
-      const rows = complete();
+      expect(gapsOf({ ...rows, policies: without(rows.policies, (p) => p.subsidiaryId === SUB && p.category === 'Fuel') })).toEqual([]);
       expect(gapsOf({
         ...rows,
         policies: without(rows.policies, (p) => p.subsidiaryId === SUB_B),
         cells: without(rows.cells, (c) => c.subsidiaryId === SUB_B),
-      })).toEqual(
-        ['Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas']
-          .map((c) => gap('applicability_undetermined', SUB_B, null, c)),
-      );
-    });
-
-    it('a sites policy whose subsidiary declares no site — at the company entity', () => {
-      const rows = complete();
-      expect(gapsOf({
-        ...rows,
-        policies: [...rows.policies, policy('Electricity', 'sites', 'monthly', SUB_B)]
-          .filter((p) => !(p.subsidiaryId === SUB_B && p.category === 'Electricity' && p.level === 'company')),
-        cells: without(rows.cells, (c) => c.subsidiaryId === SUB_B && c.category === 'Electricity'),
-      })).toEqual([gap('applicability_undetermined', SUB_B, null, 'Electricity')]);
-    });
-
-    it('a selected entity × category with no cell — a site under a sites policy, the company under a company one', () => {
-      const rows = complete();
-      expect(gapsOf({
-        ...rows,
-        cells: without(rows.cells, (c) => c.locationId === SITE_2),
-        sources: without(rows.sources, (s) => s.id === 'e-2'),
-      })).toEqual([gap('applicability_undetermined', SUB, SITE_2, 'Electricity')]);
-      expect(gapsOf({ ...rows, cells: without(rows.cells, (c) => c.subsidiaryId === SUB_B && c.category === 'Fuel') }))
-        .toEqual([gap('applicability_undetermined', SUB_B, null, 'Fuel')]);
-    });
-
-    it('an undetermined cell at a selected entity', () => {
-      const rows = complete();
+      })).toEqual([]);
+      expect(gapsOf({ ...rows, cells: without(rows.cells, (c) => c.subsidiaryId === SUB_B && c.category === 'Fuel') })).toEqual([]);
       expect(gapsOf({
         ...rows,
         cells: rows.cells.map((c) => (c.locationId === SITE_2 ? cell(SITE_2, 'Electricity', 'undetermined') : c)),
         sources: without(rows.sources, (s) => s.id === 'e-2'),
-      })).toEqual([gap('applicability_undetermined', SUB, SITE_2, 'Electricity')]);
+      })).toEqual([]);
     });
 
     it('a mapped source whose own decision is undetermined — naming it', () => {
@@ -115,22 +87,17 @@ describe('boundaryGaps — every rule a boundary breaks before any record is rea
   });
 
   describe('attribution_conflict', () => {
-    it('an included cell with no included mapped source — never a covered zero', () => {
+    it('an included SITE cell with no included mapped source — never a covered zero', () => {
       const rows = complete();
-      expect(gapsOf({ ...rows, sources: without(rows.sources, (s) => s.id === 'g-1') }))
-        .toEqual([gap('attribution_conflict', SUB, null, 'Natural Gas')]);
+      expect(gapsOf({ ...rows, sources: without(rows.sources, (s) => s.id === 'e-2') }))
+        .toEqual([gap('attribution_conflict', SUB, SITE_2, 'Electricity')]);
     });
 
-    it('an excluded source beside it does not cover an included cell', () => {
+    it('a COMPANY-level included cell with no named source is a declaration by tick: no gap (D10)', () => {
       const rows = complete();
-      expect(gapsOf({ ...rows, sources: without(rows.sources, (s) => s.id === 'g-1') })
-        .every((g) => g.sourceIds.length === 0)).toBe(true);
-    });
-
-    it('an included cell with no source at an entity its policy does not select (Decision 2A, the literal reading)', () => {
-      const rows = complete();
-      expect(gapsOf({ ...rows, cells: [...rows.cells, cell(null, 'Electricity')] }))
-        .toEqual([gap('attribution_conflict', SUB, null, 'Electricity')]);
+      expect(gapsOf({ ...rows, sources: without(rows.sources, (s) => s.id === 'g-1') })).toEqual([]);
+      // At an entity its policy does not select too: the tick covers the company.
+      expect(gapsOf({ ...rows, cells: [...rows.cells, cell(null, 'Electricity')] })).toEqual([]);
     });
 
     it('an included mapped source under an excluded cell — naming it', () => {
@@ -139,21 +106,17 @@ describe('boundaryGaps — every rule a boundary breaks before any record is rea
         .toEqual([gap('attribution_conflict', SUB, null, 'Fuel', ['f-1'])]);
     });
 
-    it('an included mapped source under an undetermined cell — the cell and the source each a gap', () => {
+    it('an included mapped source under an undetermined cell — the source a gap', () => {
       const rows = complete();
       expect(gapsOf({
         ...rows,
         cells: rows.cells.map((c) => (c.locationId === SITE_2 ? cell(SITE_2, 'Electricity', 'undetermined') : c)),
-      })).toEqual([
-        gap('applicability_undetermined', SUB, SITE_2, 'Electricity'),
-        gap('attribution_conflict', SUB, SITE_2, 'Electricity', ['e-2']),
-      ]);
+      })).toEqual([gap('attribution_conflict', SUB, SITE_2, 'Electricity', ['e-2'])]);
     });
 
-    it('an included mapped source with no cell at its entity — the cell missing and the source unheld', () => {
+    it('an included mapped source with no cell at its entity — the source unheld', () => {
       const rows = complete();
       expect(gapsOf({ ...rows, cells: without(rows.cells, (c) => c.locationId === SITE_2) })).toEqual([
-        gap('applicability_undetermined', SUB, SITE_2, 'Electricity'),
         gap('attribution_conflict', SUB, SITE_2, 'Electricity', ['e-2']),
       ]);
     });
@@ -184,13 +147,9 @@ describe('boundaryGaps — every rule a boundary breaks before any record is rea
       ],
     };
     const expected = [
-      gap('attribution_conflict', SUB, null, 'Electricity'),
       gap('applicability_undetermined', SUB, null, 'Natural Gas', ['g-8']),
-      gap('applicability_undetermined', SUB, null, 'Refrigerants'),
       gap('unsupported_source', SUB, null, undefined, ['u-9']),
-      gap('applicability_undetermined', SUB, SITE_1, 'Electricity'),
       gap('attribution_conflict', SUB, SITE_1, 'Electricity', ['e-1']),
-      gap('applicability_undetermined', SUB_B, null, 'Refrigerants'),
     ];
     expect(gapsOf(broken)).toEqual(expected);
     const reversed: BoundaryRows = {
@@ -206,7 +165,11 @@ describe('boundaryGaps — every rule a boundary breaks before any record is rea
 
   it('reads its snapshot and changes nothing in it', () => {
     const rows = complete();
-    const snapshot = buildBoundarySnapshot({ ...rows, policies: without(rows.policies, (p) => p.category === 'Refrigerants') });
+    const snapshot = buildBoundarySnapshot({
+      ...rows,
+      sources: [...rows.sources, source({ id: 'g-8', applicability: 'undetermined', reason: 'Unclear', reportingPeriod: null })],
+      cells: without(rows.cells, (c) => c.locationId === SITE_2),
+    });
     const deepFreeze = <T>(value: T): T => {
       if (typeof value === 'object' && value !== null) {
         Object.values(value).forEach(deepFreeze);

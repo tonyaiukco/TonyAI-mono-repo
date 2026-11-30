@@ -23,7 +23,7 @@ import { UpdateSubsidiaryDto } from './update-subsidiary.dto';
 function createErrors(body: Record<string, unknown>) {
   return validateSync(
     plainToInstance(CreateSubsidiaryDto, {
-      legalName: 'New Co',
+      legalName: 'New Co', tradingName: 'New', sector: 'Retail',
       geographyCode: 'UK',
       ...body,
     }),
@@ -112,7 +112,7 @@ describe('trackingGranularity validation', () => {
     ] as const) {
       const errors = validateSync(
         plainToInstance(Dto, {
-          legalName: 'New Co',
+          legalName: 'New Co', tradingName: 'New', sector: 'Retail',
           geographyCode: 'UK',
           trackingGranularity: 'banana',
         }),
@@ -134,12 +134,12 @@ describe('CreateSubsidiaryDto — nested locations', () => {
   const parse = (locations: unknown) =>
     plainToInstance(
       CreateSubsidiaryDto,
-      { legalName: 'New Co', geographyCode: 'UK', locations },
+      { legalName: 'New Co', tradingName: 'New', sector: 'Retail', geographyCode: 'UK', locations },
       { excludeExtraneousValues: false },
     );
 
   it('keeps the nested objects as validated instances, not bare objects', () => {
-    const dto = parse([{ name: 'Istanbul HQ', geographyCode: 'TR' }]);
+    const dto = parse([{ name: 'Istanbul HQ', geographyCode: 'TR', locationType: 'office' }]);
     expect(validateSync(dto, { whitelist: true, forbidNonWhitelisted: true })).toHaveLength(0);
     expect(dto.locations).toHaveLength(1);
     // The `@Type` is what makes this an instance rather than a plain object —
@@ -182,7 +182,7 @@ describe('CreateSubsidiaryDto — nested locations', () => {
     // Asserted against the exported value rather than a number, so the web form
     // and the API cannot drift apart.
     const many = (n: number) =>
-      Array.from({ length: n }, (_, i) => ({ name: `Site ${i}`, geographyCode: 'TR' }));
+      Array.from({ length: n }, (_, i) => ({ name: `Site ${i}`, geographyCode: 'TR', locationType: 'office' }));
     const opts = { whitelist: true, forbidNonWhitelisted: true } as const;
 
     expect(validateSync(parse(many(MAX_LOCATIONS_PER_CREATE)), opts)).toHaveLength(0);
@@ -190,12 +190,12 @@ describe('CreateSubsidiaryDto — nested locations', () => {
   });
 
   it('accepts none at all — the FORM requires one, the contract does not', () => {
-    const dto = plainToInstance(CreateSubsidiaryDto, { legalName: 'New Co', geographyCode: 'UK' });
+    const dto = plainToInstance(CreateSubsidiaryDto, { legalName: 'New Co', tradingName: 'New', sector: 'Retail', geographyCode: 'UK' });
     expect(validateSync(dto, { whitelist: true, forbidNonWhitelisted: true })).toHaveLength(0);
   });
 
   it('collapses a blank address to null inside a nested location too', () => {
-    const dto = parse([{ name: 'HQ', geographyCode: 'TR', address: '   ' }]);
+    const dto = parse([{ name: 'HQ', geographyCode: 'TR', locationType: 'office', address: '   ' }]);
     expect(validateSync(dto)).toHaveLength(0);
     expect(dto.locations?.[0].address).toBeNull();
   });
@@ -217,7 +217,7 @@ describe('subsidiary contact fields — validation', () => {
   it.each(DTOS)('%s collapses a blank contact to null instead of storing it', (_n, Dto) => {
     for (const blank of ['', '   ', '\t']) {
       const dto = plainToInstance(Dto, {
-        legalName: 'New Co', geographyCode: 'UK', contactPhone: blank, contactEmail: blank,
+        legalName: 'New Co', tradingName: 'New', sector: 'Retail', geographyCode: 'UK', contactPhone: blank, contactEmail: blank,
       });
       expect(validateSync(dto)).toHaveLength(0);
       expect(dto.contactPhone).toBeNull();
@@ -227,7 +227,7 @@ describe('subsidiary contact fields — validation', () => {
 
   it.each(DTOS)('%s trims rather than refusing a pasted value with space', (_n, Dto) => {
     const dto = plainToInstance(Dto, {
-      legalName: 'New Co', geographyCode: 'UK',
+      legalName: 'New Co', tradingName: 'New', sector: 'Retail', geographyCode: 'UK',
       contactEmail: '  aylin.demir@example.com  ', contactPhone: '  +44 7700 900002  ',
     });
     expect(validateSync(dto)).toHaveLength(0);
@@ -237,7 +237,7 @@ describe('subsidiary contact fields — validation', () => {
 
   it.each(DTOS)('%s rejects an unknown key rather than dropping it', (_n, Dto) => {
     const errors = validateSync(
-      plainToInstance(Dto, { legalName: 'New Co', geographyCode: 'UK', contactMobile: '+90 555' }),
+      plainToInstance(Dto, { legalName: 'New Co', tradingName: 'New', sector: 'Retail', geographyCode: 'UK', contactMobile: '+90 555' }),
       { whitelist: true, forbidNonWhitelisted: true },
     );
     expect(errors).toHaveLength(1);
@@ -258,7 +258,7 @@ describe('subsidiary contact fields — validation', () => {
     // see — not a save that quietly loses data.
     const errors = validateSync(
       plainToInstance(CreateSubsidiaryDto, {
-        legalName: 'New Co',
+        legalName: 'New Co', tradingName: 'New', sector: 'Retail',
         geographyCode: 'UK',
         contactMobile: '+90 555 000 0001',
       }),
@@ -331,16 +331,42 @@ describe('the group tree fields (inc26-group-tree)', () => {
       expect(errors({ parentId: '22222222-2222-2222-2222-222222220002' })).toHaveLength(0);
       expect(errors({ parentId: 'not-a-uuid' })).not.toHaveLength(0);
     }
-    const dto = plainToInstance(CreateSubsidiaryDto, { legalName: 'New Co', geographyCode: 'UK', parentId: 'AAAAAAAA-0000-4000-8000-00000000000A' });
+    const dto = plainToInstance(CreateSubsidiaryDto, { legalName: 'New Co', tradingName: 'New', sector: 'Retail', geographyCode: 'UK', parentId: 'AAAAAAAA-0000-4000-8000-00000000000A' });
     expect(dto.parentId).toBe('aaaaaaaa-0000-4000-8000-00000000000a');
   });
 
-  it('bounds the type, the control, the share percent and the NACE code', () => {
-    expect(createErrors({ nodeType: 'sector_group', control: 'associate', sharePercent: 12.5, naceCode: 'C10.11' })).toHaveLength(0);
-    for (const bad of [{ nodeType: 'division' }, { control: 'joint' }, { sharePercent: 101 }, { sharePercent: -1 }, { sharePercent: 1.234 }, { naceCode: 'ZZ' }]) {
+  it('bounds the type, the control and the NACE code; associate is refused on every write (Phase 3, item 08)', () => {
+    expect(createErrors({ nodeType: 'sector_group', control: 'controlled', naceCode: 'C10.11' })).toHaveLength(0);
+    for (const bad of [{ nodeType: 'division' }, { control: 'joint' }, { control: 'associate' }, { naceCode: 'ZZ' }]) {
       expect(createErrors(bad), JSON.stringify(bad)).not.toHaveLength(0);
     }
+    for (const bad of [{ control: 'associate' }]) expect(updateErrors(bad), JSON.stringify(bad)).not.toHaveLength(0);
     expect(createErrors({ naceCode: '' })).toHaveLength(0);
+  });
+
+  it('refuses any share percent, on create and update alike, as the global pipe does (Phase 3, item 08)', () => {
+    const strict = { whitelist: true, forbidNonWhitelisted: true };
+    for (const sharePercent of [90, 0, null]) {
+      expect(validateSync(plainToInstance(CreateSubsidiaryDto, { legalName: 'New Co', tradingName: 'New', sector: 'Retail', geographyCode: 'UK', sharePercent }), strict)).not.toHaveLength(0);
+      expect(validateSync(plainToInstance(UpdateSubsidiaryDto, { sharePercent }), strict)).not.toHaveLength(0);
+    }
+  });
+
+  it('refuses the status pending on every write; active and inactive are accepted (Phase 3, item 08)', () => {
+    for (const errors of [createErrors, updateErrors]) {
+      expect(errors({ reportingStatus: 'pending' })).not.toHaveLength(0);
+      expect(errors({ reportingStatus: 'active' })).toHaveLength(0);
+      expect(errors({ reportingStatus: 'inactive' })).toHaveLength(0);
+    }
+  });
+
+  it('requires a short name of every node but a sector group, and a sector of a company and a child company', () => {
+    expect(createErrors({ tradingName: undefined })).not.toHaveLength(0);
+    expect(createErrors({ tradingName: '' })).not.toHaveLength(0);
+    expect(createErrors({ sector: undefined })).not.toHaveLength(0);
+    expect(createErrors({ nodeType: 'child_company', sector: undefined })).not.toHaveLength(0);
+    expect(createErrors({ nodeType: 'holding', sector: undefined })).toHaveLength(0);
+    expect(createErrors({ nodeType: 'sector_group', tradingName: undefined, sector: undefined })).toHaveLength(0);
   });
 
   it("requires a geography of every node but a sector group, which takes its parent's (owner review of WP7, P2)", () => {
@@ -353,7 +379,6 @@ describe('the group tree fields (inc26-group-tree)', () => {
   it('refuses a null control on an update — absent leaves it, null was a 500 (WP7 review)', () => {
     expect(updateErrors({ control: null })).not.toHaveLength(0);
     expect(updateErrors({})).toHaveLength(0);
-    expect(updateErrors({ control: 'associate' })).toHaveLength(0);
-    expect(updateErrors({ sharePercent: 1.1 })).toHaveLength(0);
+    expect(updateErrors({ control: 'controlled' })).toHaveLength(0);
   });
 });

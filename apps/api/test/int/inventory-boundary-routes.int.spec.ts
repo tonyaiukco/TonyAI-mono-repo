@@ -9,6 +9,7 @@
  * no audit row and an audited one no partial write, and no valid sequence of
  * writes ever reaches the guard (TA014, E7).
  */
+import { tickDeclaration, tickedCategories } from '@tonyai/shared-types';
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { HttpException, type INestApplication } from '@nestjs/common';
@@ -383,17 +384,19 @@ describe("a version's life (E3, E4, W7, W10)", () => {
       ['April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
     );
 
-    // S2 without its Fuel policy: stored, reported, and blocking a confirmation.
+    // S2 with a named source still undecided: stored, reported, and blocking a
+    // confirmation (a category with no policy is no gap since Phase 3, D10).
     const gappy = excludedAll();
     const putS2 = json<InventoryBoundaryVersionDTO>(await call(admin, 'PUT', `/inventory-boundaries/${v1.id}/subsidiaries/${S2}`, {
       ...gappy,
-      attribution: gappy.attribution.filter((p) => p.category !== 'Fuel'),
-      applicability: gappy.applicability.filter((c) => c.category !== 'Fuel'),
+      sources: [...gappy.sources, {
+        locationId: null, name: 'Unknown tank', mapping: { kind: 'mapped', category: 'Fuel', activityType: 'diesel' },
+        applicability: 'undetermined', reason: 'Not known yet',
+      }],
     }));
-    expect(putS2.boundaryGaps).toEqual([{
-      code: 'applicability_undetermined', entity: { subsidiaryId: S2, locationId: null }, category: 'Fuel',
-      sourceIds: [], obligationIds: [], recordIds: [],
-    }]);
+    expect(putS2.boundaryGaps.map((g) => [g.code, g.entity, g.category, g.sourceIds.length])).toEqual([
+      ['applicability_undetermined', { subsidiaryId: S2, locationId: null }, 'Fuel', 1],
+    ]);
     expect((await call(admin, 'POST', `/inventory-boundaries/${v1.id}/confirm`)).code).toBe('boundary_incomplete');
     expect(await owner.inventoryBoundary.findUniqueOrThrow({ where: { id: v1.id } })).toMatchObject({ frozenAt: null, decision: 'unconfirmed' });
 
@@ -474,14 +477,20 @@ describe("a version's life (E3, E4, W7, W10)", () => {
   });
 
   it.each([
-    ['applicability_undetermined', () => completeS({ applicability: completeS().applicability.filter((c) => c.locationId !== L2) })],
+    ['applicability_undetermined', () => completeS({
+      sources: [...completeS().sources, {
+        locationId: null, name: 'Unknown meter', mapping: { kind: 'mapped', category: 'Electricity', activityType: null },
+        applicability: 'undetermined', reason: 'Not known yet',
+      }],
+    })],
     ['unsupported_source', () => completeS({
       sources: [...completeS().sources, {
         locationId: null, name: 'Steam', mapping: { kind: 'unsupported', reason: 'No factor in the library' }, scope: 1,
         reportingPeriod: 'annual', applicability: 'included', evidenceReportingPeriod: null,
       }],
     })],
-    ['attribution_conflict', () => completeS({ sources: completeS().sources.filter((s) => s.name !== 'Gas supply') })],
+    // A site's included cell with no source (a company-level one is a tick, no gap: D10).
+    ['attribution_conflict', () => completeS({ sources: completeS().sources.filter((s) => s.name !== 'L1 main meter') })],
   ] as const)('refuses to confirm a version with a %s gap — boundary_incomplete, and the version stays open', async (code, body) => {
     const id = await versionWith([[S, body()]]);
     const version = json<InventoryBoundaryVersionDTO>(await call(admin, 'GET', `/inventory-boundaries/${id}`));
@@ -489,6 +498,17 @@ describe("a version's life (E3, E4, W7, W10)", () => {
     const refused = await call(admin, 'POST', `/inventory-boundaries/${id}/confirm`);
     expect([refused.status, refused.code]).toEqual([409, 'boundary_incomplete']);
     expect((await auditOf(id)).map((r) => r.action)).toEqual(['create', 'update']);
+  });
+
+  it('a declaration of ticks alone — the boundary table\'s write — has no gap and confirms; an unticked category holds no row (Phase 3, item 17)', async () => {
+    const id = await versionWith([[S, tickDeclaration(['Electricity', 'Natural Gas'])], [S2, tickDeclaration([])]]);
+    const version = json<InventoryBoundaryVersionDTO>(await call(admin, 'GET', `/inventory-boundaries/${id}`));
+    expect(version.boundaryGaps).toEqual([]);
+    expect(tickedCategories(version.boundary, S)).toEqual(['Electricity', 'Natural Gas']);
+    expect(tickedCategories(version.boundary, S2)).toEqual([]);
+    expect(await owner.inventoryApplicabilityCell.count({ where: { boundaryId: id, subsidiaryId: S2 } })).toBe(0);
+    const confirmed = await call(admin, 'POST', `/inventory-boundaries/${id}/confirm`);
+    expect(confirmed.status).toBe(200);
   });
 
   it('copies across years: the declarations as they are, months included — names read live again until it freezes', async () => {
@@ -710,7 +730,7 @@ describe('concurrent writers (W8, E5; PR B (6))', () => {
 
   it('a confirmation and an edit, either way round: the loser is refused by name — never a 500', async () => {
     const id = await versionWith([[S, completeS()]]);
-    const incomplete = completeS({ sources: completeS().sources.filter((s) => s.name !== 'Gas supply') });
+    const incomplete = completeS({ sources: completeS().sources.filter((s) => s.name !== 'L1 main meter') });
     const editFirst = await serialised(
       'InventoryBoundarySubsidiary', 'deleteMany',
       (s) => s.putSubsidiary(admin, id, S, incomplete),

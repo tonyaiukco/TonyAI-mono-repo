@@ -1,236 +1,147 @@
 import type { ReactNode } from "react";
 import { useTranslations } from "use-intl";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import {
-  admitsChild,
-  mayBeAssociate,
-  NODE_TYPES,
-  SUBSIDIARY_STATUSES,
-  type NodeType,
-  type SubsidiaryDTO,
-  type SubsidiaryStatus,
-} from "@/lib/types";
+import type { SubsidiaryDTO } from "@/lib/types";
 import { geographyLabel } from "@/lib/vocabulary";
+import { LOGO_ACCEPT } from "@/lib/company-logo-view";
+import type { CompanyFormValues, SectorChoice } from "@/lib/company-form";
 
-/** A company being created: what the company screen's dialog and the setup wizard's step 4 collect. */
-export const EMPTY_COMPANY_FORM = {
-  legalName: "",
-  tradingName: "",
-  location: "",
-  // Set when the form opens, from what the library prices (owner review of WP7).
-  geographyCode: "",
-  sector: "",
-  reportingStatus: "pending" as SubsidiaryStatus,
-  // The group tree (inc26-group-tree): where the node sits and what it is.
-  parentId: "",
-  nodeType: "company" as NodeType,
-  associate: false,
-  naceCode: "",
-  sharePercent: "",
-};
-export type CompanyForm = typeof EMPTY_COMPANY_FORM;
+export { EMPTY_COMPANY_FORM } from "@/lib/company-form";
+export type CompanyForm = CompanyFormValues;
 
-export function Field({ label, children }: { label: string; children: ReactNode }) {
+export function Field({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
   return (
     <div className="space-y-2">
-      <Label>{label}</Label>
+      <Label htmlFor={htmlFor}>{label}</Label>
       {children}
     </div>
   );
 }
 
 /**
- * A company's fields (inc26-central-reporter-onboarding, task 8.1): name,
- * parent and type, geography, status, sector, NACE, share percent and the
- * associate tick — extracted from the company screen's create dialog so the
- * setup wizard's step 4 uses the same form. The caller validates and writes.
+ * The company form (Phase 3, Bug Report v5 item 08; design D6): legal name,
+ * short name, sector, parent company, geography from those the factor library
+ * prices, an optional NACE code and an optional logo. No type, status, share
+ * percent or associate: `companyCreateBody` derives the node's type and place.
+ * Used by the company register's dialog and the setup wizard's companies step;
+ * the caller validates and writes.
  */
 export function CompanyFields({
   form,
   onChange,
-  subsidiaries,
-  parentOptions,
-  typeOptions,
-  canManage,
+  sectors,
+  parents,
   geographyChoices,
   geographyFailed,
+  logoFile,
+  onLogoFile,
+  idPrefix = "company",
 }: {
-  form: CompanyForm;
-  onChange: (form: CompanyForm) => void;
-  /** Every node read, for the parent's geography and its admitted types. */
-  subsidiaries: readonly SubsidiaryDTO[];
-  parentOptions: readonly SubsidiaryDTO[];
-  typeOptions: readonly NodeType[];
-  canManage: boolean;
+  form: CompanyFormValues;
+  onChange: (form: CompanyFormValues) => void;
+  sectors: readonly SectorChoice[];
+  /** The parent companies offered (`parentCompanyChoices`). */
+  parents: readonly Pick<SubsidiaryDTO, "id" | "legalName" | "tradingName" | "geographyCode">[];
   geographyChoices: (preferred?: string) => readonly string[];
   geographyFailed: boolean;
+  /** The logo chosen before the company exists, uploaded once it is created. */
+  logoFile?: File | null;
+  onLogoFile?: (file: File | null) => void;
+  idPrefix?: string;
 }) {
   const t = useTranslations("subsidiaries");
-  const tStatus = useTranslations("subsidiaryStatus");
   const tGeography = useTranslations("geography");
+  const parent = parents.find((p) => p.id === form.parentId);
   return (
-    <>
-      {/* Where the node sits in the group tree (inc26-group-tree). */}
-      {parentOptions.length > 0 && (
-        <div className="grid grid-cols-2 gap-4">
-          <Field label={t("tree.parent")}>
-            <Select
-              value={form.parentId}
-              onValueChange={(v) => {
-                const parent = subsidiaries.find((s) => s.id === v);
-                const types = canManage && parent ? NODE_TYPES.filter((type) => admitsChild(parent, type)) : ["child_company" as NodeType];
-                onChange({ ...form, parentId: v, nodeType: types.includes(form.nodeType) ? form.nodeType : types[0] });
-              }}
-            >
-              <SelectTrigger aria-label={t("tree.parent")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {parentOptions.map((s) => (
-                  <SelectItem key={s.id} value={s.id}>
-                    {s.legalName} · {t(`tree.types.${s.nodeType}`)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-          <Field label={t("tree.type")}>
-            <Select
-              value={form.nodeType}
-              onValueChange={(v) => onChange({ ...form, nodeType: v as NodeType, associate: mayBeAssociate(v as NodeType) && form.associate })}
-              disabled={typeOptions.length < 2}
-            >
-              <SelectTrigger aria-label={t("tree.type")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {typeOptions.map((type) => (
-                  <SelectItem key={type} value={type}>
-                    {t(`tree.types.${type}`)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-        </div>
-      )}
-      <Field label={t("fields.legalNameRequired")}>
-        <Input
-          value={form.legalName}
-          onChange={(e) => onChange({ ...form, legalName: e.target.value })}
-          placeholder={t("create.legalNamePlaceholder")}
-        />
-      </Field>
-      <Field label={t("fields.tradingName")}>
-        <Input
-          value={form.tradingName}
-          onChange={(e) => onChange({ ...form, tradingName: e.target.value })}
-        />
-      </Field>
-      <Field label={t("fields.location")}>
-        <Input
-          value={form.location}
-          onChange={(e) => onChange({ ...form, location: e.target.value })}
-          placeholder={t("create.locationPlaceholder")}
-        />
-      </Field>
-      <div className="grid grid-cols-2 gap-4">
-        <Field label={t("fields.geography")}>
-          {form.nodeType === "sector_group" ? (
-            // A sector group takes its parent's geography (D10): nothing
-            // to choose, and nothing priced is needed (owner review of WP7, P2).
-            <p className="pt-2 text-sm text-muted-foreground" data-testid="sector-group-geography">
-              {t("fields.geographyFromParent", {
-                geography: geographyLabel(subsidiaries.find((p) => p.id === form.parentId)?.geographyCode ?? "", tGeography),
-              })}
-            </p>
-          ) : (
-          <Select
-            value={form.geographyCode}
-            onValueChange={(v) => onChange({ ...form, geographyCode: v })}
-          >
-            <SelectTrigger>
+    <div className="space-y-4" data-testid="company-form">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t("form.legalName")} htmlFor={`${idPrefix}-legal-name`}>
+          <Input
+            id={`${idPrefix}-legal-name`}
+            value={form.legalName}
+            onChange={(e) => onChange({ ...form, legalName: e.target.value })}
+            placeholder={t("create.legalNamePlaceholder")}
+          />
+        </Field>
+        <Field label={t("form.tradingName")} htmlFor={`${idPrefix}-short-name`}>
+          <Input
+            id={`${idPrefix}-short-name`}
+            value={form.tradingName}
+            onChange={(e) => onChange({ ...form, tradingName: e.target.value })}
+          />
+        </Field>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t("form.sector")}>
+          <Select value={form.sector} onValueChange={(v) => onChange({ ...form, sector: v })}>
+            <SelectTrigger aria-label={t("form.sector")}>
+              <SelectValue placeholder={t("form.sectorPlaceholder")} />
+            </SelectTrigger>
+            <SelectContent>
+              {sectors.map((s) => (
+                <SelectItem key={s.value} value={s.value}>
+                  {s.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+        <Field label={t("form.parent")}>
+          <Select value={form.parentId} onValueChange={(v) => onChange({ ...form, parentId: v })}>
+            <SelectTrigger aria-label={t("form.parent")}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {/* The list is UK + Türkiye, plus whatever this record
-                  already holds — otherwise editing the seeded EU
-                  subsidiary would bind the Select to a value with no
-                  matching item and render a blank trigger. */}
-              {geographyChoices(subsidiaries.find((p) => p.id === form.parentId)?.geographyCode).map((g) => (
+              {parents.map((p) => (
+                <SelectItem key={p.id} value={p.id}>
+                  {p.legalName}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t("form.geography")}>
+          <Select value={form.geographyCode} onValueChange={(v) => onChange({ ...form, geographyCode: v })}>
+            <SelectTrigger aria-label={t("form.geography")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {/* Only geographies the factor library prices (user-messages:
+                  what can be prevented is not offered). */}
+              {geographyChoices(parent?.geographyCode).map((g) => (
                 <SelectItem key={g} value={g}>
                   {geographyLabel(g, tGeography)}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
-          )}
-          {geographyFailed && form.nodeType !== "sector_group" && (
-            <p className="pt-1 text-xs text-destructive">{t("fields.geographyUnavailable")}</p>
-          )}
+          {geographyFailed && <p className="pt-1 text-xs text-destructive">{t("fields.geographyUnavailable")}</p>}
         </Field>
-        <Field label={t("fields.status")}>
-          <Select
-            value={form.reportingStatus}
-            onValueChange={(v) =>
-              onChange({ ...form, reportingStatus: v as typeof form.reportingStatus })
-            }
-          >
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {SUBSIDIARY_STATUSES.map((s) => (
-                <SelectItem key={s} value={s}>
-                  {tStatus(s)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-      </div>
-      <Field label={t("fields.sector")}>
-        <Input
-          value={form.sector}
-          onChange={(e) => onChange({ ...form, sector: e.target.value })}
-          placeholder={t("create.sectorPlaceholder")}
-        />
-      </Field>
-      <div className="grid grid-cols-2 gap-4">
-        <Field label={t("tree.nace")}>
+        <Field label={t("form.nace")} htmlFor={`${idPrefix}-nace`}>
           <Input
+            id={`${idPrefix}-nace`}
             value={form.naceCode}
             onChange={(e) => onChange({ ...form, naceCode: e.target.value })}
-            placeholder={t("tree.naceHint")}
+            placeholder={t("form.naceHint")}
           />
-        </Field>
-        <Field label={t("tree.sharePercent")}>
-          <Input
-            inputMode="decimal"
-            value={form.sharePercent}
-            onChange={(e) => onChange({ ...form, sharePercent: e.target.value })}
-            aria-describedby="share-percent-hint"
-          />
-          <p id="share-percent-hint" className="text-xs text-muted-foreground">{t("tree.sharePercentHint")}</p>
         </Field>
       </div>
-      {canManage && mayBeAssociate(form.nodeType) && (
-        <label className="flex items-start gap-2 text-sm">
-          <Checkbox
-            checked={form.associate}
-            onCheckedChange={(v) => onChange({ ...form, associate: v === true })}
-            aria-describedby="associate-hint"
+      {onLogoFile && (
+        <Field label={t("form.logo")} htmlFor={`${idPrefix}-logo`}>
+          <Input
+            id={`${idPrefix}-logo`}
+            type="file"
+            accept={LOGO_ACCEPT}
+            onChange={(e) => onLogoFile(e.target.files?.[0] ?? null)}
+            data-testid="company-form-logo"
           />
-          <span>
-            {t("tree.control")}
-            <span id="associate-hint" className="block text-xs text-muted-foreground">{t("tree.controlHint")}</span>
-          </span>
-        </label>
+          <p className="text-xs text-muted-foreground">{logoFile ? logoFile.name : t("logo.hint")}</p>
+        </Field>
       )}
-      <p className="text-xs text-muted-foreground">{t("tree.pricedOnly")}</p>
-    </>
+    </div>
   );
 }

@@ -1,6 +1,6 @@
 {
   "title": "Envanter sınırı",
-  "subtitle": "Bir yılın envanterinin kapsadığı bağlı şirketler, tesisler, kategoriler ve adlandırılmış kaynaklar",
+  "subtitle": "Bir yılın envanterinin kapsadığı bağlı şirketler, konumlar, kategoriler ve adlandırılmış kaynaklar",
   "readOnly": "Bir sınırı yalnızca bir Masterkey beyan edebilir, onaylayabilir ya da silebilir. Siz görüntüleyebilirsiniz.",
   "grantedView": "Yalnızca erişiminiz olan bağlı şirketleri görüyorsunuz; bu sürümün beyan ettiği diğer bağlı şirketler gösterilmez.",
   "openExists": "Sürüm {version} açık. Başka bir sürüme başlamadan önce onu düzenleyin ya da silin.",
@@ -56,7 +56,7 @@
     "column": {
       "name": "Bağlı şirket",
       "months": "Aylar",
-      "sites": "İşletmeler / Tesisler",
+      "sites": "Konumlar",
       "sources": "Kaynaklar",
       "gaps": "Eksikler",
       "actions": "İşlemler"
@@ -110,26 +110,26 @@
   },
   "editor": {
     "title": "{name} — sürüm {version}",
-    "description": "Bu bağlı şirketin envanterinin kapsadığı aylar, tesisler, kategoriler ve adlandırılmış kaynaklar.",
+    "description": "Bu bağlı şirketin envanterinin kapsadığı aylar, konumlar, kategoriler ve adlandırılmış kaynaklar.",
     "readOnly": "Bu beyan salt okunur.",
     "company": "Bağlı şirketin tamamı",
     "choose": "Seçin…",
     "months": "Envanterdeki aylar",
     "firstMonth": "İlk ay",
     "lastMonth": "Son ay",
-    "sites": "İşletmeler / Tesisler",
-    "sitesHint": "Beyan edilen bir tesis envanterin bir varlığıdır. Bir tesisi kaldırmak onun kararlarını ve kaynaklarını da kaldırır.",
-    "noLocations": "Bu bağlı şirketin tesisi yok.",
-    "noSitesDeclared": "Beyan edilmiş tesis yok.",
+    "sites": "Konumlar",
+    "sitesHint": "Beyan edilen bir konum envanterin bir varlığıdır. Bir konumu kaldırmak onun kararlarını ve kaynaklarını da kaldırır.",
+    "noLocations": "Bu bağlı şirketin konumu yok.",
+    "noSitesDeclared": "Beyan edilmiş konum yok.",
     "siteFirstMonth": "{site} için ilk ay",
     "siteLastMonth": "{site} için son ay",
     "categories": "Kategoriler",
-    "categoriesHint": "Her kategori için bağlı şirketin tamamına mı yoksa tesislerine mi atandığını ve ne sıklıkla raporlandığını seçin, ardından her varlık için dahil olup olmadığına karar verin.",
+    "categoriesHint": "Her kategori için bağlı şirketin tamamına mı yoksa konumlarına mi atandığını ve ne sıklıkla raporlandığını seçin, ardından her varlık için dahil olup olmadığına karar verin.",
     "level": "{category}: atandığı yer",
     "levelNone": "Karar verilmedi",
     "levels": {
       "company": "Bağlı şirketin tamamı",
-      "sites": "Tesisleri"
+      "sites": "Konumları"
     },
     "cadence": "{category}: raporlama sıklığı",
     "notSelected": "bu atama tarafından kullanılmıyor",
@@ -174,9 +174,9 @@
     "close": "Kapat",
     "issues": {
       "monthsOrder": "Son ay ilk aydan önce geliyor.",
-      "siteMonthsOrder": "Tesisin son ayı ilk ayından önce geliyor.",
-      "siteOutsideMonths": "Bir tesisin ayları bağlı şirketin ayları içinde olmalı.",
-      "siteNotDeclared": "Bu tesis beyan edilmedi.",
+      "siteMonthsOrder": "Konumun son ayı ilk ayından önce geliyor.",
+      "siteOutsideMonths": "Bir konumun ayları bağlı şirketin ayları içinde olmalı.",
+      "siteNotDeclared": "Bu konum beyan edilmedi.",
       "textRequired": "Zorunlu.",
       "textTooLong": "En fazla {max} karakter.",
       "textInvalid": "İzin verilmeyen bir karakter içeriyor.",
@@ -188,5 +188,23 @@
       "policyRequired": "Dahil bir {category} kaynağı, yukarıda {category} atamasını gerektirir.",
       "duplicateIncluded": "Başka bir dahil kaynak aynı varlık, kategori ve faaliyet türüne sahip."
     }
+  },
+  "table": {
+    "company": "Şirket",
+    "all": "Tümü",
+    "allRow": "{name} için tüm kategorileri seç",
+    "allColumn": "Tüm şirketler için {category} seç",
+    "cell": "{name} için {category}",
+    "notOffered": "Bu şirketin coğrafyasında hesaplanamaz",
+    "none": "Bu şirketlerin coğrafyalarında {year} için henüz hesaplanabilen kategori yok.",
+    "noCompanies": "Henüz kayıt tutan bir şirket yok.",
+    "save": "Kaydet",
+    "saved": "Envanter sınırı kaydedildi",
+    "summary": "{entities} varlık, {categories} kategori seçildi.",
+    "noData": "Bu varlıklara veri girilmeyecek: {names}",
+    "readOnly": "Bunu burada yalnızca bir Masterkey veya yılın sınırı açıkken bu şirketin bir Süper Yöneticisi değiştirebilir.",
+    "newVersion": "{year} sınırı onaylandı; bir değişikliği kaydetmek onun yeni bir sürümünü açar.",
+    "title": "Envanter sınırı {year}",
+    "loadFailed": "Envanter sınırı okunamadı. Yeniden denemek için sayfayı yenileyin."
   }
 }

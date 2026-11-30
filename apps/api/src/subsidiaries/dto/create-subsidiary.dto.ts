@@ -20,7 +20,8 @@ import {
 import {
   GEOGRAPHY_CODES,
   MAX_LOCATIONS_PER_CREATE,
-  SUBSIDIARY_STATUSES,
+  WRITABLE_SUBSIDIARY_STATUSES,
+  type WritableSubsidiaryStatus,
   SUBSIDIARY_TEXT_MAX_LENGTH,
   TRACKING_GRANULARITIES,
   type SubsidiaryStatus,
@@ -49,8 +50,11 @@ export class CreateSubsidiaryDto {
   @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
   legalName!: string;
 
-  @IsOptional()
+  /** The short name: required of every node but a sector group (Phase 3,
+   *  Bug Report v5 items 06 and 08). */
+  @ValidateIf((o: CreateSubsidiaryDto) => o.nodeType !== 'sector_group' || o.tradingName !== undefined)
   @IsString()
+  @MinLength(1)
   @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
   tradingName?: string;
 
@@ -71,8 +75,11 @@ export class CreateSubsidiaryDto {
   @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
   businessArea?: string;
 
-  @IsOptional()
+  /** Required of a company and a child company (Phase 3, item 08: the form's
+   *  sector); optional for the root, a sub-holding and a sector group. */
+  @ValidateIf((o: CreateSubsidiaryDto) => o.nodeType === undefined || o.nodeType === 'company' || o.nodeType === 'child_company' || o.sector !== undefined)
   @IsString()
+  @MinLength(1)
   @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
   sector?: string;
 
@@ -112,9 +119,10 @@ export class CreateSubsidiaryDto {
   @MaxLength(40)
   contactPhone?: string | null;
 
+  /** `active` (the default) or `inactive`; `pending` is refused (Phase 3, item 08). */
   @IsOptional()
-  @IsIn(SUBSIDIARY_STATUSES as readonly string[])
-  reportingStatus?: SubsidiaryStatus;
+  @IsIn(WRITABLE_SUBSIDIARY_STATUSES as readonly string[])
+  reportingStatus?: WritableSubsidiaryStatus;
 
   /** Only the three GHG Protocol scopes exist. Unbounded integers were accepted
    *  and stored (`[99]` returned 200), which the Edit dialog now makes a
@@ -175,17 +183,12 @@ export class CreateSubsidiaryDto {
   @IsIn(NODE_TYPES as readonly string[])
   nodeType?: NodeType;
 
-  /** `associate` only on a `company` or `child_company`, by a masterkey. */
+  /** `controlled` only: no company is made an associate through the product
+   *  (Phase 3, item 08). A share percent is no longer accepted: the property
+   *  is absent, so the global pipe (`forbidNonWhitelisted`) refuses it. */
   @IsOptional()
-  @IsIn(CONTROL_KINDS as readonly string[])
-  control?: ControlKind;
-
-  /** 0–100, two decimals at most; inert (no rule or figure reads it). */
-  @IsOptional()
-  @IsNumber({ allowNaN: false, allowInfinity: false, maxDecimalPlaces: 2 })
-  @Min(0)
-  @Max(100)
-  sharePercent?: number | null;
+  @IsIn(['controlled'])
+  control?: 'controlled';
 
   @IsOptional()
   @Transform(blankToNull)

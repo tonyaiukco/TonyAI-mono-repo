@@ -229,6 +229,9 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   // UPDATE on the values and who changed them only (RUNTIME_COLUMN_UPDATES):
   // a row's company, year and creator never change.
   network_gas_compositions: ['SELECT', 'INSERT', 'DELETE'],
+  // Phase 3 (item 08): a company's logo. A replace deletes the old row and
+  // inserts the new one in one transaction; a row is never updated.
+  subsidiary_logos: ['SELECT', 'INSERT', 'DELETE'],
   // Prisma's migration history: neither readable nor writable.
   _prisma_migrations: [],
 });
@@ -1194,7 +1197,7 @@ export const INTEGRITY_CHECKS = Object.freeze([
   // LP3-04 PR C: what a retained dataset row is (V5).
   ['report_datasets', 'report_datasets_fingerprint_check', '63204d1bbd98e2266744f4d2a7eb9a0c'],
   ['report_datasets', 'report_datasets_referenced_check', 'a61fe632e52e8c2bc789ca1a3a429491'],
-  ['report_datasets', 'report_datasets_schema_check', 'ac0931f6130e585abf2fdaa8c532bdcc'], // inc28-fuel-bulk: schema 4
+  ['report_datasets', 'report_datasets_schema_check', 'e53cb54af874d1f7658c1ddbe1ec3e85'], // Phase 3 (design D10): schema 5
   ['report_datasets', 'report_datasets_selection_check', '8ff91db91299eba2a1b97fa4d1533b93'],
   ['report_datasets', 'report_datasets_selection_context_check', '30735b94defd559b810da8a1f204d001'],
   // LP3-04 PR D: what an issuance is — its status and gaps' shapes, its

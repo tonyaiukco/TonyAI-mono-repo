@@ -1128,8 +1128,8 @@ describe('CalculationsService.coverage (BUG-R2-09)', () => {
     new CalculationsService(prisma as unknown as PrismaService, { allowPlaceholders });
   // The coverage query selects three columns, not a whole row: the mock's
   // row-shaped typing is loosened here, and only here.
-  const row = (geographyCode: string, reportingYear: number, status: string) =>
-    ({ geographyCode, reportingYear, release: { status } }) as unknown as FactorRow;
+  const row = (geographyCode: string, reportingYear: number, status: string, category = 'Electricity') =>
+    ({ geographyCode, reportingYear, category, release: { status } }) as unknown as FactorRow;
   type CoverageArgs = {
     where: {
       gas: string;
@@ -1160,8 +1160,8 @@ describe('CalculationsService.coverage (BUG-R2-09)', () => {
         ],
         release: { sealedAt: { not: null }, status: { in: ['authoritative'] } },
       },
-      select: { geographyCode: true, reportingYear: true, release: { select: { status: true } } },
-      distinct: ['geographyCode', 'reportingYear', 'releaseId'],
+      select: { geographyCode: true, reportingYear: true, category: true, release: { select: { status: true } } },
+      distinct: ['geographyCode', 'reportingYear', 'releaseId', 'category'],
     });
   });
 
@@ -1192,7 +1192,7 @@ describe('CalculationsService.coverage (BUG-R2-09)', () => {
         return rows
           .filter((r) => r.gas === where.gas && where.release.status.in.includes(r.release.status))
           .filter((r) => where.OR.some((b) => b.category.in.includes(r.category) && b.scope2Method === r.scope2Method))
-          .map((r) => ({ geographyCode: r.geographyCode, reportingYear: r.reportingYear, release: r.release }));
+          .map((r) => ({ geographyCode: r.geographyCode, reportingYear: r.reportingYear, category: r.category, release: r.release }));
       }) as never);
     // What the engine itself answers for the same rows: the resolver the
     // lookup prices with, on the lookup's own candidate filter.
@@ -1228,7 +1228,7 @@ describe('CalculationsService.coverage (BUG-R2-09)', () => {
       expect(engine(rows, true)).toMatchObject({ ok: true });
       expect(engine(rows, false)).toMatchObject({ ok: false });
       expect((await service(true).coverage()).entries).toEqual([
-        { geographyCode: 'UK', reportingYear: 2026, statuses: ['placeholder'] },
+        { geographyCode: 'UK', reportingYear: 2026, statuses: ['placeholder'], categories: ['Electricity'] },
       ]);
       expect((await service(false).coverage()).entries).toEqual([]);
     });
@@ -1239,7 +1239,7 @@ describe('CalculationsService.coverage (BUG-R2-09)', () => {
 
       expect(engine(rows, false)).toMatchObject({ ok: true });
       expect((await service(false).coverage()).entries).toEqual([
-        { geographyCode: 'UK', reportingYear: 2026, statuses: ['authoritative'] },
+        { geographyCode: 'UK', reportingYear: 2026, statuses: ['authoritative'], categories: ['Electricity'] },
       ]);
     });
   });
@@ -1254,7 +1254,7 @@ describe('CalculationsService.coverage (BUG-R2-09)', () => {
     await service(true).coverage();
 
     const args = askedWith();
-    expect(Object.keys(args.select).sort()).toEqual(['geographyCode', 'release', 'reportingYear']);
+    expect(Object.keys(args.select).sort()).toEqual(['category', 'geographyCode', 'release', 'reportingYear']);
     expect(args.select.release).toEqual({ select: { status: true } });
     expect(args).not.toHaveProperty('include');
   });
@@ -1273,11 +1273,30 @@ describe('CalculationsService.coverage (BUG-R2-09)', () => {
     const { entries } = await service(true).coverage();
 
     expect(entries).toEqual([
-      { geographyCode: 'EU', reportingYear: 2026, statuses: ['placeholder'] },
-      { geographyCode: 'TR', reportingYear: 2024, statuses: ['authoritative'] },
-      { geographyCode: 'TR', reportingYear: 2025, statuses: ['authoritative', 'fixture'] },
-      { geographyCode: 'UK', reportingYear: 2026, statuses: ['placeholder'] },
+      { geographyCode: 'EU', reportingYear: 2026, statuses: ['placeholder'], categories: ['Electricity'] },
+      { geographyCode: 'TR', reportingYear: 2024, statuses: ['authoritative'], categories: ['Electricity'] },
+      { geographyCode: 'TR', reportingYear: 2025, statuses: ['authoritative', 'fixture'], categories: ['Electricity'] },
+      { geographyCode: 'UK', reportingYear: 2026, statuses: ['placeholder'], categories: ['Electricity'] },
     ]);
+  });
+
+  it('names the priced categories of each pair, once each, in CATEGORIES order (Phase 3, item 17)', async () => {
+    prisma.emissionFactor.findMany.mockResolvedValue([
+      row('TR', 2026, 'authoritative', 'Natural Gas'),
+      row('TR', 2026, 'authoritative', 'Electricity'),
+      row('TR', 2026, 'placeholder', 'Electricity'),
+      row('TR', 2026, 'authoritative', 'not_an_inventory_category'),
+      row('UK', 2026, 'placeholder', 'Fuel'),
+    ]);
+
+    const { entries } = await service(true).coverage();
+
+    expect(entries.map((e) => [e.geographyCode, e.categories])).toEqual([
+      ['TR', ['Electricity', 'Natural Gas']],
+      ['UK', ['Fuel']],
+    ]);
+    // A category with no priced factor for the pair is never listed.
+    expect(entries[0]!.categories).not.toContain('Fugitive Gas');
   });
 
   it('answers an empty library with an empty list, not an error', async () => {
@@ -1295,7 +1314,7 @@ describe('CalculationsService.coverage (BUG-R2-09)', () => {
 
     const { entries } = await service(false).coverage();
 
-    expect(entries).toEqual([{ geographyCode: 'TR', reportingYear: 2024, statuses: ['authoritative'] }]);
+    expect(entries).toEqual([{ geographyCode: 'TR', reportingYear: 2024, statuses: ['authoritative'], categories: ['Electricity'] }]);
   });
 });
 

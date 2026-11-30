@@ -53,6 +53,23 @@ recoverable implementation, not a successful issuance with a missing artifact.
   `unsupported_source` and block final. Unsupported sources excluded with a
   nonblank reason are named exclusions: disclosed, never counted, and do not
   block final. Exclusions have no amount. D05's pilot source list remains external.
+- **Declaration by tick (Phase 3, Bug Report v5 item 17; design D10; dataset
+  schema 5 on).** The rules above are the `legacy` rules: a dataset of schema 1
+  to 4 is captured and recomputed (K2) under them, unchanged. From schema 5 the
+  `declaration` rules hold, and every live use (a version's gap list, its
+  confirmation, live coverage) reads them: a declared company's category with
+  no policy or cell is OUTSIDE the boundary, not undetermined, and an excluded
+  cell needs no decision beyond being absent; an included COMPANY-LEVEL cell
+  with no named source — a tick, as the boundary table writes it
+  (`tickDeclaration`) — is no attribution conflict. A tick counts every
+  committed record of its company and category inside the company's months, at
+  any location and of any activity type, that no named source claims (a named
+  exclusion keeps its record out); a tick no counted record meets raises a
+  `missing_record` gap at the company — "declared, no data", never a covered
+  zero. A site's included cell with no source, an undecided or unsupported
+  named source, and an included source not held by a selected included cell
+  remain gaps under both rule sets. Live coverage counts a tick as one
+  obligation, met by any counted record of it.
 - **Review:** disjoint approved, unapproved and voided sets exhaust captured records.
   The approved set includes both `approved` and `locked`: a period lock flips
   approved records to locked. Final requires every satisfying record in that set.
@@ -316,7 +333,10 @@ and each audit row holds what it replaced (E5). **Confirm** (`masterkey`)
 refuses `boundary_frozen` when already confirmed,
 `boundary_confirm_requires_copy` when the version froze unconfirmed in a capture
 (copy it, confirm the copy), and `boundary_incomplete` when it declares no
-subsidiary or has any `boundaryGaps` (E3). Every write to a frozen version is
+subsidiary or has any `boundaryGaps` (E3) — under the `declaration` rules since
+Phase 3 (design D10), so a version whose companies are declared by ticks alone
+confirms; the refusal's wording names what to complete and never says that
+cells or sources "do not match". Every write to a frozen version is
 `boundary_frozen`; another organisation's version is `boundary_not_found`.
 The service checks all of this before it writes, so a `TA014` that still
 reaches it is a defect — `internal_error`, logged (E7). `decidedBy` and

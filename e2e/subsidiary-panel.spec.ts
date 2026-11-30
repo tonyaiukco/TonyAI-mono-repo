@@ -27,7 +27,7 @@ async function makeSubsidiary(
 ) {
   const res = await request.post(`${API_BASE}/subsidiaries`, {
     headers: bearer(token),
-    data: { legalName: name, geographyCode: 'TR', reportingStatus: 'active' },
+    data: { legalName: name, tradingName: name, sector: 'E2E', geographyCode: 'TR', reportingStatus: 'active' },
   });
   expect(res.status()).toBe(201);
   return res.json();
@@ -180,7 +180,7 @@ test('the panel explains a refused delete in the API\'s own words', async ({ pag
   });
   await nameField.getByRole('textbox').fill('E2E Panel Site');
   await pickByFieldLabel(page, 'Geography *', 'United Kingdom (UK)');
-  await page.getByRole('button', { name: 'Add facility' }).click();
+  await page.getByRole('button', { name: '+ Add location' }).click();
   await expect(page.getByText('E2E Panel Site')).toBeVisible();
 
   await expect(
@@ -191,7 +191,7 @@ test('the panel explains a refused delete in the API\'s own words', async ({ pag
   // A facility blocks the delete since the group tree (inc26-group-tree, RD9):
   // the panel says so in the API's own words.
   await expect(page.getByText('This subsidiary cannot be deleted')).toBeVisible();
-  await expect(page.getByText('1 facility(ies)', { exact: false })).toBeVisible();
+  await expect(page.getByText('1 location(s)', { exact: false })).toBeVisible();
 
   // Add a draft record, and now something DOES block — in the API's own words,
   // not a sentence the UI wrote.
@@ -238,7 +238,7 @@ test('a standard user can read the panel but change nothing', async ({ page, req
     await expect(inputs.nth(i), `input ${i} must be read-only`).toBeDisabled();
   }
   await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Add facility' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '+ Add location' })).toHaveCount(0);
   await expect(page.getByText(enSubsidiaries.locations.readOnly)).toBeVisible();
 
   // The period-locks drawer is mounted by this page too, and its gating was
@@ -262,7 +262,7 @@ test('a standard user can read the panel but change nothing', async ({ page, req
   expect(expected.terminalRecords).toBeGreaterThan(0);
 
   const locationsRow = page.locator('div', {
-    has: page.getByText('Facilities', { exact: true }),
+    has: page.getByText('Locations', { exact: true }),
   }).last();
   await expect(locationsRow).toContainText(String(expected.locations));
   const committedRow = page.locator('div', {
@@ -294,7 +294,7 @@ test('a super admin reads its company\'s panel read-only, and may manage its fac
   await page.goto(`/subsidiaries/${SUB.energy}`);
   await expect(page.getByText(enSubsidiaries.detail.readOnly)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Add facility' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '+ Add location' })).toBeVisible();
   await expect(page.getByText(enSubsidiaries.locations.readOnly)).toHaveCount(0);
   await page.getByRole('button', { name: 'Reporting periods' }).click();
   await expect(page.getByText(enSubsidiaries.locks.readOnly)).toBeVisible();
@@ -305,7 +305,7 @@ test('a super admin reads its company\'s panel read-only, and may manage its fac
   const superAdmin = await getAccessToken(request, APPROVER_EMAIL);
   const outside = await request.post(`${API_BASE}/locations`, {
     headers: bearer(superAdmin),
-    data: { subsidiaryId: SUB.trading, name: 'E2E Not Granted Site', geographyCode: 'UK' },
+    data: { subsidiaryId: SUB.trading, name: 'E2E Not Granted Site', geographyCode: 'UK', locationType: 'office' },
   });
   expect(outside.status()).toBe(404);
 });

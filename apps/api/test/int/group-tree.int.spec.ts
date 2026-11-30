@@ -250,9 +250,9 @@ describe('the triggers (design D2, task 2.6)', () => {
       expect(await refused(runtime.userSubsidiaryAccess.create({ data: { userId: tenant.users.superAdmin.id, subsidiaryId: id, organisationId: tenant.organisationId } })))
         .toMatchObject({ state: 'TA020' });
     }
-    expect(await refused(runtime.location.create({ data: { subsidiaryId: sector, name: 'x', geographyCode: 'UK' } }))).toMatchObject({ state: 'TA021' });
+    expect(await refused(runtime.location.create({ data: { subsidiaryId: sector, name: 'x', geographyCode: 'UK', locationType: 'office' } }))).toMatchObject({ state: 'TA021' });
     // A facility of an associate stays valid (§2.1); only records are closed.
-    await runtime.location.create({ data: { subsidiaryId: associate, name: 'Int-test associate site', geographyCode: 'UK' } });
+    await runtime.location.create({ data: { subsidiaryId: associate, name: 'Int-test associate site', geographyCode: 'UK', locationType: 'office' } });
     // The share percent is a percentage (a CHECK).
     expect(await refused(runtime.subsidiary.update({ where: { id: company }, data: { sharePercent: 150 } }))).toMatchObject({ state: '23514' });
   });
@@ -338,7 +338,7 @@ describe('the triggers, every shape (WP7 QA review)', () => {
   it('refuses a boundary declaration of an associate or a sector group, for the runtime role and the owner (TA022)', async () => {
     const associate = await node({ nodeType: 'company', control: 'associate' });
     const sector = await node({ nodeType: 'sector_group' });
-    const site = await owner.location.create({ data: { subsidiaryId: tenant.otherSubsidiaryId, name: 'Int-test site', geographyCode: 'UK' } });
+    const site = await owner.location.create({ data: { subsidiaryId: tenant.otherSubsidiaryId, name: 'Int-test site', geographyCode: 'UK', locationType: 'office' } });
     const open = await createBoundary(owner, { ...tenant, subsidiaryId: tenant.otherSubsidiaryId }, { locationId: site.id, version: 31 });
     try {
       for (const db of [runtime, owner]) {
@@ -447,9 +447,9 @@ describe('the races, at READ COMMITTED on two connections (task 2.6)', () => {
     /** A frozen V1 declaring `company`, an open V2 leaving it out, in `year`. */
     const setUp = async (year: number) => {
       const company = await node({ nodeType: 'company', name: `Int-test declared ${year}` });
-      const site = await owner.location.create({ data: { subsidiaryId: company, name: 'Int-test site', geographyCode: 'UK' } });
+      const site = await owner.location.create({ data: { subsidiaryId: company, name: 'Int-test site', geographyCode: 'UK', locationType: 'office' } });
       const other = await node({ nodeType: 'company', name: `Int-test other ${year}` });
-      const otherSite = await owner.location.create({ data: { subsidiaryId: other, name: 'Int-test other site', geographyCode: 'UK' } });
+      const otherSite = await owner.location.create({ data: { subsidiaryId: other, name: 'Int-test other site', geographyCode: 'UK', locationType: 'office' } });
       await createBoundary(owner, { ...tenant, subsidiaryId: company }, { locationId: site.id, reportingYear: year, version: 1, frozen: true });
       const v2 = await createBoundary(owner, { ...tenant, subsidiaryId: other }, { locationId: otherSite.id, reportingYear: year, version: 2 });
       return { company, v2: v2.boundaryId };
@@ -500,6 +500,36 @@ describe('the API over the database', () => {
     accessibleSubsidiaryIds: [...tenant.users.masterkey.accessibleSubsidiaryIds, ...more],
   });
 
+  // Phase 3 (Bug Report v5 item 06): one name, one company — the check runs
+  // under the organisation's administrative lock, so two creates of one name
+  // at the same moment store exactly one.
+  it('two masterkeys creating a company with the same legal name at once: one created, the other company_already_registered', async () => {
+    const create = (legalName: string, tradingName: string) =>
+      services(runtime).subsidiaries.create(masterkey(), { legalName, tradingName, sector: 'Int-test', geographyCode: 'UK' });
+    const outcomes = await Promise.allSettled([
+      create('Int-test Ahlatcı Metal Rafineri A.Ş.', 'Int-test Metal 1'),
+      create('INT-TEST AHLATCI METAL RAFİNERİ ANONİM ŞİRKETİ', 'Int-test Metal 2'),
+    ]);
+    expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
+    const refusal = outcomes.find((o): o is PromiseRejectedResult => o.status === 'rejected')!.reason;
+    expect(refusal).toMatchObject({ status: 409, response: { code: 'company_already_registered' } });
+    const stored = await owner.subsidiary.count({ where: { organisationId: tenant.organisationId, legalName: { contains: 'Metal Rafineri' } } });
+    const storedUpper = await owner.subsidiary.count({ where: { organisationId: tenant.organisationId, legalName: { contains: 'METAL RAF' } } });
+    expect(stored + storedUpper).toBe(1);
+  });
+
+  it('a company of another organisation with the same name is no obstacle', async () => {
+    const other = await createTenant();
+    try {
+      await owner.subsidiary.update({ where: { id: other.subsidiaryId }, data: { legalName: 'Int-test Ortak Ad A.Ş.' } });
+      await expect(
+        services(runtime).subsidiaries.create(masterkey(), { legalName: 'Int-test Ortak Ad A.Ş.', tradingName: 'Int-test Ortak', sector: 'Int-test', geographyCode: 'UK' }),
+      ).resolves.toMatchObject({ legalName: 'Int-test Ortak Ad A.Ş.' });
+    } finally {
+      await other.cleanup();
+    }
+  });
+
   it('waits for a concurrent move holding the tree lock, then answers the cycle it closed with tree_cycle (3.3)', async () => {
     const a = await node({ nodeType: 'sub_holding', name: 'Int-test A' });
     const b = await node({ nodeType: 'sub_holding', name: 'Int-test B' });
@@ -543,7 +573,7 @@ describe('the API over the database', () => {
   });
 
   it("lets a super_admin read the open version it declares nothing in — holding nothing of another company (4.5)", async () => {
-    const site = await owner.location.create({ data: { subsidiaryId: tenant.otherSubsidiaryId, name: 'Int-test other site', geographyCode: 'UK' } });
+    const site = await owner.location.create({ data: { subsidiaryId: tenant.otherSubsidiaryId, name: 'Int-test other site', geographyCode: 'UK', locationType: 'office' } });
     const open = await createBoundary(owner, { ...tenant, subsidiaryId: tenant.otherSubsidiaryId }, { locationId: site.id, version: 30 });
     try {
       const superAdmin = { ...tenant.users.superAdmin, accessibleSubsidiaryIds: [tenant.subsidiaryId] };
@@ -559,17 +589,20 @@ describe('the API over the database', () => {
     }
   });
 
-  it("keeps a year's current boundary free of associates: a tick past the newest version, a delete that would bring an older one back refused; a copy of it leaves the associate out (owner reviews of WP7)", async () => {
+  // Phase 3 (Bug Report v5 item 08): no API write makes an associate any more;
+  // a stored one (written here by the owner, as the seed does) keeps every
+  // rule, and the database still holds them for every writer.
+  it("keeps a year's current boundary free of associates: a stored associate past the newest version, a delete that would bring an older one back refused; a copy of it leaves the associate out (owner reviews of WP7)", async () => {
     const company = await node({ nodeType: 'company', name: 'Int-test later associate' });
-    const site = await owner.location.create({ data: { subsidiaryId: company, name: 'Int-test site', geographyCode: 'UK' } });
+    const site = await owner.location.create({ data: { subsidiaryId: company, name: 'Int-test site', geographyCode: 'UK', locationType: 'office' } });
     const other = await node({ nodeType: 'company', name: 'Int-test other company' });
-    const otherSite = await owner.location.create({ data: { subsidiaryId: other, name: 'Int-test other site', geographyCode: 'UK' } });
+    const otherSite = await owner.location.create({ data: { subsidiaryId: other, name: 'Int-test other site', geographyCode: 'UK', locationType: 'office' } });
     const user = masterkey(company, other);
     // V1 (frozen) declares the company; V2 (open, newest) leaves it out.
     const v1 = await createBoundary(owner, { ...tenant, subsidiaryId: company }, { locationId: site.id, reportingYear: 2026, version: 32, frozen: true });
     const v2 = await createBoundary(owner, { ...tenant, subsidiaryId: other }, { locationId: otherSite.id, reportingYear: 2026, version: 33 });
-    // The newest version leaves it out: the tick goes through (the spec's scenario).
-    await expect(services(runtime).subsidiaries.update(user, company, { control: 'associate' })).resolves.toMatchObject({ control: 'associate' });
+    // The newest version leaves it out: the database lets it become an associate.
+    await expect(owner.subsidiary.update({ where: { id: company }, data: { control: 'associate' } })).resolves.toMatchObject({ control: 'associate' });
     // Deleting V2 would make V1 — declaring an associate — current again: refused
     // by the API and, for any writer, by the database (TA022).
     await expect(services(runtime).boundaries.remove(user, v2.boundaryId))
@@ -577,13 +610,11 @@ describe('the API over the database', () => {
     expect(await refused(owner.inventoryBoundary.delete({ where: { id: v2.boundaryId } })))
       .toMatchObject({ state: 'TA022', message: expect.stringMatching(/boundary_subsidiary_not_reportable/) });
     expect(await owner.inventoryBoundary.count({ where: { id: v2.boundaryId } })).toBe(1);
-    // A version declaring it as the newest: the tick is refused, by the API and TA018.
+    // A version declaring it as the newest: the change is refused by TA018 for every writer.
     const third = await node({ nodeType: 'company', name: 'Int-test declared in the newest' });
-    const thirdSite = await owner.location.create({ data: { subsidiaryId: third, name: 'Int-test third site', geographyCode: 'UK' } });
+    const thirdSite = await owner.location.create({ data: { subsidiaryId: third, name: 'Int-test third site', geographyCode: 'UK', locationType: 'office' } });
     await owner.inventoryBoundarySubsidiary.create({ data: { boundaryId: v2.boundaryId, organisationId: tenant.organisationId, subsidiaryId: third, firstMonth: 1, lastMonth: 12 } });
     void thirdSite;
-    await expect(services(runtime).subsidiaries.update(masterkey(third), third, { control: 'associate' }))
-      .rejects.toMatchObject({ response: expect.objectContaining({ code: 'control_change_blocked' }) });
     for (const db of [runtime, owner]) {
       expect(await refused(db.subsidiary.update({ where: { id: third }, data: { control: 'associate' } })))
         .toMatchObject({ state: 'TA018', message: expect.stringMatching(/control_change_blocked/) });
@@ -599,7 +630,7 @@ describe('the API over the database', () => {
 
   it('a confirm refuses a version still declaring a company made an associate outside the rules (a replica-mode write)', async () => {
     const company = await node({ nodeType: 'company', name: 'Int-test legacy associate' });
-    const site = await owner.location.create({ data: { subsidiaryId: company, name: 'Int-test site', geographyCode: 'UK' } });
+    const site = await owner.location.create({ data: { subsidiaryId: company, name: 'Int-test site', geographyCode: 'UK', locationType: 'office' } });
     const open = await createBoundary(owner, { ...tenant, subsidiaryId: company }, { locationId: site.id, reportingYear: 2028, version: 1 });
     await owner.$transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
@@ -613,7 +644,7 @@ describe('the API over the database', () => {
   it('a company with a facility is deleted by no writer, nor right after its facilities in one transaction; a facility stays with its company (TA023, TA021; owner review of WP7, P1)', async () => {
     const company = await node({ nodeType: 'company', name: 'Int-test company with a facility' });
     const elsewhere = await node({ nodeType: 'company', name: 'Int-test elsewhere' });
-    const site = await owner.location.create({ data: { subsidiaryId: company, name: 'Int-test site', geographyCode: 'UK' } });
+    const site = await owner.location.create({ data: { subsidiaryId: company, name: 'Int-test site', geographyCode: 'UK', locationType: 'office' } });
     for (const db of [runtime, owner]) {
       expect(await refused(db.subsidiary.delete({ where: { id: company } })))
         .toMatchObject({ state: 'TA023', message: expect.stringMatching(/subsidiary_in_use/) });
@@ -640,7 +671,7 @@ describe('the API over the database', () => {
       const company = await owner.subsidiary.create({
         data: { organisationId: foreign.organisationId, legalName: 'Int-test offboarded company', geographyCode: 'UK' },
       });
-      await owner.location.create({ data: { subsidiaryId: company.id, name: 'Int-test offboarded site', geographyCode: 'UK' } });
+      await owner.location.create({ data: { subsidiaryId: company.id, name: 'Int-test offboarded site', geographyCode: 'UK', locationType: 'office' } });
       await foreign.cleanup();
       cleaned = true;
       expect(await owner.subsidiary.count({ where: { organisationId: foreign.organisationId } })).toBe(0);
@@ -651,7 +682,7 @@ describe('the API over the database', () => {
 
   it("a company moved to another organisation meanwhile is unknown to its former organisation's update and delete (owner's fourth review, P2)", async () => {
     const company = await node({ nodeType: 'company', name: 'Int-test transferred' });
-    const site = await owner.location.create({ data: { subsidiaryId: company, name: 'Int-test transferred site', geographyCode: 'UK' } });
+    const site = await owner.location.create({ data: { subsidiaryId: company, name: 'Int-test transferred site', geographyCode: 'UK', locationType: 'office' } });
     // The masterkey's request read it in A; an operator moves it to B before the write.
     const user = masterkey(company);
     const foreign = await createTenant();
@@ -662,7 +693,7 @@ describe('the API over the database', () => {
       await expect(services(runtime).subsidiaries.remove(user, company))
         .rejects.toMatchObject({ response: expect.objectContaining({ code: 'subsidiary_not_found' }) });
       // Its facilities too: no new one, no change, nothing removed (owner's fifth review, P2).
-      await expect(services(runtime).locations.create(user, { subsidiaryId: company, name: 'Written from A', geographyCode: 'UK' }))
+      await expect(services(runtime).locations.create(user, { subsidiaryId: company, name: 'Written from A', geographyCode: 'UK', locationType: 'office' }))
         .rejects.toMatchObject({ response: expect.objectContaining({ code: 'subsidiary_not_found' }) });
       await expect(services(runtime).locations.update(user, site.id, { locationType: 'warehouse' }))
         .rejects.toMatchObject({ response: expect.objectContaining({ code: 'location_not_found' }) });
@@ -706,12 +737,13 @@ describe('the API over the database', () => {
     moving.catch(() => undefined);
     await hold.reached();
     const tickingPid = await backendPid(other); // read while idle: `ticking` then holds the one pooled connection
-    const ticking = services(other).subsidiaries.update(user, x, { control: 'associate' });
+    // A control change (`controlled`, the one the API still takes) takes the tree lock too.
+    const ticking = services(other).subsidiaries.update(user, x, { control: 'controlled' });
     ticking.catch(() => undefined);
     expect(await settledOrBlocked(ticking, tickingPid, owner)).toBe('blocked');
     hold.release();
     await expect(moving).resolves.toMatchObject({ parentId: target });
-    await expect(ticking).resolves.toMatchObject({ control: 'associate' });
+    await expect(ticking).resolves.toMatchObject({ control: 'controlled' });
   });
 
   it("reads the root's roll-up equal to the year's main total (5.3)", async () => {

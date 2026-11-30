@@ -59,6 +59,7 @@ describe('health boundaries', () => {
       'https://synthetic.supabase.co/storage/v1/bucket/evidence',
       'https://synthetic.supabase.co/storage/v1/bucket/import-sources',
       'https://synthetic.supabase.co/storage/v1/bucket/report-artifacts',
+      'https://synthetic.supabase.co/storage/v1/bucket/company-logos',
     ]);
     expect(fetch.mock.calls[0][1]).toMatchObject({ redirect: 'error', signal: expect.any(AbortSignal) });
   });
@@ -126,7 +127,7 @@ describe('health boundaries', () => {
   });
 
   it.each(['public', 'wrong-id', 'missing-public', '401', '404', '500', 'throw'])('refuses Storage %s independently for every bucket', async (failure) => {
-    for (const failedBucket of ['evidence', 'import-sources', 'report-artifacts']) {
+    for (const failedBucket of ['evidence', 'import-sources', 'report-artifacts', 'company-logos']) {
       const { health, fetch, response } = setup();
       fetch.mockImplementation(async (url: string) => {
         const id = url.split('/').pop();

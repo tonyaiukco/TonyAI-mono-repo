@@ -25,6 +25,17 @@ export class SessionRevokedError extends UnauthorizedException {
 }
 
 /** An administrator acting on their own account. */
+/**
+ * 409 `last_masterkey` (Phase 3, Bug Report v5 item 02): the change would leave
+ * the organisation with no active masterkey. Given in place of
+ * `own_account_forbidden` when both apply.
+ */
+export class LastMasterkeyError extends ConflictException {
+  constructor() {
+    super(errorBody('last_masterkey', 'The parent company must keep one masterkey. Add another masterkey first.'));
+  }
+}
+
 export class OwnAccountError extends ForbiddenException {
   constructor(what: 'role' | 'disable') {
     super(

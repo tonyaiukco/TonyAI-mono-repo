@@ -145,7 +145,7 @@ export function readRetainedDataset(row: RetainedDatasetRow): ReportDataset {
  * Whether the retained boundary is the frozen version as stored — every fact
  * of it: ids, names, months, cells, policies and source fields, its number,
  * decision and decider (PR C follow-up (9)). Compared under the dataset's
- * schemaVersion: versions 1 to 4's boundary is what `buildBoundarySnapshot`
+ * schemaVersion: versions 1 to 5's boundary is what `buildBoundarySnapshot`
  * builds from a frozen version's rows (its frozen names, W7), compared whole;
  * the versions differ only in the categories a boundary must decide
  * (`BOUNDARY_CATEGORIES_BY_DATASET_SCHEMA`), never in the boundary's shape. A later
@@ -159,11 +159,13 @@ export function boundaryMatchesVersion(
 ): boolean {
   if (rebuilt === null) return false;
   switch (schemaVersion) {
-    // 4 (inc28-fuel-bulk) adds a dataset field, not a boundary shape.
+    // 4 (inc28-fuel-bulk) adds a dataset field, not a boundary shape; 5
+    // (Phase 3, design D10) changes the assessment rule, not the boundary's.
     case 1:
     case 2:
     case 3:
     case 4:
+    case 5:
       return canonicalJson(rebuilt) === canonicalJson(retained);
     default:
       return false;

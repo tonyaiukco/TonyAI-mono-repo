@@ -61,7 +61,7 @@ Users ──HTTPS──▶ ACA app: <prefix>-staging-web (Next.js, NEXT_PUBLIC_*
                  ACA app: <prefix>-staging-api (NestJS, /api/v1)
                    ├─ Supavisor pooler (IPv4) ─▶ Postgres 17   ┐
                    ├─ Supabase Auth (ES256, JWKS)              │ Supabase Cloud, Pro
-                   ├─ Supabase Storage: evidence · import-sources · report-artifacts (private)
+                   ├─ Supabase Storage: evidence · import-sources · report-artifacts · company-logos (private)
                    └─ SMTP: ACS Email (smtp.azurecomm.net:587, STARTTLS)
 
 Azure, Sweden Central, same subscription — hosted-phase resources only:

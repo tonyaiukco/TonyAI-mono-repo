@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import enSubsidiaries from '../apps/web/messages/en/subsidiaries.json';
 import {
   login, bearer, getAccessToken, cleanupE2ESubsidiaries, cleanupE2ELocations,
   ADMIN_EMAIL, API_BASE,
@@ -6,7 +7,9 @@ import {
 
 /**
  * WP16 PR 3 — locations in the subsidiary create flow (round-1 UAT SUB-3,
- * Google Places deliberately out of scope).
+ * Google Places deliberately out of scope). Since Phase 3 (Bug Report v5 item
+ * 09) the create form takes no location; the API still accepts nested ones,
+ * each with a type.
  *
  * Teardown reclaims the subsidiaries, and their locations go with them through
  * `locations_subsidiary_id_fkey … ON DELETE CASCADE` — NOT through the `E2E …`
@@ -33,10 +36,12 @@ test('a subsidiary and its locations are created in one call', async ({ request 
     headers: bearer(token),
     data: {
       legalName: `E2E Test Co Nested ${Date.now()}`,
+      tradingName: `E2E Short ${Date.now()} ${Math.random()}`,
+      sector: 'E2E',
       geographyCode: 'TR',
       locations: [
-        { name: 'E2E Nested HQ', geographyCode: 'TR', address: 'Levent' },
-        { name: 'E2E Nested Depot', geographyCode: 'UK' },
+        { name: 'E2E Nested HQ', geographyCode: 'TR', address: 'Levent', locationType: 'office' },
+        { name: 'E2E Nested Depot', geographyCode: 'UK', locationType: 'office' },
       ],
     },
   });
@@ -77,14 +82,16 @@ test('a location created this way is indistinguishable in the audit trail', asyn
     headers: bearer(token),
     data: {
       legalName: `E2E Test Co Audit Shape ${Date.now()}`,
+      tradingName: `E2E Short ${Date.now()} ${Math.random()}`,
+      sector: 'E2E',
       geographyCode: 'TR',
-      locations: [{ name: 'E2E Shape Nested', geographyCode: 'TR' }],
+      locations: [{ name: 'E2E Shape Nested', geographyCode: 'TR', locationType: 'office' }],
     },
   })).json();
 
   const separate = await (await request.post(`${API_BASE}/locations`, {
     headers: bearer(token),
-    data: { subsidiaryId: nested.id, name: 'E2E Shape Separate', geographyCode: 'TR' },
+    data: { subsidiaryId: nested.id, name: 'E2E Shape Separate', geographyCode: 'TR', locationType: 'office' },
   })).json();
 
   const rowFor = async (id: string) => {
@@ -130,8 +137,10 @@ test('both create paths normalise a location identically', async ({ request }) =
     headers: bearer(token),
     data: {
       legalName: `E2E Test Co Normalise ${Date.now()}`,
+      tradingName: `E2E Short ${Date.now()} ${Math.random()}`,
+      sector: 'E2E',
       geographyCode: 'TR',
-      locations: [{ name: '  E2E Norm Nested  ', geographyCode: 'TR', address: '   ' }],
+      locations: [{ name: '  E2E Norm Nested  ', geographyCode: 'TR', address: '   ', locationType: 'office' }],
     },
   })).json();
 
@@ -141,6 +150,7 @@ test('both create paths normalise a location identically', async ({ request }) =
       subsidiaryId: sub.id,
       name: '  E2E Norm Separate  ',
       geographyCode: 'TR',
+      locationType: 'office',
       address: '   ',
     },
   });
@@ -168,10 +178,12 @@ test('one invalid location fails the whole create', async ({ request }) => {
     headers: bearer(token),
     data: {
       legalName: name,
+      tradingName: `E2E Short ${Date.now()} ${Math.random()}`,
+      sector: 'E2E',
       geographyCode: 'TR',
       locations: [
-        { name: 'E2E Atomic Good', geographyCode: 'TR' },
-        { name: 'E2E Atomic Bad', geographyCode: 'XX' },
+        { name: 'E2E Atomic Good', geographyCode: 'TR', locationType: 'office' },
+        { name: 'E2E Atomic Bad', geographyCode: 'XX', locationType: 'office' },
       ],
     },
   });
@@ -194,10 +206,12 @@ test('one invalid location fails the whole create', async ({ request }) => {
     headers: bearer(token),
     data: {
       legalName: rollbackName,
+      tradingName: `E2E Short ${Date.now()} ${Math.random()}`,
+      sector: 'E2E',
       geographyCode: 'TR',
       locations: [
-        { name: 'E2E Rollback Good', geographyCode: 'TR' },
-        { name: 'E2E Rollback Bad\u0000', geographyCode: 'TR' },
+        { name: 'E2E Rollback Good', geographyCode: 'TR', locationType: 'office' },
+        { name: 'E2E Rollback Bad\u0000', geographyCode: 'TR', locationType: 'office' },
       ],
     },
   });
@@ -210,27 +224,34 @@ test('one invalid location fails the whole create', async ({ request }) => {
   ).toBeUndefined();
 });
 
-test('the create form asks for a location, and the API does not', async ({ page, request }) => {
-  // Two different rules on purpose. Requiring it in the contract would break
-  // every existing caller; requiring it in the form is what stops a subsidiary
-  // starting life with undefined reporting borders.
+test('neither the create form nor the API asks for a location (Phase 3, item 09)', async ({ page, request }) => {
+  // A company is created without a location since Phase 3: its locations are
+  // added on its own page (and in the setup wizard's company cards).
   const token = await getAccessToken(request, ADMIN_EMAIL);
   const apiOnly = await request.post(`${API_BASE}/subsidiaries`, {
     headers: bearer(token),
-    data: { legalName: `E2E Test Co No Locations ${Date.now()}`, geographyCode: 'TR' },
+    data: { legalName: `E2E Test Co No Locations ${Date.now()}`, tradingName: `E2E No Locations ${Date.now()}`, sector: 'E2E', geographyCode: 'TR' },
   });
-  expect(apiOnly.status(), 'the API stays permissive').toBe(201);
+  expect(apiOnly.status()).toBe(201);
 
   await login(page, ADMIN_EMAIL);
   await page.goto('/subsidiaries');
   await page.getByRole('button', { name: 'Add Subsidiary' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('textbox').first().fill(`E2E Test Co Form Rule ${Date.now()}`);
+  await expect(dialog.getByLabel(enSubsidiaries.locations.name, { exact: true })).toHaveCount(0);
+  await expect(dialog.getByText('Add at least one operational facility')).toHaveCount(0);
+  const name = `E2E Test Co Form Rule ${Date.now()}`;
+  await dialog.locator('#register-company-legal-name').fill(name);
+  await dialog.locator('#register-company-short-name').fill(`E2E Form ${Date.now()}`);
+  await dialog.getByRole('combobox', { name: enSubsidiaries.form.sector }).click();
+  await page.getByRole('option').first().click();
   await dialog.getByRole('button', { name: 'Create' }).click();
-  await expect(page.getByText('Add at least one operational facility')).toBeVisible();
-  // …and nothing was written.
-  const after = await (await request.get(`${API_BASE}/subsidiaries`, { headers: bearer(token) })).json();
-  expect(after.filter((s: { legalName: string }) => s.legalName.startsWith('E2E Test Co Form Rule'))).toHaveLength(0);
+  await expect(page).toHaveURL(/\/subsidiaries\/[0-9a-f-]{36}$/);
+  await expect(page.getByRole('heading', { name })).toBeVisible();
+  // The dialog resets on reopen.
+  await page.goto('/subsidiaries');
+  await page.getByRole('button', { name: 'Add Subsidiary' }).click();
+  await expect(page.getByRole('dialog').locator('#register-company-legal-name')).toHaveValue('');
 });
 
 test('too many locations is a 400 naming the limit, and too large a body is a 413', async ({ request }) => {
@@ -241,18 +262,18 @@ test('too many locations is a 400 naming the limit, and too large a body is a 41
   // blows Prisma's 5s default, holding a pooled connection every attempt.
   const token = await getAccessToken(request, ADMIN_EMAIL);
   const many = (n: number) =>
-    Array.from({ length: n }, (_, i) => ({ name: `E2E Bulk ${i}`, geographyCode: 'TR' }));
+    Array.from({ length: n }, (_, i) => ({ name: `E2E Bulk ${i}`, geographyCode: 'TR', locationType: 'office' }));
 
   const overCap = await request.post(`${API_BASE}/subsidiaries`, {
     headers: bearer(token),
-    data: { legalName: `E2E Test Co Cap ${Date.now()}`, geographyCode: 'TR', locations: many(51) },
+    data: { legalName: `E2E Test Co Cap ${Date.now()}`, tradingName: `E2E Cap ${Date.now()}`, sector: 'E2E', geographyCode: 'TR', locations: many(51) },
   });
   expect(overCap.status()).toBe(400);
   expect(JSON.stringify(await overCap.json())).toMatch(/locations/);
 
   const atCap = await request.post(`${API_BASE}/subsidiaries`, {
     headers: bearer(token),
-    data: { legalName: `E2E Test Co At Cap ${Date.now()}`, geographyCode: 'TR', locations: many(50) },
+    data: { legalName: `E2E Test Co At Cap ${Date.now()}`, tradingName: `E2E At Cap ${Date.now()}`, sector: 'E2E', geographyCode: 'TR', locations: many(50) },
   });
   expect(atCap.status(), 'the cap itself must be usable').toBe(201);
 
@@ -264,52 +285,15 @@ test('too many locations is a 400 naming the limit, and too large a body is a 41
     headers: bearer(token),
     data: {
       legalName: `E2E Test Co Huge ${Date.now()}`,
+      tradingName: `E2E Short ${Date.now()} ${Math.random()}`,
+      sector: 'E2E',
       geographyCode: 'TR',
       locations: Array.from({ length: 400 }, (_, i) => ({
         name: `E2E Huge ${i} ${'x'.repeat(400)}`,
         geographyCode: 'TR',
+        locationType: 'office',
       })),
     },
   });
   expect(huge.status(), 'a client sending too much is not a server defect').toBe(413);
-});
-
-test('a draft location can be removed before the subsidiary exists', async ({ page }) => {
-  await login(page, ADMIN_EMAIL);
-  await page.goto('/subsidiaries');
-  await page.getByRole('button', { name: 'Add Subsidiary' }).click();
-  const dialog = page.getByRole('dialog');
-
-  await dialog.getByLabel('Facility name').fill('E2E Draft One');
-  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
-  await dialog.getByLabel('Facility name').fill('E2E Draft Two');
-  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(dialog.getByText('E2E Draft One')).toBeVisible();
-
-  // Removing a draft is a plain list edit — no confirmation, because nothing
-  // exists yet to protect. That is why this is not `<LocationsPanel>`.
-  await dialog.getByRole('button', { name: 'Remove E2E Draft One' }).click();
-  await expect(dialog.getByText('E2E Draft One')).toHaveCount(0);
-  await expect(dialog.getByText('E2E Draft Two')).toBeVisible();
-
-  // A duplicate name is refused rather than silently creating two identical
-  // sites, which would double WP17's completeness denominator.
-  await dialog.getByLabel('Facility name').fill('E2E Draft Two');
-  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(page.getByText(/is already in the list/)).toBeVisible();
-
-  // Removing the last one composes with the "at least one" rule — neither test
-  // covered the two together, so a removed draft silently surviving into the
-  // POST body, or the guard reading a stale count, had nowhere to fail.
-  await dialog.getByRole('button', { name: 'Remove E2E Draft Two' }).click();
-  await dialog.getByRole('textbox').first().fill(`E2E Test Co Emptied ${Date.now()}`);
-  await dialog.getByRole('button', { name: 'Create' }).click();
-  await expect(page.getByText('Add at least one operational facility')).toBeVisible();
-
-  // The dialog resets on reopen. The reset lives in `openAdd`, a different
-  // function from the close, so nothing guaranteed they stayed in step.
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
-  await page.getByRole('button', { name: 'Add Subsidiary' }).click();
-  await expect(page.getByRole('dialog').getByText('E2E Draft Two')).toHaveCount(0);
-  await expect(page.getByRole('dialog').getByRole('textbox').first()).toHaveValue('');
 });

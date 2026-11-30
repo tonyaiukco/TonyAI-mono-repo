@@ -119,7 +119,8 @@ describe("deriveIssuance — partial, every gap named (the contract's acceptance
     const rows = complete();
     // Two cells undecided, in two subsidiaries; the boundary unconfirmed too.
     const cells = without(rows.cells, (c) => (c.subsidiaryId === SUB_B && c.category === 'Electricity') || (c.subsidiaryId === SUB && c.category === 'Fuel'));
-    const result = deriveIssuance(datasetOf({ boundary: frozenBoundary({ ...rows, cells }, 'unconfirmed') }));
+    // Schema 4: the rules under which a missing cell is undecided (schema 5 reads it as out of scope).
+    const result = deriveIssuance(datasetOf({ schemaVersion: 4, boundary: frozenBoundary({ ...rows, cells }, 'unconfirmed') }));
     expect(gapsOf(result).filter((g) => g.code === 'coverage_gap').map((g) => [g.coverageCode, g.entity, g.category])).toEqual([
       ['applicability_undetermined', { subsidiaryId: SUB, locationId: null }, 'Fuel'],
       ['applicability_undetermined', { subsidiaryId: SUB_B, locationId: null }, 'Electricity'],
@@ -279,9 +280,10 @@ describe('readRetainedDataset — the text held to its row before it is trusted 
     expect(() => readRetainedDataset({ ...rowOf(dataset), content: '{"schemaVersion":' })).toThrow(/not JSON/);
     expect(() => readRetainedDataset({ ...rowOf(dataset), schemaVersion: 1 })).toThrow(/schemaVersion/);
     expect(() => readRetainedDataset({ ...rowOf(dataset), schemaVersion: 2 })).toThrow(/schemaVersion/);
-    expect(() => readRetainedDataset({ ...rowOf(dataset), schemaVersion: 5 })).toThrow(/schemaVersion/);
-    const future = refingerprinted(dataset, (d) => { (d as { schemaVersion: number }).schemaVersion = 5; });
-    expect(() => readRetainedDataset({ ...rowOf(future), schemaVersion: 5 })).toThrow(/schemaVersion 5 is not one this gate reads/);
+    expect(() => readRetainedDataset({ ...rowOf(dataset), schemaVersion: 4 })).toThrow(/schemaVersion/);
+    expect(() => readRetainedDataset({ ...rowOf(dataset), schemaVersion: 6 })).toThrow(/schemaVersion/);
+    const future = refingerprinted(dataset, (d) => { (d as { schemaVersion: number }).schemaVersion = 6; });
+    expect(() => readRetainedDataset({ ...rowOf(future), schemaVersion: 6 })).toThrow(/schemaVersion 6 is not one this gate reads/);
     expect(() => readRetainedDataset({ ...rowOf(dataset), content: 'null' })).toThrow(RetainedDatasetError);
   });
 });
@@ -295,11 +297,24 @@ describe('the pinned assessments — K2 holds every retained dataset to them (ar
   // REPORT_DATASET_SCHEMA_VERSION and keep the old rules for the old version
   // ("LP3-04 PR D follow-ups"), then re-pin.
   it('a complete year', () => {
-    expect(datasetOf().fingerprint.hex).toBe('1d0836c0276e8170ca66e959f6d9af0d62d19424834c8097912ad89895c7407f');
+    expect(datasetOf().fingerprint.hex).toBe('23db7b26d05b80c27f73c200e1dcdd149d4f277883fc40a9cbc1846707ffd501');
   });
 
   it('one January record, nothing locked', () => {
     expect(datasetOf({ records: [record('r-01')], locks: [] }).fingerprint.hex)
+      .toBe('bdb23a56bf297acf6fe6f441968d0aea4966944ec48d8fffe0fda934c4ecf8b1');
+  });
+
+  // Schema 4's fingerprints, unchanged since inc28-fuel-bulk D17: the current
+  // pins until schema 5 (Phase 3, design D10) changed the assessment rule.
+  // Equal to them, they prove a schema 4 dataset is assessed as it was
+  // captured. Never re-pin these.
+  it('schema 4: a complete year', () => {
+    expect(datasetOf({ schemaVersion: 4 }).fingerprint.hex).toBe('1d0836c0276e8170ca66e959f6d9af0d62d19424834c8097912ad89895c7407f');
+  });
+
+  it('schema 4: one January record, nothing locked', () => {
+    expect(datasetOf({ schemaVersion: 4, records: [record('r-01')], locks: [] }).fingerprint.hex)
       .toBe('694f3f140ed0240e61981f53fc253807cd6d5aa18cdddc37115decb9063c9cc2');
   });
 
@@ -382,13 +397,17 @@ describe('a dataset retained before Fugitive Gas (schema 1)', () => {
     expect(boundaryMatchesVersion(1, dataset().boundary, dataset().boundary)).toBe(true);
   });
 
-  it('a new capture of the same boundary must decide the new category: partial, the gap named', () => {
-    const current = datasetOf({ boundary: dataset().boundary });
-    expect(current.schemaVersion).toBe(REPORT_DATASET_SCHEMA_VERSION);
-    const result = deriveIssuance(current);
+  it('a schema 4 capture of the same boundary must decide the new category: partial, the gap named', () => {
+    const result = deriveIssuance(datasetOf({ schemaVersion: 4, boundary: dataset().boundary }));
     expect(result.status).toBe('partial');
     expect(gapsOf(result).filter((g) => g.coverageCode === 'applicability_undetermined').map((g) => g.category).sort())
       .toEqual(['Fire Suppression', 'Fire Suppression', 'Fugitive Gas', 'Fugitive Gas']);
+  });
+
+  it('a capture of the current schema reads the undeclared category as outside the boundary (Phase 3, design D10)', () => {
+    const current = datasetOf({ boundary: dataset().boundary });
+    expect(current.schemaVersion).toBe(REPORT_DATASET_SCHEMA_VERSION);
+    expect(gapsOf(deriveIssuance(current)).filter((g) => g.coverageCode === 'applicability_undetermined')).toEqual([]);
   });
 
   it("is refused when its row and its content disagree on the version, or either names one this gate doesn't read", () => {
@@ -415,10 +434,8 @@ describe('a dataset retained before Fire Suppression (schema 2; UAT round 4, BUG
     expect(boundaryMatchesVersion(2, dataset().boundary, dataset().boundary)).toBe(true);
   });
 
-  it('a new capture of the same boundary is of the current schema and partial, applicability_undetermined on Fire Suppression alone', () => {
-    const current = datasetOf({ boundary: dataset().boundary });
-    expect(current.schemaVersion).toBe(REPORT_DATASET_SCHEMA_VERSION);
-    const result = deriveIssuance(current);
+  it('a schema 4 capture of the same boundary is partial, applicability_undetermined on Fire Suppression alone', () => {
+    const result = deriveIssuance(datasetOf({ schemaVersion: 4, boundary: dataset().boundary }));
     expect(result.status).toBe('partial');
     const undetermined = gapsOf(result).filter((g) => g.coverageCode === 'applicability_undetermined');
     expect(undetermined.map((g) => g.category)).toEqual(['Fire Suppression', 'Fire Suppression']);
@@ -488,7 +505,8 @@ describe('boundaryMatchesVersion — the retained boundary is the frozen version
     expect(boundaryMatchesVersion(1, retained, null)).toBe(false);
     expect(boundaryMatchesVersion(3, retained, retained)).toBe(true);
     expect(boundaryMatchesVersion(4, retained, retained)).toBe(true);
-    expect(boundaryMatchesVersion(5, retained, retained)).toBe(false);
+    expect(boundaryMatchesVersion(5, retained, retained)).toBe(true);
+    expect(boundaryMatchesVersion(6, retained, retained)).toBe(false);
     expect(boundaryMatchesVersion(0, retained, retained)).toBe(false);
   });
 });

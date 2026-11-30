@@ -61,28 +61,25 @@ export function canResend(user: UserSummaryDTO): boolean {
 const NO_ROLES: readonly UserRole[] = Object.freeze([]);
 
 /**
- * The roles the invite dialog offers its sender: a masterkey Super Admin and
- * Auditor, a super_admin Standard User alone, anyone else none. Never
- * Masterkey (ruling R1).
+ * The roles the invite dialog offers its sender: a masterkey every role
+ * (Masterkey, Super Admin, Standard User, Auditor — Phase 3, item 02), a
+ * super_admin Standard User alone, anyone else none.
  */
 export function invitableRoles(reader: Pick<Reader, "role"> | null | undefined): readonly UserRole[] {
   if (!reader || !can(reader.role, "users.invite")) return NO_ROLES;
-  const roles = INVITABLE_ROLES[reader.role] ?? NO_ROLES;
-  // The contract never lists it; kept out here too, so a wrong table cannot offer it.
-  return roles.includes("masterkey") ? roles.filter((r) => r !== "masterkey") : roles;
+  return INVITABLE_ROLES[reader.role] ?? NO_ROLES;
 }
 
 /**
- * Whether the invite dialog says who invites a standard user: shown to a
- * sender offered Super Admin but not Standard User — a masterkey, who does
- * not assign standard users (INC-2.6 §6; ruling R3) and needs a super admin
- * of the company first (§7.1 step 6, §7.2 step 3; owner, 2026-11-30).
+ * The role the invite dialog starts on: the first offered role that is not
+ * Masterkey (Super Admin for a masterkey), so an invitation never starts as the
+ * most powerful role; Masterkey only when nothing else is offered.
  */
-export function showsStandardUserInviteNote(roles: readonly UserRole[]): boolean {
-  return roles.includes("super_admin") && !roles.includes("standard_user");
+export function initialInviteRole(roles: readonly UserRole[]): UserRole | null {
+  return roles.find((r) => r !== "masterkey") ?? roles[0] ?? null;
 }
 
-/** The roles a role change offers: a masterkey's targets, never Masterkey; nobody else changes roles. */
+/** The roles a role change offers: a masterkey's targets, every role; nobody else changes roles. */
 export function roleChangeOptions(reader: Pick<Reader, "role"> | null | undefined): readonly UserRole[] {
   if (!reader || !can(reader.role, "users.set_role")) return NO_ROLES;
   return ROLE_CHANGE_TARGETS;
@@ -109,7 +106,7 @@ export interface RowActions {
   menu: boolean;
 }
 
-/** Whose access the reader sets: a masterkey a super_admin's, a super_admin a standard user's. */
+/** Whose access the reader sets: a masterkey a super_admin's and a standard user's, a super_admin a standard user's. */
 export function mayEditAccess(reader: Reader | null | undefined, member: Pick<UserSummaryDTO, "id" | "role">): boolean {
   if (!reader || member.id === reader.id || !can(reader.role, "users.set_access")) return false;
   return (ACCESS_ASSIGNABLE_ROLES[reader.role] ?? []).includes(member.role);
@@ -407,17 +404,15 @@ export function invitePayload(form: InviteForm): InviteUserRequest {
 
 /**
  * What follows a masterkey's role change (spec "A role change to a granted
- * role leads to the access choice"): to Super Admin, the access editor opens;
- * to Standard User, a note that a super_admin assigns their companies and
- * categories; anything else, nothing more.
+ * role leads to the access choice"): to Super Admin or Standard User, the
+ * access editor opens (companies, or one company and its categories);
+ * anything else, nothing more.
  */
-export type RoleChangeFollowUp = "openAccessEditor" | "superAdminAssigns" | "none";
+export type RoleChangeFollowUp = "openAccessEditor" | "none";
 
 export function roleChangeFollowUp(reader: Reader | null | undefined, before: UserRole, after: UserSummaryDTO): RoleChangeFollowUp {
   if (before === after.role) return "none";
-  if (mayEditAccess(reader, after)) return "openAccessEditor";
-  if (after.role === "standard_user") return "superAdminAssigns";
-  return "none";
+  return mayEditAccess(reader, after) ? "openAccessEditor" : "none";
 }
 
 // The central reporter grant ------------------------------------------------------
@@ -578,3 +573,21 @@ export function reloadAfterAccessSave(
   return before.access.length > 0 && after.access.length === 0;
 }
 
+
+// The company page's accounts (Phase 3, Bug Report v5 item 10) ---------------------
+
+/**
+ * The accounts that hold access to one company, as the reader's users list
+ * shows them (design D9): a grant for the company of any kind, a main company
+ * or a central reporter's. Read from that list, so a super_admin sees exactly
+ * the accounts it administers there and no other; by name.
+ */
+export function companyAccounts<U extends Pick<UserSummaryDTO, "fullName" | "access">>(
+  users: readonly U[],
+  subsidiaryId: string,
+  locale: string,
+): U[] {
+  return users
+    .filter((u) => u.access.some((g) => g.subsidiaryId === subsidiaryId))
+    .sort((a, b) => a.fullName.localeCompare(b.fullName, locale, { sensitivity: "base" }));
+}

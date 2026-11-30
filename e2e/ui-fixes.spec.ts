@@ -17,7 +17,7 @@ test('DE-1: a very long subsidiary name does not push the control over its neigh
     'E2E Test Co Extraordinarily Long Legal Entity Name For Layout Verification A.Ş.';
   const created = await request.post(`${API_BASE}/subsidiaries`, {
     headers: bearer(token),
-    data: { legalName: longName, geographyCode: 'TR', reportingStatus: 'active' },
+    data: { legalName: longName, tradingName: longName, sector: 'E2E', geographyCode: 'TR', reportingStatus: 'active' },
   });
   expect(created.status()).toBe(201);
   const sub = await created.json();
@@ -37,7 +37,7 @@ test('DE-1: a very long subsidiary name does not push the control over its neigh
     const field = (label: string) =>
       page.locator('div.space-y-2').filter({ has: page.getByText(label, { exact: true }) });
     const subBox = await field('Subsidiary').getByRole('combobox').boundingBox();
-    const locBox = await field('Facility').getByRole('combobox').boundingBox();
+    const locBox = await field('Location').getByRole('combobox').boundingBox();
     expect(subBox && locBox).toBeTruthy();
 
     // The two controls sit in adjacent grid columns: the first must end before
@@ -70,14 +70,14 @@ test('DASH-1: the dashboard picks up a location added elsewhere when the tab reg
   request,
 }) => {
   const token = await getAccessToken(request, ADMIN_EMAIL);
-  const locations = page.getByText('Facilities', { exact: true }).locator('..');
+  const locations = page.getByText('Locations', { exact: true }).locator('..');
 
   await login(page, ADMIN_EMAIL);
   const before = (await locations.textContent())?.replace(/\D/g, '');
 
   const created = await request.post(`${API_BASE}/locations`, {
     headers: bearer(token),
-    data: { subsidiaryId: SUB.energy, name: 'E2E Focus Probe Site', geographyCode: 'TR' },
+    data: { subsidiaryId: SUB.energy, name: 'E2E Focus Probe Site', geographyCode: 'TR', locationType: 'office' },
   });
   expect(created.status()).toBe(201);
   const loc = await created.json();
@@ -105,7 +105,7 @@ test('DASH-1: a background refresh neither blanks the page nor stampedes', async
   // fetch has already resolved proves nothing, which is how the first attempt at
   // these guards passed against code that had neither behaviour.
   const token = await getAccessToken(request, ADMIN_EMAIL);
-  const locations = page.getByText('Facilities', { exact: true }).locator('..');
+  const locations = page.getByText('Locations', { exact: true }).locator('..');
   await login(page, ADMIN_EMAIL);
   // The first load must have LANDED before the probe. `login` returns once the
   // heading renders, while the first load may still be in flight — and the
@@ -128,7 +128,7 @@ test('DASH-1: a background refresh neither blanks the page nor stampedes', async
 
   const created = await request.post(`${API_BASE}/locations`, {
     headers: bearer(token),
-    data: { subsidiaryId: SUB.energy, name: 'E2E Stampede Probe', geographyCode: 'TR' },
+    data: { subsidiaryId: SUB.energy, name: 'E2E Stampede Probe', geographyCode: 'TR', locationType: 'office' },
   });
   expect(created.status()).toBe(201);
   const loc = await created.json();

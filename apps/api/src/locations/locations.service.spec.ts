@@ -111,13 +111,41 @@ describe('LocationsService', () => {
     });
   });
 
+  describe('create — type, city and geography (Phase 3, Bug Report v5 item 09)', () => {
+    it('a facility created without a geography takes its company\'s, and stores its type and city', async () => {
+      prisma.txClient.subsidiary.findUnique.mockResolvedValue({ nodeType: 'company', geographyCode: 'TR' });
+      prisma.txClient.location.create.mockResolvedValue(makeLocation({ subsidiaryId: 'sub-1', name: 'Merkez Ofis' }));
+      await service.create(makeMasterkey(), { subsidiaryId: 'sub-1', name: 'Merkez Ofis', locationType: 'office', city: 'Çorum' });
+      expect(prisma.txClient.location.create.mock.calls[0][0].data).toMatchObject({
+        geographyCode: 'TR', locationType: 'office', city: 'Çorum',
+      });
+      // A defaulted geography is the company's own, never re-judged.
+      expect(calculations.coverage).not.toHaveBeenCalled();
+    });
+
+    it('a geography sent is still judged against the factor library', async () => {
+      prisma.txClient.subsidiary.findUnique.mockResolvedValue({ nodeType: 'company', geographyCode: 'TR' });
+      prisma.txClient.location.create.mockResolvedValue(makeLocation({ subsidiaryId: 'sub-1' }));
+      await service.create(makeMasterkey(), { subsidiaryId: 'sub-1', name: 'Depo', locationType: 'warehouse', geographyCode: 'TR' });
+      expect(calculations.coverage).toHaveBeenCalled();
+    });
+
+    it('a stored facility without a type is saved without choosing one', async () => {
+      const stored = makeLocation({ id: 'loc-1', subsidiaryId: 'sub-1', locationType: null });
+      prisma.location.findUnique.mockResolvedValue({ ...stored, subsidiary: { organisationId: 'org-1' } });
+      prisma.txClient.location.update.mockResolvedValue({ ...stored, name: 'Renamed' });
+      await service.update(makeMasterkey(), 'loc-1', { name: 'Renamed' });
+      expect(prisma.txClient.location.update.mock.calls[0][0].data).toEqual({ name: 'Renamed' });
+    });
+  });
+
   describe('create', () => {
     it.each([
       ['a standard_user', makeStandardUser()],
       ['an auditor', makeAuditor()],
     ])('rejects %s with 403, even in a company it reads (location.write)', async (_who, user) => {
       const e = await service
-        .create(user, { subsidiaryId: 'sub-1', name: 'HQ', geographyCode: 'TR' })
+        .create(user, { subsidiaryId: 'sub-1', name: 'HQ', geographyCode: 'TR', locationType: 'office' })
         .catch((err: unknown) => err);
       expect(e).toBeInstanceOf(ForbiddenException);
       expect((e as Error).message).toBe('Only a masterkey or a super_admin may modify locations');
@@ -130,7 +158,7 @@ describe('LocationsService', () => {
       const user = makeMasterkey({ accessibleSubsidiaryIds: ['sub-1'] });
 
       await expect(
-        service.create(user, { subsidiaryId: 'sub-999', name: 'HQ', geographyCode: 'TR' }),
+        service.create(user, { subsidiaryId: 'sub-999', name: 'HQ', geographyCode: 'TR', locationType: 'office' }),
       ).rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
       expect(prisma.txClient.location.create).not.toHaveBeenCalled();
     });
@@ -140,7 +168,7 @@ describe('LocationsService', () => {
       const created = makeLocation({ subsidiaryId: 'sub-1', name: 'HQ' });
       prisma.txClient.location.create.mockResolvedValue(created);
 
-      const dto = await service.create(user, { subsidiaryId: 'sub-1', name: 'HQ', geographyCode: 'TR' });
+      const dto = await service.create(user, { subsidiaryId: 'sub-1', name: 'HQ', geographyCode: 'TR', locationType: 'office' });
 
       expect(dto).toMatchObject({ subsidiaryId: 'sub-1', name: 'HQ' });
       expect(audit.record).toHaveBeenCalledWith(
@@ -184,17 +212,18 @@ describe('LocationsService', () => {
           address: 'Levent, Istanbul',
           authorizedPerson: 'Aylin Demir',
           locationType: 'office',
+          city: null,
         },
       });
     });
 
     describe('the group tree (inc26-group-tree)', () => {
-      it('stores a facility with no type as null, and answers it so', async () => {
-        prisma.txClient.location.create.mockResolvedValue(makeLocation({ subsidiaryId: 'sub-1' }));
+      it('answers a stored facility with no type as null (one from before the release)', async () => {
+        prisma.txClient.location.create.mockResolvedValue(makeLocation({ subsidiaryId: 'sub-1', locationType: null }));
         const dto = await service.create(makeSuperAdmin({ accessibleSubsidiaryIds: ['sub-1'] }), {
-          subsidiaryId: 'sub-1', name: 'Depot', geographyCode: 'TR',
+          subsidiaryId: 'sub-1', name: 'Depot', geographyCode: 'TR', locationType: 'warehouse',
         });
-        expect(prisma.txClient.location.create.mock.calls[0][0].data.locationType).toBeNull();
+        expect(prisma.txClient.location.create.mock.calls[0][0].data.locationType).toBe('warehouse');
         expect(dto.locationType).toBeNull();
       });
 
@@ -209,7 +238,7 @@ describe('LocationsService', () => {
       it('refuses a facility under a sector group, and writes nothing', async () => {
         prisma.txClient.subsidiary.findUnique.mockResolvedValue({ nodeType: 'sector_group' });
         await expect(
-          service.create(makeMasterkey(), { subsidiaryId: 'sub-1', name: 'Depot', geographyCode: 'TR' }),
+          service.create(makeMasterkey(), { subsidiaryId: 'sub-1', name: 'Depot', geographyCode: 'TR', locationType: 'office' }),
         ).rejects.toMatchObject({ response: { code: 'node_placement_invalid', statusCode: 400 } });
         expect(prisma.txClient.location.create).not.toHaveBeenCalled();
         expect(audit.record).not.toHaveBeenCalled();
@@ -217,7 +246,7 @@ describe('LocationsService', () => {
 
       it('refuses a geography the factor library cannot price with 422, naming it, and writes nothing', async () => {
         await expect(
-          service.create(makeMasterkey(), { subsidiaryId: 'sub-1', name: 'Munich', geographyCode: 'EU' }),
+          service.create(makeMasterkey(), { subsidiaryId: 'sub-1', name: 'Munich', geographyCode: 'EU', locationType: 'office' }),
         ).rejects.toMatchObject({
           status: 422,
           response: { code: 'geography_without_factors', params: { geography: 'EU' } },
@@ -233,7 +262,7 @@ describe('LocationsService', () => {
           ),
         );
         await expect(
-          service.create(makeMasterkey(), { subsidiaryId: 'sub-1', name: 'Depot', geographyCode: 'TR' }),
+          service.create(makeMasterkey(), { subsidiaryId: 'sub-1', name: 'Depot', geographyCode: 'TR', locationType: 'office' }),
         ).rejects.toMatchObject({ response: { code: 'node_placement_invalid' } });
       });
     });
@@ -262,7 +291,7 @@ describe('LocationsService', () => {
       const user = makeMasterkey();
       prisma.txClient.location.create.mockResolvedValue(makeLocation({ subsidiaryId: 'sub-1' }));
 
-      await service.create(user, { subsidiaryId: 'sub-1', name: 'HQ', geographyCode: 'TR' });
+      await service.create(user, { subsidiaryId: 'sub-1', name: 'HQ', geographyCode: 'TR', locationType: 'office' });
 
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       // …and on the transaction's client, not the default one. Before the mock
@@ -291,7 +320,7 @@ describe('LocationsService', () => {
 
     it("writes nothing once its grant on the company was withdrawn, or the company moved to another organisation, while the request waited (owner's fifth review, P2)", async () => {
       standing({ subsidiaryAccess: [{ subsidiaryId: 'sub-1' }] });
-      await expect(service.create(superAdmin, { subsidiaryId: 'sub-2', name: 'Plant', geographyCode: 'TR' }))
+      await expect(service.create(superAdmin, { subsidiaryId: 'sub-2', name: 'Plant', geographyCode: 'TR', locationType: 'office' }))
         .rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
       const loc = makeLocation({ id: 'loc-2', subsidiaryId: 'sub-2' });
       prisma.location.findUnique.mockResolvedValue(loc);
@@ -302,7 +331,7 @@ describe('LocationsService', () => {
       standing();
       prisma.txClient.$queryRaw.mockImplementation((async (sql: TemplateStringsArray) =>
         (sql.join('?').includes('FROM subsidiaries') ? [] : [{ id: 'locked' }])) as never);
-      await expect(service.create(superAdmin, { subsidiaryId: 'sub-2', name: 'Plant', geographyCode: 'TR' }))
+      await expect(service.create(superAdmin, { subsidiaryId: 'sub-2', name: 'Plant', geographyCode: 'TR', locationType: 'office' }))
         .rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
       await expect(service.update(superAdmin, 'loc-2', { locationType: 'warehouse' }))
         .rejects.toMatchObject({ response: { code: 'location_not_found' } });
@@ -337,7 +366,7 @@ describe('LocationsService', () => {
       const created = makeLocation({ subsidiaryId: 'sub-2', name: 'Plant' });
       prisma.txClient.location.create.mockResolvedValue(created);
 
-      const dto = await service.create(superAdmin, { subsidiaryId: 'sub-2', name: 'Plant', geographyCode: 'TR' });
+      const dto = await service.create(superAdmin, { subsidiaryId: 'sub-2', name: 'Plant', geographyCode: 'TR', locationType: 'office' });
 
       expect(dto).toMatchObject({ subsidiaryId: 'sub-2', name: 'Plant' });
       expect(prisma.txClient.location.create.mock.calls[0][0].data.subsidiaryId).toBe('sub-2');
@@ -364,7 +393,7 @@ describe('LocationsService', () => {
 
     it('refuses a create in an ungranted company of its own organisation as subsidiary_not_found — nothing written', async () => {
       const e = await service
-        .create(superAdmin, { subsidiaryId: 'sub-3', name: 'HQ', geographyCode: 'TR' })
+        .create(superAdmin, { subsidiaryId: 'sub-3', name: 'HQ', geographyCode: 'TR', locationType: 'office' })
         .catch((err: unknown) => err);
       expect(e).toBeInstanceOf(NotFoundException);
       expect(e).toMatchObject({ response: { code: 'subsidiary_not_found' } });
@@ -434,7 +463,7 @@ describe('LocationsService', () => {
       const existing = makeLocation({ subsidiaryId: 'sub-1', geographyCode: 'EU' });
       prisma.location.findUnique.mockResolvedValue(existing);
       prisma.txClient.location.update.mockResolvedValue({ ...existing, name: 'Renamed' });
-      await service.update(makeMasterkey(), existing.id, { name: 'Renamed', geographyCode: 'EU' });
+      await service.update(makeMasterkey(), existing.id, { name: 'Renamed', geographyCode: 'EU', locationType: 'office' });
       expect(calculations.coverage).not.toHaveBeenCalled();
       expect(prisma.txClient.location.update).toHaveBeenCalled();
     });
@@ -443,7 +472,7 @@ describe('LocationsService', () => {
       // Read as EU; changed to TR by another edit before this one locked it.
       prisma.location.findUnique.mockResolvedValue(makeLocation({ subsidiaryId: 'sub-1', geographyCode: 'EU' }));
       prisma.txClient.location.findUnique.mockResolvedValue(makeLocation({ subsidiaryId: 'sub-1', geographyCode: 'TR' }));
-      await expect(service.update(makeMasterkey(), 'loc-1', { name: 'Renamed', geographyCode: 'EU' })).rejects.toMatchObject({ status: 422 });
+      await expect(service.update(makeMasterkey(), 'loc-1', { name: 'Renamed', geographyCode: 'EU', locationType: 'office' })).rejects.toMatchObject({ status: 422 });
       expect(prisma.txClient.location.update).not.toHaveBeenCalled();
       // Locked FOR UPDATE before the read.
       expect((prisma.txClient.$queryRaw.mock.calls[0][0] as unknown as string[]).join('?')).toMatch(/FROM locations WHERE id = \?::uuid FOR UPDATE/);

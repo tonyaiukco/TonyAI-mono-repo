@@ -5,7 +5,7 @@ import { ResourceNotFoundError } from '../common/api-error';
 import { boundaryGaps } from './boundary-gaps';
 import { buildBoundarySnapshot, type BoundaryRows } from './boundary-snapshot';
 import { versionDTO, versionSummary } from './boundary-version';
-import { complete, policy, SUB, SUB_B, without } from '../../test/boundary-fixtures';
+import { complete, policy, source, SUB, SUB_B, without } from '../../test/boundary-fixtures';
 
 /**
  * The routes' view of a version (LP3-04's write path; the contract's `view`):
@@ -27,9 +27,15 @@ function rows(): BoundaryRows {
   return {
     ...base,
     header: HEADER,
-    policies: without(base.policies, (p) => p.category === 'Fuel' && p.subsidiaryId === SUB_B),
+    policies: [...base.policies],
     cells: [...base.cells],
-    sources: base.sources.filter((s) => s.id !== 'g-1'),
+    // One gap in each subsidiary, from a named source still undecided (the
+    // gaps that remain since Phase 3, design D10).
+    sources: [
+      ...base.sources,
+      source({ id: 'g-8', applicability: 'undetermined', reason: 'Unclear meter', reportingPeriod: null }),
+      source({ id: 'f-8', subsidiaryId: SUB_B, category: 'Fuel', activityType: 'diesel', applicability: 'undetermined', reason: 'Unclear tank', reportingPeriod: null }),
+    ],
   };
 }
 
@@ -71,7 +77,7 @@ describe('versionDTO', () => {
     expect(dto.boundary.attribution.every((p) => p.subsidiaryId === SUB)).toBe(true);
     expect(dto.boundary.sources.every((s) => s.entity.subsidiaryId === SUB)).toBe(true);
     expect(dto.boundaryGaps.map((g) => [g.code, g.entity.subsidiaryId, g.category])).toEqual([
-      ['attribution_conflict', SUB, 'Natural Gas'],
+      ['applicability_undetermined', SUB, 'Natural Gas'],
     ]);
     const json = JSON.stringify(dto);
     expect(json).not.toContain(SUB_B);
@@ -139,7 +145,8 @@ describe('versionDTO', () => {
 
   it.each(GRANTED)('%s: keeps a policy row of a subsidiary out of view along with it', (role) => {
     const r = rows();
-    const dto = versionDTO(loaded({ ...r, policies: [...r.policies, policy('Fuel', 'company', 'annual', SUB_B)] }), viewer(role, [SUB_B]));
+    const others = without(r.policies, (p) => p.category === 'Fuel' && p.subsidiaryId === SUB_B);
+    const dto = versionDTO(loaded({ ...r, policies: [...others, policy('Fuel', 'company', 'annual', SUB_B)] }), viewer(role, [SUB_B]));
     expect(dto.boundary.attribution.map((p) => p.subsidiaryId)).toEqual(Array(7).fill(SUB_B));
   });
 });

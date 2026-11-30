@@ -62,9 +62,9 @@
     "trendPending": "Yıldan yıla eğilim için önceki yılın verileri gerekir",
     "collection": "Veri Toplama Durumu",
     "companies": "Bağlı Şirketler",
-    "locations": "İşletmeler / Tesisler",
-    "byLocationOne": "1 bağlı şirket tesis bazında ölçülüyor: elektrik, doğal gaz ve su için her tesis ve her ay bir fatura gerekir; bu kategoriler ancak her ay girildiğinde tamamlanmış sayılır.",
-    "byLocationMany": "{count} bağlı şirket tesis bazında ölçülüyor: elektrik, doğal gaz ve su için her tesis ve her ay bir fatura gerekir; bu kategoriler ancak her ay girildiğinde tamamlanmış sayılır."
+    "locations": "Konumlar",
+    "byLocationOne": "1 bağlı şirket konum bazında ölçülüyor: elektrik, doğal gaz ve su için her konum ve her ay bir fatura gerekir; bu kategoriler ancak her ay girildiğinde tamamlanmış sayılır.",
+    "byLocationMany": "{count} bağlı şirket konum bazında ölçülüyor: elektrik, doğal gaz ve su için her konum ve her ay bir fatura gerekir; bu kategoriler ancak her ay girildiğinde tamamlanmış sayılır."
   },
   "charts": {
     "bySubsidiary": "Bağlı şirkete göre (tCO₂e)",
@@ -83,8 +83,8 @@
     "hint": "Bir kategoriye veri girmek ya da onu incelemek için hücreye tıklayın. Değerler hesaplanan emisyonları tCO₂e olarak gösterir.",
     "allYears": "Tüm raporlama yılları birlikte gösteriliyor — bir hücre yılları karıştırır, bu yüzden durumu hiçbir yılı tanımlamaz.",
     "subsidiary": "Bağlı şirket",
-    "perLocationOne": "tesis bazında · {count} tesis",
-    "perLocationMany": "tesis bazında · {count} tesis",
+    "perLocationOne": "konum bazında · {count} konum",
+    "perLocationMany": "konum bazında · {count} konum",
     "short": {
       "Electricity": "Elek",
       "Natural Gas": "Gaz",
@@ -117,8 +117,8 @@
     "viewHistory": "Kayıt geçmişini gör"
   },
   "drawer": {
-    "perLocationOne": "Tesis bazında ölçülüyor · {count} tesis",
-    "perLocationMany": "Tesis bazında ölçülüyor · {count} tesis",
+    "perLocationOne": "Konum bazında ölçülüyor · {count} konum",
+    "perLocationMany": "Konum bazında ölçülüyor · {count} konum",
     "wholeCompany": "Bağlı şirketin tamamı olarak ölçülüyor",
     "overall": "Genel Tamamlanma",
     "calculated": "Hesaplanan",
@@ -130,18 +130,18 @@
       "incomplete": "Kısmi",
       "missing": "Eksik"
     },
-    "invoiceGrid": "Tesise ve aya göre faturalar"
+    "invoiceGrid": "Konuma ve aya göre faturalar"
   },
   "grid": {
     "loadFailed": "Fatura dökümü yüklenemedi.",
-    "wholeCompany": "{name} bağlı şirketin tamamı olarak ölçülüyor; bu yüzden tesis bazında fatura dökümü yok.",
+    "wholeCompany": "{name} bağlı şirketin tamamı olarak ölçülüyor; bu yüzden konum bazında fatura dökümü yok.",
     "noVisibleCategory": "Fatura ile izlenen kategorilerin hiçbiri {name} için size atanmadı, bu yüzden gösterilecek fatura dökümü yok. Kategorileri bağlı şirketin bir süper yöneticisi atar.",
     "accepted": "fatura eklendi ve onaylandı",
     "open": "eksik",
     "awaiting": "inceleme bekliyor",
     "company": "bağlı şirketin tamamı için zaten kayıtlı",
-    "oneInvoice": "Her tesis için her ay bir fatura.",
+    "oneInvoice": "Her konum için her ay bir fatura.",
     "clickMissing": "Girmek için eksik bir aya tıklayın.",
-    "companyMarked": "◆ ile işaretli aylar bağlı şirketin tamamı için zaten kayıtlı — bunları tesis bazında yeniden girmek o ayı iki kez sayar."
+    "companyMarked": "◆ ile işaretli aylar bağlı şirketin tamamı için zaten kayıtlı — bunları konum bazında yeniden girmek o ayı iki kez sayar."
   }
 }

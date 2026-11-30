@@ -120,23 +120,61 @@ describe('D01 — the approver is neither the creator nor the submitter (INC-2.6
     });
   });
 
-  // Rewritten (INC-2.6 §1.1): a second masterkey used to approve a
-  // masterkey's record; the author alone decides it now.
-  it("a second masterkey is refused a masterkey's record with not_record_approver naming the author", async () => {
+  // Rewritten again (Phase 3, Bug Report v5 item 04): any masterkey of the
+  // organisation decides a masterkey's record; only the author's own approval
+  // is a self-approval.
+  it("a second masterkey approves a masterkey's record: one `approve` row, and it leaves both masterkeys' queues", async () => {
+    const record = await createRecord(prisma, tenant, { createdBy: tenant.users.masterkey.id }, { priced: true });
+    await attachEvidence(prisma, tenant, [record.id]);
+    const submitted = await s.records.submit(tenant.users.masterkey, record.id);
+    const colleague = await addMember(owner, tenant, UserRole.masterkey);
+    const queued = async (user: RequestUser) =>
+      (await s.records.listPage(user, { awaitingMyDecision: true } as never)).items.map((r) => r.id);
+
+    // The company's super_admin is not its approver.
+    expect(responseOf(await failure(s.records.approve(tenant.users.superAdmin, record.id, submitted.submittedAt)))).toMatchObject({
+      code: 'not_record_approver',
+      params: { approver: 'masterkey' },
+    });
+    expect(await queued(tenant.users.masterkey)).toContain(record.id);
+    expect(await queued(colleague)).toContain(record.id);
+    expect((await s.records.get(colleague, record.id)).approver).toBe('masterkey');
+
+    const approved = await s.records.approve(colleague, record.id, submitted.submittedAt);
+    expect(approved.status).toBe(ActivityRecordStatus.approved);
+    const stored = await prisma.activityRecord.findUniqueOrThrow({ where: { id: record.id } });
+    expect(stored.reviewedBy).toBe(colleague.id);
+    expect(await decisionRows(record.id)).toEqual([['approve', colleague.id, 'masterkey']]);
+    expect(await queued(tenant.users.masterkey)).not.toContain(record.id);
+    expect(await queued(colleague)).not.toContain(record.id);
+  });
+
+  it("a masterkey returns another masterkey's record with a comment: one `reject` row with the role masterkey", async () => {
     const record = await createRecord(prisma, tenant, { createdBy: tenant.users.masterkey.id }, { priced: true });
     await attachEvidence(prisma, tenant, [record.id]);
     const submitted = await s.records.submit(tenant.users.masterkey, record.id);
     const colleague = await addMember(owner, tenant, UserRole.masterkey);
 
-    for (const decide of [
-      () => s.records.startReview(colleague, record.id, submitted.submittedAt),
-      () => s.records.approve(colleague, record.id, submitted.submittedAt),
-      () => s.records.reject(colleague, record.id, 'Not yours to approve', submitted.submittedAt),
-    ]) {
-      expect(responseOf(await failure(decide()))).toMatchObject({ code: 'not_record_approver', params: { approver: 'author' } });
-    }
-    expect(await statusOf(record.id)).toBe(ActivityRecordStatus.submitted);
-    expect(await decisionRows(record.id)).toEqual([]);
+    const returned = await s.records.reject(colleague, record.id, 'Wrong meter', submitted.submittedAt);
+    expect(returned.status).toBe(ActivityRecordStatus.rejected);
+    expect(await decisionRows(record.id)).toEqual([['reject', colleague.id, 'masterkey']]);
+  });
+
+  it('two masterkeys approving the same record at once: one approval stored, the other refused with record_changed', async () => {
+    const record = await createRecord(prisma, tenant, { createdBy: tenant.users.masterkey.id }, { priced: true });
+    await attachEvidence(prisma, tenant, [record.id]);
+    const submitted = await s.records.submit(tenant.users.masterkey, record.id);
+    const colleague = await addMember(owner, tenant, UserRole.masterkey);
+
+    const outcomes = await Promise.allSettled([
+      s.records.approve(tenant.users.masterkey, record.id, submitted.submittedAt),
+      s.records.approve(colleague, record.id, submitted.submittedAt),
+    ]);
+    expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
+    const refused = outcomes.find((o) => o.status === 'rejected') as PromiseRejectedResult;
+    expect(responseOf(refused.reason)).toMatchObject({ code: 'record_changed' });
+    expect(await statusOf(record.id)).toBe(ActivityRecordStatus.approved);
+    expect(await decisionRows(record.id)).toHaveLength(1);
   });
 
   // K2 (Decisions 2026-11-12) moved to the company's super_admin (INC-2.6 §1.1).

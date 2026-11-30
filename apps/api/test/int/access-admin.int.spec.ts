@@ -140,12 +140,16 @@ describe("replaceSubsidiaryAccess — a masterkey sets a super_admin's companies
     expect(await companiesOf(A.users.superAdmin.id)).toEqual([A.subsidiaryId]);
   });
 
-  it("the masterkey does not set a standard user's company (ruling R3): 403, nothing written", async () => {
-    await expect(
-      service(a).replaceSubsidiaryAccess(A.users.masterkey, A.users.standardUser.id, [grant(secondSubsidiaryA, ['Electricity'])]),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-    expect(await companiesOf(A.users.standardUser.id)).toEqual([A.subsidiaryId]);
-    expect(await auditOf(A.users.standardUser.id)).toEqual([]);
+  it("the masterkey sets a standard user's company and categories (Phase 3, item 02): one withdrawal and one grant audited", async () => {
+    await service(a).replaceSubsidiaryAccess(A.users.masterkey, A.users.standardUser.id, [grant(secondSubsidiaryA, ['Electricity'])]);
+    expect(await grantsOf(A.users.standardUser.id)).toEqual([
+      { subsidiaryId: secondSubsidiaryA, organisationId: A.organisationId, categories: ['Electricity'] },
+    ]);
+    const rows = await auditOf(A.users.standardUser.id);
+    expect(rows.map((r) => [r.action, r.userId, r.role]).sort()).toEqual([
+      ['create', A.users.masterkey.id, 'masterkey'],
+      ['delete', A.users.masterkey.id, 'masterkey'],
+    ]);
   });
 
   it.each(['masterkey', 'auditor'] as const)(
@@ -317,9 +321,25 @@ describe('inviteMember — whom each role invites, with which companies', () => 
     expect(await profileByEmail(input.email)).toBeNull();
   });
 
+  it('a masterkey invites a masterkey (Phase 3, item 02): no grant, the invitation audited', async () => {
+    const input = invitee(UserRole.masterkey, []);
+    const { profileId } = await service(a).inviteMember(A.users.masterkey, input);
+    A.profileIds.push(profileId);
+    expect(await roleOf(profileId)).toBe('masterkey');
+    expect(await grantsOf(profileId)).toEqual([]);
+    expect((await auditOf(profileId)).map((r) => [r.action, r.entity, r.userId])).toEqual([['invite', 'invitation', A.users.masterkey.id]]);
+  });
+
+  it('a masterkey invites a standard user into a company with ticked categories (Phase 3, item 02)', async () => {
+    const input = invitee(UserRole.standard_user, [grant(secondSubsidiaryA, ['Electricity'])]);
+    const { profileId } = await service(a).inviteMember(A.users.masterkey, input);
+    A.profileIds.push(profileId);
+    expect(await grantsOf(profileId)).toEqual([{ subsidiaryId: secondSubsidiaryA, organisationId: A.organisationId, categories: ['Electricity'] }]);
+    expect((await auditOf(profileId)).map((r) => r.action).sort()).toEqual(['create', 'invite']);
+  });
+
   it.each([
-    ['masterkey', UserRole.standard_user],
-    ['masterkey', UserRole.masterkey],
+    ['superAdmin', UserRole.masterkey],
     ['superAdmin', UserRole.super_admin],
     ['superAdmin', UserRole.auditor],
     ['standardUser', UserRole.standard_user],
@@ -435,19 +455,49 @@ describe('setRole', () => {
     expect(rows.filter((r) => r.entity === 'profile')).toHaveLength(2);
   });
 
-  it('nobody changes their own role', async () => {
+  it('the only masterkey changing their own role is refused last_masterkey (409); with a second masterkey, own_account_forbidden', async () => {
     await expect(
       service(a).setRole(A.users.masterkey, A.users.masterkey.id, UserRole.auditor),
-    ).rejects.toBeInstanceOf(ForbiddenException);
+    ).rejects.toMatchObject({ status: 409, response: { code: 'last_masterkey' } });
     expect(await roleOf(A.users.masterkey.id)).toBe('masterkey');
+    const second = await addMember(owner, A, UserRole.masterkey);
+    try {
+      await expect(
+        service(a).setRole(A.users.masterkey, A.users.masterkey.id, UserRole.auditor),
+      ).rejects.toMatchObject({ status: 403, response: { code: 'own_account_forbidden' } });
+      expect(await roleOf(A.users.masterkey.id)).toBe('masterkey');
+    } finally {
+      await owner.profile.update({ where: { id: second.id }, data: { disabledAt: new Date() } });
+    }
   });
 
-  it('nobody is made a masterkey, not even by a masterkey (ruling R1)', async () => {
-    await expect(
-      service(a).setRole(A.users.masterkey, A.users.superAdmin.id, UserRole.masterkey),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-    expect(await roleOf(A.users.superAdmin.id)).toBe('super_admin');
-    expect(await auditOf(A.users.superAdmin.id)).toEqual([]);
+  it('a masterkey makes a super_admin a masterkey (Phase 3, item 02): the grants withdrawn, every change audited', async () => {
+    const target = await addMember(owner, A, UserRole.super_admin);
+    await owner.userSubsidiaryAccess.create({ data: { userId: target.id, subsidiaryId: A.subsidiaryId, organisationId: A.organisationId } });
+    await service(a).setRole(A.users.masterkey, target.id, UserRole.masterkey);
+    expect(await roleOf(target.id)).toBe('masterkey');
+    expect(await grantsOf(target.id)).toEqual([]);
+    expect((await auditOf(target.id)).map((r) => r.action).sort()).toEqual(['delete', 'update']);
+    // Put it back for the tests below: the organisation keeps one masterkey.
+    await owner.profile.update({ where: { id: target.id }, data: { disabledAt: new Date() } });
+  });
+
+  it('two masterkeys demoting each other at once: one change stored, the other refused, one active masterkey left', async () => {
+    const second = await addMember(owner, A, UserRole.masterkey);
+    try {
+      const results = await Promise.allSettled([
+        service(a).setRole(A.users.masterkey, second.id, UserRole.auditor),
+        service(a).setRole(second, A.users.masterkey.id, UserRole.auditor),
+      ]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const active = await observer.profile.count({
+        where: { organisationId: A.organisationId, role: UserRole.masterkey, disabledAt: null, id: { in: [A.users.masterkey.id, second.id] } },
+      });
+      expect(active).toBe(1);
+    } finally {
+      await owner.profile.update({ where: { id: A.users.masterkey.id }, data: { role: UserRole.masterkey } });
+      await owner.profile.update({ where: { id: second.id }, data: { role: UserRole.auditor, disabledAt: new Date() } });
+    }
   });
 
   it.each(['superAdmin', 'standardUser', 'auditor'] as const)(

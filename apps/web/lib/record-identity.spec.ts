@@ -121,7 +121,7 @@ describe('describeMove', () => {
     // Reachable while the locations list is still loading, or for a site the
     // caller cannot see. A uuid in a sentence reads as a bug.
     const notice = describeMove(opened(), { locationId: 'loc-unknown' }, names, true)!;
-    expect(notice).toContain('another facility');
+    expect(notice).toContain('another location');
     expect(notice).not.toContain('loc-unknown');
   });
 

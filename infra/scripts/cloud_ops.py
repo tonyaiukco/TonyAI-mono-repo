@@ -20,7 +20,14 @@ BUCKETS = {
     'evidence': (10 * 1024 * 1024, ['application/pdf', 'image/jpeg', 'image/png', XLSX, 'text/csv']),
     'import-sources': (2 * 1024 * 1024, ['text/csv', XLSX]),
     'report-artifacts': (20 * 1024 * 1024, ['application/pdf']),
+    # Phase 3 (Bug Report v5 item 08): company logos, PNG or JPEG.
+    'company-logos': (1024 * 1024, ['image/png', 'image/jpeg']),
 }
+
+# The smallest valid PNG (1x1, transparent): the logo bucket's probe object.
+PROBE_PNG = bytes.fromhex(
+    '89504e470d0a1a0a0000000d4948445200000001000000010806000000'
+    '1f15c4890000000b49444154789c6360000200000500017a5eab3f0000000049454e44ae426082')
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -129,7 +136,7 @@ def probe_buckets(base, key, journal_path=None):
     if journal_path is None:
         journal_path = Path(tempfile.mkdtemp(prefix='tonyai-storage-probe-')) / 'objects.json'
     objects = [{'bucket': name,
-                'path': 'lp2-foundation-probe/' + str(uuid4()) + ('.pdf' if name == 'report-artifacts' else '.csv'),
+                'path': 'lp2-foundation-probe/' + str(uuid4()) + {'report-artifacts': '.pdf', 'company-logos': '.png'}.get(name, '.csv'),
                 'upload_attempted': False, 'cleanup_attempted': False,
                 'deletion_acknowledged': False} for name in BUCKETS]
     journal = {'storage_origin': base, 'objects': objects,
@@ -139,15 +146,16 @@ def probe_buckets(base, key, journal_path=None):
     for entry in objects:
         name, path = entry['bucket'], entry['path']
         pdf = name == 'report-artifacts'
+        png = name == 'company-logos'
         payload = (b'%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n'
                    b'2 0 obj<</Type/Pages/Count 0/Kids[]>>endobj\n'
-                   b'trailer<</Root 1 0 R>>\n%%EOF\n') if pdf else b'purpose\nLP2-01 storage probe\n'
+                   b'trailer<</Root 1 0 R>>\n%%EOF\n') if pdf else PROBE_PNG if png else b'purpose\nLP2-01 storage probe\n'
         entry['upload_attempted'] = True
         write_private_journal(journal_path, journal)
         try:
             # A lost upload acknowledgement may still have committed the bytes.
             require_success(request(base + '/object/' + name + '/' + path,
-                                    'POST', key, payload, 'application/pdf' if pdf else 'text/csv'))
+                                    'POST', key, payload, 'application/pdf' if pdf else 'image/png' if png else 'text/csv'))
             public_status, _ = request(base + '/object/public/' + name + '/' + path)
             if public_status not in (400, 401, 403, 404):
                 raise SafeFailure('Public object access was not denied.')
