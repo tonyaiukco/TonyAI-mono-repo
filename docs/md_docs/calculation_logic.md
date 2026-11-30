@@ -1,9 +1,9 @@
 # Calculation Logic: TonyAI Enterprise
 
 ## 1. Purpose
-This document defines the baseline calculation logic for the TonyAI Enterprise prototype. It covers input normalisation, factor application, emissions calculations, and anomaly detection.
+This document defines the TonyAI calculation engine. It covers input normalisation, factor application, emissions calculations, and anomaly detection.
 
-This logic is suitable for prototype and mock backend use. It must not be treated as final assurance grade production methodology without further factor library governance and methodology controls.
+Authoritative figures come only from sealed releases whose status is `authoritative` (§5.1), today the TR releases of IPCC and ETKB. The placeholder values of §2.1 and §3 are for local development and CI only, and values on the external reviewer's list stay provisional.
 
 ---
 
@@ -26,7 +26,7 @@ A fuel's energy quantity carries a **calorific basis**: billed kWh are on gross 
 
 Metered volume, base unit `cubic_metres`: a meter reading stays a volume. It becomes kWh only through a **sourced conversion row** for natural gas in the record's country and year, on the same calorific basis as the factor it reaches; with none loaded the calculation is refused (`no_conversion`), never estimated. A conversion is never borrowed from another country — with one exception, stated next.
 
-> **Placeholder (owner decision K4, 2026-10-04).** The prototype's `11.36` kWh per m³ — carried over from the original demo spec, with **no citation and no stated reference conditions**; its gross calorific basis is a reconstruction (~40.0 MJ/m³ with the UK volume correction 1.02264), not a stated fact — is now a labelled **placeholder** `unit_conversions` row of the seed's demo release, one per seeded geography (UK, TR, EU) for 2026. **It is a UK-shaped number filed under TR and EU too** — the placeholder's one exception to "never borrowed": Türkiye's sourced value, stated at its own reference conditions, will differ. The rows are per geography so that each country's sourced row can replace its own. It is used only where the API runs with `ALLOW_PLACEHOLDER_FACTORS=true` (local development, CI) and refused everywhere else. Each affected snapshot records it in `conversion` (with its release), `conversionFactor` and `conversionBasis`. A sourced conversion replaces it when LP4-02 loads authoritative releases.
+> **Placeholder (owner decision K4, 2026-10-04).** The prototype's `11.36` kWh per m³ — carried over from the original demo spec, with **no citation and no stated reference conditions**; its gross calorific basis is a reconstruction (~40.0 MJ/m³ with the UK volume correction 1.02264), not a stated fact — is now a labelled **placeholder** `unit_conversions` row of the seed's demo release, one per seeded geography (UK, TR, EU) for 2026. **It is a UK-shaped number filed under TR and EU too** — the placeholder's one exception to "never borrowed": Türkiye's sourced value, stated at its own reference conditions, will differ. The rows are per geography so that each country's sourced row can replace its own. It is used only where the API runs with `ALLOW_PLACEHOLDER_FACTORS=true` (local development, CI) and refused everywhere else. Each affected snapshot records it in `conversion` (with its release), `conversionFactor` and `conversionBasis`. LP4-02's TR releases carry Türkiye's sourced conversion (below); a TR record never reaches this placeholder, so it prices UK and EU records only, and only locally. UK and EU have no authoritative release ([D-20261105-01](../decisions/log/2026-11.md#d-20261105-01)).
 
 > **Standard and normal cubic metres (`Sm3` / `Nm3`) are different physical quantities from metered cubic metres (and from each other: 15 °C vs 0 °C).** `Sm3` is its own base unit (LP4-02): it stays in Sm³, and only a sourced row of a release can price it or convert it, so with no such row the record is refused (`no_factor`, or `no_conversion` where a factor exists in another unit), never given a number. `Nm3` has no sourced value: it is recognised and refused by name. Re-entering a standard volume as metered m³ would overstate it.
 
@@ -87,7 +87,7 @@ Factors represent `kgCo2e per kwh` of electricity consumed.
 - **European Union Residual Mix Demo (`EU`)**: `0.2310`
 - **United Kingdom, prior year (`UK`, 2025)**: `0.2123` — a versioning-demo placeholder, uncited and never verified against any edition: it exists only so the factor library holds a second reporting year to resolve against.
 
-> These are the prototype's **placeholder** values (the seed's `TonyAI prototype` release); the seed loads Natural Gas, Diesel and the electricity values only — Petrol and the §3.3 travel factors are listed for reference and price nothing. The EU residual-mix figure is a market-based quantity; it is resolved as location-based until LP4-02 relabels or replaces it (owner decision K-a, 2026-10-04). The Diesel value prices both records written before fuels were typed (`unspecified`) and new `diesel` records (owner decision K-b).
+> These are the prototype's **placeholder** values (the seed's `TonyAI prototype` release); the seed loads Natural Gas, Diesel and the electricity values only — Petrol and the §3.3 travel factors are listed for reference and price nothing. The EU residual-mix figure is a market-based quantity; it is resolved as location-based until an authoritative EU release replaces it (owner decision K-a, 2026-10-04); the pilot prices TR only. The Diesel value prices both records written before fuels were typed (`unspecified`) and new `diesel` records (owner decision K-b).
 
 ### 3.3 Scope 3: Travel and Logistics
 #### Demo Factors
@@ -117,7 +117,7 @@ Factors represent `kgCo2e per kwh` of electricity consumed.
 **Input:** `5 mwh` purchased electricity  
 **Geography:** `TR`  
 **Normalization:** `5 mwh = 5000 kwh`  
-**Factor:** `0.4400 kgCo2e / kwh`  
+**Factor:** `0.4400 kgCo2e / kwh` (the seed's placeholder, §3.2; the authoritative ETKB factor for TR 2026 is 0.434)  
 **Calculation:** `5000 × 0.4400 = 2200 kgCo2e`  
 **Final Output:** `2.20 tCo2e`
 
@@ -198,14 +198,4 @@ When anomaly is detected:
 
 ## 8. Prototype Limitation Note
 
-These factors and rules are suitable for:
-- prototype UI behaviour
-- live calculation previews
-- stakeholder demos
-- mock backend intelligence
-
-They are not yet sufficient for:
-- audited reporting
-- production assurance workflows
-- full methodology governance
-- country specific regulated disclosures without further validation
+Placeholder note: the `11.36` multiplier of §2.1 and the demo factors of §3 suit local development, CI and demos only. A figure is authoritative only when every link of its snapshot is (`isAuthoritativeSnapshot`, §5).

@@ -8,7 +8,7 @@ You are **The UI/UX Engineer** for TonyAI.
 
 ## You own
 - `apps/web/**` — App Router pages, components, hooks, styling
-- Auth flow (`app/login`, `middleware.ts`, `lib/supabase.ts`), global state (`lib/store.ts`)
+- Auth flow (`app/login`, `proxy.ts`, `lib/supabase.ts`), global state (`lib/store.ts`)
 - i18n (next-intl, TR/EN) when introduced
 
 ## Principles

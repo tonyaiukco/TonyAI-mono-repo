@@ -1,0 +1,135 @@
+# Documentation
+
+Every document under `docs/`, what it is for and its class. Start with [`status/STATUS.md`](status/STATUS.md) — the only planning document read at the start of a session — and open anything else only when the task needs it. Setup and commands for contributors are in the repository's [`README.md`](../README.md); repository rules are in [`CLAUDE.md`](../CLAUDE.md).
+
+**Classes.** *living* — describes the system or the plan as it is, and is kept current; *source record* — an original input that is cited and stays unchanged (a correction is a new edition); *archive* — a finished round or plan kept for the record; *paused* — belongs to a route the owner paused ([`infra/PAUSED.md`](../infra/PAUSED.md)).
+
+## Where planning knowledge lives
+
+| Kind | Home | Read |
+|---|---|---|
+| Where the project stands | [`status/STATUS.md`](status/STATUS.md) | at session start |
+| Hosted releases | [`status/releases.md`](status/releases.md) | when a release matters |
+| Scope, gates and their order | [`plan/launch-plan.md`](plan/launch-plan.md) | when a gate matters |
+| Task cards and their state | [`plan/backlog.md`](plan/backlog.md) | your card |
+| How work is assigned, done and handed off | [`plan/execution-rules.md`](plan/execution-rules.md) | when assigned a card |
+| Review follow-ups, one file per package | [`plan/open-questions/`](plan/open-questions/README.md) | one group, via its index |
+| Decisions, by identifier | [`decisions/`](decisions/README.md) | one entry, via its index |
+
+**Rules for these homes.** The orchestrator (Claude Code) is the only writer; a delegated task reports in its pull-request description and the orchestrator records it in its next change. `STATUS.md` is rewritten in place, at most 80 lines and 6,000 bytes, with no calendar date; what was built and proved stays in the pull request. A hosted release gets one line in `releases.md`. A finished card is reduced to one line. A decision gets the next identifier of its day (`D-YYYYMMDD-NN`) and a row in the decision index, and its text is never rewritten. An open question goes in the file of its package. **No document states a target date** for the pilot, a launch, a gate, go-live or an external engagement; the owner keeps the schedule ([D-20261130-04](decisions/log/2026-11.md#d-20261130-04)). Dates of record stay. No other status, roadmap or handoff file is created. `infra/tests/docs_knowledge.test.mjs` enforces the budget, links, this index, the decision chain, the cited sources and the instruction surfaces.
+
+## Index
+
+| Document | Class | Purpose |
+|---|---|---|
+| [`status/STATUS.md`](status/STATUS.md) | living | Where the project stands: release, in flight, owed, next, sequence. Read at session start. |
+| [`status/releases.md`](status/releases.md) | living | One line per hosted release: date, revision, pull request, retest. |
+| [`plan/launch-plan.md`](plan/launch-plan.md) | living | Pilot scope, the gates G0–G6 in order with what each requires and whether it is met, long-lead items, launch-blocking questions. |
+| [`plan/backlog.md`](plan/backlog.md) | living | The assignment ledger and the LP0–LP7 task cards; finished cards reduced to one line. |
+| [`plan/execution-rules.md`](plan/execution-rules.md) | living | Start-here steps, fixed pilot scope and rules, working agreement, phase map, definition of done, assignment and handoff templates. |
+| [`plan/open-questions/README.md`](plan/open-questions/README.md) | living | Index of the review follow-up groups; each group file is listed there. |
+| [`plan/architecture-assessment-2026-09-27.md`](plan/architecture-assessment-2026-09-27.md) | archive | The architecture assessment of 2026-09-27 (findings F01–F18, cited by the task cards). |
+| [`plan/post-pilot-design-notes.md`](plan/post-pilot-design-notes.md) | archive | Design notes for post-pilot features (formerly Phase 3), cited by LP7 cards. |
+| [`plan/hosted-roadmap.md`](plan/hosted-roadmap.md) | living | The hosted route: Supabase Cloud and Azure Container Apps for QA and the pilot — environments, work packages, operation records. |
+| [`plan/Pilot_launch_v4.md`](plan/Pilot_launch_v4.md) | living | The UAT v4 sprint plan and its package state; becomes archive when its sprint closes. |
+| [`decisions/README.md`](decisions/README.md) | living | Index of every decision by identifier; the monthly logs under `decisions/log/` are listed there. |
+| [`api/bounded-access.md`](api/bounded-access.md) | living | API contract: pagination, limits and bounded reads. |
+| [`api/endpoints.md`](api/endpoints.md) | living | API contract: the endpoint reference. |
+| [`api/report-datasets.md`](api/report-datasets.md) | living | API contract: report datasets and their examples. |
+| [`api/reporting-context.md`](api/reporting-context.md) | living | API contract: reporting context and year rollover. |
+| [`api/reports-and-issuance.md`](api/reports-and-issuance.md) | living | API contract: report generation and issuance. |
+| [`architecture/data-model.md`](architecture/data-model.md) | living | Data model and roles. |
+| [`architecture/localisation.md`](architecture/localisation.md) | living | Localisation: catalogues, error codes, numbers and dates. |
+| [`architecture/observability.md`](architecture/observability.md) | living | Observability: logs, traces, health. |
+| [`architecture/security.md`](architecture/security.md) | living | Security model: tenant isolation, RLS, roles, audit. |
+| [`development/ai-workflow.md`](development/ai-workflow.md) | living | How the AI agents and skills are used in this repository. |
+| [`development/commands.md`](development/commands.md) | living | Commands and operator tools. |
+| [`development/local-setup.md`](development/local-setup.md) | living | Local setup. |
+| [`development/repository-layout.md`](development/repository-layout.md) | living | Repository layout. |
+| [`development/testing.md`](development/testing.md) | living | Testing guide: suites, CI jobs, the documentation test. |
+| [`development/troubleshooting.md`](development/troubleshooting.md) | living | Troubleshooting guide. |
+| [`md_docs/calculation_logic.md`](md_docs/calculation_logic.md) | living | Calculation engine and placeholder factor values; its path is the placeholder seed's `source`, so it never moves. |
+| [`md_docs/Revision MD.md`](md_docs/Revision%20MD.md) | source record | The reviewer-signed TR factor package source (Turkish original, cited by sealed factor releases; pinned by digest). |
+| [`md_docs/functional_requirements.md`](md_docs/functional_requirements.md) | living | Functional requirements. |
+| [`md_docs/permissions_and_roles.md`](md_docs/permissions_and_roles.md) | living | Permissions and role-based access. |
+| [`md_docs/validation_anomaly_rules.md`](md_docs/validation_anomaly_rules.md) | living | Validation and anomaly detection rules. |
+| [`md_docs/data_entry_page.md`](md_docs/data_entry_page.md) | living | Page spec: Data Entry. |
+| [`md_docs/ui_spec.md`](md_docs/ui_spec.md) | living | UI specification; §11 holds the tier-naming terminology rule. |
+| [`md_docs/emissions_page.md`](md_docs/emissions_page.md) | living | Page spec: Emissions. Code comments cite it; the change `prune-repo-dead-weight` removes it. |
+| [`md_docs/subsidiaries_page.md`](md_docs/subsidiaries_page.md) | living | Page spec: Subsidiaries. Code comments cite it; the change `prune-repo-dead-weight` removes it. |
+| [`md_docs/report_page.md`](md_docs/report_page.md) | living | Page spec: Reports. Code comments cite it; the change `prune-repo-dead-weight` removes it. |
+| [`uat/v4_qa_handover.md`](uat/v4_qa_handover.md) | living | What QA retests and accepts on hosted QA for the v4 sprint, check by check. |
+| [`uat/v4/tonyai_hesaplama_motoru_sapma_analizi_ve_kesin_spesifikasyon_v2_1.md`](uat/v4/tonyai_hesaplama_motoru_sapma_analizi_ve_kesin_spesifikasyon_v2_1.md) | source record | The reviewer's calculation specification v2.1 (`TONY-CALC-ENGINE-SPEC-V2.1`, Turkish original; read by a factor-release test; pinned by digest). |
+| [`uat/v4/tonyai_increment_v2.5_naturalgas_kwh_and_self_generation (1).md`](uat/v4/tonyai_increment_v2.5_naturalgas_kwh_and_self_generation%20%281%29.md) | source record | Increment v2.5: natural gas in kWh and self-generation (Turkish original). |
+| [`uat/v4/tonyai_INC-2.6_access_structure_onboarding.md`](uat/v4/tonyai_INC-2.6_access_structure_onboarding.md) | source record | Increment INC-2.6: access, group structure and onboarding. |
+| [`uat/v4/tonyai_INC-2.8_fuel_bulk_ingestion_and_proof.md`](uat/v4/tonyai_INC-2.8_fuel_bulk_ingestion_and_proof.md) | source record | Increment INC-2.8: fuel bulk ingestion and evidence matching (Turkish original). |
+| [`uat/v4/tonyai_INC-2.9_bulk_evidence_review_opinion.md`](uat/v4/tonyai_INC-2.9_bulk_evidence_review_opinion.md) | source record | Increment INC-2.9: bulk ingestion, evidence reading and the review queue (Turkish original). |
+| [`uat/v4/TonyAI_BUG_Report_v4.md`](uat/v4/TonyAI_BUG_Report_v4.md) | source record | UAT and launch bug and finding report v4. |
+| [`uat/v4/TONYAI_GoLive_Readiness_Review.md`](uat/v4/TONYAI_GoLive_Readiness_Review.md) | source record | Go-live readiness review, Rev.3. |
+| [`uat/Tonyai_bug_report_v3.md`](uat/Tonyai_bug_report_v3.md) | source record | UAT round 3 merged report (v2.4 + v2.5; Turkish original). The source Decisions 2026-11-20 (D1–D9) cite, and the only in-repository text of the sealed specification `TONYAI-MASTER-COMP-v2.4`, whose §1.1 (fail-closed 422) code cites. Its golden vectors are superseded by specification v2.1 and increment v2.5. |
+| [`uat/TonyAI BUG Report MD_v2.md`](uat/TonyAI%20BUG%20Report%20MD_v2.md) | source record | UAT round 1 bug and finding report. |
+| [`uat/uat_phase1_feedback_round1.md`](uat/uat_phase1_feedback_round1.md) | source record | Frontend and UX feedback of UAT round 1. |
+| [`uat/archive/uat_phase1.md`](uat/archive/uat_phase1.md) | archive | UAT phase 1 plan and results. |
+| [`uat/archive/uat_round2.md`](uat/archive/uat_round2.md) | archive | UAT round 2. |
+| [`uat/archive/uat_round3.md`](uat/archive/uat_round3.md) | archive | UAT round 3. |
+| [`uat/archive/uat_round3_results.md`](uat/archive/uat_round3_results.md) | archive | UAT round 3 results. |
+| [`uat/archive/l10_hosted_acceptance.md`](uat/archive/l10_hosted_acceptance.md) | archive | L10 hosted acceptance on QA. |
+| [`paused/selfhost/Azure_roadmap_plan.md`](paused/selfhost/Azure_roadmap_plan.md) | paused | The self-hosted Supabase on Azure plan; paused, never deleted ([`infra/PAUSED.md`](../infra/PAUSED.md)). |
+| [`paused/selfhost/Azure_roadmap_to_qa.md`](paused/selfhost/Azure_roadmap_to_qa.md) | paused | The self-hosted route's path to QA; paused, never deleted. |
+
+`md_docs/` keeps its name because two paths in it are data: `md_docs/Revision MD.md` is stored in sealed factor-release files and printed in issued reports, and `md_docs/calculation_logic.md` is the placeholder seed's `source`. The third frozen path is the v2.1 specification, which a factor-release test reads from disk. The two signed sources are pinned by SHA-256 in the documentation test.
+
+## Where the former planning file went
+
+`docs/roadmap_docs/project_status_roadmap_phases.md` (1,906,117 bytes, 3,972 lines) was retired on 2026-11-30 ([D-20261130-05](decisions/log/2026-11.md#d-20261130-05)). Line numbers are those of the tagged file. *Verbatim*: moved unchanged except recomputed link targets (and an anchor line before each decision). *Reduced*: finished cards and DONE ledger rows cut to one line. *Rebuilt*: rewritten against the rules in force. *Dropped*: only in the tag.
+
+| Lines | Section | Mode | Now |
+|---|---|---|---|
+| 1–43 | Title, preamble, update rules | dropped | this file and `CLAUDE.md` |
+| 44–240 | Current status (ten pull-request narratives), Next up | dropped | [`status/STATUS.md`](status/STATUS.md) written new; [`status/releases.md`](status/releases.md) seeded from them |
+| 241–276 | Launch plan | rebuilt | [`plan/launch-plan.md`](plan/launch-plan.md) |
+| 277–299 | Two-tool lanes (superseded) | dropped | — |
+| 300–348 | Assignment ledger | reduced | [`plan/backlog.md`](plan/backlog.md) |
+| 349–486 | Part B heading; B1–B4 | rebuilt | [`plan/execution-rules.md`](plan/execution-rules.md) |
+| 487–821 | B5 task cards | reduced | [`plan/backlog.md`](plan/backlog.md) |
+| 822–847 | B6 parallel dispatch, B7 dates | dropped | — |
+| 848–969 | B8–B9 | rebuilt | [`plan/execution-rules.md`](plan/execution-rules.md) |
+| 970–1386 | Part C, appendices | verbatim | [`plan/architecture-assessment-2026-09-27.md`](plan/architecture-assessment-2026-09-27.md) |
+| 1387–1404 | Part D heading; What works today | dropped | — |
+| 1405–1416 | Known gaps / placeholders | verbatim | [`plan/open-questions/known-gaps.md`](plan/open-questions/known-gaps.md) |
+| 1417–1483 | Roadmap intro, Phases 0–2 | dropped | — |
+| 1484–1636 | Phase 3 | verbatim | [`plan/post-pilot-design-notes.md`](plan/post-pilot-design-notes.md) |
+| 1637–1664 | Phase 4 | dropped | each open box mapped to a task card first |
+| 1665–1682 | Phase 5; Post-launch operations | verbatim | [`plan/backlog.md`](plan/backlog.md), "Post-pilot" |
+| 1683–2245 | Open questions | verbatim | [`plan/open-questions/`](plan/open-questions/README.md), one file per group |
+| 2246–2719 | Decisions log | verbatim | [`decisions/log/`](decisions/README.md), one file per month |
+| 2720–3972 | Delivered (pull-request history), session log, archive of superseded status entries | dropped | — |
+
+## Removed documents
+
+Removed on 2026-11-30 after a per-file check that each holds no open finding, acceptance criterion, decision or test vector recorded nowhere else. Each is still in the tag (see [History](#history)).
+
+| Document | Replaced by |
+|---|---|
+| `md_docs/arda_vercel.md` | The prototype prompt; `apps/web` and the frontend conventions in `CLAUDE.md`. |
+| `md_docs/component_inventory_and_wireframes.md` | `apps/web/components/`; the page specs above. |
+| `md_docs/product_overview.md` | The overview in the repository's `README.md`. |
+| `md_docs/suppliers_page.md` | Post-pilot (LP7-03); its sketch is pointed to from that card in the backlog. |
+| `md_docs/api_shapes_and_state_logic.md` | [`api/`](api/endpoints.md) and `@tonyai/shared-types`. |
+| `md_docs/data_models_and_json_mocks.md` | `packages/db/prisma/schema.prisma`, [`architecture/data-model.md`](architecture/data-model.md). |
+| `md_docs/overview_page.md` | `functional_requirements.md` §2 and [`api/reporting-context.md`](api/reporting-context.md). |
+| `tech_docs/carbon_dashboard_design_explanation.md` | [`architecture/`](architecture/security.md) and the agent definitions in `.claude/agents/`. |
+| `tech_docs/tech_stack_ve_mimari_anlatimi.md` | The architecture section of the repository's `README.md`; [`architecture/security.md`](architecture/security.md). |
+| `tech_docs/technical_analysis.md` | The task cards in [`plan/backlog.md`](plan/backlog.md); `permissions_and_roles.md`. |
+| `tech_docs/yapay_zeka_takim_yapisi.md` | `.claude/agents/` and [`development/ai-workflow.md`](development/ai-workflow.md). |
+
+## History
+
+The tag `planning-file-final` is on commit `23b890d07eb1eeb13d068887dc1c159543b80ad3` of `main`, the last commit that holds the complete former planning file and the removed documents; the hash works even if the tag is lost. To print them:
+
+```bash
+git show planning-file-final:docs/roadmap_docs/project_status_roadmap_phases.md
+git show planning-file-final:docs/md_docs/arda_vercel.md
+```
+
+Any other removed document prints the same way, by its former path under `docs/`.

@@ -3,14 +3,10 @@
 ## 1. Multi-Entity Management
 
 ### 1.1 Hierarchy
-The platform must support a 3 tier structure:
-
-- Holding Group
-- Subsidiaries
-- Operational Locations
+The platform organises each organisation as a group tree: a holding at the root, with sub-holdings, sector groups, companies and child companies beneath it (`NODE_TYPES`), a company either controlled or an associate, and operational locations (facilities) under a company.
 
 ### 1.2 Context Switching
-Changing the active organisation in the global header must refresh and filter:
+Changing the reporting context (company, year, scope, category) must refresh and filter:
 
 - dashboard metrics
 - tracking matrix
@@ -18,10 +14,9 @@ Changing the active organisation in the global header must refresh and filter:
 - historical records
 - reports
 - subsidiaries
-- suppliers
 
 ### 1.3 Data Isolation
-Users must only be able to view and interact with data for organisations they are explicitly assigned to, based on role based access permissions.
+A masterkey and an auditor read the whole organisation; a super_admin and a standard user work only in the companies they are granted, a standard user further narrowed to the categories ticked on each grant. Grants never pass down the group tree.
 
 ---
 
@@ -103,11 +98,7 @@ Where applicable, use:
 `tCo2e = kgCo2e / 1000`
 
 ### 3.3 Regional Logic
-The system must select factors based on the registered geography of the subsidiary or organisation, using the configured methodology source for:
-
-- United Kingdom
-- Turkey
-- European Union
+The system must select factors based on the registered geography of the subsidiary or organisation. Authoritative releases exist for Türkiye only. UK and EU have placeholder rows, priced only where `ALLOW_PLACEHOLDER_FACTORS=true` on a local database ([D-20261105-01](../decisions/log/2026-11.md#d-20261105-01)).
 
 ### 3.4 Input Normalisation
 Inputs must be normalised to the correct calculation basis for the selected category before factor application.
@@ -150,11 +141,10 @@ One file can evidence several records of the same subsidiary — a quarterly inv
 - removing a file from one record leaves it on the others; a file is deleted only when its last record lets go of it, and deleting it outright requires every record it backs to be editable.
 
 ### 4.2 Period Locking
-Once a reporting period is marked as closed by an authorised admin user, all records for that reporting period must become locked.
+Once a masterkey locks a reporting period (`period_lock.write`), all records for that reporting period must become locked.
 
 Locked records:
-- cannot be edited by standard users
-- cannot be deleted
+- cannot be edited or deleted by anyone
 - must require a formal revision workflow for any change
 
 ### 4.3 Revision Rule
@@ -253,12 +243,12 @@ columns are **appended, never inserted**.
 
 ### 6.1 Draft
 - record is saved in draft state
-- record is editable by authorised users
+- record is editable by its author
 - record is not included in final reporting outputs
 
 ### 6.2 Submitted
 - record has been submitted for review
-- record becomes read only for the data entry user
+- record becomes read only for every role
 - record appears in review and audit workflows
 
 ### 6.3 Under Review

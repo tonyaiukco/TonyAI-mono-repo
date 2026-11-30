@@ -1,5 +1,5 @@
 # Page Spec: Data Entry Workspace
-**Route:** `/dashboard/data-entry`
+**Route:** `/data-entry`
 
 ## 1. Page Purpose
 The Data Entry page is the main operational workspace for creating, editing, uploading, and submitting activity data records.
@@ -165,7 +165,7 @@ The evidence API needs a record id, so on a new record (or a copy) the vault **h
 - the first `Save draft` or `Submit for review` creates the record, uploads the held files to it one at a time, reads the record again, and only then runs the evidence and anomaly checks and the submit. An evidence-required record with a file chosen is therefore submitted in one click
 - held files belong to the form they were chosen in: `Start new record`, a subsidiary switch, `Cancel`, `Copy to new draft` or opening another record drops them, and a save still in flight when that happens uploads nothing
 - a file that fails to upload leaves the record a saved draft and the form open on it. The vault lists the file under `Not uploaded. The record is saved as a draft.` with `Retry` and remove, and nothing is submitted
-- a user who does not author records (consultant, executive viewer) sees no picker
+- an auditor sees no picker
 
 ### Supported Files
 - PDF
@@ -204,12 +204,12 @@ The right side panel provides live calculation visibility and anomaly feedback.
 - **Formula View:** `{{activityValue}} {{unit}} × {{factorValue}} = {{kgCo2e}} kgCo2e`
 - **Primary Result:** large bold `X.XX tCo2e`
 - **Factor Traceability:** methodology and geography source text such as:
-  - `Using DEFRA 2024 (UK) factor`
+  - `Source`: the factor row's source and its release edition (`Source: {source} ({version})`), and `Package sealed on` with the seal date
 - **Optional Detail:**
   - normalized value
   - conversion applied
   - factor source label
-  - demo factor badge if applicable
+  - a `Factor status` row: Authoritative, or Placeholder — not authoritative, when the factor or a conversion is a placeholder (`isAuthoritativeSnapshot`)
 
 ### 7.2 Anomaly Alert
 This appears conditionally.
@@ -257,7 +257,7 @@ Bulk upload is not an action-bar action — it has its own panel on the page (§
 #### Submit for Review
 - triggers validation
 - changes status to `submitted`
-- record becomes read only for `data_entry`
+- record becomes read only for every role
 - record appears in review and history workflows
 - triggers toast: `Record submitted for review.`
 
@@ -283,7 +283,7 @@ What happens to the record's evidence files in Edit mode:
 
 `Recall` shows on the author's own `submitted` rows. After a confirmation (`Recall this submission?`), the record leaves the review queue and is a draft again, ready to edit and resubmit. Once a reviewer has taken it into review it cannot be recalled (`record_not_recallable`); the reviewer returns it by rejecting it.
 
-`Copy to new draft` shows on a `voided` record, to its author and to a `super_admin`. It is on the Entered records row and in the Emissions record drawer, which opens `/data-entry?copyFrom=<id>`. It is D04's re-entry:
+`Copy to new draft` shows on a `voided` record, to its author and to a masterkey (`record.copy_any_voided`). It is on the Entered records row and in the Emissions record drawer, which opens `/data-entry?copyFrom=<id>`. It is D04's re-entry:
 - The form opens as a **new** record filled with the voided record's values. No file and no variance comment are copied.
 - The subsidiary stays selectable. Switching it keeps the values and clears only the location.
 - Saving creates a draft whose author is the user who copied it, and it follows the normal review path.
@@ -301,7 +301,7 @@ The server-side rules behind this section, and the reasons for them, are in [`do
 
 #### Placement and Access
 - sits below the form's action bar, in the collapsed `Bulk upload` section with `Recent imports`, outside the "editing a record" (`editingId`) gate: it is the alternative to entering records one at a time, and an importer has no open record (it sat between `Reporting scope` and `Activity data` until BUG-R2-05)
-- rendered only for `data_entry` and `super_admin`; for any other role the panel is absent rather than disabled
+- rendered for every role that authors records (masterkey, super_admin, standard_user); an auditor sees no panel
 
 #### Template
 - `Download template` in the panel header downloads an XLSX
@@ -358,7 +358,7 @@ Both entry points use the same bulk-submit endpoint. It submits the records one 
 - `Download file` opens the original file the rows came from, through a short-lived link
 - `Send N drafts for review` sends the drafts of that import the user entered that are not waiting for an evidence file; drafts that are waiting are counted in a note under the batch — `2 drafts need an evidence file first — under Entered records, attach each invoice to the drafts it evidences; one file can cover several.` — and the button is absent when none can go
 - the same confirmation as the other entry points; the toast gives the verdict and, when records were not moved, the reasons (`Needs an evidence file · 2`)
-- a `data_entry` user sees only the imports they made, and only while they can still reach every subsidiary the file names (the original file holds every row); `consultant`, `executive_viewer` and `super_admin` see every import in their organisation
+- a super_admin or standard user sees only the imports they made, and only while they can still reach every company the file names (the original file holds every row); a masterkey and an auditor see every import in their organisation (`import_batch.read_all`)
 
 #### The Entered Records Table (BUG-R2-05)
 - one row per record of the selected subsidiary: period and year (the open control, named `Q1 2026 Electricity, Whole subsidiary`), category with activity type, location or `Whole subsidiary`, value and unit, tCO₂e or `Not calculated`, evidence (`N files`, or `Missing` where the category requires a file and a live record has none), status, and the row's `Edit`, `Recall` and `Copy to new draft`
@@ -399,11 +399,11 @@ If record status is `locked`:
 - disable all form fields
 - disable upload changes
 - show locked badge
-- show unlock or revision action only for authorised roles
+- show no unlock action here; a masterkey unlocks the period on Subsidiaries (`period_lock.write`)
 
 ### Submitted or Approved
 If record status is `submitted` or `approved`:
-- fields become read only for `data_entry`
+- fields become read only for every role
 - audit visibility remains available
 - a `submitted` record can be recalled to draft by its author before review starts (§8); an approved figure is corrected by void and `Copy to new draft`
 

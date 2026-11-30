@@ -1,0 +1,17 @@
+# Hosted releases
+
+One line per release that reached a hosted environment, newest first: the date of the release, the environment, the revision, the pull request, and the retest or read-back. The orchestrator adds a line when a release is read back; the narrative stays in the pull request. Earlier releases are recorded in the former planning file, kept in the tag `planning-file-final` (see [`docs/README.md`](../README.md#history)); the runbook of each operation is [`infra/runbooks/11-qa-hosted.md`](../../infra/runbooks/11-qa-hosted.md).
+
+| Date | Env | Revision | Pull request | Retest / read-back |
+|---|---|---|---|---|
+| 2026-11-29 | QA | `ci112-1` | #376 | QA deploy run 46322561539 green, serving `23b890d0`; no retest recorded |
+| 2026-11-29 | QA | `ci110-1` | #374 | Both errata loaded (TR ordinal 4, fire suppression ordinal 5; ordinals 1 and 3 withdrawn); 12 in-review records `calculation_stale`. Owner's retest 2026-11-30 passed (GV-1 to GV-9, the 129.60 t vector, a company's composition, the 422 for a mobile record without its mode, the card's views); the QA team's round is open |
+| 2026-11-29 | QA | `ci109-1` | #373 | The handover release QA's round runs on ([`v4_qa_handover.md`](../uat/v4_qa_handover.md)); QA deploy run 46213069893 green |
+| 2026-11-29 | QA | `ci108-1` | #372 | QA deploy green; no retest recorded |
+| 2026-11-28 | QA | `ci107-1` | #371 | The owner's pre-pilot read on hosted QA |
+| 2026-11-28 | QA | `ci106-1` | #370 | QA deploy green; next were the hosted read-back of its migration plan's step 4 and QA's run of the real invoices |
+| 2026-11-28 | QA | `ci105-2` | #369 | QA deploy green; no retest recorded |
+| 2026-11-27 | QA | `ci104-1` | #368 | Three migrations applied; QA's full acceptance test (A1–A15, the real files) owed |
+| 2026-11-27 | QA | `ci103-1` | #367 | Revision recorded with #368; no retest recorded |
+| 2026-11-26 | QA | `ci102-1` | #366 | Read-back part 1 (2026-11-26) and part 2 (2026-11-30): the three carried-over accounts, none overlapping another standard user's category on the same company |
+| 2026-11-26 | QA | `ci101-1` | #365 | QA deploy run 45818614665 green; read-only read-back: every organisation with companies has one root |

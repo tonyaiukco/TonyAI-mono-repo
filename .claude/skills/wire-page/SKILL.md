@@ -20,7 +20,7 @@ Turning a mock-driven page/section into a live one (dashboard widgets, Reports, 
 - Types come from **`@/lib/types`** (re-exports `@tonyai/shared-types`) — never inline a duplicate.
 - Match the existing design system: Tailwind v4 + shadcn/ui, Inter / JetBrains Mono, emerald primary. No generic AI look.
 - Keep `typescript.ignoreBuildErrors` OFF — fix types.
-- Client components (`"use client"`) fetch on mount; the route is already protected by `middleware.ts`.
+- Client components (`"use client"`) fetch on mount; the route is already protected by `apps/web/proxy.ts`.
 
 ## Steps
 1. **API methods:** add any missing calls to `apps/web/lib/api.ts` (typed with shared-types DTOs). Keep the `apiFetch` wrapper — it attaches the Supabase bearer token and surfaces the API's `message` on error.

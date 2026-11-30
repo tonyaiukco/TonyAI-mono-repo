@@ -1,5 +1,5 @@
 # Page Spec: Emissions Analysis
-**Route:** `/dashboard/emissions`
+**Route:** `/emissions`
 
 ## 1. Page Purpose
 The Emissions page is the main analysis workspace of the platform.

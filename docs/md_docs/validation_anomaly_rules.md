@@ -156,8 +156,8 @@ revise any of them.
   known difference; a draft or a rejected record meets the ceiling at its next
   save.
 
-The consultant has no manual "suspicious" flag (K4-3b): a doubtful first-period
-figure is rejected with a comment.
+A reviewer has no manual "suspicious" flag (K4-3b): a doubtful first-period
+figure is returned with a comment.
 
 #### Verdicts written before 2026-11-11
 From 2026-08-27 to 2026-11-11 the rule needed three figures, and a record with
@@ -267,7 +267,7 @@ Before a record reaches `approved` status, it must pass metadata checks.
 - record has `userId` or `createdBy`
 - record has timestamp fields
 - record has factor traceability fields
-- factor version matches the configured methodology and reporting year logic for that record
+- approve recomputes the figure from the current library and refuses a mismatch (`calculation_stale`) or, for a category that requires evidence, a missing evidence file (`approval_evidence_missing`)
 
 ---
 
@@ -278,7 +278,7 @@ If a record is rejected during audit or review due to validation or quality conc
 - set `status = rejected`
 - store rejection reason
 - store validation or quality rule reference where possible
-- notify the relevant `data_entry` user
+- the record returns to its author with the note; email notifications follow the pilot
 
 ### Example Notification
 `Revision required: your submitted record did not meet validation or evidence requirements.`

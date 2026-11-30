@@ -40,6 +40,6 @@ TonyAI-mono-repo/
 │   └── skills/              # reusable procedures (tenant-api-module, rls-for-table)
 ├── .github/workflows/       # CI (per-PR) + E2E (nightly); `.github/actions/` holds the shared Supabase-stack action
 ├── CLAUDE.md                # project rules, auto-loaded by Claude Code
-├── AGENTS.md                # Codex's instructions (points at CLAUDE.md); Codex runs the project
+├── AGENTS.md                # Codex's instructions (points at CLAUDE.md); Codex implements only tasks handed to it at the owner's request (D-20261107-02)
 └── README.md
 ```
