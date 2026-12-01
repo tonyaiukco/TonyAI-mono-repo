@@ -1183,11 +1183,12 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
   // a period lock's flip excepted (TA029).
   { table: 'activity_records', trigger: 'activity_records_fuel_batch_fixed', fn: 'activity_records_fuel_batch_fixed', type: ROW | BEFORE | ON.update },
   { table: 'activity_records', trigger: 'activity_records_fuel_batch_step', fn: 'activity_records_fuel_batch_step', type: ROW | BEFORE | ON.insert | ON.delete | ON.update },
-  // phase3-follow-ups-group-a (D3; security review F1): an upload's kept file
-  // is its own on insert and never moved, only cleared by the discard (TA031),
-  // whoever writes. Narrowed by design to UPDATE OF its one column (every
-  // insert fires); the table is guarded and its CHECKs pinned (INTEGRITY_CHECKS).
-  { table: 'import_batches', trigger: 'import_batches_storage_path_fixed', fn: 'import_batches_storage_path_fixed', type: ROW | BEFORE | ON.insert | ON.update, columns: ['storage_path'] },
+  // phase3-follow-ups-group-a (D3; security review F1; external reviews): an
+  // upload's kept file is its own on insert, never moved, and cleared only by a
+  // draft's discard; its state moves only from draft to sent or discarded
+  // (TA031), whoever writes. Narrowed by design to UPDATE OF those two columns
+  // (every insert fires); the table is guarded and its CHECKs pinned.
+  { table: 'import_batches', trigger: 'import_batches_storage_path_fixed', fn: 'import_batches_storage_path_fixed', type: ROW | BEFORE | ON.insert | ON.update, columns: ['state', 'storage_path'] },
 ]);
 
 /**

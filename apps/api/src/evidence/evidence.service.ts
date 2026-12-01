@@ -521,7 +521,8 @@ export class EvidenceService {
       }
       if (!attached) split.notAttached.push({ invoiceNo: part.invoiceNo, reason: failed ? 'attachment_failed' : 'no_eligible_batch' });
     }
-    return { ...primary, split };
+    // The batch kept the PDF it already held whole: nothing new was stored for it (D9).
+    return keptWhole ? { ...primary, split, reused: true } : { ...primary, split };
   }
 
   /**
@@ -552,16 +553,19 @@ export class EvidenceService {
     }
     const checked = checkEvidenceFile(file);
     const out: FuelPackagesEvidenceUploadDTO = { attached: [], failed: [] };
+    // Copies this request wrote: a package that already held the file is none.
+    let written = 0;
     for (const [i, batch] of batches.entries()) {
       try {
-        const { dto } = await this.storeFile(user, records.get(batch.id)!, file.buffer, checked, { fuelBatchId: batch.id });
+        const { dto, reused } = await this.storeFile(user, records.get(batch.id)!, file.buffer, checked, { fuelBatchId: batch.id });
+        if (!reused) written += 1;
         out.attached.push({ fuelBatchId: batch.id, evidenceId: dto.id });
       } catch (error) {
         // Storage's size refusal is the bucket's, the same for every copy
-        // (phase3-follow-ups-group-a, D5): one 413 when nothing was stored,
-        // else the rest named, never the same file tried and logged again.
+        // (phase3-follow-ups-group-a, D5): one 413 when this request wrote no
+        // copy, else the rest named, never the same file tried and logged again.
         if (error instanceof PayloadTooLargeException) {
-          if (out.attached.length === 0) throw error;
+          if (written === 0) throw error;
           for (const rest of batches.slice(i)) out.failed.push({ fuelBatchId: rest.id, code: 'payload_too_large' });
           break;
         }

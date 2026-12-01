@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
 import { CheckCircle2, Loader2, RotateCw, Send } from "lucide-react";
@@ -25,6 +25,8 @@ import {
   allFileTargets,
   sendWaits,
   heldForOpenPackages,
+  newerWins,
+  sendResultKey,
   continueBulkUpload,
   emptyHeldEvidence,
   formUntilSettled,
@@ -75,10 +77,16 @@ export function PackagesPanel({
   const [openPackage, setOpenPackage] = useState<string | null>(null);
   const { user } = useAuthStore();
 
+  // Overlapping reads (a resume, a send, two steps on the package sheet): only
+  // the latest one's answer is applied (external review 2, D9).
+  const runs = useRef(newerWins());
+
   async function resume() {
+    const run = runs.current.begin();
     setWorking("loading");
     try {
       const formation = await formUntilSettled(BULK_SEND_DEPS.formPackages, uploadId, null);
+      if (!runs.current.isLatest(run)) return;
       setOutcome((prev) => {
         const packages = mergeFormation(prev?.packages ?? [], formation);
         return { uploadId, formation, formationError: null, packages, unfinished: formation.unfinished };
@@ -86,10 +94,11 @@ export function PackagesPanel({
       // A package sent again from its sheet meanwhile keeps no held file here.
       setHeld((h) => heldForOpenPackages(h, formation.packages));
     } catch (error) {
+      if (!runs.current.isLatest(run)) return;
       showError(error);
       setOutcome((prev) => ({ uploadId, formation: prev?.formation ?? null, formationError: error, packages: prev?.packages ?? [], unfinished: true }));
     } finally {
-      setWorking(null);
+      if (runs.current.isLatest(run)) setWorking(null);
     }
   }
 
@@ -99,16 +108,20 @@ export function PackagesPanel({
   }, []);
 
   async function submit() {
+    const run = runs.current.begin();
     setWorking("submitting");
     try {
-      const next = await continueBulkUpload(BULK_SEND_DEPS, uploadId, held, { first: null, submitUnheld: true });
+      // The packages as shown: a returned one given a document here is tried again.
+      const next = await continueBulkUpload(BULK_SEND_DEPS, uploadId, held, { first: null, submitUnheld: true, previous: outcome?.packages });
+      onChanged();
+      if (!runs.current.isLatest(run)) return;
       if (next.formationError) showError(next.formationError);
       setOutcome(next);
       setHeld(emptyHeldEvidence());
-      if (!next.unfinished) toast.success(t("result.done"));
-      onChanged();
+      // Said only when every package was submitted (external review 2, D9).
+      if (sendResultKey(next) === "done") toast.success(t("result.done"));
     } finally {
-      setWorking(null);
+      if (runs.current.isLatest(run)) setWorking(null);
     }
   }
 
@@ -189,10 +202,10 @@ export function PackagesPanel({
       {outcome && (
         <p
           role="status"
-          className={outcome.unfinished ? "text-sm text-amber-800" : "text-sm font-medium text-emerald-700"}
+          className={sendResultKey(outcome) === "done" ? "text-sm font-medium text-emerald-700" : "text-sm text-amber-800"}
           data-testid="bulk-result-status"
         >
-          {outcome.formation === null ? t("result.interrupted") : outcome.unfinished ? t("result.unfinished") : t("result.done")}
+          {t(`result.${sendResultKey(outcome)}`)}
         </p>
       )}
 
@@ -243,6 +256,11 @@ export function PackagesPanel({
                   </div>
                   {state(p)}
                 </div>
+                {p.submitRefusal && (
+                  <p className="text-xs text-destructive" role="status" data-testid="bulk-package-submit-refused">
+                    {t("result.failed", { reason: describe(codeAsError(p.submitRefusal)).title })}
+                  </p>
+                )}
                 {p.evidenceFailures.map((f) => (
                   <p key={`${f.fileName}-${f.code}`} className="text-xs text-destructive">
                     {t("result.evidenceFailed", { name: f.fileName, reason: describe(codeAsError(f.code)).title })}

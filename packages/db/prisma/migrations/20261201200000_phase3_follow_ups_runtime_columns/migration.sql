@@ -52,7 +52,9 @@ GRANT UPDATE ("status", "accepted_count", "rejected_count", "completed_at", "she
 -- D-20261201-12; LP5-02). Afterwards only a draft's discard clears it — `draft` to
 -- `discarded` with the location (`BulkUploadsService.discard`), so the column
 -- stays granted; a sent upload or import keeps its original, and any other
--- change is refused (external review P2). Both bind every writer, the owner included. Existing rows are not
+-- change is refused (external review P2). A recorded upload's state moves only
+-- from draft to sent or discarded, so a sent upload is never made a draft again
+-- to be discarded (external review 2, P2). Both bind every writer, the owner included. Existing rows are not
 -- re-checked. No replica-mode exception: a restore's rows were written by the
 -- API, in that shape.
 CREATE OR REPLACE FUNCTION "public"."import_batches_storage_path_fixed"() RETURNS trigger
@@ -72,6 +74,15 @@ BEGIN
     END IF;
     RETURN NEW;
   END IF;
+  -- A recorded upload's state only moves forward: a draft is sent or
+  -- discarded, and nothing else changes it (external review 2, P2: a sent
+  -- upload turned back into a draft could then be discarded, dropping its file).
+  IF NEW."state" IS DISTINCT FROM OLD."state"
+     AND NOT (OLD."state" = 'draft' AND NEW."state" IN ('sent', 'discarded')) THEN
+    RAISE EXCEPTION USING
+      ERRCODE = 'TA031',
+      MESSAGE = format('storage_path_fixed: upload %s moves only from draft to sent or discarded', OLD."id");
+  END IF;
   IF NEW."storage_path" IS DISTINCT FROM OLD."storage_path"
      AND (NEW."storage_path" IS NOT NULL OR OLD."state" <> 'draft' OR NEW."state" <> 'discarded') THEN
     RAISE EXCEPTION USING
@@ -85,6 +96,6 @@ REVOKE ALL ON FUNCTION "public"."import_batches_storage_path_fixed"() FROM PUBLI
 
 DROP TRIGGER IF EXISTS "import_batches_storage_path_fixed" ON "import_batches";
 CREATE TRIGGER "import_batches_storage_path_fixed"
-  BEFORE INSERT OR UPDATE OF "storage_path" ON "import_batches"
+  BEFORE INSERT OR UPDATE OF "storage_path", "state" ON "import_batches"
   FOR EACH ROW EXECUTE FUNCTION "public"."import_batches_storage_path_fixed"();
 ALTER TABLE "import_batches" ENABLE ALWAYS TRIGGER "import_batches_storage_path_fixed";

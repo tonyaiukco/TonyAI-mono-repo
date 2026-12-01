@@ -558,6 +558,13 @@ export interface PackageResult extends BulkUploadPackageDTO {
   outcome: PackageOutcome;
   /** Files that could not be attached, each with the refusal's code. */
   evidenceFailures: { fileName: string; code: string }[];
+  /**
+   * A returned package given a document new to it on this screen: a later send
+   * tries it again without the file picked anew (external review 2, D9).
+   */
+  documentAdded?: boolean;
+  /** A returned package's submit refused (its code): shown beside its state, which stays returned. */
+  submitRefusal?: string;
 }
 
 export interface BulkSendOutcome {
@@ -639,14 +646,18 @@ export async function finishPackages<F extends { name: string }>(
   deps: Pick<BulkSendDeps<F>, "uploadToPackage" | "uploadToPackages" | "submitPackages">,
   formation: BulkPackagesResultDTO,
   held: HeldPackageEvidence<F>,
-  options: { submitUnheld: boolean },
+  options: { submitUnheld: boolean; previous?: readonly PackageResult[] },
 ): Promise<PackageResult[]> {
+  const before = new Map((options.previous ?? []).map((p) => [p.fuelBatchId, p]));
   const results = new Map<string, PackageResult>();
   for (const p of formation.packages) {
+    // A returned package given a new document earlier on this screen keeps that.
+    const added = p.status === "rejected" && before.get(p.fuelBatchId)?.documentAdded === true;
     results.set(p.fuelBatchId, {
       ...p,
       outcome: initialOutcome(p.status),
       evidenceFailures: [],
+      ...(added ? { documentAdded: true } : {}),
     });
   }
   const open = formation.packages.filter((p) => OPEN_PACKAGE.includes(p.status));
@@ -675,6 +686,7 @@ export async function finishPackages<F extends { name: string }>(
         // file it already held is no addition (D9; external review P2).
         if (p.status === "rejected" && (answer as { reused?: unknown } | null)?.reused === true) continue;
         attached.add(p.fuelBatchId);
+        if (p.status === "rejected") results.get(p.fuelBatchId)!.documentAdded = true;
       } catch (error) {
         results.get(p.fuelBatchId)!.evidenceFailures.push({ fileName: file.name, code: codeOf(error) });
       }
@@ -682,8 +694,16 @@ export async function finishPackages<F extends { name: string }>(
   }
 
   const toSubmit = open
-    .filter((p) => attached.has(p.fuelBatchId) || (options.submitUnheld && p.status === "draft"))
+    .filter((p) => attached.has(p.fuelBatchId) || results.get(p.fuelBatchId)!.documentAdded === true || (options.submitUnheld && p.status === "draft"))
     .map((p) => p.fuelBatchId);
+  // A returned package's refusal is shown beside its state, which stays
+  // returned with its link to the approver's note (external review 2, D9).
+  const refuse = (id: string, code: string) => {
+    const r = results.get(id);
+    if (!r) return;
+    if (r.status === "rejected") r.submitRefusal = code;
+    else r.outcome = code === "evidence_required" ? { kind: "needs_evidence" } : { kind: "failed", code };
+  };
   for (const group of inGroups(toSubmit)) {
     try {
       const answer = await deps.submitPackages(group);
@@ -692,14 +712,13 @@ export async function finishPackages<F extends { name: string }>(
         if (r) {
           r.outcome = { kind: "submitted" };
           r.status = "submitted";
+          delete r.submitRefusal;
+          delete r.documentAdded;
         }
       }
-      for (const f of answer.failed) {
-        const r = results.get(f.batchId);
-        if (r) r.outcome = f.code === "evidence_required" ? { kind: "needs_evidence" } : { kind: "failed", code: f.code };
-      }
+      for (const f of answer.failed) refuse(f.batchId, f.code);
     } catch (error) {
-      for (const id of group) results.get(id)!.outcome = { kind: "failed", code: codeOf(error) };
+      for (const id of group) refuse(id, codeOf(error));
     }
   }
   // An evidence file that failed on a package waiting for evidence: the
@@ -729,11 +748,11 @@ export function allFileTargets<P extends Pick<PackageResult, "status" | "outcome
  * waiting, sends nothing, so it never makes the send look done (QA review P3-1).
  */
 export function sendWaits<F>(
-  packages: readonly Pick<PackageResult, "status" | "outcome" | "subsidiaryId" | "locationId">[],
+  packages: readonly Pick<PackageResult, "status" | "outcome" | "subsidiaryId" | "locationId" | "documentAdded">[],
   held: HeldPackageEvidence<F>,
 ): boolean {
   if (allFileTargets(packages).length > 0) return true;
-  return packages.some((p) => p.status === "rejected" && (held.byPackage[packageKey(p)]?.length ?? 0) > 0);
+  return packages.some((p) => p.status === "rejected" && (p.documentAdded === true || (held.byPackage[packageKey(p)]?.length ?? 0) > 0));
 }
 
 /**
@@ -748,6 +767,28 @@ export function heldForOpenPackages<F>(
 ): HeldPackageEvidence<F> {
   const open = new Set(packages.filter((p) => OPEN_PACKAGE.includes(p.status)).map((p) => packageKey(p)));
   return { ...held, byPackage: Object.fromEntries(Object.entries(held.byPackage).filter(([key]) => open.has(key))) };
+}
+
+/**
+ * The panel's line after a send (external review 2, D9): `done` only when
+ * every package was submitted or is past draft; a returned package left — not
+ * sent, its document refused or its submit refused — is `returnedLeft`.
+ */
+export type SendResultKey = "interrupted" | "unfinished" | "done" | "returnedLeft";
+
+export function sendResultKey(outcome: Pick<BulkSendOutcome, "formation" | "unfinished" | "packages">): SendResultKey {
+  if (outcome.formation === null) return "interrupted";
+  if (outcome.unfinished) return "unfinished";
+  return outcome.packages.every((p) => p.outcome.kind === "submitted" || p.outcome.kind === "not_open") ? "done" : "returnedLeft";
+}
+
+/**
+ * Only the latest of overlapping reads is applied (external review 2, D9): a
+ * refresh started earlier but answered later never overwrites a newer state.
+ */
+export function newerWins(): { begin(): number; isLatest(run: number): boolean } {
+  let latest = 0;
+  return { begin: () => ++latest, isLatest: (run) => run === latest };
 }
 
 function unfinishedAfter(formation: BulkPackagesResultDTO, packages: readonly PackageResult[]): boolean {
@@ -781,7 +822,7 @@ export async function continueBulkUpload<F extends { name: string }>(
   deps: Pick<BulkSendDeps<F>, "formPackages" | "uploadToPackage" | "uploadToPackages" | "submitPackages">,
   uploadId: string,
   held: HeldPackageEvidence<F>,
-  options: { first?: BulkPackagesResultDTO | null; submitUnheld: boolean },
+  options: { first?: BulkPackagesResultDTO | null; submitUnheld: boolean; previous?: readonly PackageResult[] },
 ): Promise<BulkSendOutcome> {
   let formation: BulkPackagesResultDTO;
   try {
@@ -789,7 +830,7 @@ export async function continueBulkUpload<F extends { name: string }>(
   } catch (formationError) {
     return { uploadId, formation: null, formationError, packages: [], unfinished: true };
   }
-  const packages = await finishPackages(deps, formation, held, { submitUnheld: options.submitUnheld });
+  const packages = await finishPackages(deps, formation, held, { submitUnheld: options.submitUnheld, previous: options.previous });
   return { uploadId, formation, formationError: null, packages, unfinished: unfinishedAfter(formation, packages) };
 }
 
@@ -811,8 +852,12 @@ export function mergeFormation(previous: readonly PackageResult[], formation: Bu
     const waits = known && (known.outcome.kind === "needs_evidence" || known.outcome.kind === "failed");
     if (p.status === "rejected") {
       // Returned by its approver: shown as returned, with its link, and any
-      // failure this screen met listed under it (D9; external review P2).
-      return { ...p, outcome: { kind: "returned" }, evidenceFailures };
+      // failure or refusal this screen met listed beside it (D9; external reviews).
+      return {
+        ...p, outcome: { kind: "returned" }, evidenceFailures,
+        ...(known?.documentAdded ? { documentAdded: true } : {}),
+        ...(known?.submitRefusal ? { submitRefusal: known.submitRefusal } : {}),
+      };
     }
     return { ...p, outcome: waits ? known.outcome : { kind: "needs_evidence" }, evidenceFailures };
   });

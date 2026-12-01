@@ -1007,6 +1007,31 @@ describe('the runtime role updates only the columns the API writes (phase3-follo
       expect(await attempt(`UPDATE import_batches SET storage_path = NULL WHERE id = '${batchId}'`)).toMatch(/TA031/);
     });
 
+    // External review 2 of group A, P2: a recorded upload's state moves only
+    // forward (draft to sent, draft to discarded), so a sent upload cannot be
+    // turned back into a draft and then discarded to drop its original.
+    it('a sent upload is never turned back into a draft, nor a discarded one revived (TA031)', async () => {
+      const sent = randomUUID();
+      await owner.importBatch.create({
+        data: {
+          id: sent, organisationId: tenant.organisationId, uploadedBy: tenant.users.masterkey.id, subsidiaryIds: [],
+          fileName: 'probe.csv', fileFormat: 'csv', sizeBytes: 1, sha256: createHash('sha256').update(sent).digest('hex'),
+          storagePath: `${tenant.organisationId}/${sent}/source.csv`, totalRows: 1, source: 'bulk', state: 'sent', category: 'Mobile Combustion',
+        },
+      });
+      expect(await attempt(`UPDATE import_batches SET state = 'draft' WHERE id = '${sent}'`)).toMatch(/TA031/);
+      const byOwner = await withRollback(owner, (tx) => tx.$executeRawUnsafe(`UPDATE import_batches SET state = 'draft' WHERE id = '${sent}'`))
+        .then(() => null, (err: unknown) => String(err));
+      expect(byOwner).toMatch(/TA031/);
+      // The draft's own steps still pass: sent, or discarded with its file.
+      expect(await attempt(`UPDATE import_batches SET state = 'sent' WHERE id = '${batchId}'`)).toBeNull();
+      const revived = await withRollback(runtime, async (tx) => {
+        await tx.$executeRawUnsafe(`UPDATE import_batches SET storage_path = NULL, state = 'discarded' WHERE id = '${batchId}'`);
+        await tx.$executeRawUnsafe(`UPDATE import_batches SET state = 'draft' WHERE id = '${batchId}'`);
+      }).then(() => null, (err: unknown) => String(err));
+      expect(revived).toMatch(/TA031/);
+    });
+
     it('is cleared by a discard', async () => {
       // As `BulkUploadsService.discard` writes it: the state and the location together.
       expect(await attempt(`UPDATE import_batches SET storage_path = NULL, state = 'discarded' WHERE id = '${batchId}'`)).toBeNull();

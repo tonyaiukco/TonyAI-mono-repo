@@ -1700,6 +1700,17 @@ describe('EvidenceService — one document for several packages (phase3 task 9.7
     expect(h.storeFile).toHaveBeenCalledTimes(1);
   });
 
+  it('a package that already held the file is no copy written: a size refusal after it is still one 413 (external review 2)', async () => {
+    const recs = [P1, P2].map((p, i) => makeRecord({ subsidiaryId: `sub-${i + 1}`, fuelBatchId: p } as Partial<ActivityRecord>));
+    const h = setup([pkg(P1, 'sub-1'), pkg(P2, 'sub-2')], { [P1]: [recs[0]!], [P2]: [recs[1]!] });
+    h.storeFile
+      .mockImplementationOnce(async () => ({ dto: { id: 'ev-old' }, reused: true }))
+      .mockImplementationOnce(async () => { throw sizeRefusal(); });
+    const error = await h.service.uploadForFuelBatches(author, [P1, P2], makeFile()).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PayloadTooLargeException);
+    expect((error as PayloadTooLargeException).getResponse()).toMatchObject({ code: 'payload_too_large' });
+  });
+
   it('a size refusal after a copy was stored names the rest payload_too_large and tries none of them', async () => {
     const recs = [P1, P2, P3].map((p, i) => makeRecord({ subsidiaryId: `sub-${i + 1}`, fuelBatchId: p } as Partial<ActivityRecord>));
     const h = setup([pkg(P1, 'sub-1'), pkg(P2, 'sub-2'), pkg(P3, 'sub-3')], { [P1]: [recs[0]!], [P2]: [recs[1]!], [P3]: [recs[2]!] });
@@ -1724,6 +1735,29 @@ describe('EvidenceService — one document for several packages (phase3 task 9.7
     const fresh = await h.service.uploadForFuelBatch(author, P1, makeFile());
     expect(fresh).toMatchObject({ id: 'ev-1' });
     expect(fresh).not.toHaveProperty('reused');
+  });
+
+  it('a provider batch whose split PDF it already held whole answers reused: true (external review 2, P3)', async () => {
+    const r1 = makeRecord({ subsidiaryId: 'sub-1', fuelBatchId: P1 } as Partial<ActivityRecord>);
+    const batch = pkg(P1, 'sub-1', { status: 'rejected', source: 'petrol_ofisi', fuelAccountId: 'acc-1', invoiceRef: 'ABC1', sequence: 1, usage: 'on_road' });
+    const prisma = {
+      fuelBatch: { findFirst: vi.fn(async () => batch), findMany: vi.fn(async () => []) },
+      activityRecord: { findMany: vi.fn(async () => [r1]) },
+    };
+    const reading = {
+      plan: vi.fn(async () => ({ kind: 'split', primary: { invoiceNo: 'ABC1', series: 'ABC' }, others: [], invoices: 2, notAttached: [], sourceSha256: 'f'.repeat(64) })),
+    };
+    const service = new EvidenceService(
+      prisma as unknown as PrismaService,
+      createStorageMock() as unknown as StorageService,
+      auditMock(),
+      createIntentsMock() as unknown as StorageIntentsService,
+      reading as never,
+    );
+    // The batch already held the uploaded PDF whole: its part is that file, with no source.
+    vi.spyOn(service as unknown as { storePart: (...a: unknown[]) => Promise<unknown> }, 'storePart').mockResolvedValue({ id: 'ev-old' });
+    const answer = await service.uploadForFuelBatch(author, P1, makeFile());
+    expect(answer).toMatchObject({ id: 'ev-old', reused: true, split: { attached: [] } });
   });
 
   it('names a copy that failed after the checks, keeping the others', async () => {
