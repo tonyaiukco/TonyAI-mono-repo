@@ -42,6 +42,25 @@ async function probe(target, tenant, other, token, publicKey) {
   }
 }
 
+/**
+ * A person with several memberships is sent to the company picker after
+ * sign-in (phase3 design D4). The smoke works as the organisation: the root's
+ * tile ("Whole organisation"), else the first one. A person with one
+ * membership goes straight to the dashboard and picks nothing.
+ */
+async function chooseMembership(page) {
+  const dashboard = page.getByTestId('dashboard-title');
+  const picker = page.getByTestId('select-company-title');
+  await dashboard.or(picker).first().waitFor({ timeout: 30_000 });
+  // The gate redirects once the account is read: let that settle before deciding.
+  await page.waitForLoadState('networkidle');
+  if (!(await picker.isVisible())) return;
+  const tiles = page.locator('[data-testid^="membership-tile-"]').filter({ has: page.getByTestId('membership-tile-name') });
+  const root = tiles.filter({ hasText: 'Whole organisation' });
+  await ((await root.count()) > 0 ? root.first() : tiles.first()).click();
+  await dashboard.waitFor({ timeout: 30_000 });
+}
+
 async function main() {
   const target = validateSmoke(JSON.parse(process.env.SMOKE_TARGET_JSON));
   const publicKey = process.env.SMOKE_PUBLIC_KEY;
@@ -74,6 +93,7 @@ async function main() {
         token = (await response.json()).access_token;
         requireThat(typeof token === 'string');
         await page.waitForURL(target.web + '/', { timeout: 30_000 });
+        await chooseMembership(page);
         await probe(target, tenant, target.tenants[1 - index], token, publicKey);
         await page.goto(`${target.web}/reports`);
         await page.getByRole('heading', { name: 'Reports', exact: true }).waitFor();
