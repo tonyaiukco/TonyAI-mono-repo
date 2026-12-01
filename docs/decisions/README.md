@@ -10,6 +10,7 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261201-10](log/2026-12.md#d-20261201-10) | 2026-12-01 | Three answers after the owner's review of the phase3 branch: the bulk choice routes verify the bearer before reading their 24 MiB body; a company's screens list only reports about it; a central reporter grant is edited with the whole organisation selected | — |
 | [D-20261201-09](log/2026-12.md#d-20261201-09) | 2026-12-01 | The generic bulk upload replaces the provider fuel files, with five rules the owner answered: a yearly-beside-monthly note, releasing stuck rows, repeats (option A), the same file again (option C), `.xls` up to 8 MiB (owner; Bug Report v5 items 11–16) |  |
 | [D-20261201-08](log/2026-12.md#d-20261201-08) | 2026-12-01 | The evidence assistant is off by default (owner; Bug Report v5 item 15; changes only the default of C2's switch in D-20261128-01) |  |
 | [D-20261201-07](log/2026-12.md#d-20261201-07) | 2026-12-01 | Plates are stored in clear, in the staged rows only, and the uploaded file is kept (owner; design D11; replaces C19 of D-20261127-01; D24 owns it) |  |

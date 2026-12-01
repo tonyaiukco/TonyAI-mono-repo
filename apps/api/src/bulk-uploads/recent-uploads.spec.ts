@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
+import { BULK_OPEN_UPLOADS_FIRST_PAGE, BULK_RECENT_UPLOADS_LIMIT } from '@tonyai/shared-types';
 import type { RequestUser } from '../auth/auth.types';
-import { listRecentUploads, RECENT_UPLOADS_LIMIT } from './recent-uploads';
+import { listOpenUploads, listRecentUploads } from './recent-uploads';
 
 const ORG = '11111111-1111-4111-8111-111111111111';
 const ME = '22222222-2222-4222-8222-222222222222';
 const OTHER = '33333333-3333-4333-8333-333333333333';
 const user = (role: RequestUser['role']): RequestUser => ({ id: ME, organisationId: ORG, role }) as RequestUser;
+const refused = expect.objectContaining({ response: expect.objectContaining({ code: 'validation_failed' }) });
 
 function fakeDb(uploads: Record<string, unknown>[], staged: { importBatchId: string; _count: { _all: number } }[] = []) {
   return {
@@ -21,11 +23,53 @@ const upload = (over: Record<string, unknown>) => ({
   fileName: 'cards.xlsx',
   createdAt: new Date('2026-12-01T10:00:00Z'),
   uploadedBy: ME,
+  membershipKey: null,
+  organisationId: ORG,
+  source: 'bulk',
   state: 'sent',
   status: 'processing',
   fuelBatches: [],
   ...over,
 });
+type Row = ReturnType<typeof upload>;
+
+/**
+ * Evaluates the Prisma `where` fragments the list writes, its `orderBy` and
+ * `take`, over rows in memory — so a page is what the database would answer.
+ */
+function matches(row: Record<string, unknown>, where: Record<string, unknown>): boolean {
+  return Object.entries(where).every(([key, cond]) => {
+    if (key === 'AND') return (cond as Record<string, unknown>[]).every((w) => matches(row, w));
+    if (key === 'OR') return (cond as Record<string, unknown>[]).some((w) => matches(row, w));
+    const value = row[key];
+    if (cond !== null && typeof cond === 'object' && !(cond instanceof Date)) {
+      const c = cond as Record<string, unknown>;
+      const cmp = (x: unknown) => (value instanceof Date ? value.getTime() - (x as Date).getTime() : String(value) < String(x) ? -1 : String(value) > String(x) ? 1 : 0);
+      if ('in' in c) return (c.in as unknown[]).includes(value);
+      if ('not' in c) return value !== c.not;
+      if ('lt' in c) return cmp(c.lt) < 0;
+      if ('gt' in c) return cmp(c.gt) > 0;
+      throw new Error(`unhandled condition ${JSON.stringify(c)}`);
+    }
+    return cond instanceof Date ? (value as Date).getTime() === cond.getTime() : value === cond;
+  });
+}
+function memoryDb(rows: Row[]) {
+  const findMany = vi.fn(async (args: { where: Record<string, unknown>; orderBy: Record<string, 'asc' | 'desc'>[]; take: number }) => {
+    const sorted = rows.filter((r) => matches(r, args.where)).sort((a, b) => {
+      for (const order of args.orderBy) {
+        const [field, direction] = Object.entries(order)[0]!;
+        const x = (a as Record<string, unknown>)[field]; const y = (b as Record<string, unknown>)[field];
+        const d = x instanceof Date ? x.getTime() - (y as Date).getTime() : String(x) < String(y) ? -1 : String(x) > String(y) ? 1 : 0;
+        if (d !== 0) return direction === 'asc' ? d : -d;
+      }
+      return 0;
+    });
+    return sorted.slice(0, args.take);
+  });
+  return { ...fakeDb([]), importBatch: { findMany } };
+}
+const uuid = (i: number) => `aaaaaaaa-0000-4000-8000-${String(i).padStart(12, '0')}`;
 
 describe('recent uploads ("Son yüklemeler")', () => {
   it('reads only the caller\'s own uploads under its current membership unless the role reads every import, leaving discarded ones out', async () => {
@@ -43,7 +87,7 @@ describe('recent uploads ("Son yüklemeler")', () => {
           organisationId: ORG, source: 'bulk', category: 'Mobile Combustion', state: { in: ['draft', 'sent'] },
           uploadedBy: ME, OR: [{ membershipKey: OTHER }, { membershipKey: null }],
         },
-        take: RECENT_UPLOADS_LIMIT,
+        take: BULK_RECENT_UPLOADS_LIMIT,
       }),
     );
     const asReporter = { ...user('standard_user'), membership: { kind: 'central_reporter' } } as RequestUser;
@@ -66,7 +110,7 @@ describe('recent uploads ("Son yüklemeler")', () => {
       ],
       [{ importBatchId: 'u', _count: { _all: 4 } }],
     );
-    const list = await listRecentUploads(db as never, user('masterkey'), 'Mobile Combustion');
+    const { items: list } = await listRecentUploads(db as never, user('masterkey'), 'Mobile Combustion');
     expect(list.map((u) => [u.id, u.status, u.stagedRows, u.mine, u.uploaderName])).toEqual([
       ['d', 'draft', 0, true, 'Me'],
       ['u', 'unfinished', 4, true, 'Me'],
@@ -79,37 +123,86 @@ describe('recent uploads ("Son yüklemeler")', () => {
     // 25 completed uploads newer than an interrupted send and a draft: the
     // latest page alone would hide both, and the send could not be resumed.
     const newer = Array.from({ length: 25 }, (_, i) =>
-      upload({ id: `c${i}`, status: 'completed', createdAt: new Date(Date.UTC(2026, 11, 1, 12, 0, 59 - i)) }));
+      upload({ id: uuid(100 + i), status: 'completed', createdAt: new Date(Date.UTC(2026, 11, 1, 12, 0, 59 - i)) }));
     const open = [
-      upload({ id: 'interrupted', status: 'processing', createdAt: new Date('2026-11-02T10:00:00Z') }),
-      upload({ id: 'old-draft', state: 'draft', createdAt: new Date('2026-11-01T10:00:00Z') }),
+      upload({ id: uuid(1), status: 'processing', createdAt: new Date('2026-11-02T10:00:00Z') }),
+      upload({ id: uuid(2), state: 'draft', createdAt: new Date('2026-11-01T10:00:00Z') }),
     ];
-    const findMany = vi.fn(async (args: { where: Record<string, unknown>; take: number }) => {
-      // The open uploads' read names the caller's own; the latest page does not narrow by state beyond draft/sent.
-      if (JSON.stringify(args.where).includes('completed')) return open;
-      return newer.slice(0, args.take);
-    });
-    const db = { ...fakeDb([]), importBatch: { findMany } };
+    const db = memoryDb([...newer, ...open]);
     for (const who of [user('standard_user'), user('masterkey')]) {
-      findMany.mockClear();
-      const list = await listRecentUploads(db as never, who, 'Mobile Combustion');
-      expect(list.map((u) => u.id)).toEqual([...newer.slice(0, RECENT_UPLOADS_LIMIT).map((u) => u.id), 'interrupted', 'old-draft']);
+      db.importBatch.findMany.mockClear();
+      const { items: list, openNextCursor } = await listRecentUploads(db as never, who, 'Mobile Combustion');
+      expect(list.map((u) => u.id)).toEqual([...newer.slice(0, BULK_RECENT_UPLOADS_LIMIT).map((u) => u.id), uuid(1), uuid(2)]);
       expect(list.slice(-2).map((u) => u.status)).toEqual(['unfinished', 'draft']);
+      expect(openNextCursor).toBeNull();
       // The open uploads read is the caller's own under its membership, whatever its role reads otherwise.
-      const openRead = findMany.mock.calls.map(([a]) => a).find((a) => JSON.stringify(a.where).includes('completed'));
+      const openRead = db.importBatch.findMany.mock.calls.map(([a]) => a).find((a) => JSON.stringify(a.where).includes('completed'));
       expect(openRead?.where).toMatchObject({ organisationId: ORG, source: 'bulk', category: 'Mobile Combustion', uploadedBy: ME });
     }
+  });
+
+  it('keeps an older unfinished send in reach behind more newer open drafts than one page holds: the open uploads page on (owner review 2, P2)', async () => {
+    // 250 newer open drafts, all the caller's, then the interrupted send.
+    const drafts = Array.from({ length: 250 }, (_, i) =>
+      upload({ id: uuid(1_000 + i), state: 'draft', createdAt: new Date(Date.UTC(2026, 11, 1, 10, 0, 0) - i * 1000) }));
+    // Two sharing one millisecond: the id orders them, none is skipped or repeated.
+    const tie = new Date(Date.UTC(2026, 10, 1, 9, 0, 0));
+    const interrupted = upload({ id: uuid(2), status: 'processing', createdAt: tie });
+    const sibling = upload({ id: uuid(3), state: 'draft', createdAt: tie });
+    // Not the caller's open uploads: another's, a completed one, another membership's, a discarded one.
+    const noise = [
+      upload({ id: uuid(4), uploadedBy: OTHER, state: 'draft' }),
+      upload({ id: uuid(5), status: 'completed' }),
+      upload({ id: uuid(6), state: 'draft', membershipKey: 'central_reporter' }),
+      upload({ id: uuid(7), state: 'discarded' }),
+    ];
+    const db = memoryDb([...drafts, interrupted, sibling, ...noise]);
+    const me = { ...user('standard_user'), membership: { kind: 'company', subsidiaryId: OTHER } } as RequestUser;
+
+    const first = await listRecentUploads(db as never, me, 'Mobile Combustion');
+    // The latest page brings the completed one; the open uploads' first page fifty drafts, not the send.
+    const open = first.items.filter((u) => u.status !== 'completed');
+    expect(first.items.filter((u) => u.status === 'completed').map((u) => u.id)).toEqual([uuid(5)]);
+    expect(open).toHaveLength(BULK_OPEN_UPLOADS_FIRST_PAGE);
+    expect(open.map((u) => u.id)).not.toContain(uuid(2));
+    expect(first.openNextCursor).toEqual(expect.any(String));
+
+    const seen = open.map((u) => u.id);
+    let cursor: string | null = first.openNextCursor;
+    let pages = 0;
+    while (cursor) {
+      const page = await listOpenUploads(db as never, me, 'Mobile Combustion', { cursor, limit: 100 });
+      expect(page.limit).toBe(100);
+      seen.push(...page.items.map((u) => u.id));
+      cursor = page.nextCursor;
+      pages += 1;
+    }
+    expect(pages).toBe(3); // 202 left after the first 50: 100, 100, 2
+    // Every open upload once, newest first, the tie by id descending; nothing else.
+    expect(seen).toEqual([...drafts.map((u) => u.id), uuid(3), uuid(2)]);
+    expect(new Set(seen).size).toBe(seen.length);
+    const last = await listOpenUploads(db as never, me, 'Mobile Combustion', {});
+    expect(last.limit).toBe(BULK_OPEN_UPLOADS_FIRST_PAGE);
+  });
+
+  it('refuses a cursor of another category, a forged one, or one written for another list', async () => {
+    const drafts = Array.from({ length: 3 }, (_, i) => upload({ id: uuid(10 + i), state: 'draft', createdAt: new Date(Date.UTC(2026, 11, 1) - i) }));
+    const db = memoryDb(drafts);
+    const page = await listOpenUploads(db as never, user('standard_user'), 'Mobile Combustion', { limit: 1 });
+    expect(page.nextCursor).toEqual(expect.any(String));
+    await expect(listOpenUploads(db as never, user('standard_user'), 'Stationary Combustion', { cursor: page.nextCursor! })).rejects.toEqual(refused);
+    await expect(listOpenUploads(db as never, user('standard_user'), 'Mobile Combustion', { cursor: 'not-a-cursor' })).rejects.toEqual(refused);
   });
 
   it('lists an open upload already on the latest page once', async () => {
     const both = upload({ id: 'u', status: 'processing' });
     const db = { ...fakeDb([]), importBatch: { findMany: vi.fn(async () => [both]) } };
-    expect((await listRecentUploads(db as never, user('standard_user'), 'Mobile Combustion')).map((u) => u.id)).toEqual(['u']);
+    expect((await listRecentUploads(db as never, user('standard_user'), 'Mobile Combustion')).items.map((u) => u.id)).toEqual(['u']);
   });
 
   it('answers an empty list without further reads', async () => {
     const db = fakeDb([]);
-    expect(await listRecentUploads(db as never, user('standard_user'), 'Mobile Combustion')).toEqual([]);
+    expect(await listRecentUploads(db as never, user('standard_user'), 'Mobile Combustion')).toEqual({ items: [], openNextCursor: null });
     expect(db.profile.findMany).not.toHaveBeenCalled();
   });
 });

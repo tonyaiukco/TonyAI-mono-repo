@@ -789,3 +789,16 @@ export function recentUploadsInOrder<U extends Pick<BulkRecentUploadDTO, "id" | 
   const open = (u: U) => u.mine && (u.status === "draft" || u.status === "unfinished");
   return [...once.filter(open), ...once.filter((u) => !open(u))];
 }
+
+/**
+ * "Load more open uploads": a further page of the caller's own open uploads
+ * (`GET /bulk-uploads?open=true`, older than those shown) joined to the list,
+ * each upload once (a page boundary may repeat one; the page's copy is the
+ * fresher), the caller's open work still first (`recentUploadsInOrder`).
+ */
+export function withOpenUploadsPage<U extends Pick<BulkRecentUploadDTO, "id" | "status" | "mine">>(
+  shown: readonly U[],
+  page: readonly U[],
+): U[] {
+  return recentUploadsInOrder([...shown, ...page]);
+}

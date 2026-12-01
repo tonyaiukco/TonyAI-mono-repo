@@ -12,6 +12,7 @@ import {
   type UserSummaryDTO,
 } from '@/lib/types';
 import {
+  mayEditGrantsHere,
   accessPayload,
   accessSummary,
   accessWarnings,
@@ -58,6 +59,10 @@ import {
   type InviteForm,
   type Reader,
   reloadAfterAccessSave,
+  addCompanyToDraft,
+  companiesToAdd,
+  readerViewedCompanyId,
+  assignableHere,
 } from './users-view';
 
 const invitation = (over: Partial<InvitationStateDTO> = {}): InvitationStateDTO => ({
@@ -720,5 +725,111 @@ describe("the invitation's answers for a registered address (phase3 design D5)",
     expect(en('added', { email: 'p@x.test', role: 'Standard User' })).toBe(
       'p@x.test was added as Standard User. No invitation was sent: they sign in with their existing account.',
     );
+  });
+});
+
+describe('central reporter grants are edited with the whole organisation selected (owner decision 2026-12-01)', () => {
+  const company = (key: string, root = false) => ({ key, kind: 'company' as const, subsidiaryId: key, shortName: key, hasLogo: false, role: 'masterkey' as const, root });
+  const masterkey = (selected: string | null) => ({
+    id: 'mk', role: 'masterkey' as const, accessibleSubsidiaryIds: ['root', 'b'],
+    memberships: [company('root', true), company('b')], selectedMembership: selected,
+  });
+  it('editable at the root or with no selection, read-only with one company selected', () => {
+    expect(mayEditGrantsHere(masterkey('root'))).toBe(true);
+    expect(mayEditGrantsHere(masterkey(null))).toBe(true);
+    expect(mayEditGrantsHere(masterkey('b'))).toBe(false);
+  });
+  it('never for a role without the grant power', () => {
+    expect(mayEditGrantsHere({ id: 'sa', role: 'super_admin', accessibleSubsidiaryIds: ['b'] })).toBe(false);
+  });
+});
+
+// Second owner review (2026-12-01) ------------------------------------------------------
+
+const viewing = (role: 'masterkey' | 'super_admin', selected: string | null, ids: string[]) => ({
+  id: 'reader', role, accessibleSubsidiaryIds: ids,
+  memberships: [
+    { key: 'root', kind: 'company' as const, subsidiaryId: 'root', shortName: 'root', hasLogo: false, role, root: true },
+    ...ids.map((id) => ({ key: id, kind: 'company' as const, subsidiaryId: id, shortName: id, hasLogo: false, role, root: false })),
+  ],
+  selectedMembership: selected,
+});
+
+describe('with one company selected the access editor offers and saves that company only (second owner review, P2)', () => {
+  // A person who is super_admin in A and standard_user in B.
+  const person = member({ role: 'super_admin', access: [{ ...grant('A'), role: 'super_admin' }, { ...grant('B', ['Electricity']), role: 'standard_user' }] });
+
+  it('names the viewed company, or none at the root and with no selection', () => {
+    expect(readerViewedCompanyId(viewing('masterkey', 'B', ['A', 'B']))).toBe('B');
+    expect(readerViewedCompanyId(viewing('masterkey', 'root', ['A', 'B']))).toBeNull();
+    expect(readerViewedCompanyId(viewing('masterkey', null, ['A', 'B']))).toBeNull();
+    expect(readerViewedCompanyId({ id: 'x', role: 'masterkey', accessibleSubsidiaryIds: [] })).toBeNull();
+  });
+
+  it('starts from the viewed company\'s row only, even when the answer holds another company\'s', () => {
+    expect(initialCompanyRoles(person, 'B')).toEqual([{ subsidiaryId: 'B', role: 'standard_user', categories: ['Electricity'] }]);
+    expect(initialCompanyRoles(person, null).map((g) => g.subsidiaryId)).toEqual(['A', 'B']);
+  });
+
+  it('never offers another company to add in a company view; offers the viewed one back once it is withdrawn', () => {
+    const reader = viewing('masterkey', 'B', ['A', 'B']);
+    const listed = companies('A', 'B', 'C');
+    const draft = initialCompanyRoles(person, 'B');
+    expect(companiesToAdd(reader, listed, draft)).toEqual([]);
+    expect(companiesToAdd(reader, listed, removeCompanyRole(draft, 'B')).map((s) => s.id)).toEqual(['B']);
+  });
+
+  it('the invitation offers the viewed company alone too; every assignable company at the root', () => {
+    const listed = companies('A', 'B', 'C');
+    expect(assignableHere(viewing('masterkey', 'B', ['A', 'B']), listed).map((s) => s.id)).toEqual(['B']);
+    expect(assignableHere(viewing('masterkey', 'root', ['A', 'B']), listed).map((s) => s.id)).toEqual(['A', 'B', 'C']);
+    expect(assignableHere(viewing('super_admin', 'B', ['A', 'B']), listed).map((s) => s.id)).toEqual(['B']);
+  });
+
+  it('offers every company not in the draft at the root, as before', () => {
+    const reader = viewing('masterkey', 'root', ['A', 'B']);
+    expect(companiesToAdd(reader, companies('A', 'B', 'C'), initialCompanyRoles(person, null)).map((s) => s.id)).toEqual(['C']);
+  });
+
+  it('a company added back keeps the role and categories held there, not the defaults', () => {
+    const initial = initialCompanyRoles(person, null);
+    const withdrawn = removeCompanyRole(initial, 'A');
+    expect(addCompanyToDraft(withdrawn, initial, 'A', ['super_admin', 'standard_user'])).toContainEqual({ subsidiaryId: 'A', role: 'super_admin', categories: [] });
+    expect(addCompanyToDraft(initial, initial, 'C', ['super_admin', 'standard_user'])).toContainEqual({ subsidiaryId: 'C', role: 'standard_user', categories: [] });
+    // A held role the reader may not set is not put back by an add: the default is.
+    expect(addCompanyToDraft(withdrawn, initial, 'A', ['standard_user'])).toContainEqual({ subsidiaryId: 'A', role: 'standard_user', categories: [] });
+  });
+
+  it('the save body names only the viewed company in a company view, every row at the root', () => {
+    const draft = addCompanyRole(initialCompanyRoles(person, null), 'C', 'standard_user');
+    expect(companyRolesPayload(draft, 'B')).toEqual([{ subsidiaryId: 'B', role: 'standard_user', categories: ['Electricity'] }]);
+    expect(companyRolesPayload(draft, null).map((g) => g.subsidiaryId)).toEqual(['A', 'B', 'C']);
+    expect(companyRolesPayload(draft).map((g) => g.subsidiaryId)).toEqual(['A', 'B', 'C']);
+  });
+});
+
+describe('a person who no longer holds the viewed company leaves its list (second owner review, P3)', () => {
+  const mk = viewing('masterkey', 'B', ['A', 'B']);
+
+  it('re-reads the list when a masterkey in a company view withdraws the person\'s last role there', () => {
+    expect(reloadAfterAccessSave(mk, { access: [row('B')] }, { access: [] })).toBe(true);
+    // The answer names another company only: still gone from this one.
+    expect(reloadAfterAccessSave(mk, { access: [row('B')] }, { access: [row('A')] })).toBe(true);
+    // A central reporter grant row is not a role held there: the API decides whether the person stays listed.
+    expect(reloadAfterAccessSave(mk, { access: [row('B')] }, { access: [row('B', 'central_reporter')] })).toBe(true);
+  });
+
+  it('keeps the row when the person still holds the viewed company', () => {
+    expect(reloadAfterAccessSave(mk, { access: [row('B')] }, { access: [row('B', 'assigned', ['Electricity'])] })).toBe(false);
+  });
+
+  it('keeps today\'s rule at the root: a masterkey never re-reads', () => {
+    expect(reloadAfterAccessSave(viewing('masterkey', 'root', ['A', 'B']), { access: [row('B')] }, { access: [] })).toBe(false);
+  });
+
+  it('a super_admin in a company view re-reads on the same rule', () => {
+    const sa = viewing('super_admin', 'B', ['A', 'B']);
+    expect(reloadAfterAccessSave(sa, { access: [row('B')] }, { access: [] })).toBe(true);
+    expect(reloadAfterAccessSave(sa, { access: [row('B')] }, { access: [row('B')] })).toBe(false);
   });
 });

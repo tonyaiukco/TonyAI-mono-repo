@@ -1,4 +1,5 @@
 import { ApiError } from "@/lib/api";
+import { companiesInView, viewedCompanyId } from "@/lib/select-company-view";
 import {
   ACCESS_ASSIGNABLE_ROLES,
   CATEGORIES,
@@ -31,7 +32,29 @@ import {
  */
 
 /** Who reads the screen: the signed-in account, as `GET /me` answers it. */
-export type Reader = Pick<AuthUser, "id" | "role" | "accessibleSubsidiaryIds">;
+export type Reader = Pick<AuthUser, "id" | "role" | "accessibleSubsidiaryIds"> & Partial<Pick<AuthUser, "memberships" | "selectedMembership">>;
+
+/**
+ * Whether the reader may edit central reporter grants on this screen (owner
+ * decision 2026-12-01, option B): a grant spans companies and its write
+ * replaces it whole, so with one company selected it is shown read-only and
+ * edited only with the whole organisation selected.
+ */
+export function mayEditGrantsHere(reader: Reader | null | undefined): boolean {
+  if (!reader || !can(reader.role, "central_reporter.grant")) return false;
+  return readerViewedCompanyId(reader) === null;
+}
+
+/**
+ * The one company the reader works in on this screen (`viewedCompanyId`), or
+ * null with the whole organisation selected, the central reporter membership,
+ * or no selection. With one company selected the access editor shows, offers
+ * and saves that company alone (second owner review, 2026-12-01).
+ */
+export function readerViewedCompanyId(reader: Reader | null | undefined): string | null {
+  if (!reader) return null;
+  return viewedCompanyId({ memberships: reader.memberships ?? [], selectedMembership: reader.selectedMembership ?? null });
+}
 
 // --- Invitations ----------------------------------------------------------
 
@@ -154,7 +177,7 @@ export function rowActions(reader: Reader | null | undefined, member: UserSummar
   // Only a masterkey gives the grant (`central_reporter.grant`); a super_admin
   // or a standard user may take it, a masterkey or an auditor never (phase3
   // design D8: `access_role_mismatch`).
-  const centralReporter = can(reader.role, "central_reporter.grant") && mayHoldGrant(member);
+  const centralReporter = mayEditGrantsHere(reader) && mayHoldGrant(member);
   const changeRole = can(reader.role, "users.set_role");
   const toggleEnabled = can(reader.role, "users.disable");
   const resend = canResend(member) && invitableRoles(reader).includes(member.role);
@@ -307,10 +330,14 @@ export function roleSummary(member: Pick<UserSummaryDTO, "role" | "access">): Us
 /** The access editor's rows: one company each, with the role held there and a standard user's categories. */
 export type CompanyRolesDraft = (UserAccessGrantDTO & { role: CompanyRole })[];
 
-/** The editor's starting rows: the person's company roles as the reader sees them; never a grant's row. */
-export function initialCompanyRoles(member: Pick<UserSummaryDTO, "role" | "access">): CompanyRolesDraft {
+/**
+ * The editor's starting rows: the person's company roles as the reader sees
+ * them; never a grant's row. With one company viewed (`readerViewedCompanyId`),
+ * that company's row alone: a role held elsewhere is neither shown nor saved.
+ */
+export function initialCompanyRoles(member: Pick<UserSummaryDTO, "role" | "access">, viewedId: string | null = null): CompanyRolesDraft {
   return member.access
-    .filter((g) => g.kind !== "central_reporter")
+    .filter((g) => g.kind !== "central_reporter" && (viewedId === null || g.subsidiaryId === viewedId))
     .map((g) => {
       const role = companyRoleOf(g, member) ?? (isCompanyRole(member.role) ? member.role : "standard_user");
       return { subsidiaryId: g.subsidiaryId, role, categories: role === "standard_user" ? canonicalCategories(g.categories) : [] };
@@ -333,6 +360,40 @@ export function editableRoles(reader: Pick<Reader, "role"> | null | undefined, h
 export function addCompanyRole(draft: CompanyRolesDraft, subsidiaryId: string, role: CompanyRole): CompanyRolesDraft {
   if (draft.some((g) => g.subsidiaryId === subsidiaryId)) return draft;
   return [...draft, { subsidiaryId, role, categories: [] }];
+}
+
+/**
+ * The companies the editor's "Add company" offers: those the reader may assign
+ * and the draft does not hold; with one company viewed, that company alone (a
+ * role elsewhere is never offered from it — it would overwrite the role held
+ * there unseen).
+ */
+export function companiesToAdd<S extends { id: string }>(
+  reader: Reader | null | undefined,
+  assignable: readonly S[],
+  draft: CompanyRolesDraft,
+): S[] {
+  const viewedId = readerViewedCompanyId(reader);
+  return assignable.filter((s) => (viewedId === null || s.id === viewedId) && !draft.some((g) => g.subsidiaryId === s.id));
+}
+
+/**
+ * Adds a company from the editor's menu: one the person held when the editor
+ * opened comes back with the role and categories held there (when the reader
+ * may set that role); any other starts as a standard user's with nothing
+ * ticked, or the reader's only role.
+ */
+export function addCompanyToDraft(
+  draft: CompanyRolesDraft,
+  initial: CompanyRolesDraft,
+  subsidiaryId: string,
+  newRoles: readonly CompanyRole[],
+): CompanyRolesDraft {
+  if (draft.some((g) => g.subsidiaryId === subsidiaryId)) return draft;
+  const held = initial.find((g) => g.subsidiaryId === subsidiaryId);
+  if (held && newRoles.includes(held.role)) return [...draft, { ...held, categories: [...held.categories] }];
+  const role = newRoles.includes("standard_user") ? "standard_user" : newRoles[0];
+  return role ? addCompanyRole(draft, subsidiaryId, role) : draft;
 }
 
 /** Changes the role held in one company; a super_admin's row carries no category list. */
@@ -360,13 +421,14 @@ export function removeCompanyRole(draft: CompanyRolesDraft, subsidiaryId: string
  * `PUT /users/:id/access` from the editor: every row with its role, a
  * standard user's categories in the product's order, a super_admin's none (a
  * super_admin reader sends a super_admin's row unchanged, which the API
- * leaves as it is).
+ * leaves as it is). With one company viewed, that company's row alone: the API
+ * refuses a row naming another company there.
  */
-export function companyRolesPayload(draft: CompanyRolesDraft): UserAccessGrantDTO[] {
+export function companyRolesPayload(draft: CompanyRolesDraft, viewedId: string | null = null): UserAccessGrantDTO[] {
   const seen = new Set<string>();
   const out: UserAccessGrantDTO[] = [];
   for (const g of draft) {
-    if (seen.has(g.subsidiaryId)) continue;
+    if (seen.has(g.subsidiaryId) || (viewedId !== null && g.subsidiaryId !== viewedId)) continue;
     seen.add(g.subsidiaryId);
     out.push({ subsidiaryId: g.subsidiaryId, role: g.role, categories: g.role === "standard_user" ? canonicalCategories(g.categories) : [] });
   }
@@ -452,6 +514,19 @@ export function assignableCompanies<S extends { id: string; nodeType: NodeType; 
   if (can(reader.role, "scope.organisation")) return open;
   const own = new Set(reader.accessibleSubsidiaryIds);
   return open.filter((s) => own.has(s.id));
+}
+
+/**
+ * The companies this screen offers to assign (the invitation, the access
+ * editor): `assignableCompanies`, collapsed to the viewed company when one is
+ * selected (second owner review, 2026-12-01) — a role in another company is
+ * given with the whole organisation selected.
+ */
+export function assignableHere<S extends { id: string; nodeType: NodeType; control: ControlKind }>(
+  reader: Reader | null | undefined,
+  subsidiaries: readonly S[],
+): S[] {
+  return companiesInView(assignableCompanies(reader, subsidiaries), readerViewedCompanyId(reader));
 }
 
 /** A selection being edited: the grants the request will send. */
@@ -663,15 +738,20 @@ export function appendPage(list: UserSummaryDTO[], page: UserSummaryDTO[]): User
  * putting the answer in the row (owner's review): a super_admin who withdraws
  * the last grant it can see may have taken the account out of its list — it
  * may still hold a grant elsewhere, which this reader is never shown — so the
- * API decides whether the account stays listed. A masterkey sees every account
- * and every grant, so its answer is always the row.
+ * API decides whether the account stays listed. With one company viewed, the
+ * same when the person no longer holds a role there, for any reader (second
+ * owner review): that company's list may no longer hold them. A masterkey at
+ * the root sees every account and every grant, so its answer is always the row.
  */
 export function reloadAfterAccessSave(
   reader: Reader | null | undefined,
   before: Pick<UserSummaryDTO, "access">,
   after: Pick<UserSummaryDTO, "access">,
 ): boolean {
-  if (!reader || can(reader.role, "scope.organisation")) return false;
+  if (!reader) return false;
+  const viewedId = readerViewedCompanyId(reader);
+  if (viewedId !== null && !after.access.some((g) => g.kind !== "central_reporter" && g.subsidiaryId === viewedId)) return true;
+  if (can(reader.role, "scope.organisation")) return false;
   return before.access.length > 0 && after.access.length === 0;
 }
 

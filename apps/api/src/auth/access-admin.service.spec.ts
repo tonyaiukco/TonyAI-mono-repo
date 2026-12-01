@@ -1478,12 +1478,38 @@ describe("a masterkey's company view bounds what its access save withdraws (owne
     expect(w.audits().map((r) => [r.action, (r.diff as { subsidiaryId: string }).subsidiaryId])).toEqual([['update', B]]);
   });
 
-  it('with B selected, an empty save withdraws B alone; a company the body names is added or changed', async () => {
+  it('with B selected, an empty save withdraws B alone', async () => {
     const w = world(people());
     await w.service.replaceSubsidiaryAccess(w.as(MK, { viewSubsidiaryId: B }), T, []);
     expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Electricity' });
-    await w.service.replaceSubsidiaryAccess(w.as(MK, { viewSubsidiaryId: B }), T, [row(A, ['Fuel']), row(C, ['Water'])]);
-    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Fuel', [`${C}/assigned`]: 'standard_user:Water' });
+  });
+
+  // Second owner review of phase3 (P2): the editor opened in B writes B alone.
+  // A body naming any other company — one the person holds a role in (A) or
+  // a new one (C), alone or beside B — is refused as a company outside the
+  // view, before anything is written.
+  it.each([
+    ['a company the person holds a role in', [row(A, ['Fuel'])]],
+    ['a new company', [row(C, ['Water'])]],
+    ['the viewed company and another', [row(B, ['Water']), row(A, ['Fuel'])]],
+  ])('with B selected, a body naming %s is refused subsidiary_not_found: nothing written, no audit row', async (_label, body) => {
+    const w = world(people());
+    const before = snapshot(w);
+    await expect(w.service.replaceSubsidiaryAccess(w.as(MK, { viewSubsidiaryId: B }), T, body))
+      .rejects.toMatchObject({ status: 404, response: expect.objectContaining({ code: 'subsidiary_not_found' }) });
+    expect(w.state()).toEqual(before);
+    expect(w.audits()).toEqual([]);
+  });
+
+  it("the reviewer's case: a super_admin in A and a standard user in B, edited with B selected, cannot have A's role turned into a standard user's", async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'super_admin', grants: { [A]: [], [B]: ['Water'] }, roles: { [B]: 'standard_user' } }]);
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'super_admin:', [`${B}/assigned`]: 'standard_user:Water' });
+    const before = snapshot(w);
+    // The defaults an "Add company" of A would send: a standard user's row.
+    await expect(w.service.replaceSubsidiaryAccess(w.as(MK, { viewSubsidiaryId: B }), T, [row(B, ['Water']), { subsidiaryId: A, role: 'standard_user', categories: ['Fuel'] as Category[] }]))
+      .rejects.toMatchObject({ status: 404 });
+    expect(w.state()).toEqual(before);
+    expect(w.rowsOf(T)[`${A}/assigned`]).toBe('super_admin:');
   });
 
   it('with no company selected the save is the whole selection, as before', async () => {

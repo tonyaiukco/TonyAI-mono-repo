@@ -3,7 +3,9 @@ import type {
   BulkMappingDTO,
   BulkPackagesResultDTO,
   BulkPreviewDTO,
+  BulkOpenUploadsParams,
   BulkRecentUploadDTO,
+  BulkRecentUploadsDTO,
   BulkReleaseResultDTO,
   BulkSendResultDTO,
   BulkUploadDTO,
@@ -124,7 +126,7 @@ import type {
   CentralReporterGrantInput,
 } from "@tonyai/shared-types";
 import {
-  DEFAULT_PAGE_LIMIT, MEMBERSHIP_HEADER, TARGET_PROGRESS_MAX_IDS, isApiErrorCode, isCursorPage,
+  BULK_OPEN_UPLOADS_FIRST_PAGE, DEFAULT_PAGE_LIMIT, MEMBERSHIP_HEADER, TARGET_PROGRESS_MAX_IDS, isApiErrorCode, isCursorPage,
   REPORTING_CONTEXT_API_PATHS, REPORTING_CONTEXT_KEYS, GROUP_INTENSITY_METRICS,
   isReportingContext, matchesReportingContext,
 } from "@tonyai/shared-types";
@@ -197,6 +199,7 @@ const PERIOD_LOCK_PAGE_KEYS = [...PAGE_KEYS, "subsidiaryId", "year", "period", "
 const TARGET_PAGE_KEYS = [...PAGE_KEYS, "subsidiaryId"] as const satisfies readonly (keyof TargetPageParams)[];
 const TARGET_PROGRESS_KEYS = ["targetIds"] as const satisfies readonly (keyof TargetProgressParams)[];
 const DENOMINATOR_PAGE_KEYS = [...PAGE_KEYS, "subsidiaryId", "year"] as const satisfies readonly (keyof DenominatorPageParams)[];
+const BULK_OPEN_UPLOADS_KEYS = [...PAGE_KEYS, "category", "open"] as const satisfies readonly (keyof BulkOpenUploadsParams)[];
 
 // `satisfies` rejects unknown keys, but optional fields can still be omitted.
 // Fail compilation if any endpoint forgets a key, including a future filter.
@@ -208,6 +211,7 @@ const _noMissingQueryKeys: never = null as unknown as (
   | Exclude<keyof TargetPageParams, (typeof TARGET_PAGE_KEYS)[number]>
   | Exclude<keyof TargetProgressParams, (typeof TARGET_PROGRESS_KEYS)[number]>
   | Exclude<keyof DenominatorPageParams, (typeof DENOMINATOR_PAGE_KEYS)[number]>
+  | Exclude<keyof BulkOpenUploadsParams, (typeof BULK_OPEN_UPLOADS_KEYS)[number]>
 );
 void _noMissingQueryKeys;
 
@@ -1066,9 +1070,14 @@ export const api = {
   // The file is posted once and kept as a draft; every later step names the
   // draft by id, so going back a step never sends the file again.
 
-  /** "Son yüklemeler": the uploads of a category the caller may read, newest first. */
+  /** "Son yüklemeler": the latest uploads of a category the caller may read and the first page of its own open ones; `openNextCursor` continues them. */
   listBulkUploads: (category: string) =>
-    apiFetch<BulkRecentUploadDTO[]>(`/bulk-uploads?category=${encodeURIComponent(category)}`),
+    apiFetch<BulkRecentUploadsDTO>(`/bulk-uploads?category=${encodeURIComponent(category)}`),
+  /** The caller's own open (draft and unfinished) uploads of a category, a page from `openNextCursor` or a page's `nextCursor`. */
+  listOpenBulkUploads: (category: string, cursor: string, limit: number = BULK_OPEN_UPLOADS_FIRST_PAGE) => {
+    const params: BulkOpenUploadsParams = { category, open: "true", cursor, limit };
+    return apiCursorPage<BulkRecentUploadDTO>("/bulk-uploads", params, BULK_OPEN_UPLOADS_KEYS);
+  },
   /** The file step: stores the file as a draft (or answers the caller's draft of the same file, `existingDraft`). */
   createBulkUpload: (file: File, category: string) =>
     postMultipart<BulkUploadDTO>("/bulk-uploads", file, { category }),

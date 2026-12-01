@@ -135,6 +135,31 @@ describe('P2: the users list tells the role held where the reader looks', () => 
     const rows = await owner.userSubsidiaryAccess.findMany({ where: { userId: person }, select: { subsidiaryId: true, role: true }, orderBy: { subsidiaryId: 'asc' } });
     expect(rows).toEqual([{ subsidiaryId: tenant.subsidiaryId, role: 'standard_user' }, { subsidiaryId: child, role: 'super_admin' }].sort((x, y) => x.subsidiaryId.localeCompare(y.subsidiaryId)));
   });
+
+  // Second owner review of phase3 (P2): the editor opened in one company
+  // writes that company alone. A body naming another — a company the person
+  // holds a role in, or a new one — is refused 404 `subsidiary_not_found`
+  // through the real API, and nothing is written.
+  it.each([
+    ['a company the person holds another role in', (child: string) => [
+      { subsidiaryId: child, role: 'super_admin', categories: [] },
+      { subsidiaryId: tenant.subsidiaryId, role: 'super_admin', categories: [] },
+    ]],
+    ['a new company', (child: string) => [
+      { subsidiaryId: child, role: 'super_admin', categories: [] },
+      { subsidiaryId: tenant.otherSubsidiaryId, role: 'standard_user', categories: ['Electricity'] },
+    ]],
+  ])("a masterkey with a company selected naming %s in an access save is refused subsidiary_not_found: nothing written, no audit row", async (_label, body) => {
+    const child = await childCompany();
+    const person = await twoRoles(child);
+    const rowsNow = () => owner.userSubsidiaryAccess.findMany({ where: { userId: person }, select: { subsidiaryId: true, role: true, categories: true, kind: true }, orderBy: { subsidiaryId: 'asc' } });
+    const before = await rowsNow();
+    const res = await http.call(tenant.users.masterkey.id, 'PUT', `/users/${person}/access`, { access: body(child) }, child);
+    expect(res.status).toBe(404);
+    expect(res.json).toMatchObject({ code: 'subsidiary_not_found' });
+    expect(await rowsNow()).toEqual(before);
+    expect(await owner.auditLog.count({ where: { entityId: person, userId: tenant.users.masterkey.id } })).toBe(0);
+  });
 });
 
 /**
@@ -217,5 +242,52 @@ describe('P2: a saved choice is corrected or deleted on the row as it stands', (
     await mappings(runtime).remove(tenant.users.masterkey, choice.id);
     const [row] = await owner.auditLog.findMany({ where: { entityId: choice.id, userId: tenant.users.masterkey.id, action: 'delete' } });
     expect(row?.diff).toMatchObject({ before: { subsidiaryId: tenant.otherSubsidiaryId } });
+  });
+
+  // Second owner review of phase3 (P2): the ACTING reporter's authority is
+  // judged inside the transaction too, on its profile and grant as they stand
+  // — not on the scope the request was authenticated with.
+  const withdrawals: [string, (user: RequestUser) => Promise<void>][] = [
+    ['its grant withdrawn whole', async (user) => {
+      await accessAdmin(runtime).setCentralReporterGrant(tenant.users.masterkey, user.id, { subsidiaryIds: [], categories: [], role: 'standard_user' });
+    }],
+    ['the bulk category taken off its grant', async (user) => {
+      await accessAdmin(runtime).setCentralReporterGrant(tenant.users.masterkey, user.id, { subsidiaryIds: [tenant.subsidiaryId], categories: ['Electricity'], role: 'standard_user' });
+    }],
+    ["the answer's company taken off its grant", async (user) => {
+      await accessAdmin(runtime).setCentralReporterGrant(tenant.users.masterkey, user.id, { subsidiaryIds: [tenant.otherSubsidiaryId], categories: [MC], role: 'standard_user' });
+    }],
+  ];
+  for (const action of ['delete', 'correct'] as const) {
+    it.each(withdrawals)(
+      `a central reporter's ${action} held after its read, with %s meanwhile, is refused: nothing changed, no audit row`,
+      async (_label, withdraw) => {
+        const user = await reporter();
+        const choice = await entityChoice();
+        const hold = holdAfterFirstMappingRead(runtime);
+        const pending = action === 'delete'
+          ? mappings(hold.client).remove(user, choice.id)
+          : mappings(hold.client).update(user, choice.id, { outOfScope: true });
+        await hold.reached();
+        await withdraw(user);
+        hold.release();
+        await expect(pending).rejects.toMatchObject({ status: 403 });
+        expect(await owner.bulkMapping.findUniqueOrThrow({ where: { id: choice.id } })).toMatchObject({ subsidiaryId: tenant.subsidiaryId, value: null, updatedAt: null });
+        expect(await owner.auditLog.count({ where: { entityId: choice.id } })).toBe(0);
+      },
+    );
+  }
+
+  it("a masterkey demoted after its read corrects nothing", async () => {
+    const choice = await entityChoice();
+    const second = await addMember(owner, tenant, UserRole.masterkey);
+    const hold = holdAfterFirstMappingRead(runtime);
+    const pending = mappings(hold.client).update(second, choice.id, { outOfScope: true });
+    await hold.reached();
+    await accessAdmin(runtime).setRole(tenant.users.masterkey, second.id, 'auditor');
+    hold.release();
+    await expect(pending).rejects.toMatchObject({ status: 403 });
+    expect(await owner.bulkMapping.findUniqueOrThrow({ where: { id: choice.id } })).toMatchObject({ subsidiaryId: tenant.subsidiaryId, updatedAt: null });
+    expect(await owner.auditLog.count({ where: { entityId: choice.id } })).toBe(0);
   });
 });

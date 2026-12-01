@@ -11,6 +11,13 @@ import { connect } from 'node:net';
 import { IMPORT_MULTIPART_LIMITS, EVIDENCE_MULTIPART_LIMITS, SHARED_EVIDENCE_MULTIPART_LIMITS, LOGO_MULTIPART_LIMITS } from './multipart-limits';
 import { RuntimeAuthGuard, RuntimeUploadWorkInterceptor } from './runtime-request';
 
+/** A gate the probe's parse waits on, so a test can hold one parse open. */
+const bulkParse = {
+  entered: 0,
+  open: Promise.resolve() as Promise<void>,
+  wait() { this.entered += 1; return this.open; },
+};
+
 @Controller()
 class HttpProbe {
   @Post('json') json(@Body() body: unknown) { return body; }
@@ -20,6 +27,8 @@ class HttpProbe {
   @Post('inventory-boundaries') boundary(@Body() body: unknown) { return body; }
   @Post('bulk-uploads/:id/:step') bulkStep(@Body() body: unknown) { return { bytes: JSON.stringify(body).length }; }
   @Get('read') read() { return { ok: true }; }
+  /** Stands in for a bulk step that parses the stored file: holds its permit until released. */
+  @Get('bulk-uploads/:id/columns') async bulkColumns() { await bulkParse.wait(); return { ok: true }; }
   @Get('pool') pool() { throw Object.assign(new Error('pool full'), { code: 'P2024' }); }
   @Post('pool') mutationPool() { throw Object.assign(new Error('uncertain outcome'), { code: 'P2024' }); }
   @Get('snapshot') snapshot() { throw Object.assign(new Error('Unable to start a transaction in the given time.'), { code: 'P2028' }); }
@@ -49,7 +58,16 @@ const boot = async (env: NodeJS.ProcessEnv = {}) => {
   apps.push(app);
   const limits = new RuntimeLimits();
   const logger = { event: vi.fn() };
-  configureApp(app, logger as unknown as JsonLogger, { requestLogging: false, runtimeLimits: limits });
+  configureApp(app, logger as unknown as JsonLogger, {
+    requestLogging: false,
+    runtimeLimits: limits,
+    // The bulk choice routes check the bearer before reading the body: a test token.
+    // Asynchronous, as jose's verification is: the body must wait for it.
+    verifyBearer: async (token) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      if (token !== 'valid-token') throw new Error('bad token');
+    },
+  });
   app.useGlobalGuards(new RuntimeAuthGuard({ canActivate: async (ctx) => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     ctx.switchToHttp().getRequest().user = { id: ctx.switchToHttp().getRequest().headers['x-test-user'] ?? 'verified-user' };
@@ -209,7 +227,7 @@ describe('transport and parser boundaries', () => {
     const body = JSON.stringify({ columns: { plate: 2, quantity: 4, period: 5 }, answers: { usages } });
     expect(Buffer.byteLength(body)).toBeGreaterThan(102_400);
     const post = (path: string, payload = body) => fetch(`${url}/api/v1/${path}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload,
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-token' }, body: payload,
     });
     for (const step of ['values', 'preview', 'send']) {
       const ok = await post(`bulk-uploads/${ID}/${step}`);
@@ -217,7 +235,7 @@ describe('transport and parser boundaries', () => {
       expect(((await ok.json()) as { bytes: number }).bytes).toBe(body.length);
     }
     // A declared length past the bulk cap is refused before a byte is read.
-    const head = `POST /api/v1/bulk-uploads/${ID}/values HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n`;
+    const head = `POST /api/v1/bulk-uploads/${ID}/values HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nAuthorization: Bearer valid-token\r\n`;
     const declared = await rawRequest(url, `${head}Content-Length: ${BULK_CHOICES_BODY_MAX_BYTES + 1}\r\n\r\n{}`);
     expect(declared).toMatch(/^HTTP\/1\.1 413/);
     // The upload's other steps, and every other route, keep the global cap
@@ -226,6 +244,79 @@ describe('transport and parser boundaries', () => {
     expect((await post(`bulk-uploads/${ID}/packages`, past)).status).toBe(413);
     expect((await post(`bulk-uploads/${ID}/release`, past)).status).toBe(413);
     expect((await post('json', past)).status).toBe(413);
+  });
+  it('admits a 60,000-row file\'s entity, product and usage answers in one preview or send body (owner review 2, P2)', async () => {
+    const { url } = await boot({ BODY_MAX_BYTES: '16', RATE_READ_PER_MINUTE: '1000', RATE_WRITE_PER_MINUTE: '1000' });
+    const ID = '0b1d0000-0000-4000-8000-000000000001';
+    const entityKey = '0b1d0000-0000-4000-8000-000000000002';
+    const n = (i: number) => String(i).padStart(5, '0');
+    // Short, distinct values in all three columns, every row asked (the
+    // reviewer's sample: 10,020,047 bytes, past the former 8 MiB).
+    const answers = (pad: number) => ({
+      entities: Array.from({ length: BULK_FILE_MAX_ROWS }, (_, i) => ({ key: `site ${n(i)}`.padEnd(pad, 'x'), answer: 'entity', entityKey })),
+      fuels: Array.from({ length: BULK_FILE_MAX_ROWS }, (_, i) => ({ key: `product ${n(i)}`.padEnd(pad, 'x'), answer: 'marine_gas_oil' })),
+      usages: Array.from({ length: BULK_FILE_MAX_ROWS }, (_, i) => ({ key: `UNIT${n(i)}`.padEnd(pad, 'x'), usage: 'off_road' })),
+    });
+    const columns = { entity: 1, plate: 2, fuel: 3, quantity: 4, period: 5 };
+    const post = (step: string, payload: string) => fetch(`${url}/api/v1/bulk-uploads/${ID}/${step}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-token' }, body: payload,
+    });
+    const short = JSON.stringify({ columns, answers: answers(0) });
+    expect(Buffer.byteLength(short)).toBeGreaterThan(8 * 1024 * 1024);
+    for (const step of ['preview', 'send']) {
+      const ok = await post(step, short);
+      expect(ok.status).toBe(201);
+      expect(((await ok.json()) as { bytes: number }).bytes).toBe(short.length);
+    }
+    // The bound the cap is sized for: every answer's key at 48 bytes, the entity
+    // answer's 128 bytes of JSON (the others are shorter) — still admitted.
+    const bounded = JSON.stringify({ columns, answers: answers(48) });
+    expect(Buffer.byteLength(bounded)).toBeLessThanOrEqual(3 * BULK_FILE_MAX_ROWS * 128 + 65_536);
+    expect(Buffer.byteLength(bounded)).toBeLessThanOrEqual(BULK_CHOICES_BODY_MAX_BYTES);
+    expect((await post('send', bounded)).status).toBe(201);
+  }, 30_000);
+  it('runs the GET handler for a HEAD (Express), so a HEAD on a parsing bulk route holds the one parse permit (owner review 2, P1)', async () => {
+    const { url } = await boot({ RATE_READ_PER_MINUTE: '1000' });
+    const ID = '0b1d0000-0000-4000-8000-000000000001';
+    let release!: () => void;
+    bulkParse.entered = 0;
+    bulkParse.open = new Promise<void>((resolve) => { release = resolve; });
+    try {
+      const head = fetch(`${url}/api/v1/bulk-uploads/${ID}/columns`, { method: 'HEAD', headers: { 'X-Test-User': 'a' } });
+      await vi.waitFor(() => expect(bulkParse.entered).toBe(1));
+      // The HEAD is inside the GET handler, parsing: another user's GET is
+      // refused, never a second parse beside it.
+      let answered = false;
+      const get = fetch(`${url}/api/v1/bulk-uploads/${ID}/columns`, { headers: { 'X-Test-User': 'b' } })
+        .finally(() => { answered = true; });
+      await vi.waitFor(() => expect(answered || bulkParse.entered > 1).toBe(true));
+      expect(bulkParse.entered).toBe(1);
+      release();
+      expect((await get).status).toBe(429);
+      expect((await head).status).toBe(200);
+    } finally {
+      release();
+      bulkParse.open = Promise.resolve();
+    }
+  });
+  it('verifies the bearer of a bulk choice route before reading its body: no token or a forged one is 401, never a parse (owner decision 2026-12-01)', async () => {
+    const { url } = await boot({ RATE_READ_PER_MINUTE: '1000', RATE_WRITE_PER_MINUTE: '1000' });
+    const ID = '0b1d0000-0000-4000-8000-000000000001';
+    // Malformed JSON: parsed, it would be a 400 — refused first, it is a 401.
+    const send = (headers: Record<string, string>) => fetch(`${url}/api/v1/bulk-uploads/${ID}/preview`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: '{"not json',
+    });
+    for (const headers of [{}, { Authorization: 'Bearer forged' }, { Authorization: 'Basic abc' }] as Record<string, string>[]) {
+      const res = await send(headers);
+      expect(res.status).toBe(401);
+    }
+    // A verified bearer reaches the parser: the malformed body is its 400.
+    expect((await send({ Authorization: 'Bearer valid-token' })).status).toBe(400);
+    // A declared length past the bulk cap, unauthenticated, is still refused 401 before any read.
+    const head = `POST /api/v1/bulk-uploads/${ID}/values HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n`;
+    expect(await rawRequest(url, `${head}Content-Length: ${BULK_CHOICES_BODY_MAX_BYTES - 1}\r\n\r\n{}`)).toMatch(/^HTTP\/1\.1 401/);
+    // Other routes are unchanged: the guard decides there.
+    expect((await fetch(`${url}/api/v1/json`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status).toBe(201);
   });
   it.each([
     ['bulk-upload/activity-records', 2 * 1024 * 1024, 4, 16_384],

@@ -79,6 +79,10 @@ export const isFuelUpload = (method: string, path: string): boolean =>
  * file step's import permit (`IMPORT_CONCURRENCY`, 1 by default): one parse
  * per replica, file step included, and one per user; a parallel call is
  * refused 429 instead of exhausting the container's memory.
+ *
+ * A HEAD is a GET here (owner review 2, P1): Express runs a route's GET
+ * handler for a HEAD when no HEAD handler is registered, and none is, so a
+ * HEAD on a parsing route parses the stored file as its GET does.
  */
 export const BULK_READ_USER_CONCURRENCY = 1;
 const BULK_FILE_READ_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
@@ -89,7 +93,8 @@ const BULK_FILE_READ_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
 /** Does this request re-read a stored bulk upload's file — normalised as `routeGroup` normalises? */
 export const isBulkFileRead = (method: string, path: string): boolean => {
   const route = path.split('?')[0].toLowerCase().replace(/\/+$/, '');
-  return BULK_FILE_READ_ROUTES.some(([m, r]) => m === method && r.test(route));
+  const as = method.toUpperCase() === 'HEAD' ? 'GET' : method.toUpperCase();
+  return BULK_FILE_READ_ROUTES.some(([m, r]) => m === as && r.test(route));
 };
 
 export type RouteGroup = 'READ' | 'WRITE' | 'IMPORT' | 'EXPORT' | 'SUBMIT';
@@ -143,27 +148,33 @@ export const isCspReportPost = (method: string, path: string): boolean =>
   method === 'POST' && path.split('?')[0].toLowerCase().replace(/\/+$/, '') === CSP_REPORT_ROUTE;
 
 /**
- * phase3 D9 (owner review P2): a bulk upload's values, preview and send
- * steps carry every choice the screen holds in one JSON body — up to
- * `BULK_FILE_MAX_ROWS` (60,000) answers of a kind (the DTO's `ArrayMaxSize`),
- * since a file of that many rows can ask that many distinct unit numbers. A
- * few thousand already passed the global 100 KiB, locking a valid file at the
- * values step. The cap is set here in code, never by an environment value:
+ * phase3 D9 (owner review P2; owner review 2, P2): a bulk upload's values,
+ * preview and send steps carry every choice the screen holds in one JSON body —
+ * up to `BULK_FILE_MAX_ROWS` (60,000) answers of each of three kinds (entity,
+ * product and usage; the DTO's `ArrayMaxSize` on each), since a file of that
+ * many rows can ask that many distinct values in each column. A few thousand
+ * already passed the global 100 KiB, and three kinds of short distinct values
+ * over 60,000 rows measured 10,020,047 bytes, past a cap sized for one kind.
+ * The cap is set here in code, never by an environment value:
  *
- *   60,000 answers × 128 bytes   = 7,680,000 bytes
+ *   3 kinds × 60,000 answers × 128 bytes = 23,040,000 bytes
  *   + the column choice and file values (a few hundred bytes), 64 KiB = 65,536
- *   = 7,745,536 ≤ 8 MiB = 8,388,608
+ *   = 23,105,536 ≤ 24 MiB = 25,165,824
  *
  * 128 bytes holds an entity answer — 80 bytes of JSON framing and entity id,
- * `{"key":"","answer":"entity","entityKey":"<36>"},` — with a 48-byte name
- * key, or a usage answer — 30 bytes, `{"key":"","usage":"off_road"},` — with
- * a 98-byte unit number. Keys may reach `BULK_KEY_MAX` code points; a file
- * whose every row asks a key that long is past this cap and is answered 413,
- * as any body over its cap is. Like the declaration's, the body is read and
- * parsed before authentication, bounded by the per-IP in-flight and rate
- * quotas. Every other bulk route keeps `BODY_MAX_BYTES`.
+ * `{"key":"","answer":"entity","entityKey":"<36>"},` — with a 48-byte key; a
+ * product answer (at most 37 bytes, `{"key":"","answer":"marine_gas_oil"},`)
+ * or a usage answer (30, `{"key":"","usage":"off_road"},`) with a longer one.
+ * Keys may reach `BULK_KEY_MAX` (512) code points: a file whose every row asks
+ * keys far past 48 bytes in all three columns is past this cap and is answered
+ * 413, as any body over its cap is (an open question: answers held on the
+ * draft, sent incrementally). The bearer is verified before a byte of the body
+ * is read (`runtime-http.ts`), so only a signed-in caller makes the API read
+ * this much, bounded by the per-IP in-flight and rate quotas; the stored-file
+ * parse that follows takes the replica's one parse permit (`isBulkFileRead`).
+ * Every other bulk route keeps `BODY_MAX_BYTES`.
  */
-export const BULK_CHOICES_BODY_MAX_BYTES = 8 * 1024 * 1024;
+export const BULK_CHOICES_BODY_MAX_BYTES = 24 * 1024 * 1024;
 const BULK_CHOICES_ROUTE = /^\/api\/v1\/bulk-uploads\/[^/]+\/(?:values|preview|send)$/;
 
 /** Is this a bulk upload's values, preview or send POST — normalised as `routeGroup` normalises? */

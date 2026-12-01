@@ -23,7 +23,9 @@ import {
   BULK_SKIP_ANSWER,
   MOBILE_COMBUSTION_BULK_FUELS,
   MOBILE_COMBUSTION_BULK_USAGES,
+  type CursorPageParams,
 } from '@tonyai/shared-types';
+import { PageCursor, PageLimit } from '../../common/cursor-page-query.dto';
 import { ID_SHAPE_MESSAGE, UUID_SHAPE, lowercaseUuid } from '../../common/parse-uuid-param.pipe';
 import { BULK_KEY_MAX } from '../plan';
 
@@ -157,8 +159,16 @@ export class BulkReleaseDto {
   @IsOptional() @Transform(lowercaseUuid) @Matches(UUID_SHAPE, { message: ID_SHAPE_MESSAGE }) locationId?: string | null;
 }
 
-export class BulkRecentUploadsQueryDto {
+/**
+ * `GET /bulk-uploads?category=` — the recent list; with `open=true`, the
+ * caller's open uploads a keyset page at a time (`cursor`, `limit`; owner
+ * review 2, P2). `cursor` and `limit` without `open=true` are refused.
+ */
+export class BulkRecentUploadsQueryDto implements CursorPageParams {
   @IsString() @MinLength(1) @MaxLength(64) category!: string;
+  @IsOptional() @IsIn(['true']) open?: 'true';
+  @PageLimit() limit?: number;
+  @PageCursor() cursor?: string;
 }
 
 export class BulkMappingsQueryDto {

@@ -13,6 +13,7 @@ import { AuditService } from '../audit/audit.service';
 import { RecordChangedError } from '../activity-records/errors';
 import { CategoryNotGrantedError, grantedCategories } from '../activity-records/record-scope';
 import { PrismaService } from '../prisma/prisma.service';
+import { currentReader } from './current-reader';
 import { FUEL_ANSWERS, type UpdateBulkMappingDto } from './dto/bulk-upload.dto';
 import { loadRegister, type EntityRegister } from './entities';
 import { BulkMappingNotFoundError, bulkErrors } from './errors';
@@ -85,12 +86,14 @@ export class BulkMappingsService {
     this.assertMayTouch(scope, seen);
     this.correction(scope, seen, dto, register);
     const updated = await this.prisma.$transaction(async (tx) => {
-      // Judged again on the row as it stands, locked until the write commits
-      // (owner review of phase3, P2): another manager's correction since the
-      // read either committed first — and is judged here — or waits.
-      const mapping = await this.lockCurrent(tx, user, scope, seen);
-      this.assertMayTouch(scope, mapping);
-      const data = this.correction(scope, mapping, dto, register);
+      // Judged again — the caller's authority and the row — as they stand,
+      // each locked until the write commits (owner reviews of phase3, P2):
+      // an access change or another manager's correction since the read
+      // either committed first, and is judged here, or waits.
+      const current = await this.currentScope(tx, user);
+      const mapping = await this.lockCurrent(tx, user, current, seen);
+      this.assertMayTouch(current, mapping);
+      const data = this.correction(current, mapping, dto, register);
       await tx.bulkMapping.updateMany({
         where: { id: mapping.id, organisationId: mapping.organisationId },
         data: { ...data, updatedBy: user.id, updatedAt: new Date() },
@@ -112,13 +115,30 @@ export class BulkMappingsService {
     const seen = await this.find(this.prisma, user, scope, id);
     this.assertMayTouch(scope, seen);
     await this.prisma.$transaction(async (tx) => {
-      // As for a correction: judged and audited on the locked row.
-      const mapping = await this.lockCurrent(tx, user, scope, seen);
-      this.assertMayTouch(scope, mapping);
+      // As for a correction: judged on the caller and the row as they stand,
+      // and audited on the locked row.
+      const current = await this.currentScope(tx, user);
+      const mapping = await this.lockCurrent(tx, user, current, seen);
+      this.assertMayTouch(current, mapping);
       await tx.bulkMapping.deleteMany({ where: { id: mapping.id, organisationId: mapping.organisationId } });
       await this.audit.record(user, { action: 'delete', entity: 'bulk_mapping', entityId: mapping.id, diff: { before: auditView(mapping) } }, tx);
     });
     return { id: seen.id };
+  }
+
+  /**
+   * What the caller manages now (second owner review of phase3, P2): its
+   * profile locked `FOR SHARE` — an access change locks it `FOR NO KEY
+   * UPDATE` first (`findMember`), so one committed before this point is the
+   * one read here, and one after waits for this write — then its membership
+   * re-read as the guard builds it. A disabled or demoted account, or a
+   * central reporter whose grant was withdrawn, is refused 403; a grant
+   * narrowed meanwhile is judged on what is left of it. Taken before the
+   * choice's own lock, as every access-guarded write takes the profile first.
+   */
+  private async currentScope(tx: Prisma.TransactionClient, user: RequestUser): Promise<ManageScope> {
+    await tx.$queryRaw`SELECT 1 FROM profiles WHERE id = ${user.id}::uuid FOR SHARE`;
+    return manageScope(await currentReader(tx, user));
   }
 
   /**

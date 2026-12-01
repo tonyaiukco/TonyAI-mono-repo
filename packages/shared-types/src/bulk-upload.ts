@@ -5,6 +5,7 @@
  * in a CHECK; `fuel-vocabulary.spec.ts` compares the two list by list.
  */
 
+import type { CursorPage, CursorPageParams } from './bounded-access';
 import type { FuelBatchStatus, FuelUsage, ManualFuel } from './fuel';
 
 /**
@@ -187,6 +188,38 @@ export interface BulkRecentUploadDTO {
   stagedRows: number;
   packages: BulkRecentPackageDTO[];
 }
+
+/**
+ * `GET /bulk-uploads?category=` (owner review 2, P2): the latest
+ * `BULK_RECENT_UPLOADS_LIMIT` uploads and the first page
+ * (`BULK_OPEN_UPLOADS_FIRST_PAGE`) of the caller's own open uploads — its
+ * drafts and unfinished sends under its current membership — in one list,
+ * newest first (`createdAt` desc, then `id` desc), each once.
+ * `openNextCursor` continues the open uploads with `open=true` (below); null
+ * when the first page held them all.
+ */
+export interface BulkRecentUploadsDTO {
+  items: BulkRecentUploadDTO[];
+  openNextCursor: string | null;
+}
+
+/**
+ * `GET /bulk-uploads?category=&open=true[&cursor=][&limit=]`: the caller's own
+ * open uploads under its current membership, a keyset page at a time, newest
+ * first (`createdAt` desc, then `id` desc) — so an interrupted send is never
+ * out of reach of "Resume", however many newer drafts there are. `cursor` and
+ * `limit` are refused without `open=true`.
+ */
+export interface BulkOpenUploadsParams extends CursorPageParams {
+  category: string;
+  open: 'true';
+}
+export type BulkOpenUploadsPage = CursorPage<BulkRecentUploadDTO>;
+
+/** How many uploads the recent list carries, newest first, beside the caller's open ones. */
+export const BULK_RECENT_UPLOADS_LIMIT = 20;
+/** How many of the caller's open uploads the recent list carries before `openNextCursor`. */
+export const BULK_OPEN_UPLOADS_FIRST_PAGE = 50;
 
 /** Where a suggestion for a field's column comes from. */
 export type BulkColumnSuggestionSource = 'saved' | 'known_header';

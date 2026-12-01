@@ -187,7 +187,8 @@
     "discard": "Discard",
     "packageCount": "{count} × {status}",
     "noPackages": "None",
-    "staged": "{count} rows waiting"
+    "staged": "{count} rows waiting",
+    "loadMoreOpen": "Load more open uploads"
   },
   "packageStatus": {
     "draft": "Draft",

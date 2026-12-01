@@ -187,7 +187,8 @@
     "discard": "Sil",
     "packageCount": "{count} × {status}",
     "noPackages": "Yok",
-    "staged": "{count} satır bekliyor"
+    "staged": "{count} satır bekliyor",
+    "loadMoreOpen": "Daha fazla açık yükleme göster"
   },
   "packageStatus": {
     "draft": "Taslak",

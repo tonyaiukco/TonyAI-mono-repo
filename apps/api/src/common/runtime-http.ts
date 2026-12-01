@@ -3,6 +3,7 @@ import type { Response, NextFunction } from 'express';
 import { STATUS_CODES, type Server, type ServerResponse } from 'node:http';
 import { isIP } from 'node:net';
 import { toErrorBody } from './api-error';
+import { tokenVerifier } from '../auth/token-verifier';
 import {
   BULK_CHOICES_BODY_MAX_BYTES, CapacityError, CSP_REPORT_BODY_MAX_BYTES, CSP_REPORT_MEDIA_TYPES, CSP_REPORT_PER_IP_PER_MINUTE, INVENTORY_DECLARATION_BODY_MAX_BYTES, isBulkChoicesPost, isCspReportPost,
   isFuelUpload, isInventoryDeclarationPut, jsonBodyLimit, routeGroup, RuntimeLimits,
@@ -36,7 +37,14 @@ export const setSecurityHeaders = (res: Response): void => {
   if (process.env.NODE_ENV === 'production') res.setHeader('Strict-Transport-Security', 'max-age=31536000');
 };
 
-export const configureRuntimeHttp = (app: NestExpressApplication, limits: RuntimeLimits): void => {
+/** Verifies a bearer token; throws when it is not one this API accepts. */
+export type BearerCheck = (token: string) => Promise<unknown>;
+
+export const configureRuntimeHttp = (
+  app: NestExpressApplication,
+  limits: RuntimeLimits,
+  verifyBearer: BearerCheck = (token) => tokenVerifier.verify(token),
+): void => {
   const c = limits.config;
   // Express validates the CIDR list when compiling trust; malformed CIDRs fail boot.
   app.set('trust proxy', c.proxyMode === 'cidr' ? c.trustedProxies : c.proxyMode === 'azure' ? 1 : false);
@@ -138,6 +146,29 @@ export const configureRuntimeHttp = (app: NestExpressApplication, limits: Runtim
   // the global parser then finds that body read and passes it by.
   // The CSP report receiver reads its body as text, at its own cap, and parses
   // it itself: a malformed report must still answer 204, never a parser's 400.
+  // The bulk choice routes read up to `BULK_CHOICES_BODY_MAX_BYTES`, far past
+  // the global cap, and a body is parsed before the guard runs: so their
+  // bearer token is verified BEFORE a byte of the body is read (owner
+  // decision 2026-12-01, option B). An anonymous or forged caller is refused
+  // 401 and never makes the API buffer or parse that body; the guard verifies the
+  // token again and resolves the person as on every route.
+  app.use((req: LimitedRequest, res: Response, next: NextFunction) => {
+    if (!isBulkChoicesPost(req.method, req.path)) return next();
+    const header = req.headers.authorization;
+    if (typeof header !== 'string' || !header.startsWith('Bearer ')) return refuse(res, 401, 'Missing bearer token');
+    // Hold the body while the token is checked: the admission counter's
+    // 'data' listener would otherwise let it flow past the parser. Express
+    // runs the body parser synchronously within `next()`, so its listeners
+    // are in place before the stream is resumed.
+    req.pause();
+    verifyBearer(header.slice('Bearer '.length)).then(
+      () => {
+        next();
+        req.resume();
+      },
+      () => refuse(res, 401, 'Invalid bearer token'),
+    );
+  });
   app.useBodyParser('text', {
     limit: CSP_REPORT_BODY_MAX_BYTES,
     inflate: false,

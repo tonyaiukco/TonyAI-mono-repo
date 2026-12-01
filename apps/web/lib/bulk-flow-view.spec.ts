@@ -40,6 +40,7 @@ import {
   packageStatusCounts,
   recentUploadActions,
   recentUploadsInOrder,
+  withOpenUploadsPage,
   sendBulkUpload,
   sheetChoice,
   stepReachable,
@@ -703,6 +704,19 @@ describe('spec "Recent uploads are listed under the box"', () => {
     // The rest keep the API's order (newest first).
     expect(shown.slice(2).map((u) => u.id)).toEqual(['C-0', 'U-other', ...sent.slice(1).map((u) => u.id)]);
     expect(recentUploadsInOrder([])).toEqual([]);
+  });
+
+  it('"Load more open uploads": a further page of the caller\'s open uploads joins the list, each once, open work first', () => {
+    const shown = recentUploadsInOrder([
+      { ...recent('draft', true), id: 'D-1' },
+      { ...recent('completed', false), id: 'C-1' },
+      { ...recent('unfinished', true), id: 'U-1' },
+    ]);
+    // The next page repeats the boundary's upload and carries older open work.
+    const page = [{ ...recent('unfinished', true), id: 'U-1' }, { ...recent('draft', true), id: 'D-2' }, { ...recent('unfinished', true), id: 'U-2' }];
+    const merged = withOpenUploadsPage(shown, page);
+    expect(merged.map((u) => u.id)).toEqual(['D-1', 'U-1', 'D-2', 'U-2', 'C-1']);
+    expect(withOpenUploadsPage(merged, [])).toEqual(merged);
   });
 
   it('the statuses read in both languages', () => {

@@ -19,7 +19,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { api } from "@/lib/api";
-import { packageStatusCounts, recentUploadActions, recentUploadsInOrder } from "@/lib/bulk-flow-view";
+import { packageStatusCounts, recentUploadActions, recentUploadsInOrder, withOpenUploadsPage } from "@/lib/bulk-flow-view";
+import { isStaleCursor } from "@/lib/cursor-pages";
 import { useErrorToast, useStableErrorToast } from "@/lib/i18n/hooks";
 import { formatNumber } from "@/lib/i18n/number";
 import { LOCALE_FORMAT_TAGS, type BulkRecentUploadDTO, type Locale } from "@/lib/types";
@@ -37,7 +38,8 @@ const STATUS_STYLE: Record<BulkRecentUploadDTO["status"], string> = {
  * unfinished ones first, then newest first, as many as the API answers
  * (`recentUploadsInOrder`), each with its
  * file, date, uploader, packages and status. Its uploader continues or
- * discards a draft and resumes an unfinished send.
+ * discards a draft and resumes an unfinished send. The caller's open uploads
+ * beyond the first page come with "Load more open uploads", page by page.
  */
 export function RecentUploads({
   category,
@@ -60,10 +62,15 @@ export function RecentUploads({
   const [uploads, setUploads] = useState<BulkRecentUploadDTO[] | null>(null);
   const [discarding, setDiscarding] = useState<BulkRecentUploadDTO | null>(null);
   const [busy, setBusy] = useState(false);
+  // Where the caller's open uploads continue: the list's `openNextCursor`, then each page's `nextCursor`.
+  const [openCursor, setOpenCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      setUploads(recentUploadsInOrder(await api.listBulkUploads(category)));
+      const answer = await api.listBulkUploads(category);
+      setUploads(recentUploadsInOrder(answer.items));
+      setOpenCursor(answer.openNextCursor);
     } catch (error) {
       loadError(error);
       setUploads((prev) => prev ?? []);
@@ -73,6 +80,22 @@ export function RecentUploads({
   useEffect(() => {
     void load();
   }, [load, refreshKey]);
+
+  async function loadMoreOpen() {
+    if (!openCursor) return;
+    setLoadingMore(true);
+    try {
+      const page = await api.listOpenBulkUploads(category, openCursor);
+      setUploads((shown) => withOpenUploadsPage(shown ?? [], page.items));
+      setOpenCursor(page.nextCursor);
+    } catch (error) {
+      showError(error);
+      // A cursor the API no longer accepts: start the list again.
+      if (isStaleCursor(error)) void load();
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   async function download(id: string) {
     try {
@@ -187,6 +210,13 @@ export function RecentUploads({
             })}
           </TableBody>
         </Table>
+      )}
+      {uploads !== null && openCursor && (
+        <div className="flex justify-center">
+          <Button type="button" size="sm" variant="outline" onClick={() => void loadMoreOpen()} disabled={loadingMore} data-testid="bulk-recent-load-more-open">
+            {t("recent.loadMoreOpen")}
+          </Button>
+        </div>
       )}
 
       <AlertDialog open={discarding !== null} onOpenChange={(open) => !open && setDiscarding(null)}>

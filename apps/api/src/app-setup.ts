@@ -6,7 +6,7 @@ import { LoggingInterceptor } from './observability/logging.interceptor';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { RuntimeLimits } from './common/runtime-limits';
 import type { Response } from 'express';
-import { configureRuntimeHttp, setSecurityHeaders } from './common/runtime-http';
+import { configureRuntimeHttp, setSecurityHeaders, type BearerCheck } from './common/runtime-http';
 
 /**
  * Everything that decides what a request and its error look like: the
@@ -17,7 +17,7 @@ import { configureRuntimeHttp, setSecurityHeaders } from './common/runtime-http'
 export function configureApp(
   app: INestApplication,
   logger: JsonLogger,
-  options: { requestLogging?: boolean; runtimeLimits?: RuntimeLimits } = {},
+  options: { requestLogging?: boolean; runtimeLimits?: RuntimeLimits; verifyBearer?: BearerCheck } = {},
 ): void {
   // Before CORS, which ends a preflight itself: every answer carries them.
   app.use((_req: unknown, res: Response, next: () => void) => {
@@ -29,7 +29,7 @@ export function configureApp(
     credentials: true,
     exposedHeaders: ['Content-Disposition', 'x-request-id', 'Retry-After'],
   });
-  configureRuntimeHttp(app as NestExpressApplication, options.runtimeLimits ?? new RuntimeLimits());
+  configureRuntimeHttp(app as NestExpressApplication, options.runtimeLimits ?? new RuntimeLimits(), options.verifyBearer);
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(new CodedValidationPipe(GLOBAL_VALIDATION_OPTIONS));
   if (options.requestLogging ?? true) app.useGlobalInterceptors(new LoggingInterceptor(logger));

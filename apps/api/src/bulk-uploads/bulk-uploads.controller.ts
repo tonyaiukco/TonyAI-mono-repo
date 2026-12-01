@@ -1,11 +1,12 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type {
   BulkColumnsDTO,
   BulkMappingDTO,
+  BulkOpenUploadsPage,
   BulkPackagesResultDTO,
   BulkPreviewDTO,
-  BulkRecentUploadDTO,
+  BulkRecentUploadsDTO,
   BulkReleaseResultDTO,
   BulkSendResultDTO,
   BulkUploadDTO,
@@ -20,7 +21,8 @@ import { RuntimeUploadWorkInterceptor } from '../common/runtime-request';
 import { BulkMappingsService } from './bulk-mappings.service';
 import { BulkUploadsService } from './bulk-uploads.service';
 import { BulkPackageFormationService } from './package-formation.service';
-import { listRecentUploads } from './recent-uploads';
+import { listOpenUploads, listRecentUploads } from './recent-uploads';
+import { errorBody } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   BulkChoicesDto,
@@ -48,9 +50,23 @@ export class BulkUploadsController {
     private readonly prisma: PrismaService,
   ) {}
 
-  /** "Son yüklemeler": the caller's uploads of a category (every upload for `import_batch.read_all`), newest first. */
+  /**
+   * "Son yüklemeler": the caller's uploads of a category (every upload for
+   * `import_batch.read_all`), newest first, with the first page of its open
+   * uploads (`BulkRecentUploadsDTO`); with `open=true`, its open uploads a
+   * page at a time (`BulkOpenUploadsPage`; owner review 2, P2).
+   */
   @Get()
-  recent(@CurrentUser() user: RequestUser, @Query() query: BulkRecentUploadsQueryDto): Promise<BulkRecentUploadDTO[]> {
+  async recent(
+    @CurrentUser() user: RequestUser,
+    @Query() query: BulkRecentUploadsQueryDto,
+  ): Promise<BulkRecentUploadsDTO | BulkOpenUploadsPage> {
+    if (query.open === 'true') {
+      return listOpenUploads(this.prisma, user, query.category, { limit: query.limit, cursor: query.cursor });
+    }
+    if (query.limit !== undefined || query.cursor !== undefined) {
+      throw new BadRequestException(errorBody('validation_failed', ['cursor and limit page the open uploads: add open=true']));
+    }
     return listRecentUploads(this.prisma, user, query.category);
   }
 

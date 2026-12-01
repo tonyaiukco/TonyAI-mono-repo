@@ -59,15 +59,18 @@ import {
 import {
   grantRowsOf,
   accessSummary,
-  addCompanyRole,
   appendPage,
-  assignableCompanies,
+  assignableHere,
   companyRoleLines,
   companyRolesPayload,
   editableRoles,
   initialCompanyRoles,
   invitableRoles,
   invitationNote,
+  mayEditGrantsHere,
+  readerViewedCompanyId,
+  companiesToAdd,
+  addCompanyToDraft,
   removeCompanyRole,
   replaceUser,
   roleChangeFollowUp,
@@ -136,10 +139,13 @@ export default function UsersPage() {
   const usersErrorToast = useUsersErrorToast();
   const tCategory = useTranslations("categories");
   const categoryList = useMemo(() => new Intl.ListFormat(locale, { style: "short", type: "conjunction" }), [locale]);
-  const assignable = useMemo(() => assignableCompanies(user, subsidiaries), [user, subsidiaries]);
+  // With one company selected, that company alone (second owner review).
+  const assignable = useMemo(() => assignableHere(user, subsidiaries), [user, subsidiaries]);
   const inviteRoles = invitableRoles(user);
   const knownIds = useMemo(() => new Set(users.map((u) => u.id)), [users]);
   const mayAssignReporter = can(user?.role, "central_reporter.grant");
+  // With one company selected a grant is read-only: it spans companies (owner decision 2026-12-01).
+  const grantsEditableHere = mayEditGrantsHere(user);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -228,7 +234,12 @@ export default function UsersPage() {
               </p>
             </div>
             <div className="flex gap-2">
-              {!forbidden && mayAssignReporter && (
+              {!forbidden && mayAssignReporter && !grantsEditableHere && (
+                <p className="self-center text-xs text-muted-foreground" data-testid="central-reporter-root-only">
+                  {t("grantRootOnly")}
+                </p>
+              )}
+              {!forbidden && grantsEditableHere && (
                 <Button
                   variant="outline"
                   onClick={() => {
@@ -525,11 +536,12 @@ export default function UsersPage() {
         names={subsidiaryNames}
         onClose={() => setAccessTarget(null)}
         onSave={(target, draft) =>
-          act(target, () => api.replaceUserAccess(target.id, { access: companyRolesPayload(draft) }), (updated) => {
+          act(target, () => api.replaceUserAccess(target.id, { access: companyRolesPayload(draft, readerViewedCompanyId(user)) }), (updated) => {
             setAccessTarget(null);
             toast.success(t("accessSaved"));
-            // The last grant this super_admin could see is gone: the API, not
-            // the row, says whether the account is still listed.
+            // The last grant this super_admin could see is gone, or the person
+            // holds no role in the viewed company any more: the API, not the
+            // row, says whether the account is still listed.
             if (reloadAfterAccessSave(user, target, updated)) void load();
           })
         }
@@ -657,7 +669,9 @@ function AccessDialog({
 }) {
   const t = useTranslations("users");
   const tCategory = useTranslations("categories");
-  const initial = useMemo(() => (target ? initialCompanyRoles(target) : []), [target]);
+  // With one company selected the editor shows, offers and saves that company alone (second owner review).
+  const viewedId = readerViewedCompanyId(reader);
+  const initial = useMemo(() => (target ? initialCompanyRoles(target, viewedId) : []), [target, viewedId]);
   const heldRoles = useMemo(() => new Map(initial.map((g) => [g.subsidiaryId, g.role])), [initial]);
   const grantRows = useMemo(() => (target ? grantRowsOf(target) : []), [target]);
   const readable = target ? rolesReadable(target) : true;
@@ -670,7 +684,7 @@ function AccessDialog({
   }, [initial]);
 
   const newRoles = editableRoles(reader, null);
-  const addable = assignable.filter((s) => !draft.some((g) => g.subsidiaryId === s.id));
+  const addable = companiesToAdd(reader, assignable, draft);
   const nameOf = (id: string) => names.get(id) ?? "—";
   return (
     <Dialog open={target !== null} onOpenChange={(open) => !open && onClose()}>
@@ -765,9 +779,8 @@ function AccessDialog({
                   className="gap-1"
                   disabled={!adding}
                   onClick={() => {
-                    // A new company starts as a standard user's, with nothing ticked.
-                    const role = newRoles.includes("standard_user") ? "standard_user" : newRoles[0]!;
-                    setDraft((d) => addCompanyRole(d, adding, role));
+                    // A company held when the editor opened comes back as held; a new one starts as a standard user's, with nothing ticked.
+                    setDraft((d) => addCompanyToDraft(d, initial, adding, newRoles));
                     setAdding("");
                   }}
                 >

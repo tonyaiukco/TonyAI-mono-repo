@@ -179,6 +179,7 @@
     "assignedNone": "Henüz atanmış bir merkezi raportör yok."
   },
   "assignCentralReporter": "Merkezi raportör ata",
+  "grantRootOnly": "Merkezi raportör atamak veya değiştirmek için bütün kuruluşu seçin.",
   "added": "{email} {role} olarak eklendi. Davet gönderilmedi: mevcut hesabıyla giriş yapar.",
   "roleUnknown": "Rol belirtilmemiş",
   "inviteConflict": {

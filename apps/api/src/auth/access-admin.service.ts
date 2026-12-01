@@ -228,8 +228,9 @@ export class AccessAdminService {
    * super_admin's row there. Rows outside the actor's scope, and a central
    * reporter grant's rows, are neither read back nor touched, so the person's
    * roles in other companies stay as they are. A masterkey with a company
-   * selected is shown that company's rows alone, so it withdraws only there:
-   * a row of another company is changed when the body names it, else kept.
+   * selected is shown that company's rows alone, so it writes only there: a
+   * row of another company is kept, and a body naming another company is
+   * refused 404 `subsidiary_not_found`, nothing written.
    * Each row added, withdrawn or changed is audited on its own with the role
    * (and categories) before and after; nothing changed writes nothing.
    */
@@ -259,11 +260,15 @@ export class AccessAdminService {
       const fallback: CompanyRole = admin.scope === null && isCompanyRole(target.role) ? target.role : 'standard_user';
       const wanted = normaliseAccess(access, (id) => heldRoleOf.get(id), fallback);
       // A masterkey with a company selected is shown that company's rows alone
-      // (owner review of phase3, P2), so a row of another company the body
-      // does not name is one it was not shown: kept, never withdrawn.
+      // (owner review of phase3, P2), so it writes that company alone: a row
+      // of another company is one it was not shown — kept, never withdrawn —
+      // and a body naming another company, held or new, is refused as one
+      // outside the view before anything is read back or written (second
+      // owner review of phase3, P2: an editor opened in B could otherwise
+      // overwrite the role held in A it never showed).
       const view = admin.scope === null ? (actor.viewSubsidiaryId ?? null) : null;
-      const named = new Set(wanted.map((g) => g.subsidiaryId));
-      const held = view === null ? inScopeRows : inScopeRows.filter((g) => g.subsidiaryId === view || named.has(g.subsidiaryId));
+      if (view !== null && wanted.some((g) => g.subsidiaryId !== view)) throw new ResourceNotFoundError('subsidiary_not_found');
+      const held = view === null ? inScopeRows : inScopeRows.filter((g) => g.subsidiaryId === view);
       const heldById = new Map(held.map((g) => [g.subsidiaryId, { role: g.role as CompanyRole, categories: sortedCategories(g.categories) }]));
       // A scoped actor asking nothing of an account it does not administer
       // (no row inside its companies) learns nothing about it either: answered

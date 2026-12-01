@@ -158,7 +158,8 @@ const row = (company: string | null, plate: string | null, product: string | nul
 });
 
 async function recent(user: RequestUser): Promise<any[]> {
-  return ok(await http.call(user.id, 'GET', `/bulk-uploads?${MC_QUERY}`));
+  // The recent list and the first page of the caller's open uploads (owner review 2, P2).
+  return (ok(await http.call(user.id, 'GET', `/bulk-uploads?${MC_QUERY}`)) as { items: any[] }).items;
 }
 
 async function bulkRows(uploadId: string) {
@@ -664,7 +665,7 @@ describe("the upload's membership (security review 11.3, F2)", () => {
 
     // Under its company role in T: not listed, and every step that works on it refused.
     const listed = async (membership: string) =>
-      (ok(await http.call(person.id, 'GET', `/bulk-uploads?${MC_QUERY}`, undefined, membership)) as any[]).map((u) => u.id);
+      (ok(await http.call(person.id, 'GET', `/bulk-uploads?${MC_QUERY}`, undefined, membership)) as { items: { id: string }[] }).items.map((u) => u.id);
     expect(await listed(T)).toEqual([]);
     expect(await listed(REPORTER_KEY)).toEqual([upload.id]);
     for (const [method, path, body] of [

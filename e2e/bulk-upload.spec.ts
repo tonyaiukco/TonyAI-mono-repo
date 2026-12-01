@@ -150,7 +150,7 @@ async function recentUpload(request: APIRequestContext, fileName: string) {
     headers: bearer(await getAccessToken(request, ADMIN_EMAIL)),
   });
   expect(res.status(), await res.text()).toBe(200);
-  const upload = ((await res.json()) as Array<{ id: string; fileName: string; status: string; packages: Array<{ fuelBatchId: string; subsidiaryId: string; status: string }> }>).find(
+  const upload = ((await res.json()) as { items: Array<{ id: string; fileName: string; status: string; packages: Array<{ fuelBatchId: string; subsidiaryId: string; status: string }> }> }).items.find(
     (u) => u.fileName === fileName,
   );
   expect(upload, fileName).toBeDefined();

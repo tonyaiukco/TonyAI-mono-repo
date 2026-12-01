@@ -3,7 +3,8 @@ import { LIMIT_DEFAULTS, configurePool, readRuntimeConfig } from './runtime-conf
 import {
   BULK_CHOICES_BODY_MAX_BYTES, CapacityError, INVENTORY_DECLARATION_BODY_MAX_BYTES, jsonBodyLimit, routeGroup, RuntimeLimits,
 } from './runtime-limits';
-import { BULK_FILE_MAX_ROWS, REPORTING_CONTEXT_API_PATHS } from '@tonyai/shared-types';
+import { BULK_FILE_MAX_ROWS, MOBILE_COMBUSTION_BULK_USAGES, REPORTING_CONTEXT_API_PATHS } from '@tonyai/shared-types';
+import { FUEL_ANSWERS } from '../bulk-uploads/dto/bulk-upload.dto';
 import { WorkDeadline } from './work-deadline';
 
 afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
@@ -138,14 +139,20 @@ describe('bounded admission', () => {
       expect(jsonBodyLimit(method, path, 100)).toBe(100);
     }
   });
-  it("caps a bulk upload's values, preview and send at their own 8 MiB, sized from the file's row limit (owner review P2)", () => {
-    // The arithmetic beside the constant: 60,000 answers × 128 bytes + 64 KiB.
-    expect(BULK_FILE_MAX_ROWS * 128 + 65_536).toBeLessThanOrEqual(BULK_CHOICES_BODY_MAX_BYTES);
-    expect(BULK_CHOICES_BODY_MAX_BYTES).toBe(8_388_608);
-    // The framing the arithmetic counts, as JSON writes it.
+  it("caps a bulk upload's values, preview and send at their own 24 MiB, sized from three kinds of answers at the file's row limit (owner review 2, P2)", () => {
+    // The arithmetic beside the constant: 3 kinds × 60,000 answers × 128 bytes + 64 KiB.
+    expect(3 * BULK_FILE_MAX_ROWS * 128 + 65_536).toBe(23_105_536);
+    expect(3 * BULK_FILE_MAX_ROWS * 128 + 65_536).toBeLessThanOrEqual(BULK_CHOICES_BODY_MAX_BYTES);
+    expect(BULK_CHOICES_BODY_MAX_BYTES).toBe(25_165_824);
+    // The framing the arithmetic counts, as JSON writes it: each leaves a key of 48 bytes or more.
     const entity = JSON.stringify({ key: '', answer: 'entity', entityKey: '0b1d0000-0000-4000-8000-000000000001' });
     expect(Buffer.byteLength(`${entity},`)).toBe(80);
-    expect(Buffer.byteLength(`${JSON.stringify({ key: '', usage: 'off_road' })},`)).toBe(30);
+    for (const answer of FUEL_ANSWERS) {
+      expect(Buffer.byteLength(`${JSON.stringify({ key: '', answer })},`)).toBeLessThanOrEqual(80);
+    }
+    for (const usage of MOBILE_COMBUSTION_BULK_USAGES) {
+      expect(Buffer.byteLength(`${JSON.stringify({ key: '', usage })},`)).toBeLessThanOrEqual(80);
+    }
     const id = '0b1d0000-0000-4000-8000-000000000001';
     for (const step of ['values', 'preview', 'send']) {
       for (const path of [`/api/v1/bulk-uploads/${id}/${step}`, `/API/V1/BULK-UPLOADS/${id}/${step.toUpperCase()}/`, `/api/v1/bulk-uploads/${id}/${step}?x=1`]) {

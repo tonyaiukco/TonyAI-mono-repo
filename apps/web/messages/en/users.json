@@ -179,6 +179,7 @@
     "assignedNone": "No central reporter is assigned yet."
   },
   "assignCentralReporter": "Assign central reporter",
+  "grantRootOnly": "Select the whole organisation to assign or change central reporters.",
   "added": "{email} was added as {role}. No invitation was sent: they sign in with their existing account.",
   "roleUnknown": "Role not stated",
   "inviteConflict": {
