@@ -41,6 +41,12 @@ import {
   recentUploadActions,
   recentUploadsInOrder,
   withOpenUploadsPage,
+  INITIAL_RECENT_UPLOADS,
+  recentUploadsRefreshStarted,
+  withOpenUploadsAnswer,
+  withRecentUploadsAnswer,
+  withRecentUploadsFailure,
+  type RecentUploadsList,
   sendBulkUpload,
   sheetChoice,
   stepReachable,
@@ -717,6 +723,82 @@ describe('spec "Recent uploads are listed under the box"', () => {
     const merged = withOpenUploadsPage(shown, page);
     expect(merged.map((u) => u.id)).toEqual(['D-1', 'U-1', 'D-2', 'U-2', 'C-1']);
     expect(withOpenUploadsPage(merged, [])).toEqual(merged);
+  });
+
+  describe('the list\'s version (owner review 3, P2): an answer for an older list changes nothing', () => {
+    const open = (id: string) => ({ ...recent('draft', true), id });
+    const ids = (list: RecentUploadsList<BulkRecentUploadDTO>) => list.uploads?.map((u) => u.id) ?? null;
+    // Pages 1 and 2 of the caller's open uploads are shown; page 3 continues at C2.
+    const shownTwoPages = (): RecentUploadsList<BulkRecentUploadDTO> => {
+      let list: RecentUploadsList<BulkRecentUploadDTO> = recentUploadsRefreshStarted(INITIAL_RECENT_UPLOADS);
+      list = withRecentUploadsAnswer(list, list.version, { items: [open('D1'), open('D2')], openNextCursor: 'C1' });
+      list = withOpenUploadsAnswer(list, list.version, { items: [open('D3'), open('D4')], nextCursor: 'C2' });
+      return list;
+    };
+
+    it('pages load in order while nothing else happens', () => {
+      const list = shownTwoPages();
+      expect(ids(list)).toEqual(['D1', 'D2', 'D3', 'D4']);
+      expect(list.openCursor).toBe('C2');
+      const next = withOpenUploadsAnswer(list, list.version, { items: [open('D5')], nextCursor: null });
+      expect(ids(next)).toEqual(['D1', 'D2', 'D3', 'D4', 'D5']);
+      expect(next.openCursor).toBeNull();
+    });
+
+    it('page 3 answered after a discard\'s refresh is dropped: page 2\'s open work stays reachable', () => {
+      let list = shownTwoPages();
+      const page3 = list.version; // "Load more" asked for page 3
+      list = recentUploadsRefreshStarted(list); // D2 discarded: the first page again
+      const refresh = list.version;
+      list = withRecentUploadsAnswer(list, refresh, { items: [open('D1'), open('D3')], openNextCursor: 'C1b' });
+      list = withOpenUploadsAnswer(list, page3, { items: [open('D5'), open('D6')], nextCursor: null });
+      expect(ids(list)).toEqual(['D1', 'D3']);
+      expect(list.openCursor).toBe('C1b');
+    });
+
+    it('page 3 answered while the refresh is still running is dropped too', () => {
+      let list = shownTwoPages();
+      const page3 = list.version;
+      list = recentUploadsRefreshStarted(list);
+      const refresh = list.version;
+      list = withOpenUploadsAnswer(list, page3, { items: [open('D5')], nextCursor: null });
+      expect(ids(list)).toEqual(['D1', 'D2', 'D3', 'D4']);
+      expect(list.openCursor).toBe('C2');
+      list = withRecentUploadsAnswer(list, refresh, { items: [open('D1'), open('D3')], openNextCursor: 'C1b' });
+      expect(ids(list)).toEqual(['D1', 'D3']);
+      expect(list.openCursor).toBe('C1b');
+    });
+
+    it('a page asked with the old list\'s cursor while the refresh ran is dropped once the refresh lands', () => {
+      let list = recentUploadsRefreshStarted(shownTwoPages());
+      const refresh = list.version;
+      const page3 = list.version; // asked with C2, the old list's cursor
+      list = withRecentUploadsAnswer(list, refresh, { items: [open('D1'), open('D3')], openNextCursor: 'C1b' });
+      list = withOpenUploadsAnswer(list, page3, { items: [open('D5')], nextCursor: null });
+      expect(ids(list)).toEqual(['D1', 'D3']);
+      expect(list.openCursor).toBe('C1b');
+    });
+
+    it('of two refreshes, only the newer one\'s answer lands, whatever the order', () => {
+      let list = shownTwoPages();
+      list = recentUploadsRefreshStarted(list);
+      const older = list.version;
+      list = recentUploadsRefreshStarted(list);
+      const newer = list.version;
+      list = withRecentUploadsAnswer(list, newer, { items: [open('N1')], openNextCursor: null });
+      list = withRecentUploadsAnswer(list, older, { items: [open('O1')], openNextCursor: 'C-old' });
+      expect(ids(list)).toEqual(['N1']);
+      expect(list.openCursor).toBeNull();
+      // An older refresh's failure does not touch it either.
+      expect(withRecentUploadsFailure(list, older)).toBe(list);
+    });
+
+    it('a failed first load shows an empty list, never the skeleton forever; a failed refresh keeps what is shown', () => {
+      const first = recentUploadsRefreshStarted(INITIAL_RECENT_UPLOADS);
+      expect(withRecentUploadsFailure(first, first.version).uploads).toEqual([]);
+      const shown = recentUploadsRefreshStarted(shownTwoPages());
+      expect(ids(withRecentUploadsFailure(shown, shown.version))).toEqual(['D1', 'D2', 'D3', 'D4']);
+    });
   });
 
   it('the statuses read in both languages', () => {

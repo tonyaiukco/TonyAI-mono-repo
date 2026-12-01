@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
 import { Download, Play, RotateCw, Trash2 } from "lucide-react";
@@ -19,7 +19,17 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { api } from "@/lib/api";
-import { packageStatusCounts, recentUploadActions, recentUploadsInOrder, withOpenUploadsPage } from "@/lib/bulk-flow-view";
+import {
+  INITIAL_RECENT_UPLOADS,
+  isCurrentRecentUploads,
+  packageStatusCounts,
+  recentUploadActions,
+  recentUploadsRefreshStarted,
+  withOpenUploadsAnswer,
+  withRecentUploadsAnswer,
+  withRecentUploadsFailure,
+  type RecentUploadsList,
+} from "@/lib/bulk-flow-view";
 import { isStaleCursor } from "@/lib/cursor-pages";
 import { useErrorToast, useStableErrorToast } from "@/lib/i18n/hooks";
 import { formatNumber } from "@/lib/i18n/number";
@@ -39,7 +49,8 @@ const STATUS_STYLE: Record<BulkRecentUploadDTO["status"], string> = {
  * (`recentUploadsInOrder`), each with its
  * file, date, uploader, packages and status. Its uploader continues or
  * discards a draft and resumes an unfinished send. The caller's open uploads
- * beyond the first page come with "Load more open uploads", page by page.
+ * beyond the first page come with "Load more open uploads", page by page;
+ * an answer for an older version of the list is dropped (`RecentUploadsList`).
  */
 export function RecentUploads({
   category,
@@ -59,36 +70,46 @@ export function RecentUploads({
   const locale = useLocale() as Locale;
   const showError = useErrorToast();
   const loadError = useStableErrorToast();
-  const [uploads, setUploads] = useState<BulkRecentUploadDTO[] | null>(null);
+  // The list, its open-uploads cursor and its version (owner review 3, P2).
+  // The ref is what a request started under and lands on; the state renders it.
+  const listRef = useRef<RecentUploadsList<BulkRecentUploadDTO>>(INITIAL_RECENT_UPLOADS);
+  const [list, setList] = useState<RecentUploadsList<BulkRecentUploadDTO>>(INITIAL_RECENT_UPLOADS);
+  const commit = useCallback((next: RecentUploadsList<BulkRecentUploadDTO>) => {
+    listRef.current = next;
+    setList(next);
+  }, []);
+  const { uploads, openCursor } = list;
   const [discarding, setDiscarding] = useState<BulkRecentUploadDTO | null>(null);
   const [busy, setBusy] = useState(false);
-  // Where the caller's open uploads continue: the list's `openNextCursor`, then each page's `nextCursor`.
-  const [openCursor, setOpenCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
 
   const load = useCallback(async () => {
+    const started = recentUploadsRefreshStarted(listRef.current);
+    commit(started);
     try {
       const answer = await api.listBulkUploads(category);
-      setUploads(recentUploadsInOrder(answer.items));
-      setOpenCursor(answer.openNextCursor);
+      commit(withRecentUploadsAnswer(listRef.current, started.version, answer));
     } catch (error) {
+      if (!isCurrentRecentUploads(listRef.current, started.version)) return;
       loadError(error);
-      setUploads((prev) => prev ?? []);
+      commit(withRecentUploadsFailure(listRef.current, started.version));
     }
-  }, [category, loadError]);
+  }, [category, commit, loadError]);
 
   useEffect(() => {
     void load();
   }, [load, refreshKey]);
 
   async function loadMoreOpen() {
-    if (!openCursor) return;
+    const { openCursor: cursor, version } = listRef.current;
+    if (!cursor) return;
     setLoadingMore(true);
     try {
-      const page = await api.listOpenBulkUploads(category, openCursor);
-      setUploads((shown) => withOpenUploadsPage(shown ?? [], page.items));
-      setOpenCursor(page.nextCursor);
+      const page = await api.listOpenBulkUploads(category, cursor);
+      commit(withOpenUploadsAnswer(listRef.current, version, page));
     } catch (error) {
+      // A page asked for an older list: that list is gone, and so is its failure.
+      if (!isCurrentRecentUploads(listRef.current, version)) return;
       showError(error);
       // A cursor the API no longer accepts: start the list again.
       if (isStaleCursor(error)) void load();

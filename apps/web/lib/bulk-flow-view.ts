@@ -802,3 +802,58 @@ export function withOpenUploadsPage<U extends Pick<BulkRecentUploadDTO, "id" | "
 ): U[] {
   return recentUploadsInOrder([...shown, ...page]);
 }
+
+/**
+ * "Son yüklemeler" as the screen holds it (owner review 3, P2): the uploads
+ * shown (null until the first answer), where the caller's open uploads
+ * continue, and the list's version. Every request records the version it
+ * started under; an answer for an older version changes nothing. A refresh
+ * (the first page again: on load, after a discard, after a stale cursor)
+ * moves the version when it starts and again when its answer lands, so
+ * neither a "Load more open uploads" page asked before the refresh nor one
+ * asked with the old list's cursor while it ran is appended to the new list
+ * or moves its cursor.
+ */
+export interface RecentUploadsList<U> {
+  version: number;
+  uploads: U[] | null;
+  openCursor: string | null;
+}
+
+export const INITIAL_RECENT_UPLOADS: RecentUploadsList<never> = { version: 0, uploads: null, openCursor: null };
+
+/** Whether an answer for a request started under `startedUnder` still belongs to the list. */
+export function isCurrentRecentUploads(list: Pick<RecentUploadsList<unknown>, "version">, startedUnder: number): boolean {
+  return list.version === startedUnder;
+}
+
+/** A refresh starts: what is shown stays until its answer, but no earlier request may land. */
+export function recentUploadsRefreshStarted<U>(list: RecentUploadsList<U>): RecentUploadsList<U> {
+  return { ...list, version: list.version + 1 };
+}
+
+/** The first page's answer: the list starts again from it, unless a newer request has started since. */
+export function withRecentUploadsAnswer<U extends Pick<BulkRecentUploadDTO, "id" | "status" | "mine">>(
+  list: RecentUploadsList<U>,
+  startedUnder: number,
+  answer: { items: readonly U[]; openNextCursor: string | null },
+): RecentUploadsList<U> {
+  if (!isCurrentRecentUploads(list, startedUnder)) return list;
+  return { version: list.version + 1, uploads: recentUploadsInOrder(answer.items), openCursor: answer.openNextCursor };
+}
+
+/** A refresh that failed: an empty list rather than the skeleton forever, if nothing was shown. */
+export function withRecentUploadsFailure<U>(list: RecentUploadsList<U>, startedUnder: number): RecentUploadsList<U> {
+  if (!isCurrentRecentUploads(list, startedUnder)) return list;
+  return { ...list, uploads: list.uploads ?? [] };
+}
+
+/** A "Load more open uploads" page: joined and the cursor moved, only for the list it was asked for. */
+export function withOpenUploadsAnswer<U extends Pick<BulkRecentUploadDTO, "id" | "status" | "mine">>(
+  list: RecentUploadsList<U>,
+  startedUnder: number,
+  page: { items: readonly U[]; nextCursor: string | null },
+): RecentUploadsList<U> {
+  if (!isCurrentRecentUploads(list, startedUnder)) return list;
+  return { ...list, uploads: withOpenUploadsPage(list.uploads ?? [], page.items), openCursor: page.nextCursor };
+}
