@@ -55,6 +55,15 @@ describe('foldCompanyName — one company name, written many ways (Phase 3, item
     // A vowel sign is part of the name in scripts that write vowels as marks.
     expect(sameCompanyName('दिन', 'दीन')).toBe(false);
     expect(sameCompanyName('दिन', 'दिन')).toBe(true);
+    // A company type written without its space is the same type (fifth review, P2).
+    expect(foldCompanyName('Örnek AnonimŞirketi')).toBe(foldCompanyName('Örnek Anonim Şirketi'));
+    expect(sameCompanyName('Örnek AnonimŞirketi', 'Örnek A.Ş.')).toBe(true);
+    expect(sameCompanyName('Örnek LimitedŞirketi', 'Örnek Ltd. Şti.')).toBe(true);
+    expect(sameCompanyName('Örnek Ltd.Şti.', 'Örnek Limited Şirketi')).toBe(true);
+    // …and still never removed: a type is made equal, not dropped.
+    expect(sameCompanyName('Örnek AnonimŞirketi', 'Örnek')).toBe(false);
+    // An abbreviation stays a word: "Kasan" is not "Ka Sanayi".
+    expect(sameCompanyName('Kasan', 'Ka Sanayi')).toBe(false);
     // A mark that makes another script's letter stays (fourth review, P2).
     expect(sameCompanyName('Май', 'Маи')).toBe(false);
     expect(sameCompanyName('Май', 'МАЙ')).toBe(true);

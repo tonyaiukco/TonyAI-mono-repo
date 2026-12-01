@@ -58,8 +58,21 @@ export function foldCompanyName(name: string): string {
       i += 1;
     }
   }
-  return out.join('');
+  // A company type written without its space ("AnonimŞirketi") is one word
+  // above: its spelling with the spaces folded away is made equal too (fifth
+  // review, P2). Only the multi-word forms — an abbreviation (SAN., TİC.) can
+  // sit inside another word, so it is matched as a word alone.
+  let folded = out.join('');
+  for (const [form, canonical] of MULTI_WORD_FORMS) folded = folded.split(form).join(canonical);
+  return folded;
 }
+
+/** Each multi-word company-type form, spaces folded away, with its canonical token; longest first. */
+const MULTI_WORD_FORMS: readonly (readonly [string, string])[] = COMPANY_TYPE_FORMS
+  .filter(([seq]) => seq.length > 1)
+  .map(([seq, canonical]) => [seq.join(''), canonical] as const)
+  .filter(([joined, canonical]) => joined !== canonical)
+  .sort((a, b) => b[0].length - a[0].length);
 
 /** Whether two company names are the same name under `foldCompanyName`; a blank name equals nothing. */
 export function sameCompanyName(a: string | null | undefined, b: string | null | undefined): boolean {
