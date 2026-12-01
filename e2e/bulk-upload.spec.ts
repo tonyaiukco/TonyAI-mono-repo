@@ -187,6 +187,8 @@ test('a file with other headers and extra columns: columns chosen, a brand asked
   const questions = page.getByTestId('bulk-question');
   await expect(questions).toHaveCount(1);
   await expect(questions).toContainText(BRAND);
+  // A masterkey manages the saved choices: its "out of scope", "skip" and "not fuel" are saved, so no hint (group B item 14).
+  await expect(page.getByTestId('bulk-values-upload-only')).toHaveCount(0);
   await expect(page.getByTestId('bulk-values-progress')).toHaveText(enBulk.values.progress.replace('{answered}', '0').replace('{total}', '1'));
   await expect(page.getByTestId('bulk-next')).toBeDisabled();
   await page.getByTestId('bulk-fuel-answer').click();
@@ -336,6 +338,21 @@ test('the next file with the same headers: saved columns, nothing asked; a packa
   // And the brand's answer is the organisation's saved choice now.
   const mappings = (await (await request.get(`${API_BASE}/bulk-mappings?${new URLSearchParams({ category: BULK_UPLOAD_CATEGORY })}`, { headers: bearer(admin) })).json()) as Array<{ kind: string; value: unknown; savedAt: string }>;
   expect(mappings.some((m) => m.kind === 'value' && m.value === 'diesel' && Date.parse(m.savedAt) >= startedAt)).toBe(true);
+});
+
+test('a company user is told that "out of scope", "skip" and "not fuel" apply to this upload only (group B of the phase3 follow-ups, item 14)', async ({ page }) => {
+  trackBulkUploads(page);
+  await login(page, ENTRY_EMAIL, { membership: SUB.energy });
+  await openBulkBox(page);
+  // The headers of the first file: its saved columns apply; one new product name is asked. Left a draft (cleaned up after).
+  const file = csvFile(`e2e-tasit-temmuz-${RUN}.csv`, [HEADER, ['2025-07-02 09:00', `Ultimate E2E ${RUN}`, '34 ABC 101', 'Ayşe', '12', ENERGY, `E2E-${RUN}-21`, '']]);
+  await page.getByTestId('bulk-file-input').setInputFiles(file);
+  await page.getByTestId('bulk-next').click();
+  await expect(page.getByTestId('bulk-saved-columns')).toBeVisible();
+  await page.getByTestId('bulk-next').click();
+  await expect(page.getByTestId('bulk-step-values')).toBeVisible();
+  await expect(page.getByTestId('bulk-question')).toHaveCount(1);
+  await expect(page.getByTestId('bulk-values-upload-only')).toHaveText(enBulk.values.uploadOnlyAnswers);
 });
 
 test('T9 and item 11: Electricity and the other categories show no upload box; Mobile Combustion offers both; no Fuel files page', async ({ page }) => {

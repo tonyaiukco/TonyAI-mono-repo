@@ -37,6 +37,7 @@ export function StepValues({
   onBack,
   onNext,
   busy,
+  savesRowHidingAnswers,
 }: {
   values: BulkValuesDTO;
   answers: BulkAnswersState;
@@ -50,6 +51,8 @@ export function StepValues({
   onBack: () => void;
   onNext: () => void;
   busy: boolean;
+  /** The uploader manages the category's saved choices (`savesRowHidingAnswers`): its row-hiding answers are kept for later uploads. */
+  savesRowHidingAnswers: boolean;
 }) {
   const t = useTranslations("bulkFlow");
   const locale = useLocale() as Locale;
@@ -140,6 +143,8 @@ export function StepValues({
   }
 
   const outside = values.entityValues.filter((v) => v.mark === "outside_access");
+  // Out of scope, skip and not fuel are offered on the entity and fuel questions only.
+  const showUploadOnlyHint = !savesRowHidingAnswers && groups.some((g) => (g.kind === "entity" || g.kind === "fuel") && g.items.length > 0);
 
   return (
     <div className="space-y-4" data-testid="bulk-step-values">
@@ -155,6 +160,12 @@ export function StepValues({
       {values.entities.length === 0 && (
         <p className="rounded-md border border-amber-300 bg-amber-50/60 p-3 text-sm text-amber-900" role="status">
           {t("values.noEntities")}
+        </p>
+      )}
+
+      {showUploadOnlyHint && (
+        <p className="rounded-md border border-sky-200 bg-sky-50/60 p-3 text-xs text-sky-900" role="note" data-testid="bulk-values-upload-only">
+          {t("values.uploadOnlyAnswers")}
         </p>
       )}
 

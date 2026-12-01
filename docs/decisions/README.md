@@ -10,6 +10,8 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261202-02](log/2026-12.md#d-20261202-02) | 2026-12-02 | The rest of group B of the phase3 follow-ups: 7, 10 and 17 closed; 1, 2, 3, 8, 9, 16 and 23 tied to their work; 4, 12, 13 and 15 external; item 27 left open until the owner has talked with the team (owner) |  |
+| [D-20261202-01](log/2026-12.md#d-20261202-01) | 2026-12-02 | Group B of the phase3 follow-ups: only a manager of saved choices saves an answer that hides rows; a central reporter is not listed a saved answer outside its grant; Reports names an unavailable selection so and disables its export (owner; items 14, 19, 28) |  |
 | [D-20261201-12](log/2026-12.md#d-20261201-12) | 2026-12-01 | An in-flight upload claimable with the runtime credentials is accepted for the pilot; storing the upload's row before its bytes is left to LP5-02 (owner; external review P1 of phase3 follow-ups group A) |  |
 | [D-20261201-11](log/2026-12.md#d-20261201-11) | 2026-12-01 | D14's "explicitly selected subsidiary" includes the company of a company membership: a company role reads its own company's physical intensity metrics without naming it; a central reporter and the whole organisation stay on revenue (owner; phase3 follow-ups group A, item 25) |  |
 | [D-20261201-10](log/2026-12.md#d-20261201-10) | 2026-12-01 | Three answers after the owner's review of the phase3 branch: the bulk choice routes verify the bearer before reading their 24 MiB body; a company's screens list only reports about it; a central reporter grant is edited with the whole organisation selected | — |

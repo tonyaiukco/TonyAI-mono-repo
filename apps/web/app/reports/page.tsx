@@ -52,11 +52,11 @@ import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/lib/store';
 import { useReportingContext } from '@/lib/use-reporting-context';
-import { reportingFilterOptions } from '@/lib/reporting-filter-view';
+import { reportingFilterOptions, reportingSelectionAvailable } from '@/lib/reporting-filter-view';
 import { viewedCompanyId } from '@/lib/select-company-view';
 import { useGateAccount } from '@/components/auth/onboarding-gate';
 import { reportingContextKey } from '@/lib/reporting-context-url';
-import { ReportingContextBar, ReportingContextInvalid, selectionAvailable } from '@/components/reporting-context/reporting-context-bar';
+import { ReportingContextBar, ReportingContextInvalid } from '@/components/reporting-context/reporting-context-bar';
 import { CATEGORY_SCOPE_MAP, REPORT_TEMPLATES, can } from '@/lib/types';
 import { previewConsolidation, showsCardFuelAttribution } from '@/lib/report-consolidation-view';
 import { liveReportNonAuthoritative } from '@/lib/emissions-view';
@@ -238,20 +238,26 @@ function ReportsPageInner() {
   }
 
   const canGenerate = can(user?.role, 'report.generate'); // capability table: live reports and exports
-  const exportReady = !!shown && !!context && !loading && reportingContextKey(shown) === reportingContextKey(context);
+  // The shown selection judged as the bar judges it (group B item 28): a
+  // company outside the selected one, or outside the reader's access, is
+  // unavailable — named so in the header, never exported.
+  const shownAvailable = shown ? reportingSelectionAvailable(shown, subsidiariesLoaded ? filterOptions : null) : null;
+  const exportUnavailable = shownAvailable === false;
+  const exportReady =
+    !!shown && !!context && !loading && shownAvailable === true && reportingContextKey(shown) === reportingContextKey(context);
   const totals = summary?.totals ?? { scope1: 0, scope2: 0, scope3: 0, total: 0 };
   const templateName = REPORT_TEMPLATES.some((r) => r.id === template) ? t(`templates.${template}`) : template;
   // A Scope 3 selection (`scope=3`, or a Scope 3 category) has no Scope 1/2 figure: its tiles read "Not covered" (K4).
   const scope3Only = !!shown && selectsScope3Only(shown, (c) => CATEGORY_SCOPE_MAP[c as Category]);
   const scopeTile = (value: number) => (scope3Only ? t('tiles.notCovered') : tonnes(value));
-  const shownSubsidiary = shown?.subsidiaryId
+  const shownSubsidiary = shown?.subsidiaryId && shownAvailable === true
     ? (subsidiaries.find((s) => s.id === shown.subsidiaryId) ?? null)
     : null;
   const subsidiaryName = shown?.subsidiaryId
-    ? shownSubsidiary
-      ? (shownSubsidiary.tradingName ?? shownSubsidiary.legalName)
-      : selectionAvailable(shown, subsidiariesLoaded ? subsidiaries : null) === false
-        ? tContext('unavailableSubsidiary')
+    ? shownAvailable === false
+      ? tContext('unavailableSubsidiary')
+      : shownSubsidiary
+        ? (shownSubsidiary.tradingName ?? shownSubsidiary.legalName)
         : null
     : null;
   // A scope or category narrows the file to an extract (follow-up (10): its
@@ -434,7 +440,7 @@ function ReportsPageInner() {
                           <Leaf className="h-5 w-5 text-primary" />
                           <h2 className="text-xl font-bold text-primary">{meta?.organisationName ?? "—"}</h2>
                         </div>
-                        <p className="mt-1 text-sm text-muted-foreground">
+                        <p className="mt-1 text-sm text-muted-foreground" data-testid="report-preview-subtitle">
                           {t('templateYear', { template: templateName, year: shown.year })}
                           {subsidiaryName ? ` · ${subsidiaryName}` : ''}
                           {filterLabel ? ` · ${filterLabel}` : ''}
@@ -569,6 +575,11 @@ function ReportsPageInner() {
                   {!canGenerate && (
                     <p className="rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
                       {t('cannotGenerate')}
+                    </p>
+                  )}
+                  {canGenerate && exportUnavailable && (
+                    <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status" data-testid="reports-export-unavailable">
+                      {t('exportUnavailable')}
                     </p>
                   )}
                   {canGenerate && (<>

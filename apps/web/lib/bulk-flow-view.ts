@@ -105,6 +105,17 @@ export function managedBulkCategories(user: Pick<AuthUser, "role" | "access" | "
   return bulk.filter((c) => grant?.categories.includes(c));
 }
 
+/**
+ * Whether the uploader's "out of scope", "skip the row" and "not fuel" answers
+ * are saved for later uploads (spec "Only a manager of saved choices saves an
+ * answer that leaves rows out"): only for a manager of the category's saved
+ * choices, as the API's `managesSavedChoices` judges it. For anyone else they
+ * apply to this upload only, and the values step says so.
+ */
+export function savesRowHidingAnswers(user: Pick<AuthUser, "role" | "access" | "selectedMembership"> | null | undefined, category: string): boolean {
+  return managedBulkCategories(user).includes(category);
+}
+
 // ── The four steps ──────────────────────────────────────────────────────────
 
 export const BULK_STEPS = ["file", "columns", "values", "preview"] as const;

@@ -64,6 +64,7 @@ import {
   type Plan,
   type PlannedRow,
 } from './plan';
+import { managesSavedChoices } from './bulk-mappings.service';
 import { choicesToSave, headerSequenceHash, loadSavedChoices } from './saved-choices';
 import type { BulkChoicesDto, BulkValuesRequestDto, CreateBulkUploadFieldsDto, UpdateBulkUploadDto } from './dto/bulk-upload.dto';
 
@@ -525,6 +526,8 @@ export class BulkUploadsService {
         headerHash: headerSequenceHash(read.columns),
         columns,
         register: context.register,
+        // Judged on the caller as it stands (`reader`), as the rows are.
+        savesRowHidingAnswers: managesSavedChoices(reader, definition.category),
       });
       const saved = toSave.length ? await tx.bulkMapping.createMany({ data: toSave, skipDuplicates: true }) : { count: 0 };
       const savedChoices = {

@@ -90,7 +90,8 @@
     "markRecognised": "Recognised",
     "markSaved": "Saved answer",
     "markOutside": "Outside your access: its rows are skipped",
-    "noEntities": "You may not write to any company in this category."
+    "noEntities": "You may not write to any company in this category.",
+    "uploadOnlyAnswers": "“Out of scope”, “Skip the row” and “Not fuel” apply to this upload only: they are not saved, and a later upload asks the name again. A company, location or fuel you choose is saved."
   },
   "preview": {
     "uploadedBefore": "This file was uploaded before; only rows not sent before, or withdrawn since, will be sent.",

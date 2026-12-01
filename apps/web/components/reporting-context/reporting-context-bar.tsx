@@ -19,18 +19,12 @@ import {
   type SubsidiaryDTO,
 } from "@/lib/types";
 import { nextReportingContext, type ReportingContextUrlKey } from "@/lib/reporting-context-url";
+import { reportingSelectionAvailable } from "@/lib/reporting-filter-view";
 
 /** Radix needs a non-empty value; the URL spells the clear `all`. */
 const ALL = "__all__";
 
 type Field = "year" | "subsidiaryId" | "scope" | "category";
-
-/** Is the selection one the caller can see? `null` while the list loads. */
-export function selectionAvailable(context: ReportingContext, subsidiaries: SubsidiaryDTO[] | null): boolean | null {
-  if (context.subsidiaryId === undefined) return true;
-  if (subsidiaries === null) return null;
-  return subsidiaries.some((s) => s.id === context.subsidiaryId);
-}
 
 /**
  * The annual screens' one reporting selection (LP3-02 N1). It edits the URL
@@ -56,7 +50,9 @@ export function ReportingContextBar({
   // The reporting set (inc26-group-tree): a sector group or an associate holds
   // no figure, so it is never offered as a selection.
   const subsidiaries = listed === null ? null : listed.filter((s) => holdsRecords(s));
-  const available = selectionAvailable(context, subsidiaries);
+  // Is the selection one the caller can see? `null` while the list loads (the
+  // reports header and export read the same answer).
+  const available = reportingSelectionAvailable(context, listed);
   const show = (field: Field) => fields.includes(field);
 
   const change = (patch: Partial<Record<keyof ReportingContext, unknown>>) => onSelect(nextReportingContext(context, patch));

@@ -929,3 +929,176 @@ describe('saved choices (9.5)', () => {
     expect(db.bulkMappings.find((m) => m.id === saved.id)).toMatchObject({ subsidiaryId: null, value: 'out_of_scope' });
   });
 });
+
+// ── Group B of the phase3 follow-ups (owner decisions 2026-12-02) ──────────
+
+describe('an answer that leaves rows out is saved by a manager of the saved choices only (item 14)', () => {
+  const SUPER = '66666666-0000-4000-8000-000000000006';
+  const superAdmin = person(SUPER, 'super_admin', ORG, { accessibleSubsidiaryIds: [A], membership: { kind: 'company', subsidiaryId: A } });
+
+  beforeEach(() => {
+    db.profiles.push(
+      { id: STANDARD, organisationId: ORG, role: 'standard_user', disabledAt: null, subsidiaryAccess: [{ subsidiaryId: A, kind: 'assigned', role: 'standard_user', categories: [MC] }] },
+      { id: SUPER, organisationId: ORG, role: 'super_admin', disabledAt: null, subsidiaryAccess: [{ subsidiaryId: A, kind: 'assigned', role: 'super_admin', categories: [] }] },
+    );
+  });
+
+  // One name assigned to a company, one out of scope; one product a fuel, one skipped, one not fuel; one unit number's usage.
+  const FILE = [
+    'Delta Filo;01006128;V-Power;9;17.01.2025',
+    'Epsilon;34 ABC 105;Motorin;7;18.01.2025',
+    'Alpha;34 ABC 107;Ultimate Pro;9;17.01.2025',
+    'Alpha;34 ABC 108;Kahve Makinesi;3;17.01.2025',
+  ];
+
+  async function sendEveryAnswer(user: RequestUser) {
+    const draft = await service.create(user, csv(FILE), { category: MC });
+    const values = await service.values(user, draft.id, choices());
+    const fuel = (name: string) => values.fuelValues.find((v) => v.name === name)!.key;
+    const sent = await service.send(
+      user,
+      draft.id,
+      choices({
+        answers: {
+          entities: [
+            { key: foldCompanyName('Delta Filo'), answer: 'entity', entityKey: A },
+            { key: foldCompanyName('Epsilon'), answer: 'out_of_scope' },
+          ],
+          fuels: [
+            { key: fuel('V-Power'), answer: 'diesel' },
+            { key: fuel('Ultimate Pro'), answer: 'skip' },
+            { key: fuel('Kahve Makinesi'), answer: 'not_fuel' },
+          ],
+          usages: [{ key: '01006128', usage: 'off_road' }],
+        },
+      } as never),
+    );
+    return { sent, keys: { vpower: fuel('V-Power'), ultimate: fuel('Ultimate Pro'), kahve: fuel('Kahve Makinesi') } };
+  }
+
+  const savedOf = () =>
+    db.bulkMappings
+      .filter((m) => m.kind !== 'column_set')
+      .map((m) => [m.kind, m.foldedKey, m.subsidiaryId ?? m.value])
+      .sort();
+
+  for (const [label, uploader] of [
+    ['a standard user', () => standard],
+    ['a super_admin', () => superAdmin],
+  ] as const) {
+    it(`applies ${label}'s out of scope, skip and not fuel to the upload only, and saves its assignments`, async () => {
+      const { sent, keys } = await sendEveryAnswer(uploader());
+      // Applied: the three rows are left out of this upload.
+      expect(sent).toMatchObject({ rowsRead: 4, rowsStaged: 1, rowsSkipped: 3 });
+      expect(Object.keys(sent.byReason).sort()).toEqual(['not_fuel', 'out_of_scope', 'skipped_by_user']);
+      // Saved: the company, the fuel and the usage; never an answer that hides rows.
+      expect(savedOf()).toEqual(
+        [
+          ['entity', foldCompanyName('Delta Filo'), A],
+          ['usage', '01006128', 'off_road'],
+          ['value', keys.vpower, 'diesel'],
+        ].sort(),
+      );
+      expect(sent.savedChoices).toEqual({ columnSet: true, entities: 1, values: 1, usages: 1 });
+      const sendAudit = audit.record.mock.calls.find(([, e]) => e.action === 'bulk_import')!;
+      expect(sendAudit[1].diff.bulk.savedChoices).toBe(4);
+
+      // A masterkey's next upload of the same names asks the three again.
+      const next = await service.create(masterkey, csv(FILE.map((l) => l.replace('2025', '2024'))), { category: MC });
+      const again = await service.values(masterkey, next.id, choices());
+      expect(again.entityValues.find((v) => v.key === foldCompanyName('Epsilon'))).toMatchObject({ mark: 'unknown' });
+      expect(again.fuelValues.find((v) => v.key === keys.ultimate)).toMatchObject({ mark: 'unknown', answer: null });
+      expect(again.fuelValues.find((v) => v.key === keys.kahve)).toMatchObject({ mark: 'unknown', answer: null });
+      expect(again.fuelValues.find((v) => v.key === keys.vpower)).toMatchObject({ mark: 'saved', answer: 'diesel' });
+    });
+  }
+
+  for (const [label, uploader] of [
+    ['a masterkey', () => masterkey],
+    ["the category's central reporter", () => reporter],
+  ] as const) {
+    it(`saves ${label}'s every answer, as before`, async () => {
+      const { sent, keys } = await sendEveryAnswer(uploader());
+      expect(sent).toMatchObject({ rowsStaged: 1, rowsSkipped: 3 });
+      expect(savedOf()).toEqual(
+        [
+          ['entity', foldCompanyName('Delta Filo'), A],
+          ['entity', foldCompanyName('Epsilon'), 'out_of_scope'],
+          ['usage', '01006128', 'off_road'],
+          ['value', keys.kahve, 'not_fuel'],
+          ['value', keys.ultimate, 'skip'],
+          ['value', keys.vpower, 'diesel'],
+        ].sort(),
+      );
+      expect(sent.savedChoices).toEqual({ columnSet: true, entities: 2, values: 3, usages: 1 });
+    });
+  }
+
+  it('saves no row-hiding answer from a person who holds a central reporter grant but uploads under its company membership', async () => {
+    // The person's company role in A, not the central reporter membership: a company uploader.
+    db.profiles.find((p) => p.id === REPORTER)!.subsidiaryAccess.push({ subsidiaryId: C, kind: 'assigned', role: 'standard_user', categories: [MC] });
+    const reporterInC = person(REPORTER, 'standard_user', ORG, { accessibleSubsidiaryIds: [C], categoryGrants: { [C]: [MC] }, membership: { kind: 'company', subsidiaryId: C } });
+    const draft = await service.create(
+      reporterInC,
+      csv(['Gamma;34 ABC 109;Motorin;4;19.01.2025', 'Epsilon;34 ABC 105;Motorin;7;18.01.2025', 'Gamma;34 ABC 110;Ultimate Pro;5;19.01.2025', 'Gamma;34 ABC 111;Kahve Makinesi;1;19.01.2025']),
+      { category: MC },
+    );
+    const values = await service.values(reporterInC, draft.id, choices());
+    const fuel = (name: string) => values.fuelValues.find((v) => v.name === name)!.key;
+    const sent = await service.send(
+      reporterInC,
+      draft.id,
+      choices({
+        answers: {
+          entities: [{ key: foldCompanyName('Epsilon'), answer: 'out_of_scope' }],
+          fuels: [{ key: fuel('Ultimate Pro'), answer: 'skip' }, { key: fuel('Kahve Makinesi'), answer: 'not_fuel' }],
+        },
+      } as never),
+    );
+    expect(sent).toMatchObject({ rowsStaged: 1, rowsSkipped: 3 });
+    expect(db.bulkMappings.filter((m) => m.kind !== 'column_set')).toEqual([]);
+  });
+});
+
+describe("a central reporter's saved mappings list (item 19)", () => {
+  const LOC_A = 'aaaaaaaa-1111-4000-8000-00000000000a';
+  const LOC_C = 'cccccccc-1111-4000-8000-00000000000c';
+  // The reporter is granted A and B; C is outside its grant.
+  const answer = (id: string, key: string, rest: Row) => ({
+    id, organisationId: ORG, category: MC, kind: 'entity', fieldKey: null, foldedKey: key, value: null, subsidiaryId: null, locationId: null,
+    savedBy: MASTERKEY, savedAt: new Date(Date.UTC(2026, 0, 1)), updatedBy: null, updatedAt: null, ...rest,
+  });
+
+  beforeEach(() => {
+    db.locations.push({ id: LOC_A, name: 'Depo A', subsidiaryId: A }, { id: LOC_C, name: 'Depo C', subsidiaryId: C });
+    db.bulkMappings.push(
+      answer('m-a', 'alphafilo', { subsidiaryId: A }),
+      answer('m-loc-a', 'depoa', { subsidiaryId: A, locationId: LOC_A }),
+      answer('m-c', 'gammafilo', { subsidiaryId: C }),
+      answer('m-loc-c', 'depoc', { subsidiaryId: C, locationId: LOC_C }),
+      answer('m-out', 'epsilon', { value: 'out_of_scope' }),
+      answer('m-fuel', 'vpower', { kind: 'value', fieldKey: 'fuel', value: 'diesel' }),
+      answer('m-usage', '01006128', { kind: 'usage', value: 'off_road' }),
+    );
+  });
+
+  it('lists the answers for its companies, their locations and out of scope, and none that points outside the grant', async () => {
+    const ids = (await mappings.list(reporter, MC)).map((m) => m.id).sort();
+    expect(ids).toEqual(['m-a', 'm-fuel', 'm-loc-a', 'm-out', 'm-usage']);
+    expect((await mappings.list(reporter)).map((m) => m.id).sort()).toEqual(ids);
+  });
+
+  it('lists every saved choice to a masterkey', async () => {
+    expect((await mappings.list(masterkey, MC)).map((m) => m.id).sort()).toEqual(['m-a', 'm-c', 'm-fuel', 'm-loc-a', 'm-loc-c', 'm-out', 'm-usage']);
+  });
+
+  it('still refuses the reporter a change or deletion of an answer it is not listed, leaving it unchanged', async () => {
+    for (const id of ['m-c', 'm-loc-c']) {
+      await expect(mappings.update(reporter, id, { outOfScope: true })).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(mappings.remove(reporter, id)).rejects.toBeInstanceOf(ForbiddenException);
+    }
+    expect(db.bulkMappings.find((m) => m.id === 'm-c')).toMatchObject({ subsidiaryId: C, value: null });
+    expect(db.bulkMappings.some((m) => m.id === 'm-loc-c')).toBe(true);
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+});

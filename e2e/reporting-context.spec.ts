@@ -291,6 +291,34 @@ test('with a company selected, the filter offers that company alone; a link nami
   await closeOptions(page);
 });
 
+test('a reports link naming another company: the header reads unavailable and the exports are disabled with the reason, until an offered selection is chosen', async ({ page }) => {
+  // Group B of the phase3 follow-ups, item 28 (design D5): the auditor working
+  // in TonyAI Gas opens a reports link naming TonyAI Mfg. Read-only: nothing
+  // is exported or written.
+  await login(page, AUDITOR_EMAIL, { membership: SUB.gas });
+  await page.goto(`/reports?year=${E2E_YEAR}&subsidiaryId=${SUB.mfg}&scope=all&category=all`);
+  await expect(page.getByTestId('context-unavailable')).toBeVisible();
+  const subtitle = page.getByTestId('report-preview-subtitle');
+  await expect(subtitle).toContainText('Unavailable subsidiary');
+  await expect(subtitle).not.toContainText('TonyAI Mfg');
+  const exports = ['Download PDF', 'Export Excel', 'Export CSV'].map((name) => page.getByRole('button', { name, exact: true }));
+  for (const button of exports) await expect(button).toBeDisabled();
+  await expect(page.getByTestId('reports-export-unavailable')).toBeVisible();
+
+  // Choosing the selected company names it and enables the exports once its preview has loaded.
+  await pick(page, 'context-subsidiary', 'TonyAI Gas (UK)');
+  await expect(page).toHaveURL(new RegExp(`subsidiaryId=${SUB.gas}`));
+  await expect(subtitle).toContainText('TonyAI Gas');
+  await expect(subtitle).not.toContainText('Unavailable subsidiary');
+  for (const button of exports) await expect(button).toBeEnabled();
+  await expect(page.getByTestId('reports-export-unavailable')).toHaveCount(0);
+
+  // So does "all accessible subsidiaries".
+  await pick(page, 'context-subsidiary', 'All accessible subsidiaries');
+  await expect(page).toHaveURL(/subsidiaryId=all/);
+  for (const button of exports) await expect(button).toBeEnabled();
+});
+
 test('Data Entry refuses a link with an invalid year instead of opening the default year', async ({ page }) => {
   await login(page, ENTRY_EMAIL);
   await page.goto(`/data-entry?subsidiaryId=${SUB.energy}&category=Natural%20Gas&year=02027`);

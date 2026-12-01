@@ -59,6 +59,7 @@
   "methodologyApproachUnavailable": "burada okunamadı",
   "methodologyExclusionsUnavailable": "Kapsam 1 ve 2 dışında bırakılan öz kaynak şirketleri de burada okunamadı.",
   "generate": "Oluştur ve indir",
+  "exportUnavailable": "Seçili bağlı şirket erişilemez; dışa aktarılacak bir şey yok. “Erişilebilir tüm bağlı şirketler”i ya da filtrenin sunduğu bir bağlı şirketi seçin.",
   "cannotGenerate": "Rolünüz rapor verilerini görebilir ancak rapor oluşturamaz veya dışa aktaramaz.",
   "downloadPdf": "PDF indir",
   "generatingPdf": "PDF oluşturuluyor…",

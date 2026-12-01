@@ -32,6 +32,7 @@ import {
   inGroups,
   isAnswered,
   managedBulkCategories,
+  savesRowHidingAnswers,
   mayManageBulkMappings,
   mergeFormation,
   allFileTargets,
@@ -1026,5 +1027,28 @@ describe('spec "A masterkey and a central reporter manage the saved choices": wh
     expect(mayManageBulkMappings(as('standard_user', { access: grant(['Mobile Combustion']), selectedMembership: ENTITY_B }))).toBe(false);
     expect(mayManageBulkMappings(null)).toBe(false);
     expect(managedBulkCategories(as('standard_user'))).toEqual([]);
+  });
+});
+
+describe('spec "Only a manager of saved choices saves an answer that leaves rows out": who is told the answer applies to this upload only', () => {
+  const MC = 'Mobile Combustion';
+  const as = (role: UserRole, extra: { access?: UserAccessRowDTO[]; selectedMembership?: string | null } = {}) => ({
+    role,
+    access: extra.access ?? [],
+    selectedMembership: extra.selectedMembership ?? null,
+  });
+  const grant = (categories: UserAccessRowDTO['categories']): UserAccessRowDTO[] => [{ subsidiaryId: ENTITY_A, categories, kind: 'central_reporter' }];
+
+  it('saves for a masterkey and for the central reporter of the category: no hint', () => {
+    expect(savesRowHidingAnswers(as('masterkey'), MC)).toBe(true);
+    expect(savesRowHidingAnswers(as('standard_user', { access: grant([MC]), selectedMembership: 'central_reporter' }), MC)).toBe(true);
+  });
+
+  it('applies to this upload only for a standard user, a super_admin, a reporter under a company membership or without the category: the hint', () => {
+    expect(savesRowHidingAnswers(as('standard_user', { access: [{ subsidiaryId: ENTITY_A, categories: [MC], kind: 'assigned' }], selectedMembership: ENTITY_A }), MC)).toBe(false);
+    expect(savesRowHidingAnswers(as('super_admin', { access: [{ subsidiaryId: ENTITY_A, categories: [], kind: 'assigned' }], selectedMembership: ENTITY_A }), MC)).toBe(false);
+    expect(savesRowHidingAnswers(as('standard_user', { access: grant([MC]), selectedMembership: ENTITY_B }), MC)).toBe(false);
+    expect(savesRowHidingAnswers(as('standard_user', { access: grant(['Electricity']), selectedMembership: 'central_reporter' }), MC)).toBe(false);
+    expect(savesRowHidingAnswers(null, MC)).toBe(false);
   });
 });
