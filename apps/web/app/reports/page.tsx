@@ -374,6 +374,15 @@ function ReportsPageInner() {
                       ) : (
                         <ReportingContextInvalid invalid={contextView.invalid} onReset={contextView.reset} />
                       )}
+                      {/* A failed list read offers its retry beside the filter, whatever is selected (owner's review of group B). */}
+                      {subsidiariesFailed && (
+                        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800" role="alert" data-testid="reports-subsidiaries-failed">
+                          <span>{t('subsidiariesFailed')}</span>
+                          <Button variant="outline" size="sm" onClick={() => void loadSubsidiaries()} data-testid="reports-subsidiaries-retry">
+                            {tContext('retry')}
+                          </Button>
+                        </div>
+                      )}
                     </Field>
                   </div>
                   <Field label={t('template')}>
@@ -604,12 +613,9 @@ function ReportsPageInner() {
                     </p>
                   )}
                   {canGenerate && exportUnchecked && (
-                    <div className="flex items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status" data-testid="reports-export-unchecked">
-                      <span>{t('exportUnchecked')}</span>
-                      <Button variant="outline" size="sm" onClick={() => void loadSubsidiaries()} data-testid="reports-export-recheck">
-                        {tContext('retry')}
-                      </Button>
-                    </div>
+                    <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status" data-testid="reports-export-unchecked">
+                      {t('exportUnchecked')}
+                    </p>
                   )}
                   {canGenerate && (<>
                   <Button

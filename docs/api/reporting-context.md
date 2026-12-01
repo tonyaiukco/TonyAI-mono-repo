@@ -82,8 +82,10 @@ same, never the company's name, and the export buttons give the reason; one help
 `reportingSelectionAvailable`, answers for the filter, the header and the export.
 The header names every selection, *All accessible subsidiaries* included. A company
 selection stays unchecked, and its exports off, while the subsidiary list has not
-loaded; when that read fails, the exports say so and offer a retry, as does the
-preview's own retry). Trends is the one explicit all-year
+loaded. When that read fails, a retry is offered beside the subsidiary filter
+whatever is selected (so a company can be chosen again from "all"), the exports
+of a company selection give the reason, and the preview's own retry reads the
+list too). Trends is the one explicit all-year
 comparison: labelled *All years*, it inherits only the subsidiary. Targets
 inherit only the subsidiary, and say so. A scope or category shows a *Filtered
 view* notice on the dashboard and a *Filtered extract* notice on Reports
