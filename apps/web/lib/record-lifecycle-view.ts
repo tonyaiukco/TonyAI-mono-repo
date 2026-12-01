@@ -27,7 +27,7 @@ export const mayUseReviewQueue = (user: SubmittingUser | null): boolean => !!use
  * (inc26-roles-approval-chain, design Decision 7): `mayDecideRecord` over the
  * `approver` the API stated — a super_admin for a standard user's record in a
  * company with an active super_admin, a masterkey for a super_admin's record
- * and for the fallback, and the author for a masterkey's own record. The API
+ * and for the fallback, and every masterkey for a masterkey's record. The API
  * decides it again inside the record's lock; this only decides what is shown.
  */
 export const canApproveRecord = (user: SubmittingUser | null, record: DecidableRecord | null): boolean =>
@@ -49,14 +49,15 @@ export const isOwnRecordForApprover = (user: SubmittingUser | null, record: Deci
 /**
  * A masterkey deciding their own record: the approval is written as
  * `self_approve` and shown to the auditor, which the screen says beside
- * Approve before it is pressed.
+ * Approve before it is pressed. Only the author: a second masterkey deciding
+ * the same record approves it as an ordinary approval (Phase 3, item 04).
  */
 export const isSelfApproval = (user: SubmittingUser | null, record: DecidableRecord | null): boolean =>
-  !!record && record.approver === 'author' && canApproveRecord(user, record);
+  !!user && !!record && record.createdBy === user.id && user.role === 'masterkey' && canApproveRecord(user, record);
 
 /**
  * Who a pending record waits for, when it is not this user: the label "awaits
- * Super Admin / Masterkey / its author" in the queue's "every pending record"
+ * Super Admin / Masterkey" in the queue's "every pending record"
  * view. Null when the user decides it, or when the record states no approver
  * (not pending).
  */

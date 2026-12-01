@@ -12,7 +12,7 @@ import type {
  * All timestamps use Date.prototype.toISOString() UTC spelling; months are calendar months of reportingYear.
  * Producers validate runtime inputs, referential integrity and the invariants
  * below. TypeScript shapes alone do not certify a complete inventory. */
-export const REPORT_DATASET_SCHEMA_VERSION = 4 as const;
+export const REPORT_DATASET_SCHEMA_VERSION = 5 as const;
 
 /**
  * Every version a retained dataset may hold. 2 (LP4-02) is 1 with Fugitive Gas
@@ -21,8 +21,18 @@ export const REPORT_DATASET_SCHEMA_VERSION = 4 as const;
  * the version only selects the rule K2 recomputes under. 4 (inc28-fuel-bulk
  * D17) is 3 with one top-level boolean, `cardFuelAttribution`, always present
  * from 4 on and absent before: an earlier dataset's fingerprint never meets it.
+ * 5 (Phase 3, Bug Report v5 item 17; design D10) is 4's shape assessed under
+ * the declaration-by-tick rules: a company-level included cell with no named
+ * source covers every record of its company and category, and a declared
+ * company's undeclared category is outside the boundary. 1 to 4 keep the rules
+ * they were captured under (`datasetGapRules`).
  */
-export const REPORT_DATASET_SCHEMA_VERSIONS = Object.freeze([1, 2, 3, 4] as const);
+export const REPORT_DATASET_SCHEMA_VERSIONS = Object.freeze([1, 2, 3, 4, 5] as const);
+
+/** The boundary rules a dataset of `version` is assessed under. */
+export function datasetGapRules(version: number): 'declaration' | 'legacy' {
+  return version >= 5 ? 'declaration' : 'legacy';
+}
 export type ReportDatasetSchemaVersion = (typeof REPORT_DATASET_SCHEMA_VERSIONS)[number];
 
 /**
@@ -37,6 +47,9 @@ export const BOUNDARY_CATEGORIES_BY_DATASET_SCHEMA = Object.freeze({
     'Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas',
   ] as const),
   4: Object.freeze([
+    'Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas',
+  ] as const),
+  5: Object.freeze([
     'Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas',
   ] as const),
 }) satisfies Record<ReportDatasetSchemaVersion, readonly InventoryCategory[]>;

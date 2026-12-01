@@ -1,24 +1,19 @@
 {
-  "title": "Kuruluşunuzu kurun",
+  "title": "TonyAI kurulumu",
   "stepOf": "Adım {current} / {total}",
   "next": "İleri",
   "back": "Geri",
   "skip": "Atla",
   "saving": "Kaydediliyor…",
   "steps": {
-    "holding": "Holding kimliği",
-    "approach": "Konsolidasyon yaklaşımı",
+    "organisation": "Kuruluşunuzu / İşletmenizi tanıtın",
     "sectorGroups": "Sektör grupları",
-    "companies": "Ana şirketler",
-    "boundaries": "Üst envanter sınırları",
-    "superAdmins": "Süper Yöneticiler",
+    "companies": "Şirketler ve konumlar",
+    "boundaries": "Envanter sınırları",
+    "approach": "Konsolidasyon yaklaşımı",
+    "users": "Roller ve kullanıcılar",
     "centralReporter": "Merkezi raportör (isteğe bağlı)",
     "finish": "Bitir"
-  },
-  "holding": {
-    "description": "Holding, şirket ağacınızın köküdür. Ticari adını girin.",
-    "label": "Holdingin ticari adı",
-    "required": "Devam etmek için holdingin ticari adını girin."
   },
   "approach": {
     "description": "Grubun şirketlerinin emisyonlarını nasıl konsolide ettiğini seçin.",
@@ -60,7 +55,11 @@
     "geographyRequired": "Şirketin coğrafyasını seçin.",
     "sharePercentInvalid": "Pay yüzdesi 0 ile 100 arasında bir sayı olmalıdır.",
     "naceInvalid": "NACE kodu beklenen biçimde değil.",
-    "associateName": "{name} (iştirak)"
+    "associateName": "{name} (iştirak)",
+    "descriptionYes": "Bağlı şirketlerinizi tek tek ve her birinin konumlarıyla ekleyin. Bir şirketin konumu olması gerekmez.",
+    "descriptionNo": "Varsa ana şirketinizin konumlarını ekleyin. Bir şirketin konumu olması gerekmez.",
+    "rootCard": "Ana şirketiniz",
+    "companyLocations": "{name} konumları"
   },
   "boundaries": {
     "description": "Her şirket için envanter sınırının {year} yılında hangi kategorileri kapsadığını beyan edin.",
@@ -93,7 +92,7 @@
   },
   "centralReporter": {
     "description": "İsterseniz bir standart kullanıcıya merkezi raportör yetkisi verin: birden fazla şirket için tek bir kategori listesi.",
-    "noUser": "Henüz yetkiyi alabilecek bir kullanıcı yok: merkezi raportör bir standart kullanıcıdır ve standart kullanıcıları şirketlerine bir Süper Yönetici atar.",
+    "noUser": "Henüz yetkiyi alabilecek bir kullanıcı yok: merkezi raportör, tek bir ana şirketi olan standart kullanıcıdır. Önceki adımda ya da daha sonra kullanıcılar ekranında bir tane davet edin.",
     "give": "Merkezi raportör yetkisi",
     "accountsTitle": "Yakıt kartı hesapları",
     "accountsDescription": "Bir yakıt kartı veya teslimat hesabını şirketine şimdi ya da daha sonra Yakıt dosyaları sayfasında eşleyin. Eşlenen hesabın satırları o şirketin paketlerini oluşturur."
@@ -107,5 +106,26 @@
     "failed": "Hesabınız yüklenemedi.",
     "retry": "Yeniden dene",
     "signOut": "Oturumu kapat"
+  },
+  "organisation": {
+    "description": "Kuruluşunuzun ticari unvanını ve kısa adını girin. Bunlar, her kaydın ve raporun başladığı kendi şirketine kaydedilir.",
+    "legalName": "Ticari unvan",
+    "shortName": "Kısa ad",
+    "logo": "Logo (isteğe bağlı)",
+    "legalNameMissing": "Devam etmek için ticari unvanı girin.",
+    "shortNameMissing": "Devam etmek için kısa adı girin.",
+    "affiliated": "Bağlı şirketleriniz var mı?",
+    "yes": "Evet",
+    "no": "Hayır",
+    "affiliatedMissing": "Devam etmek için bağlı şirketiniz olup olmadığını seçin.",
+    "affiliatedFixed": "Kuruluşunuzun zaten bağlı şirketleri var."
+  },
+  "users": {
+    "description": "TonyAI'yi kullanacak kişileri, her birinin rolü ve şirketleriyle davet edin. Kimseyi davet etmeden devam edebilirsiniz.",
+    "invite": "Kullanıcı davet et",
+    "list": "Hesaplar",
+    "none": "Henüz sizinkinden başka hesap yok.",
+    "companies": "Şirketler: {names}",
+    "wholeOrganisation": "Ana şirketin tamamı"
   }
 }

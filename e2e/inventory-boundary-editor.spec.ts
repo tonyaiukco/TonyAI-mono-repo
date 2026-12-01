@@ -95,7 +95,7 @@ test('a masterkey declares, is refused, resolves the gaps and confirms a version
   const editor = page.getByTestId('declaration-editor');
   await expect(editor.getByRole('heading', { name: `${ENERGY} — version ${version}` })).toBeVisible();
   await editor.getByLabel(ANKARA, { exact: true }).check();
-  await pick(page, editor, 'Electricity: attributed to', 'Its facilities');
+  await pick(page, editor, 'Electricity: attributed to', 'Its locations');
   await pick(page, editor, 'Electricity: reported', 'Monthly');
   await pick(page, editor, `Electricity at ${ANKARA}`, 'Included');
   await editor.getByRole('button', { name: 'Add source' }).click();
@@ -111,13 +111,24 @@ test('a masterkey declares, is refused, resolves the gaps and confirms a version
   await editor.getByTestId('declaration-save').click();
   await expect(page.getByText(`${ENERGY} saved.`)).toBeVisible();
   await expect(editor).toBeHidden();
-  // Six categories have no attribution: gaps, stored and shown, that block a confirmation.
+  // The six categories it does not attribute are outside the boundary, not
+  // gaps (Phase 3, design D10): a declaration of one category has none.
   const energy = subsidiaryRow(page, ENERGY);
   await expect(energy.getByRole('cell').nth(1)).toHaveText('January – December');
-  await expect(energy.getByRole('cell').nth(4)).toHaveText('6');
+  await expect(energy.getByRole('cell').nth(4)).toHaveText('0');
+  // An included facility cell with no source would read as a covered zero: a
+  // gap, stored and shown, that blocks a confirmation.
+  await energy.getByRole('button', { name: `Edit ${ENERGY}` }).click();
+  await pick(page, editor, 'Natural Gas: attributed to', 'Its locations');
+  await pick(page, editor, 'Natural Gas: reported', 'Monthly');
+  await pick(page, editor, `Natural Gas at ${ANKARA}`, 'Included');
+  await editor.getByTestId('declaration-save').click();
+  await expect(page.getByText(`${ENERGY} saved.`)).toBeVisible();
+  await expect(editor).toBeHidden();
+  await expect(energy.getByRole('cell').nth(4)).toHaveText('1');
   await detail.getByRole('button', { name: 'Confirm version' }).click();
   const confirmDialog = page.getByRole('alertdialog');
-  await expect(confirmDialog.getByTestId('confirm-blocked')).toHaveText('Resolve the gaps first: 6');
+  await expect(confirmDialog.getByTestId('confirm-blocked')).toHaveText('Resolve the gaps first: 1');
   await expect(confirmDialog.getByRole('button', { name: 'Confirm', exact: true })).toBeDisabled();
   await confirmDialog.getByRole('button', { name: 'Cancel' }).click();
   // The stored body is the one the form sent.

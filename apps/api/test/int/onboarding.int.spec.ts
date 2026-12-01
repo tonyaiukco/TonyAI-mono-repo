@@ -732,14 +732,22 @@ describe('disabling (D19, K4) — the database first, then the Auth ban', () => 
     expect((await browser().auth.refreshSession({ refresh_token: refreshToken! })).error?.code).toBe('refresh_token_not_found');
   });
 
-  it('nobody disables their own account', async () => {
+  it('nobody disables their own account: the only masterkey hears last_masterkey, one of two own_account_forbidden', async () => {
     await expect(services(null).lifecycle.disable(A.users.masterkey, A.users.masterkey.id)).rejects.toMatchObject({
-      response: { code: 'own_account_forbidden' },
+      response: { code: 'last_masterkey' },
     });
+    const second = await addMember(owner, A, UserRole.masterkey);
+    try {
+      await expect(services(null).lifecycle.disable(A.users.masterkey, A.users.masterkey.id)).rejects.toMatchObject({
+        response: { code: 'own_account_forbidden' },
+      });
+    } finally {
+      await owner.profile.update({ where: { id: second.id }, data: { disabledAt: new Date() } });
+    }
   });
 
   it('two administrators cannot disable each other at once — one stays, so the organisation keeps an active masterkey', async () => {
-    // Nobody invites a masterkey (ruling R1): the second one is the owner's.
+    // The second masterkey is the owner's here; a masterkey may also invite one (Phase 3, item 02).
     const second = await addMember(owner, A, UserRole.masterkey);
     const other = second;
     const s = services(null);
@@ -825,8 +833,9 @@ describe('roles and subsidiary access', () => {
       await expect(s.lifecycle.resendInvitation(A.users.masterkey, id)).rejects.toMatchObject({ response: { code: 'user_not_found' } });
     }
     expect(await owner.profile.findUniqueOrThrow({ where: { id: B.users.standardUser.id } })).toMatchObject({ disabledAt: null });
+    // The organisation's only masterkey: `last_masterkey` before `own_account_forbidden`.
     await expect(s.lifecycle.setRole(A.users.masterkey, A.users.masterkey.id, UserRole.auditor)).rejects.toMatchObject({
-      response: { code: 'own_account_forbidden' },
+      response: { code: 'last_masterkey' },
     });
   });
 });
@@ -1168,7 +1177,7 @@ describe('the operator CLI (D18, K3, K6) — on the owner login', () => {
       tradingName: 'Int Trading',
       sector: 'Int Sector',
       geographyCode: 'TR',
-      reportingStatus: 'pending',
+      reportingStatus: 'active',
       includedScopes: [1, 2],
       trackingGranularity: 'subsidiary',
       // The root of the new organisation's tree (inc26-group-tree).
@@ -1463,10 +1472,11 @@ describe('through the HTTP API (guard, routes, public reset)', () => {
 
   it('an uppercase spelling of one’s own id is still one’s own; another member’s is stored and banned in the one spelling', async () => {
     const own = A.users.masterkey.id.toUpperCase();
-    expect(await call('POST', `/users/${own}/disable`, A.users.masterkey.id)).toMatchObject({ status: 403, body: { code: 'own_account_forbidden' } });
+    // The organisation's only masterkey: the refusal says why (Phase 3, item 02).
+    expect(await call('POST', `/users/${own}/disable`, A.users.masterkey.id)).toMatchObject({ status: 409, body: { code: 'last_masterkey' } });
     expect(await call('PATCH', `/users/${own}/role`, A.users.masterkey.id, { role: 'auditor' })).toMatchObject({
-      status: 403,
-      body: { code: 'own_account_forbidden' },
+      status: 409,
+      body: { code: 'last_masterkey' },
     });
     expect(await owner.profile.findUniqueOrThrow({ where: { id: A.users.masterkey.id } })).toMatchObject({ role: 'masterkey', disabledAt: null });
 

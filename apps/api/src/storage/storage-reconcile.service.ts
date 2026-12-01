@@ -48,6 +48,11 @@ const OWNERS: Record<Bucket, { owned: Prisma.Sql; rows: Prisma.Sql }> = {
     owned: Prisma.sql`EXISTS (SELECT 1 FROM report_issuances r WHERE r.storage_path = o.name)`,
     rows: Prisma.sql`SELECT r.id, r.storage_path AS path, r.sha256 FROM report_issuances r`,
   },
+  // Phase 3 (item 08): a logo row is keyed by its company; its sha256 is the stored image's.
+  'company-logos': {
+    owned: Prisma.sql`EXISTS (SELECT 1 FROM subsidiary_logos l WHERE l.storage_path = o.name)`,
+    rows: Prisma.sql`SELECT l.subsidiary_id AS id, l.storage_path AS path, l.sha256 FROM subsidiary_logos l`,
+  },
 };
 
 /**

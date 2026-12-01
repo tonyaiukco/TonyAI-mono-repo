@@ -17,6 +17,7 @@ import {
   type ReportTemplate,
 } from '@tonyai/shared-types';
 import { escapeHtmlText as esc } from '../common/html-escape';
+import { tickScopes } from './issuance-gate';
 import { calculationInputs } from '../common/calculation-inputs';
 import en from './i18n/en.json';
 import tr from './i18n/tr.json';
@@ -290,6 +291,7 @@ export function buildIssuanceHtml(doc: IssuanceDocument): string {
 </header>
 <section class="status"><p>${final ? t('statusFinalNote') : t('statusPartialNote', { count: doc.gaps.length })}${
   dataset.selection === 'inventory' && dataset.boundary.decision === 'confirmed' && dataset.coverage.obligations.length === 0
+    && tickScopes(dataset).size === 0
     ? ` ${t('finalNoSourcesNote')}`
     : ''}</p></section>
 ${final ? '' : `<h2>${t('gapsHeading')}</h2>${table([t('colGap'), t('colEntity'), t('colCategory'), t('colSources'), t('colObligations'), t('colRecords')], gapRows, [3, 4, 5])}`}
@@ -363,7 +365,7 @@ export function scopeReading(dataset: ReportDataset, s: ReportDataset['scopes'][
   if (!selected) return { kind: 'not_in_extract' };
   const sourceScope = new Map(dataset.boundary.sources.flatMap((src) => (src.applicability === 'included' ? src.obligations.map((o) => [o.id, src.scope] as const) : [])));
   const withSources = new Set(dataset.coverage.obligations.map((o) => sourceScope.get(o.obligationId)));
-  if (s.tCo2e === null && !withSources.has(s.scope)) return { kind: 'no_source' };
+  if (s.tCo2e === null && !withSources.has(s.scope) && !tickScopes(dataset).has(s.scope)) return { kind: 'no_source' };
   return { kind: 'figure', tCo2e: s.tCo2e };
 }
 

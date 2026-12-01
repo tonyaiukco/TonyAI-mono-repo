@@ -238,6 +238,14 @@ describe('FuelBatchesService — the step’s own refusals (task 7.1)', () => {
     await other.service.approve(user('super_admin', 'r'), BATCH, SUBMITTED_AT.toISOString());
     expect(other.audit.record).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: 'approve' }), other.tx);
   });
+
+  it('records a second masterkey’s approval of a masterkey’s batch as an approval, not a self-approval (Phase 3, item 04)', async () => {
+    const pending = batchOf({ status: 'submitted', submittedAt: SUBMITTED_AT, submissionCount: 1 });
+    const second = harness(pending);
+    await second.service.approve(user('masterkey', '00000000-0000-4000-8000-0000000000f9'), BATCH, SUBMITTED_AT.toISOString());
+    expect(second.audit.record).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: 'approve', entity: 'fuel_batch' }), second.tx);
+    expect(second.audit.record).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: 'self_approve' }), second.tx);
+  });
 });
 
 describe('FuelBatchesService — the author’s standing at the write (WP9 PR B review, P1)', () => {

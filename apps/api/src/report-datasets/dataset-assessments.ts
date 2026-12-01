@@ -2,6 +2,7 @@ import {
   BOUNDARY_CATEGORIES_BY_DATASET_SCHEMA,
   CATEGORY_SCOPE_MAP,
   COUNTED_STATUSES,
+  datasetGapRules,
   isCalculated,
   isProvenanceSnapshot,
   type FactorReleaseSnapshot,
@@ -37,6 +38,14 @@ import { periodsOf } from '../inventory-boundary/boundary-snapshot';
  * `unmapped_record` and never summed — beside an `overlapping_periods` when it
  * holds another granularity's months of a countable source (Decisions
  * 2026-10-15 (ninth), V10).
+ *
+ * From schema 5 (Phase 3, Bug Report v5 item 17; design D10) a TICK — an
+ * included company-level cell with no named source — also counts a record:
+ * every committed record of its company and category inside the company's
+ * months, at any location and of any activity type, that no countable source
+ * claims. A tick no counted record meets is a `missing_record` gap at the
+ * company — "declared, no data" — never a covered zero. A cell with named
+ * sources keeps exact matching. Schema 1 to 4 are assessed as they were.
  */
 
 /** An extract's filters — a context without its year; none is an inventory. */
@@ -53,6 +62,13 @@ export interface CapturedFacts {
 }
 
 export type DatasetAssessments = Pick<ReportDataset, 'review' | 'coverage' | 'provenance' | 'scopes'>;
+
+/** A tick's standing in the selection (schema 5 on): never retained — the
+ *  live coverage line reads it beside the obligations. */
+export interface TickStanding {
+  declared: number;
+  satisfied: number;
+}
 
 const COUNTED: ReadonlySet<string> = new Set(COUNTED_STATUSES);
 const APPROVED: ReadonlySet<string> = new Set(['approved', 'locked']);
@@ -91,11 +107,19 @@ export function assessDataset(
   facts: CapturedFacts,
   schemaVersion: ReportDatasetSchemaVersion,
 ): DatasetAssessments {
+  return assessDatasetWithTicks(facts, schemaVersion).assessments;
+}
+
+export function assessDatasetWithTicks(
+  facts: CapturedFacts,
+  schemaVersion: ReportDatasetSchemaVersion,
+): { assessments: DatasetAssessments; ticks: TickStanding } {
   const { boundary, selection, records, evidence } = facts;
   const live = records.filter((r) => r.status !== 'voided');
+  const rules = datasetGapRules(schemaVersion);
 
   // --- Sources: countable, and every other one a record could name.
-  const boundaryOwn = boundaryGaps(boundary, BOUNDARY_CATEGORIES_BY_DATASET_SCHEMA[schemaVersion]);
+  const boundaryOwn = boundaryGaps(boundary, BOUNDARY_CATEGORIES_BY_DATASET_SCHEMA[schemaVersion], rules);
   const conflicting = new Set(
     boundaryOwn.filter((g) => g.code === 'attribution_conflict').flatMap((g) => g.sourceIds),
   );
@@ -108,12 +132,37 @@ export function assessDataset(
   }
   const sourceById = new Map(boundary.sources.map((s) => [s.id, s]));
 
+  // --- Ticks (schema 5 on): an included company-level cell with no source.
+  const tickKey = (subsidiaryId: string, category: string) => JSON.stringify([subsidiaryId, category]);
+  const ticks = new Map<string, { subsidiaryId: string; category: ReportDatasetRecord['category'] }>();
+  if (rules === 'declaration') {
+    for (const c of boundary.applicability) {
+      if (c.applicability === 'included' && c.locationId === null && c.sourceIds.length === 0) {
+        ticks.set(tickKey(c.subsidiaryId, c.category), { subsidiaryId: c.subsidiaryId, category: c.category });
+      }
+    }
+  }
+  const companyMonths = new Map(
+    boundary.entities.filter((e) => e.locationId === null).map((e) => [e.subsidiaryId, { first: e.firstMonth, last: e.lastMonth }]),
+  );
+  const tickOf = new Map<string, string>();
+
   // --- Records: attached, or a gap of their own.
   const attached = new Map<string, Attachment>();
   const recordGaps: ReportCoverageGap[] = [];
   for (const r of live) {
     const source = countable.get(recordKey(r));
     const at = { subsidiaryId: r.subsidiaryId, locationId: r.locationId };
+    // A record a named source claims — excluded, undecided or in conflict —
+    // is that source's to answer for; a tick never overrides a named one.
+    if (source === undefined && !uncountable.has(recordKey(r)) && ticks.has(tickKey(r.subsidiaryId, r.category))) {
+      const months = monthsOf(r);
+      const declared = companyMonths.get(r.subsidiaryId);
+      if (months !== null && declared !== undefined && months.first >= declared.first && months.last <= declared.last) {
+        tickOf.set(r.id, tickKey(r.subsidiaryId, r.category));
+        continue;
+      }
+    }
     if (source !== undefined) {
       const obligation = source.obligations.find(
         (o) => o.reportingPeriod === r.reportingPeriod && o.periodValue === r.periodValue,
@@ -172,6 +221,22 @@ export function assessDataset(
   const obligations: Array<ReportCoverageAssessment['obligations'][number]> = [];
   const obligationGaps: ReportCoverageGap[] = [];
   const satisfied = new Set<string>();
+  // A tick in the selection with no counted record: declared, no data.
+  const tickStanding: TickStanding = { declared: 0, satisfied: 0 };
+  for (const [key, tick] of ticks) {
+    const inScope = (selection.subsidiaryId === undefined || tick.subsidiaryId === selection.subsidiaryId) &&
+      (selection.scope === undefined || CATEGORY_SCOPE_MAP[tick.category] === selection.scope) &&
+      (selection.category === undefined || tick.category === selection.category);
+    if (!inScope) continue;
+    tickStanding.declared += 1;
+    if (live.some((r) => tickOf.get(r.id) === key && COUNTED.has(r.status))) tickStanding.satisfied += 1;
+    else {
+      obligationGaps.push({
+        code: 'missing_record', entity: { subsidiaryId: tick.subsidiaryId, locationId: null }, category: tick.category,
+        sourceIds: [], obligationIds: [], recordIds: [],
+      });
+    }
+  }
   for (const s of selectedSources) {
     if (!isIncluded(s)) continue;
     const entity = { subsidiaryId: s.entity.subsidiaryId, locationId: s.entity.locationId };
@@ -233,7 +298,7 @@ export function assessDataset(
   };
 
   // --- Counted records and provenance.
-  const counted = live.filter((r) => attached.has(r.id) && COUNTED.has(r.status));
+  const counted = live.filter((r) => (attached.has(r.id) || tickOf.has(r.id)) && COUNTED.has(r.status));
   const provenance = assessProvenance(live, counted, facts.releases);
 
   // --- Scopes.
@@ -256,14 +321,17 @@ export function assessDataset(
   };
 
   return {
-    review,
-    coverage: {
-      obligations,
-      excludedSourceIds: sorted(selectedSources.filter((s) => s.applicability === 'excluded').map((s) => s.id)),
-      gaps,
+    assessments: {
+      review,
+      coverage: {
+        obligations,
+        excludedSourceIds: sorted(selectedSources.filter((s) => s.applicability === 'excluded').map((s) => s.id)),
+        gaps,
+      },
+      provenance,
+      scopes: [disclose(1), disclose(2), { scope: 3, coverage: 'not_covered' }],
     },
-    provenance,
-    scopes: [disclose(1), disclose(2), { scope: 3, coverage: 'not_covered' }],
+    ticks: tickStanding,
   };
 }
 

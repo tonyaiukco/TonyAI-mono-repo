@@ -212,7 +212,7 @@ describe('entityLabel', () => {
     // the dialog that precedes an irreversible write, so getting the entity
     // wrong here is worse than getting it vague.
     expect(entityLabel({ locationId: 'loc-1', locationName: null })).toBe(
-      'Facility (name unavailable)',
+      'Location (name unavailable)',
     );
   });
 });
@@ -336,7 +336,7 @@ describe('the void path in Turkish', () => {
     const { subject, effects } = voidConsequenceWith(record(), 'TonyAI Mfg', tr);
     expect(subject).toBe('Elektrik · TonyAI Mfg · Bağlı şirketin tamamı · Ocak 2026');
     expect(effects[1]).toContain('Bağlı şirketin tamamı için Ocak 2026');
-    expect(entityLabelWith({ locationId: 'loc-1', locationName: null }, tr.entity)).toBe('Tesis (adı alınamadı)');
+    expect(entityLabelWith({ locationId: 'loc-1', locationName: null }, tr.entity)).toBe('Konum (adı alınamadı)');
   });
 
   it('counts the reason the Turkish way', () => {
@@ -352,12 +352,21 @@ describe("entityLabel: the screen's English words are the report's", () => {
   // PDF an auditor keeps would call one record two things.
   it.each([
     { locationId: 'loc-1', locationName: 'Istanbul HQ' },
-    { locationId: 'loc-1', locationName: null },
-    { locationId: 'loc-1', locationName: '   ' },
     { locationId: null, locationName: null },
     { locationId: null, locationName: '  Ankara  ' },
     { locationId: null, locationName: '' },
   ])('%o', (record) => {
     expect(entityLabelWith(record, voidCopy('en').entity)).toBe(sharedEntityLabel(record));
+  });
+
+  // Phase 3 (design D8): the screens call a location "Location"; reports keep
+  // "Facility" until the report renderer's next revision. An unnamed one is
+  // the only label that differs, and only in that noun.
+  it.each([
+    { locationId: 'loc-1', locationName: null },
+    { locationId: 'loc-1', locationName: '   ' },
+  ])('%o: "Location" on the screen, "Facility" in the report', (record) => {
+    expect(entityLabelWith(record, voidCopy('en').entity)).toBe('Location (name unavailable)');
+    expect(sharedEntityLabel(record)).toBe('Facility (name unavailable)');
   });
 });

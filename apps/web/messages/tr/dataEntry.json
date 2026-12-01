@@ -5,7 +5,7 @@
   "subsidiary": "Bağlı şirket",
   "selectSubsidiary": "Bağlı şirket seçin",
   "noSubsidiaries": "Hesabınızın erişebildiği bir bağlı şirket yok.",
-  "location": "İşletme / Tesis",
+  "location": "Konum",
   "wholeCompany": "Bağlı şirketin tamamı",
   "category": "Kategori",
   "fuelOrGas": "Yakıt veya gaz",
@@ -17,7 +17,7 @@
   "periodValue": "Ay / çeyrek",
   "factorGeography": "Faktör coğrafyası:",
   "factorGeographySource": "{geography}; kaynağı: {source}. Bağlı Şirketler sayfasından değiştirilebilir.",
-  "locationSource": "{name} (tesis)",
+  "locationSource": "{name} (konum)",
   "subsidiarySource": "{name} (bağlı şirket)",
   "thisSubsidiary": "bu bağlı şirket",
   "factorCoverage": {
@@ -49,7 +49,7 @@
   "anomalousBeforeSubmit": "Bu değer olağandışı görünüyor — göndermeden önce bir sapma açıklaması ekleyin.",
   "aboveCeilingBeforeSubmit": "Bu değerin karşılaştırılacak kullanılabilir bir geçmişi yok ve kategorisi için makul üst sınırın üstünde — kanıt dokümanını ve birimi kontrol edin, göndermeden önce bir sapma gerekçesi ekleyin.",
   "evidenceBeforeSubmit": "Kaydedildi. Aşağıya en az bir kanıt dosyası ekleyin, ardından yeniden gönderin.",
-  "aSite": "bir tesis",
+  "aSite": "bir konum",
   "theWholeCompany": "bağlı şirketin tamamı",
   "duplicateAdvice": "Devam etmek için kaydı “Previous submissions” listesinden açın.",
   "duplicateAdviceMoving": "Kayıt taşınmadı; olduğu yerde duruyor.",
@@ -59,7 +59,7 @@
   "previewPrompt": "Canlı tCO₂e tahmini görmek için bir bağlı şirket ve kategori seçip faaliyet değerini girin.",
   "bulkColumns": {
     "subsidiaryId": "Raporlayan şirket",
-    "locationId": "İşletme / Tesis",
+    "locationId": "Konum",
     "reportingYear": "Yıl",
     "reportingPeriod": "Dönem türü",
     "periodValue": "Dönem",
@@ -209,7 +209,7 @@
       "empty_line": "Her satırda kapasite, dolum ya da ikisi birden olmalıdır.",
       "too_large": "Toplam kapasite çok büyük."
     },
-    "unitReset": "Bu tesis Türkiye kurallarına tabi; birim artık {unit} ve değer temizlendi. Değeri yeniden girin.",
+    "unitReset": "Bu konum Türkiye kurallarına tabi; birim artık {unit} ve değer temizlendi. Değeri yeniden girin.",
     "choice": {
       "default": "varsayılan oran",
       "alternative": "alternatif oran"
@@ -491,7 +491,7 @@
     "unitConverted": "Faktör uygulanmadan önce birim {from} biriminden {to} birimine dönüştürüldü.",
     "grossToNet": "Brüt enerji miktarı, faktör uygulanmadan önce faktör sürümünün referans oranıyla (× {ratio}) nete indirildi.",
     "invoiceRequired": "Bu kaydı yine de kaydedip gönderebilirsiniz. Gönderilmeden önce bir fatura gereklidir; emisyon faktörü olmadığından tüketilen miktarın tek kaydı faturadır.",
-    "invoiceCompleteness": "Tek bir ay için bir tesise kaydedildiğinde, o tesisin fatura tamlığına da sayılır — tamlık hesaplanan değerden değil, faturadan ölçülür."
+    "invoiceCompleteness": "Tek bir ay için bir konuma kaydedildiğinde, o konumun fatura tamlığına da sayılır — tamlık hesaplanan değerden değil, faturadan ölçülür."
   },
   "submissions": {
     "title": "Önceki gönderimler",
@@ -510,12 +510,12 @@
     "sendForReview": "İncelemeye gönder",
     "checkboxAttach": "Dosyayı şuna ekle: {record}",
     "checkboxSelect": "Seç: {record}",
-    "aSite": "Bir tesis",
+    "aSite": "Bir konum",
     "tooLarge": "{fileName}: 10 MB sınırını aşıyor",
     "tonnes": "{value} tCO₂e"
   },
   "move": {
-    "anotherSite": "başka bir tesis",
+    "anotherSite": "başka bir konum",
     "wholeCompany": "bağlı şirketin tamamı",
     "withFigure": "Kaydetmek bu kaydı taşır: {from} → {to}. Kopyalanmaz — emisyon faktörü coğrafyasına göre yeniden hesaplanır.",
     "withoutFigure": "Kaydetmek bu kaydı taşır: {from} → {to}. Kopyalanmaz — bugün için hiçbir emisyon faktörü bulunmuyor, bu yüzden \"Hesaplanmadı\" olarak kalır."
@@ -535,7 +535,7 @@
     "activityType": "Tür: {from} → {to}",
     "year": "Raporlama yılı: {from} → {to}",
     "period": "Dönem: {from} → {to}",
-    "location": "İşletme / Tesis: {from} → {to}",
+    "location": "Konum: {from} → {to}",
     "none": "yok"
   },
   "editMode": {
@@ -589,7 +589,7 @@
       "select": "Seç",
       "period": "Dönem",
       "category": "Kategori",
-      "entity": "İşletme / Tesis",
+      "entity": "Konum",
       "value": "Değer",
       "emissions": "tCO₂e",
       "evidence": "Kanıt",

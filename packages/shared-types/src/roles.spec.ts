@@ -168,36 +168,39 @@ describe('ROLE_CAPABILITIES — pinned cell by cell against the access matrix', 
 });
 
 describe('account administration (design Decision 9)', () => {
-  it('lets a masterkey invite super_admins and auditors, a super_admin standard users, and nobody a masterkey', () => {
+  it('lets a masterkey invite every role, a masterkey included, and a super_admin standard users only (Phase 3, item 02)', () => {
     expect(INVITABLE_ROLES).toEqual({
-      masterkey: ['super_admin', 'auditor'],
+      masterkey: ['masterkey', 'super_admin', 'standard_user', 'auditor'],
       super_admin: ['standard_user'],
       standard_user: [],
       auditor: [],
     });
-    for (const roles of Object.values(INVITABLE_ROLES)) expect(roles).not.toContain('masterkey');
+    // Only a masterkey makes another masterkey.
+    for (const [actor, roles] of Object.entries(INVITABLE_ROLES)) {
+      if (actor !== 'masterkey') expect(roles).not.toContain('masterkey');
+    }
   });
 
-  it('lets a masterkey set a super_admin\'s companies and a super_admin a standard user\'s (ruling R3)', () => {
+  it('lets a masterkey set a super_admin\'s and a standard user\'s companies, and a super_admin a standard user\'s', () => {
     expect(ACCESS_ASSIGNABLE_ROLES).toEqual({
-      masterkey: ['super_admin'],
+      masterkey: ['super_admin', 'standard_user'],
       super_admin: ['standard_user'],
       standard_user: [],
       auditor: [],
     });
   });
 
-  it('never changes an account to masterkey (ruling R1)', () => {
-    expect(ROLE_CHANGE_TARGETS).toEqual(['super_admin', 'standard_user', 'auditor']);
+  it('lets a masterkey change an account to any role, masterkey included', () => {
+    expect(ROLE_CHANGE_TARGETS).toEqual(['masterkey', 'super_admin', 'standard_user', 'auditor']);
   });
 });
 
 describe('recordApprover — who decides a pending record (INC-2.6 §1.1)', () => {
   const both = [true, false];
 
-  it('a masterkey\'s record: its author, whatever the company', () => {
+  it('a masterkey\'s record: the masterkeys (Phase 3, item 04), whatever the company', () => {
     for (const companyHasActiveSuperAdmin of both) {
-      expect(recordApprover({ authorRole: 'masterkey', authorDisabled: false, companyHasActiveSuperAdmin })).toBe('author');
+      expect(recordApprover({ authorRole: 'masterkey', authorDisabled: false, companyHasActiveSuperAdmin })).toBe('masterkey');
     }
   });
 
@@ -220,8 +223,8 @@ describe('recordApprover — who decides a pending record (INC-2.6 §1.1)', () =
     expect(recordApprover({ authorRole, authorDisabled: true, companyHasActiveSuperAdmin: false })).toBe('masterkey');
   });
 
-  it('answers one of the three approvers', () => {
-    expect(RECORD_APPROVERS).toEqual(['author', 'masterkey', 'super_admin']);
+  it('answers one of the two approvers; `author` is gone', () => {
+    expect(RECORD_APPROVERS).toEqual(['masterkey', 'super_admin']);
   });
 });
 
@@ -235,15 +238,12 @@ describe('mayDecideRecord', () => {
   const decide = (user: { id: string; role: string }, createdBy: string, approver: RecordApprover) =>
     mayDecideRecord(user, { createdBy }, approver);
 
-  it('lets a masterkey decide their own record, and nobody else', () => {
-    expect(decide(mk, 'mk', 'author')).toBe(true);
-    expect(decide(mk2, 'mk', 'author')).toBe(false);
-    expect(decide(sa, 'mk', 'author')).toBe(false);
-    expect(decide(au, 'mk', 'author')).toBe(false);
-  });
-
-  it('never lets a non-masterkey author decide as `author`', () => {
-    for (const user of [sa, su, au]) expect(decide(user, user.id, 'author')).toBe(false);
+  it('lets every masterkey decide a masterkey\'s record, the author included, and nobody else', () => {
+    expect(decide(mk, 'mk', 'masterkey')).toBe(true);
+    expect(decide(mk2, 'mk', 'masterkey')).toBe(true);
+    expect(decide(sa, 'mk', 'masterkey')).toBe(false);
+    expect(decide(su, 'mk', 'masterkey')).toBe(false);
+    expect(decide(au, 'mk', 'masterkey')).toBe(false);
   });
 
   it('lets a masterkey decide a super_admin\'s record, not the super_admin or a colleague', () => {
@@ -262,8 +262,8 @@ describe('mayDecideRecord', () => {
     expect(decide(sa, 'sa', 'super_admin')).toBe(false);
   });
 
-  it('a masterkey never decides a record they created as `masterkey` (they are the author)', () => {
-    expect(decide(mk, 'mk', 'masterkey')).toBe(false);
+  it('a super_admin never decides a record they created, whatever it is routed to', () => {
+    for (const approver of RECORD_APPROVERS) expect(decide(sa, 'sa', approver)).toBe(false);
   });
 
   it('refuses standard users, auditors, retired roles and missing input', () => {

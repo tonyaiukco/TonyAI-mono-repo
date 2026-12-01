@@ -10,6 +10,9 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261201-03](log/2026-12.md#d-20261201-03) | 2026-12-01 | On screens a location is "Konum" / "Location"; reports keep "İşletme / Tesis" for now (owner; Bug Report v5 item 09; replaces K1's screen name in D-20261112-01) |  |
+| [D-20261201-02](log/2026-12.md#d-20261201-02) | 2026-12-01 | A masterkey invites every role, assigns a standard user directly and may make a masterkey; the last masterkey stays (owner; Bug Report v5 item 02; replaces D-20261130-03 and parts of R1 and R3 in D-20261125-06) |  |
+| [D-20261201-01](log/2026-12.md#d-20261201-01) | 2026-12-01 | A masterkey's record is decided by any masterkey (owner; Bug Report v5 item 04; replaces part of R1 in D-20261125-06) |  |
 | [D-20261130-05](log/2026-11.md#d-20261130-05) | 2026-11-30 | The planning knowledge is split by lifetime and the single planning file is retired (owner, in chat; OpenSpec `reorganise-repo-knowledge`) |  |
 | [D-20261130-04](log/2026-11.md#d-20261130-04) | 2026-11-30 | Target dates leave the repository; G5 closes without LP5-02 (owner, in chat) |  |
 | [D-20261130-03](log/2026-11.md#d-20261130-03) | 2026-11-30 | Who invites a standard user stays as the documents say (owner, in chat) |  |

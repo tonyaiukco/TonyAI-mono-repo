@@ -11,10 +11,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { LOCATION_TYPES, type LocationType } from '@/lib/types';
-import { usePricedGeographies } from '@/lib/use-priced-geographies';
+import { OFFERED_LOCATION_TYPES, type OfferedLocationType } from '@/lib/types';
 import { useTranslations } from 'use-intl';
-import { geographyLabel } from '@/lib/vocabulary';
 import { useErrorToast } from '@/lib/i18n/hooks';
 import {
   AlertDialog,
@@ -30,32 +28,27 @@ import { Pencil, Plus, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import type { LocationDTO, SubsidiaryDTO } from '@/lib/types';
+import { locationFormPayload, type LocationForm } from '@/lib/locations-view';
 
 interface LocationsPanelProps {
   /** Non-null here, unlike the drawer: the panel only renders inside a chosen
    *  subsidiary. The drawer keeps the nullable prop as its open/closed signal. */
   subsidiary: SubsidiaryDTO;
   locations: LocationDTO[];
-  /** Only masterkey may add/edit/delete (org structure). */
+  /** A masterkey, or a super_admin of the company, adds, edits and deletes. */
   canManage: boolean;
   /** Called after any successful mutation so the parent can refetch. */
   onChanged: () => Promise<void> | void;
 }
 
-// `locationType` '' is "no type" (inc26-group-tree, RD12: optional).
-const emptyForm = { name: '', geographyCode: '', address: '', authorizedPerson: '', locationType: '' };
-const NO_TYPE = 'none';
+const emptyForm: LocationForm = { name: '', locationType: '', city: '' };
 
 /**
- * Operational locations of one subsidiary (FR §1.1 third tier): list + CRUD,
- * with both of its confirmations.
- *
- * Extracted from `LocationsDrawer` for the `/subsidiaries/[id]` control panel.
- * Deliberately not copied: the geography confirmation below is the guard WP16
- * PR 1 added because a location's geography decides the emission factor exactly
- * as a subsidiary's does, and a copy that quietly lost it would have been caught
- * by nothing — the E2E for it drives the drawer path only. One body, two
- * mounts, one set of tests that follow it.
+ * A company's locations (Phase 3, Bug Report v5 item 09): the list, and a form
+ * of name, type and an optional city. A new location takes its company's
+ * geography on the server, so the form asks for none; a location stored
+ * without a type is saved without choosing one. Shared by the company page and
+ * the setup wizard's location step — one body, one set of tests.
  */
 export function LocationsPanel({
   subsidiary,
@@ -64,103 +57,46 @@ export function LocationsPanel({
   onChanged,
 }: LocationsPanelProps) {
   const t = useTranslations('subsidiaries');
-  const tGeography = useTranslations('geography');
   const tCommon = useTranslations('common');
   const showError = useErrorToast();
-  const [form, setForm] = useState(emptyForm);
-  const pricedGeographies = usePricedGeographies();
+  const [form, setForm] = useState<LocationForm>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [geoConfirm, setGeoConfirm] = useState<{ from: string; to: string } | null>(
-    null,
-  );
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  // A new location defaults to its parent subsidiary's geography (editable).
-  const freshForm = () => ({
-    ...emptyForm,
-    geographyCode: pricedGeographies.defaultFor(subsidiary?.geographyCode),
-  });
-
-  // Reset the form whenever the drawer targets another subsidiary.
+  // Reset the form whenever the panel targets another company.
   useEffect(() => {
-    setForm(freshForm());
+    setForm(emptyForm);
     setEditingId(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [subsidiary?.id]);
-
-  // Coverage read after the form was set: a new facility's default, once known.
-  useEffect(() => {
-    if (editingId || pricedGeographies.priced === null) return;
-    setForm((f) => (f.geographyCode === '' ? { ...f, geographyCode: pricedGeographies.defaultFor(subsidiary?.geographyCode) } : f));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pricedGeographies.priced]);
+  }, [subsidiary.id]);
 
   function startEdit(loc: LocationDTO) {
     setEditingId(loc.id);
-    setForm({
-      name: loc.name,
-      geographyCode: loc.geographyCode,
-      address: loc.address ?? '',
-      authorizedPerson: loc.authorizedPerson ?? '',
-      locationType: loc.locationType ?? '',
-    });
+    setForm({ name: loc.name, locationType: loc.locationType ?? '', city: loc.city ?? '' });
   }
 
   function cancelEdit() {
     setEditingId(null);
-    setForm(freshForm());
-  }
-
-  /**
-   * A location's geography drives the emission factor for every record entered
-   * against it, exactly as the subsidiary's does — and the subsidiary dialog
-   * confirms that change while this one silently accepted it. Same rule, same
-   * warning, or the protection is a matter of which screen you happened to use.
-   */
-  async function handleSave() {
-    const editing = editingId ? locations.find((l) => l.id === editingId) : null;
-    if (editing && editing.geographyCode !== form.geographyCode) {
-      setGeoConfirm({ from: editing.geographyCode, to: form.geographyCode });
-      return;
-    }
-    await persist();
+    setForm(emptyForm);
   }
 
   async function persist() {
-    if (!subsidiary) return;
-    if (form.name.trim().length < 1) {
-      toast.error(t('locations.nameRequired'));
+    const editing = editingId ? locations.find((l) => l.id === editingId) ?? null : null;
+    const payload = locationFormPayload(form, editing);
+    if (payload.refusal) {
+      toast.error(t(`locations.${payload.refusal}`));
       return;
     }
     setSaving(true);
     try {
-      if (!form.geographyCode) {
-        toast.error(t('locations.geographyRequired'));
-        return;
-      }
-      if (editingId) {
-        await api.updateLocation(editingId, {
-          name: form.name.trim(),
-          geographyCode: form.geographyCode,
-          address: form.address || null,
-          authorizedPerson: form.authorizedPerson || null,
-          locationType: (form.locationType || null) as LocationType | null,
-        });
+      if (editing) {
+        await api.updateLocation(editing.id, payload.update);
         toast.success(t('locations.updated'));
       } else {
-        await api.createLocation({
-          subsidiaryId: subsidiary.id,
-          name: form.name.trim(),
-          geographyCode: form.geographyCode,
-          address: form.address || null,
-          authorizedPerson: form.authorizedPerson || null,
-          ...(form.locationType ? { locationType: form.locationType as LocationType } : {}),
-        });
+        await api.createLocation({ subsidiaryId: subsidiary.id, ...payload.create });
         toast.success(t('locations.added'));
       }
       cancelEdit();
-      setGeoConfirm(null);
       await onChanged();
     } catch (e) {
       showError(e);
@@ -182,10 +118,16 @@ export function LocationsPanel({
       setDeletingId(null);
     }
   }
+
+  // A stored location without a type keeps "no type" until one is chosen; a
+  // stored earlier type stays shown as stored and is not offered again.
+  const editingType = editingId ? locations.find((l) => l.id === editingId)?.locationType ?? null : null;
+  const retiredType = editingType && !(OFFERED_LOCATION_TYPES as readonly string[]).includes(editingType) ? editingType : null;
+
   return (
     <>
-      <div className="mt-6 space-y-6">
-        {/* List */}
+      <div className="mt-6 space-y-6" data-testid="locations-panel">
+        <h3 className="text-sm font-semibold text-foreground">{t('locations.heading')}</h3>
         {locations.length === 0 ? (
           <p className="py-8 text-center text-sm text-muted-foreground">
             {t('locations.empty')}
@@ -195,6 +137,7 @@ export function LocationsPanel({
             {locations.map((loc) => (
               <div
                 key={loc.id}
+                data-testid="location-row"
                 className="flex items-start justify-between gap-3 rounded-lg border border-border bg-card p-3"
               >
                 <div className="min-w-0">
@@ -202,9 +145,9 @@ export function LocationsPanel({
                     {loc.name}
                   </p>
                   <p className="truncate text-xs text-muted-foreground">
-                    {loc.locationType ? `${t(`locations.types.${loc.locationType}`)} · ` : ''}
-                    {loc.address ?? t('locations.noAddress')}
-                    {loc.authorizedPerson ? ` · ${loc.authorizedPerson}` : ''}
+                    {[loc.locationType ? t(`locations.types.${loc.locationType}`) : null, loc.city]
+                      .filter((part): part is string => !!part)
+                      .join(' · ')}
                   </p>
                 </div>
                 {canManage && (
@@ -234,9 +177,8 @@ export function LocationsPanel({
           </div>
         )}
 
-        {/* Add / edit form — masterkey only; never for a sector group, which
-            holds no facility (TA021; owner's third review of WP7, P3). */}
-        {subsidiary?.nodeType === 'sector_group' ? (
+        {/* Never for a sector group, which holds no location (TA021). */}
+        {subsidiary.nodeType === 'sector_group' ? (
           <p className="border-t border-border pt-4 text-xs text-muted-foreground" data-testid="sector-group-no-facility">
             {t('tree.noFacilitySectorGroup')}
           </p>
@@ -247,93 +189,56 @@ export function LocationsPanel({
                 {editingId ? t('locations.editTitle') : t('locations.addTitle')}
               </h4>
               {editingId && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={cancelEdit}
-                  className="h-7 gap-1 px-2 text-xs"
-                >
+                <Button variant="ghost" size="sm" onClick={cancelEdit} className="h-7 gap-1 px-2 text-xs">
                   <X className="h-3 w-3" />
                   {t('locations.cancelEdit')}
                 </Button>
               )}
             </div>
-            <div className="space-y-2">
-              <Label>{t('locations.name')}</Label>
-              <Input
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder={t('locations.namePlaceholder')}
-              />
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="space-y-2">
+                <Label htmlFor={`location-name-${subsidiary.id}`}>{t('locations.name')}</Label>
+                <Input
+                  id={`location-name-${subsidiary.id}`}
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  placeholder={t('locations.namePlaceholder')}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>{t('locations.type')}</Label>
+                <Select
+                  value={form.locationType}
+                  onValueChange={(v) => setForm({ ...form, locationType: v as OfferedLocationType })}
+                >
+                  <SelectTrigger aria-label={t('locations.type')}>
+                    <SelectValue placeholder={t('locations.typePlaceholder')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {retiredType && (
+                      <SelectItem value={retiredType} disabled>
+                        {t(`locations.types.${retiredType}`)}
+                      </SelectItem>
+                    )}
+                    {OFFERED_LOCATION_TYPES.map((type) => (
+                      <SelectItem key={type} value={type}>
+                        {t(`locations.types.${type}`)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor={`location-city-${subsidiary.id}`}>{t('locations.city')}</Label>
+                <Input
+                  id={`location-city-${subsidiary.id}`}
+                  value={form.city}
+                  onChange={(e) => setForm({ ...form, city: e.target.value })}
+                  placeholder={t('locations.cityPlaceholder')}
+                />
+              </div>
             </div>
-            <div className="space-y-2">
-              <Label>{t('locations.geography')}</Label>
-              <Select
-                value={form.geographyCode}
-                onValueChange={(v) => setForm({ ...form, geographyCode: v })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder={t('locations.geographyPlaceholder')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {/* UK + Türkiye, plus this location's own value if it
-                      is something else — hiding a code the record holds
-                      would blank the trigger. */}
-                  {/* Priced geographies; an edited facility keeps the one
-                      it already holds, a new one never inherits an unpriced
-                      geography from its company (owner review of WP7, P2). */}
-                  {pricedGeographies.choices(editingId ? locations.find((l) => l.id === editingId)?.geographyCode : undefined, subsidiary?.geographyCode).map((g) => (
-                    <SelectItem key={g} value={g}>
-                      {geographyLabel(g, tGeography)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                {t('locations.geographyHint')}
-              </p>
-              {pricedGeographies.failed && (
-                <p className="text-xs text-destructive">{t('fields.geographyUnavailable')}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label>{t('locations.type')}</Label>
-              <Select
-                value={form.locationType || NO_TYPE}
-                onValueChange={(v) => setForm({ ...form, locationType: v === NO_TYPE ? '' : v })}
-              >
-                <SelectTrigger aria-label={t('locations.type')}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_TYPE}>{t('locations.typeNone')}</SelectItem>
-                  {LOCATION_TYPES.map((type) => (
-                    <SelectItem key={type} value={type}>
-                      {t(`locations.types.${type}`)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>{t('locations.address')}</Label>
-              <Input
-                value={form.address}
-                onChange={(e) => setForm({ ...form, address: e.target.value })}
-                placeholder={t('locations.addressPlaceholder')}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>{t('locations.person')}</Label>
-              <Input
-                value={form.authorizedPerson}
-                onChange={(e) =>
-                  setForm({ ...form, authorizedPerson: e.target.value })
-                }
-                placeholder={t('locations.personPlaceholder')}
-              />
-            </div>
-            <Button onClick={handleSave} disabled={saving} className="w-full gap-2">
+            <Button onClick={persist} disabled={saving} variant="outline" className="gap-2">
               <Plus className="h-4 w-4" />
               {saving ? tCommon('saving') : editingId ? t('locations.save') : t('locations.add')}
             </Button>
@@ -344,31 +249,6 @@ export function LocationsPanel({
           </p>
         )}
       </div>
-      {/* Same warning the subsidiary dialog gives, for the same reason: this
-          value decides the emission factor for future records here, while every
-          committed record keeps the factor it was calculated with. */}
-      <AlertDialog
-        open={!!geoConfirm}
-        onOpenChange={(open) => !open && setGeoConfirm(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t('geographyChange.title', { from: geoConfirm?.from ?? '', to: geoConfirm?.to ?? '' })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>{t('geographyChange.body')}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="rounded-lg bg-muted/60 p-3 text-sm text-muted-foreground">
-            {t('geographyChange.locationNote')}
-          </div>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{tCommon('cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={persist} disabled={saving}>
-              {saving ? tCommon('saving') : t('geographyChange.continue')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
 
       <AlertDialog open={!!deletingId} onOpenChange={() => setDeletingId(null)}>
         <AlertDialogContent>

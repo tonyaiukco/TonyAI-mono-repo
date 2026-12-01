@@ -26,8 +26,9 @@ import {
  * The API under test runs with `REGISTRATION_CODE=local` (playwright.config.ts;
  * `pnpm setup` writes the same to apps/api/.env). The public endpoint shares
  * the reset's quota of five requests a minute per client address: this file
- * makes four, and no other spec posts to either route — so a second run
- * against the same API inside a minute meets the quota (429).
+ * makes four and `onboarding-wizard.spec.ts` two, so the API Playwright starts
+ * raises it to thirty (`AUTH_EMAIL_PER_IP_PER_MINUTE`); an API started by
+ * hand needs the same, or the later posts meet the quota (429).
  */
 
 const CODE = 'local';
@@ -166,12 +167,14 @@ test.describe('self-service registration', () => {
     await page.goto('/subsidiaries');
     const row = page.locator('tr', { hasText: company });
     await expect(row).toHaveCount(1);
-    await row.getByRole('button', { name: 'Manage facilities' }).click();
-    const nameField = page.getByRole('dialog').locator('div.space-y-2', { has: page.getByText('Name *', { exact: true }) });
-    await nameField.getByRole('textbox').fill('E2E Registered Plant');
-    await page.getByRole('button', { name: 'Add facility', exact: true }).click();
-    await expect(page.getByRole('dialog').getByText('E2E Registered Plant')).toBeVisible();
-    await page.keyboard.press('Escape');
+    // On the company's own page since Phase 3 (item 10): name and type.
+    await row.getByRole('cell').first().click();
+    await page.waitForURL(/\/subsidiaries\/[0-9a-f-]{36}$/);
+    await page.getByLabel('Name *', { exact: true }).fill('E2E Registered Plant');
+    await page.getByRole('combobox', { name: 'Location type *' }).click();
+    await page.getByRole('option', { name: 'Office', exact: true }).click();
+    await page.getByRole('button', { name: '+ Add location', exact: true }).click();
+    await expect(page.getByTestId('location-row').filter({ hasText: 'E2E Registered Plant' })).toBeVisible();
 
     // The same address again: the same answer, and still one organisation.
     await page.context().clearCookies();

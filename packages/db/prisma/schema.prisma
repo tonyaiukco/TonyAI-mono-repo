@@ -64,6 +64,10 @@ enum LocationType {
   building
   apartment
   rms_station
+  // Phase 3 (Bug Report v5 item 09): offered with the eight above; `apartment`
+  // and `rms_station` stay readable and are no longer offered.
+  station
+  other
 
   @@map("location_type")
 }
@@ -290,7 +294,8 @@ model Subsidiary {
   designatedPerson       String?                       @map("designated_person")
   contactEmail           String?                       @map("contact_email")
   contactPhone           String?                       @map("contact_phone")
-  reportingStatus        SubsidiaryStatus              @default(pending) @map("reporting_status")
+  // Phase 3 (item 08): a new company is active; no write sets `pending`.
+  reportingStatus        SubsidiaryStatus              @default(active) @map("reporting_status")
   includedScopes         Int[]                         @default([1, 2]) @map("included_scopes")
   // Defaults to `subsidiary` so no existing row changes meaning. Both write
   // paths refuse `location` without at least one location: the denominator
@@ -332,6 +337,7 @@ model Subsidiary {
   // calc-engine-v2-1-conformance: its own network gas composition per year (specification v2.1 §2.4).
   networkGasCompositions NetworkGasComposition[]
   evidence               Evidence[]
+  logo                   SubsidiaryLogo?
   createdAt              DateTime                      @default(now()) @map("created_at")
   updatedAt              DateTime                      @updatedAt @map("updated_at")
 
@@ -352,6 +358,8 @@ model Location {
   authorizedPerson    String?                 @map("authorized_person")
   // Optional (inc26-group-tree, RD12): a facility from before the tree has none.
   locationType        LocationType?           @map("location_type")
+  // Optional (Phase 3, item 09): a facility from before the release has none.
+  city                String?
   activityRecords     ActivityRecord[]
   inventoryBoundaries InventoryBoundarySite[]
   createdAt           DateTime                @default(now()) @map("created_at")
@@ -628,6 +636,26 @@ model Evidence {
   @@unique([id, subsidiaryId])
   @@index([subsidiaryId])
   @@map("evidence")
+}
+
+// A company's logo (Phase 3, Bug Report v5 item 08): one PNG or JPEG of at
+// most 1 MB per company, the bytes in the private `company-logos` bucket.
+// Replacing deletes the old row and inserts the new one in one transaction; the
+// company's deletion cascades the row and leaves the bytes to
+// `storage:reconcile --reclaim-orphans`. RLS: readable as the company is.
+model SubsidiaryLogo {
+  subsidiaryId String     @id @map("subsidiary_id") @db.Uuid
+  subsidiary   Subsidiary @relation(fields: [subsidiaryId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  // Object key in the `company-logos` bucket; unique, one object per row.
+  storagePath  String     @unique @map("storage_path")
+  fileName     String     @map("file_name")
+  mimeType     String     @map("mime_type")
+  sizeBytes    Int        @map("size_bytes")
+  sha256       String     @db.Char(64)
+  uploadedBy   String     @map("uploaded_by") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("subsidiary_logos")
 }
 
 // API-only reading cache. A newer reader adds a row for its own version.

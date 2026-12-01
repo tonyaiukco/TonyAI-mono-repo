@@ -16,18 +16,18 @@ import { EntityClosedToDataEntryError } from '../activity-records/errors';
  */
 
 export function nodePlacementInvalid(
-  message = 'That node type cannot be placed under this parent.',
+  message = 'That company cannot be placed under the parent company chosen.',
 ): BadRequestException {
   return new BadRequestException(errorBody('node_placement_invalid', message));
 }
 
 export function nodeTypeFixed(): BadRequestException {
-  return new BadRequestException(errorBody('node_type_fixed', "A company node's type cannot be changed."));
+  return new BadRequestException(errorBody('node_type_fixed', "A company's type is fixed when it is created and cannot be changed."));
 }
 
 export function treeCycle(): ConflictException {
   return new ConflictException(
-    errorBody('tree_cycle', 'A company cannot be moved under itself or a node beneath it.'),
+    errorBody('tree_cycle', 'A company cannot be moved under itself or under a company beneath it.'),
   );
 }
 
@@ -35,7 +35,7 @@ export function nodeMoveBlocked(): ConflictException {
   return new ConflictException(
     errorBody(
       'node_move_blocked',
-      'This company cannot be moved: it, a node beneath it, or one of their facilities holds activity records.',
+      'This company cannot be moved: it, a company beneath it, or one of their locations holds activity records.',
     ),
   );
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import enUsers from '../messages/en/users.json';
 import { ApiError } from '@/lib/api';
 import { copyFor } from '@/lib/i18n/testing';
 import {
@@ -24,7 +25,6 @@ import {
   initialDraft,
   initialRoleChoice,
   invitableRoles,
-  showsStandardUserInviteNote,
   invitationNote,
   invitePayload,
   isCarriedOver,
@@ -33,6 +33,8 @@ import {
   replaceUser,
   restoreCompany,
   roleChangeFollowUp,
+  initialInviteRole,
+  companyAccounts,
   roleChangeOptions,
   rowActions,
   selectAllCategories,
@@ -158,11 +160,11 @@ describe('Access is edited from the row', () => {
     expect(accessPayload('super_admin', draft)).toEqual([grant('a'), grant('b'), grant('c')]);
   });
 
-  it('A masterkey on a standard user row: names the companies, no edit access action', () => {
+  it('A masterkey on a standard user row: names the companies and edits the access (Phase 3, item 02)', () => {
     const row = member({ id: 'su', role: 'standard_user', access: [grant('a', ['Electricity'])] });
     expect(accessSummary(row, new Map([['a', 'Alpha']]), 'en-GB')).toMatchObject({ key: 'named', names: ['Alpha'] });
-    expect(mayEditAccess(masterkey, row)).toBe(false);
-    expect(rowActions(masterkey, row).editAccess).toBe(false);
+    expect(mayEditAccess(masterkey, row)).toBe(true);
+    expect(rowActions(masterkey, row).editAccess).toBe(true);
   });
 
   it('nobody edits their own access', () => {
@@ -282,22 +284,36 @@ describe('An empty selection is warned, not refused', () => {
 });
 
 describe('The invitation offers the roles its sender may assign', () => {
-  it('a masterkey is offered Super Admin and Auditor, never Masterkey; a standard user and an auditor nothing', () => {
-    expect(invitableRoles(masterkey)).toEqual(['super_admin', 'auditor']);
+  it('A masterkey opens the dialog: exactly Masterkey, Super Admin, Standard User and Auditor; a standard user and an auditor nothing', () => {
+    expect(invitableRoles(masterkey)).toEqual(['masterkey', 'super_admin', 'standard_user', 'auditor']);
     expect(invitableRoles(reader('standard_user'))).toEqual([]);
     expect(invitableRoles(reader('auditor'))).toEqual([]);
     expect(invitableRoles(null)).toEqual([]);
-    for (const role of ['masterkey', 'super_admin', 'standard_user', 'auditor'] as const) {
+    // Masterkey to nobody but a masterkey.
+    for (const role of ['super_admin', 'standard_user', 'auditor'] as const) {
       expect(invitableRoles(reader(role))).not.toContain('masterkey');
     }
   });
 
-  // Owner, 2026-11-30: a masterkey is told who invites a standard user.
-  it('tells a masterkey that a super admin of the company invites standard users, and nobody else', () => {
-    expect(showsStandardUserInviteNote(invitableRoles(masterkey))).toBe(true);
-    expect(showsStandardUserInviteNote(invitableRoles(reader('super_admin')))).toBe(false);
-    expect(showsStandardUserInviteNote(invitableRoles(reader('standard_user')))).toBe(false);
-    expect(showsStandardUserInviteNote(invitableRoles(reader('auditor')))).toBe(false);
+  it('the dialog starts on Super Admin for a masterkey, never on Masterkey, and on Standard User for a super_admin', () => {
+    expect(initialInviteRole(invitableRoles(masterkey))).toBe('super_admin');
+    expect(initialInviteRole(invitableRoles(superAdmin('a')))).toBe('standard_user');
+    expect(initialInviteRole(['masterkey'])).toBe('masterkey');
+    expect(initialInviteRole([])).toBeNull();
+  });
+
+  it('A masterkey chooses Standard User: one company and its categories, and no note that a super_admin assigns', () => {
+    expect(pickerKind('standard_user')).toBe('singleCompany');
+    expect(Object.keys(enUsers.inviteDialog)).not.toContain('standardUserNote');
+  });
+
+  it('Choosing Masterkey: the whole-parent-company note in place of the picker, and no access sent', () => {
+    expect(pickerKind('masterkey')).toBe('wholeOrganisation');
+    expect(invitePayload(form({ role: 'masterkey', drafts: { super_admin: [grant('a')] } }))).toEqual({
+      email: 'new@b.test', fullName: 'New', role: 'masterkey', language: 'en',
+    });
+    expect(en('roleAccessNote.masterkey')).toContain('every subsidiary of the parent company');
+    expect(tr('roleAccessNote.masterkey')).toContain('tüm bağlı şirketlerini');
   });
 
   it('Choosing Auditor: the whole-parent-company note in place of the picker, and no access sent', () => {
@@ -319,11 +335,10 @@ describe('The invitation offers the roles its sender may assign', () => {
     expect(invitableRoles(superAdmin('a'))).toEqual(['standard_user']);
   });
 
-  it('A masterkey opens the role change: Super Admin, Standard User and Auditor, not Masterkey', () => {
-    expect(roleChangeOptions(masterkey)).toEqual(['super_admin', 'standard_user', 'auditor']);
+  it('A masterkey opens the role change: Masterkey, Super Admin, Standard User and Auditor', () => {
+    expect(roleChangeOptions(masterkey)).toEqual(['masterkey', 'super_admin', 'standard_user', 'auditor']);
     expect(roleChangeOptions(superAdmin('a'))).toEqual([]);
-    // A masterkey's own role is not offered, so the select starts empty.
-    expect(initialRoleChoice(member({ role: 'masterkey' }), roleChangeOptions(masterkey))).toBeNull();
+    expect(initialRoleChoice(member({ role: 'masterkey' }), roleChangeOptions(masterkey))).toBe('masterkey');
     expect(initialRoleChoice(member({ role: 'auditor' }), roleChangeOptions(masterkey))).toBe('auditor');
   });
 
@@ -350,10 +365,10 @@ describe('A role change to a granted role leads to the access choice', () => {
     expect(accessSummary(row, new Map(), 'en-GB')).toEqual({ key: 'noAccess' });
   });
 
-  it('An auditor becomes a standard user: no editor, the note that a super_admin assigns', () => {
-    expect(roleChangeFollowUp(masterkey, 'auditor', member({ id: 'x', role: 'standard_user' }))).toBe('superAdminAssigns');
-    expect(en('roleChangedStandardUser')).toMatch(/super admin/i);
-    expect(tr('roleChangedStandardUser')).toMatch(/süper yönetici/i);
+  it('An auditor becomes a standard user: the access editor opens, asking for one company and its categories', () => {
+    const after = member({ id: 'x', role: 'standard_user', access: [] });
+    expect(roleChangeFollowUp(masterkey, 'auditor', after)).toBe('openAccessEditor');
+    expect(pickerKind('standard_user')).toBe('singleCompany');
     // A change to auditor needs nothing more.
     expect(roleChangeFollowUp(masterkey, 'super_admin', member({ id: 'x', role: 'auditor' }))).toBe('none');
   });
@@ -435,8 +450,8 @@ describe('The masterkey administers super_admins and auditors', () => {
     expect(accessPayload('super_admin', toggleCompany([grant('a'), grant('b')], 'c', true))).toEqual([grant('a'), grant('b'), grant('c')]);
   });
 
-  it('A masterkey invites a standard user: not offered', () => {
-    expect(invitableRoles(masterkey)).not.toContain('standard_user');
+  it('A masterkey invites a standard user: offered (Phase 3, item 02)', () => {
+    expect(invitableRoles(masterkey)).toContain('standard_user');
   });
 
   it('A masterkey changes their own role: their own row offers nothing', () => {
@@ -479,7 +494,7 @@ describe('A super_admin assigns standard users in their own companies', () => {
 
   it('re-sends an invitation only to a role the reader may invite', () => {
     expect(rowActions(superAdmin('a'), member({ id: 'su', role: 'standard_user' })).resend).toBe(true);
-    expect(rowActions(masterkey, member({ id: 'su', role: 'standard_user' })).resend).toBe(false);
+    expect(rowActions(masterkey, member({ id: 'su', role: 'standard_user' })).resend).toBe(true);
     expect(rowActions(masterkey, member({ id: 's1', role: 'super_admin' })).resend).toBe(true);
   });
 });
@@ -524,5 +539,18 @@ describe("reloadAfterAccessSave (owner's review: a withdrawn last visible grant 
   });
   it("never re-reads for a masterkey, who sees every account and grant", () => {
     expect(reloadAfterAccessSave(mk, { access: [row("A")] }, { access: [] })).toBe(false);
+  });
+});
+
+describe('the company page lists the accounts that hold access to it (Phase 3, item 10)', () => {
+  it('names the accounts with a grant for the company, whatever its kind, by name', () => {
+    const users = [
+      member({ id: 'b', fullName: 'Burak', role: 'standard_user', access: [grant('a', ['Electricity'])] }),
+      member({ id: 'z', fullName: 'Zeynep', role: 'super_admin', access: [grant('b')] }),
+      member({ id: 'a', fullName: 'Ayşe', role: 'super_admin', access: [grant('a'), grant('b')] }),
+      member({ id: 'm', fullName: 'Mert', role: 'auditor', access: [] }),
+    ];
+    expect(companyAccounts(users, 'a', 'tr').map((u) => u.id)).toEqual(['a', 'b']);
+    expect(companyAccounts(users, 'c', 'tr')).toEqual([]);
   });
 });

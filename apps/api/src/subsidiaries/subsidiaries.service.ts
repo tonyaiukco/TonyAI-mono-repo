@@ -1,3 +1,4 @@
+import { assertCompanyNamesUnregistered } from './company-names';
 import {
   BadRequestException,
   ConflictException,
@@ -11,10 +12,9 @@ import {
   type ActivityRecordStatus,
   type Subsidiary,
 } from '@tonyai/db';
-import { PENDING_REVIEW_STATUSES, admitsChild, can, mayBeAssociate } from '@tonyai/shared-types';
+import { PENDING_REVIEW_STATUSES, admitsChild, can } from '@tonyai/shared-types';
 import type {
   BoundaryExclusionDTO,
-  ControlChangeBlockerKind,
   ControlKind,
   NodeType,
   SubsidiaryBlockerCount,
@@ -27,7 +27,6 @@ import { AccessAdminService, lockAndReadActor } from '../auth/access-admin.servi
 import { CalculationsService } from '../calculations/calculations.service';
 import { assertPricedGeography } from '../common/priced-geography';
 import {
-  controlChangeBlocked,
   nodeMoveBlocked,
   nodePlacementInvalid,
   nodeTypeFixed,
@@ -38,6 +37,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import type { RequestUser } from '../auth/auth.types';
 import { recordScopeWhere } from '../activity-records/record-scope';
 import { AuditService } from '../audit/audit.service';
+import { COMPANY_LOGOS_BUCKET } from '../storage/buckets';
+import { StorageIntentsService, type ObjectRef } from '../storage/storage-intents.service';
 import { LocationsService, TrustedParent } from '../locations/locations.service';
 import { EDITABLE_STATUSES } from '../activity-records/activity-records.service';
 import { CreateSubsidiaryDto } from './dto/create-subsidiary.dto';
@@ -119,6 +120,7 @@ export class SubsidiariesService {
     private readonly locations: LocationsService,
     private readonly accessAdmin: AccessAdminService,
     private readonly calculations: CalculationsService,
+    private readonly intents: StorageIntentsService,
   ) {}
 
   /**
@@ -258,17 +260,16 @@ export class SubsidiariesService {
       this.assertHasLocations(dto.locations?.length ?? 0);
     }
     const placement = await this.resolvePlacement(tx, user, dto);
-    const control: ControlKind = dto.control ?? 'controlled';
-    if (control === 'associate' && !mayBeAssociate(placement.nodeType)) {
-      throw nodePlacementInvalid('Only a company or a child company can be an associate; every other node is controlled.');
-    }
+    // Every company created from now on is controlled (Phase 3, item 08): the
+    // DTO accepts `controlled` alone.
+    const control: ControlKind = 'controlled';
     // A sector group is a label: it holds no facility and takes its parent's
     // geography unchecked, since nothing is ever priced for it (D10). Every
     // other node takes only a geography the factor library prices.
     let geographyCode = dto.geographyCode;
     if (placement.nodeType === 'sector_group') {
       if ((dto.locations?.length ?? 0) > 0) {
-        throw nodePlacementInvalid('A sector group holds no facility: add the facility to a company beneath it.');
+        throw nodePlacementInvalid('A sector group holds no location: add the location to a company beneath it.');
       }
       // Sent or not, its parent's (owner review of WP7, P2: a form whose
       // coverage read failed sends none).
@@ -287,6 +288,12 @@ export class SubsidiariesService {
     // demoted while this request waited creates nothing (owner's third review
     // of WP7, P2).
     else await lockAndReadActor(tx, user, user.organisationId as string, 'company.write');
+    // One name, one company (Phase 3, item 06): under the lock just taken.
+    if (placement.nodeType !== 'sector_group') {
+      await assertCompanyNamesUnregistered(
+        tx, user.organisationId as string, [dto.legalName, dto.tradingName], (sid) => SubsidiariesService.readable(user).has(sid),
+      );
+    }
     let created: Subsidiary;
     try {
       created = await tx.subsidiary.create({
@@ -301,14 +308,13 @@ export class SubsidiariesService {
           designatedPerson: dto.designatedPerson ?? null,
           contactEmail: dto.contactEmail ?? null,
           contactPhone: dto.contactPhone ?? null,
-          reportingStatus: (dto.reportingStatus ?? 'pending') as SubsidiaryStatus,
+          reportingStatus: (dto.reportingStatus ?? 'active') as SubsidiaryStatus,
           includedScopes: dto.includedScopes ?? [1, 2],
           trackingGranularity: (dto.trackingGranularity ??
             'subsidiary') as TrackingGranularity,
           parentId: placement.parentId,
           nodeType: placement.nodeType,
           control,
-          sharePercent: dto.sharePercent ?? null,
           naceCode: dto.naceCode ?? null,
           createdByRole: user.role,
         },
@@ -431,7 +437,6 @@ export class SubsidiariesService {
       await this.assertGranularityIsUsable(id, dto.trackingGranularity);
       data.trackingGranularity = dto.trackingGranularity as TrackingGranularity;
     }
-    if (dto.sharePercent !== undefined) data.sharePercent = dto.sharePercent;
     if (dto.naceCode !== undefined) data.naceCode = dto.naceCode;
     // In a transaction like create and delete. It was not, which left this
     // class half-atomic — a crash between the row write and the audit insert
@@ -493,7 +498,15 @@ export class SubsidiariesService {
         const newParent = await tx.subsidiary.findUnique({ where: { id: dto.parentId }, select: { geographyCode: true } });
         if (newParent) data.geographyCode = newParent.geographyCode;
       }
-      if (controlChanges && dto.control === 'associate') await this.assertMayBecomeAssociate(tx, current);
+      // A changed name must not be another company's (Phase 3, item 06); an
+      // unchanged one is never re-checked, so a stored duplicate stays editable.
+      if (current.nodeType !== 'sector_group') {
+        const renamed = [
+          dto.legalName !== undefined && dto.legalName !== current.legalName ? dto.legalName : null,
+          dto.tradingName !== undefined && dto.tradingName !== current.tradingName ? dto.tradingName : null,
+        ];
+        await assertCompanyNamesUnregistered(tx, organisationId, renamed, (sid) => SubsidiariesService.readable(user).has(sid), id);
+      }
       let row: Subsidiary;
       try {
         row = await tx.subsidiary.update({ where: { id }, data });
@@ -556,50 +569,6 @@ export class SubsidiariesService {
       )
       SELECT EXISTS (SELECT 1 FROM activity_records r WHERE r.subsidiary_id IN (SELECT id FROM down)) AS records`;
     if (records) throw nodeMoveBlocked();
-  }
-
-  /**
-   * Ticking associate (RD3): a company or child company only, and refused
-   * while it — or a facility of it — holds a record in any status, an account
-   * is assigned to it, it has a child node, or the newest inventory-boundary
-   * version of any reporting year declares it. The refusal names each kind;
-   * nothing is withdrawn or hidden silently. TA018 backs the first three.
-   */
-  private async assertMayBecomeAssociate(tx: Prisma.TransactionClient, node: Subsidiary): Promise<void> {
-    if (!mayBeAssociate(node.nodeType)) {
-      throw nodePlacementInvalid('Only a company or a child company can be an associate; every other node is controlled.');
-    }
-    const [records, assignments, children, declarations] = await Promise.all([
-      tx.activityRecord.count({ where: { subsidiaryId: node.id } }),
-      tx.userSubsidiaryAccess.count({ where: { subsidiaryId: node.id } }),
-      tx.subsidiary.count({ where: { parentId: node.id } }),
-      tx.inventoryBoundarySubsidiary.findMany({
-        where: { subsidiaryId: node.id },
-        select: { boundary: { select: { reportingYear: true, version: true } } },
-      }),
-    ]);
-    // A year's current boundary: its newest version (TA018 holds the same
-    // rule). An older version that declares it never becomes current again:
-    // deleting the open version after it is refused then (owner reviews of
-    // WP7; `InventoryBoundariesService.remove`, TA022).
-    let declaredInNewest = false;
-    for (const year of new Set(declarations.map((d) => d.boundary.reportingYear))) {
-      const newest = await tx.inventoryBoundary.findFirst({
-        where: { organisationId: node.organisationId, reportingYear: year },
-        orderBy: { version: 'desc' },
-        select: { version: true },
-      });
-      if (newest && declarations.some((d) => d.boundary.reportingYear === year && d.boundary.version === newest.version)) {
-        declaredInNewest = true;
-        break;
-      }
-    }
-    const kinds: ControlChangeBlockerKind[] = [];
-    if (records > 0) kinds.push('records');
-    if (assignments > 0) kinds.push('assignments');
-    if (children > 0) kinds.push('children');
-    if (declaredInNewest) kinds.push('boundaryDeclarations');
-    if (kinds.length > 0) throw controlChangeBlocked(kinds);
   }
 
   /**
@@ -902,14 +871,14 @@ export class SubsidiariesService {
     // A child node and any facility block (inc26-group-tree, RD9): the tree
     // lists a facility as a node, and a node with a child or a facility is
     // not deleted. A delete no longer removes facilities.
-    if (c.children > 0) add('children', `${c.children} child company node(s)`);
-    if (c.locations > 0) add('locations', `${c.locations} facility(ies)`);
+    if (c.children > 0) add('children', `${c.children} company(ies) beneath it`);
+    if (c.locations > 0) add('locations', `${c.locations} location(s)`);
     if (c.reviewRecords > 0) add('reviewRecords', `${c.reviewRecords} record(s) awaiting review`);
     if (c.openRecords > 0) add('openRecords', `${c.openRecords} draft or returned record(s)`);
     if (c.locationsHoldingForeignRecords > 0) {
       add(
         'locationsHoldingForeignRecords',
-        `${c.locationsHoldingForeignRecords} facility(ies) holding a record that belongs to another subsidiary`,
+        `${c.locationsHoldingForeignRecords} location(s) holding a record that belongs to another subsidiary`,
       );
     }
     if (c.periodLocks > 0) add('periodLocks', `${c.periodLocks} closed reporting period(s)`);
@@ -936,7 +905,7 @@ export class SubsidiariesService {
       message:
         `This subsidiary still holds ${blockers.join(', ')}. Deleting it would ` +
         'destroy them without an audit entry for each. Remove them first ' +
-        '(move or delete each child company, delete each facility, ' +
+        '(move or delete each child company, delete each location, ' +
         'reopen any closed period rather than deleting its lock' +
         (c.locationsHoldingForeignRecords > 0
           ? '; a facility holding another subsidiary\'s record cannot be swept up, because that figure was calculated with its geography — the record has to move or go first'
@@ -972,7 +941,7 @@ export class SubsidiariesService {
     // Delete + audit in one transaction: the row is gone afterwards, so a
     // failed audit insert would leave a deletion with no trail at all.
     // Stated, not inherited — the same argument the create path makes.
-    await this.prisma.$transaction(async (tx) => {
+    const retired = await this.prisma.$transaction(async (tx) => {
       // The organisation's administrative lock first — a grant change holds
       // it while it reads and removes grants — so the grants this delete
       // removes are not also removed, and audited, by a concurrent access
@@ -1003,6 +972,20 @@ export class SubsidiariesService {
       // the start.
       const grants = await tx.$queryRaw<{ userId: string; kind: string; categories: string[] }[]>`
         DELETE FROM user_subsidiary_access WHERE subsidiary_id = ${id}::uuid RETURNING user_id::text AS "userId", kind, categories`;
+      // Its logo goes too, as a removal of the logo does (Phase 3, item 08):
+      // the row and its audit row here, and the object's delete intent in the
+      // same transaction — the key's cascade would leave the object orphaned
+      // in Storage (review P2).
+      const logo = await tx.subsidiaryLogo.findUnique({ where: { subsidiaryId: id } });
+      const refs: ObjectRef[] = logo ? [{ bucket: COMPANY_LOGOS_BUCKET, path: logo.storagePath }] : [];
+      if (logo) {
+        await tx.subsidiaryLogo.delete({ where: { subsidiaryId: id } });
+        await this.audit.record(user, {
+          action: 'delete', entity: 'subsidiary_logo', entityId: id,
+          diff: { before: { fileName: logo.fileName, mimeType: logo.mimeType, sizeBytes: logo.sizeBytes, sha256: logo.sha256 }, after: null, reason: 'company deleted' },
+        }, tx);
+        await this.intents.enqueueDeletes(tx, refs, { reason: 'logo.company_deleted', organisationId: user.organisationId, subsidiaryId: id });
+      }
       // The audit's `before` is the row the delete removed — not the read
       // before the transaction, which a move or rename may have overtaken.
       const deleted = await tx.subsidiary.delete({ where: { id } });
@@ -1019,7 +1002,10 @@ export class SubsidiariesService {
           : { subsidiaryId: id, reason: 'company deleted' };
         await this.audit.record(user, { action: 'delete', entity: 'subsidiary_access', entityId: userId, diff }, tx);
       }
+      return refs;
     }, { timeout: 15_000 });
+    // After the commit: a failure here is retried by the sweeper.
+    if (retired.length) await this.intents.runNow(retired);
     return { id, deleted: true };
   }
 

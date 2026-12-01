@@ -30,7 +30,6 @@ export function isPending(status: string): boolean {
 const ROLE_WORD: Record<RecordApprover, string> = {
   super_admin: 'a super_admin of its company',
   masterkey: 'a masterkey',
-  author: 'its author, a masterkey',
 };
 
 /** 403 `not_record_approver`: a decider who is not this record's approver. */
@@ -206,14 +205,15 @@ export async function awaitingDecisionWhere(db: Db, user: RequestUser): Promise<
   if (!can(user.role, 'record.decide') || !user.organisationId) return null;
   const [deciders, staffed] = await Promise.all([
     // The organisation's active masterkeys and super_admins: their records
-    // route to `author` and `masterkey`; everyone else's to the company.
+    // route to `masterkey` (Phase 3, item 04: a masterkey's record is decided
+    // by every masterkey, its author included); everyone else's to the company.
     db.profile.findMany({
       where: { organisationId: user.organisationId, disabledAt: null, role: { in: [...ROLE_CAPABILITIES['record.decide']] } },
       select: { id: true, role: true },
     }),
     companiesWithActiveSuperAdmin(db, user.accessibleSubsidiaryIds),
   ]);
-  const activeSuperAdmins = deciders.filter((d) => d.role === 'super_admin').map((d) => d.id);
+  const toMasterkeys = deciders.map((d) => d.id);
   const routedElsewhere = deciders.map((d) => d.id);
   // Authored by neither an active masterkey nor an active super_admin (a
   // standard user, an auditor, a disabled account, a profile that is gone).
@@ -223,8 +223,7 @@ export async function awaitingDecisionWhere(db: Db, user: RequestUser): Promise<
     return {
       ...pending,
       OR: [
-        { createdBy: user.id },
-        ...(activeSuperAdmins.length ? [{ createdBy: { in: activeSuperAdmins } }] : []),
+        ...(toMasterkeys.length ? [{ createdBy: { in: toMasterkeys } }] : []),
         { AND: [companyRecord, { subsidiaryId: { notIn: [...staffed] } }] },
       ],
     };

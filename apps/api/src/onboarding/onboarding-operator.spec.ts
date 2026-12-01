@@ -113,7 +113,7 @@ describe('OnboardingOperator.provision — the default subsidiary (UAT round 2, 
     expect(tx.subsidiary.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         organisationId: ORG, legalName: 'Örnek Gıda A.Ş.', tradingName: 'Örnek', sector: 'Food', geographyCode: 'TR',
-        includedScopes: [1, 2], trackingGranularity: 'subsidiary', reportingStatus: 'pending',
+        includedScopes: [1, 2], trackingGranularity: 'subsidiary', reportingStatus: 'active',
       }),
       select: { id: true },
     });

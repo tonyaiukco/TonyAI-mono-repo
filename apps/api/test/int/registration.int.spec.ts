@@ -169,7 +169,7 @@ describe('a new address — the organisation, its default subsidiary, its first 
       tradingName: null,
       sector: null,
       geographyCode: 'TR',
-      reportingStatus: 'pending',
+      reportingStatus: 'active',
       includedScopes: [1, 2],
       trackingGranularity: 'subsidiary',
       // The root of the new organisation's tree (inc26-group-tree).

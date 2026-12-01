@@ -224,8 +224,8 @@ test('a file attached to a batch backs every record of it, and the batch is subm
   await expect(sheet.getByRole('heading').first()).toContainText(enFuel.batchStatus.submitted);
   const submitted = await getFuelBatch(request, token, shared.id);
   expect(submitted.status).toBe('submitted');
-  // A masterkey's own batch is decided by its author (a self-approval).
-  expect(submitted.approver).toBe('author');
+  // A masterkey's own batch is decided by any masterkey (Phase 3, item 04).
+  expect(submitted.approver).toBe('masterkey');
   expect(submitted.records!.every((r) => r.status === 'submitted')).toBe(true);
 });
 

@@ -15,7 +15,8 @@ import { ReportsService } from '../../src/reports/reports.service';
 import { PdfRenderer } from '../../src/common/pdf-renderer';
 import { batchVerdictsOf, rewriteVerdict, storedVerdict } from '../../../../packages/db/scripts/anomaly-recompute.lib.mjs';
 import { row as sheetRow, xlsx } from '../xlsx';
-import { attachEvidence, connect, connectOwner, createRecord, createTenant, type Tenant } from './db';
+import { addMember, attachEvidence, connect, connectOwner, createRecord, createTenant, type Tenant } from './db';
+import { UserRole } from '@tonyai/db';
 import { BASE_SQL, DRIFT_WHERE } from '../../../../packages/db/scripts/anomaly-probe.lib.mjs';
 import { lifecycleServices, pdfFile } from './services';
 import { loadTrReleases } from './tr-releases';
@@ -288,6 +289,26 @@ describe('the batch lifecycle (task 7.1)', () => {
     const pending = await s.batches.submit(author, next);
     expect(pending.approver).toBe('masterkey');
     expect((await s.batches.approve(mk, next, pending.submittedAt)).status).toBe('approved');
+  });
+
+  it('a masterkey’s batch is decided by a second masterkey as an approval, and leaves both masterkeys’ queues (Phase 3, item 04)', async () => {
+    const mk = await masterkey();
+    const colleague = { ...(await addMember(owner, tenant, UserRole.masterkey)), accessibleSubsidiaryIds: mk.accessibleSubsidiaryIds };
+    const s = services();
+    const id = await formedBatch(mk, ['05.03.2025'], 'OZK-MK2');
+    await withEvidence(id);
+    const submitted = await s.batches.submit(mk, id);
+    expect(submitted.approver).toBe('masterkey');
+    const queued = async (user: RequestUser) => (await s.batches.list(user, { awaitingMyDecision: true } as never)).map((b) => b.id);
+    expect(await queued(mk)).toContain(id);
+    expect(await queued(colleague)).toContain(id);
+    // The company's super_admin is not its approver.
+    expect(await s.batches.approve(tenant.users.superAdmin, id, submitted.submittedAt).catch((e: unknown) => errorCodeOf(e))).toBe('not_record_approver');
+    expect((await s.batches.approve(colleague, id, submitted.submittedAt)).status).toBe('approved');
+    expect(await owner.auditLog.count({ where: { entity: 'fuel_batch', entityId: id, action: 'approve', userId: colleague.id, role: 'masterkey' } })).toBe(1);
+    expect(await owner.auditLog.count({ where: { entity: 'fuel_batch', entityId: id, action: 'self_approve' } })).toBe(0);
+    expect(await queued(mk)).not.toContain(id);
+    expect(await queued(colleague)).not.toContain(id);
   });
 });
 

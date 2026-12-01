@@ -10,7 +10,7 @@ import { isLoopback, parseArgs, refuseUnsafe, REMOTE_MIN_ORPHAN_AGE_HOURS } from
 describe('storage:reconcile — arguments', () => {
   it('reports only by default, over every bucket, 500 per check, orphans past 7 days', () => {
     expect(parseArgs([])).toMatchObject({
-      buckets: ['evidence', 'import-sources', 'report-artifacts'],
+      buckets: ['evidence', 'import-sources', 'report-artifacts', 'company-logos'],
       limit: 500,
       verify: false,
       sweep: false,

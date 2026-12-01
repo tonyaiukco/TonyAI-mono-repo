@@ -62,9 +62,9 @@
     "trendPending": "Year-over-year trend needs prior-year data",
     "collection": "Data Collection Status",
     "companies": "Subsidiaries",
-    "locations": "Facilities",
-    "byLocationOne": "1 subsidiary is measured per facility: its electricity, gas and water need one invoice per facility per month, so those categories count as complete only when every month is in.",
-    "byLocationMany": "{count} subsidiaries are measured per facility: their electricity, gas and water need one invoice per facility per month, so those categories count as complete only when every month is in."
+    "locations": "Locations",
+    "byLocationOne": "1 subsidiary is measured per location: its electricity, gas and water need one invoice per location per month, so those categories count as complete only when every month is in.",
+    "byLocationMany": "{count} subsidiaries are measured per location: their electricity, gas and water need one invoice per location per month, so those categories count as complete only when every month is in."
   },
   "charts": {
     "bySubsidiary": "By Subsidiary (tCO₂e)",
@@ -83,8 +83,8 @@
     "hint": "Click a cell to enter or review that category. Values show calculated emissions in tCO₂e.",
     "allYears": "Showing every reporting year at once — a cell mixes years, so its status describes none of them.",
     "subsidiary": "Subsidiary",
-    "perLocationOne": "per facility · {count} facility",
-    "perLocationMany": "per facility · {count} facilities",
+    "perLocationOne": "per location · {count} location",
+    "perLocationMany": "per location · {count} locations",
     "short": {
       "Electricity": "Elec",
       "Natural Gas": "Gas",
@@ -117,8 +117,8 @@
     "viewHistory": "View record history"
   },
   "drawer": {
-    "perLocationOne": "Measured per facility · {count} facility",
-    "perLocationMany": "Measured per facility · {count} facilities",
+    "perLocationOne": "Measured per location · {count} location",
+    "perLocationMany": "Measured per location · {count} locations",
     "wholeCompany": "Measured as a whole subsidiary",
     "overall": "Overall Completion",
     "calculated": "Calculated",
@@ -130,18 +130,18 @@
       "incomplete": "Incomplete",
       "missing": "Missing"
     },
-    "invoiceGrid": "Invoices by facility and month"
+    "invoiceGrid": "Invoices by location and month"
   },
   "grid": {
     "loadFailed": "Could not load the invoice breakdown.",
-    "wholeCompany": "{name} is measured as a whole subsidiary, so there is no per-facility invoice breakdown.",
+    "wholeCompany": "{name} is measured as a whole subsidiary, so there is no per-location invoice breakdown.",
     "noVisibleCategory": "None of the invoice-tracked categories is assigned to you for {name}, so there is no invoice breakdown to show. A super admin of the subsidiary assigns categories.",
     "accepted": "invoice attached and approved",
     "open": "missing",
     "awaiting": "waiting for review",
     "company": "already recorded for the whole subsidiary",
-    "oneInvoice": "One invoice per facility per month.",
+    "oneInvoice": "One invoice per location per month.",
     "clickMissing": "Click a missing month to enter it.",
-    "companyMarked": "Months marked ◆ are already recorded for the whole subsidiary — entering them again per facility would count that month twice."
+    "companyMarked": "Months marked ◆ are already recorded for the whole subsidiary — entering them again per location would count that month twice."
   }
 }

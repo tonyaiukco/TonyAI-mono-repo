@@ -148,6 +148,15 @@ public = false
 file_size_limit = "20MiB"
 allowed_mime_types = ["application/pdf"]
 
+# Private bucket for company logos (Phase 3, Bug Report v5 item 08; one object
+# per `subsidiary_logos` row, `<organisation>/<company>/<uuid>.<ext>`). PNG and
+# JPEG only — SVG can carry script — at most 1 MiB, read through the API's
+# short-lived signed URL by whoever may read the company.
+[storage.buckets.company-logos]
+public = false
+file_size_limit = "1MiB"
+allowed_mime_types = ["image/png", "image/jpeg"]
+
 # Allow connections via S3 compatible clients
 [storage.s3_protocol]
 enabled = true

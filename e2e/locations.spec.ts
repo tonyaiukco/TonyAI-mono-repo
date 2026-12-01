@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import {
-  login, bearer, getAccessToken, pickByFieldLabel, cleanupE2ESubsidiaries,
+  login, bearer, getAccessToken, cleanupE2ESubsidiaries,
   ADMIN_EMAIL, ENTRY_EMAIL, API_BASE, E2E_YEAR, E2E_PERIOD, EVIDENCE_FIXTURE,
   approveRecord, seenSubmittedAt,
-  deleteCompanyWithFacilities,
+  deleteCompanyWithFacilities, SUB,
 } from './helpers';
 
 /**
@@ -33,7 +33,7 @@ test.afterAll(async ({ playwright }) => {
 async function makeSubsidiary(request: import('@playwright/test').APIRequestContext, token: string, name: string) {
   const res = await request.post(`${API_BASE}/subsidiaries`, {
     headers: bearer(token),
-    data: { legalName: name, geographyCode: 'TR', reportingStatus: 'active' },
+    data: { legalName: name, tradingName: name, sector: 'E2E', geographyCode: 'TR', reportingStatus: 'active' },
   });
   expect(res.status()).toBe(201);
   return res.json();
@@ -45,7 +45,7 @@ test('a location with records cannot be deleted, and says how many', async ({ re
   try {
     const loc = await (await request.post(`${API_BASE}/locations`, {
       headers: bearer(token),
-      data: { subsidiaryId: sub.id, name: 'E2E Guarded Site', geographyCode: 'UK' },
+      data: { subsidiaryId: sub.id, name: 'E2E Guarded Site', geographyCode: 'UK', locationType: 'office' },
     })).json();
 
     // Before any record: deletable.
@@ -54,7 +54,7 @@ test('a location with records cannot be deleted, and says how many', async ({ re
 
     const loc2 = await (await request.post(`${API_BASE}/locations`, {
       headers: bearer(token),
-      data: { subsidiaryId: sub.id, name: 'E2E Guarded Site 2', geographyCode: 'UK' },
+      data: { subsidiaryId: sub.id, name: 'E2E Guarded Site 2', geographyCode: 'UK', locationType: 'office' },
     })).json();
     const rec = await (await request.post(`${API_BASE}/activity-records`, {
       headers: bearer(token),
@@ -157,7 +157,7 @@ test('a company with record-free facilities is not deleted: each facility goes f
   for (const name of ['E2E Facility A', 'E2E Facility B']) {
     made.push(await (await request.post(`${API_BASE}/locations`, {
       headers: bearer(token),
-      data: { subsidiaryId: sub.id, name, geographyCode: 'TR' },
+      data: { subsidiaryId: sub.id, name, geographyCode: 'TR', locationType: 'office' },
     })).json());
   }
 
@@ -171,7 +171,7 @@ test('a company with record-free facilities is not deleted: each facility goes f
 
   const refused = await request.delete(`${API_BASE}/subsidiaries/${sub.id}`, { headers: bearer(token) });
   expect(refused.status()).toBe(409);
-  expect((await refused.json()).message).toMatch(/2 facility\(ies\)/);
+  expect((await refused.json()).message).toMatch(/2 location\(s\)/);
   for (const loc of made) {
     expect((await request.get(`${API_BASE}/locations/${loc.id}`, { headers: bearer(token) })).status(), 'the facility stays').toBe(200);
   }
@@ -192,7 +192,7 @@ test('a facility holding a record blocks through the record and as a facility', 
   const sub = await makeSubsidiary(request, token, 'E2E Test Co Loc With Records');
   const loc = await (await request.post(`${API_BASE}/locations`, {
     headers: bearer(token),
-    data: { subsidiaryId: sub.id, name: 'E2E Held Site', geographyCode: 'UK' },
+    data: { subsidiaryId: sub.id, name: 'E2E Held Site', geographyCode: 'UK', locationType: 'office' },
   })).json();
   await request.post(`${API_BASE}/activity-records`, {
     headers: bearer(token),
@@ -205,7 +205,7 @@ test('a facility holding a record blocks through the record and as a facility', 
   expect(refused.status()).toBe(409);
   const message = (await refused.json()).message as string;
   expect(message).toMatch(/1 draft or returned record/);
-  expect(message).toMatch(/1 facility\(ies\)/);
+  expect(message).toMatch(/1 location\(s\)/);
   expect((await request.get(`${API_BASE}/locations/${loc.id}`, { headers: bearer(token) })).status(), 'the location must survive the refused delete').toBe(200);
 
   // Clear the record: the facility still blocks; delete it, then the company goes.
@@ -225,7 +225,7 @@ test('a disposable subsidiary can still be emptied and deleted', async ({ reques
 
   const loc = await (await request.post(`${API_BASE}/locations`, {
     headers: bearer(token),
-    data: { subsidiaryId: sub.id, name: 'E2E Disposable Site', geographyCode: 'UK' },
+    data: { subsidiaryId: sub.id, name: 'E2E Disposable Site', geographyCode: 'UK', locationType: 'office' },
   })).json();
   const draft = await (await request.post(`${API_BASE}/activity-records`, {
     headers: bearer(token),
@@ -257,7 +257,7 @@ test('locationName is a read-time field and never enters the audit trail', async
   const sub = await makeSubsidiary(request, token, 'E2E Test Co Audit Guard');
   const loc = await (await request.post(`${API_BASE}/locations`, {
     headers: bearer(token),
-    data: { subsidiaryId: sub.id, name: 'E2E Audited Site', geographyCode: 'UK' },
+    data: { subsidiaryId: sub.id, name: 'E2E Audited Site', geographyCode: 'UK', locationType: 'office' },
   })).json();
 
   const created = await (await request.post(`${API_BASE}/activity-records`, {
@@ -293,48 +293,42 @@ test('a standard user may not write locations', async ({ page, request }) => {
 
   const refused = await request.post(`${API_BASE}/locations`, {
     headers: bearer(entry),
-    data: { subsidiaryId: sub.id, name: 'E2E Nope', geographyCode: 'TR' },
+    data: { subsidiaryId: sub.id, name: 'E2E Nope', geographyCode: 'TR', locationType: 'office' },
   });
   expect(refused.status()).toBe(403);
 
-  // …and the drawer offers no write controls to that role.
+  // …and its own company's page offers no write controls to that role.
   await login(page, ENTRY_EMAIL);
-  await page.goto('/subsidiaries');
-  await page.getByRole('button', { name: 'Manage facilities' }).first().click();
-  await expect(page.getByRole('button', { name: /^Add facility$/ })).toHaveCount(0);
+  await page.goto(`/subsidiaries/${SUB.energy}`);
+  await expect(page.getByText('Ankara Power Plant').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /^\+ Add location$/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Edit' })).toHaveCount(0);
 
-  // No switchUser: the drawer overlay covers Sign out, and cleanup goes through
-  // the API context, which carries its own admin token.
   await deleteCompanyWithFacilities(request, token, sub.id);
 });
 
-test('changing a location geography is confirmed, not silent', async ({ page, request }) => {
+test("editing a location on screen keeps its stored geography (Phase 3, item 09)", async ({ page, request }) => {
+  // The form no longer shows a geography: an edit must send none, or a
+  // location priced in another geography would silently move to its company's.
   const token = await getAccessToken(request, ADMIN_EMAIL);
-  const sub = await makeSubsidiary(request, token, 'E2E Test Co Geo Warn');
+  const sub = await makeSubsidiary(request, token, 'E2E Test Co Geo Keep');
   const loc = await (await request.post(`${API_BASE}/locations`, {
     headers: bearer(token),
-    data: { subsidiaryId: sub.id, name: 'E2E Warn Site', geographyCode: 'TR' },
+    data: { subsidiaryId: sub.id, name: 'E2E Keep Site', geographyCode: 'UK', locationType: 'office' },
   })).json();
   try {
+    expect(loc.geographyCode).toBe('UK');
     await login(page, ADMIN_EMAIL);
-    await page.goto('/subsidiaries');
-    await page.locator('tr', { hasText: 'E2E Test Co Geo Warn' })
-      .getByRole('button', { name: 'Manage facilities' }).click();
+    await page.goto(`/subsidiaries/${sub.id}`);
     await page.getByRole('button', { name: 'Edit' }).first().click();
-
-    await pickByFieldLabel(page, 'Geography *', 'United Kingdom (UK)');
-    await page.getByRole('button', { name: /Save facility|Update facility|Save/ }).first().click();
-
-    const alert = page.locator('[role="alertdialog"][data-state="open"]');
-    await expect(alert.getByText(/Change geography from TR to UK\?/)).toBeVisible();
-    await expect(alert.getByText(/keep the emission factor they were calculated with/)).toBeVisible();
-    await alert.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByLabel('City', { exact: true }).fill('Leeds');
+    await page.getByRole('button', { name: 'Save location' }).first().click();
+    await expect(page.getByTestId('location-row').filter({ hasText: 'E2E Keep Site' })).toContainText('Leeds');
+    const after = await (await request.get(`${API_BASE}/locations/${loc.id}`, { headers: bearer(token) })).json();
+    expect(after).toMatchObject({ city: 'Leeds', geographyCode: 'UK' });
   } finally {
-    // Assert BOTH statuses. This cleanup was written before the widened delete
-    // guard and silently started 409-ing once a location counted as a blocker —
-    // the suite stayed green while the spec advertised a self-cleanup it no
-    // longer performed, leaning on the privileged afterAll without saying so.
-    // An unasserted teardown call is indistinguishable from a working one.
+    // Assert BOTH statuses: an unasserted teardown call is indistinguishable
+    // from a working one.
     const locGone = await request.delete(`${API_BASE}/locations/${loc.id}`, { headers: bearer(token) });
     expect(locGone.status()).toBe(200);
     const subGone = await request.delete(`${API_BASE}/subsidiaries/${sub.id}`, { headers: bearer(token) });

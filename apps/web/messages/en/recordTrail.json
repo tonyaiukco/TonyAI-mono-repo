@@ -58,7 +58,7 @@
     "reportingYear": "Reporting year",
     "reportingPeriod": "Granularity",
     "periodValue": "Period",
-    "location": "Facility",
+    "location": "Location",
     "varianceReason": "Variance reason",
     "figure": "Emissions (tCO2e)",
     "equipmentLine": "Equipment line {n}: {part}",

@@ -89,6 +89,12 @@ assert.equal(
     "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; " +
     'connect-src \'self\' https://api.example.com; report-uri https://api.example.com/api/v1/security/csp-reports',
 );
+// A company's logo is read through its signed Storage URL (Phase 3, item 08):
+// the Supabase origin may serve images, and only that origin is added.
+const storageEnv = { ...apiEnv, NEXT_PUBLIC_SUPABASE_URL: 'https://ref.supabase.co/' };
+assert.ok(contentSecurityPolicy(storageEnv).includes("img-src 'self' data: blob: https://ref.supabase.co;"), 'the logo origin may serve images');
+assert.ok(contentSecurityPolicy(storageEnv).includes("connect-src 'self' https://api.example.com https://ref.supabase.co;"));
+assert.equal(/img-src[^;]*supabase/.test(contentSecurityPolicy({ NEXT_PUBLIC_SUPABASE_URL: 'not a url' })), false, 'no unreadable origin');
 const headersWith = (env) => Object.fromEntries(securityHeaders(env).map((h) => [h.key, h.value]));
 assert.equal(headersWith(apiEnv)['Reporting-Endpoints'], undefined, 'report-uri alone: with report-to, Chrome ignores it');
 // No API URL, or one that is not a URL: no receiver named, and nothing else lost.

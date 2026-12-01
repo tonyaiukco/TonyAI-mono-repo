@@ -27,7 +27,7 @@ async function makeSubsidiary(
 ) {
   const res = await request.post(`${API_BASE}/subsidiaries`, {
     headers: bearer(token),
-    data: { legalName: name, geographyCode: 'TR', reportingStatus: 'active' },
+    data: { legalName: name, tradingName: name, sector: 'E2E', geographyCode: 'TR', reportingStatus: 'active' },
   });
   expect(res.status()).toBe(201);
   return res.json();
@@ -41,7 +41,7 @@ test('the register opens the panel, and the panel edits — including a declined
 
   await login(page, ADMIN_EMAIL);
   await page.goto('/subsidiaries');
-  await page.locator('tr', { hasText: name }).getByRole('button', { name: 'Open subsidiary' }).click();
+  await page.getByTestId(`register-row-${sub.id}`).getByRole('button', { name: `Open ${name}` }).click();
   await expect(page).toHaveURL(new RegExp(`/subsidiaries/${sub.id}$`));
 
   // The panel opens populated, not blank — otherwise "edit" silently means
@@ -91,12 +91,13 @@ test('the register opens the panel, and the panel edits — including a declined
   expect(saved.geographyCode).toBe('UK');
 
   // …and the register reflects it. Both of these came across from
-  // `smoke.spec.ts`: an edit must not be an insert, and the register's
-  // geography column must move with the save — nothing else asserts either.
+  // `smoke.spec.ts`: an edit must not be an insert, and the saved geography
+  // must move with the save — nothing else asserts either.
   const before = await (await request.get(`${API_BASE}/subsidiaries`, { headers: bearer(token) })).json();
   await page.goto('/subsidiaries');
-  await expect(page.getByRole('cell', { name: renamed })).toBeVisible();
-  await expect(page.locator('tr', { hasText: renamed })).toContainText('UK');
+  await expect(page.getByRole('cell', { name: renamed, exact: true })).toBeVisible();
+  // The register lists no geography since Phase 3 (design D9): the saved row says it.
+  expect((before as { id: string; geographyCode: string }[]).find((s) => s.id === sub.id)?.geographyCode).toBe('UK');
   expect(
     (before as { id: string }[]).filter((s) => s.id === sub.id),
     'the edit must have updated one row, not inserted another',
@@ -169,7 +170,7 @@ test('the panel explains a refused delete in the API\'s own words', async ({ pag
   // refetches, and the refetch must not reset this form — `load(false)` exists
   // for exactly that, and nothing pinned it: switching it to `load(true)`
   // silently discarded a user's half-finished edit and stayed green.
-  await page.getByLabel('Trading name').fill('Unsaved While Adding');
+  await page.getByLabel('Short name', { exact: true }).fill('Unsaved While Adding');
 
   // Add a location through the panel itself — the extracted body, mounted
   // inline rather than in the drawer.
@@ -179,19 +180,20 @@ test('the panel explains a refused delete in the API\'s own words', async ({ pag
     has: page.getByText('Name *', { exact: true }),
   });
   await nameField.getByRole('textbox').fill('E2E Panel Site');
-  await pickByFieldLabel(page, 'Geography *', 'United Kingdom (UK)');
-  await page.getByRole('button', { name: 'Add facility' }).click();
+  // A new location states its type (Phase 3, item 09); its geography is the company's.
+  await pickByFieldLabel(page, 'Location type *', 'Office');
+  await page.getByRole('button', { name: '+ Add location' }).click();
   await expect(page.getByText('E2E Panel Site')).toBeVisible();
 
   await expect(
-    page.getByLabel('Trading name'),
+    page.getByLabel('Short name', { exact: true }),
     'adding a location must not discard an unsaved detail edit',
   ).toHaveValue('Unsaved While Adding');
 
   // A facility blocks the delete since the group tree (inc26-group-tree, RD9):
   // the panel says so in the API's own words.
   await expect(page.getByText('This subsidiary cannot be deleted')).toBeVisible();
-  await expect(page.getByText('1 facility(ies)', { exact: false })).toBeVisible();
+  await expect(page.getByText('1 location(s)', { exact: false })).toBeVisible();
 
   // Add a draft record, and now something DOES block — in the API's own words,
   // not a sentence the UI wrote.
@@ -238,7 +240,7 @@ test('a standard user can read the panel but change nothing', async ({ page, req
     await expect(inputs.nth(i), `input ${i} must be read-only`).toBeDisabled();
   }
   await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Add facility' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '+ Add location' })).toHaveCount(0);
   await expect(page.getByText(enSubsidiaries.locations.readOnly)).toBeVisible();
 
   // The period-locks drawer is mounted by this page too, and its gating was
@@ -262,7 +264,7 @@ test('a standard user can read the panel but change nothing', async ({ page, req
   expect(expected.terminalRecords).toBeGreaterThan(0);
 
   const locationsRow = page.locator('div', {
-    has: page.getByText('Facilities', { exact: true }),
+    has: page.getByText('Locations', { exact: true }),
   }).last();
   await expect(locationsRow).toContainText(String(expected.locations));
   const committedRow = page.locator('div', {
@@ -294,7 +296,7 @@ test('a super admin reads its company\'s panel read-only, and may manage its fac
   await page.goto(`/subsidiaries/${SUB.energy}`);
   await expect(page.getByText(enSubsidiaries.detail.readOnly)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Add facility' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '+ Add location' })).toBeVisible();
   await expect(page.getByText(enSubsidiaries.locations.readOnly)).toHaveCount(0);
   await page.getByRole('button', { name: 'Reporting periods' }).click();
   await expect(page.getByText(enSubsidiaries.locks.readOnly)).toBeVisible();
@@ -305,7 +307,7 @@ test('a super admin reads its company\'s panel read-only, and may manage its fac
   const superAdmin = await getAccessToken(request, APPROVER_EMAIL);
   const outside = await request.post(`${API_BASE}/locations`, {
     headers: bearer(superAdmin),
-    data: { subsidiaryId: SUB.trading, name: 'E2E Not Granted Site', geographyCode: 'UK' },
+    data: { subsidiaryId: SUB.trading, name: 'E2E Not Granted Site', geographyCode: 'UK', locationType: 'office' },
   });
   expect(outside.status()).toBe(404);
 });

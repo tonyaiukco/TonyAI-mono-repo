@@ -12,6 +12,15 @@ export const BUCKETS = Object.freeze({
   evidence: { limit: 10 * 1024 * 1024, mimes: ['application/pdf', 'image/jpeg', 'image/png', XLSX, 'text/csv'] },
   'import-sources': { limit: 2 * 1024 * 1024, mimes: ['text/csv', XLSX] },
   'report-artifacts': { limit: 20 * 1024 * 1024, mimes: ['application/pdf'] },
+  // Phase 3, item 08: a company's logo.
+  'company-logos': { limit: 1024 * 1024, mimes: ['image/png', 'image/jpeg'] },
+});
+/** Each bucket's probe object: its extension and an allowed type. */
+const PROBE_FILE = Object.freeze({
+  evidence: { extension: 'csv', mime: 'text/csv' },
+  'import-sources': { extension: 'csv', mime: 'text/csv' },
+  'report-artifacts': { extension: 'pdf', mime: 'application/pdf' },
+  'company-logos': { extension: 'png', mime: 'image/png' },
 });
 const fail = () => new Error('Hosted Storage acceptance stopped; details withheld.');
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -21,9 +30,9 @@ export const absent = (result, providerCode) => result?.data == null && result?.
 export function plan(nonce = randomUUID()) {
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(nonce)) throw fail();
   return Object.entries(BUCKETS).flatMap(([bucket, settings]) => ['small', 'limit', 'too-large', 'wrong-mime'].map((kind) => ({
-    bucket, path: `lp2-l10-probe/${nonce}/${kind}.${bucket === 'report-artifacts' ? 'pdf' : 'csv'}`,
+    bucket, path: `lp2-l10-probe/${nonce}/${kind}.${PROBE_FILE[bucket].extension}`,
     kind, size: kind === 'limit' ? settings.limit : kind === 'too-large' ? settings.limit + 1 : 256,
-    mime: kind === 'wrong-mime' ? 'application/octet-stream' : bucket === 'report-artifacts' ? 'application/pdf' : 'text/csv',
+    mime: kind === 'wrong-mime' ? 'application/octet-stream' : PROBE_FILE[bucket].mime,
     attempted: false, deletionAcknowledged: false, absenceVerified: false,
   })));
 }
@@ -34,6 +43,7 @@ export function validateSettings(bucket, data) {
 }
 function bytesFor(entry) {
   const bytes = Buffer.alloc(entry.size, 32);
+  if (entry.bucket === 'company-logos') { Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes); return bytes; }
   bytes.write(entry.bucket === 'report-artifacts' ? '%PDF-1.4\n%Synthetic bucket MIME/size probe only\n' : 'purpose\nSynthetic bucket size probe\n');
   if (entry.bucket === 'report-artifacts') bytes.write('\n%%EOF\n', bytes.length - 7);
   return bytes;
@@ -118,7 +128,11 @@ export async function probe(input, adapters) {
   }
   if (interrupted() || entries.some((entry) => !entry.absenceVerified)) throw fail();
   receipt.complete = true; record(receipt);
-  return { status: 'STORAGE_PROBED', upload_attempts: 12, absent_objects: 12, private_signed_expiry_checks: 3 };
+  // Four boundaries per bucket; one signed-expiry control per bucket.
+  return {
+    status: 'STORAGE_PROBED', upload_attempts: entries.length, absent_objects: entries.filter((e) => e.absenceVerified).length,
+    private_signed_expiry_checks: entries.filter((e) => e.privateAccessAndSignedExpiry).length,
+  };
 }
 
 export function guardedFetch(origin, entries, fetcher = fetch, timeoutMs = 30000) {

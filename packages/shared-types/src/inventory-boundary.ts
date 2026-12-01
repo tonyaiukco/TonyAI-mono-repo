@@ -200,17 +200,18 @@ export type InventoryBoundaryGapCode = (typeof INVENTORY_BOUNDARY_GAP_CODES)[num
  * exactly its granted subsidiaries' gaps). A "selected" entity is the company
  * entity under a `company` policy, each declared site under a `sites` one.
  *   applicability_undetermined —
- *     a declared subsidiary × Scope 1/2 category with no policy (the company entity);
- *     a `sites` policy whose subsidiary declares no site (the company entity);
- *     a selected entity × category with no cell;
- *     an `undetermined` cell at a selected entity;
  *     a mapped source whose own decision is `undetermined` (`sourceIds`).
+ *     Since Phase 3 (Bug Report v5 item 17; design D10) a declared company's
+ *     category with no policy or cell is outside the boundary, and a missing
+ *     or undetermined cell is no gap: a boundary of ticks alone is complete.
  *   unsupported_source —
  *     an unsupported source included or undetermined (`sourceIds`); one
  *     excluded with its reason is a named exclusion, no gap.
  *   attribution_conflict —
- *     an included cell with no included mapped source at its entity and
- *     category — never a covered zero;
+ *     an included SITE cell with no included mapped source at its site and
+ *     category — never a covered zero (a company-level included cell with no
+ *     source is a declaration by tick: it covers every record of its company
+ *     and category, and with none reads "declared, no data");
  *     an included mapped source not held by an included cell at a selected
  *     entity of its category — its cell excluded, undetermined, missing, or at
  *     an entity its policy does not select (`sourceIds`).
@@ -252,4 +253,58 @@ export interface InventoryBoundaryVersionDTO extends InventoryBoundaryVersionSum
    * entities, cells, policies, sources and gaps, so `boundary.subsidiaryIds`
    * is not the declared inventory. Such a view is never captured or issued. */
   view: 'organisation' | 'granted_subsidiaries';
+}
+
+// --- The boundary table (Phase 3, Bug Report v5 item 17; design D10) ----------
+
+/**
+ * The cadence a ticked category's company-level policy is declared with: the
+ * energy categories billed by the month, the ones counted once a year by the
+ * year. The detailed editor can change it; the table never does.
+ */
+export const TICK_CADENCE: Readonly<Record<InventoryCategory, ReportingPeriod>> = Object.freeze({
+  Electricity: 'monthly',
+  'Natural Gas': 'monthly',
+  Fuel: 'monthly',
+  'Mobile Combustion': 'monthly',
+  Refrigerants: 'annual',
+  'Fire Suppression': 'annual',
+  'Fugitive Gas': 'annual',
+});
+
+/**
+ * A company's declaration written by the table: the whole year, no site, and
+ * for each ticked category a company-level policy and an included company
+ * cell with no named source — which covers every record of the company and
+ * category, at any location. An unticked category gets no policy and no cell:
+ * it is outside the boundary, and no reason is asked.
+ */
+export function tickDeclaration(categories: readonly InventoryCategory[]): PutInventoryBoundarySubsidiaryRequest {
+  const ticked = INVENTORY_CATEGORIES.filter((c) => categories.includes(c));
+  return {
+    firstMonth: 1,
+    lastMonth: 12,
+    sites: [],
+    attribution: ticked.map((category) => ({ category, level: 'company' as const, reportingPeriod: TICK_CADENCE[category] })),
+    applicability: ticked.map((category) => ({ locationId: null, category, applicability: 'included' as const })),
+    sources: [],
+  };
+}
+
+/**
+ * The categories the table shows ticked for a company in a version: those
+ * whose company-level cell is included, or which hold an included named
+ * source at any of its entities (a detailed declaration). Null when the
+ * version does not declare the company.
+ */
+export function tickedCategories(boundary: InventoryBoundarySnapshot, subsidiaryId: string): InventoryCategory[] | null {
+  if (!boundary.subsidiaryIds.includes(subsidiaryId)) return null;
+  const ticked = new Set<string>();
+  for (const c of boundary.applicability) {
+    if (c.subsidiaryId === subsidiaryId && c.applicability === 'included') ticked.add(c.category);
+  }
+  for (const s of boundary.sources) {
+    if (s.entity.subsidiaryId === subsidiaryId && s.applicability === 'included' && s.mapping.kind === 'mapped') ticked.add(s.mapping.category);
+  }
+  return INVENTORY_CATEGORIES.filter((c) => ticked.has(c));
 }

@@ -1,7 +1,8 @@
-import { test, expect, type APIRequestContext } from '@playwright/test';
-import type { RollUpResponse, SubsidiaryDTO, UserSummaryDTO } from '@tonyai/shared-types';
+import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
+import type { SubsidiaryDTO, UserSummaryDTO } from '@tonyai/shared-types';
 import enUsers from '../apps/web/messages/en/users.json';
 import enSubsidiaries from '../apps/web/messages/en/subsidiaries.json';
+import enOnboarding from '../apps/web/messages/en/onboarding.json';
 import {
   ADMIN_EMAIL,
   API_BASE,
@@ -18,9 +19,9 @@ import {
   getAccessToken,
   listAllPages,
   login,
-  pickByFieldLabel,
   recordDeciderEmail,
   resetSeedAccess,
+  storeAssociate,
 } from './helpers';
 
 /**
@@ -43,7 +44,9 @@ async function api<T>(request: APIRequestContext, token: string, method: 'get' |
 }
 
 async function node(request: APIRequestContext, token: string, body: Record<string, unknown>): Promise<SubsidiaryDTO> {
-  const res = await api<SubsidiaryDTO>(request, token, 'post', '/subsidiaries', { geographyCode: 'TR', ...body });
+  // Phase 3 (item 08): a company states a short name and a sector; a sector group neither.
+  const named = body.nodeType === 'sector_group' ? {} : { tradingName: body.legalName, sector: 'E2E' };
+  const res = await api<SubsidiaryDTO>(request, token, 'post', '/subsidiaries', { geographyCode: 'TR', ...named, ...body });
   expect(res.status, JSON.stringify(res.json)).toBe(201);
   return res.json;
 }
@@ -55,12 +58,30 @@ async function rootOf(request: APIRequestContext, token: string): Promise<Subsid
   return root as SubsidiaryDTO;
 }
 
+/** The register's create dialog (Phase 3, item 08): names, sector and parent company; type and place follow. */
+async function createInDialog(page: Page, legalName: string, shortName: string, sector: string, parent: string) {
+  await page.getByRole('button', { name: 'Add Subsidiary' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('#register-company-legal-name').fill(legalName);
+  await dialog.locator('#register-company-short-name').fill(shortName);
+  await dialog.getByRole('combobox', { name: enSubsidiaries.form.sector }).click();
+  await page.getByRole('option', { name: sector, exact: true }).click();
+  await dialog.getByRole('combobox', { name: enSubsidiaries.form.parent }).click();
+  await page.getByRole('option', { name: parent, exact: true }).click();
+  // No status, share percent or associate control any more.
+  await expect(dialog.getByText(enSubsidiaries.tree.sharePercent)).toHaveCount(0);
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Create' }).click();
+  await expect(page).toHaveURL(/\/subsidiaries\/[0-9a-f-]{36}$/);
+  return page.url().split('/').pop() as string;
+}
+
 /** Bottom-up: a node with a child is not deleted. */
 async function teardown(request: APIRequestContext, token: string, ids: string[]) {
   for (const id of [...ids].reverse()) await deleteCompanyWithFacilities(request, token, id);
 }
 
-test('a masterkey builds a branch, sees it nested with its roll-up, moves an empty company, and is refused a cycle and a delete with a child (8.1)', async ({ page, request }) => {
+test('a masterkey builds a branch; the register lists its companies with their sector and parent company, never the sector group; a move, a cycle and a delete with a child (8.1; Phase 3, item 10)', async ({ page, request }) => {
   const token = await getAccessToken(request, ADMIN_EMAIL);
   const root = await rootOf(request, token);
   const made: string[] = [];
@@ -72,36 +93,33 @@ test('a masterkey builds a branch, sees it nested with its roll-up, moves an emp
     const company = await node(request, token, { legalName: 'E2E Tree Company', nodeType: 'company', parentId: sectorGroup.id });
     made.push(company.id);
 
-    // The child company through the create dialog: its parent picked, its type follows.
+    // The child company through the create dialog: its parent company picked, its type follows (design D6).
     await login(page, ADMIN_EMAIL);
     await page.goto('/subsidiaries');
+    // A masterkey's form offers the logo.
     await page.getByRole('button', { name: 'Add Subsidiary' }).click();
-    const dialog = page.getByRole('dialog');
-    await pickByFieldLabel(page, enSubsidiaries.tree.parent, `E2E Tree Company · ${enSubsidiaries.tree.types.company}`);
-    await expect(dialog.getByRole('combobox', { name: enSubsidiaries.tree.type })).toHaveText(enSubsidiaries.tree.types.child_company);
-    await dialog.getByRole('textbox').first().fill('E2E Tree Child');
-    await dialog.getByLabel('Facility name').fill('E2E Tree Child Site');
-    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Create' }).click();
-    await expect(page).toHaveURL(/\/subsidiaries\/[0-9a-f-]{36}$/);
-    const childId = page.url().split('/').pop() as string;
+    await expect(page.getByRole('dialog').locator('#register-company-logo')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    const childId = await createInDialog(page, 'E2E Tree Child', 'E2E Child', 'E2E Tree Sector', 'E2E Tree Company');
     made.push(childId);
     await expect(page.getByTestId('group-tree-card')).toContainText(enSubsidiaries.tree.types.child_company);
 
-    // Four levels nested under the root, each with its type; the roll-up beside them.
+    // The register: companies only, sector and parent company derived (design D9).
     await page.goto('/subsidiaries');
-    for (const [id, depth] of [[root.id, '0'], [subHolding.id, '1'], [sectorGroup.id, '2'], [company.id, '3'], [childId, '4']] as const) {
-      await expect(page.getByTestId(`tree-row-${id}`)).toHaveAttribute('data-depth', depth);
-    }
-    await expect(page.getByTestId(`tree-row-${sectorGroup.id}`)).toContainText(enSubsidiaries.tree.types.sector_group);
-    await expect(page.getByRole('columnheader', { name: enSubsidiaries.tree.columns.rollUp })).toBeVisible();
-    await expect(page.getByText(enSubsidiaries.tree.figuresLoading)).toHaveCount(0);
-    await expect(page.getByTestId(`tree-row-${root.id}`).getByRole('cell').nth(3)).toHaveText(/\d/);
-    // A branch collapses and opens.
-    await page.getByRole('button', { name: `Hide the companies under E2E Tree Sub-holding` }).click();
-    await expect(page.getByTestId(`tree-row-${company.id}`)).toHaveCount(0);
-    await page.getByRole('button', { name: `Show the companies under E2E Tree Sub-holding` }).click();
-    await expect(page.getByTestId(`tree-row-${company.id}`)).toBeVisible();
+    await expect(page.getByTestId(`register-row-${sectorGroup.id}`)).toHaveCount(0);
+    await expect(page.getByTestId(`register-row-${company.id}`).getByTestId('register-sector')).toHaveText('E2E Tree Sector');
+    // The nearest company above, passing over the sector group.
+    await expect(page.getByTestId(`register-row-${company.id}`).getByTestId('register-parent')).toHaveText('E2E Tree Sub-holding');
+    await expect(page.getByTestId(`register-row-${childId}`).getByTestId('register-parent')).toHaveText('E2E Tree Company');
+    // Filtering by the sector lists its companies alone.
+    await page.getByTestId('register-sector-filter').click();
+    await page.getByRole('option', { name: 'E2E Tree Sector', exact: true }).click();
+    await expect(page.getByTestId(`register-row-${company.id}`)).toBeVisible();
+    await expect(page.getByTestId(`register-row-${childId}`)).toBeVisible();
+    await expect(page.getByTestId(`register-row-${root.id}`)).toHaveCount(0);
+    // A row opens the company's page.
+    await page.getByTestId(`register-row-${company.id}`).getByRole('cell').first().click();
+    await expect(page).toHaveURL(new RegExp(`/subsidiaries/${company.id}$`));
 
     // An empty company moves; the tree refuses a cycle and a delete with a child.
     const empty = await node(request, token, { legalName: 'E2E Tree Empty' });
@@ -115,28 +133,31 @@ test('a masterkey builds a branch, sees it nested with its roll-up, moves an emp
     expect([cycle.status, cycle.json.code]).toEqual([409, 'tree_cycle']);
     const del = await api<{ code: string; message: string }>(request, token, 'delete', `/subsidiaries/${company.id}`);
     expect([del.status, del.json.code]).toEqual([409, 'subsidiary_in_use']);
-    expect(del.json.message).toMatch(/1 child company node\(s\)/);
+    expect(del.json.message).toMatch(/1 company\(ies\) beneath it/);
   } finally {
     await teardown(request, token, made);
   }
 });
 
-test('an associate is kept out of the pickers and the figures, named in the exclusions note; a company in use is not ticked (8.2)', async ({ page, request }) => {
+test('a stored associate is kept out of the pickers and the figures, named in the exclusions note; no write makes a company an associate (8.2; Phase 3, item 08)', async ({ page, request }) => {
   const token = await getAccessToken(request, ADMIN_EMAIL);
-  const associate = await node(request, token, { legalName: 'E2E Tree Associate', control: 'associate', sharePercent: 20 });
+  const associate = await node(request, token, { legalName: 'E2E Tree Associate' });
+  await storeAssociate(associate.id, 20);
   try {
     const record = await api<{ code: string }>(request, token, 'post', '/activity-records', {
       subsidiaryId: associate.id, locationId: null, reportingYear: E2E_YEAR, reportingPeriod: E2E_PERIOD,
       periodValue: 'Q1', category: 'Electricity', activityValue: 10, activityUnit: 'kWh', varianceReason: null, input: null,
     });
     expect([record.status, record.json.code]).toEqual([409, 'entity_closed_to_data_entry']);
-    const tick = await api<{ code: string; message: string }>(request, token, 'patch', `/subsidiaries/${SUB.energy}`, { control: 'associate' });
-    expect([tick.status, tick.json.code]).toEqual([409, 'control_change_blocked']);
-    expect(tick.json.message).toMatch(/activity records/);
+    // No write makes a company an associate any more: refused as invalid.
+    const tick = await api<{ code: string }>(request, token, 'patch', `/subsidiaries/${SUB.energy}`, { control: 'associate' });
+    expect(tick.status).toBe(400);
+    const share = await api<{ code: string }>(request, token, 'patch', `/subsidiaries/${SUB.energy}`, { sharePercent: 90 });
+    expect(share.status).toBe(400);
 
     await login(page, ADMIN_EMAIL);
     await page.goto('/subsidiaries');
-    await expect(page.getByTestId(`tree-row-${associate.id}`)).toContainText(enSubsidiaries.tree.associateLabel);
+    await expect(page.getByTestId(`register-row-${associate.id}`)).toContainText(enSubsidiaries.tree.associateLabel);
     const note = page.getByTestId('boundary-exclusions');
     // The whole sentence, share formatted: a bare '20' matched any number.
     await expect(note).toContainText(
@@ -172,16 +193,13 @@ test("a super_admin creates a child company under its own, is granted it alone, 
   try {
     await login(page, APPROVER_EMAIL);
     await page.goto('/subsidiaries');
+    // No logo field: a super_admin may not set a company's logo (review P2).
     await page.getByRole('button', { name: 'Add Subsidiary' }).click();
-    const dialog = page.getByRole('dialog');
-    await pickByFieldLabel(page, enSubsidiaries.tree.parent, `TonyAI Gas Ltd. · ${enSubsidiaries.tree.types.company}`);
-    await expect(dialog.getByRole('combobox', { name: enSubsidiaries.tree.type })).toHaveText(enSubsidiaries.tree.types.child_company);
-    await dialog.getByRole('textbox').first().fill('E2E Tree SA Child');
-    await dialog.getByLabel('Facility name').fill('E2E Tree SA Site');
-    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Create' }).click();
-    await expect(page).toHaveURL(/\/subsidiaries\/[0-9a-f-]{36}$/);
-    childId = page.url().split('/').pop() as string;
+    await expect(page.getByRole('dialog').locator('#register-company-legal-name')).toBeVisible();
+    await expect(page.getByRole('dialog').locator('#register-company-logo')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    // A super_admin reads no sector group: the form offers the suggested sector names.
+    childId = await createInDialog(page, 'E2E Tree SA Child', 'E2E SA Child', enOnboarding.sectorGroups.suggestions.naturalGas, 'TonyAI Gas Ltd.');
     await expect(page.getByTestId('group-tree-card')).toContainText(enUsers.roles.super_admin);
 
     // Granted to its creator in the same step, and to nobody else.
@@ -243,7 +261,7 @@ test("a super_admin declares its own company in the masterkey's open version and
   }
 });
 
-test("a facility takes an optional type; in Turkish the tree names its types and the approach; a super_admin's boundary screen edits only its own companies (6.4, 6.6, 7.2)", async ({ page, request, browser }) => {
+test("a location states a type and a city; in Turkish the register names the associate and the approach; a super_admin's boundary screen edits only its own companies (6.4, 6.6, 7.2; Phase 3, items 09 and 10)", async ({ page, request, browser }) => {
   const admin = await getAccessToken(request, ADMIN_EMAIL);
   const year = 2033; // a year no other spec's boundary uses
   // What a failed earlier run left: its open version and its company.
@@ -257,31 +275,40 @@ test("a facility takes an optional type; in Turkish the tree names its types and
   const opened = await api<{ id: string }>(request, admin, 'post', '/inventory-boundaries', { reportingYear: year });
   expect(opened.status).toBe(201);
   try {
-    // A facility with a type, then without one (RD12).
+    // A location with a type and a city; a stored one without a type is saved without choosing one (item 09).
     await login(page, ADMIN_EMAIL);
     await page.goto(`/subsidiaries/${company.id}`);
-    const name = page.locator('div.space-y-2', { has: page.getByText(enSubsidiaries.locations.name, { exact: true }) }).getByRole('textbox');
-    await name.fill('E2E Tree Warehouse');
-    await pickByFieldLabel(page, enSubsidiaries.locations.type, enSubsidiaries.locations.types.warehouse);
+    await page.getByLabel(enSubsidiaries.locations.name, { exact: true }).fill('E2E Tree Station');
+    // Opened from the middle of the window: from its bottom edge the ten types run past it.
+    const typeField = page.getByRole('combobox', { name: enSubsidiaries.locations.type });
+    await typeField.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await typeField.click();
+    await page.getByRole('option', { name: enSubsidiaries.locations.types.station, exact: true }).click();
+    await expect(page.getByRole('combobox', { name: enSubsidiaries.locations.type })).toHaveText(enSubsidiaries.locations.types.station);
+    await page.getByLabel(enSubsidiaries.locations.city, { exact: true }).fill('Konya');
     await page.getByRole('button', { name: enSubsidiaries.locations.add }).click();
     await expect(page.getByText(enSubsidiaries.locations.added)).toBeVisible();
-    await expect(page.getByText(`${enSubsidiaries.locations.types.warehouse} · `)).toBeVisible();
-    const [site] = (await api<{ id: string; locationType: string | null }[]>(request, admin, 'get', `/locations?subsidiaryId=${company.id}`)).json;
-    expect(site.locationType).toBe('warehouse');
+    await expect(page.getByTestId('location-row').filter({ hasText: 'E2E Tree Station' })).toContainText(`${enSubsidiaries.locations.types.station} · Konya`);
+    const [site] = (await api<{ id: string; locationType: string | null; city: string | null; geographyCode: string }[]>(request, admin, 'get', `/locations?subsidiaryId=${company.id}`)).json;
+    expect(site).toMatchObject({ locationType: 'station', city: 'Konya', geographyCode: 'TR' });
+    // A new location states a type: refused without one.
+    const typeless = await api<{ code: string }>(request, admin, 'post', '/locations', { subsidiaryId: company.id, name: 'E2E Tree Typeless' });
+    expect(typeless.status).toBe(400);
     await page.getByRole('button', { name: enSubsidiaries.locations.edit }).first().click();
-    await pickByFieldLabel(page, enSubsidiaries.locations.type, enSubsidiaries.locations.typeNone);
+    await page.getByLabel(enSubsidiaries.locations.city, { exact: true }).fill('Ankara');
     await page.getByRole('button', { name: enSubsidiaries.locations.save }).click();
     await expect(page.getByText(enSubsidiaries.locations.updated)).toBeVisible();
-    expect((await api<{ locationType: string | null }>(request, admin, 'get', `/locations/${site.id}`)).json.locationType).toBeNull();
+    expect((await api<{ city: string | null; locationType: string | null }>(request, admin, 'get', `/locations/${site.id}`)).json).toMatchObject({ city: 'Ankara', locationType: 'station' });
 
-    // The tree in Turkish: the fixed type names, the approach, the associate label.
+    // The register in Turkish: no sector group row, the associate label, the approach.
     expect((await api(request, admin, 'patch', '/me/preferences', { language: 'tr' })).status).toBe(200);
     await page.goto('/subsidiaries');
-    await expect(page.getByTestId(`tree-row-${SUB.sectorGroup}`)).toContainText('Sektör Grubu');
-    await expect(page.getByTestId(`tree-row-${SUB.childCompany}`)).toContainText('Alt Şirket');
-    await expect(page.getByTestId(`tree-row-${SUB.associate}`)).toContainText('Öz kaynak — Kapsam 1/2 dışı');
+    await expect(page.getByTestId(`register-row-${SUB.sectorGroup}`)).toHaveCount(0);
+    await expect(page.getByTestId(`register-row-${SUB.childCompany}`)).toBeVisible();
+    await expect(page.getByTestId(`register-row-${SUB.associate}`)).toContainText('Öz kaynak — Kapsam 1/2 dışı');
     await expect(page.getByTestId('consolidation-card')).toContainText('Operasyonel kontrol');
     await expect(page.getByTestId('boundary-exclusions')).toContainText('Bosphorus Associates A.Ş.');
+    await expect(page.getByText('Üst düğüm')).toHaveCount(0);
     await api(request, admin, 'patch', '/me/preferences', { language: 'en' });
 
     // The masterkey's boundary screen offers every company that holds records
@@ -321,39 +348,20 @@ test("a facility takes an optional type; in Turkish the tree names its types and
   }
 });
 
-test("the tree marks figures resting on non-authoritative factors, up to the root; a read-only reader opens an associate's page from the tree (owner review of WP7)", async ({ page, request }) => {
-  const admin = await getAccessToken(request, ADMIN_EMAIL);
-  const year = 2026; // the seed's figures rest on the placeholder library
-  const roll = (await api<RollUpResponse>(request, admin, 'get', `/emissions/roll-up?reportingYear=${year}`)).json;
-  const root = roll.rows.find((r) => r.parentId === null && r.nodeType === 'holding');
-  const energy = roll.rows.find((r) => r.subsidiaryId === SUB.energy);
-  // The anchor: the seed has such records, so the marks below are not vacuous.
-  expect(energy?.own?.nonAuthoritativeRecordCount ?? 0).toBeGreaterThan(0);
-  expect(root?.rollUp?.nonAuthoritativeRecordCount ?? 0).toBeGreaterThanOrEqual(energy?.own?.nonAuthoritativeRecordCount ?? 0);
-
-  await login(page, ADMIN_EMAIL);
-  await page.goto('/subsidiaries');
-  await expect(page.getByTestId('tree-non-authoritative')).toContainText(enSubsidiaries.tree.nonAuthoritativeNote);
-  await expect(page.getByTestId(`non-authoritative-own-${SUB.energy}`)).toBeVisible();
-  await expect(page.getByTestId(`non-authoritative-rollup-${root!.subsidiaryId}`)).toBeVisible();
-  // A company with no such figure carries no mark.
-  for (const row of roll.rows) {
-    if (row.rollUp !== null && row.rollUp.nonAuthoritativeRecordCount === 0) {
-      await expect(page.getByTestId(`non-authoritative-rollup-${row.subsidiaryId}`)).toHaveCount(0);
-    }
-  }
-
-  // An auditor reads the associate's page — its basis and why it takes no data.
+test("a read-only reader opens an associate's page from the register (owner review of WP7; Phase 3, item 10)", async ({ page }) => {
+  // The register lists companies without figures since Phase 3 (design D9);
+  // the roll-up stays where the figures are read.
   const context = await page.context().browser()!.newContext();
   try {
     const auditor = await context.newPage();
     await login(auditor, AUDITOR_EMAIL);
     await auditor.goto('/subsidiaries');
-    await auditor.getByTestId(`tree-row-${SUB.associate}`).getByRole('button', { name: enSubsidiaries.list.view }).click();
+    await auditor.getByTestId(`register-row-${SUB.associate}`).getByRole('cell').first().click();
     await expect(auditor).toHaveURL(new RegExp(`/subsidiaries/${SUB.associate}$`));
     await expect(auditor.getByTestId('ghg-basis')).toHaveText(enSubsidiaries.tree.ghgBasisAssociate);
     await expect(auditor.getByText(enSubsidiaries.tree.associateClosed)).toBeVisible();
-    await expect(auditor.getByRole('button', { name: enSubsidiaries.list.open })).toHaveCount(0);
+    // No users card for a reader who may not read the users list.
+    await expect(auditor.getByTestId('company-users-card')).toHaveCount(0);
   } finally {
     await context.close();
   }
@@ -383,7 +391,8 @@ test("a link to a closed node selects nothing and applies nothing; the review qu
 test("a deleted associate leaves the exclusions note at once, even when the list's re-read fails (owner's fifth review of WP7)", async ({ page, request }) => {
   const admin = await getAccessToken(request, ADMIN_EMAIL);
   const roots = (await api<SubsidiaryDTO[]>(request, admin, 'get', '/subsidiaries')).json.filter((s) => s.nodeType === 'holding');
-  const associate = await node(request, admin, { legalName: 'E2E Tree Short-lived Associate', nodeType: 'company', parentId: roots[0].id, control: 'associate', locations: [] });
+  const associate = await node(request, admin, { legalName: 'E2E Tree Short-lived Associate', nodeType: 'company', parentId: roots[0].id, locations: [] });
+  await storeAssociate(associate.id);
   try {
     await login(page, ADMIN_EMAIL);
     await page.goto('/subsidiaries');
@@ -391,14 +400,14 @@ test("a deleted associate leaves the exclusions note at once, even when the list
     await expect(note).toContainText('E2E Tree Short-lived Associate');
     // The company list's own re-read fails after the delete (its facilities read answers 503).
     await page.route('**/api/v1/locations**', (route) => route.fulfill({ status: 503, contentType: 'application/json', body: '{"statusCode":503,"code":"internal_error","message":"unavailable"}' }));
-    await page.getByTestId(`tree-row-${associate.id}`).getByRole('button', { name: enSubsidiaries.list.delete }).click();
+    await page.getByTestId(`register-row-${associate.id}`).getByRole('button', { name: enSubsidiaries.list.delete }).click();
     await page.getByRole('button', { name: enSubsidiaries.list.deleteConfirm, exact: true }).click();
     await expect(page.getByText(enSubsidiaries.list.deleted)).toBeVisible();
-    // Gone from the tree at once too (owner's sixth review, P2).
-    await expect(page.getByTestId(`tree-row-${associate.id}`)).toHaveCount(0);
-    await expect(page.getByTestId(`tree-row-${SUB.energy}`)).toBeVisible();
-    // Its facilities unread: a count it does not know is a dash, not 0 (owner's seventh review, P3).
-    await expect(page.getByTestId(`tree-row-${SUB.energy}`).getByRole('button', { name: enSubsidiaries.list.manageLocations })).toContainText('—');
+    // Gone from the register at once too (owner's sixth review, P2).
+    await expect(page.getByTestId(`register-row-${associate.id}`)).toHaveCount(0);
+    await expect(page.getByTestId(`register-row-${SUB.energy}`)).toBeVisible();
+    // Its locations unread: a count it does not know is a dash, not 0 (owner's seventh review, P3).
+    await expect(page.getByTestId(`register-row-${SUB.energy}`).getByRole('cell').nth(4)).toHaveText('—');
     await expect(note).not.toContainText('E2E Tree Short-lived Associate');
     await expect(note).toContainText('Bosphorus Associates A.Ş.');
   } finally {

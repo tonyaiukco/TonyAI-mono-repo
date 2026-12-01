@@ -29,22 +29,18 @@ describe('record lifecycle controls — the approver decides (inc26-roles-approv
 
   // [role, approver, decides someone else's record, decides own record]
   const MATRIX: readonly (readonly [UserRole, RecordApprover, boolean, boolean])[] = [
-    // A masterkey decides a super_admin's record and the fallback, never
-    // another masterkey's (approver `author`), and their own as a self-approval.
-    ['masterkey', 'masterkey', true, false],
+    // A masterkey decides a super_admin's record, the fallback, another
+    // masterkey's (Phase 3, item 04) and their own as a self-approval.
+    ['masterkey', 'masterkey', true, true],
     ['masterkey', 'super_admin', false, false],
-    ['masterkey', 'author', false, true],
     // A super_admin decides a standard user's record, never their own.
     ['super_admin', 'super_admin', true, false],
     ['super_admin', 'masterkey', false, false],
-    ['super_admin', 'author', false, false],
     // The other two roles decide nothing.
     ['standard_user', 'super_admin', false, false],
     ['standard_user', 'masterkey', false, false],
-    ['standard_user', 'author', false, false],
     ['auditor', 'super_admin', false, false],
     ['auditor', 'masterkey', false, false],
-    ['auditor', 'author', false, false],
   ];
 
   it.each(MATRIX)('%s, approver %s: decides another\'s record %s, their own %s', (role, approver, others, own) => {
@@ -74,7 +70,7 @@ describe('record lifecycle controls — the approver decides (inc26-roles-approv
   });
 
   it('never explains a withheld Approve to a masterkey on their own record — it is theirs to decide', () => {
-    expect(isOwnRecordForApprover(me('masterkey'), record('me', 'author'))).toBe(false);
+    expect(isOwnRecordForApprover(me('masterkey'), record('me', 'masterkey'))).toBe(false);
   });
 
   it.each(['standard_user', 'auditor'] as const)('never explains it to a %s, who decides nothing', (role) => {
@@ -82,21 +78,19 @@ describe('record lifecycle controls — the approver decides (inc26-roles-approv
   });
 
   it('notes a self-approval beside Approve for a masterkey\'s own record only', () => {
-    expect(isSelfApproval(me('masterkey'), record('me', 'author'))).toBe(true);
-    // Another masterkey's record is not theirs to approve at all.
-    expect(isSelfApproval(me('masterkey'), record('other', 'author'))).toBe(false);
-    // An ordinary approval is no self-approval.
+    expect(isSelfApproval(me('masterkey'), record('me', 'masterkey'))).toBe(true);
+    // A second masterkey deciding another masterkey's record sees no note.
     expect(isSelfApproval(me('masterkey'), record('other', 'masterkey'))).toBe(false);
     expect(isSelfApproval(me('super_admin'), record('other', 'super_admin'))).toBe(false);
-    expect(isSelfApproval(null, record('me', 'author'))).toBe(false);
+    expect(isSelfApproval(me('super_admin'), record('me', 'masterkey'))).toBe(false);
+    expect(isSelfApproval(null, record('me', 'masterkey'))).toBe(false);
   });
 
   it('names who a record awaits when it is not the user\'s decision, and nothing when it is', () => {
     // The masterkey's "show every pending record" view (spec scenario "Showing the others").
     expect(awaitedApprover(me('masterkey'), record('other', 'super_admin'))).toBe('super_admin');
-    expect(awaitedApprover(me('masterkey'), record('other', 'author'))).toBe('author');
     expect(awaitedApprover(me('masterkey'), record('other', 'masterkey'))).toBeNull();
-    expect(awaitedApprover(me('masterkey'), record('me', 'author'))).toBeNull();
+    expect(awaitedApprover(me('masterkey'), record('me', 'masterkey'))).toBeNull();
     // A super_admin's own record and a colleague's.
     expect(awaitedApprover(me('super_admin'), record('me', 'masterkey'))).toBe('masterkey');
     expect(awaitedApprover(me('super_admin'), record('other', 'masterkey'))).toBe('masterkey');
@@ -200,15 +194,13 @@ describe('opening a record in the review queue (WP5; inc26-roles-approval-chain)
   it("starts it when a masterkey opens a super_admin's record, or the fallback (approver masterkey)", () => {
     expect(shouldStartReviewOnOpen(masterkey, submitted('author', 'masterkey'))).toBe(true);
   });
-  it('starts it when a masterkey opens their own submitted record (approver author)', () => {
-    expect(shouldStartReviewOnOpen(masterkey, submitted('mk', 'author'))).toBe(true);
+  it('starts it when a masterkey opens their own or another masterkey\'s submitted record (approver masterkey)', () => {
+    expect(shouldStartReviewOnOpen(masterkey, submitted('mk', 'masterkey'))).toBe(true);
+    expect(shouldStartReviewOnOpen(masterkey, submitted('other-mk', 'masterkey'))).toBe(true);
   });
   it('never starts it for a non-approver: the masterkey on a super_admin\'s decision, the super_admin on a masterkey\'s', () => {
     expect(shouldStartReviewOnOpen(masterkey, submitted('author', 'super_admin'))).toBe(false);
     expect(shouldStartReviewOnOpen(superAdmin, submitted('author', 'masterkey'))).toBe(false);
-    expect(shouldStartReviewOnOpen(superAdmin, submitted('author', 'author'))).toBe(false);
-    // Another masterkey's own record waits for its author.
-    expect(shouldStartReviewOnOpen(masterkey, submitted('other-mk', 'author'))).toBe(false);
   });
   it('never starts it for a super_admin author, whose record a masterkey decides', () => {
     expect(shouldStartReviewOnOpen(superAdmin, submitted('reviewer', 'masterkey'))).toBe(false);

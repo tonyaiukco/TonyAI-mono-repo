@@ -41,6 +41,7 @@ import {
   EmailUnavailableError,
   InvitationClosedError,
   InviteRefusalsExhaustedError,
+  LastMasterkeyError,
   OwnAccountError,
   StandardUserSingleCompanyError,
   UserDisabledError,
@@ -91,10 +92,11 @@ export interface EnabledChange {
  *
  * The rules, each enforced here and — where the database can — again below:
  *  - Who administers whom follows INC-2.6 §6 (design Decision 9): a
- *    `masterkey` invites super_admins (with their companies) and auditors,
- *    changes roles, disables and enables accounts; a `super_admin` invites
- *    standard users into its own companies and sets their company and
- *    categories there. Nobody is made a masterkey here (ruling R1). There is
+ *    `masterkey` invites accounts of every role — a masterkey included
+ *    (Phase 3, Bug Report v5 item 02) — sets a super_admin's companies and a
+ *    standard user's company and categories, changes roles, disables and
+ *    enables accounts; a `super_admin` invites standard users into its own
+ *    companies and sets their company and categories there. There is
  *    no cross-tenant administrator: every lookup is bounded by the actor's
  *    own organisation, and an id from another tenant answers 404, exactly as
  *    an id that does not exist (no existence oracle).
@@ -103,8 +105,10 @@ export interface EnabledChange {
  *    whoever writes it.
  *  - A profile never changes organisation (D17): the runtime database role may
  *    UPDATE only `profiles.role`, so not even a bug here could move one.
- *  - Nobody changes their own role, so an organisation is never left without a
- *    `masterkey` by its last one, and nobody promotes themselves.
+ *  - Nobody changes their own role or disables their own account, and an
+ *    organisation keeps at least one active masterkey: a role change or a
+ *    disabling that would leave none is refused `last_masterkey`, counted
+ *    under the lock (so two masterkeys demoting each other at once leave one).
  *  - A super_admin acts only inside its own grants, re-read under the lock: a
  *    company outside them answers as unknown, and a target's grants outside
  *    them are neither returned nor touched.
@@ -142,21 +146,24 @@ export class AccessAdminService {
 
   /**
    * Changes the role of `profileId`, a member of the actor's organisation
-   * other than the actor — a masterkey's power only (INC-2.6 §6, ruling R4).
-   * Never to `masterkey` (ruling R1). Every grant the account holds is
-   * withdrawn in the same transaction, each audited.
+   * other than the actor — a masterkey's power only (INC-2.6 §6, ruling R4),
+   * to any role, `masterkey` included (Phase 3, item 02). The organisation's
+   * last active masterkey keeps the role (`last_masterkey`, before
+   * `own_account_forbidden`). Every grant the account holds is withdrawn in
+   * the same transaction, each audited.
    */
   async setRole(actor: RequestUser, rawProfileId: string, role: UserRole): Promise<void> {
     const organisationId = assertActorMay(actor, 'users.set_role');
     const profileId = canonicalId(rawProfileId);
     if (!isUserRole(role)) throw new BadRequestException('Unknown role');
     if (!(ROLE_CHANGE_TARGETS as readonly string[]).includes(role)) {
-      throw new ForbiddenException('Nobody is made a masterkey in the product.');
+      throw new ForbiddenException(`An account may not be changed to ${role}.`);
     }
-    if (profileId === actor.id) throw new OwnAccountError('role');
     await this.prisma.$transaction(async (tx) => {
       const admin = await lockAndReadActor(tx, actor, organisationId, 'users.set_role');
       const target = await findMember(tx, organisationId, profileId);
+      if (role !== 'masterkey') await assertKeepsAMasterkey(tx, organisationId, target);
+      if (profileId === actor.id) throw new OwnAccountError('role');
       if (target.role === role) return;
       await tx.profile.update({ where: { id: profileId }, data: { role } });
       await this.audit.record(
@@ -700,10 +707,11 @@ export class AccessAdminService {
   async disableMember(actor: RequestUser, rawProfileId: string): Promise<EnabledChange> {
     const organisationId = assertActorMay(actor, 'users.disable');
     const profileId = canonicalId(rawProfileId);
-    if (profileId === actor.id) throw new OwnAccountError('disable');
     return this.prisma.$transaction(async (tx) => {
       const admin = await lockAndReadActor(tx, actor, organisationId, 'users.disable');
       const target = await findMember(tx, organisationId, profileId);
+      await assertKeepsAMasterkey(tx, organisationId, target);
+      if (profileId === actor.id) throw new OwnAccountError('disable');
       if (target.disabledAt) return { changed: false };
       const now = new Date();
       await tx.profile.update({
@@ -992,22 +1000,48 @@ const REFUSAL: Partial<Record<Capability, string>> = {
   'users.disable': 'Only a masterkey disables or enables accounts.',
 };
 
-/** A masterkey invites super_admins and auditors, a super_admin standard
- *  users; nobody invites a masterkey (design Decision 9, ruling R1). */
+/** A masterkey invites every role, a super_admin standard users only
+ *  (design Decision 9; Phase 3, item 02). */
 function assertMayInvite(actorRole: string, role: string): void {
   const allowed = isUserRole(actorRole) ? INVITABLE_ROLES[actorRole] : [];
   if (!(allowed as readonly string[]).includes(role)) {
-    throw new ForbiddenException(
-      role === 'masterkey'
-        ? 'Nobody is made a masterkey in the product.'
-        : `A ${actorRole} may not invite a ${role}.`,
-    );
+    throw new ForbiddenException(`A ${actorRole} may not invite a ${role}.`);
   }
 }
 
 /**
- * Whose access the actor sets: a masterkey a super_admin's, a super_admin a
- * standard user's (ruling R3). An organisation-wide target answers
+ * The organisation keeps one active masterkey (Phase 3, item 02): `target`
+ * leaving the role or being disabled is refused `last_masterkey` when it is an
+ * active masterkey and no OTHER active masterkey remains. "Active" is the
+ * approver rule's: not disabled, and an accepted invitation or none. Called
+ * under the tenant-admin lock, which every role write and disabling takes, so
+ * two concurrent demotions are serialised and the second sees the first.
+ */
+async function assertKeepsAMasterkey(
+  tx: Prisma.TransactionClient,
+  organisationId: string,
+  target: { id: string; role: string; disabledAt: Date | null },
+): Promise<void> {
+  if (target.role !== 'masterkey' || target.disabledAt) return;
+  const others = await tx.profile.count({
+    where: {
+      organisationId,
+      id: { not: target.id },
+      ...ACTIVE_MASTERKEY_PROFILE,
+    },
+  });
+  if (others === 0) throw new LastMasterkeyError();
+}
+
+const ACTIVE_MASTERKEY_PROFILE: Prisma.ProfileWhereInput = {
+  role: 'masterkey',
+  disabledAt: null,
+  OR: [{ invitation: null }, { invitation: { status: InvitationStatus.accepted } }],
+};
+
+/**
+ * Whose access the actor sets: a masterkey a super_admin's and a standard
+ * user's (Phase 3, item 02), a super_admin a standard user's. An organisation-wide target answers
  * `access_role_mismatch` when access is asked for it, and nothing otherwise.
  */
 function assertMaySetAccessOf(admin: AdminActor, targetRole: string, asksForAccess: boolean): void {
@@ -1023,11 +1057,7 @@ function assertMaySetAccessOf(admin: AdminActor, targetRole: string, asksForAcce
     return;
   }
   if (!(assignable as readonly string[]).includes(targetRole)) {
-    throw new ForbiddenException(
-      admin.role === 'masterkey'
-        ? 'A super_admin of the company sets a standard user\'s company and categories.'
-        : `A ${admin.role} may not set a ${targetRole}'s access.`,
-    );
+    throw new ForbiddenException(`A ${admin.role} may not set a ${targetRole}'s access.`);
   }
 }
 

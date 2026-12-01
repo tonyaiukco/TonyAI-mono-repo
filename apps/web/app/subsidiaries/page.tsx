@@ -8,7 +8,6 @@ import { SignOutButton } from "@/components/dashboard/sign-out-button";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
 import {
   Table,
   TableBody,
@@ -41,38 +40,26 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { AlertTriangle, Building2, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, Clock, Globe, Lock, MapPin, Pencil, Plus, Trash2 } from "lucide-react";
+import { Building2, CheckCircle2, ChevronRight, Clock, Globe, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { useAuthStore } from "@/lib/store";
-import { LocationsDrawer } from "@/components/subsidiaries/locations-drawer";
-import { PeriodLocksDrawer } from "@/components/subsidiaries/period-locks-drawer";
-import {
-  admitsChild,
-  can,
-  holdsRecords,
-  MAX_LOCATIONS_PER_CREATE,
-  mayBeAssociate,
-  NODE_TYPES,
-  selectableReportingYears,
-  type CreateSubsidiaryInput,
-} from "@/lib/types";
-import type {
-  CreateSubsidiaryLocationInput,
-  LocationDTO,
-  NodeType,
-  RollUpRow,
-  ScopeFigures,
-  SubsidiaryDTO,
-} from "@/lib/types";
+import { can } from "@/lib/types";
+import type { LocationDTO, SubsidiaryDTO } from "@/lib/types";
 import { ConsolidationCard } from "@/components/subsidiaries/consolidation-card";
-import { NonAuthoritativeWarning } from "@/components/non-authoritative-warning";
 import { usePricedGeographies } from "@/lib/use-priced-geographies";
-import { treeFigure, parseNaceCode, parseSharePercent, treeRows } from "@/lib/subsidiaries-view";
+import { companyRegisterRows, filterBySector, registerSectors } from "@/lib/subsidiaries-view";
+import {
+  companyCreateBody,
+  EMPTY_COMPANY_FORM,
+  parentCompanyChoices,
+  rootCompanyOf,
+  sectorChoices,
+  type CompanyFormValues,
+} from "@/lib/company-form";
 import { useErrorToast } from "@/lib/i18n/hooks";
 import { formatNumber } from "@/lib/i18n/number";
-import { geographyLabel } from "@/lib/vocabulary";
-import { CompanyFields, EMPTY_COMPANY_FORM } from "@/components/subsidiaries/company-fields";
+import { CompanyFields } from "@/components/subsidiaries/company-fields";
 import { useSignOut } from "@/lib/use-sign-out";
 
 const statusClass: Record<string, string> = {
@@ -81,15 +68,22 @@ const statusClass: Record<string, string> = {
   inactive: "bg-red-500/15 text-red-600 border-red-500/30",
 };
 
-const emptyForm = EMPTY_COMPANY_FORM;
+/** The filter's "every sector" value (a Select item needs a non-empty one). */
+const ALL_SECTORS = "__all__";
 
-/** The reporting years the roll-up columns offer: this year and the four before. */
-
+/**
+ * The company register (Phase 3, Bug Report v5 item 10; design D9): the
+ * reader's companies, one per row — never a sector group, whose name is the
+ * sector of the companies beneath it — with legal name, short name, sector,
+ * parent company, number of locations and status, filterable by sector. A row
+ * opens the company's page. The tree, its placement rules and its roll-up are
+ * unchanged underneath; only the list changed.
+ */
 export default function SubsidiariesPage() {
   const tRoles = useTranslations("users");
   const t = useTranslations("subsidiaries");
   const tStatus = useTranslations("subsidiaryStatus");
-  const tGeography = useTranslations("geography");
+  const tOnboarding = useTranslations("onboarding");
   const tCommon = useTranslations("common");
   const locale = useLocale();
   const showError = useErrorToast();
@@ -98,51 +92,28 @@ export default function SubsidiariesPage() {
   const { user, setUser } = useAuthStore();
   const [subsidiaries, setSubsidiaries] = useState<SubsidiaryDTO[]>([]);
   const [locations, setLocations] = useState<LocationDTO[]>([]);
+  const [locationsRead, setLocationsRead] = useState(false);
   const [loading, setLoading] = useState(true);
   const [addOpen, setAddOpen] = useState(false);
-  // Set only while the geography confirmation is open; the save resumes from
-  // the confirm action rather than being re-driven through handleSave.
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState(emptyForm);
-  /**
-   * Locations collected before the subsidiary exists, sent with the create.
-   *
-   * Not `<LocationsPanel>`: that component persists every change immediately
-   * and is keyed on ids that only exist server-side. Its two confirmations —
-   * geography change, delete — protect committed records, and a row that has
-   * never existed has none, so reusing it would mean flags switching off
-   * exactly the guards that justify it.
-   */
-  const [draftLocations, setDraftLocations] = useState<CreateSubsidiaryLocationInput[]>([]);
-  const [draftName, setDraftName] = useState("");
-  const [draftGeo, setDraftGeo] = useState("");
+  const [form, setForm] = useState<CompanyFormValues>(EMPTY_COMPANY_FORM);
+  const [logoFile, setLogoFile] = useState<File | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [locSubsidiaryId, setLocSubsidiaryId] = useState<string | null>(null);
-  const [lockSubsidiaryId, setLockSubsidiaryId] = useState<string | null>(null);
-  // The tree (inc26-group-tree): collapsed branches, the roll-up of the chosen
-  // year, and the geographies the factor library can price.
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  // The years every reporting screen offers (owner review of WP7, P3).
-  const [year, setYear] = useState<number>(selectableReportingYears()[0]);
-  const [rollUp, setRollUp] = useState<Map<string, RollUpRow> | null>(null);
-  const [rollUpState, setRollUpState] = useState<"loading" | "ready" | "failed">("loading");
-  // A picker offers only what the library prices (D10; owner review of WP7, P2).
+  const [sector, setSector] = useState<string>(ALL_SECTORS);
+  const [listVersion, setListVersion] = useState(0);
+  // The exclusions note is read again at once after a delete, whatever the
+  // list's own re-read answers — a deleted associate must not stay named.
+  const [exclusionsVersion, setExclusionsVersion] = useState(0);
   const pricedGeos = usePricedGeographies();
 
-  const [listVersion, setListVersion] = useState(0);
-  const [locationsRead, setLocationsRead] = useState(false);
-  const [exclusionsVersion, setExclusionsVersion] = useState(0);
   async function refresh() {
     setLoading(true);
     try {
-      // Each read stands on its own: a failed facilities read must not keep
-      // the company list as it was — a deleted company would stay in the tree
-      // (owner's sixth review of WP7, P2).
+      // Each read stands on its own: a failed locations read leaves the list
+      // as read, and each row's location count reads "—" (unknown, not zero).
       const [list, locs] = await Promise.allSettled([api.listSubsidiaries(), api.listLocations()]);
       if (list.status === "fulfilled") {
         setSubsidiaries(list.value);
-        // Every reading of the list after the first: the exclusions note and
-        // the roll-up read again with it.
         setListVersion((v) => v + 1);
       } else {
         showError(list.reason);
@@ -151,8 +122,6 @@ export default function SubsidiariesPage() {
         setLocations(locs.value);
         setLocationsRead(true);
       } else {
-        // Unknown, not zero: each row's facility count reads "—" (owner's
-        // seventh review of WP7, P3).
         setLocationsRead(false);
         if (list.status === "fulfilled") showError(locs.reason);
       }
@@ -162,113 +131,30 @@ export default function SubsidiariesPage() {
   }
 
   useEffect(() => {
-    api
-      .me()
-      .then(setUser)
-      .catch(showError);
+    api.me().then(setUser).catch(showError);
     void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    let live = true;
-    setRollUpState("loading");
-    api
-      .rollUp(year)
-      .then((res) => {
-        if (!live) return;
-        setRollUp(new Map(res.rows.map((r) => [r.subsidiaryId, r])));
-        setRollUpState("ready");
-      })
-      .catch(() => {
-        if (live) setRollUpState("failed");
-      });
-    return () => {
-      live = false;
-    };
-  }, [year, listVersion]);
+  const rows = useMemo(() => companyRegisterRows(subsidiaries, locale as "en" | "tr"), [subsidiaries, locale]);
+  const sectors = useMemo(() => registerSectors(rows, locale as "en" | "tr"), [rows, locale]);
+  const shown = filterBySector(rows, sector === ALL_SECTORS ? "" : sector);
 
-  const rows = useMemo(() => treeRows(subsidiaries, collapsed, locale), [subsidiaries, collapsed, locale]);
-  // A figure that rests, in part, on a factor that is not authoritative now
-  // says so where it is shown, as the dashboard does (owner review of WP7, P1).
-  const figure = (f: ScopeFigures | null | undefined, testId: string) =>
-    f ? (
-      <span className="inline-flex items-center justify-end gap-1">
-        {/* Records with no figure behind it: incomplete, and never a
-            measured zero (owner review of WP7, P2). */}
-        {f.uncalculatedRecordCount > 0 && (
-          <CircleDashed
-            className="h-3.5 w-3.5 text-muted-foreground"
-            data-testid={testId.replace("non-authoritative", "uncalculated")}
-            role="img"
-            aria-label={t("tree.uncalculatedMark", { count: formatNumber(f.uncalculatedRecordCount, locale) })}
-          >
-            <title>{t("tree.uncalculatedMark", { count: formatNumber(f.uncalculatedRecordCount, locale) })}</title>
-          </CircleDashed>
-        )}
-        {f.nonAuthoritativeRecordCount > 0 && (
-          <AlertTriangle
-            className="h-3.5 w-3.5 text-amber-600"
-            data-testid={testId}
-            role="img"
-            aria-label={t("tree.nonAuthoritativeMark", { count: formatNumber(f.nonAuthoritativeRecordCount, locale) })}
-          >
-            <title>{t("tree.nonAuthoritativeMark", { count: formatNumber(f.nonAuthoritativeRecordCount, locale) })}</title>
-          </AlertTriangle>
-        )}
-        {treeFigure(f.total, locale)}
-      </span>
-    ) : (
-      "—"
-    );
-  const anyNonAuthoritative =
-    rollUp !== null && [...rollUp.values()].some((r) => (r.rollUp?.nonAuthoritativeRecordCount ?? 0) > 0);
-  const anyUncalculated =
-    rollUp !== null && [...rollUp.values()].some((r) => (r.rollUp?.uncalculatedRecordCount ?? 0) > 0);
-  function toggle(id: string) {
-    const next = new Set(collapsed);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setCollapsed(next);
-  }
+  const companies = rows.map((r) => r.node);
+  const total = companies.length;
+  const active = companies.filter((s) => s.reportingStatus === "active").length;
+  const pending = companies.filter((s) => s.reportingStatus === "pending").length;
+  const geographies = new Set(companies.map((s) => s.geographyCode)).size;
 
-  const total = subsidiaries.length;
-  const active = subsidiaries.filter((s) => s.reportingStatus === "active").length;
-  const pending = subsidiaries.filter((s) => s.reportingStatus === "pending").length;
-  const geographies = new Set(subsidiaries.map((s) => s.geographyCode)).size;
-
-  // Single source of truth for masterkey-only write controls on this page
-  // (create/delete subsidiary, and the lock/location write forms in the drawers).
-  // The API + RLS remain the real enforcement; hiding these is UX/defense-in-depth.
-  // The capability table (design Decision 3): companies and period locks are
-  // the masterkey's; facilities a super_admin's too, in granted companies.
+  // The API and RLS are the enforcement; these only decide what is offered.
   const canManage = can(user?.role, "company.write");
   // A super_admin creates child companies under its own (inc26-group-tree, D5).
   const canCreate = canManage || can(user?.role, "company.create_child");
-  // Where a new node may go, for this role: a masterkey under any node that
-  // admits a child, a super_admin under one of its companies.
-  const parentOptions = subsidiaries.filter((s) =>
-    canManage
-      ? NODE_TYPES.some((type) => admitsChild(s, type))
-      : admitsChild(s, "child_company"),
-  );
-  const formParent = subsidiaries.find((s) => s.id === form.parentId) ?? null;
-  const typeOptions: NodeType[] = !canManage
-    ? ["child_company"]
-    : formParent
-      ? NODE_TYPES.filter((type) => admitsChild(formParent, type))
-      : ["holding"];
-  // A new company and its draft facilities: priced geographies only — a
-  // parent's geography when priced, never one the library does not price.
-  const geographyChoices = (preferred?: string | null) => pricedGeos.choices(undefined, preferred);
-  const canManageLocations = can(user?.role, "location.write");
-  const canLockPeriods = can(user?.role, "period_lock.write");
-  const locSubsidiary = subsidiaries.find((s) => s.id === locSubsidiaryId) ?? null;
-  const lockSubsidiary = subsidiaries.find((s) => s.id === lockSubsidiaryId) ?? null;
-  const locCount = (subsidiaryId: string) =>
-    locations.filter((l) => l.subsidiaryId === subsidiaryId).length;
+  const parents = parentCompanyChoices(subsidiaries, canManage);
+  const sectorOptions = sectorChoices(subsidiaries, (key) => tOnboarding(`sectorGroups.suggestions.${key}`));
+  const locCount = (subsidiaryId: string) => locations.filter((l) => l.subsidiaryId === subsidiaryId).length;
 
-  // Coverage read after the dialog opened: its default, once known.
+  // Coverage read after the dialog opened: its geography default, once known.
   useEffect(() => {
     if (!addOpen || form.geographyCode !== "" || pricedGeos.priced === null) return;
     const parent = subsidiaries.find((s) => s.id === form.parentId);
@@ -277,102 +163,32 @@ export default function SubsidiariesPage() {
   }, [addOpen, pricedGeos.priced]);
 
   function openAdd() {
-    // Under the root by default (a masterkey), or the first company a
-    // super_admin may parent a child company under.
-    const root = parentOptions.find((s) => s.nodeType === "holding") ?? parentOptions[0];
-    const parentId = root?.id ?? "";
-    const nodeType: NodeType = !canManage ? "child_company" : root ? "company" : "holding";
-    setForm({ ...emptyForm, parentId, nodeType, geographyCode: pricedGeos.defaultFor(root?.geographyCode) });
-    setDraftLocations([]);
-    setDraftName("");
-    setDraftGeo("");
+    // The parent company is preset to the organisation's root (a masterkey),
+    // or the first company a super_admin may place a child company under.
+    const root = rootCompanyOf(subsidiaries);
+    const preset = (root && parents.find((p) => p.id === root.id)) ?? parents[0];
+    setForm({ ...EMPTY_COMPANY_FORM, parentId: preset?.id ?? "", geographyCode: pricedGeos.defaultFor(preset?.geographyCode) });
+    setLogoFile(null);
     setAddOpen(true);
   }
 
-  function addDraftLocation() {
-    const name = draftName.trim();
-    if (name.length === 0) {
-      toast.error(t("create.draftNameRequired"));
-      return;
-    }
-    if (draftLocations.some((l) => l.name.toLowerCase() === name.toLowerCase())) {
-      toast.error(t("create.draftDuplicate", { name }));
-      return;
-    }
-    // The same number the API enforces, from the same constant — a cap the
-    // client cannot see is a 400 that arrives after the rows are typed.
-    if (draftLocations.length >= MAX_LOCATIONS_PER_CREATE) {
-      toast.error(t("create.draftCap", { max: formatNumber(MAX_LOCATIONS_PER_CREATE, locale) }));
-      return;
-    }
-    // Never a facility with no geography — chosen, or the company's once known
-    // (owner review of WP7, P2).
-    const geographyCode = draftGeo || form.geographyCode;
-    if (!geographyCode) {
-      toast.error(t("create.draftGeographyRequired"));
-      return;
-    }
-    setDraftLocations([...draftLocations, { name, geographyCode }]);
-    setDraftName("");
-    setDraftGeo("");
-  }
-
   async function handleSave() {
-    if (form.legalName.trim().length < 2) {
-      toast.error(t("fields.legalNameMissing"));
+    const made = companyCreateBody(form, subsidiaries, sectorOptions);
+    if (made.refusal) {
+      toast.error(t(`form.${made.refusal}`));
       return;
     }
-    // Round-1 SUB-3: locations are the subsidiary's operational borders, and
-    // WP17's completeness denominator is their count — so the form asks for one
-    // rather than letting a subsidiary start life with undefined borders. The
-    // API stays permissive, deliberately (see CreateSubsidiaryDto).
-    if (form.nodeType !== "sector_group" && draftLocations.length === 0) {
-      toast.error(t("create.locationRequired"));
-      return;
-    }
-    if (form.nodeType !== "sector_group" && !form.geographyCode) {
-      toast.error(t("fields.geographyRequired"));
-      return;
-    }
-    if (parseSharePercent(form.sharePercent, locale as "en" | "tr") === "invalid") {
-      toast.error(t("tree.sharePercentInvalid"));
-      return;
-    }
-    if (parseNaceCode(form.naceCode) === "invalid") {
-      toast.error(t("tree.naceInvalid"));
-      return;
-    }
-    await persist();
-  }
-
-  async function persist() {
     setSaving(true);
     try {
-      const common = {
-        legalName: form.legalName.trim(),
-        tradingName: form.tradingName || null,
-        location: form.location || null,
-        sector: form.sector || null,
-        reportingStatus: form.reportingStatus,
-        ...(form.parentId ? { parentId: form.parentId } : {}),
-        ...(canManage && mayBeAssociate(form.nodeType) && form.associate ? { control: "associate" as const } : {}),
-        naceCode: parseNaceCode(form.naceCode) as string | null,
-        sharePercent: parseSharePercent(form.sharePercent, locale as "en" | "tr") as number | null,
-      };
-      // A sector group's geography is its parent's, set by the API (D10); every
-      // other node sends its own.
-      const body: CreateSubsidiaryInput =
-        form.nodeType === "sector_group"
-          ? { ...common, nodeType: "sector_group", locations: [] }
-          : { ...common, nodeType: form.nodeType, geographyCode: form.geographyCode, locations: draftLocations };
-      const created = await api.createSubsidiary(body);
+      const created = await api.createSubsidiary(made.body);
+      if (logoFile && canManage) {
+        // The company exists whatever the logo's answer: a refused logo is
+        // said, and can be set again on the company's page.
+        await api.uploadSubsidiaryLogo(created.id, logoFile).catch(showError);
+      }
       toast.success(t("list.created"));
       setAddOpen(false);
-      setForm(emptyForm);
-      setDraftLocations([]);
-      // Straight to its own page: everything else about a subsidiary — contact,
-      // more locations, what depends on it — lives there, and landing on the
-      // register would mean finding the row you just made.
+      // Straight to its page: locations, its boundary and its accounts live there.
       router.push(`/subsidiaries/${created.id}`);
     } catch (e) {
       showError(e);
@@ -386,12 +202,8 @@ export default function SubsidiariesPage() {
     try {
       await api.deleteSubsidiary(deletingId);
       toast.success(t("list.deleted"));
-      // Gone from the tree at once, whatever the re-read below answers.
       const gone = deletingId;
       setSubsidiaries((list) => list.filter((s) => s.id !== gone));
-      // The exclusions note is read again at once, whatever the list's own
-      // re-read answers — a deleted associate must not stay named (owner's
-      // fifth review of WP7, P2).
       setExclusionsVersion((v) => v + 1);
       await refresh();
     } catch (e) {
@@ -399,10 +211,6 @@ export default function SubsidiariesPage() {
     } finally {
       setDeletingId(null);
     }
-  }
-
-  async function handleLogout() {
-    await signOut();
   }
 
   return (
@@ -421,12 +229,12 @@ export default function SubsidiariesPage() {
             </div>
             <div className="flex items-center gap-2">
               {canCreate && (
-                <Button onClick={openAdd} className="gap-2" disabled={!canManage && parentOptions.length === 0}>
+                <Button onClick={openAdd} className="gap-2" disabled={parents.length === 0}>
                   <Plus className="h-4 w-4" />
                   {t("list.add")}
                 </Button>
               )}
-              <SignOutButton onClick={handleLogout} />
+              <SignOutButton onClick={() => void signOut()} />
             </div>
           </div>
 
@@ -443,15 +251,16 @@ export default function SubsidiariesPage() {
             <CardHeader className="flex flex-row items-center justify-between gap-4">
               <CardTitle className="text-base">{t("list.register")}</CardTitle>
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <span>{t("tree.year")}</span>
-                <Select value={String(year)} onValueChange={(v) => setYear(Number(v))}>
-                  <SelectTrigger className="h-8 w-24" aria-label={t("tree.year")}>
+                <span>{t("register.sectorFilter")}</span>
+                <Select value={sector} onValueChange={setSector}>
+                  <SelectTrigger className="h-8 w-48" aria-label={t("register.sectorFilter")} data-testid="register-sector-filter">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {selectableReportingYears(year).map((y) => (
-                      <SelectItem key={y} value={String(y)}>
-                        {y}
+                    <SelectItem value={ALL_SECTORS}>{t("register.allSectors")}</SelectItem>
+                    {sectors.map((s) => (
+                      <SelectItem key={s} value={s}>
+                        {s}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -461,146 +270,67 @@ export default function SubsidiariesPage() {
             <CardContent>
               {loading ? (
                 <p className="py-8 text-center text-sm text-muted-foreground">{tCommon("loading")}</p>
-              ) : subsidiaries.length === 0 ? (
-                <p className="py-8 text-center text-sm text-muted-foreground">
-                  {t("list.empty")}
-                </p>
+              ) : rows.length === 0 ? (
+                <p className="py-8 text-center text-sm text-muted-foreground">{t("list.empty")}</p>
               ) : (
                 <Table>
                   <TableHeader>
                     <TableRow>
                       <TableHead>{t("list.columns.legalName")}</TableHead>
-                      <TableHead>{t("tree.columns.type")}</TableHead>
-                      <TableHead className="text-right">{t("tree.columns.own")}</TableHead>
-                      <TableHead className="text-right">{t("tree.columns.rollUp")}</TableHead>
-                      <TableHead>{t("list.columns.tradingName")}</TableHead>
-                      <TableHead>{t("list.columns.location")}</TableHead>
-                      <TableHead>{t("list.columns.geo")}</TableHead>
+                      <TableHead>{t("register.shortName")}</TableHead>
                       <TableHead>{t("list.columns.sector")}</TableHead>
-                      <TableHead>{t("list.columns.locations")}</TableHead>
+                      <TableHead>{t("register.parentCompany")}</TableHead>
+                      <TableHead className="text-right">{t("register.locations")}</TableHead>
                       <TableHead>{t("list.columns.status")}</TableHead>
                       <TableHead className="w-10" />
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {rows.map(({ node: s, depth, hasChildren }) => (
-                      <TableRow key={s.id} data-testid={`tree-row-${s.id}`} data-depth={depth}>
+                    {shown.map(({ node: s, sector: rowSector, parent }) => (
+                      <TableRow
+                        key={s.id}
+                        data-testid={`register-row-${s.id}`}
+                        className="cursor-pointer"
+                        onClick={() => router.push(`/subsidiaries/${s.id}`)}
+                      >
                         <TableCell className="font-medium">
-                          <div className="flex items-center gap-1" style={{ paddingLeft: depth * 20 }}>
-                            {hasChildren ? (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-6 w-6"
-                                onClick={() => toggle(s.id)}
-                                aria-expanded={!collapsed.has(s.id)}
-                                aria-label={collapsed.has(s.id) ? t("tree.expand", { name: s.legalName }) : t("tree.collapse", { name: s.legalName })}
-                              >
-                                {collapsed.has(s.id) ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                              </Button>
-                            ) : (
-                              <span className="inline-block w-6" aria-hidden />
-                            )}
-                            <span>{s.legalName}</span>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-wrap items-center gap-1">
-                            <Badge variant="outline">{t(`tree.types.${s.nodeType}`)}</Badge>
-                            {s.control === "associate" && (
-                              <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-700">
-                                {t("tree.associateLabel")}
-                              </Badge>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {rollUpState === "ready" && holdsRecords(s) ? figure(rollUp?.get(s.id)?.own, `non-authoritative-own-${s.id}`) : rollUpState === "ready" ? "—" : ""}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {rollUpState === "ready" ? figure(rollUp?.get(s.id)?.rollUp, `non-authoritative-rollup-${s.id}`) : ""}
+                          <span>{s.legalName}</span>
+                          {s.control === "associate" && (
+                            <Badge variant="outline" className="ml-2 border-amber-500/30 bg-amber-500/15 text-amber-700">
+                              {t("tree.associateLabel")}
+                            </Badge>
+                          )}
                         </TableCell>
                         <TableCell className="text-muted-foreground">{s.tradingName ?? "—"}</TableCell>
-                        <TableCell className="text-muted-foreground">{s.location ?? "—"}</TableCell>
-                        <TableCell>{s.geographyCode}</TableCell>
-                        <TableCell className="text-muted-foreground">{s.sector ?? "—"}</TableCell>
-                        <TableCell>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setLocSubsidiaryId(s.id)}
-                            className="h-7 gap-1.5 px-2 text-muted-foreground hover:text-foreground"
-                            aria-label={t("list.manageLocations")}
-                          >
-                            <MapPin className="h-3.5 w-3.5" />
-                            {locationsRead ? formatNumber(locCount(s.id), locale) : "—"}
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setLockSubsidiaryId(s.id)}
-                            className="h-7 gap-1.5 px-2 text-muted-foreground hover:text-foreground"
-                            aria-label={t("list.manageLocks")}
-                          >
-                            <Lock className="h-3.5 w-3.5" />
-                          </Button>
-                        </TableCell>
+                        <TableCell className="text-muted-foreground" data-testid="register-sector">{rowSector ?? "—"}</TableCell>
+                        <TableCell className="text-muted-foreground" data-testid="register-parent">{parent?.legalName ?? "—"}</TableCell>
+                        <TableCell className="text-right tabular-nums">{locationsRead ? formatNumber(locCount(s.id), locale) : "—"}</TableCell>
                         <TableCell>
                           <Badge variant="outline" className={statusClass[s.reportingStatus]}>
                             {tStatus(s.reportingStatus)}
                           </Badge>
                         </TableCell>
-                        <TableCell>
-                          {/* The register is a list; everything about one
-                              company lives on its own page — its contact
-                              details, dependent counts, GHG basis and why an
-                              associate takes no data — so every reader opens
-                              it (owner review of WP7, P2); only a writer edits
-                              there. */}
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => router.push(`/subsidiaries/${s.id}`)}
-                            aria-label={canManage ? t("list.open") : t("list.view")}
-                          >
-                            {canManage ? (
-                              <Pencil className="h-4 w-4 text-muted-foreground" />
-                            ) : (
+                        <TableCell onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-center">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => router.push(`/subsidiaries/${s.id}`)}
+                              aria-label={t("register.open", { name: s.legalName })}
+                            >
                               <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                            )}
-                          </Button>
-                          {canManage && (
-                            <>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => setDeletingId(s.id)}
-                                aria-label={t("list.delete")}
-                              >
+                            </Button>
+                            {canManage && (
+                              <Button variant="ghost" size="icon" onClick={() => setDeletingId(s.id)} aria-label={t("list.delete")}>
                                 <Trash2 className="h-4 w-4 text-muted-foreground" />
                               </Button>
-                            </>
-                          )}
+                            )}
+                          </div>
                         </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
                 </Table>
-              )}
-              {rollUpState === "ready" && anyUncalculated && (
-                <p className="pt-3 text-xs text-muted-foreground" data-testid="tree-uncalculated">
-                  {t("tree.uncalculatedNote")}
-                </p>
-              )}
-              {rollUpState === "ready" && anyNonAuthoritative && (
-                <div className="pt-3">
-                  <NonAuthoritativeWarning testId="tree-non-authoritative">{t("tree.nonAuthoritativeNote")}</NonAuthoritativeWarning>
-                </div>
-              )}
-              {!loading && subsidiaries.length > 0 && rollUpState !== "ready" && (
-                <p className="pt-3 text-xs text-muted-foreground" role="status">
-                  {rollUpState === "loading" ? t("tree.figuresLoading") : t("tree.figuresFailed")}
-                </p>
               )}
             </CardContent>
           </Card>
@@ -608,99 +338,24 @@ export default function SubsidiariesPage() {
       </main>
 
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
-        {/* The form grows with each draft location: it scrolls inside the
-            viewport so the last fields and the footer stay reachable (QA BUG-07). */}
-        <DialogContent className="max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>{t("create.title")}</DialogTitle>
           </DialogHeader>
-          <div className="space-y-4">
-            <CompanyFields
-              form={form}
-              onChange={setForm}
-              subsidiaries={subsidiaries}
-              parentOptions={parentOptions}
-              typeOptions={typeOptions}
-              canManage={canManage}
-              geographyChoices={geographyChoices}
-              geographyFailed={pricedGeos.failed}
-            />
-          </div>
-
-          {/* Operational locations, collected as a draft and written with the
-              subsidiary in one transaction (round-1 SUB-3). The geography
-              select is labelled "Facility geography" so it cannot be confused with
-              the subsidiary's own "Geography" — they sit in one dialog, and a
-              label-scoped selector matching both would be ambiguous. */}
-          {form.nodeType === "sector_group" ? (
-            <p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">{t("tree.noFacilitySectorGroup")}</p>
-          ) : (
-          <div className="space-y-3 rounded-lg border border-border p-3">
-            <div className="flex items-center gap-2 text-sm font-medium">
-              <MapPin className="h-4 w-4 text-primary" />
-              {t("create.locationsTitle")}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {t("create.locationsHint")}
-            </p>
-
-            {draftLocations.length > 0 && (
-              <ul className="space-y-1">
-                {draftLocations.map((l, i) => (
-                  <li
-                    key={`${l.name}-${i}`}
-                    className="flex items-center justify-between rounded-md bg-muted/60 px-3 py-2 text-sm"
-                  >
-                    <span>
-                      {l.name}{" "}
-                      <span className="text-muted-foreground">
-                        · {geographyLabel(l.geographyCode, tGeography)}
-                      </span>
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={t("create.removeDraft", { name: l.name })}
-                      onClick={() =>
-                        setDraftLocations(draftLocations.filter((_, j) => j !== i))
-                      }
-                    >
-                      <Trash2 className="h-4 w-4 text-muted-foreground" />
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            <div className="grid gap-2 sm:grid-cols-[1fr_auto_auto]">
-              <Input
-                aria-label={t("create.draftName")}
-                placeholder={t("create.draftNamePlaceholder")}
-                value={draftName}
-                onChange={(e) => setDraftName(e.target.value)}
-              />
-              <Select
-                value={draftGeo || form.geographyCode}
-                onValueChange={setDraftGeo}
-              >
-                <SelectTrigger aria-label={t("create.siteGeography")} className="sm:w-[180px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {geographyChoices(form.geographyCode).map((code) => (
-                    <SelectItem key={code} value={code}>
-                      {geographyLabel(code, tGeography)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button variant="outline" onClick={addDraftLocation}>
-                <Plus className="h-4 w-4" /> {t("create.addDraft")}
-              </Button>
-            </div>
-          </div>
-          )}
-
+          <CompanyFields
+            form={form}
+            onChange={setForm}
+            sectors={sectorOptions}
+            parents={parents}
+            geographyChoices={(preferred) => pricedGeos.choices(undefined, preferred)}
+            geographyFailed={pricedGeos.failed}
+            logoFile={logoFile}
+            // A logo is set by an account that may edit the company
+            // (`company.write`): a super_admin creating a child company is
+            // not offered one it could not save (review P2).
+            onLogoFile={canManage ? setLogoFile : undefined}
+            idPrefix="register-company"
+          />
           <DialogFooter>
             <Button variant="outline" onClick={() => setAddOpen(false)}>
               {tCommon("cancel")}
@@ -711,20 +366,6 @@ export default function SubsidiariesPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      <LocationsDrawer
-        subsidiary={locSubsidiary}
-        locations={locations.filter((l) => l.subsidiaryId === locSubsidiaryId)}
-        canManage={canManageLocations}
-        onClose={() => setLocSubsidiaryId(null)}
-        onChanged={refresh}
-      />
-
-      <PeriodLocksDrawer
-        subsidiary={lockSubsidiary}
-        canManage={canLockPeriods}
-        onClose={() => setLockSubsidiaryId(null)}
-      />
 
       <AlertDialog open={!!deletingId} onOpenChange={() => setDeletingId(null)}>
         <AlertDialogContent>

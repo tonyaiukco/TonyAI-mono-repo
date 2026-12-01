@@ -33,14 +33,16 @@ import { api, ApiError } from "@/lib/api";
 import { useAuthStore } from "@/lib/store";
 import { LocationsPanel } from "@/components/subsidiaries/locations-panel";
 import { PeriodLocksDrawer } from "@/components/subsidiaries/period-locks-drawer";
-import { can, SUBSIDIARY_STATUSES } from "@/lib/types";
+import { can, WRITABLE_SUBSIDIARY_STATUSES, type WritableSubsidiaryStatus } from "@/lib/types";
 import { usePricedGeographies } from "@/lib/use-priced-geographies";
 import type {
   LocationDTO,
   SubsidiaryDTO,
-  SubsidiaryStatus,
   SubsidiarySummaryDTO,
 } from "@/lib/types";
+import { CompanyLogo } from "@/components/subsidiaries/company-logo";
+import { CompanyUsersCard } from "@/components/subsidiaries/company-users-card";
+import { CompanyBoundaryCard } from "@/components/inventory-boundary/company-boundary-card";
 import { showErrorToast, useDescribeError } from "@/lib/i18n/hooks";
 import { formatNumber } from "@/lib/i18n/number";
 import { blockerLines, deletableNote, subsidiaryError } from "@/lib/subsidiaries-view";
@@ -61,7 +63,7 @@ type Form = {
   geographyCode: string;
   sector: string;
   businessArea: string;
-  reportingStatus: SubsidiaryStatus;
+  reportingStatus: WritableSubsidiaryStatus;
   designatedPerson: string;
   contactEmail: string;
   contactPhone: string;
@@ -75,7 +77,8 @@ function toForm(s: SubsidiaryDTO): Form {
     geographyCode: s.geographyCode,
     sector: s.sector ?? "",
     businessArea: s.businessArea ?? "",
-    reportingStatus: s.reportingStatus,
+    // `pending` is no longer stored (Phase 3, item 08); read as active.
+    reportingStatus: s.reportingStatus === "inactive" ? "inactive" : "active",
     designatedPerson: s.designatedPerson ?? "",
     contactEmail: s.contactEmail ?? "",
     contactPhone: s.contactPhone ?? "",
@@ -255,8 +258,18 @@ export default function SubsidiaryDetailPage() {
               >
                 <ArrowLeft className="h-4 w-4" /> {t("detail.back")}
               </Link>
-              <h1 className="flex items-center gap-2 text-2xl font-semibold text-foreground">
-                <Building2 className="h-5 w-5 text-primary" />
+              <h1 className="flex items-center gap-3 text-2xl font-semibold text-foreground">
+                {subsidiary ? (
+                  <CompanyLogo
+                    subsidiaryId={subsidiary.id}
+                    shortName={subsidiary.tradingName}
+                    legalName={subsidiary.legalName}
+                    canManage={canManage}
+                    size={40}
+                  />
+                ) : (
+                  <Building2 className="h-5 w-5 text-primary" />
+                )}
                 {loading ? tCommon("loading") : (subsidiary?.legalName ?? "")}
               </h1>
               {subsidiary && (
@@ -380,7 +393,7 @@ export default function SubsidiaryDetailPage() {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {SUBSIDIARY_STATUSES.map((s) => (
+                        {WRITABLE_SUBSIDIARY_STATUSES.map((s) => (
                           <SelectItem key={s} value={s}>
                             {tStatus(s)}
                           </SelectItem>
@@ -491,6 +504,10 @@ export default function SubsidiaryDetailPage() {
                   />
                 </CardContent>
               </Card>
+
+              <CompanyBoundaryCard subsidiary={subsidiary} role={user?.role} />
+
+              {can(user?.role, "users.list") && <CompanyUsersCard subsidiaryId={subsidiary.id} />}
 
               {summary && <DependentsCard summary={summary} />}
             </>

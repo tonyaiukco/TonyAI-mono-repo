@@ -1,4 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
+import { tickDeclaration, tickedCategories } from './inventory-boundary';
+import type { InventoryBoundarySnapshot } from './report-dataset';
 import {
   AUDIT_ACTIONS, AUDIT_ENTITIES, CATEGORIES, CATEGORY_SCOPE_MAP,
   INVENTORY_BOUNDARY_GAP_CODES, INVENTORY_CATEGORIES, INVENTORY_REASON_MAX_LENGTH,
@@ -162,5 +164,42 @@ describe('the version a route answers with', () => {
     expectTypeOf<InventoryBoundaryVersionDTO['boundary']>().not.toHaveProperty('createdBy');
     expectTypeOf<InventoryBoundaryVersionDTO['view']>().toEqualTypeOf<'organisation' | 'granted_subsidiaries'>();
     expectTypeOf<InventoryBoundaryVersionDTO['boundaryGaps']>().toEqualTypeOf<readonly InventoryBoundaryGap[]>();
+  });
+});
+
+describe('the boundary table writes ticks (Phase 3, Bug Report v5 item 17)', () => {
+  it('a ticked category: a company-level policy and an included company cell, no source; an unticked one: nothing', () => {
+    expect(tickDeclaration(['Refrigerants', 'Electricity'])).toEqual({
+      firstMonth: 1,
+      lastMonth: 12,
+      sites: [],
+      attribution: [
+        { category: 'Electricity', level: 'company', reportingPeriod: 'monthly' },
+        { category: 'Refrigerants', level: 'company', reportingPeriod: 'annual' },
+      ],
+      applicability: [
+        { locationId: null, category: 'Electricity', applicability: 'included' },
+        { locationId: null, category: 'Refrigerants', applicability: 'included' },
+      ],
+      sources: [],
+    });
+    expect(tickDeclaration([])).toMatchObject({ attribution: [], applicability: [], sources: [] });
+  });
+
+  it('reads back the ticks of a declaration: included company cells and included named sources', () => {
+    const snapshot = {
+      subsidiaryIds: ['a', 'b'],
+      applicability: [
+        { subsidiaryId: 'a', locationId: null, category: 'Electricity', applicability: 'included', sourceIds: [] },
+        { subsidiaryId: 'a', locationId: null, category: 'Fuel', applicability: 'excluded', reason: 'x', sourceIds: [] },
+        { subsidiaryId: 'b', locationId: 'site', category: 'Natural Gas', applicability: 'included', sourceIds: ['s'] },
+      ],
+      sources: [
+        { id: 's', entity: { subsidiaryId: 'b', locationId: 'site' }, applicability: 'included', mapping: { kind: 'mapped', category: 'Natural Gas', activityType: null } },
+      ],
+    } as unknown as InventoryBoundarySnapshot;
+    expect(tickedCategories(snapshot, 'a')).toEqual(['Electricity']);
+    expect(tickedCategories(snapshot, 'b')).toEqual(['Natural Gas']);
+    expect(tickedCategories(snapshot, 'c')).toBeNull();
   });
 });

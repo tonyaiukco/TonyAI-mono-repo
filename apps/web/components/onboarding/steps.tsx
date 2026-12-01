@@ -3,47 +3,52 @@ import { AccountsList } from "@/components/fuel-files/accounts-tab";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
-import { Info, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
+
 import { Input } from "@/components/ui/input";
+import { LOGO_ACCEPT } from "@/lib/company-logo-view";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { CompanyFields, EMPTY_COMPANY_FORM, type CompanyForm } from "@/components/subsidiaries/company-fields";
-import { DeclarationEditor } from "@/components/inventory-boundary/declaration-editor";
+import { CompanyFields } from "@/components/subsidiaries/company-fields";
+import { CompanyLogo } from "@/components/subsidiaries/company-logo";
+import { LocationsPanel } from "@/components/subsidiaries/locations-panel";
+import { BoundaryTable, type BoundaryTableHandle } from "@/components/inventory-boundary/boundary-table";
+import { InviteDialog } from "@/components/users/invite-dialog";
+import { companyCreateBody, EMPTY_COMPANY_FORM, parentCompanyChoices, sectorChoices, type CompanyFormValues } from "@/lib/company-form";
+import { tableCompanies } from "@/lib/boundary-table";
+
 import { CentralReporterDialog } from "@/components/users/central-reporter-dialog";
 import { ReportingContextBar, ReportingContextInvalid } from "@/components/reporting-context/reporting-context-bar";
-import { api, ApiError } from "@/lib/api";
+import { api } from "@/lib/api";
 import { useErrorToast } from "@/lib/i18n/hooks";
-import { emptyDraft, draftFromSnapshot } from "@/lib/inventory-boundary-form";
-import { gapLines, versionState } from "@/lib/inventory-boundary-view";
+
 import {
   approachWrite,
-  boundaryCompanies,
   companiesOf,
-  companyParents,
-  boundaryStepView,
   grantCandidatesIn,
-  holdingAction,
+  organisationAction,
+  derivedAffiliated,
   rootOf,
   sectorGroupsOf,
   unusedSuggestions,
   type SectorGroupSuggestion,
 } from "@/lib/onboarding-view";
-import { parseNaceCode, parseSharePercent } from "@/lib/subsidiaries-view";
+
 import { usePricedGeographies } from "@/lib/use-priced-geographies";
 import { boundaryCalls } from "@/lib/use-boundary-calls";
 import { useReportingContext } from "@/lib/use-reporting-context";
-import { invitePayload } from "@/lib/users-view";
+import { assignableCompanies, invitableRoles } from "@/lib/users-view";
+import { everyUser } from "@/lib/every-user";
 import {
   CONSOLIDATION_APPROACHES,
-  SUPPORTED_LOCALES,
   UPCOMING_CONSOLIDATION_APPROACHES,
   type ConsolidationApproach,
   type CreateSubsidiaryInput,
+  type FactorCoverageEntry,
+  type LocationDTO,
   type InventoryBoundaryVersionDTO,
   type Locale,
-  type PutInventoryBoundarySubsidiaryRequest,
   type SubsidiaryDTO,
   type UserSummaryDTO,
 } from "@/lib/types";
@@ -61,40 +66,55 @@ export interface StepProps {
   reload: () => Promise<SubsidiaryDTO[]>;
   onNext: () => void;
   footer: (next: { label?: string; onClick: () => void; busy?: boolean; disabled?: boolean }) => React.ReactNode;
+  /** Step 1's answer to "Do you have affiliated companies?", held by the wizard (never stored, design D4). */
+  affiliated: "yes" | "no" | null;
+  setAffiliated: (answer: "yes" | "no") => void;
 }
 
-// --- Step 1: the holding ---------------------------------------------------------
+// --- Step 1: the organisation ---------------------------------------------------------
 
-export function HoldingStep({ nodes, reload, onNext, footer }: StepProps) {
+export function OrganisationStep({ nodes, reload, onNext, footer, affiliated, setAffiliated }: StepProps) {
   const t = useTranslations("onboarding");
   const showError = useErrorToast();
   const pricedGeos = usePricedGeographies();
   const root = rootOf(nodes);
-  const [name, setName] = useState(root?.tradingName ?? "");
-  const [missing, setMissing] = useState(false);
+  // Yes once a company other than the root exists, and No is then not offered (design D4).
+  const derived = derivedAffiliated(nodes);
+  const answer = derived ?? affiliated;
+  const [legal, setLegal] = useState(root?.legalName ?? "");
+  const [short, setShort] = useState(root?.tradingName ?? "");
+  const [missing, setMissing] = useState<"legalName" | "shortName" | "affiliated" | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => setName(root?.tradingName ?? ""), [root?.id, root?.tradingName]);
+  // Chosen with the names when the organisation has no company yet; set on
+  // the company it creates (review P3).
+  const [logoFile, setLogoFile] = useState<File | null>(null);
+  const tSubsidiaries = useTranslations("subsidiaries");
+  useEffect(() => {
+    setLegal(root?.legalName ?? "");
+    setShort(root?.tradingName ?? "");
+  }, [root?.id, root?.legalName, root?.tradingName]);
 
   async function next() {
-    const action = holdingAction(root, name);
-    if (action.kind === "invalid") {
-      setMissing(true);
-      return;
-    }
+    const action = organisationAction(root, legal, short);
+    if (action.kind === "invalid") return setMissing(action.missing);
+    if (!answer) return setMissing("affiliated");
     setBusy(true);
     try {
       if (action.kind === "create") {
-        // C11: the root, created as the company screen creates a first company.
+        // C11: the organisation's own company, its root, with both names.
         const body: CreateSubsidiaryInput = {
-          legalName: action.tradingName,
+          legalName: action.legalName,
           tradingName: action.tradingName,
           nodeType: "holding",
           geographyCode: pricedGeos.defaultFor(),
           locations: [],
         };
-        await api.createSubsidiary(body);
-      } else if (action.kind === "rename") {
-        await api.updateSubsidiary(action.id, { tradingName: action.tradingName });
+        const created = await api.createSubsidiary(body);
+        // The company exists whatever the logo's answer: a refused logo is
+        // said, and can be set again on this step.
+        if (logoFile) await api.uploadSubsidiaryLogo(created.id, logoFile).catch(showError);
+      } else if (action.kind === "update") {
+        await api.updateSubsidiary(action.id, action.changes);
       }
       await reload();
       onNext();
@@ -107,20 +127,77 @@ export function HoldingStep({ nodes, reload, onNext, footer }: StepProps) {
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">{t("holding.description")}</p>
-      <div className="space-y-2">
-        <Label htmlFor="onboarding-trading-name">{t("holding.label")}</Label>
-        <Input
-          id="onboarding-trading-name"
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            setMissing(false);
-          }}
-          data-testid="onboarding-trading-name"
-        />
-        {missing && <p className="text-xs text-destructive" data-testid="onboarding-holding-missing">{t("holding.required")}</p>}
+      <p className="text-sm text-muted-foreground">{t("organisation.description")}</p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-2">
+          <Label htmlFor="onboarding-legal-name">{t("organisation.legalName")}</Label>
+          <Input
+            id="onboarding-legal-name"
+            value={legal}
+            onChange={(e) => {
+              setLegal(e.target.value);
+              setMissing(null);
+            }}
+            data-testid="onboarding-legal-name"
+          />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="onboarding-short-name">{t("organisation.shortName")}</Label>
+          <Input
+            id="onboarding-short-name"
+            value={short}
+            onChange={(e) => {
+              setShort(e.target.value);
+              setMissing(null);
+            }}
+            data-testid="onboarding-short-name"
+          />
+        </div>
       </div>
+      <div className="space-y-2">
+        <Label>{t("organisation.logo")}</Label>
+        {root ? (
+          <CompanyLogo subsidiaryId={root.id} shortName={root.tradingName} legalName={root.legalName} canManage />
+        ) : (
+          <>
+            <Input
+              type="file"
+              accept={LOGO_ACCEPT}
+              onChange={(e) => setLogoFile(e.target.files?.[0] ?? null)}
+              data-testid="onboarding-logo-input"
+            />
+            <p className="text-xs text-muted-foreground">{logoFile ? logoFile.name : tSubsidiaries("logo.hint")}</p>
+          </>
+        )}
+      </div>
+      <div className="space-y-2" data-testid="onboarding-affiliated">
+        <p className="text-sm font-medium">{t("organisation.affiliated")}</p>
+        <RadioGroup
+          value={answer ?? ""}
+          onValueChange={(v) => {
+            setAffiliated(v as "yes" | "no");
+            setMissing(null);
+          }}
+          className="flex gap-4"
+        >
+          {derived === null && (
+            <label className="flex items-center gap-2 text-sm">
+              <RadioGroupItem value="no" aria-label={t("organisation.no")} />
+              {t("organisation.no")}
+            </label>
+          )}
+          <label className="flex items-center gap-2 text-sm">
+            <RadioGroupItem value="yes" aria-label={t("organisation.yes")} disabled={derived !== null} />
+            {t("organisation.yes")}
+          </label>
+        </RadioGroup>
+        {derived !== null && <p className="text-xs text-muted-foreground">{t("organisation.affiliatedFixed")}</p>}
+      </div>
+      {missing && (
+        <p className="text-xs text-destructive" data-testid="onboarding-organisation-missing">
+          {t(`organisation.${missing}Missing`)}
+        </p>
+      )}
       {footer({ onClick: next, busy })}
     </div>
   );
@@ -235,15 +312,24 @@ export function SectorGroupsStep({ nodes, reload, onNext, footer }: StepProps) {
 
 // --- Step 4: companies ----------------------------------------------------------------
 
-export function CompaniesStep({ nodes, reload, onNext, footer }: StepProps) {
+export function CompaniesStep({ nodes, reload, onNext, footer, affiliated }: StepProps) {
   const t = useTranslations("onboarding");
-  const locale = useLocale() as Locale;
+  const tSubsidiaries = useTranslations("subsidiaries");
   const showError = useErrorToast();
   const pricedGeos = usePricedGeographies();
-  const parents = companyParents(nodes);
   const root = rootOf(nodes);
-  const [form, setForm] = useState<CompanyForm>({ ...EMPTY_COMPANY_FORM });
+  // No: the organisation's own company's locations alone (Phase 3, item 06).
+  const withCompanies = (derivedAffiliated(nodes) ?? affiliated) === "yes";
+  const parents = parentCompanyChoices(nodes, true);
+  const sectors = sectorChoices(nodes, (key) => t(`sectorGroups.suggestions.${key}`));
+  const [form, setForm] = useState<CompanyFormValues>({ ...EMPTY_COMPANY_FORM });
+  const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [locations, setLocations] = useState<LocationDTO[]>([]);
   const [busy, setBusy] = useState(false);
+  const loadLocations = useCallback(async () => setLocations(await api.listLocations()), []);
+  useEffect(() => {
+    loadLocations().catch(showError);
+  }, [loadLocations, showError]);
   useEffect(() => {
     setForm((f) => ({
       ...f,
@@ -255,62 +341,59 @@ export function CompaniesStep({ nodes, reload, onNext, footer }: StepProps) {
   }, [root?.id, root?.geographyCode, pricedGeos.priced]);
 
   async function add() {
-    if (form.legalName.trim().length < 2) return void toast.error(t("companies.legalNameMissing"));
-    if (!form.geographyCode) return void toast.error(t("companies.geographyRequired"));
-    const share = parseSharePercent(form.sharePercent, locale);
-    if (share === "invalid") return void toast.error(t("companies.sharePercentInvalid"));
-    const nace = parseNaceCode(form.naceCode);
-    if (nace === "invalid") return void toast.error(t("companies.naceInvalid"));
+    const made = companyCreateBody(form, nodes, sectors);
+    if (made.refusal) return void toast.error(tSubsidiaries(`form.${made.refusal}`));
     setBusy(true);
     try {
-      await api.createSubsidiary({
-        legalName: form.legalName.trim(),
-        tradingName: form.tradingName || null,
-        location: form.location || null,
-        sector: form.sector || null,
-        reportingStatus: form.reportingStatus,
-        ...(form.parentId ? { parentId: form.parentId } : {}),
-        ...(form.associate ? { control: "associate" as const } : {}),
-        naceCode: nace,
-        sharePercent: share,
-        nodeType: "company",
-        geographyCode: form.geographyCode,
-        locations: [],
-      });
-      setForm({ ...EMPTY_COMPANY_FORM, parentId: form.parentId, geographyCode: form.geographyCode });
+      const created = await api.createSubsidiary(made.body);
+      if (logoFile) await api.uploadSubsidiaryLogo(created.id, logoFile).catch(showError);
+      setForm({ ...EMPTY_COMPANY_FORM, parentId: root?.id ?? "", geographyCode: form.geographyCode });
+      setLogoFile(null);
       await reload();
       toast.success(t("companies.created"));
     } catch (e) {
-      // The tree's refusals in the company screen's words (`errors` catalogue).
+      // "This company is already registered: <name>" among them (`errors` catalogue).
       showError(e);
     } finally {
       setBusy(false);
     }
   }
 
+  const cards = [...(root ? [root] : []), ...(withCompanies ? companiesOf(nodes) : [])];
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">{t("companies.description")}</p>
-      <p className="flex items-start gap-2 rounded-md border border-sky-500/30 bg-sky-500/10 p-3 text-xs text-sky-900" data-testid="onboarding-fuel-hint">
-        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        {t("companies.hint")}
-      </p>
-      <div className="space-y-4 rounded-md border p-3" data-testid="onboarding-company-form">
-        <CompanyFields
-          form={form}
-          onChange={setForm}
-          subsidiaries={nodes}
-          parentOptions={parents}
-          typeOptions={["company"]}
-          canManage
-          geographyChoices={(preferred) => pricedGeos.choices(undefined, preferred)}
-          geographyFailed={pricedGeos.failed}
-        />
-        <Button disabled={busy} onClick={() => void add()} data-testid="onboarding-company-add">
-          {t("companies.add")}
-        </Button>
+      <p className="text-sm text-muted-foreground">{withCompanies ? t("companies.descriptionYes") : t("companies.descriptionNo")}</p>
+      {withCompanies && (
+        <div className="space-y-4 rounded-md border p-3" data-testid="onboarding-company-form">
+          <CompanyFields
+            form={form}
+            onChange={setForm}
+            sectors={sectors}
+            parents={parents}
+            geographyChoices={(preferred) => pricedGeos.choices(undefined, preferred)}
+            geographyFailed={pricedGeos.failed}
+            logoFile={logoFile}
+            onLogoFile={setLogoFile}
+            idPrefix="onboarding-company"
+          />
+          <Button disabled={busy} onClick={() => void add()} data-testid="onboarding-company-add">
+            {t("companies.add")}
+          </Button>
+        </div>
+      )}
+      <div className="space-y-3" data-testid="onboarding-company-list">
+        {cards.map((c) => (
+          <div key={c.id} className="rounded-md border p-3" data-testid="onboarding-company-card">
+            <p className="text-sm font-medium">{c.id === root?.id ? `${t("companies.rootCard")} · ${c.legalName}` : c.legalName}</p>
+            <LocationsPanel
+              subsidiary={c}
+              locations={locations.filter((l) => l.subsidiaryId === c.id)}
+              canManage
+              onChanged={() => loadLocations().catch(showError)}
+            />
+          </div>
+        ))}
       </div>
-      <NodeList title={t("companies.list")} empty={t("companies.none")} names={companiesOf(nodes).map((c) => (c.control === "associate" ? t("companies.associateName", { name: c.legalName }) : c.legalName))} testId="onboarding-company-list" />
       {footer({ onClick: onNext })}
     </div>
   );
@@ -327,138 +410,64 @@ export function BoundariesStep(props: StepProps) {
   );
 }
 
+/**
+ * Step 4 (Phase 3, Bug Report v5 item 17): the inventory boundary table of the
+ * selected year, one row per company that holds records. Opening it writes
+ * nothing; going on saves the changed rows and shows the one summary line —
+ * and the next "Next" goes on. Nothing is refused.
+ */
 function BoundariesInYear({ nodes, onNext, footer }: StepProps) {
-  const t = useTranslations("onboarding");
+  const locale = useLocale();
   const showError = useErrorToast();
-  // The selected reporting year, as on the boundary screen (owner review of WP8, P2).
   const contextView = useReportingContext();
   const year = contextView.status === "ready" ? contextView.context.year : null;
-  const companies = boundaryCompanies(nodes);
-  const [detail, setDetail] = useState<InventoryBoundaryVersionDTO | null>(null);
-  // The editor, bound to the year and version it was opened on and to the load
-  // it was opened from (owner's third review of WP8, P1): a save writes there,
-  // and an answer after the year changed is dropped.
-  const [editing, setEditing] = useState<BoundaryEditing | null>(null);
-  const editingToken = useRef(0);
-  // The last Edit clicked: only its sites answer opens the editor (owner's
-  // fourth review of WP8, P2).
-  const editRequest = useRef(0);
-  // The version a first declaration opened on this load, for every editor of
-  // it — one already open, or one whose sites are still on the way (owner's
-  // fourth review of WP8, P2).
-  const openedOnLoad = useRef<{ seq: number; id: string } | null>(null);
-  const openedFor = (seq: number) => (openedOnLoad.current?.seq === seq ? openedOnLoad.current.id : null);
-  // A first declaration opening the year's version right now: another editor's
-  // save waits for it rather than open a second one.
-  const opening = useRef<{ seq: number; done: Promise<void> } | null>(null);
-  const [sites, setSites] = useState<{ id: string; name: string }[]>([]);
-  const [saving, setSaving] = useState(false);
-
-  // Reads on entry and writes nothing (D10): the year's newest version, if any.
-  // Each load is numbered: an answer for a year the bar has left is dropped
-  // (security review), so the version on screen is always the year's.
-  const loadSeq = useRef(0);
-  // Nothing is declared or confirmed until the selected year's versions are
-  // read (`boundaryStepView`): a save before then could open a version beside a
-  // confirmed one it never saw, a confirm freeze the year the bar has left.
+  const companies = useMemo(() => tableCompanies(nodes, locale), [nodes, locale]);
+  const [version, setVersion] = useState<InventoryBoundaryVersionDTO | null>(null);
+  const [coverage, setCoverage] = useState<FactorCoverageEntry[] | null>(null);
   const [loadedFor, setLoadedFor] = useState<number | null>(null);
+  const [summarised, setSummarised] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const table = useRef<BoundaryTableHandle>(null);
+  // Each load is numbered: an answer for a year the bar has left is dropped.
+  const loadSeq = useRef(0);
+  // A save's answer too: a version of another year than the one shown is
+  // never taken (review P1 — the next save would write into it).
+  const shownYear = useRef(year);
+  shownYear.current = year;
+  const written = (v: InventoryBoundaryVersionDTO) => {
+    if (v.reportingYear === shownYear.current) setVersion(v);
+  };
   const load = useCallback(async () => {
     if (year === null) return;
     const seq = ++loadSeq.current;
     setLoadedFor(null);
-    setDetail(null);
-    // An editor opened on the year being left closes with it (review of the third round).
-    setEditing(null);
-    const newest = (await boundaryCalls.listYear(year))[0];
-    const opened = newest ? await boundaryCalls.open(newest.id) : null;
+    setSummarised(false);
+    const [newest, cov] = await Promise.all([
+      boundaryCalls.listYear(year).then((list) => (list[0] ? boundaryCalls.open(list[0].id) : null)),
+      api.factorCoverage(),
+    ]);
     if (seq !== loadSeq.current) return;
-    setDetail(opened);
+    setVersion(newest);
+    setCoverage(cov.entries);
     setLoadedFor(year);
   }, [year]);
   useEffect(() => {
     load().catch(showError);
   }, [load, showError]);
 
-  const view = year === null ? { ready: false, version: null } : boundaryStepView(year, loadedFor, detail);
-  const version = view.version;
-  const open = version ? versionState(version) === "open" : true;
-  const declared = (id: string) => !!version && draftFromSnapshot(version.boundary, id) !== null;
-  // Fixed when the editor opens: neither a re-render nor the version a first
-  // save opens hands the editor a new start and wipes what was typed (owner's
-  // reviews of WP8, P2).
-  const [initial, setInitial] = useState(() => emptyDraft());
-
-  async function edit(company: SubsidiaryDTO) {
-    if (year === null || !view.ready) return;
-    const request = ++editRequest.current;
-    const at = { year, versionId: version?.id ?? openedFor(loadSeq.current), seq: loadSeq.current, start: version };
+  async function next() {
+    // The summary stands for what is saved: a tick changed after it is saved
+    // (and summarised again) before the wizard goes on (review P1).
+    if (summarised && !table.current?.pending()) return onNext();
+    setBusy(true);
+    // The summary stands for the year it was saved in: a save answered after
+    // the bar has moved to another year summarises nothing there (review P2).
+    const savedYear = year;
     try {
-      const sitesOf = await boundaryCalls.sitesOf(company.id);
-      // The year changed (or was read again) while the sites were fetched — the
-      // editor would open on one year's declaration and save into another's —
-      // or another Edit was clicked since: only the last one opens.
-      if (at.seq !== loadSeq.current || request !== editRequest.current) return;
-      setSites(sitesOf);
-      setInitial((at.start ? draftFromSnapshot(at.start.boundary, company.id) : null) ?? emptyDraft());
-      setEditing({ company, year: at.year, versionId: at.versionId ?? openedFor(at.seq), seq: at.seq, token: ++editingToken.current });
-    } catch (e) {
-      showError(e);
-    }
-  }
-
-  /** Closes the editor only if it is still the one this answer belongs to. */
-  const closeEditor = (token: number) => setEditing((e) => (e && e.token === token ? null : e));
-
-  async function save(request: PutInventoryBoundarySubsidiaryRequest) {
-    const target = editing;
-    if (!target || target.seq !== loadSeq.current) return;
-    const current = () => target.seq === loadSeq.current;
-    // Settles the wait of another editor's save, whether the version opened or not.
-    let settle = () => {};
-    setSaving(true);
-    try {
-      // Into the version the editor was opened on; the first saved declaration
-      // opens one when the year had none, kept at once so a failed write is
-      // retried into it.
-      if ((target.versionId ?? openedFor(target.seq)) === null && opening.current?.seq === target.seq) await opening.current.done;
-      if (!current()) return;
-      const versionId = target.versionId ?? openedFor(target.seq);
-      if (versionId === null) opening.current = { seq: target.seq, done: new Promise<void>((resolve) => (settle = resolve)) };
-      const written = await boundaryCalls.declare(versionId, target.year, target.company.id, request, (opened) => {
-        settle();
-        if (!current()) return;
-        openedOnLoad.current = { seq: target.seq, id: opened.id };
-        setDetail(opened);
-        // This editor, or another opened on the same load meanwhile, writes into it.
-        setEditing((e) => (e && e.seq === target.seq && e.versionId === null ? { ...e, versionId: opened.id } : e));
-      });
-      // An answer for a year the bar has left changes nothing on screen (owner's third review, P2).
-      if (!current()) return;
-      setDetail(written);
-      toast.success(t("boundaries.saved"));
-      closeEditor(target.token);
-    } catch (e) {
-      showError(e);
-      // Confirmed, deleted, or opened by someone else, meanwhile: show the year as it is now.
-      if (current() && e instanceof ApiError && (e.code === "boundary_frozen" || e.code === "boundary_draft_open" || e.code === "boundary_not_found")) {
-        closeEditor(target.token);
-        await load().catch(showError);
-      }
+      const line = await table.current?.save();
+      if (line !== null && line !== undefined && shownYear.current === savedYear) setSummarised(true);
     } finally {
-      settle();
-      setSaving(false);
-    }
-  }
-
-  async function confirm() {
-    if (!view.ready || !version || version.reportingYear !== year) return;
-    const seq = loadSeq.current;
-    try {
-      const confirmed = await boundaryCalls.confirm(version.id);
-      // An answer for a year the bar has left is dropped (QA review).
-      if (seq === loadSeq.current) setDetail(confirmed);
-    } catch (e) {
-      showError(e);
+      setBusy(false);
     }
   }
 
@@ -469,156 +478,93 @@ function BoundariesInYear({ nodes, onNext, footer }: StepProps) {
   return (
     <div className="space-y-4">
       <ReportingContextBar context={contextView.context} subsidiaries={null} onSelect={contextView.select} fields={["year"]} />
-      <p className="text-sm text-muted-foreground">{t("boundaries.description", { year })}</p>
-      <p className="text-xs text-muted-foreground" data-testid="onboarding-matrix-note">{t("boundaries.matrixNote")}</p>
-      {companies.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("boundaries.none")}</p>
-      ) : (
-        <ul className="divide-y rounded-md border" data-testid="onboarding-boundary-list">
-          {companies.map((c) => (
-            <li key={c.id} className="flex items-center justify-between gap-2 p-2 text-sm">
-              <span>{c.legalName}</span>
-              <span className="flex items-center gap-2">
-                <span className="text-xs text-muted-foreground">{declared(c.id) ? t("boundaries.declared") : t("boundaries.notDeclared")}</span>
-                <Button size="sm" variant="outline" disabled={!open || !view.ready} onClick={() => void edit(c)}>
-                  {declared(c.id) ? t("boundaries.edit") : t("boundaries.declare")}
-                </Button>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {view.ready && version && open && (
-        <Button variant="outline" size="sm" onClick={() => void confirm()} data-testid="onboarding-boundary-confirm">
-          {t("boundaries.confirm")}
-        </Button>
-      )}
-      {view.ready && version && !open && <p className="text-xs text-muted-foreground">{t("boundaries.confirmed")}</p>}
-      {editing && (
-        <DeclarationEditor
-          open
-          onOpenChange={(o) => !o && setEditing(null)}
-          title={t("boundaries.editorTitle", { name: editing.company.legalName })}
-          readOnly={false}
-          initial={initial}
-          sites={sites}
-          gaps={version ? gapLines(version, editing.company.id) : []}
-          saving={saving}
-          onSave={(request) => void save(request)}
+      {loadedFor === year && coverage !== null && (
+        <BoundaryTable
+          ref={table}
+          year={year}
+          companies={companies}
+          version={version}
+          coverage={coverage}
+          mayWrite={() => true}
+          mayOpenVersion
+          onWritten={written}
         />
       )}
-      {footer({ onClick: onNext })}
+      {footer({ onClick: () => void next(), busy, disabled: loadedFor !== year })}
     </div>
   );
 }
 
 // --- Steps 6 and 7: people -------------------------------------------------------------------
 
-/** Every account of the organisation, across all pages of `GET /users`. */
-async function everyUser(): Promise<UserSummaryDTO[]> {
-  const all: UserSummaryDTO[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await api.listUsersPage(cursor ? { cursor } : {});
-    all.push(...page.items);
-    cursor = page.nextCursor ?? undefined;
-  } while (cursor);
-  return all;
-}
-
-export function SuperAdminsStep({ nodes, onNext, footer }: StepProps) {
+/**
+ * Step 6 (Phase 3, Bug Report v5 items 02 and 07): invitations of any role the
+ * masterkey may assign, through the users screen's own dialog and rules, and
+ * every account of the organisation with its role and companies.
+ */
+export function UsersStep({ nodes, onNext, footer }: StepProps) {
   const t = useTranslations("onboarding");
+  const tUsers = useTranslations("users");
   const locale = useLocale() as Locale;
   const showError = useErrorToast();
-  const tUsers = useTranslations("users");
-  const companies = boundaryCompanies(nodes);
+  const user = useAuthStore((s) => s.user);
   const names = useMemo(() => new Map(nodes.map((n) => [n.id, n.legalName])), [nodes]);
-  const [admins, setAdmins] = useState<UserSummaryDTO[]>([]);
-  const [email, setEmail] = useState("");
-  const [fullName, setFullName] = useState("");
-  const [language, setLanguage] = useState<Locale>(locale);
-  const [ticked, setTicked] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const load = useCallback(async () => setAdmins((await everyUser()).filter((u) => u.role === "super_admin")), []);
+  const assignable = useMemo(() => assignableCompanies(user, nodes), [user, nodes]);
+  const [accounts, setAccounts] = useState<UserSummaryDTO[] | null>(null);
+  const [open, setOpen] = useState(false);
+  const load = useCallback(async () => setAccounts(await everyUser()), []);
   useEffect(() => {
     load().catch(showError);
   }, [load, showError]);
 
-  async function invite() {
-    setBusy(true);
-    try {
-      const created = await api.inviteUser(
-        invitePayload({
-          email, fullName, role: "super_admin", language,
-          drafts: { super_admin: ticked.map((subsidiaryId) => ({ subsidiaryId, categories: [] })) },
-        }),
-      );
-      if (created.invitation?.status === "sent") toast.success(t("superAdmins.invited", { email: created.email }));
-      else toast.warning(t("superAdmins.invitedNotDelivered", { email: created.email }));
-      setEmail("");
-      setFullName("");
-      setTicked([]);
-      await load();
-    } catch (e) {
-      showError(e);
-    } finally {
-      setBusy(false);
-    }
-  }
-
+  const others = (accounts ?? []).filter((a) => a.id !== user?.id);
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">{t("superAdmins.description")}</p>
-      <div className="space-y-3 rounded-md border p-3" data-testid="onboarding-invite">
-        <div className="grid grid-cols-2 gap-3">
-          <Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder={t("superAdmins.fullName")} aria-label={t("superAdmins.fullName")} />
-          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t("superAdmins.email")} aria-label={t("superAdmins.email")} />
-        </div>
-        <div className="flex gap-3 text-sm">
-          {SUPPORTED_LOCALES.map((l) => (
-            <label key={l} className="flex items-center gap-1">
-              <input type="radio" name="onboarding-language" checked={language === l} onChange={() => setLanguage(l)} />
-              {t(`superAdmins.languages.${l}`)}
-            </label>
-          ))}
-        </div>
-        <p className="text-xs font-medium">{t("superAdmins.companies")}</p>
-        <div className="grid gap-1.5">
-          {companies.map((c) => (
-            <label key={c.id} className="flex items-center gap-2 text-sm">
-              <Checkbox
-                checked={ticked.includes(c.id)}
-                onCheckedChange={(v) => setTicked((list) => (v === true ? [...list, c.id] : list.filter((id) => id !== c.id)))}
-              />
-              {c.legalName}
-            </label>
-          ))}
-        </div>
-        {/* One or more companies per invitation (§7.1 step 6; owner review of WP8, P2). */}
-        <Button disabled={busy || !email.trim() || !fullName.trim() || ticked.length === 0} onClick={() => void invite()} data-testid="onboarding-invite-submit">
-          {t("superAdmins.invite")}
-        </Button>
+      <p className="text-sm text-muted-foreground">{t("users.description")}</p>
+      <Button variant="outline" className="gap-2" onClick={() => setOpen(true)} data-testid="onboarding-invite">
+        <Plus className="h-4 w-4" />
+        {t("users.invite")}
+      </Button>
+      <div className="space-y-1" data-testid="onboarding-accounts">
+        <p className="text-xs font-medium">{t("users.list")}</p>
+        {accounts !== null && others.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{t("users.none")}</p>
+        ) : (
+          <ul className="divide-y rounded-md border">
+            {others.map((a) => (
+              <li key={a.id} className="flex items-center justify-between gap-2 p-2 text-sm" data-testid="onboarding-account">
+                <span className="min-w-0">
+                  <span className="block truncate">{a.fullName} · {a.email}</span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {a.access.length === 0
+                      ? (a.role === "masterkey" || a.role === "auditor" ? t("users.wholeOrganisation") : "—")
+                      : t("users.companies", { names: a.access.map((g) => names.get(g.subsidiaryId) ?? "—").join(", ") })}
+                  </span>
+                </span>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {tUsers(`roles.${a.role}`)} · {tUsers(`status.${a.status}`)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
-      <NodeList title={t("superAdmins.list")} empty={t("superAdmins.none")} names={admins.map((a) =>
-          t("superAdmins.row", {
-            name: a.fullName,
-            email: a.email,
-            companies: a.access.map((g) => names.get(g.subsidiaryId) ?? "—").join(", ") || "—",
-            status: tUsers(`status.${a.status}`),
-          }),
-        )} testId="onboarding-admin-list" />
+      <InviteDialog
+        open={open}
+        onOpenChange={setOpen}
+        roles={invitableRoles(user)}
+        assignable={assignable}
+        names={names}
+        defaultLanguage={locale}
+        onInvited={(created) => {
+          if (created.invitation?.status === "sent") toast.success(tUsers("invited", { email: created.email }));
+          else toast.warning(tUsers("invitedNotDelivered", { email: created.email }));
+          load().catch(showError);
+        }}
+      />
       {footer({ onClick: onNext })}
     </div>
   );
-}
-
-interface BoundaryEditing {
-  company: SubsidiaryDTO;
-  year: number;
-  versionId: string | null;
-  /** The load the editor was opened from. */
-  seq: number;
-  token: number;
 }
 
 export function CentralReporterStep({ nodes, onNext, footer }: StepProps) {

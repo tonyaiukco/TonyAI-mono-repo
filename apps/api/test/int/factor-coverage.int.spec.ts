@@ -28,7 +28,7 @@ afterAll(async () => {
   await owner?.$disconnect();
 });
 
-type LiveRow = { geographyCode: string; reportingYear: number; releaseId: string; status: LiveFactorStatus };
+type LiveRow = { geographyCode: string; reportingYear: number; releaseId: string; status: LiveFactorStatus; category: string };
 
 /** The categories priced under Scope 2 — location-based only in the pilot (D08); every other one `not_applicable`. */
 const SCOPE2_CATEGORIES = CATEGORIES.filter((c) => CATEGORY_SCOPE_MAP[c] === 2);
@@ -41,7 +41,7 @@ const OTHER_CATEGORIES = CATEGORIES.filter((c) => CATEGORY_SCOPE_MAP[c] !== 2);
  */
 async function liveRows(db: PrismaService): Promise<LiveRow[]> {
   return db.$queryRawUnsafe<LiveRow[]>(
-    `SELECT DISTINCT ef.geography_code AS "geographyCode", ef.reporting_year AS "reportingYear", ef.release_id::text AS "releaseId", r.status
+    `SELECT DISTINCT ef.geography_code AS "geographyCode", ef.reporting_year AS "reportingYear", ef.release_id::text AS "releaseId", r.status, ef.category
        FROM emission_factors ef JOIN factor_releases r ON r.id = ef.release_id
       WHERE r.sealed_at IS NOT NULL AND r.status <> 'withdrawn' AND ef.gas = 'CO2e'
         AND ((ef.category = ANY($1::text[]) AND ef.scope2_method = 'location')
@@ -64,6 +64,8 @@ function oracle(rows: LiveRow[], allowPlaceholders: boolean): FactorCoverageEntr
       geographyCode: p.geographyCode,
       reportingYear: p.reportingYear,
       statuses: order.filter((status) => priced.some((r) => samePair(r, p) && r.status === status)),
+      // Phase 3 (item 17): the inventory categories priced for the pair.
+      categories: CATEGORIES.filter((c) => priced.some((r) => samePair(r, p) && r.category === c)),
     }))
     .sort((a, b) => a.geographyCode.localeCompare(b.geographyCode, 'en') || a.reportingYear - b.reportingYear);
 }
@@ -135,6 +137,8 @@ describe('GET /factors/coverage on the real library (uat2-ui-quick-fixes)', () =
       geographyCode: 'TR',
       reportingYear: BOTH,
       statuses: ['fixture'],
+      // The location-based Electricity row prices the pair; the market one adds nothing.
+      categories: ['Electricity'],
     });
   });
 

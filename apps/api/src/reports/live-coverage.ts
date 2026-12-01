@@ -2,7 +2,7 @@ import { CATEGORY_SCOPE_MAP, REPORT_DATASET_SCHEMA_VERSION, type ReportCoverageG
 import { QueryTooBroadError } from '../common/api-error';
 import { CaptureSnapshot } from '../common/capture-snapshot';
 import { readInventoryBoundary } from '../inventory-boundary/boundary-reader';
-import { assessDataset, type DatasetSelection } from '../report-datasets/dataset-assessments';
+import { assessDatasetWithTicks, type DatasetSelection } from '../report-datasets/dataset-assessments';
 import { readCaptureFacts, type CaptureLimits } from '../report-datasets/dataset-reader';
 
 /**
@@ -81,7 +81,7 @@ export async function readLiveCoverage(
     if (e instanceof QueryTooBroadError) return { state: 'too_broad' };
     throw e;
   }
-  const { coverage } = assessDataset({
+  const { assessments: { coverage }, ticks } = assessDatasetWithTicks({
     boundary,
     selection,
     records: facts.records,
@@ -95,12 +95,14 @@ export async function readLiveCoverage(
     state: 'assessed',
     boundary: { id: boundary.id, version: boundary.version, decision: boundary.decision, frozen: newest.frozenAt !== null },
     selection: extract ? 'extract' : 'inventory',
-    obligationCount: coverage.obligations.length,
-    satisfiedObligationCount: coverage.obligations.filter((o) => o.state === 'satisfied').length,
+    // A tick (a category declared for a company with no named source, Phase 3
+    // design D10) counts as one obligation: met by any counted record of it.
+    obligationCount: coverage.obligations.length + ticks.declared,
+    satisfiedObligationCount: coverage.obligations.filter((o) => o.state === 'satisfied').length + ticks.satisfied,
     excludedSourceCount: coverage.excludedSourceIds.length,
     gapCounts,
     reading: selection.subsidiaryId !== undefined && !boundary.subsidiaryIds.includes(selection.subsidiaryId)
       ? 'outside_boundary'
-      : coverage.gaps.length > 0 ? 'gaps' : coverage.obligations.length > 0 ? 'complete' : 'nothing_included',
+      : coverage.gaps.length > 0 ? 'gaps' : coverage.obligations.length + ticks.declared > 0 ? 'complete' : 'nothing_included',
   };
 }

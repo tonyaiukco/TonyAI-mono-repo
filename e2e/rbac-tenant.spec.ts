@@ -13,7 +13,7 @@ import {
   SUB,
   OUT_OF_SCOPE_SUB,
   findRecordId,
-  SEED_NODE_COUNT,
+  SEED_REGISTER_COUNT,
   SEED_APPROVER_GRANTS,
 } from './helpers';
 
@@ -36,18 +36,15 @@ test('a standard user: scoped reads + period-lock write gated in the UI', async 
   // Admin visibility of these is covered by smoke.spec's create/delete flow.
   await expect(page.getByRole('button', { name: 'Add Subsidiary' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Delete subsidiary' })).toHaveCount(0);
-  // "Edit subsidiary" used to be asserted here. WP16 PR 2b removed that button
-  // for EVERY role — editing moved to `/subsidiaries/[id]` — so the assertion
-  // would have kept passing while proving nothing about permissions. The real
-  // question, "can a standard user change a subsidiary", is now answered
-  // against the panel in `subsidiary-panel.spec.ts`; what belongs here is that
-  // the register does not offer them a way in.
-  await expect(page.getByRole('button', { name: 'Open subsidiary' })).toHaveCount(0);
+  // Whether a standard user can change a company is answered against the
+  // company page in `subsidiary-panel.spec.ts`; the register opens that page
+  // for every reader since Phase 3 (item 10).
 
-  // The read-only drawers stay available: the period-locks drawer opens (locked
-  // list) but the lock/unlock form is gated — no "Lock period" button, and an
-  // explicit masterkey-only message.
-  await page.getByRole('button', { name: 'Manage period locks' }).first().click();
+  // The read-only drawers stay available on the company page: the period-locks
+  // drawer opens (locked list) but the lock/unlock form is gated — no "Lock
+  // period" button, and an explicit masterkey-only message.
+  await page.goto(`/subsidiaries/${SUB.energy}`);
+  await page.getByRole('button', { name: 'Reporting periods' }).click();
   await expect(page.getByText(/only a masterkey can lock or unlock/i)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Lock period' })).toHaveCount(0);
 });
@@ -71,7 +68,7 @@ test('a super admin sees its companies and may add only a child company; an audi
   await page.goto('/subsidiaries');
   await expect(page.getByRole('heading', { name: 'Subsidiaries' })).toBeVisible();
   await expect(subsidiaryRows(page).filter({ hasText: 'TonyAI Trading' })).toHaveCount(1);
-  await expect(subsidiaryRows(page)).toHaveCount(SEED_NODE_COUNT);
+  await expect(subsidiaryRows(page)).toHaveCount(SEED_REGISTER_COUNT);
   await expect(page.getByRole('button', { name: 'Add Subsidiary' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Delete subsidiary' })).toHaveCount(0);
 });
@@ -99,7 +96,8 @@ test('only a masterkey creates, updates or deletes a subsidiary: every other rol
     const token = await getAccessToken(request, email);
     const create = await request.post(`${API_BASE}/subsidiaries`, {
       headers: bearer(token),
-      data: { legalName: 'E2E Test Co Refused', geographyCode: 'TR', reportingStatus: 'active' },
+      // A valid body: the refusal is the role's, not the body's.
+      data: { legalName: 'E2E Test Co Refused', tradingName: 'E2E Refused', sector: 'E2E', geographyCode: 'TR' },
     });
     expect(create.status(), `create as ${email}`).toBe(403);
     // Energy: a company every one of these roles reads, so the 403 is the role's.

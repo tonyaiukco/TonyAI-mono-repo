@@ -9,14 +9,17 @@ export const IMPORT_SOURCES_BUCKET = 'import-sources';
 /** Private bucket of issued reports' PDFs (LP3-04 PR D); each object is owned by one `report_issuances` row. */
 export const REPORT_ARTIFACTS_BUCKET = 'report-artifacts';
 
-export const BUCKETS = [EVIDENCE_BUCKET, IMPORT_SOURCES_BUCKET, REPORT_ARTIFACTS_BUCKET] as const;
+/** Private bucket of company logos (Phase 3, Bug Report v5 item 08); each object is owned by one `subsidiary_logos` row. */
+export const COMPANY_LOGOS_BUCKET = 'company-logos';
+
+export const BUCKETS = [EVIDENCE_BUCKET, IMPORT_SOURCES_BUCKET, REPORT_ARTIFACTS_BUCKET, COMPANY_LOGOS_BUCKET] as const;
 export type Bucket = (typeof BUCKETS)[number];
 
 export function isBucket(value: string): value is Bucket {
   return (BUCKETS as readonly string[]).includes(value);
 }
 
-type OwnerClient = Pick<PrismaClient, 'evidence' | 'importBatch' | 'reportIssuance'>;
+type OwnerClient = Pick<PrismaClient, 'evidence' | 'importBatch' | 'reportIssuance' | 'subsidiaryLogo'>;
 
 /**
  * The table that owns each bucket's objects, as a lookup of the paths it
@@ -35,6 +38,10 @@ const OWNED: Record<Bucket, (client: OwnerClient, paths: string[]) => Promise<(s
     ),
   [REPORT_ARTIFACTS_BUCKET]: async (client, paths) =>
     (await client.reportIssuance.findMany({ where: { storagePath: { in: paths } }, select: { storagePath: true } })).map(
+      (r) => r.storagePath,
+    ),
+  [COMPANY_LOGOS_BUCKET]: async (client, paths) =>
+    (await client.subsidiaryLogo.findMany({ where: { storagePath: { in: paths } }, select: { storagePath: true } })).map(
       (r) => r.storagePath,
     ),
 };

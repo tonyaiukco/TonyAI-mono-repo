@@ -206,8 +206,7 @@
     "returned": "Batch returned to its author.",
     "approver": {
       "super_admin": "A super admin of its company",
-      "masterkey": "A masterkey",
-      "author": "Its author (a masterkey)"
+      "masterkey": "A masterkey"
     },
     "loadMore": "Load more",
     "shownOf": "Showing {shown} of {total} batches",

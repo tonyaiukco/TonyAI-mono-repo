@@ -36,7 +36,7 @@ test('geography pickers offer UK + Türkiye by name, not raw codes', async ({ pa
   await page.getByRole('button', { name: 'Add Subsidiary' }).click();
 
   const dialog = page.getByRole('dialog');
-  await geoCombo(dialog, page, 'Geography').click();
+  await dialog.getByRole('combobox', { name: 'Geography *' }).click();
   expect(await page.getByRole('option').allTextContents()).toEqual([
     'United Kingdom (UK)',
     'Türkiye (TR)',
@@ -59,7 +59,7 @@ test('a subsidiary on a hidden geography opens on it, and a mis-click is reversi
   const token = await getAccessToken(request, ADMIN_EMAIL);
   const created = await request.post(`${API_BASE}/subsidiaries`, {
     headers: bearer(token),
-    data: { legalName: 'E2E Test Co Hidden Geo', geographyCode: 'EU', reportingStatus: 'pending' },
+    data: { legalName: 'E2E Test Co Hidden Geo', tradingName: 'E2E Test Co Hidden Geo', sector: 'E2E', geographyCode: 'EU', reportingStatus: 'active' },
   });
   expect(created.status()).toBe(201);
   const sub = await created.json();
@@ -89,24 +89,26 @@ test('a subsidiary on a hidden geography opens on it, and a mis-click is reversi
   await deleteCompanyWithFacilities(request, token, sub.id);
 });
 
-test('the locations drawer keeps a hidden geography reachable too', async ({ page, request }) => {
-  // Half of this PR's fix lived here with no guard at all: reverting the drawer
-  // to raw codes without the escape hatch left the whole suite green, while a
-  // masterkey adding a location under an EU subsidiary would face a blank
-  // REQUIRED control and save a geography they never chose.
+test("a location takes its company's geography, also a hidden one (Phase 3, item 09)", async ({ page, request }) => {
+  // The location form no longer asks for a geography: a new location takes
+  // its company's, so a masterkey adding one under an EU company can never
+  // face a blank required control or save a geography they never chose.
   const token = await getAccessToken(request, ADMIN_EMAIL);
   await login(page, ADMIN_EMAIL);
-  await page.goto('/subsidiaries');
-  await page
-    .locator('tr', { hasText: 'TonyAI Manufacturing GmbH' })
-    .getByRole('button', { name: 'Manage facilities' })
-    .click();
-
-  const drawer = page.getByRole('dialog');
-  // The ADD form seeds the parent's geography — the case that would blank.
-  await expect(geoCombo(drawer, page, 'Geography *')).toContainText('European Union (EU)');
-  await expect(page.getByRole('button', { name: /^Add facility$/ })).toBeVisible();
-  void token;
+  await page.goto(`/subsidiaries/${SUB.mfg}`);
+  await expect(page.getByRole('button', { name: /^\+ Add location$/ })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Geography *' })).toHaveCount(0);
+  const made = await request.post(`${API_BASE}/locations`, {
+    headers: bearer(token),
+    data: { subsidiaryId: SUB.mfg, name: 'E2E Hidden Geography Site', locationType: 'office' },
+  });
+  expect(made.status(), await made.text()).toBe(201);
+  const loc = await made.json();
+  try {
+    expect(loc.geographyCode).toBe('EU');
+  } finally {
+    await request.delete(`${API_BASE}/locations/${loc.id}`, { headers: bearer(token) });
+  }
 });
 
 test('Data Entry states the geography it will use — subsidiary and location', async ({ page }) => {
@@ -125,10 +127,10 @@ test('Data Entry states the geography it will use — subsidiary and location', 
   // Targeting a location must switch both the geography AND the stated source —
   // this same value feeds the live preview, so getting the precedence wrong
   // shows a figure computed against a different factor than the one that saves.
-  await page.locator('div.space-y-2').filter({ has: page.getByText('Facility', { exact: true }) }).last().getByRole('combobox').click();
+  await page.locator('div.space-y-2').filter({ has: page.getByText('Location', { exact: true }) }).last().getByRole('combobox').click();
   const locOption = page.getByRole('option').nth(1);
   const locName = (await locOption.textContent())?.trim() ?? '';
   await locOption.click();
-  await expect(line).toContainText('(facility)');
+  await expect(line).toContainText('(location)');
   await expect(line).toContainText(locName.replace(/\s*\(.*\)$/, ''));
 });

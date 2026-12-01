@@ -58,7 +58,7 @@
     "reportingYear": "Raporlama yılı",
     "reportingPeriod": "Dönem türü",
     "periodValue": "Dönem",
-    "location": "İşletme / Tesis",
+    "location": "Konum",
     "varianceReason": "Sapma nedeni",
     "figure": "Emisyon (tCO2e)",
     "equipmentLine": "{n}. ekipman satırı: {part}",

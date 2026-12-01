@@ -1,5 +1,5 @@
 import type { CursorPageParams } from './bounded-access';
-import type { ConsolidationApproach, ControlKind, LocationType, NodeType } from './group-tree';
+import type { ConsolidationApproach, ControlKind, LocationType, NodeType, OfferedLocationType } from './group-tree';
 import type { SingleEntryConflictDTO, UserAccessRowDTO } from './central-reporting';
 
 export type DataStatus = 'complete' | 'incomplete' | 'missing';
@@ -724,29 +724,31 @@ export function isGrantedRole(role: string | null | undefined): role is 'super_a
 }
 
 /**
- * Whom each actor may invite (design Decision 9): a masterkey invites
- * super_admins and auditors, a super_admin standard users. Nobody invites a
- * masterkey (ruling R1).
+ * Whom each actor may invite (design Decision 9; Phase 3, Bug Report v5 item
+ * 02): a masterkey invites every role, a masterkey included; a super_admin
+ * standard users only. Nobody else invites.
  */
 export const INVITABLE_ROLES: Readonly<Record<UserRole, readonly UserRole[]>> = Object.freeze({
-  masterkey: Object.freeze(['super_admin', 'auditor'] as const),
+  masterkey: Object.freeze(['masterkey', 'super_admin', 'standard_user', 'auditor'] as const),
   super_admin: Object.freeze(['standard_user'] as const),
   standard_user: Object.freeze([] as const),
   auditor: Object.freeze([] as const),
 });
 
-/** Whose company access each actor sets: a masterkey a super_admin's, a
- *  super_admin a standard user's (ruling R3: the masterkey does not assign
- *  standard users). */
+/** Whose company access each actor sets: a masterkey a super_admin's and a
+ *  standard user's (Phase 3, item 02 — ruling R3 superseded), a super_admin a
+ *  standard user's of its own companies. */
 export const ACCESS_ASSIGNABLE_ROLES: Readonly<Record<UserRole, readonly UserRole[]>> = Object.freeze({
-  masterkey: Object.freeze(['super_admin'] as const),
+  masterkey: Object.freeze(['super_admin', 'standard_user'] as const),
   super_admin: Object.freeze(['standard_user'] as const),
   standard_user: Object.freeze([] as const),
   auditor: Object.freeze([] as const),
 });
 
-/** The roles a masterkey may change an account to — never `masterkey`. */
-export const ROLE_CHANGE_TARGETS = Object.freeze(['super_admin', 'standard_user', 'auditor'] as const);
+/** The roles a masterkey may change another account to — every role (Phase 3,
+ *  item 02); the organisation keeps at least one active masterkey
+ *  (`last_masterkey`). */
+export const ROLE_CHANGE_TARGETS = Object.freeze(['masterkey', 'super_admin', 'standard_user', 'auditor'] as const);
 
 /**
  * May this user author activity records — create, edit, delete, submit, and
@@ -797,15 +799,16 @@ export function mayReadFuelBatchTrail(
 }
 
 /**
- * Who decides a pending record (INC-2.6 §1.1, design Decision 7):
- * - `author`: the author is an active masterkey — that masterkey alone, as a
- *   self-approval (ruling R1);
- * - `masterkey`: the author is an active super_admin, or the record's company
- *   has no active super_admin (the fallback, ruling R3);
+ * Who decides a pending record (INC-2.6 §1.1, design Decision 7; Phase 3,
+ * Bug Report v5 item 04):
+ * - `masterkey`: the author is an active masterkey (any masterkey of the
+ *   organisation, the author included — the author's own approval is a
+ *   self-approval), or an active super_admin, or the record's company has no
+ *   active super_admin (the fallback, ruling R3);
  * - `super_admin`: anyone else's record — a standard user's, an auditor's, a
  *   disabled account's of any role — in a company with an active super_admin.
  */
-export const RECORD_APPROVERS = Object.freeze(['author', 'masterkey', 'super_admin'] as const);
+export const RECORD_APPROVERS = Object.freeze(['masterkey', 'super_admin'] as const);
 export type RecordApprover = (typeof RECORD_APPROVERS)[number];
 
 export interface RecordApproverFacts {
@@ -818,16 +821,19 @@ export interface RecordApproverFacts {
 }
 
 export function recordApprover(facts: RecordApproverFacts): RecordApprover {
-  if (!facts.authorDisabled && facts.authorRole === 'masterkey') return 'author';
-  if (!facts.authorDisabled && facts.authorRole === 'super_admin') return 'masterkey';
+  if (!facts.authorDisabled && (facts.authorRole === 'masterkey' || facts.authorRole === 'super_admin')) {
+    return 'masterkey';
+  }
   return facts.companyHasActiveSuperAdmin ? 'super_admin' : 'masterkey';
 }
 
 /**
  * Whether `user` decides `record` (take into review, return, approve), given
- * its approver: for `author`, the user is the author and a masterkey; for the
- * other two, the user holds that role and did not create the record. Scope
- * (a super_admin's grant for the company) is the caller's scoped read.
+ * its approver: for `masterkey`, any masterkey — the author included, since
+ * only a masterkey author's record reaches a masterkey with its author able to
+ * decide (recorded as `self_approve`); for `super_admin`, a super_admin who did
+ * not create the record. Scope (a super_admin's grant for the company) is the
+ * caller's scoped read.
  */
 export function mayDecideRecord(
   user: { id: string; role: string } | null | undefined,
@@ -835,7 +841,7 @@ export function mayDecideRecord(
   approver: RecordApprover | null | undefined,
 ): boolean {
   if (!user || !record || !approver) return false;
-  if (approver === 'author') return user.role === 'masterkey' && record.createdBy === user.id;
+  if (approver === 'masterkey') return user.role === 'masterkey';
   return user.role === approver && record.createdBy !== user.id;
 }
 
@@ -1176,6 +1182,11 @@ export interface DataSubmission {
 /** Every subsidiary status, in the order a screen offers them (LP4-04 slice 2
  *  PR C: the API's DTOs and the web's lists read this one list). */
 export const SUBSIDIARY_STATUSES = ['pending', 'active', 'inactive'] as const;
+/** The statuses a company write may set (Phase 3, Bug Report v5 item 08): a new
+ *  company is active, and `pending` is never written — rows stored as pending
+ *  were made active by the release's migration. */
+export const WRITABLE_SUBSIDIARY_STATUSES = ['active', 'inactive'] as const;
+export type WritableSubsidiaryStatus = (typeof WRITABLE_SUBSIDIARY_STATUSES)[number];
 export type SubsidiaryStatus = (typeof SUBSIDIARY_STATUSES)[number];
 
 /**
@@ -2057,7 +2068,8 @@ export interface CreateSubsidiaryFields {
   designatedPerson?: string | null;
   contactEmail?: string | null;
   contactPhone?: string | null;
-  reportingStatus?: SubsidiaryStatus;
+  /** Defaults to `active`; `pending` is never written (Phase 3, item 08). */
+  reportingStatus?: WritableSubsidiaryStatus;
   includedScopes?: number[];
   /**
    * Defaults to `subsidiary`. Setting `location` requires at least one
@@ -2077,10 +2089,11 @@ export interface CreateSubsidiaryFields {
    *  On PATCH it is accepted only unchanged: a different type answers
    *  `node_type_fixed`. */
   nodeType?: NodeType;
-  /** Defaults to `controlled`; only a masterkey sends `associate`, and only on
-   *  a `company` or `child_company`. */
-  control?: ControlKind;
-  sharePercent?: number | null;
+  /** Defaults to `controlled`. No write sets `associate` any more (Phase 3,
+   *  item 08); a masterkey may still set a stored associate to `controlled`.
+   *  A share percent is no longer written: `SubsidiaryDTO.sharePercent` reads a
+   *  stored one. */
+  control?: 'controlled';
   naceCode?: string | null;
   /**
    * Operational locations to create with the subsidiary, in one transaction.
@@ -2242,9 +2255,11 @@ export interface LocationDTO {
   geographyCode: string;
   address: string | null;
   authorizedPerson: string | null;
-  /** Optional facility type (inc26-group-tree, RD12); null for a facility
-   *  stored without one, which stays valid. */
+  /** Facility type (inc26-group-tree, RD12); null for a facility stored
+   *  without one, which stays valid. Required of a new one (Phase 3, item 09). */
   locationType: LocationType | null;
+  /** Optional city (Phase 3, item 09). */
+  city: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -2270,18 +2285,25 @@ export interface LocationDTO {
  */
 export interface CreateSubsidiaryLocationInput {
   name: string;
-  geographyCode: string;
+  /** Optional since Phase 3 (item 09): a facility created without one takes
+   *  its company's geography. */
+  geographyCode?: string;
   address?: string | null;
   authorizedPerson?: string | null;
-  locationType?: LocationType | null;
+  /** Required of a new facility (Phase 3, item 09): one of the offered types. */
+  locationType: OfferedLocationType;
+  city?: string | null;
 }
 
 export type CreateLocationInput = CreateSubsidiaryLocationInput & {
   subsidiaryId: string;
 };
 
-/** `subsidiaryId` is immutable — a location cannot move between subsidiaries. */
-export type UpdateLocationInput = Partial<CreateSubsidiaryLocationInput>;
+/** `subsidiaryId` is immutable — a location cannot move between subsidiaries.
+ *  A stored facility without a type is saved without choosing one. */
+export type UpdateLocationInput = Partial<Omit<CreateSubsidiaryLocationInput, 'locationType'>> & {
+  locationType?: OfferedLocationType | null;
+};
 
 /** Dashboard KPI summary returned by GET /api/v1/kpi */
 export interface DashboardKpi {
@@ -3213,7 +3235,7 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   self_approval_forbidden: 403,
   /** inc26-roles-approval-chain: a masterkey or super_admin who is not the
    *  record's approver (`recordApprover`). params: `approver` — a SENTENCE
-   *  SELECTOR (`super_admin`, `masterkey` or `author`). */
+   *  SELECTOR (`super_admin` or `masterkey`). */
   not_record_approver: 403,
   /** A standard user's grant for the company does not tick the category
    *  (INC-2.6 §1, §7.3). params: `category`. */
@@ -3259,6 +3281,11 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   /** An administrator acting on their own account — their role or their
    *  access to the product. Ask another masterkey (LP1-03, LP4-01). */
   own_account_forbidden: 403,
+  /** Phase 3 (Bug Report v5 item 02): a role change or a disabling would
+   *  leave the organisation without an active masterkey. Checked before
+   *  `own_account_forbidden`, so the organisation's only masterkey reads why.
+   *  No params. */
+  last_masterkey: 409,
   /** LP3-04 PR D (W4): the dataset qualifies as final, and only a
    *  masterkey issues a final report; a consultant issues partials. */
   report_final_forbidden: 403,
@@ -3335,6 +3362,16 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
    *  every dependent, and a screen shows it in English (`SubsidiarySummaryDTO`
    *  carries the same facts as `blockerCounts`). No params. */
   subsidiary_in_use: 409,
+  /** Phase 3 (Bug Report v5 item 06): a company's legal or short name equals,
+   *  after `foldCompanyName`, the legal or short name of another company of
+   *  the organisation. params: `name` — the stored company's legal name when
+   *  the caller may read it, else the name the caller sent (equal to it after
+   *  folding), so a company outside a super_admin's grants is never named. */
+  company_already_registered: 409,
+  /** Phase 3 (item 08): the uploaded logo is not a PNG or JPEG image of at
+   *  most 1 MiB, judged by its bytes (an SVG, a renamed file, an empty or an
+   *  oversize one). One plain sentence says what to choose. No params. */
+  company_logo_invalid: 400,
   /** params: `count` — the inventory boundary versions declaring the site. */
   location_in_boundary: 409,
   /** params: `count` — the activity records recorded at the site. */
@@ -3539,6 +3576,7 @@ export const API_ERROR_PARAMS: Readonly<Partial<Record<ApiErrorCode, readonly st
     /** `input` (`ParametersRequiredInput`): a SENTENCE SELECTOR. */
     parameters_required: Object.freeze(['input']),
     period_locked: Object.freeze(['period', 'year']),
+    company_already_registered: Object.freeze(['name']),
     location_in_boundary: Object.freeze(['count']),
     location_has_records: Object.freeze(['count']),
     period_lock_value_invalid: Object.freeze(['granularity']),
@@ -4670,6 +4708,12 @@ export interface FactorCoverageEntry {
   geographyCode: string;
   reportingYear: number;
   statuses: LiveFactorStatus[];
+  /**
+   * The inventory categories with at least one priced factor for this
+   * geography and year, in `CATEGORIES` order (Phase 3, Bug Report v5 item
+   * 17): the inventory boundary table offers a category only where it is here.
+   */
+  categories: Category[];
 }
 
 /**
@@ -6597,6 +6641,27 @@ export const EVIDENCE_ALLOWED_MIME_TYPES = [
 export const EVIDENCE_MAX_SIZE_BYTES = 10 * 1024 * 1024;
 
 /**
+ * A company's logo (Phase 3, Bug Report v5 item 08): one PNG or JPEG of at
+ * most 1 MiB, checked by its bytes (SVG is refused: it can carry script). The
+ * bucket `company-logos` holds the same limits.
+ */
+export const COMPANY_LOGO_MAX_BYTES = 1024 * 1024;
+/** A logo's most pixels (width × height, any shape): read from its header
+ *  before it is decoded, so a small file can never make the API decode a huge
+ *  image. Said in the refusal and on the form, as the size is. */
+export const COMPANY_LOGO_MAX_PIXELS = 4 * 1024 * 1024;
+export const COMPANY_LOGO_MIME_TYPES = ['image/png', 'image/jpeg'] as const;
+export type CompanyLogoMimeType = (typeof COMPANY_LOGO_MIME_TYPES)[number];
+
+/** `GET /subsidiaries/:id/logo`: a short-lived signed URL of the company's
+ *  logo, or `null` when it has none (the screen shows its initials). */
+export interface SubsidiaryLogoUrlDTO {
+  url: string | null;
+  /** Seconds the URL stays valid; 0 when there is no logo. */
+  expiresIn: number;
+}
+
+/**
  * The most records one uploaded file may back. The upload is made from the
  * Data Entry selection list, whose own ceiling is the bulk submit's
  * (`BULK_SUBMIT_MAX_IDS`, the same number); a spec pins the two together.
@@ -7341,6 +7406,10 @@ export const AUDIT_ENTITIES = [
   // is the row, the diff names the company, the year and the values before
   // and after.
   'network_gas_composition',
+  // Phase 3 (Bug Report v5 item 08): a company's logo set (`create`), replaced
+  // (`update`) or removed (`delete`); `entityId` is the company, the diff names
+  // the file before and after (name, type, size, sha256) — never the object key.
+  'subsidiary_logo',
 ] as const;
 export type AuditEntity = (typeof AUDIT_ENTITIES)[number];
 
@@ -8400,3 +8469,5 @@ export * from './group-tree';
 export * from './central-reporting';
 
 export * from './fuel';
+
+export * from './company-names';

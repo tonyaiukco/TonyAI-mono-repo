@@ -26,8 +26,7 @@ import {
   type UpdateSubsidiaryInput,
 } from "@/lib/types";
 import { useErrorToast } from "@/lib/i18n/hooks";
-import { formatNumber } from "@/lib/i18n/number";
-import { parseNaceCode, parseSharePercent } from "@/lib/subsidiaries-view";
+import { parseNaceCode } from "@/lib/subsidiaries-view";
 
 type Locale = "en" | "tr";
 
@@ -35,7 +34,7 @@ type Locale = "en" | "tr";
  * A company node's place in the group tree (inc26-group-tree): its type
  * (fixed), its parent (a readable one, or none said), its derived GHG basis,
  * the role that created it and — for a masterkey — its control, NACE code,
- * share percent and a move. Every refusal is the API's code, worded by the
+ * stored associate set back to controlled, and a move. Every refusal is the API's code, worded by the
  * catalogue (`useErrorToast`): `tree_cycle`, `node_move_blocked`,
  * `control_change_blocked`, `node_placement_invalid`.
  */
@@ -56,14 +55,12 @@ export function GroupTreeCard({
   const [approach, setApproach] = useState<ConsolidationApproach | null>(null);
   const [associate, setAssociate] = useState(subsidiary.control === "associate");
   const [nace, setNace] = useState(subsidiary.naceCode ?? "");
-  const [share, setShare] = useState(subsidiary.sharePercent === null ? "" : formatNumber(subsidiary.sharePercent, locale, { useGrouping: false }));
   const [parentId, setParentId] = useState(subsidiary.parentId ?? "");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     setAssociate(subsidiary.control === "associate");
     setNace(subsidiary.naceCode ?? "");
-    setShare(subsidiary.sharePercent === null ? "" : formatNumber(subsidiary.sharePercent, locale, { useGrouping: false }));
     setParentId(subsidiary.parentId ?? "");
   }, [subsidiary, locale]);
 
@@ -89,21 +86,16 @@ export function GroupTreeCard({
   const basis = approach ? ghgBasis(subsidiary.control, approach) : null;
 
   async function save() {
-    const sharePercent = parseSharePercent(share, locale);
-    if (sharePercent === "invalid") {
-      toast.error(t("tree.sharePercentInvalid"));
-      return;
-    }
     const naceCode = parseNaceCode(nace);
     if (naceCode === "invalid") {
       toast.error(t("tree.naceInvalid"));
       return;
     }
     const body: UpdateSubsidiaryInput = {};
-    if (sharePercent !== subsidiary.sharePercent) body.sharePercent = sharePercent;
     if (naceCode !== subsidiary.naceCode) body.naceCode = naceCode;
-    const control = associate ? "associate" : "controlled";
-    if (control !== subsidiary.control) body.control = control;
+    // A stored associate may be set back to controlled; nothing is made an
+    // associate any more (Phase 3, Bug Report v5 item 08).
+    if (subsidiary.control === "associate" && !associate) body.control = "controlled";
     if (parentId && parentId !== (subsidiary.parentId ?? "")) body.parentId = parentId;
     if (Object.keys(body).length === 0) return;
     setSaving(true);
@@ -164,11 +156,6 @@ export function GroupTreeCard({
               <Label htmlFor="tree-nace">{t("tree.nace")}</Label>
               <Input id="tree-nace" value={nace} onChange={(e) => setNace(e.target.value)} placeholder={t("tree.naceHint")} />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="tree-share">{t("tree.sharePercent")}</Label>
-              <Input id="tree-share" inputMode="decimal" value={share} onChange={(e) => setShare(e.target.value)} />
-              <p className="text-xs text-muted-foreground">{t("tree.sharePercentHint")}</p>
-            </div>
             {subsidiary.nodeType !== "holding" && (
               <div className="space-y-2">
                 <Label>{t("tree.move")}</Label>
@@ -187,7 +174,7 @@ export function GroupTreeCard({
                 <p className="text-xs text-muted-foreground">{t("tree.moveHint")}</p>
               </div>
             )}
-            {mayBeAssociate(subsidiary.nodeType) && (
+            {subsidiary.control === "associate" && mayBeAssociate(subsidiary.nodeType) && (
               <label className="flex items-start gap-2 text-sm">
                 <Checkbox checked={associate} onCheckedChange={(v) => setAssociate(v === true)} />
                 <span>
@@ -205,10 +192,6 @@ export function GroupTreeCard({
         ) : (
           <>
             <Fact label={t("tree.nace")} value={subsidiary.naceCode ?? "—"} />
-            <Fact
-              label={t("tree.sharePercent")}
-              value={subsidiary.sharePercent === null ? "—" : `${formatNumber(subsidiary.sharePercent, locale)} %`}
-            />
           </>
         )}
         <p className="text-xs text-muted-foreground md:col-span-2">{t("tree.typeFixed")}</p>

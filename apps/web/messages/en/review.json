@@ -87,8 +87,7 @@
     "selfApprovalNote": "This is your own record: approving it is recorded as a self-approval and shown to the auditor.",
     "decidedBy": {
       "super_admin": "A Super Admin of its company decides this record. You can read it, but not take it into review, return or approve it.",
-      "masterkey": "A Masterkey decides this record. You can read it, but not take it into review, return or approve it.",
-      "author": "Its author, a Masterkey, decides this record. You can read it, but not take it into review, return or approve it."
+      "masterkey": "A Masterkey decides this record. You can read it, but not take it into review, return or approve it."
     },
     "reportedBy": "Reported by company"
   },
@@ -105,7 +104,6 @@
   "emptyMine": "Nothing is waiting for your decision.",
   "awaits": {
     "super_admin": "Awaits Super Admin",
-    "masterkey": "Awaits Masterkey",
-    "author": "Awaits its author"
+    "masterkey": "Awaits Masterkey"
   }
 }

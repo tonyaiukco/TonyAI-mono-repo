@@ -29,7 +29,7 @@ async function makeSubsidiary(
 ) {
   const res = await request.post(`${API_BASE}/subsidiaries`, {
     headers: bearer(token),
-    data: { legalName: name, geographyCode: 'TR', reportingStatus: 'active', ...extra },
+    data: { legalName: name, tradingName: name, sector: 'E2E', geographyCode: 'TR', reportingStatus: 'active', ...extra },
   });
   expect(res.status()).toBe(201);
   return res.json();
@@ -123,7 +123,7 @@ test('summary counts every dependent, and agrees with the delete guard', async (
   // RD9): a company with a facility is not deleted, and the summary agrees.
   const loc = await (await request.post(`${API_BASE}/locations`, {
     headers: bearer(token),
-    data: { subsidiaryId: sub.id, name: 'E2E Summary Site', geographyCode: 'TR' },
+    data: { subsidiaryId: sub.id, name: 'E2E Summary Site', geographyCode: 'TR', locationType: 'office' },
   })).json();
   s = await read();
   expect(s.locations).toBe(1);

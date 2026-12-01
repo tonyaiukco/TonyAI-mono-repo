@@ -7,14 +7,16 @@ import { can, CATEGORIES, holdsRecords, mainCompanyOf, singleEntryConflicts, typ
  * already exist; nothing here writes. Keys are in the `onboarding` namespace.
  */
 
-/** The eight steps, in §7.1's fixed order: one per screen. */
+/** The eight steps, one per screen, in the order of Bug Report v5 item 07
+ *  (Phase 3): organisation, sector groups, companies and locations, inventory
+ *  boundaries, consolidation approach, roles and users, central reporter, finish. */
 export const ONBOARDING_STEPS = [
-  'holding',
-  'approach',
+  'organisation',
   'sectorGroups',
   'companies',
   'boundaries',
-  'superAdmins',
+  'approach',
+  'users',
   'centralReporter',
   'finish',
 ] as const;
@@ -100,27 +102,46 @@ export function rootOf<N extends Pick<WizardNode, 'parentId' | 'nodeType'>>(node
 }
 
 /**
- * Step 1's write (D10): create the root through the first-company request
- * when the organisation has none (C11), set its trading name when it differs,
- * nothing otherwise (C8: a return writes nothing unless changed). A blank
- * name passes nothing: the step is not passed without a trading name.
+ * Step 1's write (Phase 3, Bug Report v5 item 06; design D4): the root is the
+ * organisation's own company, named by its legal name and its short name. It
+ * is created with both when the organisation has none (C11); otherwise each
+ * name that changed is written to it, and nothing when neither did (C8). The
+ * step is not passed without both names.
  */
-export type HoldingAction =
-  | { kind: 'invalid' }
-  | { kind: 'create'; tradingName: string }
-  | { kind: 'rename'; id: string; tradingName: string }
+export type OrganisationAction =
+  | { kind: 'invalid'; missing: 'legalName' | 'shortName' }
+  | { kind: 'create'; legalName: string; tradingName: string }
+  | { kind: 'update'; id: string; changes: { legalName?: string; tradingName?: string } }
   | { kind: 'none'; id: string };
 
-export function holdingAction(root: Pick<WizardNode, 'id' | 'tradingName'> | null, typed: string): HoldingAction {
-  const tradingName = typed.trim();
-  if (!tradingName) return { kind: 'invalid' };
-  if (!root) return { kind: 'create', tradingName };
-  return root.tradingName === tradingName ? { kind: 'none', id: root.id } : { kind: 'rename', id: root.id, tradingName };
+export function organisationAction(
+  root: Pick<WizardNode, 'id' | 'legalName' | 'tradingName'> | null,
+  legal: string,
+  short: string,
+): OrganisationAction {
+  const legalName = legal.trim();
+  const tradingName = short.trim();
+  if (legalName.length < 2) return { kind: 'invalid', missing: 'legalName' };
+  if (!tradingName) return { kind: 'invalid', missing: 'shortName' };
+  if (!root) return { kind: 'create', legalName, tradingName };
+  const changes: { legalName?: string; tradingName?: string } = {};
+  if (root.legalName !== legalName) changes.legalName = legalName;
+  if ((root.tradingName ?? '') !== tradingName) changes.tradingName = tradingName;
+  return Object.keys(changes).length === 0 ? { kind: 'none', id: root.id } : { kind: 'update', id: root.id, changes };
 }
 
-/** Step 1 is passed with a root that carries a trading name. */
-export function holdingPassed(root: Pick<WizardNode, 'tradingName'> | null): boolean {
-  return !!root && !!root.tradingName?.trim();
+/** Step 1 is passed with a root that carries both names. */
+export function organisationPassed(root: Pick<WizardNode, 'legalName' | 'tradingName'> | null): boolean {
+  return !!root && root.legalName.trim().length >= 2 && !!root.tradingName?.trim();
+}
+
+/**
+ * The answer to "Do you have affiliated companies?" (design D4): never stored.
+ * Yes whenever a company other than the root exists — and No is then not
+ * offered; otherwise null, asked again on return (the answer creates nothing).
+ */
+export function derivedAffiliated(nodes: readonly Pick<WizardNode, 'nodeType'>[]): 'yes' | null {
+  return companiesOf(nodes).length > 0 ? 'yes' : null;
 }
 
 /** Step 2: the stored approach, written only when the choice differs (C8). */

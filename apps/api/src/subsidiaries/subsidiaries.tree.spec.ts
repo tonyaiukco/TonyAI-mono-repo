@@ -1,3 +1,4 @@
+import type { StorageIntentsService } from '../storage/storage-intents.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Prisma, type Subsidiary } from '@tonyai/db';
@@ -105,6 +106,7 @@ describe('SubsidiariesService — the group tree', () => {
       locations as unknown as LocationsService,
       accessAdmin as unknown as AccessAdminService,
       calculations as unknown as CalculationsService,
+      { enqueueDeletes: vi.fn(), runNow: vi.fn() } as unknown as StorageIntentsService,
     );
   });
 
@@ -146,7 +148,7 @@ describe('SubsidiariesService — the group tree', () => {
       const dto = await service.create(masterkey(), { legalName: 'Plain', geographyCode: 'TR' });
       expect(prisma.txClient.subsidiary.create.mock.calls[0][0].data).toMatchObject({
         parentId: 'sub-root', nodeType: 'company', control: 'controlled', createdByRole: 'masterkey',
-        sharePercent: null, naceCode: null,
+        naceCode: null, reportingStatus: 'active',
       });
       expect(dto.parentId).toBe('sub-root');
     });
@@ -198,20 +200,13 @@ describe('SubsidiariesService — the group tree', () => {
   });
 
   describe('create — control, NACE, share percent', () => {
-    it('stores a company ticked associate, and its creation audit row holds it', async () => {
+    it('creates every company controlled and active, with no share percent written (Phase 3, item 08)', async () => {
       tree(prisma, [ROOT]);
       echoCreate(prisma);
-      await service.create(masterkey(), { legalName: 'Dünya Katılım', geographyCode: 'TR', control: 'associate', sharePercent: 20 });
-      expect(prisma.txClient.subsidiary.create.mock.calls[0][0].data).toMatchObject({ control: 'associate', sharePercent: 20 });
-      expect(audit.record.mock.calls[0][1].diff.after).toMatchObject({ control: 'associate', sharePercent: 20 });
-    });
-
-    it('refuses a sub-holding sent as an associate as invalid', async () => {
-      tree(prisma, [ROOT]);
-      await expect(
-        service.create(masterkey(), { legalName: 'SH', geographyCode: 'TR', nodeType: 'sub_holding', control: 'associate' }),
-      ).rejects.toMatchObject({ response: { code: 'node_placement_invalid', statusCode: 400 } });
-      expect(prisma.txClient.subsidiary.create).not.toHaveBeenCalled();
+      await service.create(masterkey(), { legalName: 'Dünya Katılım', geographyCode: 'TR' });
+      const data = prisma.txClient.subsidiary.create.mock.calls[0][0].data;
+      expect(data).toMatchObject({ control: 'controlled', reportingStatus: 'active' });
+      expect(data).not.toHaveProperty('sharePercent');
     });
 
     it('creates a company with no NACE code and no share percent', async () => {
@@ -257,7 +252,7 @@ describe('SubsidiariesService — the group tree', () => {
       await expect(
         service.create(masterkey(), {
           legalName: 'Natural gas', geographyCode: 'TR', nodeType: 'sector_group',
-          locations: [{ name: 'Depot', geographyCode: 'TR' }],
+          locations: [{ name: 'Depot', geographyCode: 'TR', locationType: 'office' }],
         }),
       ).rejects.toMatchObject({ response: { code: 'node_placement_invalid' } });
     });
@@ -301,14 +296,6 @@ describe('SubsidiariesService — the group tree', () => {
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
-    it('refuses associate as forbidden, and creates nothing', async () => {
-      await expect(
-        service.create(superAdmin(), {
-          legalName: 'B', geographyCode: 'TR', parentId: 'sub-1', nodeType: 'child_company', control: 'associate',
-        }),
-      ).rejects.toBeInstanceOf(ForbiddenException);
-      expect(prisma.$transaction).not.toHaveBeenCalled();
-    });
 
     it('a grant that cannot be stored fails the create inside its transaction', async () => {
       tree(prisma, [ROOT, { id: 'sub-1', nodeType: 'company' }]);
@@ -460,80 +447,17 @@ describe('SubsidiariesService — the group tree', () => {
       await expect(service.update(masterkey(), 'sub-2', { legalName: 'X Y' })).rejects.toBe(raw);
     });
 
-    describe('ticking associate (RD3)', () => {
-      it('stores an unused company as an associate, with one audit row', async () => {
-        prisma.subsidiary.findUnique.mockResolvedValue(company());
-        await service.update(masterkey(), 'sub-2', { control: 'associate' });
-        expect(prisma.txClient.subsidiary.update.mock.calls[0][0].data).toEqual({ control: 'associate' });
-        expect(audit.record).toHaveBeenCalledTimes(1);
-        expect(audit.record.mock.calls[0][1].diff.before.control).toBe('controlled');
-        expect(audit.record.mock.calls[0][1].diff.after.control).toBe('associate');
-      });
-
-      it.each([
-        ['records (a voided one counts)', (p: PrismaMock) => stubRead(p, (c) => c.activityRecord.count, 1), /activity records/],
-        ['user assignments', (p: PrismaMock) => stubRead(p, (c) => c.userSubsidiaryAccess.count, 1), /user assignments/],
-        ['child companies', (p: PrismaMock) => stubRead(p, (c) => c.subsidiary.count, 1), /child companies/],
-      ])('refuses while it has %s, naming them, and changes nothing', async (_what, arrange, named) => {
-        prisma.subsidiary.findUnique.mockResolvedValue(company());
-        arrange(prisma);
-        const e = (await service.update(masterkey(), 'sub-2', { control: 'associate' }).catch((err: unknown) => err)) as Error;
-        expect(e).toMatchObject({ response: { code: 'control_change_blocked', statusCode: 409 } });
-        expect(e.message).toMatch(named);
-        expect(prisma.txClient.subsidiary.update).not.toHaveBeenCalled();
-        expect(audit.record).not.toHaveBeenCalled();
-      });
-
-      it("counts every access row of the company — a central reporter grant's too, whatever its kind (task 3.7)", async () => {
-        prisma.subsidiary.findUnique.mockResolvedValue(company());
-        await service.update(masterkey(), 'sub-2', { control: 'associate' });
-        expect(prisma.txClient.userSubsidiaryAccess.count).toHaveBeenCalledWith({ where: { subsidiaryId: 'sub-2' } });
-      });
-
-      it('counts every record of the company, whatever its status', async () => {
-        prisma.subsidiary.findUnique.mockResolvedValue(company());
-        await service.update(masterkey(), 'sub-2', { control: 'associate' });
-        expect(prisma.txClient.activityRecord.count).toHaveBeenCalledWith({ where: { subsidiaryId: 'sub-2' } });
-      });
-
-      it("refuses while a year's newest version declares it, not an older one — even a frozen one behind an open version (the spec's scenario)", async () => {
-        prisma.subsidiary.findUnique.mockResolvedValue(company());
-        prisma.txClient.inventoryBoundarySubsidiary.findMany.mockResolvedValue([{ boundary: { reportingYear: 2026, version: 1 } }]);
-        const tick = () => service.update(masterkey(), 'sub-2', { control: 'associate' }).catch((err: unknown) => err as Error);
-
-        // V1 (frozen) declares it, V2 (open, newest) leaves it out: allowed —
-        // deleting V2 is what is refused then (InventoryBoundariesService.remove).
-        prisma.txClient.inventoryBoundary.findFirst.mockResolvedValue({ version: 2 });
-        expect(await tick()).not.toBeInstanceOf(Error);
-        expect(prisma.txClient.subsidiary.update).toHaveBeenCalledTimes(1);
-
-        prisma.txClient.subsidiary.update.mockClear();
-        prisma.txClient.inventoryBoundary.findFirst.mockResolvedValue({ version: 1 });
-        const e = await tick();
-        expect(e).toMatchObject({ response: { code: 'control_change_blocked' } });
-        expect((e as Error).message).toMatch(/inventory boundary declarations/);
-        expect(prisma.txClient.subsidiary.update).not.toHaveBeenCalled();
-      });
-
-      it('refuses associate on a type that is always controlled as invalid', async () => {
-        prisma.subsidiary.findUnique.mockResolvedValue(company({ nodeType: 'sub_holding' }));
-        await expect(service.update(masterkey(), 'sub-2', { control: 'associate' })).rejects.toMatchObject({
-          response: { code: 'node_placement_invalid' },
-        });
-      });
-
-      it('lets an associate become controlled again without blockers', async () => {
-        prisma.subsidiary.findUnique.mockResolvedValue(company({ control: 'associate' }));
-        stubRead(prisma, (c) => c.subsidiary.count, 1);
-        await service.update(masterkey(), 'sub-2', { control: 'controlled' });
-        expect(prisma.txClient.subsidiary.update.mock.calls[0][0].data).toEqual({ control: 'controlled' });
-      });
+    it('lets an associate become controlled again without blockers', async () => {
+      prisma.subsidiary.findUnique.mockResolvedValue(company({ control: 'associate' }));
+      stubRead(prisma, (c) => c.subsidiary.count, 1);
+      await service.update(masterkey(), 'sub-2', { control: 'controlled' });
+      expect(prisma.txClient.subsidiary.update.mock.calls[0][0].data).toEqual({ control: 'controlled' });
     });
 
-    it('keeps share percent inert: stored, nothing else read', async () => {
+    it('writes a NACE code, and nothing else is read', async () => {
       prisma.subsidiary.findUnique.mockResolvedValue(company());
-      await service.update(masterkey(), 'sub-2', { sharePercent: 90, naceCode: '35.21' });
-      expect(prisma.txClient.subsidiary.update.mock.calls[0][0].data).toEqual({ sharePercent: 90, naceCode: '35.21' });
+      await service.update(masterkey(), 'sub-2', { naceCode: '35.21' });
+      expect(prisma.txClient.subsidiary.update.mock.calls[0][0].data).toEqual({ naceCode: '35.21' });
       expect(prisma.txClient.activityRecord.count).not.toHaveBeenCalled();
     });
 
@@ -612,7 +536,7 @@ describe('SubsidiariesService — the group tree', () => {
 
     it.each([
       ['a move', { parentId: 'sub-3' }],
-      ['an associate tick', { control: 'associate' as const }],
+      ['a control change', { control: 'controlled' as const }],
     ])("%s takes the organisation's tree lock, then the node FOR NO KEY UPDATE, before it reads anything", async (_what, dto) => {
       prisma.subsidiary.findUnique.mockResolvedValue(company());
       tree(prisma, [ROOT, { id: 'sub-3', nodeType: 'sector_group' }]);

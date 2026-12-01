@@ -66,7 +66,7 @@ test('a first period above its ceiling is flagged, gated and stated; one below i
   const name = `E2E Ceiling ${Date.now()}`;
   const created = await request.post(`${API_BASE}/subsidiaries`, {
     headers: bearer(token),
-    data: { legalName: name, geographyCode: 'TR', reportingStatus: 'active' },
+    data: { legalName: name, tradingName: name, sector: 'E2E', geographyCode: 'TR', reportingStatus: 'active' },
   });
   expect(created.status()).toBe(201);
   const subsidiaryId = ((await created.json()) as { id: string }).id;

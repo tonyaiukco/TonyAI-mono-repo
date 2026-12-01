@@ -6,6 +6,7 @@
  * capture snapshot the reader and the one factor lookup share — an erratum
  * committed by another session does not reach a capture already reading.
  */
+import type { StorageIntentsService } from '../../src/storage/storage-intents.service';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ConflictException } from '@nestjs/common';
@@ -694,7 +695,7 @@ describe('deletion: a declared subsidiary or site stays (W9); the organisation t
     const audit = new AuditService(runtime);
     const calculations = new CalculationsService(runtime, INT_FACTOR_POLICY);
     const locations = new LocationsService(runtime, audit, calculations);
-    const subsidiaries = new SubsidiariesService(runtime, audit, locations, new AccessAdminService(runtime, audit), calculations);
+    const subsidiaries = new SubsidiariesService(runtime, audit, locations, new AccessAdminService(runtime, audit), calculations, { enqueueDeletes: async () => {}, runNow: async () => {} } as unknown as StorageIntentsService);
     const site = (await owner.location.create({ data: { subsidiaryId: a.subsidiaryId, name: 'Int-test declared site', geographyCode: 'UK' } })).id;
     const open = await createBoundary(owner, a, { locationId: site, version: 20 });
     try {

@@ -57,8 +57,6 @@ describe('AccessAdminService — refusals before the database is touched', () =>
   });
 
   it.each([
-    ['masterkey', 'standard_user'],
-    ['masterkey', 'masterkey'],
     ['super_admin', 'auditor'],
     ['super_admin', 'super_admin'],
     ['super_admin', 'masterkey'],
@@ -68,18 +66,10 @@ describe('AccessAdminService — refusals before the database is touched', () =>
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it.each(['masterkey', 'super_admin'] as const)('nobody is made a masterkey by a role change — a %s asking is forbidden, nothing written', async (actorRole) => {
+  it('only a masterkey makes another masterkey — a super_admin asking is forbidden, nothing written', async () => {
     const { prisma, service } = setup();
-    await expect(service.setRole(user(actorRole), 'p', UserRole.masterkey)).rejects.toBeInstanceOf(ForbiddenException);
-    expect(prisma.$transaction).not.toHaveBeenCalled();
-  });
-
-  it('nobody disables their own account or changes their own role (so the actor always stays an active masterkey) — in any spelling of the id', async () => {
-    const { prisma, service } = setup();
-    await expect(service.disableMember(user('masterkey'), 'actor')).rejects.toMatchObject({ response: { code: 'own_account_forbidden' } });
-    await expect(service.disableMember(user('masterkey'), 'ACTOR')).rejects.toMatchObject({ response: { code: 'own_account_forbidden' } });
-    await expect(service.setRole(user('masterkey'), 'actor', UserRole.auditor)).rejects.toMatchObject({ response: { code: 'own_account_forbidden' } });
-    await expect(service.setRole(user('masterkey'), 'ACTOR', UserRole.super_admin)).rejects.toMatchObject({ response: { code: 'own_account_forbidden' } });
+    await expect(service.setRole(user('super_admin'), 'p', UserRole.masterkey)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.inviteMember(user('super_admin'), { ...INVITE, role: UserRole.masterkey })).rejects.toBeInstanceOf(ForbiddenException);
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
@@ -238,6 +228,14 @@ function world(seed: Seed[]) {
             .map((g) => ({ subsidiaryId: g.subsidiaryId })),
         };
       }),
+      // The last-masterkey count (Phase 3, item 02): the other active
+      // masterkeys — not disabled, invitation accepted or none.
+      count: vi.fn(async ({ where }: { where: { organisationId: string; id: { not: string }; role: string } }) =>
+        draft.profiles.filter((q) => {
+          if (q.organisationId !== where.organisationId || q.id === where.id.not || q.role !== where.role || q.disabledAt) return false;
+          const invitation = draft.invitations.find((i) => i.profileId === q.id);
+          return !invitation || invitation.status === 'accepted';
+        }).length),
       findFirst: vi.fn(async ({ where }: { where: { id: string; organisationId: string } }) => {
         const p = draft.profiles.find((q) => q.id === where.id && q.organisationId === where.organisationId);
         return p ? { id: p.id, role: p.role, disabledAt: p.disabledAt } : null;
@@ -377,6 +375,30 @@ describe('Decision 9 — invite', () => {
     expect(JSON.stringify(w.audits())).not.toContain(INVITE.email);
   });
 
+  it('a masterkey invites a masterkey (Phase 3, item 02): created with no grant, the invitation audited', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }]);
+    const { profileId } = await w.service.inviteMember(w.as(MK), invite('masterkey'));
+    expect(w.roleOf(profileId)).toBe('masterkey');
+    expect(w.grantsOf(profileId)).toEqual({});
+    expect(w.audits().map((r) => [r.action, r.entity])).toEqual([['invite', 'invitation']]);
+  });
+
+  it('a masterkey invites a standard user for C, which has no super_admin, with Electricity ticked (Phase 3, item 02)', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }]);
+    const { profileId } = await w.service.inviteMember(w.as(MK), invite('standard_user', [{ subsidiaryId: C, categories: ['Electricity'] as Category[] }]));
+    expect(w.roleOf(profileId)).toBe('standard_user');
+    expect(w.grantsOf(profileId)).toEqual({ [C]: ['Electricity'] });
+    expect(w.audits().map((r) => [r.action, r.entity])).toEqual([['invite', 'invitation'], ['create', 'subsidiary_access']]);
+  });
+
+  it('a masterkey may not give a masterkey an invitation with a company: access_role_mismatch, nothing written', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }]);
+    const before = snapshot(w);
+    await expect(w.service.inviteMember(w.as(MK), invite('masterkey', [{ subsidiaryId: A, categories: [] }])))
+      .rejects.toMatchObject({ response: { code: 'access_role_mismatch' } });
+    expect(w.state()).toEqual(before);
+  });
+
   it('a masterkey invites an auditor with no company: created, no grant', async () => {
     const w = world([{ id: MK, role: 'masterkey' }]);
     const { profileId } = await w.service.inviteMember(w.as(MK), invite('auditor'));
@@ -502,12 +524,49 @@ describe('Decision 9 — set role', () => {
     ]);
   });
 
-  it('a masterkey promoting an auditor to masterkey is forbidden, the role unchanged and nothing written', async () => {
+  it('a masterkey promotes an auditor to masterkey (Phase 3, item 02): the role changed, one audit row', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'auditor' }]);
+    await w.service.setRole(w.as(MK), T, UserRole.masterkey);
+    expect(w.roleOf(T)).toBe('masterkey');
+    expect(w.audits()).toEqual([
+      { actorId: MK, actorRole: 'masterkey', action: 'update', entity: 'profile', entityId: T, diff: { before: { role: 'auditor' }, after: { role: 'masterkey' } } },
+    ]);
+  });
+
+  it('the only masterkey changing their own role is refused last_masterkey, before own_account_forbidden; nothing written', async () => {
     const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'auditor' }]);
     const before = snapshot(w);
-    await expect(w.service.setRole(w.as(MK), T, UserRole.masterkey)).rejects.toBeInstanceOf(ForbiddenException);
+    for (const id of [MK, MK.toUpperCase()]) {
+      await expect(w.service.setRole(w.as(MK), id, UserRole.auditor)).rejects.toMatchObject({ status: 409, response: { code: 'last_masterkey' } });
+    }
     expect(w.state()).toEqual(before);
-    expect(w.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('one of two masterkeys changing their own role is refused own_account_forbidden, in any spelling of the id', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: MK2, role: 'masterkey' }]);
+    const before = snapshot(w);
+    await expect(w.service.setRole(w.as(MK), MK, UserRole.auditor)).rejects.toMatchObject({ response: { code: 'own_account_forbidden' } });
+    await expect(w.service.setRole(w.as(MK), MK.toUpperCase(), UserRole.super_admin)).rejects.toMatchObject({ response: { code: 'own_account_forbidden' } });
+    expect(w.state()).toEqual(before);
+  });
+
+  it('a second masterkey who has not accepted the invitation may be demoted: the first stays active', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: MK2, role: 'masterkey' }]);
+    w.meanwhile((s) => { s.invitations.push({ profileId: MK2, status: 'sent', language: 'en', invitedBy: MK }); });
+    await w.service.setRole(w.as(MK), MK2, UserRole.auditor);
+    expect(w.roleOf(MK2)).toBe('auditor');
+  });
+
+  it('a masterkey is refused demoting the only OTHER active masterkey when itself was demoted meanwhile (the lock re-reads the actor)', async () => {
+    // Two masterkeys demoting each other: the lock serialises them, and the
+    // second request's actor is re-read as an auditor — forbidden.
+    const w = world([{ id: MK, role: 'masterkey' }, { id: MK2, role: 'masterkey' }]);
+    const second = w.as(MK2);
+    await w.service.setRole(w.as(MK), MK2, UserRole.auditor);
+    const before = snapshot(w);
+    await expect(w.service.setRole(second, MK, UserRole.auditor)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(w.state()).toEqual(before);
+    expect(w.roleOf(MK)).toBe('masterkey');
   });
 
   it('a standard user granted A with Electricity becomes a super_admin with no grant: the role change and the withdrawal of A audited', async () => {
@@ -586,6 +645,16 @@ describe('Decision 9 — disable and enable', () => {
     expect(w.audits().map((r) => [r.action, r.entityId])).toEqual([['disable', MK2], ['enable', MK2]]);
   });
 
+  it('nobody disables their own account: the only masterkey hears last_masterkey, one of two own_account_forbidden; nothing written', async () => {
+    const alone = world([{ id: MK, role: 'masterkey' }]);
+    const before = snapshot(alone);
+    await expect(alone.service.disableMember(alone.as(MK), MK)).rejects.toMatchObject({ response: { code: 'last_masterkey' } });
+    expect(alone.state()).toEqual(before);
+    const two = world([{ id: MK, role: 'masterkey' }, { id: MK2, role: 'masterkey' }]);
+    await expect(two.service.disableMember(two.as(MK), 'MK-ACTOR')).rejects.toMatchObject({ response: { code: 'own_account_forbidden' } });
+    expect(two.audits()).toEqual([]);
+  });
+
   it('a masterkey demoted to auditor between authentication and the lock disables nobody, nothing written', async () => {
     const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
     const actor = w.as(MK);
@@ -601,11 +670,13 @@ describe('Decision 9 — re-sending an invitation is inviting again', () => {
     w.meanwhile((s) => { s.invitations.push({ profileId, status: 'revoked', language: 'en', invitedBy: null }); });
   }
 
-  it('a super_admin re-sends a standard user\'s invitation; a masterkey may not (it does not invite standard users)', async () => {
+  it('a super_admin and a masterkey each re-send a standard user\'s invitation (Phase 3, item 02)', async () => {
     const w = world([{ id: MK, role: 'masterkey' }, { id: SA, role: 'super_admin', grants: { [A]: [] } }, { id: T, role: 'standard_user', grants: { [A]: [] } }]);
     pending(w, T);
-    await expect(w.service.reopenInvitation(w.as(MK), T)).rejects.toBeInstanceOf(ForbiddenException);
     await w.service.reopenInvitation(w.as(SA), T);
+    expect(w.state().invitations[0].status).toBe('pending');
+    w.meanwhile((s) => { s.invitations[0].status = 'revoked'; });
+    await w.service.reopenInvitation(w.as(MK), T);
     expect(w.state().invitations[0].status).toBe('pending');
   });
 
@@ -663,11 +734,24 @@ describe('Decision 9 — replace access', () => {
     expect(w.state()).toEqual(before);
   });
 
-  it('a masterkey may not set a standard user\'s company or categories (ruling R3): forbidden, nothing written', async () => {
+  it('a masterkey adds Mobile Combustion to a standard user\'s grant for A (Phase 3, item 02): both held, one audit row', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', grants: { [A]: ['Electricity'] } }]);
+    await w.service.replaceSubsidiaryAccess(w.as(MK), T, [grant(A, ['Electricity', 'Mobile Combustion'])]);
+    expect(w.grantsOf(T)).toEqual({ [A]: ['Electricity', 'Mobile Combustion'] });
+    expect(w.audits().map((r) => [r.action, r.entity, r.entityId])).toEqual([['update', 'subsidiary_access', T]]);
+  });
+
+  it('a masterkey moves a standard user to C, which has no super_admin: A withdrawn, C granted', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', grants: { [A]: ['Electricity'] } }]);
+    await w.service.replaceSubsidiaryAccess(w.as(MK), T, [grant(C, ['Electricity'])]);
+    expect(w.grantsOf(T)).toEqual({ [C]: ['Electricity'] });
+  });
+
+  it('a masterkey still gives a standard user one company only (standard_user_single_company)', async () => {
     const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', grants: { [A]: ['Electricity'] } }]);
     const before = snapshot(w);
-    await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [grant(B, ['Fuel'])])).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [])).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [grant(A, ['Electricity']), grant(B, ['Fuel'])]))
+      .rejects.toMatchObject({ response: { code: 'standard_user_single_company' } });
     expect(w.state()).toEqual(before);
   });
 
@@ -946,7 +1030,7 @@ describe('AccessAdminService.registerOrganisation — self-service registration'
       tradingName: null,
       sector: null,
       geographyCode: 'TR',
-      reportingStatus: 'pending',
+      reportingStatus: 'active',
       includedScopes: [1, 2],
       trackingGranularity: 'subsidiary',
       nodeType: 'holding',

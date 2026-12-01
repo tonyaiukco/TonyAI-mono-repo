@@ -63,8 +63,7 @@
     "submit": "Send invitation",
     "submitting": "Sending…",
     "superAdminHelp": "A super admin works only in the subsidiaries ticked here, in every category.",
-    "standardUserHelp": "A standard user works in one subsidiary, only in the categories ticked for it.",
-    "standardUserNote": "A super admin of the subsidiary invites its standard users. To add one, first invite a super admin for that subsidiary."
+    "standardUserHelp": "A standard user works in one subsidiary, only in the categories ticked for it."
   },
   "picker": {
     "heading": "Subsidiaries this user works in",
@@ -89,7 +88,8 @@
     "withdrawn": "Withdrawn when you save"
   },
   "roleAccessNote": {
-    "auditor": "An auditor sees every subsidiary of the parent company and changes nothing. No subsidiary needs to be chosen."
+    "auditor": "An auditor sees every subsidiary of the parent company and changes nothing. No subsidiary needs to be chosen.",
+    "masterkey": "A masterkey administers every subsidiary of the parent company. No subsidiary needs to be chosen."
   },
   "invited": "Invitation sent to {email}",
   "invitedNotDelivered": "{email} was added, but the invitation email did not go out. Re-send it from the list.",
@@ -123,7 +123,6 @@
   "disabledToast": "{name} is disabled",
   "enabledToast": "{name} is enabled. They sign in again by choosing a new password with “Forgot your password?”.",
   "authSyncWarning": "Saved. The sign-in block will be applied shortly; the account is refused by the app either way.",
-  "roleChangedStandardUser": "A super admin of the user's subsidiary assigns their subsidiary and categories.",
   "errors": {
     "standardUserSingleCompany": "A standard user works in one subsidiary only, and this change would give them another. Nothing was changed.",
     "centralReporterNeedsMainEntity": "A central reporter keeps exactly one main company outside the grant, and this change would leave them with none or several. Nothing was changed.",

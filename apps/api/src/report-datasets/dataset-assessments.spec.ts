@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { REPORT_DATASET_SCHEMA_VERSION } from '@tonyai/shared-types';
+import { REPORT_DATASET_SCHEMA_VERSION, type ReportDatasetSchemaVersion } from '@tonyai/shared-types';
 import type {
   ActivityCalculationSnapshot, FactorReleaseSnapshot, InventoryBoundarySnapshot, ReportCoverageGap,
   ReportDatasetRecord, ReportEvidenceReference, ReportReleaseStanding,
 } from '@tonyai/shared-types';
 import { assessDataset, type CapturedFacts, type DatasetSelection } from './dataset-assessments';
 import { buildBoundarySnapshot, type BoundaryRows } from '../inventory-boundary/boundary-snapshot';
-import { cell, complete, SITE_1, SITE_2, source, SUB, SUB_B, without } from '../../test/boundary-fixtures';
+import { cell, complete, policy, SITE_1, SITE_2, source, SUB, SUB_B, without } from '../../test/boundary-fixtures';
 
 /**
  * A dataset's assessments (LP3-04 PR C; the acceptance table in docs/api/report-datasets.md, V10, V11):
@@ -71,7 +71,7 @@ function boundary(rows: BoundaryRows = complete(), decision: 'unconfirmed' | 'co
   return { ...buildBoundarySnapshot(rows), decision };
 }
 
-function assess(over: Partial<CapturedFacts> = {}) {
+function assess(over: Partial<CapturedFacts> = {}, schema: ReportDatasetSchemaVersion = REPORT_DATASET_SCHEMA_VERSION) {
   return assessDataset({
     boundary: boundary(),
     selection: {},
@@ -79,8 +79,10 @@ function assess(over: Partial<CapturedFacts> = {}) {
     evidence: [],
     releases: new Map([['rel-a', standing(release('rel-a'))]]),
     ...over,
-  }, REPORT_DATASET_SCHEMA_VERSION);
+  }, schema);
 }
+/** A retained dataset of schema 1 to 4 is assessed under the rules it was captured under. */
+const LEGACY_SCHEMA: ReportDatasetSchemaVersion = 4;
 
 const codes = (gaps: readonly ReportCoverageGap[]) => gaps.map((g) => g.code);
 const gapsOf = (gaps: readonly ReportCoverageGap[], code: ReportCoverageGap['code']) => gaps.filter((g) => g.code === code);
@@ -155,7 +157,7 @@ describe("assessDataset — the contract's acceptance examples", () => {
     const rows = complete();
     rows.cells = without(rows.cells, (c) => c.locationId === SITE_2);
     rows.sources = without(rows.sources, (s) => s.id === 'e-2');
-    const a = assess({ boundary: boundary(rows), records: [...site1Year(), ...gasYear()] });
+    const a = assess({ boundary: boundary(rows), records: [...site1Year(), ...gasYear()] }, LEGACY_SCHEMA);
     expect(gapsOf(a.coverage.gaps, 'applicability_undetermined')).toEqual([
       { code: 'applicability_undetermined', entity: { subsidiaryId: SUB, locationId: SITE_2 }, category: 'Electricity', sourceIds: [], obligationIds: [], recordIds: [] },
     ]);
@@ -454,10 +456,10 @@ describe('assessDataset — selections', () => {
     const rows = complete();
     rows.cells = without(rows.cells, (c) => c.subsidiaryId === SUB_B && c.category === 'Fuel');
     const selection: DatasetSelection = { subsidiaryId: SUB };
-    const a = assess({ boundary: boundary(rows), selection, records: fullYear() });
+    const a = assess({ boundary: boundary(rows), selection, records: fullYear() }, LEGACY_SCHEMA);
     expect(a.coverage.gaps).toEqual([]);
     expect(a.scopes[0].coverage).toBe('covered');
-    const whole = assess({ boundary: boundary(rows), records: fullYear() });
+    const whole = assess({ boundary: boundary(rows), records: fullYear() }, LEGACY_SCHEMA);
     expect(codes(whole.coverage.gaps)).toEqual(['applicability_undetermined']);
   });
 
@@ -466,14 +468,14 @@ describe('assessDataset — selections', () => {
     // A Natural Gas cell missing (Scope 1) beside an Electricity site cell missing (Scope 2).
     rows.cells = without(rows.cells, (c) => (c.subsidiaryId === SUB && c.category === 'Natural Gas') || c.locationId === SITE_2);
     rows.sources = without(rows.sources, (x) => x.id === 'g-1' || x.id === 'e-2');
-    const whole = assess({ boundary: boundary(rows, 'unconfirmed'), records: site1Year() });
+    const whole = assess({ boundary: boundary(rows, 'unconfirmed'), records: site1Year() }, LEGACY_SCHEMA);
     expect(gapsOf(whole.coverage.gaps, 'applicability_undetermined').map((g) => g.category).sort()).toEqual(['Electricity', 'Natural Gas']);
     for (const selection of [{ scope: 2 as const }, { category: 'Electricity' as const }]) {
-      const a = assess({ boundary: boundary(rows, 'unconfirmed'), selection, records: site1Year() });
+      const a = assess({ boundary: boundary(rows, 'unconfirmed'), selection, records: site1Year() }, LEGACY_SCHEMA);
       expect(codes(a.coverage.gaps).sort(), JSON.stringify(selection)).toEqual(['applicability_undetermined', 'boundary_unconfirmed']);
       expect(gapsOf(a.coverage.gaps, 'applicability_undetermined')[0].category).toBe('Electricity');
     }
-    const gas = assess({ boundary: boundary(rows, 'unconfirmed'), selection: { category: 'Natural Gas' }, records: [] });
+    const gas = assess({ boundary: boundary(rows, 'unconfirmed'), selection: { category: 'Natural Gas' }, records: [] }, LEGACY_SCHEMA);
     expect(gapsOf(gas.coverage.gaps, 'applicability_undetermined').map((g) => g.category)).toEqual(['Natural Gas']);
   });
 
@@ -512,5 +514,63 @@ describe('assessDataset — determinism', () => {
     const records = [record('c', { periodValue: 'March', calculation: priced(1) }), record('b', { periodValue: 'February', calculation: priced(1) }), record('a', { calculation: priced(1e16) })];
     expect(assess({ records }).scopes[1].tCo2e).toBe(1e16);
     expect(assess({ records: [...records].reverse() }).scopes[1].tCo2e).toBe(1e16);
+  });
+});
+
+describe('schema 5: a ticked category covers its company (Phase 3, Bug Report v5 item 17; design D10)', () => {
+  /** SUB declared by ticks alone: Mobile Combustion and Electricity, no source. */
+  function ticked(): BoundaryRows {
+    const rows = complete();
+    return {
+      ...rows,
+      subsidiaries: rows.subsidiaries.filter((x) => x.subsidiaryId === SUB),
+      policies: [policy('Mobile Combustion', 'company', 'monthly'), policy('Electricity', 'company', 'monthly')],
+      cells: [cell(null, 'Mobile Combustion'), cell(null, 'Electricity')],
+      sources: [],
+    };
+  }
+  const mobile = (id: string, over: Partial<ReportDatasetRecord> = {}) =>
+    record(id, { category: 'Mobile Combustion', scope: 1, activityType: 'diesel', ...over });
+
+  it("a location's record is counted inside the boundary, at any activity type", () => {
+    const a = assess({ boundary: boundary(ticked()), records: [mobile('m-1'), mobile('m-2', { locationId: SITE_2, activityType: 'petrol', periodValue: 'March' })] });
+    expect(a.scopes[0].countedRecordIds).toEqual(['m-1', 'm-2']);
+    expect(a.scopes[0].tCo2e).toBe(2);
+    expect(gapsOf(a.coverage.gaps, 'unmapped_record')).toEqual([]);
+  });
+
+  it('a company-level record is counted too', () => {
+    const a = assess({ boundary: boundary(ticked()), records: [mobile('m-1', { locationId: null })] });
+    expect(a.scopes[0].countedRecordIds).toEqual(['m-1']);
+  });
+
+  it('a ticked category with no record is declared, no data — a missing_record gap at the company, never a zero', () => {
+    const a = assess({ boundary: boundary(ticked()), records: [mobile('m-1')] });
+    expect(gapsOf(a.coverage.gaps, 'missing_record')).toEqual([
+      { code: 'missing_record', entity: { subsidiaryId: SUB, locationId: null }, category: 'Electricity', sourceIds: [], obligationIds: [], recordIds: [] },
+    ]);
+    expect(a.scopes[1]).toMatchObject({ coverage: 'partial', tCo2e: null, countedRecordIds: [] });
+    // The ticked boundary itself owes nothing: no applicability or attribution gap.
+    expect(codes(a.coverage.gaps)).toEqual(['missing_record']);
+  });
+
+  it('an unticked category of a declared company is outside the boundary: its record is unmapped, never counted', () => {
+    const a = assess({ boundary: boundary(ticked()), records: [mobile('m-1'), record('w-1', { category: 'Refrigerants', scope: 1 })] });
+    expect(gapsOf(a.coverage.gaps, 'unmapped_record').map((g) => g.recordIds[0])).toEqual(['w-1']);
+    expect(a.scopes[0].countedRecordIds).toEqual(['m-1']);
+  });
+
+  it('a record a named source excludes stays out, ticked company or not', () => {
+    const rows = ticked();
+    rows.sources = [source({ id: 'x-1', category: 'Mobile Combustion', activityType: 'diesel', applicability: 'excluded', reason: 'Sold', reportingPeriod: null })];
+    const a = assess({ boundary: boundary(rows), records: [mobile('m-1', { locationId: null })] });
+    expect(a.scopes[0].countedRecordIds).toEqual([]);
+    expect(gapsOf(a.coverage.gaps, 'unmapped_record').map((g) => g.recordIds[0])).toEqual(['m-1']);
+  });
+
+  it('a dataset of schema 4 reads the same ticks under its own rules: the sourceless cells are gaps', () => {
+    const a = assess({ boundary: boundary(ticked()), records: [mobile('m-1')] }, LEGACY_SCHEMA);
+    expect(gapsOf(a.coverage.gaps, 'attribution_conflict').map((g) => g.category)).toEqual(['Electricity', 'Mobile Combustion']);
+    expect(a.scopes[0].countedRecordIds).toEqual([]);
   });
 });

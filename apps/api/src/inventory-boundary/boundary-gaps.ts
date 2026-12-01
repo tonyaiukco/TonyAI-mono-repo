@@ -27,9 +27,17 @@ import {
  * `categories` is what the boundary must decide: today's list, or the older one
  * a retained dataset was captured under.
  */
+/**
+ * Which rules: `declaration` (Phase 3, design D10 — every live use, and a
+ * dataset of schema 5 on) or `legacy` (a retained dataset of schema 1 to 4,
+ * recomputed exactly as it was captured).
+ */
+export type BoundaryGapRules = 'declaration' | 'legacy';
+
 export function boundaryGaps(
   boundary: InventoryBoundarySnapshot,
   categories: readonly Category[] = INVENTORY_CATEGORIES,
+  rules: BoundaryGapRules = 'declaration',
 ): InventoryBoundaryGap[] {
   const gaps: InventoryBoundaryGap[] = [];
   const add = (
@@ -66,23 +74,30 @@ export function boundaryGaps(
       : locationId !== null && (sitesOf.get(subsidiaryId) ?? []).includes(locationId);
   };
 
-  // applicability_undetermined: a missing policy, a `sites` policy with no
-  // site (both at the company entity), and a selected entity's missing or
-  // undetermined cell.
-  for (const subsidiaryId of boundary.subsidiaryIds) {
-    const company = { subsidiaryId, locationId: null };
-    for (const category of categories) {
-      const policy = policies.get(`${subsidiaryId}/${category}`);
-      if (policy === undefined) {
-        add('applicability_undetermined', company, category);
-        continue;
-      }
-      const entities = policy.level === 'company' ? [null] : (sitesOf.get(subsidiaryId) ?? []);
-      if (entities.length === 0) add('applicability_undetermined', company, category);
-      for (const locationId of entities) {
-        const decision = cells.get(cellKey(subsidiaryId, locationId, category))?.applicability;
-        if (decision === undefined || decision === 'undetermined') {
-          add('applicability_undetermined', { subsidiaryId, locationId }, category);
+  // Phase 3 (Bug Report v5 item 17; design D10), the `declaration` rules: a
+  // boundary declared by ticks alone is complete — a declared company's
+  // category with no policy or cell is outside the boundary, not
+  // undetermined. The `legacy` rules, which a retained dataset of schema 1 to
+  // 4 was assessed under, owed a decision per category and cell.
+  if (rules === 'legacy') {
+    // applicability_undetermined: a missing policy, a `sites` policy with no
+    // site (both at the company entity), and a selected entity's missing or
+    // undetermined cell.
+    for (const subsidiaryId of boundary.subsidiaryIds) {
+      const company = { subsidiaryId, locationId: null };
+      for (const category of categories) {
+        const policy = policies.get(`${subsidiaryId}/${category}`);
+        if (policy === undefined) {
+          add('applicability_undetermined', company, category);
+          continue;
+        }
+        const entities = policy.level === 'company' ? [null] : (sitesOf.get(subsidiaryId) ?? []);
+        if (entities.length === 0) add('applicability_undetermined', company, category);
+        for (const locationId of entities) {
+          const decision = cells.get(cellKey(subsidiaryId, locationId, category))?.applicability;
+          if (decision === undefined || decision === 'undetermined') {
+            add('applicability_undetermined', { subsidiaryId, locationId }, category);
+          }
         }
       }
     }
@@ -106,12 +121,14 @@ export function boundaryGaps(
     }
   }
 
-  // An included cell holds every included mapped source at its entity and
+  // A site's included cell holds every included mapped source at its site and
   // category (the snapshot derives them): with none it would read as a
-  // covered zero. At any entity — an unselected one's included cell is no
-  // less empty (Decision 2A, the contract's literal reading).
+  // covered zero. A COMPANY-level included cell with no named source is a
+  // declaration by tick (D10): it covers every record of its company and
+  // category, and with none the dataset reads it "declared, no data", never
+  // a zero — so it is no gap.
   for (const c of boundary.applicability) {
-    if (c.applicability === 'included' && c.sourceIds.length === 0) {
+    if (c.applicability === 'included' && c.sourceIds.length === 0 && (rules === 'legacy' || c.locationId !== null)) {
       add('attribution_conflict', { subsidiaryId: c.subsidiaryId, locationId: c.locationId }, c.category);
     }
   }

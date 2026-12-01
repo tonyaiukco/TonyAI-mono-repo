@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import enReview from '../apps/web/messages/en/review.json';
 import {
+  ADMIN2_EMAIL,
   login,
   switchUser,
   bearer,
@@ -27,8 +28,8 @@ import {
  * rather than mocks: only a record's approver (`recordApprover`, INC-2.6 §1.1)
  * takes it into review, sends it back or approves it — the company's
  * super_admin for a standard user's record, the masterkey for a super_admin's
- * record (and for a company with no super_admin), and a masterkey alone for
- * its own record, as a self-approval. Nobody but a masterkey decides a record
+ * record (and for a company with no super_admin), and any masterkey for a
+ * masterkey's record, the author's own approval being a self-approval. Nobody but a masterkey decides a record
  * they created (D01), and an auditor decides nothing. Unit tests could not
  * have caught a guard wired to the wrong role set.
  *
@@ -600,7 +601,7 @@ test('a super admin opening their own submitted record leaves it submitted, with
   }
 });
 
-test('a masterkey opening their own submitted record takes it into review, told that approving it is a self-approval', async ({ page, request }) => {
+test('a masterkey opening their own submitted record takes it into review, told that approving it is a self-approval; a second masterkey is not told so', async ({ page, request }) => {
   const admin = await getAccessToken(request, ADMIN_EMAIL);
   const id = await createCommittedRecord(request, admin, {
     subsidiaryId: SUB.trading,
@@ -612,7 +613,7 @@ test('a masterkey opening their own submitted record takes it into review, told 
   });
   try {
     const record = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(admin) })).json();
-    expect(record.approver).toBe('author');
+    expect(record.approver).toBe('masterkey');
 
     await login(page, ADMIN_EMAIL);
     await page.goto('/review');
@@ -624,6 +625,21 @@ test('a masterkey opening their own submitted record takes it into review, told 
     await expect(page.getByTestId('review-sheet-self-approval-note')).toHaveText(enReview.sheet.selfApprovalNote);
     await expect(page.getByTestId('review-sheet-own-record')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled();
+
+    // The second masterkey (Phase 3, item 04), in a browser of its own, finds it
+    // in their own queue and may decide it, with no self-approval note.
+    const second = await page.context().browser()!.newContext();
+    try {
+      const other = await second.newPage();
+      await login(other, ADMIN2_EMAIL);
+      await other.goto('/review');
+      await reviewRow(other, 'TonyAI Trading', 'Q3', 'Electricity').click();
+      await expect(other.getByTestId('review-sheet-status')).toContainText('under review');
+      await expect(other.getByTestId('review-sheet-self-approval-note')).toHaveCount(0);
+      await expect(other.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled();
+    } finally {
+      await second.close();
+    }
   } finally {
     await deleteRecordsAsService(request, [id]);
   }

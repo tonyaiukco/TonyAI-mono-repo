@@ -122,6 +122,8 @@ describe("the catalogues", () => {
       ...['sources.shell', 'sources.petrol_ofisi', 'fuels.lpg', 'litres', 'batches.line'].map((key) => `fuelFiles.${key}`),
       // A fuel spelled alike (inc29-evidence-assistant, the manual record's line).
       'evidenceAssistant.fuels.lpg',
+      // "Logo" is the word in both languages (Phase 3, Bug Report v5 item 08).
+      'subsidiaries.form.logo',
       ...['lpg', 'cng', 'lng', 'R-22', 'HFC-227ea', 'R-32', 'R-134a', 'R-404A', 'R-407C', 'R-407F',
         'R-410A', 'R-448A', 'R-449A', 'R-1234yf', 'R-123', 'FK-5-1-12'].map((key) => `dataEntry.activityTypes.${key}`),
       // A unit, a file kind, a format with no words (LP4-03 PR B).
@@ -417,7 +419,9 @@ describe("the dashboard and Emissions vocabularies (LP4-04 slice 2 PR B)", () =>
     for (const key of INTENSITY_METRIC_KEYS) expect(en.intensityMetrics[key], key).toBe(INTENSITY_METRIC_META[key].label);
     // The generated report prints shared-types' phrases; the screens print these.
     expect(en.common.entity.wholeCompany).toBe(WHOLE_COMPANY_ENTITY_LABEL);
-    expect(en.common.entity.unnamedSite).toBe(UNNAMED_SITE_ENTITY_LABEL);
+    // Phase 3 (design D8): the screens name a location "Location", the report
+    // keeps "Facility" until its renderer's next revision.
+    expect(en.common.entity.unnamedSite).toBe(UNNAMED_SITE_ENTITY_LABEL.replace('Facility', 'Location'));
   });
 
   it.each(SUPPORTED_LOCALES)("%s: a short matrix header and a label per category", (locale) => {

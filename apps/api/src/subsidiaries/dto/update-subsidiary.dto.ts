@@ -9,24 +9,19 @@ import {
   IsString,
   MaxLength,
   MinLength,
-  IsNumber,
   Matches,
-  Max,
-  Min,
   ValidateIf,
 } from 'class-validator';
 import {
   GEOGRAPHY_CODES,
-  SUBSIDIARY_STATUSES,
+  WRITABLE_SUBSIDIARY_STATUSES,
+  type WritableSubsidiaryStatus,
   SUBSIDIARY_TEXT_MAX_LENGTH,
   TRACKING_GRANULARITIES,
-  type SubsidiaryStatus,
   type TrackingGranularity,
-  CONTROL_KINDS,
   NACE_CODE_MAX_LENGTH,
   NACE_CODE_PATTERN,
   NODE_TYPES,
-  type ControlKind,
   type NodeType,
 } from '@tonyai/shared-types';
 import { blankToNull } from '../../common/blank-to-null';
@@ -104,9 +99,10 @@ export class UpdateSubsidiaryDto {
   @MaxLength(40)
   contactPhone?: string | null;
 
+  /** `active` or `inactive`; `pending` is refused (Phase 3, item 08). */
   @IsOptional()
-  @IsIn(SUBSIDIARY_STATUSES as readonly string[])
-  reportingStatus?: SubsidiaryStatus;
+  @IsIn(WRITABLE_SUBSIDIARY_STATUSES as readonly string[])
+  reportingStatus?: WritableSubsidiaryStatus;
 
   /** Only the three GHG Protocol scopes exist. Unbounded integers were accepted
    *  and stored (`[99]` returned 200), which the Edit dialog now makes a
@@ -149,19 +145,13 @@ export class UpdateSubsidiaryDto {
   @IsIn(NODE_TYPES as readonly string[])
   nodeType?: NodeType;
 
-  /** `associate` only on a `company` or `child_company`, by a masterkey.
-   *  Absent leaves it; `null` is refused here (a NOT NULL column — it reached
-   *  the database as a 500; QA review, WP7). */
+  /** `controlled` only: a masterkey may correct a stored associate, and no
+   *  write makes one (Phase 3, item 08). Absent leaves it; `null` is refused
+   *  (a NOT NULL column — it reached the database as a 500; QA review, WP7).
+   *  A share percent is no longer accepted (`forbidNonWhitelisted`). */
   @ValidateIf((_, value) => value !== undefined)
-  @IsIn(CONTROL_KINDS as readonly string[])
-  control?: ControlKind;
-
-  /** 0–100, two decimals at most; inert (no rule or figure reads it). */
-  @IsOptional()
-  @IsNumber({ allowNaN: false, allowInfinity: false, maxDecimalPlaces: 2 })
-  @Min(0)
-  @Max(100)
-  sharePercent?: number | null;
+  @IsIn(['controlled'])
+  control?: 'controlled';
 
   @IsOptional()
   @Transform(blankToNull)

@@ -8,6 +8,7 @@ import {
   ghgBasis,
   holdsRecords,
   LOCATION_TYPES,
+  OFFERED_LOCATION_TYPES,
   mayBeAssociate,
   NODE_TYPES,
   rollUp,
@@ -28,11 +29,19 @@ describe('the tree vocabularies (INC-2.6 §2, §3)', () => {
     expect([...CONSOLIDATION_APPROACHES]).toEqual(['operational_control', 'financial_control']);
     expect([...UPCOMING_CONSOLIDATION_APPROACHES]).toEqual(['equity_share']);
   });
-  it('lists the ten facility types', () => {
+  it('reads twelve facility types and offers ten for a new facility (Phase 3, item 09)', () => {
     expect([...LOCATION_TYPES]).toEqual([
       'warehouse', 'office', 'factory', 'plant', 'refinery', 'retail_shop', 'mall', 'building', 'apartment',
-      'rms_station',
+      'rms_station', 'station', 'other',
     ]);
+    expect([...OFFERED_LOCATION_TYPES]).toEqual([
+      'office', 'retail_shop', 'plant', 'factory', 'warehouse', 'refinery', 'mall', 'building', 'station', 'other',
+    ]);
+    // The two earlier types stay readable and are no longer offered.
+    for (const retired of ['apartment', 'rms_station'] as const) {
+      expect(LOCATION_TYPES).toContain(retired);
+      expect(OFFERED_LOCATION_TYPES as readonly string[]).not.toContain(retired);
+    }
   });
 });
 

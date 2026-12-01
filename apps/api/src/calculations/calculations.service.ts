@@ -6,6 +6,8 @@ import {
   type CoverageRefusalCode } from './errors';
 import type { EmissionFactor, FactorRelease, UnitConversion } from '@tonyai/db';
 import {
+  CATEGORIES,
+  isCategory,
   CALCULATION_GAS,
   CATEGORY_SCOPE_MAP,
   CATEGORY_UNITS,
@@ -216,8 +218,8 @@ export class CalculationsService {
       // The method filter runs before `distinct`, so a release's market row
       // can neither stand in for, nor hide, its location row.
       where: { gas: CALCULATION_GAS, ...pricedMethodFilter(), release: { ...SEALED, status: { in: [...statuses] } } },
-      select: { geographyCode: true, reportingYear: true, release: { select: { status: true } } },
-      distinct: ['geographyCode', 'reportingYear', 'releaseId'],
+      select: { geographyCode: true, reportingYear: true, category: true, release: { select: { status: true } } },
+      distinct: ['geographyCode', 'reportingYear', 'releaseId', 'category'],
     });
     const byPair = new Map<string, FactorCoverageEntry>();
     for (const row of rows) {
@@ -227,12 +229,18 @@ export class CalculationsService {
       if (!statuses.includes(row.release.status as LiveFactorStatus)) continue;
       const status = row.release.status as LiveFactorStatus;
       const key = `${row.geographyCode}:${row.reportingYear}`;
-      const entry = byPair.get(key) ?? { geographyCode: row.geographyCode, reportingYear: row.reportingYear, statuses: [] };
+      const entry = byPair.get(key) ?? { geographyCode: row.geographyCode, reportingYear: row.reportingYear, statuses: [], categories: [] };
       if (!entry.statuses.includes(status)) entry.statuses.push(status);
+      // Only an inventory category is offered: a factor row of any other key
+      // prices nothing the boundary table could tick.
+      if (isCategory(row.category) && !entry.categories.includes(row.category)) entry.categories.push(row.category);
       byPair.set(key, entry);
     }
     const entries = [...byPair.values()];
-    for (const entry of entries) entry.statuses.sort((a, b) => FACTOR_STATUS_RANK[b] - FACTOR_STATUS_RANK[a]);
+    for (const entry of entries) {
+      entry.statuses.sort((a, b) => FACTOR_STATUS_RANK[b] - FACTOR_STATUS_RANK[a]);
+      entry.categories.sort((a, b) => CATEGORIES.indexOf(a) - CATEGORIES.indexOf(b));
+    }
     entries.sort((a, b) => a.geographyCode.localeCompare(b.geographyCode, 'en') || a.reportingYear - b.reportingYear);
     return { entries };
   }

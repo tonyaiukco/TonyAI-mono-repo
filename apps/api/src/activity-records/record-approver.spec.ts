@@ -179,7 +179,7 @@ describe('ACTIVE_SUPER_ADMIN_PROFILE / companiesWithActiveSuperAdmin — "an act
 });
 
 describe('approversFor — who decides each record of a page', () => {
-  it('states super_admin, masterkey (fallback), masterkey (a super_admin\'s) and author, and null off the pending statuses', async () => {
+  it('states super_admin, masterkey (fallback), masterkey (a super_admin\'s), masterkey (a masterkey\'s), and null off the pending statuses', async () => {
     const db = dbOf(org());
     const map = await approversFor(asTx(db), [
       pending('std-a', STD, 'sub-a'),
@@ -196,7 +196,7 @@ describe('approversFor — who decides each record of a page', () => {
       'std-a': 'super_admin',
       'std-c': 'masterkey',
       'sa-a': 'masterkey',
-      mk: 'author',
+      mk: 'masterkey',
       draft: null,
       approved: null,
       rejected: null,
@@ -288,7 +288,7 @@ describe('assertRecordApprover — the decision\'s own re-read and its refusals,
 
   it.each(KINDS)('lets a masterkey %s their own record (ruling R1)', async (kind) => {
     const db = dbOf(org());
-    await expect(assertRecordApprover(asTx(db), mk(), { createdBy: MK, subsidiaryId: 'sub-a' }, kind)).resolves.toBe('author');
+    await expect(assertRecordApprover(asTx(db), mk(), { createdBy: MK, subsidiaryId: 'sub-a' }, kind)).resolves.toBe('masterkey');
   });
 
   it.each(KINDS)('refuses a masterkey who would %s a standard user\'s record in a staffed company: not_record_approver naming super_admin', async (kind) => {
@@ -300,11 +300,18 @@ describe('assertRecordApprover — the decision\'s own re-read and its refusals,
     expect(refusal.getResponse()).toMatchObject({ params: { approver: 'super_admin' } });
   });
 
-  it.each(KINDS)('refuses a second masterkey who would %s another masterkey\'s record: naming its author', async (kind) => {
+  it.each(KINDS)('lets a second masterkey %s another masterkey\'s record (Phase 3, item 04)', async (kind) => {
     const db = dbOf(org());
-    const refusal = await assertRecordApprover(asTx(db), mk({ id: MK2 }), { createdBy: MK, subsidiaryId: 'sub-a' }, kind).catch((e) => e);
+    await expect(
+      assertRecordApprover(asTx(db), mk({ id: MK2 }), { createdBy: MK, subsidiaryId: 'sub-a' }, kind),
+    ).resolves.toBe('masterkey');
+  });
+
+  it.each(KINDS)('refuses a super_admin of the company who would %s a masterkey\'s record: naming masterkey', async (kind) => {
+    const db = dbOf(org());
+    const refusal = await assertRecordApprover(asTx(db), sa(), { createdBy: MK, subsidiaryId: 'sub-a' }, kind).catch((e) => e);
     expect(refusal).toBeInstanceOf(NotRecordApproverError);
-    expect(refusal.getResponse()).toMatchObject({ params: { approver: 'author' } });
+    expect(refusal.getResponse()).toMatchObject({ params: { approver: 'masterkey' } });
   });
 
   it.each(KINDS)('refuses a super_admin who would %s a colleague super_admin\'s record: naming masterkey', async (kind) => {
@@ -335,7 +342,7 @@ describe('assertRecordApprover — the decision\'s own re-read and its refusals,
     const db = dbOf(org([{ id: 'u-up', role: 'masterkey' }]));
     await expect(
       assertRecordApprover(asTx(db), mk({ id: 'u-up' }), { createdBy: 'u-up', subsidiaryId: 'sub-a' }, 'approve'),
-    ).resolves.toBe('author');
+    ).resolves.toBe('masterkey');
   });
 
   describe('it re-reads the decider, so a change since authentication cannot be used', () => {
@@ -365,7 +372,7 @@ describe('assertRecordApprover — the decision\'s own re-read and its refusals,
       const db = dbOf(org([{ id: 'u-promoted', role: 'masterkey' }]));
       await expect(
         assertRecordApprover(asTx(db), sa({ id: 'u-promoted' }), { createdBy: 'u-promoted', subsidiaryId: 'sub-a' }, 'approve'),
-      ).resolves.toBe('author');
+      ).resolves.toBe('masterkey');
     });
 
     it('deciderFor answers the decider with the role re-read in the transaction, which the audit row then names (owner\'s review)', async () => {
@@ -491,10 +498,17 @@ describe('awaitingDecisionWhere — the review queue\'s default view as a filter
     expect(listed(where!)).toEqual(['std-a', 'aud-a']);
   });
 
-  it('a masterkey\'s default queue: a super_admin\'s, its own, and a standard user\'s in an unstaffed company — not a staffed company\'s, nor another masterkey\'s', async () => {
+  it('a masterkey\'s default queue: a super_admin\'s, its own, another masterkey\'s, and a standard user\'s in an unstaffed company — not a staffed company\'s', async () => {
     const db = dbOf(org());
     const where = await awaitingDecisionWhere(asTx(db), mk());
-    expect(listed(where!)).toEqual(['own-sa', 'sa2-a', 'own-mk', 'std-c', 'gone-c']);
+    expect(listed(where!)).toEqual(['own-sa', 'sa2-a', 'own-mk', 'std-c', 'mk2', 'gone-c']);
+  });
+
+  it('the second masterkey\'s queue lists the same records as the first\'s (Phase 3, item 04)', async () => {
+    const db = dbOf(org());
+    const first = listed((await awaitingDecisionWhere(asTx(db), mk()))!);
+    const second = listed((await awaitingDecisionWhere(asTx(db), mk({ id: MK2 })))!);
+    expect(second).toEqual(first);
   });
 
   it('agrees with approversFor on every pending row, for both deciders', async () => {
@@ -504,7 +518,7 @@ describe('awaitingDecisionWhere — the review queue\'s default view as a filter
     const saWhere = (await awaitingDecisionWhere(asTx(db), sa()))!;
     for (const r of rows.filter((x) => x.status === 'submitted' || x.status === 'under_review')) {
       const approver = approvers.get(r.id);
-      const mkDecides = approver === 'masterkey' ? r.createdBy !== MK : approver === 'author' && r.createdBy === MK;
+      const mkDecides = approver === 'masterkey';
       const saDecides = approver === 'super_admin' && r.createdBy !== SA && r.subsidiaryId === 'sub-a';
       expect(matches(r, mkWhere), `masterkey on ${r.id}`).toBe(mkDecides);
       expect(matches(r, saWhere), `super_admin on ${r.id}`).toBe(saDecides);

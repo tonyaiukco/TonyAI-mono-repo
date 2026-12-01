@@ -12,9 +12,9 @@ import {
   BoundariesStep,
   CentralReporterStep,
   CompaniesStep,
-  HoldingStep,
+  OrganisationStep,
   SectorGroupsStep,
-  SuperAdminsStep,
+  UsersStep,
   type StepProps,
 } from "@/components/onboarding/steps";
 import { api } from "@/lib/api";
@@ -39,7 +39,9 @@ export default function OnboardingPage() {
   const showError = useErrorToast();
   const user = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
-  const [step, setStep] = useState<OnboardingStep>("holding");
+  const [step, setStep] = useState<OnboardingStep>("organisation");
+  // Step 1's answer, held for step 3 only: never stored (design D4).
+  const [affiliated, setAffiliated] = useState<"yes" | "no" | null>(null);
   const [passed, setPassed] = useState<Set<OnboardingStep>>(new Set());
   const [nodes, setNodes] = useState<SubsidiaryDTO[] | null>(null);
   const [finishing, setFinishing] = useState(false);
@@ -95,7 +97,7 @@ export default function OnboardingPage() {
     </div>
   );
 
-  const props: StepProps | null = nodes ? { nodes, reload, onNext: advance, footer } : null;
+  const props: StepProps | null = nodes ? { nodes, reload, onNext: advance, footer, affiliated, setAffiliated } : null;
   return (
     <div className="min-h-screen bg-background">
       <header className="flex items-center justify-between border-b px-8 py-4">
@@ -124,18 +126,18 @@ export default function OnboardingPage() {
             <CardTitle data-testid="onboarding-step-title">{t(`steps.${step}`)}</CardTitle>
           </CardHeader>
           <CardContent>
-            {!props || !maySeeStep(step, passed) ? null : step === "holding" ? (
-              <HoldingStep {...props} />
-            ) : step === "approach" ? (
-              <ApproachStep {...props} />
+            {!props || !maySeeStep(step, passed) ? null : step === "organisation" ? (
+              <OrganisationStep {...props} />
             ) : step === "sectorGroups" ? (
               <SectorGroupsStep {...props} />
             ) : step === "companies" ? (
               <CompaniesStep {...props} />
             ) : step === "boundaries" ? (
               <BoundariesStep {...props} />
-            ) : step === "superAdmins" ? (
-              <SuperAdminsStep {...props} />
+            ) : step === "approach" ? (
+              <ApproachStep {...props} />
+            ) : step === "users" ? (
+              <UsersStep {...props} />
             ) : step === "centralReporter" ? (
               <CentralReporterStep {...props} />
             ) : (

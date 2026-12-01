@@ -33,9 +33,10 @@ describe("which action each status and role is offered", () => {
     expect(batchActions(pending, MASTERKEY).decide).toBe(false);
     expect(batchActions(pending, AUDITOR).decide).toBe(false);
     expect(batchActions(batch({ status: "under_review", approver: "masterkey" }), MASTERKEY).decide).toBe(true);
-    // A masterkey's own batch: decided by its author (a self-approval).
-    const own = batch({ status: "submitted", createdBy: MASTERKEY.id, approver: "author" });
+    // A masterkey's own batch: decided by any masterkey, its author included (Phase 3, item 04).
+    const own = batch({ status: "submitted", createdBy: MASTERKEY.id, approver: "masterkey" });
     expect(batchActions(own, MASTERKEY).decide).toBe(true);
+    expect(batchActions(batch({ status: "submitted", createdBy: "other-masterkey", approver: "masterkey" }), MASTERKEY).decide).toBe(true);
     expect(batchActions(batch({ status: "approved", approver: null }), SUPER).decide).toBe(false);
   });
 

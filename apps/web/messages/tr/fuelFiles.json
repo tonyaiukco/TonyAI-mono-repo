@@ -206,8 +206,7 @@
     "returned": "Paket oluşturana iade edildi.",
     "approver": {
       "super_admin": "Şirketinin bir süper yöneticisi",
-      "masterkey": "Bir masterkey",
-      "author": "Oluşturanı (bir masterkey)"
+      "masterkey": "Bir masterkey"
     },
     "loadMore": "Daha fazla yükle",
     "shownOf": "{total} paketin {shown} tanesi gösteriliyor",
