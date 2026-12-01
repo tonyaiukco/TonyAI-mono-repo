@@ -330,7 +330,12 @@ test('the audit page opens a record event in its timeline, marked; a deleted dra
     const gone = await draft('Q4', 900);
     expect((await request.delete(`${API_BASE}/activity-records/${gone}`, { headers: bearer(entry) })).ok()).toBe(true);
     await page.reload();
-    await page.locator('table tbody tr').first().click();
+    // The loading placeholders are rows too. Open the newest row once it
+    // contains the deletion, just as we waited for the edit above.
+    const deletedRecord = newest
+      .filter({ has: page.getByRole('cell', { name: 'delete', exact: true }) })
+      .filter({ has: page.getByRole('cell', { name: 'activity record', exact: true }) });
+    await deletedRecord.click();
     const sheet = page.getByRole('dialog');
     await expect(sheet).toContainText(gone);
     await expect(page.getByTestId('record-trail')).toHaveCount(0);
@@ -346,7 +351,7 @@ test('the audit page opens a record event in its timeline, marked; a deleted dra
       return route.fallback();
     });
     const answered = page.waitForResponse((r) => r.url().endsWith(`/activity-records/${gone}/audit-trail`));
-    await page.locator('table tbody tr').first().click();
+    await deletedRecord.click();
     await expect(page.getByTestId('record-trail-loading')).toBeVisible();
     await page.getByTestId('record-trail-stored').click();
     await expect(sheet).toContainText(gone);
