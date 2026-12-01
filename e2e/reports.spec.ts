@@ -26,7 +26,7 @@ test('reports: live preview + PDF/Excel/CSV downloads', async ({ page }) => {
   // Live preview: branded header, a real status badge (exact status depends on
   // what other serial tests have committed this run) and committed totals.
   await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible();
-  await expect(page.getByText('TonyAI Holding')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'TonyAI Holding', exact: true, level: 2 })).toBeVisible();
   await expect(
     page.getByText(/^(All records approved|Draft — pending review|Contains incomplete data)$/).first(),
   ).toBeVisible();
