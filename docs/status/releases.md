@@ -4,6 +4,7 @@ One line per release that reached a hosted environment, newest first: the date o
 
 | Date | Env | Revision | Pull request | Retest / read-back |
 |---|---|---|---|---|
+| 2026-12-01 | QA | `ci119-3` | #383 | QA deploy run 46731023348 green on attempt 3: attempt 1 applied the one migration (`20261201200000_phase3_follow_ups_runtime_columns`) and passed the owner privilege check, then failed on a transient Azure call at the rollout and rolled back (`ci119-1-rb`); attempt 2 stopped on a transient migrate failure with nothing pending; read-only read-back: no disabled person holds a central reporter grant (0 people, 0 rows) |
 | 2026-12-01 | QA | `ci117-1` | #381 | QA deploy run 46685548747 green: five migrations applied, owner privilege check passed, the actual-image smoke picked a membership; the owner widened `import-sources` (32 MiB, `.xls`) before the migrate step; a read-only read-back before it found no company rows of organisation-wide roles, no central reporter records and no fuel batches; QA's T1–T9 round with the real files started |
 | 2026-12-01 | QA | `ci116-1` | #379, #380 | QA deploy run 46567505671 green (#380's bucket check), carrying #379, whose own run 46557976000 failed at the rollout and rolled back; no retest recorded |
 | 2026-11-30 | QA | `ci114-3` | #378 | QA deploy run 46491743603 green on attempt 3: attempt 1 stopped on a transient migrate failure with nothing pending; attempt 2 failed on a transient Azure read in the drain and was rolled back (`ci114-2-rb`) |
