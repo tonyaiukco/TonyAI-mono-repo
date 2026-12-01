@@ -37,6 +37,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import type { RequestUser } from '../auth/auth.types';
 import { recordScopeWhere } from '../activity-records/record-scope';
 import { AuditService } from '../audit/audit.service';
+import { COMPANY_LOGOS_BUCKET } from '../storage/buckets';
+import { StorageIntentsService, type ObjectRef } from '../storage/storage-intents.service';
 import { LocationsService, TrustedParent } from '../locations/locations.service';
 import { EDITABLE_STATUSES } from '../activity-records/activity-records.service';
 import { CreateSubsidiaryDto } from './dto/create-subsidiary.dto';
@@ -118,6 +120,7 @@ export class SubsidiariesService {
     private readonly locations: LocationsService,
     private readonly accessAdmin: AccessAdminService,
     private readonly calculations: CalculationsService,
+    private readonly intents: StorageIntentsService,
   ) {}
 
   /**
@@ -902,7 +905,7 @@ export class SubsidiariesService {
       message:
         `This subsidiary still holds ${blockers.join(', ')}. Deleting it would ` +
         'destroy them without an audit entry for each. Remove them first ' +
-        '(move or delete each child company, delete each facility, ' +
+        '(move or delete each child company, delete each location, ' +
         'reopen any closed period rather than deleting its lock' +
         (c.locationsHoldingForeignRecords > 0
           ? '; a facility holding another subsidiary\'s record cannot be swept up, because that figure was calculated with its geography — the record has to move or go first'
@@ -938,7 +941,7 @@ export class SubsidiariesService {
     // Delete + audit in one transaction: the row is gone afterwards, so a
     // failed audit insert would leave a deletion with no trail at all.
     // Stated, not inherited — the same argument the create path makes.
-    await this.prisma.$transaction(async (tx) => {
+    const retired = await this.prisma.$transaction(async (tx) => {
       // The organisation's administrative lock first — a grant change holds
       // it while it reads and removes grants — so the grants this delete
       // removes are not also removed, and audited, by a concurrent access
@@ -969,6 +972,20 @@ export class SubsidiariesService {
       // the start.
       const grants = await tx.$queryRaw<{ userId: string; kind: string; categories: string[] }[]>`
         DELETE FROM user_subsidiary_access WHERE subsidiary_id = ${id}::uuid RETURNING user_id::text AS "userId", kind, categories`;
+      // Its logo goes too, as a removal of the logo does (Phase 3, item 08):
+      // the row and its audit row here, and the object's delete intent in the
+      // same transaction — the key's cascade would leave the object orphaned
+      // in Storage (review P2).
+      const logo = await tx.subsidiaryLogo.findUnique({ where: { subsidiaryId: id } });
+      const refs: ObjectRef[] = logo ? [{ bucket: COMPANY_LOGOS_BUCKET, path: logo.storagePath }] : [];
+      if (logo) {
+        await tx.subsidiaryLogo.delete({ where: { subsidiaryId: id } });
+        await this.audit.record(user, {
+          action: 'delete', entity: 'subsidiary_logo', entityId: id,
+          diff: { before: { fileName: logo.fileName, mimeType: logo.mimeType, sizeBytes: logo.sizeBytes, sha256: logo.sha256 }, after: null, reason: 'company deleted' },
+        }, tx);
+        await this.intents.enqueueDeletes(tx, refs, { reason: 'logo.company_deleted', organisationId: user.organisationId, subsidiaryId: id });
+      }
       // The audit's `before` is the row the delete removed — not the read
       // before the transaction, which a move or rename may have overtaken.
       const deleted = await tx.subsidiary.delete({ where: { id } });
@@ -985,7 +1002,10 @@ export class SubsidiariesService {
           : { subsidiaryId: id, reason: 'company deleted' };
         await this.audit.record(user, { action: 'delete', entity: 'subsidiary_access', entityId: userId, diff }, tx);
       }
+      return refs;
     }, { timeout: 15_000 });
+    // After the commit: a failure here is retried by the sweeper.
+    if (retired.length) await this.intents.runNow(retired);
     return { id, deleted: true };
   }
 

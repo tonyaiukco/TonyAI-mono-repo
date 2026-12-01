@@ -41,7 +41,7 @@ test('the register opens the panel, and the panel edits — including a declined
 
   await login(page, ADMIN_EMAIL);
   await page.goto('/subsidiaries');
-  await page.locator('tr', { hasText: name }).getByRole('button', { name: 'Open subsidiary' }).click();
+  await page.getByTestId(`register-row-${sub.id}`).getByRole('button', { name: `Open ${name}` }).click();
   await expect(page).toHaveURL(new RegExp(`/subsidiaries/${sub.id}$`));
 
   // The panel opens populated, not blank — otherwise "edit" silently means
@@ -91,12 +91,13 @@ test('the register opens the panel, and the panel edits — including a declined
   expect(saved.geographyCode).toBe('UK');
 
   // …and the register reflects it. Both of these came across from
-  // `smoke.spec.ts`: an edit must not be an insert, and the register's
-  // geography column must move with the save — nothing else asserts either.
+  // `smoke.spec.ts`: an edit must not be an insert, and the saved geography
+  // must move with the save — nothing else asserts either.
   const before = await (await request.get(`${API_BASE}/subsidiaries`, { headers: bearer(token) })).json();
   await page.goto('/subsidiaries');
-  await expect(page.getByRole('cell', { name: renamed })).toBeVisible();
-  await expect(page.locator('tr', { hasText: renamed })).toContainText('UK');
+  await expect(page.getByRole('cell', { name: renamed, exact: true })).toBeVisible();
+  // The register lists no geography since Phase 3 (design D9): the saved row says it.
+  expect((before as { id: string; geographyCode: string }[]).find((s) => s.id === sub.id)?.geographyCode).toBe('UK');
   expect(
     (before as { id: string }[]).filter((s) => s.id === sub.id),
     'the edit must have updated one row, not inserted another',
@@ -169,7 +170,7 @@ test('the panel explains a refused delete in the API\'s own words', async ({ pag
   // refetches, and the refetch must not reset this form — `load(false)` exists
   // for exactly that, and nothing pinned it: switching it to `load(true)`
   // silently discarded a user's half-finished edit and stayed green.
-  await page.getByLabel('Trading name').fill('Unsaved While Adding');
+  await page.getByLabel('Short name', { exact: true }).fill('Unsaved While Adding');
 
   // Add a location through the panel itself — the extracted body, mounted
   // inline rather than in the drawer.
@@ -179,12 +180,13 @@ test('the panel explains a refused delete in the API\'s own words', async ({ pag
     has: page.getByText('Name *', { exact: true }),
   });
   await nameField.getByRole('textbox').fill('E2E Panel Site');
-  await pickByFieldLabel(page, 'Geography *', 'United Kingdom (UK)');
+  // A new location states its type (Phase 3, item 09); its geography is the company's.
+  await pickByFieldLabel(page, 'Location type *', 'Office');
   await page.getByRole('button', { name: '+ Add location' }).click();
   await expect(page.getByText('E2E Panel Site')).toBeVisible();
 
   await expect(
-    page.getByLabel('Trading name'),
+    page.getByLabel('Short name', { exact: true }),
     'adding a location must not discard an unsaved detail edit',
   ).toHaveValue('Unsaved While Adding');
 

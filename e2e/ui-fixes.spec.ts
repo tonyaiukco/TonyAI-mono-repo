@@ -91,7 +91,7 @@ test('DASH-1: the dashboard picks up a location added elsewhere when the tab reg
     // The background refresh must NOT blank the page into skeletons — that is
     // the whole point of `silent`, and nothing else asserts it.
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await expect(locations).toHaveText(`${Number(before) + 1}Facilities`);
+    await expect(locations).toHaveText(`${Number(before) + 1}Locations`);
   } finally {
     await request.delete(`${API_BASE}/locations/${loc.id}`, { headers: bearer(token) });
   }
@@ -115,7 +115,7 @@ test('DASH-1: a background refresh neither blanks the page nor stampedes', async
   // 15 ms before the first load finished, and the tile stayed one short.
   // `inFlight` is released in the same tick as the loading state.
   await expect(page.getByText('Loading…')).toHaveCount(0);
-  await expect(locations).toHaveText(/^\d+Facilities$/);
+  await expect(locations).toHaveText(/^\d+Locations$/);
   const before = Number((await locations.textContent())?.replace(/\D/g, ''));
 
   let kpiCalls = 0;
@@ -144,9 +144,9 @@ test('DASH-1: a background refresh neither blanks the page nor stampedes', async
     // While the refresh is in flight the page must still show its data.
     await page.waitForTimeout(400);
     expect(await page.getByText('Loading…').count(), 'a silent refresh blanked the page').toBe(0);
-    await expect(page.getByRole('cell', { name: 'TonyAI Energy A.Ş.' })).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'TonyAI Energy A.Ş.', exact: true })).toBeVisible();
 
-    await expect(locations).toHaveText(`${before + 1}Facilities`);
+    await expect(locations).toHaveText(`${before + 1}Locations`);
     expect(kpiCalls, 'five focus events should coalesce into one refresh').toBe(1);
   } finally {
     await page.unroute('**/api/v1/kpi');

@@ -433,7 +433,9 @@ function BoundariesInYear({ nodes, onNext, footer }: StepProps) {
   }, [load, showError]);
 
   async function next() {
-    if (summarised) return onNext();
+    // The summary stands for what is saved: a tick changed after it is saved
+    // (and summarised again) before the wizard goes on (review P1).
+    if (summarised && !table.current?.pending()) return onNext();
     setBusy(true);
     try {
       const line = await table.current?.save();

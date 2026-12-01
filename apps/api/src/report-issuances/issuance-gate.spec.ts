@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { REPORT_DATASET_SCHEMA_VERSION, cardFuelAttributionOf, type ReportIssuanceGap } from '@tonyai/shared-types';
-import { complete, SITE_1, SUB, SUB_B, without } from '../../test/boundary-fixtures';
+import { cell, complete, policy, SITE_1, SUB, SUB_B, without } from '../../test/boundary-fixtures';
 import { allExcludedBoundary,
   allLocks, datasetOf, fireSuppressionDataset, frozenBoundary, fullYear, gasYear, lock, MONTHS, priced, record, refingerprinted, release, rowOf,
   site1Year, site2Year, standing, UNCALCULATED,
@@ -536,5 +536,74 @@ describe('a dataset retained before the card-fuel attribution (schema 3)', () =>
     const current = datasetOf({ cardFuelAttribution: true });
     expect(readRetainedDataset(rowOf(current)).cardFuelAttribution).toBe(true);
     expect(cardFuelAttributionOf(current)).toBe(true);
+  });
+});
+
+describe('deriveIssuance — a tick (schema 5; Phase 3, design D10)', () => {
+  /** `complete()` with Sub A's Fuel ticked: an included company cell with no named source. */
+  const fuelTicked = () => {
+    const rows = complete();
+    return frozenBoundary({
+      ...rows,
+      cells: rows.cells.map((c) => (c.subsidiaryId === SUB && c.category === 'Fuel' ? cell(null, 'Fuel') : c)),
+    });
+  };
+  /** Sub A declared by one tick alone (no site, no source); Sub B excluded whole. */
+  const fuelOnly = () => {
+    const rows = complete();
+    return frozenBoundary({
+      ...rows,
+      sites: [],
+      policies: [policy('Fuel', 'company'), ...rows.policies.filter((p) => p.subsidiaryId === SUB_B)],
+      cells: [cell(null, 'Fuel'), ...rows.cells.filter((c) => c.subsidiaryId === SUB_B)],
+      sources: [],
+    });
+  };
+  const fuel = (status: 'submitted' | 'approved' = 'approved') => record('f-annual', {
+    locationId: null, locationName: null, category: 'Fuel', scope: 1, reportingPeriod: 'annual', periodValue: 'Annual', status,
+  });
+  const annualLock = () => lock('Annual', 'annual');
+
+  it("a tick's unapproved record in the total is not final, and names its missing lock", () => {
+    // The review's reproduction: a named source beside a tick, the tick's
+    // annual record submitted (counted, unapproved) and no Annual lock.
+    const dataset = datasetOf({ boundary: fuelTicked(), records: [...fullYear(), fuel('submitted')] });
+    expect(dataset.schemaVersion).toBeGreaterThanOrEqual(5);
+    expect(dataset.review.unapprovedRecordIds).toEqual(['f-annual']);
+    expect(dataset.scopes[0]).toMatchObject({ countedRecordIds: expect.arrayContaining(['f-annual']) });
+    const result = deriveIssuance(dataset);
+    expect(result.status).toBe('partial');
+    expect(only(gapsOf(result), 'unapproved_record').map((g) => g.recordIds)).toEqual([['f-annual']]);
+    expect(only(gapsOf(result), 'unlocked_period').map((g) => g.recordIds)).toEqual([['f-annual']]);
+  });
+
+  it("a tick's approved record without its own period's lock is not final", () => {
+    const result = deriveIssuance(datasetOf({ boundary: fuelTicked(), records: [...fullYear(), fuel()] }));
+    expect(codes(gapsOf(result))).toEqual(['unlocked_period']);
+  });
+
+  it("a tick's approved record, its period locked, beside named sources: final", () => {
+    const dataset = datasetOf({ boundary: fuelTicked(), records: [...fullYear(), fuel()], locks: [...allLocks(), annualLock()] });
+    expect(deriveIssuance(dataset)).toEqual({ status: 'final', gaps: [] });
+  });
+
+  it('an inventory declared by ticks alone, approved, locked and with no gap, is final — not "no included obligation"', () => {
+    // The review's second reproduction: nothing named, so no obligation at all.
+    const dataset = datasetOf({ boundary: fuelOnly(), records: [fuel()], locks: [annualLock()] });
+    expect(dataset.coverage.obligations).toEqual([]);
+    expect(dataset.coverage.gaps).toEqual([]);
+    expect(dataset.scopes[0]).toMatchObject({ coverage: 'covered', countedRecordIds: ['f-annual'] });
+    expect(deriveIssuance(dataset)).toEqual({ status: 'final', gaps: [] });
+  });
+
+  it('a tick with no record leaves the inventory partial: its missing record, and nothing to certify', () => {
+    const result = deriveIssuance(datasetOf({ boundary: fuelOnly(), records: [], locks: [annualLock()] }));
+    expect(result.status).toBe('partial');
+    expect(codes(gapsOf(result))).toEqual(expect.arrayContaining(['no_included_obligation', 'coverage_gap']));
+  });
+
+  it('a dataset retained under schema 4 keeps the old rule: no tick, so nothing included', () => {
+    const result = deriveIssuance(datasetOf({ boundary: fuelOnly(), records: [fuel()], locks: [annualLock()], schemaVersion: 4 }));
+    expect(codes(gapsOf(result))).toContain('no_included_obligation');
   });
 });

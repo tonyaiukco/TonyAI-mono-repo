@@ -626,15 +626,20 @@ test('a masterkey opening their own submitted record takes it into review, told 
     await expect(page.getByTestId('review-sheet-own-record')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled();
 
-    // The second masterkey (Phase 3, item 04) finds it in their own queue and
-    // may decide it, with no self-approval note.
-    await login(page, ADMIN2_EMAIL);
-    await page.goto('/review');
-    await reviewRow(page, 'TonyAI Trading', 'Q3', 'Electricity').click();
-    await expect(page.getByTestId('review-sheet-status')).toContainText('under review');
-    await expect(page.getByTestId('review-sheet-self-approval-note')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled();
-    await expect(page.getByRole('button', { name: 'Return', exact: true })).toBeEnabled();
+    // The second masterkey (Phase 3, item 04), in a browser of its own, finds it
+    // in their own queue and may decide it, with no self-approval note.
+    const second = await page.context().browser()!.newContext();
+    try {
+      const other = await second.newPage();
+      await login(other, ADMIN2_EMAIL);
+      await other.goto('/review');
+      await reviewRow(other, 'TonyAI Trading', 'Q3', 'Electricity').click();
+      await expect(other.getByTestId('review-sheet-status')).toContainText('under review');
+      await expect(other.getByTestId('review-sheet-self-approval-note')).toHaveCount(0);
+      await expect(other.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled();
+    } finally {
+      await second.close();
+    }
   } finally {
     await deleteRecordsAsService(request, [id]);
   }

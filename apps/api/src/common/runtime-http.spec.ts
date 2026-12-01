@@ -7,7 +7,7 @@ import { configureApp } from '../app-setup';
 import { JsonLogger } from '../observability/json-logger';
 import { RuntimeLimits } from './runtime-limits';
 import { connect } from 'node:net';
-import { IMPORT_MULTIPART_LIMITS, EVIDENCE_MULTIPART_LIMITS, SHARED_EVIDENCE_MULTIPART_LIMITS, FUEL_MULTIPART_LIMITS } from './multipart-limits';
+import { IMPORT_MULTIPART_LIMITS, EVIDENCE_MULTIPART_LIMITS, SHARED_EVIDENCE_MULTIPART_LIMITS, FUEL_MULTIPART_LIMITS, LOGO_MULTIPART_LIMITS } from './multipart-limits';
 import { RuntimeAuthGuard, RuntimeUploadWorkInterceptor } from './runtime-request';
 
 @Controller()
@@ -35,6 +35,9 @@ class HttpProbe {
   @Post('evidence')
   @UseInterceptors(FileInterceptor('file', { limits: SHARED_EVIDENCE_MULTIPART_LIMITS }), RuntimeUploadWorkInterceptor)
   sharedEvidence(@UploadedFile() file: Express.Multer.File) { return { bytes: file.buffer.length }; }
+  @Put('subsidiaries/:id/logo')
+  @UseInterceptors(FileInterceptor('file', { limits: LOGO_MULTIPART_LIMITS }), RuntimeUploadWorkInterceptor)
+  logo(@UploadedFile() file: Express.Multer.File) { return { bytes: file.buffer.length }; }
 }
 @Module({ controllers: [HttpProbe] })
 class ProbeModule {}
@@ -322,6 +325,28 @@ describe('slow and refused uploads cannot monopolise settled work', () => {
       expect((await fetch(`${url}/api/v1/json`, { method: 'POST', headers: { 'X-Forwarded-For': '203.0.113.2' } })).status).toBe(201);
     } finally { sockets.forEach((s) => s.destroy()); }
     await waitFor(() => activePermits(limits).size === 0);
+  });
+  it("admits a company logo PUT as multipart, and multipart on another PUT or the logo's POST stays 415 (Phase 3, item 08)", async () => {
+    const { url } = await boot();
+    const form = () => { const f = new FormData(); f.append('file', new Blob([new Uint8Array(64)], { type: 'image/png' }), 'logo.png'); return f; };
+    const id = '11111111-1111-4111-8111-111111111111';
+    const put = await fetch(`${url}/api/v1/subsidiaries/${id}/logo`, { method: 'PUT', body: form() });
+    expect(put.status).toBe(200);
+    expect(await put.json()).toEqual({ bytes: 64 });
+    expect((await fetch(`${url}/api/v1/subsidiaries/${id}/logo`, { method: 'POST', body: form() })).status).toBe(415);
+    expect((await fetch(`${url}/api/v1/inventory-boundaries/b/subsidiaries/${id}`, { method: 'PUT', body: form() })).status).toBe(415);
+  });
+  it("refuses a logo body past twice the product limit before Multer reads it", async () => {
+    const { url } = await boot();
+    // The declared length alone decides: only the headers are sent.
+    const status = await new Promise<string>((resolve, reject) => {
+      const socket = connect(Number(new URL(url).port), '127.0.0.1', () => socket.write(
+        `PUT /api/v1/subsidiaries/x/logo HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; boundary=b\r\nContent-Length: ${2 * 1024 * 1024 + 70_000}\r\n\r\n`,
+      ));
+      socket.once('data', (chunk) => { resolve(chunk.toString().split('\r\n')[0]); socket.destroy(); });
+      socket.once('error', reject);
+    });
+    expect(status).toMatch(/^HTTP\/1\.1 413/);
   });
   it('rejects multipart-like media types with 415', async () => {
     const { url } = await boot();

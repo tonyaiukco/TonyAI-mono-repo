@@ -76,7 +76,7 @@ test('the drawer names every open month, and says why the count is short', async
   // reads as the app having lost data.
   await expect(
     drawer.getByText(
-      /9 entries are recorded for the whole subsidiary rather than a facility/,
+      /9 entries are recorded for the whole subsidiary rather than a location/,
     ),
   ).toBeVisible();
 

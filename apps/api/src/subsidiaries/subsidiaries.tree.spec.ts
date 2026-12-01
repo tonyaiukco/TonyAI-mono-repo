@@ -1,3 +1,4 @@
+import type { StorageIntentsService } from '../storage/storage-intents.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Prisma, type Subsidiary } from '@tonyai/db';
@@ -105,6 +106,7 @@ describe('SubsidiariesService — the group tree', () => {
       locations as unknown as LocationsService,
       accessAdmin as unknown as AccessAdminService,
       calculations as unknown as CalculationsService,
+      { enqueueDeletes: vi.fn(), runNow: vi.fn() } as unknown as StorageIntentsService,
     );
   });
 

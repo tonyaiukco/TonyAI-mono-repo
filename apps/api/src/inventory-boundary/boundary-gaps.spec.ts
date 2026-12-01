@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { InventoryBoundaryGap, InventoryBoundarySnapshot } from '@tonyai/shared-types';
 import { boundaryGaps } from './boundary-gaps';
 import { buildBoundarySnapshot, type BoundaryRows } from './boundary-snapshot';
-import { cell, complete, policy, SITE_1, SITE_2, source, SUB, SUB_B, without } from '../../test/boundary-fixtures';
+import { cell, complete, SITE_1, SITE_2, source, SUB, SUB_B, without } from '../../test/boundary-fixtures';
 
 /**
  * The boundary's own gaps (LP3-04's write path; `InventoryBoundaryGap`): one

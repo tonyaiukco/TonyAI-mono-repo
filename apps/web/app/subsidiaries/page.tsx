@@ -181,7 +181,7 @@ export default function SubsidiariesPage() {
     setSaving(true);
     try {
       const created = await api.createSubsidiary(made.body);
-      if (logoFile) {
+      if (logoFile && canManage) {
         // The company exists whatever the logo's answer: a refused logo is
         // said, and can be set again on the company's page.
         await api.uploadSubsidiaryLogo(created.id, logoFile).catch(showError);
@@ -350,7 +350,10 @@ export default function SubsidiariesPage() {
             geographyChoices={(preferred) => pricedGeos.choices(undefined, preferred)}
             geographyFailed={pricedGeos.failed}
             logoFile={logoFile}
-            onLogoFile={setLogoFile}
+            // A logo is set by an account that may edit the company
+            // (`company.write`): a super_admin creating a child company is
+            // not offered one it could not save (review P2).
+            onLogoFile={canManage ? setLogoFile : undefined}
             idPrefix="register-company"
           />
           <DialogFooter>

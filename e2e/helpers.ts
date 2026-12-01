@@ -61,6 +61,9 @@ export const SUB = {
 /** The seed organisation's company nodes: the root, five companies, a sector
  *  group, a child company and an associate. */
 export const SEED_NODE_COUNT = 9;
+/** Of those, the company register's rows: every node but the sector group
+ *  (Phase 3, item 10 — the register lists companies, design D9). */
+export const SEED_REGISTER_COUNT = 8;
 /** Of those, the reporting set — the nodes that hold records (no sector group,
  *  no associate): what the dashboard counts. */
 export const SEED_REPORTING_COUNT = 7;

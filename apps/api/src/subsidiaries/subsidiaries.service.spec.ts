@@ -1,3 +1,4 @@
+import type { StorageIntentsService } from '../storage/storage-intents.service';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   BadRequestException,
@@ -7,6 +8,8 @@ import {
 } from '@nestjs/common';
 import type { Subsidiary } from '@tonyai/db';
 import { SubsidiariesService } from './subsidiaries.service';
+
+const intents = { enqueueDeletes: vi.fn(), runNow: vi.fn() };
 import { PrismaService } from '../prisma/prisma.service';
 import {
   createPrismaMock,
@@ -154,6 +157,7 @@ describe('SubsidiariesService', () => {
       locations as unknown as LocationsService,
       accessAdmin as unknown as AccessAdminService,
       calculations as unknown as CalculationsService,
+      intents as unknown as StorageIntentsService,
     );
   });
 
@@ -1418,6 +1422,40 @@ describe('SubsidiariesService', () => {
       // Written through the transaction client — a delete whose audit row fails
       // must roll back, or the subsidiary is gone with no trail at all.
       expect(audit.record.mock.calls[0][2]).toBe(prisma.txClient);
+    });
+
+    it("removes the company's logo with it: the row, an audit row and the object's delete intent in the transaction, the object after it (review P2)", async () => {
+      const user = makeMasterkey();
+      const before = makeSubsidiary({ id: 'sub-1' });
+      prisma.subsidiary.findUnique.mockResolvedValue(before);
+      prisma.txClient.subsidiary.delete.mockResolvedValue(before);
+      prisma.txClient.subsidiaryLogo.findUnique.mockResolvedValueOnce({
+        subsidiaryId: 'sub-1', storagePath: 'org/sub-1/logo-1.png', fileName: 'logo.png', mimeType: 'image/png', sizeBytes: 10, sha256: 'a'.repeat(64),
+      });
+      intents.enqueueDeletes.mockReset().mockResolvedValue(undefined);
+      intents.runNow.mockReset().mockResolvedValue(undefined);
+
+      await service.remove(user, 'sub-1');
+
+      const ref = { bucket: 'company-logos', path: 'org/sub-1/logo-1.png' };
+      expect(prisma.txClient.subsidiaryLogo.delete).toHaveBeenCalledWith({ where: { subsidiaryId: 'sub-1' } });
+      expect(intents.enqueueDeletes).toHaveBeenCalledWith(prisma.txClient, [ref], expect.objectContaining({ subsidiaryId: 'sub-1' }));
+      expect(intents.runNow).toHaveBeenCalledWith([ref]);
+      const logoAudit = audit.record.mock.calls.find((c) => c[1].entity === 'subsidiary_logo');
+      expect(logoAudit?.[1]).toMatchObject({ action: 'delete', entityId: 'sub-1', diff: { after: null } });
+      expect(logoAudit?.[2]).toBe(prisma.txClient);
+      // The intent is queued before the company row goes.
+      expect(intents.enqueueDeletes.mock.invocationCallOrder[0]).toBeLessThan(prisma.txClient.subsidiary.delete.mock.invocationCallOrder[0]);
+    });
+
+    it('a company with no logo queues no Storage work', async () => {
+      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
+      prisma.txClient.subsidiary.delete.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
+      intents.enqueueDeletes.mockReset();
+      intents.runNow.mockReset();
+      await service.remove(makeMasterkey(), 'sub-1');
+      expect(intents.enqueueDeletes).not.toHaveBeenCalled();
+      expect(intents.runNow).not.toHaveBeenCalled();
     });
   });
 });

@@ -1,3 +1,4 @@
+import type { StorageIntentsService } from '../../src/storage/storage-intents.service';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -488,7 +489,7 @@ describe('the API over the database', () => {
     const calculations = { coverage: async () => ({ entries: [{ geographyCode: 'UK', reportingYear: 2026, statuses: ['authoritative'] }] }) } as unknown as CalculationsService;
     const locations = new LocationsService(client, audit, calculations);
     return {
-      subsidiaries: new SubsidiariesService(client, audit, locations, new AccessAdminService(client, audit), calculations),
+      subsidiaries: new SubsidiariesService(client, audit, locations, new AccessAdminService(client, audit), calculations, { enqueueDeletes: async () => {}, runNow: async () => {} } as unknown as StorageIntentsService),
       access: new AccessAdminService(client, audit),
       locations,
       boundaries: new InventoryBoundariesService(client, audit),
@@ -705,7 +706,7 @@ describe('the API over the database', () => {
         .rejects.toMatchObject({ response: expect.objectContaining({ code: 'location_not_found' }) });
       expect((await services(runtime).locations.list(user)).map((l) => l.id)).not.toContain(site.id);
       expect(await owner.location.findMany({ where: { subsidiaryId: company }, select: { id: true, locationType: true } }))
-        .toEqual([{ id: site.id, locationType: null }]);
+        .toEqual([{ id: site.id, locationType: 'office' }]);
       // Nor read: A's roll-up and its exclusions note say nothing of it (owner's fifth review, P2).
       const associate = await node({ nodeType: 'company', control: 'associate', name: 'Int-test transferred associate' });
       await owner.subsidiary.update({ where: { id: associate }, data: { organisationId: foreign.organisationId, parentId: foreign.subsidiaryId } });

@@ -11,10 +11,7 @@ import {
   IsString,
   MaxLength,
   MinLength,
-  IsNumber,
   Matches,
-  Max,
-  Min,
   ValidateIf,
 } from 'class-validator';
 import {
@@ -24,13 +21,10 @@ import {
   type WritableSubsidiaryStatus,
   SUBSIDIARY_TEXT_MAX_LENGTH,
   TRACKING_GRANULARITIES,
-  type SubsidiaryStatus,
   type TrackingGranularity,
-  CONTROL_KINDS,
   NACE_CODE_MAX_LENGTH,
   NACE_CODE_PATTERN,
   NODE_TYPES,
-  type ControlKind,
   type NodeType,
 } from '@tonyai/shared-types';
 import { blankToNull } from '../../common/blank-to-null';

@@ -5,7 +5,12 @@ import { COMPANY_LOGOS_BUCKET } from '../../src/storage/buckets';
 import type { StorageService } from '../../src/storage/storage.service';
 import { StorageIntentsService } from '../../src/storage/storage-intents.service';
 import { CompanyLogosService } from '../../src/subsidiaries/company-logos.service';
-import { connect, createTenant, type Tenant } from './db';
+import { connect, connectOwner, createTenant, type Tenant } from './db';
+import { jpegOf, pngOf } from '../logo-fixtures';
+import { AccessAdminService } from '../../src/auth/access-admin.service';
+import type { CalculationsService } from '../../src/calculations/calculations.service';
+import { LocationsService } from '../../src/locations/locations.service';
+import { SubsidiariesService } from '../../src/subsidiaries/subsidiaries.service';
 import { localStorage, objectExists, removeTenantObjects, sha256 } from './storage';
 
 /**
@@ -45,8 +50,8 @@ afterEach(async () => {
 
 const service = () => new CompanyLogosService(runtime, new AuditService(runtime), storage, new StorageIntentsService(runtime, storage));
 
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(2048, 7)]);
-const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(512, 3)]);
+const PNG = pngOf(2048);
+const JPEG = jpegOf(512);
 const file = (buffer: Buffer, mimetype: string, originalname: string) =>
   ({ buffer, mimetype, originalname, size: buffer.length }) as Express.Multer.File;
 
@@ -109,5 +114,32 @@ describe('company logos on the real stack', () => {
     }
     expect(await rowOf(other.subsidiaryId)).toEqual(before);
     expect(await objectExists(observer, COMPANY_LOGOS_BUCKET, before!.storagePath)).toBe(true);
+  });
+
+  it('deleting a company removes its logo: the row, an audit row, and the object in Storage (review P2)', async () => {
+    const owner = connectOwner();
+    try {
+      const id = (await owner.subsidiary.create({
+        data: { organisationId: tenant.organisationId, legalName: 'Int logo company', geographyCode: 'UK' },
+      })).id;
+      const admin = { ...tenant.users.masterkey, accessibleSubsidiaryIds: [...tenant.users.masterkey.accessibleSubsidiaryIds, id] };
+      await service().upload(admin, id, file(PNG, 'image/png', 'logo.png'));
+      const row = await rowOf(id);
+      expect(await objectExists(observer, COMPANY_LOGOS_BUCKET, row!.storagePath)).toBe(true);
+
+      const audit = new AuditService(runtime);
+      const calculations = { coverage: async () => ({ entries: [] }) } as unknown as CalculationsService;
+      const subsidiaries = new SubsidiariesService(
+        runtime, audit, new LocationsService(runtime, audit, calculations), new AccessAdminService(runtime, audit), calculations,
+        new StorageIntentsService(runtime, storage),
+      );
+      await subsidiaries.remove(admin, id);
+
+      expect(await rowOf(id)).toBeNull();
+      expect(await objectExists(observer, COMPANY_LOGOS_BUCKET, row!.storagePath)).toBe(false);
+      expect((await auditOf(id)).at(-1)).toMatchObject({ action: 'delete', diff: { after: null, reason: 'company deleted' } });
+    } finally {
+      await owner.$disconnect();
+    }
   });
 });

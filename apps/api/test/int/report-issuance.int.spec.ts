@@ -17,7 +17,7 @@ import type { INestApplication } from '@nestjs/common';
 import { Logger } from '@nestjs/common';
 import { ActivityRecordStatus, Prisma } from '@tonyai/db';
 import {
-  directCalorificBasisFor, scope2MethodFor,
+  directCalorificBasisFor, scope2MethodFor, tickDeclaration,
   type PutInventoryBoundarySubsidiaryRequest, type ReportDataset, type ReportIssuance, type ReportIssuanceList,
 } from '@tonyai/shared-types';
 import ExcelJS from 'exceljs';
@@ -571,6 +571,50 @@ describe('a counted final on the real TR releases (Decisions 2026-11-09)', () =>
     expect(summary.find((r) => String(r[0]).startsWith('Scope 1'))?.[1]).toBeCloseTo(scope1.tCo2e!, 9);
     expect(summary.find((r) => String(r[0]).startsWith('Scope 2'))?.[1]).toBeCloseTo(scope2.tCo2e!, 9);
     expect(summary.some((r) => String(r[1]).includes('a data year before the reporting year'))).toBe(true);
+  }, 120_000);
+});
+
+describe('an inventory declared by ticks alone (Phase 3, design D10; review P1)', () => {
+  /** Electricity ticked for S, twelve priced records at its location, `held` of them left submitted and unlocked. */
+  async function tickedYear(held: string[] = []): Promise<string> {
+    const boundaryId = await version([[S, tickDeclaration(['Electricity'])]], true, FINAL_YEAR);
+    for (const periodValue of MONTHS) {
+      const submitted = held.includes(periodValue);
+      await createRecord(owner, t, {
+        locationId: LTR, reportingYear: FINAL_YEAR, periodValue, activityValue: 4180.56,
+        ...(submitted
+          ? { status: ActivityRecordStatus.submitted, submittedAt: new Date() }
+          : { status: ActivityRecordStatus.approved, reviewedBy: admin().id, reviewedAt: new Date() }),
+      }, { priced: true });
+      if (!submitted) {
+        await owner.periodLock.create({ data: { subsidiaryId: S, reportingYear: FINAL_YEAR, reportingPeriod: 'monthly', periodValue, lockedBy: admin().id } });
+      }
+    }
+    return captured(boundaryId);
+  }
+
+  it('issues final through the API and past the database guard: every record approved, every month locked', async () => {
+    const datasetId = await tickedYear();
+    const dataset = await owner.reportDataset.findUniqueOrThrow({ where: { id: datasetId } });
+    const content = JSON.parse(dataset.content) as ReportDataset;
+    expect(content.schemaVersion).toBeGreaterThanOrEqual(5);
+    // No named source, so no obligation: the tick alone holds the year.
+    expect(content.coverage.obligations).toEqual([]);
+    expect(content.scopes.find((sc) => sc.scope === 2)).toMatchObject({ coverage: 'covered' });
+    const answer = await issue(admin(), { datasetId, template: 'executive_summary' });
+    expect(answer.status, answer.text).toBe(201);
+    expect(issuanceOf(answer)).toMatchObject({ status: 'final', gaps: [] });
+    const [row] = await issuanceRows();
+    expect(row.status).toBe('final');
+  }, 120_000);
+
+  it('is partial when a counted record is unapproved and its month unlocked, naming both', async () => {
+    const datasetId = await tickedYear(['December']);
+    const answer = await issue(admin(), { datasetId, template: 'executive_summary' });
+    expect(answer.status, answer.text).toBe(201);
+    const issued = issuanceOf(answer);
+    expect(issued.status).toBe('partial');
+    expect(issued.gaps.map((g) => g.code)).toEqual(expect.arrayContaining(['unapproved_record', 'unlocked_period']));
   }, 120_000);
 });
 

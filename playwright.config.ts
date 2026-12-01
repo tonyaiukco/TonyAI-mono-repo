@@ -72,10 +72,14 @@ const RUNTIME_ROLE = 'tonyai_runtime'; // = packages/db/scripts/runtime-role.mjs
 // itself refuses the flag unless its database is loopback.
 // Registration is open behind the local test code, over the placeholder KVKK
 // notice (`e2e/registration.spec.ts`); a deployed environment sets its own.
+// The registration and reset quota (five a minute per address in production,
+// pinned by unit tests) is raised: the registration and onboarding-wizard
+// specs post six registrations from one loopback address within a minute.
 const PLACEHOLDER_POLICY = {
   ALLOW_PLACEHOLDER_FACTORS: 'true',
   REGISTRATION_CODE: 'local',
   REGISTRATION_ALLOW_PLACEHOLDER_CONSENT: 'true',
+  AUTH_EMAIL_PER_IP_PER_MINUTE: '30',
 };
 function runtimeApi(): { command: string; env?: Record<string, string> } {
   const owner = process.env.DIRECT_URL || process.env.DATABASE_URL;

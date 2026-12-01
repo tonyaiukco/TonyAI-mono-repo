@@ -9,7 +9,7 @@ import {
   API_BASE,
   ENTRY_EMAIL,
   PASSWORD,
-  SEED_NODE_COUNT,
+  SEED_REGISTER_COUNT,
   SEED_REPORTING_COUNT,
 } from './helpers';
 
@@ -91,7 +91,7 @@ test.describe('Milestone-1 slice', () => {
     // Navigate to the subsidiaries register.
     await page.goto('/subsidiaries');
     await expect(page.getByRole('heading', { name: 'Subsidiaries' })).toBeVisible();
-    await expect(subsidiaryRows(page)).toHaveCount(SEED_NODE_COUNT);
+    await expect(subsidiaryRows(page)).toHaveCount(SEED_REGISTER_COUNT);
 
     // CREATE: open the dialog, fill the form, add a location, submit.
     const uniqueName = `E2E Test Co ${Date.now()}`;
@@ -119,8 +119,8 @@ test.describe('Milestone-1 slice', () => {
 
     // Back on the register the new row is there and the count grows by one.
     await page.goto('/subsidiaries');
-    await expect(page.getByRole('cell', { name: uniqueName })).toBeVisible();
-    await expect(subsidiaryRows(page)).toHaveCount(SEED_NODE_COUNT + 1);
+    await expect(page.getByRole('cell', { name: uniqueName, exact: true })).toBeVisible();
+    await expect(subsidiaryRows(page)).toHaveCount(SEED_REGISTER_COUNT + 1);
 
     // EDIT moved to `subsidiary-panel.spec.ts` (WP16 PR 2b): a subsidiary is
     // now edited on its own page, not in a dialog on the register. What stays
@@ -144,8 +144,8 @@ test.describe('Milestone-1 slice', () => {
     await alert.getByRole('button', { name: 'Delete' }).click();
 
     // The row is gone and the count returns to the seed's.
-    await expect(page.getByRole('cell', { name: uniqueName })).toHaveCount(0);
-    await expect(subsidiaryRows(page)).toHaveCount(SEED_NODE_COUNT);
+    await expect(page.getByRole('cell', { name: uniqueName, exact: true })).toHaveCount(0);
+    await expect(subsidiaryRows(page)).toHaveCount(SEED_REGISTER_COUNT);
   });
 
   test('a standard user: tenant isolation -> only 2 subsidiaries visible', async ({ page }) => {

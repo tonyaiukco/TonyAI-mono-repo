@@ -287,6 +287,23 @@ test('ten companies by four categories: the boundary step saves them with no war
   const columns = page.locator('[data-testid^="boundary-all-column-"]');
   expect(await columns.count()).toBeGreaterThanOrEqual(4);
   for (let i = 0; i < 4; i += 1) await columns.nth(i).click();
+  // The third row's write fails once: nothing ticked is lost, and going on again
+  // writes every row into the version the first try opened (review P2).
+  let failed = 0;
+  const rowWrite = (url: URL) => /\/api\/v1\/inventory-boundaries\/[^/]+\/subsidiaries\/[^/]+$/.test(url.pathname);
+  await page.route(rowWrite, async (route) => {
+    if (route.request().method() === 'PUT' && ++failed === 3) {
+      return route.fulfill({ status: 503, contentType: 'application/json', body: '{"statusCode":503,"code":"internal_error","message":"unavailable"}' });
+    }
+    return route.fallback();
+  });
+  await next(page);
+  await expect(page.locator('[data-sonner-toast][data-type="error"]').first()).toBeVisible();
+  expect(failed).toBe(3);
+  await expect(page.getByTestId('boundary-table-summary')).toHaveCount(0);
+  await expect(step(page)).toHaveText(enOnboarding.steps.boundaries);
+  for (let i = 0; i < 4; i += 1) await expect(columns.nth(i)).toBeChecked();
+  await page.unroute(rowWrite);
   await next(page);
   await expect(page.getByTestId('boundary-table-summary')).toHaveText(
     enBoundary.table.summary.replace('{entities}', '10').replace('{categories}', '4'),
@@ -302,7 +319,18 @@ test('ten companies by four categories: the boundary step saves them with no war
   expect(version.boundary.subsidiaryIds).toHaveLength(10);
   expect(version.boundary.applicability.filter((c: { applicability: string }) => c.applicability === 'included')).toHaveLength(40);
   expect(version.boundaryGaps).toEqual([]);
-  // A second Next goes on.
+  // A tick changed after the summary is saved before the wizard goes on (review P1).
+  const included = async () => {
+    const listed = (await (await request.get(`${API_BASE}/inventory-boundaries?reportingYear=${year}`, { headers: bearer(token) })).json()) as { id: string }[];
+    expect(listed).toHaveLength(1);
+    const v = await (await request.get(`${API_BASE}/inventory-boundaries/${listed[0].id}`, { headers: bearer(token) })).json();
+    return v.boundary.applicability.filter((c: { applicability: string }) => c.applicability === 'included').length as number;
+  };
+  await page.getByTestId('boundary-table-row').first().getByRole('checkbox').first().click();
+  await next(page);
+  await expect(step(page)).toHaveText(enOnboarding.steps.boundaries);
+  await expect.poll(included).toBe(39);
+  // Nothing left unsaved: the next Next goes on.
   await next(page);
   await expect(step(page)).toHaveText(enOnboarding.steps.approach);
 });

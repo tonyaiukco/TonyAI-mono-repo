@@ -43,4 +43,14 @@ describe('foldCompanyName — one company name, written many ways (Phase 3, item
     expect(sameCompanyName(' ', ' ')).toBe(false);
     expect(sameCompanyName(null, 'x')).toBe(false);
   });
+
+  it('keeps the letters of another script: the same name matches, a different one does not (review P2)', () => {
+    expect(sameCompanyName('東京電力', '東京電力')).toBe(true);
+    expect(sameCompanyName('東京電力', ' 東京電力 ')).toBe(true);
+    expect(sameCompanyName('東京 A.Ş.', '京都 A.Ş.')).toBe(false);
+    expect(sameCompanyName('東京 A.Ş.', '東京 Anonim Şirketi')).toBe(true);
+    expect(sameCompanyName('Газпром', 'газпром')).toBe(true);
+    expect(sameCompanyName('Газпром', 'Лукойл')).toBe(false);
+    expect(foldCompanyName('東京電力')).not.toBe('');
+  });
 });

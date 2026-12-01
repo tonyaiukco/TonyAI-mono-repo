@@ -106,7 +106,7 @@ export class CompanyLogosService {
       await this.intents.abandonUnadoptedUpload(intentId, ref, origin);
       throw error;
     }
-    let retired: ObjectRef[] = [];
+    let retired: ObjectRef[];
     try {
       retired = await this.prisma.$transaction(async (tx) => {
         await this.intents.adoptUpload(tx, intentId);

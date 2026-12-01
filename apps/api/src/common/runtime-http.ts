@@ -7,7 +7,7 @@ import {
   CapacityError, CSP_REPORT_BODY_MAX_BYTES, CSP_REPORT_MEDIA_TYPES, CSP_REPORT_PER_IP_PER_MINUTE, INVENTORY_DECLARATION_BODY_MAX_BYTES, isCspReportPost,
   isFuelUpload, isInventoryDeclarationPut, jsonBodyLimit, routeGroup, RuntimeLimits,
 } from './runtime-limits';
-import { FUEL_UPLOAD_MAX_SIZE_BYTES } from '@tonyai/shared-types';
+import { COMPANY_LOGO_MAX_BYTES, FUEL_UPLOAD_MAX_SIZE_BYTES } from '@tonyai/shared-types';
 import { type LimitedRequest, RuntimeRequestInterceptor } from './runtime-request';
 
 /** A request's media type, as admission reads it: no parameters, lowercased. */
@@ -70,8 +70,11 @@ export const configureRuntimeHttp = (app: NestExpressApplication, limits: Runtim
         const media = mediaOf(req);
         const multipart = media === 'multipart/form-data';
         req.runtimeMultipart = multipart;
-        const uploadRoute = req.method === 'POST' && (group === 'IMPORT'
-          || /^\/api\/v1\/(evidence|activity-records\/[^/]+\/evidence)\/?$/i.test(req.path));
+        // A company's logo is PUT to its own path (Phase 3, item 08); every
+        // other upload is a POST.
+        const logoUpload = req.method === 'PUT' && /^\/api\/v1\/subsidiaries\/[^/]+\/logo\/?$/i.test(req.path);
+        const uploadRoute = logoUpload || (req.method === 'POST' && (group === 'IMPORT'
+          || /^\/api\/v1\/(evidence|activity-records\/[^/]+\/evidence)\/?$/i.test(req.path)));
         if (multipart && !uploadRoute) return refuse(res, 415, 'Multipart is not supported on this route.');
         const cspReport = isCspReportPost(req.method, req.path);
         // The report receiver takes its own media types and nothing else — not
@@ -86,9 +89,13 @@ export const configureRuntimeHttp = (app: NestExpressApplication, limits: Runtim
           return refuse(res, 415, 'Compressed request bodies are not supported.');
         }
         const bytesLimit = multipart
-          ? (isFuelUpload(req.method, req.path)
-            ? FUEL_UPLOAD_MAX_SIZE_BYTES
-            : (group === 'IMPORT' ? 2 : 10) * 1024 * 1024) + 65_536
+          // The logo's Multer cap is twice the product limit, so an oversized
+          // file reaches the service and is refused with its own code.
+          ? (logoUpload
+            ? 2 * COMPANY_LOGO_MAX_BYTES
+            : isFuelUpload(req.method, req.path)
+              ? FUEL_UPLOAD_MAX_SIZE_BYTES
+              : (group === 'IMPORT' ? 2 : 10) * 1024 * 1024) + 65_536
           : jsonBodyLimit(req.method, req.path, c.BODY_MAX_BYTES);
         const length = req.headers['content-length'];
         if (length && (!/^\d+$/.test(length) || Number(length) > bytesLimit)) {

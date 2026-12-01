@@ -546,6 +546,14 @@ category is excluded has no figure to certify, so it is partial and names
 `no_included_obligation`. The rule lives in the gate and in the database's
 guard, not in the assessment, so retained datasets and their fingerprints hold,
 and an all-excluded final issued before the rule stays retained, unchanged.
+**A tick (dataset schema 5 on, Phase 3 design D10)** counts its company's
+records with no named obligation, so each such counted record answers the
+checks an obligation's record does: approved or locked (`unapproved_record`,
+naming the records) and its own period locked on the same key
+(`unlocked_period`). A counted tick record is an included declaration, so an
+inventory declared by ticks alone, approved, locked and with no coverage gap is
+final; a tick with no record is its `missing_record` coverage gap. Datasets of
+schemas 1 to 4 hold no tick and keep the rule as it was.
 
 **The PDF (D16, D20).** A pure function of the dataset and the gate's result
 (`issuance-html.ts`), in the issuance's language from the module's own en/tr
@@ -590,8 +598,9 @@ another language or template is another issuance of the same dataset. The guard
 owner included) admits an insert only of a retained dataset of its own
 organisation whose year, canonicalization, fingerprint and referenced set the
 row repeats, whose gaps are the contract's codes, and — for a final — of an
-inventory whose boundary was confirmed, with at least one included obligation and
-no gap in its stored coverage;
+inventory whose boundary was confirmed, with at least one included obligation
+(from dataset schema 5, or a counted Scope 1 or 2 record, which a tick holds
+with no named obligation) and no gap in its stored coverage;
 it stamps `issued_at` from the database's clock (a data-only restore, in replica
 mode, writes what the dump holds); then it refuses every change,
 every delete but the organisation's own (as W10) and `TRUNCATE`. Flat CHECKs

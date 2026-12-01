@@ -8,7 +8,9 @@
  * 'unsafe-inline' until a nonce pipeline exists (Open questions). `connect-src`
  * names the hosts the browser calls, read from the NEXT_PUBLIC_* values that an
  * image inlines at build, so a value this file cannot read as a URL is left out
- * rather than failing the build.
+ * rather than failing the build. `img-src` names the Supabase origin too: a
+ * company's logo is shown through the short-lived signed Storage URL the API
+ * mints (Phase 3, item 08), and nothing else is loaded from there as an image.
  *
  * Violations go to the API's report receiver (`POST /security/csp-reports`)
  * through `report-uri` alone. Chrome, Firefox and Safari all post it at once;
@@ -46,6 +48,7 @@ export function contentSecurityPolicy(env = process.env) {
     originOf(env.NEXT_PUBLIC_SUPABASE_URL),
     originOf(env.NEXT_PUBLIC_SENTRY_DSN),
   ].filter(Boolean);
+  const supabase = originOf(env.NEXT_PUBLIC_SUPABASE_URL);
   const report = cspReportUrl(env);
   return [
     // Structural.
@@ -59,7 +62,7 @@ export function contentSecurityPolicy(env = process.env) {
     // stack traces. A built image (NODE_ENV production) never allows eval.
     `script-src 'self' 'unsafe-inline'${env.NODE_ENV === 'development' ? " 'unsafe-eval'" : ''}`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
+    `img-src 'self' data: blob:${supabase ? ` ${supabase}` : ''}`,
     "font-src 'self' data:",
     `connect-src ${[...new Set(connect)].join(' ')}`,
     ...(report ? [`report-uri ${report}`] : []),

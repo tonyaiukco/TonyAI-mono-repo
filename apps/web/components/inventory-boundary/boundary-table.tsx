@@ -1,6 +1,6 @@
 "use client";
 
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -27,6 +27,8 @@ import { tickDeclaration, type FactorCoverageEntry, type InventoryBoundaryVersio
 export interface BoundaryTableHandle {
   /** Writes the changed rows (only those), and answers the summary line to show. */
   save(): Promise<string | null>;
+  /** Whether a row the reader writes has ticks not yet saved. */
+  pending(): boolean;
 }
 
 /**
@@ -60,6 +62,12 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
   const [ticks, setTicks] = useState<Ticks>(stored);
   const [summary, setSummary] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // The version a save opened (a copy of a confirmed one, or the year's first)
+  // before all its rows were written. The screen learns of a version only once
+  // every row is written: an earlier update would reset the unsaved ticks to
+  // the server's, and a failed save's retry would lose them (review P2). A
+  // retry writes into this version instead of opening another.
+  const opened = useRef<InventoryBoundaryVersionDTO | null>(null);
   useEffect(() => {
     setTicks(stored);
   }, [stored]);
@@ -79,22 +87,23 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
     const changed = changedCompanies(stored, ticks).filter(writable);
     setSaving(true);
     try {
-      let target = version !== null && open ? version.id : null;
+      let target = opened.current?.id ?? (version !== null && open ? version.id : null);
       if (changed.length > 0 && target === null && version !== null) {
         // The year's version is confirmed: the change goes into a copy of it.
         const copy = await boundaryCalls.openNew(year, version.id);
-        onWritten(copy);
+        opened.current = copy;
         target = copy.id;
       }
       let last: InventoryBoundaryVersionDTO | null = null;
       for (const id of changed) {
-        last = await boundaryCalls.declare(target, year, id, tickDeclaration(rowCategories(ticks, id)), (opened) => {
-          target = opened.id;
-          onWritten(opened);
+        last = await boundaryCalls.declare(target, year, id, tickDeclaration(rowCategories(ticks, id)), (first) => {
+          opened.current = first;
+          target = first.id;
         });
         target = last.id;
       }
       if (last) {
+        opened.current = null;
         onWritten(last);
         toast.success(t("table.saved"));
       }
@@ -109,7 +118,7 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
     }
   }
 
-  useImperativeHandle(ref, () => ({ save }));
+  useImperativeHandle(ref, () => ({ save, pending: () => changedCompanies(stored, ticks).some(writable) }));
 
   if (companies.length === 0) return <p className="text-sm text-muted-foreground">{t("table.noCompanies")}</p>;
   if (columns.length === 0) return <p className="text-sm text-muted-foreground">{t("table.none", { year })}</p>;

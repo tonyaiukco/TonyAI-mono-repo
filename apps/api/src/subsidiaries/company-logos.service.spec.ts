@@ -1,3 +1,4 @@
+import { jpegOf, pngOf } from '../../test/logo-fixtures';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { COMPANY_LOGO_MAX_BYTES } from '@tonyai/shared-types';
@@ -15,8 +16,8 @@ vi.mock('../auth/access-admin.service', () => ({ lockAndReadActor }));
 
 const ORG = 'org-1';
 const COMPANY = '11111111-1111-4111-8111-111111111111';
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(200 * 1024, 1)]);
-const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 2)]);
+const PNG = pngOf(200 * 1024);
+const JPEG = jpegOf();
 const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
 
 const file = (buffer: Buffer, mimetype: string, originalname = 'logo.png'): Express.Multer.File =>
@@ -99,7 +100,15 @@ describe('CompanyLogosService (Phase 3, Bug Report v5 item 08)', () => {
     ['an SVG', file(SVG, 'image/svg+xml', 'logo.svg')],
     ['an SVG named and declared as a PNG', file(SVG, 'image/png', 'logo.png')],
     ['a PNG declared as a JPEG', file(PNG, 'image/jpeg')],
-    ['an oversize PNG', file(Buffer.concat([PNG, Buffer.alloc(COMPANY_LOGO_MAX_BYTES)]), 'image/png')],
+    ['an oversize PNG', file(pngOf(COMPANY_LOGO_MAX_BYTES + 1), 'image/png')],
+    // Review P2: a file that only begins like an image.
+    ['a PNG cut short', file(PNG.subarray(0, PNG.length - 20), 'image/png')],
+    ['a PNG signature and padding', file(Buffer.concat([PNG.subarray(0, 8), Buffer.alloc(2048, 7)]), 'image/png')],
+    ['a PNG with bytes after IEND', file(Buffer.concat([PNG, Buffer.from('<script>')]), 'image/png')],
+    ['a PNG with a corrupted chunk', file(Buffer.from(PNG.map((b, i) => (i === 40 ? b ^ 0xff : b))), 'image/png')],
+    ['a JPEG cut short', file(JPEG.subarray(0, JPEG.length - 2), 'image/jpeg')],
+    ['a JPEG start and padding', file(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 2)]), 'image/jpeg')],
+    ['a JPEG with no frame header', file(Buffer.concat([JPEG.subarray(0, 20), JPEG.subarray(39)]), 'image/jpeg')],
     ['an empty file', file(Buffer.alloc(0), 'image/png')],
     ['no file', undefined],
   ])('refuses %s with company_logo_invalid before anything is stored; the logo it had stays', async (_label, f) => {
@@ -114,7 +123,8 @@ describe('CompanyLogosService (Phase 3, Bug Report v5 item 08)', () => {
 
   it('accepts a PNG of exactly 1 MiB', async () => {
     const h = harness();
-    const exact = Buffer.concat([PNG.subarray(0, 8), Buffer.alloc(COMPANY_LOGO_MAX_BYTES - 8)]);
+    const exact = pngOf(COMPANY_LOGO_MAX_BYTES);
+    expect(exact.length).toBe(COMPANY_LOGO_MAX_BYTES);
     await h.service.upload(user('masterkey'), COMPANY, file(exact, 'image/png'));
     expect(h.storage.upload).toHaveBeenCalledTimes(1);
   });

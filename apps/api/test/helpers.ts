@@ -119,6 +119,9 @@ export function createPrismaMock() {
     fuelRow: { count: vi.fn() },
     fuelBatch: { count: vi.fn() },
     fuelAccount: { count: vi.fn() },
+    // Phase 3 (item 08): a company delete removes its logo row itself, with the
+    // object's delete intent; none by default.
+    subsidiaryLogo: { findUnique: vi.fn().mockResolvedValue(null), delete: vi.fn() },
     // The object handed to `$transaction` callbacks, with its OWN spies for
     // every model — see `createTxClient` below.
     txClient: null as unknown as typeof mock,

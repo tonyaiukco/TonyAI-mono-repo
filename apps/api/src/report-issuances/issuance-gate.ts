@@ -1,4 +1,5 @@
 import {
+  datasetGapRules,
   isProvenanceSnapshot,
   REPORT_DATASET_SCHEMA_VERSIONS,
   REPORT_ISSUANCE_GAP_CODES,
@@ -208,6 +209,12 @@ type Included = InventorySource & { applicability: 'included' };
  * the Annual lock, never twelve monthly ones; every counted record's
  * calculation authoritative; and one GWP set across the counted all-GHG
  * calculations — a null set beside a named one fails closed (K4, D09).
+ * From dataset schema 5 (Phase 3, design D10) a tick — an included
+ * company-level cell with no named source — counts its company's records with
+ * no obligation: each such counted record answers the same two checks an
+ * obligation's record does (approved or locked; its own period locked, on
+ * the same key), and a tick's counted record is an included declaration, so
+ * the inventory is not "no included obligation". Schemas 1–4 have no ticks.
  * Anything else is partial, naming each gap; an extract is always partial.
  */
 export function deriveIssuance(dataset: ReportDataset): IssuanceStatus {
@@ -215,9 +222,20 @@ export function deriveIssuance(dataset: ReportDataset): IssuanceStatus {
   const year = dataset.boundary.reportingYear;
 
   if (dataset.selection === 'extract') gaps.push(gap('filtered_extract'));
+
+  // The counted records: their calculations are the report's figures.
+  const counted = new Set(dataset.scopes.flatMap((s) => (s.scope === 3 ? [] : s.countedRecordIds)));
+  // Schema 5 on: the counted records no obligation holds are a tick's.
+  const obligationRecordIds = new Set(dataset.coverage.obligations.flatMap((o) => o.recordIds));
+  const tickRecords = datasetGapRules(dataset.schemaVersion) === 'declaration'
+    ? dataset.records.filter((r) => counted.has(r.id) && !obligationRecordIds.has(r.id))
+    : [];
+
   // An all-excluded inventory has no figure to certify (Decisions 2026-11-09 (4)).
   // Here and not in the assessment, so retained datasets and fingerprints hold.
-  if (dataset.selection === 'inventory' && dataset.coverage.obligations.length === 0) gaps.push(gap('no_included_obligation'));
+  if (dataset.selection === 'inventory' && dataset.coverage.obligations.length === 0 && tickRecords.length === 0) {
+    gaps.push(gap('no_included_obligation'));
+  }
 
   // One per coverage gap, carrying its own code, entity and category.
   for (const g of dataset.coverage.gaps) gaps.push(coverageGap(g));
@@ -243,6 +261,8 @@ export function deriveIssuance(dataset: ReportDataset): IssuanceStatus {
       recordIds: unapproved,
     }));
   }
+  const unapprovedTickRecords = tickRecords.filter((r) => !approved.has(r.id)).map((r) => r.id);
+  if (unapprovedTickRecords.length > 0) gaps.push(gap('unapproved_record', { recordIds: unapprovedTickRecords }));
 
   // One gap per missing lock: the obligations (and their records) it holds back.
   const locked = new Set(dataset.periodLocks
@@ -261,10 +281,15 @@ export function deriveIssuance(dataset: ReportDataset): IssuanceStatus {
     held.recordIds.push(...o.recordIds);
     unlocked.set(key, held);
   }
+  // A tick's record needs its own period's lock, on the same key.
+  for (const r of tickRecords) {
+    const key = JSON.stringify([r.subsidiaryId, r.reportingPeriod, r.periodValue]);
+    if (locked.has(key)) continue;
+    const held = unlocked.get(key) ?? { sourceIds: [], obligationIds: [], recordIds: [] };
+    held.recordIds.push(r.id);
+    unlocked.set(key, held);
+  }
   for (const held of unlocked.values()) gaps.push(gap('unlocked_period', held));
-
-  // The counted records: their calculations are the report's figures.
-  const counted = new Set(dataset.scopes.flatMap((s) => (s.scope === 3 ? [] : s.countedRecordIds)));
   const nonAuthoritative = dataset.provenance.records
     .filter((p) => counted.has(p.recordId) && p.standing !== 'authoritative')
     .map((p) => p.recordId);

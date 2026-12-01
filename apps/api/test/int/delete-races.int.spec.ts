@@ -1,3 +1,4 @@
+import type { StorageIntentsService } from '../../src/storage/storage-intents.service';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AuditService } from '../../src/audit/audit.service';
 import { AccessAdminService } from '../../src/auth/access-admin.service';
@@ -27,7 +28,7 @@ function services(client: PrismaService) {
   const locations = new LocationsService(client, audit, pricesAll);
   return {
     locations,
-    subsidiaries: new SubsidiariesService(client, audit, locations, new AccessAdminService(client, audit), pricesAll),
+    subsidiaries: new SubsidiariesService(client, audit, locations, new AccessAdminService(client, audit), pricesAll, { enqueueDeletes: async () => {}, runNow: async () => {} } as unknown as StorageIntentsService),
   };
 }
 
@@ -74,7 +75,7 @@ const auditRows = (entityId: string) => owner.auditLog.findMany({ where: { entit
 describe('a company with facilities (RD9)', () => {
   it('is refused as in use, naming its facilities, and neither it nor a facility goes', async () => {
     await expect(services(runtime).subsidiaries.remove(admin, subsidiaryId)).rejects.toMatchObject({
-      response: expect.objectContaining({ code: 'subsidiary_in_use', message: expect.stringMatching(/2 facility\(ies\)/) }),
+      response: expect.objectContaining({ code: 'subsidiary_in_use', message: expect.stringMatching(/2 location\(s\)/) }),
     });
     expect(await owner.subsidiary.count({ where: { id: subsidiaryId } })).toBe(1);
     expect(await owner.location.count({ where: { id: { in: sites } } })).toBe(2);

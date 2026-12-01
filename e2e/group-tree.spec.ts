@@ -19,7 +19,6 @@ import {
   getAccessToken,
   listAllPages,
   login,
-  pickByFieldLabel,
   recordDeciderEmail,
   resetSeedAccess,
   storeAssociate,
@@ -97,6 +96,10 @@ test('a masterkey builds a branch; the register lists its companies with their s
     // The child company through the create dialog: its parent company picked, its type follows (design D6).
     await login(page, ADMIN_EMAIL);
     await page.goto('/subsidiaries');
+    // A masterkey's form offers the logo.
+    await page.getByRole('button', { name: 'Add Subsidiary' }).click();
+    await expect(page.getByRole('dialog').locator('#register-company-logo')).toHaveCount(1);
+    await page.keyboard.press('Escape');
     const childId = await createInDialog(page, 'E2E Tree Child', 'E2E Child', 'E2E Tree Sector', 'E2E Tree Company');
     made.push(childId);
     await expect(page.getByTestId('group-tree-card')).toContainText(enSubsidiaries.tree.types.child_company);
@@ -190,6 +193,11 @@ test("a super_admin creates a child company under its own, is granted it alone, 
   try {
     await login(page, APPROVER_EMAIL);
     await page.goto('/subsidiaries');
+    // No logo field: a super_admin may not set a company's logo (review P2).
+    await page.getByRole('button', { name: 'Add Subsidiary' }).click();
+    await expect(page.getByRole('dialog').locator('#register-company-legal-name')).toBeVisible();
+    await expect(page.getByRole('dialog').locator('#register-company-logo')).toHaveCount(0);
+    await page.keyboard.press('Escape');
     // A super_admin reads no sector group: the form offers the suggested sector names.
     childId = await createInDialog(page, 'E2E Tree SA Child', 'E2E SA Child', enOnboarding.sectorGroups.suggestions.naturalGas, 'TonyAI Gas Ltd.');
     await expect(page.getByTestId('group-tree-card')).toContainText(enUsers.roles.super_admin);
