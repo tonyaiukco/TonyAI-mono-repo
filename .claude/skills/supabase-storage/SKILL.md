@@ -34,6 +34,9 @@ Any file attachment tied to a tenant-scoped entity (evidence, capacity reports, 
     `adoptUpload(tx, intentId)` → write the row + audit. On a failure BEFORE that transaction (the upload, a
     read-back) `abandonUnadoptedUpload(intentId, ref, origin)` — no row can own the bytes; on one in or after it
     `abandonUpload(intentId, ref, error, origin)` — it may have committed (see "Two abandonments, by phase" below);
+    A caller that stores the user's own file throws `uploadRefusal(error, this.logger)` after the unadopted
+    abandonment: `StorageService.upload`'s typed `StorageObjectTooLargeError` (Storage's size refusal, matched on
+    the measured `statusCode` "413") becomes a logged 413 `payload_too_large`; a document the server made leaves it a 500;
   - removal: delete the row + audit + `enqueueDeletes(tx, refs, origin)` in ONE transaction, then `runNow(refs)` after
     the commit. The in-process sweeper retries anything that failed; `pnpm storage:reconcile` finds what no intent names.
   - origin = `{ reason, organisationId, subsidiaryId }` — operators read it; Sentry gets ids, never object keys.

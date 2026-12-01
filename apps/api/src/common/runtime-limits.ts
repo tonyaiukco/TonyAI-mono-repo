@@ -170,8 +170,13 @@ export const isCspReportPost = (method: string, path: string): boolean =>
  * 413, as any body over its cap is (an open question: answers held on the
  * draft, sent incrementally). The bearer is verified before a byte of the body
  * is read (`runtime-http.ts`), so only a signed-in caller makes the API read
- * this much, bounded by the per-IP in-flight and rate quotas; the stored-file
- * parse that follows takes the replica's one parse permit (`isBulkFileRead`).
+ * this much; that caller then takes a body permit of its own and one of the
+ * replica's (`BULK_CHOICES_BODY_USER_CONCURRENCY`, 1, and
+ * `BULK_CHOICES_BODY_CONCURRENCY`, 2, in `runtime-config.ts`), so a replica
+ * buffers at most 2 × 24 MiB of these bodies and a person one — past either it
+ * is 429 before the body is read (phase3-follow-ups-group-a, D4). The
+ * stored-file parse that follows takes the replica's one parse permit
+ * (`isBulkFileRead`).
  * Every other bulk route keeps `BODY_MAX_BYTES`.
  */
 export const BULK_CHOICES_BODY_MAX_BYTES = 24 * 1024 * 1024;

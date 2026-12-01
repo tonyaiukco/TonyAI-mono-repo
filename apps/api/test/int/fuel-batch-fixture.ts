@@ -37,7 +37,7 @@ async function formed(runtime: PrismaService, owner: PrismaService, tenant: Tena
     data: {
       id: upload, organisationId: tenant.organisationId, uploadedBy: user.id, subsidiaryIds: [], fileName: 'fixture.xlsx',
       fileFormat: 'xlsx', sizeBytes: 1, sha256: createHash('sha256').update(upload).digest('hex'),
-      storagePath: `bulk/${tenant.organisationId}/${upload}.xlsx`, totalRows: 1, source: 'bulk', state: 'sent', category: MC,
+      storagePath: `${tenant.organisationId}/${upload}/source.xlsx`, totalRows: 1, source: 'bulk', state: 'sent', category: MC,
     },
   });
   await owner.bulkRow.create({

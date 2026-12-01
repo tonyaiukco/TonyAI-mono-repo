@@ -381,14 +381,19 @@ async function apiReporting<T>(path: string, params: ReportingContext): Promise<
 
 /** Verify coverage and D14 at the new client boundary too. This validates the
  * envelope and coverage, not the server's emissions arithmetic. */
-function validReportingIntensity(data: ReportingIntensityData, context: ReportingContext): boolean {
+function validReportingIntensity(data: ReportingIntensityData, context: ReportingContext, readsOneCompany: boolean): boolean {
   if (!Array.isArray(data.selectedSubsidiaryIds) || !Array.isArray(data.metrics)) return false;
   const ids = data.selectedSubsidiaryIds;
   if (ids.some((id) => typeof id !== 'string' || !id.trim()) || new Set(ids).size !== ids.length) return false;
   if (context.subsidiaryId !== undefined && ids.some((id) => id !== context.subsidiaryId)) return false;
+  // Physical metrics are one company's (D14): the request names it, or the
+  // screen reads one company — selected, or a company role's own
+  // (`intensityReadsOneCompany`, phase3-follow-ups-group-a D6) — and the answer
+  // covers that one company alone.
+  const oneCompany = context.subsidiaryId !== undefined || (readsOneCompany && ids.length === 1);
   const validMetrics = data.metrics.every((metric) => metric &&
     Number.isSafeInteger(metric.uncalculatedRecordCount) && metric.uncalculatedRecordCount >= 0 &&
-    (context.subsidiaryId !== undefined || (GROUP_INTENSITY_METRICS as readonly string[]).includes(metric.metric)) &&
+    (oneCompany || (GROUP_INTENSITY_METRICS as readonly string[]).includes(metric.metric)) &&
     Array.isArray(metric.contributingSubsidiaryIds) && metric.contributingSubsidiaryIds.length > 0 &&
     new Set(metric.contributingSubsidiaryIds).size === metric.contributingSubsidiaryIds.length &&
     metric.contributingSubsidiaryIds.every((id) => ids.includes(id)));
@@ -534,9 +539,10 @@ export const api = {
     }
     return result;
   },
-  reportingIntensity: async (params: ReportingContext) => {
+  /** `options.readsOneCompany`: the screen reads one company without naming it (`intensityReadsOneCompany`). */
+  reportingIntensity: async (params: ReportingContext, options: { readsOneCompany?: boolean } = {}) => {
     const result = await apiReporting<ReportingIntensityData>(REPORTING_CONTEXT_API_PATHS.intensity, params);
-    if (!validReportingIntensity(result.data, result.context)) {
+    if (!validReportingIntensity(result.data, result.context, options.readsOneCompany === true)) {
       throw new ApiError("The server returned incompatible intensity coverage.", 502, "internal_error");
     }
     return result;

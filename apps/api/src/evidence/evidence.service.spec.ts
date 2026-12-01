@@ -6,13 +6,14 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  PayloadTooLargeException,
 } from '@nestjs/common';
 import { ActivityRecordStatus, Prisma, type ActivityRecord } from '@tonyai/db';
 import type { EvidenceLinkRefusedDTO } from '@tonyai/shared-types';
 import { EvidenceService } from './evidence.service';
 import { QueryTooBroadError } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
-import { StorageObjectMissingError, StorageService } from '../storage/storage.service';
+import { StorageObjectMissingError, StorageObjectTooLargeError, StorageService } from '../storage/storage.service';
 import type { StorageIntentsService } from '../storage/storage-intents.service';
 import type { RequestUser } from '../auth/auth.types';
 import { everyCategoryOn } from '../../test/helpers';
@@ -640,6 +641,21 @@ describe('EvidenceService', () => {
       );
       expect(intents.abandonUpload).not.toHaveBeenCalled();
       expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('a file Storage refuses for its size is payload_too_large (413): nothing attached, one error naming the bucket and not the file (phase3-follow-ups-group-a, item 18)', async () => {
+      const logged = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      try {
+        prisma.activityRecord.findUnique.mockResolvedValue(makeRecord({ id: 'rec-1' }));
+        storage.upload.mockRejectedValue(new StorageObjectTooLargeError('evidence'));
+        const refusal = await service.upload(standardUser(), 'rec-1', makeFile({ originalname: 'Şubat-Faturası.pdf' })).catch((e: unknown) => e);
+        expect(refusal).toBeInstanceOf(PayloadTooLargeException);
+        expect(intents.abandonUnadoptedUpload).toHaveBeenCalledTimes(1);
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+        expect(logged).toHaveBeenCalledTimes(1);
+        expect(String(logged.mock.calls[0][0])).toContain('evidence');
+        expect(String(logged.mock.calls[0][0])).not.toMatch(/Şubat|Fatura/);
+      } finally { logged.mockRestore(); }
     });
 
     it('stores nothing when the intent cannot be written', async () => {

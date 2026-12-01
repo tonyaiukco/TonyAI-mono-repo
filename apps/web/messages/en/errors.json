@@ -102,7 +102,7 @@
     "membership_exists": "This person already holds the role {role} in this company. Nothing was changed and no email was sent.",
     "invite_refusals_exhausted": "Too many invitations went to addresses that already have an account. Try again in an hour.",
     "invitation_closed": "This invitation was already accepted.",
-    "user_disabled": "This account is disabled — enable it before re-sending its invitation.",
+    "user_disabled": "This account is disabled — enable it first.",
     "boundary_not_found": "Inventory boundary not found.",
     "report_dataset_not_found": "Report dataset not found.",
     "report_issuance_not_found": "Report issuance not found.",

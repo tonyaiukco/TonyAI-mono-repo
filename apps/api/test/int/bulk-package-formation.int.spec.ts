@@ -91,7 +91,7 @@ async function sentUpload(uploader: RequestUser, rows: Staged[], subsidiaryId = 
   await owner.importBatch.create({
     data: {
       id, organisationId: tenant.organisationId, uploadedBy: uploader.id, subsidiaryIds: [], fileName: `probe-${id.slice(0, 8)}.xlsx`,
-      fileFormat: 'xlsx', sizeBytes: 1, sha256, storagePath: `bulk/${tenant.organisationId}/${id}.xlsx`, totalRows: rows.length,
+      fileFormat: 'xlsx', sizeBytes: 1, sha256, storagePath: `${tenant.organisationId}/${id}/source.xlsx`, totalRows: rows.length,
       source: 'bulk', state: 'sent', category: MC,
     },
   });

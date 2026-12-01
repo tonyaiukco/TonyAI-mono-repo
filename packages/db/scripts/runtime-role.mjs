@@ -180,13 +180,18 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   locations: SIUD,
   targets: SIUD,
   subsidiary_denominators: SIUD,
-  activity_records: SIUD,
+  // + UPDATE on the columns the API writes only — never its author, companies,
+  // entry party, upload or package (phase3-follow-ups-group-a, D3;
+  // RUNTIME_COLUMN_UPDATES).
+  activity_records: ['SELECT', 'INSERT', 'DELETE'],
   // UPDATE because `SELECT … FOR UPDATE` requires it (LP1-01's row locks).
   evidence: SIUD,
   activity_record_evidence: ['SELECT', 'INSERT', 'DELETE'],
   evidence_readings: ['SELECT', 'INSERT'],
   period_locks: ['SELECT', 'INSERT', 'DELETE'],
-  import_batches: ['SELECT', 'INSERT', 'UPDATE'],
+  // + UPDATE on the columns the API writes only (phase3-follow-ups-group-a,
+  // D3; RUNTIME_COLUMN_UPDATES); its file's location only cleared (TA031).
+  import_batches: ['SELECT', 'INSERT'],
   // Append-only: written with every mutation, read by /audit.
   audit_log: ['SELECT', 'INSERT'],
   storage_intents: SIUD,
@@ -275,6 +280,23 @@ export const RUNTIME_COLUMN_INSERTS = Object.freeze({
 
 /** Column-level UPDATE grants on tables whose table-level UPDATE is withheld. */
 export const RUNTIME_COLUMN_UPDATES = Object.freeze({
+  // phase3-follow-ups-group-a (D3): what an edit, a lifecycle step, a period
+  // lock, a batch quantity, a reprice and the anomaly recompute write; never
+  // id, subsidiary_id, created_by, import_batch_id, reported_by_subsidiary_id,
+  // entry_party, fuel_batch_id or created_at.
+  activity_records: [
+    'reporting_year', 'category', 'scope', 'activity_value', 'activity_unit', 'anomaly_flag', 'anomaly_baseline_prior_count',
+    'anomaly_baseline_tco2e', 'calculation', 'location_id', 'reporting_period', 'activity_type', 'period_value', 'input',
+    'parameters', 'variance_reason', 'status', 'review_note', 'reviewed_by', 'reviewed_at', 'submitted_at', 'submission_count',
+    'void_reason', 'voided_by', 'voided_at', 'updated_at',
+  ],
+  // An upload's outcome, its re-read sheet, its draft state and the discard's
+  // cleared location; never its organisation, uploader, file, hash, source,
+  // category or membership.
+  import_batches: [
+    'status', 'accepted_count', 'rejected_count', 'completed_at', 'sheet_name', 'header_row', 'total_rows', 'state',
+    'storage_path', 'updated_at',
+  ],
   // calc-engine-v2-1-conformance: a year's values replaced.
   network_gas_compositions: ['density_kg_per_sm3', 'methane_share', 'updated_by', 'updated_at'],
   // inc28-fuel-bulk (D7, D8, D9, D13): a mapping confirmed or changed; a
@@ -1161,6 +1183,11 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
   // a period lock's flip excepted (TA029).
   { table: 'activity_records', trigger: 'activity_records_fuel_batch_fixed', fn: 'activity_records_fuel_batch_fixed', type: ROW | BEFORE | ON.update },
   { table: 'activity_records', trigger: 'activity_records_fuel_batch_step', fn: 'activity_records_fuel_batch_step', type: ROW | BEFORE | ON.insert | ON.delete | ON.update },
+  // phase3-follow-ups-group-a (D3; security review F1): an upload's kept file
+  // is its own on insert and never moved, only cleared by the discard (TA031),
+  // whoever writes. Narrowed by design to UPDATE OF its one column (every
+  // insert fires); the table is guarded and its CHECKs pinned (INTEGRITY_CHECKS).
+  { table: 'import_batches', trigger: 'import_batches_storage_path_fixed', fn: 'import_batches_storage_path_fixed', type: ROW | BEFORE | ON.insert | ON.update, columns: ['storage_path'] },
 ]);
 
 /**
@@ -1277,6 +1304,15 @@ export const INTEGRITY_CHECKS = Object.freeze([
   // supported languages.
   ['profiles', 'profiles_email_normalised', '4c68100fc0b9aa807c5392c9c4a62417'],
   ['profiles', 'profiles_language_supported', 'cad0ea57e601bd22bed0d4192c91b579'],
+  // phase3-follow-ups-group-a (D3): `import_batches` carries a pinned trigger
+  // (TA031), so its CHECKs are pinned too — the bulk shape, the hash, the
+  // sources and their shape, and the draft/sent/discarded states (a draft and a
+  // sent bulk upload keep their file).
+  ['import_batches', 'import_batches_bulk_check', '2db0fa8af795150922f266ae6336baf1'],
+  ['import_batches', 'import_batches_sha256_hex', 'c294edbecbbf522ce8f57ec2f6dfa160'],
+  ['import_batches', 'import_batches_source_check', 'e938ccd0089df32061051bb6a07f7d99'],
+  ['import_batches', 'import_batches_source_shape_check', 'f18a12e86018ab3f7c69983a87a52966'],
+  ['import_batches', 'import_batches_state_check', '0c4ad45cd4b2ee63b812d0013bb7dff6'],
 ]);
 
 /**
@@ -1495,6 +1531,9 @@ const GUARDED_TABLES = Object.freeze([
   // inc26-group-tree: a later BEFORE trigger could re-point a grant at a
   // closed node after TA020 compared it.
   'user_subsidiary_access',
+  // phase3-follow-ups-group-a (D3): a later BEFORE trigger could re-point an
+  // upload's file after TA031 compared it.
+  'import_batches',
 ]);
 
 /** Every integrity trigger, CHECK and record key, present, in force and unaltered. */

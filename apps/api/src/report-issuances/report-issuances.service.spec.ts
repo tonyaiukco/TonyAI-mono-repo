@@ -9,7 +9,7 @@ import type { RequestUser } from '../auth/auth.types';
 import { errorCodeOf, toErrorBody } from '../common/api-error';
 import { REPORT_ARTIFACTS_BUCKET } from '../storage/buckets';
 import { UploadExpiredError } from '../storage/storage-intents.service';
-import { StorageObjectMissingError } from '../storage/storage.service';
+import { StorageObjectMissingError, StorageObjectTooLargeError } from '../storage/storage.service';
 import type { IssuanceRow } from './issuance-store';
 import { ISSUANCE_RENDERER } from './issuance-html';
 import { ReportIssuancesService } from './report-issuances.service';
@@ -291,6 +291,13 @@ describe('issue — every failure after the intent abandons it (LP1-02)', () => 
 
   it('Storage refuses the bytes: abandoned as unadopted, no row', async () => {
     const cause = new Error('storage down');
+    storage.upload.mockRejectedValueOnce(cause);
+    expect(await refusal(issue())).toBe(cause);
+    unadopted();
+  });
+
+  it('a Storage size refusal of the document the server made is not a 413: it surfaces as a 500 (phase3-follow-ups-group-a, D5)', async () => {
+    const cause = new StorageObjectTooLargeError(REPORT_ARTIFACTS_BUCKET);
     storage.upload.mockRejectedValueOnce(cause);
     expect(await refusal(issue())).toBe(cause);
     unadopted();

@@ -16,6 +16,16 @@ export const LIMIT_DEFAULTS = {
 } as const;
 export type LimitName = keyof typeof LIMIT_DEFAULTS;
 /**
+ * phase3-follow-ups-group-a (design D4): how many bulk choice bodies — each up
+ * to `BULK_CHOICES_BODY_MAX_BYTES`, 24 MiB — a replica reads at once, and how
+ * many one person does. Taken after the bearer is verified and before a byte
+ * of the body is read (`runtime-http.ts`); a request past either is 429. Set in
+ * code, as the body cap is: 2 × 24 MiB is the buffered bound per replica. The
+ * stored-file parse that follows keeps its own one permit (`IMPORT_CONCURRENCY`).
+ */
+export const BULK_CHOICES_BODY_CONCURRENCY = 2;
+export const BULK_CHOICES_BODY_USER_CONCURRENCY = 1;
+/**
  * Ceilings tighter than the int4 one, where a larger value would switch a
  * protection off rather than tune it: the public reset endpoint's per-address
  * quota kept its LP4-01 ceiling when it moved here (LP4-05 PR C).

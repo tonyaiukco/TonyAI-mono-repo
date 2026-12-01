@@ -31,7 +31,7 @@ import {
   can,
 } from '@tonyai/shared-types';
 import { PrismaService } from '../prisma/prisma.service';
-import { StorageObjectMissingError, StorageService } from '../storage/storage.service';
+import { StorageObjectMissingError, StorageService, uploadRefusal } from '../storage/storage.service';
 import { StorageIntentsService, type ObjectRef } from '../storage/storage-intents.service';
 import { EVIDENCE_BUCKET } from '../storage/buckets';
 import { captureException } from '../observability/sentry';
@@ -732,7 +732,7 @@ export class EvidenceService {
       // sweeper took the intent while they were on their way ("LP3-04 PR D
       // follow-ups" (20)).
       await this.intents.abandonUnadoptedUpload(intentId, ref, { subsidiaryId, organisationId: user.organisationId });
-      throw error;
+      throw uploadRefusal(error, this.logger);
     }
 
     const seen = new Map(records.map((r) => [r.id, r]));

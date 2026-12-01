@@ -67,6 +67,8 @@ import { useReleaseSealDates } from '@/lib/use-release-seal-dates';
 import { useAuthStore } from '@/lib/store';
 import { useGateAccount } from '@/components/auth/onboarding-gate';
 import { viewedCompanyId } from '@/lib/select-company-view';
+import { intensityReadsOneCompany } from '@/lib/intensity-view';
+import { reportingFilterOptions } from '@/lib/reporting-filter-view';
 import { useReportingContext } from '@/lib/use-reporting-context';
 import { ReportingContextBar, ReportingContextInvalid } from '@/components/reporting-context/reporting-context-bar';
 import { ACTIVITY_RECORD_SEARCH_MAX_LENGTH, CATEGORIES, CATEGORY_SCOPE_MAP, LOCALE_FORMAT_TAGS, can, entityLabel, isCalculated, mayCopyVoidedRecord, unitSymbol,
@@ -252,6 +254,9 @@ function EmissionsAnalysisPageInner() {
   }, [searchQuery]);
   const [subsidiaries, setSubsidiaries] = useState<SubsidiaryDTO[]>([]);
   const [subsidiariesLoaded, setSubsidiariesLoaded] = useState(false);
+  // The reporting filter offers the selected company alone (phase3-follow-ups-group-a,
+  // D7); the page's own list stays whole, so a link to another company is named.
+  const filterOptions = useMemo(() => reportingFilterOptions(subsidiaries, viewedId), [subsidiaries, viewedId]);
 
   // Withdrawal (void). Kept next to the drawer it belongs to rather than in a
   // child component, because the write has to land in three places at once —
@@ -437,7 +442,7 @@ function EmissionsAnalysisPageInner() {
     if (!context) return;
     let current = true;
     api
-      .reportingIntensity(context)
+      .reportingIntensity(context, { readsOneCompany: intensityReadsOneCompany(viewedId, context.subsidiaryId) })
       .then((result) => {
         if (current) setIntensity(result.data);
       })
@@ -447,7 +452,7 @@ function EmissionsAnalysisPageInner() {
     return () => {
       current = false;
     };
-  }, [context]);
+  }, [context, viewedId]);
 
   async function handleLogout() {
     await signOut();
@@ -742,7 +747,7 @@ function EmissionsAnalysisPageInner() {
           {contextView.status === 'ready' && (
             <ReportingContextBar
               context={contextView.context}
-              subsidiaries={subsidiariesLoaded ? subsidiaries : null}
+              subsidiaries={subsidiariesLoaded ? filterOptions : null}
               onSelect={contextView.select}
             />
           )}
@@ -759,7 +764,6 @@ function EmissionsAnalysisPageInner() {
               nameById={nameById}
               context={context}
               viewedCompanyId={viewedId}
-              role={(user ?? gateAccount)?.role}
             />
           ) : (
           <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">

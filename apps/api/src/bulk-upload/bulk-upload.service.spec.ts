@@ -40,7 +40,7 @@ import { errorCodeOf, QueryTooBroadError } from '../common/api-error';
 import { AuditService } from '../audit/audit.service';
 import { blockedUnitReason } from '../calculations/normalization';
 import { PrismaService } from '../prisma/prisma.service';
-import { StorageService } from '../storage/storage.service';
+import { StorageObjectTooLargeError, StorageService } from '../storage/storage.service';
 import type { StorageIntentsService } from '../storage/storage-intents.service';
 import type { RequestUser } from '../auth/auth.types';
 import { row as sheetRow, xlsx } from '../../test/xlsx';
@@ -2098,6 +2098,14 @@ describe('BulkUploadService — what the UAT-prep review passes found', () => {
       expect(storage.upload).toHaveBeenCalledOnce();
       expect(records.create).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it('a Storage size refusal is not mapped here: the template importer, reached from no screen, still answers a 500 (phase3-follow-ups-group-a, D5)', async () => {
+    const { storage, service } = build();
+    const cause = new StorageObjectTooLargeError('import-sources');
+    storage.upload.mockRejectedValueOnce(cause);
+    // A non-HTTP error: the exception filter answers it 500.
+    await expect(service.import(standardUser(), csvFile([row()]), NOTHING)).rejects.toBe(cause);
   });
 
   it('rethrows an unexpected pre-flight failure without auditing it', async () => {

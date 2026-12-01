@@ -571,10 +571,13 @@ enum ImportBatchStatus {
 // each location's owning subsidiary, all proven accessible at upload — and is
 // what the RLS policy and the API scope a data_entry reader by: the source file
 // holds every row, refused ones included, so reading it requires reaching all
-// of them. Written once at creation; only `status`, the counts and
-// `completedAt` change, once, when processing ends. `processing` with null
-// counts is an interrupted import — the FK, not the counts, says which records
-// it produced. `storagePath` null means the source file is not retained.
+// of them. Written once at creation; afterwards only `status`, the counts,
+// `completedAt`, a bulk draft's re-read sheet (`sheetName`, `headerRow`,
+// `totalRows`), its `state` and the discard's cleared `storagePath` change — the
+// runtime role's column grants (phase3-follow-ups-group-a). `processing` with
+// null counts is an interrupted import — the FK, not the counts, says which
+// records it produced. `storagePath` null means the source file is not
+// retained; once set it is never moved, only cleared (TA031).
 model ImportBatch {
   id               String            @id @default(uuid()) @db.Uuid
   organisationId   String            @map("organisation_id") @db.Uuid

@@ -333,6 +333,9 @@ describe('TA025: the entry party, worked out when the record is stored and froze
         [reported.id, 'company_user'], [reported.id, null], [own.id, 'central_reporter'], [own.id, null], [admin.id, 'company_user'],
       ] as const) {
         const r = await refused(client.activityRecord.update({ where: { id }, data: { entryParty } }));
+        // The runtime role holds no UPDATE on `entry_party` (phase3-follow-ups-group-a,
+        // D3): refused for lack of privilege; TA025 still holds the owner.
+        if (client === runtime) { expect(r.state, `${id} to ${entryParty}`).toBe('42501'); continue; }
         expect(r.state, `${id} to ${entryParty}`).toBe('TA025');
         expect(r.message).toContain('entry_party_fixed');
       }
@@ -363,10 +366,13 @@ describe('TA025: the entry party, worked out when the record is stored and froze
     const reported = await createRecord(runtime, tenant, { createdBy: reporter });
     const own = await createRecord(runtime, tenant, { periodValue: 'February', category: 'Water', activityUnit: 'm3' });
     for (const client of [runtime, owner]) {
-      expect((await refused(client.activityRecord.update({ where: { id: reported.id }, data: { reportedBySubsidiaryId: T() } }))).state).toBe('TA025');
-      expect((await refused(client.activityRecord.update({ where: { id: own.id }, data: { subsidiaryId: T() } }))).state).toBe('TA025');
+      // The runtime role holds no UPDATE on either column (phase3-follow-ups-group-a, D3).
+      const code = client === runtime ? '42501' : 'TA025';
+      expect((await refused(client.activityRecord.update({ where: { id: reported.id }, data: { reportedBySubsidiaryId: T() } }))).state).toBe(code);
+      expect((await refused(client.activityRecord.update({ where: { id: own.id }, data: { subsidiaryId: T() } }))).state).toBe(code);
     }
-    const restated = await runtime.activityRecord.update({ where: { id: reported.id }, data: { reportedBySubsidiaryId: S() } });
+    // Restating it passes the trigger (the owner: the runtime may not write the column).
+    const restated = await owner.activityRecord.update({ where: { id: reported.id }, data: { reportedBySubsidiaryId: S() } });
     expect(restated.reportedBySubsidiaryId).toBeNull();
   });
 
@@ -376,10 +382,12 @@ describe('TA025: the entry party, worked out when the record is stored and froze
     for (const client of [runtime, owner]) {
       for (const reportedBySubsidiaryId of [S(), null]) {
         const r = await refused(client.activityRecord.update({ where: { id: older.id }, data: { reportedBySubsidiaryId } }));
+        // The runtime role holds no UPDATE on the column (phase3-follow-ups-group-a, D3).
+        if (client === runtime) { expect(r.state).toBe('42501'); continue; }
         expect(r.state).toBe('TA025');
         expect(r.message).toContain('reporting_entity_fixed');
       }
-      expect((await refused(client.activityRecord.update({ where: { id: older.id }, data: { subsidiaryId: T() } }))).state).toBe('TA025');
+      expect((await refused(client.activityRecord.update({ where: { id: older.id }, data: { subsidiaryId: T() } }))).state).toBe(client === runtime ? '42501' : 'TA025');
     }
     const edited = await runtime.activityRecord.update({ where: { id: older.id }, data: { activityValue: 101 } });
     expect(edited).toMatchObject({ reportedBySubsidiaryId: T(), entryParty: 'central_reporter' });
@@ -922,6 +930,27 @@ describe('a record follows the access committed when it is stored (task 4.2, C10
     expect(reopened.entryParty).toBe('company_user');
   });
 
+  // phase3-follow-ups-group-a, item 11a (design D8).
+  it('disabling the reporter withdraws the grant in the same transaction: the category opens again, and enabling does not close it', async () => {
+    const user = tenant.users.standardUser;
+    const reporterId = await reporterAt(['Electricity']);
+    await expect(lifecycleServices(runtime).records.create(user, { ...dto, subsidiaryId: S(), periodValue: 'August' }))
+      .rejects.toMatchObject({ response: expect.objectContaining({ code: 'category_entered_by_central_reporter' }) });
+    await accessAdmin(runtime).disableMember(tenant.users.masterkey, reporterId);
+    // The company's own user now enters Electricity for S in a period that holds no record.
+    const opened = await lifecycleServices(runtime).records.create(user, { ...dto, subsidiaryId: S(), periodValue: 'August' });
+    expect(opened.entryParty).toBe('company_user');
+    expect(await owner.userSubsidiaryAccess.count({ where: { userId: reporterId, kind: 'central_reporter' } })).toBe(0);
+    const withdrawals = await owner.auditLog.findMany({ where: { entityId: reporterId, entity: 'subsidiary_access', action: 'delete' } });
+    expect(withdrawals.map((r) => [r.userId, r.diff])).toEqual([
+      [tenant.users.masterkey.id, { subsidiaryId: S(), kind: 'central_reporter', role: 'standard_user', categories: ['Electricity'], reason: 'account disabled' }],
+    ]);
+    // Enabling gives nothing back: the category stays open.
+    await accessAdmin(runtime).enableMember(tenant.users.masterkey, reporterId);
+    expect(await owner.userSubsidiaryAccess.count({ where: { userId: reporterId, kind: 'central_reporter' } })).toBe(0);
+    await lifecycleServices(runtime).records.create(user, { ...dto, subsidiaryId: S(), periodValue: 'September' });
+  });
+
   it("P2: an exact repeat of the company user's record, entered by a central reporter, answers record_duplicate as the bulk upload does", async () => {
     const own = await createRecord(runtime, tenant, { periodValue: 'May' });
     const user = await reporter();
@@ -1088,11 +1117,13 @@ describe('the QA and security reviews of 2026-11-26', () => {
     const own = await createRecord(runtime, tenant, { periodValue: 'February', category: 'Water', activityUnit: 'm3' });
     const reported = await createRecord(runtime, tenant, { createdBy: reporter });
     for (const client of [runtime, owner]) {
-      expect((await refused(client.activityRecord.update({ where: { id: own.id }, data: { subsidiaryId: other, reportedBySubsidiaryId: S() } }))).state).toBe('TA025');
-      expect((await refused(client.activityRecord.update({ where: { id: reported.id }, data: { subsidiaryId: other } }))).state).toBe('TA025');
+      // The runtime role holds no UPDATE on either column (phase3-follow-ups-group-a, D3).
+      const code = client === runtime ? '42501' : 'TA025';
+      expect((await refused(client.activityRecord.update({ where: { id: own.id }, data: { subsidiaryId: other, reportedBySubsidiaryId: S() } }))).state).toBe(code);
+      expect((await refused(client.activityRecord.update({ where: { id: reported.id }, data: { subsidiaryId: other } }))).state).toBe(code);
     }
-    // Restating the stored entity changes nothing and passes.
-    const restated = await runtime.activityRecord.update({ where: { id: own.id }, data: { reportedBySubsidiaryId: S() } });
+    // Restating the stored entity changes nothing and passes the trigger (the owner's session).
+    const restated = await owner.activityRecord.update({ where: { id: own.id }, data: { reportedBySubsidiaryId: S() } });
     expect(restated.reportedBySubsidiaryId).toBeNull();
   });
 
@@ -1101,12 +1132,17 @@ describe('the QA and security reviews of 2026-11-26', () => {
     const second = await site('Int-test second site');
     const mk = await createRecord(runtime, tenant, { createdBy: tenant.users.masterkey.id, periodValue: 'May' });
     await createRecord(runtime, tenant, { createdBy: reporter, periodValue: 'May', locationId: second });
-    // The author moves (the runtime may write the column); the party does not,
-    // so the record stays outside the period rule beside the reporter's May.
-    const handed = await runtime.activityRecord.update({ where: { id: mk.id }, data: { createdBy: tenant.users.standardUser.id } });
+    // phase3-follow-ups-group-a (item 6, D3): the runtime role may no longer
+    // write the author at all — refused for lack of privilege, nothing changed.
+    const byRuntime = await refused(runtime.activityRecord.update({ where: { id: mk.id }, data: { createdBy: tenant.users.standardUser.id } }));
+    expect(byRuntime.state).toBe('42501');
+    expect(await owner.activityRecord.findUniqueOrThrow({ where: { id: mk.id } })).toMatchObject({ createdBy: tenant.users.masterkey.id, entryParty: null });
+    // The owner's session still may (TA006 exempts it); the party does not
+    // move, so the record stays outside the period rule beside the reporter's May.
+    const handed = await owner.activityRecord.update({ where: { id: mk.id }, data: { createdBy: tenant.users.standardUser.id } });
     expect(handed).toMatchObject({ createdBy: tenant.users.standardUser.id, entryParty: null });
     // Supplying the new author's party with it is refused as a change of party.
-    const r = await refused(runtime.activityRecord.update({ where: { id: mk.id }, data: { createdBy: tenant.users.standardUser.id, entryParty: 'company_user' } }));
+    const r = await refused(owner.activityRecord.update({ where: { id: mk.id }, data: { createdBy: tenant.users.standardUser.id, entryParty: 'company_user' } }));
     expect(r.state).toBe('TA025');
   });
 

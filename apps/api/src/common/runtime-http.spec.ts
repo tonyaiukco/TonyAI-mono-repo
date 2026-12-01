@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Body, Controller, Get, Module, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Module, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { FileInterceptor, type NestExpressApplication } from '@nestjs/platform-express';
 import { configureApp } from '../app-setup';
@@ -10,6 +10,9 @@ import { BULK_CHOICES_BODY_MAX_BYTES, RuntimeLimits } from './runtime-limits';
 import { connect } from 'node:net';
 import { IMPORT_MULTIPART_LIMITS, EVIDENCE_MULTIPART_LIMITS, SHARED_EVIDENCE_MULTIPART_LIMITS, LOGO_MULTIPART_LIMITS } from './multipart-limits';
 import { RuntimeAuthGuard, RuntimeUploadWorkInterceptor } from './runtime-request';
+
+/** Slow bearer verifications begun (the stub's `slow-` tokens). */
+const slowVerifications = { started: 0 };
 
 /** A gate the probe's parse waits on, so a test can hold one parse open. */
 const bulkParse = {
@@ -63,14 +66,26 @@ const boot = async (env: NodeJS.ProcessEnv = {}) => {
     runtimeLimits: limits,
     // The bulk choice routes check the bearer before reading the body: a test token.
     // Asynchronous, as jose's verification is: the body must wait for it.
+    // It returns the token's subject: `valid-token` is `verified-user`'s, `token-<sub>` is <sub>'s.
     verifyBearer: async (token) => {
       await new Promise((resolve) => setTimeout(resolve, 20));
-      if (token !== 'valid-token') throw new Error('bad token');
+      if (token === 'valid-token') return 'verified-user';
+      // A slow verification (a JWKS fetch): the caller may be gone when it answers.
+      if (token.startsWith('slow-')) {
+        slowVerifications.started += 1;
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return token.slice('slow-'.length);
+      }
+      if (token.startsWith('token-')) return token.slice('token-'.length);
+      throw new Error('bad token');
     },
   });
   app.useGlobalGuards(new RuntimeAuthGuard({ canActivate: async (ctx) => {
     await new Promise((resolve) => setTimeout(resolve, 10));
-    ctx.switchToHttp().getRequest().user = { id: ctx.switchToHttp().getRequest().headers['x-test-user'] ?? 'verified-user' };
+    const id = ctx.switchToHttp().getRequest().headers['x-test-user'] ?? 'verified-user';
+    // A valid token of a disabled account: the guard refuses it, as AuthGuard does.
+    if (id === 'disabled') throw new ForbiddenException('Account disabled');
+    ctx.switchToHttp().getRequest().user = { id };
     return true;
   } } as never, limits));
   await app.listen(0, '127.0.0.1');
@@ -317,6 +332,94 @@ describe('transport and parser boundaries', () => {
     expect(await rawRequest(url, `${head}Content-Length: ${BULK_CHOICES_BODY_MAX_BYTES - 1}\r\n\r\n{}`)).toMatch(/^HTTP\/1\.1 401/);
     // Other routes are unchanged: the guard decides there.
     expect((await fetch(`${url}/api/v1/json`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status).toBe(201);
+  });
+
+  // phase3-follow-ups-group-a, item 24 (design D4): a choice body is read for
+  // one request per person and two per replica, decided before it is read.
+  describe('choice-body permits', () => {
+    const ID = '0b1d0000-0000-4000-8000-000000000001';
+    const quotas = { RATE_READ_PER_MINUTE: '1000', RATE_WRITE_PER_MINUTE: '1000', RATE_IP_PER_MINUTE: '1000' };
+    /** A choice POST whose body stops after its first byte: its sender is still sending. */
+    const midBody = (url: string, sub: string) => connect(Number(new URL(url).port), '127.0.0.1', function () {
+      this.write(`POST /api/v1/bulk-uploads/${ID}/values HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nAuthorization: Bearer token-${sub}\r\nX-Test-User: ${sub}\r\nContent-Length: 1000\r\n\r\n{`);
+    });
+    /** Until `n` requests are admitted and their bearers checked (20 ms in the stub): their bodies are being read. */
+    const arriving = async (limits: RuntimeLimits, n: number) => {
+      await waitFor(() => activePermits(limits).get('http-ip:127.0.0.1') === n);
+      await new Promise((r) => setTimeout(r, 150));
+    };
+    const send = (url: string, sub: string, step = 'preview') => fetch(`${url}/api/v1/bulk-uploads/${ID}/${step}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer token-${sub}`, 'X-Test-User': sub }, body: '{"columns":{}}',
+    });
+
+    it('the same person while the first body is still arriving: 429 with Retry-After, the second body never read', async () => {
+      const { url, limits } = await boot(quotas);
+      const first = midBody(url, 'alice');
+      try {
+        await arriving(limits, 1);
+        const second = await send(url, 'alice');
+        expect(second.status).toBe(429);
+        expect(second.headers.get('retry-after')).toBe('1');
+        expect(await second.json()).toMatchObject({ code: 'rate_limited' });
+        expect(activePermits(limits).get('bulk-body:alice')).toBe(1);
+        // Another person is read meanwhile.
+        expect((await send(url, 'bob')).status).toBe(201);
+      } finally { first.destroy(); }
+    });
+
+    it('a third person while two bodies are arriving on the replica: 429, never read', async () => {
+      const { url, limits } = await boot(quotas);
+      const sockets = [midBody(url, 'alice'), midBody(url, 'bob')];
+      try {
+        await arriving(limits, 2);
+        const third = await send(url, 'carol');
+        expect(third.status).toBe(429);
+        expect(third.headers.get('retry-after')).toBe('1');
+        expect(activePermits(limits).get('bulk-body')).toBe(2);
+        expect(activePermits(limits).has('bulk-body:carol')).toBe(false);
+      } finally { sockets.forEach((socket) => socket.destroy()); }
+    });
+
+    it('a request cut off mid-body frees both permits: the same person is then read normally, one step after another', async () => {
+      const { url, limits } = await boot(quotas);
+      const first = midBody(url, 'alice');
+      try {
+        await arriving(limits, 1);
+        expect(activePermits(limits).get('bulk-body:alice')).toBe(1);
+      } finally { first.destroy(); }
+      await waitFor(() => activePermits(limits).size === 0);
+      for (const step of ['values', 'preview', 'send']) expect((await send(url, 'alice', step)).status).toBe(201);
+      await waitFor(() => activePermits(limits).size === 0);
+    });
+
+    it('a caller gone while its bearer is still being verified takes no permit, so nothing leaks (security review F3)', async () => {
+      const { url, limits } = await boot(quotas);
+      const gone = connect(Number(new URL(url).port), '127.0.0.1', function () {
+        this.write(`POST /api/v1/bulk-uploads/${ID}/values HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nAuthorization: Bearer slow-alice\r\nX-Test-User: alice\r\nContent-Length: 1000\r\n\r\n{`);
+      });
+      slowVerifications.started = 0;
+      await waitFor(() => slowVerifications.started === 1);
+      gone.destroy();
+      // Past the verification's answer: neither body permit was taken for a request no one waits on.
+      await new Promise((r) => setTimeout(r, 450));
+      expect(activePermits(limits).size).toBe(0);
+      expect((await send(url, 'alice')).status).toBe(201);
+    });
+
+    it('a request the guard refuses later (a disabled account) frees both permits', async () => {
+      const { url, limits } = await boot(quotas);
+      for (let i = 0; i < 3; i++) {
+        const refused = await send(url, 'disabled');
+        expect(refused.status).toBe(403);
+        await waitFor(() => activePermits(limits).size === 0);
+      }
+      // Neither permit was kept: two people are read at once afterwards.
+      const sockets = [midBody(url, 'alice'), midBody(url, 'bob')];
+      try {
+        await arriving(limits, 2);
+        expect(activePermits(limits).get('bulk-body')).toBe(2);
+      } finally { sockets.forEach((socket) => socket.destroy()); }
+    });
   });
   it.each([
     ['bulk-upload/activity-records', 2 * 1024 * 1024, 4, 16_384],

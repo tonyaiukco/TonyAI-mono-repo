@@ -1,4 +1,4 @@
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import { Injectable, InternalServerErrorException, PayloadTooLargeException, type Logger } from '@nestjs/common';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 /**
@@ -15,6 +15,43 @@ export class StorageObjectMissingError extends Error {
     super(`Storage holds no object ${bucket}/${path}`);
     this.name = 'StorageObjectMissingError';
   }
+}
+
+/**
+ * Storage refused an object for its size although the API's own check passed
+ * it: the bucket's `file_size_limit` is narrower than the product's, a fault
+ * of the deployment (phase3-follow-ups-group-a, D5). Not an HttpException: a
+ * caller that took the user's file answers 413 and logs it; any other caller
+ * (a document the server made) lets it surface as a 500.
+ */
+export class StorageObjectTooLargeError extends Error {
+  constructor(readonly bucket: string) {
+    super(`Storage refused an object for its size in bucket ${bucket}`);
+    this.name = 'StorageObjectTooLargeError';
+  }
+}
+
+/**
+ * Storage's size refusal, as measured on the local stack (supabase-js 2.108's
+ * storage-js, a private bucket with a 1 KiB `file_size_limit`, a 4 KiB upload):
+ * a `StorageApiError` with `status` 400, `statusCode` "413" (a string, from the
+ * body) and the message "The object exceeded the maximum allowed size". Keyed on
+ * `statusCode` alone, as `isNotFound` is, never on the message.
+ */
+function isTooLarge(error: unknown): boolean {
+  return (error as { statusCode?: unknown } | null)?.statusCode === '413';
+}
+
+/**
+ * For a caller that stores the user's own file (the bulk upload, evidence, a
+ * company's logo): a size refusal becomes `payload_too_large` (413), logged
+ * once as a fault of the deployment naming the bucket — never the file's name
+ * or key; anything else is returned as it was, to be thrown again.
+ */
+export function uploadRefusal(error: unknown, logger: Pick<Logger, 'error'>): unknown {
+  if (!(error instanceof StorageObjectTooLargeError)) return error;
+  logger.error(`Storage bucket ${error.bucket} refused a file the API admitted: its file_size_limit is narrower than the product's`);
+  return new PayloadTooLargeException('The file store refused this file for its size.');
 }
 
 /** Storage answers a missing object with HTTP 400 and `statusCode: "404"` in the body (measured, storage-js 2.x). */
@@ -57,6 +94,7 @@ export class StorageService {
       // here is a bug, and replacing its bytes would change evidence a row
       // (and its sha256) already describes. Storage answers 409.
       .upload(path, body, { contentType, upsert: false });
+    if (isTooLarge(error)) throw new StorageObjectTooLargeError(bucket);
     if (error) {
       throw new InternalServerErrorException(
         `Failed to store file: ${error.message}`,

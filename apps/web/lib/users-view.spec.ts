@@ -28,6 +28,8 @@ import {
   invitableRoles,
   invitationNote,
   invitePayload,
+  inviteSendable,
+  disableWithdrawsGrant,
   isCarriedOver,
   mayEditAccess,
   pickerKind,
@@ -186,6 +188,21 @@ describe('Access is edited from the row', () => {
   it('nobody edits their own access', () => {
     expect(mayEditAccess(superAdmin('a'), member({ id: 'sa', role: 'super_admin' }))).toBe(false);
   });
+
+  // phase3-follow-ups-group-a, item 11a (design D8).
+  it('a disabled person is offered no central reporter grant; an enabled one is', () => {
+    const enabled = member({ id: 'su', role: 'standard_user', status: 'active' });
+    expect(rowActions(masterkey, enabled).centralReporter).toBe(true);
+    const disabled = member({ id: 'su', role: 'standard_user', status: 'disabled', disabledAt: '2026-12-01T10:00:00.000Z' });
+    expect(rowActions(masterkey, disabled)).toMatchObject({ centralReporter: false, toggleEnabled: true, menu: true });
+  });
+
+  it('the disable confirmation says the grant is withdrawn only for a person who holds one', () => {
+    expect(disableWithdrawsGrant(member({ access: [{ subsidiaryId: 'a', categories: ['Electricity'], kind: 'central_reporter' }] }))).toBe(true);
+    expect(disableWithdrawsGrant(member({ access: [grant('a', ['Electricity'])] }))).toBe(false);
+    expect(en('disableDialog.grantWithdrawn')).toMatch(/central reporter grant/i);
+    expect(tr('disableDialog.grantWithdrawn')).toMatch(/merkezi raportör/i);
+  });
 });
 
 describe('The access picker shows and changes the whole selection', () => {
@@ -296,6 +313,26 @@ describe('An empty selection is warned, not refused', () => {
 
   it('an auditor has no picker and so nothing to warn about', () => {
     expect(accessWarnings('auditor', [], [])).toEqual({ noCompany: false, noneAssignable: false, companiesWithoutCategory: [] });
+  });
+
+  // phase3-follow-ups-group-a, item 11b (design D2).
+  it('A super_admin ticks no company: the invitation cannot be sent; with one it can', () => {
+    expect(inviteSendable(superAdmin('a'), form({ role: 'standard_user' }), 'send')).toBe(false);
+    expect(inviteSendable(superAdmin('a'), form({ role: 'standard_user', drafts: { standard_user: [grant('a', [])] } }), 'send')).toBe(true);
+    expect(inviteSendable(null, form({ role: 'standard_user' }), 'send')).toBe(false);
+  });
+
+  it('A masterkey ticks no company: the invitation is still sent, but its role replacement is not confirmed', () => {
+    for (const role of ['super_admin', 'standard_user'] as const) {
+      expect(inviteSendable(masterkey, form({ role }), 'send')).toBe(true);
+      expect(inviteSendable(masterkey, form({ role }), 'confirm')).toBe(false);
+      expect(inviteSendable(masterkey, form({ role, drafts: { [role]: [grant('a', [])] } }), 'confirm')).toBe(true);
+    }
+    // An organisation-wide role names no company, sent or confirmed.
+    expect(inviteSendable(masterkey, form({ role: 'auditor' }), 'send')).toBe(true);
+    expect(inviteSendable(masterkey, form({ role: 'auditor' }), 'confirm')).toBe(true);
+    // A draft for another role does not count.
+    expect(inviteSendable(masterkey, form({ role: 'super_admin', drafts: { standard_user: [grant('a', [])] } }), 'confirm')).toBe(false);
   });
 });
 

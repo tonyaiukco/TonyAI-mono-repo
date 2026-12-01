@@ -1686,8 +1686,10 @@ export interface IntensityResponseDTO {
 }
 
 /** D14: revenue is the only monetary metric in the current vocabulary.
- * Physical metrics require an explicitly selected subsidiary, even when an
- * all-accessible selection happens to contain only one subsidiary. Different
+ * Physical metrics require an explicitly selected subsidiary: the request's,
+ * the company picker's, or a company membership's own (D-20261201-11). The rule
+ * is keyed on the membership's kind, never on the size of the accessible set:
+ * a central reporter's grant reads revenue only, whatever it names. Different
  * monetary units are separate groups; this contract performs no FX conversion. */
 export const GROUP_INTENSITY_METRICS = ['revenue'] as const satisfies readonly IntensityMetricKey[];
 
@@ -3403,7 +3405,7 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   boundary_incomplete: 409,
   /** Re-sending an invitation that was accepted. */
   invitation_closed: 409,
-  /** The account is disabled; enable it before re-sending its invitation. */
+  /** The account is disabled; enable it first (an invitation re-sent, a central reporter grant given). */
   user_disabled: 409,
   /** One record per reporting entity, period, category and activity type. */
   record_duplicate: 409,

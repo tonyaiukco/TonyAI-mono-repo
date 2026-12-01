@@ -242,6 +242,58 @@ describe('an invitation — the database first, then Auth, then the email (K4, K
     });
   });
 
+  // phase3-follow-ups-group-a, item 5 (design D1).
+  it("a super_admin inviting an auditor's or a masterkey's address is answered email_unavailable naming no role, audited and counted", async () => {
+    // A tenant of its own: these refusals count toward the bound.
+    const C = await createTenant();
+    try {
+      const { sent, transport } = inbox();
+      for (const target of [C.users.auditor, C.users.masterkey]) {
+        const refusal = await services(transport).lifecycle.invite(C.users.superAdmin, {
+          email: target.email, fullName: 'X', role: UserRole.standard_user, language: 'en', access: [grant(C.subsidiaryId)],
+        }).catch((e: unknown) => e);
+        expect(refusal).toMatchObject({ status: 409, response: { code: 'email_unavailable' } });
+        expect(JSON.stringify((refusal as { getResponse(): unknown }).getResponse())).not.toMatch(/auditor|masterkey|role/i);
+      }
+      expect(sent).toEqual([]);
+      const rows = await owner.auditLog.findMany({ where: { organisationId: C.organisationId, action: 'invite_refused' } });
+      expect(rows.map((r) => [r.userId, r.role, r.entity, r.entityId, r.diff])).toEqual([
+        [C.users.superAdmin.id, 'super_admin', 'invitation', null, { reason: 'email_unavailable' }],
+        [C.users.superAdmin.id, 'super_admin', 'invitation', null, { reason: 'email_unavailable' }],
+      ]);
+      // Nothing else changed: both keep their role and hold no company row.
+      const people = await owner.profile.findMany({ where: { id: { in: [C.users.auditor.id, C.users.masterkey.id] } }, select: { id: true, role: true } });
+      expect(Object.fromEntries(people.map((p) => [p.id, p.role]))).toEqual({ [C.users.auditor.id]: 'auditor', [C.users.masterkey.id]: 'masterkey' });
+      expect(await owner.userSubsidiaryAccess.count({ where: { userId: { in: [C.users.auditor.id, C.users.masterkey.id] } } })).toBe(0);
+    } finally {
+      await C.cleanup();
+    }
+  });
+
+  // phase3-follow-ups-group-a, item 11b (design D2).
+  it("a super_admin's invitation naming no company is the same 400 for an unknown and a registered address, nothing written or sent", async () => {
+    const { sent, transport } = inbox();
+    const fresh = address();
+    const auditsBefore = await owner.auditLog.count({ where: { organisationId: A.organisationId } });
+    const answers: unknown[] = [];
+    for (const email of [fresh, A.users.standardUser.email]) {
+      const refusal = await services(transport).lifecycle.invite(A.users.superAdmin, {
+        email, fullName: 'X', role: UserRole.standard_user, language: 'en', access: [],
+      }).catch((e: unknown) => e);
+      expect(refusal).toMatchObject({ status: 400 });
+      answers.push((refusal as { getResponse(): unknown }).getResponse());
+    }
+    expect(answers[1]).toEqual(answers[0]);
+    expect(await owner.profile.count({ where: { email: fresh } })).toBe(0);
+    expect(sent).toEqual([]);
+    expect(await owner.auditLog.count({ where: { organisationId: A.organisationId } })).toBe(auditsBefore);
+    // A masterkey's confirmed replacement naming no company is refused too; the auditor stays one.
+    await expect(services(transport).lifecycle.invite(A.users.masterkey, {
+      email: A.users.auditor.email, fullName: 'X', role: UserRole.super_admin, language: 'en', access: [], replaceRole: true,
+    })).rejects.toMatchObject({ status: 400 });
+    expect((await owner.profile.findUniqueOrThrow({ where: { id: A.users.auditor.id } })).role).toBe('auditor');
+  });
+
   it('refusals are audited without the address and bound an organisation to five an hour; another organisation is unaffected (pre-g5-security-hardening)', async () => {
     // A tenant of its own: the bound would refuse the other tests' invitations in A.
     const C = await createTenant();

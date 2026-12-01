@@ -180,6 +180,21 @@ describe('D14 and denominator coverage', () => {
     await expect(api.reportingIntensity(group)).rejects.toMatchObject({ status: 502 });
   });
 
+  // phase3-follow-ups-group-a (design D6; the 502 a masterkey met with a company selected).
+  it('permits a physical metric for a one-company view that names no subsidiary, and only for one company', async () => {
+    const data = { ...intensityData, metrics: [{ ...intensityData.metrics[0], metric: 'headcount', unit: 'FTE' }] };
+    const group = { year: 2027 };
+    respond({ context: group, data });
+    await expect(api.reportingIntensity(group, { readsOneCompany: true })).resolves.toMatchObject({ data });
+    // No such view: still refused.
+    respond({ context: group, data });
+    await expect(api.reportingIntensity(group, { readsOneCompany: false })).rejects.toMatchObject({ status: 502, code: 'internal_error' });
+    // A one-company view whose answer covers two companies is not one company's.
+    const two = { ...data, selectedSubsidiaryIds: ['sub-a', 'sub-b'] };
+    respond({ context: group, data: two });
+    await expect(api.reportingIntensity(group, { readsOneCompany: true })).rejects.toMatchObject({ status: 502 });
+  });
+
   it.each([
     {}, { ...intensityData, selectedSubsidiaryIds: ['sub-b'] },
     { ...intensityData, selectedSubsidiaryIds: ['sub-a', 'sub-a'] },

@@ -97,15 +97,17 @@ export class IntensityService {
   }
 
   /**
-   * Whether the intensity reads ONE selected company — named in the request,
-   * or the company a masterkey or an auditor selected in the picker
-   * (`viewSubsidiaryId`) — so its physical metrics apply (D14: they need an
-   * explicitly selected company). The group rule (revenue only) is for the
-   * whole organisation. Owner review 2, P2: the picker's company narrowed the
-   * numerator but kept the group rule, leaving out its headcount.
+   * Whether the intensity reads ONE selected company, so its physical metrics
+   * apply (D14: they need an explicitly selected company): named in the
+   * request, selected in the picker by a masterkey or an auditor
+   * (`viewSubsidiaryId`; owner review 2, P2), or — phase3-follow-ups-group-a,
+   * D6 — the company of the company membership the person works in, picked or
+   * held alone. Keyed on the membership's kind, never on the accessible set's
+   * size: a central reporter's grant and the whole organisation keep the group
+   * rule (revenue only).
    */
   private selectsOneCompany(user: RequestUser, subsidiaryId?: string): boolean {
-    return hasSelectedSubsidiary(subsidiaryId) || hasSelectedSubsidiary(user.viewSubsidiaryId);
+    return hasSelectedSubsidiary(subsidiaryId) || hasSelectedSubsidiary(user.viewSubsidiaryId) || user.membership?.kind === 'company';
   }
 
   // --- Denominator CRUD -----------------------------------------------------

@@ -100,7 +100,9 @@ export class InvitationClosedError extends ConflictException {
 
 export class UserDisabledError extends ConflictException {
   constructor() {
-    super(errorBody('user_disabled', 'This account is disabled; enable it before re-sending its invitation.'));
+    // One sentence for both refusals: an invitation re-sent, and a central
+    // reporter grant given (phase3-follow-ups-group-a, D8).
+    super(errorBody('user_disabled', 'This account is disabled; enable it first.'));
   }
 }
 

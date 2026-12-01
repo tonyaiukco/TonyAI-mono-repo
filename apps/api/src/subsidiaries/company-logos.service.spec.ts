@@ -1,11 +1,11 @@
 import { jpegOf, jpegShapeOnly, pngClaiming, pngOf, pngPalette, pngPaletteFiltered, pngShortHeader, pngSized, pngWithBrokenData, withoutJpegSegment } from '../../test/logo-fixtures';
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Logger, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { COMPANY_LOGO_MAX_BYTES } from '@tonyai/shared-types';
 import type { AuditService } from '../audit/audit.service';
 import type { RequestUser } from '../auth/auth.types';
 import type { PrismaService } from '../prisma/prisma.service';
-import { StorageObjectMissingError, type StorageService } from '../storage/storage.service';
+import { StorageObjectMissingError, StorageObjectTooLargeError, type StorageService } from '../storage/storage.service';
 import type { StorageIntentsService } from '../storage/storage-intents.service';
 import { CompanyLogosService, LOGO_URL_TTL_SECONDS } from './company-logos.service';
 
@@ -175,6 +175,19 @@ describe('CompanyLogosService (Phase 3, Bug Report v5 item 08)', () => {
     expect(exact.length).toBe(COMPANY_LOGO_MAX_BYTES);
     await h.service.upload(user('masterkey'), COMPANY, file(exact, 'image/png'));
     expect(h.storage.upload).toHaveBeenCalledTimes(1);
+  });
+
+  it('a logo Storage refuses for its size is payload_too_large (413): no logo row, one error naming the bucket (phase3-follow-ups-group-a, item 18)', async () => {
+    const logged = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      const h = harness();
+      h.storage.upload.mockRejectedValueOnce(new StorageObjectTooLargeError('company-logos'));
+      await expect(h.service.upload(user('masterkey'), COMPANY, file(PNG, 'image/png'))).rejects.toBeInstanceOf(PayloadTooLargeException);
+      expect(h.intents.abandonUnadoptedUpload).toHaveBeenCalledTimes(1);
+      expect(h.prisma.$transaction).not.toHaveBeenCalled();
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(String(logged.mock.calls[0][0])).toContain('company-logos');
+    } finally { logged.mockRestore(); }
   });
 
   it('a failed upload abandons the unadopted intent; a failed transaction abandons the adopted one', async () => {

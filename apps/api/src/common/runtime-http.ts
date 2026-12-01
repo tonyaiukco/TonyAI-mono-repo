@@ -10,6 +10,7 @@ import {
 } from './runtime-limits';
 import { COMPANY_LOGO_MAX_BYTES, FUEL_UPLOAD_MAX_SIZE_BYTES } from '@tonyai/shared-types';
 import { type LimitedRequest, RuntimeRequestInterceptor } from './runtime-request';
+import { BULK_CHOICES_BODY_CONCURRENCY, BULK_CHOICES_BODY_USER_CONCURRENCY } from './runtime-config';
 
 /** A request's media type, as admission reads it: no parameters, lowercased. */
 const mediaOf = (req: LimitedRequest): string => String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
@@ -37,13 +38,20 @@ export const setSecurityHeaders = (res: Response): void => {
   if (process.env.NODE_ENV === 'production') res.setHeader('Strict-Transport-Security', 'max-age=31536000');
 };
 
-/** Verifies a bearer token; throws when it is not one this API accepts. */
-export type BearerCheck = (token: string) => Promise<unknown>;
+/** Verifies a bearer token and answers its subject; throws when it is not one this API accepts. */
+export type BearerCheck = (token: string) => Promise<string>;
+
+const verifiedSubject: BearerCheck = async (token) => {
+  const { sub } = await tokenVerifier.verify(token);
+  // `sub` is a required claim of the verifier; never key a permit on nothing.
+  if (typeof sub !== 'string' || !sub) throw new Error('Token has no subject');
+  return sub;
+};
 
 export const configureRuntimeHttp = (
   app: NestExpressApplication,
   limits: RuntimeLimits,
-  verifyBearer: BearerCheck = (token) => tokenVerifier.verify(token),
+  verifyBearer: BearerCheck = verifiedSubject,
 ): void => {
   const c = limits.config;
   // Express validates the CIDR list when compiling trust; malformed CIDRs fail boot.
@@ -152,6 +160,11 @@ export const configureRuntimeHttp = (
   // decision 2026-12-01, option B). An anonymous or forged caller is refused
   // 401 and never makes the API buffer or parse that body; the guard verifies the
   // token again and resolves the person as on every route.
+  // A verified caller then takes the body permits (phase3-follow-ups-group-a,
+  // D4): one body per person (`bulk-body:<sub>`) and two per replica
+  // (`bulk-body`), before the body is read; past either it is 429 with
+  // `Retry-After` and no byte is read. The releases ride the request's lease,
+  // so a close, an abort, a guard refusal or completion frees them.
   app.use((req: LimitedRequest, res: Response, next: NextFunction) => {
     if (!isBulkChoicesPost(req.method, req.path)) return next();
     const header = req.headers.authorization;
@@ -162,7 +175,22 @@ export const configureRuntimeHttp = (
     // are in place before the stream is resumed.
     req.pause();
     verifyBearer(header.slice('Bearer '.length)).then(
-      () => {
+      (sub) => {
+        const lease = req.runtimeLease;
+        // Gone (or answered) while the token was checked: its lease is already
+        // released, and a permit pushed onto it now might never be. Defence in
+        // depth: today the body parser's error on the dead request ends the
+        // response and the lease's 'finish' listener would free it anyway.
+        if (!lease || res.destroyed || res.writableEnded) return lease?.release();
+        try {
+          lease.releases.push(limits.acquire(`bulk-body:${sub}`, BULK_CHOICES_BODY_USER_CONCURRENCY));
+          lease.releases.push(limits.acquire('bulk-body', BULK_CHOICES_BODY_CONCURRENCY));
+        } catch (error) {
+          lease.release();
+          if (!(error instanceof CapacityError)) return next(error);
+          res.setHeader('Retry-After', error.retryAfter);
+          return refuse(res, 429, 'Request capacity is exhausted. Try again later.');
+        }
         next();
         req.resume();
       },

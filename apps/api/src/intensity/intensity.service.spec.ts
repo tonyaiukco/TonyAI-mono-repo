@@ -10,7 +10,7 @@ import { IntensityService } from './intensity.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmissionsService } from '../emissions/emissions.service';
 import type { RequestUser } from '../auth/auth.types';
-import { makeAuditor, makeSuperAdmin } from '../../test/helpers';
+import { makeAuditor, makeStandardUser, makeSuperAdmin } from '../../test/helpers';
 
 import { AuditService } from '../audit/audit.service';
 
@@ -294,6 +294,31 @@ describe('IntensityService', () => {
     // The root (no selection) is the whole organisation.
     expect((await service.contextIntensity({ ...admin, viewSubsidiaryId: null } as RequestUser, { year: 2027 })).data.selectedSubsidiaryIds)
       .toEqual(['sub-1', 'sub-2']);
+  });
+
+  // phase3-follow-ups-group-a, item 25 (design D6): a company membership's
+  // company is the one selected company, picked or held alone.
+  it.each([
+    ['a super_admin', makeSuperAdmin({ accessibleSubsidiaryIds: ['sub-1'], membership: { kind: 'company', subsidiaryId: 'sub-1' } })],
+    ['a standard user', makeStandardUser({ accessibleSubsidiaryIds: ['sub-1'], membership: { kind: 'company', subsidiaryId: 'sub-1' } })],
+  ])('%s working in one company reads its physical metrics with the year alone, on both routes', async (_label, user) => {
+    prisma.subsidiaryDenominator.findMany.mockResolvedValue([makeDenominator({ subsidiaryId: 'sub-1', metric: 'headcount', value: 10, unit: 'FTE' })]);
+    emissions.summary.mockResolvedValue(summaryOf(30, 0));
+    const context = await service.contextIntensity(user, { year: 2027 });
+    await service.intensity(user, 2027);
+    for (const [query] of prisma.subsidiaryDenominator.findMany.mock.calls) {
+      expect(query.where).toEqual({ subsidiaryId: { in: ['sub-1'] }, subsidiary: { nodeType: { not: 'sector_group' }, control: 'controlled' }, year: 2027 });
+    }
+    expect(context.data.metrics.map((m) => m.metric)).toEqual(['headcount']);
+  });
+
+  it('a central reporter, whose membership names no one company, keeps the revenue-only rule', async () => {
+    const user = makeStandardUser({ membership: { kind: 'central_reporter' } });
+    await service.contextIntensity(user, { year: 2027 });
+    await service.intensity(user, 2027);
+    for (const [query] of prisma.subsidiaryDenominator.findMany.mock.calls) {
+      expect(query.where).toMatchObject({ metric: { in: ['revenue'] } });
+    }
   });
 
   it('restricts group intensity to revenue, including a single accessible subsidiary and the legacy route', async () => {
