@@ -195,7 +195,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
   const md5 = (t) => createHash('md5').update(t, 'utf8').digest('hex');
   const bodies = new Map(INTEGRITY_TRIGGERS.map((t) => [t.fn, `\nBEGIN /* ${t.fn} */ END\n`]));
   const allTriggers = INTEGRITY_TRIGGERS.map((t) => ({
-    table: t.table, trigger: t.trigger, enabled: 'A', type: t.type, unconditional: true, allColumns: true,
+    table: t.table, trigger: t.trigger, enabled: 'A', type: t.type, unconditional: true, allColumns: !t.columns, columns: [...(t.columns ?? [])].sort(),
     fnSchema: 'public', fn: t.fn, bodyMd5: md5(bodies.get(t.fn)), definer: Boolean(t.definer), config: expectedFunctionConfig(), language: 'plpgsql',
     deferrable: Boolean(t.deferred), initiallyDeferred: Boolean(t.deferred),
   }));
@@ -247,7 +247,8 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     // and truncate guard on `report_datasets`; PR D's issuance guard and
     // truncate guard on `report_issuances`. LP4-02 PR2 adds factor_parameters
     // (6 triggers: 4 BEFORE + 2 AFTER). inc28-fuel-bulk adds TA028 and TA029.
-    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2);
+    // phase3 review F6: TA030's profile half, `profiles_org_role_holds_no_company`.
+    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1);
     // inc28-fuel-bulk (D9): TA028 on update; TA029 on every write event.
     for (const [trigger, type] of [
       ['activity_records_fuel_batch_fixed', 1 | 2 | 16],
@@ -255,9 +256,10 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     ]) {
       expect(INTEGRITY_TRIGGERS.find((t) => t.trigger === trigger)).toEqual({ table: 'activity_records', trigger, fn: trigger, type });
     }
-    // inc26-central-reporter-onboarding's four (TA024–TA027), none narrowed.
+    // inc26-central-reporter-onboarding's TA025–TA027 and phase3's TA030 (TA024
+    // retired), none narrowed.
     for (const [table, trigger, type] of [
-      ['user_subsidiary_access', 'user_subsidiary_access_single_entry', 1 | 2 | 4 | 16],
+      ['user_subsidiary_access', 'user_subsidiary_access_role_holder', 1 | 2 | 4 | 16],
       ['activity_records', 'activity_records_reporting_entity', 1 | 2 | 4 | 16],
       ['activity_records', 'activity_records_single_entry', 1 | 2 | 4 | 16],
       ['subsidiaries', 'subsidiaries_reporting_entity_stays', 1 | 2 | 16],
@@ -362,6 +364,25 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     expect(await check(tweak('activity_records_snapshot_immutable', { allColumns: false }))).toHaveLength(1);
   });
 
+  it("holds TA030's profile half on UPDATE OF role exactly, never by WHEN (phase3 review F6)", async () => {
+    expect(INTEGRITY_TRIGGERS.find((t) => t.trigger === 'profiles_org_role_holds_no_company')).toEqual({
+      table: 'profiles',
+      trigger: 'profiles_org_role_holds_no_company',
+      fn: 'profiles_org_role_holds_no_company',
+      type: 1 | 2 | 4 | 16,
+      columns: ['role'],
+    });
+    expect(await check(allTriggers)).toEqual([]);
+    for (const change of [{ columns: [] , allColumns: true }, { columns: ['email', 'role'] }, { unconditional: false }]) {
+      expect(await check(tweak('profiles_org_role_holds_no_company', change))).toEqual([
+        expect.stringMatching(/^trigger profiles_org_role_holds_no_company on profiles is not unconditional on UPDATE OF role/),
+      ]);
+    }
+    expect(await check(allTriggers.filter((t) => t.trigger !== 'profiles_org_role_holds_no_company'))).toEqual([
+      'trigger profiles_org_role_holds_no_company on profiles is missing',
+    ]);
+  });
+
   it("reports any integrity function — definer or invoker — not pinned to pg_catalog, pg_temp (security-rls P1, Codex P1)", async () => {
     expect(FUNCTION_SEARCH_PATH).toBe('search_path=pg_catalog, pg_temp');
     for (const trigger of ['report_datasets_guard', 'report_issuances_guard', 'inventory_boundaries_frozen', 'factor_releases_record_event', 'emission_factors_before_update', 'activity_records_lifecycle_writer']) {
@@ -406,7 +427,9 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
   it('watches for rules and stray triggers on every guarded table, not just one', async () => {
     // `organisations` carries a registered trigger but is not guarded: LP1-03's
     // access-removal trigger lives there too (Open questions, "LP3-03 PR B" (20)).
-    const guarded = [...new Set(INTEGRITY_TRIGGERS.map((t) => t.table))].filter((t) => t !== 'organisations').sort();
+    // Nor is `profiles`, whose one registered trigger is TA030's profile half
+    // (phase3 review F6): it is pinned, the table is not watched for others.
+    const guarded = [...new Set(INTEGRITY_TRIGGERS.map((t) => t.table))].filter((t) => t !== 'organisations' && t !== 'profiles').sort();
     expect(guarded).toEqual([
       'activity_records', 'emission_factors', 'factor_parameters', 'factor_release_events', 'factor_releases',
       'inventory_applicability_cells', 'inventory_attribution_policies', 'inventory_boundaries', 'inventory_boundary_sites',
@@ -712,7 +735,8 @@ describe('checkFunctionExecutors — only the owner may EXECUTE a function in pu
   });
 
   it('lets a client-callable function through for its listed roles alone, by signature — not an overload', async () => {
-    expect(CLIENT_CALLABLE_FUNCTIONS).toEqual({});
+    // phase3 review F3: the closed-category mask the SELECT policies call, for authenticated alone.
+    expect(CLIENT_CALLABLE_FUNCTIONS).toEqual({ 'category_entered_by_central_reporter(uuid, text)': ['authenticated'] });
     expect(Object.isFrozen(CLIENT_CALLABLE_FUNCTIONS)).toBe(true);
     const rpc = (signature, args, grantee) => ({ fn: 'some_rpc', args, signature, trigger: false, grantee });
     const executors = [
@@ -909,10 +933,12 @@ describe("the runtime role's inventory boundary grants (LP3-04's write path)", (
     }
   });
 
-  it('adds and withdraws a grant whole, and changes only its categories and kind — never its user, company or organisation (inc26)', () => {
+  it('adds and withdraws a grant whole, and changes only its categories and role — never its user, company, organisation or kind (inc26, phase3)', () => {
     expect(RUNTIME_TABLE_PRIVILEGES.user_subsidiary_access).toEqual(['SELECT', 'INSERT', 'DELETE']);
-    // `kind`: a carried-over account's company converted in place (C7).
-    expect(RUNTIME_COLUMN_UPDATES.user_subsidiary_access).toEqual(['categories', 'kind']);
+    // `role`: a company role changed in place (phase3 D1). `kind` is part of the
+    // key and is no longer converted in place (the carried-over account's
+    // conversion is retired).
+    expect(RUNTIME_COLUMN_UPDATES.user_subsidiary_access).toEqual(['categories', 'role']);
     for (const column of ['user_id', 'subsidiary_id', 'organisation_id', 'created_at']) {
       expect(RUNTIME_COLUMN_UPDATES.user_subsidiary_access).not.toContain(column);
     }

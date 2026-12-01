@@ -1,8 +1,8 @@
 """The evidence assistant's release parameters (inc29-evidence-assistant, design D8, C2).
 
-Two plain values, never secrets: the emergency switch (INC-2.9 §5: the assistant is
-on at go-live and switched off only if it misbehaves) and the tolerance (§7: one
-setting). Absent from a release, the API's defaults apply (on, 1%) and no setting
+Two plain values, never secrets: the switch (off unless a release switches it on,
+phase3; INC-2.9 §5 had it on at go-live) and the tolerance (§7: one setting).
+Absent from a release, the API's defaults apply (off, 1%) and no setting
 reaches it; present, both are always emitted so the readback compares exact values.
 """
 from decimal import Decimal, InvalidOperation

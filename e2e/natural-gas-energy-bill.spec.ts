@@ -15,16 +15,20 @@ import {
   approveRecord,
   attachEvidence,
   auditRowsFor,
-  bearer,
+  CENTRAL_REPORTER_MEMBERSHIP,
+  E2E_YEAR,
+  bearerFor,
   cleanupE2ELocations,
   cleanupTrInputsFixture,
   deleteRecordsAsService,
   getAccessToken,
   login,
+  membershipFor,
   pickByFieldLabel,
   postBulkImport,
   seedTrInputsFixture,
   switchUser,
+  tokenOwner,
 } from './helpers';
 
 /**
@@ -44,7 +48,9 @@ import {
  * the real release in `tr-factor-package.int.spec.ts`.
  *
  * Lane: `SUB.logistics` (TR), Natural Gas, quarterly Q1 of `E2E_TR_INPUTS_YEAR`,
- * which no other spec writes. The record is deleted in `finally`.
+ * which no other spec writes. The record is deleted in `finally`. `entry@`
+ * works there under its central reporter membership, `approver@` under its
+ * role in Logistics (phase3 design D3): `lane` and `LANE_LOGIN`.
  */
 test.describe.configure({ mode: 'serial' });
 
@@ -78,10 +84,14 @@ const saveDraft = async (page: Page, request: APIRequestContext) => {
   created.push(id);
   await expect(page.getByText(enDataEntry.draftSaved)).toBeVisible();
   const token = await getAccessToken(request, ENTRY_EMAIL);
-  return (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) })).json();
+  return (await request.get(`${API_BASE}/activity-records/${id}`, { headers: lane(token) })).json();
 };
 
 const SUBSIDIARY_OPTION = 'TonyAI Logistics (TR)';
+/** A request's headers in the lane: the membership through which the token's person reaches Logistics. */
+const lane = (token: string) => bearerFor(token, SUB.logistics);
+/** `entry@` signs in to the lane under its central reporter membership. */
+const LANE_LOGIN = { membership: CENTRAL_REPORTER_MEMBERSHIP };
 const LOGISTICS = 'TonyAI Logistics';
 const EXPECTED_KG = 1000 * (E2E_TR_INPUTS.referenceNcv / E2E_TR_INPUTS.referenceGcv) * E2E_TR_INPUTS.gasFactor;
 
@@ -95,7 +105,7 @@ const csv = (cvBasis: string, periodValue = 'Q1', locationId = '') =>
   );
 
 async function post(request: import('@playwright/test').APIRequestContext, token: string, path: string, data?: unknown) {
-  const res = await request.post(`${API_BASE}${path}`, { headers: bearer(token), ...(data ? { data } : {}) });
+  const res = await request.post(`${API_BASE}${path}`, { headers: lane(token), ...(data ? { data } : {}) });
   if (!res.ok()) throw new Error(`POST ${path} failed: ${res.status()} ${await res.text()}`);
 }
 
@@ -105,7 +115,7 @@ async function post(request: import('@playwright/test').APIRequestContext, token
  */
 async function createNetDraft(request: APIRequestContext, token: string, periodValue: string) {
   const res = await request.post(`${API_BASE}/activity-records`, {
-    headers: bearer(token),
+    headers: lane(token),
     data: {
       subsidiaryId: SUB.logistics, locationId: null, reportingYear: E2E_TR_INPUTS_YEAR, reportingPeriod: 'quarterly',
       periodValue, category: 'Natural Gas', activityType: null, activityValue: 1000, activityUnit: 'kWh',
@@ -128,7 +138,7 @@ const basis = (page: Page, value: 'net' | 'gross', unit: 'kWh' | 'MWh' = 'kWh') 
 
 /** A new Data Entry form on the lane's Natural Gas Q1, with the user's unit picked. */
 async function newBill(page: Page, unit: 'kWh' | 'MWh') {
-  await login(page, ENTRY_EMAIL);
+  await login(page, ENTRY_EMAIL, LANE_LOGIN);
   await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.category, enCategories['Natural Gas']);
@@ -143,20 +153,20 @@ async function newBill(page: Page, unit: 'kWh' | 'MWh') {
 
 test('an imported gross kWh bill keeps its basis through an edit on Data Entry, the submit and the review sheet', async ({ page, request }) => {
   const token = await getAccessToken(request, ENTRY_EMAIL);
-  const res = await postBulkImport(request, token, { buffer: csv('GROSS'), dryRun: 'false' });
+  const res = await postBulkImport(request, token, { buffer: csv('GROSS'), dryRun: 'false', membership: membershipFor(tokenOwner(token), SUB.logistics) });
   expect(res.ok(), await res.text()).toBe(true);
   const report = await res.json();
   expect(report.errors).toEqual([]);
   const id = report.accepted[0].recordId as string;
   created.push(id);
-  const imported = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) })).json();
+  const imported = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: lane(token) })).json();
   expect(imported.parameters).toEqual({ cvBasis: 'gross' });
   expect(imported.calculation.kgCo2e).toBeCloseTo(EXPECTED_KG, 9);
   // Natural Gas needs its evidence at submit (K3).
-  await attachEvidence(request, token, id);
+  await attachEvidence(request, token, id, membershipFor(tokenOwner(token), SUB.logistics));
 
   // Data Entry: the stored basis comes selected, with no volume field to edit.
-  await login(page, ENTRY_EMAIL);
+  await login(page, ENTRY_EMAIL, LANE_LOGIN);
   await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_TR_INPUTS_YEAR));
@@ -177,7 +187,7 @@ test('an imported gross kWh bill keeps its basis through an edit on Data Entry, 
   await page.getByRole('button', { name: enDataEntry.saveDraft, exact: true }).click();
   await expect(page.getByText('Changes saved to the record.')).toBeVisible();
 
-  const saved = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) })).json();
+  const saved = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: lane(token) })).json();
   expect(saved).toMatchObject({ id, status: 'draft', activityUnit: 'kWh', activityValue: 1000, parameters: { cvBasis: 'gross' } });
   expect(saved.calculation.kgCo2e).toBeCloseTo(imported.calculation.kgCo2e, 9);
 
@@ -185,12 +195,12 @@ test('an imported gross kWh bill keeps its basis through an edit on Data Entry, 
   await listOf(page).getByRole('button', { name: `Edit Q1 ${E2E_TR_INPUTS_YEAR} Natural Gas` }).click();
   await page.getByRole('button', { name: 'Submit for review', exact: true }).click();
   await expect(page.getByText('Submitted for review', { exact: true })).toBeVisible();
-  const submitted = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) })).json();
+  const submitted = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: lane(token) })).json();
   expect(submitted).toMatchObject({ status: 'submitted', parameters: { cvBasis: 'gross' } });
 
   // The review sheet shows the basis beside the quantity, to the record's
   // approver: the standard user's record, decided by Logistics' super_admin.
-  await switchUser(page, APPROVER_EMAIL);
+  await switchUser(page, APPROVER_EMAIL, { membership: SUB.logistics });
   await page.goto('/review');
   await page
     .locator('table tbody tr')
@@ -206,13 +216,13 @@ test('an imported gross kWh bill keeps its basis through an edit on Data Entry, 
 test('a voided net kWh bill is copied with its unit, quantity and basis, and moving the copy outside Türkiye asks for the gross figure', async ({ page, request }) => {
   // The admin authors it, so the admin may copy it, and may pick a UK subsidiary.
   const token = await getAccessToken(request, ADMIN_EMAIL);
-  const res = await postBulkImport(request, token, { buffer: csv('net', 'Q2'), dryRun: 'false' });
+  const res = await postBulkImport(request, token, { buffer: csv('net', 'Q2'), dryRun: 'false', membership: membershipFor(tokenOwner(token), SUB.logistics) });
   expect(res.ok(), await res.text()).toBe(true);
   const report = await res.json();
   expect(report.errors).toEqual([]);
   const id = report.accepted[0].recordId as string;
   created.push(id);
-  await attachEvidence(request, token, id);
+  await attachEvidence(request, token, id, membershipFor(tokenOwner(token), SUB.logistics));
   await post(request, token, `/activity-records/${id}/submit`);
   // Its approver approves it: the admin, a masterkey, as a self-approval.
   await approveRecord(request, id);
@@ -265,13 +275,13 @@ test('a voided net kWh bill is copied with its unit, quantity and basis, and mov
 
 test('switching an imported net kWh bill to Sm³ clears its figure and basis; back on its own unit its net returns, on MWh the form shows gross (ng-kwh-engine review, BUG-11)', async ({ page, request }) => {
   const token = await getAccessToken(request, ENTRY_EMAIL);
-  const res = await postBulkImport(request, token, { buffer: csv('net', 'Q3'), dryRun: 'false' });
+  const res = await postBulkImport(request, token, { buffer: csv('net', 'Q3'), dryRun: 'false', membership: membershipFor(tokenOwner(token), SUB.logistics) });
   expect(res.ok(), await res.text()).toBe(true);
   const report = await res.json();
   expect(report.errors).toEqual([]);
   created.push(report.accepted[0].recordId as string);
 
-  await login(page, ENTRY_EMAIL);
+  await login(page, ENTRY_EMAIL, LANE_LOGIN);
   await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_TR_INPUTS_YEAR));
@@ -312,32 +322,33 @@ test('switching an imported net kWh bill to Sm³ clears its figure and basis; ba
 
 test('a net kWh draft on a site created and re-classified after the page loaded asks for the gross figure, once (ng-kwh-engine reviews)', async ({ page, request }) => {
   // The page loads its sites first; the site below does not exist yet.
-  await login(page, ENTRY_EMAIL);
+  await login(page, ENTRY_EMAIL, LANE_LOGIN);
   await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_TR_INPUTS_YEAR));
 
   const admin = await getAccessToken(request, ADMIN_EMAIL);
   const made = await request.post(`${API_BASE}/locations`, {
-    headers: bearer(admin),
+    headers: lane(admin),
     data: { subsidiaryId: SUB.logistics, name: 'E2E ng-kwh re-classified site', geographyCode: 'TR', locationType: 'office' },
   });
   expect(made.ok(), await made.text()).toBe(true);
   const site = (await made.json()) as { id: string };
   const token = await getAccessToken(request, ENTRY_EMAIL);
-  const res = await postBulkImport(request, token, { buffer: csv('net', 'Q4', site.id), dryRun: 'false' });
+  const res = await postBulkImport(request, token, { buffer: csv('net', 'Q4', site.id), dryRun: 'false', membership: membershipFor(tokenOwner(token), SUB.logistics) });
   expect(res.ok(), await res.text()).toBe(true);
   const report = await res.json();
   expect(report.errors).toEqual([]);
   created.push(report.accepted[0].recordId as string);
   // Re-classified after the draft was priced under the TR rules (subsidiary: TR, site: now UK).
-  const moved = await request.patch(`${API_BASE}/locations/${site.id}`, { headers: bearer(admin), data: { geographyCode: 'UK' } });
+  const moved = await request.patch(`${API_BASE}/locations/${site.id}`, { headers: lane(admin), data: { geographyCode: 'UK' } });
   expect(moved.ok(), await moved.text()).toBe(true);
 
-  // The records list is read again by switching the subsidiary away and back,
+  // The records list is read again by switching the year away and back (the
+  // central reporter membership offers Logistics alone, phase3 design D4),
   // without reloading the page: its list of sites is still the one it opened with.
-  await pickByFieldLabel(page, enDataEntry.subsidiary, 'TonyAI Energy (TR)');
-  await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
+  await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_YEAR));
+  await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_TR_INPUTS_YEAR));
   await listOf(page).getByRole('button', { name: new RegExp(`^Edit Q4 ${E2E_TR_INPUTS_YEAR} Natural Gas`) }).click();
 
   // Outside Türkiye the stored net figure would be priced as gross: cleared on opening, with its basis.
@@ -352,7 +363,7 @@ test('a net kWh draft on a site created and re-classified after the page loaded 
 });
 
 test('a TR gas bill entered on the form in kWh comes with gross selected, shows its net figure, and is saved as gross with no click (BUG-11)', async ({ page, request }) => {
-  await login(page, ENTRY_EMAIL);
+  await login(page, ENTRY_EMAIL, LANE_LOGIN);
   await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.category, enCategories['Natural Gas']);
@@ -476,14 +487,14 @@ test('a change of scale keeps the basis, and a net kWh bill is saved as entered 
 
 test('an imported net bill\'s basis is corrected to gross on Data Entry, the figure kept (ng-kwh-form)', async ({ page, request }) => {
   const token = await getAccessToken(request, ENTRY_EMAIL);
-  const res = await postBulkImport(request, token, { buffer: csv('net'), dryRun: 'false' });
+  const res = await postBulkImport(request, token, { buffer: csv('net'), dryRun: 'false', membership: membershipFor(tokenOwner(token), SUB.logistics) });
   expect(res.ok(), await res.text()).toBe(true);
   const report = await res.json();
   expect(report.errors).toEqual([]);
   const id = report.accepted[0].recordId as string;
   created.push(id);
 
-  await login(page, ENTRY_EMAIL);
+  await login(page, ENTRY_EMAIL, LANE_LOGIN);
   await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_TR_INPUTS_YEAR));
@@ -495,7 +506,7 @@ test('an imported net bill\'s basis is corrected to gross on Data Entry, the fig
   await expect(page.getByTestId('preview-tco2e')).toHaveText('0.18');
   await page.getByRole('button', { name: enDataEntry.saveDraft, exact: true }).click();
   await expect(page.getByText('Changes saved to the record.')).toBeVisible();
-  const saved = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) })).json();
+  const saved = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: lane(token) })).json();
   expect(saved).toMatchObject({ id, activityUnit: 'kWh', activityValue: 1000, parameters: { cvBasis: 'gross' } });
   expect(saved.calculation.kgCo2e).toBeCloseTo(EXPECTED_KG, 9);
 });
@@ -508,7 +519,7 @@ test('a stored net bill stays net through an unrelated edit, with no click on th
   // 1,000 kWh net × 0.2 = 200 kg.
   expect(imported.calculation.kgCo2e).toBeCloseTo(1000 * E2E_TR_INPUTS.gasFactor, 9);
 
-  await login(page, ENTRY_EMAIL);
+  await login(page, ENTRY_EMAIL, LANE_LOGIN);
   await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_TR_INPUTS_YEAR));
@@ -529,7 +540,7 @@ test('a stored net bill stays net through an unrelated edit, with no click on th
   await expect(page.getByText('Changes saved to the record.')).toBeVisible();
   expect(previews.every((body) => !body.includes('"cvBasis":"gross"'))).toBe(true);
 
-  const saved = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) })).json();
+  const saved = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: lane(token) })).json();
   expect(saved).toMatchObject({ id, activityUnit: 'kWh', activityValue: 1000, parameters: { cvBasis: 'net' } });
   expect(saved.calculation.kgCo2e).toBeCloseTo(imported.calculation.kgCo2e, 9);
 });
@@ -569,7 +580,7 @@ test('a net the author chose does not outlive its record: a category round trip 
 test('an opened net bill carried to another period keeps its unit, figure and basis, as a copy does (BUG-11)', async ({ page, request }) => {
   await createNetDraft(request, await getAccessToken(request, ENTRY_EMAIL), 'Q1');
 
-  await login(page, ENTRY_EMAIL);
+  await login(page, ENTRY_EMAIL, LANE_LOGIN);
   await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_TR_INPUTS_YEAR));

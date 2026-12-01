@@ -37,8 +37,16 @@ import {
  * in the quarterly space of `E2E_YEAR`, in companies made here.
  */
 
-async function api<T>(request: APIRequestContext, token: string, method: 'get' | 'post' | 'patch' | 'put' | 'delete', path: string, data?: unknown) {
-  const res = await request[method](`${API_BASE}${path}`, { headers: bearer(token), ...(data === undefined ? {} : { data }) });
+/** A request as `token`'s person under `membership` (`bearer`; left out, its default). */
+async function api<T>(
+  request: APIRequestContext,
+  token: string,
+  method: 'get' | 'post' | 'patch' | 'put' | 'delete',
+  path: string,
+  data?: unknown,
+  membership?: string,
+) {
+  const res = await request[method](`${API_BASE}${path}`, { headers: bearer(token, membership), ...(data === undefined ? {} : { data }) });
   const text = await res.text();
   return { status: res.status(), json: (text ? JSON.parse(text) : null) as T };
 }
@@ -191,7 +199,8 @@ test("a super_admin creates a child company under its own, is granted it alone, 
   let childId: string | null = null;
   let recordId: string | null = null;
   try {
-    await login(page, APPROVER_EMAIL);
+    // Under its role in TonyAI Gas, the parent (phase3 design D3).
+    await login(page, APPROVER_EMAIL, { membership: SUB.gas });
     await page.goto('/subsidiaries');
     // No logo field: a super_admin may not set a company's logo (review P2).
     await page.getByRole('button', { name: 'Add Subsidiary' }).click();
@@ -207,16 +216,24 @@ test("a super_admin creates a child company under its own, is granted it alone, 
     const holders = users.filter((u) => u.access.some((g) => g.subsidiaryId === childId)).map((u) => u.email);
     expect(holders).toEqual([APPROVER_EMAIL]);
 
-    // The super_admin assigns the standard user to it (within its own companies).
+    // The super_admin assigns the standard user to it (within its own companies),
+    // under its role in the child company it now holds.
     const approver = await getAccessToken(request, APPROVER_EMAIL);
     const entry = users.find((u) => u.email === ENTRY_EMAIL) as UserSummaryDTO;
-    const assigned = await api(request, approver, 'put', `/users/${entry.id}/access`, { access: [{ subsidiaryId: childId, categories: ['Water'] }] });
+    const assigned = await api(
+      request,
+      approver,
+      'put',
+      `/users/${entry.id}/access`,
+      { access: [{ subsidiaryId: childId, categories: ['Water'] }] },
+      childId,
+    );
     expect(assigned.status, JSON.stringify(assigned.json)).toBe(200);
 
     // The standard user's submitted record there awaits that super_admin.
     recordId = await createCommittedRecord(request, await getAccessToken(request, ENTRY_EMAIL), {
       subsidiaryId: childId, category: 'Water', periodValue: 'Q2', activityValue: 30, activityUnit: 'cubic_metres',
-      activityType: null, varianceReason: 'e2e: group tree lane',
+      activityType: null, varianceReason: 'e2e: group tree lane', membership: childId,
     });
     expect(await recordDeciderEmail(request, recordId)).toBe(APPROVER_EMAIL);
   } finally {
@@ -233,14 +250,22 @@ test("a super_admin declares its own company in the masterkey's open version and
   const opened = await api<{ id: string }>(request, admin, 'post', '/inventory-boundaries', { reportingYear: year });
   expect(opened.status).toBe(201);
   try {
-    const listed = await api<{ id: string }[]>(request, approver, 'get', `/inventory-boundaries?reportingYear=${year}`);
+    // Under its role in TonyAI Gas (phase3 design D3).
+    const listed = await api<{ id: string }[]>(request, approver, 'get', `/inventory-boundaries?reportingYear=${year}`, undefined, SUB.gas);
     expect(listed.json.map((v) => v.id)).toEqual([opened.json.id]);
     const declaration = { firstMonth: 1, lastMonth: 12, sites: [], attribution: [], applicability: [], sources: [] };
-    const put = await api(request, approver, 'put', `/inventory-boundaries/${opened.json.id}/subsidiaries/${SUB.gas}`, declaration);
+    const put = await api(request, approver, 'put', `/inventory-boundaries/${opened.json.id}/subsidiaries/${SUB.gas}`, declaration, SUB.gas);
     expect(put.status, JSON.stringify(put.json)).toBe(200);
-    const other = await api<{ code: string }>(request, approver, 'put', `/inventory-boundaries/${opened.json.id}/subsidiaries/${SUB.trading}`, declaration);
+    const other = await api<{ code: string }>(
+      request,
+      approver,
+      'put',
+      `/inventory-boundaries/${opened.json.id}/subsidiaries/${SUB.trading}`,
+      declaration,
+      SUB.gas,
+    );
     expect([other.status, other.json.code]).toEqual([404, 'subsidiary_not_found']);
-    expect((await api(request, approver, 'post', `/inventory-boundaries/${opened.json.id}/confirm`)).status).toBe(403);
+    expect((await api(request, approver, 'post', `/inventory-boundaries/${opened.json.id}/confirm`, undefined, SUB.gas)).status).toBe(403);
 
     // The masterkey changes the approach; the live report's methodology states it.
     expect((await api(request, admin, 'patch', '/organisation/consolidation-approach', { consolidationApproach: 'financial_control' })).status).toBe(200);
@@ -331,7 +356,8 @@ test("a location states a type and a city; in Turkish the register names the ass
     const context = await browser.newContext();
     try {
       const sa = await context.newPage();
-      await login(sa, APPROVER_EMAIL);
+      // Under its role in TonyAI Gas: the screen offers the selected company (phase3 design D4).
+      await login(sa, APPROVER_EMAIL, { membership: SUB.gas });
       await sa.goto(`/inventory-boundary?year=${year}`);
       await expect(sa.getByRole('button', { name: /^Declare TonyAI Gas/ })).toBeVisible();
       await expect(sa.getByRole('button', { name: /Declare TonyAI Trading/ })).toHaveCount(0);

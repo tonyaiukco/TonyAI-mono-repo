@@ -8,6 +8,24 @@ import type { PreferencesService } from './preferences.service';
 
 const user = { id: 'u-1', role: 'standard_user' } as RequestUser;
 
+/** The reads `GET /me` makes: the caller's profile (its account role), and for
+ *  the memberships the organisation's companies or the caller's rows. */
+function prismaFor(
+  caller: RequestUser,
+  onboardingCompletedAt: Date | null = new Date('2026-11-26T12:00:00Z'),
+  data: { accountRole?: string; companies?: unknown[]; rows?: unknown[] } = {},
+) {
+  return {
+    profile: {
+      findUnique: vi.fn(async () => ({
+        fullName: caller.fullName, role: data.accountRole ?? caller.role, language: 'en', theme: 'light', organisation: { onboardingCompletedAt },
+      })),
+    },
+    subsidiary: { findMany: vi.fn(async () => data.companies ?? []) },
+    userSubsidiaryAccess: { findMany: vi.fn(async () => data.rows ?? []) },
+  };
+}
+
 describe('POST /me/password-set (pre-g5-security-hardening)', () => {
   it.each(['invite', 'recovery'] as const)('records the caller\'s own password set with the flow it was given (%s)', async (flow) => {
     const recordPasswordSet = vi.fn(async () => undefined);
@@ -31,9 +49,7 @@ describe('POST /me/password-set (pre-g5-security-hardening)', () => {
  */
 describe('GET /me — the caller\'s access (INC-2.6 §1)', () => {
   function me(caller: RequestUser, onboardingCompletedAt: Date | null = new Date('2026-11-26T12:00:00Z')) {
-    const findUnique = vi.fn(async () => ({ fullName: caller.fullName, language: 'en', theme: 'light', organisation: { onboardingCompletedAt } }));
-    const controller = new AuthController({ profile: { findUnique } } as never, {} as PreferencesService);
-    return controller.me(caller);
+    return new AuthController(prismaFor(caller, onboardingCompletedAt) as never, {} as PreferencesService).me(caller);
   }
 
   it('a standard user: each granted company with its ticked categories, as the guard read them', async () => {
@@ -100,8 +116,7 @@ describe('GET /me — the caller\'s access (INC-2.6 §1)', () => {
 
 describe('GET /me — onboardingPending (inc26-central-reporter-onboarding, task 7.3)', () => {
   function me(caller: RequestUser, onboardingCompletedAt: Date | null) {
-    const findUnique = vi.fn(async () => ({ fullName: caller.fullName, language: 'en', theme: 'light', organisation: { onboardingCompletedAt } }));
-    return new AuthController({ profile: { findUnique } } as never, {} as PreferencesService).me(caller);
+    return new AuthController(prismaFor(caller, onboardingCompletedAt) as never, {} as PreferencesService).me(caller);
   }
 
   it('a masterkey of an unfinished organisation is pending; of a finished one, not', async () => {
@@ -116,5 +131,87 @@ describe('GET /me — onboardingPending (inc26-central-reporter-onboarding, task
   ] as const)('a %s is never pending, finished or not', async (_role, caller) => {
     expect((await me(caller, null)).onboardingPending).toBe(false);
     expect((await me(caller, new Date())).onboardingPending).toBe(false);
+  });
+});
+
+/**
+ * phase3 (design D4): `GET /me` lists every membership the caller may select,
+ * read from the stored rows whatever is selected, and the closed categories.
+ */
+describe('GET /me — memberships (phase3 design D4)', () => {
+  const node = (id: string, legalName: string, more: Record<string, unknown> = {}) => ({
+    id, legalName, tradingName: null, parentId: 'root', nodeType: 'company', control: 'controlled', logo: null, ...more,
+  });
+  const me = (caller: RequestUser, data: Parameters<typeof prismaFor>[2]) =>
+    new AuthController(prismaFor(caller, new Date(), data) as never, {} as PreferencesService).me(caller);
+
+  it('two company roles: two memberships, each with the short name, the logo flag and the role held there', async () => {
+    const caller = makeSuperAdmin({ accessibleSubsidiaryIds: [], membership: null });
+    const body = await me(caller, {
+      accountRole: 'super_admin',
+      rows: [
+        { kind: 'assigned', role: 'super_admin', subsidiary: node('sub-a', 'Alpha A.Ş.', { tradingName: 'Alpha', logo: { subsidiaryId: 'sub-a' } }) },
+        { kind: 'assigned', role: 'standard_user', subsidiary: node('sub-b', 'Beta Ltd.') },
+      ],
+    });
+    expect(body.memberships).toEqual([
+      { key: 'sub-a', kind: 'company', subsidiaryId: 'sub-a', shortName: 'Alpha', hasLogo: true, role: 'super_admin', root: false },
+      { key: 'sub-b', kind: 'company', subsidiaryId: 'sub-b', shortName: 'Beta Ltd.', hasLogo: false, role: 'standard_user', root: false },
+    ]);
+    expect(body.selectedMembership).toBeNull();
+  });
+
+  it('a company role and a grant: the company and one central reporter membership naming the grant\'s role', async () => {
+    const caller = makeStandardUser({ accessibleSubsidiaryIds: ['sub-t'], membership: { kind: 'company', subsidiaryId: 'sub-t' } });
+    const body = await me(caller, {
+      rows: [
+        { kind: 'assigned', role: 'standard_user', subsidiary: node('sub-t', 'Tee') },
+        { kind: 'central_reporter', role: 'standard_user', subsidiary: node('sub-a', 'Alpha') },
+        { kind: 'central_reporter', role: 'standard_user', subsidiary: node('sub-b', 'Beta') },
+      ],
+    });
+    expect(body.memberships.map((m) => [m.key, m.kind, m.role])).toEqual([
+      ['sub-t', 'company', 'standard_user'],
+      ['central_reporter', 'central_reporter', 'standard_user'],
+    ]);
+    expect(body.selectedMembership).toBe('sub-t');
+  });
+
+  it('a masterkey of a group: the root first, then each company that holds records — never an associate or a sector group', async () => {
+    const caller = makeMasterkey({ membership: { kind: 'organisation', subsidiaryId: null } });
+    const body = await me(caller, {
+      companies: [
+        node('sub-a', 'Alpha'),
+        node('root', 'Holding', { parentId: null, nodeType: 'holding' }),
+        node('sub-x', 'Associate', { control: 'associate' }),
+        node('sub-s', 'Sector', { nodeType: 'sector_group' }),
+        node('sub-b', 'Beta'),
+      ],
+    });
+    expect(body.memberships.map((m) => [m.key, m.role, m.root])).toEqual([
+      ['root', 'masterkey', true], ['sub-a', 'masterkey', false], ['sub-b', 'masterkey', false],
+    ]);
+  });
+
+  it('a single membership is listed alone and is the one selected', async () => {
+    const caller = makeStandardUser({ accessibleSubsidiaryIds: ['sub-a'], membership: { kind: 'company', subsidiaryId: 'sub-a' } });
+    const body = await me(caller, { rows: [{ kind: 'assigned', role: 'standard_user', subsidiary: node('sub-a', 'Alpha') }] });
+    expect(body.memberships).toHaveLength(1);
+    expect(body.selectedMembership).toBe('sub-a');
+  });
+
+  it("states the closed categories of the caller's company (design D7), as copies", async () => {
+    const closed = { 'sub-a': ['Mobile Combustion'] as const };
+    const caller = makeStandardUser({ accessibleSubsidiaryIds: ['sub-a'], closedCategories: closed });
+    const body = await me(caller, {});
+    expect(body.closedCategories).toEqual([{ subsidiaryId: 'sub-a', categories: ['Mobile Combustion'] }]);
+    body.closedCategories[0]!.categories.push('Water');
+    expect(closed['sub-a']).toEqual(['Mobile Combustion']);
+  });
+
+  it('a masterkey whose setup is unfinished is pending whatever company is selected (the wizard comes first)', async () => {
+    const caller = makeMasterkey({ viewSubsidiaryId: 'sub-a' });
+    const body = await new AuthController(prismaFor(caller, null) as never, {} as PreferencesService).me(caller);
+    expect(body.onboardingPending).toBe(true);
   });
 });

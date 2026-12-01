@@ -129,7 +129,8 @@ each result. An unchecked item is an open gate, not an assumed pass.
   and no update/delete of audit history. Test all four roles and foreign IDs.
 - [ ] Evidence upload and 60-second signed download work; browser direct Storage
   access fails. `cloud_ops.py probe-storage` passes for evidence (10 MiB),
-  import-sources (2 MiB) and report-artifacts (20 MiB, PDF only), all private;
+  import-sources (32 MiB: CSV, XLSX, XLS), report-artifacts (20 MiB, PDF only)
+  and company-logos (1 MiB: PNG, JPEG), all private;
   verify cleanup of the exact synthetic probe paths.
 - [ ] Live PDF/XLSX/CSV respect the Scope 1/2 boundary: Water (Scope 3) is absent
   from ledger/totals/CSV, and PDF/XLSX disclose Scope 3 as “Not covered”. Covered
@@ -194,7 +195,11 @@ extension. Measured on 2026-11-03, CI on `main` takes 3–7 minutes.
 5. **migrate:** the same pinned schema-engine transport as `hosted_migrate.py`
    (checksum-bound engine, read-only container, strict TLS). It reads **only**
    `direct-url`, at the exact version in `QA_DIRECT_URL_SECRET_VERSION`, and first checks that every bucket required by
-   the candidate API exists and is private. A failed Storage preflight stops
+   the candidate API exists, is private and has the hosted contract's size limit
+   and MIME types (`hosted-storage-probe.mjs`, the same as `cloud_ops.py`). The
+   check only reads: a bucket whose limit was raised in a release (phase 3:
+   `import-sources` from 2 to 32 MiB, plus XLS) fails it until the owner runs
+   the bucket reconciliation, which updates the existing bucket. A failed Storage preflight stops
    before migrations and API drain. Verify the target and reconcile its buckets
    using [runbook 04 §4.3](04-verify.md#43-acceptance-matrix-and-remaining-live-proof)
    with owner approval. After the Storage check it applies pending migrations and runs
@@ -903,9 +908,10 @@ Then run the read again, until it answers 0.
 ### Switching the evidence assistant off on hosted QA
 
 Runbook 03 §3.7 is the whole procedure; QA has no specifics beyond it. The assistant
-is on by default from the first deploy that carries it, with no release. Switch it
-off only through a release that names `"evidence_assistant": { "enabled": false,
-"tolerance_percent": 1 }` — never by editing the container app by hand: `inputs`
+is off by default from the phase3 deploy on, with no release (it was on by default
+before). Switch it on, or off again after a release switched it on, only through a
+release that names the `"evidence_assistant"` block — never by editing the container
+app by hand: `inputs`
 carries a hand-set pair into the next exported manifest as if it had been released (a
 flip nobody released), and a single hand-set setting makes every export refuse
 ("incomplete") until it is removed.

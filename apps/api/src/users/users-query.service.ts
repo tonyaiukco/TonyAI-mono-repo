@@ -2,9 +2,12 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import type { Prisma } from '@tonyai/db';
 import {
   ACCESS_ASSIGNABLE_ROLES,
+  COMPANY_ROLES,
   DEFAULT_LOCALE,
+  ROLE_CAPABILITIES,
   can,
   isCategory,
+  isCompanyRole,
   isGrantKind,
   isLocale,
   type Category,
@@ -35,7 +38,7 @@ const SUMMARY_SELECT = {
   disabledAt: true,
   authSyncPendingSince: true,
   createdAt: true,
-  subsidiaryAccess: { select: { subsidiaryId: true, categories: true, kind: true }, orderBy: { subsidiaryId: 'asc' } },
+  subsidiaryAccess: { select: { subsidiaryId: true, categories: true, kind: true, role: true }, orderBy: [{ subsidiaryId: 'asc' }, { kind: 'asc' }] },
   invitation: {
     select: {
       status: true,
@@ -85,12 +88,17 @@ export function toUserSummary(row: SummaryRow, scope: ReadonlySet<string> | null
       .filter((g) => scope === null || scope.has(g.subsidiaryId))
       .map((g) => ({
         subsidiaryId: g.subsidiaryId,
-        // Categories are a standard user's; a super_admin's grant covers all.
-        categories: can(row.role, 'scope.categories') ? [...new Set(g.categories.filter(isCategory))].sort() : ([] as Category[]),
-        // The main company or a central reporter grant's company (D3). A
-        // super_admin reader sees only the rows inside its own companies, so
-        // never a reporter's main company outside them.
+        // Categories are a standard user's row's (and a grant row's); a
+        // super_admin's company row covers all. Decided by the row's role
+        // (phase3 design D1), never the account's.
+        categories: g.kind === 'central_reporter' || can(g.role, 'scope.categories')
+          ? [...new Set(g.categories.filter(isCategory))].sort()
+          : ([] as Category[]),
+        // A company role or a central reporter grant's company (D3). A
+        // super_admin reader sees only the rows inside its own companies.
         kind: isGrantKind(g.kind) ? g.kind : 'assigned',
+        // The role held in that company, or the role a grant row names.
+        role: isCompanyRole(g.role) ? g.role : undefined,
       })),
     disabledAt: iso(row.disabledAt),
     authSyncPending: row.authSyncPendingSince !== null,
@@ -123,6 +131,9 @@ interface UsersView {
   scope: ReadonlySet<string> | null;
   /** The roles a scoped reader administers (a super_admin: standard users). */
   administers: readonly UserRole[];
+  /** A masterkey's selected company (phase3 design D3): the list shows the
+   *  people holding a role there, and the organisation-wide roles. */
+  view: string | null;
 }
 
 function usersView(actor: RequestUser): UsersView {
@@ -133,15 +144,28 @@ function usersView(actor: RequestUser): UsersView {
     organisationId: actor.organisationId,
     scope: can(actor.role, 'scope.organisation') ? null : new Set(actor.accessibleSubsidiaryIds),
     administers: ACCESS_ASSIGNABLE_ROLES[actor.role] ?? [],
+    view: can(actor.role, 'scope.organisation') ? (actor.viewSubsidiaryId ?? null) : null,
   };
 }
 
 /** The accounts a view lists. */
 function listedWhere(view: UsersView): Prisma.ProfileWhereInput {
-  if (view.scope === null) return { organisationId: view.organisationId };
+  if (view.scope === null) {
+    if (view.view === null) return { organisationId: view.organisationId };
+    return {
+      organisationId: view.organisationId,
+      OR: [
+        { role: { in: [...ROLE_CAPABILITIES['scope.organisation']] } },
+        { subsidiaryAccess: { some: { subsidiaryId: view.view } } },
+      ],
+    };
+  }
+  // A scoped reader lists the people holding any role in its companies — the
+  // role held THERE decides what it may change, never the account's derived
+  // role (phase3 design D1) — and accounts with company roles but no row yet.
   return {
     organisationId: view.organisationId,
-    role: { in: [...view.administers] },
+    role: { in: [...COMPANY_ROLES] },
     OR: [
       { subsidiaryAccess: { none: {} } },
       { subsidiaryAccess: { some: { subsidiaryId: { in: [...view.scope] } } } },
@@ -180,7 +204,10 @@ export class UsersQueryService {
     const view = usersView(actor);
     const where: Prisma.ProfileWhereInput = view.scope === null
       ? { id: profileId, organisationId: view.organisationId }
-      : { id: profileId, organisationId: view.organisationId, role: { in: [...view.administers] } };
+      // Any account with company roles: the account a write has just acted on
+      // may since hold no row inside the reader's companies (only the rows
+      // inside them are shown).
+      : { id: profileId, organisationId: view.organisationId, role: { in: [...COMPANY_ROLES] } };
     const row = await this.prisma.profile.findFirst({ where, select: SUMMARY_SELECT });
     if (!row) throw new ResourceNotFoundError('user_not_found');
     return toUserSummary(row, view.scope);

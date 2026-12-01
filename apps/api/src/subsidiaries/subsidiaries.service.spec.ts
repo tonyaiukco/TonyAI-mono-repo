@@ -763,28 +763,24 @@ describe('SubsidiariesService', () => {
       expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
     });
 
-    it("refuses the delete of a central reporter's main company, until the reporter moves or the grant is withdrawn", async () => {
+    it("no longer refuses the delete of a central reporter's main company (phase3: the grant needs no main company)", async () => {
       prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
       countRecords(prisma, []);
       reportersOf(prisma, 1);
-      const e = await service.remove(makeMasterkey(), 'sub-1').catch((err: unknown) => err);
-      expect((e as Error).message).toMatch(/1 central reporter\(s\) whose main company it is/);
-      expect(prisma.txClient.userSubsidiaryAccess.count).toHaveBeenCalledWith({
-        where: { subsidiaryId: 'sub-1', kind: 'assigned', profile: { role: 'standard_user', subsidiaryAccess: { some: { kind: 'central_reporter' } } } },
-      });
-      // Once the reporter has moved: deleted.
-      reportersOf(prisma, 0);
       prisma.txClient.subsidiary.delete.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
       await service.remove(makeMasterkey(), 'sub-1');
       expect(prisma.txClient.subsidiary.delete).toHaveBeenCalledTimes(1);
+      expect(prisma.txClient.userSubsidiaryAccess.count).not.toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ kind: 'assigned' }) }),
+      );
     });
 
-    it("an organisation-wide reader's panel names both, and adds neither to the company's own counts", async () => {
+    it("an organisation-wide reader's panel names the reported records, and adds them to none of the company's own counts", async () => {
       prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
       countRecords(prisma, [], 40);
       reportersOf(prisma, 1);
       const s = await service.summary(makeMasterkey(), 'sub-1');
-      expect(s.blockerCounts).toEqual([{ kind: 'reportedRecords', count: 40 }, { kind: 'centralReporters', count: 1 }]);
+      expect(s.blockerCounts).toEqual([{ kind: 'reportedRecords', count: 40 }]);
       expect(s).toMatchObject({ terminalRecords: 0, reviewRecords: 0, openRecords: 0 });
       expect(s).not.toHaveProperty('reportedRecords');
       expect(s).not.toHaveProperty('centralReporters');
@@ -802,9 +798,10 @@ describe('SubsidiariesService', () => {
   });
 
   describe('fuel blockers (inc28-fuel-bulk: their keys RESTRICT the delete)', () => {
-    const fuel = (prisma: PrismaMock, counts: { rows?: number; batches?: number; accounts?: number }) => {
+    const fuel = (prisma: PrismaMock, counts: { rows?: number; bulkRows?: number; batches?: number; accounts?: number }) => {
       for (const db of [prisma, prisma.txClient]) {
         db.fuelRow.count.mockResolvedValue(counts.rows ?? 0);
+        db.bulkRow.count.mockResolvedValue(counts.bulkRows ?? 0);
         db.fuelBatch.count.mockResolvedValue(counts.batches ?? 0);
         db.fuelAccount.count.mockResolvedValue(counts.accounts ?? 0);
       }
@@ -817,6 +814,17 @@ describe('SubsidiariesService', () => {
       const e = await service.remove(makeMasterkey(), 'sub-1').catch((err: unknown) => err);
       expect(e).toMatchObject({ response: { code: 'subsidiary_in_use' } });
       expect((e as Error).message).toMatch(/25 row\(s\) of uploaded fuel files belong to this subsidiary/);
+      expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
+    });
+
+    it('keeps a company that only a bulk upload\'s rows name (skipped or staged, no package): a 409, not the foreign key\'s 500 (phase3 D9)', async () => {
+      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
+      countRecords(prisma, []);
+      fuel(prisma, { bulkRows: 3 });
+      const e = await service.remove(makeMasterkey(), 'sub-1').catch((err: unknown) => err);
+      expect(e).toMatchObject({ response: { code: 'subsidiary_in_use' } });
+      expect((e as Error).message).toMatch(/3 row\(s\) of uploaded fuel files belong to this subsidiary/);
+      expect(prisma.txClient.bulkRow.count).toHaveBeenCalledWith({ where: { subsidiaryId: 'sub-1' } });
       expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
     });
 

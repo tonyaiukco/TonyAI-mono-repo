@@ -570,10 +570,6 @@
     "notUploaded": "The draft is saved, but you moved on before these files were uploaded: {files}. Open the draft to attach them.",
     "resolveFailed": "Retry or remove the files that did not upload before you submit."
   },
-  "bulkSection": {
-    "title": "Bulk upload",
-    "hint": "Import many records from a file, and see recent imports"
-  },
   "records": {
     "title": "Entered records",
     "jump": {
@@ -608,7 +604,23 @@
   "categoryGate": {
     "none": "No category has been assigned to you for {company}, so there is nothing to enter here. A Super Admin of the company assigns them.",
     "notGranted": "{category} is not assigned to you for {company}, so it cannot be entered here. A Super Admin of the company assigns categories.",
-    "noneShort": "No category assigned to you"
+    "noneShort": "No category assigned to you",
+    "closed": "This category is entered by the central reporter"
   },
-  "reportedBy": "Reported by company: {company}"
+  "reportedBy": "Reported by company: {company}",
+  "centralReporterEntry": {
+    "title": "Your central reporter grant",
+    "description": "Enter the categories of your grant for its companies and their locations.",
+    "manual": "Manual entry",
+    "manualFor": "Manual entry: {category}",
+    "bulk": "Bulk upload",
+    "bulkFor": "Bulk upload: {category}"
+  },
+  "entryMode": {
+    "label": "How to enter",
+    "manual": "Manual entry",
+    "manualHint": "One record at a time, with its evidence.",
+    "bulk": "Bulk upload",
+    "bulkHint": "Many rows from a spreadsheet, sent for review as packages."
+  }
 }

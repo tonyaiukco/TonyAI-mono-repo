@@ -18,6 +18,7 @@ import {
   SUB,
   VIEWER_EMAIL,
   bearer,
+  bearerFor,
   createCommittedRecord,
   deleteRecordsAsService,
   findRecordId,
@@ -80,9 +81,9 @@ async function userId(request: APIRequestContext, email: string): Promise<string
   return user.id;
 }
 
-/** PATCH a role or PUT an access list, as `actor`, expecting it to pass. */
-async function administer(request: APIRequestContext, actor: string, path: string, method: 'patch' | 'put', data: unknown) {
-  const res = await request[method](`${API_BASE}${path}`, { headers: bearer(await getAccessToken(request, actor)), data });
+/** PATCH a role or PUT an access list, as `actor` under `membership` (left out, its default), expecting it to pass. */
+async function administer(request: APIRequestContext, actor: string, path: string, method: 'patch' | 'put', data: unknown, membership?: string) {
+  const res = await request[method](`${API_BASE}${path}`, { headers: bearer(await getAccessToken(request, actor), membership), data });
   expect(res.status(), `${method.toUpperCase()} ${path}: ${await res.text()}`).toBe(200);
 }
 
@@ -92,11 +93,17 @@ async function readRecord(request: APIRequestContext, id: string) {
   return res.json();
 }
 
-/** A decision as `email`: review, reject or approve, naming the submission seen. */
+/**
+ * A decision as `email`: review, reject or approve, naming the submission seen.
+ * Sent under the membership through which `email` reaches the record's company
+ * (phase3 design D3: a super_admin decides under its role THERE), so a refusal
+ * is the routing's and never a membership that cannot see the record.
+ */
 async function decide(request: APIRequestContext, email: string, id: string, verb: 'review' | 'reject' | 'approve') {
   const token = await getAccessToken(request, email);
+  const { subsidiaryId } = (await readRecord(request, id)) as { subsidiaryId: string };
   return request.post(`${API_BASE}/activity-records/${id}/${verb}`, {
-    headers: bearer(token),
+    headers: bearerFor(token, subsidiaryId),
     data: {
       seenSubmittedAt: await seenSubmittedAt(request, await getAccessToken(request, ADMIN_EMAIL), id),
       ...(verb === 'reject' ? { varianceReason: 'e2e: not this user to return it' } : {}),
@@ -222,7 +229,8 @@ test("a standard user's record is decided by its company's super admin, not by t
     // The super admin's default view holds it; opening takes it into review; Approve.
     await page.getByTestId('sign-out').click();
     await page.waitForURL('**/login');
-    await login(page, APPROVER_EMAIL);
+    // Under its role in Logistics, the record's company (phase3 design D3, D6).
+    await login(page, APPROVER_EMAIL, { membership: SUB.logistics });
     await openQueue(page);
     const mine = queueRow(page, 'TonyAI Logistics', 'Q4', 'Water');
     await expect(mine.getByTestId('review-row-awaits')).toHaveCount(0);
@@ -293,7 +301,15 @@ test('the fallback company: a standard user\'s record in TonyAI Trading, which h
   const withTrading = [...SEED_APPROVER_GRANTS, SUB.trading].map((subsidiaryId) => ({ subsidiaryId, categories: [] }));
   await administer(request, ADMIN_EMAIL, `/users/${approverId}/access`, 'put', { access: withTrading });
   await administer(request, ADMIN_EMAIL, `/users/${viewerId}/role`, 'patch', { role: 'standard_user' });
-  await administer(request, APPROVER_EMAIL, `/users/${viewerId}/access`, 'put', { access: [{ subsidiaryId: SUB.trading, categories: ['Fuel'] }] });
+  // The super admin assigns it under its (momentary) role in Trading (phase3 design D3).
+  await administer(
+    request,
+    APPROVER_EMAIL,
+    `/users/${viewerId}/access`,
+    'put',
+    { access: [{ subsidiaryId: SUB.trading, categories: ['Fuel'] }] },
+    SUB.trading,
+  );
   await administer(request, ADMIN_EMAIL, `/users/${approverId}/access`, 'put', {
     access: SEED_APPROVER_GRANTS.map((subsidiaryId) => ({ subsidiaryId, categories: [] })),
   });
@@ -413,7 +429,7 @@ test('a standard user granted one category sees no other category\'s record or f
   });
   // Logistics is the seed's central reporter grant: only the masterkey's grant
   // route withdraws it (inc26-central-reporter-onboarding).
-  await administer(request, ADMIN_EMAIL, `/users/${entryId}/central-reporter-grant`, 'put', { subsidiaryIds: [], categories: [] });
+  await administer(request, ADMIN_EMAIL, `/users/${entryId}/central-reporter-grant`, 'put', { role: 'standard_user', subsidiaryIds: [], categories: [] });
   const admin = await getAccessToken(request, ADMIN_EMAIL);
   const entry = await getAccessToken(request, ENTRY_EMAIL);
 

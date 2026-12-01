@@ -91,11 +91,9 @@
     "row": "{name} · {email} — {companies} · {status}"
   },
   "centralReporter": {
-    "description": "Optionally, give a standard user a central reporter grant: one category list over several companies.",
-    "noUser": "No user can take the grant yet: a central reporter is a standard user with one main company. Invite one in the previous step, or later on the users screen.",
-    "give": "Central reporter grant",
-    "accountsTitle": "Fuel card accounts",
-    "accountsDescription": "Map a fuel card or delivery account to its company now, or later on the Fuel files page. Rows of a mapped account form that company's batches."
+    "description": "Optionally, assign central reporters: a person who enters chosen categories for several companies. You can also do this later on the users screen.",
+    "assign": "Assign a central reporter",
+    "edit": "Change"
   },
   "finish": {
     "description": "Finish the setup to open the company tree and the rest of the tool.",

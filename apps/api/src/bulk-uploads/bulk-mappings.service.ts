@@ -1,0 +1,204 @@
+import { ForbiddenException, Injectable } from '@nestjs/common';
+import { Prisma, type BulkMapping } from '@tonyai/db';
+import {
+  BULK_CATEGORY_DEFINITIONS,
+  BULK_OUT_OF_SCOPE,
+  MOBILE_COMBUSTION_BULK_USAGES,
+  can,
+  type BulkMappingDTO,
+  type BulkMappingKind,
+} from '@tonyai/shared-types';
+import type { RequestUser } from '../auth/auth.types';
+import { AuditService } from '../audit/audit.service';
+import { CategoryNotGrantedError, grantedCategories } from '../activity-records/record-scope';
+import { PrismaService } from '../prisma/prisma.service';
+import { FUEL_ANSWERS, type UpdateBulkMappingDto } from './dto/bulk-upload.dto';
+import { loadRegister, type EntityRegister } from './entities';
+import { BulkMappingNotFoundError, bulkErrors } from './errors';
+import { MOBILE_COMBUSTION_COLUMN_FIELDS } from './plan';
+import { FUEL_FIELD_KEY, columnSetOf } from './saved-choices';
+
+/**
+ * Who manages the saved choices, and over what (`bulk_mapping.manage`;
+ * bulk-upload spec "A masterkey and a central reporter manage the saved
+ * choices"). A masterkey holds the capability: every bulk category, every
+ * entity of the organisation. Under the central reporter membership the
+ * guard's effective role is `standard_user`, which holds no capability, so
+ * the membership is asked directly: a central reporter manages the bulk
+ * categories its grant ticks, and an entity answer only while both its
+ * current and its new target are a company of the grant (or out of scope).
+ * Anyone else — a company role, an auditor — is refused.
+ */
+interface ManageScope {
+  categories: string[];
+  /** null: any entity of the organisation. */
+  companies: ReadonlySet<string> | null;
+}
+
+export function manageScope(user: RequestUser): ManageScope {
+  const bulkCategories = Object.keys(BULK_CATEGORY_DEFINITIONS);
+  if (can(user.role, 'bulk_mapping.manage')) return { categories: bulkCategories, companies: null };
+  if (user.membership?.kind === 'central_reporter') {
+    const granted = new Set(user.accessibleSubsidiaryIds.flatMap((id) => grantedCategories(user, id) as string[]));
+    const categories = bulkCategories.filter((c) => granted.has(c));
+    if (categories.length === 0) throw new ForbiddenException();
+    return { categories, companies: new Set(user.accessibleSubsidiaryIds) };
+  }
+  throw new ForbiddenException();
+}
+
+@Injectable()
+export class BulkMappingsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
+
+  /** The organisation's saved choices of the categories the caller manages (or of one of them). */
+  async list(user: RequestUser, category?: string): Promise<BulkMappingDTO[]> {
+    const scope = manageScope(user);
+    let categories = scope.categories;
+    if (category !== undefined) {
+      if (!Object.prototype.hasOwnProperty.call(BULK_CATEGORY_DEFINITIONS, category)) throw bulkErrors.categoryClosed(category);
+      if (!categories.includes(category)) throw new CategoryNotGrantedError(category);
+      categories = [category];
+    }
+    const rows = await this.prisma.bulkMapping.findMany({
+      where: { organisationId: user.organisationId!, category: { in: categories } },
+      orderBy: [{ category: 'asc' }, { kind: 'asc' }, { foldedKey: 'asc' }, { id: 'asc' }],
+    });
+    const register = await loadRegister(this.prisma, user.organisationId!);
+    return rows.map((row) => toDTO(row, register));
+  }
+
+  /**
+   * Corrects one saved choice: an entity answer's entity (or out of scope), a
+   * field value's answer, a unit number's usage, or a column set's map. Its
+   * key never changes. One audit row, the answer before and after.
+   */
+  async update(user: RequestUser, id: string, dto: UpdateBulkMappingDto): Promise<BulkMappingDTO> {
+    const scope = manageScope(user);
+    const mapping = await this.find(user, scope, id);
+    const register = await loadRegister(this.prisma, user.organisationId!);
+    this.assertMayTouch(scope, mapping);
+    const data = this.correction(scope, mapping, dto, register);
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.bulkMapping.updateMany({
+        where: { id: mapping.id, organisationId: mapping.organisationId },
+        data: { ...data, updatedBy: user.id, updatedAt: new Date() },
+      });
+      if (changed.count === 0) throw new BulkMappingNotFoundError();
+      const after = await tx.bulkMapping.findUniqueOrThrow({ where: { id: mapping.id } });
+      await this.audit.record(
+        user,
+        { action: 'update', entity: 'bulk_mapping', entityId: mapping.id, diff: { before: auditView(mapping), after: auditView(after) } },
+        tx,
+      );
+      return after;
+    });
+    return toDTO(updated, register);
+  }
+
+  /** Deletes one saved choice: the next upload asks again. One audit row. */
+  async remove(user: RequestUser, id: string): Promise<{ id: string }> {
+    const scope = manageScope(user);
+    const mapping = await this.find(user, scope, id);
+    this.assertMayTouch(scope, mapping);
+    await this.prisma.$transaction(async (tx) => {
+      const deleted = await tx.bulkMapping.deleteMany({ where: { id: mapping.id, organisationId: mapping.organisationId } });
+      if (deleted.count === 0) throw new BulkMappingNotFoundError();
+      await this.audit.record(user, { action: 'delete', entity: 'bulk_mapping', entityId: mapping.id, diff: { before: auditView(mapping) } }, tx);
+    });
+    return { id: mapping.id };
+  }
+
+  /** A choice of the caller's organisation and of a category it manages; any other answers as unknown. */
+  private async find(user: RequestUser, scope: ManageScope, id: string): Promise<BulkMapping> {
+    const mapping = await this.prisma.bulkMapping.findFirst({
+      where: { id, organisationId: user.organisationId ?? '00000000-0000-0000-0000-000000000000', category: { in: scope.categories } },
+    });
+    if (!mapping) throw new BulkMappingNotFoundError();
+    return mapping;
+  }
+
+  /** A central reporter touches an entity answer only while it points into the grant (or out of scope). */
+  private assertMayTouch(scope: ManageScope, mapping: BulkMapping): void {
+    if (scope.companies === null || mapping.kind !== 'entity' || mapping.subsidiaryId === null) return;
+    if (!scope.companies.has(mapping.subsidiaryId)) throw new ForbiddenException();
+  }
+
+  private correction(scope: ManageScope, mapping: BulkMapping, dto: UpdateBulkMappingDto, register: EntityRegister): Prisma.BulkMappingUncheckedUpdateManyInput {
+    switch (mapping.kind as BulkMappingKind) {
+      case 'entity': {
+        if (dto.outOfScope === true && dto.entityKey === undefined) {
+          return { subsidiaryId: null, locationId: null, value: BULK_OUT_OF_SCOPE };
+        }
+        if (dto.entityKey === undefined || dto.outOfScope === true) throw bulkErrors.mappingTargetInvalid();
+        const entity = register.byKey.get(dto.entityKey);
+        if (!entity || (scope.companies !== null && !scope.companies.has(entity.subsidiaryId))) throw bulkErrors.mappingTargetInvalid();
+        return { subsidiaryId: entity.subsidiaryId, locationId: entity.locationId, value: Prisma.DbNull };
+      }
+      case 'value': {
+        if (mapping.fieldKey !== FUEL_FIELD_KEY || dto.value === undefined || !(FUEL_ANSWERS as readonly string[]).includes(dto.value)) {
+          throw bulkErrors.mappingTargetInvalid();
+        }
+        return { value: dto.value };
+      }
+      case 'usage': {
+        if (dto.value === undefined || !(MOBILE_COMBUSTION_BULK_USAGES as readonly string[]).includes(dto.value)) throw bulkErrors.mappingTargetInvalid();
+        return { value: dto.value };
+      }
+      case 'column_set': {
+        const map: Record<string, number> = {};
+        for (const field of MOBILE_COMBUSTION_COLUMN_FIELDS) {
+          const column = dto.columns?.[field];
+          if (typeof column === 'number') map[field] = column;
+        }
+        const values = Object.values(map);
+        if (values.length === 0 || new Set(values).size !== values.length || columnSetOf(map) === null) throw bulkErrors.mappingTargetInvalid();
+        return { value: map };
+      }
+      default:
+        throw bulkErrors.mappingTargetInvalid();
+    }
+  }
+}
+
+/** What an audit row keeps of a choice: never a unit number (D11), never a cell. */
+function auditView(m: BulkMapping): Record<string, unknown> {
+  return {
+    category: m.category,
+    kind: m.kind,
+    fieldKey: m.fieldKey,
+    ...(m.kind === 'usage' ? {} : { key: m.foldedKey }),
+    value: m.value ?? null,
+    subsidiaryId: m.subsidiaryId,
+    locationId: m.locationId,
+  };
+}
+
+function toDTO(m: BulkMapping, register: EntityRegister): BulkMappingDTO {
+  const entity = m.subsidiaryId ? register.byKey.get(m.locationId ?? m.subsidiaryId) : undefined;
+  const value = m.kind === 'entity' ? null : (m.value as string | Record<string, number> | null);
+  return {
+    id: m.id,
+    category: m.category,
+    kind: m.kind as BulkMappingKind,
+    fieldKey: m.fieldKey,
+    key: m.foldedKey,
+    value,
+    target:
+      m.kind !== 'entity'
+        ? null
+        : m.subsidiaryId
+          ? { subsidiaryId: m.subsidiaryId, locationId: m.locationId }
+          : m.value === BULK_OUT_OF_SCOPE
+            ? BULK_OUT_OF_SCOPE
+            : null,
+    targetName: entity?.label ?? null,
+    savedBy: m.savedBy,
+    savedAt: m.savedAt.toISOString(),
+    updatedBy: m.updatedBy,
+    updatedAt: m.updatedAt?.toISOString() ?? null,
+  };
+}

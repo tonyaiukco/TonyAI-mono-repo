@@ -642,8 +642,8 @@ async function probeCategoryGrant(entryToken) {
 // (every category). RLS reads the grant row as it reads any grant row: the
 // company, its categories, and the holder's own records. Three drafts are
 // planted in Logistics as the owner — an Electricity and a Fuel record by the
-// masterkey and a Fuel record by the reporter itself (stored, by TA025, with
-// Energy as its reporting entity) — each linked to one probe file, and a
+// masterkey and a Fuel record by the reporter itself (stored, by TA025, as a
+// central reporter's) — each linked to one probe file, and a
 // second file linked to the masterkey's Fuel record only. The grant is first
 // narrowed to Electricity and Fuel, then to Electricity (a category taken
 // out), then withdrawn (the company taken out). Written back to the seed's
@@ -674,10 +674,225 @@ async function cleanupGrantProbe(entryId) {
   if (row === null || (row.kind === 'central_reporter' && GRANT_PROBE_STATES.includes(JSON.stringify(row.categories)))) {
     const organisation = await owner.subsidiary.findUniqueOrThrow({ where: { id: LOGISTICS }, select: { organisationId: true } });
     await owner.userSubsidiaryAccess.upsert({
-      where: { userId_subsidiaryId: { userId: entryId, subsidiaryId: LOGISTICS } },
-      update: { kind: 'central_reporter', categories: ALL_CATEGORIES },
-      create: { userId: entryId, subsidiaryId: LOGISTICS, organisationId: organisation.organisationId, kind: 'central_reporter', categories: ALL_CATEGORIES },
+      where: { userId_subsidiaryId_kind: { userId: entryId, subsidiaryId: LOGISTICS, kind: 'central_reporter' } },
+      update: { categories: ALL_CATEGORIES, role: 'standard_user' },
+      create: { userId: entryId, subsidiaryId: LOGISTICS, organisationId: organisation.organisationId, kind: 'central_reporter', role: 'standard_user', categories: ALL_CATEGORIES },
     });
+  }
+}
+
+// --- phase3 (design D1, D2): roles per company -------------------------------
+// The seed's dual@ is a super_admin in TonyAI Gas and a standard user in TonyAI
+// Mfg with Electricity; reporter@ holds central reporter rows for both with
+// Mobile Combustion. Four drafts are planted as the owner: in Gas a Fuel record
+// by the masterkey; in Mfg an Electricity and a Fuel record by the masterkey
+// and a Fuel record by dual@. dual@ reads the whole of Gas, and of Mfg only
+// Electricity and its own record: its super_admin role in Gas widens nothing
+// in Mfg. reporter@'s Gas row is then made to name super_admin, as a grant
+// naming that role does: a grant row still reads its categories and the
+// holder's own records only. Neither can rewrite its own row's role. Restored
+// and removed in a finally; a killed run is repaired by the next.
+const MFG = '22222222-2222-2222-2222-222222220003';
+const DUAL_EMAIL = 'dual@tonyai.local';
+const REPORTER_EMAIL = 'reporter@tonyai.local';
+const ROLES_PROBE = {
+  gasFuel: '99999999-0f03-4000-8000-0000000000a1', // Gas, Fuel, masterkey
+  mfgElectricity: '99999999-0f03-4000-8000-0000000000a2', // Mfg, Electricity, masterkey
+  mfgFuel: '99999999-0f03-4000-8000-0000000000a3', // Mfg, Fuel, masterkey
+  mfgOwn: '99999999-0f03-4000-8000-0000000000a4', // Mfg, Fuel, dual@
+};
+
+async function cleanupRolesProbe() {
+  const owner = await ownerDb();
+  await owner.activityRecord.deleteMany({ where: { id: { in: Object.values(ROLES_PROBE) } } });
+  const reporter = await profileByEmail(REPORTER_EMAIL, 'id');
+  if (reporter) {
+    await owner.userSubsidiaryAccess.updateMany({
+      where: { userId: reporter.id, subsidiaryId: GAS, kind: 'central_reporter' },
+      data: { role: 'standard_user' },
+    });
+  }
+}
+
+async function probeRolesPerCompany() {
+  console.log('▸ roles per company (phase3 D1/D2: dual@ super_admin in Gas, standard user in Mfg)');
+  await cleanupRolesProbe(); // in case a previous run aborted
+  try {
+    const owner = await ownerDb();
+    const admin = await owner.profile.findFirstOrThrow({ where: { email: ADMIN_EMAIL } });
+    const dualToken = await getToken(DUAL_EMAIL);
+    const dualId = subjectOf(dualToken);
+    const record = (id, subsidiaryId, category, createdBy) => ({
+      id, subsidiaryId, reportingYear: 2018, reportingPeriod: 'monthly', periodValue: 'March', category,
+      scope: category === 'Electricity' ? 2 : 1, activityValue: 1, activityUnit: category === 'Electricity' ? 'kWh' : 'litres',
+      activityType: category === 'Fuel' ? (createdBy === dualId ? 'petrol' : 'diesel') : null,
+      calculation: { tCo2e: 0, factorId: 'rls-probe-placeholder' }, createdBy,
+    });
+    await owner.activityRecord.create({ data: record(ROLES_PROBE.gasFuel, GAS, 'Fuel', admin.id) });
+    await owner.activityRecord.create({ data: record(ROLES_PROBE.mfgElectricity, MFG, 'Electricity', admin.id) });
+    await owner.activityRecord.create({ data: record(ROLES_PROBE.mfgFuel, MFG, 'Fuel', admin.id) });
+    await owner.activityRecord.create({ data: record(ROLES_PROBE.mfgOwn, MFG, 'Fuel', dualId) });
+    const planted = `(${Object.values(ROLES_PROBE).join(',')})`;
+    const seenBy = async (token) => {
+      const res = await fetch(`${URL_}/rest/v1/activity_records?select=id&id=in.${planted}`, { headers: { apikey: ANON, Authorization: `Bearer ${token}` } });
+      const body = await res.json();
+      return Array.isArray(body) ? body.map((r) => r.id).sort() : body;
+    };
+    const dualSees = await seenBy(dualToken);
+    const dualWants = [ROLES_PROBE.gasFuel, ROLES_PROBE.mfgElectricity, ROLES_PROBE.mfgOwn].sort();
+    check(
+      "activity_records: a super_admin in A and a standard user in B reads all of A, and of B only its ticked category and its own records",
+      JSON.stringify(dualSees) === JSON.stringify(dualWants),
+      `seen=${JSON.stringify(dualSees)}`,
+    );
+    const ownParty = await owner.activityRecord.findUniqueOrThrow({ where: { id: ROLES_PROBE.mfgOwn }, select: { entryParty: true } });
+    check(
+      "activity_records: a standard user's record in the company of that role is stored as a company user's (TA025)",
+      ownParty.entryParty === 'company_user',
+      `entry_party=${ownParty.entryParty}`,
+    );
+
+    // A grant row naming super_admin gives no super_admin's read.
+    const reporterToken = await getToken(REPORTER_EMAIL);
+    await owner.userSubsidiaryAccess.updateMany({
+      where: { userId: subjectOf(reporterToken), subsidiaryId: GAS, kind: 'central_reporter' },
+      data: { role: 'super_admin' },
+    });
+    const reporterSees = await seenBy(reporterToken);
+    check(
+      "activity_records: a central reporter row naming super_admin reads its categories and own records only, not the company",
+      Array.isArray(reporterSees) && reporterSees.length === 0,
+      `seen=${JSON.stringify(reporterSees)}`,
+    );
+
+    // Neither promotes itself: the client holds no write on access rows or roles.
+    for (const [label, path, patch] of [
+      ['its Mfg row to super_admin', `user_subsidiary_access?user_id=eq.${dualId}&subsidiary_id=eq.${MFG}`, { role: 'super_admin' }],
+      ['its profile to masterkey', `profiles?id=eq.${dualId}`, { role: 'masterkey' }],
+    ]) {
+      const res = await fetch(`${URL_}/rest/v1/${path}`, {
+        method: 'PATCH',
+        headers: { apikey: ANON, Authorization: `Bearer ${dualToken}`, 'Content-Type': 'application/json', Prefer: 'return=representation' },
+        body: JSON.stringify(patch),
+      });
+      const rows = res.ok ? await res.json() : null;
+      check(`a two-role person cannot change ${label} directly`, !res.ok || (Array.isArray(rows) && rows.length === 0), `status=${res.status}`);
+    }
+    const after = await owner.userSubsidiaryAccess.findFirstOrThrow({ where: { userId: dualId, subsidiaryId: MFG, kind: 'assigned' }, select: { role: true } });
+    const profile = await owner.profile.findUniqueOrThrow({ where: { id: dualId }, select: { role: true } });
+    check('the two-role person\'s Mfg role and account role are unchanged', after.role === 'standard_user' && profile.role === 'super_admin', `row=${after.role}, profile=${profile.role}`);
+  } catch (e) {
+    check('roles-per-company probe could run', false, e.message);
+  } finally {
+    await cleanupRolesProbe();
+  }
+}
+
+// --- phase3 review F3: the closed-category mask (design D7) in RLS ----------
+// A category a central reporter's grant names for a company is closed for that
+// company's own standard users: the API masks it (`auth.guard.ts`), and since
+// migration `20261201180000_phase3_review_fixes` so do the SELECT policies.
+// reporter@ is given a grant in Energy naming Electricity (the probe's own row;
+// the seed gives it none there); three drafts are planted in Energy — an
+// Electricity and a Fuel record by the masterkey and an Electricity record by
+// entry@, Energy's standard user with every category ticked. entry@ reads its
+// own Electricity record and the Fuel record, never the masterkey's
+// Electricity record; reporter@ reads both Electricity records and not the
+// Fuel one. The mask's helper answers only a caller holding a company row in
+// the company named, and never anon. Removed in a finally.
+const CLOSED_PROBE = {
+  closed: '99999999-0f04-4000-8000-0000000000a1', // Energy, Electricity, masterkey
+  open: '99999999-0f04-4000-8000-0000000000a2', // Energy, Fuel, masterkey
+  own: '99999999-0f04-4000-8000-0000000000a3', // Energy, Electricity (another month), entry@
+};
+
+async function cleanupClosedCategoryProbe() {
+  const owner = await ownerDb();
+  await owner.activityRecord.deleteMany({ where: { id: { in: Object.values(CLOSED_PROBE) } } });
+  const reporter = await profileByEmail(REPORTER_EMAIL, 'id');
+  if (reporter) {
+    await owner.userSubsidiaryAccess.deleteMany({ where: { userId: reporter.id, subsidiaryId: ENERGY, kind: 'central_reporter' } });
+  }
+}
+
+async function probeClosedCategory(entryToken) {
+  console.log("▸ a category a central reporter enters is closed for the company's standard users (phase3 D7, review F3)");
+  await cleanupClosedCategoryProbe(); // in case a previous run aborted
+  try {
+    const owner = await ownerDb();
+    const admin = await owner.profile.findFirstOrThrow({ where: { email: ADMIN_EMAIL } });
+    const entryId = subjectOf(entryToken);
+    const reporterToken = await getToken(REPORTER_EMAIL);
+    const reporterId = subjectOf(reporterToken);
+    const energy = await owner.subsidiary.findUniqueOrThrow({ where: { id: ENERGY }, select: { organisationId: true } });
+    const record = (id, category, createdBy, periodValue = 'March') => ({
+      id, subsidiaryId: ENERGY, reportingYear: 2018, reportingPeriod: 'monthly', periodValue, category,
+      scope: category === 'Electricity' ? 2 : 1, activityValue: 1, activityUnit: category === 'Electricity' ? 'kWh' : 'litres',
+      activityType: category === 'Fuel' ? 'diesel' : null,
+      calculation: { tCo2e: 0, factorId: 'rls-probe-placeholder' }, createdBy,
+    });
+    // The records first: entry@'s own is a company user's (TA025), entered
+    // before any central reporter holds the category (TA026 compares parties).
+    await owner.activityRecord.create({ data: record(CLOSED_PROBE.closed, 'Electricity', admin.id) });
+    await owner.activityRecord.create({ data: record(CLOSED_PROBE.open, 'Fuel', admin.id) });
+    await owner.activityRecord.create({ data: record(CLOSED_PROBE.own, 'Electricity', entryId, 'April') });
+    const planted = `(${Object.values(CLOSED_PROBE).join(',')})`;
+    const seenBy = async (token) => {
+      const res = await fetch(`${URL_}/rest/v1/activity_records?select=id&id=in.${planted}`, { headers: { apikey: ANON, Authorization: `Bearer ${token}` } });
+      const body = await res.json();
+      return Array.isArray(body) ? body.map((r) => r.id).sort() : body;
+    };
+    const entryBefore = await seenBy(entryToken);
+    check(
+      'closed-category probe: with no grant naming it, Energy\'s standard user reads all three planted records',
+      JSON.stringify(entryBefore) === JSON.stringify(Object.values(CLOSED_PROBE).sort()),
+      `seen=${JSON.stringify(entryBefore)}`,
+    );
+
+    await owner.userSubsidiaryAccess.create({
+      data: { userId: reporterId, subsidiaryId: ENERGY, organisationId: energy.organisationId, kind: 'central_reporter', role: 'standard_user', categories: ['Electricity'] },
+    });
+    const entrySees = await seenBy(entryToken);
+    check(
+      "activity_records: a category a central reporter's grant names is closed for the company's standard user — its own records and other categories stay readable",
+      JSON.stringify(entrySees) === JSON.stringify([CLOSED_PROBE.open, CLOSED_PROBE.own].sort()),
+      `seen=${JSON.stringify(entrySees)}`,
+    );
+    const reporterSees = await seenBy(reporterToken);
+    check(
+      "activity_records: the central reporter reads the category its grant names, by anyone, and nothing else of the company",
+      JSON.stringify(reporterSees) === JSON.stringify([CLOSED_PROBE.closed, CLOSED_PROBE.own].sort()),
+      `seen=${JSON.stringify(reporterSees)}`,
+    );
+    const superSees = await seenBy(await getToken(SUPER_ADMIN_EMAIL));
+    check(
+      "activity_records: the company's super_admin is not masked",
+      JSON.stringify(superSees) === JSON.stringify(Object.values(CLOSED_PROBE).sort()),
+      `seen=${JSON.stringify(superSees)}`,
+    );
+
+    // The helper the policies call: through /rpc it answers a caller with a
+    // company row in the company, false for any other company, and never anon.
+    const rpc = async (headers, subsidiary) => {
+      const res = await fetch(`${URL_}/rest/v1/rpc/category_entered_by_central_reporter`, {
+        method: 'POST',
+        headers: { apikey: ANON, 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({ subsidiary, category: 'Electricity' }),
+      });
+      return { status: res.status, body: res.ok ? await res.json() : null };
+    };
+    const mine = await rpc({ Authorization: `Bearer ${entryToken}` }, ENERGY);
+    const other = await rpc({ Authorization: `Bearer ${entryToken}` }, GAS);
+    const anon = await rpc({}, ENERGY);
+    check(
+      'the mask helper answers its caller for a company it holds a row in, false for another company, and refuses anon',
+      mine.status === 200 && mine.body === true && other.status === 200 && other.body === false && anon.status >= 400,
+      `own=${mine.status}/${mine.body}, other=${other.status}/${other.body}, anon=${anon.status}`,
+    );
+  } catch (e) {
+    check('closed-category probe could run', false, e.message);
+  } finally {
+    await cleanupClosedCategoryProbe();
   }
 }
 
@@ -720,11 +935,11 @@ async function probeCentralReporterGrant(entryToken) {
     await owner.activityRecord.create({ data: record(GRANT_PROBE.ticked, 'Electricity', admin.id) });
     await owner.activityRecord.create({ data: record(GRANT_PROBE.foreign, 'Fuel', admin.id) });
     await owner.activityRecord.create({ data: record(GRANT_PROBE.own, 'Fuel', entryId) });
-    const stored = await owner.activityRecord.findUniqueOrThrow({ where: { id: GRANT_PROBE.own }, select: { reportedBySubsidiaryId: true } });
+    const stored = await owner.activityRecord.findUniqueOrThrow({ where: { id: GRANT_PROBE.own }, select: { reportedBySubsidiaryId: true, entryParty: true } });
     check(
-      "activity_records: a central reporter's record, written with no reporting entity, is stored with its main company (TA025)",
-      stored.reportedBySubsidiaryId === ENERGY,
-      `reported_by_subsidiary_id=${stored.reportedBySubsidiaryId}`,
+      "activity_records: a central reporter's record, written with no party, is stored as a central reporter's and names no reporting company (TA025, phase3 D7)",
+      stored.entryParty === 'central_reporter' && stored.reportedBySubsidiaryId === null,
+      `entry_party=${stored.entryParty}, reported_by_subsidiary_id=${stored.reportedBySubsidiaryId}`,
     );
     const file = (id) => ({
       id, subsidiaryId: LOGISTICS, storagePath: `rls-probe/${id}.pdf`,
@@ -1024,6 +1239,211 @@ async function probeFuelTables(entryToken) {
   }
 }
 
+// --- phase3 (design D9, D10, D11): bulk upload rows and saved choices -------
+// Planted as the owner (the client roles hold SELECT only on both tables) in
+// the seeded organisation and in the foreign one, found again by fixed ids.
+// entry@'s Energy company row is narrowed to `NARROWED` (no Mobile
+// Combustion, the only bulk category), so Energy's rows are its own uploads
+// only; its Logistics central reporter grant (every category) reads
+// Logistics' rows and the saved choices, until it too is narrowed to
+// `NARROWED`. Both narrowings are ones `cleanupCategoryProbe` and
+// `cleanupGrantProbe` repair should a run be killed; each is put back to
+// exactly what was read.
+const BULK_PROBE = {
+  impAdmin: '99999999-0b17-4000-8000-0000000000b1',
+  impEntry: '99999999-0b17-4000-8000-0000000000b2',
+  impForeign: '99999999-0b17-4000-8000-0000000000b3',
+  rowEnergyAdmin: '99999999-0b17-4000-8000-0000000000d1',
+  rowEnergyEntry: '99999999-0b17-4000-8000-0000000000d2',
+  rowLogisticsAdmin: '99999999-0b17-4000-8000-0000000000d3',
+  rowTradingAdmin: '99999999-0b17-4000-8000-0000000000d4',
+  // entry@'s own upload's row in Trading, which it holds no row for.
+  rowTradingEntry: '99999999-0b17-4000-8000-0000000000d5',
+  rowNoEntityEntry: '99999999-0b17-4000-8000-0000000000d6',
+  rowNoEntityAdmin: '99999999-0b17-4000-8000-0000000000d7',
+  rowForeign: '99999999-0b17-4000-8000-0000000000d8',
+  // The foreign organisation's row with no entity, "uploaded" by the seeded
+  // masterkey's id: the uploader branch still requires its organisation.
+  rowForeignNoEntity: '99999999-0b17-4000-8000-0000000000d9',
+  mapValue: '99999999-0b17-4000-8000-0000000000e1',
+  mapEntity: '99999999-0b17-4000-8000-0000000000e2',
+  mapColumns: '99999999-0b17-4000-8000-0000000000e3',
+  mapForeign: '99999999-0b17-4000-8000-0000000000e4',
+};
+const BULK_PROBE_CATEGORY = 'Mobile Combustion';
+
+async function cleanupBulkProbe() {
+  const owner = await ownerDb();
+  const ids = (prefix) => Object.entries(BULK_PROBE).filter(([k]) => k.startsWith(prefix)).map(([, v]) => v);
+  await owner.bulkRow.deleteMany({ where: { id: { in: ids('row') } } });
+  await owner.bulkMapping.deleteMany({ where: { id: { in: ids('map') } } });
+  await owner.importBatch.deleteMany({ where: { id: { in: ids('imp') } } });
+}
+
+async function seedBulkProbe(entryId) {
+  const owner = await ownerDb();
+  const admin = await profileByEmail(ADMIN_EMAIL);
+  const org = admin.organisation_id;
+  const P = BULK_PROBE;
+  const imp = (id, organisationId, uploadedBy) => ({
+    id, organisationId, uploadedBy, subsidiaryIds: [], fileName: 'rls-probe-bulk.xlsx', fileFormat: 'xlsx', sizeBytes: 1,
+    sha256: id.slice(-2).padStart(64, 'b'), status: 'completed', totalRows: 1, source: 'bulk', state: 'sent',
+    category: BULK_PROBE_CATEGORY, storagePath: `rls-probe/${id}.xlsx`,
+  });
+  await owner.importBatch.createMany({ data: [imp(P.impAdmin, org, admin.id), imp(P.impEntry, org, entryId), imp(P.impForeign, FOREIGN_ORG, admin.id)] });
+  let n = 0;
+  const staged = (id, organisationId, importBatchId, uploadedBy, subsidiaryId) => ({
+    id, organisationId, importBatchId, uploadedBy, category: BULK_PROBE_CATEGORY, rowNumber: ++n + 1, subsidiaryId, state: 'staged',
+    periodKind: 'monthly', year: 2025, month: 3, quantity: '10.5', fields: { plate: '34ABC123', fuel: 'diesel' },
+    dedupeDigest: String(n).padStart(64, 'c'),
+  });
+  const skipped = (id, organisationId, importBatchId, uploadedBy, skipReason) => ({
+    id, organisationId, importBatchId, uploadedBy, category: BULK_PROBE_CATEGORY, rowNumber: ++n + 1, state: 'skipped', skipReason,
+    fields: { entity: 'RLS probe name' },
+  });
+  await owner.bulkRow.createMany({
+    data: [
+      staged(P.rowEnergyAdmin, org, P.impAdmin, admin.id, ENERGY),
+      staged(P.rowEnergyEntry, org, P.impEntry, entryId, ENERGY),
+      staged(P.rowLogisticsAdmin, org, P.impAdmin, admin.id, LOGISTICS),
+      staged(P.rowTradingAdmin, org, P.impAdmin, admin.id, TRADING),
+      staged(P.rowTradingEntry, org, P.impEntry, entryId, TRADING),
+      skipped(P.rowNoEntityEntry, org, P.impEntry, entryId, 'out_of_scope'),
+      skipped(P.rowNoEntityAdmin, org, P.impAdmin, admin.id, 'missing_field'),
+      staged(P.rowForeign, FOREIGN_ORG, P.impForeign, admin.id, FOREIGN_SUB_ID),
+      skipped(P.rowForeignNoEntity, FOREIGN_ORG, P.impForeign, admin.id, 'out_of_scope'),
+    ],
+  });
+  const map = (id, organisationId, kind, extra) => ({ id, organisationId, category: BULK_PROBE_CATEGORY, kind, savedBy: admin.id, ...extra });
+  await owner.bulkMapping.createMany({
+    data: [
+      map(P.mapValue, org, 'value', { fieldKey: 'fuel', foldedKey: 'rls probe motorin', value: 'diesel' }),
+      map(P.mapEntity, org, 'entity', { foldedKey: 'rls probe energy', subsidiaryId: ENERGY }),
+      map(P.mapColumns, org, 'column_set', { foldedKey: 'b'.repeat(64), value: { entity: 0, quantity: 1 } }),
+      map(P.mapForeign, FOREIGN_ORG, 'value', { fieldKey: 'fuel', foldedKey: 'rls probe motorin', value: 'diesel' }),
+    ],
+  });
+}
+
+async function setEntryLogisticsCategories(entryId, categories) {
+  const res = await svc('PATCH', `user_subsidiary_access?user_id=eq.${entryId}&subsidiary_id=eq.${LOGISTICS}&kind=eq.central_reporter`, { categories });
+  if (!res.ok) throw new Error(`writing entry's Logistics categories failed: ${res.status} ${await res.text()}`);
+  const now = (await entryLogisticsRow(entryId))?.categories;
+  if (JSON.stringify(now) !== JSON.stringify(categories)) throw new Error(`entry's Logistics categories read back as ${JSON.stringify(now)}`);
+}
+
+async function probeBulkTables(entryToken) {
+  console.log('▸ bulk upload rows and saved choices (phase3 D9, D10)');
+  const entryId = subjectOf(entryToken);
+  await cleanupBulkProbe(); // in case a previous run aborted
+  const energyBefore = await entryEnergyCategories(entryId);
+  const logisticsBefore = await entryLogisticsRow(entryId);
+  if (JSON.stringify(energyBefore) !== JSON.stringify(ALL_CATEGORIES)
+    || logisticsBefore?.kind !== 'central_reporter' || JSON.stringify(logisticsBefore.categories) !== JSON.stringify(ALL_CATEGORIES)) {
+    check("bulk probe: entry's Energy row and Logistics grant are the seed's (every category) before the probe", false,
+      `energy=${JSON.stringify(energyBefore)}, logistics=${JSON.stringify(logisticsBefore)}`);
+    return;
+  }
+  let energyNarrowed = false;
+  let logisticsNarrowed = false;
+  const writeProbeId = randomUUID();
+  try {
+    await seedBulkProbe(entryId);
+    await setEntryEnergyCategories(entryId, NARROWED);
+    energyNarrowed = true;
+    const P = BULK_PROBE;
+    const planted = (prefix) => Object.entries(P).filter(([k]) => k.startsWith(prefix)).map(([, v]) => v);
+    const TABLE = { row: 'bulk_rows', map: 'bulk_mappings' };
+    const seen = async (token, kind) => {
+      const headers = { apikey: ANON };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const res = await fetch(`${URL_}/rest/v1/${TABLE[kind]}?select=id&id=in.(${planted(kind).join(',')})`, { headers });
+      const body = await res.json();
+      return Array.isArray(body) ? body.map((r) => r.id).sort() : body;
+    };
+    const ORG_ROWS = planted('row').filter((id) => id !== P.rowForeign && id !== P.rowForeignNoEntity);
+    const ORG_MAPS = [P.mapValue, P.mapEntity, P.mapColumns];
+    const expected = {
+      anon: { row: [], map: [] },
+      // Organisation-wide, never the foreign organisation's (its row with no
+      // entity under the masterkey's own id included).
+      masterkey: { row: ORG_ROWS, map: ORG_MAPS },
+      auditor: { row: ORG_ROWS, map: ORG_MAPS },
+      // Its companies in full (Energy, Logistics; not Trading); no row with no
+      // entity; no saved choice (no central reporter grant).
+      super_admin: { row: [P.rowEnergyAdmin, P.rowEnergyEntry, P.rowLogisticsAdmin], map: [] },
+      // Energy (Mobile Combustion unticked): its own upload's row only;
+      // Logistics by its grant's categories; its own row with no entity; never
+      // Trading, even its own upload's row there; the saved choices through its
+      // central reporter grant.
+      standard_user: { row: [P.rowEnergyEntry, P.rowLogisticsAdmin, P.rowNoEntityEntry], map: ORG_MAPS },
+    };
+    const tokens = {
+      anon: null,
+      masterkey: await getToken(ADMIN_EMAIL),
+      auditor: await getToken(AUDITOR_EMAIL),
+      super_admin: await getToken(SUPER_ADMIN_EMAIL),
+      standard_user: entryToken,
+    };
+    for (const [role, want] of Object.entries(expected)) {
+      for (const kind of ['row', 'map']) {
+        const got = await seen(tokens[role], kind);
+        check(
+          `${TABLE[kind]}: ${role} reads exactly its rows (another organisation, an ungranted company, an unticked category, a row with no entity it did not upload)`,
+          JSON.stringify(got) === JSON.stringify([...want[kind]].sort()),
+          `seen=${JSON.stringify(got)}`,
+        );
+      }
+    }
+    // The central reporter grant without the category: Logistics' row and
+    // the saved choices close; its own uploads stay.
+    await setEntryLogisticsCategories(entryId, NARROWED);
+    logisticsNarrowed = true;
+    const rowsAfter = await seen(entryToken, 'row');
+    const mapsAfter = await seen(entryToken, 'map');
+    check(
+      "bulk_rows, bulk_mappings: a central reporter grant without the category reads neither the company's rows nor the saved choices",
+      JSON.stringify(rowsAfter) === JSON.stringify([P.rowEnergyEntry, P.rowNoEntityEntry].sort()) && JSON.stringify(mapsAfter) === '[]',
+      `rows=${JSON.stringify(rowsAfter)}, maps=${JSON.stringify(mapsAfter)}`,
+    );
+    // The client roles read and never write (SELECT only).
+    const org = (await profileByEmail(ADMIN_EMAIL)).organisation_id;
+    const writeMap = await fetch(`${URL_}/rest/v1/bulk_mappings`, {
+      method: 'POST',
+      headers: { apikey: ANON, Authorization: `Bearer ${tokens.masterkey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: writeProbeId, organisation_id: org, category: BULK_PROBE_CATEGORY, kind: 'value', field_key: 'fuel', folded_key: 'rls probe write', value: 'diesel', saved_by: subjectOf(tokens.masterkey) }),
+    });
+    check('bulk_mappings: a signed-in masterkey cannot insert through PostgREST', !writeMap.ok, `status=${writeMap.status}`);
+    const writeRow = await fetch(`${URL_}/rest/v1/bulk_rows`, {
+      method: 'POST',
+      headers: { apikey: ANON, Authorization: `Bearer ${entryToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: writeProbeId, organisation_id: org, import_batch_id: P.impEntry, category: BULK_PROBE_CATEGORY, uploaded_by: entryId, row_number: 999, state: 'skipped', skip_reason: 'missing_field', fields: {}, updated_at: new Date().toISOString() }),
+    });
+    check('bulk_rows: a signed-in standard user cannot insert through PostgREST', !writeRow.ok, `status=${writeRow.status}`);
+    const patchRow = await fetch(`${URL_}/rest/v1/bulk_rows?id=eq.${P.rowEnergyEntry}`, {
+      method: 'PATCH',
+      headers: { apikey: ANON, Authorization: `Bearer ${entryToken}`, 'Content-Type': 'application/json', Prefer: 'return=representation' },
+      body: JSON.stringify({ state: 'skipped', skip_reason: 'repeat' }),
+    });
+    const stillStaged = await (await ownerDb()).bulkRow.findUnique({ where: { id: P.rowEnergyEntry }, select: { state: true } });
+    check('bulk_rows: its uploader cannot change its own row through PostgREST', !patchRow.ok && stillStaged?.state === 'staged',
+      `status=${patchRow.status}, state=${stillStaged?.state}`);
+  } finally {
+    await cleanupBulkProbe();
+    // Only what this probe tried to write, by the id it chose.
+    const owner = await ownerDb();
+    await owner.bulkMapping.deleteMany({ where: { id: writeProbeId } });
+    await owner.bulkRow.deleteMany({ where: { id: writeProbeId } });
+    if (energyNarrowed) await setEntryEnergyCategories(entryId, energyBefore);
+    if (logisticsNarrowed) await setEntryLogisticsCategories(entryId, logisticsBefore.categories);
+    const energyAfter = await entryEnergyCategories(entryId);
+    const logisticsAfter = await entryLogisticsRow(entryId);
+    check("bulk probe: entry's Energy row and Logistics grant are back to exactly what they were",
+      JSON.stringify(energyAfter) === JSON.stringify(energyBefore) && JSON.stringify(logisticsAfter) === JSON.stringify(logisticsBefore),
+      `energy=${JSON.stringify(energyAfter)}, logistics=${JSON.stringify(logisticsAfter)}`);
+  }
+}
+
 // calc-engine-v2-1-conformance (task 3.1): a company's network gas
 // composition. Planted by the owner for Energy (granted to approver@), Trading
 // (granted to nobody but the organisation-wide readers) and the foreign
@@ -1187,9 +1607,9 @@ async function seedTwoOrganisations() {
   }
   await ok(
     await svc('POST', 'user_subsidiary_access', [
-      { user_id: users['standard_user:x'].id, subsidiary_id: LP103.subX1, organisation_id: LP103.orgX, categories: ['Electricity'] },
+      { user_id: users['standard_user:x'].id, subsidiary_id: LP103.subX1, organisation_id: LP103.orgX, categories: ['Electricity'], role: 'standard_user' },
       // A super_admin's grant carries no categories: it covers every one.
-      { user_id: users['super_admin:x'].id, subsidiary_id: LP103.subX2, organisation_id: LP103.orgX, categories: [] },
+      { user_id: users['super_admin:x'].id, subsidiary_id: LP103.subX2, organisation_id: LP103.orgX, categories: [], role: 'super_admin' },
     ]),
     'grant X1 to X standard_user, X2 to X super_admin',
   );
@@ -1276,10 +1696,10 @@ async function probeTwoOrganisations() {
     // refuse every one (409, foreign-key violation).
     const entryX = users['standard_user:x'].id;
     const malformed = [
-      ['a grant of Y1 to X\'s standard user, labelled X', { user_id: entryX, subsidiary_id: LP103.subY1, organisation_id: LP103.orgX }],
-      ['a grant of Y1 to X\'s standard user, labelled Y', { user_id: entryX, subsidiary_id: LP103.subY1, organisation_id: LP103.orgY }],
-      ['a grant of a subsidiary that does not exist', { user_id: entryX, subsidiary_id: randomUUID(), organisation_id: LP103.orgX }],
-      ['a grant to a profile that does not exist', { user_id: randomUUID(), subsidiary_id: LP103.subX2, organisation_id: LP103.orgX }],
+      ['a grant of Y1 to X\'s standard user, labelled X', { user_id: entryX, subsidiary_id: LP103.subY1, organisation_id: LP103.orgX, role: 'standard_user' }],
+      ['a grant of Y1 to X\'s standard user, labelled Y', { user_id: entryX, subsidiary_id: LP103.subY1, organisation_id: LP103.orgY, role: 'standard_user' }],
+      ['a grant of a subsidiary that does not exist', { user_id: entryX, subsidiary_id: randomUUID(), organisation_id: LP103.orgX, role: 'standard_user' }],
+      ['a grant to a profile that does not exist', { user_id: randomUUID(), subsidiary_id: LP103.subX2, organisation_id: LP103.orgX, role: 'standard_user' }],
     ];
     for (const [label, row] of malformed) {
       const res = await svc('POST', 'user_subsidiary_access', row);
@@ -1463,6 +1883,7 @@ async function main() {
   await cleanupForeignSubsidiary(); // in case a previous run aborted
   await cleanupTreeProbe(); // in case a previous run aborted
   await cleanupCategoryProbe(subjectOf(token)); // in case a previous run aborted: entry's loop needs its full grant
+  await cleanupClosedCategoryProbe(); // in case a previous run aborted: entry's loop reads every category of Energy
   try {
     // Seeds go INSIDE the try. Outside it, a failure between the organisation
     // insert and the subsidiary insert left an orphan organisation behind (and
@@ -1640,7 +2061,10 @@ async function main() {
     await probeBoundaries(token);
     await probeCategoryGrant(token);
     await probeCentralReporterGrant(token);
+    await probeRolesPerCompany();
+    await probeClosedCategory(token);
     await probeFuelTables(token);
+    await probeBulkTables(token);
     await probeNetworkGasCompositions(token);
   } finally {
     await cleanupPeriodLocks();

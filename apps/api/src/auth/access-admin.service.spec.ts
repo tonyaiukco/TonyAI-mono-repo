@@ -4,7 +4,7 @@ import type { Category, UserAccessGrantDTO } from '@tonyai/shared-types';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuditService } from '../audit/audit.service';
 import type { PrismaService } from '../prisma/prisma.service';
-import { AccessAdminService, conflictsVisibleTo, tenantAdminLockKey } from './access-admin.service';
+import { AccessAdminService, tenantAdminLockKey } from './access-admin.service';
 import type { RequestUser } from './auth.types';
 
 // DB-free: the refusals that must happen before any query, and — on an
@@ -147,13 +147,15 @@ const ASSOCIATE = 'dddddddd-0000-4000-8000-00000000000d'; // inc26-group-tree: a
 const SECTOR_GROUP = 'ffffffff-0000-4000-8000-00000000000f'; // and a sector group
 
 interface ProfileRow { id: string; email: string; role: string; organisationId: string; disabledAt: Date | null }
-interface GrantRow { userId: string; subsidiaryId: string; organisationId: string; categories: string[]; kind?: string }
+interface GrantRow { userId: string; subsidiaryId: string; organisationId: string; categories: string[]; kind?: string; role?: string }
 interface AuditRow { actorId: string; actorRole: string; action: string; entity: string; entityId: string | null; diff?: unknown }
 interface State {
   profiles: ProfileRow[];
   grants: GrantRow[];
   invitations: { profileId: string; status: string; language: string; invitedBy: string | null }[];
   audits: AuditRow[];
+  /** phase3 (task 4.3): the "you were added" emails owed. */
+  notices: { profileId: string; subsidiaryIds: string[]; role: string }[];
 }
 
 const SUBSIDIARIES = [
@@ -172,6 +174,10 @@ type Seed = {
   grants?: Record<string, readonly string[]>;
   /** inc26-central-reporter-onboarding: a company of a central reporter grant, with its categories. */
   reports?: Record<string, readonly string[]>;
+  /** phase3 (design D1): a company row's role where it differs from the account's. */
+  roles?: Record<string, string>;
+  /** The role a grant's rows name (standard_user unless given). */
+  reportsAs?: string;
   organisationId?: string;
   disabled?: boolean;
 };
@@ -185,13 +191,16 @@ function world(seed: Seed[]) {
     grants: seed.flatMap((p) => [
       ...Object.entries(p.grants ?? {}).map(([subsidiaryId, categories]) => ({
         userId: p.id, subsidiaryId, organisationId: p.organisationId ?? ORG, categories: [...categories], kind: 'assigned',
+        role: p.roles?.[subsidiaryId] ?? (p.role === 'super_admin' ? 'super_admin' : 'standard_user'),
       })),
       ...Object.entries(p.reports ?? {}).map(([subsidiaryId, categories]) => ({
         userId: p.id, subsidiaryId, organisationId: p.organisationId ?? ORG, categories: [...categories], kind: 'central_reporter',
+        role: p.reportsAs ?? 'standard_user',
       })),
     ]),
     invitations: [],
     audits: [],
+    notices: [],
   };
   let draft: State = state;
   const transactions = { begun: 0, committed: 0 };
@@ -205,7 +214,7 @@ function world(seed: Seed[]) {
         const [userId, organisationId] = values as string[];
         const gone = draft.grants.filter((g) => g.userId === userId && g.organisationId === organisationId);
         draft.grants = draft.grants.filter((g) => !gone.includes(g));
-        return gone.map((g) => ({ subsidiaryId: g.subsidiaryId, kind: g.kind ?? 'assigned', categories: [...g.categories] }));
+        return gone.map((g) => ({ subsidiaryId: g.subsidiaryId, kind: g.kind ?? 'assigned', role: g.role ?? 'standard_user', categories: [...g.categories] }));
       }
       throw new Error(`unexpected raw query: ${sql}`);
     }),
@@ -214,7 +223,7 @@ function world(seed: Seed[]) {
       findUnique: vi.fn(async ({ where }: { where: { id?: string; email?: string } }) => {
         if (where.email !== undefined) {
           const p = draft.profiles.find((q) => q.email === where.email);
-          return p ? { id: p.id } : null;
+          return p ? { id: p.id, organisationId: p.organisationId } : null;
         }
         const p = draft.profiles.find((q) => q.id === where.id);
         if (!p) return null;
@@ -225,7 +234,7 @@ function world(seed: Seed[]) {
           organisation: { offboardedAt: null },
           subsidiaryAccess: draft.grants
             .filter((g) => g.userId === p.id && g.organisationId === p.organisationId)
-            .map((g) => ({ subsidiaryId: g.subsidiaryId })),
+            .map((g) => ({ subsidiaryId: g.subsidiaryId, kind: g.kind ?? 'assigned', role: g.role ?? 'standard_user' })),
         };
       }),
       // The last-masterkey count (Phase 3, item 02): the other active
@@ -258,26 +267,20 @@ function world(seed: Seed[]) {
     },
     userSubsidiaryAccess: {
       findMany: vi.fn(async ({ where }: {
-        where: { userId: string | { not: string }; organisationId: string; subsidiaryId?: { in: string[] } };
-      }) => {
-        // The single-entry read (design D4): the other accounts' rows at some companies, with their holder's role.
-        if (typeof where.userId === 'object') {
-          const not = where.userId.not;
-          return draft.grants
-            .filter((g) => g.userId !== not && g.organisationId === where.organisationId && where.subsidiaryId!.in.includes(g.subsidiaryId))
-            .map((g) => ({
-              userId: g.userId, subsidiaryId: g.subsidiaryId, kind: g.kind ?? 'assigned', categories: [...g.categories],
-              profile: { role: draft.profiles.find((q) => q.id === g.userId)?.role ?? null },
-            }));
-        }
-        return draft.grants
-          .filter((g) => g.userId === where.userId && g.organisationId === where.organisationId)
-          .map((g) => ({ subsidiaryId: g.subsidiaryId, categories: [...g.categories], kind: g.kind ?? 'assigned' }));
-      }),
-      deleteMany: vi.fn(async ({ where }: { where: { userId: string; organisationId: string; subsidiaryId: { in: string[] } } }) => {
+        where: { userId: string; organisationId: string; kind?: string; subsidiaryId?: { in: string[] } };
+      }) => draft.grants
+        .filter((g) => g.userId === where.userId && g.organisationId === where.organisationId)
+        .filter((g) => where.kind === undefined || (g.kind ?? 'assigned') === where.kind)
+        .filter((g) => where.subsidiaryId === undefined || where.subsidiaryId.in.includes(g.subsidiaryId))
+        .map((g) => ({ subsidiaryId: g.subsidiaryId, categories: [...g.categories], kind: g.kind ?? 'assigned', role: g.role ?? 'standard_user' }))),
+      count: vi.fn(async ({ where }: { where: { userId: string; organisationId: string; subsidiaryId?: { in: string[] } } }) =>
+        draft.grants.filter((g) => g.userId === where.userId && g.organisationId === where.organisationId
+          && (where.subsidiaryId === undefined || where.subsidiaryId.in.includes(g.subsidiaryId))).length),
+      deleteMany: vi.fn(async ({ where }: { where: { userId: string; organisationId: string; kind?: string; subsidiaryId: { in: string[] } } }) => {
         const before = draft.grants.length;
         draft.grants = draft.grants.filter(
-          (g) => !(g.userId === where.userId && g.organisationId === where.organisationId && where.subsidiaryId.in.includes(g.subsidiaryId)),
+          (g) => !(g.userId === where.userId && g.organisationId === where.organisationId && where.subsidiaryId.in.includes(g.subsidiaryId)
+            && (where.kind === undefined || (g.kind ?? 'assigned') === where.kind)),
         );
         return { count: before - draft.grants.length };
       }),
@@ -285,11 +288,20 @@ function world(seed: Seed[]) {
         draft.grants.push(...data.map((g) => ({ ...g, categories: [...g.categories], kind: g.kind ?? 'assigned' })));
         return { count: data.length };
       }),
-      update: vi.fn(async ({ where, data }: { where: { userId_subsidiaryId: { userId: string; subsidiaryId: string } }; data: { categories: string[]; kind?: string } }) => {
-        const g = draft.grants.find((r) => r.userId === where.userId_subsidiaryId.userId && r.subsidiaryId === where.userId_subsidiaryId.subsidiaryId)!;
-        g.categories = [...data.categories];
-        if (data.kind !== undefined) g.kind = data.kind;
+      update: vi.fn(async ({ where, data }: {
+        where: { userId_subsidiaryId_kind: { userId: string; subsidiaryId: string; kind: string } }; data: { categories?: string[]; role?: string };
+      }) => {
+        const k = where.userId_subsidiaryId_kind;
+        const g = draft.grants.find((r) => r.userId === k.userId && r.subsidiaryId === k.subsidiaryId && (r.kind ?? 'assigned') === k.kind)!;
+        if (data.categories !== undefined) g.categories = [...data.categories];
+        if (data.role !== undefined) g.role = data.role;
         return {};
+      }),
+    },
+    membershipNotice: {
+      create: vi.fn(async ({ data }: { data: { subsidiaryIds: string[] } }) => {
+        draft.notices.push({ ...data } as State['notices'][number]);
+        return { id: `notice-${draft.notices.length}` };
       }),
     },
     invitation: {
@@ -333,10 +345,11 @@ function world(seed: Seed[]) {
       accessibleSubsidiaryIds: p.role === 'super_admin' || p.role === 'standard_user' ? own : [A, B, C], ...over,
     };
   };
-  /** A profile's rows now with their kinds: company → `kind:categories`. */
+  /** A profile's rows now with their kinds: `company/kind` → `role:categories` (phase3: a company may hold one of each kind). */
   const rowsOf = (id: string) => Object.fromEntries(
-    state.grants.filter((g) => g.userId === id).sort((x, y) => x.subsidiaryId.localeCompare(y.subsidiaryId))
-      .map((g) => [g.subsidiaryId, `${g.kind ?? 'assigned'}:${g.categories.join(',')}`]),
+    state.grants.filter((g) => g.userId === id)
+      .sort((x, y) => x.subsidiaryId.localeCompare(y.subsidiaryId) || (x.kind ?? 'assigned').localeCompare(y.kind ?? 'assigned'))
+      .map((g) => [`${g.subsidiaryId}/${g.kind ?? 'assigned'}`, `${g.role ?? 'standard_user'}:${g.categories.join(',')}`]),
   );
   /** A profile's grants now: company → sorted-as-stored categories. */
   const grantsOf = (id: string) => Object.fromEntries(
@@ -363,14 +376,16 @@ describe('Decision 9 — invite', () => {
 
   it('a masterkey invites a super_admin for A and B: the account, a grant each with no categories, and the invitation plus one audit row per grant', async () => {
     const w = world([{ id: MK, role: 'masterkey' }]);
-    const { profileId } = await w.service.inviteMember(w.as(MK), invite('super_admin', [{ subsidiaryId: B, categories: [] }, { subsidiaryId: A, categories: [] }]));
+    const outcome = await w.service.inviteMember(w.as(MK), invite('super_admin', [{ subsidiaryId: B, categories: [] }, { subsidiaryId: A, categories: [] }]));
+    expect(outcome).toEqual({ kind: 'invited', profileId: expect.any(String) });
+    const { profileId } = outcome;
     expect(w.roleOf(profileId)).toBe('super_admin');
-    expect(w.grantsOf(profileId)).toEqual({ [A]: [], [B]: [] });
+    expect(w.rowsOf(profileId)).toEqual({ [`${A}/assigned`]: 'super_admin:', [`${B}/assigned`]: 'super_admin:' });
     expect(w.state().invitations).toEqual([expect.objectContaining({ profileId, invitedBy: MK })]);
     expect(w.audits().map((r) => [r.action, r.entity, r.entityId, r.diff])).toEqual([
       ['invite', 'invitation', profileId, { role: 'super_admin', language: 'en', subsidiaryIds: [A, B] }],
-      ['create', 'subsidiary_access', profileId, { subsidiaryId: A }],
-      ['create', 'subsidiary_access', profileId, { subsidiaryId: B }],
+      ['create', 'subsidiary_access', profileId, { subsidiaryId: A, role: 'super_admin' }],
+      ['create', 'subsidiary_access', profileId, { subsidiaryId: B, role: 'super_admin' }],
     ]);
     expect(JSON.stringify(w.audits())).not.toContain(INVITE.email);
   });
@@ -416,8 +431,14 @@ describe('Decision 9 — invite', () => {
     expect(w.grantsOf(profileId)).toEqual({ [A]: ['Electricity', 'Natural Gas'] });
     expect(w.audits().map((r) => [r.action, r.entity, r.diff])).toEqual([
       ['invite', 'invitation', { role: 'standard_user', language: 'en', subsidiaryIds: [A] }],
-      ['create', 'subsidiary_access', { subsidiaryId: A, categories: ['Electricity', 'Natural Gas'] }],
+      ['create', 'subsidiary_access', { subsidiaryId: A, role: 'standard_user', categories: ['Electricity', 'Natural Gas'] }],
     ]);
+  });
+
+  it('a row naming another role in an invitation takes the invited role: every named company holds it', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }]);
+    const { profileId } = await w.service.inviteMember(w.as(MK), invite('standard_user', [{ subsidiaryId: A, categories: ['Fuel'], role: 'super_admin' }]));
+    expect(w.rowsOf(profileId)).toEqual({ [`${A}/assigned`]: 'standard_user:Fuel' });
   });
 
   it('a standard user invited with no category ticked is accepted, the grant stored with an empty list', async () => {
@@ -426,13 +447,16 @@ describe('Decision 9 — invite', () => {
     expect(w.grantsOf(profileId)).toEqual({ [A]: [] });
   });
 
-  it('an invitation for two companies is refused with standard_user_single_company: no account, grant or invitation', async () => {
+  it('a standard user invited for two companies holds both, each with its categories and its own audit row (R6 retired)', async () => {
     const w = world([{ id: SAB, role: 'super_admin', grants: { [A]: [], [B]: [] } }]);
-    const before = snapshot(w);
-    await expect(w.service.inviteMember(w.as(SAB), invite('standard_user', [
-      { subsidiaryId: A, categories: [] }, { subsidiaryId: B, categories: [] },
-    ]))).rejects.toMatchObject({ status: 409, response: { code: 'standard_user_single_company' } });
-    expect(w.state()).toEqual(before);
+    const { profileId } = await w.service.inviteMember(w.as(SAB), invite('standard_user', [
+      { subsidiaryId: A, categories: ['Fuel'] }, { subsidiaryId: B, categories: [] },
+    ]));
+    expect(w.rowsOf(profileId)).toEqual({ [`${A}/assigned`]: 'standard_user:Fuel', [`${B}/assigned`]: 'standard_user:' });
+    expect(w.audits().filter((r) => r.action === 'create').map((r) => r.diff)).toEqual([
+      { subsidiaryId: A, role: 'standard_user', categories: ['Fuel'] },
+      { subsidiaryId: B, role: 'standard_user', categories: [] },
+    ]);
   });
 
   it('a super_admin granted only A naming C of the same organisation is refused as an unknown company, nothing written', async () => {
@@ -514,6 +538,172 @@ describe('Decision 9 — invite', () => {
   });
 });
 
+describe('phase3 D5 — inviting an address registered in the organisation adds a role', () => {
+  const invitePerson = (id: string, role: string, access: UserAccessGrantDTO[] = [], replaceRole?: boolean) => ({
+    email: ` ${id.toUpperCase()}@TonyAI.test `, fullName: 'Someone', role: role as UserRole, language: 'en' as const, access,
+    ...(replaceRole === undefined ? {} : { replaceRole }),
+  });
+  const accounts = (w: ReturnType<typeof world>) => w.state().profiles.length;
+
+  it('a masterkey invites a standard user of A as a standard user of B: B added, no account or invitation, one create row, membership_added', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', grants: { [A]: ['Electricity'] } }]);
+    const people = accounts(w);
+    const outcome = await w.service.inviteMember(w.as(MK), invitePerson(T, 'standard_user', [{ subsidiaryId: B, categories: ['Mobile Combustion'] }]));
+    expect(outcome).toEqual({ kind: 'membership_added', profileId: T, subsidiaryIds: [B], noticeIds: ['notice-1'] });
+    // The email owed, written with the role (task 4.3).
+    expect(w.state().notices).toEqual([{ organisationId: ORG, profileId: T, subsidiaryIds: [B], role: 'standard_user' }]);
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Electricity', [`${B}/assigned`]: 'standard_user:Mobile Combustion' });
+    expect(accounts(w)).toBe(people);
+    expect(w.tx.profile.create).not.toHaveBeenCalled();
+    expect(w.state().invitations).toEqual([]);
+    expect(w.audits().map((r) => [r.action, r.entity, r.entityId, r.diff])).toEqual([
+      ['create', 'subsidiary_access', T, { subsidiaryId: B, role: 'standard_user', categories: ['Mobile Combustion'] }],
+    ]);
+    // Not refused for the address: no invite_refused row (account-access).
+    expect(w.audits().some((r) => r.action === 'invite_refused')).toBe(false);
+  });
+
+  it('a super_admin granted B adds a registered standard user of A (which it cannot see) as a standard user of B', async () => {
+    const w = world([{ id: SB, role: 'super_admin', grants: { [B]: [] } }, { id: T, role: 'standard_user', grants: { [A]: ['Electricity'] } }]);
+    const outcome = await w.service.inviteMember(w.as(SB), invitePerson(T, 'standard_user', [{ subsidiaryId: B, categories: [] }]));
+    expect(outcome).toEqual({ kind: 'membership_added', profileId: T, subsidiaryIds: [B], noticeIds: ['notice-1'] });
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Electricity', [`${B}/assigned`]: 'standard_user:' });
+    expect(w.audits()).toHaveLength(1);
+    expect(JSON.stringify(w.audits())).not.toContain(A);
+  });
+
+  it('a super_admin granted only B naming C for a registered address answers as an unknown company, nothing written', async () => {
+    const w = world([{ id: SB, role: 'super_admin', grants: { [B]: [] } }, { id: T, role: 'standard_user', grants: { [A]: [] } }]);
+    const before = snapshot(w);
+    await expect(w.service.inviteMember(w.as(SB), invitePerson(T, 'standard_user', [{ subsidiaryId: C, categories: [] }])))
+      .rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
+    expect(w.state()).toEqual(before);
+  });
+
+  it('the same role in the named company everywhere is membership_exists (409, the role named), nothing written', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', grants: { [A]: ['Electricity'] } }]);
+    const before = snapshot(w);
+    await expect(w.service.inviteMember(w.as(MK), invitePerson(T, 'standard_user', [{ subsidiaryId: A, categories: ['Electricity'] }])))
+      .rejects.toMatchObject({ status: 409, response: { code: 'membership_exists', params: { role: 'standard_user' } } });
+    // An organisation-wide role asked of an account that holds it: the same answer.
+    const aud = world([{ id: MK, role: 'masterkey' }, { id: 'aud', role: 'auditor' }]);
+    const audBefore = snapshot(aud);
+    await expect(aud.service.inviteMember(aud.as(MK), invitePerson('aud', 'auditor')))
+      .rejects.toMatchObject({ status: 409, response: { code: 'membership_exists', params: { role: 'auditor' } } });
+    expect(w.state()).toEqual(before);
+    expect(aud.state()).toEqual(audBefore);
+  });
+
+  it('another role in a named company without confirmation is membership_role_conflict naming the role held, nothing written', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', grants: { [A]: ['Electricity'] } }]);
+    const before = snapshot(w);
+    for (const replaceRole of [undefined, false]) {
+      await expect(w.service.inviteMember(w.as(MK), invitePerson(T, 'super_admin', [{ subsidiaryId: A, categories: [] }], replaceRole)))
+        .rejects.toMatchObject({ status: 409, response: { code: 'membership_role_conflict', params: { role: 'standard_user' } } });
+    }
+    // A conflict in one named company refuses the whole request: B is not added either.
+    await expect(w.service.inviteMember(w.as(MK), invitePerson(T, 'super_admin', [{ subsidiaryId: A, categories: [] }, { subsidiaryId: B, categories: [] }])))
+      .rejects.toMatchObject({ response: { code: 'membership_role_conflict' } });
+    expect(w.state()).toEqual(before);
+  });
+
+  it('a masterkey\'s confirmed replacement leaves one role in the company, audited before and after, the account role derived', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', grants: { [A]: ['Electricity'], [B]: ['Fuel'] } }]);
+    const outcome = await w.service.inviteMember(w.as(MK), invitePerson(T, 'super_admin', [{ subsidiaryId: A, categories: [] }], true));
+    expect(outcome).toEqual({ kind: 'membership_added', profileId: T, subsidiaryIds: [A], noticeIds: ['notice-1'] });
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'super_admin:', [`${B}/assigned`]: 'standard_user:Fuel' });
+    expect(w.roleOf(T)).toBe('super_admin');
+    expect(w.audits().map((r) => [r.action, r.entity, r.entityId, r.diff])).toEqual([
+      ['update', 'subsidiary_access', T, { subsidiaryId: A, before: { role: 'standard_user', categories: ['Electricity'] }, after: { role: 'super_admin' } }],
+      ['update', 'profile', T, { before: { role: 'standard_user' }, after: { role: 'super_admin' }, reason: 'derived_from_company_roles' }],
+    ]);
+    expect(w.state().invitations).toEqual([]);
+  });
+
+  it('a super_admin meets the conflict even when it sends replaceRole, and nothing is written', async () => {
+    const w = world([
+      { id: SA, role: 'super_admin', grants: { [A]: [] } },
+      { id: T, role: 'super_admin', grants: { [A]: [] } },
+    ]);
+    const before = snapshot(w);
+    await expect(w.service.inviteMember(w.as(SA), invitePerson(T, 'standard_user', [{ subsidiaryId: A, categories: ['Fuel'] }], true)))
+      .rejects.toMatchObject({ status: 409, response: { code: 'membership_role_conflict', params: { role: 'super_admin' } } });
+    expect(w.state()).toEqual(before);
+  });
+
+  it('an auditor invited as a standard user of A: conflict naming auditor, then on confirmation a standard user in A alone', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'auditor' }]);
+    const before = snapshot(w);
+    await expect(w.service.inviteMember(w.as(MK), invitePerson(T, 'standard_user', [{ subsidiaryId: A, categories: ['Electricity'] }])))
+      .rejects.toMatchObject({ status: 409, response: { code: 'membership_role_conflict', params: { role: 'auditor' } } });
+    expect(w.state()).toEqual(before);
+    expect(w.rowsOf(T)).toEqual({});
+    const outcome = await w.service.inviteMember(w.as(MK), invitePerson(T, 'standard_user', [{ subsidiaryId: A, categories: ['Electricity'] }], true));
+    expect(outcome).toEqual({ kind: 'membership_added', profileId: T, subsidiaryIds: [A], noticeIds: ['notice-1'] });
+    expect(w.roleOf(T)).toBe('standard_user');
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Electricity' });
+    expect(w.audits().map((r) => [r.action, r.entity, r.diff])).toEqual([
+      ['update', 'profile', { before: { role: 'auditor' }, after: { role: 'standard_user' } }],
+      ['create', 'subsidiary_access', { subsidiaryId: A, role: 'standard_user', categories: ['Electricity'] }],
+    ]);
+  });
+
+  it('a confirmed replacement of a company person by an organisation-wide role withdraws every row, each audited', async () => {
+    const w = world([
+      { id: MK, role: 'masterkey' },
+      { id: T, role: 'super_admin', grants: { [A]: [] }, reports: { [B]: ['Fuel'] }, reportsAs: 'standard_user' },
+    ]);
+    await expect(w.service.inviteMember(w.as(MK), invitePerson(T, 'auditor')))
+      .rejects.toMatchObject({ response: { code: 'membership_role_conflict', params: { role: 'super_admin' } } });
+    const outcome = await w.service.inviteMember(w.as(MK), invitePerson(T, 'auditor', [], true));
+    expect(outcome).toEqual({ kind: 'membership_added', profileId: T, subsidiaryIds: [], noticeIds: [] });
+    expect(w.roleOf(T)).toBe('auditor');
+    expect(w.rowsOf(T)).toEqual({});
+    expect(w.audits().map((r) => [r.action, r.entity, r.diff])).toEqual([
+      ['delete', 'subsidiary_access', { subsidiaryId: A, kind: 'assigned', role: 'super_admin', reason: 'role changed from super_admin to auditor' }],
+      ['delete', 'subsidiary_access', { subsidiaryId: B, kind: 'central_reporter', role: 'standard_user', reason: 'role changed from super_admin to auditor' }],
+      ['update', 'profile', { before: { role: 'super_admin' }, after: { role: 'auditor' } }],
+    ]);
+  });
+
+  it('a confirmed replacement of the only other active masterkey is refused last_masterkey, nothing changed', async () => {
+    // The actor's own invitation is re-sent, not accepted, so it is not an
+    // active masterkey: MK2 is the organisation's only one.
+    const w = world([{ id: MK, role: 'masterkey' }, { id: MK2, role: 'masterkey' }]);
+    w.meanwhile((s) => { s.invitations.push({ profileId: MK, status: 'sent', language: 'en', invitedBy: null }); });
+    const before = snapshot(w);
+    await expect(w.service.inviteMember(w.as(MK), invitePerson(MK2, 'standard_user', [{ subsidiaryId: A, categories: [] }], true)))
+      .rejects.toMatchObject({ status: 409, response: { code: 'last_masterkey' } });
+    await expect(w.service.inviteMember(w.as(MK), invitePerson(MK2, 'auditor', [], true)))
+      .rejects.toMatchObject({ status: 409, response: { code: 'last_masterkey' } });
+    expect(w.state()).toEqual(before);
+    // With another active masterkey, the same request replaces the role.
+    const two = world([{ id: MK, role: 'masterkey' }, { id: MK2, role: 'masterkey' }]);
+    await two.service.inviteMember(two.as(MK), invitePerson(MK2, 'standard_user', [{ subsidiaryId: A, categories: [] }], true));
+    expect(two.roleOf(MK2)).toBe('standard_user');
+    expect(two.rowsOf(MK2)).toEqual({ [`${A}/assigned`]: 'standard_user:' });
+  });
+
+  it('a masterkey inviting its own address to another role is refused own_account_forbidden, nothing written', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: MK2, role: 'masterkey' }]);
+    const before = snapshot(w);
+    await expect(w.service.inviteMember(w.as(MK), invitePerson(MK, 'auditor', [], true)))
+      .rejects.toMatchObject({ response: { code: 'own_account_forbidden' } });
+    await expect(w.service.inviteMember(w.as(MK), invitePerson(MK, 'standard_user', [{ subsidiaryId: A, categories: [] }], true)))
+      .rejects.toMatchObject({ response: { code: 'own_account_forbidden' } });
+    expect(w.state()).toEqual(before);
+  });
+
+  it('an address of another organisation keeps email_unavailable with an invite_refused row, nothing else written', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', organisationId: OTHER_ORG }]);
+    await expect(w.service.inviteMember(w.as(MK), invitePerson(T, 'standard_user', [{ subsidiaryId: A, categories: [] }])))
+      .rejects.toMatchObject({ response: { code: 'email_unavailable' } });
+    expect(w.audits().map((r) => [r.action, r.diff])).toEqual([['invite_refused', { reason: 'email_unavailable' }]]);
+    expect(w.rowsOf(T)).toEqual({});
+    expect(w.state().invitations).toEqual([]);
+  });
+});
+
 describe('Decision 9 — set role', () => {
   it('a masterkey changes another masterkey\'s role: allowed, audited', async () => {
     const w = world([{ id: MK, role: 'masterkey' }, { id: MK2, role: 'masterkey' }]);
@@ -569,22 +759,52 @@ describe('Decision 9 — set role', () => {
     expect(w.roleOf(MK)).toBe('masterkey');
   });
 
-  it('a standard user granted A with Electricity becomes a super_admin with no grant: the role change and the withdrawal of A audited', async () => {
-    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', grants: { [A]: ['Electricity'] } }]);
-    await w.service.setRole(w.as(MK), T, UserRole.super_admin);
-    expect(w.roleOf(T)).toBe('super_admin');
-    expect(w.grantsOf(T)).toEqual({});
-    expect(w.audits().map((r) => [r.action, r.entity, r.entityId, r.diff])).toEqual([
-      ['update', 'profile', T, { before: { role: 'standard_user' }, after: { role: 'super_admin' } }],
-      ['delete', 'subsidiary_access', T, { subsidiaryId: A, reason: 'role changed from standard_user to super_admin' }],
+  it('a super_admin in A and a standard user in B with a grant for C becomes an auditor: every row withdrawn, each audited with its role, the profile updated', async () => {
+    const w = world([
+      { id: MK, role: 'masterkey' },
+      { id: T, role: 'super_admin', grants: { [A]: [], [B]: ['Electricity'] }, roles: { [B]: 'standard_user' }, reports: { [C]: ['Fuel'] } },
     ]);
-    // Every grant of the account, whatever its company: the one statement the
-    // audit rows are read from (the in-memory stub cannot evaluate its WHERE).
+    await w.service.setRole(w.as(MK), T, UserRole.auditor);
+    expect(w.roleOf(T)).toBe('auditor');
+    expect(w.rowsOf(T)).toEqual({});
+    const reason = 'role changed from super_admin to auditor';
+    expect(w.audits().map((r) => [r.action, r.entity, r.entityId, r.diff])).toEqual([
+      ['update', 'profile', T, { before: { role: 'super_admin' }, after: { role: 'auditor' } }],
+      ['delete', 'subsidiary_access', T, { subsidiaryId: A, reason, role: 'super_admin' }],
+      ['delete', 'subsidiary_access', T, { subsidiaryId: B, reason, role: 'standard_user' }],
+      ['delete', 'subsidiary_access', T, { subsidiaryId: C, reason, kind: 'central_reporter', role: 'standard_user', categories: ['Fuel'] }],
+    ]);
+    // Every row of the account, whatever its company or kind: the one statement
+    // the audit rows are read from (the in-memory stub cannot evaluate its WHERE).
     const [strings, ...values] = w.tx.$queryRaw.mock.calls.find(([s]) => s.join('?').includes('DELETE'))!;
     expect(strings.join('?').replace(/\s+/g, ' ').trim()).toBe(
-      'DELETE FROM user_subsidiary_access WHERE user_id = ?::uuid AND organisation_id = ?::uuid RETURNING subsidiary_id::text AS "subsidiaryId", kind, categories',
+      'DELETE FROM user_subsidiary_access WHERE user_id = ?::uuid AND organisation_id = ?::uuid RETURNING subsidiary_id::text AS "subsidiaryId", kind, role::text AS role, categories',
     );
     expect(values).toEqual([T, ORG]);
+  });
+
+  it('a company role asked of an account holding any access row is access_role_mismatch, nothing written (a company role changes per company)', async () => {
+    const w = world([
+      { id: MK, role: 'masterkey' },
+      { id: T, role: 'standard_user', grants: { [A]: ['Electricity'] } },
+      { id: 'sa-t', role: 'super_admin', grants: { [A]: [] } },
+      { id: 'rep', role: 'standard_user', reports: { [B]: ['Fuel'] } },
+    ]);
+    const before = snapshot(w);
+    for (const [id, role] of [
+      [T, UserRole.super_admin], [T, UserRole.standard_user], ['sa-t', UserRole.standard_user], ['sa-t', UserRole.super_admin], ['rep', UserRole.super_admin],
+    ] as const) {
+      await expect(w.service.setRole(w.as(MK), id, role)).rejects.toMatchObject({ status: 409, response: { code: 'access_role_mismatch' } });
+    }
+    expect(w.state()).toEqual(before);
+  });
+
+  it('an account with no access row takes a company role and starts with no company, one audit row', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    await w.service.setRole(w.as(MK), T, UserRole.super_admin);
+    expect(w.roleOf(T)).toBe('super_admin');
+    expect(w.rowsOf(T)).toEqual({});
+    expect(w.audits().map((r) => [r.action, r.entity, r.diff])).toEqual([['update', 'profile', { before: { role: 'standard_user' }, after: { role: 'super_admin' } }]]);
   });
 
   it('a super_admin granted A and B becomes an auditor: no grant left, two withdrawals audited', async () => {
@@ -596,14 +816,6 @@ describe('Decision 9 — set role', () => {
     expect(withdrawals.map((r) => (r.diff as { subsidiaryId: string }).subsidiaryId)).toEqual([A, B]);
   });
 
-  it('a super_admin becomes a standard user: the grants are dropped, not carried (they would read differently)', async () => {
-    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'super_admin', grants: { [A]: [] } }]);
-    await w.service.setRole(w.as(MK), T, UserRole.standard_user);
-    expect(w.roleOf(T)).toBe('standard_user');
-    expect(w.grantsOf(T)).toEqual({});
-    expect(w.audits().filter((r) => r.action === 'delete')).toHaveLength(1);
-  });
-
   it('an auditor becomes a super_admin: starts with no grant, only the role change audited', async () => {
     const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'auditor' }]);
     await w.service.setRole(w.as(MK), T, UserRole.super_admin);
@@ -612,10 +824,14 @@ describe('Decision 9 — set role', () => {
     expect(w.audits().map((r) => r.action)).toEqual(['update']);
   });
 
-  it('the same role again writes nothing', async () => {
-    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'super_admin', grants: { [A]: [] } }]);
+  it.each([
+    ['auditor', UserRole.auditor],
+    ['super_admin', UserRole.super_admin],
+  ] as const)('the same role again (a(n) %s with no access row) writes nothing', async (role, again) => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: MK2, role: 'masterkey' }, { id: T, role }]);
     const before = snapshot(w);
-    await w.service.setRole(w.as(MK), T, UserRole.super_admin);
+    await w.service.setRole(w.as(MK), T, again);
+    await w.service.setRole(w.as(MK), MK2, UserRole.masterkey);
     expect(w.state()).toEqual(before);
   });
 
@@ -719,19 +935,69 @@ describe('Decision 9 — replace access', () => {
       .rejects.toMatchObject({ status: 409, response: { code: 'subsidiary_not_assignable' } });
   });
 
-  it('a masterkey adds C to a super_admin holding A and B: A, B and C held, one audit row for the added grant', async () => {
+  const withRole = (role: 'super_admin' | 'standard_user', g: UserAccessGrantDTO): UserAccessGrantDTO => ({ ...g, role });
+
+  it('a masterkey adds C as a super_admin to a super_admin holding A and B: rows naming no role keep theirs, one audit row naming the role', async () => {
     const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'super_admin', grants: { [A]: [], [B]: [] } }]);
-    await w.service.replaceSubsidiaryAccess(w.as(MK), T, [grant(A), grant(B), grant(C)]);
-    expect(w.grantsOf(T)).toEqual({ [A]: [], [B]: [], [C]: [] });
-    expect(w.audits().map((r) => [r.action, r.entity, r.entityId, r.diff])).toEqual([['create', 'subsidiary_access', T, { subsidiaryId: C }]]);
+    await w.service.replaceSubsidiaryAccess(w.as(MK), T, [grant(A), grant(B), withRole('super_admin', grant(C))]);
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'super_admin:', [`${B}/assigned`]: 'super_admin:', [`${C}/assigned`]: 'super_admin:' });
+    expect(w.audits().map((r) => [r.action, r.entity, r.entityId, r.diff])).toEqual([['create', 'subsidiary_access', T, { subsidiaryId: C, role: 'super_admin' }]]);
   });
 
-  it('a masterkey sending categories for a super_admin is refused with access_role_mismatch, no grant stored', async () => {
+  it("a masterkey's new company naming no role takes the account's company role (an earlier client's body); a role named changes the derived role, audited", async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'super_admin' }]);
+    await w.service.replaceSubsidiaryAccess(w.as(MK), T, [grant(A)]);
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'super_admin:' });
+    expect(w.roleOf(T)).toBe('super_admin');
+    await w.service.replaceSubsidiaryAccess(w.as(MK), T, [withRole('standard_user', grant(A, ['Fuel']))]);
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Fuel' });
+    expect(w.roleOf(T)).toBe('standard_user');
+    expect(w.audits().map((r) => [r.action, r.entity, r.diff])).toEqual([
+      ['create', 'subsidiary_access', { subsidiaryId: A, role: 'super_admin' }],
+      ['update', 'subsidiary_access', { subsidiaryId: A, before: { role: 'super_admin' }, after: { role: 'standard_user', categories: ['Fuel'] } }],
+      ['update', 'profile', { before: { role: 'super_admin' }, after: { role: 'standard_user' }, reason: 'derived_from_company_roles' }],
+    ]);
+  });
+
+
+  it('categories on a super_admin\'s row — named, or the role kept by naming none — are access_role_mismatch, nothing stored', async () => {
     const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'super_admin', grants: { [A]: [] } }]);
     const before = snapshot(w);
-    await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [grant(A), grant(B, ['Electricity'])]))
+    await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [grant(A), withRole('super_admin', grant(B, ['Electricity']))]))
+      .rejects.toMatchObject({ status: 409, response: { code: 'access_role_mismatch' } });
+    await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [grant(A, ['Electricity'])]))
+      .rejects.toMatchObject({ status: 409, response: { code: 'access_role_mismatch' } });
+    // An organisation-wide role is no company role.
+    await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [{ ...grant(A), role: 'auditor' as never }]))
       .rejects.toMatchObject({ status: 409, response: { code: 'access_role_mismatch' } });
     expect(w.state()).toEqual(before);
+  });
+
+  it('a masterkey changes one company\'s role in place: A becomes super_admin, B\'s standard user row and categories untouched', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', grants: { [A]: ['Electricity'], [B]: ['Fuel'] } }]);
+    await w.service.replaceSubsidiaryAccess(w.as(MK), T, [withRole('super_admin', grant(A)), grant(B, ['Fuel'])]);
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'super_admin:', [`${B}/assigned`]: 'standard_user:Fuel' });
+    expect(w.roleOf(T)).toBe('super_admin');
+    expect(w.audits().map((r) => [r.action, r.entity, r.entityId, r.diff])).toEqual([
+      ['update', 'subsidiary_access', T, { subsidiaryId: A, before: { role: 'standard_user', categories: ['Electricity'] }, after: { role: 'super_admin' } }],
+      ['update', 'profile', T, { before: { role: 'standard_user' }, after: { role: 'super_admin' }, reason: 'derived_from_company_roles' }],
+    ]);
+    expect(JSON.stringify(w.audits())).not.toContain(B);
+  });
+
+  it('a masterkey adds B to a standard user of A: both held, each with its own categories (R6 retired)', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', grants: { [A]: ['Electricity'] } }]);
+    await w.service.replaceSubsidiaryAccess(w.as(MK), T, [grant(A, ['Electricity']), grant(B, ['Fuel'])]);
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Electricity', [`${B}/assigned`]: 'standard_user:Fuel' });
+    expect(w.audits().map((r) => r.diff)).toEqual([{ subsidiaryId: B, role: 'standard_user', categories: ['Fuel'] }]);
+  });
+
+  it('a central reporter grant\'s rows are never touched by an access write, even a masterkey\'s empty one', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', grants: { [A]: ['Water'] }, reports: { [A]: ['Fuel'], [B]: ['Fuel'] } }]);
+    await w.service.replaceSubsidiaryAccess(w.as(MK), T, []);
+    expect(w.rowsOf(T)).toEqual({ [`${A}/central_reporter`]: 'standard_user:Fuel', [`${B}/central_reporter`]: 'standard_user:Fuel' });
+    expect(w.audits().map((r) => [r.action, r.diff])).toEqual([['delete', { subsidiaryId: A, role: 'standard_user' }]]);
+    expect(w.tx.userSubsidiaryAccess.deleteMany).toHaveBeenCalledWith({ where: { userId: T, organisationId: ORG, kind: 'assigned', subsidiaryId: { in: [A] } } });
   });
 
   it('a masterkey adds Mobile Combustion to a standard user\'s grant for A (Phase 3, item 02): both held, one audit row', async () => {
@@ -747,19 +1013,38 @@ describe('Decision 9 — replace access', () => {
     expect(w.grantsOf(T)).toEqual({ [C]: ['Electricity'] });
   });
 
-  it('a masterkey still gives a standard user one company only (standard_user_single_company)', async () => {
-    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', grants: { [A]: ['Electricity'] } }]);
+  it('a super_admin cannot change, withdraw or replace a super_admin\'s row in its company: forbidden, nothing written', async () => {
+    const w = world([{ id: SAB, role: 'super_admin', grants: { [A]: [], [B]: [] } }, { id: T, role: 'super_admin', grants: { [A]: [] } }]);
     const before = snapshot(w);
-    await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [grant(A, ['Electricity']), grant(B, ['Fuel'])]))
-      .rejects.toMatchObject({ response: { code: 'standard_user_single_company' } });
+    for (const access of [
+      [withRole('standard_user', grant(A))], // the role changed
+      [], // the row withdrawn
+      [grant(B)], // the row dropped while another is added
+      [grant(A), withRole('super_admin', grant(B))], // a super_admin named
+    ]) {
+      await expect(w.service.replaceSubsidiaryAccess(w.as(SAB), T, access)).rejects.toBeInstanceOf(ForbiddenException);
+    }
+    expect(w.state()).toEqual(before);
+    // Its row kept as it is (named with its role, or with none) writes nothing.
+    await w.service.replaceSubsidiaryAccess(w.as(SAB), T, [withRole('super_admin', grant(A))]);
+    await w.service.replaceSubsidiaryAccess(w.as(SAB), T, [grant(A)]);
     expect(w.state()).toEqual(before);
   });
 
-  it('a super_admin setting another super_admin\'s companies answers user_not_found (an account it does not administer), nothing written', async () => {
-    const w = world([{ id: SAB, role: 'super_admin', grants: { [A]: [], [B]: [] } }, { id: T, role: 'super_admin', grants: { [A]: [] } }]);
+  it('a super_admin naming super_admin for a standard user\'s row, or a new one, is forbidden, nothing written', async () => {
+    const w = world([{ id: SAB, role: 'super_admin', grants: { [A]: [], [B]: [] } }, { id: T, role: 'standard_user', grants: { [A]: ['Fuel'] } }]);
     const before = snapshot(w);
-    await expect(w.service.replaceSubsidiaryAccess(w.as(SAB), T, [grant(A), grant(B)])).rejects.toMatchObject({ response: { code: 'user_not_found' } });
+    await expect(w.service.replaceSubsidiaryAccess(w.as(SAB), T, [withRole('super_admin', grant(A))])).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.service.replaceSubsidiaryAccess(w.as(SAB), T, [grant(A, ['Fuel']), withRole('super_admin', grant(B))])).rejects.toBeInstanceOf(ForbiddenException);
     expect(w.state()).toEqual(before);
+  });
+
+  it('a super_admin adds a standard user\'s role in its company B for a super_admin of A, whose A row stays as it is', async () => {
+    const w = world([{ id: SAB, role: 'super_admin', grants: { [A]: [], [B]: [] } }, { id: T, role: 'super_admin', grants: { [A]: [] } }]);
+    await w.service.replaceSubsidiaryAccess(w.as(SAB), T, [grant(A), grant(B, ['Fuel'])]);
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'super_admin:', [`${B}/assigned`]: 'standard_user:Fuel' });
+    expect(w.roleOf(T)).toBe('super_admin');
+    expect(w.audits().map((r) => r.diff)).toEqual([{ subsidiaryId: B, role: 'standard_user', categories: ['Fuel'] }]);
   });
 
   it.each(['auditor', 'masterkey'] as const)(
@@ -803,7 +1088,7 @@ describe('Decision 9 — replace access', () => {
     expect(w.grantsOf(T)).toEqual({ [A]: ['Electricity', 'Fuel'] });
     expect(w.audits()).toEqual([{
       actorId: SA, actorRole: 'super_admin', action: 'update', entity: 'subsidiary_access', entityId: T,
-      diff: { subsidiaryId: A, before: { categories: ['Electricity'] }, after: { categories: ['Electricity', 'Fuel'] } },
+      diff: { subsidiaryId: A, before: { role: 'standard_user', categories: ['Electricity'] }, after: { role: 'standard_user', categories: ['Electricity', 'Fuel'] } },
     }]);
   });
 
@@ -842,7 +1127,7 @@ describe('Decision 9 — replace access', () => {
     const w = world([{ id: SA, role: 'super_admin', grants: { [A]: [] } }, { id: T, role: 'standard_user' }]);
     await w.service.replaceSubsidiaryAccess(w.as(SA), T, [grant(A)]);
     expect(w.grantsOf(T)).toEqual({ [A]: [] });
-    expect(w.audits().map((r) => r.diff)).toEqual([{ subsidiaryId: A, categories: [] }]);
+    expect(w.audits().map((r) => r.diff)).toEqual([{ subsidiaryId: A, role: 'standard_user', categories: [] }]);
   });
 
   describe('a scoped replace is a diff inside the actor\'s grants', () => {
@@ -859,12 +1144,13 @@ describe('Decision 9 — replace access', () => {
       expect(JSON.stringify(w.audits())).not.toContain(C);
     });
 
-    it('A unticked: A withdrawn, C unchanged, one audit row for the withdrawal', async () => {
+    it('A unticked by a super_admin of A: the standard user\'s A withdrawn, its other company C unchanged, one audit row naming the role', async () => {
       const w = scoped();
       await w.service.replaceSubsidiaryAccess(w.as(SA), T, []);
       expect(w.grantsOf(T)).toEqual({ [C]: ['Fuel'] });
-      expect(w.audits().map((r) => [r.action, r.entity, r.entityId, r.diff])).toEqual([['delete', 'subsidiary_access', T, { subsidiaryId: A }]]);
-      expect(w.tx.userSubsidiaryAccess.deleteMany).toHaveBeenCalledWith({ where: { userId: T, organisationId: ORG, subsidiaryId: { in: [A] } } });
+      expect(w.audits().map((r) => [r.action, r.entity, r.entityId, r.diff])).toEqual([['delete', 'subsidiary_access', T, { subsidiaryId: A, role: 'standard_user' }]]);
+      expect(w.tx.userSubsidiaryAccess.deleteMany).toHaveBeenCalledWith({ where: { userId: T, organisationId: ORG, kind: 'assigned', subsidiaryId: { in: [A] } } });
+      expect(w.roleOf(T)).toBe('standard_user');
     });
 
     it('the actor naming C is refused as an unknown company, nothing changed', async () => {
@@ -904,22 +1190,13 @@ describe('Decision 9 — replace access', () => {
     });
   });
 
-  describe('a standard user is assigned one company (ruling R6)', () => {
-    it('a second company for an assigned user, added by a super_admin who cannot see the first: refused, A alone held', async () => {
+  describe('a person holds company roles in any number of companies (ruling R6 retired)', () => {
+    it('a super_admin of B adds B to a standard user of A it cannot see: both held, only B audited, A never named', async () => {
       const w = world([{ id: SB, role: 'super_admin', grants: { [B]: [] } }, { id: T, role: 'standard_user', grants: { [A]: ['Electricity'] } }]);
-      const before = snapshot(w);
-      await expect(w.service.replaceSubsidiaryAccess(w.as(SB), T, [grant(B, ['Fuel'])]))
-        .rejects.toMatchObject({ status: 409, response: { code: 'standard_user_single_company' } });
-      expect(w.state()).toEqual(before);
-      expect(w.grantsOf(T)).toEqual({ [A]: ['Electricity'] });
-    });
-
-    it('a second company added by a super_admin who sees both: refused, A alone held', async () => {
-      const w = world([{ id: SAB, role: 'super_admin', grants: { [A]: [], [B]: [] } }, { id: T, role: 'standard_user', grants: { [A]: ['Electricity'] } }]);
-      const before = snapshot(w);
-      await expect(w.service.replaceSubsidiaryAccess(w.as(SAB), T, [grant(A, ['Electricity']), grant(B)]))
-        .rejects.toMatchObject({ response: { code: 'standard_user_single_company' } });
-      expect(w.state()).toEqual(before);
+      await w.service.replaceSubsidiaryAccess(w.as(SB), T, [grant(B, ['Fuel'])]);
+      expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Electricity', [`${B}/assigned`]: 'standard_user:Fuel' });
+      expect(w.audits().map((r) => [r.action, r.diff])).toEqual([['create', { subsidiaryId: B, role: 'standard_user', categories: ['Fuel'] }]]);
+      expect(JSON.stringify(w.audits())).not.toContain(A);
     });
 
     it('moving a user from A to B: B alone held, the withdrawal of A and the grant of B audited', async () => {
@@ -927,8 +1204,8 @@ describe('Decision 9 — replace access', () => {
       await w.service.replaceSubsidiaryAccess(w.as(SAB), T, [grant(B, ['Water'])]);
       expect(w.grantsOf(T)).toEqual({ [B]: ['Water'] });
       expect(w.audits().map((r) => [r.action, r.diff])).toEqual([
-        ['delete', { subsidiaryId: A }],
-        ['create', { subsidiaryId: B, categories: ['Water'] }],
+        ['delete', { subsidiaryId: A, role: 'standard_user' }],
+        ['create', { subsidiaryId: B, role: 'standard_user', categories: ['Water'] }],
       ]);
     });
 
@@ -944,22 +1221,12 @@ describe('Decision 9 — replace access', () => {
       expect(w.grantsOf(T)).toEqual({ [C]: ['Fuel'] });
     });
 
-    it.each([
-      ['granted B only', { [B]: [] }, [B]],
-      ['granted A and B', { [A]: [], [B]: [] }, [A, B]],
-    ] as const)('a carried-over account with A and C gets no third company from a super_admin %s: refused, grants unchanged', async (_label, actorGrants, sent) => {
-      const w = world([{ id: 'sa-x', role: 'super_admin', grants: actorGrants }, { id: T, role: 'standard_user', grants: { [A]: [], [C]: [] } }]);
-      const before = snapshot(w);
-      await expect(w.service.replaceSubsidiaryAccess(w.as('sa-x'), T, sent.map((id) => grant(id))))
-        .rejects.toMatchObject({ response: { code: 'standard_user_single_company' } });
-      expect(w.state()).toEqual(before);
-    });
-
     it('a super_admin target holds any number of companies', async () => {
       const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'super_admin' }]);
-      await w.service.replaceSubsidiaryAccess(w.as(MK), T, [grant(A), grant(B), grant(C)]);
-      expect(Object.keys(w.grantsOf(T))).toEqual([A, B, C]);
-      expect(w.audits()).toHaveLength(3);
+      await w.service.replaceSubsidiaryAccess(w.as(MK), T, [A, B, C].map((id) => withRole('super_admin', grant(id))));
+      expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'super_admin:', [`${B}/assigned`]: 'super_admin:', [`${C}/assigned`]: 'super_admin:' });
+      expect(w.audits().map((r) => r.diff)).toEqual([A, B, C].map((subsidiaryId) => ({ subsidiaryId, role: 'super_admin' })));
+      expect(w.roleOf(T)).toBe('super_admin');
     });
   });
 });
@@ -1212,10 +1479,10 @@ describe("a child company's creator (inc26-group-tree, design D5)", () => {
   it('grants a super_admin the child it created under a granted company, with its audit row — and nobody else', async () => {
     const w = world([{ id: SA, role: 'super_admin', grants: { [A]: [] } }, { id: SAB, role: 'super_admin', grants: { [A]: [], [B]: [] } }]);
     await createChild(w, w.as(SA), A, C);
-    expect(w.grantsOf(SA)).toEqual({ [A]: [], [C]: [] });
+    expect(w.rowsOf(SA)).toEqual({ [`${A}/assigned`]: 'super_admin:', [`${C}/assigned`]: 'super_admin:' });
     expect(w.grantsOf(SAB)).toEqual({ [A]: [], [B]: [] });
     expect(w.audits()).toEqual([
-      { actorId: SA, actorRole: 'super_admin', action: 'create', entity: 'subsidiary_access', entityId: SA, diff: { subsidiaryId: C } },
+      { actorId: SA, actorRole: 'super_admin', action: 'create', entity: 'subsidiary_access', entityId: SA, diff: { subsidiaryId: C, role: 'super_admin' } },
     ]);
   });
 
@@ -1248,8 +1515,8 @@ describe("a child company's creator (inc26-group-tree, design D5)", () => {
 // writes it, and every other access write leaves it exactly as it was.
 // ---------------------------------------------------------------------------
 
-describe('central reporting — ordinary access writes act on assigned rows only (task 3.2)', () => {
-  const R = 'reporter'; // main company C, a grant for A and B
+describe('central reporting — ordinary access writes act on company rows only (task 3.2, phase3 D1)', () => {
+  const R = 'reporter'; // a standard user in C, a grant for A and B
   const grantRows = { [A]: ['Mobile Combustion'], [B]: ['Mobile Combustion'] };
   const reporterWorld = (extra: Seed[] = []) => world([
     { id: MK, role: 'masterkey' },
@@ -1262,95 +1529,66 @@ describe('central reporting — ordinary access writes act on assigned rows only
   ]);
   const grant = (subsidiaryId: string, categories: string[] = []): UserAccessGrantDTO => ({ subsidiaryId, categories: categories as Category[] });
 
-  it("an earlier client's body changes the main company's categories and leaves the grant as it was", async () => {
+  it("an earlier client's body (no role) changes the company row's categories and leaves the grant as it was", async () => {
     const w = reporterWorld();
     await w.service.replaceSubsidiaryAccess(w.as('sa-c'), R, [grant(C, ['Water', 'Electricity'])]);
     expect(w.rowsOf(R)).toEqual({
-      [A]: 'central_reporter:Mobile Combustion',
-      [B]: 'central_reporter:Mobile Combustion',
-      [C]: 'assigned:Electricity,Water',
+      [`${A}/central_reporter`]: 'standard_user:Mobile Combustion',
+      [`${B}/central_reporter`]: 'standard_user:Mobile Combustion',
+      [`${C}/assigned`]: 'standard_user:Electricity,Water',
     });
   });
 
-  it('a super_admin of an owning company saving the same access again (no assigned row it sees) writes nothing', async () => {
+  it('a super_admin of an owning company saving an empty access (no company row it sees) writes nothing', async () => {
     const w = reporterWorld();
     const before = snapshot(w);
+    // access-roles "Saving the same access again": the grant row for A is one
+    // the super_admin sees, so the save is answered and changes nothing.
+    await expect(w.service.replaceSubsidiaryAccess(w.as(SA), R, [])).resolves.toBeUndefined();
+    expect(w.state()).toEqual(before);
+  });
+
+  it('a company role beside a grant row: a super_admin of A adds the reporter as a standard user of A, each row kept with its kind', async () => {
+    const w = reporterWorld();
+    await w.service.replaceSubsidiaryAccess(w.as(SA), R, [grant(A, ['Electricity'])]);
+    expect(w.rowsOf(R)).toEqual({
+      [`${A}/assigned`]: 'standard_user:Electricity',
+      [`${A}/central_reporter`]: 'standard_user:Mobile Combustion',
+      [`${B}/central_reporter`]: 'standard_user:Mobile Combustion',
+      [`${C}/assigned`]: 'standard_user:Water',
+    });
+    expect(w.audits().map((r) => [r.action, r.diff])).toEqual([['create', { subsidiaryId: A, role: 'standard_user', categories: ['Electricity'] }]]);
+    // Withdrawn again by the same super_admin: the grant row for A stays.
     await w.service.replaceSubsidiaryAccess(w.as(SA), R, []);
-    expect(w.state()).toEqual(before);
+    expect(w.rowsOf(R)[`${A}/central_reporter`]).toBe('standard_user:Mobile Combustion');
+    expect(w.rowsOf(R)[`${A}/assigned`]).toBeUndefined();
   });
 
-  it('naming the grant company as an assignment is refused as an added second company, naming no company', async () => {
-    const w = reporterWorld();
-    const before = snapshot(w);
-    const refusal = await w.service.replaceSubsidiaryAccess(w.as(SA), R, [grant(A, ['Mobile Combustion'])]).catch((e) => e);
-    expect(refusal.response).toMatchObject({ code: 'standard_user_single_company' });
-    expect(refusal.response.params).toBeUndefined();
-    expect(w.state()).toEqual(before);
-  });
-
-  it('moving the main company to a company outside the grant is allowed, the grant companies not counted', async () => {
+  it('moving the company row to a company outside the grant is allowed, the grant companies not counted', async () => {
     const w = world([
       { id: 'sa-bc', role: 'super_admin', grants: { [B]: [], [C]: [] } },
       { id: R, role: 'standard_user', grants: { [C]: ['Water'] }, reports: { [A]: ['Mobile Combustion'] } },
     ]);
     await w.service.replaceSubsidiaryAccess(w.as('sa-bc'), R, [grant(B, ['Water'])]);
-    expect(w.rowsOf(R)).toEqual({ [A]: 'central_reporter:Mobile Combustion', [B]: 'assigned:Water' });
+    expect(w.rowsOf(R)).toEqual({ [`${A}/central_reporter`]: 'standard_user:Mobile Combustion', [`${B}/assigned`]: 'standard_user:Water' });
   });
 
-  it('a central reporter keeps a main company (task 3.4): withdrawn, or moved into the grant, is refused', async () => {
-    const w = reporterWorld();
-    const before = snapshot(w);
-    await expect(w.service.replaceSubsidiaryAccess(w.as('sa-c'), R, [])).rejects.toMatchObject({ response: { code: 'central_reporter_needs_main_entity' } });
-    await expect(w.service.replaceSubsidiaryAccess(w.as('sa-ac'), R, [grant(A, ['Water'])]))
-      .rejects.toMatchObject({ response: { code: 'central_reporter_needs_main_entity' } });
-    expect(w.state()).toEqual(before);
-  });
-});
-
-describe('central reporting — single entry in the invitation and the access change (task 3.3)', () => {
-  const R = 'acct-r7'; // an id no sentence can contain
-  const U = 'own-user';
-  const grant = (subsidiaryId: string, categories: string[] = []): UserAccessGrantDTO => ({ subsidiaryId, categories: categories as Category[] });
-  const base = () => world([
-    { id: SA, role: 'super_admin', grants: { [A]: [] } },
-    { id: R, role: 'standard_user', grants: { [C]: ['Water'] }, reports: { [A]: ['Mobile Combustion'] } },
-    { id: U, role: 'standard_user' },
-  ]);
-
-  it('an invitation opening a central reporter\'s category: refused, side central_reporter, nothing created', async () => {
-    const w = base();
-    const before = snapshot(w);
-    const refusal = await w.service.inviteMember(w.as(SA), {
-      email: 'new@tonyai.test', fullName: 'New', role: UserRole.standard_user, language: 'en',
-      access: [grant(A, ['Electricity', 'Mobile Combustion'])],
-    }).catch((e) => e);
-    expect(refusal.response).toMatchObject({
-      code: 'single_entry_conflict',
-      params: { side: 'central_reporter' },
-      conflicts: [{ subsidiaryId: A, categories: ['Mobile Combustion'] }],
-    });
-    expect(JSON.stringify(refusal.response)).not.toContain(R);
-    expect(w.state()).toEqual(before);
-  });
-
-  it('an access change opening it: refused, the user unchanged; a different category is saved', async () => {
-    const w = base();
-    const before = snapshot(w);
-    await expect(w.service.replaceSubsidiaryAccess(w.as(SA), U, [grant(A, ['Mobile Combustion'])]))
-      .rejects.toMatchObject({ response: { code: 'single_entry_conflict', params: { side: 'central_reporter' } } });
-    expect(w.state()).toEqual(before);
-    await w.service.replaceSubsidiaryAccess(w.as(SA), U, [grant(A, ['Electricity'])]);
-    expect(w.rowsOf(U)).toEqual({ [A]: 'assigned:Electricity' });
-  });
-
-  it('lists only the companies the reader may read', () => {
-    const conflicts = [{ subsidiaryId: A, categories: ['Fuel' as Category] }, { subsidiaryId: C, categories: ['Water' as Category] }];
-    expect(conflictsVisibleTo(conflicts, new Set([A]))).toEqual([{ subsidiaryId: A, categories: ['Fuel'] }]);
-    expect(conflictsVisibleTo(conflicts, null)).toEqual(conflicts);
+  it('a central reporter\'s last company role may be withdrawn (no main company): the grant stays, the account role follows the grant', async () => {
+    const w = world([
+      { id: 'sa-c', role: 'super_admin', grants: { [C]: [] } },
+      { id: R, role: 'super_admin', grants: { [C]: [] }, roles: { [C]: 'standard_user' }, reports: { [A]: ['Fuel'] }, reportsAs: 'standard_user' },
+    ]);
+    await w.service.replaceSubsidiaryAccess(w.as('sa-c'), R, []);
+    expect(w.rowsOf(R)).toEqual({ [`${A}/central_reporter`]: 'standard_user:Fuel' });
+    expect(w.roleOf(R)).toBe('standard_user');
+    expect(w.audits().map((r) => [r.action, r.entity, r.diff])).toEqual([
+      ['delete', 'subsidiary_access', { subsidiaryId: C, role: 'standard_user' }],
+      ['update', 'profile', { before: { role: 'super_admin' }, after: { role: 'standard_user' }, reason: 'derived_from_company_roles' }],
+    ]);
   });
 });
 
-describe('central reporting — the masterkey gives, changes and withdraws the grant (task 3.5)', () => {
+describe('central reporting — the masterkey gives, changes and withdraws the grant (task 3.5, phase3 D8)', () => {
   const R = 'reporter';
   const MC = ['Mobile Combustion'] as Category[];
   const base = (extra: Seed[] = []) => world([
@@ -1360,139 +1598,190 @@ describe('central reporting — the masterkey gives, changes and withdraws the g
     ...extra,
   ]);
 
-  it('gives a grant for two companies beside the main company; one audit row each, kind and categories, no address or name', async () => {
+  it('gives a grant for two companies beside a company role; one audit row each, kind, role and categories, no address or name', async () => {
     const w = base();
-    await w.service.setCentralReporterGrant(w.as(MK), R, { subsidiaryIds: [B, A], categories: ['Natural Gas', 'Mobile Combustion'] as Category[] });
+    await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [B, A], categories: ['Natural Gas', 'Mobile Combustion'] as Category[] });
     expect(w.rowsOf(R)).toEqual({
-      [A]: 'central_reporter:Mobile Combustion,Natural Gas',
-      [B]: 'central_reporter:Mobile Combustion,Natural Gas',
-      [C]: 'assigned:Water',
+      [`${A}/central_reporter`]: 'standard_user:Mobile Combustion,Natural Gas',
+      [`${B}/central_reporter`]: 'standard_user:Mobile Combustion,Natural Gas',
+      [`${C}/assigned`]: 'standard_user:Water',
     });
-    const rows = w.audits().filter((a) => a.entity === 'subsidiary_access');
-    expect(rows).toEqual([A, B].map((subsidiaryId) => ({
+    expect(w.audits()).toEqual([A, B].map((subsidiaryId) => ({
       actorId: MK, actorRole: 'masterkey', action: 'create', entity: 'subsidiary_access', entityId: R,
-      diff: { subsidiaryId, kind: 'central_reporter', categories: ['Mobile Combustion', 'Natural Gas'] },
+      diff: { subsidiaryId, kind: 'central_reporter', role: 'standard_user', categories: ['Mobile Combustion', 'Natural Gas'] },
     })));
     expect(JSON.stringify(w.audits())).not.toMatch(/@tonyai\.test/);
   });
 
   it('narrows (a company withdrawn, audited with what it held), re-categorises, and withdraws the whole grant with no company', async () => {
     const w = base();
-    await w.service.setCentralReporterGrant(w.as(MK), R, { subsidiaryIds: [A, B], categories: MC });
+    await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [A, B], categories: MC });
     const auditsBefore = w.audits().length;
-    await w.service.setCentralReporterGrant(w.as(MK), R, { subsidiaryIds: [A], categories: ['Electricity'] as Category[] });
-    expect(w.rowsOf(R)).toEqual({ [A]: 'central_reporter:Electricity', [C]: 'assigned:Water' });
+    await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [A], categories: ['Electricity'] as Category[] });
+    expect(w.rowsOf(R)).toEqual({ [`${A}/central_reporter`]: 'standard_user:Electricity', [`${C}/assigned`]: 'standard_user:Water' });
+    const state = (categories: Category[]) => ({ kind: 'central_reporter', role: 'standard_user', categories });
     expect(w.audits().slice(auditsBefore).map((a) => [a.action, a.diff])).toEqual([
-      ['update', { subsidiaryId: A, before: { kind: 'central_reporter', categories: MC }, after: { kind: 'central_reporter', categories: ['Electricity'] } }],
-      ['delete', { subsidiaryId: B, kind: 'central_reporter', categories: MC }],
+      ['update', { subsidiaryId: A, before: state(MC), after: state(['Electricity'] as Category[]) }],
+      ['delete', { subsidiaryId: B, ...state(MC) }],
     ]);
-    await w.service.setCentralReporterGrant(w.as(MK), R, { subsidiaryIds: [], categories: [] });
-    expect(w.rowsOf(R)).toEqual({ [C]: 'assigned:Water' });
+    await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [], categories: [] });
+    expect(w.rowsOf(R)).toEqual({ [`${C}/assigned`]: 'standard_user:Water' });
     // Saving the same thing again writes nothing.
     const before = snapshot(w);
-    await w.service.setCentralReporterGrant(w.as(MK), R, { subsidiaryIds: [], categories: [] });
+    await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [], categories: [] });
     expect(w.state()).toEqual(before);
+  });
+
+  it('changes the role a grant names: one update row per company, the role before and after', async () => {
+    const w = base([{ id: 'none', role: 'standard_user', reports: { [A]: ['Fuel'] } }]);
+    await w.service.setCentralReporterGrant(w.as(MK), 'none', { role: 'super_admin', subsidiaryIds: [A], categories: ['Fuel'] as Category[] });
+    expect(w.rowsOf('none')).toEqual({ [`${A}/central_reporter`]: 'super_admin:Fuel' });
+    expect(w.audits().map((a) => [a.action, a.entity, a.diff])).toEqual([
+      ['update', 'subsidiary_access', {
+        subsidiaryId: A,
+        before: { kind: 'central_reporter', role: 'standard_user', categories: ['Fuel'] },
+        after: { kind: 'central_reporter', role: 'super_admin', categories: ['Fuel'] },
+      }],
+      ['update', 'profile', { before: { role: 'standard_user' }, after: { role: 'super_admin' }, reason: 'derived_from_company_roles' }],
+    ]);
   });
 
   it('refuses companies with no category as invalid input, before the database', async () => {
     const w = base();
-    await expect(w.service.setCentralReporterGrant(w.as(MK), R, { subsidiaryIds: [A], categories: [] })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [A], categories: [] })).rejects.toBeInstanceOf(BadRequestException);
+    expect(w.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no role', undefined],
+    ['an organisation-wide role', 'auditor'],
+    ['a retired role', 'consultant'],
+  ])('a grant naming %s is invalid input (400), before the database', async (_what, role) => {
+    const w = base();
+    await expect(w.service.setCentralReporterGrant(w.as(MK), R, { role: role as never, subsidiaryIds: [A], categories: MC }))
+      .rejects.toBeInstanceOf(BadRequestException);
     expect(w.prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it.each(['super_admin', 'standard_user', 'auditor'] as const)('a %s is forbidden, nothing written', async (role) => {
     const w = base([{ id: 'actor-x', role, grants: role === 'auditor' ? {} : { [A]: [] } }]);
-    await expect(w.service.setCentralReporterGrant(w.as('actor-x'), R, { subsidiaryIds: [A], categories: MC })).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.service.setCentralReporterGrant(w.as('actor-x'), R, { role: 'standard_user', subsidiaryIds: [A], categories: MC })).rejects.toBeInstanceOf(ForbiddenException);
     expect(w.prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it('the holder must be a standard user with exactly one main company outside the grant', async () => {
-    const w = base([{ id: 'none', role: 'standard_user' }, { id: 'sa-target', role: 'super_admin', grants: { [A]: [] } }]);
+  it('a grant to a super_admin of T is saved: T\'s company row kept, the grant rows added beside it (one in T too), the role named', async () => {
+    const w = base([{ id: 'sa-t', role: 'super_admin', grants: { [C]: [] } }]);
+    await w.service.setCentralReporterGrant(w.as(MK), 'sa-t', { role: 'standard_user', subsidiaryIds: [A, B, C], categories: MC });
+    expect(w.rowsOf('sa-t')).toEqual({
+      [`${A}/central_reporter`]: 'standard_user:Mobile Combustion',
+      [`${B}/central_reporter`]: 'standard_user:Mobile Combustion',
+      [`${C}/assigned`]: 'super_admin:',
+      [`${C}/central_reporter`]: 'standard_user:Mobile Combustion',
+    });
+    expect(w.roleOf('sa-t')).toBe('super_admin');
+    expect(w.audits().map((a) => [a.action, a.entity, a.diff])).toEqual([A, B, C].map((subsidiaryId) => [
+      'create', 'subsidiary_access', { subsidiaryId, kind: 'central_reporter', role: 'standard_user', categories: MC },
+    ]));
+  });
+
+  it('a grant naming super_admin to a person with no company role: the grant is their only membership, the account role derived from it', async () => {
+    const w = base([{ id: 'none', role: 'standard_user' }]);
+    await w.service.setCentralReporterGrant(w.as(MK), 'none', { role: 'super_admin', subsidiaryIds: [A, B], categories: MC });
+    expect(w.rowsOf('none')).toEqual({
+      [`${A}/central_reporter`]: 'super_admin:Mobile Combustion',
+      [`${B}/central_reporter`]: 'super_admin:Mobile Combustion',
+    });
+    expect(w.roleOf('none')).toBe('super_admin');
+    expect(w.audits().map((a) => [a.action, a.entity, a.diff])).toEqual([
+      ['create', 'subsidiary_access', { subsidiaryId: A, kind: 'central_reporter', role: 'super_admin', categories: MC }],
+      ['create', 'subsidiary_access', { subsidiaryId: B, kind: 'central_reporter', role: 'super_admin', categories: MC }],
+      ['update', 'profile', { before: { role: 'standard_user' }, after: { role: 'super_admin' }, reason: 'derived_from_company_roles' }],
+    ]);
+  });
+
+  it('a grant saved with no company withdraws only the grant rows: a company row in the same company stays', async () => {
+    const w = base([{ id: 'both', role: 'super_admin', grants: { [A]: [] }, reports: { [A]: ['Fuel'], [B]: ['Fuel'] } }]);
+    await w.service.setCentralReporterGrant(w.as(MK), 'both', { role: 'standard_user', subsidiaryIds: [], categories: [] });
+    expect(w.rowsOf('both')).toEqual({ [`${A}/assigned`]: 'super_admin:' });
+    expect(w.roleOf('both')).toBe('super_admin');
+    expect(w.audits().map((a) => [a.action, a.diff])).toEqual([
+      ['delete', { subsidiaryId: A, kind: 'central_reporter', role: 'standard_user', categories: ['Fuel'] }],
+      ['delete', { subsidiaryId: B, kind: 'central_reporter', role: 'standard_user', categories: ['Fuel'] }],
+    ]);
+    expect(w.tx.userSubsidiaryAccess.deleteMany).toHaveBeenCalledWith({ where: { userId: 'both', organisationId: ORG, kind: 'central_reporter', subsidiaryId: { in: [A, B] } } });
+  });
+
+  it.each(['auditor', 'masterkey'] as const)('a grant to a(n) %s is access_role_mismatch — also an empty one — nothing written', async (role) => {
+    const w = base([{ id: 'org-wide', role }]);
     const before = snapshot(w);
-    await expect(w.service.setCentralReporterGrant(w.as(MK), 'sa-target', { subsidiaryIds: [B], categories: MC }))
-      .rejects.toMatchObject({ response: { code: 'access_role_mismatch' } });
-    await expect(w.service.setCentralReporterGrant(w.as(MK), 'none', { subsidiaryIds: [B], categories: MC }))
-      .rejects.toMatchObject({ response: { code: 'central_reporter_needs_main_entity' } });
-    await expect(w.service.setCentralReporterGrant(w.as(MK), R, { subsidiaryIds: [C], categories: MC }))
-      .rejects.toMatchObject({ response: { code: 'central_reporter_needs_main_entity' } });
+    await expect(w.service.setCentralReporterGrant(w.as(MK), 'org-wide', { role: 'standard_user', subsidiaryIds: [A], categories: MC }))
+      .rejects.toMatchObject({ status: 409, response: { code: 'access_role_mismatch' } });
+    await expect(w.service.setCentralReporterGrant(w.as(MK), 'org-wide', { role: 'standard_user', subsidiaryIds: [], categories: [] }))
+      .rejects.toMatchObject({ status: 409, response: { code: 'access_role_mismatch' } });
+    expect(w.state()).toEqual(before);
+  });
+
+  it('a person of another organisation answers user_not_found, nothing written', async () => {
+    const w = base([{ id: 'far', role: 'standard_user', organisationId: OTHER_ORG }]);
+    const before = snapshot(w);
+    await expect(w.service.setCentralReporterGrant(w.as(MK), 'far', { role: 'standard_user', subsidiaryIds: [A], categories: MC }))
+      .rejects.toMatchObject({ response: { code: 'user_not_found' } });
     expect(w.state()).toEqual(before);
   });
 
   it('names only companies of the organisation that hold records', async () => {
     const w = base();
     const before = snapshot(w);
-    await expect(w.service.setCentralReporterGrant(w.as(MK), R, { subsidiaryIds: [A, ASSOCIATE], categories: MC }))
+    await expect(w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [A, ASSOCIATE], categories: MC }))
       .rejects.toMatchObject({ response: { code: 'subsidiary_not_assignable' } });
-    await expect(w.service.setCentralReporterGrant(w.as(MK), R, { subsidiaryIds: [SECTOR_GROUP], categories: MC }))
+    await expect(w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [SECTOR_GROUP], categories: MC }))
       .rejects.toMatchObject({ response: { code: 'subsidiary_not_assignable' } });
-    await expect(w.service.setCentralReporterGrant(w.as(MK), R, { subsidiaryIds: [X], categories: MC }))
+    await expect(w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [X], categories: MC }))
       .rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
     expect(w.state()).toEqual(before);
   });
 
-  it("refuses a grant where companies' own users hold the categories, listing each company, naming no user", async () => {
+  it("a grant over companies whose own standard users hold the categories is saved (design D7: closed at read time); their rows untouched", async () => {
     const w = base([
       { id: 'own-a', role: 'standard_user', grants: { [A]: ['Mobile Combustion'] } },
-      { id: 'own-b', role: 'standard_user', grants: { [B]: ['Mobile Combustion', 'Electricity'] } },
+      { id: 'own-b', role: 'standard_user', grants: { [B]: ['Electricity', 'Mobile Combustion'] } },
     ]);
-    const before = snapshot(w);
-    const refusal = await w.service.setCentralReporterGrant(w.as(MK), R, {
-      subsidiaryIds: [A, B], categories: ['Electricity', 'Mobile Combustion'] as Category[],
-    }).catch((e) => e);
-    expect(refusal.response).toMatchObject({
-      code: 'single_entry_conflict',
-      params: { side: 'company_users' },
-      conflicts: [
-        { subsidiaryId: A, categories: ['Mobile Combustion'] },
-        { subsidiaryId: B, categories: ['Electricity', 'Mobile Combustion'] },
-      ],
-    });
-    expect(JSON.stringify(refusal.response)).not.toMatch(/own-a|own-b/);
-    expect(w.state()).toEqual(before);
+    await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [A, B], categories: ['Electricity', 'Mobile Combustion'] as Category[] });
+    expect(w.rowsOf(R)[`${A}/central_reporter`]).toBe('standard_user:Electricity,Mobile Combustion');
+    expect(w.rowsOf('own-a')).toEqual({ [`${A}/assigned`]: 'standard_user:Mobile Combustion' });
+    expect(w.rowsOf('own-b')).toEqual({ [`${B}/assigned`]: 'standard_user:Electricity,Mobile Combustion' });
+    expect(JSON.stringify(w.audits())).not.toMatch(/own-a|own-b/);
   });
 
-  describe('a carried-over account is converted by the grant (C7)', () => {
-    const carried = () => world([
+  it('a carried-over account with several company rows takes the grant beside them, none converted (C7 retired)', async () => {
+    const w = world([
       { id: MK, role: 'masterkey' },
       { id: R, role: 'standard_user', grants: { [A]: ['Electricity'], [B]: ['Electricity'], [C]: ['Mobile Combustion'] } },
     ]);
-
-    it('the named companies become the grant\'s with its categories; the one left keeps its own; audited before and after', async () => {
-      const w = carried();
-      await w.service.setCentralReporterGrant(w.as(MK), R, { subsidiaryIds: [B, C], categories: MC });
-      expect(w.rowsOf(R)).toEqual({
-        [A]: 'assigned:Electricity',
-        [B]: 'central_reporter:Mobile Combustion',
-        [C]: 'central_reporter:Mobile Combustion',
-      });
-      expect(w.audits().map((a) => [a.action, a.diff])).toEqual([
-        ['update', { subsidiaryId: B, before: { kind: 'assigned', categories: ['Electricity'] }, after: { kind: 'central_reporter', categories: MC } }],
-        ['update', { subsidiaryId: C, before: { kind: 'assigned', categories: MC }, after: { kind: 'central_reporter', categories: MC } }],
-      ]);
+    await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [B, C], categories: MC });
+    expect(w.rowsOf(R)).toEqual({
+      [`${A}/assigned`]: 'standard_user:Electricity',
+      [`${B}/assigned`]: 'standard_user:Electricity',
+      [`${B}/central_reporter`]: 'standard_user:Mobile Combustion',
+      [`${C}/assigned`]: 'standard_user:Mobile Combustion',
+      [`${C}/central_reporter`]: 'standard_user:Mobile Combustion',
     });
-
-    it('a grant naming one of three leaves two assigned: refused, nothing changed', async () => {
-      const w = carried();
-      const before = snapshot(w);
-      await expect(w.service.setCentralReporterGrant(w.as(MK), R, { subsidiaryIds: [C], categories: MC }))
-        .rejects.toMatchObject({ response: { code: 'central_reporter_needs_main_entity' } });
-      expect(w.state()).toEqual(before);
-    });
+    expect(w.audits().map((a) => a.action)).toEqual(['create', 'create']);
   });
 });
 
 describe('central reporting — withdrawals by other paths (task 3.7)', () => {
-  it("a role change withdraws a grant's rows, each audited with its kind and the categories it held", async () => {
+  it("a role change to auditor withdraws a grant's rows, each audited with its kind, role and the categories it held", async () => {
     const w = world([
       { id: MK, role: 'masterkey' },
       { id: 'reporter', role: 'standard_user', grants: { [C]: ['Water'] }, reports: { [A]: ['Mobile Combustion'] } },
     ]);
     await w.service.setRole(w.as(MK), 'reporter', UserRole.auditor);
-    expect(w.grantsOf('reporter')).toEqual({});
+    expect(w.rowsOf('reporter')).toEqual({});
     const withdrawals = w.audits().filter((a) => a.entity === 'subsidiary_access').map((a) => a.diff);
     expect(withdrawals).toEqual([
-      { subsidiaryId: A, reason: 'role changed from standard_user to auditor', kind: 'central_reporter', categories: ['Mobile Combustion'] },
-      { subsidiaryId: C, reason: 'role changed from standard_user to auditor' },
+      { subsidiaryId: A, reason: 'role changed from standard_user to auditor', kind: 'central_reporter', role: 'standard_user', categories: ['Mobile Combustion'] },
+      { subsidiaryId: C, reason: 'role changed from standard_user to auditor', role: 'standard_user' },
     ]);
   });
 });
@@ -1500,40 +1789,38 @@ describe('central reporting — withdrawals by other paths (task 3.7)', () => {
 describe('central reporting — the review passes of 2026-11-26 (qa-auditor A5, A11, A18/A20, A23)', () => {
   const grantRow = (subsidiaryId: string, categories: string[] = []): UserAccessGrantDTO => ({ subsidiaryId, categories: categories as Category[] });
 
-  it("a re-categorisation alone that opens a reporter's category is refused with its conflict listed", async () => {
-    const w = world([
-      { id: SA, role: 'super_admin', grants: { [A]: [] } },
-      { id: 'rep', role: 'standard_user', grants: { [C]: ['Water'] }, reports: { [A]: ['Mobile Combustion'] } },
-      { id: 'own', role: 'standard_user', grants: { [A]: ['Electricity'] } },
-    ]);
-    const refusal = await w.service.replaceSubsidiaryAccess(w.as(SA), 'own', [grantRow(A, ['Electricity', 'Mobile Combustion'])]).catch((e) => e);
-    expect(refusal.response).toMatchObject({ code: 'single_entry_conflict', conflicts: [{ subsidiaryId: A, categories: ['Mobile Combustion'] }] });
-  });
-
   it('saving the same grant again writes nothing — no update, no audit row', async () => {
     const w = world([{ id: MK, role: 'masterkey' }, { id: 'rep', role: 'standard_user', grants: { [C]: ['Water'] }, reports: { [A]: ['Fuel'] } }]);
     const before = snapshot(w);
-    await w.service.setCentralReporterGrant(w.as(MK), 'rep', { subsidiaryIds: [A], categories: ['Fuel'] as Category[] });
+    await w.service.setCentralReporterGrant(w.as(MK), 'rep', { role: 'standard_user', subsidiaryIds: [A], categories: ['Fuel'] as Category[] });
     expect(w.state()).toEqual(before);
     expect(w.tx.userSubsidiaryAccess.update).not.toHaveBeenCalled();
   });
 
   it('a company named twice in a grant is invalid input, before the database', async () => {
     const w = world([{ id: MK, role: 'masterkey' }]);
-    await expect(w.service.setCentralReporterGrant(w.as(MK), 'rep', { subsidiaryIds: [A, A.toUpperCase()], categories: ['Fuel'] as Category[] }))
+    await expect(w.service.setCentralReporterGrant(w.as(MK), 'rep', { role: 'standard_user', subsidiaryIds: [A, A.toUpperCase()], categories: ['Fuel'] as Category[] }))
       .rejects.toBeInstanceOf(BadRequestException);
     expect(w.prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it("an invitation raced by another writer's grant: TA024's refusal answered single_entry_conflict with an empty list", async () => {
-    const w = world([{ id: SA, role: 'super_admin', grants: { [A]: [] } }]);
-    w.tx.userSubsidiaryAccess.createMany.mockRejectedValueOnce(new Prisma.PrismaClientUnknownRequestError(
-      'PostgresError { code: "TA024", message: "single_entry_conflict: side=central_reporter; at subsidiary x", severity: "ERROR" }',
+  it("an access row raced onto an account made organisation-wide: TA030's refusal answered access_role_mismatch, never a 500", async () => {
+    const ta030 = () => new Prisma.PrismaClientUnknownRequestError(
+      'PostgresError { code: "TA030", message: "access_role_mismatch: profile x holds an organisation-wide role", severity: "ERROR" }',
       { clientVersion: 'test' },
-    ) as never);
-    const refusal = await w.service.inviteMember(w.as(SA), {
+    ) as never;
+    const invited = world([{ id: SA, role: 'super_admin', grants: { [A]: [] } }]);
+    invited.tx.userSubsidiaryAccess.createMany.mockRejectedValueOnce(ta030());
+    const before = snapshot(invited);
+    await expect(invited.service.inviteMember(invited.as(SA), {
       email: 'raced@tonyai.test', fullName: 'Raced', role: UserRole.standard_user, language: 'en', access: [grantRow(A, ['Fuel'])],
-    }).catch((e) => e);
-    expect(refusal.response).toMatchObject({ code: 'single_entry_conflict', params: { side: 'central_reporter' }, conflicts: [] });
+    })).rejects.toMatchObject({ response: { code: 'access_role_mismatch' } });
+    expect(invited.state()).toEqual(before);
+    const replaced = world([{ id: SAB, role: 'super_admin', grants: { [A]: [], [B]: [] } }, { id: T, role: 'standard_user', grants: { [A]: [] } }]);
+    replaced.tx.userSubsidiaryAccess.createMany.mockRejectedValueOnce(ta030());
+    const unchanged = snapshot(replaced);
+    await expect(replaced.service.replaceSubsidiaryAccess(replaced.as(SAB), T, [grantRow(A), grantRow(B)]))
+      .rejects.toMatchObject({ response: { code: 'access_role_mismatch' } });
+    expect(replaced.state()).toEqual(unchanged);
   });
 });

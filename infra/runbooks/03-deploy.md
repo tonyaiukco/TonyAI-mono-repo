@@ -794,8 +794,9 @@ API, so a manifest exported after this release already names it.
 ## 3.7 Evidence assistant switch and tolerance (OpenSpec `inc29-evidence-assistant`, D8)
 
 The evidence assistant reads fuel invoices at a batch upload and compares them in
-the review queue. It is **on unless a release says otherwise** (INC-2.9 §5: on at
-go-live; the setting is an emergency safety only). Off, no file is read or split,
+the review queue. It is **off unless a release switches it on** (phase3: Bug Report
+v5 item 15 moves the evidence-reading indicators to the next phase, so hosted QA's
+release leaves it off; it was on by default before). Off, no file is read or split,
 the comparison route answers `{ "enabled": false }`, the panel is not shown, and
 evidence and every approval step work as before.
 
@@ -808,7 +809,7 @@ The optional `release.evidence_assistant` object in
   negative number is refused by `terraform_run.py` and again by the application
   root's variable validation, as the API would refuse it at boot.
 
-Without the object no setting is emitted and the API's defaults apply (on, 1%).
+Without the object no setting is emitted and the API's defaults apply (off, 1%).
 With it, both settings are always emitted, so the readback compares exact values.
 
 **Switch off** (the assistant misbehaves on hosted QA). Owner sequence, on a clean

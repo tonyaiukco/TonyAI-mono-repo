@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { CATEGORIES } from '@/lib/types';
+import { MESSAGES } from '@/messages';
+import type { UserAccessRowDTO, UserSummaryDTO } from '@/lib/types';
+import { assignedReporters, grantPeople } from './central-reporter-assignment-view';
 import {
   GATE_AUTO_RETRIES,
   boundaryStepView,
-  grantCandidatesIn,
-  grantCandidates,
   retriesOnAuthEvent,
   ONBOARDING_STEPS,
   approachWrite,
@@ -158,20 +158,6 @@ describe("the gate's automatic retry (owner review of WP8, P2)", () => {
   });
 });
 
-describe("step 7's candidates (owner review of WP8, P2)", () => {
-  const row = (subsidiaryId: string, kind: 'assigned' | 'central_reporter') => ({ subsidiaryId, categories: ['Fuel' as const], kind });
-  it('only a standard user with exactly one main company', () => {
-    const users = [
-      { id: 'ok', role: 'standard_user' as const, access: [row('a', 'assigned')] },
-      { id: 'reporter', role: 'standard_user' as const, access: [row('a', 'assigned'), row('b', 'central_reporter')] },
-      { id: 'none', role: 'standard_user' as const, access: [] },
-      { id: 'carried', role: 'standard_user' as const, access: [row('a', 'assigned'), row('b', 'assigned')] },
-      { id: 'admin', role: 'super_admin' as const, access: [row('a', 'assigned')] },
-    ];
-    expect(grantCandidates(users).map((u) => u.id)).toEqual(['ok', 'reporter']);
-  });
-});
-
 describe("step 5 acts on the selected year's version only (owner's second review of WP8, P1)", () => {
   const v2026 = { id: 'v26', reportingYear: 2026 };
   it("shows the year's version once its read has landed", () => {
@@ -187,31 +173,43 @@ describe("step 5 acts on the selected year's version only (owner's second review
   });
 });
 
-describe("step 7 offers only a user a grant can be given to (owner's second review of WP8, P2)", () => {
-  const row = (subsidiaryId: string) => ({ subsidiaryId, categories: ['Fuel' as const], kind: 'assigned' as const });
-  const company = (id: string, extra: Partial<{ nodeType: 'company' | 'sector_group'; control: 'controlled' | 'associate' }> = {}) =>
-    ({ id, nodeType: 'company' as const, control: 'controlled' as const, ...extra });
-  const user = { id: 'u', role: 'standard_user' as const, access: [row('A')] };
-  it("no one when the user's main company is the organisation's only company that holds records", () => {
-    expect(grantCandidatesIn([user], [company('A'), company('G', { nodeType: 'sector_group' }), company('X', { control: 'associate' })])).toEqual([]);
-  });
-  it('the user once another company holds records', () => {
-    expect(grantCandidatesIn([user], [company('A'), company('B')])).toEqual([user]);
+describe('step 7 assigns central reporters and may be skipped (phase3 task 6.3)', () => {
+  const row = (subsidiaryId: string, kind: UserAccessRowDTO['kind'], role?: UserAccessRowDTO['role']): UserAccessRowDTO =>
+    ({ subsidiaryId, categories: ['Mobile Combustion'], kind, ...(role ? { role } : {}) });
+  const account = (id: string, fullName: string, role: UserSummaryDTO['role'], access: UserAccessRowDTO[]): UserSummaryDTO => ({
+    id, email: `${id}@x.test`, fullName, role, language: 'en', status: 'invited', access,
+    disabledAt: null, authSyncPending: false, invitation: null, createdAt: '2026-12-01T09:00:00.000Z',
   });
 
-  it("no one when every category of every other company is its own users' (single entry; owner's third review, P2)", () => {
-    const all = CATEGORIES.map((c) => c);
-    const a = { id: 'a', role: 'standard_user' as const, access: [{ subsidiaryId: 'A', categories: all, kind: 'assigned' as const }] };
-    const b = { id: 'b', role: 'standard_user' as const, access: [{ subsidiaryId: 'B', categories: all, kind: 'assigned' as const }] };
-    expect(grantCandidatesIn([a, b], [company('A'), company('B')])).toEqual([]);
-    // One category left open at B: a may take it.
-    const bNarrow = { ...b, access: [{ subsidiaryId: 'B', categories: all.filter((c) => c !== 'Water'), kind: 'assigned' as const }] };
-    expect(grantCandidatesIn([a, bNarrow], [company('A'), company('B')]).map((u) => u.id)).toEqual(['a']);
+  it('comes after the users step and before finishing, and is marked optional', () => {
+    expect(nextStep('users')).toBe('centralReporter');
+    expect(nextStep('centralReporter')).toBe('finish');
+    expect(MESSAGES.en.onboarding.steps.centralReporter).toContain('optional');
   });
 
-  it("a super_admin's rows at the other company close nothing", () => {
-    const a = { id: 'a', role: 'standard_user' as const, access: [row('A')] };
-    const admin = { id: 's', role: 'super_admin' as const, access: [{ subsidiaryId: 'B', categories: [], kind: 'assigned' as const }] };
-    expect(grantCandidatesIn([a, admin], [company('A'), company('B')]).map((u) => u.id)).toEqual(['a']);
+  it('lists the reporters already assigned, and only those', () => {
+    const invited = account('inv', 'Invited Reporter', 'standard_user', [row('a', 'central_reporter'), row('b', 'central_reporter')]);
+    const admin = account('sa', 'Admin Reporter', 'super_admin', [row('t', 'assigned'), row('a', 'central_reporter', 'super_admin')]);
+    const plain = account('pl', 'Plain', 'standard_user', [row('t', 'assigned')]);
+    expect(assignedReporters([plain, invited, admin], 'en').map((r) => [r.user.id, r.role, r.subsidiaryIds])).toEqual([
+      ['sa', 'super_admin', ['a']],
+      ['inv', 'standard_user', ['a', 'b']],
+    ]);
+  });
+
+  it('a super_admin and a person with no company may take a grant; a masterkey and an auditor may not', () => {
+    const people = [
+      account('sa', 'B', 'super_admin', []), account('su', 'A', 'standard_user', []),
+      account('mk', 'C', 'masterkey', []), account('au', 'D', 'auditor', []),
+    ];
+    expect(grantPeople(people, 'en').map((u) => u.id)).toEqual(['su', 'sa']);
+  });
+
+  it('shows no fuel-card account and no warning box', () => {
+    for (const locale of ['en', 'tr'] as const) {
+      const step = MESSAGES[locale].onboarding.centralReporter;
+      expect(Object.keys(step).sort()).toEqual(['assign', 'description', 'edit']);
+      expect(JSON.stringify(step)).not.toMatch(/fuel|yakıt/i);
+    }
   });
 });

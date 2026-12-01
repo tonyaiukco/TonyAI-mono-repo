@@ -124,10 +124,10 @@ the code with `release_secrets.py store --name registration-code`, which accepts
 only the shape the API accepts; `config.registration_secret_ready` grants the API
 identity Secrets User on that one secret. Without the block a release plans no
 change and registration stays off (runbook 03 §3.6).
-The evidence assistant's emergency switch and tolerance are an optional
+The evidence assistant's switch and tolerance are an optional
 `release.evidence_assistant` block (`enabled`, `tolerance_percent`: 0 to 100, at most
 two decimals), plain values the API reads as `EVIDENCE_ASSISTANT` and
-`EVIDENCE_ASSISTANT_TOLERANCE_PERCENT`. Without it the API's defaults apply (on, 1%);
+`EVIDENCE_ASSISTANT_TOLERANCE_PERCENT`. Without it the API's defaults apply (off, 1%);
 `qa_autodeploy.py inputs` carries the live block into an exported manifest, and the
 readback holds the API to it (the tolerance by value; runbook 03 §3.7).
 The SMTP role has only the [three documented authentication actions](https://learn.microsoft.com/azure/communication-services/quickstarts/email/send-email-smtp/smtp-authentication)
@@ -260,8 +260,11 @@ foundation; SMTP secret storage follows vault creation.
 8. [Issue QA access and record hosted acceptance](runbooks/11-qa-hosted.md).
 
 Provisioning/readback, readiness and scheduled verification cover `evidence`
-(10 MiB), `import-sources` (2 MiB) and `report-artifacts` (20 MiB, PDF only).
-The first two probes use CSV; the report probe uses PDF. All buckets are private.
+(10 MiB), `import-sources` (32 MiB: CSV, XLSX, XLS), `report-artifacts` (20 MiB,
+PDF only) and `company-logos` (1 MiB: PNG, JPEG). The first two probes use CSV,
+the report probe PDF and the logo probe PNG. All buckets are private; the QA
+deploy's Storage preflight refuses a bucket whose limit or MIME list lags this
+contract, and `cloud_ops.py buckets` updates an existing bucket in place.
 Smoke uses two synthetic masterkey tenants with canonical hosted geography;
 all-role, factorless lifecycle and retained-PDF acceptance are separate owner checks.
 

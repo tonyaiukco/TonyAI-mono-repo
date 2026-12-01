@@ -1,4 +1,4 @@
-import { can, CATEGORIES, holdsRecords, reportingEntityFor, type AuthUser, type Category, type ControlKind, type NodeType } from '@/lib/types';
+import { can, CATEGORIES, centralReporterGrantOf, CENTRAL_REPORTER_MEMBERSHIP, holdsRecords, opensBulkUpload, type AuthUser, type Category, type ControlKind, type NodeType } from '@/lib/types';
 import type { ViewCopy } from '@/lib/i18n/view-translator';
 
 /**
@@ -9,7 +9,7 @@ import type { ViewCopy } from '@/lib/i18n/view-translator';
  * product's order; every other role every category, as before. The API
  * refuses the rest (`category_not_granted`); this decides what is offered.
  */
-export type EntryUser = Pick<AuthUser, 'role' | 'access'>;
+export type EntryUser = Pick<AuthUser, 'role' | 'access'> & Partial<Pick<AuthUser, 'closedCategories'>>;
 
 export type CategoryGate =
   /** The form is shown; its picker offers `categories`. */
@@ -18,7 +18,22 @@ export type CategoryGate =
   | { kind: 'none' }
   /** The page was asked for a category not ticked for this company (a link):
    *  the not-assigned message for it, no form; the picker offers `categories`. */
-  | { kind: 'not_granted'; category: Category; categories: readonly Category[] };
+  | { kind: 'not_granted'; category: Category; categories: readonly Category[] }
+  /** A central reporter enters this category for this company (phase3 design
+   *  D7): the notice, no form; the picker offers `categories`, and the user's
+   *  earlier records of it stay listed. */
+  | { kind: 'closed'; category: Category; categories: readonly Category[] };
+
+/**
+ * The categories a central reporter enters for `subsidiaryId`, closed for the
+ * company's own standard user (`GET /me`'s `closedCategories`, answered under
+ * the selected company membership); none for anyone else.
+ */
+export function closedCategories(user: EntryUser | null, subsidiaryId: string): readonly Category[] {
+  if (!user || !subsidiaryId) return [];
+  const closed = new Set<string>((user.closedCategories ?? []).filter((c) => c.subsidiaryId === subsidiaryId).flatMap((c) => c.categories));
+  return CATEGORIES.filter((c) => closed.has(c));
+}
 
 /** The categories `user` may enter for `subsidiaryId`, in the product's order. */
 export function offeredCategories(user: EntryUser | null, subsidiaryId: string): readonly Category[] {
@@ -38,11 +53,15 @@ export function categoryGate(
   user: EntryUser | null,
   subsidiaryId: string,
   requested: Category | null,
+  /** The category the form holds: a closed one shows the notice in its place. */
+  current: Category | null = null,
 ): CategoryGate {
   const categories = offeredCategories(user, subsidiaryId);
   if (!subsidiaryId) return { kind: 'open', categories };
   if (categories.length === 0) return { kind: 'none' };
   if (requested !== null && !categories.includes(requested)) return { kind: 'not_granted', category: requested, categories };
+  const shown = requested ?? current;
+  if (shown !== null && closedCategories(user, subsidiaryId).includes(shown)) return { kind: 'closed', category: shown, categories };
   return { kind: 'open', categories };
 }
 
@@ -51,12 +70,13 @@ export function categoryGate(
  * first one offered — or null to keep it (it is offered, or the page shows
  * the not-assigned message instead of the form).
  */
-export function fallbackCategory(gate: CategoryGate, current: Category): Category | null {
+export function fallbackCategory(gate: CategoryGate, current: Category, closed: readonly Category[] = []): Category | null {
   if (gate.kind !== 'open' || gate.categories.length === 0 || gate.categories.includes(current)) return null;
-  return gate.categories[0];
+  // One the user enters, before one a central reporter enters.
+  return gate.categories.find((c) => !closed.includes(c)) ?? gate.categories[0];
 }
 
-export type CategoryGateKey = 'categoryGate.none' | 'categoryGate.notGranted';
+export type CategoryGateKey = 'categoryGate.none' | 'categoryGate.notGranted' | 'categoryGate.closed';
 
 /**
  * The not-assigned message, naming the company and, for a link, the category
@@ -71,6 +91,7 @@ export function categoryGateMessage(
   if (gate.kind === 'not_granted') {
     return t('categoryGate.notGranted', { company: names.company, category: names.category(gate.category) });
   }
+  if (gate.kind === 'closed') return t('categoryGate.closed');
   return null;
 }
 
@@ -84,15 +105,40 @@ export function entryCompanies<S extends { nodeType: NodeType; control: ControlK
   return subsidiaries.filter((s) => holdsRecords(s));
 }
 
+/** Whether the session works under the central reporter membership ("Merkezi raportör"; phase3 design D3). */
+export function isCentralReporterSession(user: Pick<AuthUser, 'selectedMembership'> | null | undefined): boolean {
+  return user?.selectedMembership === CENTRAL_REPORTER_MEMBERSHIP;
+}
+
 /**
- * The company a new record for `subsidiaryId` would report for, shown before
- * it is saved (inc26-central-reporter-onboarding §4; owner review of WP8,
- * P2): a central reporter's grant company answers its main company — the
- * value TA025 will store; `null` when the record reports for its own company,
- * and nothing needs saying.
+ * The central reporter membership's Data Entry (spec `central-reporting` "A
+ * central reporter works from a separate tile"): one box per category of the
+ * grant, in the product's order, each with Manual entry, and Mobile
+ * Combustion with Bulk upload as well. Empty under any other membership.
  */
-export function entryReportingEntity(user: EntryUser | null, subsidiaryId: string): string | null {
-  if (!user || !subsidiaryId) return null;
-  const entity = reportingEntityFor(user.access ?? [], subsidiaryId);
-  return entity === subsidiaryId ? null : entity;
+export interface GrantEntryBox {
+  category: Category;
+  bulk: boolean;
+}
+
+export function grantEntryBoxes(user: (Pick<AuthUser, 'access' | 'selectedMembership'>) | null | undefined): GrantEntryBox[] {
+  if (!user || !isCentralReporterSession(user)) return [];
+  const grant = centralReporterGrantOf(user.access ?? []);
+  if (!grant) return [];
+  const held = new Set(grant.categories);
+  return CATEGORIES.filter((c) => held.has(c)).map((category) => ({ category, bulk: opensBulkUpload(category) }));
+}
+
+/**
+ * The companies Data Entry offers under the central reporter membership: the
+ * grant's companies alone (the API answers no other; this keeps the picker to
+ * them even if it did). Any other membership: the list as given.
+ */
+export function grantCompaniesInView<S extends { id: string }>(
+  companies: readonly S[],
+  user: Pick<AuthUser, 'access' | 'selectedMembership'> | null | undefined,
+): S[] {
+  if (!user || !isCentralReporterSession(user)) return [...companies];
+  const grant = new Set(centralReporterGrantOf(user.access ?? [])?.subsidiaryIds ?? []);
+  return companies.filter((c) => grant.has(c.id));
 }

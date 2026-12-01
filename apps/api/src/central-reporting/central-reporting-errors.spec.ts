@@ -4,7 +4,6 @@ import type { ApiErrorBody } from '@tonyai/shared-types';
 import { describe, expect, it } from 'vitest';
 import { errorCodeOf } from '../common/api-error';
 import {
-  SingleEntryConflictError,
   accessTriggerRefusal,
   recordCentralReportingRefusal,
 } from './central-reporting-errors';
@@ -22,40 +21,20 @@ const rawQuery = (code: string, message: string) =>
 const bodyOf = (e: HttpException | null) => (e === null ? null : (e.getResponse() as ApiErrorBody));
 const period = { category: 'Electricity' as const, reportingYear: 2026, periodValue: 'March' };
 
-describe('SingleEntryConflictError (design D4)', () => {
-  it('carries its side as the sentence selector and the conflicts as identifiers, never an account', () => {
-    const body = bodyOf(new SingleEntryConflictError('company_users', [
-      { subsidiaryId: 'a', categories: ['Mobile Combustion'] },
-      { subsidiaryId: 'b', categories: ['Mobile Combustion', 'Electricity'] },
-    ]));
-    expect(body).toMatchObject({
-      statusCode: 409,
-      code: 'single_entry_conflict',
-      params: { side: 'company_users' },
-      conflicts: [
-        { subsidiaryId: 'a', categories: ['Mobile Combustion'] },
-        { subsidiaryId: 'b', categories: ['Mobile Combustion', 'Electricity'] },
-      ],
-    });
-    expect(Object.keys(body!.conflicts![0]!).sort()).toEqual(['categories', 'subsidiaryId']);
-  });
-});
-
-describe('accessTriggerRefusal (TA024)', () => {
-  it.each(['company_users', 'central_reporter'] as const)('maps a raced %s refusal to single_entry_conflict with an empty list, on both framings', (side) => {
-    const message = `single_entry_conflict: side=${side}; at subsidiary x the categories {Electricity} are already open`;
-    for (const e of [modelQuery('TA024', message), rawQuery('TA024', message)]) {
-      const body = bodyOf(accessTriggerRefusal(e));
-      expect(body).toMatchObject({ code: 'single_entry_conflict', params: { side }, conflicts: [] });
+describe('accessTriggerRefusal (TA030, phase3 design D1)', () => {
+  it('maps an access row of an organisation-wide role to access_role_mismatch, on both framings', () => {
+    const message = 'access_role_mismatch: x is a masterkey of the whole organisation and holds no company row (subsidiary y)';
+    for (const e of [modelQuery('TA030', message), rawQuery('TA030', message)]) {
+      expect(bodyOf(accessTriggerRefusal(e))).toMatchObject({ statusCode: 409, code: 'access_role_mismatch' });
     }
   });
 
-  it('trusts no other SQLSTATE, message or side', () => {
+  it('trusts no other SQLSTATE or message, and no longer reads the retired TA024', () => {
     for (const e of [
-      modelQuery('TA020', 'single_entry_conflict: side=company_users'),
-      modelQuery('TA024', 'write company access under READ COMMITTED'),
-      modelQuery('TA024', 'single_entry_conflict: side=owner'),
-      new Error('single_entry_conflict: side=company_users'),
+      modelQuery('TA020', 'access_role_mismatch: x'),
+      modelQuery('TA030', 'A super_admin needs a masterkey in its organisation'),
+      modelQuery('TA024', 'single_entry_conflict: side=company_users'),
+      new Error('access_role_mismatch: x'),
     ]) {
       expect(accessTriggerRefusal(e)).toBeNull();
     }
@@ -72,14 +51,18 @@ describe('recordCentralReportingRefusal (TA025, TA026)', () => {
     }
   });
 
-  it("maps TA025's missing main company to central_reporter_needs_main_entity", () => {
-    const mapped = recordCentralReportingRefusal(modelQuery('TA025', 'central_reporter_needs_main_entity: the author x'), period);
-    expect(errorCodeOf(mapped!)).toBe('central_reporter_needs_main_entity');
+  it("maps TA025's entry party the access no longer gives to an unknown company (a grant withdrawn meanwhile)", () => {
+    const message = 'entry_party_mismatch: a record for subsidiary x by y is entered as no party, not the supplied central_reporter';
+    for (const e of [modelQuery('TA025', message), rawQuery('TA025', message)]) {
+      expect(bodyOf(recordCentralReportingRefusal(e, period))).toMatchObject({ statusCode: 404, code: 'subsidiary_not_found' });
+    }
   });
 
   it('leaves every other refusal to its own mapping', () => {
     for (const e of [
       modelQuery('TA025', 'reporting_entity_fixed: record x'),
+      modelQuery('TA025', 'entry_party_fixed: record x'),
+      modelQuery('TA025', 'central_reporter_needs_main_entity: the author x'),
       modelQuery('TA026', 'write activity records under READ COMMITTED'),
       modelQuery('TA001', 'single_entry_period_conflict: side=company_users'),
       modelQuery('TA024', 'single_entry_conflict: side=company_users'),

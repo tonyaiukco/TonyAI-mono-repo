@@ -119,6 +119,8 @@ export function createPrismaMock() {
     fuelRow: { count: vi.fn() },
     fuelBatch: { count: vi.fn() },
     fuelAccount: { count: vi.fn() },
+    // phase3 D9: a bulk upload's rows naming the company hold it the same way.
+    bulkRow: { count: vi.fn() },
     // Phase 3 (item 08): a company delete removes its logo row itself, with the
     // object's delete intent; none by default.
     subsidiaryLogo: { findUnique: vi.fn().mockResolvedValue(null), delete: vi.fn() },
@@ -163,6 +165,7 @@ export function createPrismaMock() {
       client.fuelRow,
       client.fuelBatch,
       client.fuelAccount,
+      client.bulkRow,
     ]) {
       model.count.mockResolvedValue(0);
     }

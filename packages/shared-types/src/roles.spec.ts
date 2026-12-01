@@ -112,12 +112,11 @@ const MATRIX: Record<Capability, string> = {
   'central_reporter.grant': 'M...',
   'onboarding.run': 'M...',
   // inc28-fuel-bulk D7, D14 (C5, C8).
-  'fuel_account.write': 'M...',
-  'fuel_account.confirm_granted': 'MS..',
-  'fuel_account.read_all': 'M..A',
   'fuel_rows.take_over': 'M...',
   'network_gas_composition.read': 'MS.A',
   'network_gas_composition.write': '.S..',
+  // phase3 D9, D10: the saved mappings screen (and the central reporter membership, in the API).
+  'bulk_mapping.manage': 'M...',
 };
 const COLUMN: Record<UserRole, number> = { masterkey: 0, super_admin: 1, standard_user: 2, auditor: 3 };
 
@@ -290,9 +289,17 @@ describe('the contract\'s new codes and actions', () => {
     expect(API_ERROR_PARAMS.category_not_granted).toEqual(['category']);
   });
 
-  it('registers standard_user_single_company (409, no params)', () => {
-    expect(API_ERROR_STATUS.standard_user_single_company).toBe(409);
-    expect(Object.keys(API_ERROR_PARAMS)).not.toContain('standard_user_single_company');
+  it('registers the phase3 membership codes, and no longer the one-company rule (design D5)', () => {
+    expect(API_ERROR_STATUS.membership_role_conflict).toBe(409);
+    expect(API_ERROR_PARAMS.membership_role_conflict).toEqual(['role']);
+    expect(API_ERROR_STATUS.membership_exists).toBe(409);
+    expect(API_ERROR_PARAMS.membership_exists).toEqual(['role']);
+    expect(API_ERROR_STATUS.company_selection_required).toBe(409);
+    expect(API_ERROR_STATUS.category_entered_by_central_reporter).toBe(403);
+    expect(API_ERROR_PARAMS.category_entered_by_central_reporter).toEqual(['category']);
+    for (const retired of ['standard_user_single_company', 'central_reporter_needs_main_entity', 'single_entry_conflict']) {
+      expect(Object.keys(API_ERROR_STATUS)).not.toContain(retired);
+    }
   });
 
   it('knows the self-approval and the carry-over as audit actions', () => {

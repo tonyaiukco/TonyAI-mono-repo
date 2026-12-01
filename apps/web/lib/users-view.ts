@@ -2,25 +2,25 @@ import { ApiError } from "@/lib/api";
 import {
   ACCESS_ASSIGNABLE_ROLES,
   CATEGORIES,
+  COMPANY_ROLES,
   INVITABLE_ROLES,
   ROLE_CHANGE_TARGETS,
   can,
   holdsRecords,
+  isCompanyRole,
+  isUserRole,
   type AuthUser,
   type Category,
+  type CompanyRole,
   type ControlKind,
   type NodeType,
   type InviteUserRequest,
   type Locale,
-  type CentralReporterGrantInput,
-  type SingleEntryConflictDTO,
-  type SingleEntrySide,
   type UserAccessGrantDTO,
   type UserAccessRowDTO,
   type UserRole,
   type UserSummaryDTO,
 } from "@/lib/types";
-import type { ViewCopy } from "@/lib/i18n/view-translator";
 
 /**
  * The users screen's decisions (LP4-01; the four roles of
@@ -79,9 +79,24 @@ export function initialInviteRole(roles: readonly UserRole[]): UserRole | null {
   return roles.find((r) => r !== "masterkey") ?? roles[0] ?? null;
 }
 
-/** The roles a role change offers: a masterkey's targets, every role; nobody else changes roles. */
-export function roleChangeOptions(reader: Pick<Reader, "role"> | null | undefined): readonly UserRole[] {
+/** The organisation-wide targets of a role change, frozen once. */
+const ORGANISATION_ROLE_TARGETS: readonly UserRole[] = Object.freeze(
+  ROLE_CHANGE_TARGETS.filter((r) => can(r, "scope.organisation")),
+);
+
+/**
+ * The roles a role change offers: a masterkey's targets; nobody else changes
+ * roles. A role change moves an account to or from an organisation-wide role
+ * (phase3 design D1): an account that holds company roles is offered the
+ * organisation-wide roles alone — its role in a company is changed in the
+ * access editor — as the API refuses the rest (`access_role_mismatch`).
+ */
+export function roleChangeOptions(
+  reader: Pick<Reader, "role"> | null | undefined,
+  target?: Pick<UserSummaryDTO, "access"> | null,
+): readonly UserRole[] {
   if (!reader || !can(reader.role, "users.set_role")) return NO_ROLES;
+  if (target && target.access.some((g) => g.kind !== "central_reporter")) return ORGANISATION_ROLE_TARGETS;
   return ROLE_CHANGE_TARGETS;
 }
 
@@ -106,10 +121,25 @@ export interface RowActions {
   menu: boolean;
 }
 
-/** Whose access the reader sets: a masterkey a super_admin's and a standard user's, a super_admin a standard user's. */
-export function mayEditAccess(reader: Reader | null | undefined, member: Pick<UserSummaryDTO, "id" | "role">): boolean {
+/**
+ * Whose company roles the reader sets (phase3 design D1): a masterkey anyone's
+ * who holds company roles, or may (a super_admin's and a standard user's
+ * account); a super_admin a person who holds a standard user's role in one of
+ * its companies — the role held THERE decides, never the account's.
+ */
+export function mayEditAccess(
+  reader: Reader | null | undefined,
+  member: Pick<UserSummaryDTO, "id" | "role"> & Partial<Pick<UserSummaryDTO, "access">>,
+): boolean {
   if (!reader || member.id === reader.id || !can(reader.role, "users.set_access")) return false;
-  return (ACCESS_ASSIGNABLE_ROLES[reader.role] ?? []).includes(member.role);
+  const assignable = ACCESS_ASSIGNABLE_ROLES[reader.role] ?? [];
+  if (assignable.includes(member.role)) return true;
+  const access = member.access ?? [];
+  return access.some((g) => {
+    if (g.kind === "central_reporter") return false;
+    const role = companyRoleOf(g, member);
+    return role !== null && assignable.includes(role);
+  });
 }
 
 /**
@@ -121,8 +151,10 @@ export function rowActions(reader: Reader | null | undefined, member: UserSummar
   const none: RowActions = { editAccess: false, centralReporter: false, changeRole: false, toggleEnabled: false, resend: false, menu: false };
   if (!reader || member.id === reader.id) return none;
   const editAccess = mayEditAccess(reader, member);
-  // Only a masterkey gives the grant, and only a standard user takes it (§4.1).
-  const centralReporter = can(reader.role, "central_reporter.grant") && member.role === "standard_user";
+  // Only a masterkey gives the grant (`central_reporter.grant`); a super_admin
+  // or a standard user may take it, a masterkey or an auditor never (phase3
+  // design D8: `access_role_mismatch`).
+  const centralReporter = can(reader.role, "central_reporter.grant") && mayHoldGrant(member);
   const changeRole = can(reader.role, "users.set_role");
   const toggleEnabled = can(reader.role, "users.disable");
   const resend = canResend(member) && invitableRoles(reader).includes(member.role);
@@ -192,6 +224,204 @@ export function accessSummary(
     ? { ...named(grantRows), categories: canonicalCategories(grantRows.flatMap((g) => g.categories)) }
     : null;
   return { key: "named", ...named(assigned), grant };
+}
+
+// --- Roles by company (phase3 design D1) ----------------------------------------
+
+/** Whether the account may take a central reporter grant: not a masterkey, not an auditor. */
+export function mayHoldGrant(member: Pick<UserSummaryDTO, "role">): boolean {
+  return !can(member.role, "scope.organisation");
+}
+
+/**
+ * The role a person holds in one company: the row's own `role` as the API
+ * answers it; for a row that names none, the account's role when that can only
+ * be the role held there — a standard user's account holds no super_admin row
+ * (its derived role would be super_admin otherwise). Null when it cannot be
+ * told: a super_admin's account may also hold standard user rows.
+ */
+export function companyRoleOf(
+  row: Pick<UserAccessGrantDTO, "role">,
+  member: Pick<UserSummaryDTO, "role">,
+): CompanyRole | null {
+  if (row.role && isCompanyRole(row.role)) return row.role;
+  return member.role === "standard_user" ? "standard_user" : null;
+}
+
+/** Whether every company row of the account states the role held there (see `companyRoleOf`). */
+export function rolesReadable(member: Pick<UserSummaryDTO, "role" | "access">): boolean {
+  return member.access.every((g) => g.kind === "central_reporter" || companyRoleOf(g, member) !== null);
+}
+
+/** One company of a person as the users list states it: the company, the role held there, a standard user's categories. */
+export interface CompanyRoleLine {
+  subsidiaryId: string;
+  name: string;
+  /** Null when the API's answer does not tell it (see `companyRoleOf`). */
+  role: CompanyRole | null;
+  /** A standard user's categories, in the product's order; empty otherwise. */
+  categories: Category[];
+}
+
+/**
+ * The person's companies with the role held in each (spec "The users list
+ * states each person's roles by company"), by name, at most
+ * {@link ACCESS_NAMES_SHOWN}; `overflow` counts the rest and any company the
+ * name map does not hold. A super_admin reader is answered only its own
+ * companies' rows by the API, so it never sees the others.
+ */
+export function companyRoleLines(
+  member: Pick<UserSummaryDTO, "role" | "access">,
+  names: ReadonlyMap<string, string>,
+  localeTag: string,
+): { shown: CompanyRoleLine[]; overflow: number } {
+  const collator = new Intl.Collator(localeTag, { sensitivity: "base" });
+  const rows = member.access.filter((g) => g.kind !== "central_reporter");
+  const lines = rows
+    .map((g): CompanyRoleLine | null => {
+      const name = names.get(g.subsidiaryId);
+      if (name === undefined) return null;
+      const role = companyRoleOf(g, member);
+      return { subsidiaryId: g.subsidiaryId, name, role, categories: role === "standard_user" ? canonicalCategories(g.categories) : [] };
+    })
+    .filter((line): line is CompanyRoleLine => line !== null)
+    .sort((a, b) => collator.compare(a.name, b.name));
+  const shown = lines.slice(0, ACCESS_NAMES_SHOWN);
+  return { shown, overflow: rows.length - shown.length };
+}
+
+/**
+ * The Role column: an organisation-wide role, or each company role the person
+ * holds (super_admin before standard user); the account's role when no
+ * company row tells it (none yet, or only a central reporter grant).
+ */
+export function roleSummary(member: Pick<UserSummaryDTO, "role" | "access">): UserRole[] {
+  if (can(member.role, "scope.organisation")) return [member.role];
+  const held = new Set(
+    member.access.filter((g) => g.kind !== "central_reporter").map((g) => companyRoleOf(g, member)),
+  );
+  const roles = COMPANY_ROLES.filter((r) => held.has(r));
+  return roles.length > 0 ? roles : [member.role];
+}
+
+/** The access editor's rows: one company each, with the role held there and a standard user's categories. */
+export type CompanyRolesDraft = (UserAccessGrantDTO & { role: CompanyRole })[];
+
+/** The editor's starting rows: the person's company roles as the reader sees them; never a grant's row. */
+export function initialCompanyRoles(member: Pick<UserSummaryDTO, "role" | "access">): CompanyRolesDraft {
+  return member.access
+    .filter((g) => g.kind !== "central_reporter")
+    .map((g) => {
+      const role = companyRoleOf(g, member) ?? (isCompanyRole(member.role) ? member.role : "standard_user");
+      return { subsidiaryId: g.subsidiaryId, role, categories: role === "standard_user" ? canonicalCategories(g.categories) : [] };
+    });
+}
+
+/**
+ * The roles the reader sets in one company (phase3 design D1): a masterkey
+ * either company role; a super_admin a standard user's alone. Empty: the row
+ * is read-only for this reader (a super_admin's row, before a super_admin).
+ */
+export function editableRoles(reader: Pick<Reader, "role"> | null | undefined, held: CompanyRole | null): readonly CompanyRole[] {
+  if (!reader || !can(reader.role, "users.set_access")) return [];
+  const assignable = (ACCESS_ASSIGNABLE_ROLES[reader.role] ?? []).filter((r): r is CompanyRole => isCompanyRole(r));
+  if (held !== null && !assignable.includes(held)) return [];
+  return assignable;
+}
+
+/** Adds a company with a role; a standard user's starts with no category ticked. */
+export function addCompanyRole(draft: CompanyRolesDraft, subsidiaryId: string, role: CompanyRole): CompanyRolesDraft {
+  if (draft.some((g) => g.subsidiaryId === subsidiaryId)) return draft;
+  return [...draft, { subsidiaryId, role, categories: [] }];
+}
+
+/** Changes the role held in one company; a super_admin's row carries no category list. */
+export function setCompanyRole(draft: CompanyRolesDraft, subsidiaryId: string, role: CompanyRole): CompanyRolesDraft {
+  return draft.map((g) =>
+    g.subsidiaryId !== subsidiaryId || g.role === role ? g : { ...g, role, categories: role === "standard_user" ? g.categories : [] },
+  );
+}
+
+/** Ticks or unticks one category of a standard user's company row. */
+export function toggleRowCategory(draft: CompanyRolesDraft, subsidiaryId: string, category: Category, checked: boolean): CompanyRolesDraft {
+  return draft.map((g) =>
+    g.subsidiaryId !== subsidiaryId
+      ? g
+      : { ...g, categories: canonicalCategories(checked ? [...g.categories, category] : g.categories.filter((c) => c !== category)) },
+  );
+}
+
+/** Withdraws the role held in one company. */
+export function removeCompanyRole(draft: CompanyRolesDraft, subsidiaryId: string): CompanyRolesDraft {
+  return draft.filter((g) => g.subsidiaryId !== subsidiaryId);
+}
+
+/**
+ * `PUT /users/:id/access` from the editor: every row with its role, a
+ * standard user's categories in the product's order, a super_admin's none (a
+ * super_admin reader sends a super_admin's row unchanged, which the API
+ * leaves as it is).
+ */
+export function companyRolesPayload(draft: CompanyRolesDraft): UserAccessGrantDTO[] {
+  const seen = new Set<string>();
+  const out: UserAccessGrantDTO[] = [];
+  for (const g of draft) {
+    if (seen.has(g.subsidiaryId)) continue;
+    seen.add(g.subsidiaryId);
+    out.push({ subsidiaryId: g.subsidiaryId, role: g.role, categories: g.role === "standard_user" ? canonicalCategories(g.categories) : [] });
+  }
+  return out;
+}
+
+// --- The invitation's answers (phase3 design D5) ------------------------------------
+
+/**
+ * Whether an invitation's 201 created an account (an invitation went out) or
+ * added a company role to an account of the organisation (no invitation; the
+ * person is emailed that they were added). The answer is the member as they
+ * now stand: an account the list already held, one with no invitation or an
+ * accepted one, or one created before the request was sent is an addition.
+ */
+export function inviteOutcome(
+  created: Pick<UserSummaryDTO, "id" | "invitation" | "createdAt">,
+  knownIds: ReadonlySet<string>,
+  sentAt: number,
+): "invited" | "added" {
+  if (knownIds.has(created.id)) return "added";
+  if (created.invitation === null || created.invitation.status === "accepted") return "added";
+  const createdAt = Date.parse(created.createdAt);
+  // A minute's grace for a clock that runs ahead of the API's.
+  return Number.isFinite(createdAt) && createdAt < sentAt - 60_000 ? "added" : "invited";
+}
+
+/**
+ * What the invite dialog says about a 409 of the registered-address branch:
+ * - `confirmReplace`: the person holds another role in the company (or an
+ *   organisation-wide role); a masterkey is asked whether to replace it and
+ *   resends with `replaceRole: true`;
+ * - `heldMasterkeyChanges`: the same, before a reader who may not change
+ *   roles (a super_admin) — it is told a masterkey changes it;
+ * - `exists`: the person already holds the role there; nothing was written.
+ * Null for any other error.
+ */
+export type InviteConflict =
+  | { kind: "confirmReplace"; held: UserRole; wanted: UserRole }
+  | { kind: "heldMasterkeyChanges"; held: UserRole }
+  | { kind: "exists"; role: UserRole };
+
+export function inviteConflict(
+  reader: Pick<Reader, "role"> | null | undefined,
+  error: unknown,
+  wanted: UserRole,
+): InviteConflict | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null;
+  const param = error.params?.role;
+  const role = typeof param === "string" && isUserRole(param) ? param : null;
+  if (error.code === "membership_exists") return { kind: "exists", role: role ?? wanted };
+  if (error.code !== "membership_role_conflict" || role === null) return null;
+  return reader && can(reader.role, "users.set_role")
+    ? { kind: "confirmReplace", held: role, wanted }
+    : { kind: "heldMasterkeyChanges", held: role };
 }
 
 // --- The picker ----------------------------------------------------------------
@@ -413,134 +643,6 @@ export type RoleChangeFollowUp = "openAccessEditor" | "none";
 export function roleChangeFollowUp(reader: Reader | null | undefined, before: UserRole, after: UserSummaryDTO): RoleChangeFollowUp {
   if (before === after.role) return "none";
   return mayEditAccess(reader, after) ? "openAccessEditor" : "none";
-}
-
-// The central reporter grant ------------------------------------------------------
-
-/**
- * The grant dialog's starting choice (inc26-central-reporter-onboarding,
- * C7): the companies of the standing grant and its one category list.
- */
-export interface GrantDraft {
-  subsidiaryIds: string[];
-  categories: Category[];
-}
-
-export function initialGrantDraft(member: Pick<UserSummaryDTO, "access">): GrantDraft {
-  const rows = grantRowsOf(member);
-  return { subsidiaryIds: rows.map((g) => g.subsidiaryId), categories: canonicalCategories(rows.flatMap((g) => g.categories)) };
-}
-
-/**
- * The companies the grant may name: every company of the organisation that
- * holds records (§2.1, B8). A carried-over account's held companies are among
- * them, so ticking one converts it (C7).
- */
-export function grantableCompanies<S extends { id: string; nodeType: NodeType; control: ControlKind }>(subsidiaries: readonly S[]): S[] {
-  return subsidiaries.filter((s) => holdsRecords(s));
-}
-
-/** One company's categories now and after the grant is saved (C7). */
-export interface GrantChange {
-  subsidiaryId: string;
-  /** null: not held now. */
-  before: { kind: "assigned" | "central_reporter"; categories: Category[] } | null;
-  /** null: withdrawn by the save. */
-  after: { kind: "assigned" | "central_reporter"; categories: Category[] } | null;
-}
-
-export interface GrantPreview {
-  /** The one assigned company left, or null when the save would leave none or several. */
-  mainCompanyId: string | null;
-  /** Every company whose row the save adds, converts, re-categorises or withdraws, and the main company unchanged. */
-  changes: GrantChange[];
-}
-
-/**
- * What the save would do, shown before it (the dialog's before-and-after
- * view, C7): the main company named, and for each company the categories held
- * now and after. The API decides; this mirrors its rule.
- */
-export function grantPreview(member: Pick<UserSummaryDTO, "access">, draft: GrantDraft): GrantPreview {
-  const named = new Set(draft.subsidiaryIds);
-  const categories = canonicalCategories(draft.categories);
-  const held = new Map(member.access.map((g) => [g.subsidiaryId, g]));
-  const assignedLeft = member.access.filter((g) => g.kind !== "central_reporter" && !named.has(g.subsidiaryId));
-  const changes: GrantChange[] = [];
-  for (const g of assignedLeft) {
-    changes.push({
-      subsidiaryId: g.subsidiaryId,
-      before: { kind: "assigned", categories: canonicalCategories(g.categories) },
-      after: { kind: "assigned", categories: canonicalCategories(g.categories) },
-    });
-  }
-  for (const id of draft.subsidiaryIds) {
-    const now = held.get(id);
-    changes.push({
-      subsidiaryId: id,
-      before: now ? { kind: now.kind, categories: canonicalCategories(now.categories) } : null,
-      after: { kind: "central_reporter", categories },
-    });
-  }
-  for (const g of member.access) {
-    if (g.kind === "central_reporter" && !named.has(g.subsidiaryId)) {
-      changes.push({ subsidiaryId: g.subsidiaryId, before: { kind: "central_reporter", categories: canonicalCategories(g.categories) }, after: null });
-    }
-  }
-  return { mainCompanyId: assignedLeft.length === 1 ? assignedLeft[0]!.subsidiaryId : null, changes };
-}
-
-/** `PUT /users/:id/central-reporter-grant`: no company withdraws the grant. */
-export function grantPayload(draft: GrantDraft): CentralReporterGrantInput {
-  const ids = [...new Set(draft.subsidiaryIds)];
-  return { subsidiaryIds: ids, categories: ids.length > 0 ? canonicalCategories(draft.categories) : [] };
-}
-
-// Refusals ------------------------------------------------------------------------
-
-/**
- * A refusal the users screen words itself (`users.errors.*`), else null and
- * the shared error toast words it.
- */
-export type UsersErrorKey = "errors.standardUserSingleCompany" | "errors.centralReporterNeedsMainEntity";
-
-export function usersErrorKey(error: unknown): UsersErrorKey | null {
-  if (error instanceof ApiError && error.code === "standard_user_single_company") return "errors.standardUserSingleCompany";
-  if (error instanceof ApiError && error.code === "central_reporter_needs_main_entity") return "errors.centralReporterNeedsMainEntity";
-  return null;
-}
-
-/** The `users` keys a single-entry refusal is worded with. */
-export type SingleEntryKey =
-  | "errors.singleEntry.companyUsers"
-  | "errors.singleEntry.centralReporter"
-  | "errors.singleEntry.companyUsersGeneral"
-  | "errors.singleEntry.centralReporterGeneral";
-
-/**
- * A `single_entry_conflict` refusal in the reader's words (design D4): one
- * sentence per company in conflict, its company and categories named from
- * the screen's own lists; the side's general sentence when the list is empty
- * (a refusal the database raised in a race). Null for any other error.
- */
-export function singleEntryLines(
-  error: unknown,
-  names: ReadonlyMap<string, string>,
-  categoryName: (category: Category) => string,
-  { t, locale }: ViewCopy<SingleEntryKey>,
-): string[] | null {
-  if (!(error instanceof ApiError) || error.code !== "single_entry_conflict") return null;
-  const side: SingleEntrySide = error.params?.side === "central_reporter" ? "central_reporter" : "company_users";
-  const conflicts: SingleEntryConflictDTO[] = error.conflicts ?? [];
-  const which = side === "central_reporter" ? "centralReporter" : "companyUsers";
-  if (conflicts.length === 0) return [t(`errors.singleEntry.${which}General`)];
-  const list = new Intl.ListFormat(locale, { style: "long", type: "conjunction" });
-  return conflicts.map((c) =>
-    t(`errors.singleEntry.${which}`, {
-      company: names.get(c.subsidiaryId) ?? "—",
-      categories: list.format(canonicalCategories(c.categories).map(categoryName)),
-    }),
-  );
 }
 
 // List updates ---------------------------------------------------------------------

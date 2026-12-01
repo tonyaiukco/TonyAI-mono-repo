@@ -103,13 +103,30 @@ test('privilege checker pins identity and uses read-only transaction, preserving
   }
 });
 
-test('QA storage preflight requires every candidate bucket to be private', async () => {
+test('QA storage preflight requires every candidate bucket to be private and reconciled', async () => {
   const { checkPrivateBuckets } = await import('../scripts/migration-role-check.mjs');
-  const client = { $queryRaw: async ([sql]) => {
-    assert.equal(sql, 'SELECT id FROM storage.buckets WHERE public IS FALSE');
-    return [{ id: 'evidence' }];
-  } };
-  assert.deepEqual(await checkPrivateBuckets(client, ['evidence']), { status: 'PRIVATE_BUCKETS_VERIFIED' });
-  await assert.rejects(checkPrivateBuckets(client, ['evidence', 'company-logos']));
-  await assert.rejects(checkPrivateBuckets(client, []));
+  const { BUCKETS: contract } = await import('../scripts/hosted-storage-probe.mjs');
+  const row = (id, changes = {}) => ({ id, public: false, file_size_limit: BigInt(contract[id].limit),
+    allowed_mime_types: [...contract[id].mimes].reverse(), ...changes });
+  const clientOf = (rows) => ({ $queryRaw: async ([sql]) => {
+    assert.equal(sql, 'SELECT id, public, file_size_limit, allowed_mime_types FROM storage.buckets');
+    return rows;
+  } });
+  const all = Object.keys(contract);
+  const ok = { status: 'PRIVATE_BUCKETS_VERIFIED' };
+  assert.deepEqual(await checkPrivateBuckets(clientOf([row('evidence')]), ['evidence'], contract), ok);
+  assert.deepEqual(await checkPrivateBuckets(clientOf(all.map((id) => row(id))), all, contract), ok);
+  await assert.rejects(checkPrivateBuckets(clientOf([row('evidence')]), ['evidence', 'company-logos'], contract));
+  await assert.rejects(checkPrivateBuckets(clientOf([row('evidence')]), [], contract));
+  await assert.rejects(checkPrivateBuckets(clientOf([row('evidence')]), ['evidence'], undefined));
+  // A bucket the API needs but the hosted contract does not describe stops the deploy.
+  await assert.rejects(checkPrivateBuckets(clientOf([{ id: 'other', public: false }]), ['other'], contract));
+  // Phase 3 (D9): QA's pre-phase-3 import-sources bucket (2 MiB, csv/xlsx) is not reconciled.
+  const stale = row('import-sources', { file_size_limit: 2097152n,
+    allowed_mime_types: ['text/csv', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'] });
+  await assert.rejects(checkPrivateBuckets(clientOf([stale]), ['import-sources'], contract));
+  for (const changes of [{ public: true }, { public: null }, { file_size_limit: null }, { file_size_limit: 1n },
+    { allowed_mime_types: null }, { allowed_mime_types: ['text/csv'] }]) {
+    await assert.rejects(checkPrivateBuckets(clientOf([row('import-sources', changes)]), ['import-sources'], contract));
+  }
 });

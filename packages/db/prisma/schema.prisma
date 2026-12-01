@@ -136,6 +136,7 @@ model Profile {
   theme                String                 @default("light")
   organisationId       String?                @map("organisation_id") @db.Uuid
   organisation         Organisation?          @relation(fields: [organisationId], references: [id])
+  membershipNotices MembershipNotice[]
   subsidiaryAccess     UserSubsidiaryAccess[]
   invitation           Invitation?
   consents             Consent[]
@@ -184,6 +185,8 @@ model Organisation {
   fuelBatches           FuelBatch[]
   fuelRows              FuelRow[]
   fuelDedupeKey         FuelDedupeKey?
+  bulkRows              BulkRow[]
+  bulkMappings          BulkMapping[]
   inventoryBoundaries   InventoryBoundary[]
   reportDatasets        ReportDataset[]
   reportIssuances       ReportIssuance[]
@@ -331,6 +334,8 @@ model Subsidiary {
   /// Fuel batches whose records this company entered as a central reporter's main company.
   fuelBatchesReportedBy  FuelBatch[]                   @relation("FuelBatchReportedBy")
   fuelRows               FuelRow[]
+  bulkRows               BulkRow[]
+  bulkMappings           BulkMapping[]
   periodLocks            PeriodLock[]
   targets                Target[]
   denominators           SubsidiaryDenominator[]
@@ -362,6 +367,9 @@ model Location {
   city                String?
   activityRecords     ActivityRecord[]
   inventoryBoundaries InventoryBoundarySite[]
+  fuelBatches         FuelBatch[]
+  bulkRows            BulkRow[]
+  bulkMappings        BulkMapping[]
   createdAt           DateTime                @default(now()) @map("created_at")
   updatedAt           DateTime                @updatedAt @map("updated_at")
 
@@ -497,13 +505,19 @@ model ActivityRecord {
   importBatch               ImportBatch?             @relation(fields: [importBatchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   // The reporting entity (INC-2.6 §4; inc26-central-reporter-onboarding D1):
   // the company of the user who entered the record. NULL means the record's own
-  // company (`subsidiary_id`, the owning entity) -- every record stored before
-  // this column, and every record but a central reporter's. Worked out and
-  // frozen by trigger TA025 from the author's access when the record is stored;
-  // no writer sets or changes it. RESTRICT both ways: a company named here is
+  // company (`subsidiary_id`, the owning entity). Only a central reporter's
+  // record stored before phase3 (migration 20261201150000) names another
+  // company; TA025 stores NULL on every new record and never changes a stored
+  // value. RESTRICT both ways: a company named here is
   // not deleted (C6), and TA027 keeps it in the record's organisation.
   reportedBySubsidiaryId    String?                  @map("reported_by_subsidiary_id") @db.Uuid
   reportedBySubsidiary      Subsidiary?              @relation("ActivityRecordReportedBy", fields: [reportedBySubsidiaryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  // Whether a central reporter entered the record (phase3 design D7):
+  // `central_reporter`, `company_user` (a standard user of the company) or NULL
+  // (a super_admin's or a masterkey's record, bound by no single-entry rule).
+  // Worked out from the author's access and frozen by TA025; TA026 compares it.
+  // New records name no reporting company above; older ones keep theirs.
+  entryParty                String?                  @map("entry_party")
   // The fuel batch this record is the sum of (inc28-fuel-bulk D1), or null for
   // every other record. The pair keeps the record in its batch's company.
   // Set at insert only (TA028); a record of a batch is written only inside a
@@ -583,10 +597,35 @@ model ImportBatch {
   // What was uploaded (inc28-fuel-bulk D1): the TonyAI template, or a fuel
   // source (`IMPORT_SOURCES`, CHECKed). A fuel import keeps no Storage object
   // (C19) and names no company in `subsidiaryIds`; its rows do.
+  // + `bulk`, the generic upload (phase3 D9): it keeps its original file
+  // (`storagePath`) and names no company; its `bulk_rows` do.
   source           String            @default("template")
+  // phase3 D9 (`IMPORT_UPLOAD_STATES`, CHECKed): a bulk upload is stored as a
+  // `draft` holding its file and no row, then `sent` (its rows applied) or
+  // `discarded` by its uploader (file removed, `storagePath` null). Every other
+  // import is `sent`. A draft or discarded upload stays `processing` with no
+  // counts; a sent one is `processing` until its packages are all submitted.
+  // A file (`sha256`) may be sent again for the organisation and category
+  // (owner decision 2026-12-01, option C): its send is refused only when it
+  // adds no new row, under an advisory lock in the API. The index below finds
+  // a sent copy (migration `20261201190000_phase3_same_file_again`).
+  state            String            @default("sent")
+  // A bulk upload's category (`BULK_CATEGORY_DEFINITIONS`); null otherwise.
+  category         String?
+  // The sheet and the 1-based header row a bulk upload was read with.
+  sheetName        String?           @map("sheet_name")
+  headerRow        Int?              @map("header_row")
+  // The membership a bulk upload was made under (the `X-TonyAI-Membership`
+  // value: a company id or `central_reporter`); null for an organisation-wide
+  // reader, whose authority no selection narrows, and for uploads stored
+  // before it was kept. Send, formation and release refuse any other
+  // membership of the uploader (`bulk_upload_other_membership`).
+  membershipKey    String?           @map("membership_key")
   records          ActivityRecord[]
   fuelRows         FuelRow[]
   fuelRowsBySource FuelRow[]         @relation("FuelRowImportSource")
+  fuelBatches      FuelBatch[]
+  bulkRows         BulkRow[]
   createdAt        DateTime          @default(now()) @map("created_at")
   updatedAt        DateTime          @updatedAt @map("updated_at")
 
@@ -594,8 +633,12 @@ model ImportBatch {
   // organisation and of its source, which then never changes.
   @@unique([id, organisationId])
   @@unique([id, source])
+  // Target of `bulk_rows`' key: a row's upload is of its organisation,
+  // category and uploader.
+  @@unique([id, organisationId, category, uploadedBy])
   @@index([organisationId, createdAt])
   @@index([uploadedBy, createdAt])
+  @@index([organisationId, category, sha256])
   @@map("import_batches")
 }
 
@@ -817,14 +860,19 @@ model UserSubsidiaryAccess {
   /// `activity_records.category`). A super_admin's grant keeps `{}` and covers
   /// every category; it is never read for one.
   categories     String[]   @default([])
-  /// `assigned` (a super_admin's company, a standard user's main company) or
-  /// `central_reporter` (a company of a standard user's central reporter grant,
-  /// INC-2.6 §4.1; written only by the grant's own request). CHECKs hold the
-  /// two values and a grant row's non-empty categories; TA024 holds single entry.
+  /// `assigned` (a company role) or `central_reporter` (a company of a central
+  /// reporter grant, INC-2.6 §4.1; written only by the grant's own request).
+  /// CHECKs hold the two values and a grant row's non-empty categories.
   kind           String     @default("assigned")
+  /// The role held in this company (phase3 design D1): `super_admin` or
+  /// `standard_user` (a CHECK). On a grant row, the role the grant names; it
+  /// gives entry and nothing more. A masterkey or an auditor holds no row
+  /// (TA030). One row per person, company and kind, so a person may hold a
+  /// company role and a grant row for the same company.
+  role           UserRole
   createdAt      DateTime   @default(now()) @map("created_at")
 
-  @@id([userId, subsidiaryId])
+  @@id([userId, subsidiaryId, kind])
   @@index([subsidiaryId])
   @@map("user_subsidiary_access")
 }
@@ -1385,6 +1433,12 @@ model FuelAccount {
 // (`2025-03-1`) or `EVRAK NO` — with one usage. A later row of the invoice
 // joins an open batch of the same holder and usage, or forms the next
 // `sequence` (C9). Its status moves with its records in one transaction (D9).
+// phase3 D9: also an upload's PACKAGE (`source` = `bulk`): one upload's rows
+// of one entity — the company, or one of its locations (`locationId`) — with
+// one record per fuel, usage and period, so no account, invoice, sequence or
+// single usage. `fuel_batches_shape_check` holds a provider batch to all four
+// and a package to none of them and to its upload; partial unique indexes in
+// the migration hold one package per upload and entity.
 model FuelBatch {
   id                     String           @id @default(uuid()) @db.Uuid
   organisationId         String           @map("organisation_id") @db.Uuid
@@ -1397,15 +1451,21 @@ model FuelBatch {
   // the batch is its own company's; set with its first records, never cleared.
   reportedBySubsidiaryId String?          @map("reported_by_subsidiary_id") @db.Uuid
   reportedBySubsidiary   Subsidiary?      @relation("FuelBatchReportedBy", fields: [reportedBySubsidiaryId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
-  fuelAccountId          String           @map("fuel_account_id") @db.Uuid
-  fuelAccount            FuelAccount      @relation("FuelBatchAccount", fields: [fuelAccountId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  fuelAccountId          String?          @map("fuel_account_id") @db.Uuid
+  fuelAccount            FuelAccount?     @relation("FuelBatchAccount", fields: [fuelAccountId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
   source                 String
   // The batch's source is its account's.
-  accountSource          FuelAccount      @relation("FuelBatchAccountSource", fields: [fuelAccountId, source], references: [id, source], onDelete: Restrict, onUpdate: Restrict)
-  invoiceRef             String           @map("invoice_ref")
-  sequence               Int
-  usage                  String
+  accountSource          FuelAccount?     @relation("FuelBatchAccountSource", fields: [fuelAccountId, source], references: [id, source], onDelete: Restrict, onUpdate: Restrict)
+  invoiceRef             String?          @map("invoice_ref")
+  sequence               Int?
+  usage                  String?
   category               String
+  // A package's upload and, for a location's package, the location (of the
+  // package's company: composite key).
+  importBatchId          String?          @map("import_batch_id") @db.Uuid
+  importBatch            ImportBatch?     @relation(fields: [importBatchId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  locationId             String?          @map("location_id") @db.Uuid
+  location               Location?        @relation(fields: [locationId, subsidiaryId], references: [id, subsidiaryId], onDelete: Restrict, onUpdate: Restrict)
   // The holder who formed it: its records' author (C8). No FK, like `createdBy`.
   createdBy              String           @map("created_by") @db.Uuid
   status                 String           @default("draft")
@@ -1422,6 +1482,7 @@ model FuelBatch {
   rowsByAccount          FuelRow[]        @relation("FuelRowBatchAccount")
   rowsBySubsidiary       FuelRow[]        @relation("FuelRowBatchSubsidiary")
   rowsByInvoice          FuelRow[]        @relation("FuelRowBatchInvoice")
+  bulkRows               BulkRow[]
   createdAt              DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt              DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -1430,8 +1491,13 @@ model FuelBatch {
   @@unique([id, subsidiaryId])
   @@unique([id, fuelAccountId])
   @@unique([id, invoiceRef])
+  // Target of `bulk_rows`' package key: a row's package is of its upload,
+  // company and category.
+  @@unique([id, importBatchId, subsidiaryId, category])
   @@index([organisationId, status])
   @@index([subsidiaryId, status])
+  @@index([importBatchId])
+  @@index([locationId])
   @@map("fuel_batches")
 }
 
@@ -1517,4 +1583,109 @@ model FuelRow {
   @@index([fuelAccountId, invoiceRef])
   @@index([organisationId, invoiceRef])
   @@map("fuel_rows")
+}
+
+// phase3 D9, D11: one file row of a bulk upload, stored when the upload is
+// sent — skipped rows included, with their reason (`BULK_SKIP_REASONS`), so
+// the upload's record states them. `state` (`BULK_ROW_STATES`): `staged`
+// (applied, waiting for its package), `packaged`, `withdrawn` with its
+// package, or `skipped`; the migration's CHECKs hold the columns each needs.
+// `fields` holds the mapped values; the plate or unit number is stored there
+// in normalised form, and nowhere else (D11). `dedupeDigest` =
+// HMAC-SHA256(the organisation's FuelDedupeKey, the row's repeat key), unique
+// among the organisation's staged and packaged rows of a category (a partial
+// index in the migration). `uploadedBy` repeats the upload's, held by the key.
+model BulkRow {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @map("organisation_id") @db.Uuid
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  importBatchId  String       @map("import_batch_id") @db.Uuid
+  category       String
+  uploadedBy     String       @map("uploaded_by") @db.Uuid
+  importBatch    ImportBatch  @relation(fields: [importBatchId, organisationId, category, uploadedBy], references: [id, organisationId, category, uploadedBy], onDelete: Restrict, onUpdate: Restrict, map: "bulk_rows_import_batch_fkey")
+  // The file's row number (1-based, the sheet's own).
+  rowNumber      Int          @map("row_number")
+  subsidiaryId   String?      @map("subsidiary_id") @db.Uuid
+  subsidiary     Subsidiary?  @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  locationId     String?      @map("location_id") @db.Uuid
+  location       Location?    @relation(fields: [locationId, subsidiaryId], references: [id, subsidiaryId], onDelete: Restrict, onUpdate: Restrict)
+  state          String
+  skipReason     String?      @map("skip_reason")
+  // `BULK_PERIOD_KINDS`: a month of a year, or a year (`month` null).
+  periodKind     String?      @map("period_kind")
+  year           Int?
+  month          Int?
+  // Unconstrained `numeric`: the precision the file gives, kept.
+  quantity       Decimal?     @db.Decimal
+  fields         Json
+  dedupeDigest   String?      @map("dedupe_digest") @db.Char(64)
+  fuelBatchId    String?      @map("fuel_batch_id") @db.Uuid
+  // A packaged row's package is of its upload, company and category.
+  fuelBatch      FuelBatch?   @relation(fields: [fuelBatchId, importBatchId, subsidiaryId, category], references: [id, importBatchId, subsidiaryId, category], onDelete: Restrict, onUpdate: Restrict, map: "bulk_rows_fuel_batch_fkey")
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([importBatchId, rowNumber])
+  @@index([importBatchId, state])
+  @@index([fuelBatchId])
+  @@index([subsidiaryId, state])
+  @@index([locationId])
+  @@map("bulk_rows")
+}
+
+// phase3 D9, D10: an organisation's saved answer for a category's upload, one
+// per kind, field and folded key (`BULK_MAPPING_KINDS`): `column_set` — the
+// column map (`value`, an object) of a header sequence (key: its sha256 hex);
+// `entity` — a name's entity (`subsidiaryId`, `locationId`; composite keys
+// keep both in the organisation) or "out_of_scope" (`value`); `value` — a
+// field's (`fieldKey`) answer, a string; `usage` — a unit number's usage.
+// Saved on send by the uploader (`savedBy`); corrected (`updatedBy`,
+// `updatedAt`, set together, never by Prisma) or deleted on the saved mappings
+// screen, one audit row each. The key is unique NULLS NOT DISTINCT in the
+// migration (`fieldKey` is null but for `value`). A deleted company or
+// location takes its answers with it.
+model BulkMapping {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @map("organisation_id") @db.Uuid
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  category       String
+  kind           String
+  fieldKey       String?      @map("field_key")
+  foldedKey      String       @map("folded_key")
+  value          Json?
+  subsidiaryId   String?      @map("subsidiary_id") @db.Uuid
+  subsidiary     Subsidiary?  @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: Restrict)
+  locationId     String?      @map("location_id") @db.Uuid
+  location       Location?    @relation(fields: [locationId, subsidiaryId], references: [id, subsidiaryId], onDelete: Cascade, onUpdate: Restrict)
+  // Who saved it and who last corrected it; no FK, like `createdBy`.
+  savedBy        String       @map("saved_by") @db.Uuid
+  savedAt        DateTime     @default(now()) @map("saved_at") @db.Timestamptz(6)
+  updatedBy      String?      @map("updated_by") @db.Uuid
+  updatedAt      DateTime?    @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([organisationId, category, kind, fieldKey, foldedKey], map: "bulk_mappings_choice_key")
+  @@index([subsidiaryId])
+  @@index([locationId])
+  @@map("bulk_mappings")
+}
+
+/// phase3 (design D5, task 4.3): the email owed to a person whose existing
+/// account was given a company role ("you were added to <company> as <role>"),
+/// and its outcome. Written in the role's transaction; the send follows.
+/// RLS on with no policy: no direct client reads it.
+model MembershipNotice {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organisationId String    @map("organisation_id") @db.Uuid
+  profileId      String    @map("profile_id") @db.Uuid
+  profile        Profile   @relation(fields: [profileId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  subsidiaryIds  String[]  @map("subsidiary_ids") @db.Uuid
+  role           UserRole
+  /// `pending` · `sent` · `failed` (a CHECK).
+  status         String    @default("pending")
+  lastErrorCode  String?   @map("last_error_code")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  sentAt         DateTime? @map("sent_at")
+
+  @@index([profileId])
+  @@map("membership_notices")
 }

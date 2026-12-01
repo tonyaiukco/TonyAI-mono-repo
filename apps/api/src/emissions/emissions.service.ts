@@ -1,3 +1,4 @@
+import { viewedSubsidiaryIds } from '../common/page-filters';
 import { QueryTooBroadError } from '../common/api-error';
 import { readRuntimeConfig } from '../common/runtime-config';
 import { Injectable } from '@nestjs/common';
@@ -583,16 +584,18 @@ export class EmissionsService {
     query: EmissionsSummaryQueryDto,
     recordLimit: number = this.analyticsBudget(query.year),
   ): Promise<EmissionsSummary> {
+    // A company screen: the company a masterkey or an auditor selected (phase3 design D3).
+    const viewed = viewedSubsidiaryIds(user);
     // Tenant scope: intersect any requested subsidiaryId with the accessible set.
     let subsidiaryFilter: Prisma.StringFilter | string;
     if (query.subsidiaryId) {
-      if (!user.accessibleSubsidiaryIds.includes(query.subsidiaryId)) {
+      if (!viewed.includes(query.subsidiaryId)) {
         return emptySummary(); // requested a subsidiary the caller cannot see
       }
       subsidiaryFilter = query.subsidiaryId;
     } else {
-      if (user.accessibleSubsidiaryIds.length === 0) return emptySummary();
-      subsidiaryFilter = { in: user.accessibleSubsidiaryIds };
+      if (viewed.length === 0) return emptySummary();
+      subsidiaryFilter = { in: viewed };
     }
 
     const [rows, subs] = await Promise.all([
@@ -613,7 +616,7 @@ export class EmissionsService {
         },
       }),
       this.prisma.subsidiary.findMany({
-        where: { id: { in: user.accessibleSubsidiaryIds } },
+        where: { id: { in: viewed } },
         select: { id: true, tradingName: true, legalName: true },
       }),
     ]);
@@ -637,8 +640,10 @@ export class EmissionsService {
    * (D4, RD13). A sector group has no own figure; an associate neither figure.
    */
   async rollUp(user: RequestUser, query: RollUpQueryDto): Promise<RollUpResponse> {
+    // A company screen: the company a masterkey or an auditor selected (phase3 design D3).
+    const viewed = viewedSubsidiaryIds(user);
     const reportingYear = query.reportingYear;
-    if (user.accessibleSubsidiaryIds.length === 0) return { reportingYear, rows: [] };
+    if (viewed.length === 0) return { reportingYear, rows: [] };
     const recordLimit = this.analyticsBudget(reportingYear);
     // The tree, its records and the releases' standing read in ONE snapshot
     // (REPEATABLE READ, read only): a company moved between two separate reads
@@ -654,7 +659,7 @@ export class EmissionsService {
           // since — it is neither shown nor counted (owner's fifth review of
           // WP7, P2).
           tx.subsidiary.findMany({
-            where: { id: { in: user.accessibleSubsidiaryIds }, organisationId: user.organisationId ?? undefined },
+            where: { id: { in: viewed }, organisationId: user.organisationId ?? undefined },
             select: { id: true, parentId: true, nodeType: true, control: true },
             orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
           }),
@@ -662,7 +667,7 @@ export class EmissionsService {
             take: recordLimit + 1,
             select: SUMMARY_RECORD_SELECT,
             where: {
-              subsidiaryId: { in: user.accessibleSubsidiaryIds },
+              subsidiaryId: { in: viewed },
               subsidiary: { organisationId: user.organisationId ?? undefined },
               AND: [recordScopeWhere(user)],
               reportingYear,
@@ -690,7 +695,7 @@ export class EmissionsService {
       const uncalculatedRecordCount = summary.uncalculatedRecordCount - summary.scope3Records.uncalculatedRecordCount;
       own.set(subsidiaryId, { scope1, scope2, total, nonAuthoritativeRecordCount, uncalculatedRecordCount });
     }
-    const readable = new Set(user.accessibleSubsidiaryIds);
+    const readable = new Set(viewed);
     const shaped = nodes.map((n) => ({
       id: n.id,
       parentId: n.parentId !== null && readable.has(n.parentId) ? n.parentId : null,
@@ -727,24 +732,26 @@ export class EmissionsService {
     user: RequestUser,
     query: TrackingMatrixQueryDto & Pick<ReportingContext, 'scope' | 'category'>,
   ): Promise<TrackingMatrixDTO> {
+    // A company screen: the company a masterkey or an auditor selected (phase3 design D3).
+    const viewed = viewedSubsidiaryIds(user);
     const empty: TrackingMatrixDTO = {
       reportingYear: query.year ?? null,
       rows: [],
       totals: { complete: 0, incomplete: 0, missing: 0 },
     };
-    if (user.accessibleSubsidiaryIds.length === 0) return empty;
+    if (viewed.length === 0) return empty;
 
     // A requested subsidiary outside the accessible set returns the empty
     // matrix, never a 403 — the same "never leak existence" rule the rest of the
     // tenant surface follows.
     let subsidiaryFilter: Prisma.StringFilter | string;
     if (query.subsidiaryId) {
-      if (!user.accessibleSubsidiaryIds.includes(query.subsidiaryId)) {
+      if (!viewed.includes(query.subsidiaryId)) {
         return empty;
       }
       subsidiaryFilter = query.subsidiaryId;
     } else {
-      subsidiaryFilter = { in: user.accessibleSubsidiaryIds };
+      subsidiaryFilter = { in: viewed };
     }
 
     // End of the requested reporting year, in UTC. Used to keep the location

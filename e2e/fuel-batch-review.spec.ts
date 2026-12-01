@@ -1,47 +1,76 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { basename } from 'node:path';
-import enFuel from '../apps/web/messages/en/fuelFiles.json';
+import enFuel from '../apps/web/messages/en/fuel.json';
 import enTrail from '../apps/web/messages/en/recordTrail.json';
 import {
   API_BASE,
   APPROVER_EMAIL,
+  CENTRAL_REPORTER_MEMBERSHIP,
   ENTRY_EMAIL,
   EVIDENCE_FIXTURE,
-  FUEL_FIXTURES,
   SUB,
   bearer,
   cleanupFuelData,
   cleanupFuelFactorFixture,
+  createBulkUploadDraft,
+  csvFile,
   getAccessToken,
-  getFuelBatch,
-  listFuelBatches,
   login,
   seedFuelFactorFixture,
-  recordFuelUpload,
+  sendBulkUploadAndForm,
 } from './helpers';
 
 /**
- * inc28-fuel-bulk task 10.2: a central reporter's fuel batch through review.
+ * phase3 task 10.4 (fuel-batch-review): a central reporter's package through
+ * the review queue's package card and the package sheet.
  *
- * `entry@` is a standard user whose main company is TonyAI Energy and who holds
- * a central reporter grant for TonyAI Logistics; the seed maps Petrol Ofisi
- * account `PO-0001` to Logistics, so its uploaded rows form Logistics' batches,
- * authored by the central reporter and decided by Logistics' active
- * super_admin (`approver@`). The batch walks submit → open (review) → return →
- * a changed usage → resubmit → approve, and after each step the company's
- * counted 2025 total (`/emissions/summary`, the dashboard's figures) is stated
- * exactly: +X, −X, +X′ (X′ = the batch's figure after its usage changed), ±0.
+ * `entry@` holds a central reporter grant for TonyAI Logistics; under that
+ * membership it sends a bulk upload of two diesel rows of March 2025 for
+ * Logistics (one package, one on-road diesel record of 1,168 L), decided by
+ * Logistics' super_admin (`approver@`, acting under its Logistics membership).
+ * The package walks submit → open (review) → return → a further evidence file →
+ * resubmit → approve, and after each step the company's counted 2025 total
+ * (`/emissions/summary`) is stated exactly: +X, −X, +X, ±0.
  *
- * Arranged through the API (upload, file, submit), acted on in the review
- * queue. Lane: Logistics, March 2025 (the fixture's rows); everything the spec
- * makes is removed in `afterAll`.
+ * The card states the entity, the period, the rows, litres per fuel, tCO₂e,
+ * the evidence, the uploader, the central reporter mark and the upload's
+ * skipped rows, and shows no evidence-reading mark; the sheet's row table
+ * filters by fuel and plate and states the total of the rows shown.
+ *
+ * Arranged through the API (upload, evidence, submit), acted on in the review
+ * queue. Lane: Logistics, March 2025; everything the spec makes is removed in
+ * `afterAll` (`cleanupFuelData` takes recorded bulk uploads too).
  */
 test.describe.configure({ mode: 'serial' });
 
-const INVOICE = 'OZK0000000000002'; // PO-0001's period-shift row: one diesel record, 1,168 L.
 const LITRES = 1168;
-const REASON = 'E2E: the generator fuel was declared as on-road';
+const PLATE = '34 ABC 123';
+const REASON = 'E2E: the March statement is missing';
+/** Two diesel rows for Logistics, March 2025, one road plate; a third row with no quantity is skipped. */
+const CSV = csvFile('e2e-fuel-package.csv', [
+  ['Company', 'Plate', 'Product', 'Litres', 'Date'],
+  ['TonyAI Logistics', PLATE, 'Diesel', '600.5', '2025-03-10'],
+  ['TonyAI Logistics', PLATE, 'Diesel', '567.5', '2025-03-20'],
+  ['TonyAI Logistics', PLATE, 'Diesel', '', '2025-03-21'],
+]);
+const COLUMNS = { entity: 1, plate: 2, fuel: 3, quantity: 4, period: 5 };
+
+/** A request under one membership (phase3 design D3): a company id, or the central reporter membership. */
+const as = (token: string, membership: string) => bearer(token, membership);
+
+interface PackageRead {
+  id: string;
+  status: string;
+  approver: string | null;
+  submittedAt: string | null;
+  submissionCount: number;
+  rowCount: number;
+  litres: string;
+  tCo2e: number | null;
+  package: { entityName: string; enteredByCentralReporter: boolean; uploader: { name: string | null } } | null;
+  records?: Array<{ id: string; activityType: string; status: string; litres: string }>;
+  evidence?: Array<{ id: string; fileName: string }>;
+}
 
 test.beforeAll(async ({ request }) => {
   await cleanupFuelData(request);
@@ -52,41 +81,85 @@ test.afterAll(async ({ request }) => {
   await cleanupFuelFactorFixture();
 });
 
+async function readPackage(request: APIRequestContext, headers: Record<string, string>, id: string): Promise<PackageRead> {
+  const res = await request.get(`${API_BASE}/fuel-batches/${id}`, { headers });
+  expect(res.status(), await res.text()).toBe(200);
+  return res.json();
+}
+
 /** Logistics' counted 2025 total, as the dashboard reads it (submitted, in review, approved and locked records). */
-async function counted(request: APIRequestContext, token: string): Promise<number> {
-  const res = await request.get(`${API_BASE}/emissions/summary?year=2025&subsidiaryId=${SUB.logistics}`, { headers: bearer(token) });
+async function counted(request: APIRequestContext, headers: Record<string, string>): Promise<number> {
+  const res = await request.get(`${API_BASE}/emissions/summary?year=2025&subsidiaryId=${SUB.logistics}`, { headers });
   expect(res.status()).toBe(200);
   return ((await res.json()) as { totals: { total: number } }).totals.total;
 }
 
-/** Preview, apply (naming the previewed digest) and form batches, as the Upload tab does. */
-async function uploadAsCentralReporter(request: APIRequestContext, token: string): Promise<void> {
-  const file = { name: basename(FUEL_FIXTURES.petrolOfisi), mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: readFileSync(FUEL_FIXTURES.petrolOfisi) };
-  const preview = await request.post(`${API_BASE}/fuel-files/preview`, { headers: bearer(token), multipart: { file, source: 'petrol_ofisi', usage: 'on_road' } });
-  expect(preview.status()).toBe(200);
-  const { fileSha256 } = (await preview.json()) as { fileSha256: string };
-  const applied = await request.post(`${API_BASE}/fuel-files`, {
-    headers: bearer(token),
-    multipart: { file, source: 'petrol_ofisi', usage: 'on_road', fileSha256 },
-  });
-  expect(applied.status()).toBe(201);
-  const { id } = (await applied.json()) as { id: string };
-  recordFuelUpload(id);
-  for (let step = 0; step < 10; step += 1) {
-    const formed = await request.post(`${API_BASE}/fuel-files/${id}/form-batches`, { headers: bearer(token), data: {} });
-    expect(formed.status()).toBe(200);
-    if (((await formed.json()) as { processableRows: number }).processableRows === 0) return;
-  }
-  throw new Error('forming did not finish in ten steps');
-}
-
-/** The review queue's Records count, under the page's own filters (the batch's records left out). */
-async function pendingRecords(request: APIRequestContext, token: string, inBatch: boolean | null): Promise<number> {
+/** The review queue's Records count, under the page's own filters (a package's records left out). */
+async function pendingRecords(request: APIRequestContext, headers: Record<string, string>, inBatch: boolean | null): Promise<number> {
   const query = new URLSearchParams({ status: 'submitted,under_review', awaitingMyDecision: 'true' });
   if (inBatch !== null) query.set('inBatch', String(inBatch));
-  const res = await request.get(`${API_BASE}/activity-records/metadata?${query}`, { headers: bearer(token) });
+  const res = await request.get(`${API_BASE}/activity-records/metadata?${query}`, { headers });
   expect(res.status()).toBe(200);
   return ((await res.json()) as { total: number }).total;
+}
+
+/**
+ * Attach a PDF to the package. A further file must differ in its bytes: the
+ * same PDF attached to a package twice is one file (inc29-evidence-assistant,
+ * `storeFile`), so `revision` appends a comment line after the fixture.
+ */
+async function attachEvidence(
+  request: APIRequestContext,
+  headers: Record<string, string>,
+  packageId: string,
+  name: string,
+  revision?: string,
+): Promise<void> {
+  const fixture = readFileSync(EVIDENCE_FIXTURE);
+  const buffer = revision === undefined ? fixture : Buffer.concat([fixture, Buffer.from(`\n% ${revision}\n`)]);
+  const res = await request.post(`${API_BASE}/evidence`, {
+    headers,
+    multipart: { file: { name, mimeType: 'application/pdf', buffer }, fuelBatchId: packageId },
+  });
+  expect(res.status(), await res.text()).toBe(201);
+}
+
+/**
+ * The bulk upload as the screen sends it (phase3 D9): the file once, the
+ * columns, the values (every value still unknown answered: the entity
+ * Logistics, the fuel diesel, the usage on-road), the preview, the send, and
+ * formation until the package exists. Returns the package's id.
+ */
+async function uploadAsCentralReporter(request: APIRequestContext, headers: Record<string, string>): Promise<string> {
+  const { id } = await createBulkUploadDraft(request, headers, CSV);
+
+  const valuesRes = await request.post(`${API_BASE}/bulk-uploads/${id}/values`, { headers, data: { columns: COLUMNS } });
+  expect(valuesRes.status(), await valuesRes.text()).toBe(200);
+  const values = (await valuesRes.json()) as {
+    entityValues: Array<{ key: string; mark: string }>;
+    fuelValues: Array<{ key: string; mark: string }>;
+    usageValues: Array<{ key: string; mark: string }>;
+  };
+  const answers = {
+    entities: values.entityValues.filter((v) => v.mark === 'unknown').map((v) => ({ key: v.key, answer: 'entity', entityKey: SUB.logistics })),
+    fuels: values.fuelValues.filter((v) => v.mark === 'unknown').map((v) => ({ key: v.key, answer: 'diesel' })),
+    usages: values.usageValues.filter((v) => v.mark === 'unknown').map((v) => ({ key: v.key, usage: 'on_road' })),
+  };
+
+  const previewRes = await request.post(`${API_BASE}/bulk-uploads/${id}/preview`, { headers, data: { columns: COLUMNS, answers } });
+  expect(previewRes.status(), await previewRes.text()).toBe(200);
+  const preview = (await previewRes.json()) as { rowsToSend: number; rowsSkipped: number; totalToSend: string; packages: unknown[] };
+  expect(preview).toMatchObject({ rowsToSend: 2, rowsSkipped: 1, packages: [expect.objectContaining({ subsidiaryId: SUB.logistics })] });
+  expect(Number(preview.totalToSend)).toBeCloseTo(LITRES, 6);
+
+  const packages = await sendBulkUploadAndForm(request, headers, id, { columns: COLUMNS, answers });
+  expect(packages).toHaveLength(1);
+  return packages[0]!.fuelBatchId;
+}
+
+/** Sign in and, for a person of several memberships, choose one on the company picker (phase3 design D4). */
+async function signInTo(page: Page, email: string, membership: string): Promise<void> {
+  await login(page, email, { membership });
 }
 
 async function openQueue(page: Page): Promise<void> {
@@ -94,135 +167,142 @@ async function openQueue(page: Page): Promise<void> {
   await expect(page.getByTestId('review-tab-batches')).not.toContainText('—');
 }
 
-test('a central reporter\'s batch awaits the owning company\'s super_admin, and the counted total follows its steps', async ({ page, request }) => {
+test("a central reporter's package awaits the owning company's super_admin, and the counted total follows its steps", async ({ page, request }) => {
   test.setTimeout(180_000);
-  const author = await getAccessToken(request, ENTRY_EMAIL);
-  const approver = await getAccessToken(request, APPROVER_EMAIL);
+  const author = as(await getAccessToken(request, ENTRY_EMAIL), CENTRAL_REPORTER_MEMBERSHIP);
+  const approver = as(await getAccessToken(request, APPROVER_EMAIL), SUB.logistics);
 
-  // ── Arrange: the central reporter uploads the file; its batches are Logistics'.
-  await uploadAsCentralReporter(request, author);
-  const formed = await listFuelBatches(request, author);
-  expect(formed.every((b) => b.subsidiaryId === SUB.logistics && b.status === 'draft')).toBe(true);
-  const batch = formed.find((b) => b.invoiceRef === INVOICE)!;
-  expect(batch).toBeDefined();
-  expect(Number(batch.litres)).toBeCloseTo(LITRES, 6);
-  const attached = await request.post(`${API_BASE}/evidence`, {
-    headers: bearer(author),
-    multipart: {
-      file: { name: 'sample-invoice.pdf', mimeType: 'application/pdf', buffer: readFileSync(EVIDENCE_FIXTURE) },
-      fuelBatchId: batch.id,
-    },
-  });
-  expect(attached.status()).toBe(201);
-
-  const drafted = await getFuelBatch(request, author, batch.id);
+  // ── Arrange: the central reporter sends the upload; its one package is Logistics'.
+  const packageId = await uploadAsCentralReporter(request, author);
+  const drafted = await readPackage(request, author, packageId);
+  expect(drafted).toMatchObject({ status: 'draft', rowCount: 2 });
+  expect(drafted.package).toMatchObject({ entityName: 'TonyAI Logistics', enteredByCentralReporter: true });
   expect(drafted.records!.map((r) => r.activityType)).toEqual(['on_road_diesel']);
-  const X = drafted.tCo2e!;
+  expect(Number(drafted.litres)).toBeCloseTo(LITRES, 6);
+  await attachEvidence(request, author, packageId, 'march-statement.pdf');
+  const X = (await readPackage(request, author, packageId)).tCo2e!;
   expect(X).toBeGreaterThan(0);
   const T0 = await counted(request, approver);
   const recordsBefore = await pendingRecords(request, approver, false);
 
   // ── 1. Submit: expected total T0 + X.
   test.info().annotations.push({ type: 'expected', description: `first submission: ${T0} + ${X} = ${T0 + X}` });
-  const submit = await request.post(`${API_BASE}/fuel-batches/${batch.id}/submit`, { headers: bearer(author), data: {} });
-  expect(submit.status()).toBe(200);
-  const submitted = await getFuelBatch(request, approver, batch.id);
+  const submit = await request.post(`${API_BASE}/fuel-batches/${packageId}/submit`, { headers: author, data: {} });
+  expect(submit.status(), await submit.text()).toBe(200);
+  const submitted = await readPackage(request, approver, packageId);
   expect(submitted.status).toBe('submitted');
   // Decided as a central reporter's record of Logistics is: by its super_admin.
   expect(submitted.approver).toBe('super_admin');
   expect(await counted(request, approver)).toBeCloseTo(T0 + X, 6);
-
-  // The queue's two counts: the batch is listed apart from the records, never inside them.
-  const awaiting = await listFuelBatches(request, approver, { awaitingMyDecision: 'true' });
-  expect(awaiting.map((b) => b.id)).toEqual([batch.id]);
+  // The package is listed apart from the records, never inside them.
   expect(await pendingRecords(request, approver, false)).toBe(recordsBefore);
   expect(await pendingRecords(request, approver, null)).toBe(recordsBefore + 1);
 
-  await login(page, APPROVER_EMAIL);
+  await signInTo(page, APPROVER_EMAIL, SUB.logistics);
   await openQueue(page);
   await expect(page.getByTestId('review-tab-records')).toHaveText(enFuel.review.recordsTab.replace('{count}', String(recordsBefore)));
-  await expect(page.getByTestId('review-tab-batches')).toHaveText(enFuel.review.batchesTab.replace('{count}', '1'));
+  await expect(page.getByTestId('review-tab-batches')).toHaveText(enFuel.review.packagesTab.replace('{count}', '1'));
 
-  // ── 2. Opening the batch takes it into review, which closes recall. Total unchanged.
+  // ── 2. The card states what a reviewer needs, without opening the package.
   await page.getByTestId('review-tab-batches').click();
-  const row = page.getByTestId('review-batch-row');
-  await expect(row).toHaveCount(1);
-  await expect(row).toContainText(INVOICE);
-  await expect(row).toContainText('TonyAI Logistics');
-  await expect(row).toContainText(enFuel.batches.approver.super_admin);
-  const started = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/fuel-batches/${batch.id}/review`));
-  await row.click();
+  const card = page.getByTestId('review-package-card');
+  await expect(card).toHaveCount(1);
+  await expect(card.getByTestId('review-package-entity')).toHaveText('TonyAI Logistics');
+  await expect(card.getByTestId('review-package-periods')).toHaveText('Mar 2025');
+  await expect(card.getByTestId('review-package-rows')).toHaveText('2 rows');
+  await expect(card.getByTestId('review-package-totals')).toHaveText(`${enFuel.fuels.diesel}: 1,168 L`);
+  await expect(card.getByTestId('review-package-tco2e')).toContainText('tCO₂e');
+  await expect(card.getByTestId('review-package-uploader')).not.toHaveText('—');
+  await expect(card.getByTestId('review-package-central-reporter')).toHaveText(enFuel.card.centralReporter);
+  await expect(card.getByTestId('review-package-upload')).toContainText(`${enFuel.card.skipped}: 1 row`);
+  const files = card.getByTestId('package-evidence-file');
+  await expect(files).toHaveCount(1);
+  await expect(files).toContainText('march-statement.pdf');
+  await expect(files.getByRole('button', { name: enFuel.card.openFile.replace('{name}', 'march-statement.pdf') })).toBeVisible();
+  await expect(files.getByRole('button', { name: enFuel.card.downloadFile.replace('{name}', 'march-statement.pdf') })).toBeVisible();
+  await expect(card).toContainText(enFuel.card.approver.super_admin);
+  // No evidence-reading mark on the card.
+  await expect(page.getByTestId('evidence-assistant')).toHaveCount(0);
+
+  // ── 3. Opening the package takes it into review, which closes recall. Total unchanged.
+  const started = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/fuel-batches/${packageId}/review`));
+  await card.getByTestId('review-package-open').click();
   expect((await started).status()).toBe(200);
   const sheet = page.getByRole('dialog');
-  await expect(sheet.getByRole('heading').first()).toContainText(enFuel.batchStatus.under_review);
-  const recall = await request.post(`${API_BASE}/fuel-batches/${batch.id}/recall`, { headers: bearer(author) });
+  await expect(sheet.getByRole('heading').first()).toContainText(enFuel.status.under_review);
+  const recall = await request.post(`${API_BASE}/fuel-batches/${packageId}/recall`, { headers: author });
   expect(recall.status()).toBe(409);
   expect(((await recall.json()) as { code: string }).code).toBe('record_changed');
-  expect((await getFuelBatch(request, approver, batch.id)).status).toBe('under_review');
   expect(await counted(request, approver)).toBeCloseTo(T0 + X, 6);
 
-  // A record of the batch is never decided on its own.
+  // The sheet's evidence is a file to open or download, with no reading mark.
+  await expect(sheet.getByTestId('package-sheet-evidence').getByTestId('package-evidence-file')).toContainText('march-statement.pdf');
+  await expect(sheet.getByTestId('evidence-assistant')).toHaveCount(0);
+
+  // The row table: both rows with their plate, the total of the rows shown, filtered by fuel and by plate.
+  const table = sheet.getByTestId('package-rows');
+  await expect(table.getByTestId('package-row')).toHaveCount(2);
+  await expect(table.getByTestId('package-row-plate').first()).toContainText('34');
+  await expect(table.getByTestId('package-rows-total')).toHaveText('2 rows · total 1,168 L');
+  await table.getByRole('combobox', { name: enFuel.sheet.filterFuel }).click();
+  await page.getByRole('option', { name: enFuel.fuels.diesel, exact: true }).click();
+  await expect(table.getByTestId('package-rows-total')).toHaveText('2 rows · total 1,168 L');
+  await table.getByLabel(enFuel.sheet.filterPlate).fill('ZZZ');
+  await expect(table.getByTestId('package-rows-empty')).toHaveText(enFuel.sheet.noRows);
+  await expect(table.getByTestId('package-rows-total')).toHaveText('0 rows · total 0 L');
+  await table.getByRole('button', { name: enFuel.sheet.clearFilters }).click();
+  await expect(table.getByTestId('package-row')).toHaveCount(2);
+
+  // A record of the package is never decided on its own.
   const record = submitted.records![0];
   const single = await request.post(`${API_BASE}/activity-records/${record.id}/approve`, {
-    headers: bearer(approver),
-    data: { seenSubmittedAt: (await getFuelBatch(request, approver, batch.id)).submittedAt },
+    headers: approver,
+    data: { seenSubmittedAt: (await readPackage(request, approver, packageId)).submittedAt },
   });
   expect(single.status()).toBe(409);
   expect(((await single.json()) as { code: string }).code).toBe('record_in_batch');
-  expect((await getFuelBatch(request, approver, batch.id)).records![0].status).toBe('under_review');
 
-  // ── 3. Return, with a reason: expected total T0 + X − X = T0.
+  // ── 4. Return, with a reason: expected total T0 + X − X = T0.
   test.info().annotations.push({ type: 'expected', description: `return: ${T0 + X} − ${X} = ${T0}` });
-  await sheet.getByLabel(enFuel.batches.returnReason).fill(REASON);
-  await sheet.getByRole('button', { name: enFuel.batches.return, exact: true }).click();
-  await expect(page.getByText(enFuel.batches.returned)).toBeVisible();
-  const returned = await getFuelBatch(request, author, batch.id);
-  expect(returned.status).toBe('rejected');
+  await sheet.getByLabel(enFuel.sheet.returnReason).fill(REASON);
+  await sheet.getByRole('button', { name: enFuel.sheet.return, exact: true }).click();
+  await expect(page.getByText(enFuel.sheet.returned)).toBeVisible();
+  expect((await readPackage(request, author, packageId)).status).toBe('rejected');
   expect(await counted(request, approver)).toBeCloseTo(T0, 6);
 
-  // ── 4. The author changes the usage (on-road → off-road) and submits again:
-  // the record is rebuilt as off-road diesel of the same litres, keeps the file,
-  // and the total rises by the batch's new figure X′.
-  const declared = await request.patch(`${API_BASE}/fuel-batches/${batch.id}/declarations`, { headers: bearer(author), data: { usage: 'off_road' } });
-  expect(declared.status()).toBe(200);
-  const rebuilt = await getFuelBatch(request, author, batch.id);
-  expect(rebuilt.usage).toBe('off_road');
-  expect(rebuilt.records!.map((r) => [r.activityType, Number(r.litres)])).toEqual([['off_road_diesel', LITRES]]);
-  expect(rebuilt.evidence).toHaveLength(1);
-  const X2 = rebuilt.tCo2e!;
-  expect(X2).toBeGreaterThan(0);
-  expect(await counted(request, approver)).toBeCloseTo(T0, 6);
-  test.info().annotations.push({ type: 'expected', description: `resubmission: ${T0} + ${X2} = ${T0 + X2}` });
-  const again = await request.post(`${API_BASE}/fuel-batches/${batch.id}/submit`, { headers: bearer(author), data: {} });
-  expect(again.status()).toBe(200);
-  const resubmitted = await getFuelBatch(request, approver, batch.id);
+  // ── 5. The uploader adds a further file and sends the package again (fuel-batch-review
+  // "A returned package"): the same figures, two files, pending again.
+  await attachEvidence(request, author, packageId, 'march-statement-signed.pdf', 'signed copy');
+  const again = await request.post(`${API_BASE}/fuel-batches/${packageId}/submit`, { headers: author, data: {} });
+  expect(again.status(), await again.text()).toBe(200);
+  const resubmitted = await readPackage(request, approver, packageId);
   expect(resubmitted).toMatchObject({ status: 'submitted', submissionCount: 2 });
-  expect(await counted(request, approver)).toBeCloseTo(T0 + X2, 6);
+  expect(resubmitted.evidence).toHaveLength(2);
+  expect(await counted(request, approver)).toBeCloseTo(T0 + X, 6);
 
   // The queue marks it revised.
   await openQueue(page);
-  await expect(page.getByTestId('review-tab-batches')).toHaveText(enFuel.review.batchesTab.replace('{count}', '1'));
+  await expect(page.getByTestId('review-tab-batches')).toHaveText(enFuel.review.packagesTab.replace('{count}', '1'));
   await page.getByTestId('review-tab-batches').click();
-  await expect(row).toContainText(enFuel.batches.revised);
-  await expect(row).toContainText(enFuel.usages.off_road);
+  await expect(card).toContainText(enFuel.card.revised);
+  await expect(card.getByTestId('package-evidence-file')).toHaveCount(2);
 
-  // ── 5. Approve: expected total unchanged at T0 + X′.
-  test.info().annotations.push({ type: 'expected', description: `approval: ${T0 + X2} (no change)` });
+  // ── 6. Approve: expected total unchanged at T0 + X.
+  test.info().annotations.push({ type: 'expected', description: `approval: ${T0 + X} (no change)` });
   // The opening's take into review is held, so the decider asks for the
-  // batch's history before it lands (second review of the branch, P2).
-  const reviewRoute = `**/fuel-batches/${batch.id}/review`;
+  // package's history before it lands.
+  const reviewRoute = `**/fuel-batches/${packageId}/review`;
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   await page.route(reviewRoute, async (route) => {
     await held;
     await route.continue();
   });
-  const reopened = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/fuel-batches/${batch.id}/review`));
-  await row.click();
-  await expect(sheet.getByRole('heading').first()).toContainText(enFuel.batchStatus.submitted);
+  const reopened = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/fuel-batches/${packageId}/review`));
+  await card.getByTestId('review-package-open').click();
+  await expect(sheet.getByRole('heading').first()).toContainText(enFuel.status.submitted);
 
-  // The decider reads the batch's history (INC-2.6 §1.2): every step, the
-  // return's reason and the usage change before → after, then closes it.
+  // The decider reads the package's history (INC-2.6 §1.2): every step and the return's reason.
   await page.getByTestId('batch-sheet-history').click();
   const history = page.getByTestId('fuel-batch-trail');
   await expect(history.getByRole('heading')).toHaveText(enTrail.batchTitle);
@@ -239,23 +319,20 @@ test('a central reporter\'s batch awaits the owning company\'s super_admin, and 
     'submitted',
     'review_started',
     'returned',
-    'edited',
+    'evidence_attached',
     'resubmitted',
     'review_started',
   ]);
   await expect(events.nth(4)).toContainText(REASON);
-  const usage = events.nth(5).locator('[data-testid="record-trail-change"][data-field="usage"]');
-  await expect(usage).toContainText(enFuel.usages.on_road);
-  await expect(usage).toContainText(enFuel.usages.off_road);
   await page.keyboard.press('Escape');
   await expect(history).toBeHidden();
-  await expect(sheet.getByRole('heading').first()).toContainText(enFuel.batchStatus.under_review);
+  await expect(sheet.getByRole('heading').first()).toContainText(enFuel.status.under_review);
 
-  await sheet.getByRole('button', { name: enFuel.batches.approve, exact: true }).click();
-  await expect(page.getByText(enFuel.batches.approved)).toBeVisible();
-  const approved = await getFuelBatch(request, approver, batch.id);
+  await sheet.getByRole('button', { name: enFuel.sheet.approve, exact: true }).click();
+  await expect(page.getByText(enFuel.sheet.approved)).toBeVisible();
+  const approved = await readPackage(request, approver, packageId);
   expect(approved.status).toBe('approved');
   expect(approved.records!.every((r) => r.status === 'approved')).toBe(true);
-  expect(await counted(request, approver)).toBeCloseTo(T0 + X2, 6);
-  await expect(page.getByTestId('review-tab-batches')).toHaveText(enFuel.review.batchesTab.replace('{count}', '0'));
+  expect(await counted(request, approver)).toBeCloseTo(T0 + X, 6);
+  await expect(page.getByTestId('review-tab-batches')).toHaveText(enFuel.review.packagesTab.replace('{count}', '0'));
 });

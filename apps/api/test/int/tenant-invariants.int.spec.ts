@@ -62,6 +62,10 @@ async function failure(client: PrismaService, fn: (tx: Prisma.TransactionClient)
 const DROP_GRANT_KEYS = [
   'ALTER TABLE user_subsidiary_access DROP CONSTRAINT user_subsidiary_access_user_id_organisation_id_fkey',
   'ALTER TABLE user_subsidiary_access DROP CONSTRAINT user_subsidiary_access_subsidiary_id_organisation_id_fkey',
+  // TA030 (phase3): an organisation-wide role holds no company row. The
+  // malformed grant is planted past it too, so a masterkey's or an auditor's
+  // stray row is still proved harmless.
+  'ALTER TABLE user_subsidiary_access DISABLE TRIGGER user_subsidiary_access_role_holder',
 ];
 
 /**
@@ -78,8 +82,10 @@ async function plantCrossTenantGrant(
   for (const sql of DROP_GRANT_KEYS) await tx.$executeRawUnsafe(sql);
   const organisationId = label === 'profile' ? a.organisationId : b.organisationId;
   await tx.$executeRaw`
-    INSERT INTO user_subsidiary_access (user_id, subsidiary_id, organisation_id)
-    VALUES (${userId}::uuid, ${b.subsidiaryId}::uuid, ${organisationId}::uuid)`;
+    INSERT INTO user_subsidiary_access (user_id, subsidiary_id, organisation_id, role)
+    VALUES (${userId}::uuid, ${b.subsidiaryId}::uuid, ${organisationId}::uuid,
+            CASE WHEN (SELECT role::text FROM profiles WHERE id = ${userId}::uuid) = 'super_admin'
+                 THEN 'super_admin' ELSE 'standard_user' END::"UserRole")`;
 }
 
 describe('the database refuses a grant across organisations', () => {
@@ -90,7 +96,7 @@ describe('the database refuses a grant across organisations', () => {
     for (const client of [owner, runtime]) {
       const error = await failure(client, (tx) =>
         tx.userSubsidiaryAccess.create({
-          data: { userId: a.users.standardUser.id, subsidiaryId: b.subsidiaryId, organisationId: org() },
+          data: { userId: a.users.standardUser.id, subsidiaryId: b.subsidiaryId, organisationId: org(), role: 'standard_user' },
         }),
       );
       expect(error).toMatch(FK_VIOLATION);
@@ -104,7 +110,7 @@ describe('the database refuses a grant across organisations', () => {
     expect(
       await failure(runtime, (tx) =>
         tx.userSubsidiaryAccess.create({
-          data: { userId: a.users.standardUser.id, subsidiaryId: extra.id, organisationId: a.organisationId },
+          data: { userId: a.users.standardUser.id, subsidiaryId: extra.id, organisationId: a.organisationId, role: 'standard_user' },
         }),
       ),
     ).toBeNull();
@@ -116,7 +122,7 @@ describe('the database refuses a grant across organisations', () => {
         data: { id: randomUUID(), email: `int-orphan-${randomUUID().slice(0, 8)}@tonyai.test`, fullName: 'Int orphan' },
       });
       await tx.userSubsidiaryAccess.create({
-        data: { userId: orphan.id, subsidiaryId: a.subsidiaryId, organisationId: a.organisationId },
+        data: { userId: orphan.id, subsidiaryId: a.subsidiaryId, organisationId: a.organisationId, role: 'standard_user' },
       });
     });
     expect(error).toMatch(FK_VIOLATION);
@@ -145,7 +151,7 @@ describe('the database refuses a grant across organisations', () => {
         data: { organisationId: a.organisationId, legalName: 'Int-test granted company', geographyCode: 'UK' },
       });
       await tx.userSubsidiaryAccess.create({
-        data: { userId: a.users.standardUser.id, subsidiaryId: company.id, organisationId: a.organisationId },
+        data: { userId: a.users.standardUser.id, subsidiaryId: company.id, organisationId: a.organisationId, role: 'standard_user' },
       });
       // Placed under the other organisation's root, so only the grant's key refuses it.
       await tx.subsidiary.update({ where: { id: company.id }, data: { organisationId: b.organisationId, parentId: b.subsidiaryId } });
@@ -172,7 +178,7 @@ describe('the database refuses a grant across organisations', () => {
         data: { organisationId: a.organisationId, legalName: 'Int-test granted company', geographyCode: 'UK' },
       });
       await tx.userSubsidiaryAccess.create({
-        data: { userId: a.users.superAdmin.id, subsidiaryId: company.id, organisationId: a.organisationId },
+        data: { userId: a.users.superAdmin.id, subsidiaryId: company.id, organisationId: a.organisationId, role: 'super_admin' },
       });
       await tx.subsidiary.delete({ where: { id: company.id } });
       return tx.userSubsidiaryAccess.count({ where: { subsidiaryId: company.id } });

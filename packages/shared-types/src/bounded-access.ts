@@ -4,6 +4,11 @@ import type {
   ReportingPeriod,
 } from './index';
 
+/** The two review queues (phase3 design D6): the selected company's, and a
+ *  masterkey's organisation-wide masterkey queue. */
+export const REVIEW_QUEUES = ['company', 'masterkey'] as const;
+export type ReviewQueue = (typeof REVIEW_QUEUES)[number];
+
 /** LP4-05 PR A publishes these contracts; PR C activates their routes. */
 export const DEFAULT_PAGE_LIMIT = 50;
 export const MAX_PAGE_LIMIT = 100;
@@ -83,6 +88,10 @@ export interface ActivityRecordPageFilters extends ListActivityRecordsParams {
   /** The review queue's default view (inc26-roles-approval-chain): only the
    *  pending records the caller decides (`recordApprover`). Wire: `true`. */
   awaitingMyDecision?: boolean;
+  /** phase3 (design D6): `company` (the default) lists the selected company's
+   *  records; `masterkey`, offered to a masterkey only, the organisation's
+   *  records routed to the masterkeys whatever company is selected. */
+  queue?: ReviewQueue;
   /** inc28-fuel-bulk D10: `false` leaves fuel batches' records out — the review
    *  queue's Records list and its count, which list batches apart; `true`
    *  keeps only batches' records. Omitted: every record. */

@@ -12,8 +12,6 @@ import {
   PARAMETERS_REQUIRED_INPUTS,
   RECORD_APPROVERS,
   BULK_UPLOAD_ISSUE_CODES,
-  FUEL_INVOICE_REF_MAX_LENGTH,
-  FUEL_ROW_ISSUE_CODES,
   CATEGORIES,
   CATEGORY_ACTIVITY_TYPES,
   BULK_SUBMIT_ISSUE_CODES,
@@ -33,12 +31,8 @@ import {
   INTENSITY_METRIC_META,
   UNNAMED_SITE_ENTITY_LABEL,
   WHOLE_COMPANY_ENTITY_LABEL,
-  FUEL_ACCOUNT_STATES,
   FUEL_BATCH_STATUSES,
   FUEL_MARINE_USAGE,
-  FUEL_PREVIEW_OUTCOMES,
-  FUEL_ROW_STATES,
-  FUEL_SOURCES,
   FUEL_USAGES,
   MANUAL_FUELS,
 } from "@/lib/types";
@@ -118,8 +112,10 @@ describe("the catalogues", () => {
     const SAME_IN_EVERY_LANGUAGE = new Set<string>([
       // A list row of names and an address, with no words of its own.
       'onboarding.superAdmins.row',
-      // Brand names, a fuel spelled alike, and a unit format (inc28-fuel-bulk).
-      ...['sources.shell', 'sources.petrol_ofisi', 'fuels.lpg', 'litres', 'batches.line'].map((key) => `fuelFiles.${key}`),
+      // A fuel spelled alike, a unit format and a count format with no words (inc28-fuel-bulk, phase3 package card).
+      ...['fuels.lpg', 'litres', 'card.uploadCount'].map((key) => `fuel.${key}`),
+      // A fuel spelled alike, a unit format and two formats with no words (phase3 bulk upload).
+      ...['fuels.lpg', 'units.litres', 'recent.packageCount', 'preview.invalidFor'].map((key) => `bulkFlow.${key}`),
       // A fuel spelled alike (inc29-evidence-assistant, the manual record's line).
       'evidenceAssistant.fuels.lpg',
       // "Logo" is the word in both languages (Phase 3, Bug Report v5 item 08).
@@ -314,15 +310,10 @@ describe("the value bound (LP4-04)", () => {
 });
 
 describe("the bulk import's issue labels (LP4-04)", () => {
-  // The template import's codes and a fuel upload's row codes (inc28-fuel-bulk)
-  // share the namespace; the hold reasons reuse the template import's names.
-  const ISSUE_CODES = [...new Set<string>([...BULK_UPLOAD_ISSUE_CODES, ...FUEL_ROW_ISSUE_CODES])];
-  it.each(SUPPORTED_LOCALES)("%s: a fuel reference over the limit names the limit the contract holds", (locale) => {
-    const labels = MESSAGES[locale].errors.bulkUploadIssues as Record<string, string>;
-    expect(labels.fuel_reference_too_long).toContain(String(FUEL_INVOICE_REF_MAX_LENGTH));
-  });
+  // The template import's codes; the provider upload's row codes went with the Fuel files page (phase3 task 10.5).
+  const ISSUE_CODES = [...BULK_UPLOAD_ISSUE_CODES];
 
-  it.each(SUPPORTED_LOCALES)("%s: one non-empty, distinct label per BULK_UPLOAD_ISSUE_CODES and FUEL_ROW_ISSUE_CODES entry, and no stray", (locale) => {
+  it.each(SUPPORTED_LOCALES)("%s: one non-empty, distinct label per BULK_UPLOAD_ISSUE_CODES entry, and no stray", (locale) => {
     const labels = MESSAGES[locale].errors.bulkUploadIssues as Record<string, string>;
     expect(Object.keys(labels).sort()).toEqual([...ISSUE_CODES].sort());
     expect(Object.values(labels).every((v) => v.trim() !== "")).toBe(true);
@@ -330,22 +321,21 @@ describe("the bulk import's issue labels (LP4-04)", () => {
   });
 });
 
-describe("the fuel files vocabularies (inc28-fuel-bulk)", () => {
-  it.each(SUPPORTED_LOCALES)("%s: one word per fuel source, usage, fuel, row state, batch status, preview outcome and account state", (locale) => {
-    const fuel = MESSAGES[locale].fuelFiles;
-    expect(Object.keys(fuel.sources).sort()).toEqual([...FUEL_SOURCES].sort());
+describe("the fuel vocabularies (inc28-fuel-bulk; phase3 fuel-batch-review)", () => {
+  it.each(SUPPORTED_LOCALES)("%s: one word per usage, fuel and package status, and one approver per kind", (locale) => {
+    const fuel = MESSAGES[locale].fuel;
     expect(Object.keys(fuel.usages).sort()).toEqual([...FUEL_USAGES, FUEL_MARINE_USAGE].sort());
     expect(Object.keys(fuel.fuels).sort()).toEqual([...MANUAL_FUELS].sort());
-    expect(Object.keys(fuel.rowStates).sort()).toEqual([...FUEL_ROW_STATES].sort());
-    expect(Object.keys(fuel.batchStatus).sort()).toEqual([...FUEL_BATCH_STATUSES].sort());
-    expect(Object.keys(fuel.previewOutcomes).sort()).toEqual([...FUEL_PREVIEW_OUTCOMES].sort());
-    expect(Object.keys(fuel.accountStates).sort()).toEqual([...FUEL_ACCOUNT_STATES].sort());
+    expect(Object.keys(fuel.status).sort()).toEqual([...FUEL_BATCH_STATUSES].sort());
+    expect(Object.keys(fuel.card.approver).sort()).toEqual(["masterkey", "super_admin"]);
   });
 
-  it("names every fuel row code in both languages, as a bulk upload issue", () => {
+  it("keeps no Fuel files, provider, account, tray or take-over copy (phase3 task 10.5)", () => {
     for (const locale of SUPPORTED_LOCALES) {
-      const issues = MESSAGES[locale].errors.bulkUploadIssues as Record<string, string>;
-      for (const code of FUEL_ROW_ISSUE_CODES) expect(issues[code], `${locale} ${code}`).toBeTruthy();
+      expect(Object.keys(MESSAGES[locale])).not.toContain("fuelFiles");
+      expect(Object.keys(MESSAGES[locale].nav)).not.toContain("fuelFiles");
+      const text = JSON.stringify(MESSAGES[locale].fuel);
+      for (const word of ["Shell", "Petrol Ofisi", "tray", "takeOver", "accounts", "/fuel-files"]) expect(text, `${locale} ${word}`).not.toContain(word);
     }
   });
 });

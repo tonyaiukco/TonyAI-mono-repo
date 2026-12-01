@@ -59,7 +59,7 @@ import {
 import { QueryTooBroadError, ResourceNotFoundError } from '../common/api-error';
 import type { RequestUser } from '../auth/auth.types';
 import { everyCategoryOn } from '../../test/helpers';
-import { CategoryNotGrantedError, recordScopeWhere } from './record-scope';
+import { CategoryEnteredByCentralReporterError, CategoryNotGrantedError, recordScopeWhere } from './record-scope';
 import { awaitingDecisionWhere, NotRecordApproverError } from './record-approver';
 
 import { AuditService } from '../audit/audit.service';
@@ -107,15 +107,21 @@ function defaultPeople(): Map<string, Person> {
 type ProfileQuery = { where?: any; select?: any } | undefined;
 type AccessQuery = { where?: any } | undefined;
 const isActive = (p: Person) => !p.disabledAt && p.invitation !== 'pending';
+/** An organisation-wide role holds no company rows (phase3 design D3). */
+const isOrganisationWide = (role: string) => role === 'masterkey' || role === 'auditor';
+/** The person's company rows: each grant holds the person's company role. */
+const companyRows = (p: Person) => (isOrganisationWide(p.role) ? [] : p.grants ?? []);
 function peopleRows(people: Map<string, Person>, args: ProfileQuery) {
-  // The actor-name lookup: nothing resolves unless a case stubs it.
-  if (!args?.select?.role) return [];
+  // The actor-name lookup: nothing resolves unless a case stubs it. The
+  // approver rule's readers select `role`, or ask for the masterkeys by role.
+  if (!args?.select?.role && !args?.where?.role) return [];
   const where = args.where ?? {};
   return [...people.entries()]
     .filter(([id, p]) =>
       (where.id?.in ? where.id.in.includes(id) : true) &&
       (where.organisationId ? (p.organisationId ?? 'org-1') === where.organisationId : true) &&
       (where.disabledAt === null ? !p.disabledAt : true) &&
+      (typeof where.role === 'string' ? p.role === where.role : true) &&
       (where.role?.in ? where.role.in.includes(p.role) : true))
     .map(([id, p]) => ({ id, role: p.role, disabledAt: p.disabledAt ?? null }));
 }
@@ -126,17 +132,55 @@ function personRow(people: Map<string, Person>, args: ProfileQuery) {
   return {
     role: p.role,
     disabledAt: p.disabledAt ?? null,
-    subsidiaryAccess: (p.grants ?? []).filter((s) => s === only).map((subsidiaryId) => ({ subsidiaryId })),
+    // The decider's company row in the record's company, with its role.
+    subsidiaryAccess: companyRows(p).filter((s) => s === only).map(() => ({ role: p.role })),
   };
 }
-function staffedRows(people: Map<string, Person>, args: AccessQuery) {
-  const ids: string[] = args?.where?.subsidiaryId?.in ?? [];
+/**
+ * The three readers of `user_subsidiary_access` the approver rule runs, told
+ * apart by their filters: the authors' company rows (`userId.in`), the
+ * organisation's super_admin rows (`organisationId`) and the companies with an
+ * active super_admin (`subsidiaryId.in` alone).
+ */
+function accessRows(people: Map<string, Person>, args: AccessQuery) {
+  const where = args?.where ?? {};
+  if (where.userId?.in) {
+    const ids: string[] = where.userId.in;
+    const companies: string[] = where.subsidiaryId?.in ?? [];
+    return [...people.entries()]
+      .filter(([id]) => ids.includes(id))
+      .flatMap(([userId, p]) => companyRows(p).filter((s) => companies.includes(s)).map((subsidiaryId) => ({ userId, subsidiaryId, role: p.role })));
+  }
+  if (where.organisationId) {
+    return [...people.entries()]
+      .filter(([, p]) => p.role === 'super_admin' && !p.disabledAt && (p.organisationId ?? 'org-1') === where.organisationId)
+      .flatMap(([userId, p]) => companyRows(p).map((subsidiaryId) => ({
+        userId,
+        subsidiaryId,
+        profile: { disabledAt: null, invitation: p.invitation ? { status: p.invitation } : null },
+      })));
+  }
+  const ids: string[] = where.subsidiaryId?.in ?? [];
   const staffed = new Set(
     [...people.values()]
       .filter((p) => p.role === 'super_admin' && isActive(p))
-      .flatMap((p) => p.grants ?? []),
+      .flatMap((p) => companyRows(p)),
   );
   return ids.filter((id) => staffed.has(id)).map((subsidiaryId) => ({ subsidiaryId }));
+}
+/**
+ * The author's profile as `lockAuthorAccess` reads it FOR SHARE (phase3 D3):
+ * its role, organisation and disabled state, as `people` holds them. An
+ * account the directory does not hold reads as gone.
+ */
+function authorProfileRows(people: Map<string, Person>, userId: unknown) {
+  const p = people.get(userId as string);
+  return p ? [{ role: p.role, organisationId: p.organisationId ?? 'org-1', disabled: !!p.disabledAt }] : [];
+}
+/** The author's committed company rows by default: sub-1 and sub-2, every category, under its profile's role. */
+function lockedAccessRows(people: Map<string, Person>, userId: unknown) {
+  const role = people.get(userId as string)?.role ?? 'standard_user';
+  return ['sub-1', 'sub-2'].map((subsidiaryId) => ({ subsidiaryId, kind: 'assigned', role, categories: [...CATEGORIES] }));
 }
 
 function createPrismaMock() {
@@ -155,14 +199,15 @@ function createPrismaMock() {
       const sql = (strings as string[]).join('?');
       // The record's company as locked (owner's third review): in the tests' organisation.
       if (sql.includes('FOR KEY SHARE')) return [{ id: values[0], organisationId: 'org-1' }];
-      if (sql.includes('FROM user_subsidiary_access')) {
-        return ['sub-1', 'sub-2'].map((subsidiaryId) => ({ subsidiaryId, kind: 'assigned', categories: [...CATEGORIES] }));
-      }
-      if (sql.includes('LEFT JOIN profiles p ON p.id = r.created_by')) return [];
+      // A central reporter grant naming the category at the company: none by default.
+      if (sql.includes("g.kind = 'central_reporter'")) return [];
+      if (sql.includes('FROM user_subsidiary_access')) return lockedAccessRows(people, values[0]);
+      // The period rule's look for the other party's record: none by default.
+      if (sql.includes('r.entry_party <>')) return [];
       // The exact-duplicate look: none by default.
       if (sql.includes('r.activity_type IS NOT DISTINCT FROM')) return [];
-      // The author's profile as committed: unchanged by default.
-      if (sql.includes('FROM profiles p')) return [{ same: true }];
+      // The author's profile as committed: as `people` holds it.
+      if (sql.includes('FROM profiles p')) return authorProfileRows(people, values[0]);
       return [{ id: 'locked' }];
     }),
     $executeRaw: vi.fn().mockResolvedValue(1),
@@ -216,7 +261,7 @@ function createPrismaMock() {
     // "Which of these companies has an active super_admin" — the one query of
     // `companiesWithActiveSuperAdmin` — answered from `people` too.
     userSubsidiaryAccess: {
-      findMany: vi.fn((args: any): any => Promise.resolve(staffedRows(people, args))),
+      findMany: vi.fn((args: any): any => Promise.resolve(accessRows(people, args))),
     },
   };
   // Every write runs in one interactive transaction (the lifecycle protocol).
@@ -311,6 +356,8 @@ const PERSISTED_KEYS = [
   // inc26-central-reporter-onboarding D1: the stored reporting entity, read as
   // it means (empty is the record's own company). Its NAME is resolved, never audited.
   'reportedBySubsidiaryId',
+  // phase3 design D7: whether a central reporter entered the record, as stored.
+  'entryParty',
   // inc28-fuel-bulk D1: the record's fuel batch, a persisted column (null for
   // every record but a batch's), audited as `importBatchId` is.
   'fuelBatchId',
@@ -677,6 +724,54 @@ describe('ActivityRecordsService — tenant scoping', () => {
     expect(prisma.activityRecordEvidence.count).toHaveBeenCalledWith({
       where: { activityRecordId: 'rec-in' },
     });
+  });
+});
+
+describe('ActivityRecordsService — a masterkey\'s selected company (phase3 D3, D6)', () => {
+  // ROOT, A and B of one organisation; the masterkey has selected B.
+  const ORG_WIDE = ['root', 'sub-1', 'sub-2'];
+  const viewingB = () => masterkey({ accessibleSubsidiaryIds: ORG_WIDE, viewSubsidiaryId: 'sub-2' });
+  let prisma: PrismaMock;
+  let service: ActivityRecordsService;
+
+  beforeEach(() => {
+    ({ prisma, service } = build());
+  });
+
+  const listedIds = () => prisma.activityRecord.findMany.mock.calls[0][0].where.subsidiaryId;
+
+  it('the list and its count show B only', async () => {
+    await service.listPage(viewingB(), {});
+    expect(listedIds()).toEqual({ in: ['sub-2'] });
+    await service.metadata(viewingB(), {});
+    expect(prisma.activityRecord.count.mock.calls[0][0].where.subsidiaryId).toEqual({ in: ['sub-2'] });
+  });
+
+  it('with no selection the list shows the organisation', async () => {
+    await service.listPage(masterkey({ accessibleSubsidiaryIds: ORG_WIDE, viewSubsidiaryId: null }), {});
+    expect(listedIds()).toEqual({ in: ORG_WIDE });
+  });
+
+  it('A requested while viewing B is an empty, final page with no query', async () => {
+    await expect(service.listPage(viewingB(), { subsidiaryId: 'sub-1', limit: 5 })).resolves.toEqual({ items: [], limit: 5, nextCursor: null });
+    await expect(service.metadata(viewingB(), { subsidiaryId: 'sub-1' })).resolves.toEqual({ total: 0, latestReportingYear: null });
+    expect(prisma.activityRecord.findMany).not.toHaveBeenCalled();
+    expect(prisma.activityRecord.count).not.toHaveBeenCalled();
+  });
+
+  it('the masterkey queue shows the organisation whatever is selected', async () => {
+    await service.listPage(viewingB(), { queue: 'masterkey' });
+    expect(listedIds()).toEqual({ in: ORG_WIDE });
+  });
+
+  it('a super_admin (no view) asking the masterkey queue reads its own companies only', async () => {
+    await service.listPage(superAdmin(), { queue: 'masterkey' });
+    expect(listedIds()).toEqual({ in: ['sub-1', 'sub-2'] });
+  });
+
+  it('a single read by id still answers A\'s record while B is selected', async () => {
+    prisma.activityRecord.findUnique.mockResolvedValue(makeRecord({ id: 'rec-a', subsidiaryId: 'sub-1' }));
+    await expect(service.get(viewingB(), 'rec-a')).resolves.toMatchObject({ id: 'rec-a', subsidiaryId: 'sub-1' });
   });
 });
 
@@ -3666,6 +3761,44 @@ describe('ActivityRecordsService — anomaly detection (VAR §4)', () => {
     const dto = await service.submit(standardUser(), 'rec-s');
     expect(dto.status).toBe(ActivityRecordStatus.submitted);
     expect(prisma.activityRecord.update.mock.calls[0][0].data.anomalyFlag).toBe(false);
+  });
+
+  // phase3 design D9 (task 9.8): a fuel batch's record is judged by the
+  // record-level check above, not by an invoice-keyed verdict; the batch's one
+  // variance reason answers for it, never the record's own.
+  describe('a fuel batch record at its batch submit', () => {
+    async function submitInBatch(varianceReason: string | null, over = {}) {
+      const { prisma, service } = build(2);
+      const user = standardUser();
+      const record = draftForSubmit({ fuelBatchId: 'batch-1', ...over });
+      prisma.activityRecord.findMany.mockResolvedValue([priorMonth('December', 10, 2023), priorMonth('January', 10), priorMonth('February', 10)]);
+      prisma.activityRecord.update.mockImplementation(({ data }: any) => makeRecord({ id: 'rec-s', ...data }));
+      const recomputed = await (service as any).recordCalculation.recompute(user.accessibleSubsidiaryIds, record);
+      const run = () => service.submitLocked(prisma as any, user, record, { ...record, location: null }, recomputed, { varianceReason });
+      return { prisma, run };
+    }
+
+    it('is refused when its own baseline flags it and the batch gives no reason, its own reason notwithstanding', async () => {
+      const { prisma, run } = await submitInBatch(null, { varianceReason: 'A reason on the record' });
+      await expect(run()).rejects.toBeInstanceOf(VarianceReasonRequiredError);
+      expect(prisma.activityRecord.update).not.toHaveBeenCalled();
+    });
+
+    it('stores its fresh flag and the batch reason once the batch gives one', async () => {
+      const { prisma, run } = await submitInBatch('  Fleet grew in March  ');
+      await run();
+      const { data } = prisma.activityRecord.update.mock.calls[0][0];
+      expect(data).toMatchObject({ status: ActivityRecordStatus.submitted, anomalyFlag: true, anomalyBaselinePriorCount: 3, varianceReason: 'Fleet grew in March' });
+    });
+
+    it('is not flagged within its baseline, and the batch reason is not stored', async () => {
+      const { prisma, run } = await submitInBatch('unused');
+      prisma.activityRecord.findMany.mockResolvedValue([priorMonth('January', 19.8), priorMonth('February', 19.8)]);
+      await run();
+      const { data } = prisma.activityRecord.update.mock.calls[0][0];
+      expect(data.anomalyFlag).toBe(false);
+      expect(data).not.toHaveProperty('varianceReason');
+    });
   });
 
   it('approve does not check the flag: a flagged record with no comment is approved', async () => {
@@ -6830,7 +6963,7 @@ describe('ActivityRecordsService — the approver chain (inc26-roles-approval-ch
       expect((await approved.service.approve(superAdmin(), 'rec-p', SEEN)).approver).toBeNull();
     });
 
-    it('a list page of 50 pending records asks two approver queries — the same as a page of 5', async () => {
+    it('a list page of 50 pending records asks three approver queries — the same as a page of 5', async () => {
       const authors = ['user-entry', 'user-super-admin', 'user-admin', 'user-admin-2', 'user-gone'];
       const page = (n: number) =>
         Array.from({ length: n }, (_, i) => ({
@@ -6842,9 +6975,12 @@ describe('ActivityRecordsService — the approver chain (inc26-roles-approval-ch
           }),
           _count: { evidenceLinks: 1 },
         }));
+      // The authors' profiles, their company rows in the page's companies
+      // (phase3 D6), and the companies with an active super_admin.
       const approverQueries = (prisma: PrismaMock) => ({
         authors: prisma.profile.findMany.mock.calls.filter(([args]: any) => args?.select?.role).length,
-        companies: prisma.userSubsidiaryAccess.findMany.mock.calls.length,
+        authorRows: prisma.userSubsidiaryAccess.findMany.mock.calls.filter(([args]: any) => args?.where?.userId).length,
+        companies: prisma.userSubsidiaryAccess.findMany.mock.calls.filter(([args]: any) => !args?.where?.userId).length,
       });
 
       const big = build();
@@ -6852,7 +6988,7 @@ describe('ActivityRecordsService — the approver chain (inc26-roles-approval-ch
       const items = (await big.service.listPage(masterkey(), { limit: 50 })).items;
       expect(items).toHaveLength(50);
       expect(new Set(items.map((r) => r.approver))).toEqual(new Set(['super_admin', 'masterkey']));
-      expect(approverQueries(big.prisma)).toEqual({ authors: 1, companies: 1 });
+      expect(approverQueries(big.prisma)).toEqual({ authors: 1, authorRows: 1, companies: 1 });
 
       const small = build();
       small.prisma.activityRecord.findMany.mockResolvedValueOnce(page(5));
@@ -6870,12 +7006,22 @@ describe('ActivityRecordsService — the approver chain (inc26-roles-approval-ch
       expect(where.AND).toHaveLength(2);
       expect(where.AND[0]).toMatchObject({ subsidiaryId: { in: ['sub-1', 'sub-2'] } });
       expect(where.AND[1]).toEqual(expected);
-      // The default people: the masterkeys and the super_admin route elsewhere.
+      // The default people: the masterkeys' records, and the super_admin's in
+      // the companies it is super_admin of (phase3 D6), route elsewhere.
       expect(where.AND[1]).toEqual({
         status: { in: ['submitted', 'under_review'] },
         AND: [
-          { createdBy: { notIn: ['user-admin', 'user-admin-2', 'user-super-admin'] } },
           { subsidiaryId: { in: ['sub-1', 'sub-2'] } },
+          {
+            NOT: {
+              OR: [
+                { createdBy: { in: ['user-admin', 'user-admin-2'] } },
+                { createdBy: 'user-super-admin', subsidiaryId: 'sub-1' },
+                { createdBy: 'user-super-admin', subsidiaryId: 'sub-2' },
+                { subsidiaryId: { notIn: ['sub-1', 'sub-2'] } },
+              ],
+            },
+          },
         ],
       });
     });
@@ -6887,13 +7033,10 @@ describe('ActivityRecordsService — the approver chain (inc26-roles-approval-ch
       expect(mine).toEqual({
         status: { in: ['submitted', 'under_review'] },
         OR: [
-          { createdBy: { in: ['user-admin', 'user-admin-2', 'user-super-admin'] } },
-          {
-            AND: [
-              { createdBy: { notIn: ['user-admin', 'user-admin-2', 'user-super-admin'] } },
-              { subsidiaryId: { notIn: ['sub-1', 'sub-2'] } },
-            ],
-          },
+          { createdBy: { in: ['user-admin', 'user-admin-2'] } },
+          { createdBy: 'user-super-admin', subsidiaryId: 'sub-1' },
+          { createdBy: 'user-super-admin', subsidiaryId: 'sub-2' },
+          { subsidiaryId: { notIn: ['sub-1', 'sub-2'] } },
         ],
       });
     });
@@ -7208,7 +7351,7 @@ describe('ActivityRecordsService — a node closed to data entry (inc26-group-tr
 // half of single entry.
 // ---------------------------------------------------------------------------
 
-/** A central reporter: main company sub-2, a grant for sub-1 (Electricity). */
+/** A central reporter: a standard user of sub-2 (Water), a central reporter grant for sub-1 (Electricity). */
 function centralReporter(): RequestUser {
   return standardUser({
     accessibleSubsidiaryIds: ['sub-1', 'sub-2'],
@@ -7217,56 +7360,147 @@ function centralReporter(): RequestUser {
   });
 }
 
-/** Routes the raw reads: the access re-read FOR SHARE, and the period rule's look. */
-function routeRaw(prisma: PrismaMock, opts: { access?: { subsidiaryId: string; kind: string; categories: string[] }[]; otherParty?: boolean; duplicate?: boolean | 'slot_kind'; duplicateReads?: { exact: boolean }[][]; authorChanged?: boolean; companyMoved?: boolean; accessReads?: { subsidiaryId: string; kind: string; categories: string[] }[][] }) {
+type AccessRow = { subsidiaryId: string; kind: string; categories: string[]; role?: string };
+/**
+ * Routes the raw reads: the author's profile and access rows re-read FOR SHARE
+ * (phase3 D3), the period rule's look for the other party's record, and the
+ * look for a central reporter grant naming the category.
+ *
+ * The profile answers as `people` holds the author; `authorChanged` answers it
+ * changed since the request: another role (`true` or 'role': an
+ * organisation-wide author made a super_admin, a company-role author made a
+ * masterkey), another organisation, or disabled. An access row that names no
+ * `role` holds the author's role as `people` holds it.
+ */
+function routeRaw(prisma: PrismaMock, opts: { access?: AccessRow[]; otherParty?: boolean; categoryReported?: boolean; duplicate?: boolean | 'slot_kind'; duplicateReads?: { exact: boolean }[][]; authorChanged?: boolean | 'role' | 'organisation' | 'disabled'; companyMoved?: boolean; accessReads?: AccessRow[][] }) {
   let read = 0;
+  const withRole = (rows: AccessRow[], userId: unknown) =>
+    rows.map((r) => ({ role: prisma.people.get(userId as string)?.role ?? 'standard_user', ...r }));
   const route = async (strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown[]> => {
     const sql = strings.join('?');
     // The record's company as locked: in the tests' organisation unless moved.
     if (sql.includes('FOR KEY SHARE')) return [{ id: values[0], organisationId: opts.companyMoved ? 'org-elsewhere' : 'org-1' }];
-    if (sql.includes('FROM profiles p')) return [{ same: opts.authorChanged !== true }];
+    if (sql.includes('FROM profiles p')) {
+      const [row] = authorProfileRows(prisma.people, values[0]);
+      if (!row || !opts.authorChanged) return row ? [row] : [];
+      if (opts.authorChanged === 'organisation') return [{ ...row, organisationId: 'org-elsewhere' }];
+      if (opts.authorChanged === 'disabled') return [{ ...row, disabled: true }];
+      return [{ ...row, role: isOrganisationWide(row.role) ? 'super_admin' : 'masterkey' }];
+    }
     if (sql.includes('r.activity_type IS NOT DISTINCT FROM')) return opts.duplicate ? [{ exact: opts.duplicate !== 'slot_kind' }] : opts.duplicateReads ? opts.duplicateReads.shift() ?? [] : [];
-    if (sql.includes('FROM user_subsidiary_access') && opts.accessReads) return opts.accessReads[Math.min(read++, opts.accessReads.length - 1)]!;
-    if (sql.includes('FROM user_subsidiary_access')) return opts.access ?? [];
-    if (sql.includes('LEFT JOIN profiles p ON p.id = r.created_by')) return opts.otherParty ? [{ found: 1 }] : [];
+    if (sql.includes("g.kind = 'central_reporter'")) return opts.categoryReported ? [{ found: 1 }] : [];
+    if (sql.includes('FROM user_subsidiary_access') && opts.accessReads) return withRole(opts.accessReads[Math.min(read++, opts.accessReads.length - 1)]!, values[0]);
+    if (sql.includes('FROM user_subsidiary_access')) return withRole(opts.access ?? [], values[0]);
+    if (sql.includes('r.entry_party <>')) return opts.otherParty ? [{ found: 1 }] : [];
     return [{ id: 'locked' }];
   };
   prisma.$queryRaw.mockImplementation(route as never);
 }
 const rawSql = (prisma: PrismaMock) => prisma.$queryRaw.mock.calls.map((c) => (c[0] as unknown as string[]).join('?'));
+/** The author's access rows, read FOR SHARE inside the write. */
+const isRowsRead = (q: string) => q.includes('kind, role::text AS role, categories');
 const REPORTER_ACCESS = [
   { subsidiaryId: 'sub-1', kind: 'central_reporter', categories: ['Electricity'] },
   { subsidiaryId: 'sub-2', kind: 'assigned', categories: ['Water'] },
 ];
 
-describe('central reporting — the reporting entity on the create path (task 4.1)', () => {
+describe('central reporting — the entry party on the create path (phase3 D7)', () => {
+  // A new record names no reporting company other than its own (Bug Report v5
+  // item 05): the preview answers the company itself, and the entry party.
   it.each([
-    ['a central reporter, for a grant company: its main company', centralReporter(), 'sub-2'],
-    ['the same reporter, for its main company: the company itself', centralReporter(), 'sub-1x'],
-    ['a standard user for its one company', standardUser(), 'sub-1'],
-    ['a super_admin', superAdmin(), 'sub-1'],
-    ['a masterkey (no grants)', masterkey(), 'sub-1'],
-    ['a carried-over account with two assigned companies', standardUser({ accessibleSubsidiaryIds: ['sub-1', 'sub-2'] }), 'sub-1'],
-  ] as const)('previewCreate answers %s, with no locking read and no write', async (_case, user, expected) => {
+    ['a central reporter, for a grant company: a central reporter entered it', centralReporter(), 'sub-1', 'central_reporter'],
+    ['the same person, for its own company: a company user entered it', centralReporter(), 'sub-2', 'company_user'],
+    ['a standard user for its one company', standardUser(), 'sub-1', 'company_user'],
+    ['a super_admin: no party', superAdmin(), 'sub-1', null],
+    ['a masterkey (no grants): no party', masterkey(), 'sub-1', null],
+    ['a carried-over account with two assigned companies', standardUser({ accessibleSubsidiaryIds: ['sub-1', 'sub-2'] }), 'sub-1', 'company_user'],
+  ] as const)('previewCreate answers %s, with no locking read and no write', async (_case, user, company, party) => {
     const { prisma, service } = build();
-    const dto = expected === 'sub-1x' ? { ...CREATE_DTO, subsidiaryId: 'sub-2', category: 'Water' as const, activityUnit: 'm3' } : CREATE_DTO;
+    const dto = company === 'sub-2' ? { ...CREATE_DTO, subsidiaryId: 'sub-2', category: 'Water' as const, activityUnit: 'm3' } : CREATE_DTO;
     const preview = await service.previewCreate(user, dto);
-    expect(preview.reportedBySubsidiaryId).toBe(expected === 'sub-1x' ? 'sub-2' : expected);
+    expect(preview.reportedBySubsidiaryId).toBe(company);
+    expect(preview.entryParty).toBe(party);
     expect(rawSql(prisma).some((q) => q.includes('FOR SHARE'))).toBe(false);
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(prisma.activityRecord.create).not.toHaveBeenCalled();
     expect(audit.record).not.toHaveBeenCalled();
   });
 
-  it("create re-reads a standard user's access FOR SHARE inside its transaction, and never writes the column itself", async () => {
+  it("create re-reads a central reporter's access FOR SHARE inside its transaction, stores the entry party and never a reporting company", async () => {
     const { prisma, service } = build();
     routeRaw(prisma, { access: REPORTER_ACCESS });
-    prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new', reportedBySubsidiaryId: 'sub-2' }));
-    prisma.subsidiary.findMany.mockResolvedValue([{ id: 'sub-2', tradingName: 'TonyAI Energy', legalName: 'TonyAI Energy A.Ş.' }]);
+    prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new' }));
+    prisma.subsidiary.findMany.mockResolvedValue([{ id: 'sub-1', tradingName: 'TonyAI Energy', legalName: 'TonyAI Energy A.Ş.' }]);
     const dto = await service.create(centralReporter(), CREATE_DTO);
-    expect(rawSql(prisma).find((q) => q.includes('kind, categories'))).toMatch(/FOR SHARE/);
-    expect(prisma.activityRecord.create.mock.calls[0][0].data).not.toHaveProperty('reportedBySubsidiaryId');
-    expect(dto).toMatchObject({ subsidiaryId: 'sub-1', reportedBySubsidiaryId: 'sub-2', reportedBySubsidiaryName: 'TonyAI Energy' });
+    expect(rawSql(prisma).find(isRowsRead)).toMatch(/FOR SHARE/);
+    const data = prisma.activityRecord.create.mock.calls[0][0].data;
+    expect(data).not.toHaveProperty('reportedBySubsidiaryId');
+    expect(data.entryParty).toBe('central_reporter');
+    expect(dto).toMatchObject({ subsidiaryId: 'sub-1', reportedBySubsidiaryId: 'sub-1', reportedBySubsidiaryName: 'TonyAI Energy', entryParty: 'central_reporter' });
+  });
+
+  it.each([
+    ['a standard user for its own company', standardUser(), 'company_user'],
+    ['a super_admin', superAdmin(), null],
+    ['a masterkey', masterkey(), null],
+  ] as const)('create stores the entry party of %s', async (_case, user, party) => {
+    const { prisma, service } = build();
+    prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new' }));
+    const dto = await service.create(user, CREATE_DTO);
+    const data = prisma.activityRecord.create.mock.calls[0][0].data;
+    expect(data.entryParty).toBe(party);
+    expect(data).not.toHaveProperty('reportedBySubsidiaryId');
+    expect(dto.entryParty).toBe(party);
+  });
+
+  it('a central reporter grant naming super_admin gives entry as a central reporter, the category judged on the grant', async () => {
+    const { prisma, service } = build();
+    routeRaw(prisma, { access: [{ ...REPORTER_ACCESS[0]!, role: 'super_admin' }, REPORTER_ACCESS[1]!] });
+    prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new' }));
+    await service.create(centralReporter(), CREATE_DTO);
+    expect(prisma.activityRecord.create.mock.calls[0][0].data.entryParty).toBe('central_reporter');
+  });
+
+  it("a company row whose role changed after the request was authorised: the create and the edit write nothing", async () => {
+    const { prisma, service } = build();
+    routeRaw(prisma, { access: [{ subsidiaryId: 'sub-1', kind: 'assigned', role: 'super_admin', categories: [...CATEGORIES] }] });
+    await expect(service.create(standardUser(), CREATE_DTO)).rejects.toBeInstanceOf(CreateRoleRefusedError);
+    expect(prisma.activityRecord.create).not.toHaveBeenCalled();
+    prisma.activityRecord.findUnique.mockResolvedValue(makeRecord({ id: 'rec-d', createdBy: 'user-entry', entryParty: 'company_user' }));
+    const refusal = await service.update(standardUser(), 'rec-d', { activityValue: 5 }).catch((e) => e);
+    expect(refusal).toBeInstanceOf(ForbiddenException);
+    expect(refusal).not.toBeInstanceOf(CreateRoleRefusedError);
+    expect(prisma.activityRecord.update).not.toHaveBeenCalled();
+    // A super_admin's row made a standard user's: refused too.
+    const other = build();
+    routeRaw(other.prisma, { access: [{ subsidiaryId: 'sub-1', kind: 'assigned', role: 'standard_user', categories: [...CATEGORIES] }] });
+    await expect(other.service.create(superAdmin(), CREATE_DTO)).rejects.toBeInstanceOf(CreateRoleRefusedError);
+    expect(other.prisma.activityRecord.create).not.toHaveBeenCalled();
+  });
+
+  it("a standard user's category given to a central reporter meanwhile: category_entered_by_central_reporter, nothing written", async () => {
+    const { prisma, service } = build();
+    routeRaw(prisma, { access: [{ subsidiaryId: 'sub-1', kind: 'assigned', categories: [...CATEGORIES] }], categoryReported: true });
+    const refusal = await service.create(standardUser(), CREATE_DTO).catch((e) => e);
+    expect(refusal).toBeInstanceOf(CategoryEnteredByCentralReporterError);
+    expect(prisma.activityRecord.create).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+    // The grant rows naming the category are read FOR SHARE.
+    expect(rawSql(prisma).find((q) => q.includes("g.kind = 'central_reporter'"))).toMatch(/FOR SHARE/);
+  });
+
+  it("the look for a central reporter's grant is a company user's only: a central reporter and a super_admin are not asked it", async () => {
+    const cases: [RequestUser, AccessRow[]][] = [
+      [centralReporter(), REPORTER_ACCESS],
+      [superAdmin(), [{ subsidiaryId: 'sub-1', kind: 'assigned', categories: [] }]],
+    ];
+    for (const [user, access] of cases) {
+      const { prisma, service } = build();
+      routeRaw(prisma, { access: [...access], categoryReported: true });
+      prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new' }));
+      await service.create(user, CREATE_DTO);
+      expect(rawSql(prisma).some((q) => q.includes("g.kind = 'central_reporter'"))).toBe(false);
+    }
   });
 
   it("a masterkey's create reads its profile, not access rows; a super_admin's reads its company row too", async () => {
@@ -7276,7 +7510,7 @@ describe('central reporting — the reporting entity on the create path (task 4.
       prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new' }));
       await service.create(user, CREATE_DTO);
       expect(rawSql(prisma).some((q) => q.includes('FROM profiles p') && q.includes('FOR SHARE'))).toBe(true);
-      expect(rawSql(prisma).some((q) => q.includes('kind, categories'))).toBe(rows);
+      expect(rawSql(prisma).some(isRowsRead)).toBe(rows);
     }
   });
 
@@ -7386,7 +7620,7 @@ describe('central reporting — one party enters a category for a company in a p
       routeRaw(prisma, { otherParty: true, access: [{ subsidiaryId: 'sub-1', kind: 'assigned', categories: [] }] });
       prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new' }));
       await service.create(user, CREATE_DTO);
-      expect(rawSql(prisma).some((q) => q.includes('LEFT JOIN profiles'))).toBe(false);
+      expect(rawSql(prisma).some((q) => q.includes('r.entry_party'))).toBe(false);
     }
   });
 
@@ -7402,10 +7636,10 @@ describe('central reporting — one party enters a category for a company in a p
     });
   });
 
-  it('an edit moving a draft into a taken period is refused, and nothing is written', async () => {
+  it('an edit moving a draft into a taken period is refused on its stored entry party, and nothing is written', async () => {
     const { prisma, service } = build();
     const draft = makeRecord({
-      id: 'rec-d', subsidiaryId: 'sub-1', status: ActivityRecordStatus.draft, createdBy: 'user-entry', reportedBySubsidiaryId: 'sub-2',
+      id: 'rec-d', subsidiaryId: 'sub-1', status: ActivityRecordStatus.draft, createdBy: 'user-entry', entryParty: 'central_reporter',
       reportingYear: 2024, reportingPeriod: 'monthly', periodValue: 'April', category: 'Electricity',
     });
     prisma.activityRecord.findUnique.mockResolvedValue(draft);
@@ -7414,6 +7648,21 @@ describe('central reporting — one party enters a category for a company in a p
       .rejects.toMatchObject({ response: { code: 'single_entry_period_conflict', params: { side: 'company_users', period: 'March' } } });
     expect(prisma.activityRecord.update).not.toHaveBeenCalled();
     expect(audit.record).not.toHaveBeenCalled();
+    // The SQL compares the stored party of each record, not its author's profile.
+    const look = rawSql(prisma).find((q) => q.includes('r.entry_party <>'))!;
+    expect(look).not.toMatch(/profiles/);
+  });
+
+  it("an older record with no entry party is no party's on an edit: the period rule is not asked", async () => {
+    const { prisma, service } = build();
+    prisma.activityRecord.findUnique.mockResolvedValue(makeRecord({
+      id: 'rec-o', subsidiaryId: 'sub-1', status: ActivityRecordStatus.draft, createdBy: 'user-entry', entryParty: null,
+      reportingYear: 2024, reportingPeriod: 'monthly', periodValue: 'April', category: 'Electricity',
+    }));
+    routeRaw(prisma, { otherParty: true, access: REPORTER_ACCESS });
+    prisma.activityRecord.update.mockImplementation(({ data }: any) => makeRecord({ id: 'rec-o', ...data }));
+    await service.update(centralReporter(), 'rec-o', { periodValue: 'March' });
+    expect(rawSql(prisma).some((q) => q.includes('r.entry_party <>'))).toBe(false);
   });
 });
 
@@ -7421,9 +7670,10 @@ describe('central reporting — an edit raced into a taken period (qa-auditor S6
   it("the database's TA026 refusal on an edit answers single_entry_period_conflict with the edit's values", async () => {
     const { prisma, service } = build();
     prisma.activityRecord.findUnique.mockResolvedValue(makeRecord({
-      id: 'rec-d', subsidiaryId: 'sub-1', status: ActivityRecordStatus.draft, createdBy: 'user-entry', reportedBySubsidiaryId: 'sub-2',
+      id: 'rec-d', subsidiaryId: 'sub-1', status: ActivityRecordStatus.draft, createdBy: 'user-entry', entryParty: 'central_reporter',
       reportingYear: 2024, reportingPeriod: 'monthly', periodValue: 'April', category: 'Electricity',
     }));
+    routeRaw(prisma, { access: REPORTER_ACCESS });
     prisma.activityRecord.update.mockRejectedValue(new Prisma.PrismaClientUnknownRequestError(
       'PostgresError { code: "TA026", message: "single_entry_period_conflict: side=company_users; subsidiary x", severity: "ERROR" }',
       { clientVersion: 'test' },
@@ -7436,7 +7686,7 @@ describe('central reporting — an edit raced into a taken period (qa-auditor S6
 
 describe("the owner's review of WP8 (2026-11-26)", () => {
   const draft = () => makeRecord({
-    id: 'rec-d', subsidiaryId: 'sub-1', status: ActivityRecordStatus.draft, createdBy: 'user-entry', reportedBySubsidiaryId: 'sub-2',
+    id: 'rec-d', subsidiaryId: 'sub-1', status: ActivityRecordStatus.draft, createdBy: 'user-entry', entryParty: 'central_reporter',
     reportingYear: 2024, reportingPeriod: 'monthly', periodValue: 'April', category: 'Electricity',
   });
 
@@ -7459,32 +7709,32 @@ describe("the owner's review of WP8 (2026-11-26)", () => {
   it("P2: the companies are locked FOR KEY SHARE before the access rows — a company delete's order", async () => {
     const { prisma, service } = build();
     routeRaw(prisma, { access: REPORTER_ACCESS });
-    prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new', reportedBySubsidiaryId: 'sub-2' }));
+    prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new' }));
     await service.create(centralReporter(), CREATE_DTO);
     const sql = rawSql(prisma);
     const keyShare = sql.findIndex((q) => q.includes('FOR KEY SHARE'));
     expect(keyShare).toBeGreaterThanOrEqual(0);
-    expect(keyShare).toBeLessThan(sql.findIndex((q) => q.includes('kind, categories')));
+    expect(keyShare).toBeLessThan(sql.findIndex(isRowsRead));
   });
 
-  it('P2: a read that waited on a moved main company is taken again, and the write follows the new one', async () => {
+  it('P2: a read that waited on a row replaced meanwhile (it looks missing) is taken again, and the write follows the row read then', async () => {
     const { prisma, service } = build();
-    routeRaw(prisma, { accessReads: [[REPORTER_ACCESS[0]!], [REPORTER_ACCESS[0]!, { subsidiaryId: 'sub-3', kind: 'assigned', categories: ['Water'] }]] });
-    prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new', reportedBySubsidiaryId: 'sub-3' }));
-    await expect(service.create(centralReporter(), CREATE_DTO)).resolves.toMatchObject({ reportedBySubsidiaryId: 'sub-3' });
-    expect(rawSql(prisma).filter((q) => q.includes('kind, categories'))).toHaveLength(2);
+    routeRaw(prisma, { accessReads: [[REPORTER_ACCESS[1]!], [...REPORTER_ACCESS]] });
+    prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new' }));
+    await expect(service.create(centralReporter(), CREATE_DTO)).resolves.toMatchObject({ subsidiaryId: 'sub-1', entryParty: 'central_reporter' });
+    expect(rawSql(prisma).filter(isRowsRead)).toHaveLength(2);
     // The companies again before the second read: companies, rows, companies, rows (security review).
-    const order = rawSql(prisma).filter((q) => q.includes('FOR KEY SHARE') || q.includes('kind, categories'))
+    const order = rawSql(prisma).filter((q) => q.includes('FOR KEY SHARE') || isRowsRead(q))
       .map((q) => (q.includes('FOR KEY SHARE') ? 'companies' : 'rows'));
     expect(order).toEqual(['companies', 'rows', 'companies', 'rows']);
   });
 
-  it('P2: a read with the company present and one main company is not taken again', async () => {
+  it('P2: a read with the row present is not taken again', async () => {
     const { prisma, service } = build();
     routeRaw(prisma, { access: REPORTER_ACCESS });
-    prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new', reportedBySubsidiaryId: 'sub-2' }));
+    prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new' }));
     await service.create(centralReporter(), CREATE_DTO);
-    expect(rawSql(prisma).filter((q) => q.includes('kind, categories'))).toHaveLength(1);
+    expect(rawSql(prisma).filter(isRowsRead)).toHaveLength(1);
   });
 
   it('P2: an exact repeat answers record_duplicate before the period rule, on a create and on an edit', async () => {
@@ -7555,13 +7805,31 @@ describe("the owner's review of WP8 (2026-11-26)", () => {
   it('the profile read judges role, organisation and enabled state together', async () => {
     const { prisma, service } = build();
     routeRaw(prisma, { access: REPORTER_ACCESS });
-    prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new', reportedBySubsidiaryId: 'sub-2' }));
+    prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new' }));
     await service.create(centralReporter(), CREATE_DTO);
     const read = rawSql(prisma).find((q) => q.includes('FROM profiles p'))!;
-    expect(read).toMatch(/p\.role::text = \?/);
-    expect(read).toMatch(/p\.organisation_id = \?::uuid/);
-    expect(read).toMatch(/p\.disabled_at IS NULL/);
+    expect(read).toMatch(/p\.role::text AS role/);
+    expect(read).toMatch(/p\.organisation_id::text AS "organisationId"/);
+    expect(read).toMatch(/p\.disabled_at IS NOT NULL/);
     expect(read).toMatch(/FOR SHARE/);
+    // Each of the three, changed alone, refuses the write — for an
+    // organisation-wide author and for a company-role one.
+    for (const changed of ['role', 'organisation', 'disabled'] as const) {
+      for (const user of [masterkey(), superAdmin(), centralReporter()]) {
+        const other = build();
+        routeRaw(other.prisma, { access: REPORTER_ACCESS, authorChanged: changed });
+        await expect(other.service.create(user, CREATE_DTO)).rejects.toBeInstanceOf(CreateRoleRefusedError);
+        expect(other.prisma.activityRecord.create).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it('an account the profile read no longer finds writes nothing', async () => {
+    const { prisma, service } = build();
+    prisma.people.delete('user-entry');
+    routeRaw(prisma, { access: REPORTER_ACCESS });
+    await expect(service.create(centralReporter(), CREATE_DTO)).rejects.toBeInstanceOf(CreateRoleRefusedError);
+    expect(prisma.activityRecord.create).not.toHaveBeenCalled();
   });
 
   it("P1 (second review): a super_admin's company withdrawn before the write is refused as unknown", async () => {
@@ -7574,10 +7842,10 @@ describe("the owner's review of WP8 (2026-11-26)", () => {
   it('the profile is locked first, then the companies, then the rows', async () => {
     const { prisma, service } = build();
     routeRaw(prisma, { access: REPORTER_ACCESS });
-    prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new', reportedBySubsidiaryId: 'sub-2' }));
+    prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new' }));
     await service.create(centralReporter(), CREATE_DTO);
     const order = rawSql(prisma)
-      .map((q) => (q.includes('FOR KEY SHARE') ? 'companies' : q.includes('FROM profiles p') ? 'profile' : q.includes('kind, categories') ? 'rows' : null))
+      .map((q) => (q.includes('FOR KEY SHARE') ? 'companies' : q.includes('FROM profiles p') ? 'profile' : isRowsRead(q) ? 'rows' : null))
       .filter((x) => x !== null);
     expect(order).toEqual(['profile', 'companies', 'rows']);
   });

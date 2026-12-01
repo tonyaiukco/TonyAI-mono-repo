@@ -9,6 +9,7 @@ import {
   SUB,
   approveRecord,
   bearer,
+  bearerFor,
   createCommittedRecord,
   getAccessToken,
   login,
@@ -287,8 +288,10 @@ test('an auditor is not offered the control, and is refused if they ask anyway',
   });
   expect(refused.status()).toBe(403);
   // Nor may the super_admin who entered it: void is the masterkey's alone.
+  // Under its role in TonyAI Mfg, the record's company (phase3 design D3), so
+  // the refusal is the role's and not a membership that cannot see the record.
   const byAuthor = await request.post(`${API_BASE}/activity-records/${recordId}/void`, {
-    headers: bearer(await getAccessToken(request, APPROVER_EMAIL)),
+    headers: bearerFor(await getAccessToken(request, APPROVER_EMAIL), SUB.mfg),
     data: { voidReason: 'A super admin may not withdraw a figure.' },
   });
   expect(byAuthor.status()).toBe(403);

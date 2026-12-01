@@ -75,8 +75,8 @@ const NOT_FOUND_MESSAGES = {
   denominator_not_found: 'Denominator not found',
   import_batch_not_found: 'Import not found',
   fuel_batch_not_found: 'Fuel batch not found',
-  fuel_account_not_found: 'Fuel account not found',
-  fuel_file_not_found: 'Fuel upload not found',
+  bulk_upload_not_found: 'Upload not found',
+  bulk_mapping_not_found: 'Saved choice not found',
 } as const satisfies Partial<Record<ApiErrorCode, string>>;
 export type NotFoundCode = keyof typeof NOT_FOUND_MESSAGES;
 

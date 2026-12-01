@@ -34,6 +34,8 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '@/lib/api';
 import { useAuthStore } from '@/lib/store';
+import { useGateAccount } from '@/components/auth/onboarding-gate';
+import { companiesInView, viewedCompanyId } from '@/lib/select-company-view';
 import { useReportingContext } from '@/lib/use-reporting-context';
 import { useRecordWords, useStableErrorToast } from '@/lib/i18n/hooks';
 import { formatNumber } from '@/lib/i18n/number';
@@ -78,6 +80,10 @@ function CarbonDashboardInner() {
   const router = useRouter();
   const signOut = useSignOut();
   const { user, setUser } = useAuthStore();
+  // phase3 (design D4): a company other than the root selected — the register
+  // and the selection bar offer that company alone.
+  const gateAccount = useGateAccount();
+  const viewedId = viewedCompanyId(user ?? gateAccount);
   // LP3-02 N1: the one reporting selection, carried in the URL.
   const tContext = useTranslations('reportingContext');
   const tDashboard = useTranslations('dashboard');
@@ -172,7 +178,7 @@ function CarbonDashboardInner() {
       if (mine !== loadSeq.current) return;
       setKpi(kpiData);
       // The reporting set (inc26-group-tree): no sector group, no associate.
-      setSubsidiaries(reportingCompanies(list));
+      setSubsidiaries(companiesInView(reportingCompanies(list), viewedId));
       setSubsidiariesKnown(true);
       setSummary(summaryData?.data ?? null);
       setMatrix(matrixData?.data ?? null);
@@ -209,7 +215,7 @@ function CarbonDashboardInner() {
         if (!silent) setLoading(false);
       }
     }
-  }, [router, context, showError]);
+  }, [router, context, showError, viewedId]);
 
   useEffect(() => {
     api

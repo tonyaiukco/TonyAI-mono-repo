@@ -1,5 +1,16 @@
 import { Body, Controller, Get, HttpCode, Patch, Post } from '@nestjs/common';
-import { DEFAULT_LOCALE, can, isLocale, type AuthUser } from '@tonyai/shared-types';
+import {
+  CENTRAL_REPORTER_MEMBERSHIP,
+  DEFAULT_LOCALE,
+  can,
+  holdsRecords,
+  isLocale,
+  type AuthUser,
+  type MembershipDTO,
+  type UserRole,
+} from '@tonyai/shared-types';
+import { membershipKey } from './auth.guard';
+import { AllowUnselected } from './public.decorator';
 import { PrismaService } from '../prisma/prisma.service';
 import { CurrentUser } from './current-user.decorator';
 import type { RequestUser } from './auth.types';
@@ -15,6 +26,7 @@ export class AuthController {
   ) {}
 
   @Get('me')
+  @AllowUnselected()
   async me(@CurrentUser() user: RequestUser): Promise<AuthUser> {
     const profile = await this.prisma.profile.findUnique({
       where: { id: user.id },
@@ -27,30 +39,74 @@ export class AuthController {
       role: user.role,
       organisationId: user.organisationId,
       accessibleSubsidiaryIds: user.accessibleSubsidiaryIds,
-      // The caller's own grants (Data Entry filters its category picker by
-      // them): a standard user's with their ticked categories, a super_admin's
-      // with none; the organisation-wide roles hold none.
+      // The caller's own rows under the selected membership (Data Entry
+      // filters its category picker by them): a standard user's with their
+      // open categories, a super_admin's with none; the organisation-wide
+      // roles hold none.
       access: can(user.role, 'scope.granted')
         ? user.accessibleSubsidiaryIds.map((subsidiaryId) => ({
             subsidiaryId,
             categories: can(user.role, 'scope.categories') ? [...(user.categoryGrants?.[subsidiaryId] ?? [])] : [],
-            // The main company or a central reporter grant's company (D3).
             kind: user.grantKinds?.[subsidiaryId] ?? 'assigned',
           }))
         : [],
+      memberships: profile ? await this.memberships(user, profile.role) : [],
+      selectedMembership: membershipKey(user.membership) ?? null,
+      closedCategories: Object.entries(user.closedCategories ?? {}).map(([subsidiaryId, categories]) => ({ subsidiaryId, categories: [...categories] })),
       // The column's CHECK admits only supported locales; a row from before it
       // (or a missing profile) reads as the default rather than as a string
       // the web cannot load a catalogue for.
       language: isLocale(profile?.language) ? profile.language : DEFAULT_LOCALE,
       theme: profile?.theme ?? 'light',
       // A masterkey of an organisation whose setup is not finished (D8): the
-      // web holds them on the wizard. Read from the role the guard read now.
-      onboardingPending: can(user.role, 'onboarding.run') && !!profile?.organisation && profile.organisation.onboardingCompletedAt === null,
+      // web holds them on the wizard. Read from the account's own role, so the
+      // wizard comes before the company picker.
+      onboardingPending: can(profile?.role, 'onboarding.run') && !!profile?.organisation && profile.organisation.onboardingCompletedAt === null,
     };
+  }
+
+  /**
+   * Every membership the caller may select (phase3 design D4): one per company
+   * of the organisation that holds records for a masterkey or an auditor (the
+   * root first), one per company role, and one central reporter membership for
+   * a grant. Read from the stored rows, not the request's narrowed scope, so
+   * the picker lists them all whatever is selected.
+   */
+  private async memberships(user: RequestUser, accountRole: UserRole): Promise<MembershipDTO[]> {
+    if (!user.organisationId) return [];
+    const company = (node: { id: string; tradingName: string | null; legalName: string; logo: { subsidiaryId: string } | null }, role: UserRole, root: boolean): MembershipDTO => ({
+      key: node.id,
+      kind: 'company',
+      subsidiaryId: node.id,
+      shortName: node.tradingName?.trim() || node.legalName,
+      hasLogo: node.logo !== null,
+      role,
+      root,
+    });
+    const select = { id: true, tradingName: true, legalName: true, parentId: true, nodeType: true, control: true, logo: { select: { subsidiaryId: true } } } as const;
+    if (can(accountRole, 'scope.organisation')) {
+      const nodes = await this.prisma.subsidiary.findMany({ where: { organisationId: user.organisationId }, select, orderBy: { legalName: 'asc' } });
+      return nodes
+        .filter((n) => n.parentId === null || holdsRecords(n))
+        .sort((a, b) => Number(b.parentId === null) - Number(a.parentId === null))
+        .map((n) => company(n, accountRole, n.parentId === null));
+    }
+    const rows = await this.prisma.userSubsidiaryAccess.findMany({
+      where: { userId: user.id, organisationId: user.organisationId, subsidiary: { organisationId: user.organisationId } },
+      select: { kind: true, role: true, subsidiary: { select } },
+      orderBy: { subsidiary: { legalName: 'asc' } },
+    });
+    const out = rows.filter((r) => r.kind !== 'central_reporter').map((r) => company(r.subsidiary, r.role, false));
+    const grant = rows.find((r) => r.kind === 'central_reporter');
+    if (grant) {
+      out.push({ key: CENTRAL_REPORTER_MEMBERSHIP, kind: 'central_reporter', subsidiaryId: null, shortName: null, hasLogo: false, role: grant.role, root: false });
+    }
+    return out;
   }
 
   /** The caller's own preferences; answers the updated user, as GET /me does. */
   @Patch('me/preferences')
+  @AllowUnselected()
   async updatePreferences(
     @CurrentUser() user: RequestUser,
     @Body() dto: UpdatePreferencesDto,
@@ -61,6 +117,7 @@ export class AuthController {
 
   /** The web's record of a password set from an email link: 204, one `password_set` audit row. */
   @Post('me/password-set')
+  @AllowUnselected()
   @HttpCode(204)
   async recordPasswordSet(@CurrentUser() user: RequestUser, @Body() dto: RecordPasswordSetDto): Promise<void> {
     await this.preferences.recordPasswordSet(user, dto.flow, dto.changeId);

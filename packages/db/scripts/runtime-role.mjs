@@ -166,6 +166,9 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   // delivery and acceptance, never deleted (a withdrawn one is `revoked`).
   // + UPDATE on the state columns only — see RUNTIME_COLUMN_UPDATES.
   invitations: ['SELECT', 'INSERT'],
+  // phase3 (D5): the "you were added" email owed and its outcome: inserted
+  // with the role, + UPDATE on the delivery state only (RUNTIME_COLUMN_UPDATES).
+  membership_notices: ['SELECT', 'INSERT'],
   // A consent given at registration: inserted (listed columns only — see
   // RUNTIME_COLUMN_INSERTS) and read, never updated or deleted.
   consents: ['SELECT'],
@@ -224,6 +227,14 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   // D5, revised (owner, 2026-11-27): an organisation's dedupe key, created on
   // its first fuel upload and read on every one — never updated or deleted.
   fuel_dedupe_keys: ['SELECT', 'INSERT'],
+  // phase3 (D9, D11): an upload's rows, inserted when it is sent and never
+  // deleted (a draft holds none) — packaged, skipped at formation or withdrawn
+  // with their package: UPDATE on those columns only (RUNTIME_COLUMN_UPDATES).
+  bulk_rows: ['SELECT', 'INSERT'],
+  // phase3 (D9, D10): saved choices, inserted on send, corrected (UPDATE on
+  // the answer and who corrected it, RUNTIME_COLUMN_UPDATES) or deleted on
+  // the saved mappings screen; a key never changes.
+  bulk_mappings: ['SELECT', 'INSERT', 'DELETE'],
   // calc-engine-v2-1-conformance (design decision 4): a company's network gas
   // composition, written and withdrawn (DELETE) by a granted super_admin.
   // UPDATE on the values and who changed them only (RUNTIME_COLUMN_UPDATES):
@@ -305,6 +316,13 @@ export const RUNTIME_COLUMN_UPDATES = Object.freeze({
     'withdrawn_state',
     'updated_at',
   ],
+  // phase3 (D9): a row put in its package, skipped when the authority check
+  // at formation refuses it, or withdrawn with its package; never its
+  // upload, company, period, quantity, fields or digest.
+  bulk_rows: ['state', 'skip_reason', 'fuel_batch_id', 'updated_at'],
+  // phase3 (D10): a saved answer corrected; never its organisation, category,
+  // kind, field or key.
+  bulk_mappings: ['value', 'subsidiary_id', 'location_id', 'updated_by', 'updated_at'],
   // The role changes at runtime (AccessAdminService), and so does the UI
   // language, the user's own (LP3-01, PATCH /me/preferences); the
   // organisation never does (D17). LP4-01: an account is disabled and enabled
@@ -335,9 +353,12 @@ export const RUNTIME_COLUMN_UPDATES = Object.freeze({
   // A standard user's ticked categories change in place (inc26-roles-
   // approval-chain, one UPDATE and one audit row), and so does a row's kind
   // (inc26-central-reporter-onboarding C7: a carried-over account's assigned
-  // company becomes a grant company); a grant's user, company and
-  // organisation never do — a grant is added or withdrawn whole.
-  user_subsidiary_access: ['categories', 'kind'],
+  // company becomes a grant company, retired by phase3 with `kind` joining the
+  // key); a grant's user, company, organisation and kind never do — a grant is
+  // added or withdrawn whole. phase3 (D1): a company role is changed in place,
+  // one UPDATE and one audit row.
+  user_subsidiary_access: ['categories', 'role'],
+  membership_notices: ['status', 'last_error_code', 'sent_at'],
   // Everything an edit changes; never `id` or `organisation_id`, so not even a
   // bug can move a subsidiary — and every record, file and lock under it — to
   // another tenant. A new column needs its grant here and in a migration.
@@ -881,11 +902,18 @@ const CLIENT_ROLES = Object.freeze(['anon', 'authenticated', 'service_role', 'au
 /**
  * Functions in `public` a client may call, keyed by signature — the name and
  * argument types as `oidvectortypes` prints them, `name(uuid, text)`, so an
- * overload is not let through by its name — with the roles that may: none.
+ * overload is not let through by its name — with the roles that may.
  * PostgREST exposes every function a role may EXECUTE at `/rpc`; one added
  * here says who calls it and why.
  */
-export const CLIENT_CALLABLE_FUNCTIONS = Object.freeze({});
+export const CLIENT_CALLABLE_FUNCTIONS = Object.freeze({
+  // phase3 review F3: the closed-category mask (design D7) the SELECT policies
+  // apply to a company's own standard users. The policies call it as the
+  // reading role, so `authenticated` executes it; it answers only a caller
+  // holding a company row in the company named, which `GET /me`
+  // (`closedCategories`) already tells it.
+  'category_entered_by_central_reporter(uuid, text)': Object.freeze(['authenticated']),
+});
 
 /**
  * EXECUTE on every function in `public` — what attaching a trigger function to
@@ -896,8 +924,9 @@ export const CLIENT_CALLABLE_FUNCTIONS = Object.freeze({});
  * privileges to anon, authenticated and the service role; a SECURITY DEFINER
  * event writer attached to a table of the caller's own would write forged rows
  * into the library's record as the owner. No function there is meant for a
- * client (`clientCallable`, CLIENT_CALLABLE_FUNCTIONS by default): the policies
- * call only `auth.uid()`, and a trigger fires without its function's EXECUTE.
+ * client but those the policies call as the reading role (`clientCallable`,
+ * CLIENT_CALLABLE_FUNCTIONS by default: the closed-category mask), and a
+ * trigger fires without its function's EXECUTE.
  * The runtime role — no client: no client may act as it — runs its readers of
  * Storage's catalogue (RUNTIME_CATALOGUE_READERS), and nothing else there.
  * A client role (CLIENT_ROLES) is held to more than its ACL entries. It may own
@@ -1111,12 +1140,19 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
   { table: 'locations', trigger: 'locations_note_removal', fn: 'locations_note_removal', type: ROW | ON.delete },
   // A delete never makes a boundary declaring a closed node current again (TA022).
   { table: 'inventory_boundaries', trigger: 'inventory_boundaries_keep_current_reportable', fn: 'inventory_boundaries_keep_current_reportable', type: ROW | BEFORE | ON.delete },
-  // inc26-central-reporter-onboarding (D2, D4, D5): single entry on access
-  // rows (TA024), the reporting entity worked out and frozen (TA025), single
-  // entry per period on records (TA026), and a reporting company kept in its
-  // organisation (TA027). Not narrowed: each returns at once when its columns
-  // did not change.
-  { table: 'user_subsidiary_access', trigger: 'user_subsidiary_access_single_entry', fn: 'user_subsidiary_access_single_entry', type: ROW | BEFORE | ON.insert | ON.update },
+  // inc26-central-reporter-onboarding (D2, D4, D5): the reporting entity and,
+  // from phase3 (D7), the entry party worked out and frozen (TA025), single
+  // entry per period on records by stored party (TA026), and a reporting
+  // company kept in its organisation (TA027). TA024 (single entry on access
+  // rows) is retired by phase3. Not narrowed: each returns at once when its
+  // columns did not change.
+  // phase3 (D1): an access row belongs to an account with company roles, and
+  // a super_admin row presupposes the organisation's masterkey (TA030).
+  { table: 'user_subsidiary_access', trigger: 'user_subsidiary_access_role_holder', fn: 'user_subsidiary_access_role_holder', type: ROW | BEFORE | ON.insert | ON.update },
+  // Its profile half: an account holding access rows is not made a masterkey
+  // or an auditor. Narrowed by design to UPDATE OF its one column, `role`
+  // (`columns`): no other column of a profile can make it organisation-wide.
+  { table: 'profiles', trigger: 'profiles_org_role_holds_no_company', fn: 'profiles_org_role_holds_no_company', type: ROW | BEFORE | ON.insert | ON.update, columns: ['role'] },
   { table: 'activity_records', trigger: 'activity_records_reporting_entity', fn: 'activity_records_reporting_entity', type: ROW | BEFORE | ON.insert | ON.update },
   { table: 'activity_records', trigger: 'activity_records_single_entry', fn: 'activity_records_single_entry', type: ROW | BEFORE | ON.insert | ON.update },
   { table: 'subsidiaries', trigger: 'subsidiaries_reporting_entity_stays', fn: 'subsidiaries_reporting_entity_stays', type: ROW | BEFORE | ON.update },
@@ -1231,6 +1267,16 @@ export const INTEGRITY_CHECKS = Object.freeze([
   // grant row's non-empty category list.
   ['user_subsidiary_access', 'user_subsidiary_access_grant_categories_check', '02361f259a7b2ebc1388f6b3834ad671'],
   ['user_subsidiary_access', 'user_subsidiary_access_kind_check', '891b383edada73300e95a42b978235b3'],
+  // phase3 (D1, D7): a row's role is a company role; a record's entry party
+  // is one of two parties or none.
+  ['user_subsidiary_access', 'user_subsidiary_access_role_check', '91e5d768829de48f6e488d8b45e13e67'],
+  ['activity_records', 'activity_records_entry_party_check', '6e909241ad148169c397c8882a2de5aa'],
+  // phase3 review F6: `profiles` carries a pinned trigger (TA030's profile
+  // half), so its CHECKs are pinned too — the stored address's one spelling
+  // (the invitation's lookup and the unique index rest on it) and the
+  // supported languages.
+  ['profiles', 'profiles_email_normalised', '4c68100fc0b9aa807c5392c9c4a62417'],
+  ['profiles', 'profiles_language_supported', 'cad0ea57e601bd22bed0d4192c91b579'],
 ]);
 
 /**
@@ -1456,6 +1502,8 @@ export async function checkIntegrityTriggers(query, expectedBodies = expectedTri
   const triggers = await query(
     `SELECT c.relname AS "table", t.tgname AS "trigger", t.tgenabled AS "enabled", t.tgtype::int AS "type",
             t.tgqual IS NULL AS "unconditional", cardinality(t.tgattr::int2[]) = 0 AS "allColumns",
+            ARRAY(SELECT a.attname::text FROM unnest(t.tgattr::int2[]) k(n)
+                    JOIN pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = k.n ORDER BY 1) AS "columns",
             pn.nspname AS "fnSchema", p.proname AS "fn", md5(p.prosrc) AS "bodyMd5",
             p.prosecdef AS "definer", COALESCE(p.proconfig, '{}') AS "config", l.lanname AS "language",
             t.tgdeferrable AS "deferrable", t.tginitdeferred AS "initiallyDeferred"
@@ -1535,7 +1583,16 @@ export async function checkIntegrityTriggers(query, expectedBodies = expectedTri
     if (found.type !== want.type) {
       problems.push(`trigger ${want.trigger} on ${want.table} fires on the wrong events (tgtype ${found.type}, expected ${want.type})`);
     }
-    if (!found.unconditional || !found.allColumns) {
+    if (want.columns) {
+      // Narrowed by design to exactly these columns (UPDATE OF), never by WHEN.
+      const wanted = [...want.columns].sort();
+      if (!found.unconditional || JSON.stringify(found.columns ?? []) !== JSON.stringify(wanted)) {
+        problems.push(
+          `trigger ${want.trigger} on ${want.table} is not unconditional on UPDATE OF ${wanted.join(', ')} ` +
+            `(columns ${JSON.stringify(found.columns ?? [])}${found.unconditional ? '' : ', a WHEN condition'})`,
+        );
+      }
+    } else if (!found.unconditional || !found.allColumns) {
       problems.push(`trigger ${want.trigger} on ${want.table} is narrowed (a WHEN condition or an UPDATE OF column list)`);
     }
     if (want.deferred && !(found.deferrable && found.initiallyDeferred)) {

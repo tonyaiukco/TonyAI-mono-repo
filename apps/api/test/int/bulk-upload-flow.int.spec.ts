@@ -1,0 +1,739 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { UserRole } from '@tonyai/db';
+import type { RequestUser } from '../../src/auth/auth.types';
+import { BulkPackageFormationService } from '../../src/bulk-uploads/package-formation.service';
+import type { PrismaService } from '../../src/prisma/prisma.service';
+import type { StorageService } from '../../src/storage/storage.service';
+import { CARD_COLUMN, CARD_HEADER_ROW, at, cardWorkbook, depotWorkbook, type CardRow } from '../fixtures/bulk/mobile-combustion';
+import { addMember, connect, connectOwner, createTenant, type Tenant } from './db';
+import { startHttpApp, XLSX, type Answer, type HttpApp } from './http-app';
+import { localStorage, objectExists, removeTenantObjects } from './storage';
+import { loadTrReleases } from './tr-releases';
+
+/**
+ * phase3 task 9.9: the generic bulk upload end to end, through the real
+ * application on the real schema, triggers, Storage and TR factor releases —
+ * the flow that replaced the provider fuel files (design D9–D11). A synthetic
+ * Mobile Combustion card export (Turkish headers above a title, unmapped
+ * columns, plates, a TOPLAM row, AdBlue and ÜRE, Turkish numbers) is uploaded,
+ * its columns and values answered, previewed and sent; its packages are
+ * formed per entity, given evidence, submitted and approved. Around it: the
+ * same file refused at its send when it adds no new row (and sent again, only
+ * the freed rows, after a withdrawal; two concurrent sends storing it once),
+ * equal rows with no record number and no time all sent, an overlapping file
+ * storing only its new rows, a withdrawal freeing the repeat keys, a formation refused and resumed (and
+ * idempotent under two concurrent calls), a refused entity released, the
+ * recent uploads' statuses, the yearly-beside-monthly note, a central
+ * reporter's rows outside its grant, and another organisation's reader
+ * (404 everywhere). A plate stays in `bulk_rows.fields` and the upload's and
+ * package's row reads only.
+ */
+
+const MC = 'Mobile Combustion';
+const MC_QUERY = `category=${encodeURIComponent(MC)}`;
+const LOJISTIK = 'Örnek Lojistik';
+const ENERJI = 'Örnek Enerji';
+const DEPOT = 'Ankara Depo';
+
+/** The card export's columns for each field, as the columns step suggests them. */
+const COLUMNS = {
+  entity: CARD_COLUMN['Şirket'],
+  plate: CARD_COLUMN['Plaka'],
+  fuel: CARD_COLUMN['Ürün'],
+  quantity: CARD_COLUMN['Miktar (LT)'],
+  period: CARD_COLUMN['Tarih'],
+  recordNo: CARD_COLUMN['Satış ID'],
+};
+
+const PDF = { bytes: Buffer.from('%PDF-1.4\n% synthetic evidence for the int suite\n'), name: 'fatura.pdf', type: 'application/pdf' };
+
+let http: HttpApp;
+let owner: PrismaService;
+let observer: PrismaService;
+let storage: StorageService;
+let tenant: Tenant;
+let S: string;
+let T: string;
+let depot: string;
+const others: Tenant[] = [];
+
+beforeAll(async () => {
+  await loadTrReleases();
+  http = await startHttpApp();
+  owner = connectOwner(2);
+  observer = connect(2);
+  storage = localStorage();
+}, 90_000);
+
+afterAll(async () => {
+  await Promise.all([owner, observer].map((c) => c?.$disconnect()));
+  await http?.close();
+});
+
+beforeEach(async () => {
+  tenant = await createTenant();
+  S = tenant.subsidiaryId;
+  T = tenant.otherSubsidiaryId;
+  await owner.subsidiary.update({ where: { id: S }, data: { geographyCode: 'TR', tradingName: LOJISTIK } });
+  await owner.subsidiary.update({ where: { id: T }, data: { geographyCode: 'TR', tradingName: ENERJI } });
+  depot = (await owner.location.create({ data: { subsidiaryId: S, name: DEPOT, geographyCode: 'TR' }, select: { id: true } })).id;
+});
+
+afterEach(async () => {
+  for (const t of [tenant, ...others.splice(0)]) {
+    for (const subsidiaryId of [t.subsidiaryId, t.otherSubsidiaryId]) {
+      await removeTenantObjects(observer, storage, { subsidiaryId, organisationId: t.organisationId });
+    }
+    await t.cleanup();
+  }
+});
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+
+function ok(answer: Answer, status = 200): any {
+  if (answer.status !== status) throw new Error(`expected ${status}, got ${answer.status}: ${answer.text}`);
+  return answer.json;
+}
+
+async function draft(user: RequestUser, bytes: Buffer, name = 'kart-hareketleri.xlsx'): Promise<any> {
+  return ok(await http.upload(user.id, '/bulk-uploads', { bytes, name, type: XLSX }, { category: MC }), 201);
+}
+
+interface Picks {
+  /** By the name the file writes: `out_of_scope`, `skip`, or an entity key. */
+  entities?: Record<string, string>;
+  /** By the product name the file writes: a fuel, `not_fuel` or `skip`. */
+  fuels?: Record<string, string>;
+  /** By the normalised unit number: `on_road` or `off_road`. */
+  usages?: Record<string, string>;
+}
+
+/** The answers to the values step's open questions, keyed as it keys them. */
+function answersFor(values: any, picks: Picks) {
+  const entities = (values.entityValues as any[])
+    .filter((v) => v.mark === 'unknown' && picks.entities?.[v.name] !== undefined)
+    .map((v) => {
+      const pick = picks.entities![v.name]!;
+      return pick === 'out_of_scope' || pick === 'skip' ? { key: v.key, answer: pick } : { key: v.key, answer: 'entity', entityKey: pick };
+    });
+  const fuels = (values.fuelValues as any[])
+    .filter((v) => v.mark === 'unknown' && picks.fuels?.[v.name] !== undefined)
+    .map((v) => ({ key: v.key, answer: picks.fuels![v.name] }));
+  const usages = (values.usageValues as any[])
+    .filter((v) => v.mark === 'unknown' && picks.usages?.[v.key] !== undefined)
+    .map((v) => ({ key: v.key, usage: picks.usages![v.key] }));
+  return { entities, fuels, usages };
+}
+
+/** Draft, values, send: the send's answer and the upload's id. */
+async function sendFile(
+  user: RequestUser,
+  bytes: Buffer,
+  picks: Picks = {},
+  choice: { columns?: Record<string, number>; fileValues?: Record<string, unknown> } = {},
+): Promise<{ id: string; send: any; preview: any }> {
+  const upload = await draft(user, bytes);
+  const request = { columns: choice.columns ?? COLUMNS, ...(choice.fileValues ? { fileValues: choice.fileValues } : {}) };
+  const values = ok(await http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/values`, request));
+  const body = { ...request, answers: answersFor(values, picks) };
+  const preview = ok(await http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/preview`, body));
+  const send = ok(await http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/send`, body));
+  return { id: upload.id, send, preview };
+}
+
+/** Draft, values, preview and send of a file, the send's raw answer kept (it may be refused). */
+async function trySend(user: RequestUser, bytes: Buffer, picks: Picks = {}, choice: { columns?: Record<string, number>; fileValues?: Record<string, unknown> } = {}) {
+  const upload = await draft(user, bytes);
+  const request = { columns: choice.columns ?? COLUMNS, ...(choice.fileValues ? { fileValues: choice.fileValues } : {}) };
+  const values = ok(await http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/values`, request));
+  const body = { ...request, answers: answersFor(values, picks) };
+  const preview = ok(await http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/preview`, body));
+  return { id: upload.id, preview, body, send: () => http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/send`, body) };
+}
+
+const row = (company: string | null, plate: string | null, product: string | null, when: Date | null, quantity: string | null, saleId?: string): CardRow => ({
+  company, plate, product, at: when, quantity, ...(saleId === undefined ? {} : { saleId }),
+});
+
+async function recent(user: RequestUser): Promise<any[]> {
+  return ok(await http.call(user.id, 'GET', `/bulk-uploads?${MC_QUERY}`));
+}
+
+async function bulkRows(uploadId: string) {
+  return owner.bulkRow.findMany({
+    where: { importBatchId: uploadId },
+    orderBy: { rowNumber: 'asc' },
+    select: { rowNumber: true, state: true, skipReason: true, subsidiaryId: true, locationId: true, fuelBatchId: true, fields: true, dedupeDigest: true },
+  });
+}
+
+/** The tenant's company user, as the guard builds it, granted the company with every category. */
+const entry = () => tenant.users.standardUser;
+
+/** The card export of the main flow: three company rows, two depot rows, and every reason a row is not sent. */
+const CARD: CardRow[] = [
+  row('ÖRNEK LOJİSTİK', '34 ABC 101', 'MOTORİN', at(2025, 2, 14, 8, 10), '1.168,50'),
+  row(LOJISTIK, '34ABC102', 'Motorin EuroDiesel', at(2025, 2, 20, 17, 45), '31,86'),
+  row(LOJISTIK, '34 ABC 101', 'KURŞUNSUZ 95', at(2025, 3, 3, 9, 0), '45,20'),
+  row(LOJISTIK, '34 ABC 101', 'AdBlue', at(2025, 3, 3, 9, 5), '10,00'),
+  row(LOJISTIK, '06 XY 999', 'ÜRE', at(2025, 3, 4, 10, 0), '5,00'),
+  row(DEPOT, 'FORKLIFT-07', 'MOTORİN', at(2025, 3, 10, 7, 30), '120,00'),
+  row(DEPOT, '06 DEF 45', 'V-Power', at(2025, 3, 11, 12, 0), '60,00'),
+  row(ENERJI, '35 KL 300', 'MOTORİN', at(2025, 3, 12, 13, 0), '80,00'),
+  row('Bilinmeyen Taşeron Ltd', '41 AA 100', 'MOTORİN', at(2025, 3, 12, 14, 0), '15,00'),
+  row(LOJISTIK, null, 'MOTORİN', at(2025, 3, 13, 8, 0), '7,00'),
+  row(LOJISTIK, '34 ABC 103', 'MOTORİN', null, '12,00'),
+  row(LOJISTIK, '34 ABC 104', 'MOTORİN', at(2025, 3, 14, 8, 0), 'abc'),
+];
+const CARD_TOTAL = '1.554,56';
+/** Every plate and unit number of the card, as written and normalised. */
+const PLATES = /34 ?ABC ?10[1-4]|06 ?XY ?999|FORKLIFT|06 ?DEF ?45|35 ?KL ?300|41 ?AA ?100/i;
+const MAIN_PICKS = (): Picks => ({ entities: { 'Bilinmeyen Taşeron Ltd': 'out_of_scope' }, fuels: { 'V-Power': 'petrol' }, usages: { FORKLIFT07: 'off_road' } });
+
+// ── The flow ────────────────────────────────────────────────────────────────
+
+describe('a Mobile Combustion card file, from upload to approval (bulk-upload, fuel-batch-review)', () => {
+  it('drafts, suggests, asks, previews, sends, forms a package per entity, takes evidence once for all, and is approved', async () => {
+    const bytes = await cardWorkbook(CARD, { total: CARD_TOTAL });
+
+    // The draft: the file kept privately, the header found below the title.
+    const upload = await draft(entry(), bytes);
+    expect(upload).toMatchObject({ category: MC, state: 'draft', fileType: 'xlsx', mine: true, existingDraft: false });
+    expect(upload.file).toMatchObject({ detectedHeaderRow: CARD_HEADER_ROW, headerRow: CARD_HEADER_ROW, dataRows: CARD.length + 1 });
+    const stored = await owner.importBatch.findUniqueOrThrow({ where: { id: upload.id } });
+    expect(stored).toMatchObject({ source: 'bulk', state: 'draft', status: 'processing', storagePath: `${tenant.organisationId}/${upload.id}/source.xlsx` });
+    expect(await objectExists(observer, 'import-sources', stored.storagePath!)).toBe(true);
+    expect(await owner.bulkRow.count({ where: { importBatchId: upload.id } })).toBe(0);
+    // The same file again over its own draft answers that draft, storing no second copy.
+    expect(await draft(entry(), bytes)).toMatchObject({ id: upload.id, existingDraft: true });
+
+    // Columns: each field's known header, the unmapped columns left alone.
+    const columns = ok(await http.call(entry().id, 'GET', `/bulk-uploads/${upload.id}/columns`));
+    expect(columns.savedColumnSet).toBe(false);
+    const suggested = Object.fromEntries((columns.fields as any[]).filter((f) => f.column !== null).map((f) => [f.key, f.column]));
+    expect(suggested).toEqual(COLUMNS);
+
+    // Values: names settled by the register, products by their words, plates by the road plate rule; the rest asked.
+    const values = ok(await http.call(entry().id, 'POST', `/bulk-uploads/${upload.id}/values`, { columns: COLUMNS }));
+    const entityMarks = Object.fromEntries((values.entityValues as any[]).map((v) => [v.name, [v.mark, v.target]]));
+    expect(entityMarks).toEqual({
+      'ÖRNEK LOJİSTİK': ['recognised', { subsidiaryId: S, locationId: null }],
+      [DEPOT]: ['recognised', { subsidiaryId: S, locationId: depot }],
+      [ENERJI]: ['outside_access', null],
+      'Bilinmeyen Taşeron Ltd': ['unknown', null],
+    });
+    expect((values.entities as any[]).map((e) => e.key).sort()).toEqual([S, depot].sort());
+    const fuelMarks = Object.fromEntries((values.fuelValues as any[]).map((v) => [v.name, [v.mark, v.answer]]));
+    expect(fuelMarks).toMatchObject({
+      MOTORİN: ['recognised', 'diesel'],
+      'Motorin EuroDiesel': ['recognised', 'diesel'],
+      'KURŞUNSUZ 95': ['recognised', 'petrol'],
+      AdBlue: ['recognised', 'not_fuel'],
+      ÜRE: ['recognised', 'not_fuel'],
+      'V-Power': ['unknown', null],
+    });
+    expect((values.usageValues as any[]).filter((v) => v.mark === 'unknown').map((v) => v.key)).toEqual(['FORKLIFT07']);
+
+    // Unanswered: the preview says so and the send is refused, storing nothing.
+    const unanswered = ok(await http.call(entry().id, 'POST', `/bulk-uploads/${upload.id}/preview`, { columns: COLUMNS }));
+    expect(unanswered.unanswered).toEqual({ entities: 1, fuels: 1, usages: 1 });
+    const early = await http.call(entry().id, 'POST', `/bulk-uploads/${upload.id}/send`, { columns: COLUMNS });
+    expect(early.status).toBe(400);
+    expect(early.json).toMatchObject({ code: 'bulk_values_unanswered' });
+    expect(await owner.bulkRow.count({ where: { importBatchId: upload.id } })).toBe(0);
+
+    // The preview with every answer: the file total beside the total to send, a reason for each skipped row.
+    const body = { columns: COLUMNS, answers: answersFor(values, MAIN_PICKS()) };
+    const preview = ok(await http.call(entry().id, 'POST', `/bulk-uploads/${upload.id}/preview`, body));
+    expect(preview).toMatchObject({
+      unit: 'litres', numberFormat: { format: 'tr' }, rowsToSend: 5, rowsUnanswered: 0,
+      unanswered: { entities: 0, fuels: 0, usages: 0 }, fileTotal: '1554.56', totalToSend: '1425.56', periodOverlaps: [],
+    });
+    const header = CARD_HEADER_ROW;
+    expect(Object.fromEntries((preview.skipped as any[]).map((s) => [s.row - header, s.reason]))).toEqual({
+      4: 'not_fuel', 5: 'not_fuel', 8: 'outside_access', 9: 'out_of_scope', 10: 'missing_field', 11: 'no_date', 12: 'invalid_number', 13: 'total_row',
+    });
+    expect(preview.byReason).toMatchObject({ not_fuel: { rows: 2, quantity: '15.00' }, outside_access: { rows: 1, quantity: '80.00' }, out_of_scope: { rows: 1, quantity: '15.00' } });
+    expect(preview.packages.map((p: any) => [p.subsidiaryId, p.locationId, p.name, p.rows, p.quantity]).sort()).toEqual(
+      [[S, null, LOJISTIK, 3, '1245.56'], [S, depot, DEPOT, 2, '180.00']].sort(),
+    );
+    expect(JSON.stringify(preview)).not.toMatch(PLATES);
+
+    // The send: every row stored once with its state, one package per entity formed right after.
+    const sent = ok(await http.call(entry().id, 'POST', `/bulk-uploads/${upload.id}/send`, body));
+    expect(sent).toMatchObject({ state: 'sent', rowsStaged: 5, rowsSkipped: 8, formation: { formed: 2, stagedRows: 0, refused: [], unfinished: true } });
+    expect(sent.savedChoices).toMatchObject({ columnSet: true, entities: 1, values: 1, usages: 1 });
+    expect(JSON.stringify(sent)).not.toMatch(PLATES);
+    const rows = await bulkRows(upload.id);
+    expect(rows).toHaveLength(CARD.length + 1);
+    expect(rows.filter((r) => r.state === 'packaged')).toHaveLength(5);
+    expect(rows.filter((r) => r.state === 'skipped').map((r) => r.skipReason).sort()).toEqual(
+      ['invalid_number', 'missing_field', 'no_date', 'not_fuel', 'not_fuel', 'out_of_scope', 'outside_access', 'total_row'],
+    );
+    // An out-of-scope or outside-access row names no entity; a skipped row holds no repeat key.
+    for (const r of rows.filter((x) => x.skipReason === 'out_of_scope' || x.skipReason === 'outside_access')) expect([r.subsidiaryId, r.locationId]).toEqual([null, null]);
+    expect(rows.filter((r) => r.state === 'skipped' && r.dedupeDigest !== null)).toEqual([]);
+    expect(rows.find((r) => r.rowNumber === header + 1)!.fields).toMatchObject({ plate: '34ABC101', fuel: 'diesel', usage: 'on_road', product: 'MOTORİN' });
+    expect(await owner.importBatch.findUniqueOrThrow({ where: { id: upload.id }, select: { state: true, status: true } })).toEqual({ state: 'sent', status: 'processing' });
+
+    const packages = await owner.fuelBatch.findMany({ where: { importBatchId: upload.id } });
+    expect(packages.map((p) => [p.source, p.subsidiaryId, p.locationId, p.status, p.createdBy]).sort()).toEqual(
+      [['bulk', S, null, 'draft', entry().id], ['bulk', S, depot, 'draft', entry().id]].sort(),
+    );
+    const own = packages.find((p) => p.locationId === null)!;
+    const atDepot = packages.find((p) => p.locationId === depot)!;
+    const records = await owner.activityRecord.findMany({ where: { fuelBatchId: { in: packages.map((p) => p.id) } } });
+    expect(records.map((r) => [r.fuelBatchId === own.id ? 'own' : 'depot', r.locationId, r.periodValue, r.activityType, Number(r.activityValue), r.entryParty]).sort()).toEqual(
+      [
+        ['depot', depot, 'March', 'off_road_diesel', 120, 'company_user'],
+        ['depot', depot, 'March', 'on_road_petrol', 60, 'company_user'],
+        ['own', null, 'February', 'on_road_diesel', 1200.36, 'company_user'],
+        ['own', null, 'March', 'on_road_petrol', 45.2, 'company_user'],
+      ].sort(),
+    );
+
+    // The package's rows, with their plates, on its own read.
+    const packageRows = ok(await http.call(entry().id, 'GET', `/fuel-batches/${own.id}/package-rows`));
+    expect(packageRows).toMatchObject({ total: 3, quantity: '1245.56', unit: 'litres' });
+    expect((packageRows.rows as any[]).map((r) => r.plate).sort()).toEqual(['34ABC101', '34ABC101', '34ABC102']);
+    const filtered = ok(await http.call(entry().id, 'GET', `/fuel-batches/${own.id}/package-rows?fuel=petrol`));
+    expect(filtered).toMatchObject({ total: 1, quantity: '45.2' });
+    // Recent uploads: sent, with packages never submitted — unfinished.
+    expect((await recent(entry())).find((u) => u.id === upload.id)).toMatchObject({ status: 'unfinished', stagedRows: 0 });
+
+    // A package without evidence is refused at submit; nothing moves.
+    const bare = await http.call(entry().id, 'POST', `/fuel-batches/${own.id}/submit`, {});
+    expect(bare.status, bare.text).toBeGreaterThanOrEqual(400);
+    expect(bare.json).toMatchObject({ code: 'evidence_required' });
+    expect((await owner.fuelBatch.findUniqueOrThrow({ where: { id: own.id } })).status).toBe('draft');
+
+    // One document for every package: one copy each, under the package's company.
+    const evidence = ok(await http.upload(entry().id, '/evidence', PDF, { fuelBatchIds: JSON.stringify([own.id, atDepot.id]) }), 201);
+    expect(evidence.failed).toEqual([]);
+    expect((evidence.attached as any[]).map((a) => a.fuelBatchId).sort()).toEqual([own.id, atDepot.id].sort());
+    expect(new Set((evidence.attached as any[]).map((a) => a.evidenceId)).size).toBe(2);
+    for (const p of [own, atDepot]) {
+      const links = await owner.activityRecordEvidence.count({ where: { activityRecord: { fuelBatchId: p.id } } });
+      expect(links, p.id).toBe(records.filter((r) => r.fuelBatchId === p.id).length);
+    }
+
+    // Submitted by the uploader; the last submit completes the upload.
+    const submitted: Record<string, any> = {};
+    for (const p of [own, atDepot]) {
+      submitted[p.id] = ok(await http.call(entry().id, 'POST', `/fuel-batches/${p.id}/submit`, {}));
+      expect(submitted[p.id].status).toBe('submitted');
+    }
+    expect((await recent(entry())).find((u) => u.id === upload.id)).toMatchObject({ status: 'completed' });
+    // Only the routed approver decides: the uploader cannot approve its own package.
+    const self = await http.call(entry().id, 'POST', `/fuel-batches/${own.id}/approve`, { seenSubmittedAt: submitted[own.id].submittedAt });
+    expect(self.status).toBe(403);
+    for (const p of [own, atDepot]) {
+      const approved = ok(await http.call(tenant.users.superAdmin.id, 'POST', `/fuel-batches/${p.id}/approve`, { seenSubmittedAt: submitted[p.id].submittedAt }));
+      expect(approved.status).toBe('approved');
+    }
+    expect(new Set((await owner.activityRecord.findMany({ where: { fuelBatchId: { in: [own.id, atDepot.id] } } })).map((r) => r.status))).toEqual(new Set(['approved']));
+
+    // The same file again (owner decision 2026-12-01, option C): stored as a
+    // draft and noted in the preview. For its uploader every row it may send is
+    // stored, so the send adds no new row and is refused, storing nothing.
+    const storedRows = await owner.bulkRow.count({ where: { organisationId: tenant.organisationId } });
+    const again = await trySend(entry(), bytes, MAIN_PICKS());
+    expect(again.preview).toMatchObject({ uploadedBefore: true, rowsToSend: 0 });
+    const refused = await again.send();
+    expect(refused.status).toBe(409);
+    expect(refused.json).toMatchObject({ code: 'bulk_file_uploaded_before' });
+    expect((await owner.importBatch.findUniqueOrThrow({ where: { id: again.id } })).state).toBe('draft');
+    expect(await owner.importBatch.count({ where: { organisationId: tenant.organisationId, source: 'bulk', state: 'sent' } })).toBe(1);
+    expect(await owner.bulkRow.count({ where: { organisationId: tenant.organisationId } })).toBe(storedRows);
+    // For the masterkey the row skipped outside the uploader's access is not
+    // stored: the same file would send it, and only it (noted, not refused).
+    const wider = await trySend(tenant.users.masterkey, bytes, MAIN_PICKS());
+    expect(wider.preview).toMatchObject({ uploadedBefore: true, rowsToSend: 1, totalToSend: '80.00' });
+    expect((wider.preview.packages as any[]).map((p) => p.subsidiaryId)).toEqual([T]);
+
+    // A plate is in bulk_rows.fields and the row reads only: no record, no audit row, no package card holds one.
+    const trail = await owner.auditLog.findMany({ where: { OR: [{ organisationId: tenant.organisationId }, { userId: { in: tenant.profileIds } }] } });
+    expect(trail.length).toBeGreaterThan(0);
+    expect(JSON.stringify(trail)).not.toMatch(PLATES);
+    const allRecords = await owner.activityRecord.findMany({ where: { subsidiary: { organisationId: tenant.organisationId } } });
+    expect(JSON.stringify(allRecords)).not.toMatch(PLATES);
+    for (const p of [own, atDepot]) {
+      const card = await http.call(tenant.users.superAdmin.id, 'GET', `/fuel-batches/${p.id}`);
+      expect(card.status).toBe(200);
+      expect(card.text).not.toMatch(PLATES);
+      const history = await http.call(tenant.users.superAdmin.id, 'GET', `/fuel-batches/${p.id}/audit-trail`);
+      expect(history.text).not.toMatch(PLATES);
+    }
+    expect(JSON.stringify(await recent(entry()))).not.toMatch(PLATES);
+    // The audit trail holds plates nowhere, though the rows kept them (the regex is no vacuous pass).
+    expect(JSON.stringify((await bulkRows(upload.id)).map((r) => r.fields))).toMatch(PLATES);
+  }, 120_000);
+
+  it('an overlapping file stores only its new rows; the earlier rows are repeats, and the saved choices answer for it', async () => {
+    const february = [
+      row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 2, 3, 8, 0), '100,00', 'S-100001'),
+      row(LOJISTIK, '34 ABC 102', 'MOTORİN', at(2025, 2, 4, 8, 0), '200,00', 'S-100002'),
+      row(DEPOT, 'FORKLIFT-07', 'V-Power', at(2025, 2, 5, 8, 0), '30,00', 'S-100003'),
+    ];
+    const first = await sendFile(entry(), await cardWorkbook(february), { fuels: { 'V-Power': 'petrol' }, usages: { FORKLIFT07: 'off_road' } });
+    expect(first.send).toMatchObject({ rowsStaged: 3, formation: { formed: 2 } });
+
+    const march = row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 3, 8, 0), '50,00', 'S-100004');
+    const bytes = await cardWorkbook([...february, march]);
+    const second = await draft(entry(), bytes);
+    // The column set saved for this header sequence is offered; the V-Power and forklift answers are saved.
+    const columns = ok(await http.call(entry().id, 'GET', `/bulk-uploads/${second.id}/columns`));
+    expect(columns.savedColumnSet).toBe(true);
+    const values = ok(await http.call(entry().id, 'POST', `/bulk-uploads/${second.id}/values`, { columns: COLUMNS }));
+    expect((values.fuelValues as any[]).find((v) => v.name === 'V-Power')).toMatchObject({ mark: 'saved', answer: 'petrol' });
+    expect((values.usageValues as any[]).find((v) => v.key === 'FORKLIFT07')).toMatchObject({ mark: 'saved', usage: 'off_road' });
+
+    const preview = ok(await http.call(entry().id, 'POST', `/bulk-uploads/${second.id}/preview`, { columns: COLUMNS }));
+    expect(preview).toMatchObject({ rowsToSend: 1, totalToSend: '50.00', fileTotal: '380.00', byReason: { repeat: { rows: 3, quantity: '330.00' } } });
+    const sent = ok(await http.call(entry().id, 'POST', `/bulk-uploads/${second.id}/send`, { columns: COLUMNS }));
+    expect(sent).toMatchObject({ rowsStaged: 1, byReason: { repeat: { rows: 3 } }, formation: { formed: 1 } });
+    const rows = await bulkRows(second.id);
+    expect(rows.map((r) => [r.state, r.skipReason])).toEqual([
+      ['skipped', 'repeat'], ['skipped', 'repeat'], ['skipped', 'repeat'], ['packaged', null],
+    ]);
+    // Only March went into the second upload's package.
+    const pkg = await owner.fuelBatch.findFirstOrThrow({ where: { importBatchId: second.id } });
+    const records = await owner.activityRecord.findMany({ where: { fuelBatchId: pkg.id } });
+    expect(records.map((r) => [r.periodValue, Number(r.activityValue)])).toEqual([['March', 50]]);
+  }, 120_000);
+
+  it('a package withdrawn frees its rows’ repeat keys: a later file sends them again, the other package’s rows stay repeats', async () => {
+    const rows = [
+      row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 4, 3, 8, 0), '100,00', 'S-200001'),
+      row(LOJISTIK, '34 ABC 102', 'MOTORİN', at(2025, 4, 4, 8, 0), '40,00', 'S-200002'),
+      row(DEPOT, '06 DEF 45', 'MOTORİN', at(2025, 4, 5, 8, 0), '25,00', 'S-200003'),
+    ];
+    const bytes = await cardWorkbook(rows);
+    const first = await sendFile(entry(), bytes);
+    const packages = await owner.fuelBatch.findMany({ where: { importBatchId: first.id } });
+    const own = packages.find((p) => p.locationId === null)!;
+
+    // A reason is required; then the package and its rows are withdrawn, its records removed.
+    expect((await http.call(entry().id, 'POST', `/fuel-batches/${own.id}/withdraw`, { reason: '   ' })).status).toBe(400);
+    const withdrawn = ok(await http.call(entry().id, 'POST', `/fuel-batches/${own.id}/withdraw`, { reason: 'Wrong month in the export' }));
+    expect(withdrawn.status).toBe('withdrawn');
+    expect((await bulkRows(first.id)).map((r) => [r.locationId, r.state])).toEqual([[null, 'withdrawn'], [null, 'withdrawn'], [depot, 'packaged']]);
+    expect(await owner.activityRecord.count({ where: { fuelBatchId: own.id, status: { not: 'voided' } } })).toBe(0);
+
+    // The very same file again (owner decision 2026-12-01, option C): accepted,
+    // noted as uploaded before; the withdrawn rows are new again, the depot's a repeat.
+    const second = await sendFile(entry(), bytes);
+    expect(second.preview).toMatchObject({ uploadedBefore: true, rowsToSend: 2, totalToSend: '140.00', byReason: { repeat: { rows: 1, quantity: '25.00' } } });
+    expect(second.send).toMatchObject({ rowsStaged: 2, formation: { formed: 1, refused: [] } });
+    const again = await owner.fuelBatch.findMany({ where: { importBatchId: second.id } });
+    expect(again.map((p) => [p.subsidiaryId, p.locationId])).toEqual([[S, null]]);
+    // Each digest is held once among the organisation's counted rows.
+    const live = await owner.bulkRow.findMany({ where: { organisationId: tenant.organisationId, state: { in: ['staged', 'packaged'] } }, select: { dedupeDigest: true } });
+    expect(new Set(live.map((r) => r.dedupeDigest)).size).toBe(live.length);
+    // Both copies of the file are sent: no one-sent-copy index any more.
+    expect(await owner.importBatch.count({ where: { organisationId: tenant.organisationId, source: 'bulk', state: 'sent' } })).toBe(2);
+    // Sent a third time, it adds nothing: refused, storing nothing.
+    const third = await trySend(entry(), bytes);
+    expect(third.preview).toMatchObject({ uploadedBefore: true, rowsToSend: 0 });
+    expect((await third.send()).json).toMatchObject({ code: 'bulk_file_uploaded_before' });
+  }, 120_000);
+
+  it('two concurrent sends of the same file by two people store its rows once: the other is refused, storing nothing', async () => {
+    const bytes = await cardWorkbook([
+      row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 5, 3, 8, 0), '100,00'),
+      row(LOJISTIK, '34 ABC 102', 'MOTORİN', at(2025, 5, 4, 8, 0), '40,00'),
+    ]);
+    const mine = await trySend(entry(), bytes);
+    const theirs = await trySend(tenant.users.masterkey, bytes);
+    expect([mine.preview.uploadedBefore, theirs.preview.uploadedBefore]).toEqual([false, false]);
+    const answers = await Promise.all([mine.send(), theirs.send()]);
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 409]);
+    expect(answers.find((a) => a.status === 409)!.json).toMatchObject({ code: 'bulk_file_uploaded_before' });
+    expect(answers.find((a) => a.status === 200)!.json).toMatchObject({ rowsStaged: 2 });
+    expect(await owner.importBatch.count({ where: { organisationId: tenant.organisationId, source: 'bulk', state: 'sent' } })).toBe(1);
+    const live = await owner.bulkRow.findMany({ where: { organisationId: tenant.organisationId, state: { in: ['staged', 'packaged'] } }, select: { dedupeDigest: true } });
+    expect(live).toHaveLength(2);
+    expect(await owner.bulkRow.count({ where: { organisationId: tenant.organisationId } })).toBe(2);
+  }, 120_000);
+});
+
+describe('equal rows with no record number and no time (owner decision 2026-12-01, option A)', () => {
+  const depotColumns = { entity: 1, plate: 2, fuel: 3, quantity: 4 };
+  const fileValues = { period: { kind: 'annual', year: 2025 } };
+  const tank = (quantity: string) => ({ company: LOJISTIK, plate: 'DEPO TANK 1', product: 'MOTORİN', quantity });
+  /** The card's columns without its record number (the card export writes one on every row). */
+  const { recordNo: _recordNo, ...unnumbered } = COLUMNS;
+
+  it('a depot file of 5000, 5000 and 3000 sends 13000; the same rows again are repeats; three 5000 rows later add one', async () => {
+    const user = entry();
+    const picks = { usages: { DEPOTANK1: 'off_road' } };
+    const first = await sendFile(user, await depotWorkbook(['5.000,00', '5.000,00', '3.000,00'].map(tank)), picks, { columns: depotColumns, fileValues });
+    expect(first.preview).toMatchObject({ rowsToSend: 3, totalToSend: '13000.00' });
+    expect(first.send).toMatchObject({ rowsStaged: 3, rowsSkipped: 0, formation: { formed: 1 } });
+    const pkg = await owner.fuelBatch.findFirstOrThrow({ where: { importBatchId: first.id } });
+    const records = await owner.activityRecord.findMany({ where: { fuelBatchId: pkg.id } });
+    expect(records.reduce((sum, r) => sum + Number(r.activityValue), 0)).toBe(13000);
+
+    // The same rows in another file (the quantities written another way): all three stored.
+    const again = await trySend(user, await depotWorkbook(['5000', '5000', '3000'].map(tank)), {}, { columns: depotColumns, fileValues });
+    expect(again.preview).toMatchObject({ uploadedBefore: false, rowsToSend: 0, byReason: { repeat: { rows: 3 } } });
+
+    const later = await sendFile(user, await depotWorkbook(['5.000,00', '5.000,00', '5.000,00'].map(tank)), {}, { columns: depotColumns, fileValues });
+    expect(later.send).toMatchObject({ rowsStaged: 1, byReason: { repeat: { rows: 2 } } });
+    const live = await owner.bulkRow.findMany({ where: { organisationId: tenant.organisationId, state: { in: ['staged', 'packaged'] } }, select: { dedupeDigest: true } });
+    expect(live).toHaveLength(4);
+    expect(new Set(live.map((r) => r.dedupeDigest)).size).toBe(4);
+  }, 120_000);
+
+  it('two equal fills of one plate on a date-only day both send; two at the same minute are one fill and a repeat', async () => {
+    const day = await sendFile(entry(), await cardWorkbook([
+      row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 6, 10), '50,00'),
+      row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 6, 10), '50,00'),
+    ]), {}, { columns: unnumbered });
+    expect(day.send).toMatchObject({ rowsStaged: 2, rowsSkipped: 0 });
+    const minute = await sendFile(entry(), await cardWorkbook([
+      row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 6, 11, 8, 41), '50,00'),
+      row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 6, 11, 8, 41), '50,00'),
+    ]), {}, { columns: unnumbered });
+    expect(minute.send).toMatchObject({ rowsStaged: 1, byReason: { repeat: { rows: 1, quantity: '50.00' } } });
+  }, 120_000);
+});
+
+describe('formation refused, resumed and released; the recent uploads (bulk-upload)', () => {
+  const lockMarch = (subsidiaryId: string) =>
+    owner.periodLock.create({
+      data: { subsidiaryId, reportingYear: 2025, reportingPeriod: 'monthly', periodValue: 'March', lockedBy: tenant.users.masterkey.id },
+    });
+
+  it('a locked period stops one entity’s package: its rows stay staged; resumed after the unlock — twice at once — it forms once', async () => {
+    const mk = tenant.users.masterkey;
+    const lock = await lockMarch(S);
+    const { id, send } = await sendFile(mk, await cardWorkbook([
+      row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 3, 8, 0), '100,00'),
+      row(LOJISTIK, '34 ABC 102', 'KURŞUNSUZ 95', at(2025, 3, 4, 8, 0), '20,00'),
+      row(ENERJI, '35 KL 300', 'MOTORİN', at(2025, 3, 5, 8, 0), '70,00'),
+    ]));
+    expect(send.formation).toMatchObject({ formed: 1, stagedRows: 2, unfinished: true, refused: [{ subsidiaryId: S, locationId: null, rows: 2, code: 'period_locked' }] });
+    expect((await recent(mk)).find((u) => u.id === id)).toMatchObject({ status: 'unfinished', stagedRows: 2 });
+    expect(await owner.activityRecord.count({ where: { subsidiaryId: S, category: MC } })).toBe(0);
+
+    // Still locked: a resume refuses the same way and forms nothing.
+    expect(ok(await http.call(mk.id, 'POST', `/bulk-uploads/${id}/packages`))).toMatchObject({ formed: 0, stagedRows: 2, refused: [{ code: 'period_locked' }] });
+
+    await owner.periodLock.delete({ where: { id: lock.id } });
+    // Two resumes at the same moment (a retried request beside the first): the
+    // API admits one write of a user at a time (429 for the other), so the
+    // pair is driven on the application's own formation service, under it.
+    const formation = http.app.get(BulkPackageFormationService);
+    const companies = await owner.subsidiary.findMany({ where: { organisationId: tenant.organisationId }, select: { id: true } });
+    const asGuard: RequestUser = { ...mk, accessibleSubsidiaryIds: companies.map((c) => c.id) };
+    const [a, b] = await Promise.all([formation.formPackages(asGuard, id), formation.formPackages(asGuard, id)]);
+    expect(a.formed + b.formed).toBe(1);
+    for (const answer of [a, b]) expect(answer.packages).toHaveLength(2);
+    const packages = await owner.fuelBatch.findMany({ where: { importBatchId: id } });
+    expect(packages.map((p) => p.subsidiaryId).sort()).toEqual([S, T].sort());
+    const records = await owner.activityRecord.findMany({ where: { subsidiaryId: S, category: MC } });
+    expect(records.map((r) => [r.activityType, Number(r.activityValue)]).sort()).toEqual([['on_road_diesel', 100], ['on_road_petrol', 20]]);
+    // And once more, nothing left: nothing formed twice.
+    expect(ok(await http.call(mk.id, 'POST', `/bulk-uploads/${id}/packages`))).toMatchObject({ formed: 0, stagedRows: 0, refused: [] });
+    expect(await owner.fuelBatch.count({ where: { importBatchId: id } })).toBe(2);
+    expect(await owner.bulkRow.count({ where: { importBatchId: id, state: 'staged' } })).toBe(0);
+  }, 120_000);
+
+  it('the uploader releases a refused entity’s rows: skipped by the user, audited, the upload completed; no one else may', async () => {
+    const user = entry();
+    await lockMarch(S);
+    const { id, send } = await sendFile(user, await cardWorkbook([
+      row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 3, 8, 0), '100,00'),
+      row(LOJISTIK, '34 ABC 102', 'MOTORİN', at(2025, 3, 4, 8, 0), '20,50'),
+    ]));
+    expect(send.formation).toMatchObject({ formed: 0, stagedRows: 2, refused: [{ code: 'period_locked' }] });
+
+    // Another reader of the organisation (the masterkey reads every upload) may not release it.
+    expect((await http.call(tenant.users.masterkey.id, 'POST', `/bulk-uploads/${id}/release`, { subsidiaryId: S })).status).toBe(403);
+    const released = ok(await http.call(user.id, 'POST', `/bulk-uploads/${id}/release`, { subsidiaryId: S }));
+    expect(released).toEqual({ uploadId: id, released: { rows: 2, quantity: '120.50' }, unfinished: false });
+    expect((await bulkRows(id)).map((r) => [r.state, r.skipReason])).toEqual([['skipped', 'skipped_by_user'], ['skipped', 'skipped_by_user']]);
+    expect(await owner.importBatch.findUniqueOrThrow({ where: { id }, select: { status: true } })).toEqual({ status: 'completed' });
+    expect(await owner.auditLog.count({ where: { entity: 'import_batch', entityId: id, action: 'update', userId: user.id } })).toBe(1);
+    expect(await owner.fuelBatch.count({ where: { importBatchId: id } })).toBe(0);
+    // Released keys are free: the rows may be sent again in another file once the period opens.
+    expect(await owner.bulkRow.count({ where: { importBatchId: id, dedupeDigest: { not: null }, state: { in: ['staged', 'packaged'] } } })).toBe(0);
+  }, 120_000);
+
+  it('lists the caller’s recent uploads newest first: a draft, an unfinished send and a completed one; a discarded draft is left out', async () => {
+    const user = entry();
+    const mine = (await recent(user)).length;
+    expect(mine).toBe(0);
+    const unfinished = await sendFile(user, await cardWorkbook([row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 5, 3, 8, 0), '10,00')]));
+    await lockMarch(S);
+    const completed = await sendFile(user, await cardWorkbook([row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 9, 8, 0), '11,00')]));
+    ok(await http.call(user.id, 'POST', `/bulk-uploads/${completed.id}/release`, { subsidiaryId: S }));
+    const stillDraft = await draft(user, await cardWorkbook([row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 6, 3, 8, 0), '12,00')]));
+    const discarded = await draft(user, await cardWorkbook([row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 7, 3, 8, 0), '13,00')]));
+    ok(await http.call(user.id, 'DELETE', `/bulk-uploads/${discarded.id}`));
+
+    const list = await recent(user);
+    expect(list.map((u) => [u.id, u.status])).toEqual([
+      [stillDraft.id, 'draft'],
+      [completed.id, 'completed'],
+      [unfinished.id, 'unfinished'],
+    ]);
+    expect(list.find((u) => u.id === unfinished.id).packages).toHaveLength(1);
+    // Another standard user of the company lists none of them; the masterkey (every import) lists all three.
+    const colleague = await addMember(owner, tenant, UserRole.standard_user, { grants: [S] });
+    expect(await recent(colleague)).toEqual([]);
+    expect((await recent(tenant.users.masterkey)).map((u) => u.id)).toEqual(list.map((u) => u.id));
+  }, 120_000);
+});
+
+describe('the yearly-beside-monthly note, and a central reporter’s rows outside its grant (bulk-upload, D10)', () => {
+  it('a yearly depot file beside monthly records of the same company, fuel and year: noted in the preview, never refused', async () => {
+    const user = entry();
+    await sendFile(user, await cardWorkbook([
+      row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 1, 10, 8, 0), '100,00'),
+      row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 2, 10, 8, 0), '200,00'),
+    ]));
+    const depotColumns = { entity: 1, plate: 2, fuel: 3, quantity: 4 };
+    const fileValues = { period: { kind: 'annual', year: 2025 } };
+    const { send, preview } = await sendFile(
+      user,
+      await depotWorkbook([{ company: LOJISTIK, plate: 'DEPO TANK 1', product: 'MOTORİN', quantity: '1.200,00' }]),
+      { usages: { DEPOTANK1: 'on_road' } },
+      { columns: depotColumns, fileValues },
+    );
+    expect(preview.periodOverlaps).toEqual([{ subsidiaryId: S, fuel: 'diesel', usage: 'on_road', year: 2025, uploaded: 'annual', foundIn: 'records' }]);
+    expect(send).toMatchObject({ state: 'sent', rowsStaged: 1, formation: { formed: 1, refused: [] } });
+    const live = await owner.activityRecord.findMany({ where: { subsidiaryId: S, category: MC, reportingYear: 2025 }, orderBy: { activityValue: 'asc' } });
+    expect(live.map((r) => [r.reportingPeriod, r.periodValue, Number(r.activityValue)])).toEqual([
+      ['monthly', 'January', 100], ['monthly', 'February', 200], ['annual', 'Annual', 1200],
+    ]);
+  }, 120_000);
+
+  it('a central reporter’s file naming a company outside its grant: those rows skipped outside_access, the granted company’s package formed', async () => {
+    const reporter = await addMember(owner, tenant, UserRole.standard_user);
+    await owner.userSubsidiaryAccess.create({
+      data: { userId: reporter.id, subsidiaryId: S, organisationId: tenant.organisationId, kind: 'central_reporter', role: UserRole.standard_user, categories: [MC] },
+    });
+    const upload = await draft(reporter, await cardWorkbook([
+      row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 3, 8, 0), '100,00'),
+      row(ENERJI, '35 KL 300', 'MOTORİN', at(2025, 3, 4, 8, 0), '70,00'),
+      row(LOJISTIK, '34 ABC 102', 'MOTORİN', at(2025, 3, 5, 8, 0), '30,00'),
+    ]));
+    const values = ok(await http.call(reporter.id, 'POST', `/bulk-uploads/${upload.id}/values`, { columns: COLUMNS }));
+    expect((values.entities as any[]).map((e) => e.subsidiaryId)).not.toContain(T);
+    expect((values.entityValues as any[]).find((v) => v.name === ENERJI)).toMatchObject({ mark: 'outside_access', target: null });
+    const preview = ok(await http.call(reporter.id, 'POST', `/bulk-uploads/${upload.id}/preview`, { columns: COLUMNS }));
+    expect(preview).toMatchObject({ rowsToSend: 2, byReason: { outside_access: { rows: 1, quantity: '70.00' } } });
+    const send = ok(await http.call(reporter.id, 'POST', `/bulk-uploads/${upload.id}/send`, { columns: COLUMNS }));
+    expect(send).toMatchObject({ rowsStaged: 2, formation: { formed: 1, refused: [] } });
+    expect((await bulkRows(upload.id)).map((r) => [r.state, r.skipReason, r.subsidiaryId])).toEqual([
+      ['packaged', null, S], ['skipped', 'outside_access', null], ['packaged', null, S],
+    ]);
+    const records = await owner.activityRecord.findMany({ where: { fuelBatch: { importBatchId: upload.id } } });
+    expect(records.map((r) => [r.subsidiaryId, Number(r.activityValue), r.entryParty, r.createdBy])).toEqual([[S, 130, 'central_reporter', reporter.id]]);
+    expect(await owner.activityRecord.count({ where: { subsidiaryId: T } })).toBe(0);
+  }, 120_000);
+});
+
+describe("the upload's membership (security review 11.3, F2)", () => {
+  it('a person with two memberships works on an upload only under the one it was made under; the other lists it not and is refused 409', async () => {
+    // A standard user of T (Mobile Combustion ticked) who is also S's central reporter.
+    const person = await addMember(owner, tenant, UserRole.standard_user, { grants: [T], categories: [MC] });
+    await owner.userSubsidiaryAccess.create({
+      data: { userId: person.id, subsidiaryId: S, organisationId: tenant.organisationId, kind: 'central_reporter', role: UserRole.standard_user, categories: [MC] },
+    });
+    const REPORTER_KEY = 'central_reporter';
+    const bytes = await cardWorkbook([
+      row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 3, 8, 0), '100,00'),
+      row(LOJISTIK, '34 ABC 102', 'MOTORİN', at(2025, 3, 5, 8, 0), '30,00'),
+    ]);
+    const upload = ok(await http.upload(person.id, '/bulk-uploads', { bytes, name: 'kart.xlsx', type: XLSX }, { category: MC }, REPORTER_KEY), 201);
+    expect(await owner.importBatch.findUniqueOrThrow({ where: { id: upload.id }, select: { membershipKey: true } })).toEqual({ membershipKey: REPORTER_KEY });
+
+    // Under its company role in T: not listed, and every step that works on it refused.
+    const listed = async (membership: string) =>
+      (ok(await http.call(person.id, 'GET', `/bulk-uploads?${MC_QUERY}`, undefined, membership)) as any[]).map((u) => u.id);
+    expect(await listed(T)).toEqual([]);
+    expect(await listed(REPORTER_KEY)).toEqual([upload.id]);
+    for (const [method, path, body] of [
+      ['POST', `/bulk-uploads/${upload.id}/values`, { columns: COLUMNS }],
+      ['POST', `/bulk-uploads/${upload.id}/preview`, { columns: COLUMNS }],
+      ['POST', `/bulk-uploads/${upload.id}/send`, { columns: COLUMNS }],
+    ] as const) {
+      const refused = await http.call(person.id, method, path, body, T);
+      expect([path, refused.status, refused.json?.code]).toEqual([path, 409, 'bulk_upload_other_membership']);
+    }
+    expect(await owner.bulkRow.count({ where: { importBatchId: upload.id } })).toBe(0);
+
+    // Sent under the reporter's membership; S's period locked, so its package waits staged.
+    await owner.periodLock.create({
+      data: { subsidiaryId: S, reportingYear: 2025, reportingPeriod: 'monthly', periodValue: 'March', lockedBy: tenant.users.masterkey.id },
+    });
+    const send = ok(await http.call(person.id, 'POST', `/bulk-uploads/${upload.id}/send`, { columns: COLUMNS }, REPORTER_KEY));
+    expect(send).toMatchObject({ rowsStaged: 2, formation: { formed: 0 } });
+    for (const [path, body] of [
+      [`/bulk-uploads/${upload.id}/packages`, undefined],
+      [`/bulk-uploads/${upload.id}/release`, { subsidiaryId: S }],
+    ] as const) {
+      const refused = await http.call(person.id, 'POST', path, body, T);
+      expect([path, refused.status, refused.json?.code]).toEqual([path, 409, 'bulk_upload_other_membership']);
+    }
+    // Nothing was skipped as outside the other membership's access: the rows wait for their own.
+    expect((await bulkRows(upload.id)).map((r) => [r.state, r.skipReason])).toEqual([['staged', null], ['staged', null]]);
+    const released = ok(await http.call(person.id, 'POST', `/bulk-uploads/${upload.id}/release`, { subsidiaryId: S }, REPORTER_KEY));
+    expect(released).toMatchObject({ released: { rows: 2 } });
+  }, 120_000);
+});
+
+describe('tenant isolation and roles (bulk-upload)', () => {
+  it('another organisation’s masterkey, and a colleague who did not upload it, meet an unknown upload everywhere', async () => {
+    const sent = await sendFile(entry(), await cardWorkbook([row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 3, 8, 0), '100,00')]));
+    const pkg = await owner.fuelBatch.findFirstOrThrow({ where: { importBatchId: sent.id } });
+    const open = await draft(entry(), await cardWorkbook([row(LOJISTIK, '34 ABC 102', 'MOTORİN', at(2025, 3, 4, 8, 0), '10,00')]));
+
+    const foreign = await createTenant();
+    others.push(foreign);
+    const colleague = await addMember(owner, tenant, UserRole.standard_user, { grants: [S] });
+    for (const [who, user] of [['foreign masterkey', foreign.users.masterkey], ['colleague', colleague]] as const) {
+      for (const id of [sent.id, open.id]) {
+        for (const [method, path, body] of [
+          ['GET', `/bulk-uploads/${id}`, undefined],
+          ['GET', `/bulk-uploads/${id}/file`, undefined],
+          ['GET', `/bulk-uploads/${id}/columns`, undefined],
+          ['POST', `/bulk-uploads/${id}/values`, { columns: COLUMNS }],
+          ['POST', `/bulk-uploads/${id}/preview`, { columns: COLUMNS }],
+          ['POST', `/bulk-uploads/${id}/send`, { columns: COLUMNS }],
+          ['POST', `/bulk-uploads/${id}/packages`, undefined],
+          ['POST', `/bulk-uploads/${id}/release`, { subsidiaryId: S }],
+          ['DELETE', `/bulk-uploads/${id}`, undefined],
+        ] as const) {
+          const answer = await http.call(user.id, method, path, body);
+          expect(answer.status, `${who} ${method} ${path}: ${answer.text}`).toBe(404);
+          expect(answer.json, `${who} ${method} ${path}`).toMatchObject({ code: 'bulk_upload_not_found' });
+        }
+      }
+      expect(await recent(user)).toEqual([]);
+    }
+    // The foreign masterkey reaches neither the package nor its rows.
+    for (const path of [`/fuel-batches/${pkg.id}`, `/fuel-batches/${pkg.id}/package-rows`]) {
+      expect((await http.call(foreign.users.masterkey.id, 'GET', path)).status, path).toBe(404);
+    }
+    // Nothing changed: the draft is still a draft holding no row, the sent upload's rows untouched.
+    expect(await owner.importBatch.findUniqueOrThrow({ where: { id: open.id }, select: { state: true } })).toEqual({ state: 'draft' });
+    expect(await owner.bulkRow.count({ where: { importBatchId: open.id } })).toBe(0);
+    expect((await bulkRows(sent.id)).map((r) => r.state)).toEqual(['packaged']);
+    // The same file in the other organisation is its own: not "uploaded before".
+    const bytes = await cardWorkbook([row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 3, 8, 0), '100,00')]);
+    expect((await http.upload(foreign.users.masterkey.id, '/bulk-uploads', { bytes, name: 'x.xlsx', type: XLSX }, { category: MC })).status).toBe(201);
+  }, 120_000);
+
+  it('an auditor uploads nothing (403); a category that does not open bulk upload is refused', async () => {
+    const bytes = await cardWorkbook([row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 3, 8, 0), '100,00')]);
+    expect((await http.upload(tenant.users.auditor.id, '/bulk-uploads', { bytes, name: 'x.xlsx', type: XLSX }, { category: MC })).status).toBe(403);
+    const closed = await http.upload(entry().id, '/bulk-uploads', { bytes, name: 'x.xlsx', type: XLSX }, { category: 'Electricity' });
+    expect(closed.status).toBe(400);
+    expect(closed.json).toMatchObject({ code: 'bulk_category_closed' });
+    expect(await owner.importBatch.count({ where: { organisationId: tenant.organisationId } })).toBe(0);
+  }, 60_000);
+});

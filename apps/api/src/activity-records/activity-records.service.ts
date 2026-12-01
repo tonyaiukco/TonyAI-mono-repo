@@ -65,7 +65,7 @@ import {
   recordActivityTypesFor,
   usesTrCalculationRules,
   REPORTING_PERIODS,
-  recordParty,
+  type RecordParty,
 } from '@tonyai/shared-types';
 import { PrismaService } from '../prisma/prisma.service';
 import { treeTriggerRefusal } from '../subsidiaries/tree-errors';
@@ -110,14 +110,13 @@ import { approversFor, awaitingDecisionWhere, deciderFor } from './record-approv
 import { assertCategoryGranted, inRecordScope } from './record-scope';
 import { recordCentralReportingRefusal } from '../central-reporting/central-reporting-errors';
 import {
-  accessRowsOf,
   assertNotExactDuplicate,
   assertSingleEntryPeriod,
+  entryPartyOf,
   lockAuthorAccess,
   lockCompanyInOrganisation,
-  partyOf,
-  reportingEntityOf,
   reportingNamesFor,
+  storedParty,
 } from '../central-reporting/record-entities';
 
 /** A write that leaves a record in draft or returned: no record of it is pending. */
@@ -412,11 +411,12 @@ export function submitRowsOf(recordId: string, organisationId: string | null): P
 }
 
 /**
- * A fuel batch's submission of one of its records (inc28-fuel-bulk D12): the
- * batch's verdict for the record's fuel, and the batch's one variance reason.
+ * A fuel batch's submission of one of its records: the batch's one variance
+ * reason. The record is judged by its own anomaly check, as a manual record
+ * is (phase3 design D9 retired the check keyed by account and invoice,
+ * inc28-fuel-bulk D12); the batch's reason answers for it when it is flagged.
  */
 export interface FuelBatchSubmission {
-  verdict: AnomalyVerdict;
   varianceReason: string | null;
 }
 
@@ -516,6 +516,8 @@ export class ActivityRecordsService {
       // The reporting entity (inc26-central-reporter-onboarding D1): the stored
       // column, read as it means — empty is the record's own company.
       reportedBySubsidiaryId: r.reportedBySubsidiaryId ?? r.subsidiaryId,
+      // Whether a central reporter entered it (phase3 design D7), as stored.
+      entryParty: storedParty(r.entryParty),
       evidenceCount,
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
@@ -1028,10 +1030,12 @@ export class ActivityRecordsService {
     calculation: ActivityCalculationSnapshot;
     scope: number;
     verdict: AnomalyVerdict;
-    /** The reporting entity the record would be stored with (D2): the
-     *  caller's main company for a company of its central reporter grant,
-     *  the company itself otherwise — the answer TA025 stores. */
+    /** The reporting entity the record is stored with: the company itself
+     *  (phase3 design D7: new records name no other). */
     reportedBySubsidiaryId: string;
+    /** The entry party the record would be stored with (design D7): whether a
+     *  central reporter enters it — the answer TA025 stores. */
+    entryParty: RecordParty | null;
   }> {
     if (!mayAuthorRecords(user)) {
       throw new CreateRoleRefusedError();
@@ -1081,7 +1085,8 @@ export class ActivityRecordsService {
     // meanwhile, their answer would describe that organisation's data: the
     // company is asked about again after them, and a move answers as unknown
     // whatever they found (owner's fourth review of WP8, P2).
-    const reportedBySubsidiaryId = reportingEntityOf(accessRowsOf(user), dto.subsidiaryId);
+    const reportedBySubsidiaryId = dto.subsidiaryId;
+    const entryParty = entryPartyOf(user, dto.subsidiaryId);
     const { calculation, scope, verdict } = await this.readsInOrganisation(dto.subsidiaryId, user.organisationId, 'subsidiary_not_found', async () => {
       // Period-lock gate (FR §4.2): no new records in a closed period. An early
       // answer only — `create` asks again once it holds the period.
@@ -1105,7 +1110,7 @@ export class ActivityRecordsService {
         activityType,
         fuelBatchId: options.fuelBatchId ?? null,
       });
-      await assertSingleEntryPeriod(this.prisma, partyOf(user.role, dto.subsidiaryId, reportedBySubsidiaryId), {
+      await assertSingleEntryPeriod(this.prisma, entryParty, {
         subsidiaryId: dto.subsidiaryId,
         category: dto.category,
         reportingYear: dto.reportingYear,
@@ -1150,6 +1155,7 @@ export class ActivityRecordsService {
       scope,
       verdict,
       reportedBySubsidiaryId,
+      entryParty,
     };
   }
 
@@ -1214,21 +1220,22 @@ export class ActivityRecordsService {
     // category judged again, and the party worked out from the same rows
     // TA025 will read. Before the period's read: a company moved to another
     // organisation answers as unknown, not with that organisation's lock.
-    const access = await lockAuthorAccess(tx, user, subsidiaryId, dto.category, 'create');
+    await lockAuthorAccess(tx, user, subsidiaryId, dto.category, 'create');
     await this.assertPeriodNotLocked(period, tx);
-    const reportingEntity = access ? reportingEntityOf(access, subsidiaryId) : subsidiaryId;
+    const entryParty = entryPartyOf(user, subsidiaryId);
     await assertNotExactDuplicate(tx, {
       subsidiaryId, locationId, category: dto.category, reportingYear: dto.reportingYear,
       reportingPeriod: dto.reportingPeriod, periodValue, activityType, fuelBatchId,
     });
-    await assertSingleEntryPeriod(tx, partyOf(user.role, subsidiaryId, reportingEntity), {
+    await assertSingleEntryPeriod(tx, entryParty, {
       subsidiaryId,
       category: dto.category,
       reportingYear: dto.reportingYear,
       reportingPeriod: dto.reportingPeriod,
       periodValue,
     });
-    // The reporting entity is never written here: TA025 works it out.
+    // The entry party is supplied, so TA025 refuses it when the access it
+    // rests on was withdrawn meanwhile; the reporting company is never written.
     const row = await tx.activityRecord.create({
       // Same include as every other read path — the create response is what
       // the subsidiary create flow renders, and it must not claim the record
@@ -1258,6 +1265,7 @@ export class ActivityRecordsService {
         varianceReason: dto.varianceReason ?? null,
         importBatchId: provenance.importBatchId ?? null,
         fuelBatchId,
+        entryParty,
       },
     });
     await this.auditCreateUpdateDelete(
@@ -1527,7 +1535,7 @@ export class ActivityRecordsService {
             await assertNotExactDuplicate(tx, {
               subsidiaryId: current.subsidiaryId, locationId, category, reportingYear, reportingPeriod, periodValue, activityType,
             }, current.id);
-            await assertSingleEntryPeriod(tx, recordParty(current, user.role), {
+            await assertSingleEntryPeriod(tx, storedParty(current.entryParty), {
               subsidiaryId: current.subsidiaryId, category, reportingYear, reportingPeriod, periodValue,
             }, current.id);
           }
@@ -1749,8 +1757,8 @@ export class ActivityRecordsService {
   /**
    * The submit's gates and write on a record already locked (task 6.1): the
    * single-record path through `withLockedRecord`, a fuel batch's step inside
-   * its own transaction with the batch's one anomaly verdict and variance
-   * reason (D12) in place of the record's own.
+   * its own transaction with the batch's one variance reason in place of the
+   * record's own.
    */
   async submitLocked(
     tx: Prisma.TransactionClient,
@@ -1821,17 +1829,6 @@ export class ActivityRecordsService {
     // block the submit demanding a variance comment for a value that was never
     // computed. Harmless while a category is uniformly factor-less, and a live
     // bug the day a factor lands mid-year and the priors become calculable.
-    if (batch) {
-      // A fuel batch is checked per invoice and fuel (D12): its verdict, and
-      // its one variance reason, stored on each flagged record.
-      if (batch.verdict.anomalous && !batch.varianceReason?.trim()) {
-        throw new VarianceReasonRequiredError(varianceBasisOf(batch.verdict));
-      }
-      return this.transition(tx, user, record, ActivityRecordStatus.submitted, {
-        verdict: batch.verdict,
-        ...(batch.verdict.anomalous ? { varianceReason: batch.varianceReason!.trim() } : {}),
-      });
-    }
     const calc = record.calculation as unknown as ActivityCalculationSnapshot;
     const verdict = await this.recordCalculation.detectAnomalyFor(
       calc,
@@ -1852,6 +1849,17 @@ export class ActivityRecordsService {
       },
       tx,
     );
+    if (batch) {
+      // A fuel batch's record: the batch's one variance reason, stored on
+      // each flagged record (phase3 design D9).
+      if (verdict.anomalous && !batch.varianceReason?.trim()) {
+        throw new VarianceReasonRequiredError(varianceBasisOf(verdict));
+      }
+      return this.transition(tx, user, record, ActivityRecordStatus.submitted, {
+        verdict,
+        ...(verdict.anomalous ? { varianceReason: batch.varianceReason!.trim() } : {}),
+      });
+    }
     if (verdict.anomalous && !record.varianceReason?.trim()) {
       throw new VarianceReasonRequiredError(varianceBasisOf(verdict));
     }

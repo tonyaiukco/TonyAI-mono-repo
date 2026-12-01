@@ -89,7 +89,8 @@
       "super_admin": "A Super Admin of its company decides this record. You can read it, but not take it into review, return or approve it.",
       "masterkey": "A Masterkey decides this record. You can read it, but not take it into review, return or approve it."
     },
-    "reportedBy": "Reported by company"
+    "reportedBy": "Reported by company",
+    "centralReporter": "A central reporter entered this record"
   },
   "toast": {
     "reviewed": "Taken into review",
@@ -105,5 +106,11 @@
   "awaits": {
     "super_admin": "Awaits Super Admin",
     "masterkey": "Awaits Masterkey"
+  },
+  "queue": {
+    "label": "Review queue",
+    "company": "Company queue",
+    "masterkey": "Masterkey queue",
+    "masterkeyHint": "Every pending record and package a masterkey decides, whatever its company. Decide here without switching company."
   }
 }

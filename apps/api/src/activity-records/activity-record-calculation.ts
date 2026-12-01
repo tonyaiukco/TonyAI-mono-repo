@@ -323,8 +323,9 @@ export class ActivityRecordCalculation {
         activityType: params.activityType,
         reportingPeriod: params.reportingPeriod,
         status: { in: BASELINE_STATUSES },
-        // A fuel batch's record is no manual record's history: a batch is
-        // judged per invoice and fuel (inc28-fuel-bulk D12, `judgeFuelBatch`).
+        // A fuel batch's record is no record's history (inc28-fuel-bulk D12);
+        // since phase3 D9 a batch's own record is judged against this same
+        // pool at its batch's submit, as a manual record is.
         fuelBatchId: null,
         ...(params.excludeId ? { id: { not: params.excludeId } } : {}),
       },

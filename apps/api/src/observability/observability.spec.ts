@@ -141,6 +141,12 @@ describe('LoggingInterceptor', () => {
     );
   });
 
+  it('logs a plate or unit number by name only (phase3 design D11)', () => {
+    expect(loggablePath('/api/v1/bulk-uploads/x/rows?plate=34ABC123&state=staged')).toBe(
+      '/api/v1/bulk-uploads/x/rows?plate=%5Bredacted%5D&state=staged',
+    );
+  });
+
   it('leaves a path without free text exactly as it came', () => {
     expect(loggablePath('/api/v1/activity-records?year=2026&limit=5')).toBe('/api/v1/activity-records?year=2026&limit=5');
     expect(loggablePath('/api/v1/subsidiaries')).toBe('/api/v1/subsidiaries');

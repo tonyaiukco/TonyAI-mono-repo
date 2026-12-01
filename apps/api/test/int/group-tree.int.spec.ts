@@ -243,12 +243,12 @@ describe('the triggers (design D2, task 2.6)', () => {
       .toMatchObject({ state: 'TA018', message: expect.stringMatching(/node_move_blocked/) });
     expect(await refused(runtime.subsidiary.update({ where: { id: tenant.subsidiaryId }, data: { parentId: company } })))
       .toMatchObject({ state: 'TA018' });
-    await owner.userSubsidiaryAccess.create({ data: { userId: tenant.users.superAdmin.id, subsidiaryId: company, organisationId: tenant.organisationId } });
+    await owner.userSubsidiaryAccess.create({ data: { userId: tenant.users.superAdmin.id, subsidiaryId: company, organisationId: tenant.organisationId, role: 'super_admin' } });
     const blocked = await refused(runtime.subsidiary.update({ where: { id: company }, data: { control: 'associate' } }));
     expect(blocked).toMatchObject({ state: 'TA018', message: expect.stringMatching(/control_change_blocked/) });
     for (const id of [associate, sector]) {
       expect(await refused(runtime.activityRecord.create({ data: recordInput(tenant, { subsidiaryId: id }) }))).toMatchObject({ state: 'TA019' });
-      expect(await refused(runtime.userSubsidiaryAccess.create({ data: { userId: tenant.users.superAdmin.id, subsidiaryId: id, organisationId: tenant.organisationId } })))
+      expect(await refused(runtime.userSubsidiaryAccess.create({ data: { userId: tenant.users.superAdmin.id, subsidiaryId: id, organisationId: tenant.organisationId, role: 'super_admin' } })))
         .toMatchObject({ state: 'TA020' });
     }
     expect(await refused(runtime.location.create({ data: { subsidiaryId: sector, name: 'x', geographyCode: 'UK', locationType: 'office' } }))).toMatchObject({ state: 'TA021' });

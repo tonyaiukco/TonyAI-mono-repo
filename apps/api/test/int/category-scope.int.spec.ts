@@ -252,3 +252,62 @@ describe("the company's super_admin sees both categories (INC-2.6 §1)", () => {
     expect(summary.data.byCategory.map((c) => c.category).sort()).toEqual(['Electricity', 'Fuel', 'Natural Gas']);
   });
 });
+
+/**
+ * phase3 (design D3; task 3.6): the selected membership through the real
+ * guard. A person who is a standard user of the tenant's company (Electricity)
+ * and a super_admin of a second company acts in the one company it names,
+ * with the role held there; naming none is refused, naming a company it holds
+ * no role in answers as unknown.
+ */
+describe('a person with two company roles acts under the membership it names (phase3 D3)', () => {
+  async function callAs(user: RequestUser, membership: string | null, method: string, path: string): Promise<Answer> {
+    const headers: Record<string, string> = { authorization: `Bearer ${await tokenFor(user.id)}` };
+    if (membership !== null) headers['x-tonyai-membership'] = membership;
+    const res = await fetch(`${base}${path}`, { method, headers });
+    return { status: res.status, text: await res.text() };
+  }
+  const ids = (answer: Answer) => (JSON.parse(answer.text) as CursorPage<{ id: string }>).items.map((r) => r.id).sort();
+
+  it('lists the named company only, with the role held there; none named is 409, a foreign one 404', async () => {
+    const second = await owner.subsidiary.create({ data: { organisationId: t.organisationId, legalName: `Int-test second ${randomUUID().slice(0, 6)}`, geographyCode: 'UK' } });
+    await owner.userSubsidiaryAccess.create({ data: { userId: narrow.id, subsidiaryId: second.id, organisationId: t.organisationId, role: UserRole.super_admin } });
+    const inSecond = (await createRecord(owner, t, { subsidiaryId: second.id, category: 'Fuel', activityType: 'diesel', activityUnit: 'litres', periodValue: 'January' })).id;
+
+    const none = await callAs(narrow, null, 'GET', '/activity-records?limit=100');
+    expect(none.status).toBe(409);
+    expect(JSON.parse(none.text)).toMatchObject({ code: 'company_selection_required' });
+
+    // The tenant's company as a standard user: Electricity and its own records.
+    const asStandard = await callAs(narrow, t.subsidiaryId, 'GET', '/activity-records?limit=100');
+    expect(asStandard.status).toBe(200);
+    expect(ids(asStandard)).toEqual([electricity, own, ownDraft].sort());
+
+    // The second company as its super_admin: every record there, none of the first.
+    const asSuper = await callAs(narrow, second.id, 'GET', '/activity-records?limit=100');
+    expect(asSuper.status).toBe(200);
+    expect(ids(asSuper)).toEqual([inSecond]);
+
+    // The first company's record by id under the second membership: unknown.
+    expect((await callAs(narrow, second.id, 'GET', `/activity-records/${fuel}`)).status).toBe(404);
+    // A company it holds no role in, and a malformed name: unknown company.
+    const foreign = await createTenant();
+    try {
+      for (const name of [foreign.subsidiaryId, 'not-a-membership']) {
+        const answer = await callAs(narrow, name, 'GET', '/activity-records?limit=100');
+        expect(answer.status, name).toBe(404);
+        expect(JSON.parse(answer.text)).toMatchObject({ code: 'subsidiary_not_found' });
+      }
+    } finally {
+      await foreign.cleanup();
+    }
+    // /me answers with no membership named, listing both.
+    const me = await callAs(narrow, null, 'GET', '/me');
+    expect(me.status).toBe(200);
+    const body = JSON.parse(me.text) as { memberships: { key: string; role: string }[]; selectedMembership: string | null };
+    expect(body.selectedMembership).toBeNull();
+    expect(body.memberships.map((m) => [m.key, m.role]).sort()).toEqual(
+      [[t.subsidiaryId, 'standard_user'], [second.id, 'super_admin']].sort(),
+    );
+  });
+});

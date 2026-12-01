@@ -18,9 +18,11 @@ const SILENT_PATHS = new Set(['/api/v1/health', '/api/v1/health/ready']);
  * record search is a caller's free text — it may name a person or a supplier
  * the log has no business holding. The cursor carries an unkeyed digest of the
  * request's filters, search included, so a logged cursor would let anyone
- * with the log test candidate words against it (`security-rls` P2-2).
+ * with the log test candidate words against it (`security-rls` P2-2). A plate
+ * or unit number (phase3 design D11) is kept with an upload's rows only, never
+ * in a log: a row read filtered by it logs the name alone.
  */
-const FREE_TEXT_PARAMS = new Set(['search', 'cursor']);
+const FREE_TEXT_PARAMS = new Set(['search', 'cursor', 'plate']);
 
 /** The request path as logged: the query kept, free-text values redacted. */
 export function loggablePath(url: string): string {

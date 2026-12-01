@@ -1,3 +1,4 @@
+import { viewedSubsidiaryIds } from '../common/page-filters';
 import { readRuntimeConfig } from '../common/runtime-config';
 import { QueryTooBroadError } from '../common/api-error';
 import { ForbiddenException, Injectable } from '@nestjs/common';
@@ -221,12 +222,13 @@ export class ReportsService {
 
   /** Tenant scope: requested subsidiary intersected with the accessible set. */
   private scopeIds(user: RequestUser, subsidiaryId?: string): string[] {
+    // Live reports are a company screen: the company a masterkey or an auditor
+    // selected (phase3 design D3); a company role's scope is its one company.
+    const viewed = viewedSubsidiaryIds(user);
     if (subsidiaryId) {
-      return user.accessibleSubsidiaryIds.includes(subsidiaryId)
-        ? [subsidiaryId]
-        : [];
+      return viewed.includes(subsidiaryId) ? [subsidiaryId] : [];
     }
-    return user.accessibleSubsidiaryIds;
+    return viewed;
   }
 
   /**

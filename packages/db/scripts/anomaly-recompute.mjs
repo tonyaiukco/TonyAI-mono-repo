@@ -68,7 +68,6 @@ import {
   buildPools,
   exitCodeFor,
   findStale,
-  batchVerdictsOf,
   describeVerdict,
   indexRecord,
   isLoopback,
@@ -170,16 +169,12 @@ async function main() {
 
   // A verdict scored before the short-history check and committed since is
   // kept as it is, and is not drift (see `keepsLegacyVerdict`).
-  // A batch's invoice period: its earliest transaction date, or a tanker delivery's declared month.
-  const invoices = (
-    await prisma.$queryRaw`
-      SELECT b.id::text, b.fuel_account_id::text AS "accountId", b.usage, b.invoice_ref AS "invoiceRef", b.status,
-             min(COALESCE(to_char(r.transaction_at, 'YYYYMMDD')::int, r.year * 10000 + r.month * 100 + 1))::int AS period
-      FROM fuel_batches b JOIN fuel_rows r ON r.fuel_batch_id = b.id AND r.state = 'assigned'
-      GROUP BY b.id`
+  // Provider batches (formed before phase3): their committed records keep the
+  // verdict the retired invoice rule gave them (`keepsProviderBatchVerdict`).
+  const providerBatchIds = new Set(
+    (await prisma.$queryRaw`SELECT id::text FROM fuel_batches WHERE source <> 'bulk'`).map((b) => b.id),
   );
-  const batchVerdicts = batchVerdictsOf(invoices, records);
-  const { stale, keptLegacy, keptPreCeiling } = findStale(scoreable, pools, lockedPeriods, batchVerdicts);
+  const { stale, keptLegacy, keptPreCeiling, keptProviderBatch } = findStale(scoreable, pools, lockedPeriods, providerBatchIds);
 
   console.log(
     `Checked ${scoreable.length} record(s)` +
@@ -198,6 +193,12 @@ async function main() {
     console.log(
       `${keptPreCeiling} committed first-period record(s) above their typo ceiling were scored ` +
         `before the ceilings existed (2026-11-13) and keep that verdict: not re-scored, not drift.`,
+    );
+  }
+  if (keptProviderBatch > 0) {
+    console.log(
+      `${keptProviderBatch} committed record(s) of provider fuel batches keep the verdict the retired ` +
+        `invoice rule gave them: not re-scored, not drift.`,
     );
   }
   if (stale.length === 0) {

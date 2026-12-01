@@ -101,6 +101,15 @@ function addedChanges(step: Json): RecordTrailChangeDTO[] {
   return changes;
 }
 
+function packageChanges(step: Json): RecordTrailChangeDTO[] {
+  const changes: RecordTrailChangeDTO[] = [];
+  const rows = count(step.rows);
+  const litres = decimalText(step.quantity);
+  if (rows !== null) changes.push({ field: 'rows', before: null, after: rows });
+  if (litres !== null) changes.push({ field: 'litres', before: null, after: litres });
+  return changes;
+}
+
 function declarationChanges(before: Json, after: Json): RecordTrailChangeDTO[] {
   const changes: RecordTrailChangeDTO[] = [];
   for (const key of DECLARATIONS) {
@@ -134,6 +143,11 @@ export function buildFuelBatchTrail(
     if (row.action === 'create' && isObject(diff.fuelBatch)) {
       kind = 'created';
       changes = addedChanges(diff.fuelBatch);
+    } else if (row.action === 'create' && isObject(diff.fuelPackage)) {
+      // A bulk upload's package (phase3 D9): formed whole, its rows and
+      // quantity counted once (`fuelPackage` — never a plate or a cell).
+      kind = 'created';
+      changes = packageChanges(diff.fuelPackage);
     } else if (row.action === 'update' && isObject(diff.fuelBatch)) {
       kind = 'rows_added';
       changes = addedChanges(diff.fuelBatch);

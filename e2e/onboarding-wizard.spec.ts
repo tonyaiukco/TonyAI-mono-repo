@@ -12,7 +12,9 @@ import {
   APPROVER_EMAIL,
   E2E_INVITED_PREFIX,
   E2E_REGISTRATION_PREFIX,
+  ROOT_MEMBERSHIP,
   bearer,
+  chooseMembership,
   cleanupE2ERegistrations,
   getAccessToken,
   login,
@@ -167,9 +169,33 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   await dialog.getByRole('button', { name: enUsers.inviteDialog.submit }).click();
   await expect(page.getByTestId('onboarding-accounts')).toContainText(INVITED);
   await next(page);
-  // 7. No standard user yet: the step says so, and is skipped.
+  // 7. The users screen's own four-field assignment (phase3 design D8, Bug
+  // Report v5 item 05): none assigned yet, no "no user" notice and no fuel
+  // card accounts box; the invited super admin is assigned the category the
+  // boundary step ticked, for the one company it is ticked for.
   await expect(step(page)).toHaveText(enOnboarding.steps.centralReporter);
-  await expect(page.getByTestId('onboarding-no-reporter')).toHaveText(enOnboarding.centralReporter.noUser);
+  await expect(page.getByTestId('onboarding-reporter-list')).toContainText(enUsers.grantDialog.assignedNone);
+  await expect(page.getByTestId('onboarding-no-reporter')).toHaveCount(0);
+  await expect(page.getByTestId('onboarding-fuel-accounts')).toHaveCount(0);
+  await page.getByTestId('onboarding-assign-reporter').click();
+  const grant = page.getByTestId('central-reporter-dialog');
+  await expect(grant.getByTestId('grant-person-existing')).toBeVisible();
+  await expect(grant.getByTestId('grant-person-invite')).toBeVisible();
+  await grant.getByTestId('grant-person-select').click();
+  await page.getByRole('option', { name: `E2E Wizard Admin · ${INVITED}` }).click();
+  await grant.getByTestId('grant-role').click();
+  await page.getByRole('option', { name: enUsers.roles.super_admin, exact: true }).click();
+  const offeredCategories = grant.getByTestId('grant-categories').getByRole('checkbox');
+  await expect(offeredCategories.first()).toBeVisible();
+  await offeredCategories.first().click();
+  await expect(grant.getByTestId('grant-companies-count')).toBeVisible();
+  await expect(grant.getByTestId('grant-block')).toHaveCount(0);
+  await expect(grant.getByText(/fuel card/i)).toHaveCount(0);
+  await grant.getByRole('button', { name: enUsers.grantDialog.submit }).click();
+  await expect(page.getByText(enUsers.grantDialog.saved)).toBeVisible();
+  const reporter = page.getByTestId('onboarding-reporter');
+  await expect(reporter).toHaveCount(1);
+  await expect(reporter).toContainText(`E2E Wizard Admin · ${enUsers.roles.super_admin}`);
   await next(page);
   await expect(step(page)).toHaveText(enOnboarding.steps.finish);
 
@@ -205,12 +231,18 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   await expect(page.getByTestId('onboarding-accounts').locator('li', { hasText: INVITED })).toHaveCount(1);
   await next(page);
   await expect(step(page)).toHaveText(enOnboarding.steps.centralReporter);
+  // The assignment made before the sign-out is listed.
+  await expect(page.getByTestId('onboarding-reporter')).toHaveCount(1);
   await next(page);
   await expect(step(page)).toHaveText(enOnboarding.steps.finish);
 
-  // Finish on the company register; no longer held.
+  // Finish: no longer held. The organisation now holds three companies, so the
+  // masterkey meets the company picker first (phase3 design D4) — the wizard
+  // before the picker, the picker before the company register.
   await page.getByRole('button', { name: enOnboarding.finish.submit }).click();
-  await page.waitForURL((url) => url.pathname === '/subsidiaries');
+  await page.waitForURL((url) => url.pathname === '/select-company');
+  await expect(page.getByTestId('select-company-tiles').getByRole('button')).toHaveCount(3);
+  await chooseMembership(page, ROOT_MEMBERSHIP);
   await page.goto('/users');
   await expect(page).toHaveURL(/\/users$/);
   // A later visit to the wizard's address goes to the dashboard (spec).

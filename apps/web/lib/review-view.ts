@@ -3,6 +3,7 @@ import type { ViewCopy } from '@/lib/i18n/view-translator';
 import {
   isCvBasis,
   isSelfGenerationSource,
+  mayDecideRecord,
   normalizeRecordParameters,
   recordInvoiceNo,
   recordParameterShape,
@@ -14,6 +15,7 @@ import {
   type CvBasis,
   type FuelBatchFilters,
   type ElectricityRecordParameters,
+  type ReviewQueue,
   type SelfGenerationBalance,
   type SelfGenerationSource,
 } from '@/lib/types';
@@ -106,17 +108,45 @@ export function reviewSelfGeneration(
  * instead of racing the wall clock.
  */
 /**
- * The reporting company the review sheet names beside the author
- * (inc26-central-reporter-onboarding, C4): a central reporter's record — its
- * reporting entity differs from its company — answers that company's name
- * ("—" when the name is gone); any other record answers null, and the sheet
- * shows no such line.
+ * What the review sheet says beside a record's author about who entered it
+ * (phase3 design D7; spec `central-reporting` "The review sheet says a
+ * central reporter entered the record"):
+ * - `centralReporter`: the record was entered under a central reporter grant
+ *   (`entryParty`), said for every reader;
+ * - `reportedBy`: a record stored before phase3 whose reporting company
+ *   differs from its own keeps naming that company ("—" when the name is
+ *   gone), as the sheet did before (inc26-central-reporter-onboarding, C4);
+ *   null for every other record, whose reporting company is its own.
+ * A company user's record, a super_admin's and a masterkey's say nothing.
  */
-export function reviewReportingEntity(
-  record: Pick<ActivityRecordDTO, 'subsidiaryId' | 'reportedBySubsidiaryId' | 'reportedBySubsidiaryName'>,
-): string | null {
-  if (!record.reportedBySubsidiaryId || record.reportedBySubsidiaryId === record.subsidiaryId) return null;
-  return record.reportedBySubsidiaryName ?? '—';
+export interface ReviewEntryParty {
+  centralReporter: boolean;
+  reportedBy: string | null;
+}
+
+export function reviewEntryParty(
+  record: Pick<ActivityRecordDTO, 'subsidiaryId' | 'entryParty' | 'reportedBySubsidiaryId' | 'reportedBySubsidiaryName'>,
+): ReviewEntryParty {
+  const other = Boolean(record.reportedBySubsidiaryId) && record.reportedBySubsidiaryId !== record.subsidiaryId;
+  return {
+    centralReporter: record.entryParty === 'central_reporter',
+    reportedBy: other ? (record.reportedBySubsidiaryName ?? '—') : null,
+  };
+}
+
+/**
+ * Whether the review screen offers the masterkey queue beside the company
+ * queue (phase3 design D6; spec `company-selection` "A masterkey opens the
+ * masterkey queue from any company"): to the one who decides a record whose
+ * approver is a masterkey — the selected membership's role a masterkey.
+ */
+export function offersMasterkeyQueue(user: { id: string; role: string } | null | undefined): boolean {
+  return mayDecideRecord(user, { createdBy: null }, 'masterkey');
+}
+
+/** The queue shown: the masterkey queue only for one it is offered to, else the company queue. */
+export function shownReviewQueue(user: { id: string; role: string } | null | undefined, chosen: ReviewQueue): ReviewQueue {
+  return chosen === 'masterkey' && offersMasterkeyQueue(user) ? 'masterkey' : 'company';
 }
 
 export function daysSince(
@@ -164,7 +194,13 @@ export function reviewRecordFilters(options: {
   statuses: readonly ActivityRecordStatus[];
   subsidiaryId: string | null;
   showAll: boolean;
+  /** The masterkey queue: every pending record a masterkey decides, of any
+   *  company — awaiting the caller's decision, never narrowed to a company. */
+  queue?: ReviewQueue;
 }): ActivityRecordPageFilters {
+  if (options.queue === 'masterkey') {
+    return { status: [...options.statuses], queue: 'masterkey', awaitingMyDecision: true, inBatch: false };
+  }
   return {
     status: [...options.statuses],
     ...(options.subsidiaryId === null ? {} : { subsidiaryId: options.subsidiaryId }),
@@ -178,7 +214,8 @@ export function reviewRecordFilters(options: {
  * by default the batches awaiting the viewer's decision; "show all" every
  * submitted and every under-review batch the viewer reads.
  */
-export function reviewBatchFilters(options: { subsidiaryId: string | null; showAll: boolean }): FuelBatchFilters[] {
+export function reviewBatchFilters(options: { subsidiaryId: string | null; showAll: boolean; queue?: ReviewQueue }): FuelBatchFilters[] {
+  if (options.queue === 'masterkey') return [{ queue: 'masterkey', awaitingMyDecision: true }];
   const company = options.subsidiaryId === null ? {} : { subsidiaryId: options.subsidiaryId };
   if (!options.showAll) return [{ ...company, awaitingMyDecision: true }];
   // One list in submission order, so its pages follow the oldest submission first (sixth review of WP9 PR B, P2).

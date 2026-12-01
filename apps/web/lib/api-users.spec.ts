@@ -74,11 +74,48 @@ describe('LP4-01 user management calls', () => {
     expect(JSON.parse(call().init.body as string)).toEqual({ email: 'a@b.test', fullName: 'A', role: 'auditor', language: 'en' });
   });
 
-  it('surfaces a second company for a standard user as standard_user_single_company (409)', async () => {
-    respond({ statusCode: 409, code: 'standard_user_single_company', message: 'one company' }, 409);
+  it('surfaces a role already held in the company as membership_role_conflict (409) with the role', async () => {
+    respond({ statusCode: 409, code: 'membership_role_conflict', message: 'held', params: { role: 'super_admin' } }, 409);
     await expect(
-      api.replaceUserAccess('u', { access: [{ subsidiaryId: 'a', categories: [] }, { subsidiaryId: 'b', categories: [] }] }),
-    ).rejects.toMatchObject({ status: 409, code: 'standard_user_single_company' });
+      api.inviteUser({ email: 'a@b.test', fullName: 'A', role: 'standard_user', language: 'en', access: [{ subsidiaryId: 'a', categories: [] }] }),
+    ).rejects.toMatchObject({ status: 409, code: 'membership_role_conflict', params: { role: 'super_admin' } });
+  });
+
+  it('surfaces the same role already held as membership_exists (409) with the role', async () => {
+    respond({ statusCode: 409, code: 'membership_exists', message: 'held', params: { role: 'standard_user' } }, 409);
+    await expect(
+      api.inviteUser({ email: 'a@b.test', fullName: 'A', role: 'standard_user', language: 'en', access: [{ subsidiaryId: 'a', categories: [] }] }),
+    ).rejects.toMatchObject({ status: 409, code: 'membership_exists', params: { role: 'standard_user' } });
+  });
+
+  it("sends a masterkey's confirmed replacement as replaceRole: true (phase3 design D5)", async () => {
+    respond({ id: 'u' });
+    await api.inviteUser({
+      email: 'a@b.test', fullName: 'A', role: 'super_admin', language: 'en', access: [{ subsidiaryId: 'a', categories: [] }], replaceRole: true,
+    });
+    expect(JSON.parse(call().init.body as string)).toEqual({
+      email: 'a@b.test', fullName: 'A', role: 'super_admin', language: 'en', access: [{ subsidiaryId: 'a', categories: [] }], replaceRole: true,
+    });
+  });
+
+  it('sends a company role per access row, and the central reporter grant with its role', async () => {
+    respond({ id: 'u' });
+    await api.replaceUserAccess('u', { access: [{ subsidiaryId: 'a', role: 'super_admin', categories: [] }, { subsidiaryId: 'b', role: 'standard_user', categories: ['Water'] }] });
+    await api.setCentralReporterGrant('u', { role: 'super_admin', subsidiaryIds: ['a'], categories: ['Mobile Combustion'] });
+    expect(`${call(0).init.method} ${call(0).url.pathname}`).toBe('PUT /api/v1/users/u/access');
+    expect(JSON.parse(call(0).init.body as string)).toEqual({
+      access: [{ subsidiaryId: 'a', role: 'super_admin', categories: [] }, { subsidiaryId: 'b', role: 'standard_user', categories: ['Water'] }],
+    });
+    expect(`${call(1).init.method} ${call(1).url.pathname}`).toBe('PUT /api/v1/users/u/central-reporter-grant');
+    expect(JSON.parse(call(1).init.body as string)).toEqual({ role: 'super_admin', subsidiaryIds: ['a'], categories: ['Mobile Combustion'] });
+  });
+
+  it('asks the fuel batches of the masterkey queue with queue=masterkey; the company queue sends no queue', async () => {
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify([]), { status: 200 }));
+    await api.listFuelBatches({ queue: 'masterkey', awaitingMyDecision: true });
+    await api.listFuelBatches({ queue: 'company', awaitingMyDecision: true });
+    expect(Object.fromEntries(call(0).url.searchParams)).toEqual({ queue: 'masterkey', awaitingMyDecision: 'true' });
+    expect(Object.fromEntries(call(1).url.searchParams)).toEqual({ awaitingMyDecision: 'true' });
   });
 
   it('accepts an invitation with the token it is given, not the session read again (204, no body)', async () => {

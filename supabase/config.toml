@@ -130,13 +130,17 @@ allowed_mime_types = [
 # Private bucket for the source file of every APPLIED bulk import (one object
 # per `import_batches` row). Never public — downloads go through the API's
 # short-lived signed URL, readable by whoever may read the batch. Kept as long
-# as the batch exists (decision 2026-09-19); the 2 MiB matches the import cap.
+# as the batch exists (decision 2026-09-19). Phase 3 (design D9): a bulk
+# upload keeps its original here too — up to `BULK_FILE_MAX_SIZE_BYTES`
+# (32 MiB), as .xlsx, .xls or .csv; the template import keeps its own 2 MiB
+# cap in the API.
 [storage.buckets.import-sources]
 public = false
-file_size_limit = "2MiB"
+file_size_limit = "32MiB"
 allowed_mime_types = [
   "text/csv",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-excel",
 ]
 
 # Private bucket for issued reports' PDFs (LP3-04 PR D; one object per

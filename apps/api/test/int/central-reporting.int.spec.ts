@@ -23,15 +23,18 @@ import {
   createTenant,
   deferred,
   holdBefore,
+  recordInput,
   settledOrBlocked,
   type Tenant,
 } from './db';
 
 /**
- * Central reporting on the real database (inc26-central-reporter-onboarding,
- * tasks 2.6–2.8): triggers TA024–TA027 for the runtime role and the owner, the
- * previous image's write shapes, and the races they close at READ COMMITTED on
- * two connections.
+ * Central reporting on the real database (inc26-central-reporter-onboarding;
+ * phase3-memberships-and-bulk-upload design D7): a record's entry party worked
+ * out from the author's access when it is stored and frozen (TA025), the
+ * period rule on the stored parties (TA026), the reporting company of a record
+ * stored before phase3 kept (TA025, TA027), the access rows' own guard (TA030),
+ * and the races these close at READ COMMITTED on two connections.
  */
 
 let owner: PrismaService;
@@ -81,25 +84,47 @@ async function refused(write: Promise<unknown>): Promise<{ state: string | null;
   throw new Error('expected the database to refuse this write');
 }
 
-/** The company `S` (tenant.subsidiaryId) and its standard user's categories. */
+/** The company `S` (tenant.subsidiaryId), where the tenant's standard user holds every category. */
 const S = () => tenant.subsidiaryId;
-/** The reporter's main company (tenant.otherSubsidiaryId). */
+/** A second company (tenant.otherSubsidiaryId): the reporter's own company role lives here. */
 const T = () => tenant.otherSubsidiaryId;
+
+type Kind = 'assigned' | 'central_reporter';
+const accessKey = (userId: string, subsidiaryId: string, kind: Kind = 'assigned') =>
+  ({ userId_subsidiaryId_kind: { userId, subsidiaryId, kind } });
 
 async function setOwnCategories(categories: Category[]) {
   await runtime.userSubsidiaryAccess.update({
-    where: { userId_subsidiaryId: { userId: tenant.users.standardUser.id, subsidiaryId: S() } },
+    where: accessKey(tenant.users.standardUser.id, S()),
     data: { categories: [...categories].sort() },
   });
 }
 
-/** A standard user whose main company is T, with a grant at S of `grant`. */
+/** A grant row for `userId` at `subsidiaryId`, written by the runtime role. */
+async function grantRow(userId: string, categories: Category[], subsidiaryId = S(), role: UserRole = UserRole.standard_user) {
+  await runtime.userSubsidiaryAccess.create({
+    data: { userId, subsidiaryId, organisationId: tenant.organisationId, kind: 'central_reporter', role, categories: [...categories].sort() },
+  });
+}
+
+/** A standard user of T (Water) holding a central reporter grant at S of `grant`, and no role in S. */
 async function reporterAt(grant: Category[]): Promise<string> {
   const reporter = await addMember(owner, tenant, UserRole.standard_user, { grants: [T()], categories: ['Water'] });
-  await runtime.userSubsidiaryAccess.create({
-    data: { userId: reporter.id, subsidiaryId: S(), organisationId: tenant.organisationId, kind: 'central_reporter', categories: [...grant].sort() },
-  });
+  await grantRow(reporter.id, grant);
   return reporter.id;
+}
+
+/** The reporter as the guard builds it under the central reporter membership (phase3 D3). */
+async function asReporter(id: string, grants: Record<string, Category[]>): Promise<RequestUser> {
+  const profile = await owner.profile.findUniqueOrThrow({ where: { id } });
+  const companies = Object.keys(grants).sort();
+  return {
+    id, email: profile.email, fullName: profile.fullName, role: 'standard_user', organisationId: tenant.organisationId,
+    accessibleSubsidiaryIds: companies,
+    categoryGrants: grants,
+    grantKinds: Object.fromEntries(companies.map((c) => [c, 'central_reporter' as const])),
+    membership: { kind: 'central_reporter' },
+  };
 }
 
 async function site(name: string, subsidiaryId = S()): Promise<string> {
@@ -115,6 +140,21 @@ async function company(name: string): Promise<string> {
   });
   return row.id;
 }
+
+/**
+ * A record as it was stored before phase3 — a central reporter's naming its
+ * main company as reporting entity, or a pair the period rule would refuse
+ * today: inserted by the owner with the triggers off (the replication role),
+ * the only way to write a state no trigger lets a writer reach now.
+ */
+async function storedBeforeRelease(data: Partial<Prisma.ActivityRecordUncheckedCreateInput>) {
+  return owner.$transaction(async (tx) => {
+    await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+    return tx.activityRecord.create({ data: recordInput(tenant, data) });
+  });
+}
+
+const partyOf = async (id: string) => (await owner.activityRecord.findUniqueOrThrow({ where: { id } })).entryParty;
 
 /**
  * Two transactions on two connections: `first` runs and holds its transaction
@@ -152,146 +192,202 @@ async function race(
 
 const stateOf = (r: PromiseSettledResult<unknown>) => (r.status === 'fulfilled' ? 'ok' : sqlstate(r.reason));
 
-describe('TA024: a category at a company is opened to one party (task 2.6)', () => {
-  it("refuses a grant row where the company's own user holds the category, on a direct insert", async () => {
-    const reporter = await addMember(owner, tenant, UserRole.standard_user, { grants: [T()], categories: ['Water'] });
-    const r = await refused(runtime.userSubsidiaryAccess.create({
-      data: { userId: reporter.id, subsidiaryId: S(), organisationId: tenant.organisationId, kind: 'central_reporter', categories: ['Electricity'] },
-    }));
-    expect(r.state).toBe('TA024');
-    expect(r.message).toContain('single_entry_conflict: side=company_users');
+const accessAdmin = (client: PrismaService) => new AccessAdminService(client, new AuditService(client));
+
+describe('access rows: a company role and a grant row side by side (phase3 D1, D7; TA024 retired, TA030)', () => {
+  it("stores a grant row naming a category the company's own standard user holds, and a person's company row beside its grant row", async () => {
+    // The tenant's standard user holds every category at S.
+    const reporter = await reporterAt(['Electricity']);
+    expect(await owner.userSubsidiaryAccess.count({ where: { subsidiaryId: S(), kind: 'central_reporter' } })).toBe(1);
+    // The same person may hold a company role and a grant row for one company.
+    const both = await addMember(owner, tenant, UserRole.standard_user, { grants: [S()], categories: ['Electricity'] });
+    await grantRow(both.id, ['Electricity']);
+    expect((await owner.userSubsidiaryAccess.findMany({ where: { userId: both.id, subsidiaryId: S() }, orderBy: { kind: 'asc' } })).map((r) => r.kind))
+      .toEqual(['assigned', 'central_reporter']);
+    // The company's own user still widens or narrows its categories freely.
+    await setOwnCategories(['Electricity', 'Water']);
+    expect(reporter).toBeTruthy();
   });
 
-  it('refuses an assignment where a central reporter holds the category, on a direct insert', async () => {
-    await setOwnCategories(['Water']);
-    await reporterAt(['Electricity']);
-    const user = await addMember(owner, tenant, UserRole.standard_user, { grants: [T()] });
-    const r = await refused(runtime.userSubsidiaryAccess.create({
-      data: { userId: user.id, subsidiaryId: S(), organisationId: tenant.organisationId, categories: ['Electricity', 'Water'] },
-    }));
-    expect(r.state).toBe('TA024');
-    expect(r.message).toContain('single_entry_conflict: side=central_reporter');
-    // A different category is opened.
-    await runtime.userSubsidiaryAccess.create({
-      data: { userId: user.id, subsidiaryId: S(), organisationId: tenant.organisationId, categories: ['Water'] },
-    });
-  });
-
-  it('refuses a change of categories that opens the category to both', async () => {
-    await setOwnCategories(['Water']);
-    await reporterAt(['Electricity']);
-    expect((await refused(setOwnCategories(['Electricity', 'Water']))).state).toBe('TA024');
-  });
-
-  it('refuses a change of kind that opens the category to both', async () => {
-    await setOwnCategories(['Water']);
-    const second = await addMember(owner, tenant, UserRole.standard_user, { grants: [S()], categories: ['Water'] });
-    const r = await refused(runtime.userSubsidiaryAccess.update({
-      where: { userId_subsidiaryId: { userId: second.id, subsidiaryId: S() } },
-      data: { kind: 'central_reporter' },
-    }));
-    expect(r.state).toBe('TA024');
-  });
-
-  it('refuses a change of holder that opens the category to both (an owner write)', async () => {
-    // A stray grant carried onto a masterkey is no party; handed to a standard user it is.
-    await owner.userSubsidiaryAccess.create({
-      data: { userId: tenant.users.masterkey.id, subsidiaryId: S(), organisationId: tenant.organisationId, kind: 'central_reporter', categories: ['Electricity'] },
-    });
-    const user = await addMember(owner, tenant, UserRole.standard_user, { grants: [T()] });
-    const r = await refused(owner.userSubsidiaryAccess.update({
-      where: { userId_subsidiaryId: { userId: tenant.users.masterkey.id, subsidiaryId: S() } },
-      data: { userId: user.id },
-    }));
-    expect(r.state).toBe('TA024');
-  });
-
-  it('does not count a stray masterkey grant holding every category', async () => {
-    await owner.userSubsidiaryAccess.create({
-      data: { userId: tenant.users.masterkey.id, subsidiaryId: S(), organisationId: tenant.organisationId, kind: 'central_reporter', categories: ['Electricity', 'Water'] },
-    });
-    // The company's own user keeps and widens its categories.
-    await setOwnCategories(['Electricity', 'Water', 'Waste']);
-  });
-
-  it('refuses a grant row with no category, and a kind it does not know', async () => {
+  it('refuses a grant row with no category, a kind it does not know, and a role outside the company roles', async () => {
     const reporter = await addMember(owner, tenant, UserRole.standard_user, { grants: [T()] });
-    expect((await refused(runtime.userSubsidiaryAccess.create({
-      data: { userId: reporter.id, subsidiaryId: S(), organisationId: tenant.organisationId, kind: 'central_reporter', categories: [] },
-    }))).state).toBe('23514');
-    expect((await refused(runtime.userSubsidiaryAccess.create({
-      data: { userId: reporter.id, subsidiaryId: S(), organisationId: tenant.organisationId, kind: 'owner', categories: ['Water'] },
-    }))).state).toBe('23514');
+    const row = (data: Partial<Prisma.UserSubsidiaryAccessUncheckedCreateInput>) => runtime.userSubsidiaryAccess.create({
+      data: { userId: reporter.id, subsidiaryId: S(), organisationId: tenant.organisationId, kind: 'central_reporter', role: UserRole.standard_user, categories: ['Water'], ...data },
+    });
+    expect((await refused(row({ categories: [] }))).state).toBe('23514');
+    expect((await refused(row({ kind: 'owner' }))).state).toBe('23514');
+    expect((await refused(row({ role: UserRole.masterkey }))).state).toBe('23514');
+    expect(await owner.userSubsidiaryAccess.count({ where: { userId: reporter.id, subsidiaryId: S() } })).toBe(0);
   });
 
-  for (const order of ['grant first', 'assignment first'] as const) {
-    it(`lets exactly one of a grant and an assignment racing for one category commit (${order})`, async () => {
-      await setOwnCategories(['Water']);
-      const reporter = await addMember(owner, tenant, UserRole.standard_user, { grants: [T()], categories: ['Water'] });
-      const grant = (tx: Prisma.TransactionClient) => tx.userSubsidiaryAccess.create({
-        data: { userId: reporter.id, subsidiaryId: S(), organisationId: tenant.organisationId, kind: 'central_reporter', categories: ['Electricity'] },
-      });
-      const assign = (tx: Prisma.TransactionClient) => tx.userSubsidiaryAccess.update({
-        where: { userId_subsidiaryId: { userId: tenant.users.standardUser.id, subsidiaryId: S() } },
-        data: { categories: ['Electricity', 'Water'] },
-      });
-      const [first, second] = order === 'grant first' ? await race(grant, assign) : await race(assign, grant);
-      expect(stateOf(first)).toBe('ok');
-      expect(stateOf(second)).toBe('TA024');
-    });
-  }
+  it('refuses an access row for a masterkey or an auditor, and an organisation-wide role for a profile holding rows (TA030)', async () => {
+    for (const holder of [tenant.users.masterkey, tenant.users.auditor]) {
+      for (const kind of ['assigned', 'central_reporter'] as const) {
+        const r = await refused(runtime.userSubsidiaryAccess.create({
+          data: { userId: holder.id, subsidiaryId: S(), organisationId: tenant.organisationId, kind, role: UserRole.standard_user, categories: ['Water'] },
+        }));
+        expect(r.state, `${holder.role} ${kind}`).toBe('TA030');
+        expect(r.message).toContain('access_role_mismatch');
+      }
+    }
+    const r = await refused(owner.profile.update({ where: { id: tenant.users.standardUser.id }, data: { role: UserRole.auditor } }));
+    expect(r.state).toBe('TA030');
+    expect((await owner.profile.findUniqueOrThrow({ where: { id: tenant.users.standardUser.id } })).role).toBe(UserRole.standard_user);
+  });
+
+  it("lets the runtime change a row's role and categories in place, never its kind", async () => {
+    const reporter = await reporterAt(['Electricity']);
+    await runtime.userSubsidiaryAccess.update({ where: accessKey(reporter, S(), 'central_reporter'), data: { role: UserRole.super_admin, categories: ['Fuel'] } });
+    expect(await owner.userSubsidiaryAccess.findUniqueOrThrow({ where: accessKey(reporter, S(), 'central_reporter') }))
+      .toMatchObject({ role: UserRole.super_admin, categories: ['Fuel'] });
+    const r = await refused(runtime.userSubsidiaryAccess.update({ where: accessKey(reporter, S(), 'central_reporter'), data: { kind: 'assigned' } }));
+    expect(r.state).toBe('42501');
+    expect(await owner.userSubsidiaryAccess.count({ where: { userId: reporter, subsidiaryId: S(), kind: 'central_reporter' } })).toBe(1);
+  });
 });
 
-describe('TA025: the reporting entity, worked out and frozen (task 2.7)', () => {
-  it("stores a central reporter's record, written with no value (the previous image's shape), with the main company", async () => {
-    await setOwnCategories(['Water']);
+describe('TA025: the entry party, worked out when the record is stored and frozen (phase3 D7)', () => {
+  it("stores each author's party from its access in the record's company, and names no reporting company", async () => {
     const reporter = await reporterAt(['Electricity']);
-    const record = await createRecord(runtime, tenant, { createdBy: reporter });
-    expect(record.reportedBySubsidiaryId).toBe(T());
-    // The company's own user's record stores no value: its own company.
+    const second = await site('Int-test second site');
+    // A grant row and no company row in S: the central reporter's.
+    const reported = await createRecord(runtime, tenant, { createdBy: reporter, locationId: second });
+    expect(reported).toMatchObject({ entryParty: 'central_reporter', reportedBySubsidiaryId: null });
+    // A standard user's company row in S: the company user's.
     const own = await createRecord(runtime, tenant, { periodValue: 'February', category: 'Water', activityUnit: 'm3' });
-    expect(own.reportedBySubsidiaryId).toBeNull();
+    expect(own).toMatchObject({ entryParty: 'company_user', reportedBySubsidiaryId: null });
+    // A super_admin's company row, or no row at all (a masterkey): no party.
+    const admin = await createRecord(runtime, tenant, { createdBy: tenant.users.superAdmin.id, periodValue: 'March' });
+    const mk = await createRecord(runtime, tenant, { createdBy: tenant.users.masterkey.id, periodValue: 'April' });
+    expect([admin.entryParty, mk.entryParty]).toEqual([null, null]);
+    // The reporter's own company role in T makes its record for T the company user's, the grant at S aside.
+    const atT = await createRecord(runtime, tenant, { subsidiaryId: T(), createdBy: reporter, category: 'Water', activityUnit: 'm3' });
+    expect(atT).toMatchObject({ entryParty: 'company_user', reportedBySubsidiaryId: null });
   });
 
-  it('refuses a supplied company that differs, and accepts the same one', async () => {
-    await setOwnCategories(['Water']);
+  it('refuses a supplied party the access does not give, and accepts the one it does', async () => {
+    const reporter = await reporterAt(['Electricity']);
+    const second = await site('Int-test second site');
+    // A grant row only in S: never the company user's.
+    const r = await refused(createRecord(runtime, tenant, { createdBy: reporter, locationId: second, entryParty: 'company_user' }));
+    expect(r.state).toBe('TA025');
+    expect(r.message).toContain('entry_party_mismatch');
+    // The company's own standard user, a super_admin and a masterkey are never the central reporter.
+    for (const [createdBy, entryParty] of [
+      [tenant.users.standardUser.id, 'central_reporter'],
+      [tenant.users.superAdmin.id, 'central_reporter'],
+      [tenant.users.superAdmin.id, 'company_user'],
+      [tenant.users.masterkey.id, 'central_reporter'],
+    ] as const) {
+      const wrong = await refused(createRecord(runtime, tenant, { createdBy, entryParty, periodValue: 'May' }));
+      expect(wrong.state, `${createdBy} as ${entryParty}`).toBe('TA025');
+      expect(wrong.message).toContain('entry_party_mismatch');
+    }
+    expect(await owner.activityRecord.count({ where: { subsidiaryId: S() } })).toBe(0);
+    // The value the access gives is accepted.
+    expect((await createRecord(runtime, tenant, { createdBy: reporter, locationId: second, entryParty: 'central_reporter' })).entryParty).toBe('central_reporter');
+    expect((await createRecord(runtime, tenant, { periodValue: 'June', entryParty: 'company_user' })).entryParty).toBe('company_user');
+  });
+
+  it("a person holding a company row and a grant row in the company writes under the grant only when the writer says so", async () => {
+    const second = await site('Int-test second site');
+    // A super_admin of S who also holds a grant row there.
+    const admin = await addMember(owner, tenant, UserRole.super_admin, { grants: [S()] });
+    await grantRow(admin.id, ['Electricity']);
+    expect((await createRecord(runtime, tenant, { createdBy: admin.id, periodValue: 'January' })).entryParty).toBeNull();
+    const reported = await createRecord(runtime, tenant, { createdBy: admin.id, periodValue: 'March', locationId: second, entryParty: 'central_reporter' });
+    expect(reported.entryParty).toBe('central_reporter');
+    expect((await refused(createRecord(runtime, tenant, { createdBy: admin.id, periodValue: 'April', entryParty: 'company_user' }))).state).toBe('TA025');
+    // Its central reporter record closes March to S's own standard users.
+    const blocked = await refused(createRecord(runtime, tenant, { periodValue: 'March' }));
+    expect(blocked.state).toBe('TA026');
+    expect(blocked.message).toContain('side=central_reporter');
+    // A standard user of S with a grant row there: its company row's party unless the grant's is supplied.
+    const both = await addMember(owner, tenant, UserRole.standard_user, { grants: [S()], categories: ['Fuel'] });
+    await grantRow(both.id, ['Fuel']);
+    const fuel = { category: 'Fuel', activityType: 'diesel', activityUnit: 'litres', scope: 1 } as const;
+    expect((await createRecord(runtime, tenant, { createdBy: both.id, periodValue: 'January', ...fuel })).entryParty).toBe('company_user');
+    expect((await createRecord(runtime, tenant, { createdBy: both.id, periodValue: 'July', ...fuel, entryParty: 'central_reporter' })).entryParty).toBe('central_reporter');
+  });
+
+  it("refuses a supplied reporting company other than the record's own, and stores its own as none", async () => {
     const reporter = await reporterAt(['Electricity']);
     const elsewhere = await company('Int-test elsewhere');
-    expect((await refused(createRecord(runtime, tenant, { createdBy: reporter, reportedBySubsidiaryId: elsewhere }))).state).toBe('TA025');
-    expect((await refused(createRecord(runtime, tenant, { periodValue: 'March', category: 'Water', activityUnit: 'm3', reportedBySubsidiaryId: T() }))).state).toBe('TA025');
-    const same = await createRecord(runtime, tenant, { createdBy: reporter, reportedBySubsidiaryId: T() });
-    expect(same.reportedBySubsidiaryId).toBe(T());
+    for (const reportedBySubsidiaryId of [elsewhere, T()]) {
+      const r = await refused(createRecord(runtime, tenant, { createdBy: reporter, reportedBySubsidiaryId }));
+      expect(r.state).toBe('TA025');
+      expect(r.message).toContain('reporting_entity_mismatch');
+    }
+    const same = await createRecord(runtime, tenant, { createdBy: reporter, reportedBySubsidiaryId: S() });
+    expect(same.reportedBySubsidiaryId).toBeNull();
   });
 
-  it('refuses a reporter that holds no single assigned company', async () => {
-    await setOwnCategories(['Water']);
+  it('refuses any change of the stored party, for the runtime and the owner, and keeps it through every other write', async () => {
     const reporter = await reporterAt(['Electricity']);
-    const second = await company('Int-test second main');
-    await owner.userSubsidiaryAccess.create({ data: { userId: reporter, subsidiaryId: second, organisationId: tenant.organisationId, categories: ['Water'] } });
-    const r = await refused(createRecord(runtime, tenant, { createdBy: reporter }));
-    expect(r.state).toBe('TA025');
-    expect(r.message).toContain('central_reporter_needs_main_entity');
+    const second = await site('Int-test second site');
+    const reported = await createRecord(runtime, tenant, { createdBy: reporter, locationId: second });
+    const own = await createRecord(runtime, tenant, { periodValue: 'February' });
+    const admin = await createRecord(runtime, tenant, { createdBy: tenant.users.superAdmin.id, periodValue: 'March' });
+    for (const client of [runtime, owner]) {
+      for (const [id, entryParty] of [
+        [reported.id, 'company_user'], [reported.id, null], [own.id, 'central_reporter'], [own.id, null], [admin.id, 'company_user'],
+      ] as const) {
+        const r = await refused(client.activityRecord.update({ where: { id }, data: { entryParty } }));
+        expect(r.state, `${id} to ${entryParty}`).toBe('TA025');
+        expect(r.message).toContain('entry_party_fixed');
+      }
+    }
+    // An edit and the status steps leave it as stored.
+    await runtime.activityRecord.update({ where: { id: reported.id }, data: { activityValue: 101 } });
+    await runtime.activityRecord.update({ where: { id: reported.id }, data: { status: ActivityRecordStatus.submitted } });
+    expect(await partyOf(reported.id)).toBe('central_reporter');
+    expect(await partyOf(own.id)).toBe('company_user');
+    expect(await partyOf(admin.id)).toBeNull();
   });
 
-  it("refuses an update of the column, and of the company of a record whose reporting entity is its own", async () => {
-    await setOwnCategories(['Water']);
+  it('a grant withdrawn after the record is stored leaves the record the central reporter\'s', async () => {
+    const reporter = await reporterAt(['Electricity']);
+    const second = await site('Int-test second site');
+    const reported = await createRecord(runtime, tenant, { createdBy: reporter, locationId: second, periodValue: 'March' });
+    await accessAdmin(runtime).setCentralReporterGrant(tenant.users.masterkey, reporter, { role: 'standard_user', subsidiaryIds: [], categories: [] });
+    expect(await owner.userSubsidiaryAccess.count({ where: { userId: reporter, kind: 'central_reporter' } })).toBe(0);
+    expect(await partyOf(reported.id)).toBe('central_reporter');
+    // A later write to the record keeps it, and it still closes March to the company's own users.
+    await runtime.activityRecord.update({ where: { id: reported.id }, data: { activityValue: 102 } });
+    expect(await partyOf(reported.id)).toBe('central_reporter');
+    expect((await refused(createRecord(runtime, tenant, { periodValue: 'March' }))).state).toBe('TA026');
+  });
+
+  it("refuses moving a new record's company or naming another reporting company, and passes its own company spelt out", async () => {
     const reporter = await reporterAt(['Electricity']);
     const reported = await createRecord(runtime, tenant, { createdBy: reporter });
-    for (const client of [runtime, owner]) {
-      expect((await refused(client.activityRecord.update({ where: { id: reported.id }, data: { reportedBySubsidiaryId: S() } }))).state).toBe('TA025');
-      expect((await refused(client.activityRecord.update({ where: { id: reported.id }, data: { reportedBySubsidiaryId: null } }))).state).toBe('TA025');
-    }
     const own = await createRecord(runtime, tenant, { periodValue: 'February', category: 'Water', activityUnit: 'm3' });
-    expect((await refused(owner.activityRecord.update({ where: { id: own.id }, data: { subsidiaryId: T() } }))).state).toBe('TA025');
-    // Any other change passes and keeps the stored value.
-    const edited = await runtime.activityRecord.update({ where: { id: reported.id }, data: { activityValue: 101 } });
-    expect(edited.reportedBySubsidiaryId).toBe(T());
+    for (const client of [runtime, owner]) {
+      expect((await refused(client.activityRecord.update({ where: { id: reported.id }, data: { reportedBySubsidiaryId: T() } }))).state).toBe('TA025');
+      expect((await refused(client.activityRecord.update({ where: { id: own.id }, data: { subsidiaryId: T() } }))).state).toBe('TA025');
+    }
+    const restated = await runtime.activityRecord.update({ where: { id: reported.id }, data: { reportedBySubsidiaryId: S() } });
+    expect(restated.reportedBySubsidiaryId).toBeNull();
   });
 
-  it("refuses, for the owner's session, moving the reporting company or the owning company to another organisation, and still moves a company with no such record", async () => {
-    await setOwnCategories(['Water']);
+  it('keeps the reporting company of a record stored before phase3, and refuses changing it or the company', async () => {
     const reporter = await reporterAt(['Electricity']);
-    await createRecord(runtime, tenant, { createdBy: reporter });
+    const older = await storedBeforeRelease({ createdBy: reporter, reportedBySubsidiaryId: T(), entryParty: 'central_reporter' });
+    for (const client of [runtime, owner]) {
+      for (const reportedBySubsidiaryId of [S(), null]) {
+        const r = await refused(client.activityRecord.update({ where: { id: older.id }, data: { reportedBySubsidiaryId } }));
+        expect(r.state).toBe('TA025');
+        expect(r.message).toContain('reporting_entity_fixed');
+      }
+      expect((await refused(client.activityRecord.update({ where: { id: older.id }, data: { subsidiaryId: T() } }))).state).toBe('TA025');
+    }
+    const edited = await runtime.activityRecord.update({ where: { id: older.id }, data: { activityValue: 101 } });
+    expect(edited).toMatchObject({ reportedBySubsidiaryId: T(), entryParty: 'central_reporter' });
+  });
+
+  it("refuses, for the owner's session, moving an older record's reporting company or owning company to another organisation (TA027); a new record holds neither", async () => {
+    const reporter = await reporterAt(['Electricity']);
+    await storedBeforeRelease({ createdBy: reporter, reportedBySubsidiaryId: T(), entryParty: 'central_reporter' });
     const foreign = await createTenant();
     try {
       for (const id of [T(), S()]) {
@@ -301,84 +397,60 @@ describe('TA025: the reporting entity, worked out and frozen (task 2.7)', () => 
       const free = await company('Int-test free to move');
       await owner.subsidiary.update({ where: { id: free }, data: { organisationId: foreign.organisationId, parentId: foreign.subsidiaryId } });
       expect((await owner.subsidiary.findUniqueOrThrow({ where: { id: free } })).organisationId).toBe(foreign.organisationId);
+      // A new central reporter's record at a third company names no other: its reporter's company moves.
+      const third = await company('Int-test third company');
+      const home = await company('Int-test reporter home');
+      const later = await addMember(owner, tenant, UserRole.standard_user, { grants: [home], categories: ['Water'] });
+      await grantRow(later.id, ['Electricity'], third);
+      await createRecord(runtime, tenant, { subsidiaryId: third, createdBy: later.id });
+      await owner.userSubsidiaryAccess.deleteMany({ where: { subsidiaryId: home } });
+      await owner.subsidiary.update({ where: { id: home }, data: { organisationId: foreign.organisationId, parentId: foreign.subsidiaryId } });
+      expect((await owner.subsidiary.findUniqueOrThrow({ where: { id: home } })).organisationId).toBe(foreign.organisationId);
     } finally {
       await foreign.cleanup();
     }
   });
-
-  for (const order of ['record first', 'move first'] as const) {
-    it(`never stores a record and moves its reporting company both (${order})`, async () => {
-      await setOwnCategories(['Water']);
-      const reporter = await reporterAt(['Electricity']);
-      const foreign = await createTenant();
-      try {
-        const store = (tx: Prisma.TransactionClient) => tx.activityRecord.create({
-          data: {
-            subsidiaryId: S(), reportingYear: 2026, reportingPeriod: 'monthly', periodValue: 'January', category: 'Electricity',
-            scope: 2, activityValue: 100, activityUnit: 'kWh', calculation: { tCo2e: 0, factorId: 'int-test-placeholder' },
-            createdBy: reporter, status: ActivityRecordStatus.draft,
-          },
-        });
-        // An operator's move withdraws the company's access rows first (their
-        // keys name its organisation), then moves it.
-        const move = async (tx: Prisma.TransactionClient) => {
-          await tx.userSubsidiaryAccess.deleteMany({ where: { subsidiaryId: T() } });
-          await tx.subsidiary.update({ where: { id: T() }, data: { organisationId: foreign.organisationId, parentId: foreign.subsidiaryId } });
-        };
-        const ownerA = connectOwner();
-        const ownerB = connectOwner();
-        try {
-          const [first, second] = order === 'record first'
-            ? await race(store, move, { b: ownerB })
-            : await race(move, store, { a: ownerA });
-          const outcomes = [stateOf(first), stateOf(second)];
-          expect(outcomes.filter((o) => o === 'ok')).toHaveLength(1);
-          expect(outcomes[1]).toBe(order === 'record first' ? 'TA027' : 'TA025');
-          const stored = await owner.activityRecord.count({ where: { createdBy: reporter } });
-          const moved = (await owner.subsidiary.findUniqueOrThrow({ where: { id: T() } })).organisationId === foreign.organisationId;
-          expect(stored + (moved ? 1 : 0)).toBe(1);
-        } finally {
-          await ownerA.$disconnect();
-          await ownerB.$disconnect();
-        }
-      } finally {
-        await foreign.cleanup();
-      }
-    });
-  }
 });
 
-describe('TA026: one party enters a category for a company in a period (task 2.8)', () => {
-  /** The company's own user holds Electricity at S first; the reporter holds Fuel. */
-  async function parties() {
-    const reporter = await reporterAt(['Fuel']);
-    return { own: tenant.users.standardUser.id, reporter };
-  }
+describe('TA026: one party enters a category for a company in a period, by the stored parties (phase3 D7)', () => {
   const record = (createdBy: string, data: Partial<Prisma.ActivityRecordUncheckedCreateInput> = {}) =>
     createRecord(runtime, tenant, { createdBy, ...data });
+  const own = () => tenant.users.standardUser.id;
 
-  it('refuses a handover inside a period, in both directions, and allows the next period', async () => {
-    await setOwnCategories(['Electricity', 'Water']);
-    const { own, reporter } = await parties();
+  it("refuses the other party's record in a period, in both directions, and allows the next period", async () => {
+    const reporter = await reporterAt(['Electricity']);
     const second = await site('Int-test second site');
-    await record(own, { periodValue: 'March' });
-    // The category is handed over: taken from the company's users, given to the reporter.
-    await setOwnCategories(['Water']);
-    await runtime.userSubsidiaryAccess.update({ where: { userId_subsidiaryId: { userId: reporter, subsidiaryId: S() } }, data: { categories: ['Electricity', 'Fuel'] } });
+    await record(own(), { periodValue: 'March' });
     const r = await refused(record(reporter, { periodValue: 'March', locationId: second }));
     expect(r.state).toBe('TA026');
     expect(r.message).toContain('single_entry_period_conflict: side=company_users');
     await record(reporter, { periodValue: 'April', locationId: second });
-    // And back: the reporter's April closes April to the company's own users.
-    await runtime.userSubsidiaryAccess.update({ where: { userId_subsidiaryId: { userId: reporter, subsidiaryId: S() } }, data: { categories: ['Fuel'] } });
-    await setOwnCategories(['Electricity', 'Water']);
-    const back = await refused(record(own, { periodValue: 'April' }));
+    const back = await refused(record(own(), { periodValue: 'April' }));
     expect(back.state).toBe('TA026');
     expect(back.message).toContain('side=central_reporter');
   });
 
+  it("refuses the other party's quarter over a month, a month inside a quarter, and the year over either", async () => {
+    const reporter = await reporterAt(['Electricity']);
+    const second = await site('Int-test second site');
+    await record(own(), { periodValue: 'February' });
+    for (const [reportingPeriod, periodValue] of [['quarterly', 'Q1'], ['annual', 'Annual'], ['monthly', 'February']] as const) {
+      const r = await refused(record(reporter, { reportingPeriod, periodValue, locationId: second }));
+      expect(r.state, `${reportingPeriod} ${periodValue}`).toBe('TA026');
+      expect(r.message).toContain('side=company_users');
+    }
+    // Another quarter does not overlap February: it is the reporter's.
+    await record(reporter, { reportingPeriod: 'quarterly', periodValue: 'Q2', locationId: second });
+    // And back: the reporter's Q2 closes its months, and the year, to the company's own users.
+    for (const [reportingPeriod, periodValue] of [['monthly', 'May'], ['annual', 'Annual'], ['quarterly', 'Q2']] as const) {
+      const r = await refused(record(own(), { reportingPeriod, periodValue }));
+      expect(r.state, `${reportingPeriod} ${periodValue}`).toBe('TA026');
+      expect(r.message).toContain('side=central_reporter');
+    }
+    await record(own(), { reportingPeriod: 'monthly', periodValue: 'July' });
+  });
+
   it("allows the same party's second facility and second activity type", async () => {
-    await setOwnCategories(['Water']);
     const reporter = await reporterAt(['Fuel']);
     const second = await site('Int-test second site');
     await record(reporter, { category: 'Fuel', activityType: 'diesel', activityUnit: 'litres', scope: 1 });
@@ -387,29 +459,40 @@ describe('TA026: one party enters a category for a company in a period (task 2.8
     expect(await owner.activityRecord.count({ where: { createdBy: reporter } })).toBe(3);
   });
 
-  it("does not count a voided record, nor a super_admin's or a masterkey's", async () => {
-    await setOwnCategories(['Electricity', 'Water']);
-    const { own, reporter } = await parties();
+  it("does not count a voided record, nor a super_admin's or a masterkey's (no party)", async () => {
+    const reporter = await reporterAt(['Electricity']);
     const second = await site('Int-test second site');
-    const voided = await record(own, { periodValue: 'June', status: ActivityRecordStatus.approved });
+    const voided = await record(own(), { periodValue: 'June', status: ActivityRecordStatus.approved });
     await runtime.activityRecord.update({
       where: { id: voided.id },
       data: { status: ActivityRecordStatus.voided, voidReason: 'int-test', voidedBy: tenant.users.masterkey.id, voidedAt: new Date() },
     });
     await record(tenant.users.superAdmin.id, { periodValue: 'July' });
     await record(tenant.users.masterkey.id, { periodValue: 'August' });
-    await setOwnCategories(['Water']);
-    await runtime.userSubsidiaryAccess.update({ where: { userId_subsidiaryId: { userId: reporter, subsidiaryId: S() } }, data: { categories: ['Electricity'] } });
     for (const periodValue of ['June', 'July', 'August']) await record(reporter, { periodValue, locationId: second });
     expect(await owner.activityRecord.count({ where: { createdBy: reporter } })).toBe(3);
+    // And the other way: a super_admin's and a masterkey's record beside a reporter's period.
+    await record(tenant.users.superAdmin.id, { periodValue: 'June', locationId: await site('Int-test third site') });
+  });
+
+  it("binds by the party stored, not by the author's access now", async () => {
+    const reporter = await reporterAt(['Electricity']);
+    const second = await site('Int-test second site');
+    // A super_admin's record stays no party's after the author is made a standard user of S.
+    const admin = await addMember(owner, tenant, UserRole.super_admin, { grants: [S()] });
+    await record(admin.id, { periodValue: 'May' });
+    await accessAdmin(runtime).replaceSubsidiaryAccess(tenant.users.masterkey, admin.id, [{ subsidiaryId: S(), role: 'standard_user', categories: ['Electricity'] }]);
+    await record(reporter, { periodValue: 'May', locationId: second });
+    // The reporter's record stays the central reporter's after its grant is withdrawn.
+    await record(reporter, { periodValue: 'September', locationId: second });
+    await owner.userSubsidiaryAccess.delete({ where: accessKey(reporter, S(), 'central_reporter') });
+    expect((await refused(record(own(), { periodValue: 'September' }))).state).toBe('TA026');
+    expect(await owner.activityRecord.count({ where: { subsidiaryId: S(), periodValue: { in: ['May', 'September'] } } })).toBe(3);
   });
 
   it('refuses an edit that moves a draft into a taken period, and leaves it unchanged', async () => {
-    await setOwnCategories(['Electricity', 'Water']);
-    const { own, reporter } = await parties();
-    await record(own, { periodValue: 'March' });
-    await setOwnCategories(['Water']);
-    await runtime.userSubsidiaryAccess.update({ where: { userId_subsidiaryId: { userId: reporter, subsidiaryId: S() } }, data: { categories: ['Electricity'] } });
+    const reporter = await reporterAt(['Electricity']);
+    await record(own(), { periodValue: 'March' });
     const draft = await record(reporter, { periodValue: 'April' });
     expect((await refused(runtime.activityRecord.update({ where: { id: draft.id }, data: { periodValue: 'March' } }))).state).toBe('TA026');
     expect((await owner.activityRecord.findUniqueOrThrow({ where: { id: draft.id } })).periodValue).toBe('April');
@@ -417,7 +500,6 @@ describe('TA026: one party enters a category for a company in a period (task 2.8
 
   for (const order of ['own user first', 'reporter first'] as const) {
     it(`stores exactly one of two parties' records racing for one period at two facilities (${order})`, async () => {
-      await setOwnCategories(['Water']);
       const reporter = await reporterAt(['Electricity']);
       const second = await site('Int-test second site');
       const input = (createdBy: string, locationId: string | null): Prisma.ActivityRecordUncheckedCreateInput => ({
@@ -425,7 +507,7 @@ describe('TA026: one party enters a category for a company in a period (task 2.8
         scope: 2, activityValue: 100, activityUnit: 'kWh', calculation: { tCo2e: 0, factorId: 'int-test-placeholder' },
         createdBy, status: ActivityRecordStatus.draft,
       });
-      const ownWrite = (tx: Prisma.TransactionClient) => tx.activityRecord.create({ data: input(tenant.users.standardUser.id, null) });
+      const ownWrite = (tx: Prisma.TransactionClient) => tx.activityRecord.create({ data: input(own(), null) });
       const reporterWrite = (tx: Prisma.TransactionClient) => tx.activityRecord.create({ data: input(reporter, second) });
       const [first, secondResult] = order === 'own user first' ? await race(ownWrite, reporterWrite) : await race(reporterWrite, ownWrite);
       expect(stateOf(first)).toBe('ok');
@@ -434,11 +516,9 @@ describe('TA026: one party enters a category for a company in a period (task 2.8
     });
   }
 
-  it("refuses a direct write of a reporter's record in a period the company's own user holds", async () => {
-    await setOwnCategories(['Electricity', 'Water']);
-    const { own, reporter } = await parties();
-    await record(own, { periodValue: 'September' });
-    await runtime.userSubsidiaryAccess.update({ where: { userId_subsidiaryId: { userId: reporter, subsidiaryId: S() } }, data: { categories: ['Fuel'] } });
+  it("refuses an owner's direct write of a reporter's record in a period the company's own user holds", async () => {
+    const reporter = await reporterAt(['Fuel']);
+    await record(own(), { periodValue: 'September' });
     const second = await site('Int-test second site');
     // The DB does not judge categories (the API does); it judges the period.
     expect((await refused(owner.activityRecord.create({
@@ -450,37 +530,8 @@ describe('TA026: one party enters a category for a company in a period (task 2.8
     }))).state).toBe('TA026');
   });
 
-  // Overlapping periods (INC-2.6 §4.2; review of WP10, 2026-11-28): a month
-  // and its quarter, and the year with any of its periods, are one period for
-  // single entry — two parties never both count it.
-  it("refuses the other party's quarter over a month, a month inside a quarter, and the year over either", async () => {
-    await setOwnCategories(['Electricity', 'Water']);
-    const { own, reporter } = await parties();
-    const second = await site('Int-test second site');
-    await record(own, { periodValue: 'February' });
-    await setOwnCategories(['Water']);
-    await runtime.userSubsidiaryAccess.update({ where: { userId_subsidiaryId: { userId: reporter, subsidiaryId: S() } }, data: { categories: ['Electricity'] } });
-    for (const [reportingPeriod, periodValue] of [['quarterly', 'Q1'], ['annual', 'Annual']] as const) {
-      const r = await refused(record(reporter, { reportingPeriod, periodValue, locationId: second }));
-      expect(r.state, `${reportingPeriod} ${periodValue}`).toBe('TA026');
-      expect(r.message).toContain('side=company_users');
-    }
-    // Another quarter does not overlap February: it is the reporter's.
-    await record(reporter, { reportingPeriod: 'quarterly', periodValue: 'Q2', locationId: second });
-    // And back: the reporter's Q2 closes its months, and the year, to the company's own users.
-    await runtime.userSubsidiaryAccess.update({ where: { userId_subsidiaryId: { userId: reporter, subsidiaryId: S() } }, data: { categories: ['Fuel'] } });
-    await setOwnCategories(['Electricity', 'Water']);
-    for (const [reportingPeriod, periodValue] of [['monthly', 'May'], ['annual', 'Annual']] as const) {
-      const r = await refused(record(own, { reportingPeriod, periodValue }));
-      expect(r.state, `${reportingPeriod} ${periodValue}`).toBe('TA026');
-      expect(r.message).toContain('side=central_reporter');
-    }
-    await record(own, { reportingPeriod: 'monthly', periodValue: 'July' });
-  });
-
   for (const order of ['month first', 'quarter first'] as const) {
     it(`stores exactly one of two parties' records racing for a month and its quarter (${order})`, async () => {
-      await setOwnCategories(['Water']);
       const reporter = await reporterAt(['Electricity']);
       const second = await site('Int-test second site');
       const input = (createdBy: string, locationId: string | null, reportingPeriod: string, periodValue: string): Prisma.ActivityRecordUncheckedCreateInput => ({
@@ -488,7 +539,7 @@ describe('TA026: one party enters a category for a company in a period (task 2.8
         scope: 2, activityValue: 100, activityUnit: 'kWh', calculation: { tCo2e: 0, factorId: 'int-test-placeholder' },
         createdBy, status: ActivityRecordStatus.draft,
       });
-      const month = (tx: Prisma.TransactionClient) => tx.activityRecord.create({ data: input(tenant.users.standardUser.id, null, 'monthly', 'May') });
+      const month = (tx: Prisma.TransactionClient) => tx.activityRecord.create({ data: input(own(), null, 'monthly', 'May') });
       const quarter = (tx: Prisma.TransactionClient) => tx.activityRecord.create({ data: input(reporter, second, 'quarterly', 'Q2') });
       const [first, secondResult] = order === 'month first' ? await race(month, quarter) : await race(quarter, month);
       expect(stateOf(first)).toBe('ok');
@@ -513,12 +564,9 @@ describe('TA026: one party enters a category for a company in a period (task 2.8
     const overlaps = (a: Period, b: Period) => months(a).some((m) => months(b).includes(m));
 
     // The company's own user stores each period in a year of its own.
-    await setOwnCategories(['Electricity', 'Water']);
-    const { own, reporter } = await parties();
+    const reporter = await reporterAt(['Electricity']);
     const yearOf = (i: number) => 2030 + i;
-    for (const [i, p] of ALL.entries()) await record(own, { reportingYear: yearOf(i), ...p });
-    await setOwnCategories(['Water']);
-    await runtime.userSubsidiaryAccess.update({ where: { userId_subsidiaryId: { userId: reporter, subsidiaryId: S() } }, data: { categories: ['Electricity'] } });
+    for (const [i, p] of ALL.entries()) await record(own(), { reportingYear: yearOf(i), ...p });
     const second = await site('Int-test second site');
 
     // A write the trigger judges, always rolled back: 'ok' or its SQLSTATE.
@@ -550,12 +598,10 @@ describe('TA026: one party enters a category for a company in a period (task 2.8
   }, 120_000);
 
   it('a step writing two years takes their locks in one order: two steps never deadlock (review of the single-entry fix)', async () => {
-    await setOwnCategories(['Electricity', 'Water']);
-    const own = tenant.users.standardUser.id;
     const second = await site('Int-test second site');
     const input = (reportingYear: number, periodValue: string, locationId: string | null): Prisma.ActivityRecordUncheckedCreateInput => ({
       subsidiaryId: S(), locationId, reportingYear, reportingPeriod: 'monthly', periodValue, category: 'Electricity',
-      scope: 2, activityValue: 1, activityUnit: 'kWh', calculation: { tCo2e: 0 }, createdBy: own, status: ActivityRecordStatus.draft,
+      scope: 2, activityValue: 1, activityUnit: 'kWh', calculation: { tCo2e: 0 }, createdBy: own(), status: ActivityRecordStatus.draft,
     });
     const years = [2026, 2027].map((reportingYear) => ({ subsidiaryId: S(), category: 'Electricity', reportingYear }));
     // A writes December 2026 then January 2027; B the other way round, at another facility.
@@ -596,15 +642,12 @@ describe('TA026: one party enters a category for a company in a period (task 2.8
   }, 60_000);
 
   it('reads a pair stored before overlapping periods were judged, and writes nothing (the pre-pilot read)', async () => {
-    await setOwnCategories(['Water']);
     const reporter = await reporterAt(['Electricity']);
     const second = await site('Int-test second site');
-    const quarter = await record(reporter, { reportingPeriod: 'quarterly', periodValue: 'Q2', locationId: second });
-    // A month entered by an account that was no party then (a super_admin), made a standard user since:
-    // the pair a record entered before the overlap rule leaves behind.
-    const later = await addMember(owner, tenant, UserRole.super_admin, { grants: [S()] });
-    const month = await record(later.id, { periodValue: 'May', status: ActivityRecordStatus.approved });
-    await owner.profile.update({ where: { id: later.id }, data: { role: UserRole.standard_user } });
+    const quarter = await storedBeforeRelease({
+      createdBy: reporter, reportedBySubsidiaryId: T(), entryParty: 'central_reporter', reportingPeriod: 'quarterly', periodValue: 'Q2', locationId: second,
+    });
+    const month = await storedBeforeRelease({ createdBy: own(), entryParty: 'company_user', periodValue: 'May', status: ActivityRecordStatus.approved });
     const before = await owner.activityRecord.count();
     const report = await findSingleEntryOverlaps(runtime);
     expect(report.overlaps.filter((o) => o.subsidiaryId === S())).toEqual([{
@@ -617,125 +660,21 @@ describe('TA026: one party enters a category for a company in a period (task 2.8
   });
 
   it("the API's own check refuses an overlapping period before the database does", async () => {
-    await setOwnCategories(['Electricity', 'Water']);
-    const { own } = await parties();
-    await record(own, { periodValue: 'November' });
+    await record(own(), { periodValue: 'November' });
     const slot = { subsidiaryId: S(), category: 'Electricity', reportingYear: 2026 };
     for (const [reportingPeriod, periodValue] of [['quarterly', 'Q4'], ['annual', 'Annual'], ['monthly', 'November']] as const) {
       await expect(assertSingleEntryPeriod(runtime, 'central_reporter', { ...slot, reportingPeriod, periodValue })).rejects.toBeInstanceOf(SingleEntryPeriodConflictError);
     }
     await expect(assertSingleEntryPeriod(runtime, 'central_reporter', { ...slot, reportingPeriod: 'quarterly', periodValue: 'Q3' })).resolves.toBeUndefined();
     await expect(assertSingleEntryPeriod(runtime, 'central_reporter', { ...slot, reportingYear: 2025, reportingPeriod: 'annual', periodValue: 'Annual' })).resolves.toBeUndefined();
-  });
-});
-
-const accessAdmin = (client: PrismaService) => new AccessAdminService(client, new AuditService(client));
-
-describe('the API answers a single-entry refusal the database raised in a race (task 3.3)', () => {
-  it("a grant held after its check, overtaken by another writer's assignment, is answered single_entry_conflict with its side and an empty list", async () => {
-    await setOwnCategories(['Water']);
-    const reporter = await addMember(owner, tenant, UserRole.standard_user, { grants: [T()], categories: ['Water'] });
-    // The masterkey's grant has checked single entry and stops before its insert.
-    const hold = holdBefore(runtime, 'UserSubsidiaryAccess', 'createMany');
-    const grant = accessAdmin(hold.client).setCentralReporterGrant(tenant.users.masterkey, reporter.id, {
-      subsidiaryIds: [S()], categories: ['Electricity'],
-    });
-    await hold.reached();
-    // Another writer — not through the administrative lock (the previous image,
-    // the owner) — opens Electricity at S to the company's own user meanwhile.
-    await owner.userSubsidiaryAccess.update({
-      where: { userId_subsidiaryId: { userId: tenant.users.standardUser.id, subsidiaryId: S() } },
-      data: { categories: ['Electricity', 'Water'] },
-    });
-    hold.release();
-    const refusal = await grant.catch((e: { response?: unknown }) => e.response);
-    expect(refusal).toMatchObject({ code: 'single_entry_conflict', params: { side: 'company_users' }, conflicts: [] });
-    expect(await owner.userSubsidiaryAccess.count({ where: { userId: reporter.id } })).toBe(1);
-    expect(await owner.auditLog.count({ where: { entityId: reporter.id, entity: 'subsidiary_access' } })).toBe(0);
-  });
-});
-
-describe('a carried-over account is converted by the masterkey\'s grant (task 3.6)', () => {
-  /** An account carried over with three assigned companies of differing categories, written by the owner. */
-  async function carriedOver() {
-    const third = await company('Int-test third company');
-    const account = await addMember(owner, tenant, UserRole.standard_user, { grants: [T(), third] });
-    await owner.userSubsidiaryAccess.create({
-      data: { userId: account.id, subsidiaryId: S(), organisationId: tenant.organisationId, categories: ['Waste'] },
-    });
-    await owner.userSubsidiaryAccess.update({ where: { userId_subsidiaryId: { userId: account.id, subsidiaryId: T() } }, data: { categories: ['Electricity'] } });
-    await owner.userSubsidiaryAccess.update({ where: { userId_subsidiaryId: { userId: account.id, subsidiaryId: third } }, data: { categories: ['Mobile Combustion'] } });
-    return { account, third };
-  }
-  const rows = async (userId: string) =>
-    Object.fromEntries((await owner.userSubsidiaryAccess.findMany({ where: { userId }, orderBy: { subsidiaryId: 'asc' } }))
-      .map((r) => [r.subsidiaryId, `${r.kind}:${r.categories.join(',')}`]));
-
-  it('works unchanged before any grant: it holds its three companies, every row assigned', async () => {
-    await setOwnCategories(['Water']);
-    const { account, third } = await carriedOver();
-    expect(await rows(account.id)).toEqual(Object.fromEntries([
-      [S(), 'assigned:Waste'], [T(), 'assigned:Electricity'], [third, 'assigned:Mobile Combustion'],
-    ].sort((x, y) => x[0]!.localeCompare(y[0]!))));
-    // A record for each company names the company itself as its reporting entity.
-    for (const [subsidiaryId, category, unit] of [[T(), 'Electricity', 'kWh'], [third, 'Water', 'm3']] as const) {
-      const record = await createRecord(runtime, tenant, { subsidiaryId, category, activityUnit: unit, createdBy: account.id });
-      expect(record.reportedBySubsidiaryId).toBeNull();
-    }
-  });
-
-  it('a grant naming two: the third stays the main company with its categories, the two take the grant\'s, each audited before and after', async () => {
-    await setOwnCategories(['Water']);
-    const { account, third } = await carriedOver();
-    await accessAdmin(runtime).setCentralReporterGrant(tenant.users.masterkey, account.id, {
-      subsidiaryIds: [T(), third], categories: ['Mobile Combustion'],
-    });
-    expect(await rows(account.id)).toEqual(Object.fromEntries([
-      [S(), 'assigned:Waste'], [T(), 'central_reporter:Mobile Combustion'], [third, 'central_reporter:Mobile Combustion'],
-    ].sort((x, y) => x[0]!.localeCompare(y[0]!))));
-    const audits = await owner.auditLog.findMany({ where: { entityId: account.id, entity: 'subsidiary_access' } });
-    const bySubsidiary = (x: unknown, y: unknown) => (x as { subsidiaryId: string }).subsidiaryId.localeCompare((y as { subsidiaryId: string }).subsidiaryId);
-    expect(audits.map((a) => a.diff).sort(bySubsidiary)).toEqual([
-      { subsidiaryId: T(), before: { kind: 'assigned', categories: ['Electricity'] }, after: { kind: 'central_reporter', categories: ['Mobile Combustion'] } },
-      { subsidiaryId: third, before: { kind: 'assigned', categories: ['Mobile Combustion'] }, after: { kind: 'central_reporter', categories: ['Mobile Combustion'] } },
-    ].sort(bySubsidiary));
-    expect(JSON.stringify(audits)).not.toContain(account.email);
-  });
-
-  it('a grant naming one of three is refused, and nothing changes', async () => {
-    await setOwnCategories(['Water']);
-    const { account, third } = await carriedOver();
-    const before = await rows(account.id);
-    await expect(accessAdmin(runtime).setCentralReporterGrant(tenant.users.masterkey, account.id, { subsidiaryIds: [third], categories: ['Mobile Combustion'] }))
-      .rejects.toMatchObject({ response: expect.objectContaining({ code: 'central_reporter_needs_main_entity' }) });
-    expect(await rows(account.id)).toEqual(before);
-  });
-
-  it('a single-entry conflict is refused, and nothing changes', async () => {
-    await setOwnCategories(['Water']);
-    const { account, third } = await carriedOver();
-    // Another standard user assigned to the third company holds Mobile Combustion.
-    await addMember(owner, tenant, UserRole.standard_user, { grants: [third], categories: ['Mobile Combustion'] });
-    const before = await rows(account.id);
-    const refusal = await accessAdmin(runtime).setCentralReporterGrant(tenant.users.masterkey, account.id, {
-      subsidiaryIds: [T(), third], categories: ['Mobile Combustion'],
-    }).catch((e: { response?: unknown }) => e.response);
-    expect(refusal).toMatchObject({ code: 'single_entry_conflict', params: { side: 'company_users' }, conflicts: [{ subsidiaryId: third, categories: ['Mobile Combustion'] }] });
-    expect(await rows(account.id)).toEqual(before);
+    // A party-less writer is never asked.
+    await expect(assertSingleEntryPeriod(runtime, null, { ...slot, reportingPeriod: 'monthly', periodValue: 'November' })).resolves.toBeUndefined();
   });
 });
 
 describe('bulk upload by a central reporter (task 4.5)', () => {
-  /** The reporter as the guard builds it: main company T (Water), the grant at S (Electricity). */
   async function reporterUser(): Promise<RequestUser> {
-    const id = await reporterAt(['Electricity']);
-    const profile = await owner.profile.findUniqueOrThrow({ where: { id } });
-    return {
-      id, email: profile.email, fullName: profile.fullName, role: 'standard_user', organisationId: tenant.organisationId,
-      accessibleSubsidiaryIds: [T(), S()],
-      categoryGrants: { [T()]: ['Water'], [S()]: ['Electricity'] },
-      grantKinds: { [T()]: 'assigned', [S()]: 'central_reporter' },
-    };
+    return asReporter(await reporterAt(['Electricity']), { [S()]: ['Electricity'] });
   }
   function importer(client: PrismaService = runtime): BulkUploadService {
     const store = storageStub();
@@ -752,11 +691,9 @@ describe('bulk upload by a central reporter (task 4.5)', () => {
     return { originalname: 'central-reporter.csv', mimetype: 'text/csv', size: buffer.length, buffer } as Express.Multer.File;
   }
 
-  it('judges each row — a category outside the grant, a period the other party holds — and imports the rest with the reporting entity, in the dry run and the import', async () => {
-    // The company's own user entered Electricity for March, then the category was handed over.
-    await setOwnCategories(['Electricity', 'Water']);
+  it('judges each row — a category outside the grant, a period the other party holds — and imports the rest as the central reporter\'s, in the dry run and the import', async () => {
+    // The company's own user entered Electricity for March.
     await createRecord(runtime, tenant, { periodValue: 'March' });
-    await setOwnCategories(['Water']);
     const user = await reporterUser();
     // At another facility: a slot of its own, so only the period rule answers.
     const second = await site('Int-test reporter site');
@@ -773,11 +710,10 @@ describe('bulk upload by a central reporter (task 4.5)', () => {
         .toEqual({ side: 'company_users', category: 'Electricity', year: 2026, period: 'March' });
     }
     const imported = await owner.activityRecord.findMany({ where: { createdBy: user.id } });
-    expect(imported.map((r) => [r.periodValue, r.reportedBySubsidiaryId])).toEqual([['February', T()]]);
+    expect(imported.map((r) => [r.periodValue, r.reportedBySubsidiaryId, r.entryParty])).toEqual([['February', null, 'central_reporter']]);
   });
 
   it('refuses the whole file, before any row is judged, when a row names a company outside the grant', async () => {
-    await setOwnCategories(['Water']);
     const user = await reporterUser();
     const outside = await company('Int-test outside the grant');
     await expect(importer().import(user, file({ periodValue: 'February' }, { periodValue: 'February', subsidiaryId: outside }), { dryRun: false }))
@@ -786,8 +722,7 @@ describe('bulk upload by a central reporter (task 4.5)', () => {
     expect(await owner.importBatch.count({ where: { uploadedBy: user.id } })).toBe(0);
   });
 
-  it('a grant withdrawn after the fourth of ten rows: four records stay, each naming T, the six after are refused as for an unknown company', async () => {
-    await setOwnCategories(['Water']);
+  it('a grant withdrawn after the fourth of ten rows: four records stay the central reporter\'s, the six after are refused as for an unknown company', async () => {
     const user = await reporterUser();
     const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October'];
     // Pause the import between the fourth record's commit and the fifth row's
@@ -819,66 +754,51 @@ describe('bulk upload by a central reporter (task 4.5)', () => {
     }) as unknown as PrismaService;
     const run = importer(held).import(user, file(...months.map((periodValue) => ({ periodValue }))), { dryRun: false });
     await arrived.promise;
-    await owner.userSubsidiaryAccess.delete({ where: { userId_subsidiaryId: { userId: user.id, subsidiaryId: S() } } });
+    await owner.userSubsidiaryAccess.delete({ where: accessKey(user.id, S(), 'central_reporter') });
     gate.resolve();
     const report = await run;
     expect(report.accepted.map((r) => r.row)).toEqual([2, 3, 4, 5]);
     expect(report.errors.map((e) => [e.row, e.code])).toEqual([6, 7, 8, 9, 10, 11].map((row) => [row, 'not_found']));
     const stored = await owner.activityRecord.findMany({ where: { createdBy: user.id }, orderBy: { createdAt: 'asc' } });
-    expect(stored.map((r) => [r.periodValue, r.reportedBySubsidiaryId])).toEqual(months.slice(0, 4).map((m) => [m, T()]));
+    expect(stored.map((r) => [r.periodValue, r.reportedBySubsidiaryId, r.entryParty])).toEqual(months.slice(0, 4).map((m) => [m, null, 'central_reporter']));
   });
 });
 
 describe('a record follows the access committed when it is stored (task 4.2, C10)', () => {
   async function reporter(): Promise<RequestUser> {
-    const id = await reporterAt(['Electricity']);
-    const profile = await owner.profile.findUniqueOrThrow({ where: { id } });
-    return {
-      id, email: profile.email, fullName: profile.fullName, role: 'standard_user', organisationId: tenant.organisationId,
-      accessibleSubsidiaryIds: [T(), S()],
-      categoryGrants: { [T()]: ['Water'], [S()]: ['Electricity'] },
-      grantKinds: { [T()]: 'assigned', [S()]: 'central_reporter' },
-    };
+    return asReporter(await reporterAt(['Electricity']), { [S()]: ['Electricity'] });
   }
   const dto = {
     subsidiaryId: '', reportingYear: 2026, reportingPeriod: 'monthly' as const, periodValue: 'January',
     category: 'Electricity' as const, activityValue: 100, activityUnit: 'kWh',
   };
+  const withdraw = (client: PrismaService, id: string) =>
+    accessAdmin(client).setCentralReporterGrant(tenant.users.masterkey, id, { role: 'standard_user', subsidiaryIds: [], categories: [] });
+
+  it('a create answers the central reporter\'s party and its own company, as stored', async () => {
+    const user = await reporter();
+    const created = await lifecycleServices(runtime).records.create(user, { ...dto, subsidiaryId: S() });
+    expect(created).toMatchObject({ subsidiaryId: S(), reportedBySubsidiaryId: S(), entryParty: 'central_reporter' });
+    expect(await owner.activityRecord.findUniqueOrThrow({ where: { id: created.id } })).toMatchObject({ entryParty: 'central_reporter', reportedBySubsidiaryId: null });
+    // The company's own standard user's create is the company user's.
+    const ownCreated = await lifecycleServices(runtime).records.create(tenant.users.standardUser, { ...dto, subsidiaryId: S(), category: 'Water', activityUnit: 'm3' });
+    expect(ownCreated.entryParty).toBe('company_user');
+  });
 
   it('a create held until the grant\'s withdrawal commits is refused as for an unknown company, with no record or audit row', async () => {
-    await setOwnCategories(['Water']);
     const user = await reporter();
     // Held after its early checks, before its transaction.
     const hold = holdBefore(runtime, 'PeriodLock', 'findFirst');
     const create = lifecycleServices(hold.client).records.create(user, { ...dto, subsidiaryId: S() });
     await hold.reached();
-    await accessAdmin(owner).setCentralReporterGrant(tenant.users.masterkey, user.id, { subsidiaryIds: [], categories: [] });
+    await withdraw(owner, user.id);
     hold.release();
     await expect(create).rejects.toMatchObject({ response: expect.objectContaining({ code: 'subsidiary_not_found' }) });
     expect(await owner.activityRecord.count({ where: { createdBy: user.id } })).toBe(0);
     expect(await owner.auditLog.count({ where: { userId: user.id, entity: 'activity_record' } })).toBe(0);
   });
 
-  it('a create held until the main company\'s move commits names the new main company', async () => {
-    await setOwnCategories(['Water']);
-    const user = await reporter();
-    const moved = await company('Int-test new main company');
-    const hold = holdBefore(runtime, 'PeriodLock', 'findFirst');
-    const create = lifecycleServices(hold.client).records.create(user, { ...dto, subsidiaryId: S() });
-    await hold.reached();
-    // A super_admin's move of the main company: T withdrawn, U assigned, in one change.
-    await owner.$transaction(async (tx) => {
-      await tx.userSubsidiaryAccess.delete({ where: { userId_subsidiaryId: { userId: user.id, subsidiaryId: T() } } });
-      await tx.userSubsidiaryAccess.create({ data: { userId: user.id, subsidiaryId: moved, organisationId: tenant.organisationId, categories: ['Water'] } });
-    });
-    hold.release();
-    const record = await create;
-    expect(record.reportedBySubsidiaryId).toBe(moved);
-    expect((await owner.activityRecord.findUniqueOrThrow({ where: { id: record.id } })).reportedBySubsidiaryId).toBe(moved);
-  });
-
-  it('a withdrawal sent while a create holds its lock waits, and the record stands', async () => {
-    await setOwnCategories(['Water']);
+  it('a withdrawal sent while a create holds its lock waits, and the record stands as the central reporter\'s', async () => {
     const user = await reporter();
     const a = connect();
     const b = connect();
@@ -888,13 +808,13 @@ describe('a record follows the access committed when it is stored (task 4.2, C10
       const create = lifecycleServices(hold.client).records.create(user, { ...dto, subsidiaryId: S() });
       await hold.reached();
       const pidB = await backendPid(b);
-      const withdrawal = accessAdmin(b).setCentralReporterGrant(tenant.users.masterkey, user.id, { subsidiaryIds: [], categories: [] });
+      const withdrawal = withdraw(b, user.id);
       expect(await settledOrBlocked(withdrawal, pidB, observer)).toBe('blocked');
       hold.release();
       const record = await create;
       await withdrawal;
-      expect(record.reportedBySubsidiaryId).toBe(T());
-      expect(await owner.activityRecord.count({ where: { id: record.id, reportedBySubsidiaryId: T() } })).toBe(1);
+      expect(record.entryParty).toBe('central_reporter');
+      expect(await partyOf(record.id)).toBe('central_reporter');
       expect(await owner.userSubsidiaryAccess.count({ where: { userId: user.id, subsidiaryId: S() } })).toBe(0);
     } finally {
       await a.$disconnect();
@@ -902,32 +822,32 @@ describe('a record follows the access committed when it is stored (task 4.2, C10
     }
   });
 
-  // --- the owner's review of WP8 (2026-11-26) -------------------------------------
-
-  it("P2: a create whose access read began before the main company's move commits names the new main company", async () => {
-    await setOwnCategories(['Water']);
+  it("a create whose access read waited on a grant row withdrawn and given again reads the new row, and stores the central reporter's party", async () => {
     const user = await reporter();
-    const moved = await company('Int-test moved main company');
     const a = connect();
     const b = connect();
     try {
-      const moving = deferred();
+      const replacing = deferred();
       const commit = deferred();
-      const move = a.$transaction(async (tx) => {
-        await tx.userSubsidiaryAccess.delete({ where: { userId_subsidiaryId: { userId: user.id, subsidiaryId: T() } } });
-        await tx.userSubsidiaryAccess.create({ data: { userId: user.id, subsidiaryId: moved, organisationId: tenant.organisationId, categories: ['Water'] } });
-        moving.resolve();
+      // The grant row at S replaced (deleted and stored again) in one change.
+      const replace = a.$transaction(async (tx) => {
+        await tx.userSubsidiaryAccess.delete({ where: accessKey(user.id, S(), 'central_reporter') });
+        await tx.userSubsidiaryAccess.create({
+          data: { userId: user.id, subsidiaryId: S(), organisationId: tenant.organisationId, kind: 'central_reporter', role: UserRole.super_admin, categories: ['Electricity'] },
+        });
+        replacing.resolve();
         await commit.promise;
       }, { timeout: 20_000 });
-      await moving.promise;
+      await replacing.promise;
       // Its locking read waits on the deleted row; its snapshot predates the new one.
       const pidB = await backendPid(b);
       const create = lifecycleServices(b).records.create(user, { ...dto, subsidiaryId: S() });
       expect(await settledOrBlocked(create, pidB, observer)).toBe('blocked');
       commit.resolve();
-      await move;
+      await replace;
       const record = await create;
-      expect(record.reportedBySubsidiaryId).toBe(moved);
+      expect(record.entryParty).toBe('central_reporter');
+      expect(await partyOf(record.id)).toBe('central_reporter');
     } finally {
       await a.$disconnect();
       await b.$disconnect();
@@ -935,7 +855,6 @@ describe('a record follows the access committed when it is stored (task 4.2, C10
   });
 
   it("P2: a create takes the companies before the access rows — a company delete's order — so the two cannot deadlock", async () => {
-    await setOwnCategories(['Water']);
     const user = await reporter();
     const a = connect();
     const b = connect();
@@ -962,7 +881,7 @@ describe('a record follows the access committed when it is stored (task 4.2, C10
       expect(await del).toBe('rollback');
       expect(accessDeleted).toBe(true);
       const record = await create;
-      expect(record.reportedBySubsidiaryId).toBe(T());
+      expect(record.entryParty).toBe('central_reporter');
     } finally {
       await a.$disconnect();
       await b.$disconnect();
@@ -970,10 +889,9 @@ describe('a record follows the access committed when it is stored (task 4.2, C10
   });
 
   it('P1: an edit sent after the grant was withdrawn is refused inside its write, and changes nothing', async () => {
-    await setOwnCategories(['Water']);
     const user = await reporter();
     const draft = await lifecycleServices(runtime).records.create(user, { ...dto, subsidiaryId: S(), periodValue: 'March' });
-    await accessAdmin(owner).setCentralReporterGrant(tenant.users.masterkey, user.id, { subsidiaryIds: [], categories: [] });
+    await withdraw(owner, user.id);
     // `user` is the request's access, read before the withdrawal.
     await expect(lifecycleServices(runtime).records.update(user, draft.id, { activityValue: 250 }))
       .rejects.toMatchObject({ response: expect.objectContaining({ code: 'subsidiary_not_found' }) });
@@ -981,18 +899,31 @@ describe('a record follows the access committed when it is stored (task 4.2, C10
   });
 
   it("P1: an edit sent after its category was withdrawn is refused with category_not_granted", async () => {
-    await setOwnCategories(['Water']);
     const user = await reporter();
     const draft = await lifecycleServices(runtime).records.create(user, { ...dto, subsidiaryId: S(), periodValue: 'April' });
-    await accessAdmin(owner).setCentralReporterGrant(tenant.users.masterkey, user.id, { subsidiaryIds: [S()], categories: ['Fuel'] });
+    await accessAdmin(owner).setCentralReporterGrant(tenant.users.masterkey, user.id, { role: 'standard_user', subsidiaryIds: [S()], categories: ['Fuel'] });
     await expect(lifecycleServices(runtime).records.update(user, draft.id, { activityValue: 250 }))
       .rejects.toMatchObject({ response: expect.objectContaining({ code: 'category_not_granted' }) });
     expect((await owner.activityRecord.findUniqueOrThrow({ where: { id: draft.id } })).activityValue).toBe(100);
   });
 
-  it("P2: an exact repeat of the company user's record, entered by the reporter it was handed to, answers record_duplicate as the bulk upload does", async () => {
+  it("a grant given after the company's standard user was authorised closes the category inside its write, and narrowing the grant opens it again", async () => {
+    // The tenant's standard user, authorised before the grant (no closed category on the request).
+    const user = tenant.users.standardUser;
+    const reporterId = await reporterAt(['Electricity']);
+    await expect(lifecycleServices(runtime).records.create(user, { ...dto, subsidiaryId: S(), periodValue: 'June' }))
+      .rejects.toMatchObject({ response: expect.objectContaining({ code: 'category_entered_by_central_reporter' }) });
+    expect(await owner.activityRecord.count({ where: { createdBy: user.id } })).toBe(0);
+    // Another category stays open.
+    await lifecycleServices(runtime).records.create(user, { ...dto, subsidiaryId: S(), periodValue: 'June', category: 'Water', activityUnit: 'm3' });
+    // The grant no longer names Electricity: it opens again, the user's access untouched.
+    await accessAdmin(runtime).setCentralReporterGrant(tenant.users.masterkey, reporterId, { role: 'standard_user', subsidiaryIds: [S()], categories: ['Fuel'] });
+    const reopened = await lifecycleServices(runtime).records.create(user, { ...dto, subsidiaryId: S(), periodValue: 'June' });
+    expect(reopened.entryParty).toBe('company_user');
+  });
+
+  it("P2: an exact repeat of the company user's record, entered by a central reporter, answers record_duplicate as the bulk upload does", async () => {
     const own = await createRecord(runtime, tenant, { periodValue: 'May' });
-    await setOwnCategories(['Water']);
     const user = await reporter();
     await expect(lifecycleServices(runtime).records.create(user, {
       ...dto, subsidiaryId: S(), locationId: own.locationId, reportingYear: own.reportingYear, reportingPeriod: own.reportingPeriod as 'monthly',
@@ -1007,11 +938,10 @@ describe('a record follows the access committed when it is stored (task 4.2, C10
   });
 });
 
-describe('a reporting company is not deleted (task 4.6, C6)', () => {
-  it("a direct delete of a company another company's record names meets the foreign key, and changes nothing", async () => {
-    await setOwnCategories(['Water']);
+describe('a reporting company of an older record is not deleted (task 4.6, C6)', () => {
+  it("a direct delete of a company an older record names as reporting company meets the foreign key, and changes nothing", async () => {
     const reporter = await reporterAt(['Electricity']);
-    await createRecord(runtime, tenant, { createdBy: reporter });
+    await storedBeforeRelease({ createdBy: reporter, reportedBySubsidiaryId: T(), entryParty: 'central_reporter' });
     // The reporter's own row at T goes with T by its key's cascade; the record's does not.
     const r = await refused(owner.subsidiary.delete({ where: { id: T() } }));
     expect(r.state).toBe('23503');
@@ -1020,74 +950,91 @@ describe('a reporting company is not deleted (task 4.6, C6)', () => {
   });
 });
 
-describe("a central reporter's record is decided for its owning company (task 4.7, D7)", () => {
+describe("a central reporter's record is decided by its company's super_admin, else by the masterkeys (phase3 record-lifecycle)", () => {
   const decisions = () => lifecycleServices(runtime).records;
-  /** A submitted, priced, evidenced Electricity record a reporter of T entered for S. */
+  /** A submitted, priced, evidenced Electricity record a central reporter (a standard user of T) entered for S. */
   async function submittedByReporter() {
-    await setOwnCategories(['Water']);
     const reporter = await reporterAt(['Electricity']);
     const record = await createRecord(runtime, tenant, { createdBy: reporter, status: ActivityRecordStatus.submitted, submittedAt: new Date() }, { priced: true });
     await attachEvidence(runtime, tenant, [record.id]);
-    expect(record.reportedBySubsidiaryId).toBe(T());
+    expect(record).toMatchObject({ entryParty: 'central_reporter', reportedBySubsidiaryId: null });
     return { reporter, record, seen: record.submittedAt!.toISOString() };
   }
   const reportingSuperAdmin = () => addMember(owner, tenant, UserRole.super_admin, { grants: [T()] });
   const stored = (id: string) => owner.activityRecord.findUniqueOrThrow({ where: { id } });
 
-  it("the owning company's super_admin approves; the reporting company's super_admin is answered record_not_found; the queue lists it for the right reader", async () => {
+  it("the company's super_admin approves; a super_admin of the reporter's other company is answered record_not_found; the queue lists it for the right reader", async () => {
     const { record, seen } = await submittedByReporter();
     const other = await reportingSuperAdmin();
     const mine = await decisions().listPage(tenant.users.superAdmin, { awaitingMyDecision: true } as never);
     expect(mine.items.map((r) => r.id)).toContain(record.id);
-    expect(mine.items.find((r) => r.id === record.id)).toMatchObject({ approver: 'super_admin', reportedBySubsidiaryId: T() });
+    expect(mine.items.find((r) => r.id === record.id)).toMatchObject({ approver: 'super_admin', entryParty: 'central_reporter', reportedBySubsidiaryId: S() });
     const theirs = await decisions().listPage(other, { awaitingMyDecision: true } as never);
     expect(theirs.items.map((r) => r.id)).not.toContain(record.id);
     await expect(decisions().approve(other, record.id, seen)).rejects.toMatchObject({ response: expect.objectContaining({ code: 'record_not_found' }) });
     const approved = await decisions().approve(tenant.users.superAdmin, record.id, seen);
-    expect(approved).toMatchObject({ status: 'approved', subsidiaryId: S(), reportedBySubsidiaryId: T() });
-    expect((await stored(record.id)).reportedBySubsidiaryId).toBe(T());
+    expect(approved).toMatchObject({ status: 'approved', subsidiaryId: S(), entryParty: 'central_reporter' });
+    expect((await stored(record.id)).entryParty).toBe('central_reporter');
   });
 
-  it('the masterkey decides when the owning company has no active super_admin', async () => {
+  it('the masterkey decides when the company has no active super_admin', async () => {
     const { record, seen } = await submittedByReporter();
     await owner.profile.update({ where: { id: tenant.users.superAdmin.id }, data: { disabledAt: new Date() } });
     const mine = await decisions().listPage(tenant.users.masterkey, { awaitingMyDecision: true } as never);
     expect(mine.items.map((r) => r.id)).toContain(record.id);
     const approved = await decisions().approve(tenant.users.masterkey, record.id, seen);
-    expect(approved).toMatchObject({ status: 'approved', reportedBySubsidiaryId: T() });
+    expect(approved).toMatchObject({ status: 'approved', entryParty: 'central_reporter' });
   });
 
-  it('a reporter made a super_admin after submitting is decided by a masterkey', async () => {
+  it("a reporter made a super_admin of its other company after submitting is still decided by the company's super_admin", async () => {
     const { reporter, record, seen } = await submittedByReporter();
-    await owner.profile.update({ where: { id: reporter }, data: { role: UserRole.super_admin } });
+    await accessAdmin(runtime).replaceSubsidiaryAccess(tenant.users.masterkey, reporter, [{ subsidiaryId: T(), role: 'super_admin', categories: [] }]);
+    expect((await owner.profile.findUniqueOrThrow({ where: { id: reporter } })).role).toBe(UserRole.super_admin);
+    await expect(decisions().approve(tenant.users.masterkey, record.id, seen))
+      .rejects.toMatchObject({ response: expect.objectContaining({ code: 'not_record_approver' }) });
+    const approved = await decisions().approve(tenant.users.superAdmin, record.id, seen);
+    expect(approved).toMatchObject({ status: 'approved', entryParty: 'central_reporter' });
+  });
+
+  it("a reporter who is the company's super_admin: a masterkey decides, and its own approval is refused", async () => {
+    const person = await addMember(owner, tenant, UserRole.super_admin, { grants: [S()] });
+    await grantRow(person.id, ['Electricity']);
+    const record = await createRecord(runtime, tenant, {
+      createdBy: person.id, entryParty: 'central_reporter', status: ActivityRecordStatus.submitted, submittedAt: new Date(),
+    }, { priced: true });
+    await attachEvidence(runtime, tenant, [record.id]);
+    expect(record.entryParty).toBe('central_reporter');
+    const seen = record.submittedAt!.toISOString();
+    const asCompanyAdmin: RequestUser = { ...person, membership: { kind: 'company', subsidiaryId: S() }, grantKinds: { [S()]: 'assigned' } };
+    await expect(decisions().approve(asCompanyAdmin, record.id, seen))
+      .rejects.toMatchObject({ response: expect.objectContaining({ code: 'self_approval_forbidden' }) });
     await expect(decisions().approve(tenant.users.superAdmin, record.id, seen))
       .rejects.toMatchObject({ response: expect.objectContaining({ code: 'not_record_approver' }) });
+    const queue = await decisions().listPage(tenant.users.masterkey, { awaitingMyDecision: true } as never);
+    expect(queue.items.find((r) => r.id === record.id)).toMatchObject({ approver: 'masterkey' });
     const approved = await decisions().approve(tenant.users.masterkey, record.id, seen);
-    expect(approved).toMatchObject({ status: 'approved', reportedBySubsidiaryId: T() });
+    expect(approved).toMatchObject({ status: 'approved', entryParty: 'central_reporter' });
   });
 
-  it("a disabled reporter's record is taken into review and returned by the owning company's super_admin", async () => {
+  it("a disabled reporter's record is taken into review and returned by the company's super_admin", async () => {
     const { reporter, record, seen } = await submittedByReporter();
     await owner.profile.update({ where: { id: reporter }, data: { disabledAt: new Date() } });
     const inReview = await decisions().startReview(tenant.users.superAdmin, record.id, seen);
-    expect(inReview).toMatchObject({ status: 'under_review', reportedBySubsidiaryId: T() });
+    expect(inReview).toMatchObject({ status: 'under_review', entryParty: 'central_reporter' });
     const returned = await decisions().reject(tenant.users.superAdmin, record.id, 'Check the meter', seen);
-    expect(returned).toMatchObject({ status: 'rejected', reportedBySubsidiaryId: T() });
-    expect((await stored(record.id)).reportedBySubsidiaryId).toBe(T());
+    expect(returned).toMatchObject({ status: 'rejected', entryParty: 'central_reporter' });
+    expect((await stored(record.id)).entryParty).toBe('central_reporter');
   });
 });
 
 describe("a central reporter's approved figure counts at the owning company (task 4.8)", () => {
-  it('counts at the owning company and its ancestors, and adds nothing to the reporting company', async () => {
-    await setOwnCategories(['Water']);
-    // The owning company A sits under the root S beside the reporting company T.
+  it("counts at the owning company and its ancestors, and adds nothing to the reporter's own company", async () => {
+    // The owning company A sits under the root S beside the reporter's company T.
     const owning = await company('Int-test owning company');
     const reporter = await addMember(owner, tenant, UserRole.standard_user, { grants: [T()], categories: ['Water'] });
-    await runtime.userSubsidiaryAccess.create({
-      data: { userId: reporter.id, subsidiaryId: owning, organisationId: tenant.organisationId, kind: 'central_reporter', categories: ['Electricity'] },
-    });
+    await grantRow(reporter.id, ['Electricity'], owning);
     const record = await createRecord(runtime, tenant, { subsidiaryId: owning, createdBy: reporter.id, status: ActivityRecordStatus.approved }, { priced: true });
-    expect(record.reportedBySubsidiaryId).toBe(T());
+    expect(record).toMatchObject({ entryParty: 'central_reporter', reportedBySubsidiaryId: null });
     const figure = (record.calculation as { tCo2e: number }).tCo2e;
     expect(figure).toBeGreaterThan(0);
     const { EmissionsService } = await import('../../src/emissions/emissions.service');
@@ -1103,15 +1050,12 @@ describe("a central reporter's approved figure counts at the owning company (tas
 });
 
 describe('the architect review of 2026-11-26', () => {
-  it('a status step is never judged again: a period that came to hold both parties still submits and approves (P2-1)', async () => {
-    await setOwnCategories(['Water']);
+  it('a status step is never judged again: a period stored holding both parties still submits and approves (P2-1)', async () => {
     const reporter = await reporterAt(['Electricity']);
     const second = await site('Int-test second site');
-    // A super_admin's record counts for no party; the reporter enters the same period.
-    const own = await createRecord(runtime, tenant, { createdBy: tenant.users.superAdmin.id, periodValue: 'March' });
-    const theirs = await createRecord(runtime, tenant, { createdBy: reporter, periodValue: 'March', locationId: second });
-    // The super_admin is made a standard user: its record now counts as the company's own user's.
-    await owner.profile.update({ where: { id: tenant.users.superAdmin.id }, data: { role: UserRole.standard_user } });
+    // A pair stored before the rule judged it: the company user's March and the reporter's March.
+    const own = await storedBeforeRelease({ entryParty: 'company_user', periodValue: 'March' });
+    const theirs = await storedBeforeRelease({ createdBy: reporter, reportedBySubsidiaryId: T(), entryParty: 'central_reporter', periodValue: 'March', locationId: second });
     for (const id of [own.id, theirs.id]) {
       await runtime.activityRecord.update({ where: { id }, data: { status: ActivityRecordStatus.submitted } });
       await runtime.activityRecord.update({ where: { id }, data: { status: ActivityRecordStatus.approved } });
@@ -1139,7 +1083,6 @@ describe('the architect review of 2026-11-26', () => {
 
 describe('the QA and security reviews of 2026-11-26', () => {
   it('TA025 refuses a record carried to another company, with the column or without it (QA P2-1, security P3-2)', async () => {
-    await setOwnCategories(['Water']);
     const reporter = await reporterAt(['Electricity']);
     const other = await company('Int-test destination');
     const own = await createRecord(runtime, tenant, { periodValue: 'February', category: 'Water', activityUnit: 'm3' });
@@ -1153,18 +1096,22 @@ describe('the QA and security reviews of 2026-11-26', () => {
     expect(restated.reportedBySubsidiaryId).toBeNull();
   });
 
-  it("TA026 judges a change of author: a masterkey's record handed to a company user in a reporter's period is refused (security P3-1)", async () => {
-    await setOwnCategories(['Water']);
+  it("a change of author never changes the stored party: a masterkey's record handed to a company user stays no party's (security P3-1)", async () => {
     const reporter = await reporterAt(['Electricity']);
     const second = await site('Int-test second site');
     const mk = await createRecord(runtime, tenant, { createdBy: tenant.users.masterkey.id, periodValue: 'May' });
     await createRecord(runtime, tenant, { createdBy: reporter, periodValue: 'May', locationId: second });
-    expect((await refused(runtime.activityRecord.update({ where: { id: mk.id }, data: { createdBy: tenant.users.standardUser.id } }))).state).toBe('TA026');
+    // The author moves (the runtime may write the column); the party does not,
+    // so the record stays outside the period rule beside the reporter's May.
+    const handed = await runtime.activityRecord.update({ where: { id: mk.id }, data: { createdBy: tenant.users.standardUser.id } });
+    expect(handed).toMatchObject({ createdBy: tenant.users.standardUser.id, entryParty: null });
+    // Supplying the new author's party with it is refused as a change of party.
+    const r = await refused(runtime.activityRecord.update({ where: { id: mk.id }, data: { createdBy: tenant.users.standardUser.id, entryParty: 'company_user' } }));
+    expect(r.state).toBe('TA025');
   });
 
   it("the API's own period check counts neither a super_admin's record, a voided one, nor another category's (QA Q1, Q2, Q4)", async () => {
-    await setOwnCategories(['Electricity', 'Water']);
-    const reporterId = await reporterAt(['Fuel']);
+    const reporterId = await reporterAt(['Electricity', 'Fuel']);
     // The company's own user holds Water in June (another category), a voided Electricity record in June,
     // and a super_admin holds Electricity in June.
     await createRecord(runtime, tenant, { periodValue: 'June', category: 'Water', activityUnit: 'm3' });
@@ -1172,25 +1119,15 @@ describe('the QA and security reviews of 2026-11-26', () => {
     await runtime.activityRecord.update({ where: { id: voided.id }, data: { status: ActivityRecordStatus.voided, voidReason: 'int', voidedBy: tenant.users.masterkey.id, voidedAt: new Date() } });
     const second = await site('Int-test second site');
     await createRecord(runtime, tenant, { createdBy: tenant.users.superAdmin.id, periodValue: 'June', locationId: second });
-    // Hand Electricity to the reporter.
-    await setOwnCategories(['Water']);
-    await runtime.userSubsidiaryAccess.update({ where: { userId_subsidiaryId: { userId: reporterId, subsidiaryId: S() } }, data: { categories: ['Electricity', 'Fuel'] } });
-    const profile = await owner.profile.findUniqueOrThrow({ where: { id: reporterId } });
-    const reporter: RequestUser = {
-      id: reporterId, email: profile.email, fullName: profile.fullName, role: 'standard_user', organisationId: tenant.organisationId,
-      accessibleSubsidiaryIds: [T(), S()], categoryGrants: { [T()]: ['Water'], [S()]: ['Electricity', 'Fuel'] },
-      grantKinds: { [T()]: 'assigned', [S()]: 'central_reporter' },
-    };
+    const reporter = await asReporter(reporterId, { [S()]: ['Electricity', 'Fuel'] });
     const third = await site('Int-test third site');
     const dto = {
       subsidiaryId: S(), locationId: third, reportingYear: 2026, reportingPeriod: 'monthly' as const, periodValue: 'June',
       category: 'Electricity' as const, activityValue: 100, activityUnit: 'kWh',
     };
     const preview = await lifecycleServices(runtime).records.previewCreate(reporter, dto);
-    expect(preview.reportedBySubsidiaryId).toBe(T());
+    expect(preview).toMatchObject({ reportedBySubsidiaryId: S(), entryParty: 'central_reporter' });
     // …while a company user's live Electricity record in another month does close that month.
-    await runtime.userSubsidiaryAccess.update({ where: { userId_subsidiaryId: { userId: reporterId, subsidiaryId: S() } }, data: { categories: ['Fuel'] } });
-    await setOwnCategories(['Electricity', 'Water']);
     await createRecord(runtime, tenant, { periodValue: 'July' });
     await expect(lifecycleServices(runtime).records.previewCreate(reporter, { ...dto, periodValue: 'July' }))
       .rejects.toMatchObject({ response: expect.objectContaining({ code: 'single_entry_period_conflict' }) });
@@ -1199,14 +1136,7 @@ describe('the QA and security reviews of 2026-11-26', () => {
 
 describe('the exact repeat and the slot kind, through the service (QA review of the owner-review round)', () => {
   async function fuelReporter(): Promise<RequestUser> {
-    const id = await reporterAt(['Fuel']);
-    const profile = await owner.profile.findUniqueOrThrow({ where: { id } });
-    return {
-      id, email: profile.email, fullName: profile.fullName, role: 'standard_user', organisationId: tenant.organisationId,
-      accessibleSubsidiaryIds: [T(), S()],
-      categoryGrants: { [T()]: ['Water'], [S()]: ['Fuel'] },
-      grantKinds: { [T()]: 'assigned', [S()]: 'central_reporter' },
-    };
+    return asReporter(await reporterAt(['Fuel']), { [S()]: ['Fuel'] });
   }
   const fuel = (periodValue: string, activityType: string) => ({
     subsidiaryId: S(), reportingYear: 2026, reportingPeriod: 'monthly' as const, periodValue,
@@ -1215,7 +1145,6 @@ describe('the exact repeat and the slot kind, through the service (QA review of 
 
   it("another activity type in the other party's period is the period rule's, not a duplicate", async () => {
     await createRecord(runtime, tenant, { category: 'Fuel', activityType: 'diesel', activityUnit: 'litres', periodValue: 'June' });
-    await setOwnCategories(['Water']);
     const user = await fuelReporter();
     await expect(lifecycleServices(runtime).records.create(user, fuel('June', 'petrol')))
       .rejects.toMatchObject({ response: expect.objectContaining({ code: 'single_entry_period_conflict' }) });
@@ -1225,7 +1154,6 @@ describe('the exact repeat and the slot kind, through the service (QA review of 
 
   it("a typed record where an untyped one stands answers TA002's conflict before the period rule", async () => {
     await createRecord(runtime, tenant, { category: 'Fuel', activityType: null, activityUnit: 'litres', periodValue: 'July' });
-    await setOwnCategories(['Water']);
     const user = await fuelReporter();
     await expect(lifecycleServices(runtime).records.create(user, fuel('July', 'diesel')))
       .rejects.toMatchObject({ response: expect.objectContaining({ code: 'slot_holds_untyped' }) });
@@ -1242,13 +1170,13 @@ describe("the owner's second review of WP8 (2026-11-26)", () => {
     return { id, email: profile.email, fullName: profile.fullName, role, organisationId: tenant.organisationId, accessibleSubsidiaryIds: [S()], ...extra };
   }
 
-  it('P1: a super_admin made a standard user while its create waits writes nothing', async () => {
+  it("P1: a super_admin made a standard user of the company while its create waits writes nothing", async () => {
     const admin = await addMember(owner, tenant, UserRole.super_admin, { grants: [S()] });
     const user = await asRequest(admin.id, 'super_admin');
     const hold = holdBefore(runtime, 'PeriodLock', 'findFirst');
     const create = lifecycleServices(hold.client).records.create(user, { ...dto, subsidiaryId: S() });
     await hold.reached();
-    await accessAdmin(owner).setRole(tenant.users.masterkey, admin.id, UserRole.standard_user);
+    await accessAdmin(owner).replaceSubsidiaryAccess(tenant.users.masterkey, admin.id, [{ subsidiaryId: S(), role: 'standard_user', categories: ['Electricity'] }]);
     hold.release();
     await expect(create).rejects.toMatchObject({ response: expect.objectContaining({ code: 'record_create_forbidden' }) });
     expect(await owner.activityRecord.count({ where: { createdBy: admin.id } })).toBe(0);
@@ -1273,13 +1201,12 @@ describe("the owner's second review of WP8 (2026-11-26)", () => {
     const hold = holdBefore(runtime, 'PeriodLock', 'findFirst');
     const create = lifecycleServices(hold.client).records.create(user, { ...dto, subsidiaryId: S() });
     await hold.reached();
-    await owner.userSubsidiaryAccess.delete({ where: { userId_subsidiaryId: { userId: admin.id, subsidiaryId: S() } } });
+    await owner.userSubsidiaryAccess.delete({ where: accessKey(admin.id, S()) });
     hold.release();
     await expect(create).rejects.toMatchObject({ response: expect.objectContaining({ code: 'subsidiary_not_found' }) });
   });
 
   it("P2: a grant change that removes one company and re-ticks another waits for a create, and neither deadlocks", async () => {
-    await setOwnCategories(['Water']);
     const reporterId = await reporterAt(['Electricity']);
     // Its id sorts last, so a create that locked rows one by one would hold S's row
     // while it waited on this one's — the deadlock the profile lock prevents.
@@ -1288,21 +1215,15 @@ describe("the owner's second review of WP8 (2026-11-26)", () => {
       select: { id: true },
     })).id;
     expect(second > S() && second > T()).toBe(true);
-    await runtime.userSubsidiaryAccess.create({
-      data: { userId: reporterId, subsidiaryId: second, organisationId: tenant.organisationId, kind: 'central_reporter', categories: ['Electricity'] },
-    });
-    const user = await asRequest(reporterId, 'standard_user', {
-      accessibleSubsidiaryIds: [T(), S(), second],
-      categoryGrants: { [T()]: ['Water'], [S()]: ['Electricity'], [second]: ['Electricity'] },
-      grantKinds: { [T()]: 'assigned', [S()]: 'central_reporter', [second]: 'central_reporter' },
-    });
+    await grantRow(reporterId, ['Electricity'], second);
+    const user = await asReporter(reporterId, { [S()]: ['Electricity'], [second]: ['Electricity'] });
     const a = connect();
     const b = connect();
     try {
       // The grant change, held after it removed one company's row and before it re-ticks the other.
       const hold = holdBefore(a, 'UserSubsidiaryAccess', 'update');
       const change = accessAdmin(hold.client).setCentralReporterGrant(tenant.users.masterkey, reporterId, {
-        subsidiaryIds: [S()], categories: ['Electricity', 'Fuel'],
+        role: 'standard_user', subsidiaryIds: [S()], categories: ['Electricity', 'Fuel'],
       });
       await hold.reached();
       // The create waits on the account's profile, holding none of its rows…
@@ -1313,7 +1234,7 @@ describe("the owner's second review of WP8 (2026-11-26)", () => {
       hold.release();
       await change;
       const record = await create;
-      expect(record.reportedBySubsidiaryId).toBe(T());
+      expect(record.entryParty).toBe('central_reporter');
     } finally {
       await a.$disconnect();
       await b.$disconnect();

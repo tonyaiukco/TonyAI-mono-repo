@@ -795,6 +795,51 @@ describe('ReportsService', () => {
     });
   });
 
+  describe('the selected company (phase3 design D3)', () => {
+    // sub-1 is "A", sub-2 "B", root the organisation's root company.
+    const ORG_WIDE = ['root', 'sub-1', 'sub-2'];
+    const viewing = (subsidiaryId: string | null, role: RequestUser['role'] = 'masterkey') =>
+      ({ ...admin, role, accessibleSubsidiaryIds: ORG_WIDE, viewSubsidiaryId: subsidiaryId }) as RequestUser;
+    const records = () => [
+      makeRecord({ id: 'rec-a', subsidiaryId: 'sub-1', periodValue: 'PeriodA' }),
+      makeRecord({ id: 'rec-b', subsidiaryId: 'sub-2', periodValue: 'PeriodB' }),
+    ];
+    const periods = (data: { records: Array<{ periodValue: string }> }) => data.records.map((r) => r.periodValue).sort();
+
+    it('a masterkey or an auditor with B selected reports B only, in the ledger and the preview', async () => {
+      stubRecords(prisma, records());
+      expect(periods(await service.assemble(viewing('sub-2'), q))).toEqual(['PeriodB']);
+      expect(periods(await service.assemble(viewing('sub-2', 'auditor'), q))).toEqual(['PeriodB']);
+      prisma.activityRecord.groupBy.mockResolvedValue([]);
+      await service.meta(viewing('sub-2'), 2024);
+      expect(prisma.activityRecord.groupBy).toHaveBeenCalled();
+      for (const [args] of prisma.activityRecord.groupBy.mock.calls) expect(args.where.subsidiaryId).toEqual({ in: ['sub-2'] });
+    });
+
+    it('with no selection reports the organisation', async () => {
+      stubRecords(prisma, records());
+      expect(periods(await service.assemble(viewing(null), q))).toEqual(['PeriodA', 'PeriodB']);
+    });
+
+    it('A requested while viewing B is the empty report, reading no record', async () => {
+      stubRecords(prisma, records());
+      const data = await service.assemble(viewing('sub-2'), { ...q, subsidiaryId: 'sub-1' } as ReportQueryDto);
+      expect(data.records).toEqual([]);
+      expect(data.withdrawn).toEqual([]);
+      expect(prisma.activityRecord.findMany).not.toHaveBeenCalled();
+      const m = await service.meta(viewing('sub-2'), 2024, 'sub-1');
+      expect(m).toMatchObject({ totalCount: 0, committedCount: 0 });
+      expect(prisma.activityRecord.groupBy).not.toHaveBeenCalled();
+    });
+
+    it('a company role (no view) reports its granted companies, unchanged', async () => {
+      stubRecords(prisma, records());
+      const superAdmin = { ...admin, id: 'sa-1', role: 'super_admin', accessibleSubsidiaryIds: ['sub-1', 'sub-2'] } as RequestUser;
+      expect(periods(await service.assemble(superAdmin, q))).toEqual(['PeriodA', 'PeriodB']);
+      expect(periods(await service.assemble(superAdmin, { ...q, subsidiaryId: 'sub-1' } as ReportQueryDto))).toEqual(['PeriodA']);
+    });
+  });
+
   it('generateExcel builds the three audit sheets', async () => {
     stubRecords(prisma, [makeRecord()]);
     const buffer = await service.generateExcel(admin, q);

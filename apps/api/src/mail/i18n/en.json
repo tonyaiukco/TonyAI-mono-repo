@@ -24,6 +24,19 @@
     "expiry": "The link works once and expires in {hours, plural, one {# hour} other {# hours}}. You can request a new one from the sign-in page.",
     "ignore": "If you didn't ask for this, you can ignore this email — your password stays as it is."
   },
+  "membershipAdded": {
+    "subject": "You were added to {company} as {role}",
+    "greeting": "Hello {name},",
+    "body": "You were added to {company} as {role} in TonyAI. Sign in with your usual address and password, and choose {company} when TonyAI asks which company you want to work with.",
+    "action": "Sign in",
+    "ignore": "If you did not expect this, tell your TonyAI administrator.",
+    "roles": {
+      "masterkey": "Masterkey",
+      "super_admin": "Super Admin",
+      "standard_user": "Standard User",
+      "auditor": "Auditor"
+    }
+  },
   "footer": "TonyAI — carbon accounting and ESG reporting",
   "linkFallback": "If the button does not work, copy this address into your browser:"
 }

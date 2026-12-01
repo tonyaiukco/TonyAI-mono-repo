@@ -1,0 +1,875 @@
+import { ForbiddenException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { Prisma } from '@tonyai/db';
+import { foldCompanyName, type UserRole } from '@tonyai/shared-types';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RequestUser } from '../auth/auth.types';
+import type { AuditService } from '../audit/audit.service';
+import type { PrismaService } from '../prisma/prisma.service';
+import type { StorageIntentsService } from '../storage/storage-intents.service';
+import type { StorageService } from '../storage/storage.service';
+import { BulkMappingsService } from './bulk-mappings.service';
+import { BulkUploadsService } from './bulk-uploads.service';
+import type { BulkChoicesDto } from './dto/bulk-upload.dto';
+import type { BulkPackageFormationService } from './package-formation.service';
+
+/**
+ * The bulk upload's API (phase3 design D9–D11; tasks 9.2–9.5), DB-free over
+ * an in-memory organisation: the draft stored whole or not at all, discarded
+ * with its file, another organisation answered as unknown, the preview
+ * writing nothing, overlapping files adding only new rows, a grant withdrawn
+ * before sending forming nothing for its company, the same file again sending
+ * only rows not stored (refused "uploaded before" when it adds none), equal
+ * rows with no record number and no time all sent, and the saved choices — refused to a standard
+ * user, corrected for the next upload, never read across organisations.
+ */
+
+const ORG = '0a0a0a0a-0000-4000-8000-000000000001';
+const OTHER_ORG = '0b0b0b0b-0000-4000-8000-000000000002';
+const A = 'aaaaaaaa-0000-4000-8000-00000000000a';
+const B = 'bbbbbbbb-0000-4000-8000-00000000000b';
+const C = 'cccccccc-0000-4000-8000-00000000000c';
+const X = 'dddddddd-0000-4000-8000-00000000000d'; // another organisation's company
+const MASTERKEY = '11111111-0000-4000-8000-000000000001';
+const REPORTER = '22222222-0000-4000-8000-000000000002';
+const STANDARD = '33333333-0000-4000-8000-000000000003';
+const AUDITOR = '44444444-0000-4000-8000-000000000004';
+const OUTSIDER = '55555555-0000-4000-8000-000000000005';
+
+const MC = 'Mobile Combustion';
+
+// ── The in-memory database ──────────────────────────────────────────────────
+
+type Row = Record<string, any>;
+
+interface Db {
+  importBatches: Row[];
+  bulkRows: Row[];
+  bulkMappings: Row[];
+  dedupeKeys: Row[];
+  profiles: Row[];
+  subsidiaries: Row[];
+  locations: Row[];
+  activityRecords: Row[];
+}
+
+function matches(row: Row, where: Row = {}): boolean {
+  return Object.entries(where).every(([k, v]) => {
+    if (v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date)) {
+      if ('in' in v) return (v.in as unknown[]).includes(row[k]);
+      if ('not' in v) return row[k] !== v.not;
+      if ('notIn' in v) return !(v.notIn as unknown[]).includes(row[k]);
+    }
+    return row[k] === v;
+  });
+}
+
+function sqlOf(strings: TemplateStringsArray | string[]): string {
+  return Array.from(strings).join('?').replace(/\s+/g, ' ');
+}
+
+function fakePrisma(db: Db) {
+  let seq = 0;
+  const now = () => new Date(Date.UTC(2026, 0, 1, 0, 0, seq++));
+  const client: Row = {
+    importBatch: {
+      findFirst: vi.fn(async ({ where }: Row) => db.importBatches.filter((r) => matches(r, where)).at(-1) ?? null),
+      findUniqueOrThrow: vi.fn(async ({ where }: Row) => {
+        const r = db.importBatches.find((x) => x.id === where.id);
+        if (!r) throw new Error('not found');
+        return { ...r };
+      }),
+      create: vi.fn(async ({ data }: Row) => {
+        const row = { status: 'processing', acceptedCount: null, rejectedCount: null, completedAt: null, createdAt: now(), updatedAt: now(), ...data };
+        db.importBatches.push(row);
+        return { ...row };
+      }),
+      updateMany: vi.fn(async ({ where, data }: Row) => {
+        const hit = db.importBatches.filter((r) => matches(r, where));
+        hit.forEach((r) => Object.assign(r, data));
+        return { count: hit.length };
+      }),
+      update: vi.fn(async ({ where, data }: Row) => {
+        // No sent-file index any more (owner decision 2026-12-01, option C): a file may be sent twice.
+        const r = db.importBatches.find((x) => x.id === where.id)!;
+        Object.assign(r, data);
+        return { ...r };
+      }),
+    },
+    bulkMapping: {
+      findMany: vi.fn(async ({ where }: Row) => db.bulkMappings.filter((r) => matches(r, where)).map((r) => ({ ...r }))),
+      findFirst: vi.fn(async ({ where }: Row) => db.bulkMappings.find((r) => matches(r, where)) ?? null),
+      findUniqueOrThrow: vi.fn(async ({ where }: Row) => ({ ...db.bulkMappings.find((r) => r.id === where.id)! })),
+      createMany: vi.fn(async ({ data }: Row) => {
+        let count = 0;
+        for (const d of data as Row[]) {
+          const dup = db.bulkMappings.some(
+            (m) => m.organisationId === d.organisationId && m.category === d.category && m.kind === d.kind && (m.fieldKey ?? null) === (d.fieldKey ?? null) && m.foldedKey === d.foldedKey,
+          );
+          if (dup) continue;
+          db.bulkMappings.push({ id: `map-${db.bulkMappings.length + 1}`, fieldKey: null, value: null, subsidiaryId: null, locationId: null, savedAt: now(), updatedBy: null, updatedAt: null, ...d });
+          count += 1;
+        }
+        return { count };
+      }),
+      updateMany: vi.fn(async ({ where, data }: Row) => {
+        const hit = db.bulkMappings.filter((r) => matches(r, where));
+        hit.forEach((r) => Object.assign(r, { ...data, value: data.value === Prisma.DbNull ? null : (data.value ?? r.value) }));
+        return { count: hit.length };
+      }),
+      deleteMany: vi.fn(async ({ where }: Row) => {
+        const before = db.bulkMappings.length;
+        db.bulkMappings = db.bulkMappings.filter((r) => !matches(r, where));
+        return { count: before - db.bulkMappings.length };
+      }),
+    },
+    subsidiary: {
+      findMany: vi.fn(async ({ where }: Row) => db.subsidiaries.filter((r) => matches(r, where)).map((r) => ({ ...r }))),
+    },
+    location: {
+      findMany: vi.fn(async ({ where }: Row) => db.locations.filter((r) => matches(r, where)).map((r) => ({ ...r }))),
+    },
+    profile: {
+      findUnique: vi.fn(async ({ where }: Row) => {
+        const p = db.profiles.find((x) => x.id === where.id);
+        return p ? { ...p, subsidiaryAccess: [...p.subsidiaryAccess] } : null;
+      }),
+    },
+    userSubsidiaryAccess: { findMany: vi.fn(async () => []) },
+    fuelDedupeKey: {
+      findUnique: vi.fn(async ({ where }: Row) => db.dedupeKeys.find((k) => k.organisationId === where.organisationId) ?? null),
+      createMany: vi.fn(async ({ data }: Row) => {
+        const d = (data as Row[])[0]!;
+        if (db.dedupeKeys.some((k) => k.organisationId === d.organisationId)) return { count: 0 };
+        db.dedupeKeys.push(d);
+        return { count: 1 };
+      }),
+    },
+    fuelRow: { findFirst: vi.fn(async () => null) },
+    activityRecord: {
+      findMany: vi.fn(async ({ where }: Row) =>
+        db.activityRecords.filter(
+          (r) =>
+            r.category === where.category &&
+            where.subsidiaryId.in.includes(r.subsidiaryId) &&
+            where.reportingYear.in.includes(r.reportingYear) &&
+            where.activityType.in.includes(r.activityType) &&
+            where.reportingPeriod.in.includes(r.reportingPeriod) &&
+            r.status !== where.status.not,
+        ),
+      ),
+    },
+    bulkRow: {
+      findFirst: vi.fn(async ({ where }: Row) => db.bulkRows.find((r) => r.organisationId === where.organisationId && r.dedupeDigest) ?? null),
+      groupBy: vi.fn(async ({ where }: Row) => {
+        const groups = new Map<string, Row>();
+        for (const r of db.bulkRows.filter((x) => matches(x, where))) {
+          const key = `${r.subsidiaryId}|${r.locationId}`;
+          const g = groups.get(key) ?? { subsidiaryId: r.subsidiaryId, locationId: r.locationId, _count: { _all: 0 }, _sum: { quantity: 0 } };
+          g._count._all += 1;
+          g._sum.quantity += Number(r.quantity);
+          groups.set(key, g);
+        }
+        return [...groups.values()].map((g) => ({ ...g, _sum: { quantity: { toString: () => String(g._sum.quantity) } } }));
+      }),
+    },
+    $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = sqlOf(strings);
+      if (sql.includes('FROM import_batches') && sql.includes('FOR UPDATE')) {
+        const r = db.importBatches.find((x) => x.id === values[0] && x.organisationId === values[1]);
+        return r ? [{ state: r.state }] : [];
+      }
+      if (sql.includes('FROM profiles') && sql.includes('FOR SHARE')) return [];
+      if (sql.startsWith(' SELECT dedupe_digest FROM bulk_rows') || sql.includes('SELECT dedupe_digest FROM bulk_rows')) {
+        const [organisationId, category, digests] = values as [string, string, string[]];
+        return db.bulkRows
+          .filter((r) => r.organisationId === organisationId && r.category === category && ['staged', 'packaged'].includes(r.state) && digests.includes(r.dedupeDigest))
+          .map((r) => ({ dedupe_digest: r.dedupeDigest }));
+      }
+      if (sql.includes('INSERT INTO bulk_rows')) return insertRows(values, true);
+      throw new Error(`unexpected query: ${sql}`);
+    }),
+    $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      if (sqlOf(strings).includes('INSERT INTO bulk_rows')) return insertRows(values, false).length;
+      if (sqlOf(strings).includes('pg_advisory_xact_lock')) return 1;
+      throw new Error('unexpected statement');
+    }),
+    $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(client)),
+  };
+
+  function insertRows(values: unknown[], keyed: boolean): Row[] {
+    const [organisationId, importBatchId, category, uploadedBy, json] = values as [string, string, string, string, string];
+    const back: Row[] = [];
+    for (const r of JSON.parse(json) as Row[]) {
+      const digest = keyed ? r.digest : null;
+      if (digest && db.bulkRows.some((x) => x.organisationId === organisationId && x.category === category && ['staged', 'packaged'].includes(x.state) && x.dedupeDigest === digest)) continue;
+      db.bulkRows.push({
+        organisationId,
+        importBatchId,
+        category,
+        uploadedBy,
+        rowNumber: r.row_number,
+        subsidiaryId: r.subsidiary_id,
+        locationId: r.location_id,
+        state: r.state,
+        skipReason: r.skip_reason,
+        quantity: r.quantity,
+        fields: r.fields,
+        dedupeDigest: digest,
+      });
+      back.push({ row_number: r.row_number });
+    }
+    return back;
+  }
+
+  return client;
+}
+
+// ── The organisation and its people ─────────────────────────────────────────
+
+function freshDb(): Db {
+  return {
+    importBatches: [],
+    activityRecords: [],
+    bulkRows: [],
+    bulkMappings: [],
+    dedupeKeys: [],
+    subsidiaries: [
+      { id: A, organisationId: ORG, legalName: 'Alpha Enerji A.Ş.', tradingName: 'Alpha', nodeType: 'company', control: 'controlled', parentId: 'root' },
+      { id: B, organisationId: ORG, legalName: 'Beta Lojistik A.Ş.', tradingName: 'Beta', nodeType: 'company', control: 'controlled', parentId: 'root' },
+      { id: C, organisationId: ORG, legalName: 'Gamma Gıda A.Ş.', tradingName: 'Gamma', nodeType: 'company', control: 'controlled', parentId: 'root' },
+      { id: X, organisationId: OTHER_ORG, legalName: 'Xeno A.Ş.', tradingName: 'Xeno', nodeType: 'company', control: 'controlled', parentId: 'root2' },
+    ],
+    locations: [],
+    profiles: [
+      { id: MASTERKEY, organisationId: ORG, role: 'masterkey', disabledAt: null, subsidiaryAccess: [] },
+      { id: AUDITOR, organisationId: ORG, role: 'auditor', disabledAt: null, subsidiaryAccess: [] },
+      { id: OUTSIDER, organisationId: OTHER_ORG, role: 'masterkey', disabledAt: null, subsidiaryAccess: [] },
+      {
+        id: REPORTER,
+        organisationId: ORG,
+        role: 'standard_user',
+        disabledAt: null,
+        subsidiaryAccess: [
+          { subsidiaryId: A, kind: 'central_reporter', role: 'standard_user', categories: [MC] },
+          { subsidiaryId: B, kind: 'central_reporter', role: 'standard_user', categories: [MC] },
+        ],
+      },
+    ],
+  };
+}
+
+const person = (id: string, role: UserRole, organisationId: string, rest: Partial<RequestUser>): RequestUser => ({
+  id,
+  email: `${id}@example.test`,
+  fullName: 'Test',
+  role,
+  organisationId,
+  accessibleSubsidiaryIds: [],
+  ...rest,
+});
+const masterkey = person(MASTERKEY, 'masterkey', ORG, { accessibleSubsidiaryIds: [A, B, C], membership: { kind: 'organisation', subsidiaryId: null } });
+const auditor = person(AUDITOR, 'auditor', ORG, { accessibleSubsidiaryIds: [A, B, C], membership: { kind: 'organisation', subsidiaryId: null } });
+const outsider = person(OUTSIDER, 'masterkey', OTHER_ORG, { accessibleSubsidiaryIds: [X], membership: { kind: 'organisation', subsidiaryId: null } });
+const reporter = person(REPORTER, 'standard_user', ORG, {
+  accessibleSubsidiaryIds: [A, B],
+  categoryGrants: { [A]: [MC], [B]: [MC] },
+  membership: { kind: 'central_reporter' },
+});
+const standard = person(STANDARD, 'standard_user', ORG, {
+  accessibleSubsidiaryIds: [A],
+  categoryGrants: { [A]: [MC] },
+  membership: { kind: 'company', subsidiaryId: A },
+});
+
+// ── Files ───────────────────────────────────────────────────────────────────
+
+const HEADER = 'Filo;Plaka;Tip;Miktar;Tarih';
+function csv(lines: string[], header = HEADER): Express.Multer.File {
+  const buffer = Buffer.from([header, ...lines].join('\r\n') + '\r\n', 'utf8');
+  return { buffer, size: buffer.length, originalname: 'fuel-card.csv', mimetype: 'text/csv' } as Express.Multer.File;
+}
+const JAN = 'Alpha;34 ABC 101;Motorin;100,5;14.01.2025 08:41';
+const FEB_A = 'Alpha;34 ABC 102;Motorin;60;14.02.2025 09:00';
+const FEB_B = 'Beta;06 XY 42;Benzin;33,25;15.02.2025 10:00';
+const MAR = 'Alpha;34 ABC 103;Motorin;71;14.03.2025 11:00';
+
+const COLUMNS = { entity: 1, plate: 2, fuel: 3, quantity: 4, period: 5 };
+const choices = (extra: Partial<BulkChoicesDto> = {}): BulkChoicesDto => ({ columns: COLUMNS, ...extra }) as BulkChoicesDto;
+
+// ── Wiring ──────────────────────────────────────────────────────────────────
+
+let db: Db;
+let prisma: Row;
+let objects: Map<string, Buffer>;
+let storage: { upload: ReturnType<typeof vi.fn>; download: ReturnType<typeof vi.fn>; createSignedUrl: ReturnType<typeof vi.fn> };
+let intents: Record<string, ReturnType<typeof vi.fn>>;
+let audit: { record: ReturnType<typeof vi.fn> };
+let service: BulkUploadsService;
+let mappings: BulkMappingsService;
+let formation: { formPackages: ReturnType<typeof vi.fn> };
+let order: string[];
+
+beforeEach(() => {
+  db = freshDb();
+  prisma = fakePrisma(db);
+  objects = new Map();
+  order = [];
+  storage = {
+    upload: vi.fn(async (_bucket: string, path: string, body: Buffer) => {
+      order.push('upload');
+      objects.set(path, Buffer.from(body));
+    }),
+    download: vi.fn(async (_bucket: string, path: string) => objects.get(path)!),
+    createSignedUrl: vi.fn(async () => 'https://signed.example/x'),
+  };
+  intents = {
+    beginUpload: vi.fn(async () => {
+      order.push('begin');
+      return 'intent-1';
+    }),
+    adoptUpload: vi.fn(async () => {
+      order.push('adopt');
+    }),
+    abandonUnadoptedUpload: vi.fn(async (_id: string, ref: { path: string }) => {
+      objects.delete(ref.path);
+    }),
+    abandonUpload: vi.fn(async (_id: string, ref: { path: string }) => {
+      objects.delete(ref.path);
+    }),
+    enqueueDeletes: vi.fn(async () => undefined),
+    runNow: vi.fn(async (refs: { path: string }[]) => {
+      for (const ref of refs) objects.delete(ref.path);
+    }),
+  };
+  audit = { record: vi.fn(async () => undefined) };
+  // Formation is its own service (`package-formation.service.spec.ts`); here, only that the send starts it.
+  formation = {
+    formPackages: vi.fn(async (_user: unknown, uploadId: string) => ({
+      uploadId, packages: [], formed: 0, outsideAccess: { rows: 0, quantity: '0' }, refused: [], stagedRows: 0, unfinished: false,
+    })),
+  };
+  service = new BulkUploadsService(
+    prisma as unknown as PrismaService,
+    audit as unknown as AuditService,
+    storage as unknown as StorageService,
+    intents as unknown as StorageIntentsService,
+    formation as unknown as BulkPackageFormationService,
+  );
+  mappings = new BulkMappingsService(prisma as unknown as PrismaService, audit as unknown as AuditService);
+});
+
+const codeOf = async (p: Promise<unknown>) => {
+  try {
+    await p;
+  } catch (e) {
+    const body = (e as { getResponse?: () => unknown }).getResponse?.() as { code?: string } | undefined;
+    return { status: (e as { getStatus?: () => number }).getStatus?.(), code: body?.code };
+  }
+  throw new Error('expected a refusal');
+};
+
+// ── 9.2 The draft ───────────────────────────────────────────────────────────
+
+describe('the draft upload (9.2)', () => {
+  it('stores the file and its draft row together, through an intent adopted first in the row\'s transaction', async () => {
+    const draft = await service.create(masterkey, csv([JAN, FEB_A]), { category: MC });
+    expect(order).toEqual(['begin', 'upload', 'adopt']);
+    expect(draft).toMatchObject({ state: 'draft', fileType: 'csv', mine: true, existingDraft: false });
+    expect(draft.file).toMatchObject({ headerRow: 1, dataRows: 2, sheets: [{ index: 0 }] });
+    expect(draft.file!.columns.map((c) => c.header)).toEqual(['Filo', 'Plaka', 'Tip', 'Miktar', 'Tarih']);
+    expect(db.importBatches).toHaveLength(1);
+    expect(db.importBatches[0]).toMatchObject({ source: 'bulk', state: 'draft', category: MC, sheetName: 'fuel-card', headerRow: 1 });
+    expect(objects.size).toBe(1);
+    expect(db.bulkRows).toHaveLength(0);
+    // Its audit row names no file name and no cell.
+    expect(JSON.stringify(audit.record.mock.calls)).not.toContain('fuel-card');
+    expect(JSON.stringify(audit.record.mock.calls)).not.toContain('34 ABC');
+  });
+
+  it('is whole or nothing: a failed upload leaves no row, a failed row leaves no object', async () => {
+    storage.upload.mockRejectedValueOnce(new Error('storage down'));
+    await expect(service.create(masterkey, csv([JAN]), { category: MC })).rejects.toThrow('storage down');
+    expect(intents.abandonUnadoptedUpload).toHaveBeenCalledTimes(1);
+    expect(db.importBatches).toHaveLength(0);
+
+    prisma.importBatch.create.mockRejectedValueOnce(new Error('db down'));
+    await expect(service.create(masterkey, csv([JAN]), { category: MC })).rejects.toThrow('db down');
+    expect(intents.abandonUpload).toHaveBeenCalledTimes(1);
+    expect(db.importBatches).toHaveLength(0);
+    expect(objects.size).toBe(0);
+  });
+
+  it('refuses an unreadable file whole and stores nothing', async () => {
+    const buffer = Buffer.from('not a workbook');
+    const file = { buffer, size: buffer.length, originalname: 'x.xlsx' } as Express.Multer.File;
+    expect(await codeOf(service.create(masterkey, file, { category: MC }))).toMatchObject({ status: 400 });
+    expect(intents.beginUpload).not.toHaveBeenCalled();
+    expect(db.importBatches).toHaveLength(0);
+  });
+
+  it('opens Mobile Combustion only, and refuses a role that enters nothing', async () => {
+    expect(await codeOf(service.create(masterkey, csv([JAN]), { category: 'Electricity' }))).toEqual({ status: 400, code: 'bulk_category_closed' });
+    await expect(service.create(auditor, csv([JAN]), { category: MC })).rejects.toBeInstanceOf(ForbiddenException);
+    const noMc = { ...reporter, categoryGrants: { [A]: ['Electricity' as const], [B]: ['Electricity' as const] } };
+    expect(await codeOf(service.create(noMc, csv([JAN]), { category: MC }))).toEqual({ status: 403, code: 'category_not_granted' });
+    expect(intents.beginUpload).not.toHaveBeenCalled();
+  });
+
+  it('answers the same file uploaded again by its uploader with the draft it already holds', async () => {
+    const first = await service.create(masterkey, csv([JAN]), { category: MC });
+    const again = await service.create(masterkey, csv([JAN]), { category: MC });
+    expect(again).toMatchObject({ id: first.id, existingDraft: true });
+    expect(db.importBatches).toHaveLength(1);
+    expect(storage.upload).toHaveBeenCalledTimes(1);
+  });
+
+  it('discards a draft — its uploader only — removing the file and keeping the row as discarded', async () => {
+    const draft = await service.create(reporter, csv([JAN]), { category: MC });
+    await expect(service.discard(masterkey, draft.id)).rejects.toBeInstanceOf(ForbiddenException);
+    const discarded = await service.discard(reporter, draft.id);
+    expect(discarded.state).toBe('discarded');
+    expect(db.importBatches[0]).toMatchObject({ state: 'discarded', storagePath: null });
+    expect(intents.enqueueDeletes).toHaveBeenCalledTimes(1);
+    expect(intents.runNow).toHaveBeenCalledTimes(1);
+    expect(objects.size).toBe(0);
+    expect(audit.record).toHaveBeenLastCalledWith(reporter, expect.objectContaining({ action: 'delete', entity: 'import_batch', entityId: draft.id }), prisma);
+    expect(await codeOf(service.discard(reporter, draft.id))).toEqual({ status: 409, code: 'bulk_upload_not_draft' });
+  });
+
+  it('answers another organisation\'s upload, and another person\'s draft, as unknown', async () => {
+    const draft = await service.create(reporter, csv([JAN]), { category: MC });
+    for (const caller of [outsider, standard]) {
+      expect(await codeOf(service.get(caller, draft.id))).toEqual({ status: 404, code: 'bulk_upload_not_found' });
+      expect(await codeOf(service.columns(caller, draft.id))).toEqual({ status: 404, code: 'bulk_upload_not_found' });
+      expect(await codeOf(service.fileUrl(caller, draft.id))).toEqual({ status: 404, code: 'bulk_upload_not_found' });
+    }
+    // A masterkey reads it (and its original), but works on no one else's draft.
+    await expect(service.get(masterkey, draft.id)).resolves.toMatchObject({ id: draft.id, mine: false, file: null });
+    await expect(service.fileUrl(masterkey, draft.id)).resolves.toMatchObject({ expiresIn: 60 });
+    await expect(service.preview(masterkey, draft.id, choices())).rejects.toBeInstanceOf(ForbiddenException);
+  });
+});
+
+// ── The upload's membership (security review 11.3, F2) ──────────────────────
+
+describe("the upload's membership (security review 11.3, F2)", () => {
+  // The reporter's own company role in A: the same person, another membership.
+  const reporterInA = person(REPORTER, 'standard_user', ORG, {
+    accessibleSubsidiaryIds: [A],
+    categoryGrants: { [A]: [MC] },
+    membership: { kind: 'company', subsidiaryId: A },
+  });
+
+  it('keeps the membership a draft was made under: a company role\'s company, the central reporter, none for a masterkey', async () => {
+    await service.create(reporter, csv([JAN]), { category: MC });
+    await service.create(standard, csv([FEB_A]), { category: MC });
+    await service.create(masterkey, csv([MAR]), { category: MC });
+    expect(db.importBatches.map((u) => [u.uploadedBy, u.membershipKey])).toEqual([
+      [REPORTER, 'central_reporter'],
+      [STANDARD, A],
+      [MASTERKEY, null],
+    ]);
+  });
+
+  it('refuses every draft step and the send under another membership of the uploader, storing nothing', async () => {
+    const draft = await service.create(reporter, csv([JAN, FEB_A]), { category: MC });
+    for (const step of [
+      () => service.columns(reporterInA, draft.id),
+      () => service.values(reporterInA, draft.id, choices()),
+      () => service.preview(reporterInA, draft.id, choices()),
+      () => service.update(reporterInA, draft.id, { headerRow: 1 }),
+      () => service.send(reporterInA, draft.id, choices()),
+    ]) {
+      expect(await codeOf(step())).toEqual({ status: 409, code: 'bulk_upload_other_membership' });
+    }
+    expect(db.bulkRows).toHaveLength(0);
+    expect(db.importBatches[0]).toMatchObject({ state: 'draft' });
+    expect(formation.formPackages).not.toHaveBeenCalled();
+    // Read and given up under any membership of its uploader.
+    await expect(service.get(reporterInA, draft.id)).resolves.toMatchObject({ id: draft.id, mine: true });
+    await expect(service.discard(reporterInA, draft.id)).resolves.toMatchObject({ state: 'discarded' });
+  });
+
+  it('answers the same file under another membership with a draft of its own', async () => {
+    const first = await service.create(reporter, csv([JAN]), { category: MC });
+    const other = await service.create(reporterInA, csv([JAN]), { category: MC });
+    expect(other.id).not.toBe(first.id);
+    expect(other.existingDraft).toBe(false);
+    expect(db.importBatches.map((u) => u.membershipKey)).toEqual(['central_reporter', A]);
+  });
+
+  it('lets a draft stored before the membership was kept go on under any membership of its uploader', async () => {
+    const draft = await service.create(reporter, csv([JAN]), { category: MC });
+    db.importBatches[0]!.membershipKey = null;
+    await expect(service.preview(reporterInA, draft.id, choices())).resolves.toMatchObject({ uploadId: draft.id });
+  });
+});
+
+// ── 9.3 Columns and values ──────────────────────────────────────────────────
+
+describe('columns and values (9.3)', () => {
+  it('suggests columns by exact known header, and the saved set of the same header sequence', async () => {
+    const draft = await service.create(masterkey, csv([JAN]), { category: MC });
+    const cols = await service.columns(masterkey, draft.id);
+    const byKey = Object.fromEntries(cols.fields.map((f) => [f.key, [f.column, f.source]]));
+    expect(byKey).toMatchObject({
+      entity: [1, 'known_header'],
+      plate: [2, 'known_header'],
+      fuel: [3, 'known_header'],
+      quantity: [4, 'known_header'],
+      period: [5, 'known_header'],
+      recordNo: [null, null],
+      usage: [null, null],
+    });
+    expect(cols.savedColumnSet).toBe(false);
+  });
+
+  it('lists the values with their marks and an entity outside the authority skipped', async () => {
+    const draft = await service.create(reporter, csv([JAN, 'Gamma Gıda A.Ş.;34 ABC 104;Motorin;5;16.01.2025', 'Delta;01006128;V-Power;9;17.01.2025']), { category: MC });
+    const values = await service.values(reporter, draft.id, { columns: COLUMNS } as never);
+    expect(values.entities.map((e) => e.key).sort()).toEqual([A, B].sort());
+    const marks = Object.fromEntries(values.entityValues.map((v) => [v.name, v.mark]));
+    expect(marks).toEqual({ Alpha: 'recognised', 'Gamma Gıda A.Ş.': 'outside_access', Delta: 'unknown' });
+    expect(values.entityValues.find((v) => v.name === 'Gamma Gıda A.Ş.')).toMatchObject({ target: null, suggestions: [] });
+    expect(values.fuelValues.map((v) => [v.name, v.mark, v.answer])).toEqual([
+      ['Motorin', 'recognised', 'diesel'],
+      ['V-Power', 'unknown', null],
+    ]);
+    expect(values.usageValues.find((v) => v.key === '01006128')).toMatchObject({ roadPlate: false, mark: 'unknown' });
+  });
+
+  it('refuses a column the file does not have, or one column for two fields', async () => {
+    const draft = await service.create(masterkey, csv([JAN]), { category: MC });
+    expect(await codeOf(service.values(masterkey, draft.id, { columns: { ...COLUMNS, recordNo: 9 } } as never))).toEqual({ status: 400, code: 'bulk_columns_invalid' });
+    expect(await codeOf(service.values(masterkey, draft.id, { columns: { ...COLUMNS, recordNo: 1 } } as never))).toEqual({ status: 400, code: 'bulk_columns_invalid' });
+  });
+});
+
+// ── 9.4 Preview and send ────────────────────────────────────────────────────
+
+describe('preview and send (9.4)', () => {
+  it('previews without writing anything', async () => {
+    const draft = await service.create(masterkey, csv([JAN, FEB_A, FEB_B, 'Delta;34 ABC 105;Motorin;7;18.01.2025']), { category: MC });
+    const writes = [
+      prisma.$transaction,
+      prisma.$executeRaw,
+      prisma.importBatch.create,
+      prisma.importBatch.update,
+      prisma.importBatch.updateMany,
+      prisma.bulkMapping.createMany,
+      prisma.fuelDedupeKey.createMany,
+      storage.upload,
+      intents.beginUpload,
+      audit.record,
+    ];
+    for (const spy of writes) spy.mockClear();
+    const preview = await service.preview(masterkey, draft.id, choices({ answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'out_of_scope' }] } as never }));
+    for (const spy of writes) expect(spy).not.toHaveBeenCalled();
+    expect(prisma.$queryRaw.mock.calls.every(([s]: [TemplateStringsArray]) => !sqlOf(s).includes('INSERT'))).toBe(true);
+    expect(db.bulkRows).toHaveLength(0);
+    expect(preview).toMatchObject({
+      rowsRead: 4,
+      rowsToSend: 3,
+      rowsSkipped: 1,
+      fileTotal: '200.75',
+      totalToSend: '193.75',
+      byReason: { out_of_scope: { rows: 1, quantity: '7' } },
+      skipped: [{ row: 5, reason: 'out_of_scope', field: null }],
+      numberFormat: { format: 'tr', basis: 'values' },
+    });
+    expect(preview.packages.map((p) => [p.subsidiaryId, p.rows, p.quantity]).sort()).toEqual([
+      [A, 2, '160.5'],
+      [B, 1, '33.25'],
+    ]);
+  });
+
+  it('sends in one transaction: staged rows with keyed digests, the upload sent, the choices saved, one audit row without a plate', async () => {
+    // No header row is named: the header is found by the category's known names.
+    const draft = await service.create(masterkey, csv([JAN, 'Delta;01006128;V-Power;9;17.01.2025']), { category: MC });
+    const sent = await service.send(
+      masterkey,
+      draft.id,
+      choices({
+        answers: {
+          entities: [{ key: foldCompanyName('Delta'), answer: 'entity', entityKey: B }],
+          fuels: [{ key: 'vpower', answer: 'diesel' }],
+          usages: [{ key: '01006128', usage: 'off_road' }],
+        },
+      } as never),
+    );
+    expect(prisma.$transaction).toHaveBeenCalledTimes(2); // the draft's, then the send's
+    expect(sent).toMatchObject({ state: 'sent', rowsRead: 2, rowsStaged: 2, rowsSkipped: 0, savedChoices: { columnSet: true, entities: 1, values: 1, usages: 1 } });
+    expect(sent.groups.map((g) => g.subsidiaryId).sort()).toEqual([A, B].sort());
+    expect(db.importBatches[0]!.state).toBe('sent');
+    expect(db.bulkRows.every((r) => r.state === 'staged' && /^[0-9a-f]{64}$/.test(r.dedupeDigest))).toBe(true);
+    expect(db.bulkRows.map((r) => r.fields.plate).sort()).toEqual(['01006128', '34ABC101']);
+    const sendAudit = audit.record.mock.calls.find(([, e]) => e.action === 'bulk_import')!;
+    expect(JSON.stringify(sendAudit)).not.toMatch(/34ABC101|01006128|Delta|Alpha/);
+    expect(db.bulkMappings.map((m) => m.kind).sort()).toEqual(['column_set', 'entity', 'usage', 'value']);
+    // Packages are formed right after the rows' transaction, by the sender.
+    expect(formation.formPackages).toHaveBeenCalledWith(masterkey, draft.id);
+    expect(sent.formation).toMatchObject({ uploadId: draft.id });
+  });
+
+  it('answers a send whose package formation stopped as sent, with no formation: the rows stay staged for the resume route', async () => {
+    formation.formPackages.mockRejectedValueOnce(new Error('connection dropped'));
+    const draft = await service.create(masterkey, csv([JAN]), { category: MC });
+    const sent = await service.send(masterkey, draft.id, choices());
+    expect(sent).toMatchObject({ state: 'sent', formation: null });
+    expect(db.importBatches[0]!.state).toBe('sent');
+    expect(db.bulkRows.length).toBeGreaterThan(0);
+    expect(db.bulkRows.every((r) => r.state === 'staged')).toBe(true);
+  });
+
+  it('notes, without refusing, a yearly row beside live monthly records of the same company, fuel and year', async () => {
+    db.activityRecords.push(
+      { subsidiaryId: A, category: MC, reportingYear: 2025, reportingPeriod: 'monthly', activityType: 'on_road_diesel', status: 'approved' },
+      // Another year, a voided record and another fuel are not met.
+      { subsidiaryId: A, category: MC, reportingYear: 2024, reportingPeriod: 'monthly', activityType: 'on_road_diesel', status: 'approved' },
+      { subsidiaryId: A, category: MC, reportingYear: 2025, reportingPeriod: 'monthly', activityType: 'on_road_petrol', status: 'approved' },
+    );
+    const draft = await service.create(masterkey, csv(['Alpha;34 ABC 101;Motorin;1200;']), { category: MC });
+    const preview = await service.preview(masterkey, draft.id, choices({ columns: { entity: 1, plate: 2, fuel: 3, quantity: 4 }, fileValues: { period: { kind: 'annual', year: 2025 } } } as Partial<BulkChoicesDto>));
+    expect(preview.rowsToSend).toBe(1);
+    expect(preview.periodOverlaps).toEqual([{ subsidiaryId: A, fuel: 'diesel', usage: 'on_road', year: 2025, uploaded: 'annual', foundIn: 'records' }]);
+    const sent = await service.send(masterkey, draft.id, choices({ columns: { entity: 1, plate: 2, fuel: 3, quantity: 4 }, fileValues: { period: { kind: 'annual', year: 2025 } } } as Partial<BulkChoicesDto>));
+    expect(sent.rowsStaged).toBe(1);
+  });
+
+  it('notes no overlap for monthly rows beside monthly records, nor a voided yearly record', async () => {
+    db.activityRecords.push(
+      { subsidiaryId: A, category: MC, reportingYear: 2025, reportingPeriod: 'monthly', activityType: 'on_road_diesel', status: 'approved' },
+      { subsidiaryId: A, category: MC, reportingYear: 2025, reportingPeriod: 'annual', activityType: 'on_road_diesel', status: 'voided' },
+    );
+    const draft = await service.create(masterkey, csv([JAN, MAR]), { category: MC });
+    const preview = await service.preview(masterkey, draft.id, choices());
+    expect(preview.periodOverlaps).toEqual([]);
+  });
+
+  it('refuses a send while a value is unanswered', async () => {
+    const draft = await service.create(masterkey, csv(['Delta;34 ABC 105;Motorin;7;18.01.2025']), { category: MC });
+    expect(await codeOf(service.send(masterkey, draft.id, choices()))).toEqual({ status: 400, code: 'bulk_values_unanswered' });
+    expect(db.importBatches[0]!.state).toBe('draft');
+    expect(db.bulkRows).toHaveLength(0);
+  });
+
+  it('adds only the new rows of an overlapping file, listing the others as repeats', async () => {
+    const first = await service.create(masterkey, csv([JAN, FEB_A]), { category: MC });
+    await service.send(masterkey, first.id, choices());
+    const second = await service.create(masterkey, csv([FEB_A, MAR]), { category: MC });
+    const preview = await service.preview(masterkey, second.id, choices());
+    expect(preview).toMatchObject({ rowsToSend: 1, byReason: { repeat: { rows: 1 } } });
+    const sent = await service.send(masterkey, second.id, choices());
+    expect(sent).toMatchObject({ rowsStaged: 1, rowsSkipped: 1, byReason: { repeat: { rows: 1, quantity: '60' } } });
+    expect(db.bulkRows.filter((r) => r.state === 'staged')).toHaveLength(3);
+  });
+
+  it('stores a row another upload stored first, between the check and the insert, as a repeat', async () => {
+    const draft = await service.create(masterkey, csv([JAN, FEB_A]), { category: MC });
+    // The stored-key check sees nothing; the insert then meets the live-row index.
+    const real = prisma.$queryRaw.getMockImplementation()!;
+    prisma.$queryRaw.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      if (sqlOf(strings).includes('SELECT dedupe_digest FROM bulk_rows')) {
+        const digests = values[2] as string[];
+        db.bulkRows.push({ organisationId: ORG, category: MC, state: 'staged', dedupeDigest: digests[0], rowNumber: 99, importBatchId: 'other' });
+        return [];
+      }
+      return real(strings, ...values);
+    });
+    const sent = await service.send(masterkey, draft.id, choices());
+    expect(sent).toMatchObject({ rowsStaged: 1, byReason: { repeat: { rows: 1 } } });
+    expect(db.bulkRows.filter((r) => r.importBatchId === draft.id).map((r) => [r.rowNumber, r.state, r.skipReason]).sort()).toEqual([
+      [2, 'skipped', 'repeat'],
+      [3, 'staged', null],
+    ]);
+  });
+
+  it('forms no group for a company whose grant was withdrawn after the preview', async () => {
+    const draft = await service.create(reporter, csv([FEB_A, FEB_B]), { category: MC });
+    const preview = await service.preview(reporter, draft.id, choices());
+    expect(preview.packages.map((p) => p.subsidiaryId).sort()).toEqual([A, B].sort());
+    // The masterkey withdraws B from the grant before the send.
+    db.profiles.find((p) => p.id === REPORTER)!.subsidiaryAccess = [{ subsidiaryId: A, kind: 'central_reporter', role: 'standard_user', categories: [MC] }];
+    const sent = await service.send(reporter, draft.id, choices());
+    expect(sent.groups.map((g) => g.subsidiaryId)).toEqual([A]);
+    expect(sent.byReason).toMatchObject({ outside_access: { rows: 1 } });
+    expect(db.bulkRows.find((r) => r.rowNumber === 3)).toMatchObject({ state: 'skipped', skipReason: 'outside_access', subsidiaryId: null });
+  });
+
+});
+
+describe('the same file again (owner decision 2026-12-01, option C)', () => {
+  it('stores the same file again as a draft, notes it in the preview, and refuses its send when it adds no new row, storing nothing', async () => {
+    const first = await service.create(masterkey, csv([JAN]), { category: MC });
+    const fresh = await service.preview(masterkey, first.id, choices());
+    expect(fresh.uploadedBefore).toBe(false);
+    await service.send(masterkey, first.id, choices());
+
+    const again = await service.create(reporter, csv([JAN]), { category: MC });
+    expect(again).toMatchObject({ state: 'draft', existingDraft: false });
+    expect(db.importBatches).toHaveLength(2);
+    const preview = await service.preview(reporter, again.id, choices());
+    expect(preview).toMatchObject({ uploadedBefore: true, rowsToSend: 0, byReason: { repeat: { rows: 1 } } });
+
+    const rows = db.bulkRows.length;
+    audit.record.mockClear();
+    expect(await codeOf(service.send(reporter, again.id, choices()))).toEqual({ status: 409, code: 'bulk_file_uploaded_before' });
+    expect(db.bulkRows).toHaveLength(rows);
+    expect(db.importBatches.find((u) => u.id === again.id)!.state).toBe('draft');
+    expect(audit.record.mock.calls.some(([, e]) => e.action === 'bulk_import')).toBe(false);
+    expect(formation.formPackages).toHaveBeenCalledTimes(1);
+  });
+
+  it('still answers the caller\'s own draft of the same file', async () => {
+    const draft = await service.create(masterkey, csv([JAN]), { category: MC });
+    const same = await service.create(masterkey, csv([JAN]), { category: MC });
+    expect(same).toMatchObject({ id: draft.id, existingDraft: true });
+  });
+
+  it('sends only the rows of the earlier upload that no longer count as stored, after its package was withdrawn', async () => {
+    const first = await service.create(masterkey, csv([JAN, FEB_A, FEB_B]), { category: MC });
+    await service.send(masterkey, first.id, choices());
+    // Alpha's package withdrawn: its rows no longer count (the live-row index frees them).
+    for (const r of db.bulkRows.filter((x) => x.subsidiaryId === A)) r.state = 'withdrawn';
+
+    const again = await service.create(masterkey, csv([JAN, FEB_A, FEB_B]), { category: MC });
+    const preview = await service.preview(masterkey, again.id, choices());
+    expect(preview).toMatchObject({ uploadedBefore: true, rowsToSend: 2, byReason: { repeat: { rows: 1, quantity: '33.25' } } });
+    const sent = await service.send(masterkey, again.id, choices());
+    expect(sent).toMatchObject({ state: 'sent', rowsStaged: 2, rowsSkipped: 1 });
+    expect(db.bulkRows.filter((r) => r.importBatchId === again.id && r.state === 'staged').map((r) => r.subsidiaryId)).toEqual([A, A]);
+    // Both copies are sent now: a second sent copy of a file is allowed.
+    expect(db.importBatches.filter((u) => u.state === 'sent')).toHaveLength(2);
+  });
+
+  it('refuses a second draft of a file sent meanwhile at its send: it adds no new row', async () => {
+    const mine = await service.create(masterkey, csv([JAN]), { category: MC });
+    const theirs = await service.create(reporter, csv([JAN]), { category: MC });
+    await service.send(reporter, theirs.id, choices());
+    expect(await codeOf(service.send(masterkey, mine.id, choices()))).toEqual({ status: 409, code: 'bulk_file_uploaded_before' });
+  });
+
+  it('serialises the sends of one file on an advisory lock keyed by organisation, category and file, taken before the sent-copy check', async () => {
+    const file = csv([JAN]);
+    const draft = await service.create(masterkey, file, { category: MC });
+    const sha256 = createHash('sha256').update(file.buffer).digest('hex');
+    const calls: string[] = [];
+    prisma.$executeRaw.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = sqlOf(strings);
+      if (sql.includes('pg_advisory_xact_lock')) {
+        calls.push('lock');
+        expect(sql).toContain("hashtext('tonyai.bulk_upload_file')");
+        expect(values).toEqual([`${ORG}|${MC}|${sha256}`]);
+        return 1;
+      }
+      throw new Error('unexpected statement');
+    });
+    const findFirst = prisma.importBatch.findFirst.getMockImplementation()!;
+    prisma.importBatch.findFirst.mockImplementation(async (args: Row) => {
+      if (args.where?.state === 'sent') calls.push('sent-check');
+      return findFirst(args);
+    });
+    await service.send(masterkey, draft.id, choices());
+    expect(calls).toEqual(['lock', 'sent-check']);
+  });
+});
+
+describe('repeats with no record number and no time (owner decision 2026-12-01, option A)', () => {
+  const DEPOT = { columns: { entity: 1, fuel: 3, quantity: 4 }, fileValues: { plate: 'DEPO', period: { kind: 'annual', year: 2025 } }, answers: { usages: [{ key: 'DEPO', usage: 'off_road' }] } };
+  const depot = () => choices(DEPOT as Partial<BulkChoicesDto>);
+  const depotLine = (quantity: string) => `Alpha;;Motorin;${quantity};`;
+
+  it('sends every row of a depot file with no date column: 5000, 5000 and 3000 send 13000', async () => {
+    const draft = await service.create(masterkey, csv(['5000', '5000', '3000'].map(depotLine)), { category: MC });
+    const preview = await service.preview(masterkey, draft.id, depot());
+    expect(preview).toMatchObject({ rowsToSend: 3, totalToSend: '13000', rowsSkipped: 0 });
+    const sent = await service.send(masterkey, draft.id, depot());
+    expect(sent).toMatchObject({ rowsStaged: 3, rowsSkipped: 0 });
+    expect(new Set(db.bulkRows.map((r) => r.dedupeDigest)).size).toBe(3);
+  });
+
+  it('finds the same depot rows sent again (other bytes) all stored, and adds only the third of three equal rows later', async () => {
+    const first = await service.create(masterkey, csv(['5000', '5000', '3000'].map(depotLine)), { category: MC });
+    await service.send(masterkey, first.id, depot());
+
+    // The same rows with an extra blank column: another file, the same rows.
+    const again = await service.create(masterkey, csv(['5000', '5000', '3000'].map((q) => `${depotLine(q)};`), `${HEADER};Not`), { category: MC });
+    const preview = await service.preview(masterkey, again.id, depot());
+    expect(preview).toMatchObject({ uploadedBefore: false, rowsToSend: 0, byReason: { repeat: { rows: 3, quantity: '13000' } } });
+    await service.send(masterkey, again.id, depot());
+
+    const later = await service.create(masterkey, csv(['5000', '5000', '5000'].map(depotLine)), { category: MC });
+    const sent = await service.send(masterkey, later.id, depot());
+    expect(sent).toMatchObject({ rowsStaged: 1, rowsSkipped: 2, byReason: { repeat: { rows: 2, quantity: '10000' } } });
+    expect(db.bulkRows.filter((r) => r.state === 'staged').map((r) => Number(r.quantity)).reduce((a, b) => a + b, 0)).toBe(18000);
+  });
+
+  it('sends two equal 50 L fills of one plate on a date-only day', async () => {
+    const fill = 'Alpha;34 ABC 101;Motorin;50;14.01.2025';
+    const draft = await service.create(masterkey, csv([fill, fill]), { category: MC });
+    const sent = await service.send(masterkey, draft.id, choices());
+    expect(sent).toMatchObject({ rowsStaged: 2, rowsSkipped: 0 });
+  });
+
+  it('still takes the second of two equal rows at the same minute as a repeat', async () => {
+    const fill = 'Alpha;34 ABC 101;Motorin;50;14.01.2025 08:41';
+    const draft = await service.create(masterkey, csv([fill, fill]), { category: MC });
+    const sent = await service.send(masterkey, draft.id, choices());
+    expect(sent).toMatchObject({ rowsStaged: 1, rowsSkipped: 1, byReason: { repeat: { rows: 1, quantity: '50' } } });
+  });
+});
+
+// ── 9.5 Saved choices ───────────────────────────────────────────────────────
+
+describe('saved choices (9.5)', () => {
+  async function sendDelta(user: RequestUser, entityKey: string) {
+    const draft = await service.create(user, csv(['Delta Filo;34 ABC 105;Motorin;7;18.01.2025']), { category: MC });
+    return service.send(user, draft.id, choices({ answers: { entities: [{ key: foldCompanyName('Delta Filo'), answer: 'entity', entityKey }] } } as never));
+  }
+
+  it('refuses a standard user and an auditor, and answers a masterkey and a central reporter', async () => {
+    await expect(mappings.list(standard)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(mappings.list(auditor)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(mappings.list(masterkey)).resolves.toEqual([]);
+    await expect(mappings.list(reporter, MC)).resolves.toEqual([]);
+  });
+
+  it('applies a correction to the next upload, with one audit row, and a later answer never overwrites it', async () => {
+    await sendDelta(masterkey, A);
+    const saved = (await mappings.list(masterkey, MC)).find((m) => m.kind === 'entity')!;
+    expect(saved).toMatchObject({ key: foldCompanyName('Delta Filo'), target: { subsidiaryId: A, locationId: null }, targetName: 'Alpha' });
+
+    audit.record.mockClear();
+    await mappings.update(masterkey, saved.id, { entityKey: B });
+    expect(audit.record).toHaveBeenCalledTimes(1);
+    expect(audit.record).toHaveBeenCalledWith(masterkey, expect.objectContaining({ action: 'update', entity: 'bulk_mapping', entityId: saved.id }), prisma);
+
+    const next = await service.create(masterkey, csv(['Delta Filo;34 ABC 106;Motorin;8;19.01.2025']), { category: MC });
+    const values = await service.values(masterkey, next.id, { columns: COLUMNS } as never);
+    expect(values.entityValues[0]).toMatchObject({ mark: 'saved', target: { subsidiaryId: B, locationId: null } });
+    // An answer given on this upload for the saved name changes nothing.
+    await service.send(masterkey, next.id, choices({ answers: { entities: [{ key: foldCompanyName('Delta Filo'), answer: 'entity', entityKey: C }] } } as never));
+    expect(db.bulkRows.find((r) => r.importBatchId === next.id)).toMatchObject({ subsidiaryId: B });
+    expect(db.bulkMappings.find((m) => m.id === saved.id)).toMatchObject({ subsidiaryId: B });
+
+    await mappings.remove(masterkey, saved.id);
+    expect(db.bulkMappings.some((m) => m.id === saved.id)).toBe(false);
+    expect(audit.record).toHaveBeenLastCalledWith(masterkey, expect.objectContaining({ action: 'delete', entity: 'bulk_mapping' }), prisma);
+  });
+
+  it('never reads another organisation\'s choices, and lets a central reporter move an answer only within the grant', async () => {
+    await sendDelta(masterkey, C);
+    const saved = db.bulkMappings.find((m) => m.kind === 'entity')!;
+    await expect(mappings.list(outsider)).resolves.toEqual([]);
+    expect(await codeOf(mappings.update(outsider, saved.id, { outOfScope: true }))).toEqual({ status: 404, code: 'bulk_mapping_not_found' });
+    expect(await codeOf(mappings.remove(outsider, saved.id))).toEqual({ status: 404, code: 'bulk_mapping_not_found' });
+    // C is outside the reporter's grant: neither moved nor deleted by it.
+    await expect(mappings.update(reporter, saved.id, { entityKey: A })).rejects.toBeInstanceOf(ForbiddenException);
+    const usage = db.bulkMappings.find((m) => m.kind === 'column_set')!;
+    expect(await codeOf(mappings.update(reporter, usage.id, { value: 'on_road' }))).toEqual({ status: 422, code: 'bulk_mapping_target_invalid' });
+    // And the audit row of a correction never holds a unit number.
+    await mappings.update(masterkey, saved.id, { outOfScope: true });
+    expect(db.bulkMappings.find((m) => m.id === saved.id)).toMatchObject({ subsidiaryId: null, value: 'out_of_scope' });
+  });
+});

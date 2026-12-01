@@ -84,11 +84,6 @@ export function filedAsStationary(pair: FuelPair): boolean {
   return pairTarget(pair)?.category === "Fuel";
 }
 
-/** The categories whose entry shows the card-fuel note (the manual entries of fuel a card may have bought). */
-export function showsCardFuelNote(category: string): boolean {
-  return category === "Mobile Combustion" || category === "Fuel";
-}
-
 /**
  * Whether the entry shows the fuel and usage controls: a company on the
  * Türkiye factor set, on the Mobile Combustion entry (unless an opened record

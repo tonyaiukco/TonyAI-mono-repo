@@ -115,6 +115,12 @@ export class MailService {
     return url.toString();
   }
 
+  /** `${APP_URL}/login` — the sign-in page, for an email that carries no token. */
+  signInLink(): string | null {
+    if (!this.config) return null;
+    return new URL('/login', this.config.appUrl).toString();
+  }
+
   async send(to: string, content: MailContent): Promise<MailOutcome> {
     if (!this.config || !this.transport) return { ok: false, code: 'mail_not_configured' };
     const mail = renderMail(content);

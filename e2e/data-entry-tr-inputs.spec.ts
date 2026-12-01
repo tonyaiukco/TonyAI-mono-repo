@@ -10,8 +10,8 @@ import enUnits from '../apps/web/messages/en/units.json';
 import enEvidence from '../apps/web/messages/en/evidence.json';
 import enErrors from '../apps/web/messages/en/errors.json';
 import enReview from '../apps/web/messages/en/review.json';
-import enFuel from '../apps/web/messages/en/fuelFiles.json';
-import trFuel from '../apps/web/messages/tr/fuelFiles.json';
+import enFuel from '../apps/web/messages/en/fuel.json';
+import trFuel from '../apps/web/messages/tr/fuel.json';
 import {
   API_BASE,
   E2E_TR_INPUTS,
@@ -20,7 +20,9 @@ import {
   ENTRY_EMAIL,
   EVIDENCE_FIXTURE,
   SUB,
+  CENTRAL_REPORTER_MEMBERSHIP,
   bearer,
+  bearerFor,
   cleanupTrInputsFixture,
   deleteRecordsAsService,
   findRecordId,
@@ -38,7 +40,8 @@ import {
  * a fixture release (`seedTrInputsFixture`),
  * never the TR package.
  *
- * Lane: `SUB.logistics` (TR, entry-accessible) in `E2E_TR_INPUTS_YEAR`, which
+ * Lane: `SUB.logistics` (TR, entry-accessible, entered under `entry@`'s central
+ * reporter membership — phase3 design D3) in `E2E_TR_INPUTS_YEAR`, which
  * no other spec writes and the seed holds no record or TR factor in. Each test
  * deletes its own draft in `finally`, since the teardown reclaims only
  * `E2E_YEAR`'s quarterly rows.
@@ -51,7 +54,7 @@ test.afterAll(async () => cleanupTrInputsFixture());
 const SUBSIDIARY = 'TonyAI Logistics (TR)';
 
 async function openForm(page: Page, category: keyof typeof enCategories): Promise<void> {
-  await login(page, ENTRY_EMAIL);
+  await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
   await page.goto('/data-entry');
   await pickByFieldLabel(page, en.subsidiary, SUBSIDIARY);
   await pickByFieldLabel(page, en.category, enCategories[category]);
@@ -84,11 +87,11 @@ async function readAndDelete(
   const token = await getAccessToken(request, ENTRY_EMAIL);
   const id = await findRecordId(request, token, { subsidiaryId: SUB.logistics, ...q });
   try {
-    const res = await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) });
+    const res = await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) });
     expect(res.status()).toBe(200);
     check(await res.json());
   } finally {
-    const removed = await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) });
+    const removed = await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) });
     expect(removed.ok()).toBe(true);
   }
 }
@@ -249,7 +252,7 @@ test('mobile combustion: switching MGO to on-road diesel clears the typed mass, 
 async function mobileDraft(request: APIRequestContext, periodValue: string, activityType: string, activityValue: number, activityUnit: string): Promise<string> {
   const token = await getAccessToken(request, ENTRY_EMAIL);
   const res = await request.post(`${API_BASE}/activity-records`, {
-    headers: bearer(token),
+    headers: bearerFor(token, SUB.logistics),
     data: {
       subsidiaryId: SUB.logistics, locationId: null, reportingYear: E2E_TR_INPUTS_YEAR, reportingPeriod: 'quarterly',
       periodValue, category: 'Mobile Combustion', activityType, activityValue, activityUnit, varianceReason: null, input: null,
@@ -267,14 +270,14 @@ async function openDraft(page: Page, periodValue: string): Promise<void> {
 
 async function deleteDraft(request: APIRequestContext, id: string): Promise<void> {
   const token = await getAccessToken(request, ENTRY_EMAIL);
-  const removed = await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) });
+  const removed = await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) });
   expect(removed.ok()).toBe(true);
 }
 
 test('mobile combustion: an opened MGO draft keeps its own tonnes until its fuel changes; on-road diesel then takes litres and drops the mass (UAT2 BUG-R2-11)', async ({ page, request }) => {
   const id = await mobileDraft(request, 'Q2', E2E_TR_INPUTS.marineGasOil, 2, 'tonnes');
   try {
-    await login(page, ENTRY_EMAIL);
+    await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
     const unit = page.getByRole('combobox', { name: en.unit, exact: true });
     await openDraft(page, 'Q2');
     await expect(unit).toHaveText(enUnits.label.tonnes);
@@ -292,7 +295,7 @@ test('mobile combustion: an opened MGO draft keeps its own tonnes until its fuel
 test('mobile combustion: an opened on-road diesel draft keeps its own litres; marine gas oil then takes kg and drops the litres (UAT2 BUG-R2-11)', async ({ page, request }) => {
   const id = await mobileDraft(request, 'Q1', E2E_TR_INPUTS.mode, 100, 'litres');
   try {
-    await login(page, ENTRY_EMAIL);
+    await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
     const unit = page.getByRole('combobox', { name: en.unit, exact: true });
     await openDraft(page, 'Q1');
     await expect(unit).toHaveText(enUnits.label.litres);
@@ -321,7 +324,7 @@ async function setLanguage(language: 'tr' | 'en'): Promise<void> {
 test('mobile combustion: a Turkish profile reads marine gas oil and its boundary in Turkish (UAT2 BUG-R2-11)', async ({ page }) => {
   await setLanguage('tr');
   try {
-    await login(page, ENTRY_EMAIL);
+    await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
     await page.goto('/data-entry');
     await pickByFieldLabel(page, tr.subsidiary, SUBSIDIARY);
     await pickByFieldLabel(page, tr.category, trCategories['Mobile Combustion']);
@@ -387,7 +390,7 @@ test('evidence: a new mobile record submitted without a file stays open on its d
     await expect(vault).toBeAttached();
     // Attached before any save too (BUG-R2-05): it is the saved draft's vault now.
     await expect(page.getByTestId('evidence-vault')).toHaveAttribute('data-mode', 'record');
-    const draft = await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) });
+    const draft = await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) });
     expect((await draft.json()).status).toBe('draft');
 
     await vault.setInputFiles(EVIDENCE_FIXTURE);
@@ -396,7 +399,7 @@ test('evidence: a new mobile record submitted without a file stays open on its d
     await expect(page.getByText(en.submitted)).toBeVisible();
     expect(submits).toHaveLength(1);
 
-    const after = await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) });
+    const after = await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) });
     expect((await after.json()).status).toBe('submitted');
   } finally {
     // Submitted: the API refuses to delete it, so the service role does.
@@ -407,7 +410,7 @@ test('evidence: a new mobile record submitted without a file stays open on its d
 test('evidence: a record submitted before K3 without a file is refused at approve, and the reviewer is told to return it (K3)', async ({ page, request }) => {
   const token = await getAccessToken(request, ENTRY_EMAIL);
   const created = await request.post(`${API_BASE}/activity-records`, {
-    headers: bearer(token),
+    headers: bearerFor(token, SUB.logistics),
     data: {
       subsidiaryId: SUB.logistics, locationId: null, reportingYear: E2E_TR_INPUTS_YEAR, reportingPeriod: 'quarterly',
       periodValue: 'Q2', category: 'Mobile Combustion', activityType: E2E_TR_INPUTS.mode, activityValue: 100,
@@ -419,8 +422,8 @@ test('evidence: a record submitted before K3 without a file is refused at approv
   try {
     await submitAsOwnerPastEvidenceGate(id);
 
-    // Its approver: the standard user's record, so Logistics' super admin.
-    await login(page, APPROVER_EMAIL);
+    // Its approver: the standard user's record, so Logistics' super admin, under its role there.
+    await login(page, APPROVER_EMAIL, { membership: SUB.logistics });
     await page.goto('/review');
     await page
       .locator('table tbody tr', { hasText: 'TonyAI Logistics' })
@@ -432,7 +435,7 @@ test('evidence: a record submitted before K3 without a file is refused at approv
     ).toBeVisible();
 
     // Not approved. Opening it took it into review (WP5), so it waits there for its return.
-    const after = await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) });
+    const after = await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) });
     expect((await after.json()).status).toBe('under_review');
   } finally {
     await deleteRecordsAsService(request, [id]);

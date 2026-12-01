@@ -15,7 +15,9 @@ import {
   ENTRY_EMAIL,
   EVIDENCE_FIXTURE,
   SUB,
+  CENTRAL_REPORTER_MEMBERSHIP,
   bearer,
+  bearerFor,
   cleanupTrInputsFixture,
   deleteRecordsAsService,
   getAccessToken,
@@ -36,7 +38,8 @@ import {
  *
  * Lanes, in `E2E_TR_INPUTS_YEAR` (2023), priced from the TR inputs fixture
  * release, which `data-entry-tr-inputs.spec.ts` also seeds and removes:
- * - `SUB.logistics`, Natural Gas, quarterly Q1, the whole subsidiary. Only Q3
+ * - `SUB.logistics` (`entry@`'s central reporter membership), Natural Gas,
+ *   quarterly Q1, the whole subsidiary. Only Q3
  *   drafts are written there by the other file, and a draft is no history.
  * - `SUB.energy`, Refrigerants, annual, at its two seeded facilities. No other
  *   spec writes 2023 there.
@@ -58,7 +61,7 @@ async function laneRecordIds(
   q: { subsidiaryId: string; category: string },
 ): Promise<string[]> {
   const search = new URLSearchParams({ subsidiaryId: q.subsidiaryId, category: q.category, year: String(YEAR), limit: '100' });
-  const res = await request.get(`${API_BASE}/activity-records?${search}`, { headers: bearer(token) });
+  const res = await request.get(`${API_BASE}/activity-records?${search}`, { headers: bearerFor(token, q.subsidiaryId) });
   if (!res.ok()) throw new Error(`list failed: ${res.status()} ${await res.text()}`);
   return ((await res.json()) as { items: { id: string }[] }).items.map((r) => r.id);
 }
@@ -83,7 +86,8 @@ test('a first-period record is named, needs no variance reason, and shows its pa
   const token = await getAccessToken(request, ENTRY_EMAIL);
   const lane = { subsidiaryId: SUB.logistics, category: 'Natural Gas' };
   try {
-    await login(page, ENTRY_EMAIL);
+    // Logistics is `entry@`'s central reporter grant (phase3 design D3).
+    await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
     await page.goto('/data-entry');
     await pickByFieldLabel(page, dataEntryEn.subsidiary, 'TonyAI Logistics (TR)');
     await pickByFieldLabel(page, dataEntryEn.category, enCategories['Natural Gas']);
@@ -114,8 +118,8 @@ test('a first-period record is named, needs no variance reason, and shows its pa
 
     // The reviewer's queue marks it apart from a flag; the sheet names it and
     // its seal date. The reviewer is the record's approver: the standard
-    // user's record, so Logistics' super_admin.
-    await switchUser(page, APPROVER_EMAIL);
+    // user's record, so Logistics' super_admin, under its role there.
+    await switchUser(page, APPROVER_EMAIL, { membership: SUB.logistics });
     await page.goto('/review');
     const row = page.locator('table tbody tr', { hasText: 'TonyAI Logistics' }).filter({ hasText: `Q1 ${YEAR}` });
     await expect(row.getByTestId('first-period-marker')).toBeVisible();

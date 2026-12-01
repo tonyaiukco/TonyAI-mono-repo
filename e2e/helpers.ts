@@ -5,13 +5,20 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import {
   CATEGORIES,
+  CENTRAL_REPORTER_MEMBERSHIP,
   INTERNAL_FACTOR_PUBLISHERS,
+  MEMBERSHIP_HEADER,
   type Category,
+  type CompanyRole,
   type RecordApprover,
   type UserAccessGrantDTO,
   type UserRole,
   type UserSummaryDTO,
 } from '@tonyai/shared-types';
+import enCompanySelection from '../apps/web/messages/en/companySelection.json';
+import trCompanySelection from '../apps/web/messages/tr/companySelection.json';
+
+export { CENTRAL_REPORTER_MEMBERSHIP, MEMBERSHIP_HEADER };
 
 export const PASSWORD = process.env.TONYAI_TEST_PASSWORD ?? 'TonyAI-CI!2026';
 /** The `masterkey` (INC-2.6 §1, "godmode"): the whole organisation, no grant.
@@ -35,6 +42,12 @@ export const AUDITOR_EMAIL = 'review@tonyai.local';
 export const APPROVER_EMAIL = 'approver@tonyai.local';
 /** The second `auditor` (a former executive viewer): org-wide reads, no writes. */
 export const VIEWER_EMAIL = 'viewer@tonyai.local';
+/** Roles per company (phase3 design D1, Bug Report v5 item 01): a super_admin in
+ *  TonyAI Gas and a standard user in TonyAI Mfg (Electricity) — two memberships. */
+export const DUAL_EMAIL = 'dual@tonyai.local';
+/** A central reporter only (item 05): TonyAI Gas and TonyAI Mfg, Mobile
+ *  Combustion, no company role — one membership, so never the company picker. */
+export const REPORTER_EMAIL = 'reporter@tonyai.local';
 
 // NestJS API (versioned prefix). Absolute so it ignores the page baseURL.
 export const API_BASE = 'http://localhost:3001/api/v1';
@@ -84,39 +97,173 @@ export const OUT_OF_SCOPE_SUB = SUB.mfg;
 export const E2E_YEAR = 2026;
 export const E2E_PERIOD = 'quarterly';
 
-// --- Login (UI) -------------------------------------------------------------
+// --- Memberships (phase3 design D3, D4) --------------------------------------
 
 /**
- * Logs in via the real Supabase-backed login form and waits to land on the
- * dashboard (middleware redirects unauthenticated users to /login).
+ * A person works under one MEMBERSHIP at a time: a company role (its key is
+ * the company's id), the central reporter grant (`CENTRAL_REPORTER_MEMBERSHIP`)
+ * or, for a masterkey or an auditor, any company of the organisation that
+ * holds records (the root's tile is "the whole organisation"). The web sends
+ * the chosen one as `X-TonyAI-Membership`; the API answers a person with
+ * several and none named `409 company_selection_required`.
+ *
+ * `ROOT_MEMBERSHIP` is this suite's own sentinel for the root's tile, whose
+ * id is read by type on a carried-over database (see `SUB`): `login` finds it
+ * by its "Whole organisation" note. As an API membership it means no header,
+ * which an organisation-wide role reads as the whole organisation.
  */
+export const ROOT_MEMBERSHIP = 'root';
+
+/** The seed's company roles and central reporter grants, person by person (`packages/db/prisma/seed.ts`). */
+export const SEED_MEMBERSHIPS: Readonly<Record<string, { companies: Readonly<Record<string, CompanyRole>>; grant: readonly string[] }>> = {
+  [ENTRY_EMAIL]: { companies: { [SUB.energy]: 'standard_user' }, grant: [SUB.logistics] },
+  [APPROVER_EMAIL]: {
+    companies: {
+      [SUB.energy]: 'super_admin',
+      [SUB.gas]: 'super_admin',
+      [SUB.mfg]: 'super_admin',
+      [SUB.logistics]: 'super_admin',
+      [SUB.childCompany]: 'super_admin',
+    },
+    grant: [],
+  },
+  [DUAL_EMAIL]: { companies: { [SUB.gas]: 'super_admin', [SUB.mfg]: 'standard_user' }, grant: [] },
+  [REPORTER_EMAIL]: { companies: {}, grant: [SUB.gas, SUB.mfg] },
+};
+
+/** The organisation-wide seed accounts: the picker's root tile by default, no header at the API. */
+const ORGANISATION_WIDE = new Set([ADMIN_EMAIL, ADMIN2_EMAIL, AUDITOR_EMAIL, VIEWER_EMAIL]);
+
+/**
+ * The membership a seed person works under when a spec names none, chosen so
+ * the specs written before memberships keep their meaning: `entry@` its own
+ * company TonyAI Energy (not its Logistics grant), `approver@` TonyAI Energy
+ * (the company of `entry@`'s records it decides), `dual@` TonyAI Gas (its
+ * super_admin role), and the organisation-wide roles the whole organisation.
+ * A person with one membership (`reporter@`) needs none.
+ */
+export const DEFAULT_MEMBERSHIP: Readonly<Record<string, string>> = {
+  [ENTRY_EMAIL]: SUB.energy,
+  [APPROVER_EMAIL]: SUB.energy,
+  [DUAL_EMAIL]: SUB.gas,
+  [ADMIN_EMAIL]: ROOT_MEMBERSHIP,
+  [ADMIN2_EMAIL]: ROOT_MEMBERSHIP,
+  [AUDITOR_EMAIL]: ROOT_MEMBERSHIP,
+  [VIEWER_EMAIL]: ROOT_MEMBERSHIP,
+};
+
+/**
+ * The membership under which a seed person reaches `subsidiaryId`: its company
+ * role there, else its central reporter grant when the grant names it, else
+ * its default. Organisation-wide roles need none (undefined).
+ */
+export function membershipFor(email: string | undefined, subsidiaryId: string): string | undefined {
+  if (!email || ORGANISATION_WIDE.has(email)) return undefined;
+  const seed = SEED_MEMBERSHIPS[email];
+  if (seed?.companies[subsidiaryId]) return subsidiaryId;
+  if (seed?.grant.includes(subsidiaryId)) return CENTRAL_REPORTER_MEMBERSHIP;
+  return DEFAULT_MEMBERSHIP[email];
+}
+
+// --- Login (UI) -------------------------------------------------------------
+
 /**
  * Switch to another user mid-test. Goes through the app's own Sign out rather
  * than clearing storage: an active session makes `/login` redirect straight to
  * the dashboard, so `login()` alone would silently keep the previous user.
  */
-export async function switchUser(page: Page, email: string): Promise<void> {
+export async function switchUser(page: Page, email: string, options: LoginOptions = {}): Promise<void> {
   // A test id, not the English label: the user may be signed in to the Turkish UI.
   await page.getByTestId('sign-out').click();
   await page.waitForURL('**/login');
-  await login(page, email);
+  await login(page, email, options);
 }
 
-export async function login(page: Page, email: string, password = PASSWORD): Promise<void> {
+export interface LoginOptions {
+  password?: string;
+  /**
+   * The tile to choose on the company picker (phase3 design D4): a company id,
+   * `CENTRAL_REPORTER_MEMBERSHIP` or `ROOT_MEMBERSHIP`. Left out, the person's
+   * `DEFAULT_MEMBERSHIP` — or, for an account the seed does not hold, the
+   * root's tile when there is one, else the first tile. A person with one
+   * membership is taken straight through and never sees the picker.
+   */
+  membership?: string;
+}
+
+/**
+ * Logs in via the real Supabase-backed login form and waits to land on the
+ * dashboard (middleware redirects unauthenticated users to /login). A person
+ * with several memberships meets the company picker first; the tile chosen is
+ * `options.membership` (see `LoginOptions`). A string third argument is the
+ * password, as before memberships.
+ */
+export async function login(page: Page, email: string, options: string | LoginOptions = {}): Promise<void> {
+  const { password = PASSWORD, membership } = typeof options === 'string' ? { password: options } : options;
   await page.goto('/login');
   await page.locator('#email').fill(email);
   await page.locator('#password').fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  // After sign-in the app routes to "/" (the dashboard). Its title is found by
-  // test id, so a user whose profile language is Turkish signs in the same way
-  // once the dashboard is translated (LP4-04 slice 2 PR B).
+  await landAfterSignIn(page, membership ?? DEFAULT_MEMBERSHIP[email]);
+}
+
+/**
+ * After a sign-in the app routes to "/" (the dashboard), or, for a person with
+ * several memberships and none chosen in this tab, to `/select-company`.
+ * Titles are found by test id, so a user whose profile language is Turkish
+ * signs in the same way (LP4-04 slice 2 PR B).
+ */
+export async function landAfterSignIn(page: Page, membership?: string): Promise<void> {
+  const dashboard = page.getByTestId('dashboard-title');
+  const picker = page.getByTestId('select-company-title');
+  await expect(dashboard.or(picker)).toBeVisible();
+  if (await picker.isVisible()) await chooseMembership(page, membership);
+  await page.waitForURL((url) => url.pathname === '/');
+  await expect(dashboard).toBeVisible();
+}
+
+/** The root company's tile on the picker: the one that says "Whole organisation" (either language). */
+export function rootMembershipTile(page: Page) {
+  const note = new RegExp(`${escapeRegExp(enCompanySelection.wholeOrganisation)}|${escapeRegExp(trCompanySelection.wholeOrganisation)}`);
+  return page.getByTestId('select-company-tiles').getByRole('button').filter({ hasText: note });
+}
+
+/** A membership's tile on the picker, by its key (or `ROOT_MEMBERSHIP`). */
+export function membershipTile(page: Page, membership: string) {
+  return membership === ROOT_MEMBERSHIP ? rootMembershipTile(page) : page.getByTestId(`membership-tile-${membership}`);
+}
+
+/**
+ * On `/select-company`: choose a tile and wait for the dashboard. With no
+ * membership named, the root's tile when there is one, else the first.
+ */
+export async function chooseMembership(page: Page, membership?: string): Promise<void> {
+  await expect(page.getByTestId('select-company-title')).toBeVisible();
+  const tiles = page.getByTestId('select-company-tiles').getByRole('button');
+  await expect(tiles.first()).toBeVisible();
+  let tile;
+  if (membership !== undefined) tile = membershipTile(page, membership);
+  else tile = (await rootMembershipTile(page).count()) > 0 ? rootMembershipTile(page) : tiles.first();
+  await tile.click();
   await page.waitForURL((url) => url.pathname === '/');
   await expect(page.getByTestId('dashboard-title')).toBeVisible();
 }
 
+/** The tab's stored selection (`MEMBERSHIP_STORAGE_KEY` in `apps/web/lib/store.ts`): per tab, in sessionStorage. */
+export const MEMBERSHIP_STORAGE_KEY = 'tonyai.selectedMembership';
+
+export async function storedMembership(page: Page): Promise<{ userId: string; key: string } | null> {
+  const raw = await page.evaluate((key) => window.sessionStorage.getItem(key), MEMBERSHIP_STORAGE_KEY);
+  return raw ? (JSON.parse(raw) as { userId: string; key: string }) : null;
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /** Every seed user back to English (globalSetup), through the API as the user would. */
 export async function resetSeedLanguages(request: APIRequestContext): Promise<void> {
-  for (const email of [ADMIN_EMAIL, APPROVER_EMAIL, ENTRY_EMAIL, AUDITOR_EMAIL, VIEWER_EMAIL]) {
+  for (const email of [ADMIN_EMAIL, ADMIN2_EMAIL, APPROVER_EMAIL, ENTRY_EMAIL, AUDITOR_EMAIL, VIEWER_EMAIL, DUAL_EMAIL, REPORTER_EMAIL]) {
     const token = await getAccessToken(request, email);
     const res = await request.patch(`${API_BASE}/me/preferences`, { headers: bearer(token), data: { language: 'en' } });
     if (res.status() !== 200) throw new Error(`reset language of ${email}: ${res.status()}`);
@@ -151,32 +298,61 @@ export const SEED_ENTRY_CATEGORIES: readonly Category[] = [...CATEGORIES].sort()
  *  company — and the child company it created under Energy (inc26-group-tree). */
 export const SEED_APPROVER_GRANTS: readonly string[] = [SUB.energy, SUB.gas, SUB.mfg, SUB.logistics, SUB.childCompany];
 
-/** Two grant lists hold the same companies with the same categories, in any order. */
-function sameAccess(a: readonly UserAccessGrantDTO[], b: readonly UserAccessGrantDTO[]): boolean {
-  const key = (list: readonly UserAccessGrantDTO[]) =>
-    list
-      .map((g) => `${g.subsidiaryId}:${[...g.categories].sort().join('|')}`)
-      .sort()
-      .join(',');
-  return key(a) === key(b);
+/** A company role row as the seed writes it (phase3 design D1): the company, the role held there, a standard user's categories. */
+type SeedCompanyRow = { subsidiaryId: string; role: CompanyRole; categories: Category[] };
+/** A central reporter grant as the seed writes it: its companies, its one category list and the role it names. */
+type SeedGrant = { subsidiaryIds: string[]; categories: Category[]; role: CompanyRole };
+
+/** The seed's company role rows and central reporter grant of every granted seed person. */
+export const SEED_ACCESS: ReadonlyArray<{ email: string; companies: SeedCompanyRow[]; grant: SeedGrant | null }> = [
+  {
+    email: APPROVER_EMAIL,
+    companies: SEED_APPROVER_GRANTS.map((subsidiaryId) => ({ subsidiaryId, role: 'super_admin' as const, categories: [] })),
+    grant: null,
+  },
+  {
+    email: ENTRY_EMAIL,
+    companies: [{ subsidiaryId: SEED_ENTRY_MAIN, role: 'standard_user', categories: [...SEED_ENTRY_CATEGORIES] }],
+    grant: { subsidiaryIds: [SEED_ENTRY_GRANT], categories: [...SEED_ENTRY_CATEGORIES], role: 'standard_user' },
+  },
+  {
+    email: DUAL_EMAIL,
+    companies: [
+      { subsidiaryId: SUB.gas, role: 'super_admin', categories: [] },
+      { subsidiaryId: SUB.mfg, role: 'standard_user', categories: ['Electricity'] },
+    ],
+    grant: null,
+  },
+  {
+    email: REPORTER_EMAIL,
+    companies: [],
+    grant: { subsidiaryIds: [SUB.gas, SUB.mfg], categories: ['Mobile Combustion'], role: 'standard_user' },
+  },
+];
+
+/** A person's rows as one comparable key: company, kind, role (when stated) and categories, in any order. */
+function accessKey(rows: ReadonlyArray<{ subsidiaryId: string; categories: readonly string[]; kind?: string; role?: string | null }>): string {
+  return rows
+    .map((g) => `${g.subsidiaryId}:${g.kind ?? 'assigned'}:${g.role ?? ''}:${[...g.categories].sort().join('|')}`)
+    .sort()
+    .join(',');
 }
 
 /**
- * Every seed user back to its seed role, and both granted seed users back to
- * their seed grants (globalSetup, and around the specs that change them:
- * `users-access.spec.ts`, `roles-approval-chain.spec.ts`). A run killed
+ * Every seed user back to its seed role, and every granted seed person back to
+ * its seed company roles and central reporter grant (globalSetup, and around
+ * the specs that change them: `users-access.spec.ts`,
+ * `roles-approval-chain.spec.ts`, `central-reporter.spec.ts`). A run killed
  * mid-test skips that spec's hooks; globalSetup repairs it before any spec
  * that relies on the seed's access runs. Changes only what differs.
  *
- * Each step goes through the API as the role that owns it (design Decision 9):
- * the masterkey sets roles (a role change withdraws every grant, so the grants
- * come after) and the super_admin's companies; the super_admin sets the
- * standard user's company and categories. One exception: the API never ADDS a
- * company to a standard user who would then hold more than one
- * (`standard_user_single_company`, ruling R6), and the seed's standard user is
- * the carried-over account holding two. Putting a withdrawn company back is
- * therefore the seed's own write, done as the database owner exactly as
- * `pnpm db:seed` does it (local or CI only).
+ * Everything goes through the API as the masterkey (phase3 design D1, D5): it
+ * sets account roles (a change to or from an organisation-wide role withdraws
+ * the company roles, so those come after), every company role with its
+ * categories (`PUT /users/:id/access`, the complete set — the
+ * one-company rule R6 and its owner-written fallback are gone), and the
+ * central reporter grant on its own route, which ordinary access writes never
+ * touch.
  */
 export async function resetSeedAccess(request: APIRequestContext): Promise<void> {
   const admin = await getAccessToken(request, ADMIN_EMAIL);
@@ -199,57 +375,29 @@ export async function resetSeedAccess(request: APIRequestContext): Promise<void>
   }
   if (changedRole) find = await read();
 
-  const approver = find(APPROVER_EMAIL);
-  const approverGrants = SEED_APPROVER_GRANTS.map((subsidiaryId) => ({ subsidiaryId, categories: [] as Category[] }));
-  if (!sameAccess(approver.access, approverGrants)) {
-    const res = await request.put(`${API_BASE}/users/${approver.id}/access`, {
-      headers: bearer(admin),
-      data: { access: approverGrants },
-    });
-    if (res.status() !== 200) throw new Error(`reset grants of ${APPROVER_EMAIL}: ${res.status()} ${await res.text()}`);
-  }
-
-  // The standard user: its main company through the ordinary access route (a
-  // super_admin's; it never touches the grant), the grant through the grant's
-  // own route (the masterkey's; inc26-central-reporter-onboarding).
-  const entry = find(ENTRY_EMAIL);
-  const every = [...SEED_ENTRY_CATEGORIES];
-  const kindOf = (g: { kind?: string }) => (g.kind === 'central_reporter' ? 'central_reporter' : 'assigned');
-  const assigned = entry.access.filter((g) => kindOf(g) === 'assigned');
-  const grantRows = entry.access.filter((g) => kindOf(g) === 'central_reporter');
-  const mainOk = sameAccess(assigned, [{ subsidiaryId: SEED_ENTRY_MAIN, categories: every }]);
-  const grantOk = sameAccess(grantRows, [{ subsidiaryId: SEED_ENTRY_GRANT, categories: every }]);
-  if (mainOk && grantOk) return;
-  if (!mainOk) {
-    if (assigned.some((g) => g.subsidiaryId === SEED_ENTRY_MAIN)) {
-      // Nothing to add: categories and withdrawals pass the API.
-      const res = await request.put(`${API_BASE}/users/${entry.id}/access`, {
-        headers: bearer(await getAccessToken(request, APPROVER_EMAIL)),
-        data: { access: [{ subsidiaryId: SEED_ENTRY_MAIN, categories: every }] },
+  for (const seed of SEED_ACCESS) {
+    const user = find(seed.email);
+    const rows = user.access as Array<UserAccessGrantDTO & { kind?: string }>;
+    const companyRows = rows.filter((g) => g.kind !== 'central_reporter');
+    const grantRows = rows.filter((g) => g.kind === 'central_reporter');
+    if (accessKey(companyRows) !== accessKey(seed.companies)) {
+      const res = await request.put(`${API_BASE}/users/${user.id}/access`, {
+        headers: bearer(admin),
+        data: { access: seed.companies },
       });
-      if (res.status() !== 200) throw new Error(`reset the main company of ${ENTRY_EMAIL}: ${res.status()} ${await res.text()}`);
-    } else {
-      // The API never adds a second company (R6) nor a main company to a grant
-      // holder that lost it: the seed's own write, as the database owner.
-      await withOwner((owner) =>
-        owner.$transaction(async (tx) => {
-          await tx.$executeRawUnsafe(`DELETE FROM user_subsidiary_access WHERE user_id = $1::uuid`, entry.id);
-          await tx.$executeRawUnsafe(
-            `INSERT INTO user_subsidiary_access (user_id, subsidiary_id, organisation_id, categories)
-             SELECT p.id, $2::uuid, p.organisation_id, $3::text[] FROM profiles p WHERE p.id = $1::uuid`,
-            entry.id,
-            SEED_ENTRY_MAIN,
-            every,
-          );
-        }),
-      );
+      if (res.status() !== 200) throw new Error(`reset the company roles of ${seed.email}: ${res.status()} ${await res.text()}`);
+    }
+    const wanted = seed.grant
+      ? seed.grant.subsidiaryIds.map((subsidiaryId) => ({ subsidiaryId, kind: 'central_reporter', role: seed.grant!.role, categories: seed.grant!.categories }))
+      : [];
+    if (accessKey(grantRows) !== accessKey(wanted)) {
+      const res = await request.put(`${API_BASE}/users/${user.id}/central-reporter-grant`, {
+        headers: bearer(admin),
+        data: seed.grant ?? { role: 'standard_user', subsidiaryIds: [], categories: [] },
+      });
+      if (res.status() !== 200) throw new Error(`reset the central reporter grant of ${seed.email}: ${res.status()} ${await res.text()}`);
     }
   }
-  const res = await request.put(`${API_BASE}/users/${entry.id}/central-reporter-grant`, {
-    headers: bearer(admin),
-    data: { subsidiaryIds: [SEED_ENTRY_GRANT], categories: every },
-  });
-  if (res.status() !== 200) throw new Error(`reset the grant of ${ENTRY_EMAIL}: ${res.status()} ${await res.text()}`);
 }
 
 /** Rows in the live "Subsidiary register" table on /subsidiaries (excludes header). */
@@ -282,16 +430,6 @@ export function selectSubsidiary(page: Page, optionName: string): Promise<void> 
   return pickByFieldLabel(page, 'Subsidiary', optionName);
 }
 
-/**
- * Expand Data Entry's Bulk upload section, which starts collapsed since
- * BUG-R2-05 (the import panel and Recent imports render only inside it).
- */
-export async function openBulkUpload(page: Page): Promise<void> {
-  const toggle = page.getByTestId('bulk-upload-section').getByRole('button', { name: /^Bulk upload/ });
-  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-}
-
 // --- Environment (populated by playwright.config.ts before anything runs) ----
 
 /** Local Supabase URL + anon key, loaded from apps/web/.env.local by the config. */
@@ -308,15 +446,43 @@ export function supabaseEnv(): { url: string; anon: string } {
 
 // --- API tokens + helpers ---------------------------------------------------
 
-export function bearer(token: string): Record<string, string> {
-  return { Authorization: `Bearer ${token}` };
+/** Whose token is whose: filled by `getAccessToken`, read by `bearer` for the default membership. */
+const tokenOwners = new Map<string, string>();
+
+/** The seed account a token was granted to (`getAccessToken`), if this run granted it. */
+export function tokenOwner(token: string): string | undefined {
+  return tokenOwners.get(token);
+}
+
+/**
+ * The request headers of a token, with the membership it acts under (phase3
+ * design D3) as `X-TonyAI-Membership`:
+ *  - `membership` left out: the token's person's `DEFAULT_MEMBERSHIP` (none
+ *    for an organisation-wide role, which then reads the whole organisation,
+ *    and none for an account the seed does not hold);
+ *  - a company id or `CENTRAL_REPORTER_MEMBERSHIP`: that membership;
+ *  - `null` or `ROOT_MEMBERSHIP`: no header at all — what a person with
+ *    several memberships is answered `409 company_selection_required` for.
+ */
+export function bearer(token: string, membership?: string | null): Record<string, string> {
+  const chosen = membership === undefined ? DEFAULT_MEMBERSHIP[tokenOwners.get(token) ?? ''] : membership;
+  return chosen && chosen !== ROOT_MEMBERSHIP
+    ? { Authorization: `Bearer ${token}`, [MEMBERSHIP_HEADER]: chosen }
+    : { Authorization: `Bearer ${token}` };
+}
+
+/** The headers under which a token's seed person reaches `subsidiaryId` (`membershipFor`). */
+export function bearerFor(token: string, subsidiaryId: string): Record<string, string> {
+  return bearer(token, membershipFor(tokenOwners.get(token), subsidiaryId));
 }
 
 /**
  * Password-grant a Supabase access token — the same JWT the NestJS guard
  * verifies. The token is never minted or parsed here, so this works under both
  * signing schemes (HS256 shared secret and asymmetric/JWKS). Used both to drive
- * API-only arrange/act steps (approve has no UI) and by the RLS probes.
+ * API-only arrange/act steps (approve has no UI) and by the RLS probes. The
+ * token is remembered as `email`'s, so `bearer(token)` names its default
+ * membership.
  */
 export async function getAccessToken(
   request: APIRequestContext,
@@ -331,7 +497,9 @@ export async function getAccessToken(
   if (!res.ok()) {
     throw new Error(`token grant failed for ${email}: ${res.status()} ${await res.text()}`);
   }
-  return (await res.json()).access_token as string;
+  const token = (await res.json()).access_token as string;
+  tokenOwners.set(token, email);
+  return token;
 }
 
 // Shared evidence fixture: a tiny but REAL PDF. Since LP1-02 the API checks the
@@ -374,6 +542,8 @@ interface CommittedRecordInput {
   parameters?: Record<string, unknown>;
   /** The author's reason, needed to submit a record the anomaly check flags. */
   varianceReason?: string | null;
+  /** The membership to write under (`bearer`); left out, the one `bearerFor` finds for the company. */
+  membership?: string | null;
 }
 
 /**
@@ -387,7 +557,9 @@ export async function createCommittedRecord(
   token: string,
   input: CommittedRecordInput,
 ): Promise<string> {
-  const headers = bearer(token);
+  // Under the membership that reaches the company: `entry@` enters TonyAI
+  // Logistics as its central reporter, `approver@` each company under its own role there.
+  const headers = input.membership !== undefined ? bearer(token, input.membership) : bearerFor(token, input.subsidiaryId);
   const create = await request.post(`${API_BASE}/activity-records`, {
     headers,
     data: {
@@ -447,7 +619,7 @@ export async function findRecordId(
     locationId: q.locationId ?? 'none',
     limit: '1',
   });
-  const res = await request.get(`${API_BASE}/activity-records?${search}`, { headers: bearer(token) });
+  const res = await request.get(`${API_BASE}/activity-records?${search}`, { headers: bearerFor(token, q.subsidiaryId) });
   if (!res.ok()) throw new Error(`list failed: ${res.status()} ${await res.text()}`);
   const page = (await res.json()) as { items: Array<Record<string, string | null>> };
   const rec = page.items.find((r) => r.periodValue === q.periodValue);
@@ -479,8 +651,8 @@ export async function listAllPages<T>(request: APIRequestContext, token: string,
  * The record's `submittedAt` as a reviewer would see it now — the
  * `seenSubmittedAt` an approve or reject must name (BUG-R2-03).
  */
-export async function seenSubmittedAt(request: APIRequestContext, token: string, id: string): Promise<string | null> {
-  const res = await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) });
+export async function seenSubmittedAt(request: APIRequestContext, token: string, id: string, membership?: string | null): Promise<string | null> {
+  const res = await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token, membership) });
   if (!res.ok()) throw new Error(`read for seenSubmittedAt failed: ${res.status()} ${await res.text()}`);
   return ((await res.json()) as { submittedAt: string | null }).submittedAt;
 }
@@ -516,10 +688,15 @@ export async function recordDeciderEmail(request: APIRequestContext, id: string)
  * `self_approve`. Anybody else is refused `not_record_approver`.
  */
 export async function approveRecord(request: APIRequestContext, id: string): Promise<void> {
-  const token = await getAccessToken(request, await recordDeciderEmail(request, id));
+  const email = await recordDeciderEmail(request, id);
+  const token = await getAccessToken(request, email);
+  // The super_admin decides under its role in the record's own company (phase3 design D3).
+  const admin = await getAccessToken(request, ADMIN_EMAIL);
+  const record = (await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(admin) })).json()) as { subsidiaryId: string };
+  const membership = membershipFor(email, record.subsidiaryId) ?? null;
   const res = await request.post(`${API_BASE}/activity-records/${id}/approve`, {
-    headers: bearer(token),
-    data: { seenSubmittedAt: await seenSubmittedAt(request, token, id) },
+    headers: bearer(token, membership),
+    data: { seenSubmittedAt: await seenSubmittedAt(request, token, id, membership) },
   });
   if (!res.ok()) throw new Error(`approve failed: ${res.status()} ${await res.text()}`);
 }
@@ -1631,10 +1808,12 @@ export async function postBulkImport(
     mimeType?: string;
     dryRun: 'true' | 'false';
     fieldName?: string;
+    /** The membership to import under (`bearer`); left out, the token's default. */
+    membership?: string | null;
   },
 ) {
   return request.post(`${API_BASE}/bulk-upload/activity-records`, {
-    headers: bearer(token),
+    headers: bearer(token, opts.membership),
     multipart: {
       [opts.fieldName ?? 'file']: {
         name: opts.fileName ?? 'bulk.csv',
@@ -1651,9 +1830,11 @@ export async function attachEvidence(
   request: APIRequestContext,
   token: string,
   recordId: string,
+  /** The membership to attach under (`bearer`); left out, the token's default. */
+  membership?: string | null,
 ): Promise<void> {
   const res = await request.post(`${API_BASE}/activity-records/${recordId}/evidence`, {
-    headers: bearer(token),
+    headers: bearer(token, membership),
     multipart: {
       file: {
         name: 'sample-invoice.pdf',
@@ -1815,21 +1996,6 @@ export async function deleteCompanyWithFacilities(
 
 // --- Fuel bulk (inc28-fuel-bulk) --------------------------------------------
 
-/**
- * The provider fuel files the API's own tests generate
- * (`apps/api/test/fixtures/fuel/generate.ts` documents what each holds),
- * referenced by path rather than copied. The Petrol Ofisi list's 2025 March
- * rows: `PO-0001` (seeded confirmed to TonyAI Logistics; 16 rows, 1,837.38 L
- * over invoices `OZK0000000000001` and `…0002`), `PO-9001` (seeded confirmed
- * to the associate; 4 rows, 80 L, excluded), `000456` (no account yet;
- * 1 row, 19.63 L), one row repeated and one with no invoice number. The
- * tanker file: five deliveries under a title row, and a `TOPLAM` row.
- */
-export const FUEL_FIXTURES = {
-  petrolOfisi: resolve(__dirname, '../apps/api/test/fixtures/fuel/petrol-ofisi-satislistesi.xlsx'),
-  tanker: resolve(__dirname, '../apps/api/test/fixtures/fuel/tanker-alimlari.xlsx'),
-} as const;
-
 /** The seed's two fuel accounts (`packages/db/prisma/seed.ts`): kept by every fuel teardown. */
 export const SEED_FUEL_ACCOUNT_IDS = ['55555555-5555-5555-5555-5555555f0001', '55555555-5555-5555-5555-5555555f0002'] as const;
 
@@ -1877,13 +2043,6 @@ export async function listFuelBatches(
   return ((await res.json()) as Array<FuelBatchRead & { createdAt: string }>).filter(madeThisRun);
 }
 
-/** The fuel uploads the caller lists (`GET /fuel-files`), made during this run, newest first. */
-export async function listFuelUploads<T extends { createdAt: string }>(request: APIRequestContext, token: string): Promise<T[]> {
-  const res = await request.get(`${API_BASE}/fuel-files`, { headers: bearer(token) });
-  if (!res.ok()) throw new Error(`list fuel uploads: ${res.status()} ${await res.text()}`);
-  return ((await res.json()) as T[]).filter(madeThisRun);
-}
-
 /** One fuel batch with its records and files. */
 export async function getFuelBatch(request: APIRequestContext, token: string, id: string): Promise<FuelBatchRead> {
   const res = await request.get(`${API_BASE}/fuel-batches/${id}`, { headers: bearer(token) });
@@ -1898,19 +2057,115 @@ export async function getFuelBatch(request: APIRequestContext, token: string, id
  */
 const FUEL_LEDGER = resolve(__dirname, '.fuel-e2e-ledger');
 
-/** Record an upload a spec made (`POST /fuel-files` answered it): `cleanupFuelData` removes exactly these. */
+/** Record an upload a spec made (`POST /bulk-uploads` answered it): `cleanupFuelData` removes exactly these. */
 export function recordFuelUpload(id: string): void {
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error(`recordFuelUpload: not an upload id: ${id}`);
   appendFileSync(FUEL_LEDGER, `${id}\n`);
 }
 
-/** Record every fuel upload this page applies, from the API's own answer. */
-export function trackFuelUploads(page: Page): void {
+/**
+ * Record every bulk upload this page stores (`POST /bulk-uploads`, phase3
+ * D9), from the API's own answer, so `cleanupFuelData` removes it with its
+ * staged rows, packages, records and stored file. Install before the upload.
+ */
+export function trackBulkUploads(page: Page): void {
   page.on('response', async (res) => {
-    if (res.request().method() !== 'POST' || !res.ok() || !/\/api\/v1\/fuel-files$/.test(new URL(res.url()).pathname)) return;
+    if (res.request().method() !== 'POST' || !res.ok() || !/\/api\/v1\/bulk-uploads$/.test(new URL(res.url()).pathname)) return;
     const body = (await res.json().catch(() => null)) as { id?: string } | null;
     if (body?.id) recordFuelUpload(body.id);
   });
+}
+
+// --- Bulk upload (phase3 D9–D12) ----------------------------------------------
+
+/** The one category bulk upload opens in this phase (Bug Report v5 item 11). */
+export const BULK_UPLOAD_CATEGORY = 'Mobile Combustion';
+
+/** A spreadsheet the spec builds in code (synthetic, never a provider's file). */
+export interface BulkFile {
+  name: string;
+  mimeType: string;
+  buffer: Buffer;
+}
+
+export const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+/**
+ * A CSV body from rows of cells, quoted where a cell needs it — the shape a
+ * spreadsheet program saves. Built in the spec, never committed.
+ */
+export function csvFile(name: string, rows: ReadonlyArray<ReadonlyArray<string | number>>): BulkFile {
+  const cell = (v: string | number) => {
+    const s = String(v);
+    return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+  };
+  return { name, mimeType: 'text/csv', buffer: Buffer.from(rows.map((r) => r.map(cell).join(',')).join('\r\n'), 'utf8') };
+}
+
+/**
+ * Stores a bulk upload's file as a draft (`POST /bulk-uploads`), as the file
+ * step does, and records it for `cleanupFuelData`. Answers the draft.
+ */
+export async function createBulkUploadDraft(
+  request: APIRequestContext,
+  headers: Record<string, string>,
+  file: BulkFile,
+  category = BULK_UPLOAD_CATEGORY,
+): Promise<{ id: string; existingDraft: boolean; file: { dataRows: number; columns: Array<{ index: number; header: string }> } | null }> {
+  const created = await request.post(`${API_BASE}/bulk-uploads`, {
+    headers,
+    multipart: { file: { name: file.name, mimeType: file.mimeType, buffer: file.buffer }, category },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const draft = await created.json();
+  recordFuelUpload(draft.id);
+  return draft;
+}
+
+/**
+ * The send's two halves, as the screen runs them: `POST /:id/send` with the
+ * choices, then formation (`POST /:id/packages`) until no row is staged.
+ * Answers the packages formed.
+ */
+export async function sendBulkUploadAndForm(
+  request: APIRequestContext,
+  headers: Record<string, string>,
+  id: string,
+  choices: Record<string, unknown>,
+): Promise<Array<{ fuelBatchId: string; subsidiaryId: string; locationId: string | null; status: string }>> {
+  const sendRes = await request.post(`${API_BASE}/bulk-uploads/${id}/send`, { headers, data: choices });
+  expect(sendRes.status(), await sendRes.text()).toBe(200);
+  type Formation = { packages: Array<{ fuelBatchId: string; subsidiaryId: string; locationId: string | null; status: string }>; stagedRows: number };
+  let formation = ((await sendRes.json()) as { formation: Formation | null }).formation;
+  for (let step = 0; step < 10 && (formation === null || formation.stagedRows > 0); step += 1) {
+    const res = await request.post(`${API_BASE}/bulk-uploads/${id}/packages`, { headers });
+    expect(res.status(), await res.text()).toBe(200);
+    formation = await res.json();
+  }
+  expect(formation?.stagedRows ?? 0).toBe(0);
+  return formation?.packages ?? [];
+}
+
+/**
+ * Deletes the saved bulk mappings (`/bulk-mappings`) of `category` saved at or
+ * after `since` — those this run's uploads made — as `headers`' person (a
+ * masterkey or a central reporter). Saved answers outlive an upload's
+ * cleanup, so a spec that relies on a value being ASKED deletes what it saved.
+ */
+export async function deleteBulkMappingsSince(
+  request: APIRequestContext,
+  headers: Record<string, string>,
+  since: number,
+  category = BULK_UPLOAD_CATEGORY,
+): Promise<void> {
+  const res = await request.get(`${API_BASE}/bulk-mappings?${new URLSearchParams({ category })}`, { headers });
+  if (!res.ok()) throw new Error(`list bulk mappings: ${res.status()} ${await res.text()}`);
+  const mappings = (await res.json()) as Array<{ id: string; savedAt: string; updatedAt: string | null }>;
+  for (const m of mappings) {
+    if (Date.parse(m.savedAt) < since && (m.updatedAt === null || Date.parse(m.updatedAt) < since)) continue;
+    const del = await request.delete(`${API_BASE}/bulk-mappings/${m.id}`, { headers });
+    if (!del.ok()) throw new Error(`delete bulk mapping ${m.id}: ${del.status()} ${await del.text()}`);
+  }
 }
 
 function recordedFuelUploads(): string[] {
@@ -1923,7 +2178,7 @@ function recordedFuelUploads(): string[] {
 
 /**
  * Remove what the fuel specs made, and only that (WP9 PR B reviews, P1): the
- * uploads they recorded (`recordFuelUpload`, `trackFuelUploads`) — never one
+ * uploads they recorded (`recordFuelUpload`, `trackBulkUploads`) — never one
  * a developer made, whatever its file — their rows (replacements before what
  * they replace), the batches those rows formed and their records (each
  * deleted inside a step that declares its batch for the transaction — TA029
@@ -1933,7 +2188,9 @@ function recordedFuelUploads(): string[] {
  * seed's two, never an account made before — and the files the records held
  * once no record links them. A batch that also holds another upload's rows,
  * or a row of another upload replacing one of these, stops it with nothing
- * deleted. Owner and service role, local only. The ledger is emptied once
+ * deleted. A bulk upload (`/bulk-uploads`, phase3) recorded the same way
+ * goes with its staged rows, its packages and their records, and its stored
+ * source file. Owner and service role, local only. The ledger is emptied once
  * its uploads are gone.
  */
 export async function cleanupFuelData(request: APIRequestContext): Promise<void> {
@@ -1950,18 +2207,26 @@ export async function cleanupFuelData(request: APIRequestContext): Promise<void>
     const imports = (
       await owner.$queryRawUnsafe<Array<{ id: string }>>(
         `SELECT id::text AS id FROM import_batches
-          WHERE organisation_id = $1::uuid AND source IN ('shell', 'petrol_ofisi', 'tanker') AND id = ANY($2::uuid[])`,
+          WHERE organisation_id = $1::uuid AND source IN ('shell', 'petrol_ofisi', 'tanker', 'bulk') AND id = ANY($2::uuid[])`,
         org.id,
         recorded,
       )
     ).map((r) => r.id);
-    if (imports.length === 0) return { orgId: org.id, imports, batches: [] as string[], accounts: [] as string[] };
+    if (imports.length === 0) return { orgId: org.id, imports, batches: [] as string[], accounts: [] as string[], sources: [] as string[] };
     const batches = (
       await owner.$queryRawUnsafe<Array<{ id: string }>>(
-        `SELECT DISTINCT fuel_batch_id::text AS id FROM fuel_rows WHERE import_batch_id = ANY($1::uuid[]) AND fuel_batch_id IS NOT NULL`,
+        `SELECT DISTINCT fuel_batch_id::text AS id FROM fuel_rows WHERE import_batch_id = ANY($1::uuid[]) AND fuel_batch_id IS NOT NULL
+         UNION SELECT id::text AS id FROM fuel_batches WHERE import_batch_id = ANY($1::uuid[])`,
         imports,
       )
     ).map((r) => r.id);
+    // A bulk upload's stored source file (phase3 D9): removed with its import.
+    const sources = (
+      await owner.$queryRawUnsafe<Array<{ path: string }>>(
+        `SELECT storage_path AS path FROM import_batches WHERE id = ANY($1::uuid[]) AND storage_path IS NOT NULL`,
+        imports,
+      )
+    ).map((r) => r.path);
     const mixed = await owner.$queryRawUnsafe<Array<{ id: string }>>(
       `SELECT DISTINCT fuel_batch_id::text AS id FROM fuel_rows WHERE fuel_batch_id = ANY($1::uuid[]) AND NOT (import_batch_id = ANY($2::uuid[]))`,
       batches,
@@ -1991,7 +2256,7 @@ export async function cleanupFuelData(request: APIRequestContext): Promise<void>
         imports,
       )
     ).map((r) => r.id);
-    return { orgId: org.id, imports, batches, accounts };
+    return { orgId: org.id, imports, batches, accounts, sources };
   });
   const files = scope.batches.length
     ? await evidenceFilesFor(
@@ -2018,6 +2283,8 @@ export async function cleanupFuelData(request: APIRequestContext): Promise<void>
       );
       if (removed === 0) break;
     }
+    // A bulk upload's staged rows name its packages: they go first.
+    await owner.$executeRawUnsafe('DELETE FROM bulk_rows WHERE import_batch_id = ANY($1::uuid[])', scope.imports);
     await owner.$executeRawUnsafe('DELETE FROM fuel_batches WHERE id = ANY($1::uuid[])', scope.batches);
     await owner.$executeRawUnsafe(
       `DELETE FROM fuel_accounts a WHERE a.id = ANY($1::uuid[]) AND NOT (a.id = ANY($2::uuid[]))
@@ -2028,7 +2295,18 @@ export async function cleanupFuelData(request: APIRequestContext): Promise<void>
     );
     await owner.$executeRawUnsafe('DELETE FROM import_batches WHERE id = ANY($1::uuid[])', scope.imports);
   });
-  reportCleanup(await removeUnlinkedEvidence(request, files));
+  const service = process.env.E2E_SUPABASE_SERVICE_KEY as string;
+  const sourceFiles =
+    scope.sources.length === 0
+      ? null
+      : await (async () => {
+          const r = await request.delete(`${url}/storage/v1/object/import-sources`, {
+            headers: { apikey: service, Authorization: `Bearer ${service}`, 'Content-Type': 'application/json' },
+            data: { prefixes: scope.sources },
+          });
+          return r.ok() ? null : `${r.status()} removing bulk upload source files — ${await r.text()}`;
+        })();
+  reportCleanup([...(await removeUnlinkedEvidence(request, files)), sourceFiles]);
   // Every recorded upload is gone (or was never stored): start the ledger again.
   writeFileSync(FUEL_LEDGER, '');
 }

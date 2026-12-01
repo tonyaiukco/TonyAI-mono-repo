@@ -13,14 +13,13 @@ import {
   can,
   holdsRecords,
   isCategory,
+  isCompanyRole,
   isLocale,
   isUserRole,
-  singleEntryConflicts,
   type Capability,
   type Category,
   type CentralReporterGrantInput,
-  type GrantKind,
-  type SingleEntryAccessRow,
+  type CompanyRole,
   type ConsentKind,
   type Locale,
   type UserAccessGrantDTO,
@@ -30,8 +29,6 @@ import { AuditService } from '../audit/audit.service';
 import { createDefaultSubsidiary } from '../subsidiaries/default-subsidiary';
 import { subsidiaryNotAssignable, treeTriggerRefusal } from '../subsidiaries/tree-errors';
 import {
-  CentralReporterNeedsMainEntityError,
-  SingleEntryConflictError,
   accessTriggerRefusal,
 } from '../central-reporting/central-reporting-errors';
 import { PrismaService } from '../prisma/prisma.service';
@@ -42,8 +39,9 @@ import {
   InvitationClosedError,
   InviteRefusalsExhaustedError,
   LastMasterkeyError,
+  MembershipExistsError,
+  MembershipRoleConflictError,
   OwnAccountError,
-  StandardUserSingleCompanyError,
   UserDisabledError,
 } from './access-errors';
 import type { RequestUser } from './auth.types';
@@ -54,9 +52,18 @@ export interface InviteMember {
   fullName: string;
   role: UserRole;
   language: Locale;
-  /** The companies granted, and for a standard user their categories. */
+  /** The companies the role is held in, and for a standard user their categories. */
   access: UserAccessGrantDTO[];
+  /** A masterkey's confirmed replacement of another role (phase3 design D5). */
+  replaceRole?: boolean;
 }
+
+/** What an invitation did (phase3 design D5): a new account invited, or a
+ *  role added to an existing account of the organisation (`subsidiaryIds`:
+ *  the companies added or changed, which its email names). */
+export type InviteOutcome =
+  | { kind: 'invited'; profileId: string }
+  | { kind: 'membership_added'; profileId: string; subsidiaryIds: string[]; noticeIds: string[] };
 
 /** What a self-service registration creates — validated by the DTO, re-checked here. */
 export interface RegisterOrganisation {
@@ -149,8 +156,13 @@ export class AccessAdminService {
    * other than the actor — a masterkey's power only (INC-2.6 §6, ruling R4),
    * to any role, `masterkey` included (Phase 3, item 02). The organisation's
    * last active masterkey keeps the role (`last_masterkey`, before
-   * `own_account_forbidden`). Every grant the account holds is withdrawn in
-   * the same transaction, each audited.
+   * `own_account_forbidden`). Only a change to or from an organisation-wide
+   * role is made here (phase3 design D1): made a masterkey or an auditor, the
+   * account's company roles and central reporter grant are withdrawn in the
+   * same transaction, each audited; no longer one, it starts with no company.
+   * A company role is changed per company (`replaceSubsidiaryAccess`); asking
+   * this route for one while the account holds access rows answers
+   * `access_role_mismatch`.
    */
   async setRole(actor: RequestUser, rawProfileId: string, role: UserRole): Promise<void> {
     const organisationId = assertActorMay(actor, 'users.set_role');
@@ -164,23 +176,30 @@ export class AccessAdminService {
       const target = await findMember(tx, organisationId, profileId);
       if (role !== 'masterkey') await assertKeepsAMasterkey(tx, organisationId, target);
       if (profileId === actor.id) throw new OwnAccountError('role');
+      const held = await tx.userSubsidiaryAccess.count({ where: { userId: profileId, organisationId } });
+      // A company role is changed per company (phase3 design D1): the account's
+      // role is changed only to or from an organisation-wide one. An account
+      // with no access row takes a company role and starts with no company.
+      if (held > 0 && !can(role, 'scope.organisation')) throw new AccessRoleMismatchError();
       if (target.role === role) return;
+      // One statement, so the audit names exactly the grants it removed — a
+      // subsidiary deleted (or a grant added by the seed) between a read and
+      // a delete would otherwise be audited without being removed, or the
+      // reverse (`security-rls` round 2).
+      const grants = await tx.$queryRaw<{ subsidiaryId: string; kind: string; role: string; categories: string[] }[]>`
+        DELETE FROM user_subsidiary_access
+        WHERE user_id = ${profileId}::uuid AND organisation_id = ${organisationId}::uuid
+        RETURNING subsidiary_id::text AS "subsidiaryId", kind, role::text AS role, categories`;
+      // The rows are withdrawn before the profile becomes organisation-wide
+      // (TA030 refuses the profile while it still holds one).
       await tx.profile.update({ where: { id: profileId }, data: { role } });
       await this.audit.record(
         admin,
         { action: 'update', entity: 'profile', entityId: profileId, diff: { before: { role: target.role }, after: { role } } },
         tx,
       );
-      // One statement, so the audit names exactly the grants it removed — a
-      // subsidiary deleted (or a grant added by the seed) between a read and
-      // a delete would otherwise be audited without being removed, or the
-      // reverse (`security-rls` round 2).
-      const grants = await tx.$queryRaw<{ subsidiaryId: string; kind: string; categories: string[] }[]>`
-        DELETE FROM user_subsidiary_access
-        WHERE user_id = ${profileId}::uuid AND organisation_id = ${organisationId}::uuid
-        RETURNING subsidiary_id::text AS "subsidiaryId", kind, categories`;
-      grants.sort((x, y) => x.subsidiaryId.localeCompare(y.subsidiaryId));
-      for (const { subsidiaryId, kind, categories } of grants) {
+      grants.sort((x, y) => x.subsidiaryId.localeCompare(y.subsidiaryId) || x.kind.localeCompare(y.kind));
+      for (const { subsidiaryId, kind, role: heldRole, categories } of grants) {
         await this.audit.record(
           admin,
           {
@@ -190,8 +209,8 @@ export class AccessAdminService {
             // A central reporter grant's row names its kind and the categories
             // it held, as every withdrawal of one does (design D6).
             diff: kind === 'central_reporter'
-              ? { subsidiaryId, reason: `role changed from ${target.role} to ${role}`, kind, categories: sortedCategories(categories) }
-              : { subsidiaryId, reason: `role changed from ${target.role} to ${role}` },
+              ? { subsidiaryId, reason: `role changed from ${target.role} to ${role}`, kind, role: heldRole, categories: sortedCategories(categories) }
+              : { subsidiaryId, reason: `role changed from ${target.role} to ${role}`, role: heldRole },
           },
           tx,
         );
@@ -200,12 +219,16 @@ export class AccessAdminService {
   }
 
   /**
-   * Sets a granted account's access to exactly `access` WITHIN the actor's
-   * scope (an access screen's whole selection): a masterkey a super_admin's
-   * companies, a super_admin a standard user's company and categories inside
-   * its own grants. Grants outside the actor's scope are neither read back
-   * nor touched. Each grant added, withdrawn or re-categorised is audited on
-   * its own; nothing changed writes nothing.
+   * Sets a person's company roles to exactly `access` WITHIN the actor's scope
+   * (an access screen's whole selection; phase3 design D1): each row a company
+   * with the role held there and, for a standard user's, its categories. A
+   * masterkey adds, withdraws and changes any company role; a super_admin, in
+   * its selected company, a standard user's role only, and never touches a
+   * super_admin's row there. Rows outside the actor's scope, and a central
+   * reporter grant's rows, are neither read back nor touched, so the person's
+   * roles in other companies stay as they are. Each row added, withdrawn or
+   * changed is audited on its own with the role (and categories) before and
+   * after; nothing changed writes nothing.
    */
   async replaceSubsidiaryAccess(actor: RequestUser, rawProfileId: string, access: UserAccessGrantDTO[]): Promise<void> {
     const organisationId = assertActorMay(actor, 'users.set_access');
@@ -213,81 +236,81 @@ export class AccessAdminService {
     await mapAccessRefusals(this.prisma.$transaction(async (tx) => {
       const admin = await lockAndReadActor(tx, actor, organisationId, 'users.set_access');
       const target = await findMember(tx, organisationId, profileId);
-      assertMaySetAccessOf(admin, target.role, access.length > 0);
-      if (!can(target.role, 'scope.granted')) return; // an organisation-wide role, nothing asked: nothing held
-      const wanted = normaliseAccess(access, target.role);
-      await assertSubsidiaries(tx, organisationId, wanted.map((g) => g.subsidiaryId), admin.scope);
+      if (can(target.role, 'scope.organisation')) {
+        // A scoped actor never learns which accounts are organisation-wide.
+        if (admin.scope !== null) throw new ResourceNotFoundError('user_not_found');
+        if (access.length > 0) throw new AccessRoleMismatchError();
+        return;
+      }
       const heldAll = await tx.userSubsidiaryAccess.findMany({
-        where: { userId: profileId, organisationId },
-        select: { subsidiaryId: true, categories: true, kind: true },
+        where: { userId: profileId, organisationId, kind: 'assigned' },
+        select: { subsidiaryId: true, categories: true, role: true },
       });
       const inScope = (id: string) => admin.scope === null || admin.scope.has(id);
+      const held = heldAll.filter((g) => inScope(g.subsidiaryId));
+      const heldById = new Map(held.map((g) => [g.subsidiaryId, { role: g.role as CompanyRole, categories: sortedCategories(g.categories) }]));
+      // A row naming no role keeps the role held there; a new company takes,
+      // from a masterkey, the account's company role (an earlier client's
+      // body names none, and a super_admin moved to a new company stays one),
+      // and from a super_admin, a standard user's.
+      const fallback: CompanyRole = admin.scope === null && isCompanyRole(target.role) ? target.role : 'standard_user';
+      const wanted = normaliseAccess(access, (id) => heldById.get(id)?.role, fallback);
       // A scoped actor asking nothing of an account it does not administer
-      // (grants, none inside its companies) learns nothing about it either:
-      // answered as an unknown account, as its users list hides it (owner's
-      // review, P1). Withdrawing its own last visible grant is a different
-      // request — that grant is in scope — and is allowed. A central reporter
-      // row inside its companies is one it sees (task 3.1), so an empty save
-      // of such an account is answered, and changes nothing.
-      if (admin.scope !== null && wanted.length === 0 && heldAll.length > 0 && !heldAll.some((g) => inScope(g.subsidiaryId))) {
-        throw new ResourceNotFoundError('user_not_found');
+      // (no row inside its companies) learns nothing about it either: answered
+      // as an unknown account, as its users list hides it. A central reporter
+      // row inside its companies is one it sees, so an empty save of such an
+      // account is answered, and changes nothing (access-roles: "Saving the
+      // same access again").
+      if (admin.scope !== null && wanted.length === 0 && held.length === 0) {
+        const seen = await tx.userSubsidiaryAccess.count({
+          where: { userId: profileId, organisationId, subsidiaryId: { in: [...admin.scope] } },
+        });
+        if (seen === 0) throw new ResourceNotFoundError('user_not_found');
       }
-      // This request writes `assigned` rows only (design D6): a central
-      // reporter grant's rows are neither counted, removed, widened nor
-      // re-labelled here — only the masterkey's grant request changes them.
-      const assignedAll = heldAll.filter((g) => g.kind !== 'central_reporter');
-      const grantRows = heldAll.filter((g) => g.kind === 'central_reporter');
-      const held = assignedAll.filter((g) => inScope(g.subsidiaryId));
-      const wantedById = new Map(wanted.map((g) => [g.subsidiaryId, g.categories]));
-      const heldById = new Map(held.map((g) => [g.subsidiaryId, sortedCategories(g.categories)]));
-      const removed = held.map((g) => g.subsidiaryId).filter((id) => !wantedById.has(id)).sort();
+      await assertSubsidiaries(tx, organisationId, wanted.map((g) => g.subsidiaryId), admin.scope);
+      const wantedById = new Map(wanted.map((g) => [g.subsidiaryId, g]));
+      if (admin.scope !== null) {
+        // A super_admin sets standard users' roles only, and leaves a
+        // super_admin's row in its company exactly as it is.
+        const assignable = isUserRole(admin.role) ? ACCESS_ASSIGNABLE_ROLES[admin.role] : [];
+        for (const g of wanted) {
+          const before = heldById.get(g.subsidiaryId);
+          if (before && before.role === 'super_admin' && g.role === 'super_admin' && g.categories.length === 0) continue;
+          if (!(assignable as readonly string[]).includes(g.role)) throw new ForbiddenException(`A ${admin.role} may not set a ${g.role}'s role.`);
+        }
+        for (const h of held) {
+          if (h.role === 'super_admin' && wantedById.get(h.subsidiaryId)?.role !== 'super_admin') {
+            throw new ForbiddenException(`A ${admin.role} may not change a super_admin's role.`);
+          }
+        }
+      }
+      const removed = held.filter((g) => !wantedById.has(g.subsidiaryId)).sort((x, y) => x.subsidiaryId.localeCompare(y.subsidiaryId));
       const added = wanted.filter((g) => !heldById.has(g.subsidiaryId));
-      const recategorised = can(target.role, 'scope.categories')
-        ? wanted.filter((g) => heldById.has(g.subsidiaryId) && !sameList(heldById.get(g.subsidiaryId)!, g.categories))
-        : [];
-      // One company per standard user (ruling R6), counted over ALL their
-      // assigned companies — those the actor cannot see included, a central
-      // reporter grant's not. Only an ADDED company is refused: an account
-      // carried over with several is edited down, not up.
-      const assignedAfter = assignedAll.length - removed.length + added.length;
-      if (grantRows.length > 0) {
-        // B2: a grant holder keeps exactly one main company outside the grant.
-        // Naming a grant company beside the main company is an added second
-        // company, as for anyone; any other way of losing the one main
-        // company — withdrawn, or moved into the grant — is this refusal.
-        const grantIds = new Set(grantRows.map((g) => g.subsidiaryId));
-        const namesGrantCompany = added.some((g) => grantIds.has(g.subsidiaryId));
-        if (namesGrantCompany && assignedAfter > 1) throw new StandardUserSingleCompanyError();
-        if (namesGrantCompany || assignedAfter !== 1) throw new CentralReporterNeedsMainEntityError();
-      }
-      if (can(target.role, 'scope.categories') && added.length > 0 && assignedAfter > 1) {
-        throw new StandardUserSingleCompanyError();
-      }
-      // Single entry (§4.2): nothing this change opens to the account may be
-      // open to the other party at the same company.
-      if (can(target.role, 'scope.categories') && (added.length > 0 || recategorised.length > 0)) {
-        await assertSingleEntry(tx, organisationId, profileId, target.role, wanted.map((g) => ({ ...g, kind: 'assigned' as const })), admin.scope);
-      }
+      const changed = wanted.filter((g) => {
+        const before = heldById.get(g.subsidiaryId);
+        return before !== undefined && (before.role !== g.role || !sameList(before.categories, g.categories));
+      });
       if (removed.length) {
         await tx.userSubsidiaryAccess.deleteMany({
-          where: { userId: profileId, organisationId, subsidiaryId: { in: removed } },
+          where: { userId: profileId, organisationId, kind: 'assigned', subsidiaryId: { in: removed.map((g) => g.subsidiaryId) } },
         });
       }
-      for (const subsidiaryId of removed) {
+      for (const g of removed) {
         await this.audit.record(
           admin,
-          { action: 'delete', entity: 'subsidiary_access', entityId: profileId, diff: { subsidiaryId } },
+          { action: 'delete', entity: 'subsidiary_access', entityId: profileId, diff: { subsidiaryId: g.subsidiaryId, role: g.role } },
           tx,
         );
       }
       await createGrants(tx, profileId, organisationId, added);
       for (const grant of added) {
-        await this.audit.record(admin, grantCreatedRow(profileId, grant, target.role), tx);
+        await this.audit.record(admin, grantCreatedRow(profileId, grant), tx);
       }
-      for (const { subsidiaryId, categories } of recategorised) {
+      for (const g of changed) {
+        const before = heldById.get(g.subsidiaryId)!;
         await tx.userSubsidiaryAccess.update({
-          where: { userId_subsidiaryId: { userId: profileId, subsidiaryId } },
-          data: { categories },
+          where: { userId_subsidiaryId_kind: { userId: profileId, subsidiaryId: g.subsidiaryId, kind: 'assigned' } },
+          data: { role: g.role, categories: g.categories },
         });
         await this.audit.record(
           admin,
@@ -295,26 +318,26 @@ export class AccessAdminService {
             action: 'update',
             entity: 'subsidiary_access',
             entityId: profileId,
-            diff: { subsidiaryId, before: { categories: heldById.get(subsidiaryId) }, after: { categories } },
+            diff: { subsidiaryId: g.subsidiaryId, before: rowState(before), after: rowState(g) },
           },
           tx,
         );
       }
+      if (removed.length || added.length || changed.length) await syncDerivedRole(tx, this.audit, admin, profileId, organisationId);
     }));
   }
 
   /**
-   * A standard user's central reporter grant (INC-2.6 §1, §4.1, §6; design
-   * D6), the whole of it: one category list over the companies named, beside
-   * the account's one main company. A masterkey's power only
-   * (`central_reporter.grant`). Each named company becomes a grant company —
-   * an assigned one converted in place (C7: a carried-over account's), a
-   * standing grant company re-categorised, any other created; each standing
-   * grant company not named is withdrawn; no company withdraws the grant.
-   * Exactly one assigned company must be left (B2), and nothing may open a
-   * category to both parties (§4.2). One audit row per company changed, with
-   * the kind and the categories before and after; nothing changed writes
-   * nothing.
+   * A person's central reporter grant (INC-2.6 §1, §4.1, §6; phase3 design D8),
+   * the whole of it: the role it names, one category list and the companies.
+   * A masterkey's power only (`central_reporter.grant`). The person may hold
+   * any company roles or none; a masterkey or an auditor holds no grant
+   * (`access_role_mismatch`). Each named company holds one grant row, beside
+   * any company role the person holds there; each grant row not named is
+   * withdrawn; no company withdraws the grant. A category a grant names closes
+   * for the company's own standard users at read time (design D7), so nothing
+   * is refused for it here. One audit row per company changed, with the role
+   * and categories before and after; nothing changed writes nothing.
    */
   async setCentralReporterGrant(actor: RequestUser, rawProfileId: string, input: CentralReporterGrantInput): Promise<void> {
     const organisationId = assertActorMay(actor, 'central_reporter.grant');
@@ -323,46 +346,39 @@ export class AccessAdminService {
     await mapAccessRefusals(this.prisma.$transaction(async (tx) => {
       const admin = await lockAndReadActor(tx, actor, organisationId, 'central_reporter.grant');
       const target = await findMember(tx, organisationId, profileId);
-      if (target.role !== 'standard_user') throw new AccessRoleMismatchError();
+      if (can(target.role, 'scope.organisation')) throw new AccessRoleMismatchError();
       // The masterkey's own organisation, companies that hold records only.
       await assertSubsidiaries(tx, organisationId, grant.subsidiaryIds, null);
       const heldRows = await tx.userSubsidiaryAccess.findMany({
-        where: { userId: profileId, organisationId },
-        select: { subsidiaryId: true, categories: true, kind: true },
+        where: { userId: profileId, organisationId, kind: 'central_reporter' },
+        select: { subsidiaryId: true, categories: true, role: true },
       });
-      const held = new Map(heldRows.map((g) => [g.subsidiaryId, { kind: kindOf(g.kind), categories: sortedCategories(g.categories) }]));
+      const held = new Map(heldRows.map((g) => [g.subsidiaryId, { role: g.role as CompanyRole, categories: sortedCategories(g.categories) }]));
       const named = new Set(grant.subsidiaryIds);
-      const assignedLeft = heldRows.filter((g) => kindOf(g.kind) === 'assigned' && !named.has(g.subsidiaryId));
-      if (grant.subsidiaryIds.length > 0 && assignedLeft.length !== 1) throw new CentralReporterNeedsMainEntityError();
-
-      const proposed = [
-        ...assignedLeft.map((g) => ({ subsidiaryId: g.subsidiaryId, categories: sortedCategories(g.categories), kind: 'assigned' as const })),
-        ...grant.subsidiaryIds.map((subsidiaryId) => ({ subsidiaryId, categories: grant.categories, kind: 'central_reporter' as const })),
-      ];
-      await assertSingleEntry(tx, organisationId, profileId, target.role, proposed, null);
 
       const changes: { subsidiaryId: string; before: GrantRowState | null; after: GrantRowState | null }[] = [];
       for (const subsidiaryId of grant.subsidiaryIds) {
         const before = held.get(subsidiaryId) ?? null;
-        const after: GrantRowState = { kind: 'central_reporter', categories: grant.categories };
-        if (before && before.kind === after.kind && sameList(before.categories, after.categories)) continue;
+        const after: GrantRowState = { role: grant.role, categories: grant.categories };
+        if (before && before.role === after.role && sameList(before.categories, after.categories)) continue;
         changes.push({ subsidiaryId, before, after });
       }
       for (const [subsidiaryId, before] of held) {
-        if (before.kind === 'central_reporter' && !named.has(subsidiaryId)) changes.push({ subsidiaryId, before, after: null });
+        if (!named.has(subsidiaryId)) changes.push({ subsidiaryId, before, after: null });
       }
+      if (changes.length === 0) return;
       changes.sort((x, y) => x.subsidiaryId.localeCompare(y.subsidiaryId));
-      // Withdrawals first, then conversions and re-categorisations, then new
-      // rows: the order in which no step needs a row another step removes.
       const withdrawn = changes.filter((c) => c.after === null).map((c) => c.subsidiaryId);
       if (withdrawn.length) {
-        await tx.userSubsidiaryAccess.deleteMany({ where: { userId: profileId, organisationId, subsidiaryId: { in: withdrawn } } });
+        await tx.userSubsidiaryAccess.deleteMany({
+          where: { userId: profileId, organisationId, kind: 'central_reporter', subsidiaryId: { in: withdrawn } },
+        });
       }
       for (const c of changes) {
         if (c.after === null || c.before === null) continue;
         await tx.userSubsidiaryAccess.update({
-          where: { userId_subsidiaryId: { userId: profileId, subsidiaryId: c.subsidiaryId } },
-          data: { kind: c.after.kind, categories: c.after.categories },
+          where: { userId_subsidiaryId_kind: { userId: profileId, subsidiaryId: c.subsidiaryId, kind: 'central_reporter' } },
+          data: { role: c.after.role, categories: c.after.categories },
         });
       }
       const created = changes.filter((c) => c.before === null && c.after !== null);
@@ -370,7 +386,7 @@ export class AccessAdminService {
         try {
           await tx.userSubsidiaryAccess.createMany({
             data: created.map((c) => ({
-              userId: profileId, subsidiaryId: c.subsidiaryId, organisationId, kind: 'central_reporter', categories: grant.categories,
+              userId: profileId, subsidiaryId: c.subsidiaryId, organisationId, kind: 'central_reporter', role: grant.role, categories: grant.categories,
             })),
           });
         } catch (err) {
@@ -383,6 +399,7 @@ export class AccessAdminService {
       for (const c of changes) {
         await this.audit.record(admin, grantChangeRow(profileId, c.subsidiaryId, c.before, c.after), tx);
       }
+      await syncDerivedRole(tx, this.audit, admin, profileId, organisationId);
     }));
   }
 
@@ -410,33 +427,45 @@ export class AccessAdminService {
   async grantChildCompanyCreator(tx: Prisma.TransactionClient, actor: RequestUser, subsidiaryId: string): Promise<void> {
     const organisationId = assertActorMay(actor, 'company.create_child');
     if (!can(actor.role, 'scope.granted')) return; // a masterkey reads the whole organisation already
-    const grant: AccessGrant = { subsidiaryId, categories: [] };
+    // The creator holds the new company as a super_admin, the role it created
+    // it with (only a super_admin's membership holds `company.create_child`).
+    const grant: AccessGrant = { subsidiaryId, role: 'super_admin', categories: [] };
     await createGrants(tx, actor.id, organisationId, [grant]);
-    await this.audit.record(actor, grantCreatedRow(actor.id, grant, actor.role), tx);
+    await this.audit.record(actor, grantCreatedRow(actor.id, grant), tx);
   }
 
   /**
    * LP4-01: creates an invited account — its profile (the Auth user's id
-   * chosen here, so the database is written before Auth, K4), its grants and
-   * its invitation — in one audited transaction. Delivery (the Auth user, the
-   * link, the email) follows outside it and is retried from the invitation's
-   * state. The audit names the role, language and grants, never the address
-   * or the name: the trail has no correction path (D20).
+   * chosen here, so the database is written before Auth, K4), its company
+   * roles and its invitation — in one audited transaction. Delivery (the Auth
+   * user, the link, the email) follows outside it and is retried from the
+   * invitation's state. The audit names the role, language and companies,
+   * never the address or the name: the trail has no correction path (D20).
+   *
+   * phase3 (design D5): an address that already has an account in the
+   * inviter's organisation gets the role added to that account — no account,
+   * no invitation; the caller tells the person (`membership_added`). The same
+   * role in a named company is `membership_exists`; another role there, or an
+   * organisation-wide role, is `membership_role_conflict` naming it, replaced
+   * only on a masterkey's confirmation (`replaceRole`) under the last-masterkey
+   * rule. An address with an account in another organisation is refused as
+   * before (`email_unavailable`, an `invite_refused` row, the hourly bound).
    */
-  async inviteMember(actor: RequestUser, input: InviteMember): Promise<{ profileId: string }> {
+  async inviteMember(actor: RequestUser, input: InviteMember): Promise<InviteOutcome> {
     const organisationId = assertActorMay(actor, 'users.invite');
     if (!isUserRole(input.role)) throw new BadRequestException('Unknown role');
     if (!isLocale(input.language)) throw new BadRequestException('Unsupported language');
     assertMayInvite(actor.role, input.role);
     const email = normaliseEmail(input.email);
-    const access = normaliseAccess(input.access, input.role);
-    // One company per standard user (ruling R6): an invitation names at most one.
-    if (can(input.role, 'scope.categories') && access.length > 1) throw new StandardUserSingleCompanyError();
+    if (can(input.role, 'scope.organisation') && (input.access ?? []).length > 0) throw new AccessRoleMismatchError();
+    const companyRole = isCompanyRole(input.role) ? input.role : null;
+    // Every named company takes the invited role (a row's own role is ignored).
+    const access = companyRole ? normaliseAccess((input.access ?? []).map((g) => ({ ...g, role: companyRole })), () => undefined, companyRole) : [];
     const subsidiaryIds = access.map((g) => g.subsidiaryId);
     const profileId = randomUUID();
-    let outcome: 'created' | 'refused';
+    let outcome: InviteOutcome | 'refused';
     try {
-      outcome = await this.prisma.$transaction(async (tx) => {
+      outcome = await this.prisma.$transaction(async (tx): Promise<InviteOutcome | 'refused'> => {
         const admin = await lockAndReadActor(tx, actor, organisationId, 'users.invite');
         // Re-checked on the role read under the lock.
         assertMayInvite(admin.role, input.role);
@@ -447,16 +476,16 @@ export class AccessAdminService {
         // Past its bound, the organisation learns nothing more about any
         // address, new or taken: refused before the lookup (`account-access`).
         await assertInviteRefusalBound(tx, organisationId);
-        // D17: one organisation per account — an address with a profile anywhere
-        // is unavailable. Exact equality on the stored spelling (CHECK
-        // `profiles_email_normalised`), never a pattern; the unique index
-        // catches the race between tenants. The refusal is audited and
-        // committed — never the address — and only then answered.
-        const taken = await tx.profile.findUnique({ where: { email }, select: { id: true } });
-        if (taken) {
+        // Exact equality on the stored spelling (CHECK `profiles_email_normalised`),
+        // never a pattern; the unique index catches the race between tenants.
+        const taken = await tx.profile.findUnique({ where: { email }, select: { id: true, organisationId: true } });
+        if (taken && taken.organisationId !== organisationId) {
+          // D17: one organisation per account. The refusal is audited and
+          // committed — never the address — and only then answered.
           await this.recordInviteRefusal(tx, admin);
           return 'refused' as const;
         }
+        if (taken) return this.addMembership(tx, admin, organisationId, taken.id, input, companyRole, access);
         await tx.profile.create({
           data: {
             id: profileId,
@@ -467,11 +496,6 @@ export class AccessAdminService {
             organisationId,
           },
         });
-        // Single entry (§4.2): the invited user's categories may not be open
-        // to a central reporter at the same company.
-        if (can(input.role, 'scope.categories')) {
-          await assertSingleEntry(tx, organisationId, profileId, input.role, access.map((g) => ({ ...g, kind: 'assigned' as const })), admin.scope);
-        }
         await createGrants(tx, profileId, organisationId, access);
         await tx.invitation.create({ data: { profileId, language: input.language, invitedBy: admin.id } });
         await this.audit.record(
@@ -485,13 +509,11 @@ export class AccessAdminService {
           tx,
         );
         for (const grant of access) {
-          await this.audit.record(admin, grantCreatedRow(profileId, grant, input.role), tx);
+          await this.audit.record(admin, grantCreatedRow(profileId, grant), tx);
         }
-        return 'created' as const;
+        return { kind: 'invited' as const, profileId };
       });
     } catch (err) {
-      // A grant raced by another access write: the database's single-entry
-      // refusal answered as the API's own.
       const raced = accessTriggerRefusal(err);
       if (raced) throw raced;
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
@@ -510,7 +532,131 @@ export class AccessAdminService {
       throw err;
     }
     if (outcome === 'refused') throw new EmailUnavailableError();
-    return { profileId };
+    return outcome;
+  }
+
+  /**
+   * The registered-address branch of an invitation (design D5), under the
+   * caller's lock: `profileId` is a member of `organisationId`. Writes only
+   * what changes; an identical role writes nothing (`membership_exists`).
+   */
+  private async addMembership(
+    tx: Prisma.TransactionClient,
+    admin: AdminActor,
+    organisationId: string,
+    profileId: string,
+    input: InviteMember,
+    companyRole: CompanyRole | null,
+    access: AccessGrant[],
+  ): Promise<InviteOutcome> {
+    const target = await findMember(tx, organisationId, profileId);
+    const mayReplace = can(admin.role, 'users.set_role');
+    const confirm = (heldRole: string) => {
+      if (!input.replaceRole || !mayReplace) throw new MembershipRoleConflictError(heldRole);
+    };
+    // An organisation-wide role asked for: the account's role is replaced
+    // whole, as a role change is (its company rows withdrawn).
+    if (companyRole === null) {
+      if (target.role === input.role) throw new MembershipExistsError(input.role);
+      confirm(target.role);
+      if (profileId === admin.id) throw new OwnAccountError('role');
+      await assertKeepsAMasterkey(tx, organisationId, target);
+      await this.withdrawAllAccess(tx, admin, organisationId, target, input.role);
+      return { kind: 'membership_added', profileId, subsidiaryIds: [], noticeIds: [] };
+    }
+    // A company role is added to an account with company roles; an account
+    // with an organisation-wide role gives that up only on confirmation.
+    if (can(target.role, 'scope.organisation')) {
+      confirm(target.role);
+      if (profileId === admin.id) throw new OwnAccountError('role');
+      await assertKeepsAMasterkey(tx, organisationId, target);
+      await this.withdrawAllAccess(tx, admin, organisationId, target, companyRole);
+    }
+    const held = await tx.userSubsidiaryAccess.findMany({
+      where: { userId: profileId, organisationId, kind: 'assigned', subsidiaryId: { in: access.map((g) => g.subsidiaryId) } },
+      select: { subsidiaryId: true, role: true, categories: true },
+    });
+    const heldById = new Map(held.map((g) => [g.subsidiaryId, g]));
+    const conflicting = access.filter((g) => heldById.has(g.subsidiaryId) && heldById.get(g.subsidiaryId)!.role !== g.role);
+    if (conflicting.length) confirm(heldById.get(conflicting[0]!.subsidiaryId)!.role);
+    const added = access.filter((g) => !heldById.has(g.subsidiaryId));
+    if (!can(target.role, 'scope.organisation') && added.length === 0 && conflicting.length === 0) {
+      throw new MembershipExistsError(companyRole);
+    }
+    await createGrants(tx, profileId, organisationId, added);
+    for (const grant of added) await this.audit.record(admin, grantCreatedRow(profileId, grant), tx);
+    for (const g of conflicting) {
+      const before = heldById.get(g.subsidiaryId)!;
+      await tx.userSubsidiaryAccess.update({
+        where: { userId_subsidiaryId_kind: { userId: profileId, subsidiaryId: g.subsidiaryId, kind: 'assigned' } },
+        data: { role: g.role, categories: g.categories },
+      });
+      await this.audit.record(
+        admin,
+        {
+          action: 'update',
+          entity: 'subsidiary_access',
+          entityId: profileId,
+          diff: {
+            subsidiaryId: g.subsidiaryId,
+            before: rowState({ role: before.role as CompanyRole, categories: sortedCategories(before.categories) }),
+            after: rowState(g),
+          },
+        },
+        tx,
+      );
+    }
+    await syncDerivedRole(tx, this.audit, admin, profileId, organisationId);
+    // The email owed for each company added or changed, written with the role
+    // (transactional-email: the database first); the send follows the commit.
+    const subsidiaryIds = [...added, ...conflicting].map((g) => g.subsidiaryId).sort();
+    const noticeIds: string[] = [];
+    for (const subsidiaryId of subsidiaryIds) {
+      const notice = await tx.membershipNotice.create({
+        data: { organisationId, profileId, subsidiaryIds: [subsidiaryId], role: companyRole },
+        select: { id: true },
+      });
+      noticeIds.push(notice.id);
+    }
+    return { kind: 'membership_added', profileId, subsidiaryIds, noticeIds };
+  }
+
+  /**
+   * Replaces an account's role whole: every access row withdrawn (each
+   * audited), then the profile's role set (TA030 refuses an organisation-wide
+   * role while a row is held), audited with the role before and after.
+   */
+  private async withdrawAllAccess(
+    tx: Prisma.TransactionClient,
+    admin: RequestUser,
+    organisationId: string,
+    target: { id: string; role: string },
+    role: UserRole,
+  ): Promise<void> {
+    const rows = await tx.$queryRaw<{ subsidiaryId: string; kind: string; role: string; categories: string[] }[]>`
+      DELETE FROM user_subsidiary_access
+      WHERE user_id = ${target.id}::uuid AND organisation_id = ${organisationId}::uuid
+      RETURNING subsidiary_id::text AS "subsidiaryId", kind, role::text AS role, categories`;
+    rows.sort((x, y) => x.subsidiaryId.localeCompare(y.subsidiaryId) || x.kind.localeCompare(y.kind));
+    for (const row of rows) {
+      await this.audit.record(
+        admin,
+        {
+          action: 'delete',
+          entity: 'subsidiary_access',
+          entityId: target.id,
+          diff: { subsidiaryId: row.subsidiaryId, kind: row.kind, role: row.role, reason: `role changed from ${target.role} to ${role}` },
+        },
+        tx,
+      );
+    }
+    if (target.role === role) return;
+    await tx.profile.update({ where: { id: target.id }, data: { role } });
+    await this.audit.record(
+      admin,
+      { action: 'update', entity: 'profile', entityId: target.id, diff: { before: { role: target.role }, after: { role } } },
+      tx,
+    );
   }
 
   /**
@@ -797,9 +943,11 @@ async function assertSubsidiaries(
   if (found.some((node) => !holdsRecords(node))) throw subsidiaryNotAssignable();
 }
 
-/** A grant as the service handles it: canonical id, sorted unique categories. */
+/** A company role as the service handles it: canonical id, the role, a
+ *  standard user's sorted unique categories (none for a super_admin). */
 interface AccessGrant {
   subsidiaryId: string;
+  role: CompanyRole;
   categories: Category[];
 }
 
@@ -811,39 +959,47 @@ function sameList(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
+/** A company row's role and categories, as an audit row states them. */
+function rowState(g: { role: CompanyRole; categories: readonly Category[] }) {
+  return g.role === 'standard_user' ? { role: g.role, categories: [...g.categories] } : { role: g.role };
+}
+
 /**
- * The request's grants for an account of `role`: each company once, each
- * category one of `CATEGORIES` (400 otherwise), stored sorted and unique.
- * Categories belong to a standard user's grant only, and grants to the two
- * granted roles only (`access_role_mismatch`).
+ * The request's company roles: each company once, each role a company role,
+ * each category one of `CATEGORIES` (400 otherwise), stored sorted and unique.
+ * A row naming no role keeps the role held there (`heldRole`), else
+ * `fallback`. Categories belong to a standard user's row only
+ * (`access_role_mismatch`).
  */
-function normaliseAccess(access: readonly UserAccessGrantDTO[] | undefined, role: string): AccessGrant[] {
+function normaliseAccess(
+  access: readonly UserAccessGrantDTO[] | undefined,
+  heldRole: (subsidiaryId: string) => CompanyRole | undefined,
+  fallback: CompanyRole = 'standard_user',
+): AccessGrant[] {
   const list = access ?? [];
-  if (!list.length) return [];
-  if (!can(role, 'scope.granted')) throw new AccessRoleMismatchError();
   const seen = new Set<string>();
   const out: AccessGrant[] = [];
   for (const grant of list) {
     const subsidiaryId = canonicalId(grant.subsidiaryId);
     if (seen.has(subsidiaryId)) throw new BadRequestException('Each company may appear once');
     seen.add(subsidiaryId);
+    const role = grant.role ?? heldRole(subsidiaryId) ?? fallback;
+    if (!isCompanyRole(role)) throw new AccessRoleMismatchError();
     const categories = grant.categories ?? [];
     if (categories.some((c) => !isCategory(c))) throw new BadRequestException('Unknown category');
     if (!can(role, 'scope.categories') && categories.length) throw new AccessRoleMismatchError();
-    out.push({ subsidiaryId, categories: sortedCategories(categories) });
+    out.push({ subsidiaryId, role, categories: sortedCategories(categories) });
   }
   return out.sort((x, y) => x.subsidiaryId.localeCompare(y.subsidiaryId));
 }
 
-/** The audit row of a grant added: the company, and a standard user's categories. */
-function grantCreatedRow(profileId: string, grant: AccessGrant, role: string) {
+/** The audit row of a company role added: the company, the role, and a standard user's categories. */
+function grantCreatedRow(profileId: string, grant: AccessGrant) {
   return {
     action: 'create' as const,
     entity: 'subsidiary_access' as const,
     entityId: profileId,
-    diff: can(role, 'scope.categories')
-      ? { subsidiaryId: grant.subsidiaryId, categories: grant.categories }
-      : { subsidiaryId: grant.subsidiaryId },
+    diff: { subsidiaryId: grant.subsidiaryId, ...rowState(grant) },
   };
 }
 
@@ -856,27 +1012,22 @@ async function createGrants(
   if (!grants.length) return;
   try {
     await tx.userSubsidiaryAccess.createMany({
-      data: grants.map(({ subsidiaryId, categories }) => ({ userId: profileId, subsidiaryId, organisationId, categories })),
+      data: grants.map(({ subsidiaryId, role, categories }) => ({ userId: profileId, subsidiaryId, organisationId, role, categories, kind: 'assigned' })),
     });
   } catch (err) {
     // A subsidiary deleted after the check above (its delete takes no lock here).
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003') {
       throw new ResourceNotFoundError('subsidiary_not_found');
     }
-    // Ticked associate after the check above: TA020 refused the grant; a
-    // category opened to the other party meanwhile: TA024.
+    // Ticked associate after the check above: TA020 refused the row.
     throw treeTriggerRefusal(err) ?? accessTriggerRefusal(err) ?? err;
   }
 }
 
-/** A stored kind as the service reads it: anything but a grant row is assigned. */
-function kindOf(kind: string): GrantKind {
-  return kind === 'central_reporter' ? 'central_reporter' : 'assigned';
-}
 
-/** An access row's kind and categories, before or after a grant change. */
+/** A grant row's role and categories, before or after a grant change. */
 interface GrantRowState {
-  kind: GrantKind;
+  role: CompanyRole;
   categories: Category[];
 }
 
@@ -886,19 +1037,20 @@ interface GrantRowState {
  * with no category are invalid input (§4.1: one category list per grant); no
  * company is a withdrawal, whatever the list.
  */
-function normaliseGrant(input: CentralReporterGrantInput): { subsidiaryIds: string[]; categories: Category[] } {
+function normaliseGrant(input: CentralReporterGrantInput): { subsidiaryIds: string[]; categories: Category[]; role: CompanyRole } {
+  if (!isCompanyRole(input.role)) throw new BadRequestException('A central reporter grant names the role super_admin or standard_user');
   const ids = (input.subsidiaryIds ?? []).map(canonicalId);
   if (new Set(ids).size !== ids.length) throw new BadRequestException('Each company may appear once');
   const raw = input.categories ?? [];
   if (raw.some((c) => !isCategory(c))) throw new BadRequestException('Unknown category');
   const categories = sortedCategories(raw);
   if (ids.length > 0 && categories.length === 0) throw new BadRequestException('A central reporter grant names at least one category');
-  return { subsidiaryIds: [...ids].sort(), categories: ids.length > 0 ? categories : [] };
+  return { subsidiaryIds: [...ids].sort(), categories: ids.length > 0 ? categories : [], role: input.role };
 }
 
-/** The audit row of one company of a grant changed: its kind and categories before and after, never an address or a name. */
+/** The audit row of one company of a grant changed: its kind, role and categories before and after, never an address or a name. */
 function grantChangeRow(profileId: string, subsidiaryId: string, before: GrantRowState | null, after: GrantRowState | null) {
-  const state = (s: GrantRowState) => ({ kind: s.kind, categories: s.categories });
+  const state = (s: GrantRowState) => ({ kind: 'central_reporter' as const, role: s.role, categories: s.categories });
   if (before === null && after !== null) {
     return { action: 'create' as const, entity: 'subsidiary_access' as const, entityId: profileId, diff: { subsidiaryId, ...state(after) } };
   }
@@ -913,59 +1065,8 @@ function grantChangeRow(profileId: string, subsidiaryId: string, before: GrantRo
   };
 }
 
-/**
- * Single entry, what is opened (§4.2; design D4): `proposed` is every access
- * row `profileId` would hold after the write; the other accounts' rows at
- * those companies are read in the same transaction, under the administrative
- * lock the caller holds. A conflict is refused with `single_entry_conflict`,
- * its list limited to companies `scope` reads (null: all). TA024 holds the
- * same rule for every writer and a race.
- */
-async function assertSingleEntry(
-  tx: Prisma.TransactionClient,
-  organisationId: string,
-  profileId: string,
-  holderRole: string,
-  proposed: readonly { subsidiaryId: string; categories: readonly Category[]; kind: GrantKind }[],
-  scope: ReadonlySet<string> | null,
-): Promise<void> {
-  if (holderRole !== 'standard_user' || proposed.length === 0) return;
-  const companies = [...new Set(proposed.map((r) => r.subsidiaryId))];
-  const others = await tx.userSubsidiaryAccess.findMany({
-    where: { organisationId, subsidiaryId: { in: companies }, userId: { not: profileId } },
-    select: { userId: true, subsidiaryId: true, kind: true, categories: true, profile: { select: { role: true } } },
-  });
-  const standing: SingleEntryAccessRow[] = others.map((r) => ({
-    userId: r.userId,
-    subsidiaryId: r.subsidiaryId,
-    kind: kindOf(r.kind),
-    categories: sortedCategories(r.categories),
-    holderRole: r.profile.role,
-  }));
-  const conflicts = singleEntryConflicts(
-    standing,
-    proposed.map((r) => ({ userId: profileId, subsidiaryId: r.subsidiaryId, kind: r.kind, categories: r.categories, holderRole })),
-  );
-  if (conflicts.length === 0) return;
-  throw new SingleEntryConflictError(conflicts[0]!.side, conflictsVisibleTo(conflicts, scope));
-}
-
-/**
- * The conflicts a refusal lists: only companies its reader may read (null: the
- * whole organisation), as identifiers, never an account (design D4). The
- * companies a request names are inside its reader's scope already; this holds
- * the rule should that ever change.
- */
-export function conflictsVisibleTo(
-  conflicts: readonly { subsidiaryId: string; categories: readonly Category[] }[],
-  scope: ReadonlySet<string> | null,
-): { subsidiaryId: string; categories: Category[] }[] {
-  return conflicts
-    .filter((c) => scope === null || scope.has(c.subsidiaryId))
-    .map((c) => ({ subsidiaryId: c.subsidiaryId, categories: [...c.categories] }));
-}
-
-/** A write's database refusals answered as the API's own: TA024's single entry. */
+/** A write's database refusals answered as the API's own: TA030's access row
+ *  of an organisation-wide role. */
 async function mapAccessRefusals<T>(write: Promise<T>): Promise<T> {
   try {
     return await write;
@@ -1039,27 +1140,6 @@ const ACTIVE_MASTERKEY_PROFILE: Prisma.ProfileWhereInput = {
   OR: [{ invitation: null }, { invitation: { status: InvitationStatus.accepted } }],
 };
 
-/**
- * Whose access the actor sets: a masterkey a super_admin's and a standard
- * user's (Phase 3, item 02), a super_admin a standard user's. An organisation-wide target answers
- * `access_role_mismatch` when access is asked for it, and nothing otherwise.
- */
-function assertMaySetAccessOf(admin: AdminActor, targetRole: string, asksForAccess: boolean): void {
-  const assignable = isUserRole(admin.role) ? ACCESS_ASSIGNABLE_ROLES[admin.role] : [];
-  // A scoped actor administers only the roles it assigns: any other account
-  // answers as one it cannot see, as its users list and summary do — never
-  // revealing which accounts are organisation-wide.
-  if (admin.scope !== null && !(assignable as readonly string[]).includes(targetRole)) {
-    throw new ResourceNotFoundError('user_not_found');
-  }
-  if (!can(targetRole, 'scope.granted')) {
-    if (asksForAccess) throw new AccessRoleMismatchError();
-    return;
-  }
-  if (!(assignable as readonly string[]).includes(targetRole)) {
-    throw new ForbiddenException(`A ${admin.role} may not set a ${targetRole}'s access.`);
-  }
-}
 
 /**
  * The organisation's administrative lock, held until the transaction ends.
@@ -1130,21 +1210,89 @@ export async function lockAndReadActor(
       organisationId: true,
       disabledAt: true,
       organisation: { select: { offboardedAt: true } },
-      subsidiaryAccess: { where: { organisationId }, select: { subsidiaryId: true } },
+      subsidiaryAccess: { where: { organisationId }, select: { subsidiaryId: true, kind: true, role: true } },
     },
   });
   // Disabled — or the organisation offboarded — since the guard admitted the
   // request (D19, K6): the same answer the guard gives, so the session ends
   // rather than acting once more.
   if (current?.disabledAt || current?.organisation?.offboardedAt) throw new AccountDisabledError();
-  if (!current || current.organisationId !== organisationId || !can(current.role, capability)) {
+  if (!current || current.organisationId !== organisationId) {
     throw new ForbiddenException(REFUSAL[capability] ?? 'Your role may not manage accounts.');
   }
-  // A scoped actor's companies as they stand now, not as authenticated.
-  const scope = can(current.role, 'scope.granted')
-    ? new Set((current.subsidiaryAccess ?? []).map((g) => g.subsidiaryId))
-    : null;
-  return { ...actor, role: current.role, scope };
+  const { role, scope } = actingRole(current, actor.membership);
+  if (!role || !can(role, capability)) {
+    throw new ForbiddenException(REFUSAL[capability] ?? 'Your role may not manage accounts.');
+  }
+  return { ...actor, role, scope };
+}
+
+/**
+ * The role and companies an actor acts with now (phase3 design D3), from its
+ * rows as they stand: the organisation-wide role over the whole organisation;
+ * the role of its row in the selected company, there only; under the central
+ * reporter membership a standard user's, in the grant's companies. A role
+ * withdrawn since the request was admitted acts with none. An actor built
+ * without a membership (only a test's hand-built user) acts with the
+ * account's role over all its company rows.
+ */
+function actingRole(
+  current: { role: UserRole; subsidiaryAccess: { subsidiaryId: string; kind: string; role: string }[] },
+  membership: RequestUser['membership'],
+): { role: UserRole | null; scope: ReadonlySet<string> | null } {
+  if (can(current.role, 'scope.organisation')) return { role: current.role, scope: null };
+  const rows = current.subsidiaryAccess;
+  if (membership === undefined) {
+    return { role: current.role, scope: new Set(rows.filter((r) => r.kind !== 'central_reporter').map((r) => r.subsidiaryId)) };
+  }
+  if (membership === null) return { role: current.role, scope: new Set() };
+  if (membership.kind === 'company') {
+    const row = rows.find((r) => r.kind !== 'central_reporter' && r.subsidiaryId === membership.subsidiaryId);
+    return row && isCompanyRole(row.role) ? { role: row.role, scope: new Set([row.subsidiaryId]) } : { role: null, scope: new Set() };
+  }
+  if (membership.kind === 'central_reporter') {
+    const grant = rows.filter((r) => r.kind === 'central_reporter');
+    return grant.length ? { role: 'standard_user', scope: new Set(grant.map((r) => r.subsidiaryId)) } : { role: null, scope: new Set() };
+  }
+  return { role: null, scope: new Set() };
+}
+
+/**
+ * The account role kept on the profile for a person with company roles
+ * (phase3 design D1), written in the same transaction as every access write:
+ * super_admin when any company row is one, else standard_user when the person
+ * holds any company row, else the role their grant names, else unchanged (an
+ * account with no access row keeps the role it was given). No rule reads it
+ * for a company decision. An organisation-wide role is never touched here.
+ * A change is audited like any role change.
+ */
+export async function syncDerivedRole(
+  tx: Prisma.TransactionClient,
+  audit: AuditService,
+  admin: RequestUser,
+  profileId: string,
+  organisationId: string,
+): Promise<void> {
+  const profile = await tx.profile.findFirst({ where: { id: profileId, organisationId }, select: { role: true } });
+  if (!profile || can(profile.role, 'scope.organisation')) return;
+  const rows = await tx.userSubsidiaryAccess.findMany({ where: { userId: profileId, organisationId }, select: { kind: true, role: true } });
+  const derived = derivedAccountRole(rows);
+  if (derived === null || derived === profile.role) return;
+  await tx.profile.update({ where: { id: profileId }, data: { role: derived } });
+  await audit.record(
+    admin,
+    { action: 'update', entity: 'profile', entityId: profileId, diff: { before: { role: profile.role }, after: { role: derived }, reason: 'derived_from_company_roles' } },
+    tx,
+  );
+}
+
+/** The derived account role of a person's access rows, or null for none. */
+export function derivedAccountRole(rows: readonly { kind: string; role: string }[]): CompanyRole | null {
+  const company = rows.filter((r) => r.kind !== 'central_reporter');
+  if (company.some((r) => r.role === 'super_admin')) return 'super_admin';
+  if (company.length > 0) return 'standard_user';
+  const grant = rows.find((r) => r.kind === 'central_reporter');
+  return grant && isCompanyRole(grant.role) ? grant.role : null;
 }
 
 /** A profile of `organisationId`; any other id — another tenant's included — is 404. */

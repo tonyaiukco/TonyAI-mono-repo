@@ -1,3 +1,4 @@
+import { MembershipNoticeService } from './membership-notice.service';
 import { Module } from '@nestjs/common';
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
@@ -25,6 +26,7 @@ import { RuntimeLimitsModule } from '../common/runtime-limits.module';
   imports: [AuthModule, AuditModule, MailModule, RuntimeLimitsModule],
   controllers: [UsersController, InvitationsController, PasswordResetController, RegistrationController],
   providers: [
+    MembershipNoticeService,
     AuthAdminService,
     AuthSyncService,
     InvitationDeliveryService,

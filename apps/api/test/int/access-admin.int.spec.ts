@@ -209,7 +209,7 @@ describe("replaceSubsidiaryAccess — a super_admin sets a standard user's compa
     // A standard user carried over with two companies (written as the owner:
     // the product grants one, ruling R6), C outside the super_admin's scope.
     await owner.userSubsidiaryAccess.create({
-      data: { userId: A.users.standardUser.id, subsidiaryId: secondSubsidiaryA, organisationId: A.organisationId, categories: ['Water'] },
+      data: { userId: A.users.standardUser.id, subsidiaryId: secondSubsidiaryA, organisationId: A.organisationId, categories: ['Water'], role: UserRole.standard_user },
     });
     const c = { subsidiaryId: secondSubsidiaryA, organisationId: A.organisationId, categories: ['Water'] };
 
@@ -237,25 +237,31 @@ describe("replaceSubsidiaryAccess — a super_admin sets a standard user's compa
     expect(await grantsOf(A.users.standardUser.id)).toEqual([c]);
   });
 
-  it('a standard user granted only another company is refused the super_admin\'s company (409 standard_user_single_company)', async () => {
+  it("a standard user of another company is added to the super_admin's company as a second role, one audit row (phase3 design D1)", async () => {
     await owner.userSubsidiaryAccess.deleteMany({ where: { userId: A.users.standardUser.id } });
     await owner.userSubsidiaryAccess.create({
-      data: { userId: A.users.standardUser.id, subsidiaryId: secondSubsidiaryA, organisationId: A.organisationId, categories: ['Water'] },
+      data: { userId: A.users.standardUser.id, subsidiaryId: secondSubsidiaryA, organisationId: A.organisationId, categories: ['Water'], role: UserRole.standard_user },
     });
-    const refused = await failure(
-      service(a).replaceSubsidiaryAccess(A.users.superAdmin, A.users.standardUser.id, [grant(A.subsidiaryId, ['Electricity'])]),
-    );
-    expect(refused).toMatchObject({ status: 409, response: { code: 'standard_user_single_company' } });
-    expect(await companiesOf(A.users.standardUser.id)).toEqual([secondSubsidiaryA]);
-    expect(await auditOf(A.users.standardUser.id)).toEqual([]);
+    await service(a).replaceSubsidiaryAccess(A.users.superAdmin, A.users.standardUser.id, [grant(A.subsidiaryId, ['Electricity'])]);
+    expect((await companiesOf(A.users.standardUser.id)).sort()).toEqual([A.subsidiaryId, secondSubsidiaryA].sort());
+    const rows = await auditOf(A.users.standardUser.id);
+    expect(rows.map((r) => [r.action, r.diff])).toEqual([
+      ['create', { subsidiaryId: A.subsidiaryId, role: 'standard_user', categories: ['Electricity'] }],
+    ]);
   });
 
-  it.each(['masterkey', 'auditor', 'superAdmin'] as const)(
-    'an account whose role it does not assign (%s) answers 404 user_not_found, with or without access asked',
+  it("a super_admin may not withdraw another super_admin's role in its company (403), and nothing is written", async () => {
+    const target = await addMember(owner, A, UserRole.super_admin, { grants: [A.subsidiaryId] });
+    const refused = await failure(service(a).replaceSubsidiaryAccess(A.users.superAdmin, target.id, []));
+    expect(refused).toBeInstanceOf(ForbiddenException);
+    expect(await companiesOf(target.id)).toEqual([A.subsidiaryId]);
+    expect(await auditOf(target.id)).toEqual([]);
+  });
+
+  it.each(['masterkey', 'auditor'] as const)(
+    'an account with an organisation-wide role (%s) answers 404 user_not_found, with or without access asked',
     async (role) => {
-      const target = role === 'superAdmin'
-        ? await addMember(owner, A, UserRole.super_admin, { grants: [A.subsidiaryId] })
-        : A.users[role];
+      const target = A.users[role];
       const before = await grantsOf(target.id);
       for (const access of [[grant(A.subsidiaryId)], []]) {
         const refused = await failure(service(a).replaceSubsidiaryAccess(A.users.superAdmin, target.id, access));
@@ -313,7 +319,6 @@ describe('inviteMember — whom each role invites, with which companies', () => 
 
   it.each([
     ['a company outside its grants', () => [grant(secondSubsidiaryA, ['Fuel'])], 404, 'subsidiary_not_found'],
-    ['two companies for a standard user', () => [grant(A.subsidiaryId, ['Fuel']), grant(secondSubsidiaryA, ['Fuel'])], 409, 'standard_user_single_company'],
   ] as const)('a super_admin naming %s is refused — no account is created', async (_label, access, status, code) => {
     const input = invitee(UserRole.standard_user, access() as never[]);
     const refused = await failure(service(a).inviteMember(A.users.superAdmin, input));
@@ -359,7 +364,7 @@ describe('the composite foreign key refuses a cross-organisation grant, categori
     ["B's user, A's company, A's organisation", () => ({ userId: B.users.standardUser.id, subsidiaryId: A.subsidiaryId, organisationId: A.organisationId })],
   ])('%s, with categories: refused by the database, even to the owner', async (_label, row) => {
     for (const writer of [owner, a]) {
-      const refused = await failure(writer.userSubsidiaryAccess.create({ data: { ...row(), categories: ['Electricity', 'Fuel'] } }));
+      const refused = await failure(writer.userSubsidiaryAccess.create({ data: { ...row(), categories: ['Electricity', 'Fuel'], role: UserRole.standard_user } }));
       expect(refused, writer === owner ? 'owner' : 'runtime').toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
       expect((refused as Prisma.PrismaClientKnownRequestError).code).toBe('P2003');
     }
@@ -428,16 +433,23 @@ describe('setRole', () => {
     });
   });
 
-  // INC-2.6: ANY role change withdraws every grant — between the two granted
-  // roles too, since they read a grant differently (task 6.7).
+  // phase3 (design D1): an account role changes only to or from an
+  // organisation-wide role; made one, its company rows are withdrawn.
+  it("a company role is not changed through the account's role while the account holds rows: access_role_mismatch, nothing written", async () => {
+    const before = await companiesOf(A.users.standardUser.id);
+    const refused = await failure(service(a).setRole(A.users.masterkey, A.users.standardUser.id, UserRole.super_admin));
+    expect(refused).toMatchObject({ status: 409, response: { code: 'access_role_mismatch' } });
+    expect(await companiesOf(A.users.standardUser.id)).toEqual(before);
+    expect(await roleOf(A.users.standardUser.id)).toBe('standard_user');
+  });
+
   it.each([
     ['super_admin → auditor', 'superAdmin', UserRole.auditor],
-    ['super_admin → standard_user', 'superAdmin', UserRole.standard_user],
-    ['standard_user → super_admin', 'standardUser', UserRole.super_admin],
-  ] as const)('%s withdraws every grant, each audited with its reason; moved back, it starts with none', async (_label, who, role) => {
+    ['standard_user → auditor', 'standardUser', UserRole.auditor],
+  ] as const)('%s withdraws every row, each audited with its reason; moved back, it starts with none', async (_label, who, role) => {
     const target = A.users[who];
     await owner.userSubsidiaryAccess.create({
-      data: { userId: target.id, subsidiaryId: secondSubsidiaryA, organisationId: A.organisationId },
+      data: { userId: target.id, subsidiaryId: secondSubsidiaryA, organisationId: A.organisationId, role: who === 'superAdmin' ? UserRole.super_admin : UserRole.standard_user },
     });
     expect(await grantsOf(target.id)).toHaveLength(2);
 
@@ -473,7 +485,7 @@ describe('setRole', () => {
 
   it('a masterkey makes a super_admin a masterkey (Phase 3, item 02): the grants withdrawn, every change audited', async () => {
     const target = await addMember(owner, A, UserRole.super_admin);
-    await owner.userSubsidiaryAccess.create({ data: { userId: target.id, subsidiaryId: A.subsidiaryId, organisationId: A.organisationId } });
+    await owner.userSubsidiaryAccess.create({ data: { userId: target.id, subsidiaryId: A.subsidiaryId, organisationId: A.organisationId, role: UserRole.super_admin } });
     await service(a).setRole(A.users.masterkey, target.id, UserRole.masterkey);
     expect(await roleOf(target.id)).toBe('masterkey');
     expect(await grantsOf(target.id)).toEqual([]);

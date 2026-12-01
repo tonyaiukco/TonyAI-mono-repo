@@ -41,8 +41,20 @@ import {
   selectAllCompanies,
   toggleCategory,
   toggleCompany,
-  usersErrorKey,
   withdrawCompany,
+  addCompanyRole,
+  companyRoleLines,
+  companyRoleOf,
+  companyRolesPayload,
+  editableRoles,
+  initialCompanyRoles,
+  inviteConflict,
+  inviteOutcome,
+  removeCompanyRole,
+  roleSummary,
+  rolesReadable,
+  setCompanyRole,
+  toggleRowCategory,
   type InviteForm,
   type Reader,
   reloadAfterAccessSave,
@@ -72,7 +84,6 @@ const reader = (role: UserRole): Reader => ({ id: 'r', role, accessibleSubsidiar
 
 const en = copyFor('users', 'en').t;
 const tr = copyFor('users', 'tr').t;
-const singleCompanyRefusal = () => new ApiError('one company', 409, 'standard_user_single_company');
 const form = (over: Partial<InviteForm>): InviteForm => ({
   email: ' new@b.test ', fullName: ' New ', role: 'super_admin', language: 'en', drafts: {}, ...over,
 });
@@ -375,12 +386,9 @@ describe('A role change to a granted role leads to the access choice', () => {
 });
 
 describe('A standard user is assigned one company', () => {
-  it('An invitation for two companies: the picker holds one, and a refusal is worded on screen', () => {
+  it('An invitation for two companies: the picker holds one', () => {
     const draft = chooseCompany(chooseCompany([], 'a'), 'b');
     expect(invitePayload(form({ role: 'standard_user', drafts: { standard_user: draft } })).access).toEqual([grant('b')]);
-    expect(usersErrorKey(singleCompanyRefusal())).toBe('errors.standardUserSingleCompany');
-    expect(en('errors.standardUserSingleCompany')).toContain('one subsidiary');
-    expect(tr('errors.standardUserSingleCompany')).toContain('bir bağlı şirkette');
   });
 
   it('A second company for an assigned user: choosing B replaces A, never adds to it', () => {
@@ -402,13 +410,9 @@ describe('A standard user is assigned one company', () => {
     expect(edited[1].categories).toEqual([...CATEGORIES]);
   });
 
-  it('A carried-over account gets no third company: the held list adds none, and the refusal is worded', () => {
+  it('A carried-over account gets no third company: the held list adds none', () => {
     const initial = [grant('a'), grant('c')];
     expect(restoreCompany(initial, initial, 'b')).toEqual(initial);
-    expect(usersErrorKey(singleCompanyRefusal())).toBe('errors.standardUserSingleCompany');
-    // Any other refusal is the shared toast's, a 403 included.
-    expect(usersErrorKey(new ApiError('no', 403, 'forbidden'))).toBeNull();
-    expect(usersErrorKey(new Error('x'))).toBeNull();
   });
 });
 
@@ -552,5 +556,169 @@ describe('the company page lists the accounts that hold access to it (Phase 3, i
     ];
     expect(companyAccounts(users, 'a', 'tr').map((u) => u.id)).toEqual(['a', 'b']);
     expect(companyAccounts(users, 'c', 'tr')).toEqual([]);
+  });
+});
+
+// --- phase3 task 4.4: roles by company, the invitation's answers, the editor ---------
+
+describe('the users list states each person\'s roles by company (spec company-memberships)', () => {
+  const names = new Map([['a', 'Alpha'], ['b', 'Beta'], ['c', 'Gamma']]);
+  const mixed = member({
+    role: 'super_admin',
+    access: [{ ...grant('b', ['Water']), role: 'standard_user' }, { ...grant('a'), role: 'super_admin' }],
+  });
+
+  it('one row per person: A as super_admin, B as standard user with its categories', () => {
+    expect(companyRoleLines(mixed, names, 'en-GB')).toEqual({
+      shown: [
+        { subsidiaryId: 'a', name: 'Alpha', role: 'super_admin', categories: [] },
+        { subsidiaryId: 'b', name: 'Beta', role: 'standard_user', categories: ['Water'] },
+      ],
+      overflow: 0,
+    });
+    expect(roleSummary(mixed)).toEqual(['super_admin', 'standard_user']);
+  });
+
+  it("a super_admin reader is answered its own company's row alone, and sees only that", () => {
+    const seen = member({ role: 'super_admin', access: [{ ...grant('b', ['Water']), role: 'standard_user' }] });
+    expect(companyRoleLines(seen, names, 'en-GB').shown.map((l) => [l.name, l.role])).toEqual([['Beta', 'standard_user']]);
+    expect(roleSummary(seen)).toEqual(['standard_user']);
+  });
+
+  it('an organisation-wide role, and an account whose rows tell no role, show the account role', () => {
+    expect(roleSummary(member({ role: 'auditor' }))).toEqual(['auditor']);
+    expect(roleSummary(member({ role: 'super_admin', access: [] }))).toEqual(['super_admin']);
+    expect(roleSummary(member({ role: 'super_admin', access: [{ ...grant('a'), kind: 'central_reporter' }] }))).toEqual(['super_admin']);
+  });
+
+  it('a row with no role: a standard user\'s account can only hold standard user rows; a super_admin\'s cannot be told', () => {
+    expect(companyRoleOf({}, { role: 'standard_user' })).toBe('standard_user');
+    expect(companyRoleOf({}, { role: 'super_admin' })).toBeNull();
+    expect(companyRoleOf({ role: 'super_admin' }, { role: 'standard_user' })).toBe('super_admin');
+    expect(rolesReadable(member({ role: 'super_admin', access: [grant('a')] }))).toBe(false);
+    expect(rolesReadable(member({ role: 'standard_user', access: [grant('a')] }))).toBe(true);
+    expect(rolesReadable(mixed)).toBe(true);
+  });
+
+  it('more companies than shown: the rest counted, never named', () => {
+    const many = member({ access: ['a', 'b', 'c', 'd'].map((id) => grant(id)) });
+    expect(companyRoleLines(many, names, 'en-GB')).toMatchObject({ overflow: 1 });
+    expect(companyRoleLines(many, names, 'en-GB').shown.map((l) => l.name)).toEqual(['Alpha', 'Beta', 'Gamma']);
+  });
+});
+
+describe('the access editor per company (phase3 design D1)', () => {
+  const mixed = member({
+    id: 'p', role: 'super_admin',
+    access: [{ ...grant('a'), role: 'super_admin' }, { ...grant('b', ['Water', 'Electricity']), role: 'standard_user' }, { ...grant('c', ['Fuel']), kind: 'central_reporter' }],
+  });
+
+  it('starts from the company roles, never the grant rows', () => {
+    expect(initialCompanyRoles(mixed)).toEqual([
+      { subsidiaryId: 'a', role: 'super_admin', categories: [] },
+      { subsidiaryId: 'b', role: 'standard_user', categories: ['Electricity', 'Water'] },
+    ]);
+  });
+
+  it('a masterkey sets either role in a company; categories only on a standard user\'s row', () => {
+    expect(editableRoles(masterkey, 'super_admin')).toEqual(['super_admin', 'standard_user']);
+    const draft = setCompanyRole(initialCompanyRoles(mixed), 'b', 'super_admin');
+    expect(companyRolesPayload(draft)).toEqual([
+      { subsidiaryId: 'a', role: 'super_admin', categories: [] },
+      { subsidiaryId: 'b', role: 'super_admin', categories: [] },
+    ]);
+    const back = setCompanyRole(setCompanyRole(initialCompanyRoles(mixed), 'a', 'standard_user'), 'a', 'standard_user');
+    expect(companyRolesPayload(toggleRowCategory(back, 'a', 'Fuel', true))[0]).toEqual({ subsidiaryId: 'a', role: 'standard_user', categories: ['Fuel'] });
+  });
+
+  it('changing one company leaves the others as they are', () => {
+    const draft = toggleRowCategory(initialCompanyRoles(mixed), 'b', 'Water', false);
+    expect(companyRolesPayload(draft)).toEqual([
+      { subsidiaryId: 'a', role: 'super_admin', categories: [] },
+      { subsidiaryId: 'b', role: 'standard_user', categories: ['Electricity'] },
+    ]);
+  });
+
+  it("a super_admin sets a standard user's row only; a super_admin's row is read-only and saved as it is", () => {
+    expect(editableRoles(superAdmin('a'), 'standard_user')).toEqual(['standard_user']);
+    expect(editableRoles(superAdmin('a'), 'super_admin')).toEqual([]);
+    expect(editableRoles(superAdmin('a'), null)).toEqual(['standard_user']);
+    expect(editableRoles(reader('standard_user'), null)).toEqual([]);
+    expect(companyRolesPayload(initialCompanyRoles(mixed))[0]).toEqual({ subsidiaryId: 'a', role: 'super_admin', categories: [] });
+  });
+
+  it('adds a company once, with nothing ticked, and withdraws one', () => {
+    const added = addCompanyRole(initialCompanyRoles(mixed), 'c', 'standard_user');
+    expect(added.at(-1)).toEqual({ subsidiaryId: 'c', role: 'standard_user', categories: [] });
+    expect(addCompanyRole(added, 'c', 'super_admin')).toBe(added);
+    expect(companyRolesPayload(removeCompanyRole(added, 'a')).map((g) => g.subsidiaryId)).toEqual(['b', 'c']);
+  });
+
+  it('a super_admin edits a person who holds a standard user\'s role in its company, whatever the account role', () => {
+    const seen = member({ id: 'p', role: 'super_admin', access: [{ ...grant('a', ['Water']), role: 'standard_user' }] });
+    expect(mayEditAccess(superAdmin('a'), seen)).toBe(true);
+    expect(mayEditAccess(superAdmin('a'), member({ id: 'p', role: 'super_admin', access: [{ ...grant('a'), role: 'super_admin' }] }))).toBe(false);
+  });
+
+  it('a role change offers only the organisation-wide roles to an account holding company roles', () => {
+    expect(roleChangeOptions(masterkey, mixed)).toEqual(['masterkey', 'auditor']);
+    expect(roleChangeOptions(masterkey, member({ role: 'auditor' }))).toEqual(['masterkey', 'super_admin', 'standard_user', 'auditor']);
+    // A grant's rows alone are no company role.
+    expect(roleChangeOptions(masterkey, member({ access: [{ ...grant('c'), kind: 'central_reporter' }] }))).toHaveLength(4);
+    expect(roleChangeOptions(superAdmin('a'), mixed)).toEqual([]);
+  });
+});
+
+describe("the invitation's answers for a registered address (phase3 design D5)", () => {
+  const conflict = new ApiError('x', 409, 'membership_role_conflict', { role: 'standard_user' });
+  const exists = new ApiError('x', 409, 'membership_exists', { role: 'standard_user' });
+
+  it('a masterkey is asked whether to replace the role held, in Turkish and English', () => {
+    const found = inviteConflict(masterkey, conflict, 'super_admin');
+    expect(found).toEqual({ kind: 'confirmReplace', held: 'standard_user', wanted: 'super_admin' });
+    const role = (t: typeof en, r: UserRole) => t(`roles.${r}`);
+    expect(tr('inviteConflict.confirmReplace', { role: role(tr, 'standard_user'), newRole: role(tr, 'super_admin') })).toBe(
+      'Bu kişinin bu şirkette Standart Kullanıcı rolü var. Süper Yönetici olarak değiştirilsin mi?',
+    );
+    expect(en('inviteConflict.confirmReplace', { role: role(en, 'standard_user'), newRole: role(en, 'super_admin') })).toBe(
+      'This person holds the role Standard User in this company. Change it to Super Admin?',
+    );
+  });
+
+  it('an organisation-wide role held is a conflict too, named', () => {
+    expect(inviteConflict(masterkey, new ApiError('x', 409, 'membership_role_conflict', { role: 'auditor' }), 'standard_user'))
+      .toEqual({ kind: 'confirmReplace', held: 'auditor', wanted: 'standard_user' });
+  });
+
+  it('a super_admin is not offered the replacement: it is told a masterkey changes it', () => {
+    expect(inviteConflict(superAdmin('a'), new ApiError('x', 409, 'membership_role_conflict', { role: 'super_admin' }), 'standard_user'))
+      .toEqual({ kind: 'heldMasterkeyChanges', held: 'super_admin' });
+    expect(en('inviteConflict.heldMasterkeyChanges', { role: 'Super Admin' })).toBe(
+      'This person already holds the role Super Admin in this company. Only a Masterkey changes it.',
+    );
+  });
+
+  it('the same role: "already" — nothing to confirm', () => {
+    expect(inviteConflict(masterkey, exists, 'standard_user')).toEqual({ kind: 'exists', role: 'standard_user' });
+    expect(tr('inviteConflict.exists', { role: tr('roles.standard_user') })).toBe('Bu kişi bu şirkette zaten Standart Kullanıcı.');
+  });
+
+  it('any other error is not a conflict', () => {
+    expect(inviteConflict(masterkey, new ApiError('x', 409, 'email_unavailable'), 'standard_user')).toBeNull();
+    expect(inviteConflict(masterkey, new ApiError('x', 409, 'membership_role_conflict', { role: 'consultant' }), 'standard_user')).toBeNull();
+    expect(inviteConflict(masterkey, new Error('x'), 'standard_user')).toBeNull();
+  });
+
+  it('a registered address answered: a role added, not an invitation', () => {
+    const sentAt = Date.parse('2026-12-01T10:00:00.000Z');
+    const fresh = member({ id: 'n', createdAt: '2026-12-01T10:00:01.000Z', invitation: invitation() });
+    expect(inviteOutcome(fresh, new Set(), sentAt)).toBe('invited');
+    expect(inviteOutcome(fresh, new Set(['n']), sentAt)).toBe('added');
+    expect(inviteOutcome({ ...fresh, invitation: null }, new Set(), sentAt)).toBe('added');
+    expect(inviteOutcome({ ...fresh, invitation: invitation({ status: 'accepted' }) }, new Set(), sentAt)).toBe('added');
+    expect(inviteOutcome({ ...fresh, createdAt: '2026-11-01T10:00:00.000Z' }, new Set(), sentAt)).toBe('added');
+    expect(en('added', { email: 'p@x.test', role: 'Standard User' })).toBe(
+      'p@x.test was added as Standard User. No invitation was sent: they sign in with their existing account.',
+    );
   });
 });

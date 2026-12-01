@@ -1,8 +1,12 @@
 import enSubsidiaries from '../apps/web/messages/en/subsidiaries.json';
 import { test, expect } from '@playwright/test';
 import {
+  CENTRAL_REPORTER_MEMBERSHIP,
+  DEFAULT_MEMBERSHIP,
+  landAfterSignIn,
   login,
   subsidiaryRows,
+  switchUser,
   bearer,
   getAccessToken,
   ADMIN_EMAIL,
@@ -62,8 +66,8 @@ test.describe('Milestone-1 slice', () => {
       // React has taken the form over: its props sit on the DOM node once hydrated.
       await page.waitForFunction(() => Object.keys(document.querySelector('form') ?? {}).some((key) => key.startsWith('__reactProps')));
       await page.locator('button[type=submit]').click();
-      await page.waitForURL((url) => url.pathname === '/');
-      await expect(page.getByTestId('dashboard-title')).toBeVisible();
+      // A masterkey holds a tile per company, so it meets the company picker first (phase3 design D4).
+      await landAfterSignIn(page, DEFAULT_MEMBERSHIP[ADMIN_EMAIL]);
     });
 
     test('a click is a native submit that sends nothing in the URL', async ({ page }) => {
@@ -148,11 +152,20 @@ test.describe('Milestone-1 slice', () => {
     await expect(subsidiaryRows(page)).toHaveCount(SEED_REGISTER_COUNT);
   });
 
-  test('a standard user: tenant isolation -> only 2 subsidiaries visible', async ({ page }) => {
+  test('a standard user: tenant isolation -> only the selected membership\'s company is visible', async ({ page }) => {
+    // entry@tonyai.local holds two memberships (phase3 design D3): a standard
+    // user in TonyAI Energy and a central reporter grant for TonyAI Logistics.
+    // Each shows its own company alone, never the other or any other company.
     await login(page, ENTRY_EMAIL);
     await page.goto('/subsidiaries');
     await expect(page.getByRole('heading', { name: 'Subsidiaries' })).toBeVisible();
-    // entry@tonyai.local has explicit access to exactly 2 subsidiaries.
-    await expect(subsidiaryRows(page)).toHaveCount(2);
+    await expect(subsidiaryRows(page)).toHaveCount(1);
+    await expect(subsidiaryRows(page)).toContainText('TonyAI Energy');
+
+    await switchUser(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
+    await page.goto('/subsidiaries');
+    await expect(page.getByRole('heading', { name: 'Subsidiaries' })).toBeVisible();
+    await expect(subsidiaryRows(page)).toHaveCount(1);
+    await expect(subsidiaryRows(page)).toContainText('TonyAI Logistics');
   });
 });

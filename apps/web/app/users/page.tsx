@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
-import { AlertTriangle, MoreHorizontal, ShieldAlert, UserPlus } from "lucide-react";
+import { AlertTriangle, MoreHorizontal, Plus, ShieldAlert, UserCog, UserPlus, X } from "lucide-react";
 import { Sidebar } from "@/components/dashboard/sidebar";
 import { SignOutButton } from "@/components/dashboard/sign-out-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 
 import {
   AlertDialog,
@@ -43,9 +44,13 @@ import { api, ApiError } from "@/lib/api";
 import { isStaleCursor } from "@/lib/cursor-pages";
 import { useErrorToast } from "@/lib/i18n/hooks";
 import { formatNumber } from "@/lib/i18n/number";
-import { useAuthStore } from "@/lib/store";
+import { rememberedContextFor, useAuthStore, useReportingContextStore } from "@/lib/store";
 import {
+  CATEGORIES,
+  DEFAULT_REPORTING_YEAR,
   LOCALE_FORMAT_TAGS,
+  can,
+  type CompanyRole,
   type Locale,
   type SubsidiaryDTO,
   type UserRole,
@@ -53,25 +58,33 @@ import {
 } from "@/lib/types";
 import {
   grantRowsOf,
-  accessPayload,
   accessSummary,
+  addCompanyRole,
   appendPage,
   assignableCompanies,
-  initialDraft,
+  companyRoleLines,
+  companyRolesPayload,
+  editableRoles,
+  initialCompanyRoles,
   invitableRoles,
   invitationNote,
-  pickerKind,
+  removeCompanyRole,
   replaceUser,
   roleChangeFollowUp,
   roleChangeOptions,
+  roleSummary,
+  rolesReadable,
   initialRoleChoice,
   rowActions,
-  type AccessDraft,
+  setCompanyRole,
+  toggleRowCategory,
+  type CompanyRolesDraft,
+  type Reader,
   reloadAfterAccessSave,
 } from "@/lib/users-view";
 import { cn } from "@/lib/utils";
 import { CentralReporterDialog } from "@/components/users/central-reporter-dialog";
-import { AccessPicker, InviteDialog, useUsersErrorToast } from "@/components/users/invite-dialog";
+import { InviteDialog, WarningLine, useUsersErrorToast } from "@/components/users/invite-dialog";
 import { useSignOut } from "@/lib/use-sign-out";
 
 const STATUS_STYLES: Record<UserSummaryDTO["status"], string> = {
@@ -108,7 +121,11 @@ export default function UsersPage() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [roleTarget, setRoleTarget] = useState<UserSummaryDTO | null>(null);
   const [accessTarget, setAccessTarget] = useState<UserSummaryDTO | null>(null);
+  // The central reporter assignment: open, and the row it was opened from (null: the header's button).
+  const [grantOpen, setGrantOpen] = useState(false);
   const [grantTarget, setGrantTarget] = useState<UserSummaryDTO | null>(null);
+  const remembered = useReportingContextStore((s) => s.remembered);
+  const grantYear = rememberedContextFor(remembered, user?.id)?.year ?? DEFAULT_REPORTING_YEAR;
   const [disableTarget, setDisableTarget] = useState<UserSummaryDTO | null>(null);
 
   const formatDate = useMemo(
@@ -116,11 +133,13 @@ export default function UsersPage() {
     [locale],
   );
   const subsidiaryNames = useMemo(() => new Map(subsidiaries.map((s) => [s.id, s.legalName])), [subsidiaries]);
-  const usersErrorToast = useUsersErrorToast(subsidiaryNames);
+  const usersErrorToast = useUsersErrorToast();
   const tCategory = useTranslations("categories");
   const categoryList = useMemo(() => new Intl.ListFormat(locale, { style: "short", type: "conjunction" }), [locale]);
   const assignable = useMemo(() => assignableCompanies(user, subsidiaries), [user, subsidiaries]);
   const inviteRoles = invitableRoles(user);
+  const knownIds = useMemo(() => new Set(users.map((u) => u.id)), [users]);
+  const mayAssignReporter = can(user?.role, "central_reporter.grant");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -209,6 +228,21 @@ export default function UsersPage() {
               </p>
             </div>
             <div className="flex gap-2">
+              {!forbidden && mayAssignReporter && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setGrantTarget(null);
+                    setGrantOpen(true);
+                  }}
+                  className="gap-2"
+                  disabled={loading}
+                  data-testid="assign-central-reporter"
+                >
+                  <UserCog className="h-4 w-4" />
+                  {t("assignCentralReporter")}
+                </Button>
+              )}
               {!forbidden && inviteRoles.length > 0 && (
                 <Button onClick={() => setInviteOpen(true)} className="gap-2" disabled={loading}>
                   <UserPlus className="h-4 w-4" />
@@ -263,6 +297,7 @@ export default function UsersPage() {
                       users.map((member) => {
                         const note = invitationNote(member);
                         const access = accessSummary(member, subsidiaryNames, LOCALE_FORMAT_TAGS[locale]);
+                        const lines = companyRoleLines(member, subsidiaryNames, LOCALE_FORMAT_TAGS[locale]);
                         const actions = rowActions(user, member);
                         const self = member.id === user?.id;
                         return (
@@ -274,7 +309,7 @@ export default function UsersPage() {
                               </div>
                               <div className="text-xs text-muted-foreground">{member.email}</div>
                             </TableCell>
-                            <TableCell>{t(`roles.${member.role}`)}</TableCell>
+                            <TableCell data-testid="user-roles">{roleSummary(member).map((r) => t(`roles.${r}`)).join(", ")}</TableCell>
                             <TableCell>
                               <Badge variant="outline" className={STATUS_STYLES[member.status]}>
                                 {t(`status.${member.status}`)}
@@ -300,17 +335,27 @@ export default function UsersPage() {
                             </TableCell>
                             <TableCell className="text-sm">
                               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                                {access.key === "named" && access.all.length + access.overflow > 0 ? (
-                                  <span
-                                    className="flex min-w-0 max-w-xs items-baseline gap-1"
-                                    title={access.all.join(", ") || undefined}
-                                  >
-                                    <span className="truncate text-foreground" data-testid="user-access-names">
+                                {access.key === "named" && lines.shown.length + lines.overflow > 0 ? (
+                                  <span className="flex min-w-0 max-w-sm flex-col gap-0.5" title={access.all.join(", ") || undefined}>
+                                    <span className="sr-only" data-testid="user-access-names">
                                       {access.names.join(", ")}
                                     </span>
-                                    {access.overflow > 0 && (
-                                      <span className="shrink-0 text-muted-foreground">
-                                        {t("accessMore", { count: formatNumber(access.overflow, locale) })}
+                                    {lines.shown.map((line) => (
+                                      <span key={line.subsidiaryId} className="flex min-w-0 items-baseline gap-1.5" data-testid="user-company-role">
+                                        <span className="truncate text-foreground">{line.name}</span>
+                                        <span className="shrink-0 text-xs text-muted-foreground">
+                                          {line.role ? t(`roles.${line.role}`) : t("roleUnknown")}
+                                        </span>
+                                        {line.categories.length > 0 && (
+                                          <span className="truncate text-xs text-muted-foreground">
+                                            · {categoryList.format(line.categories.map((c) => tCategory(c)))}
+                                          </span>
+                                        )}
+                                      </span>
+                                    ))}
+                                    {lines.overflow > 0 && (
+                                      <span className="text-xs text-muted-foreground">
+                                        {t("accessMore", { count: formatNumber(lines.overflow, locale) })}
                                       </span>
                                     )}
                                   </span>
@@ -379,7 +424,10 @@ export default function UsersPage() {
                                     )}
                                     {actions.centralReporter && (
                                       <DropdownMenuItem
-                                        onSelect={() => setGrantTarget(member)}
+                                        onSelect={() => {
+                                          setGrantTarget(member);
+                                          setGrantOpen(true);
+                                        }}
                                         aria-label={t("actions.centralReporterFor", { name: member.fullName })}
                                       >
                                         {t("actions.centralReporter")}
@@ -441,18 +489,24 @@ export default function UsersPage() {
       <InviteDialog
         open={inviteOpen}
         onOpenChange={setInviteOpen}
+        reader={user}
         roles={inviteRoles}
         assignable={assignable}
         names={subsidiaryNames}
         defaultLanguage={locale}
-        onInvited={(created) => {
-          setUsers((list) => [created, ...list.filter((u) => u.id !== created.id)]);
-          afterDelivery(created, "invited");
+        knownIds={knownIds}
+        onInvited={(created, outcome, role) => {
+          setUsers((list) =>
+            knownIds.has(created.id) ? replaceUser(list, created) : [created, ...list.filter((u) => u.id !== created.id)],
+          );
+          // A registered address got the role added: no invitation went out (phase3 design D5).
+          if (outcome === "added") toast.success(t("added", { email: created.email, role: t(`roles.${role}`) }));
+          else afterDelivery(created, "invited");
         }}
       />
       <RoleDialog
         target={roleTarget}
-        options={roleChangeOptions(user)}
+        options={roleChangeOptions(user, roleTarget)}
         onClose={() => setRoleTarget(null)}
         onSave={(target, role) =>
           act(target, () => api.setUserRole(target.id, { role }), (updated) => {
@@ -466,11 +520,12 @@ export default function UsersPage() {
       />
       <AccessDialog
         target={accessTarget}
+        reader={user}
         assignable={assignable}
         names={subsidiaryNames}
         onClose={() => setAccessTarget(null)}
         onSave={(target, draft) =>
-          act(target, () => api.replaceUserAccess(target.id, { access: accessPayload(target.role, draft) }), (updated) => {
+          act(target, () => api.replaceUserAccess(target.id, { access: companyRolesPayload(draft) }), (updated) => {
             setAccessTarget(null);
             toast.success(t("accessSaved"));
             // The last grant this super_admin could see is gone: the API, not
@@ -479,16 +534,22 @@ export default function UsersPage() {
           })
         }
       />
-      <CentralReporterDialog
-        target={grantTarget}
-        companies={subsidiaries}
-        names={subsidiaryNames}
-        onClose={() => setGrantTarget(null)}
-        onSaved={(updated) => {
-          setUsers((list) => replaceUser(list, updated));
-          setGrantTarget(null);
-        }}
-      />
+      {mayAssignReporter && (
+        <CentralReporterDialog
+          open={grantOpen}
+          onOpenChange={(open) => {
+            setGrantOpen(open);
+            if (!open) setGrantTarget(null);
+          }}
+          person={grantTarget}
+          companies={subsidiaries}
+          names={subsidiaryNames}
+          year={grantYear}
+          onSaved={(updated) =>
+            setUsers((list) => (list.some((u) => u.id === updated.id) ? replaceUser(list, updated) : [updated, ...list]))
+          }
+        />
+      )}
       <AlertDialog open={disableTarget !== null} onOpenChange={(open) => !open && setDisableTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -572,48 +633,150 @@ function RoleDialog({
   );
 }
 
+/**
+ * The access editor (phase3 design D1): one row per company the person holds
+ * a role in, as the reader sees them — a masterkey sets the role in each
+ * (Super Admin or Standard User), a super_admin a standard user's categories
+ * in its own company; a row the reader may not change is shown read-only and
+ * saved as it is. A central reporter grant's rows are never part of it.
+ */
 function AccessDialog({
   target,
+  reader,
   assignable,
   names,
   onClose,
   onSave,
 }: {
   target: UserSummaryDTO | null;
+  reader: Reader | null;
   assignable: SubsidiaryDTO[];
   names: ReadonlyMap<string, string>;
   onClose: () => void;
-  onSave: (target: UserSummaryDTO, draft: AccessDraft) => Promise<void>;
+  onSave: (target: UserSummaryDTO, draft: CompanyRolesDraft) => Promise<void>;
 }) {
   const t = useTranslations("users");
   const tCategory = useTranslations("categories");
-  const initial = useMemo(() => (target ? initialDraft(target) : []), [target]);
+  const initial = useMemo(() => (target ? initialCompanyRoles(target) : []), [target]);
+  const heldRoles = useMemo(() => new Map(initial.map((g) => [g.subsidiaryId, g.role])), [initial]);
   const grantRows = useMemo(() => (target ? grantRowsOf(target) : []), [target]);
-  const [draft, setDraft] = useState<AccessDraft>([]);
+  const readable = target ? rolesReadable(target) : true;
+  const [draft, setDraft] = useState<CompanyRolesDraft>([]);
+  const [adding, setAdding] = useState("");
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     setDraft(initial);
+    setAdding("");
   }, [initial]);
 
-  const kind = target ? pickerKind(target.role) : "companies";
+  const newRoles = editableRoles(reader, null);
+  const addable = assignable.filter((s) => !draft.some((g) => g.subsidiaryId === s.id));
+  const nameOf = (id: string) => names.get(id) ?? "—";
   return (
     <Dialog open={target !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("accessDialog.title", { name: target?.fullName ?? "" })}</DialogTitle>
-          <DialogDescription>
-            {kind === "singleCompany" ? t("accessDialog.standardUserDescription") : t("accessDialog.superAdminDescription")}
-          </DialogDescription>
+          <DialogDescription>{t("accessDialog.description")}</DialogDescription>
         </DialogHeader>
-        {target && (
-          <AccessPicker
-            role={target.role}
-            initial={initial}
-            draft={draft}
-            onChange={(change) => setDraft((d) => change(d))}
-            assignable={assignable}
-            names={names}
-          />
+        {!readable ? (
+          <WarningLine testId="access-roles-unreadable">{t("accessDialog.rolesUnreadable")}</WarningLine>
+        ) : (
+          <div className="space-y-3" data-testid="company-roles-editor">
+            {draft.length === 0 && <p className="text-sm text-muted-foreground">{t("accessDialog.noCompanies")}</p>}
+            {draft.map((row) => {
+              const name = nameOf(row.subsidiaryId);
+              const roles = editableRoles(reader, heldRoles.get(row.subsidiaryId) ?? null);
+              const locked = roles.length === 0;
+              return (
+                <div key={row.subsidiaryId} className="space-y-2 rounded-md border p-3" data-testid="company-role-row">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-sm font-medium">{name}</span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {locked || roles.length < 2 ? (
+                        <span className="text-xs text-muted-foreground">{t(`roles.${row.role}`)}</span>
+                      ) : (
+                        <Select value={row.role} onValueChange={(v) => setDraft((d) => setCompanyRole(d, row.subsidiaryId, v as CompanyRole))}>
+                          <SelectTrigger className="h-8 w-[160px]" aria-label={t("accessDialog.companyRole", { name })}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {roles.map((r) => (
+                              <SelectItem key={r} value={r}>
+                                {t(`roles.${r}`)}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                      {!locked && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-destructive"
+                          aria-label={t("accessDialog.removeFor", { name })}
+                          onClick={() => setDraft((d) => removeCompanyRole(d, row.subsidiaryId))}
+                        >
+                          <X className="h-4 w-4" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  {locked && <p className="text-xs text-muted-foreground">{t("accessDialog.readOnlyRole")}</p>}
+                  {!locked && row.role === "standard_user" && (
+                    <>
+                      <div className="grid grid-cols-2 gap-x-3 gap-y-1.5" data-testid="category-picker">
+                        {CATEGORIES.map((c) => (
+                          <label key={c} className="flex items-center gap-2 text-sm">
+                            <Checkbox
+                              checked={row.categories.includes(c)}
+                              onCheckedChange={(checked) => setDraft((d) => toggleRowCategory(d, row.subsidiaryId, c, checked === true))}
+                            />
+                            {tCategory(c)}
+                          </label>
+                        ))}
+                      </div>
+                      {row.categories.length === 0 && (
+                        <WarningLine testId="category-picker-empty">{t("picker.noCategoryWarning", { name })}</WarningLine>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })}
+            {newRoles.length > 0 && addable.length > 0 && (
+              <div className="flex items-center gap-2">
+                <Select value={adding} onValueChange={setAdding}>
+                  <SelectTrigger className="h-9 flex-1" aria-label={t("accessDialog.addCompany")}>
+                    <SelectValue placeholder={t("accessDialog.addCompanyPlaceholder")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {addable.map((s) => (
+                      <SelectItem key={s.id} value={s.id}>
+                        {s.legalName}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="gap-1"
+                  disabled={!adding}
+                  onClick={() => {
+                    // A new company starts as a standard user's, with nothing ticked.
+                    const role = newRoles.includes("standard_user") ? "standard_user" : newRoles[0]!;
+                    setDraft((d) => addCompanyRole(d, adding, role));
+                    setAdding("");
+                  }}
+                >
+                  <Plus className="h-4 w-4" />
+                  {t("accessDialog.addCompany")}
+                </Button>
+              </div>
+            )}
+          </div>
         )}
         {grantRows.length > 0 && (
           <section className="space-y-2 rounded-md border bg-muted/30 p-3" data-testid="access-grant-rows">
@@ -634,7 +797,7 @@ function AccessDialog({
             {t("accessDialog.cancel")}
           </Button>
           <Button
-            disabled={saving || !target}
+            disabled={saving || !target || !readable}
             onClick={async () => {
               if (!target) return;
               setSaving(true);

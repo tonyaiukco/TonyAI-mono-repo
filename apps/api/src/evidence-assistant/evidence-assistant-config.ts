@@ -5,10 +5,11 @@
  * A hosted environment receives them only through its release (`evidence_assistant`
  * release block); unset, the defaults apply.
  *
- * - `EVIDENCE_ASSISTANT`: `on` (default) or `off`. The switch is an emergency
- *   safety only (INC-2.9 §5, §6): off, no file is read or split, the comparison
- *   answers `{ enabled: false }`, the panel is not shown, and evidence, the
- *   evidence rule and every lifecycle step work as before.
+ * - `EVIDENCE_ASSISTANT`: `on` or `off` (default). Off unless set on (phase3,
+ *   Bug Report v5 item 15 moves the evidence-reading indicators to the next
+ *   phase; hosted QA's release leaves it off): off, no file is read or split,
+ *   the comparison answers `{ enabled: false }`, the panel is not shown, and
+ *   evidence, the evidence rule and every lifecycle step work as before.
  * - `EVIDENCE_ASSISTANT_TOLERANCE_PERCENT`: a decimal from 0 to 100 with at most
  *   two decimals (default `1`): a fuel line differing from the invoice by at most
  *   this share of the invoice's litres is consistent (INC-2.9 §5, §7; C3).
@@ -31,7 +32,7 @@ export interface EvidenceAssistantConfig {
 }
 
 export const EVIDENCE_ASSISTANT_DEFAULTS: Readonly<EvidenceAssistantConfig> = Object.freeze({
-  enabled: true,
+  enabled: false,
   tolerancePercent: '1',
 });
 
@@ -49,7 +50,7 @@ export function readEvidenceAssistantConfig(env: NodeJS.ProcessEnv = process.env
     );
   }
   return {
-    enabled: switchValue !== 'off',
+    enabled: switchValue === undefined ? EVIDENCE_ASSISTANT_DEFAULTS.enabled : switchValue === 'on',
     tolerancePercent: tolerance === undefined ? EVIDENCE_ASSISTANT_DEFAULTS.tolerancePercent : tolerance,
   };
 }

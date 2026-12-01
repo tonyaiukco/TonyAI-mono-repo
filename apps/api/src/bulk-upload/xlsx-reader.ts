@@ -150,9 +150,55 @@ export interface WorksheetReadOptions {
    * without a yield. `SLICE_BYTES` when absent.
    */
   sliceBytes?: number;
+  /**
+   * The sheet to read, by its 0-based position in the tab order
+   * (`WorkbookSheet.index`); the bulk upload's file step (Phase 3 D9). Wins over
+   * `sheetName`. A position past the last sheet, or a sheet that is not a
+   * worksheet, is refused.
+   */
+  sheetIndex?: number;
+  /**
+   * With neither `sheetIndex` nor `sheetName`: read the first sheet that IS a
+   * worksheet, passing over chart sheets in front of it, instead of refusing
+   * a workbook whose first tab is a chart (the bulk upload's default sheet).
+   */
+  firstWorksheet?: boolean;
 }
 
+/** One tab of a workbook, as the file step lists them. */
+export interface WorkbookSheet {
+  /** The tab's name, as the file wrote it. */
+  name: string;
+  /** 0-based, in the tab order (hidden tabs included). */
+  index: number;
+  /** Whether it holds cells: a chart sheet (or a tab naming no worksheet part) does not. */
+  worksheet: boolean;
+}
+
+/** What a read found besides the rows: every tab, the one read, its date system. */
+export interface WorkbookRead {
+  sheets: WorkbookSheet[];
+  sheet: WorkbookSheet;
+  /** The 1904 date system (`workbookPr date1904`): a serial counts from 1904. */
+  date1904: boolean;
+}
+
+/**
+ * Excel sets no ceiling on the tabs of a workbook; a listing is returned to a
+ * screen, so one far past anything a person maintains is not a spreadsheet's.
+ */
+export const MAX_WORKBOOK_SHEETS = 1_024;
+/** Excel's own limit on a tab name is 31 characters. */
+const MAX_SHEET_NAME_LENGTH = 1_024;
+
 export const SHEET_MISSING = (name: string) => `The workbook has no sheet named "${name}".`;
+export const SHEET_POSITION_MISSING = (index: number) =>
+  `The workbook has no worksheet at position ${index + 1}. Choose one of the sheets listed.`;
+
+/** The bulk upload's chosen sheet is not a worksheet of the file (`bulk_sheet_not_found`, its 1-based position). */
+export function sheetPositionMissing(index: number): BadRequestException {
+  return new BadRequestException(errorBody('bulk_sheet_not_found', SHEET_POSITION_MISSING(index), { position: index + 1 }));
+}
 
 export async function readFirstWorksheet(
   buffer: Buffer,
@@ -161,14 +207,35 @@ export async function readFirstWorksheet(
   await readWorksheet(buffer, visitor, {});
 }
 
-/** `readFirstWorksheet`, or a sheet by name, under the options a fuel file reads with. */
+/**
+ * `readFirstWorksheet`, or a sheet by name or position, under the options a
+ * fuel file reads with. Resolves to every tab, the one read and the date system.
+ */
 export async function readWorksheet(
   buffer: Buffer,
   visitor: SheetVisitor,
   options: WorksheetReadOptions,
-): Promise<void> {
+): Promise<WorkbookRead> {
+  return guarded(() => readWorkbookFile(buffer, visitor, options));
+}
+
+/**
+ * Every tab of the workbook, in order, without reading any sheet: the package
+ * and workbook relationships and the workbook part, under one unpack budget.
+ */
+export async function listWorksheets(
+  buffer: Buffer,
+  options: Pick<WorksheetReadOptions, 'maxUnpackedBytes' | 'asyncInflate'> = {},
+): Promise<{ sheets: WorkbookSheet[]; date1904: boolean }> {
+  return guarded(async () => {
+    const workbook = await openWorkbook(buffer, options);
+    return { sheets: workbook.sheets.map(publicSheet), date1904: workbook.date1904 };
+  });
+}
+
+async function guarded<T>(work: () => Promise<T>): Promise<T> {
   try {
-    await readWorkbookFile(buffer, visitor, options);
+    return await work();
   } catch (error) {
     // Refusals pass through, this reader's and the visitor's alike. Anything
     // else — saxes on malformed XML, above all — means the file is not a
@@ -182,64 +249,141 @@ function fail(): never {
   throw unreadableWorkbook();
 }
 
-async function readWorkbookFile(
+interface ListedSheet {
+  name: string;
+  index: number;
+  /** `r:id`; null when the tab names none. */
+  id: string | null;
+  /** Its relationship in the workbook's relationships part, when it has one. */
+  relationship?: { type: string; target: string };
+}
+
+interface OpenedWorkbook {
+  read: (part: string) => Promise<Buffer>;
+  workbookPart: string;
+  sheets: ListedSheet[];
+  date1904: boolean;
+  sharedStrings?: string;
+  styles?: string;
+}
+
+const isWorksheet = (sheet: ListedSheet): boolean =>
+  sheet.relationship !== undefined && sheet.relationship.type.endsWith('/worksheet');
+
+function publicSheet(sheet: ListedSheet): WorkbookSheet {
+  return { name: sheet.name, index: sheet.index, worksheet: isWorksheet(sheet) };
+}
+
+/**
+ * The package and workbook relationships and the workbook part: every tab with
+ * its relationship, and where the shared strings and styles are. Nothing here
+ * reads a sheet.
+ */
+async function openWorkbook(
   buffer: Buffer,
-  visitor: SheetVisitor,
-  options: WorksheetReadOptions,
-): Promise<void> {
+  options: Pick<WorksheetReadOptions, 'maxUnpackedBytes' | 'asyncInflate'>,
+): Promise<OpenedWorkbook> {
   const zip = ZipArchive.open(buffer);
   const budget = new UnpackBudget(options.maxUnpackedBytes ?? XLSX_MAX_UNPACKED_BYTES);
   const read = async (part: string): Promise<Buffer> =>
     (options.asyncInflate ? await zip.readAsync(part, budget) : zip.read(part, budget)) ?? fail();
-  const found: {
-    workbook?: string;
-    sheet?: { type: string; target: string };
-    sharedStrings?: string;
-    styles?: string;
-  } = {};
+  const found: { workbook?: string; sharedStrings?: string; styles?: string } = {};
 
   await eachRelationship(read, '', ({ type, target }) => {
     if (type.endsWith('/officeDocument')) found.workbook ??= resolvePart('', target);
   });
   const workbookPart = found.workbook ?? fail();
-  const workbook = await readWorkbook(await read(workbookPart), options.sheetName);
-  if (workbook.firstSheet === undefined) {
-    throw new BadRequestException(errorBody('bulk_workbook_no_sheets', WORKBOOK_HAS_NO_SHEETS));
-  }
-  let wanted: string;
-  if (options.sheetName === undefined) {
-    wanted = workbook.firstSheet ?? fail();
-  } else {
-    if (workbook.namedSheet === undefined) throw sheetMissing(options.sheetName);
-    wanted = workbook.namedSheet ?? fail();
+  const workbook = await readWorkbook(await read(workbookPart));
+  const byId = new Map<string, ListedSheet>();
+  for (const sheet of workbook.sheets) {
+    if (sheet.id !== null && !byId.has(sheet.id)) byId.set(sheet.id, sheet);
   }
 
   await eachRelationship(read, workbookPart, ({ id, type, target }) => {
-    if (id === wanted) found.sheet ??= { type, target };
+    const sheet = byId.get(id);
+    if (sheet) sheet.relationship ??= { type, target };
     else if (type.endsWith('/sharedStrings')) found.sharedStrings ??= target;
     else if (type.endsWith('/styles')) found.styles ??= target;
   });
-  const sheet = found.sheet ?? fail();
-  // A chart sheet sits in the same list; it has no cells to import.
-  if (!sheet.type.endsWith('/worksheet')) {
-    if (options.sheetName !== undefined) throw sheetMissing(options.sheetName);
+  // Two tabs naming one relationship: the second reads as the first did before
+  // the listing existed — the relationship it names.
+  for (const sheet of workbook.sheets) {
+    if (sheet.id !== null && sheet.relationship === undefined) {
+      const first = byId.get(sheet.id);
+      if (first?.relationship) sheet.relationship = first.relationship;
+    }
+  }
+  return {
+    read,
+    workbookPart,
+    sheets: workbook.sheets,
+    date1904: workbook.date1904,
+    ...(found.sharedStrings === undefined ? {} : { sharedStrings: found.sharedStrings }),
+    ...(found.styles === undefined ? {} : { styles: found.styles }),
+  };
+}
+
+/** The tab to read: by position, by name, the first worksheet, or the first tab. */
+function chooseSheet(sheets: readonly ListedSheet[], options: WorksheetReadOptions): ListedSheet {
+  if (sheets.length === 0) {
+    throw new BadRequestException(errorBody('bulk_workbook_no_sheets', WORKBOOK_HAS_NO_SHEETS));
+  }
+  if (options.sheetIndex !== undefined) {
+    const sheet = sheets[options.sheetIndex];
+    if (sheet === undefined || !isWorksheet(sheet)) {
+      throw sheetPositionMissing(options.sheetIndex);
+    }
+    return sheet;
+  }
+  if (options.sheetName !== undefined) {
+    const wanted = options.sheetName.toLowerCase();
+    const sheet = sheets.find((s) => s.name.toLowerCase() === wanted);
+    if (sheet === undefined) throw sheetMissing(options.sheetName);
+    if (sheet.id === null || sheet.relationship === undefined) fail();
+    // A chart sheet sits in the same list; it has no cells to import.
+    if (!isWorksheet(sheet)) throw sheetMissing(options.sheetName);
+    return sheet;
+  }
+  if (options.firstWorksheet) {
+    const sheet = sheets.find(isWorksheet);
+    if (sheet === undefined) {
+      throw new BadRequestException(errorBody('bulk_workbook_first_sheet_not_worksheet', FIRST_SHEET_NOT_A_WORKSHEET));
+    }
+    return sheet;
+  }
+  const first = sheets[0]!;
+  if (first.id === null || first.relationship === undefined) fail();
+  if (!isWorksheet(first)) {
     throw new BadRequestException(errorBody('bulk_workbook_first_sheet_not_worksheet', FIRST_SHEET_NOT_A_WORKSHEET));
   }
+  return first;
+}
+
+async function readWorkbookFile(
+  buffer: Buffer,
+  visitor: SheetVisitor,
+  options: WorksheetReadOptions,
+): Promise<WorkbookRead> {
+  const workbook = await openWorkbook(buffer, options);
+  const { read, workbookPart } = workbook;
+  const chosen = chooseSheet(workbook.sheets, options);
+  const sheet = chosen.relationship ?? fail();
 
   const sharedStrings =
-    found.sharedStrings === undefined
+    workbook.sharedStrings === undefined
       ? []
-      : await readSharedStrings(await read(resolvePart(workbookPart, found.sharedStrings)));
+      : await readSharedStrings(await read(resolvePart(workbookPart, workbook.sharedStrings)));
   const dateStyles =
-    found.styles === undefined
+    workbook.styles === undefined
       ? []
-      : await readDateStyles(await read(resolvePart(workbookPart, found.styles)));
+      : await readDateStyles(await read(resolvePart(workbookPart, workbook.styles)));
   await readSheet(
     await read(resolvePart(workbookPart, sheet.target)),
     { sharedStrings, dateStyles, date1904: workbook.date1904, keepUnreadableDates: options.keepUnreadableDates === true },
     visitor,
     options.sliceBytes ?? SLICE_BYTES,
   );
+  return { sheets: workbook.sheets.map(publicSheet), sheet: publicSheet(chosen), date1904: workbook.date1904 };
 }
 
 function sheetMissing(name: string): BadRequestException {
@@ -414,21 +558,14 @@ function resolvePart(source: string, target: string): string {
 }
 
 /**
- * The relationship id of the first sheet in the workbook's own order — the tab
- * order, hidden sheets included, which is what exceljs's `worksheets[0]` was.
- * `undefined` when the workbook lists no sheets, `null` when the first one
- * names no relationship. With a name, `namedSheet` is the first sheet of that
- * name, compared without regard to case as Excel compares them.
+ * Every sheet in the workbook's own order — the tab order, hidden sheets
+ * included, so the first is what exceljs's `worksheets[0]` was — with its
+ * relationship id (`null` when it names none). A name is compared by the
+ * caller without regard to case, as Excel compares them.
  */
-async function readWorkbook(
-  part: Buffer,
-  sheetName?: string,
-): Promise<{ firstSheet?: string | null; namedSheet?: string | null; date1904: boolean }> {
+async function readWorkbook(part: Buffer): Promise<{ sheets: ListedSheet[]; date1904: boolean }> {
   const path: string[] = [];
-  const wanted = sheetName?.toLowerCase();
-  const found: { firstSheet?: string | null; namedSheet?: string | null; date1904: boolean } = {
-    date1904: false,
-  };
+  const found: { sheets: ListedSheet[]; date1904: boolean } = { sheets: [], date1904: false };
   await parseXml(part, {
     open(tag) {
       const name = spreadsheetName(tag);
@@ -438,14 +575,9 @@ async function readWorkbook(
         const value = plainAttribute(tag, 'date1904');
         found.date1904 = value === '1' || value === 'true';
       } else if (name === 'sheet' && parent === 'sheets') {
-        if (found.firstSheet === undefined) found.firstSheet = relationshipId(tag) ?? null;
-        if (
-          wanted !== undefined &&
-          found.namedSheet === undefined &&
-          plainAttribute(tag, 'name')?.toLowerCase() === wanted
-        ) {
-          found.namedSheet = relationshipId(tag) ?? null;
-        }
+        const sheetName = plainAttribute(tag, 'name') ?? '';
+        if (found.sheets.length >= MAX_WORKBOOK_SHEETS || sheetName.length > MAX_SHEET_NAME_LENGTH) fail();
+        found.sheets.push({ name: sheetName, index: found.sheets.length, id: relationshipId(tag) ?? null });
       }
     },
     close() {

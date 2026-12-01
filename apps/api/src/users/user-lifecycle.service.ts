@@ -8,6 +8,7 @@ import type { RequestUser } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthSyncService } from './auth-sync.service';
 import { InvitationDeliveryService } from './invitation-delivery.service';
+import { MembershipNoticeService } from './membership-notice.service';
 import { UsersQueryService } from './users-query.service';
 
 /**
@@ -24,15 +25,21 @@ export class UserLifecycleService {
     private readonly prisma: PrismaService,
     private readonly access: AccessAdminService,
     private readonly delivery: InvitationDeliveryService,
+    private readonly notices: MembershipNoticeService,
     private readonly authSync: AuthSyncService,
     private readonly query: UsersQueryService,
     private readonly audit: AuditService,
   ) {}
 
   async invite(actor: RequestUser, input: InviteMember): Promise<UserSummaryDTO> {
-    const { profileId } = await this.access.inviteMember(actor, input);
-    await this.delivery.deliver(this.prisma, profileId);
-    return this.query.summary(actor, profileId);
+    const outcome = await this.access.inviteMember(actor, input);
+    // A new account gets its set-password invitation; a role added to an
+    // existing account of the organisation gets no invitation (design D5).
+    if (outcome.kind === 'invited') await this.delivery.deliver(this.prisma, outcome.profileId);
+    // A role added to an existing account: one "you were added" email per
+    // company, each recorded on its notice (sent, or failed with a code).
+    else for (const noticeId of outcome.noticeIds) await this.notices.deliver(this.prisma, noticeId);
+    return this.query.summary(actor, outcome.profileId);
   }
 
   async resendInvitation(actor: RequestUser, profileId: string): Promise<UserSummaryDTO> {

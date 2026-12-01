@@ -36,6 +36,7 @@ export class UsersController {
       role: dto.role,
       language: dto.language,
       access: dto.access ?? [],
+      replaceRole: dto.replaceRole === true,
     });
   }
 
@@ -76,7 +77,7 @@ export class UsersController {
     @Param('id', CanonicalIdPipe) id: string,
     @Body() dto: CentralReporterGrantDto,
   ): Promise<UserSummaryDTO> {
-    return this.lifecycle.setCentralReporterGrant(user, id, { subsidiaryIds: dto.subsidiaryIds, categories: dto.categories });
+    return this.lifecycle.setCentralReporterGrant(user, id, { role: dto.role, subsidiaryIds: dto.subsidiaryIds, categories: dto.categories });
   }
 
   @Post(':id/disable')

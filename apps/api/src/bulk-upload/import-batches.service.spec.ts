@@ -317,7 +317,7 @@ describe('ImportBatchesService — the source file', () => {
     expect(storage.createSignedUrl).not.toHaveBeenCalled();
   });
 
-  it('answers a fuel upload as not found, to a masterkey too: it is read through /fuel-files (inc28-fuel-bulk D14)', async () => {
+  it('answers a fuel upload as not found, to a masterkey too: it is no template import (inc28-fuel-bulk D14)', async () => {
     const { prisma, storage, service } = build();
     prisma.importBatch.findUnique.mockResolvedValue(
       batch({ source: 'petrol_ofisi', subsidiaryIds: [], storagePath: null, fileFormat: 'xlsx' }),

@@ -1,6 +1,6 @@
 import { Prisma } from '@tonyai/db';
 import { FILE_FUELS, isFileFuel, type EvidenceAssistantLineState, type FileFuel, type ManualFuel } from '@tonyai/shared-types';
-import { sumDecimals } from '../fuel-files/decimal';
+import { sumDecimals } from '../common/decimal';
 import type { ReadInvoiceLine } from './read-invoices';
 
 /**

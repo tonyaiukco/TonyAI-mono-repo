@@ -74,8 +74,8 @@ const COUNT_PARAMS: ReadonlySet<string> = new Set(["count", "pending", "rejected
 const STATUS_ONLY = /^API \d{3}$/;
 
 /**
- * Params as the catalogue reads them: a period, a category, a record status
- * and a granularity in the user's language — they arrive canonical. A count
+ * Params as the catalogue reads them: a period, a category, a role, a record
+ * status and a granularity in the user's language — they arrive canonical. A count
  * (`COUNT_PARAMS`) is grouped by the locale; a plain `{year}` argument is
  * printed as given, never grouped (`qa-auditor` F6).
  */
@@ -88,6 +88,8 @@ export function localiseParams(
   for (const [key, value] of Object.entries(params ?? {})) {
     if (key === "period" && t.has(`periods.values.${value}`)) out[key] = t(`periods.values.${value}`);
     else if (key === "category" && t.has(`categories.${value}`)) out[key] = t(`categories.${value}`);
+    // A role by its label (phase3: `membership_role_conflict`, `membership_exists`).
+    else if (key === "role" && t.has(`users.roles.${value}`)) out[key] = t(`users.roles.${value}`);
     // A geography by its name, the code kept beside it: "Türkiye (TR)".
     else if (key === "geography" && t.has(`geography.${value}`)) out[key] = `${t(`geography.${value}`)} (${value})`;
     // A record's status by its label, never the stored code (WP5): "Under

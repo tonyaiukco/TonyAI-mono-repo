@@ -34,8 +34,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { RECORDS_HEADING_ID, evidenceCell, fuelBatchLink, type RecordsFilter } from "@/lib/records-table-view";
-import Link from "next/link";
+import { RECORDS_HEADING_ID, evidenceCell, fuelPackageOf, type RecordsFilter } from "@/lib/records-table-view";
 import { cn } from "@/lib/utils";
 import { recordActions, type RecordActions } from "@/lib/record-edit-view";
 import { api } from "@/lib/api";
@@ -167,6 +166,8 @@ export interface RecordsTableProps {
   onRecall: (record: ActivityRecordPageItemDTO) => void;
   /** Pre-fill a new draft from a voided record (BUG-R2-03). */
   onCopy: (record: ActivityRecordPageItemDTO) => void;
+  /** Open a fuel package's sheet: its records are changed with the package (fuel-batch-review). */
+  onOpenPackage: (batchId: string) => void;
   /** `null` while `api.me()` is in flight — no checkboxes until it lands. */
   user: AuthUser | null;
   /** Refetch after a submit: statuses on screen have changed. */
@@ -294,6 +295,7 @@ export function RecordsTable({
   onEdit,
   onRecall,
   onCopy,
+  onOpenPackage,
   user,
   onSubmitted,
   onEvidenceAttached,
@@ -308,7 +310,7 @@ export function RecordsTable({
   const t = useTranslations("dataEntry");
   const tStatus = useTranslations("recordStatus");
   const tCommon = useTranslations("common");
-  const tFuel = useTranslations("fuelFiles");
+  const tFuel = useTranslations("fuel");
   const locale = useLocale();
   const words = useRecordWords();
   const describe = useDescribeError();
@@ -886,15 +888,16 @@ export function RecordsTable({
                     <Badge variant="outline" className={`px-1.5 py-0 text-[10px] ${badge.className}`}>
                       {tStatus(`label.${r.status}`)}
                     </Badge>
-                    {fuelBatchLink(r) && (
-                      <Link
-                        href={fuelBatchLink(r)!}
+                    {fuelPackageOf(r) && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenPackage(fuelPackageOf(r)!)}
                         className="ml-1 inline-flex items-center gap-1 text-[10px] font-medium text-primary hover:underline"
                         data-testid="record-batch-mark"
                       >
                         <Layers className="h-3 w-3" aria-hidden />
-                        {tFuel("entry.batchMark")}
-                      </Link>
+                        {tFuel("entry.packageMark")}
+                      </button>
                     )}
                   </TableCell>
                   <TableCell className="py-1">

@@ -6,6 +6,7 @@ import type { BulkUploadAcceptedRow, BulkUploadRowIssue } from '@tonyai/shared-t
 import { row, xlsx } from '../apps/api/test/xlsx';
 import {
   API_BASE,
+  CENTRAL_REPORTER_MEMBERSHIP,
   E2E_BULK_CATEGORY,
   E2E_BULK_UNIT,
   E2E_PERIOD,
@@ -64,12 +65,18 @@ interface Report {
   errors: BulkUploadRowIssue[];
 }
 
+/**
+ * As `entry@`'s central reporter membership (phase3 design D3): TonyAI
+ * Logistics is its grant's company, reached under that membership and not
+ * under its TonyAI Energy role.
+ */
 function dryRun(request: APIRequestContext, token: string, buffer: Buffer, fileName: string) {
   return postBulkImport(request, token, {
     buffer,
     fileName,
     mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     dryRun: 'true',
+    membership: CENTRAL_REPORTER_MEMBERSHIP,
   });
 }
 

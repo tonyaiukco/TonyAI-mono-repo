@@ -6,7 +6,7 @@ import { EntriesJump } from '@/components/data-entry/entries-jump';
 import { MESSAGES } from '@/messages';
 import { needsEvidenceBeforeSubmit } from '@/lib/types';
 import {
-  fuelBatchLink,
+  fuelPackageOf,
   RECORDS_HEADING_ID,
   blankRecordsFilter,
   entriesJumpWording,
@@ -191,10 +191,10 @@ describe('the way to the records table from the top of Data Entry (uat4-quick-fi
   });
 });
 
-describe("a fuel batch's record (inc28-fuel-bulk D16)", () => {
-  it("links a batch's record to its batch, and no other record", () => {
-    expect(fuelBatchLink({ fuelBatchId: "b-1" })).toBe("/fuel-files?batch=b-1");
-    expect(fuelBatchLink({ fuelBatchId: null })).toBeNull();
-    expect(fuelBatchLink({})).toBeNull();
+describe("a fuel package's record (inc28-fuel-bulk D16; phase3 task 10.5)", () => {
+  it("opens a package's record on its package, and no other record, never through a page link", () => {
+    expect(fuelPackageOf({ fuelBatchId: "b-1" })).toBe("b-1");
+    expect(fuelPackageOf({ fuelBatchId: null })).toBeNull();
+    expect(fuelPackageOf({})).toBeNull();
   });
 });

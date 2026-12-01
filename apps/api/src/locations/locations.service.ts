@@ -369,6 +369,29 @@ export class LocationsService {
    * The count is part of the message because "you cannot delete this" without a
    * number leaves the user with no idea what to do next.
    */
+  /**
+   * A bulk upload's rows and packages name a site by RESTRICT keys and are
+   * never deleted (phase3 D9): a site they name stays — a 409, not the
+   * foreign key's 500.
+   */
+  private async assertNoUploadedRows(locationId: string, db: Prisma.TransactionClient | PrismaService = this.prisma): Promise<void> {
+    const [rows, packages] = await Promise.all([
+      db.bulkRow.count({ where: { locationId } }),
+      db.fuelBatch.count({ where: { locationId } }),
+    ]);
+    const count = rows + packages;
+    if (count > 0) {
+      throw new ConflictException(
+        errorBody(
+          'location_has_uploaded_rows',
+          `${count} bulk upload row(s) or package(s) name this location. Uploaded rows are never ` +
+            'deleted, so a location they name stays.',
+          { count },
+        ),
+      );
+    }
+  }
+
   private async assertNoRecords(locationId: string, db: Prisma.TransactionClient | PrismaService = this.prisma): Promise<void> {
     const count = await db.activityRecord.count({
       where: { locationId },
@@ -455,6 +478,7 @@ export class LocationsService {
         // withdrawn meanwhile learns no count of its records or versions
         // (owner's sixth review of WP7, P2).
         await this.assertNoRecords(id, tx);
+        await this.assertNoUploadedRows(id, tx);
         await this.assertNotDeclared(id, tx);
         // Deleted by a concurrent request since it was read: the answer it
         // would get now, not a 500 (pre-pilot defects).
@@ -467,7 +491,10 @@ export class LocationsService {
       // (LP4-01), so the delete is refused rather than re-filing it at company
       // level. The same 409 as the check, with the count as it is now.
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003') {
-        await this.recountAuthorised(user, existing.subsidiaryId, (tx) => this.assertNoRecords(id, tx));
+        await this.recountAuthorised(user, existing.subsidiaryId, async (tx) => {
+          await this.assertNoRecords(id, tx);
+          await this.assertNoUploadedRows(id, tx);
+        });
       }
       // A boundary version declaring the site since the check: its guard
       // refuses the cascade (TA014, W9). The same 409 as the check — and a 409

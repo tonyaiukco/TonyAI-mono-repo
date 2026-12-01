@@ -1,7 +1,7 @@
 import { PERIOD_VALUES, UNSPECIFIED_ACTIVITY_TYPE, type RecordTrailValue, type TrailEventKind } from "@/lib/types";
 import type { Locale } from "@/lib/types";
 import { formatNumber } from "@/lib/i18n/number";
-import { formatLitresText } from "@/lib/fuel-upload-view";
+import { formatLitresText } from "@/lib/fuel-litres";
 import type { RecordWords } from "@/lib/vocabulary";
 
 /**
@@ -95,8 +95,8 @@ export function trailValueKey(field: string, value: string): string | null {
   if (field === "activityType") return `dataEntry.activityTypes.${value}`;
   if (field === "activityUnit") return `units.label.${value}`;
   // A fuel batch's declarations (INC-2.6 §1.2): the fuel screens' words.
-  if (field === "usage") return `fuelFiles.usages.${value}`;
-  if (field === "fuel") return `fuelFiles.fuels.${value}`;
+  if (field === "usage") return `fuel.usages.${value}`;
+  if (field === "fuel") return `fuel.fuels.${value}`;
   if (field === "parameters.cvBasis") return `dataEntry.inputs.cvBasis.${value}`;
   if (field === "parameters.selfGenerationSource") return `dataEntry.inputs.selfGeneration.sources.${value}`;
   if (/^parameters\.equipment\.\d+\.equipmentType$/.test(field)) return `dataEntry.equipmentTypes.${value}`;

@@ -235,3 +235,45 @@ describe('the activity_records integrity triggers', () => {
     expect(early).toEqual(columns.slice(0, 6));
   });
 });
+
+/**
+ * phase3 (design D7): a record's entry party, stored and frozen by TA025 and
+ * compared by TA026, as the last migrations leave them — and TA024 retired.
+ */
+describe('the entry party triggers (TA025, TA026; phase3 design D7)', () => {
+  const phase3 = read(dirs.find((d) => d.endsWith('_phase3_company_roles')) ?? 'missing');
+  const ta025 = functionBody('activity_records_reporting_entity');
+  const ta026 = functionBody('activity_records_single_entry');
+
+  it('TA025 refuses a supplied party the access does not give, and refuses any change of it on update before anything else', () => {
+    expect(ta025).toContain("entry_party_mismatch:");
+    expect(ta025).toMatch(/IF NEW\."entry_party" IS NOT NULL AND NEW\."entry_party" IS DISTINCT FROM computed THEN/);
+    const update = ta025.slice(ta025.indexOf("IF TG_OP = 'UPDATE' THEN"));
+    // The frozen-party check comes first in the update branch, before the
+    // early return that skips unchanged reporting columns.
+    expect(update.indexOf('entry_party_fixed:')).toBeGreaterThan(-1);
+    expect(update.indexOf('entry_party_fixed:')).toBeLessThan(update.indexOf('RETURN NEW;'));
+  });
+
+  it("TA025 reads the author's company row and grant row in the record's company, FOR SHARE, and names no reporting company on a new record", () => {
+    expect(ta025.match(/FOR SHARE;/g)?.length).toBe(2);
+    expect(ta025).toContain(`u."kind" = 'assigned'`);
+    expect(ta025).toContain(`u."kind" = 'central_reporter'`);
+    expect(ta025).toContain(`NEW."reported_by_subsidiary_id" := NULL;`);
+    expect(ta025).not.toContain('central_reporter_needs_main_entity');
+  });
+
+  it("TA026 compares the parties stored on the records, never an author's current role", () => {
+    expect(ta026).not.toMatch(/profiles/);
+    expect(ta026).toContain(`r."entry_party" <> NEW."entry_party"`);
+    expect(ta026).toMatch(/NEW\."entry_party" IS NULL THEN\s+RETURN NEW;/);
+    // The early return of an unchanged identity includes the party.
+    expect(ta026).toContain(`AND NEW."entry_party" IS NOT DISTINCT FROM OLD."entry_party" THEN`);
+  });
+
+  it('TA024 is dropped, and no later migration defines it again', () => {
+    expect(phase3).toContain('DROP FUNCTION "public"."user_subsidiary_access_single_entry"();');
+    const later = dirs.slice(dirs.findIndex((d) => d.endsWith('_phase3_company_roles')) + 1);
+    for (const d of later) expect(read(d)).not.toContain('user_subsidiary_access_single_entry"()');
+  });
+});

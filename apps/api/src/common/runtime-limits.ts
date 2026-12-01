@@ -38,6 +38,8 @@ const REPORT_ISSUANCE_PREVIEW_ROUTE = /^\/api\/v1\/report-datasets\/[^/]+\/issua
  * (`MUTATION_USER_CONCURRENCY`), and a Save or Submit pressed while it ran was
  * refused 429; it also held one of the API-wide permits every write needs. */
 const READ_ONLY_POSTS = new Set(['/api/v1/calculations/preview']);
+/** phase3 D9: the bulk upload's values and preview steps re-read the stored file and store nothing. */
+const READ_ONLY_POST_ROUTES = [/^\/api\/v1\/bulk-uploads\/[^/]+\/(values|preview)$/];
 
 /** LP4-03: a live report's preview (`GET /reports/meta`, `/reports/context/meta`)
  * reads its counts, Scope 1/2 rows, Scope 3 disclosure and the boundary's
@@ -53,14 +55,41 @@ export const isReportPreview = (method: string, path: string): boolean =>
   ['GET', 'HEAD'].includes(method) && REPORT_PREVIEW_PATHS.has(path.split('?')[0].toLowerCase().replace(/\/+$/, ''));
 
 /**
- * The fuel file routes (inc28-fuel-bulk D15): a preview and an apply each read
- * a provider workbook of up to `FUEL_UPLOAD_MAX_SIZE_BYTES`, so they share the
- * import group's per-user quota and its concurrency permit, under a body cap
- * of their own.
+ * The bulk upload's file step (phase3 D9, the only step that carries a file):
+ * it reads a workbook of up to `FUEL_UPLOAD_MAX_SIZE_BYTES`
+ * (= `BULK_FILE_MAX_SIZE_BYTES`), so it takes the import group's per-user
+ * quota and its concurrency permit, under a body cap of its own. The provider
+ * fuel file routes that shared it were retired (phase3 task 9.8).
  */
-export const FUEL_UPLOAD_ROUTES: ReadonlySet<string> = new Set(['/api/v1/fuel-files/preview', '/api/v1/fuel-files']);
+export const FUEL_UPLOAD_ROUTES: ReadonlySet<string> = new Set([
+  '/api/v1/bulk-uploads',
+]);
 export const isFuelUpload = (method: string, path: string): boolean =>
   method === 'POST' && FUEL_UPLOAD_ROUTES.has(path.split('?')[0].toLowerCase().replace(/\/+$/, ''));
+
+/**
+ * phase3 D9 (architect review P1): every later step of a bulk upload re-reads
+ * the stored draft — a download of up to `BULK_FILE_MAX_SIZE_BYTES` and a
+ * parse (an `.xlsx` unpacked to 128 MiB, an `.xls` worker with a 256 MB heap)
+ * for up to 30 s — although only the file step is in the import group. These
+ * routes keep their own quota group (READ for the steps that store nothing,
+ * WRITE for the send and the sheet change) and take a permit of their own:
+ * one per user, and `BULK_READ_CONCURRENCY` across the replica, so parallel
+ * calls are refused 429 instead of exhausting the container's memory. Set in
+ * code, never by an environment value, as the other fixed caps here are.
+ */
+export const BULK_READ_CONCURRENCY = 2;
+export const BULK_READ_USER_CONCURRENCY = 1;
+const BULK_FILE_READ_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
+  ['GET', /^\/api\/v1\/bulk-uploads\/[^/]+(?:\/columns)?$/],
+  ['PATCH', /^\/api\/v1\/bulk-uploads\/[^/]+$/],
+  ['POST', /^\/api\/v1\/bulk-uploads\/[^/]+\/(?:values|preview|send)$/],
+];
+/** Does this request re-read a stored bulk upload's file — normalised as `routeGroup` normalises? */
+export const isBulkFileRead = (method: string, path: string): boolean => {
+  const route = path.split('?')[0].toLowerCase().replace(/\/+$/, '');
+  return BULK_FILE_READ_ROUTES.some(([m, r]) => m === method && r.test(route));
+};
 
 export type RouteGroup = 'READ' | 'WRITE' | 'IMPORT' | 'EXPORT' | 'SUBMIT';
 export const routeGroup = (method: string, path: string): RouteGroup => {
@@ -75,7 +104,7 @@ export const routeGroup = (method: string, path: string): RouteGroup => {
   if (method === 'POST' && route === REPORT_ISSUANCES_ROUTE) return 'EXPORT';
   if (['GET', 'HEAD'].includes(method) && REPORT_ISSUANCE_PDF_ROUTE.test(route)) return 'EXPORT';
   if (['GET', 'HEAD'].includes(method) && REPORT_ISSUANCE_PREVIEW_ROUTE.test(route)) return 'EXPORT';
-  if (method === 'POST' && READ_ONLY_POSTS.has(route)) return 'READ';
+  if (method === 'POST' && (READ_ONLY_POSTS.has(route) || READ_ONLY_POST_ROUTES.some((r) => r.test(route)))) return 'READ';
   return ['GET', 'HEAD', 'OPTIONS'].includes(method) ? 'READ' : 'WRITE';
 };
 

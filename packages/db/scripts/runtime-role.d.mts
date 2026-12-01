@@ -27,6 +27,8 @@ export interface IntegrityTrigger {
   type: number;
   definer?: boolean;
   deferred?: boolean;
+  /** Narrowed by design to UPDATE OF exactly these columns (never by WHEN). */
+  columns?: readonly string[];
 }
 export declare const INTEGRITY_TRIGGERS: readonly IntegrityTrigger[];
 export declare const INTEGRITY_HELPERS: readonly { fn: string; language: string }[];

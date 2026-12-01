@@ -10,7 +10,9 @@ import {
   API_BASE,
   ENTRY_EMAIL,
   SUB,
+  CENTRAL_REPORTER_MEMBERSHIP,
   bearer,
+  bearerFor,
   findRecordId,
   getAccessToken,
   login,
@@ -26,7 +28,8 @@ import {
  * Lane: `SUB.logistics` / quarterly `E2E_YEAR` / Q2 `Water`, whole company. Water
  * because the entry user holds only TR subsidiaries, and TR natural gas needs a
  * release's Sm³ path (LP4-02 D11). The draft is deleted in the test's own
- * `finally`.
+ * `finally`. `entry@` enters TonyAI Logistics under its central reporter
+ * membership (phase3 design D3).
  */
 async function setLanguage(language: 'tr' | 'en') {
   const api = await playwrightRequest.newContext();
@@ -48,15 +51,14 @@ test('Data Entry speaks Turkish, and 1.234,5 typed in Turkish is saved as 1234.5
   request,
 }) => {
   await setLanguage('tr');
-  await login(page, ENTRY_EMAIL);
+  await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
   await page.goto('/data-entry');
 
   await expect(page.getByText(trEntry.records.title, { exact: true })).toBeVisible();
-  // Collapsed (BUG-R2-05): its toggle names it. Asked of the toggle itself: a
-  // collapsed section stays mounted (#308), so the bulk upload card's own
-  // "Toplu yükleme" title is in the page too and a bare text match finds two.
+  // Collapsed (BUG-R2-05): its toggle names it. The template import section
+  // is gone from Data Entry (phase3 task 10.2).
   const toggle = (title: string) => page.getByRole('button', { name: new RegExp(`^${title}`) });
-  await expect(toggle(trEntry.bulkSection.title)).toBeVisible();
+  await expect(page.getByTestId('bulk-upload-section')).toHaveCount(0);
   await expect(toggle(trEntry.context.title)).toBeVisible();
   await expect(page.getByTestId('sign-out')).toHaveText('Çıkış yap');
 
@@ -93,11 +95,11 @@ test('Data Entry speaks Turkish, and 1.234,5 typed in Turkish is saved as 1234.5
     periodValue: 'Q2',
   });
   try {
-    const res = await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) });
+    const res = await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) });
     expect(res.status()).toBe(200);
     expect(((await res.json()) as { activityValue: number }).activityValue).toBe(1234.5);
   } finally {
-    const removed = await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) });
+    const removed = await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) });
     expect(removed.ok()).toBe(true);
   }
 });

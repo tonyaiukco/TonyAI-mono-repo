@@ -20,13 +20,15 @@ function createPrismaMock() {
   return {
     profile: { findUnique: vi.fn() },
     subsidiary: { findMany: vi.fn().mockResolvedValue([]) },
+    // The grant rows at a company a standard user's categories are masked by (design D7).
+    userSubsidiaryAccess: { findMany: vi.fn().mockResolvedValue([]) },
   };
 }
 type PrismaMock = ReturnType<typeof createPrismaMock>;
 
-function makeContext(): { context: ExecutionContext; request: { user?: RequestUser } } {
+function makeContext(membership?: string): { context: ExecutionContext; request: { user?: RequestUser } } {
   const request: { headers: Record<string, string>; user?: RequestUser } = {
-    headers: { authorization: 'Bearer tok' },
+    headers: { authorization: 'Bearer tok', ...(membership === undefined ? {} : { 'x-tonyai-membership': membership }) },
   };
   const context = {
     switchToHttp: () => ({ getRequest: () => request }),
@@ -40,7 +42,7 @@ const reflector = {
   getAllAndOverride: vi.fn().mockReturnValue(false),
 } as unknown as Reflector;
 
-describe('SupabaseAuthGuard — accessibleSubsidiaryIds', () => {
+describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () => {
   let prisma: PrismaMock;
   let guard: SupabaseAuthGuard;
 
@@ -50,134 +52,176 @@ describe('SupabaseAuthGuard — accessibleSubsidiaryIds', () => {
     guard = new SupabaseAuthGuard(reflector, prisma as unknown as PrismaService);
   });
 
-  const profileOf = (role: string, subsidiaryAccess: Array<{ subsidiaryId: string; categories?: string[]; kind?: string }>, organisationId: string | null = 'org-1') => ({
+  type Row = { subsidiaryId: string; categories?: string[]; kind?: string; role?: string };
+  const profileOf = (role: string, rows: Row[], organisationId: string | null = 'org-1') => ({
     id: 'user-1',
     email: 'u@x',
     role,
     organisationId,
-    subsidiaryAccess,
+    subsidiaryAccess: rows.map((r) => ({ categories: [], kind: 'assigned', role: 'standard_user', ...r })),
   });
-
-  it('gives a standard user exactly its grants, with their ticked categories', async () => {
-    prisma.profile.findUnique.mockResolvedValue(profileOf('standard_user', [
-      { subsidiaryId: 'sub-1', categories: ['Electricity', 'Natural Gas'] },
-      { subsidiaryId: 'sub-2', categories: [] },
-    ]));
-    prisma.subsidiary.findMany.mockResolvedValue([{ id: 'sub-1' }, { id: 'sub-2' }]);
-    const { context, request } = makeContext();
+  // The guard's same-organisation read answers the ids it is asked for that are in `inOrg`.
+  const organisation = (inOrg: string[], nodes: { id: string; parentId: string | null; nodeType?: string; control?: string }[] = []) =>
+    prisma.subsidiary.findMany.mockImplementation(async ({ where }: { where: { id?: { in: string[] } } }) =>
+      where.id ? inOrg.filter((id) => where.id!.in.includes(id)).map((id) => ({ id })) : nodes.map((n) => ({ nodeType: 'company', control: 'controlled', ...n })));
+  const A = '11111111-1111-4111-8111-11111111111a';
+  const B = '11111111-1111-4111-8111-11111111111b';
+  const FOREIGN = '99999999-9999-4999-8999-999999999999';
+  const run = async (membership?: string) => {
+    const { context, request } = makeContext(membership);
     await guard.canActivate(context);
-    expect(request.user?.accessibleSubsidiaryIds).toEqual(['sub-1', 'sub-2']);
-    expect(request.user?.categoryGrants).toEqual({ 'sub-1': ['Electricity', 'Natural Gas'], 'sub-2': [] });
+    return request.user!;
+  };
+
+  it('a person with one company role needs no selection: that company, its role and its categories', async () => {
+    prisma.profile.findUnique.mockResolvedValue(profileOf('standard_user', [{ subsidiaryId: A, categories: ['Electricity', 'Natural Gas'] }]));
+    organisation([A]);
+    const user = await run();
+    expect(user).toMatchObject({
+      role: 'standard_user', accessibleSubsidiaryIds: [A], categoryGrants: { [A]: ['Electricity', 'Natural Gas'] },
+      grantKinds: { [A]: 'assigned' }, membership: { kind: 'company', subsidiaryId: A }, closedCategories: {},
+    });
   });
 
-  it('gives a super_admin exactly its grants, and no category narrowing', async () => {
+  it('a super_admin in A and a standard user in B acts in the selected company alone, with the role held there', async () => {
     prisma.profile.findUnique.mockResolvedValue(profileOf('super_admin', [
-      { subsidiaryId: 'sub-1', categories: [] },
-      { subsidiaryId: 'sub-3', categories: [] },
+      { subsidiaryId: A, role: 'super_admin' },
+      { subsidiaryId: B, role: 'standard_user', categories: ['Electricity'] },
     ]));
-    prisma.subsidiary.findMany.mockResolvedValue([{ id: 'sub-1' }, { id: 'sub-3' }]);
-    const { context, request } = makeContext();
-    await guard.canActivate(context);
-    expect(request.user?.accessibleSubsidiaryIds).toEqual(['sub-1', 'sub-3']);
-    expect(request.user?.categoryGrants).toEqual({});
-    // Never the organisation-wide query: the new super_admin is scoped.
-    expect(prisma.subsidiary.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: { in: ['sub-1', 'sub-3'] }, organisationId: 'org-1' }, orderBy: { id: 'asc' } }),
-    );
+    organisation([A, B]);
+    expect(await run(A)).toMatchObject({ role: 'super_admin', accessibleSubsidiaryIds: [A], categoryGrants: {} });
+    expect(await run(B)).toMatchObject({ role: 'standard_user', accessibleSubsidiaryIds: [B], categoryGrants: { [B]: ['Electricity'] } });
   });
 
-  it('gives a super_admin with no grant nothing — not the organisation', async () => {
-    prisma.profile.findUnique.mockResolvedValue(profileOf('super_admin', []));
-    prisma.subsidiary.findMany.mockResolvedValue([{ id: 'sub-1' }, { id: 'sub-2' }]);
-    const { context, request } = makeContext();
-    await guard.canActivate(context);
-    expect(request.user?.accessibleSubsidiaryIds).toEqual([]);
-    expect(prisma.subsidiary.findMany).not.toHaveBeenCalled();
-  });
-
-  it.each(['standard_user', 'super_admin'])('drops a %s grant that points OUTSIDE the profile\'s organisation, categories included', async (role) => {
-    // A stray grant must not become real access: WP7 stamps audit rows with the
-    // ACTOR's organisation, so acting on another tenant's subsidiary would file
-    // that tenant's activity under the wrong organisation — readable by the
-    // wrong masterkey and invisible to the right one.
-    prisma.profile.findUnique.mockResolvedValue(profileOf(role, [
-      { subsidiaryId: 'sub-1', categories: ['Fuel'] },
-      { subsidiaryId: 'sub-foreign', categories: ['Electricity'] },
+  it('several memberships and none named: company_selection_required, unless the route allows none (no scope at all)', async () => {
+    prisma.profile.findUnique.mockResolvedValue(profileOf('super_admin', [
+      { subsidiaryId: A, role: 'super_admin' },
+      { subsidiaryId: B, role: 'standard_user', categories: ['Electricity'] },
     ]));
-    // Only sub-1 is in org-1.
-    prisma.subsidiary.findMany.mockResolvedValue([{ id: 'sub-1' }]);
-    const { context, request } = makeContext();
-    await guard.canActivate(context);
-    expect(request.user?.accessibleSubsidiaryIds).toEqual(['sub-1']);
-    expect(request.user?.categoryGrants).toEqual(role === 'standard_user' ? { 'sub-1': ['Fuel'] } : {});
-    expect(prisma.subsidiary.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ organisationId: 'org-1' }),
-      }),
-    );
+    organisation([A, B]);
+    const { context } = makeContext();
+    await expect(guard.canActivate(context)).rejects.toMatchObject({ response: { code: 'company_selection_required', statusCode: 409 } });
+    const allowing = { getAllAndOverride: vi.fn((key: string) => key === 'allowUnselectedMembership') } as unknown as Reflector;
+    const lenient = new SupabaseAuthGuard(allowing, prisma as unknown as PrismaService);
+    const { context: c2, request } = makeContext();
+    await lenient.canActivate(c2);
+    expect(request.user).toMatchObject({ accessibleSubsidiaryIds: [], categoryGrants: {}, membership: null });
   });
 
-  it("states each granted company's kind: a central reporter's grant beside its main company, nothing of another organisation (task 3.1)", async () => {
+  it('a company role and a grant are two memberships: the grant acts as a standard user in its companies and categories, whatever role it names', async () => {
+    prisma.profile.findUnique.mockResolvedValue(profileOf('super_admin', [
+      { subsidiaryId: A, role: 'super_admin' },
+      { subsidiaryId: A, kind: 'central_reporter', role: 'super_admin', categories: ['Mobile Combustion'] },
+      { subsidiaryId: B, kind: 'central_reporter', role: 'super_admin', categories: ['Mobile Combustion'] },
+    ]));
+    organisation([A, B]);
+    expect(await run('central_reporter')).toMatchObject({
+      role: 'standard_user', accessibleSubsidiaryIds: [A, B].sort(),
+      categoryGrants: { [A]: ['Mobile Combustion'], [B]: ['Mobile Combustion'] },
+      grantKinds: { [A]: 'central_reporter', [B]: 'central_reporter' }, membership: { kind: 'central_reporter' },
+    });
+    expect(await run(A)).toMatchObject({ role: 'super_admin', accessibleSubsidiaryIds: [A], grantKinds: { [A]: 'assigned' } });
+  });
+
+  it('a person holding grant rows only — one naming super_admin — has the central reporter membership alone: a grant company is never a company membership (qa review F4)', async () => {
     prisma.profile.findUnique.mockResolvedValue(profileOf('standard_user', [
-      { subsidiaryId: 'sub-1', categories: ['Electricity'], kind: 'assigned' },
-      { subsidiaryId: 'sub-2', categories: ['Mobile Combustion'], kind: 'central_reporter' },
-      { subsidiaryId: 'sub-foreign', categories: ['Fuel'], kind: 'central_reporter' },
-      { subsidiaryId: 'sub-3', categories: ['Water'], kind: 'unknown' },
+      { subsidiaryId: A, kind: 'central_reporter', role: 'super_admin', categories: ['Mobile Combustion'] },
+      { subsidiaryId: B, kind: 'central_reporter', role: 'standard_user', categories: ['Mobile Combustion'] },
     ]));
-    prisma.subsidiary.findMany.mockResolvedValue([{ id: 'sub-1' }, { id: 'sub-2' }, { id: 'sub-3' }]);
-    const { context, request } = makeContext();
-    await guard.canActivate(context);
-    // The grant is scope like any grant: its company and its categories.
-    expect(request.user?.accessibleSubsidiaryIds).toEqual(['sub-1', 'sub-2', 'sub-3']);
-    expect(request.user?.categoryGrants).toEqual({ 'sub-1': ['Electricity'], 'sub-2': ['Mobile Combustion'], 'sub-3': ['Water'] });
-    expect(request.user?.grantKinds).toEqual({ 'sub-1': 'assigned', 'sub-2': 'central_reporter', 'sub-3': 'assigned' });
+    organisation([A, B]);
+    // No header: the one membership is selected for the person.
+    expect(await run()).toMatchObject({
+      role: 'standard_user', accessibleSubsidiaryIds: [A, B].sort(), membership: { kind: 'central_reporter' },
+      grantKinds: { [A]: 'central_reporter', [B]: 'central_reporter' },
+    });
+    // Naming a grant company as a company membership is unknown — never the grant's super_admin.
+    for (const header of [A, B]) {
+      const { context } = makeContext(header);
+      await expect(guard.canActivate(context)).rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
+    }
   });
 
-  it('keeps only category names the product knows', async () => {
+  it("masks a category a central reporter enters for the company from its standard user, and lists it as closed (design D7)", async () => {
+    prisma.profile.findUnique.mockResolvedValue(profileOf('standard_user', [{ subsidiaryId: A, categories: ['Electricity', 'Mobile Combustion'] }]));
+    organisation([A]);
+    prisma.userSubsidiaryAccess.findMany.mockResolvedValue([{ categories: ['Mobile Combustion', 'Water'] }]);
+    const user = await run();
+    expect(prisma.userSubsidiaryAccess.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { subsidiaryId: A, organisationId: 'org-1', kind: 'central_reporter' },
+    }));
+    expect(user.categoryGrants).toEqual({ [A]: ['Electricity'] });
+    expect(user.closedCategories).toEqual({ [A]: ['Mobile Combustion'] });
+  });
+
+  it('a super_admin is never masked', async () => {
+    prisma.profile.findUnique.mockResolvedValue(profileOf('super_admin', [{ subsidiaryId: A, role: 'super_admin' }]));
+    organisation([A]);
+    prisma.userSubsidiaryAccess.findMany.mockResolvedValue([{ categories: ['Mobile Combustion'] }]);
+    expect(await run()).toMatchObject({ role: 'super_admin', closedCategories: {} });
+    expect(prisma.userSubsidiaryAccess.findMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a company the person holds no role in', B],
+    ["another organisation's company", FOREIGN],
+    ['the central reporter membership without a grant', 'central_reporter'],
+    ['something that is not an id', 'not-an-id'],
+  ])('answers %s as an unknown company', async (_label, header) => {
+    prisma.profile.findUnique.mockResolvedValue(profileOf('standard_user', [{ subsidiaryId: A, categories: ['Electricity'] }]));
+    organisation([A]);
+    const { context } = makeContext(header);
+    await expect(guard.canActivate(context)).rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
+  });
+
+  it("drops an access row of another organisation: it is no membership", async () => {
     prisma.profile.findUnique.mockResolvedValue(profileOf('standard_user', [
-      { subsidiaryId: 'sub-1', categories: ['Electricity', 'Steam', 'electricity', ''] },
+      { subsidiaryId: A, categories: ['Electricity'] },
+      { subsidiaryId: FOREIGN, categories: ['Fuel'] },
     ]));
-    prisma.subsidiary.findMany.mockResolvedValue([{ id: 'sub-1' }]);
-    const { context, request } = makeContext();
-    await guard.canActivate(context);
-    expect(request.user?.categoryGrants).toEqual({ 'sub-1': ['Electricity'] });
+    organisation([A]);
+    expect(await run()).toMatchObject({ accessibleSubsidiaryIds: [A], categoryGrants: { [A]: ['Electricity'] } });
+    const { context } = makeContext(FOREIGN);
+    await expect(guard.canActivate(context)).rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
   });
 
-  it.each(['masterkey', 'auditor'])('gives a %s every subsidiary in its organisation, and ignores any stray grant', async (role) => {
-    prisma.profile.findUnique.mockResolvedValue(profileOf(role, [{ subsidiaryId: 'sub-foreign', categories: [] }]));
-    prisma.subsidiary.findMany.mockResolvedValue([{ id: 's1' }, { id: 's2' }]);
-    const { context, request } = makeContext();
-    await guard.canActivate(context);
-    expect(prisma.subsidiary.findMany).toHaveBeenCalledTimes(1);
-    expect(prisma.subsidiary.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { organisationId: 'org-1' }, orderBy: { id: 'asc' } }),
-    );
-    expect(request.user?.accessibleSubsidiaryIds).toEqual(['s1', 's2']);
-    expect(request.user?.categoryGrants).toEqual({});
-    // A stray grant row (WP6 carried some onto these roles) is no kind of access either.
-    expect(request.user?.grantKinds).toEqual({});
+  it.each(['masterkey', 'auditor'])('a %s keeps the organisation and its role; a selected company only sets the view, the root none', async (role) => {
+    prisma.profile.findUnique.mockResolvedValue(profileOf(role, [{ subsidiaryId: 'sub-stray', categories: [] }]));
+    const ROOT = '11111111-1111-4111-8111-1111111111ff';
+    organisation([], [{ id: ROOT, parentId: null, nodeType: 'holding' }, { id: A, parentId: ROOT }, { id: B, parentId: ROOT, control: 'associate' }]);
+    const whole = await run();
+    expect(whole).toMatchObject({ role, accessibleSubsidiaryIds: [ROOT, A, B], viewSubsidiaryId: null, categoryGrants: {}, grantKinds: {} });
+    expect(await run(A)).toMatchObject({ role, accessibleSubsidiaryIds: [ROOT, A, B], viewSubsidiaryId: A, membership: { kind: 'organisation', subsidiaryId: A } });
+    expect(await run(ROOT)).toMatchObject({ viewSubsidiaryId: null });
+    // An associate holds no records and is not offered; another organisation's company is unknown.
+    for (const header of [B, FOREIGN, 'central_reporter']) {
+      const { context } = makeContext(header);
+      await expect(guard.canActivate(context)).rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
+    }
   });
 
   it.each(['masterkey', 'auditor', 'super_admin', 'standard_user'])(
     'DEFAULT-DENIES a %s profile with a null organisationId (no cross-tenant leak)',
     async (role) => {
-      prisma.profile.findUnique.mockResolvedValue(profileOf(role, [{ subsidiaryId: 'sub-1', categories: ['Fuel'] }], null));
-      const { context, request } = makeContext();
-      await guard.canActivate(context);
-      // No unfiltered findMany, and an empty accessible set (default-deny).
+      prisma.profile.findUnique.mockResolvedValue(profileOf(role, [{ subsidiaryId: A, categories: ['Fuel'] }], null));
+      const user = await run();
       expect(prisma.subsidiary.findMany).not.toHaveBeenCalled();
-      expect(request.user?.accessibleSubsidiaryIds).toEqual([]);
-      expect(request.user?.categoryGrants).toEqual({});
+      expect(user.accessibleSubsidiaryIds).toEqual([]);
+      expect(user.categoryGrants).toEqual({});
     },
   );
 
   it.each(['consultant', 'data_entry', 'executive_viewer', 'MASTERKEY'])('gives a role it does not know (%s) nothing', async (role) => {
-    prisma.profile.findUnique.mockResolvedValue(profileOf(role, [{ subsidiaryId: 'sub-1', categories: ['Fuel'] }]));
-    prisma.subsidiary.findMany.mockResolvedValue([{ id: 'sub-1' }]);
-    const { context, request } = makeContext();
-    await guard.canActivate(context);
-    expect(request.user?.accessibleSubsidiaryIds).toEqual([]);
+    prisma.profile.findUnique.mockResolvedValue(profileOf(role, [{ subsidiaryId: A, categories: ['Fuel'] }]));
+    organisation([A]);
+    const user = await run();
+    expect(user.accessibleSubsidiaryIds).toEqual([]);
     expect(prisma.subsidiary.findMany).not.toHaveBeenCalled();
+  });
+
+  it('keeps only category names the product knows', async () => {
+    prisma.profile.findUnique.mockResolvedValue(profileOf('standard_user', [{ subsidiaryId: A, categories: ['Electricity', 'Steam'] }]));
+    organisation([A]);
+    expect((await run()).categoryGrants).toEqual({ [A]: ['Electricity'] });
   });
 });
 

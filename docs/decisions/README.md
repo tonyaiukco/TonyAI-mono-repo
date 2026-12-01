@@ -10,6 +10,12 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261201-09](log/2026-12.md#d-20261201-09) | 2026-12-01 | The generic bulk upload replaces the provider fuel files, with five rules the owner answered: a yearly-beside-monthly note, releasing stuck rows, repeats (option A), the same file again (option C), `.xls` up to 8 MiB (owner; Bug Report v5 items 11–16) |  |
+| [D-20261201-08](log/2026-12.md#d-20261201-08) | 2026-12-01 | The evidence assistant is off by default (owner; Bug Report v5 item 15; changes only the default of C2's switch in D-20261128-01) |  |
+| [D-20261201-07](log/2026-12.md#d-20261201-07) | 2026-12-01 | Plates are stored in clear, in the staged rows only, and the uploaded file is kept (owner; design D11; replaces C19 of D-20261127-01; D24 owns it) |  |
+| [D-20261201-06](log/2026-12.md#d-20261201-06) | 2026-12-01 | A central reporter is a membership with a role, categories and companies; the reporting company is retired for new records; an assigned category closes for the company's own users (owner; Bug Report v5 item 05; replaces C2, C3 and C6 of D-20261126-01) |  |
+| [D-20261201-05](log/2026-12.md#d-20261201-05) | 2026-12-01 | The three carried-over accounts on hosted QA need no conversion (owner; replaces D-20261130-01 and C7 of D-20261126-01) |  |
+| [D-20261201-04](log/2026-12.md#d-20261201-04) | 2026-12-01 | A role is held per company, and the selected company bounds what a person sees and does (owner; Bug Report v5 items 01 and 03; replaces R1's one role per account and R6 in D-20261125-06; narrows D17 and S10 for the same organisation) |  |
 | [D-20261201-03](log/2026-12.md#d-20261201-03) | 2026-12-01 | On screens a location is "Konum" / "Location"; reports keep "İşletme / Tesis" for now (owner; Bug Report v5 item 09; replaces K1's screen name in D-20261112-01) |  |
 | [D-20261201-02](log/2026-12.md#d-20261201-02) | 2026-12-01 | A masterkey invites every role, assigns a standard user directly and may make a masterkey; the last masterkey stays (owner; Bug Report v5 item 02; replaces D-20261130-03 and parts of R1 and R3 in D-20261125-06) |  |
 | [D-20261201-01](log/2026-12.md#d-20261201-01) | 2026-12-01 | A masterkey's record is decided by any masterkey (owner; Bug Report v5 item 04; replaces part of R1 in D-20261125-06) |  |

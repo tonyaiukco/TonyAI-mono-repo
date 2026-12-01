@@ -3,7 +3,7 @@
 import type { ActivityTypeKey, ContextFieldKey, UnitBlockedKey, UnitLabelKey } from "@/lib/i18n/message-keys";
 import { conversionNote, grossToNetRatioOf } from "@/lib/conversion-view";
 import { canSubmitEntry, saveErrorDescription } from "@/lib/record-lifecycle-view";
-import { categoryGate, categoryGateMessage, entryCompanies, entryReportingEntity, fallbackCategory, offeredCategories } from "@/lib/entry-categories-view";
+import { categoryGate, categoryGateMessage, closedCategories, entryCompanies, fallbackCategory, grantCompaniesInView, grantEntryBoxes, offeredCategories } from "@/lib/entry-categories-view";
 import {
   EMPTY_FUEL_PAIR,
   chooseFuel,
@@ -12,16 +12,14 @@ import {
   missingChoice,
   pairOf,
   pairTarget,
-  showsCardFuelNote,
   showsFuelPair,
   usagesOffered,
   type FuelPair,
 } from "@/lib/fuel-entry-view";
 import type { FuelEntryUsage, ManualFuel } from "@/lib/types";
-import NextLink from "next/link";
 
 import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Sidebar } from "@/components/dashboard/sidebar";
 import { SignOutButton } from "@/components/dashboard/sign-out-button";
 import { Button } from "@/components/ui/button";
@@ -56,9 +54,11 @@ import {
   Leaf,
   MoveRight,
   Pencil,
+  PenLine,
   Plus,
   Save,
   Send,
+  Upload,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useLocale, useTranslations } from "use-intl";
@@ -146,15 +146,18 @@ const verdictOf = (rec: {
 });
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/lib/store";
+import { useGateAccount } from "@/components/auth/onboarding-gate";
+import { companiesInView, viewedCompanyId } from "@/lib/select-company-view";
 import { parseReportingYearParam } from "@/lib/reporting-context-url";
 import { EvidenceVault } from "@/components/data-entry/evidence-vault";
 import { CoveragePanel } from "@/components/data-entry/coverage-panel";
 import { BoundaryCoverage } from "@/components/data-entry/boundary-coverage";
 import { FactorCoverageLegend } from "@/components/data-entry/factor-coverage-legend";
-import { BulkUploadPanel } from "@/components/data-entry/bulk-upload-panel";
-import { RecentImports } from "@/components/data-entry/recent-imports";
+import { BulkUploadBox } from "@/components/bulk-upload/bulk-upload-box";
+import { effectiveEntryMode, entryModesFor, type EntryMode } from "@/lib/bulk-flow-view";
 import { EntriesJump } from "@/components/data-entry/entries-jump";
 import { RecordsTable, type AttachRequest } from "@/components/data-entry/records-table";
+import { PackageSheet } from "@/components/fuel-packages/package-sheet";
 import { attachableRecords, recordLabel, refrigerantShortcut } from "@/lib/evidence-view";
 import { factorReleaseId, formatSealDate, sealDateFor, type SealDates } from "@/lib/release-seal-view";
 import { useReleaseSealDates } from "@/lib/use-release-seal-dates";
@@ -195,7 +198,7 @@ import { appendById, readPages } from "@/lib/cursor-pages";
 import { uploadHeldFiles } from "@/lib/held-evidence";
 import {
   blankRecordsFilter,
-  fuelBatchLink,
+  fuelPackageOf,
   isNarrowed,
   pickRecordsFilter,
   recordsQuery,
@@ -293,10 +296,13 @@ function DataEntryPageInner() {
   const tRoles = useTranslations("users");
   const signOut = useSignOut();
   const searchParams = useSearchParams();
-  const router = useRouter();
   const { user, setUser } = useAuthStore();
+  // phase3 (design D4): a company other than the root selected — the picker
+  // offers that company alone. Read at mount: switching company reopens the page.
+  const gateAccount = useGateAccount();
+  const viewedId = viewedCompanyId(user ?? gateAccount);
   const t = useTranslations("dataEntry");
-  const tFuel = useTranslations("fuelFiles");
+  const tFuel = useTranslations("fuel");
   const locale = useLocale();
   const tCategories = useTranslations("categories");
   const tPeriods = useTranslations("periods");
@@ -360,9 +366,9 @@ function DataEntryPageInner() {
   const [contextEpoch, setContextEpoch] = useState(0);
   // The two secondary sections start collapsed (BUG-R2-05).
   const [contextOpen, setContextOpen] = useState(false);
-  const [bulkOpen, setBulkOpen] = useState(false);
   const contextPanelId = useId();
-  const bulkPanelId = useId();
+  // "Manuel giriş" or "Toplu yükleme", on a category that opens bulk upload (phase3 D12).
+  const [entryMode, setEntryMode] = useState<EntryMode>("manual");
   // The number fields whose text is refused; the save is refused while any is,
   // so editing a stored value into a typo never drops it. Reset with the epoch.
   const [refusedContext, setRefusedContext] = useState<ReadonlySet<string>>(() => new Set());
@@ -454,8 +460,6 @@ function DataEntryPageInner() {
   /** Bumped whenever records are refetched, so `CoveragePanel` re-reads the
    *  completeness endpoint after a save, a submit or a subsidiary switch. */
   const [coverageKey, setCoverageKey] = useState(0);
-  // Bumped after an import, so Recent imports shows the new batch.
-  const [importsKey, setImportsKey] = useState(0);
   // The reporting entity the loaded record belongs to. Kept so that moving the
   // form off that tuple can stop targeting it — see the effect below.
   const [editingTuple, setEditingTuple] = useState<{
@@ -528,6 +532,8 @@ function DataEntryPageInner() {
   const [ownBasis, setOwnBasis] = useState<CvBasis | null>(null);
   // The submitted record whose recall waits for the user's confirmation.
   const [recallTarget, setRecallTarget] = useState<ActivityRecordPageItemDTO | null>(null);
+  /** The fuel package whose sheet is open: its records are changed with it (fuel-batch-review). */
+  const [openPackage, setOpenPackage] = useState<string | null>(null);
   const [recalling, setRecalling] = useState(false);
   // Which action the form currently belongs to (owner review P2): a Cancel or
   // Copy answer that arrives after the user opened something else is dropped.
@@ -1011,7 +1017,9 @@ function DataEntryPageInner() {
         // A deep link, the default and a copy resolve from this list too, so a
         // link to a closed node opens nothing selected — never the node behind
         // an empty picker (owner review of WP7, P2).
-        const list = entryCompanies(all);
+        // Under the central reporter membership, the grant's companies alone
+        // (phase3 design D8), and their locations with them.
+        const list = grantCompaniesInView(companiesInView(entryCompanies(all), viewedId), user ?? gateAccount);
         setSubsidiaries(list);
         setLocations(locs);
 
@@ -1403,11 +1411,11 @@ function DataEntryPageInner() {
    * refuse to save is worse than saying why.
    */
   function loadRecord(rec: ActivityRecordPageItemDTO, mode: "open" | "edit" = "open") {
-    // A fuel batch's record is never opened into the form: it is changed with
-    // its batch, so the form offers it nothing but the way there (inc28-fuel-bulk D16).
-    const batchLink = fuelBatchLink(rec);
-    if (batchLink) {
-      toast.info(tFuel("entry.openBatch"), { action: { label: tFuel("entry.batchMark"), onClick: () => router.push(batchLink) } });
+    // A fuel package's record is never opened into the form: it is changed with
+    // its package, so the form offers it nothing but the package's sheet (inc28-fuel-bulk D16).
+    const packageId = fuelPackageOf(rec);
+    if (packageId) {
+      toast.info(tFuel("entry.openPackage"), { action: { label: tFuel("entry.packageMark"), onClick: () => setOpenPackage(packageId) } });
       return;
     }
     if (rec.status !== "draft" && rec.status !== "rejected") {
@@ -2170,11 +2178,11 @@ function DataEntryPageInner() {
 
   // Which categories the picker offers (inc26-roles-approval-chain, Decision
   // 6): a standard user only those ticked on their grant for the company.
-  const categoryChoice = categoryGate(user, subsidiaryId, linkedCategory);
-  // The company a new record here reports for, when it is not this one: a
-  // central reporter's grant company names the main company before the save.
-  const reportedById = editMode ? null : entryReportingEntity(user, subsidiaryId);
-  const reportedBy = reportedById ? subsidiaries.find((s) => s.id === reportedById) : undefined;
+  // A category a central reporter enters for the company is closed for its
+  // own standard user (phase3 design D7): the notice in place of the form.
+  const categoryChoice = categoryGate(user, subsidiaryId, linkedCategory, category);
+  const closedHere = closedCategories(user, subsidiaryId);
+  const grantBoxes = grantEntryBoxes(user);
   const categoryGateText = categoryGateMessage(
     categoryChoice,
     {
@@ -2186,11 +2194,18 @@ function DataEntryPageInner() {
   // A company whose grant does not tick the category the form holds moves the
   // form to the first one it ticks — never an open record or a copy, whose
   // category is the record's.
-  const categoryFallback = editingId || copying ? null : fallbackCategory(categoryChoice, category);
+  const categoryFallback = editingId || copying ? null : fallbackCategory(categoryChoice, category, closedHere);
   useEffect(() => {
     if (categoryFallback) chooseCategory(categoryFallback);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the fallback itself re-runs it
   }, [categoryFallback]);
+
+  // "Manuel giriş" and "Toplu yükleme" (spec `bulk-upload` "Bulk upload is
+  // offered where its category opens it"): both on a category that opens it
+  // (Mobile Combustion), for a person who may enter it; manual entry alone
+  // anywhere else, and while a record is open or copied.
+  const entryModes = categoryGateText === null && !editingId && !copying ? entryModesFor(category, mayAuthorRecords(user)) : (["manual"] as EntryMode[]);
+  const bulkMode = effectiveEntryMode(entryMode, entryModes) === "bulk";
 
   // The refusal's code says WHICH gap it is — no factor, a placeholder
   // refused, a conversion not loaded (LP3-03) — and is worded here, in the
@@ -2230,7 +2245,69 @@ function DataEntryPageInner() {
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             {/* Left / center: form */}
-            <div className="space-y-6 lg:col-span-2">
+            <div className={cn("space-y-6", bulkMode ? "lg:col-span-3" : "lg:col-span-2")}>
+              {/* The central reporter membership (phase3 design D8): one box per
+                  category of the grant, each with Manual entry, and Mobile
+                  Combustion with Bulk upload as well. */}
+              {grantBoxes.length > 0 && (
+                <Card data-testid="central-reporter-entry">
+                  <CardHeader>
+                    <CardTitle className="text-base">{t("centralReporterEntry.title")}</CardTitle>
+                    <p className="text-sm text-muted-foreground">{t("centralReporterEntry.description")}</p>
+                  </CardHeader>
+                  <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {grantBoxes.map((box) => {
+                      const here = category === box.category;
+                      return (
+                      <div
+                        key={box.category}
+                        className={cn(
+                          "space-y-2 rounded-lg border p-3",
+                          here && "border-emerald-500/60 bg-emerald-500/5",
+                        )}
+                        data-testid="central-reporter-category"
+                      >
+                        <p className="text-sm font-medium">{tCategories(box.category)}</p>
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={here && !bulkMode ? "default" : "outline"}
+                            aria-label={t("centralReporterEntry.manualFor", { category: tCategories(box.category) })}
+                            aria-pressed={here && !bulkMode}
+                            disabled={isBusy || Boolean(editingId)}
+                            onClick={() => {
+                              if (!here) chooseCategory(box.category);
+                              setEntryMode("manual");
+                            }}
+                            data-testid="central-reporter-manual"
+                          >
+                            {t("centralReporterEntry.manual")}
+                          </Button>
+                          {box.bulk && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={here && bulkMode ? "default" : "outline"}
+                              aria-label={t("centralReporterEntry.bulkFor", { category: tCategories(box.category) })}
+                              aria-pressed={here && bulkMode}
+                              disabled={isBusy || Boolean(editingId)}
+                              onClick={() => {
+                                if (!here) chooseCategory(box.category);
+                                setEntryMode("bulk");
+                              }}
+                              data-testid="central-reporter-bulk"
+                            >
+                              {t("centralReporterEntry.bulk")}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      );
+                    })}
+                  </CardContent>
+                </Card>
+              )}
               {/* Scope selectors */}
               <Card>
                 <CardHeader>
@@ -2277,7 +2354,9 @@ function DataEntryPageInner() {
                   </Field>
 
                   {/* Reporting entity: whole subsidiary or one of its locations.
-                      The chosen entity drives the factor geography (data_entry_page.md §5.2). */}
+                      The chosen entity drives the factor geography (data_entry_page.md §5.2).
+                      A bulk upload takes its entities from the file instead. */}
+                  {!bulkMode && (
                   <Field label={t("location")}>
                     <Select
                       value={locationId || "__whole__"}
@@ -2330,6 +2409,7 @@ function DataEntryPageInner() {
                       )}
                     </p>
                   </Field>
+                  )}
 
                   <Field label={t("category")}>
                     {categoryChoice.kind === "none" ? (
@@ -2368,7 +2448,7 @@ function DataEntryPageInner() {
                     )}
                   </Field>
 
-                  {categoryGateText === null && (<>
+                  {categoryGateText === null && !bulkMode && (<>
                   {pairUi && (
                     <>
                       <Field label={tFuel("entry.fuel")}>
@@ -2415,12 +2495,6 @@ function DataEntryPageInner() {
                         {marineGasOil && <p className="text-xs text-muted-foreground">{t("inputs.marineGasOilScope")}</p>}
                       </Field>
                     </>
-                  )}
-                  {trRules && showsCardFuelNote(category) && (
-                    <p className="text-xs text-muted-foreground md:col-span-2" data-testid="card-fuel-note">
-                      {tFuel("entry.cardFuelNote")}{" "}
-                      <NextLink href="/fuel-files" className="text-primary hover:underline">{tFuel("entry.fuelFilesLink")}</NextLink>
-                    </p>
                   )}
                   {isTypedCategory && !pairUi && (
                     // Labelled "Fuel or gas", never with the word "category":
@@ -2553,11 +2627,45 @@ function DataEntryPageInner() {
                 </CardContent>
               </Card>
 
+              {/* "Manuel giriş" and "Toplu yükleme" on a category that opens bulk
+                  upload; the central reporter's grant card above offers both itself. */}
+              {entryModes.length > 1 && grantBoxes.length === 0 && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="group" aria-label={t("entryMode.label")} data-testid="entry-mode">
+                  {entryModes.map((mode) => {
+                    const chosen = (mode === "bulk") === bulkMode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={chosen}
+                        disabled={isBusy}
+                        onClick={() => setEntryMode(mode)}
+                        className={cn(
+                          "flex items-start gap-3 rounded-xl border bg-card p-4 text-left shadow-sm transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          chosen && "border-emerald-500 bg-emerald-500/5 hover:bg-emerald-500/10",
+                        )}
+                        data-testid={`entry-mode-${mode}`}
+                      >
+                        {mode === "bulk" ? (
+                          <Upload className={cn("mt-0.5 h-5 w-5 shrink-0", chosen ? "text-emerald-600" : "text-muted-foreground")} aria-hidden />
+                        ) : (
+                          <PenLine className={cn("mt-0.5 h-5 w-5 shrink-0", chosen ? "text-emerald-600" : "text-muted-foreground")} aria-hidden />
+                        )}
+                        <span className="space-y-0.5">
+                          <span className="block text-sm font-semibold text-foreground">{t(mode === "bulk" ? "entryMode.bulk" : "entryMode.manual")}</span>
+                          <span className="block text-xs text-muted-foreground">{t(mode === "bulk" ? "entryMode.bulkHint" : "entryMode.manualHint")}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               {/* Not assigned (inc26-roles-approval-chain): a standard user is
                   offered only the categories ticked on their grant for the
                   company; with none, or on a link to another, the page says
                   who assigns them and shows no form. */}
-              {categoryGateText !== null && (
+              {categoryGateText !== null && categoryChoice.kind !== "closed" && (
                 <Card className="border-amber-300 bg-amber-50/60" data-testid="category-not-assigned">
                   <CardContent className="flex items-start gap-2 pt-5 text-sm text-amber-900">
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
@@ -2565,8 +2673,18 @@ function DataEntryPageInner() {
                   </CardContent>
                 </Card>
               )}
+              {/* Entered by a central reporter (phase3 design D7): no form; the
+                  user's earlier records of the category stay listed below. */}
+              {categoryGateText !== null && categoryChoice.kind === "closed" && (
+                <Card className="border-sky-300 bg-sky-50/60" data-testid="category-closed">
+                  <CardContent className="flex items-start gap-2 pt-5 text-sm text-sky-900">
+                    <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                    <span role="status">{categoryGateText}</span>
+                  </CardContent>
+                </Card>
+              )}
 
-              {categoryGateText === null && (<>
+              {categoryGateText === null && !bulkMode && (<>
               {/* Activity value — the calc driver */}
               <Card>
                 <CardHeader>
@@ -3048,70 +3166,28 @@ function DataEntryPageInner() {
               </div>
               </>)}
 
-              {/* Many records at once — the alternative to the form above. Below
-                  the form since BUG-R2-05 (QA's order: scope, activity, evidence,
-                  then everything else), collapsed until wanted, and NOT inside
-                  the `editingId` gate: an importer has no open record. */}
-              {/* Hidden, never unmounted, for the same reason as Additional
-                  context: a chosen file and its dry-run report survive a close. */}
-              <div data-testid="bulk-upload-section" className="space-y-6">
-                <button
-                  type="button"
-                  aria-expanded={bulkOpen}
-                  aria-controls={bulkPanelId}
-                  onClick={() => setBulkOpen((open) => !open)}
-                  className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-border bg-card px-6 py-4 text-left shadow-sm transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                  <ChevronDown
-                    className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", !bulkOpen && "-rotate-90")}
-                    aria-hidden
-                  />
-                  <span className="text-base font-semibold text-foreground">{t("bulkSection.title")}</span>
-                  <span className="text-sm text-muted-foreground">{t("bulkSection.hint")}</span>
-                </button>
-                <div id={bulkPanelId} hidden={!bulkOpen} className="space-y-6">
-              <BulkUploadPanel
-                canManage={mayAuthorRecords(user)}
-                companyName={(id) => {
-                  const company = subsidiaries.find((s) => s.id === id);
-                  return company ? (company.tradingName ?? company.legalName) : undefined;
-                }}
-                onImported={() => {
-                  // Both the previous-submissions list and CoveragePanel are
-                  // looking at pre-import numbers at the exact moment the user
-                  // checks them for confirmation. `refreshRecords` bumps
-                  // `coverageKey` itself, so one call is the whole refresh.
-                  //
-                  // Scoped to the SELECTED subsidiary, while an import can
-                  // span every entity the caller can reach — so importing for
-                  // one entity while looking at another correctly changes
-                  // nothing on screen. The panel's own verdict is what reports
-                  // the outcome; widening this would mean refetching every
-                  // accessible subsidiary on every import.
-                  if (subsidiaryId) void refreshRecords(subsidiaryId);
-                  setImportsKey((k) => k + 1);
-                }}
-              />
-
-              <RecentImports
-                canSubmit={mayAuthorRecords(user)}
-                refreshKey={importsKey}
-                onSubmitted={() => {
-                  if (subsidiaryId) void refreshRecords(subsidiaryId);
-                }}
-              />
-                </div>
-              </div>
+              {/* "Toplu yükleme" (phase3 design D12): the four-step upload in
+                  place of the form, on a category that opens it. Every other
+                  category offers manual entry alone — no upload box. */}
+              {bulkMode && (
+                <BulkUploadBox
+                  key={category}
+                  category={category}
+                  user={user}
+                  onSent={() => {
+                    // A package's records exist once formed: the selected
+                    // company's list and coverage are read again.
+                    if (subsidiaryId) void refreshRecords(subsidiaryId);
+                  }}
+                />
+              )}
             </div>
 
             {/* Right: what the entry will calculate to, and what the year still
                 lacks. Kept in view beside a long form on wide screens
                 (BUG-R2-05); below it on narrow ones. */}
+            {!bulkMode && (
             <div className="space-y-6 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto">
-              {reportedById && (
-                <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm" data-testid="entry-reported-by">
-                  {t("reportedBy", { company: reportedBy?.tradingName ?? reportedBy?.legalName ?? "—" })}
-                </p>
-              )}
               <PreviewCard
                 previewing={previewing}
                 preview={preview}
@@ -3146,6 +3222,7 @@ function DataEntryPageInner() {
               {/* What the boundary still expects, beside what is keyed in (LP4-03 K9). */}
               <BoundaryCoverage subsidiaryId={subsidiaryId} reportingYear={reportingYear} refreshKey={coverageKey} />
             </div>
+            )}
           </div>
 
           {/* Everything entered for this subsidiary, as one table under the
@@ -3167,6 +3244,7 @@ function DataEntryPageInner() {
             onEdit={(r) => loadRecord(r, "edit")}
             onRecall={(r) => setRecallTarget(r)}
             onCopy={(r) => void startCopy(r.id)}
+            onOpenPackage={setOpenPackage}
             user={user}
             onSubmitted={() => void refreshRecords(subsidiaryId)}
             onEvidenceAttached={() => {
@@ -3182,6 +3260,14 @@ function DataEntryPageInner() {
           />
         </div>
       </main>
+
+      {/* A fuel package's sheet, opened from one of its records (fuel-batch-review). */}
+      <PackageSheet
+        batchId={openPackage}
+        viewer={user ? { id: user.id, role: user.role } : null}
+        onClose={() => setOpenPackage(null)}
+        onChanged={() => void refreshRecords(subsidiaryId)}
+      />
 
       {/* Recall's confirmation (BUG-R2-03): a submitted record leaves the
           review queue and becomes the author's draft again. */}

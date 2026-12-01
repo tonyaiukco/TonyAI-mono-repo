@@ -1,12 +1,12 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { EvidenceService } from '../evidence/evidence.service';
-import type { BulkSubmitFuelBatchesResultDTO, EvidenceAssistantDTO, FuelBatchAuditTrailDTO, FuelBatchDetailDTO, FuelBatchDTO, FuelBatchMetadataDTO, FuelBatchRowDTO } from '@tonyai/shared-types';
+import type { BulkSubmitFuelBatchesResultDTO, EvidenceAssistantDTO, FuelBatchAuditTrailDTO, FuelBatchDetailDTO, FuelBatchDTO, FuelBatchMetadataDTO, FuelBatchRowDTO, FuelPackageRowsDTO } from '@tonyai/shared-types';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/auth.types';
 import { ParseUuidParamPipe } from '../common/parse-uuid-param.pipe';
 import { ApproveActivityRecordDto, StartReviewActivityRecordDto } from '../activity-records/dto/approve-activity-record.dto';
 import { RejectActivityRecordDto } from '../activity-records/dto/reject-activity-record.dto';
-import { BulkSubmitFuelBatchesDto, FuelBatchFiltersDto, FuelBatchRowsQueryDto, SubmitFuelBatchDto, UpdateFuelBatchDeclarationsDto, WithdrawFuelBatchDto } from './dto/fuel-batch.dto';
+import { BulkSubmitFuelBatchesDto, FuelBatchFiltersDto, FuelBatchRowsQueryDto, FuelPackageRowsQueryDto, SubmitFuelBatchDto, UpdateFuelBatchDeclarationsDto, WithdrawFuelBatchDto } from './dto/fuel-batch.dto';
 import { FuelBatchesService } from './fuel-batches.service';
 import { EvidenceAssistantService } from '../evidence-assistant/evidence-assistant.service';
 import { FuelBatchAuditTrailService } from './fuel-batch-audit-trail.service';
@@ -79,6 +79,16 @@ export class FuelBatchesController {
     @Query() page: FuelBatchRowsQueryDto,
   ): Promise<{ rows: FuelBatchRowDTO[]; total: number }> {
     return this.batches.rows(user, id, page);
+  }
+
+  /** An upload's package's rows, filtered, with the total of every row the filter keeps (phase3 D9, D11). */
+  @Get(':id/package-rows')
+  packageRows(
+    @CurrentUser() user: RequestUser,
+    @Param('id', ParseUuidParamPipe) id: string,
+    @Query() query: FuelPackageRowsQueryDto,
+  ): Promise<FuelPackageRowsDTO> {
+    return this.batches.packageRows(user, id, query);
   }
 
   @Post(':id/submit')

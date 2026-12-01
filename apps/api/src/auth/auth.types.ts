@@ -1,6 +1,17 @@
 import type { Category, GrantKind, UserRole } from '@tonyai/shared-types';
 
 /**
+ * The membership a request acts under (phase3 design D3), resolved by the
+ * guard from `X-TonyAI-Membership`: a company role, the central reporter
+ * membership, or an organisation-wide role viewing one company (null: the
+ * whole organisation).
+ */
+export type RequestMembership =
+  | { kind: 'company'; subsidiaryId: string }
+  | { kind: 'central_reporter' }
+  | { kind: 'organisation'; subsidiaryId: string | null };
+
+/**
  * The authenticated caller, built once per request by the auth guard.
  *
  * Carries PII since `fullName` was added, which makes a habit load-bearing that
@@ -38,4 +49,28 @@ export interface RequestUser {
    * `GET /me` — scope and categories never depend on it.
    */
   grantKinds?: Readonly<Record<string, GrantKind>>;
+  /**
+   * The membership the request acts under (phase3 design D3), or null for a
+   * person with no membership, or with several and none named on a route that
+   * allows it (`AllowUnselected`). `role`, `accessibleSubsidiaryIds`,
+   * `categoryGrants` and `grantKinds` are already narrowed to it. Optional
+   * only so hand-built test users compile.
+   */
+  membership?: RequestMembership | null;
+  /**
+   * For a masterkey or an auditor who selected a company: that company, which
+   * the company screens' list reads show (dashboard, records, reports, users,
+   * the company review queue). Null for the root company or no selection — the
+   * whole organisation. Single reads, writes, decisions, the company register
+   * and the masterkey queue ignore it. Never set for a company role, whose
+   * scope is already the one company.
+   */
+  viewSubsidiaryId?: string | null;
+  /**
+   * Under a standard user's company membership: the ticked categories a
+   * central reporter enters for that company, taken out of `categoryGrants`
+   * (phase3 design D7). A write in one is refused
+   * `category_entered_by_central_reporter`.
+   */
+  closedCategories?: Readonly<Record<string, readonly Category[]>>;
 }

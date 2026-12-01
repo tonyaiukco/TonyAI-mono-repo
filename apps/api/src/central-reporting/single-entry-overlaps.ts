@@ -40,14 +40,13 @@ export async function findSingleEntryOverlaps(db: Db): Promise<SingleEntryOverla
            own.id::text AS own_id, own.reporting_period || ' ' || own.period_value AS own_period, own.status::text AS own_status,
            rep.id::text AS reporter_id, rep.reporting_period || ' ' || rep.period_value AS reporter_period, rep.status::text AS reporter_status
       FROM activity_records own
-      JOIN profiles p ON p.id = own.created_by AND p.role::text = 'standard_user'
       JOIN activity_records rep
         ON rep.subsidiary_id = own.subsidiary_id
        AND rep.category = own.category
        AND rep.reporting_year = own.reporting_year
-       AND rep.reported_by_subsidiary_id IS NOT NULL
-       AND rep.reported_by_subsidiary_id <> rep.subsidiary_id
-     WHERE (own.reported_by_subsidiary_id IS NULL OR own.reported_by_subsidiary_id = own.subsidiary_id)
+       -- The parties as stored on each record (phase3 design D7).
+       AND rep.entry_party = 'central_reporter'
+     WHERE own.entry_party = 'company_user'
        AND own.status::text <> 'voided'
        AND rep.status::text <> 'voided'
        AND ${periodsOverlap(

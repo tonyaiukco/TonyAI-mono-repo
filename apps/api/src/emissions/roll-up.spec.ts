@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EmissionsService } from './emissions.service';
 import type { PrismaService } from '../prisma/prisma.service';
-import { makeMasterkey, makeStandardUser, makeSuperAdmin } from '../../test/helpers';
+import { makeAuditor, makeMasterkey, makeStandardUser, makeSuperAdmin } from '../../test/helpers';
 
 /** GET /emissions/roll-up (inc26-group-tree, task 5.3, INC-2.6 §5.2). DB-free. */
 
@@ -144,5 +144,35 @@ describe('EmissionsService.rollUp', () => {
     expect(rows.get('A')?.own).toEqual(t(0, 0, 0, 2));
     expect(rows.get('H')?.own).toEqual(t(0, 10, 0, 1));
     expect(rows.get('H')?.rollUp).toEqual(t(0, 10, 0, 3));
+  });
+
+  describe('the selected company (phase3 design D3)', () => {
+    const ALL = TREE.map((n) => n.id);
+    /** What the database answers within the ids each query names. */
+    beforeEach(() => {
+      w.prisma.subsidiary.findMany.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) => TREE.filter((n) => where.id.in.includes(n.id)));
+      w.prisma.activityRecord.findMany.mockImplementation(async ({ where }: { where: { subsidiaryId: { in: string[] } } }) =>
+        RECORDS.filter((r) => where.subsidiaryId.in.includes(r.subsidiaryId)));
+    });
+    const ids = (res: Awaited<ReturnType<typeof w.service.rollUp>>) => res.rows.map((r) => r.subsidiaryId);
+
+    it('a masterkey or an auditor with A selected reads A alone, as a root with its own figure', async () => {
+      const res = await w.service.rollUp(makeMasterkey({ accessibleSubsidiaryIds: ALL, viewSubsidiaryId: 'A' }), { reportingYear: 2026 });
+      expect(res.rows).toEqual([{ subsidiaryId: 'A', parentId: null, nodeType: 'company', control: 'controlled', own: t(0, 10), rollUp: t(0, 10) }]);
+      expect(w.prisma.activityRecord.findMany.mock.calls[0][0].where.subsidiaryId).toEqual({ in: ['A'] });
+      const auditor = await w.service.rollUp(makeAuditor({ accessibleSubsidiaryIds: ALL, viewSubsidiaryId: 'A' }), { reportingYear: 2026 });
+      expect(ids(auditor)).toEqual(['A']);
+    });
+
+    it('with no selection (the root company) reads the group: the root agrees with the main total', async () => {
+      const res = await w.service.rollUp(makeMasterkey({ accessibleSubsidiaryIds: ALL, viewSubsidiaryId: null }), { reportingYear: 2026 });
+      expect(ids(res).sort()).toEqual([...ALL].sort());
+      expect(res.rows.find((r) => r.subsidiaryId === 'H')!.rollUp!.total).toBe(25);
+    });
+
+    it('a company role (no view) reads its granted companies, unchanged', async () => {
+      const res = await w.service.rollUp(makeSuperAdmin({ accessibleSubsidiaryIds: ['A', 'B'] }), { reportingYear: 2026 });
+      expect(ids(res).sort()).toEqual(['A', 'B']);
+    });
   });
 });

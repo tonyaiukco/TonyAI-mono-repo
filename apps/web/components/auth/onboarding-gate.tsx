@@ -5,7 +5,8 @@ import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { isWizardPath, onboardingRedirect, retriesOnAuthEvent } from "@/lib/onboarding-view";
-import { useAuthStore } from "@/lib/store";
+import { automaticMembership, companySelectionRedirect } from "@/lib/select-company-view";
+import { membershipKeyFor, useAuthStore, useReportingContextStore } from "@/lib/store";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import { useSignOut } from "@/lib/use-sign-out";
 import type { AuthUser } from "@/lib/types";
@@ -38,8 +39,9 @@ export function noteOnboardingFinished(): void {
  * its own read — which it hands the screens inside it (`useGateAccount`; the
  * wizard fills the store from it). A masterkey of
  * an unfinished organisation is replaced to `/onboarding` from any other path;
- * anyone else away from `/onboarding`. Nothing of the tool renders before the
- * answer. It reads again when the session's account changes (the store is
+ * anyone else away from `/onboarding`. After it, a person with several
+ * memberships and none selected is replaced to `/select-company` (phase3 D4).
+ * Nothing of the tool renders before the answer. It reads again when the session's account changes (the store is
  * cleared then). A failed read is tried again on Auth's next events but a
  * sign-out (at most three times in a run of failures, never without an event),
  * and is otherwise offered as "Try again" and "Sign out".
@@ -111,10 +113,19 @@ export function OnboardingGate({ path, children }: { path: string; children: Rea
     if (!isWizardPath(path)) finishedInThisTab = false;
   }, [path]);
 
-  const target = user ? onboardingRedirect(user, path, finishedInThisTab) : null;
+  // The wizard first; then the company picker (phase3 design D4): several
+  // memberships and none selected open the picker from any address, and one
+  // membership is selected without asking.
+  const target = user ? (onboardingRedirect(user, path, finishedInThisTab) ?? companySelectionRedirect(user, path)) : null;
   useEffect(() => {
     if (target) router.replace(target);
   }, [target, router]);
+
+  const storedKey = useReportingContextStore((s) => membershipKeyFor(s.membership, user?.id));
+  const onlyKey = automaticMembership(user, storedKey);
+  useEffect(() => {
+    if (user && onlyKey) useReportingContextStore.getState().selectMembership(user.id, onlyKey);
+  }, [user, onlyKey]);
 
   if (!user && failed) {
     return (

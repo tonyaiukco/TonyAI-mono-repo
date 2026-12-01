@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  documentInvoiceRef,
   FILE_FUELS,
   FUEL_INVOICE_REF_MAX_LENGTH,
-  FUEL_ROW_STATES,
   FUEL_USAGES,
   fuelRecordTarget,
-  fuelRowState,
   fuelUsagesFor,
   MANUAL_FUELS,
   manualLitresFuel,
@@ -15,15 +12,11 @@ import {
   recogniseFuel,
   shellHalfMonth,
   shellInvoiceRef,
-  type FuelAccountTarget,
   type FuelEntryUsage,
-  type FuelRowState,
 } from './fuel';
 import {
   FUEL_BATCH_OPEN_STATUSES,
   FUEL_INVOICE_ROW_STATES,
-  FUEL_TANKER_MAX_DELIVERIES,
-  FUEL_TRAY_ROW_STATES,
   FUEL_UPLOAD_MAX_ROWS,
   FUEL_UPLOAD_MAX_SIZE_BYTES,
 } from './fuel';
@@ -178,83 +171,16 @@ describe('Shell half-month and invoice references (C2, D1)', () => {
     expect(parseShellInvoiceRef('2025-03-3')).toBeNull();
     expect(parseShellInvoiceRef('OZK2025000011923')).toBeNull();
   });
-
-  it('keeps a document reference as written, trimmed, with leading zeros', () => {
-    expect(documentInvoiceRef(' OZK2025000011923 ')).toEqual({ ref: 'OZK2025000011923' });
-    expect(documentInvoiceRef('000123')).toEqual({ ref: '000123' });
-    expect(documentInvoiceRef('x'.repeat(FUEL_INVOICE_REF_MAX_LENGTH))).toEqual({ ref: 'x'.repeat(FUEL_INVOICE_REF_MAX_LENGTH) });
-  });
-
-  it('tells an empty reference from one over the limit, so the row is refused for its own reason', () => {
-    for (const empty of ['', '   ', null, undefined]) expect(documentInvoiceRef(empty)).toEqual({ refused: 'empty' });
-    expect(documentInvoiceRef('x'.repeat(FUEL_INVOICE_REF_MAX_LENGTH + 1))).toEqual({ refused: 'too_long' });
-    expect(documentInvoiceRef(` ${'x'.repeat(FUEL_INVOICE_REF_MAX_LENGTH)} `)).toEqual({ ref: 'x'.repeat(FUEL_INVOICE_REF_MAX_LENGTH) });
-  });
-});
-
-describe('fuelRowState (D8)', () => {
-  // The reference: D8's table read top to bottom.
-  const expected = (input: {
-    withdrawn: boolean;
-    inBatch: boolean;
-    account: FuelAccountTarget;
-    fuel: 'diesel' | null;
-    holdReason: string | null;
-  }): FuelRowState => {
-    if (input.withdrawn) return 'withdrawn';
-    if (input.inBatch) return 'assigned';
-    if (input.account === 'none') return 'waiting_account';
-    if (input.account === 'associate') return 'excluded';
-    if (input.fuel === null) return 'waiting_fuel';
-    if (input.holdReason !== null) return 'held';
-    return 'ready';
-  };
-
-  it('answers every combination of its five conditions by the table’s order', () => {
-    const seen = new Set<FuelRowState>();
-    let combinations = 0;
-    for (const withdrawn of [false, true]) {
-      for (const inBatch of [false, true]) {
-        for (const account of ['none', 'associate', 'records'] as const) {
-          for (const fuel of ['diesel', null] as const) {
-            for (const holdReason of [null, 'period_locked'] as const) {
-              const input = { withdrawn, inBatch, account, fuel, holdReason };
-              const state = fuelRowState(input);
-              expect(state).toBe(expected(input));
-              seen.add(state);
-              combinations += 1;
-            }
-          }
-        }
-      }
-    }
-    expect(combinations).toBe(48);
-    expect([...seen].sort()).toEqual([...FUEL_ROW_STATES].sort());
-  });
-
-  it('excludes an associate’s row whatever its fuel name', () => {
-    expect(fuelRowState({ withdrawn: false, inBatch: false, account: 'associate', fuel: null, holdReason: null })).toBe(
-      'excluded',
-    );
-  });
-
-  it('makes a held row ready again when re-stated without its reason', () => {
-    const row = { withdrawn: false, inBatch: false, account: 'records' as const, fuel: 'diesel' as const };
-    expect(fuelRowState({ ...row, holdReason: 'fuel_out_of_scope' })).toBe('held');
-    expect(fuelRowState({ ...row, holdReason: null })).toBe('ready');
-  });
 });
 
 describe('the fuel contract’s constants', () => {
-  it('pins C18’s provisional limits until the measurement sets them', () => {
+  it('pins C18’s limits, which the measurement confirmed', () => {
     expect(FUEL_UPLOAD_MAX_ROWS).toBe(60_000);
     expect(FUEL_UPLOAD_MAX_SIZE_BYTES).toBe(32 * 1024 * 1024);
-    expect(FUEL_TANKER_MAX_DELIVERIES).toBe(1_000);
   });
 
-  it('names the open batch statuses, the tray’s rows and an invoice’s live rows', () => {
+  it('names the open batch statuses and an invoice’s live rows', () => {
     expect(FUEL_BATCH_OPEN_STATUSES).toEqual(['draft', 'rejected']);
-    expect(FUEL_TRAY_ROW_STATES).toEqual(['waiting_account', 'waiting_fuel']);
     expect(FUEL_INVOICE_ROW_STATES).toEqual(['assigned', 'excluded']);
   });
 
