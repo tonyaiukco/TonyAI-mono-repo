@@ -313,9 +313,32 @@ test('a reports link naming another company: the header reads unavailable and th
   for (const button of exports) await expect(button).toBeEnabled();
   await expect(page.getByTestId('reports-export-unavailable')).toHaveCount(0);
 
-  // So does "all accessible subsidiaries".
+  // So does "all accessible subsidiaries", named in the header too.
   await pick(page, 'context-subsidiary', 'All accessible subsidiaries');
   await expect(page).toHaveURL(/subsidiaryId=all/);
+  await expect(subtitle).toContainText('All accessible subsidiaries');
+  for (const button of exports) await expect(button).toBeEnabled();
+});
+
+test('a reports company selection the failed subsidiary list could not check: exports off with a retry, enabled once the list loads', async ({ page }) => {
+  // Group B review: a failed list read must not leave the exports off for good.
+  await login(page, AUDITOR_EMAIL, { membership: SUB.gas });
+  let failures = 1;
+  await page.route(/\/api\/v1\/subsidiaries(\?|$)/, async (route) => {
+    if (route.request().method() === 'GET' && failures > 0) {
+      failures -= 1;
+      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'service_unavailable' }) });
+      return;
+    }
+    await route.continue();
+  });
+  await page.goto(`/reports?year=${E2E_YEAR}&subsidiaryId=${SUB.gas}&scope=all&category=all`);
+  const exports = ['Download PDF', 'Export Excel', 'Export CSV'].map((name) => page.getByRole('button', { name, exact: true }));
+  await expect(page.getByTestId('reports-export-unchecked')).toBeVisible();
+  for (const button of exports) await expect(button).toBeDisabled();
+  await page.getByTestId('reports-export-recheck').click();
+  await expect(page.getByTestId('reports-export-unchecked')).toHaveCount(0);
+  await expect(page.getByTestId('report-preview-subtitle')).toContainText('TonyAI Gas');
   for (const button of exports) await expect(button).toBeEnabled();
 });
 

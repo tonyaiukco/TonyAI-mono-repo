@@ -137,6 +137,9 @@ function ReportsPageInner() {
   // Live data
   const [subsidiaries, setSubsidiaries] = useState<SubsidiaryDTO[]>([]);
   const [subsidiariesLoaded, setSubsidiariesLoaded] = useState(false);
+  // A failed list read leaves a company selection unchecked: its exports stay
+  // off until a retry reads the list (group B review).
+  const [subsidiariesFailed, setSubsidiariesFailed] = useState(false);
   // The reporting filter offers the selected company alone (phase3-follow-ups-group-a,
   // D7); the page's own list stays whole, so a link to another company is named.
   const gateAccount = useGateAccount();
@@ -198,15 +201,21 @@ function ReportsPageInner() {
     }
   }, [context, showError]);
 
+  const loadSubsidiaries = useCallback(async () => {
+    setSubsidiariesFailed(false);
+    try {
+      const list = await api.listSubsidiaries();
+      setSubsidiaries(list);
+      setSubsidiariesLoaded(true);
+    } catch (e) {
+      setSubsidiariesFailed(true);
+      showError(e);
+    }
+  }, [showError]);
+
   useEffect(() => {
     api.me().then(setUser).catch(showError);
-    api
-      .listSubsidiaries()
-      .then((list) => {
-        setSubsidiaries(list);
-        setSubsidiariesLoaded(true);
-      })
-      .catch(showError);
+    void loadSubsidiaries();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -243,6 +252,8 @@ function ReportsPageInner() {
   // unavailable — named so in the header, never exported.
   const shownAvailable = shown ? reportingSelectionAvailable(shown, subsidiariesLoaded ? filterOptions : null) : null;
   const exportUnavailable = shownAvailable === false;
+  // A company selection the failed list read could not check: the exports wait for a retry.
+  const exportUnchecked = shownAvailable === null && subsidiariesFailed && !!shown?.subsidiaryId;
   const exportReady =
     !!shown && !!context && !loading && shownAvailable === true && reportingContextKey(shown) === reportingContextKey(context);
   const totals = summary?.totals ?? { scope1: 0, scope2: 0, scope3: 0, total: 0 };
@@ -259,7 +270,9 @@ function ReportsPageInner() {
       : shownSubsidiary
         ? (shownSubsidiary.tradingName ?? shownSubsidiary.legalName)
         : null
-    : null;
+    : shown
+      ? tContext('allSubsidiaries')
+      : null;
   // A scope or category narrows the file to an extract (follow-up (10): its
   // status badge describes the filtered records alone).
   const filterLabel = shown
@@ -426,7 +439,15 @@ function ReportsPageInner() {
                 >
                   <AlertTriangle className="h-8 w-8 text-[#B91C1C]" />
                   <p className="text-muted-foreground">{tContext('loadFailed')}</p>
-                  <Button variant="outline" onClick={() => void refresh()}>{tContext('retry')}</Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      if (!subsidiariesLoaded) void loadSubsidiaries();
+                      void refresh();
+                    }}
+                  >
+                    {tContext('retry')}
+                  </Button>
                 </div>
               ) : loading || !shown ? (
                 <Skeleton className="h-[480px] w-full" />
@@ -581,6 +602,14 @@ function ReportsPageInner() {
                     <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status" data-testid="reports-export-unavailable">
                       {t('exportUnavailable')}
                     </p>
+                  )}
+                  {canGenerate && exportUnchecked && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status" data-testid="reports-export-unchecked">
+                      <span>{t('exportUnchecked')}</span>
+                      <Button variant="outline" size="sm" onClick={() => void loadSubsidiaries()} data-testid="reports-export-recheck">
+                        {tContext('retry')}
+                      </Button>
+                    </div>
                   )}
                   {canGenerate && (<>
                   <Button

@@ -529,12 +529,17 @@ export class BulkUploadsService {
         // Judged on the caller as it stands (`reader`), as the rows are.
         savesRowHidingAnswers: managesSavedChoices(reader, definition.category),
       });
-      const saved = toSave.length ? await tx.bulkMapping.createMany({ data: toSave, skipDuplicates: true }) : { count: 0 };
+      // What was stored, never what was offered: a key already saved (a header
+      // sequence's column set, or an answer another send stored meanwhile) is
+      // skipped by the insert and not counted (design D1 of group B).
+      const saved = toSave.length
+        ? await tx.bulkMapping.createManyAndReturn({ data: toSave, skipDuplicates: true, select: { kind: true } })
+        : [];
       const savedChoices = {
-        columnSet: toSave.some((c) => c.kind === 'column_set'),
-        entities: toSave.filter((c) => c.kind === 'entity').length,
-        values: toSave.filter((c) => c.kind === 'value').length,
-        usages: toSave.filter((c) => c.kind === 'usage').length,
+        columnSet: saved.some((c) => c.kind === 'column_set'),
+        entities: saved.filter((c) => c.kind === 'entity').length,
+        values: saved.filter((c) => c.kind === 'value').length,
+        usages: saved.filter((c) => c.kind === 'usage').length,
       };
 
       // Counts and reasons only: never a plate, a name or a cell.
@@ -553,7 +558,7 @@ export class BulkUploadsService {
               rowsSkipped: summary.rowsSkipped,
               skippedByReason: Object.fromEntries(Object.entries(summary.byReason).map(([reason, t]) => [reason, t!.rows])),
               entities: summary.groups.size,
-              savedChoices: saved.count,
+              savedChoices: saved.length,
             },
           },
         },

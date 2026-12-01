@@ -101,17 +101,19 @@ function fakePrisma(db: Db) {
       findMany: vi.fn(async ({ where }: Row) => db.bulkMappings.filter((r) => matches(r, where)).map((r) => ({ ...r }))),
       findFirst: vi.fn(async ({ where }: Row) => db.bulkMappings.find((r) => matches(r, where)) ?? null),
       findUniqueOrThrow: vi.fn(async ({ where }: Row) => ({ ...db.bulkMappings.find((r) => r.id === where.id)! })),
-      createMany: vi.fn(async ({ data }: Row) => {
-        let count = 0;
+      // The insert skips a key already saved (`skipDuplicates`) and returns only what it stored.
+      createManyAndReturn: vi.fn(async ({ data }: Row) => {
+        const stored: Row[] = [];
         for (const d of data as Row[]) {
           const dup = db.bulkMappings.some(
             (m) => m.organisationId === d.organisationId && m.category === d.category && m.kind === d.kind && (m.fieldKey ?? null) === (d.fieldKey ?? null) && m.foldedKey === d.foldedKey,
           );
           if (dup) continue;
-          db.bulkMappings.push({ id: `map-${db.bulkMappings.length + 1}`, fieldKey: null, value: null, subsidiaryId: null, locationId: null, savedAt: now(), updatedBy: null, updatedAt: null, ...d });
-          count += 1;
+          const row: Row = { id: `map-${db.bulkMappings.length + 1}`, fieldKey: null, value: null, subsidiaryId: null, locationId: null, savedAt: now(), updatedBy: null, updatedAt: null, ...d };
+          db.bulkMappings.push(row);
+          stored.push({ kind: row.kind });
         }
-        return { count };
+        return stored;
       }),
       updateMany: vi.fn(async ({ where, data }: Row) => {
         const hit = db.bulkMappings.filter((r) => matches(r, where));
@@ -613,7 +615,7 @@ describe('preview and send (9.4)', () => {
       prisma.importBatch.create,
       prisma.importBatch.update,
       prisma.importBatch.updateMany,
-      prisma.bulkMapping.createMany,
+      prisma.bulkMapping.createManyAndReturn,
       prisma.fuelDedupeKey.createMany,
       storage.upload,
       intents.beginUpload,
@@ -1057,6 +1059,43 @@ describe('an answer that leaves rows out is saved by a manager of the saved choi
     );
     expect(sent).toMatchObject({ rowsStaged: 1, rowsSkipped: 3 });
     expect(db.bulkMappings.filter((m) => m.kind !== 'column_set')).toEqual([]);
+  });
+});
+
+describe('the count of saved choices is what was stored (group B, design D1)', () => {
+  it('counts no column set, and no answer, that an earlier send already saved — in the answer and the audit row alike', async () => {
+    const first = await service.create(masterkey, csv([JAN, 'Delta;01006128;V-Power;9;17.01.2025']), { category: MC });
+    const answers = {
+      entities: [{ key: foldCompanyName('Delta'), answer: 'entity', entityKey: B }],
+      fuels: [{ key: 'vpower', answer: 'diesel' }],
+      usages: [{ key: '01006128', usage: 'off_road' }],
+    };
+    expect((await service.send(masterkey, first.id, choices({ answers } as never))).savedChoices).toEqual({ columnSet: true, entities: 1, values: 1, usages: 1 });
+
+    // The same headers again: the column set is applied from the saved one and not stored a second time.
+    audit.record.mockClear();
+    const second = await service.create(masterkey, csv([MAR]), { category: MC });
+    const sent = await service.send(masterkey, second.id, choices());
+    expect(sent.savedChoices).toEqual({ columnSet: false, entities: 0, values: 0, usages: 0 });
+    const sendAudit = audit.record.mock.calls.find(([, e]) => e.action === 'bulk_import')!;
+    expect(sendAudit[1].diff.bulk.savedChoices).toBe(0);
+    expect(db.bulkMappings.filter((m) => m.kind === 'column_set')).toHaveLength(1);
+  });
+
+  it('counts only the answers the insert stored when another send saved the same key meanwhile', async () => {
+    const draft = await service.create(masterkey, csv(['Delta;01006128;V-Power;9;17.01.2025']), { category: MC });
+    // Another send stored the fuel answer between this send's plan and its insert.
+    prisma.bulkMapping.createManyAndReturn.mockImplementationOnce(async ({ data }: Row) => {
+      const rows = (data as Row[]).filter((d) => d.kind !== 'value');
+      rows.forEach((d, i) => db.bulkMappings.push({ id: `race-${i}`, ...d }));
+      return rows.map((d) => ({ kind: d.kind }));
+    });
+    const sent = await service.send(
+      masterkey,
+      draft.id,
+      choices({ answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'entity', entityKey: B }], fuels: [{ key: 'vpower', answer: 'diesel' }], usages: [{ key: '01006128', usage: 'off_road' }] } } as never),
+    );
+    expect(sent.savedChoices).toEqual({ columnSet: true, entities: 1, values: 0, usages: 1 });
   });
 });
 

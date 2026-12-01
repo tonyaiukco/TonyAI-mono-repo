@@ -79,7 +79,11 @@ disabled until that preview has loaded, and while the selection is unavailable: 
 link naming a company outside the selected one or outside the reader's access is
 shown by the filter as *Unavailable subsidiary*, the preview's header reads the
 same, never the company's name, and the export buttons give the reason; one helper,
-`reportingSelectionAvailable`, answers for the filter, the header and the export). Trends is the one explicit all-year
+`reportingSelectionAvailable`, answers for the filter, the header and the export.
+The header names every selection, *All accessible subsidiaries* included. A company
+selection stays unchecked, and its exports off, while the subsidiary list has not
+loaded; when that read fails, the exports say so and offer a retry, as does the
+preview's own retry). Trends is the one explicit all-year
 comparison: labelled *All years*, it inherits only the subsidiary. Targets
 inherit only the subsidiary, and say so. A scope or category shows a *Filtered
 view* notice on the dashboard and a *Filtered extract* notice on Reports
