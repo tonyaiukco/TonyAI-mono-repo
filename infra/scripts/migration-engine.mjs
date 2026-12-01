@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { runRoleCheck } from './migration-role-check.mjs';
+import { runBucketPreflight, runRoleCheck } from './migration-role-check.mjs';
 
 const fail = () => new Error('Migration transport refused; raw details withheld.');
 export const safeCode = (value) => {
@@ -124,7 +124,10 @@ const main = async () => {
     const chunks = []; let size = 0;
     for await (const chunk of process.stdin) { size += chunk.length; if (size > 32_768) throw fail(); chunks.push(chunk); }
     const input = JSON.parse(Buffer.concat(chunks).toString());
-    if (typeof input.url !== 'string' || !['probe', 'migrate', 'owner-check', 'runtime-check'].includes(input.operation)) throw fail();
+    if (typeof input.url !== 'string' || !['probe', 'migrate', 'owner-check', 'runtime-check', 'bucket-preflight'].includes(input.operation)) throw fail();
+    if (input.operation === 'bucket-preflight') {
+      console.log(JSON.stringify(await runBucketPreflight(input.url))); return;
+    }
     if (input.operation.endsWith('-check')) {
       console.log(JSON.stringify(await runRoleCheck(input.url, input.operation))); return;
     }

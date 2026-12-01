@@ -60,9 +60,13 @@ def run(image, bundle, engine, url, operation, network='bridge', env=None):
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  text=True, start_new_session=True)
         out, _ = child.communicate(json.dumps({'url': url, 'operation': operation}),
-                                   timeout=90 if operation == 'probe' else 1000)
+                                   timeout=90 if operation in ('probe', 'bucket-preflight') else 1000)
         try:
             report = json.loads(out)
+            if operation == 'bucket-preflight':
+                if child.returncode or report != {'status': 'PRIVATE_BUCKETS_VERIFIED'}:
+                    raise SafeFailure('Required private Storage buckets could not be verified. Check the candidate bucket list and runbook 04 section 4.3 before retrying.')
+                return report
             expected = 'PRIVILEGES_CHECKED' if operation.endswith('-check') else 'READ_ONLY_QUERY_SUCCEEDED' if operation == 'probe' else 'MIGRATIONS_CURRENT'
             if child.returncode or report.get('status') != expected:
                 code = report.get('prisma_code')

@@ -671,6 +671,7 @@ def migrate(inputs, candidate, direct_version, work, read_secret=secret, runner=
     query = parse_qs(parsed.query, keep_blank_values=True)
     query['sslcert'] = ['/migration/ca.crt']
     adjusted = parsed._replace(query=urlencode(query, doseq=True)).geturl()
+    runner(image, bundle, engine, adjusted, 'bucket-preflight', env=docker_env)
     applied = runner(image, bundle, engine, adjusted, 'migrate', env=docker_env)
     checked = runner(image, bundle, engine, adjusted, 'owner-check', env=docker_env)
     return applied, checked
