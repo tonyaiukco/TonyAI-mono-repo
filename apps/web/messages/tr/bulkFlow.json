@@ -147,6 +147,9 @@
     "note": "{company} · {fuel} · {year}: Bu şirket, yakıt ve yılda zaten aylık/yıllık kayıt var; aynı yakıtı iki kez göndermediğinizden emin olun."
   },
   "result": {
+    "nothingSent": "Hiçbir paket gönderilmedi.",
+    "returnedLeft": "Tüm paketler gönderilmedi: aşağıdaki iade edilmiş paketleri açın.",
+    "returned": "Onaylayan tarafından iade edildi — paketi açın",
     "title": "Paketler",
     "sent": "Yükleme gönderildi.",
     "done": "Tüm paketler incelemeye gönderildi.",

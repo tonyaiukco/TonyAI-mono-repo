@@ -102,7 +102,7 @@
     "membership_exists": "Bu kişi bu şirkette zaten {role} rolüne sahip. Hiçbir şey değiştirilmedi ve e-posta gönderilmedi.",
     "invite_refusals_exhausted": "Hesabı zaten olan adreslere çok fazla davet gönderildi. Bir saat sonra yeniden deneyin.",
     "invitation_closed": "Bu davet zaten kabul edildi.",
-    "user_disabled": "Bu hesap devre dışı; davetini yeniden göndermeden önce etkinleştirin.",
+    "user_disabled": "Bu hesap devre dışı; önce etkinleştirin.",
     "boundary_not_found": "Envanter sınırı bulunamadı.",
     "report_dataset_not_found": "Rapor veri seti bulunamadı.",
     "report_issuance_not_found": "Rapor kesinleştirmesi bulunamadı.",

@@ -6,13 +6,14 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  PayloadTooLargeException,
 } from '@nestjs/common';
 import { ActivityRecordStatus, Prisma, type ActivityRecord } from '@tonyai/db';
 import type { EvidenceLinkRefusedDTO } from '@tonyai/shared-types';
 import { EvidenceService } from './evidence.service';
 import { QueryTooBroadError } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
-import { StorageObjectMissingError, StorageService } from '../storage/storage.service';
+import { StorageObjectMissingError, StorageObjectTooLargeError, StorageService, uploadRefusal } from '../storage/storage.service';
 import type { StorageIntentsService } from '../storage/storage-intents.service';
 import type { RequestUser } from '../auth/auth.types';
 import { everyCategoryOn } from '../../test/helpers';
@@ -640,6 +641,21 @@ describe('EvidenceService', () => {
       );
       expect(intents.abandonUpload).not.toHaveBeenCalled();
       expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('a file Storage refuses for its size is payload_too_large (413): nothing attached, one error naming the bucket and not the file (phase3-follow-ups-group-a, item 18)', async () => {
+      const logged = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      try {
+        prisma.activityRecord.findUnique.mockResolvedValue(makeRecord({ id: 'rec-1' }));
+        storage.upload.mockRejectedValue(new StorageObjectTooLargeError('evidence'));
+        const refusal = await service.upload(standardUser(), 'rec-1', makeFile({ originalname: 'Şubat-Faturası.pdf' })).catch((e: unknown) => e);
+        expect(refusal).toBeInstanceOf(PayloadTooLargeException);
+        expect(intents.abandonUnadoptedUpload).toHaveBeenCalledTimes(1);
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+        expect(logged).toHaveBeenCalledTimes(1);
+        expect(String(logged.mock.calls[0][0])).toContain('evidence');
+        expect(String(logged.mock.calls[0][0])).not.toMatch(/Şubat|Fatura/);
+      } finally { logged.mockRestore(); }
     });
 
     it('stores nothing when the intent cannot be written', async () => {
@@ -1611,10 +1627,11 @@ describe('EvidenceService — one document for several packages (phase3 task 9.7
   });
   const P1 = 'aaaaaaaa-0000-4000-8000-000000000001';
   const P2 = 'aaaaaaaa-0000-4000-8000-000000000002';
+  const P3 = 'aaaaaaaa-0000-4000-8000-000000000003';
 
   function setup(packages: Array<Record<string, unknown>>, records: Record<string, ActivityRecord[]>) {
     const prisma = {
-      fuelBatch: { findMany: vi.fn(async () => packages) },
+      fuelBatch: { findMany: vi.fn(async () => packages), findFirst: vi.fn(async () => packages[0] ?? null) },
       activityRecord: { findMany: vi.fn(async ({ where }: { where: { fuelBatchId: string } }) => records[where.fuelBatchId] ?? []) },
     };
     const service = new EvidenceService(
@@ -1666,6 +1683,81 @@ describe('EvidenceService — one document for several packages (phase3 task 9.7
     const h = setup([pkg(P1, 'sub-1')], {});
     await expect(h.service.uploadForFuelBatches({ ...author, role: 'auditor' }, [P1], makeFile())).rejects.toBeInstanceOf(ForbiddenException);
     expect(h.prisma.fuelBatch.findMany).not.toHaveBeenCalled();
+  });
+
+  // External review of group A, P2 (D5): Storage's size refusal is the
+  // bucket's, the same for every copy — one 413, never one try per package.
+  const sizeRefusal = () => uploadRefusal(new StorageObjectTooLargeError('evidence'), { error: () => undefined });
+
+  it('a file Storage refuses for its size on the first package is one 413 payload_too_large, tried once', async () => {
+    const r1 = makeRecord({ subsidiaryId: 'sub-1', fuelBatchId: P1 } as Partial<ActivityRecord>);
+    const r2 = makeRecord({ subsidiaryId: 'sub-2', fuelBatchId: P2 } as Partial<ActivityRecord>);
+    const h = setup([pkg(P1, 'sub-1'), pkg(P2, 'sub-2')], { [P1]: [r1], [P2]: [r2] });
+    h.storeFile.mockImplementation(async () => { throw sizeRefusal(); });
+    const error = await h.service.uploadForFuelBatches(author, [P1, P2], makeFile()).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PayloadTooLargeException);
+    expect((error as PayloadTooLargeException).getResponse()).toMatchObject({ code: 'payload_too_large' });
+    expect(h.storeFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('a package that already held the file is no copy written: a size refusal after it is still one 413 (external review 2)', async () => {
+    const recs = [P1, P2].map((p, i) => makeRecord({ subsidiaryId: `sub-${i + 1}`, fuelBatchId: p } as Partial<ActivityRecord>));
+    const h = setup([pkg(P1, 'sub-1'), pkg(P2, 'sub-2')], { [P1]: [recs[0]!], [P2]: [recs[1]!] });
+    h.storeFile
+      .mockImplementationOnce(async () => ({ dto: { id: 'ev-old' }, reused: true }))
+      .mockImplementationOnce(async () => { throw sizeRefusal(); });
+    const error = await h.service.uploadForFuelBatches(author, [P1, P2], makeFile()).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PayloadTooLargeException);
+    expect((error as PayloadTooLargeException).getResponse()).toMatchObject({ code: 'payload_too_large' });
+  });
+
+  it('a size refusal after a copy was stored names the rest payload_too_large and tries none of them', async () => {
+    const recs = [P1, P2, P3].map((p, i) => makeRecord({ subsidiaryId: `sub-${i + 1}`, fuelBatchId: p } as Partial<ActivityRecord>));
+    const h = setup([pkg(P1, 'sub-1'), pkg(P2, 'sub-2'), pkg(P3, 'sub-3')], { [P1]: [recs[0]!], [P2]: [recs[1]!], [P3]: [recs[2]!] });
+    h.storeFile
+      .mockImplementationOnce(async () => ({ dto: { id: 'ev-1' }, reused: false }))
+      .mockImplementationOnce(async () => { throw sizeRefusal(); });
+    const out = await h.service.uploadForFuelBatches(author, [P1, P2, P3], makeFile());
+    expect(out).toEqual({
+      attached: [{ fuelBatchId: P1, evidenceId: 'ev-1' }],
+      failed: [{ fuelBatchId: P2, code: 'payload_too_large' }, { fuelBatchId: P3, code: 'payload_too_large' }],
+    });
+    expect(h.storeFile).toHaveBeenCalledTimes(2);
+  });
+
+  // External review of group A, P2 (D9): a returned package goes again only
+  // with a document that is new to it, so the answer says when it was not.
+  it('one package: a file the package already holds answers reused: true; a new one does not', async () => {
+    const r1 = makeRecord({ subsidiaryId: 'sub-1', fuelBatchId: P1 } as Partial<ActivityRecord>);
+    const h = setup([pkg(P1, 'sub-1', { status: 'rejected' })], { [P1]: [r1] });
+    h.storeFile.mockImplementationOnce(async () => ({ dto: { id: 'ev-old' }, reused: true }));
+    expect(await h.service.uploadForFuelBatch(author, P1, makeFile())).toMatchObject({ id: 'ev-old', reused: true });
+    const fresh = await h.service.uploadForFuelBatch(author, P1, makeFile());
+    expect(fresh).toMatchObject({ id: 'ev-1' });
+    expect(fresh).not.toHaveProperty('reused');
+  });
+
+  it('a provider batch whose split PDF it already held whole answers reused: true (external review 2, P3)', async () => {
+    const r1 = makeRecord({ subsidiaryId: 'sub-1', fuelBatchId: P1 } as Partial<ActivityRecord>);
+    const batch = pkg(P1, 'sub-1', { status: 'rejected', source: 'petrol_ofisi', fuelAccountId: 'acc-1', invoiceRef: 'ABC1', sequence: 1, usage: 'on_road' });
+    const prisma = {
+      fuelBatch: { findFirst: vi.fn(async () => batch), findMany: vi.fn(async () => []) },
+      activityRecord: { findMany: vi.fn(async () => [r1]) },
+    };
+    const reading = {
+      plan: vi.fn(async () => ({ kind: 'split', primary: { invoiceNo: 'ABC1', series: 'ABC' }, others: [], invoices: 2, notAttached: [], sourceSha256: 'f'.repeat(64) })),
+    };
+    const service = new EvidenceService(
+      prisma as unknown as PrismaService,
+      createStorageMock() as unknown as StorageService,
+      auditMock(),
+      createIntentsMock() as unknown as StorageIntentsService,
+      reading as never,
+    );
+    // The batch already held the uploaded PDF whole: its part is that file, with no source.
+    vi.spyOn(service as unknown as { storePart: (...a: unknown[]) => Promise<unknown> }, 'storePart').mockResolvedValue({ id: 'ev-old' });
+    const answer = await service.uploadForFuelBatch(author, P1, makeFile());
+    expect(answer).toMatchObject({ id: 'ev-old', reused: true, split: { attached: [] } });
   });
 
   it('names a copy that failed after the checks, keeping the others', async () => {

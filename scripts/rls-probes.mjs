@@ -1288,7 +1288,8 @@ async function seedBulkProbe(entryId) {
   const imp = (id, organisationId, uploadedBy) => ({
     id, organisationId, uploadedBy, subsidiaryIds: [], fileName: 'rls-probe-bulk.xlsx', fileFormat: 'xlsx', sizeBytes: 1,
     sha256: id.slice(-2).padStart(64, 'b'), status: 'completed', totalRows: 1, source: 'bulk', state: 'sent',
-    category: BULK_PROBE_CATEGORY, storagePath: `rls-probe/${id}.xlsx`,
+    // The row's own file, the only path TA031 admits (phase3-follow-ups-group-a).
+    category: BULK_PROBE_CATEGORY, storagePath: `${organisationId}/${id}/source.xlsx`,
   });
   await owner.importBatch.createMany({ data: [imp(P.impAdmin, org, admin.id), imp(P.impEntry, org, entryId), imp(P.impForeign, FOREIGN_ORG, admin.id)] });
   let n = 0;

@@ -13,7 +13,8 @@ Where the project stands, read at the start of every session. The orchestrator r
 - The QA team's round on specification v2.1 (#374). The owner's own retest passed; the team's result is recorded when it comes.
 - QA's real-file acceptance: A1–A15 with the real fuel files and the reader's gate on the 27 golden invoices plus a shared one; no result recorded yet. Checklist: [`docs/uat/v4_qa_handover.md`](../uat/v4_qa_handover.md).
 - Bug Report v5 (Phase 3), LP4-09: `phase3-organisation-and-review-fixes` (items 02, 04, 06–10, 17) merged (#379).
-- LP4-09's second change, `phase3-memberships-and-bulk-upload` (items 01, 03, 05, 11–16): merged (#381) and live on QA; QA's T1–T9 round with the real files is running; 26 follow-ups open for the owner ([follow-ups](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)).
+- LP4-09's second change, `phase3-memberships-and-bulk-upload` (items 01, 03, 05, 11–16): merged (#381) and live on QA; QA's T1–T9 round with the real files is running ([follow-ups](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)).
+- Group A of those follow-ups (`phase3-follow-ups-group-a`; items 5, 6, 11a–c, 18, 24–26 and an intensity 502): implemented and reviewed; its pull request awaits the owner, then QA's agreement. Group B awaits the owner's decisions.
 - The three carried-over standard-user accounts on hosted QA need no conversion: a role is now held per company ([D-20261201-05](../decisions/log/2026-12.md#d-20261201-05)).
 - Cards in progress: LP4-09 (Bug Report v5), LP4-08 (the v4 sprint: every package's pull request merged, QA acceptance open), LP2-04 (QA part done; production deferred), LP3-04, LP4-05, LP0-02. Rows: [backlog](../plan/backlog.md).
 

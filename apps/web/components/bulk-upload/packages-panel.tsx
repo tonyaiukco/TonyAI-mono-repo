@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
 import { CheckCircle2, Loader2, RotateCw, Send } from "lucide-react";
@@ -18,8 +18,15 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { api } from "@/lib/api";
+import { useAuthStore } from "@/lib/store";
+import { PackageSheet } from "@/components/fuel-packages/package-sheet";
 import {
   mergeFormation,
+  allFileTargets,
+  sendWaits,
+  heldForOpenPackages,
+  newerWins,
+  sendResultKey,
   continueBulkUpload,
   emptyHeldEvidence,
   formUntilSettled,
@@ -66,20 +73,32 @@ export function PackagesPanel({
   const [held, setHeld] = useState<HeldPackageEvidence<File>>(emptyHeldEvidence);
   const [working, setWorking] = useState<"loading" | "submitting" | "releasing" | null>(initial ? null : "loading");
   const [releasing, setReleasing] = useState<BulkPackageRefusalDTO | null>(null);
+  // A returned package's sheet, where its approver's note is read (D9).
+  const [openPackage, setOpenPackage] = useState<string | null>(null);
+  const { user } = useAuthStore();
+
+  // Overlapping reads (a resume, a send, two steps on the package sheet): only
+  // the latest one's answer is applied (external review 2, D9).
+  const runs = useRef(newerWins());
 
   async function resume() {
+    const run = runs.current.begin();
     setWorking("loading");
     try {
       const formation = await formUntilSettled(BULK_SEND_DEPS.formPackages, uploadId, null);
+      if (!runs.current.isLatest(run)) return;
       setOutcome((prev) => {
         const packages = mergeFormation(prev?.packages ?? [], formation);
         return { uploadId, formation, formationError: null, packages, unfinished: formation.unfinished };
       });
+      // A package sent again from its sheet meanwhile keeps no held file here.
+      setHeld((h) => heldForOpenPackages(h, formation.packages));
     } catch (error) {
+      if (!runs.current.isLatest(run)) return;
       showError(error);
       setOutcome((prev) => ({ uploadId, formation: prev?.formation ?? null, formationError: error, packages: prev?.packages ?? [], unfinished: true }));
     } finally {
-      setWorking(null);
+      if (runs.current.isLatest(run)) setWorking(null);
     }
   }
 
@@ -89,16 +108,25 @@ export function PackagesPanel({
   }, []);
 
   async function submit() {
+    const run = runs.current.begin();
     setWorking("submitting");
     try {
-      const next = await continueBulkUpload(BULK_SEND_DEPS, uploadId, held, { first: null, submitUnheld: true });
+      // The packages as shown: a returned one given a document here is tried again.
+      const next = await continueBulkUpload(BULK_SEND_DEPS, uploadId, held, { first: null, submitUnheld: true, previous: outcome?.packages });
+      onChanged();
+      // A read started on the package sheet meanwhile may hold the state from
+      // before this send: read the packages again, now (external review 3, P2).
+      if (!runs.current.isLatest(run)) {
+        void resume();
+        return;
+      }
       if (next.formationError) showError(next.formationError);
       setOutcome(next);
       setHeld(emptyHeldEvidence());
-      if (!next.unfinished) toast.success(t("result.done"));
-      onChanged();
+      // Said only when every package was submitted (external review 2, D9).
+      if (sendResultKey(next) === "done") toast.success(t("result.done"));
     } finally {
-      setWorking(null);
+      if (runs.current.isLatest(run)) setWorking(null);
     }
   }
 
@@ -122,7 +150,10 @@ export function PackagesPanel({
   const formation = outcome?.formation ?? null;
   const packages = outcome?.packages ?? [];
   const refused = formation?.refused ?? [];
-  const waiting = packages.filter((p) => p.outcome.kind === "needs_evidence" || p.outcome.kind === "failed");
+  // The shared file goes to waiting drafts only; the send runs when a draft
+  // waits or a returned package was added to (D9; QA review P3-1).
+  const allTargets = allFileTargets(packages);
+  const sendable = sendWaits(packages, held);
   const busy = working !== null;
 
   function state(p: PackageResult) {
@@ -141,6 +172,21 @@ export function PackagesPanel({
           <span className="text-xs font-medium text-amber-700" role="status" data-testid="bulk-package-needs-evidence">
             {t("preview.needsEvidence")}
           </span>
+        );
+      case "returned":
+        return (
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="h-auto p-0 text-xs font-medium text-amber-700"
+            onClick={() => setOpenPackage(p.fuelBatchId)}
+            // Not while a send runs: a step on the sheet would race it.
+            disabled={busy}
+            data-testid="bulk-package-returned"
+          >
+            {t("result.returned")}
+          </Button>
         );
       case "failed":
         return (
@@ -163,10 +209,10 @@ export function PackagesPanel({
       {outcome && (
         <p
           role="status"
-          className={outcome.unfinished ? "text-sm text-amber-800" : "text-sm font-medium text-emerald-700"}
+          className={sendResultKey(outcome) === "done" ? "text-sm font-medium text-emerald-700" : "text-sm text-amber-800"}
           data-testid="bulk-result-status"
         >
-          {outcome.formation === null ? t("result.interrupted") : outcome.unfinished ? t("result.unfinished") : t("result.done")}
+          {t(`result.${sendResultKey(outcome)}`)}
         </p>
       )}
 
@@ -205,7 +251,7 @@ export function PackagesPanel({
         <div className="divide-y rounded-lg border">
           {packages.map((p) => {
             const key = packageKey(p);
-            const open = p.outcome.kind === "needs_evidence" || p.outcome.kind === "failed";
+            const open = p.outcome.kind === "needs_evidence" || p.outcome.kind === "failed" || p.outcome.kind === "returned";
             return (
               <div key={p.fuelBatchId} className="space-y-2 p-3" data-testid="bulk-result-package">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -217,6 +263,11 @@ export function PackagesPanel({
                   </div>
                   {state(p)}
                 </div>
+                {p.submitRefusal && (
+                  <p className="text-xs text-destructive" role="status" data-testid="bulk-package-submit-refused">
+                    {t("result.failed", { reason: describe(codeAsError(p.submitRefusal)).title })}
+                  </p>
+                )}
                 {p.evidenceFailures.map((f) => (
                   <p key={`${f.fileName}-${f.code}`} className="text-xs text-destructive">
                     {t("result.evidenceFailed", { name: f.fileName, reason: describe(codeAsError(f.code)).title })}
@@ -237,7 +288,7 @@ export function PackagesPanel({
         </div>
       )}
 
-      {waiting.length > 1 && (
+      {allTargets.length > 1 && (
         <div className="space-y-1 rounded-md border border-dashed p-3">
           <p className="text-sm font-medium">{t("preview.addToAll")}</p>
           <EvidencePicker files={held.all} onChange={(all) => setHeld((h) => ({ ...h, all }))} label={t("preview.addToAll")} disabled={busy} />
@@ -248,13 +299,25 @@ export function PackagesPanel({
         <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
           {t("startOver")}
         </Button>
-        {waiting.length > 0 && (
+        {sendable && (
           <Button type="button" className="gap-2" disabled={busy} onClick={() => void submit()} data-testid="bulk-submit-packages">
             {working === "submitting" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
             {working === "submitting" ? t("result.submitting") : t("result.submitPackages")}
           </Button>
         )}
       </div>
+
+      <PackageSheet
+        batchId={openPackage}
+        viewer={user ? { id: user.id, role: user.role } : null}
+        onClose={() => setOpenPackage(null)}
+        // A step taken on the sheet (sent again, withdrawn) is read back here
+        // too, not only in the recent uploads list (external review P2).
+        onChanged={() => {
+          onChanged();
+          void resume();
+        }}
+      />
 
       <AlertDialog open={releasing !== null} onOpenChange={(open) => !open && setReleasing(null)}>
         <AlertDialogContent>

@@ -517,7 +517,7 @@ describe('the CHECKs and keys of each table (D1, D4, D8)', () => {
     void _c;
     void _u;
     await check(runtime.importBatch.create({ data: { ...row, source: 'csv' } }), 'unknown source');
-    await check(runtime.importBatch.create({ data: { ...row, storagePath: `import-sources/${randomUUID()}` } }), 'a kept file');
+    await check(runtime.importBatch.create({ data: { ...row, ...ownFile(tenant.organisationId) } }), 'a kept file');
     await check(runtime.importBatch.create({ data: { ...row, subsidiaryIds: [tenant.subsidiaryId] } }), 'a named company');
   });
 
@@ -634,7 +634,10 @@ describe('the CHECKs and keys of each table (D1, D4, D8)', () => {
       'a row of another invoice in the batch',
     );
     // The import's source is fixed once rows name it.
-    await key(runtime.importBatch.update({ where: { id: imp.id }, data: { source: 'template' } }), 'a fuel import turned template');
+    // The runtime role holds no UPDATE on `source` (phase3-follow-ups-group-a, D3);
+    // the key still binds the owner.
+    expect(await refused(runtime.importBatch.update({ where: { id: imp.id }, data: { source: 'template' } }))).toMatchObject({ state: '42501' });
+    await key(owner.importBatch.update({ where: { id: imp.id }, data: { source: 'template' } }), 'a fuel import turned template');
     const foreign = await createTenant();
     try {
       const foreignAcc = await account(foreign.subsidiaryId, 'PO-R', foreign.organisationId);
@@ -650,6 +653,8 @@ describe('the CHECKs and keys of each table (D1, D4, D8)', () => {
 });
 
 describe('TA028: a record’s batch is fixed after insert', () => {
+  // The runtime role holds no UPDATE on `fuel_batch_id` (phase3-follow-ups-group-a,
+  // D3), so the trigger is proven on the owner's session; the runtime is refused first.
   it('refuses moving a record into, out of or between batches, even inside a step', async () => {
     const acc = await account(tenant.subsidiaryId);
     const b = await batch(tenant.subsidiaryId, acc.id, 'INV-A');
@@ -657,16 +662,19 @@ describe('TA028: a record’s batch is fixed after insert', () => {
     const manual = await runtime.activityRecord.create({ data: mobile() });
     const inBatch = await batchRecord(b.id, { activityType: 'on_road_petrol' });
     expect(
-      await refused(inStep(runtime, b.id, (tx) => tx.activityRecord.update({ where: { id: manual.id }, data: { fuelBatchId: b.id } }))),
+      await refused(inStep(owner, b.id, (tx) => tx.activityRecord.update({ where: { id: manual.id }, data: { fuelBatchId: b.id } }))),
     ).toMatchObject({ state: 'TA028' });
     expect(
-      await refused(inStep(runtime, b.id, (tx) => tx.activityRecord.update({ where: { id: inBatch.id }, data: { fuelBatchId: null } }))),
+      await refused(inStep(owner, b.id, (tx) => tx.activityRecord.update({ where: { id: inBatch.id }, data: { fuelBatchId: null } }))),
     ).toMatchObject({ state: 'TA028' });
     expect(
       await refused(
-        inStep(runtime, b.id, (tx) => tx.activityRecord.update({ where: { id: inBatch.id }, data: { fuelBatchId: other.id } })),
+        inStep(owner, b.id, (tx) => tx.activityRecord.update({ where: { id: inBatch.id }, data: { fuelBatchId: other.id } })),
       ),
     ).toMatchObject({ state: 'TA028' });
+    expect(
+      await refused(inStep(runtime, b.id, (tx) => tx.activityRecord.update({ where: { id: inBatch.id }, data: { fuelBatchId: other.id } }))),
+    ).toMatchObject({ state: '42501' });
   });
 });
 
@@ -863,6 +871,12 @@ const keyFails = (write: Promise<unknown>, what: string) => violates('23503', wr
 const uniqueFails = (write: Promise<unknown>, what: string) => violates('23505', write, what);
 const denied = (write: Promise<unknown>, what: string) => violates('42501', write, what);
 
+/** A new upload row's id and its own file's location — the only path TA031 admits on insert. */
+const ownFile = (organisationId: string) => {
+  const id = randomUUID();
+  return { id, storagePath: `${organisationId}/${id}/source.xlsx` };
+};
+
 /** A bulk upload of the tenant, as the send leaves it (`sent`, its file kept), written as the runtime role. */
 function bulkUpload(data: Partial<Prisma.ImportBatchUncheckedCreateInput> = {}) {
   const id = randomUUID();
@@ -955,7 +969,7 @@ describe('import_batches: a bulk upload’s category, states and file (D9)', () 
       ['header row 0', { headerRow: 0 }],
       ['an unknown state', { state: 'pending' }],
       ['a draft without its file', { state: 'draft', storagePath: null }],
-      ['a discarded upload keeping its file', { state: 'discarded', storagePath: path }],
+      ['a discarded upload keeping its file', { id, state: 'discarded', storagePath: path }],
       ['a draft already completed', { state: 'draft', status: 'completed' }],
       ['a draft carrying counts', { state: 'draft', acceptedCount: 1 }],
       ['a sent bulk upload without its file', { storagePath: null }],
@@ -992,7 +1006,7 @@ describe('import_batches: a bulk upload’s category, states and file (D9)', () 
       await runtime.importBatch.create({
         data: {
           organisationId: foreign.organisationId, uploadedBy: foreign.users.masterkey.id, subsidiaryIds: [], fileName: 'x.xlsx', fileFormat: 'xlsx',
-          sizeBytes: 1, sha256, storagePath: `${foreign.organisationId}/x/source.xlsx`, totalRows: 1, source: 'bulk', state: 'sent', category: MC,
+          sizeBytes: 1, sha256, ...ownFile(foreign.organisationId), totalRows: 1, source: 'bulk', state: 'sent', category: MC,
         },
       });
       expect(await owner.importBatch.count({ where: { sha256, state: 'sent' } })).toBe(4);
@@ -1158,7 +1172,7 @@ describe('bulk_rows: states, reasons, periods and keys (D9, D11)', () => {
       const theirs = await runtime.importBatch.create({
         data: {
           organisationId: foreign.organisationId, uploadedBy: foreign.users.masterkey.id, subsidiaryIds: [], fileName: 'x.xlsx', fileFormat: 'xlsx',
-          sizeBytes: 1, sha256: digest(randomUUID()), storagePath: `${foreign.organisationId}/x/source.xlsx`, totalRows: 1, source: 'bulk', state: 'sent', category: MC,
+          sizeBytes: 1, sha256: digest(randomUUID()), ...ownFile(foreign.organisationId), totalRows: 1, source: 'bulk', state: 'sent', category: MC,
         },
       });
       await runtime.bulkRow.create({

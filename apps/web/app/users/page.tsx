@@ -79,6 +79,7 @@ import {
   rolesReadable,
   initialRoleChoice,
   rowActions,
+  disableWithdrawsGrant,
   setCompanyRole,
   toggleRowCategory,
   type CompanyRolesDraft,
@@ -567,6 +568,9 @@ export default function UsersPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>{t("disableDialog.title", { name: disableTarget?.fullName ?? "" })}</AlertDialogTitle>
             <AlertDialogDescription>{t("disableDialog.description")}</AlertDialogDescription>
+            {disableTarget && disableWithdrawsGrant(disableTarget) && (
+              <AlertDialogDescription data-testid="disable-grant-withdrawn">{t("disableDialog.grantWithdrawn")}</AlertDialogDescription>
+            )}
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("disableDialog.cancel")}</AlertDialogCancel>

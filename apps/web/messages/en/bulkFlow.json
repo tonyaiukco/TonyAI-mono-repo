@@ -147,6 +147,9 @@
     "note": "{company} · {fuel} · {year}: This company, fuel and year already have monthly/yearly records; make sure you are not sending the same fuel twice."
   },
   "result": {
+    "nothingSent": "No package was submitted.",
+    "returnedLeft": "Not every package was submitted: open the returned packages below.",
+    "returned": "Returned by its approver — open the package",
     "title": "Packages",
     "sent": "The upload was sent.",
     "done": "Every package was submitted for review.",

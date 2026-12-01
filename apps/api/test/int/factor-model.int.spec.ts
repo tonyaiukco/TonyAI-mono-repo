@@ -144,8 +144,10 @@ describe('K5 — a snapshot that has left draft never changes', () => {
       // onboarding, TA025 (`activity_records_reporting_entity`, which fires
       // first by name) refuses it before K5 does — the record's reporting
       // entity is its own company and never changes. Refused either way.
+      // phase3-follow-ups-group-a (D3): the runtime role holds no UPDATE on
+      // `subsidiary_id` at all, so it is refused for lack of privilege first.
       const moved = await failure(client.activityRecord.update({ where: { id: rec.id }, data: { subsidiary: { connect: { id: foreign.subsidiaryId } } } }));
-      expect(sqlstateOf(moved)).toBe('TA025');
+      expect(sqlstateOf(moved)).toBe(client === runtime ? '42501' : 'TA025');
     }
     // What the lifecycle legitimately writes on such a row still lands.
     await runtime.activityRecord.update({
@@ -368,7 +370,9 @@ describe('K5 — trigger depth is no proof of a cascade, and an id never changes
       const rec = await createRecord(owner, tenant, { ...nextSlot(), status });
       for (const client of [runtime, owner]) {
         const e = await failure(client.$executeRawUnsafe(`UPDATE activity_records SET id = gen_random_uuid() WHERE id = '${rec.id}'`));
-        expect(sqlstateOf(e)).toBe('TA001');
+        // The runtime role holds no UPDATE on `id` (phase3-follow-ups-group-a,
+        // D3); the trigger still refuses the owner.
+        expect(sqlstateOf(e)).toBe(client === runtime ? '42501' : 'TA001');
       }
     },
   );

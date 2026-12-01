@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PrismaService } from '../../src/prisma/prisma.service';
 import { CATALOGUE_READERS } from '../../src/storage/storage-intents.service';
@@ -22,7 +23,7 @@ import {
   platformDefaultPrivileges,
   runtimeRoleExposures,
 } from '../../../../packages/db/scripts/runtime-role.mjs';
-import { connect, connectLoader, connectOwner, createTenant, withRollback } from './db';
+import { connect, connectLoader, connectOwner, createTenant, withRollback, type Tenant } from './db';
 
 /**
  * LP1-03 (F06): the least-privileged runtime role. Every other spec in this
@@ -904,5 +905,144 @@ describe("a fresh runtime login cannot run its code as Storage's owner (storage 
     } finally {
       await fresh.$disconnect();
     }
+  });
+});
+
+/**
+ * phase3-follow-ups-group-a, item 6 (design D3): the runtime role updates only
+ * the columns of `activity_records` and `import_batches` the API writes, and a
+ * kept file's location changes only to empty (TA031), for every writer.
+ */
+describe('the runtime role updates only the columns the API writes (phase3-follow-ups-group-a, item 6)', () => {
+  const FROZEN_RECORD = ['id', 'subsidiary_id', 'created_by', 'import_batch_id', 'reported_by_subsidiary_id', 'entry_party', 'fuel_batch_id', 'created_at'];
+  const GRANTED_RECORD = [
+    'reporting_year', 'category', 'scope', 'activity_value', 'activity_unit', 'anomaly_flag', 'anomaly_baseline_prior_count',
+    'anomaly_baseline_tco2e', 'calculation', 'location_id', 'reporting_period', 'activity_type', 'period_value', 'input', 'parameters',
+    'variance_reason', 'status', 'review_note', 'reviewed_by', 'reviewed_at', 'submitted_at', 'submission_count', 'void_reason',
+    'voided_by', 'voided_at', 'updated_at',
+  ];
+  const FROZEN_BATCH = ['id', 'organisation_id', 'uploaded_by', 'subsidiary_ids', 'file_name', 'file_format', 'size_bytes', 'sha256', 'source', 'category', 'membership_key', 'created_at'];
+  const GRANTED_BATCH = ['status', 'accepted_count', 'rejected_count', 'completed_at', 'sheet_name', 'header_row', 'total_rows', 'state', 'storage_path', 'updated_at'];
+
+  it.each(FROZEN_RECORD)('a record\'s %s is refused for lack of privilege', async (column) => {
+    expect(await attempt(`UPDATE activity_records SET ${column} = ${column} WHERE false`)).toMatch(DENIED);
+  });
+
+  it.each(FROZEN_BATCH)('an upload\'s %s is refused for lack of privilege', async (column) => {
+    expect(await attempt(`UPDATE import_batches SET ${column} = ${column} WHERE false`)).toMatch(DENIED);
+  });
+
+  it('…while every column the API writes still updates (control)', async () => {
+    expect(await attempt(`UPDATE activity_records SET ${GRANTED_RECORD.map((c) => `${c} = ${c}`).join(', ')} WHERE false`)).toBeNull();
+    expect(await attempt(`UPDATE import_batches SET ${GRANTED_BATCH.map((c) => `${c} = ${c}`).join(', ')} WHERE false`)).toBeNull();
+    // The row locks the API takes need UPDATE on one column only.
+    expect(await attempt('SELECT 1 FROM activity_records WHERE false FOR UPDATE')).toBeNull();
+    expect(await attempt('SELECT 1 FROM import_batches WHERE false FOR UPDATE')).toBeNull();
+  });
+
+  describe("a kept file's location", () => {
+    let tenant: Tenant;
+    let batchId: string;
+    beforeAll(async () => {
+      tenant = await createTenant();
+      batchId = randomUUID();
+      await owner.importBatch.create({
+        data: {
+          id: batchId, organisationId: tenant.organisationId, uploadedBy: tenant.users.masterkey.id, subsidiaryIds: [],
+          fileName: 'probe.csv', fileFormat: 'csv', sizeBytes: 1, sha256: createHash('sha256').update(batchId).digest('hex'),
+          storagePath: `${tenant.organisationId}/${batchId}/source.csv`, totalRows: 1, source: 'bulk', state: 'draft', category: 'Mobile Combustion',
+        },
+      });
+    }, 60_000);
+    afterAll(async () => {
+      await owner.importBatch.deleteMany({ where: { id: batchId } });
+      await tenant?.cleanup();
+    }, 60_000);
+
+    it('is refused when pointed at another object, by the runtime role and the owner alike (TA031)', async () => {
+      const other = `UPDATE import_batches SET storage_path = '${tenant.organisationId}/${randomUUID()}/source.csv' WHERE id = '${batchId}'`;
+      expect(await attempt(other)).toMatch(/TA031/);
+      const byOwner = await withRollback(owner, (tx) => tx.$executeRawUnsafe(other)).then(() => null, (err: unknown) => String(err));
+      expect(byOwner).toMatch(/TA031/);
+    });
+
+    // Security review F1 (owner's choice 2026-12-01): a new row names its own
+    // file, `<organisation>/<id>/source.<csv|xlsx|xls>`, or none.
+    it("is refused on insert when it names another row's or an unclaimed object, by the runtime role and the owner (TA031)", async () => {
+      const insert = (id: string, path: string) =>
+        `INSERT INTO import_batches (id, organisation_id, uploaded_by, subsidiary_ids, file_name, file_format, size_bytes, sha256, storage_path, total_rows, source, state, category, updated_at)
+         VALUES ('${id}', '${tenant.organisationId}', '${tenant.users.masterkey.id}', '{}', 'probe.csv', 'csv', 1, '${'a'.repeat(64)}', ${path}, 1, 'bulk', 'draft', 'Mobile Combustion', now())`;
+      const id = randomUUID();
+      for (const path of [
+        `'${tenant.organisationId}/${randomUUID()}/source.csv'`, // another upload's file
+        `'${randomUUID()}/${id}/source.csv'`, // another organisation's
+        `'${tenant.organisationId}/${id}/other.csv'`,
+        `'${tenant.organisationId}/${id}/source.pdf'`,
+        `'bulk/${tenant.organisationId}/${id}.xlsx'`,
+      ]) {
+        expect(await attempt(insert(id, path)), path).toMatch(/TA031/);
+        const byOwner = await withRollback(owner, (tx) => tx.$executeRawUnsafe(insert(id, path))).then(() => null, (err: unknown) => String(err));
+        expect(byOwner, path).toMatch(/TA031/);
+      }
+      for (const ext of ['csv', 'xlsx', 'xls']) {
+        expect(await attempt(insert(id, `'${tenant.organisationId}/${id}/source.${ext}'`)), ext).toBeNull();
+      }
+    });
+
+    // External review of group A, P2: clearing the file is the discard alone.
+    it("is not cleared by anything but a draft's discard: a sent upload or import keeps its file (TA031)", async () => {
+      const template = randomUUID();
+      await owner.importBatch.create({
+        data: {
+          id: template, organisationId: tenant.organisationId, uploadedBy: tenant.users.masterkey.id, subsidiaryIds: [tenant.subsidiaryId],
+          fileName: 'probe.csv', fileFormat: 'csv', sizeBytes: 1, sha256: createHash('sha256').update(template).digest('hex'),
+          storagePath: `${tenant.organisationId}/${template}/source.csv`, totalRows: 1, source: 'template', state: 'sent', status: 'completed',
+        },
+      });
+      expect(await attempt(`UPDATE import_batches SET storage_path = NULL WHERE id = '${template}'`)).toMatch(/TA031/);
+      const byOwner = await withRollback(owner, (tx) => tx.$executeRawUnsafe(`UPDATE import_batches SET storage_path = NULL WHERE id = '${template}'`))
+        .then(() => null, (err: unknown) => String(err));
+      expect(byOwner).toMatch(/TA031/);
+      // A draft cleared without being discarded, too.
+      expect(await attempt(`UPDATE import_batches SET storage_path = NULL WHERE id = '${batchId}'`)).toMatch(/TA031/);
+    });
+
+    // External review 2 of group A, P2: a recorded upload's state moves only
+    // forward (draft to sent, draft to discarded), so a sent upload cannot be
+    // turned back into a draft and then discarded to drop its original.
+    it('a sent upload is never turned back into a draft, nor a discarded one revived (TA031)', async () => {
+      const sent = randomUUID();
+      await owner.importBatch.create({
+        data: {
+          id: sent, organisationId: tenant.organisationId, uploadedBy: tenant.users.masterkey.id, subsidiaryIds: [],
+          fileName: 'probe.csv', fileFormat: 'csv', sizeBytes: 1, sha256: createHash('sha256').update(sent).digest('hex'),
+          storagePath: `${tenant.organisationId}/${sent}/source.csv`, totalRows: 1, source: 'bulk', state: 'sent', category: 'Mobile Combustion',
+        },
+      });
+      expect(await attempt(`UPDATE import_batches SET state = 'draft' WHERE id = '${sent}'`)).toMatch(/TA031/);
+      const byOwner = await withRollback(owner, (tx) => tx.$executeRawUnsafe(`UPDATE import_batches SET state = 'draft' WHERE id = '${sent}'`))
+        .then(() => null, (err: unknown) => String(err));
+      expect(byOwner).toMatch(/TA031/);
+      // The draft's own steps still pass: sent, or discarded with its file.
+      expect(await attempt(`UPDATE import_batches SET state = 'sent' WHERE id = '${batchId}'`)).toBeNull();
+      const revived = await withRollback(runtime, async (tx) => {
+        await tx.$executeRawUnsafe(`UPDATE import_batches SET storage_path = NULL, state = 'discarded' WHERE id = '${batchId}'`);
+        await tx.$executeRawUnsafe(`UPDATE import_batches SET state = 'draft' WHERE id = '${batchId}'`);
+      }).then(() => null, (err: unknown) => String(err));
+      expect(revived).toMatch(/TA031/);
+    });
+
+    it('is cleared by a discard', async () => {
+      // As `BulkUploadsService.discard` writes it: the state and the location together.
+      expect(await attempt(`UPDATE import_batches SET storage_path = NULL, state = 'discarded' WHERE id = '${batchId}'`)).toBeNull();
+      // Unchanged is no change.
+      expect(await attempt(`UPDATE import_batches SET storage_path = storage_path, state = state WHERE id = '${batchId}'`)).toBeNull();
+      // Once cleared it stays cleared: not even its own path comes back (security re-review).
+      const restored = await withRollback(runtime, async (tx) => {
+        await tx.$executeRawUnsafe(`UPDATE import_batches SET storage_path = NULL, state = 'discarded' WHERE id = '${batchId}'`);
+        await tx.$executeRawUnsafe(`UPDATE import_batches SET storage_path = '${tenant.organisationId}/${batchId}/source.csv', state = 'sent' WHERE id = '${batchId}'`);
+      }).then(() => null, (err: unknown) => String(err));
+      expect(restored).toMatch(/TA031/);
+    });
   });
 });

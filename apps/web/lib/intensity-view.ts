@@ -1,4 +1,4 @@
-import { GROUP_INTENSITY_METRICS, can, type UserRole } from '@/lib/types';
+import { GROUP_INTENSITY_METRICS } from '@/lib/types';
 import { companiesInView } from './select-company-view';
 
 /**
@@ -34,17 +34,13 @@ export function initialDenominatorCompany(
  * Whether the intensity figures are one company's (P3), so its physical
  * metrics (headcount, production) are shown beside revenue — the API's rule
  * (`IntensityService.selectsOneCompany`): a company named in the request (the
- * report filter), or, for an organisation-wide reader (masterkey, auditor),
- * a company selected in the picker. A company role's one company comes from
- * its membership, not a view, so it reads revenue only until the filter
- * names the company.
+ * report filter), or the company the person works in — selected in the
+ * picker by a masterkey or an auditor, or a company role's own company,
+ * picked or held alone (phase3-follow-ups-group-a, D6). `viewedId` is null at
+ * the root and for a central reporter, which read revenue only.
  */
-export function intensityReadsOneCompany(
-  role: UserRole | null | undefined,
-  viewedId: string | null,
-  filterCompanyId: string | undefined,
-): boolean {
-  return filterCompanyId !== undefined || (viewedId !== null && can(role, 'scope.organisation'));
+export function intensityReadsOneCompany(viewedId: string | null, filterCompanyId: string | undefined): boolean {
+  return filterCompanyId !== undefined || viewedId !== null;
 }
 
 /** Whether a saved denominator of `metric` yields a figure in this scope (the empty state's choice). */

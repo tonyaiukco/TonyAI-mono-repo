@@ -45,7 +45,8 @@ import {
  * `dual@` (a super_admin in Gas, a standard user in Mfg) is given the grant;
  * `entry@` (TonyAI Energy's standard user, every category) meets the closed
  * categories. `resetSeedAccess` withdraws the grant and puts every seed
- * person back; the invited super admin is removed. Writes no record.
+ * person back; the invited super admin is removed. The disable test (design
+ * D8) invites a reporter of its own and removes it. Writes no record.
  */
 test.describe.configure({ mode: 'serial' });
 
@@ -303,6 +304,72 @@ test('the same grant can be given to a super admin, invited by email on the same
   for (const g of rows) {
     expect(g.categories).toEqual(['Mobile Combustion']);
     expect(g.role).toBe('super_admin');
+  }
+});
+
+test('disabling a central reporter withdraws the grant: the company\'s standard user finds nothing closed, and enabling does not restore it', async ({ request }) => {
+  // phase3-follow-ups-group-a, design D8 (task 8.5). A reporter this test
+  // invites (no password ever set: disabling a seed person would rotate its
+  // password away, and enabling does not give it back) is granted Natural Gas
+  // and Water at TonyAI Energy, where `entry@` (every category) is the
+  // company's standard user. The invited account is removed in `finally`, and
+  // by the file's `afterAll`.
+  const reporterEmail = `${E2E_INVITED_PREFIX}central-reporter-disabled@tonyai.local`;
+  const reportedCategories = ['Natural Gas', 'Water'];
+  /** `entry@`'s /me under TonyAI Energy: what is closed for it there, and what it may enter. */
+  const entryAtEnergy = async () => {
+    const res = await request.get(`${API_BASE}/me`, { headers: bearer(entry, SUB.energy) });
+    expect(res.status()).toBe(200);
+    const me = (await res.json()) as { closedCategories: Array<{ subsidiaryId: string; categories: string[] }>; access: Array<{ subsidiaryId: string; categories: string[] }> };
+    return {
+      closed: me.closedCategories.filter((c) => c.subsidiaryId === SUB.energy).flatMap((c) => c.categories).sort(),
+      open: me.access.find((a) => a.subsidiaryId === SUB.energy)?.categories ?? [],
+    };
+  };
+  const reporterRow = async () => (await users(request)).find((u) => u.email === reporterEmail);
+
+  // From the seed's access, whatever the tests before left: no grant names TonyAI Energy.
+  await removeE2EInvitedAccounts(request);
+  await resetSeedAccess(request);
+  // Tokens taken after the reset, so no access write it made can have ended their sessions.
+  const admin = await getAccessToken(request, ADMIN_EMAIL);
+  const entry = await getAccessToken(request, ENTRY_EMAIL);
+  expect((await entryAtEnergy()).closed).toEqual([]);
+
+  try {
+    const invited = await request.post(`${API_BASE}/users/invitations`, {
+      headers: bearer(admin),
+      data: { email: reporterEmail, fullName: 'E2E Disabled Central Reporter', role: 'standard_user', language: 'en' },
+    });
+    expect(invited.status(), await invited.text()).toBe(201);
+    const reporterId = ((await invited.json()) as UserSummaryDTO).id;
+    const granted = await request.put(`${API_BASE}/users/${reporterId}/central-reporter-grant`, {
+      headers: bearer(admin),
+      data: { role: 'standard_user', subsidiaryIds: [SUB.energy], categories: reportedCategories },
+    });
+    expect(granted.status(), await granted.text()).toBe(200);
+    // The grant closes both for Energy's own standard user.
+    const before = await entryAtEnergy();
+    expect(before.closed).toEqual(reportedCategories);
+    for (const c of reportedCategories) expect(before.open).not.toContain(c);
+
+    // The masterkey disables the reporter: the grant goes in the same step.
+    const disabled = await request.post(`${API_BASE}/users/${reporterId}/disable`, { headers: bearer(admin) });
+    expect(disabled.status(), await disabled.text()).toBe(200);
+    expect(((await disabled.json()) as UserSummaryDTO).status).toBe('disabled');
+    expect(grantRows((await reporterRow())!)).toEqual([]);
+    const after = await entryAtEnergy();
+    expect(after.closed).toEqual([]);
+    for (const c of reportedCategories) expect(after.open).toContain(c);
+
+    // Enabling gives the account back, not the grant.
+    const enabled = await request.post(`${API_BASE}/users/${reporterId}/enable`, { headers: bearer(admin) });
+    expect(enabled.status(), await enabled.text()).toBe(200);
+    expect(((await enabled.json()) as UserSummaryDTO).status).not.toBe('disabled');
+    expect(grantRows((await reporterRow())!)).toEqual([]);
+    expect((await entryAtEnergy()).closed).toEqual([]);
+  } finally {
+    await removeE2EInvitedAccounts(request);
   }
 });
 

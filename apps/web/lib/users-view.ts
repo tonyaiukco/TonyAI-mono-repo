@@ -177,7 +177,9 @@ export function rowActions(reader: Reader | null | undefined, member: UserSummar
   // Only a masterkey gives the grant (`central_reporter.grant`); a super_admin
   // or a standard user may take it, a masterkey or an auditor never (phase3
   // design D8: `access_role_mismatch`).
-  const centralReporter = mayEditGrantsHere(reader) && mayHoldGrant(member);
+  // A disabled person is given no grant (phase3-follow-ups-group-a, D8: the
+  // disabling withdrew it, and the API refuses a new one with `user_disabled`).
+  const centralReporter = mayEditGrantsHere(reader) && mayHoldGrant(member) && member.disabledAt === null;
   const changeRole = can(reader.role, "users.set_role");
   const toggleEnabled = can(reader.role, "users.disable");
   const resend = canResend(member) && invitableRoles(reader).includes(member.role);
@@ -703,6 +705,33 @@ export function invitePayload(form: InviteForm): InviteUserRequest {
   const base = { email: form.email.trim(), fullName: form.fullName.trim(), role: form.role, language: form.language };
   if (pickerKind(form.role) === "wholeOrganisation") return base;
   return { ...base, access: accessPayload(form.role, form.drafts[form.role] ?? []) };
+}
+
+/**
+ * Whether the dialog may send the invitation (`send`) or confirm its role
+ * replacement (`confirm`) — phase3-follow-ups-group-a, design D2, the API's
+ * 400 mirrored: a super_admin's invitation names a company, and so does a
+ * confirmed replacement to a company role. A masterkey's unconfirmed
+ * invitation may name none; the picker's warning stays (`access-roles`).
+ */
+export function inviteSendable(
+  reader: Pick<Reader, "role"> | null | undefined,
+  form: Pick<InviteForm, "role" | "drafts">,
+  step: "send" | "confirm",
+): boolean {
+  if (pickerKind(form.role) === "wholeOrganisation") return true;
+  if (accessPayload(form.role, form.drafts[form.role] ?? []).length > 0) return true;
+  if (step === "confirm" || !reader) return false;
+  return !can(reader.role, "scope.granted");
+}
+
+/**
+ * Whether the disable confirmation says the person's central reporter grant
+ * is withdrawn with the disabling and not given back on enabling
+ * (phase3-follow-ups-group-a, D8): only for a person who holds one.
+ */
+export function disableWithdrawsGrant(member: Pick<UserSummaryDTO, "access">): boolean {
+  return member.access.some((g) => g.kind === "central_reporter");
 }
 
 // After a role change ------------------------------------------------------------

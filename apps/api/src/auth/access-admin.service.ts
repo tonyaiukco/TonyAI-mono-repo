@@ -362,6 +362,10 @@ export class AccessAdminService {
       const admin = await lockAndReadActor(tx, actor, organisationId, 'central_reporter.grant');
       const target = await findMember(tx, organisationId, profileId);
       if (can(target.role, 'scope.organisation')) throw new AccessRoleMismatchError();
+      // A disabled person is given no grant (phase3-follow-ups-group-a, D8);
+      // an empty grant — a withdrawal — stays allowed, so one held from before
+      // the disabling withdrew grants can still be taken away.
+      if (target.disabledAt && grant.subsidiaryIds.length > 0) throw new UserDisabledError();
       // The masterkey's own organisation, companies that hold records only.
       await assertSubsidiaries(tx, organisationId, grant.subsidiaryIds, null);
       const heldRows = await tx.userSubsidiaryAccess.findMany({
@@ -473,6 +477,11 @@ export class AccessAdminService {
    * only on a masterkey's confirmation (`replaceRole`) under the last-masterkey
    * rule. An address with an account in another organisation is refused as
    * before (`email_unavailable`, an `invite_refused` row, the hourly bound).
+   *
+   * phase3-follow-ups-group-a: a super_admin is answered `email_unavailable`
+   * for an organisation-wide person too (D1), never told the role held; a
+   * super_admin's invitation, and a confirmed replacement to a company role,
+   * name a company or are a 400 before any lookup (D2).
    */
   async inviteMember(actor: RequestUser, input: InviteMember): Promise<InviteOutcome> {
     const organisationId = assertActorMay(actor, 'users.invite');
@@ -484,6 +493,7 @@ export class AccessAdminService {
     const companyRole = isCompanyRole(input.role) ? input.role : null;
     // Every named company takes the invited role (a row's own role is ignored).
     const access = companyRole ? normaliseAccess((input.access ?? []).map((g) => ({ ...g, role: companyRole })), () => undefined, companyRole) : [];
+    assertInvitationNamesACompany(actor.role, input, companyRole, access);
     const subsidiaryIds = access.map((g) => g.subsidiaryId);
     const profileId = randomUUID();
     let outcome: InviteOutcome | 'refused';
@@ -492,6 +502,7 @@ export class AccessAdminService {
         const admin = await lockAndReadActor(tx, actor, organisationId, 'users.invite');
         // Re-checked on the role read under the lock.
         assertMayInvite(admin.role, input.role);
+        assertInvitationNamesACompany(admin.role, input, companyRole, access);
         // The request's own companies first, so a refusal about them never
         // depends on whether some address exists. A super_admin names only
         // its own; any other answers as unknown.
@@ -571,7 +582,7 @@ export class AccessAdminService {
     input: InviteMember,
     companyRole: CompanyRole | null,
     access: AccessGrant[],
-  ): Promise<InviteOutcome> {
+  ): Promise<InviteOutcome | 'refused'> {
     const target = await findMember(tx, organisationId, profileId);
     const mayReplace = can(admin.role, 'users.set_role');
     const confirm = (heldRole: string) => {
@@ -590,6 +601,13 @@ export class AccessAdminService {
     // A company role is added to an account with company roles; an account
     // with an organisation-wide role gives that up only on confirmation.
     if (can(target.role, 'scope.organisation')) {
+      // D1: an inviter who may not replace roles (a super_admin) is answered
+      // as for an address that cannot be invited — audited and counted toward
+      // the bound like it — and never told the role held.
+      if (!mayReplace) {
+        await this.recordInviteRefusal(tx, admin);
+        return 'refused';
+      }
       confirm(target.role);
       if (profileId === admin.id) throw new OwnAccountError('role');
       await assertKeepsAMasterkey(tx, organisationId, target);
@@ -898,6 +916,26 @@ export class AccessAdminService {
         { action: 'disable', entity: 'profile', entityId: profileId, diff: { invitationRevoked: revoked > 0 } },
         tx,
       );
+      // phase3-follow-ups-group-a (D8, item 11a): the person's central reporter
+      // grant goes with the disabling, so each category it named opens again
+      // for the company's own users; enabling gives nothing back. A removal
+      // needs no category lock (only an addition closes a category). Records
+      // the reporter entered keep their entry party.
+      const grantRows = await tx.userSubsidiaryAccess.findMany({
+        where: { userId: profileId, organisationId, kind: 'central_reporter' },
+        select: { subsidiaryId: true, categories: true, role: true },
+      });
+      if (grantRows.length > 0) {
+        grantRows.sort((x, y) => x.subsidiaryId.localeCompare(y.subsidiaryId));
+        await tx.userSubsidiaryAccess.deleteMany({
+          where: { userId: profileId, organisationId, kind: 'central_reporter', subsidiaryId: { in: grantRows.map((g) => g.subsidiaryId) } },
+        });
+        for (const g of grantRows) {
+          const row = grantChangeRow(profileId, g.subsidiaryId, { role: g.role as CompanyRole, categories: sortedCategories(g.categories) }, null);
+          await this.audit.record(admin, { ...row, diff: { ...row.diff, reason: 'account disabled' } }, tx);
+        }
+        await syncDerivedRole(tx, this.audit, admin, profileId, organisationId);
+      }
       return { changed: true };
     });
   }
@@ -1123,6 +1161,24 @@ const REFUSAL: Partial<Record<Capability, string>> = {
   'users.set_role': 'Only a masterkey changes roles.',
   'users.disable': 'Only a masterkey disables or enables accounts.',
 };
+
+/**
+ * Two request-shape refusals of an invitation (phase3-follow-ups-group-a, D2),
+ * a plain 400 that depends on nothing about the address: a super_admin's
+ * invitation names at least one company, and so does a confirmed replacement
+ * to a company role. A masterkey's unconfirmed invitation may name none (the
+ * central reporter assignment relies on it).
+ */
+function assertInvitationNamesACompany(
+  inviterRole: UserRole,
+  input: Pick<InviteMember, 'replaceRole'>,
+  companyRole: CompanyRole | null,
+  access: readonly AccessGrant[],
+): void {
+  if (access.length > 0) return;
+  if (can(inviterRole, 'scope.granted')) throw new BadRequestException('An invitation by a super_admin names at least one company.');
+  if (input.replaceRole && companyRole !== null) throw new BadRequestException('A confirmed role replacement names at least one company.');
+}
 
 /** A masterkey invites every role, a super_admin standard users only
  *  (design Decision 9; Phase 3, item 02). */

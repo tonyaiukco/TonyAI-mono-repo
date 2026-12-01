@@ -126,6 +126,7 @@
   "disableDialog": {
     "title": "{name} devre dışı bırakılsın mı?",
     "description": "Bir sonraki işleminde oturumu kapatılır ve hesap yeniden etkinleştirilene kadar giriş yapamaz; ardından yeni bir şifre belirler. Kayıtları ve denetim geçmişi korunur.",
+    "grantWithdrawn": "Merkezi raportör yetkisi de geri alınır ve hesap yeniden etkinleştirildiğinde geri verilmez.",
     "confirm": "Devre dışı bırak",
     "cancel": "Vazgeç"
   },

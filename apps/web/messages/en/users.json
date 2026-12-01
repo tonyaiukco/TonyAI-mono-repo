@@ -126,6 +126,7 @@
   "disableDialog": {
     "title": "Disable {name}?",
     "description": "They are signed out on their next action and cannot sign in until the account is enabled again — then they choose a new password. Their records and audit history stay.",
+    "grantWithdrawn": "Their central reporter grant is withdrawn with it, and is not given back when the account is enabled again.",
     "confirm": "Disable",
     "cancel": "Cancel"
   },

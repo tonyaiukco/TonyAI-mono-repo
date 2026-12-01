@@ -34,6 +34,11 @@ import {
   managedBulkCategories,
   mayManageBulkMappings,
   mergeFormation,
+  allFileTargets,
+  sendResultKey,
+  newerWins,
+  heldForOpenPackages,
+  sendWaits,
   openQuestions,
   overlapNotes,
   uploadedBeforeNote,
@@ -566,6 +571,161 @@ describe('spec "An interrupted send is resumed and stores nothing twice"', () =>
     const resumed = await continueBulkUpload(deps, UPLOAD, emptyHeldEvidence<FakeFile>(), { submitUnheld: true });
     expect(deps.submitPackages).toHaveBeenCalledWith(['P-A', 'P-B']);
     expect(resumed.packages.map((p) => p.outcome.kind)).toEqual(['submitted', 'needs_evidence']);
+  });
+
+  // phase3-follow-ups-group-a, item 11c (design D9).
+  it('scenario "A resume beside a returned package": the draft is sent, the returned one is not and is shown returned', async () => {
+    const deps = fakeDeps({
+      formPackages: vi.fn(async () => formation([pkg('P-A', ENTITY_A, 'rejected'), pkg('P-B', ENTITY_B)], { formed: 0 })),
+      submitPackages: vi.fn(async (ids: string[]) => ({ submitted: ids, failed: [] })),
+    });
+    const resumed = await continueBulkUpload(deps, UPLOAD, emptyHeldEvidence<FakeFile>(), { submitUnheld: true });
+    expect(deps.submitPackages).toHaveBeenCalledWith(['P-B']);
+    expect(resumed.packages.map((p) => [p.fuelBatchId, p.outcome.kind])).toEqual([['P-A', 'returned'], ['P-B', 'submitted']]);
+    // A returned package is a decision, not unfinished work.
+    expect(resumed.unfinished).toBe(false);
+  });
+
+  it('scenario "A document is added to the returned package": its own held file is attached and the package is sent again', async () => {
+    const deps = fakeDeps({
+      formPackages: vi.fn(async () => formation([pkg('P-A', ENTITY_A, 'rejected'), pkg('P-B', ENTITY_B)], { formed: 0 })),
+      submitPackages: vi.fn(async (ids: string[]) => ({ submitted: ids, failed: [] })),
+    });
+    const resumed = await continueBulkUpload(deps, UPLOAD, held({ [ENTITY_A]: [{ name: 'a.pdf' }] }), { submitUnheld: true });
+    expect(deps.uploadToPackage).toHaveBeenCalledWith('P-A', { name: 'a.pdf' });
+    expect(deps.submitPackages).toHaveBeenCalledWith(['P-A', 'P-B']);
+    expect(resumed.packages.map((p) => p.outcome.kind)).toEqual(['submitted', 'submitted']);
+  });
+
+  it('a file for every waiting package is not added to a returned one, which stays returned', async () => {
+    const deps = fakeDeps({
+      formPackages: vi.fn(async () => formation([pkg('P-A', ENTITY_A, 'rejected'), pkg('P-B', ENTITY_B)], { formed: 0 })),
+      submitPackages: vi.fn(async (ids: string[]) => ({ submitted: ids, failed: [] })),
+    });
+    const resumed = await continueBulkUpload(deps, UPLOAD, { all: [{ name: 'all.pdf' }], byPackage: {} }, { submitUnheld: true });
+    expect(deps.uploadToPackages).toHaveBeenCalledWith(['P-B'], { name: 'all.pdf' });
+    expect(deps.submitPackages).toHaveBeenCalledWith(['P-B']);
+    expect(resumed.packages.map((p) => p.outcome.kind)).toEqual(['returned', 'submitted']);
+  });
+
+  // QA review P3-1: the "add to all" file goes to draft packages only, so the
+  // panel offers it, and the send, only for them — never for returned ones.
+  it('the file for every package is offered for waiting drafts only, never for returned packages, whatever their outcome', () => {
+    const returnedFailed = (id: string, entity: string) => ({
+      ...mergeFormation([], formation([pkg(id, entity, 'rejected')]))[0]!, outcome: { kind: 'failed' as const, code: 'evidence_file_type' },
+    });
+    const twoReturned = [returnedFailed('P-A', ENTITY_A), returnedFailed('P-B', ENTITY_B)];
+    expect(allFileTargets(twoReturned)).toEqual([]);
+    // Nothing waits for that file: the send is not offered for it alone.
+    expect(sendWaits(twoReturned, { all: [{ name: 'all.pdf' }], byPackage: {} })).toBe(false);
+    const draft = mergeFormation([], formation([pkg('P-C', ENTITY_C)]))[0]!;
+    expect(allFileTargets([draft, ...twoReturned]).map((p) => p.fuelBatchId)).toEqual(['P-C']);
+    expect(sendWaits([draft, ...twoReturned], emptyHeldEvidence<FakeFile>())).toBe(true);
+    // A returned package with its own document added is sent.
+    expect(sendWaits(twoReturned, held({ [ENTITY_A]: [{ name: 'a.pdf' }] }))).toBe(true);
+  });
+
+  // External review of group A, P2: the failure is listed under the package,
+  // which stays returned with its link to the approver's note (was QA B4/B7).
+  it('a returned package whose own document failed to attach stays returned, the failure listed under it', async () => {
+    const deps = fakeDeps({
+      formPackages: vi.fn(async () => formation([pkg('P-A', ENTITY_A, 'rejected')], { formed: 0 })),
+      uploadToPackage: vi.fn(async () => { throw Object.assign(new Error('bad type'), { code: 'evidence_file_type' }); }),
+    });
+    const resumed = await continueBulkUpload(deps, UPLOAD, held({ [ENTITY_A]: [{ name: 'a.exe' }] }), { submitUnheld: true });
+    expect(deps.submitPackages).not.toHaveBeenCalled();
+    expect(resumed.packages[0]!.outcome).toEqual({ kind: 'returned' });
+    expect(resumed.packages[0]!.evidenceFailures).toEqual([{ fileName: 'a.exe', code: 'evidence_file_type' }]);
+  });
+
+  it('a formation read again shows a returned package returned, keeping the failures this screen met', () => {
+    const before = { ...mergeFormation([], formation([pkg('P-A', ENTITY_A, 'rejected')]))[0]!, evidenceFailures: [{ fileName: 'a.exe', code: 'evidence_file_type' }] };
+    const merged = mergeFormation([before], formation([pkg('P-A', ENTITY_A, 'rejected')]))[0]!;
+    expect(merged.outcome).toEqual({ kind: 'returned' });
+    expect(merged.evidenceFailures).toEqual([{ fileName: 'a.exe', code: 'evidence_file_type' }]);
+  });
+
+  it('a returned package given back a file it already holds is not sent again (external review P2)', async () => {
+    const deps = fakeDeps({
+      formPackages: vi.fn(async () => formation([pkg('P-A', ENTITY_A, 'rejected')], { formed: 0 })),
+      uploadToPackage: vi.fn(async () => ({ id: 'ev-old', reused: true })),
+      submitPackages: vi.fn(async (ids: string[]) => ({ submitted: ids, failed: [] })),
+    });
+    const resumed = await continueBulkUpload(deps, UPLOAD, held({ [ENTITY_A]: [{ name: 'same.pdf' }] }), { submitUnheld: true });
+    expect(deps.submitPackages).not.toHaveBeenCalled();
+    expect(resumed.packages[0]!.outcome.kind).toBe('returned');
+  });
+
+  it('after a refresh, a file held for a package that is no longer open is dropped (external review P2)', () => {
+    // P-A was sent again from its package sheet meanwhile; P-B still waits.
+    const now = mergeFormation([], formation([pkg('P-A', ENTITY_A, 'submitted'), pkg('P-B', ENTITY_B)]));
+    const kept = heldForOpenPackages(held({ [ENTITY_A]: [{ name: 'a.pdf' }], [ENTITY_B]: [{ name: 'b.pdf' }] }), now);
+    expect(Object.values(kept.byPackage).flat()).toEqual([{ name: 'b.pdf' }]);
+    expect(sendWaits(now, kept)).toBe(true);
+  });
+
+  // External review 2 of group A (D9).
+  it('says every package was submitted only when every package was: a returned one left is said so (P2)', async () => {
+    const deps = fakeDeps({
+      formPackages: vi.fn(async () => formation([pkg('P-A', ENTITY_A, 'rejected')], { formed: 0 })),
+      uploadToPackage: vi.fn(async () => ({ id: 'ev-old', reused: true })),
+    });
+    const resumed = await continueBulkUpload(deps, UPLOAD, held({ [ENTITY_A]: [{ name: 'same.pdf' }] }), { submitUnheld: true });
+    expect(resumed.unfinished).toBe(false);
+    expect(sendResultKey(resumed)).toBe('returnedLeft');
+    const sent = await continueBulkUpload(fakeDeps({ submitPackages: vi.fn(async (ids: string[]) => ({ submitted: ids, failed: [] })) }), UPLOAD, emptyHeldEvidence<FakeFile>(), { submitUnheld: true });
+    expect(sendResultKey(sent)).toBe('done');
+    expect(sendResultKey({ ...sent, formation: null })).toBe('interrupted');
+  });
+
+  it('a returned package whose submit is refused after a new document stays returned with the refusal, and the next send tries it again (P2)', async () => {
+    const deps = fakeDeps({
+      formPackages: vi.fn(async () => formation([pkg('P-A', ENTITY_A, 'rejected')], { formed: 0 })),
+      uploadToPackage: vi.fn(async () => ({ id: 'ev-new' })),
+      submitPackages: vi.fn(async () => ({ submitted: [], failed: [{ batchId: 'P-A', code: 'variance_reason_required' }] })),
+    });
+    const first = await continueBulkUpload(deps, UPLOAD, held({ [ENTITY_A]: [{ name: 'new.pdf' }] }), { submitUnheld: true });
+    expect(first.packages[0]).toMatchObject({ outcome: { kind: 'returned' }, submitRefusal: 'variance_reason_required', documentAdded: true });
+    // The reason is given on the package sheet; sent again with no file picked anew, it is tried.
+    vi.mocked(deps.submitPackages).mockResolvedValueOnce({ submitted: ['P-A'], failed: [] });
+    const second = await continueBulkUpload(deps, UPLOAD, emptyHeldEvidence<FakeFile>(), { submitUnheld: true, previous: first.packages });
+    expect(deps.submitPackages).toHaveBeenLastCalledWith(['P-A']);
+    expect(second.packages[0]!.outcome.kind).toBe('submitted');
+    // A formation read again (after a step on the package sheet, which may
+    // have removed that document) keeps the refusal but not the right to
+    // send again without a new file (external review 3, P2).
+    const merged = mergeFormation(first.packages, formation([pkg('P-A', ENTITY_A, 'rejected')]))[0]!;
+    expect(merged).toMatchObject({ outcome: { kind: 'returned' }, submitRefusal: 'variance_reason_required' });
+    expect(merged.documentAdded).toBeUndefined();
+    expect(sendWaits([merged], emptyHeldEvidence<FakeFile>())).toBe(false);
+    const third = await continueBulkUpload(deps, UPLOAD, emptyHeldEvidence<FakeFile>(), { submitUnheld: true, previous: [merged] });
+    expect(third.packages[0]!.outcome.kind).toBe('returned');
+    expect(deps.submitPackages).toHaveBeenCalledTimes(2);
+  });
+
+  it('names the send result for what is there: no package, only withdrawn, a recalled draft (external review 3, P3)', () => {
+    const at = (packages: Parameters<typeof mergeFormation>[1]['packages'], unfinished = false) => ({
+      formation: formation(packages), unfinished, packages: mergeFormation([], formation(packages)),
+    });
+    expect(sendResultKey(at([]))).toBe('nothingSent');
+    expect(sendResultKey(at([pkg('P-A', ENTITY_A, 'withdrawn')]))).toBe('nothingSent');
+    // Sent before and recalled: a draft again, waiting for its uploader — not a returned package.
+    expect(sendResultKey(at([pkg('P-A', ENTITY_A, 'draft')]))).toBe('unfinished');
+    expect(sendResultKey(at([pkg('P-A', ENTITY_A, 'rejected')]))).toBe('returnedLeft');
+    expect(sendResultKey(at([pkg('P-A', ENTITY_A, 'approved'), pkg('P-B', ENTITY_B, 'withdrawn')]))).toBe('done');
+  });
+
+  it('of two refreshes, only the later one is applied, whatever order they answer in (P2)', () => {
+    const runs = newerWins();
+    const first = runs.begin();
+    const second = runs.begin();
+    expect(runs.isLatest(second)).toBe(true);
+    expect(runs.isLatest(first)).toBe(false);
+  });
+
+  it('a formation read again labels a returned package returned, not waiting for evidence', () => {
+    const merged = mergeFormation([], formation([pkg('P-A', ENTITY_A, 'rejected'), pkg('P-B', ENTITY_B)]));
+    expect(merged.map((p) => p.outcome.kind)).toEqual(['returned', 'needs_evidence']);
   });
 });
 

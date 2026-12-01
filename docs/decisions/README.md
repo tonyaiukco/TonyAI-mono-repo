@@ -10,6 +10,8 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261201-12](log/2026-12.md#d-20261201-12) | 2026-12-01 | An in-flight upload claimable with the runtime credentials is accepted for the pilot; storing the upload's row before its bytes is left to LP5-02 (owner; external review P1 of phase3 follow-ups group A) |  |
+| [D-20261201-11](log/2026-12.md#d-20261201-11) | 2026-12-01 | D14's "explicitly selected subsidiary" includes the company of a company membership: a company role reads its own company's physical intensity metrics without naming it; a central reporter and the whole organisation stay on revenue (owner; phase3 follow-ups group A, item 25) |  |
 | [D-20261201-10](log/2026-12.md#d-20261201-10) | 2026-12-01 | Three answers after the owner's review of the phase3 branch: the bulk choice routes verify the bearer before reading their 24 MiB body; a company's screens list only reports about it; a central reporter grant is edited with the whole organisation selected | — |
 | [D-20261201-09](log/2026-12.md#d-20261201-09) | 2026-12-01 | The generic bulk upload replaces the provider fuel files, with five rules the owner answered: a yearly-beside-monthly note, releasing stuck rows, repeats (option A), the same file again (option C), `.xls` up to 8 MiB (owner; Bug Report v5 items 11–16) |  |
 | [D-20261201-08](log/2026-12.md#d-20261201-08) | 2026-12-01 | The evidence assistant is off by default (owner; Bug Report v5 item 15; changes only the default of C2's switch in D-20261128-01) |  |

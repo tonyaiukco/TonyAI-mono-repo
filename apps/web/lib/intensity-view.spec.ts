@@ -50,27 +50,33 @@ describe('the add-denominator form (P2): it writes only where the list reads', (
 
 describe('physical metrics and the empty state (P3): the effective company scope, as the API reads it', () => {
   it('a masterkey or an auditor with company B selected and only a year: one company, physical metrics shown', () => {
-    expect(intensityReadsOneCompany('masterkey', 'B', undefined)).toBe(true);
-    expect(intensityReadsOneCompany('auditor', 'B', undefined)).toBe(true);
+    expect(intensityReadsOneCompany('B', undefined)).toBe(true);
+    expect(intensityReadsOneCompany('B', undefined)).toBe(true);
   });
 
   it('at the root with only a year: revenue alone; a company in the report filter: one company', () => {
-    expect(intensityReadsOneCompany('masterkey', null, undefined)).toBe(false);
-    expect(intensityReadsOneCompany('masterkey', null, 'A')).toBe(true);
+    expect(intensityReadsOneCompany(null, undefined)).toBe(false);
+    expect(intensityReadsOneCompany(null, 'A')).toBe(true);
   });
 
-  it('a company role\'s one company comes from its membership, not a view: revenue alone until the filter names it', () => {
-    expect(intensityReadsOneCompany('super_admin', 'B', undefined)).toBe(false);
-    expect(intensityReadsOneCompany('standard_user', 'B', undefined)).toBe(false);
-    expect(intensityReadsOneCompany('super_admin', 'B', 'B')).toBe(true);
-    expect(intensityReadsOneCompany(undefined, 'B', undefined)).toBe(false);
+  // phase3-follow-ups-group-a, item 25 (design D6): a company role's one
+  // company counts as the selected company, as the API now reads it.
+  it('a company role working in one company: one company with only a year, physical metrics shown', () => {
+    expect(intensityReadsOneCompany('B', undefined)).toBe(true);
+    expect(intensityReadsOneCompany('B', undefined)).toBe(true);
+    expect(intensityReadsOneCompany('B', 'B')).toBe(true);
+  });
+
+  it('a central reporter (no viewed company) reads revenue alone until the filter names a company', () => {
+    expect(intensityReadsOneCompany(null, undefined)).toBe(false);
+    expect(intensityReadsOneCompany(null, 'A')).toBe(true);
   });
 
   it('a saved physical denominator yields a figure only for one company: the empty state says "no figures", not "add one"', () => {
-    const oneCompany = intensityReadsOneCompany('masterkey', 'B', undefined);
+    const oneCompany = intensityReadsOneCompany('B', undefined);
     expect(denominatorYieldsFigure('headcount', oneCompany)).toBe(true);
     expect(denominatorYieldsFigure('revenue', oneCompany)).toBe(true);
-    const group = intensityReadsOneCompany('masterkey', null, undefined);
+    const group = intensityReadsOneCompany(null, undefined);
     expect(denominatorYieldsFigure('headcount', group)).toBe(false);
     expect(denominatorYieldsFigure('revenue', group)).toBe(true);
   });

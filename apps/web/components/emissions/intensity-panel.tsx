@@ -52,7 +52,6 @@ import type {
   ReportingContext,
   ReportingIntensityData,
   SubsidiaryDTO,
-  UserRole,
 } from '@/lib/types';
 
 const FOUR_DECIMALS = { maximumFractionDigits: 4 } as const;
@@ -66,12 +65,10 @@ interface IntensityPanelProps {
   context: ReportingContext;
   /** The company selected in the company picker (`viewedCompanyId`); null at the root. */
   viewedCompanyId: string | null;
-  /** The reader's role under its selected membership, for the API's physical-metrics rule. */
-  role: UserRole | undefined;
 }
 
 /** Intensity view (WP5): emissions per configured denominator + masterkey CRUD. */
-export function IntensityPanel({ canManage, subsidiaries, nameById, context, viewedCompanyId, role }: IntensityPanelProps) {
+export function IntensityPanel({ canManage, subsidiaries, nameById, context, viewedCompanyId }: IntensityPanelProps) {
   const t = useTranslations('reportingContext');
   const tIntensity = useTranslations('intensity');
   const tMetric = useTranslations('intensityMetrics');
@@ -101,7 +98,7 @@ export function IntensityPanel({ canManage, subsidiaries, nameById, context, vie
   // only the company the list beside it reads, and the explanation and the
   // empty state follow the API's rule for physical metrics.
   const formCompanies = useMemo(() => denominatorCompanyOptions(subsidiaries, viewedCompanyId), [subsidiaries, viewedCompanyId]);
-  const readsOneCompany = intensityReadsOneCompany(role, viewedCompanyId, context.subsidiaryId);
+  const readsOneCompany = intensityReadsOneCompany(viewedCompanyId, context.subsidiaryId);
   function openAdd(open: boolean) {
     if (open) setForm((f) => ({ ...f, subsidiaryId: initialDenominatorCompany(formCompanies, context.subsidiaryId) }));
     setAddOpen(open);
@@ -123,7 +120,7 @@ export function IntensityPanel({ canManage, subsidiaries, nameById, context, vie
     setLoading(true);
     try {
       const [i, d] = await Promise.all([
-        api.reportingIntensity(context),
+        api.reportingIntensity(context, { readsOneCompany }),
         api.listDenominatorPage(denominatorFilters()),
       ]);
       if (mine !== loadSeq.current) return;
@@ -141,7 +138,7 @@ export function IntensityPanel({ canManage, subsidiaries, nameById, context, vie
     } finally {
       if (mine === loadSeq.current) setLoading(false);
     }
-  }, [context, denominatorFilters, showLoadError]);
+  }, [context, denominatorFilters, readsOneCompany, showLoadError]);
 
   useEffect(() => {
     void refresh();

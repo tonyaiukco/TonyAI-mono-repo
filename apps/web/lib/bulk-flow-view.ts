@@ -546,12 +546,25 @@ export type PackageOutcome =
   /** The submit was refused for another reason (its code), or an evidence file failed. */
   | { kind: "failed"; code: string }
   /** Already past draft (submitted before, under review, decided). */
-  | { kind: "not_open"; status: FuelBatchStatus };
+  | { kind: "not_open"; status: FuelBatchStatus }
+  /**
+   * Returned by its approver and not sent again: no document was added to it
+   * in this send (phase3-follow-ups-group-a, D9). Opened from its package sheet,
+   * where the approver's note is read.
+   */
+  | { kind: "returned" };
 
 export interface PackageResult extends BulkUploadPackageDTO {
   outcome: PackageOutcome;
   /** Files that could not be attached, each with the refusal's code. */
   evidenceFailures: { fileName: string; code: string }[];
+  /**
+   * A returned package given a document new to it on this screen: a later send
+   * tries it again without the file picked anew (external review 2, D9).
+   */
+  documentAdded?: boolean;
+  /** A returned package's submit refused (its code): shown beside its state, which stays returned. */
+  submitRefusal?: string;
 }
 
 export interface BulkSendOutcome {
@@ -596,6 +609,12 @@ export async function formUntilSettled(
 
 const OPEN_PACKAGE: readonly FuelBatchStatus[] = ["draft", "rejected"];
 
+/** A package's outcome before anything is sent: a draft waits for evidence, a returned one is returned. */
+function initialOutcome(status: FuelBatchStatus): PackageOutcome {
+  if (status === "rejected") return { kind: "returned" };
+  return OPEN_PACKAGE.includes(status) ? { kind: "needs_evidence" } : { kind: "not_open", status };
+}
+
 /**
  * Package ids in groups of at most FUEL_BULK_SUBMIT_MAX, in order: the most
  * `POST /evidence` (`fuelBatchIds`) and `POST /fuel-batches/bulk-submit` take
@@ -617,30 +636,39 @@ function codeOf(error: unknown): string {
  * (the files for every package once, to all of them; each package's own to
  * it), then every open package that has evidence submitted — both calls in
  * groups of FUEL_BULK_SUBMIT_MAX (`inGroups`), their answers merged. A package with
- * none is not submitted and says so. On a resume (`submitUnheld`) a package
- * may hold evidence attached before, so it is submitted and the server's
- * `evidence_required` read as the same message.
+ * none is not submitted and says so. On a resume (`submitUnheld`) a draft
+ * package may hold evidence attached before, so it is submitted and the
+ * server's `evidence_required` read as the same message. A package its
+ * approver returned is sent again only when a held file was attached to it in
+ * this send; otherwise it stays returned (phase3-follow-ups-group-a, D9).
  */
 export async function finishPackages<F extends { name: string }>(
   deps: Pick<BulkSendDeps<F>, "uploadToPackage" | "uploadToPackages" | "submitPackages">,
   formation: BulkPackagesResultDTO,
   held: HeldPackageEvidence<F>,
-  options: { submitUnheld: boolean },
+  options: { submitUnheld: boolean; previous?: readonly PackageResult[] },
 ): Promise<PackageResult[]> {
+  const before = new Map((options.previous ?? []).map((p) => [p.fuelBatchId, p]));
   const results = new Map<string, PackageResult>();
   for (const p of formation.packages) {
+    // A returned package given a new document earlier on this screen keeps that.
+    const added = p.status === "rejected" && before.get(p.fuelBatchId)?.documentAdded === true;
     results.set(p.fuelBatchId, {
       ...p,
-      outcome: OPEN_PACKAGE.includes(p.status) ? { kind: "needs_evidence" } : { kind: "not_open", status: p.status },
+      outcome: initialOutcome(p.status),
       evidenceFailures: [],
+      ...(added ? { documentAdded: true } : {}),
     });
   }
   const open = formation.packages.filter((p) => OPEN_PACKAGE.includes(p.status));
   const attached = new Set<string>();
 
+  // A file for every package goes to those waiting for evidence, never to a
+  // returned one: only a document added to that package sends it again (D9).
+  const waiting = open.filter((p) => p.status === "draft");
   for (const file of held.all) {
     // One call carries at most FUEL_BULK_SUBMIT_MAX packages: a larger upload goes in groups.
-    for (const group of inGroups(open.map((p) => p.fuelBatchId))) {
+    for (const group of inGroups(waiting.map((p) => p.fuelBatchId))) {
       try {
         const answer = await deps.uploadToPackages(group, file);
         for (const a of answer.attached) attached.add(a.fuelBatchId);
@@ -653,15 +681,29 @@ export async function finishPackages<F extends { name: string }>(
   for (const p of open) {
     for (const file of held.byPackage[packageKey(p)] ?? []) {
       try {
-        await deps.uploadToPackage(p.fuelBatchId, file);
+        const answer = await deps.uploadToPackage(p.fuelBatchId, file);
+        // A returned package goes again only with a document new to it: a
+        // file it already held is no addition (D9; external review P2).
+        if (p.status === "rejected" && (answer as { reused?: unknown } | null)?.reused === true) continue;
         attached.add(p.fuelBatchId);
+        if (p.status === "rejected") results.get(p.fuelBatchId)!.documentAdded = true;
       } catch (error) {
         results.get(p.fuelBatchId)!.evidenceFailures.push({ fileName: file.name, code: codeOf(error) });
       }
     }
   }
 
-  const toSubmit = open.filter((p) => attached.has(p.fuelBatchId) || options.submitUnheld).map((p) => p.fuelBatchId);
+  const toSubmit = open
+    .filter((p) => attached.has(p.fuelBatchId) || results.get(p.fuelBatchId)!.documentAdded === true || (options.submitUnheld && p.status === "draft"))
+    .map((p) => p.fuelBatchId);
+  // A returned package's refusal is shown beside its state, which stays
+  // returned with its link to the approver's note (external review 2, D9).
+  const refuse = (id: string, code: string) => {
+    const r = results.get(id);
+    if (!r) return;
+    if (r.status === "rejected") r.submitRefusal = code;
+    else r.outcome = code === "evidence_required" ? { kind: "needs_evidence" } : { kind: "failed", code };
+  };
   for (const group of inGroups(toSubmit)) {
     try {
       const answer = await deps.submitPackages(group);
@@ -670,25 +712,92 @@ export async function finishPackages<F extends { name: string }>(
         if (r) {
           r.outcome = { kind: "submitted" };
           r.status = "submitted";
+          delete r.submitRefusal;
+          delete r.documentAdded;
         }
       }
-      for (const f of answer.failed) {
-        const r = results.get(f.batchId);
-        if (r) r.outcome = f.code === "evidence_required" ? { kind: "needs_evidence" } : { kind: "failed", code: f.code };
-      }
+      for (const f of answer.failed) refuse(f.batchId, f.code);
     } catch (error) {
-      for (const id of group) results.get(id)!.outcome = { kind: "failed", code: codeOf(error) };
+      for (const id of group) refuse(id, codeOf(error));
     }
   }
-  // An evidence file that failed on a package nothing else reached: the package waits for evidence.
+  // An evidence file that failed on a package waiting for evidence: the
+  // refusal is its state. A returned package stays returned, its link to the
+  // approver's note kept, the failure listed under it (external review P2).
   for (const r of results.values()) {
     if (r.outcome.kind === "needs_evidence" && r.evidenceFailures.length > 0) r.outcome = { kind: "failed", code: r.evidenceFailures[0]!.code };
   }
   return formation.packages.map((p) => results.get(p.fuelBatchId)!);
 }
 
+/**
+ * The packages a file "for every package" goes to (QA review P3-1): drafts
+ * still waiting for evidence (or whose evidence was refused). A returned
+ * package never takes it — only a document added to that package sends it
+ * again (D9) — so the panel offers the shared file for these alone, as
+ * `finishPackages` sends it.
+ */
+export function allFileTargets<P extends Pick<PackageResult, "status" | "outcome">>(packages: readonly P[]): P[] {
+  return packages.filter((p) => p.status === "draft" && (p.outcome.kind === "needs_evidence" || p.outcome.kind === "failed"));
+}
+
+/**
+ * Whether the panel's send has anything to do: a draft waiting for evidence
+ * (evidence attached before may be enough), or a returned package its uploader
+ * added a document to. A file held for every package alone, with no draft
+ * waiting, sends nothing, so it never makes the send look done (QA review P3-1).
+ */
+export function sendWaits<F>(
+  packages: readonly Pick<PackageResult, "status" | "outcome" | "subsidiaryId" | "locationId" | "documentAdded">[],
+  held: HeldPackageEvidence<F>,
+): boolean {
+  if (allFileTargets(packages).length > 0) return true;
+  return packages.some((p) => p.status === "rejected" && (p.documentAdded === true || (held.byPackage[packageKey(p)]?.length ?? 0) > 0));
+}
+
+/**
+ * The held evidence still meant for a package the panel may send: files held
+ * for a package no longer open (sent again from its package sheet meanwhile,
+ * or decided) are dropped when the panel reads its packages again (external
+ * review P2), so they are neither offered nor sent.
+ */
+export function heldForOpenPackages<F>(
+  held: HeldPackageEvidence<F>,
+  packages: readonly Pick<PackageResult, "status" | "subsidiaryId" | "locationId">[],
+): HeldPackageEvidence<F> {
+  const open = new Set(packages.filter((p) => OPEN_PACKAGE.includes(p.status)).map((p) => packageKey(p)));
+  return { ...held, byPackage: Object.fromEntries(Object.entries(held.byPackage).filter(([key]) => open.has(key))) };
+}
+
+/**
+ * The panel's line after a send (external reviews 2 and 3, D9), naming what is
+ * there: a returned package left — not sent, its document or its submit
+ * refused — is `returnedLeft`; a draft still waiting (a recalled one too) is
+ * `unfinished`; `done` only when some package was submitted or is past draft
+ * and none waits; no package, or only withdrawn ones, is `nothingSent`.
+ */
+export type SendResultKey = "interrupted" | "unfinished" | "done" | "returnedLeft" | "nothingSent";
+
+export function sendResultKey(outcome: Pick<BulkSendOutcome, "formation" | "unfinished" | "packages">): SendResultKey {
+  if (outcome.formation === null) return "interrupted";
+  if (outcome.packages.some((p) => p.outcome.kind === "returned")) return "returnedLeft";
+  if (outcome.unfinished || outcome.packages.some((p) => p.outcome.kind === "needs_evidence" || p.outcome.kind === "failed")) return "unfinished";
+  const sent = outcome.packages.some((p) => p.outcome.kind === "submitted" || (p.outcome.kind === "not_open" && p.status !== "withdrawn"));
+  return sent ? "done" : "nothingSent";
+}
+
+/**
+ * Only the latest of overlapping reads is applied (external review 2, D9): a
+ * refresh started earlier but answered later never overwrites a newer state.
+ */
+export function newerWins(): { begin(): number; isLatest(run: number): boolean } {
+  let latest = 0;
+  return { begin: () => ++latest, isLatest: (run) => run === latest };
+}
+
 function unfinishedAfter(formation: BulkPackagesResultDTO, packages: readonly PackageResult[]): boolean {
-  return formation.stagedRows > 0 || packages.some((p) => p.outcome.kind !== "submitted" && p.outcome.kind !== "not_open");
+  // A returned package is its approver's decision, not unfinished work (D9).
+  return formation.stagedRows > 0 || packages.some((p) => p.outcome.kind !== "submitted" && p.outcome.kind !== "not_open" && p.outcome.kind !== "returned");
 }
 
 /**
@@ -717,7 +826,7 @@ export async function continueBulkUpload<F extends { name: string }>(
   deps: Pick<BulkSendDeps<F>, "formPackages" | "uploadToPackage" | "uploadToPackages" | "submitPackages">,
   uploadId: string,
   held: HeldPackageEvidence<F>,
-  options: { first?: BulkPackagesResultDTO | null; submitUnheld: boolean },
+  options: { first?: BulkPackagesResultDTO | null; submitUnheld: boolean; previous?: readonly PackageResult[] },
 ): Promise<BulkSendOutcome> {
   let formation: BulkPackagesResultDTO;
   try {
@@ -725,7 +834,7 @@ export async function continueBulkUpload<F extends { name: string }>(
   } catch (formationError) {
     return { uploadId, formation: null, formationError, packages: [], unfinished: true };
   }
-  const packages = await finishPackages(deps, formation, held, { submitUnheld: options.submitUnheld });
+  const packages = await finishPackages(deps, formation, held, { submitUnheld: options.submitUnheld, previous: options.previous });
   return { uploadId, formation, formationError: null, packages, unfinished: unfinishedAfter(formation, packages) };
 }
 
@@ -745,6 +854,14 @@ export function mergeFormation(previous: readonly PackageResult[], formation: Bu
       return { ...p, outcome, evidenceFailures };
     }
     const waits = known && (known.outcome.kind === "needs_evidence" || known.outcome.kind === "failed");
+    if (p.status === "rejected") {
+      // Returned by its approver: shown as returned, with its link, and any
+      // failure or refusal this screen met listed beside it (D9; external reviews).
+      // Not the right to send again without a new file: a step on the
+      // package sheet (which reads the packages again) may have removed the
+      // document added here (external review 3, P2).
+      return { ...p, outcome: { kind: "returned" }, evidenceFailures, ...(known?.submitRefusal ? { submitRefusal: known.submitRefusal } : {}) };
+    }
     return { ...p, outcome: waits ? known.outcome : { kind: "needs_evidence" }, evidenceFailures };
   });
 }

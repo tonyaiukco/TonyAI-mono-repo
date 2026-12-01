@@ -8,6 +8,7 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  PayloadTooLargeException,
 } from '@nestjs/common';
 import { errorBody, errorCodeOf, QueryTooBroadError, ResourceNotFoundError } from '../common/api-error';
 import { readRuntimeConfig } from '../common/runtime-config';
@@ -31,7 +32,7 @@ import {
   can,
 } from '@tonyai/shared-types';
 import { PrismaService } from '../prisma/prisma.service';
-import { StorageObjectMissingError, StorageService } from '../storage/storage.service';
+import { StorageObjectMissingError, StorageService, uploadRefusal } from '../storage/storage.service';
 import { StorageIntentsService, type ObjectRef } from '../storage/storage-intents.service';
 import { EVIDENCE_BUCKET } from '../storage/buckets';
 import { captureException } from '../observability/sentry';
@@ -469,7 +470,9 @@ export class EvidenceService {
       ? await this.uploadReading.plan(batch, checked.mimeType, file.buffer, checked.sha256)
       : ({ kind: 'whole', reading: null } as const);
     if (plan.kind === 'whole') {
-      return (await this.storeFile(user, records, file.buffer, checked, { fuelBatchId: batch.id, reading: plan.reading })).dto;
+      const stored = await this.storeFile(user, records, file.buffer, checked, { fuelBatchId: batch.id, reading: plan.reading });
+      // Said when nothing new was stored (phase3-follow-ups-group-a, D9).
+      return stored.reused ? { ...stored.dto, reused: true } : stored.dto;
     }
     // The selected batch's own invoice first; its failure fails the upload as any upload's would.
     const primary = await this.storePart(user, records, batch.id, plan.primary, checked.fileName, plan.sourceSha256);
@@ -518,7 +521,8 @@ export class EvidenceService {
       }
       if (!attached) split.notAttached.push({ invoiceNo: part.invoiceNo, reason: failed ? 'attachment_failed' : 'no_eligible_batch' });
     }
-    return { ...primary, split };
+    // The batch kept the PDF it already held whole: nothing new was stored for it (D9).
+    return keptWhole ? { ...primary, split, reused: true } : { ...primary, split };
   }
 
   /**
@@ -549,11 +553,22 @@ export class EvidenceService {
     }
     const checked = checkEvidenceFile(file);
     const out: FuelPackagesEvidenceUploadDTO = { attached: [], failed: [] };
-    for (const batch of batches) {
+    // Copies this request wrote: a package that already held the file is none.
+    let written = 0;
+    for (const [i, batch] of batches.entries()) {
       try {
-        const { dto } = await this.storeFile(user, records.get(batch.id)!, file.buffer, checked, { fuelBatchId: batch.id });
+        const { dto, reused } = await this.storeFile(user, records.get(batch.id)!, file.buffer, checked, { fuelBatchId: batch.id });
+        if (!reused) written += 1;
         out.attached.push({ fuelBatchId: batch.id, evidenceId: dto.id });
       } catch (error) {
+        // Storage's size refusal is the bucket's, the same for every copy
+        // (phase3-follow-ups-group-a, D5): one 413 when this request wrote no
+        // copy, else the rest named, never the same file tried and logged again.
+        if (error instanceof PayloadTooLargeException) {
+          if (written === 0) throw error;
+          for (const rest of batches.slice(i)) out.failed.push({ fuelBatchId: rest.id, code: 'payload_too_large' });
+          break;
+        }
         this.logger.warn(`Evidence not attached to a package: ${error instanceof Error ? error.name : 'Error'}`);
         out.failed.push({ fuelBatchId: batch.id, code: errorCodeOf(error) ?? 'unexpected' });
       }
@@ -732,7 +747,7 @@ export class EvidenceService {
       // sweeper took the intent while they were on their way ("LP3-04 PR D
       // follow-ups" (20)).
       await this.intents.abandonUnadoptedUpload(intentId, ref, { subsidiaryId, organisationId: user.organisationId });
-      throw error;
+      throw uploadRefusal(error, this.logger);
     }
 
     const seen = new Map(records.map((r) => [r.id, r]));

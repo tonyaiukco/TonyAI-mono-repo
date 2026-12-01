@@ -43,6 +43,7 @@ import {
   clearCategories,
   companySelection,
   invitePayload,
+  inviteSendable,
   isCarriedOver,
   pickerKind,
   restoreCompany,
@@ -432,6 +433,10 @@ export function InviteDialog({
   }
 
   const kind = role ? pickerKind(role) : "wholeOrganisation";
+  // The API refuses a super_admin's invitation, or a confirmed replacement to
+  // a company role, that names no company (D2); the picker's warning says why.
+  const sendable = role !== null && inviteSendable(reader, { role, drafts }, "send");
+  const confirmable = role !== null && inviteSendable(reader, { role, drafts }, "confirm");
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
@@ -496,12 +501,14 @@ export function InviteDialog({
               {t(role === "masterkey" ? "roleAccessNote.masterkey" : "roleAccessNote.auditor")}
             </p>
           ) : null}
-          {conflict && <ConflictNote conflict={conflict} sending={sending} onConfirm={() => void send(true)} onKeep={() => setConflict(null)} />}
+          {conflict && (
+            <ConflictNote conflict={conflict} sending={sending} confirmable={confirmable} onConfirm={() => void send(true)} onKeep={() => setConflict(null)} />
+          )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               {t("inviteDialog.cancel")}
             </Button>
-            <Button type="submit" disabled={sending || !role || conflict !== null}>
+            <Button type="submit" disabled={sending || !sendable || conflict !== null} data-testid="invite-submit">
               {sending ? t("inviteDialog.submitting") : t("inviteDialog.submit")}
             </Button>
           </DialogFooter>
@@ -520,11 +527,14 @@ export function InviteDialog({
 function ConflictNote({
   conflict,
   sending,
+  confirmable,
   onConfirm,
   onKeep,
 }: {
   conflict: InviteConflict;
   sending: boolean;
+  /** A replacement to a company role names a company before it is confirmed (D2). */
+  confirmable: boolean;
   onConfirm: () => void;
   onKeep: () => void;
 }) {
@@ -541,7 +551,7 @@ function ConflictNote({
           <Button type="button" size="sm" variant="outline" onClick={onKeep} disabled={sending} data-testid="invite-conflict-keep">
             {t("inviteConflict.keep")}
           </Button>
-          <Button type="button" size="sm" onClick={onConfirm} disabled={sending} data-testid="invite-conflict-confirm">
+          <Button type="button" size="sm" onClick={onConfirm} disabled={sending || !confirmable} data-testid="invite-conflict-confirm">
             {t("inviteConflict.confirm")}
           </Button>
         </div>

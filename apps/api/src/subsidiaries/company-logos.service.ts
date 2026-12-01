@@ -8,7 +8,7 @@ import { lockAndReadActor } from '../auth/access-admin.service';
 import { ResourceNotFoundError } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
 import { COMPANY_LOGOS_BUCKET } from '../storage/buckets';
-import { StorageObjectMissingError, StorageService } from '../storage/storage.service';
+import { StorageObjectMissingError, StorageService, uploadRefusal } from '../storage/storage.service';
 import { StorageIntentsService, type ObjectRef } from '../storage/storage-intents.service';
 import { checkCompanyLogo } from './company-logo-file';
 
@@ -104,7 +104,7 @@ export class CompanyLogosService {
       await this.storage.upload(ref.bucket, ref.path, file!.buffer, checked.mimeType);
     } catch (error) {
       await this.intents.abandonUnadoptedUpload(intentId, ref, origin);
-      throw error;
+      throw uploadRefusal(error, this.logger);
     }
     let retired: ObjectRef[];
     try {

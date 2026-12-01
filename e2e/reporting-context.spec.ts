@@ -1,4 +1,4 @@
-import { test, expect, request as playwrightRequest, type Page, type Request } from '@playwright/test';
+import { test, expect, request as playwrightRequest, type Locator, type Page, type Request } from '@playwright/test';
 import { DEFAULT_REPORTING_YEAR, selectableReportingYears } from '@tonyai/shared-types';
 import {
   ADMIN_EMAIL,
@@ -224,6 +224,71 @@ test('a selection outside the caller\'s access stays selected and empty — neve
   const res = await request.get(`${API_BASE}/emissions/context/summary?year=${E2E_YEAR}&subsidiaryId=${OUT_OF_SCOPE_SUB}`, { headers: bearer(token) });
   expect(res.status()).toBe(200);
   expect((await res.json()).data).toMatchObject({ recordCount: 0, totals: { total: 0 } });
+});
+
+/** The options of the reporting filter's subsidiary select, read with the list open, then closed again. */
+async function subsidiaryOptions(page: Page): Promise<Locator> {
+  await page.getByTestId('context-subsidiary').click();
+  return page.getByRole('option');
+}
+async function closeOptions(page: Page) {
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+}
+
+test('with the root selected, the filter offers every company that holds records', async ({ page }) => {
+  // phase3-follow-ups-group-a, design D7: the contrast to the next test — at
+  // the root nothing narrows (TonyAI Gas and TonyAI Mfg both offered).
+  await login(page, AUDITOR_EMAIL);
+  for (const path of ['/emissions', '/reports']) {
+    await page.goto(path);
+    const options = await subsidiaryOptions(page);
+    await expect(options.first()).toHaveText('All accessible subsidiaries');
+    await expect(options.filter({ hasText: /^TonyAI Gas \(UK\)$/ })).toHaveCount(1);
+    await expect(options.filter({ hasText: /^TonyAI Mfg \(EU\)$/ })).toHaveCount(1);
+    expect(await options.count(), path).toBeGreaterThan(2);
+    await closeOptions(page);
+  }
+});
+
+test('with a company selected, the filter offers that company alone; a link naming another shows it unavailable, with none of its figures', async ({ page, request }) => {
+  // phase3-follow-ups-group-a, design D7 (task 7.3): an auditor working in
+  // TonyAI Gas (picked on the company picker) is offered "all accessible
+  // subsidiaries" and TonyAI Gas on Emissions and Reports, as the dashboard
+  // already does — never the organisation's other companies.
+  await login(page, AUDITOR_EMAIL, { membership: SUB.gas });
+  for (const path of ['/emissions', '/reports']) {
+    await page.goto(path);
+    await expect(page.getByTestId('context-subsidiary')).toHaveText('All accessible subsidiaries');
+    const options = await subsidiaryOptions(page);
+    await expect(options, path).toHaveText(['All accessible subsidiaries', 'TonyAI Gas (UK)']);
+    await closeOptions(page);
+  }
+
+  // A link naming TonyAI Mfg, which holds figures for the year (read at the
+  // root, so the empty answer below is the selection's, not the data's).
+  const token = await getAccessToken(request, AUDITOR_EMAIL);
+  const atRoot = await request.get(`${API_BASE}/emissions/context/summary?year=${E2E_YEAR}&subsidiaryId=${SUB.mfg}`, { headers: bearer(token) });
+  expect(atRoot.status()).toBe(200);
+  expect(((await atRoot.json()).data as { recordCount: number }).recordCount, 'the seed holds TonyAI Mfg records for the year').toBeGreaterThan(0);
+
+  const mfgSummary = page.waitForResponse(
+    (r) => r.url().includes('/emissions/context/summary') && new URL(r.url()).searchParams.get('subsidiaryId') === SUB.mfg,
+  );
+  await page.goto(`/emissions?year=${E2E_YEAR}&subsidiaryId=${SUB.mfg}&scope=all&category=all`);
+  // Named as unavailable, never resolved to TonyAI Gas or to all.
+  await expect(page.getByTestId('context-unavailable')).toBeVisible();
+  await expect(page.getByTestId('context-subsidiary')).toContainText('Unavailable subsidiary');
+  await expect(page).toHaveURL(new RegExp(`subsidiaryId=${SUB.mfg}`));
+  // None of its figures: the API answers the selection empty under TonyAI Gas, and the cards read zero.
+  const answered = await mfgSummary;
+  expect(answered.status()).toBe(200);
+  expect((await answered.json()).data).toMatchObject({ recordCount: 0, totals: { total: 0 } });
+  for (const scope of [1, 2, 3]) await expect(page.getByTestId(`summary-scope${scope}`)).toHaveText('0');
+  // The open list still offers only the two choices, beside the unavailable one it names.
+  const options = await subsidiaryOptions(page);
+  await expect(options).toHaveText(['All accessible subsidiaries', 'TonyAI Gas (UK)', 'Unavailable subsidiary']);
+  await closeOptions(page);
 });
 
 test('Data Entry refuses a link with an invalid year instead of opening the default year', async ({ page }) => {

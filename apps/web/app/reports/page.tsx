@@ -52,6 +52,9 @@ import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/lib/store';
 import { useReportingContext } from '@/lib/use-reporting-context';
+import { reportingFilterOptions } from '@/lib/reporting-filter-view';
+import { viewedCompanyId } from '@/lib/select-company-view';
+import { useGateAccount } from '@/components/auth/onboarding-gate';
 import { reportingContextKey } from '@/lib/reporting-context-url';
 import { ReportingContextBar, ReportingContextInvalid, selectionAvailable } from '@/components/reporting-context/reporting-context-bar';
 import { CATEGORY_SCOPE_MAP, REPORT_TEMPLATES, can } from '@/lib/types';
@@ -134,6 +137,11 @@ function ReportsPageInner() {
   // Live data
   const [subsidiaries, setSubsidiaries] = useState<SubsidiaryDTO[]>([]);
   const [subsidiariesLoaded, setSubsidiariesLoaded] = useState(false);
+  // The reporting filter offers the selected company alone (phase3-follow-ups-group-a,
+  // D7); the page's own list stays whole, so a link to another company is named.
+  const gateAccount = useGateAccount();
+  const viewedId = viewedCompanyId(user ?? gateAccount);
+  const filterOptions = useMemo(() => reportingFilterOptions(subsidiaries, viewedId), [subsidiaries, viewedId]);
   // The report's own figures, read in the same snapshot as `meta` (LP4-03 K2):
   // Scope 1 + 2, as every export of this selection prints them (K4).
   const [summary, setSummary] = useState<ReportInventorySummary | null>(null);
@@ -340,7 +348,7 @@ function ReportsPageInner() {
                       {contextView.status === 'ready' ? (
                         <ReportingContextBar
                           context={contextView.context}
-                          subsidiaries={subsidiariesLoaded ? subsidiaries : null}
+                          subsidiaries={subsidiariesLoaded ? filterOptions : null}
                           onSelect={contextView.select}
                           disabled={downloading !== null}
                         />

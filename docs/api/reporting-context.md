@@ -139,7 +139,12 @@ does not prove arithmetic, tenant isolation or a consistent database snapshot.
 
 For **D14 intensity**, the new contract permits only `revenue` for an
 all-accessible selection, even when that set contains one subsidiary. Physical
-metrics require an explicitly selected subsidiary. Different monetary units stay
+metrics require an explicitly selected subsidiary: the request's `subsidiaryId`,
+the company a masterkey or an auditor selected, or the company of the company
+membership the person works with ([D-20261201-11](../decisions/log/2026-12.md#d-20261201-11));
+a central reporter's membership is not one. The web client accepts a physical
+metric without a `subsidiaryId` only when its screen reads one company and the
+answer covers exactly one. Different monetary units stay
 separate; there is no FX conversion. `selectedSubsidiaryIds` describes authorized
 coverage, and each metric's `contributingSubsidiaryIds` identifies the subset with
 that exact metric/unit denominator. Only those subsidiaries contribute to its

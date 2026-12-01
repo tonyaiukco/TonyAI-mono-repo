@@ -34,7 +34,7 @@ import { captureException } from '../observability/sentry';
 import { PrismaService } from '../prisma/prisma.service';
 import { IMPORT_SOURCES_BUCKET } from '../storage/buckets';
 import { StorageIntentsService, type ObjectRef } from '../storage/storage-intents.service';
-import { StorageObjectMissingError, StorageService } from '../storage/storage.service';
+import { StorageObjectMissingError, StorageService, uploadRefusal } from '../storage/storage.service';
 import { bulkDigest, dedupeKeyInTransaction, readDedupeKey } from './digest';
 import { overlapSlots, periodOverlaps, type ExistingSlot } from './period-overlaps';
 import {
@@ -163,7 +163,7 @@ export class BulkUploadsService {
     } catch (error) {
       // Before the row's transaction: no row can own the bytes.
       await this.intents.abandonUnadoptedUpload(intentId, ref, { organisationId });
-      throw error;
+      throw uploadRefusal(error, this.logger);
     }
     let created: ImportBatch;
     try {

@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, Logger, PayloadTooLargeException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { Prisma } from '@tonyai/db';
 import { foldCompanyName, type UserRole } from '@tonyai/shared-types';
@@ -8,7 +8,7 @@ import type { RequestUser } from '../auth/auth.types';
 import type { AuditService } from '../audit/audit.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { StorageIntentsService } from '../storage/storage-intents.service';
-import type { StorageService } from '../storage/storage.service';
+import { StorageObjectTooLargeError, type StorageService } from '../storage/storage.service';
 import { BulkMappingsService } from './bulk-mappings.service';
 import { BulkUploadsService } from './bulk-uploads.service';
 import type { BulkChoicesDto } from './dto/bulk-upload.dto';
@@ -397,6 +397,21 @@ describe('the draft upload (9.2)', () => {
     // Its audit row names no file name and no cell.
     expect(JSON.stringify(audit.record.mock.calls)).not.toContain('fuel-card');
     expect(JSON.stringify(audit.record.mock.calls)).not.toContain('34 ABC');
+  });
+
+  it('a file Storage refuses for its size is payload_too_large (413): no upload, the intent abandoned, one error naming the bucket (phase3-follow-ups-group-a, item 18)', async () => {
+    const logged = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      storage.upload.mockRejectedValueOnce(new StorageObjectTooLargeError('import-sources'));
+      const refusal = await service.create(masterkey, csv([JAN]), { category: MC }).catch((e: unknown) => e);
+      expect(refusal).toBeInstanceOf(PayloadTooLargeException);
+      expect((refusal as PayloadTooLargeException).getStatus()).toBe(413);
+      expect(intents.abandonUnadoptedUpload).toHaveBeenCalledTimes(1);
+      expect(db.importBatches).toHaveLength(0);
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(String(logged.mock.calls[0][0])).toContain('import-sources');
+      expect(String(logged.mock.calls[0][0])).not.toContain('fuel-card');
+    } finally { logged.mockRestore(); }
   });
 
   it('is whole or nothing: a failed upload leaves no row, a failed row leaves no object', async () => {

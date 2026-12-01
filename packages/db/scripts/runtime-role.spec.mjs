@@ -248,7 +248,8 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     // truncate guard on `report_issuances`. LP4-02 PR2 adds factor_parameters
     // (6 triggers: 4 BEFORE + 2 AFTER). inc28-fuel-bulk adds TA028 and TA029.
     // phase3 review F6: TA030's profile half, `profiles_org_role_holds_no_company`.
-    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1);
+    // phase3-follow-ups-group-a adds TA031 (an upload's file location).
+    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1);
     // inc28-fuel-bulk (D9): TA028 on update; TA029 on every write event.
     for (const [trigger, type] of [
       ['activity_records_fuel_batch_fixed', 1 | 2 | 16],
@@ -431,7 +432,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     // (phase3 review F6): it is pinned, the table is not watched for others.
     const guarded = [...new Set(INTEGRITY_TRIGGERS.map((t) => t.table))].filter((t) => t !== 'organisations' && t !== 'profiles').sort();
     expect(guarded).toEqual([
-      'activity_records', 'emission_factors', 'factor_parameters', 'factor_release_events', 'factor_releases',
+      'activity_records', 'emission_factors', 'factor_parameters', 'factor_release_events', 'factor_releases', 'import_batches',
       'inventory_applicability_cells', 'inventory_attribution_policies', 'inventory_boundaries', 'inventory_boundary_sites',
       'inventory_boundary_subsidiaries', 'inventory_sources', 'locations', 'report_datasets', 'report_issuances',
       'subsidiaries', 'unit_conversions', 'user_subsidiary_access',
