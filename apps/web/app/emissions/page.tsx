@@ -65,6 +65,8 @@ import { anomalyStatement, isFirstPeriodRecord } from '@/lib/anomaly-view';
 import { factorReleaseId, formatSealDate, sealDateFor } from '@/lib/release-seal-view';
 import { useReleaseSealDates } from '@/lib/use-release-seal-dates';
 import { useAuthStore } from '@/lib/store';
+import { useGateAccount } from '@/components/auth/onboarding-gate';
+import { viewedCompanyId } from '@/lib/select-company-view';
 import { useReportingContext } from '@/lib/use-reporting-context';
 import { ReportingContextBar, ReportingContextInvalid } from '@/components/reporting-context/reporting-context-bar';
 import { ACTIVITY_RECORD_SEARCH_MAX_LENGTH, CATEGORIES, CATEGORY_SCOPE_MAP, LOCALE_FORMAT_TAGS, can, entityLabel, isCalculated, mayCopyVoidedRecord, unitSymbol,
@@ -196,6 +198,9 @@ function EmissionsAnalysisPageInner() {
   const router = useRouter();
   const signOut = useSignOut();
   const { user, setUser } = useAuthStore();
+  // phase3 (design D4): the company selected in the picker (null at the root).
+  const gateAccount = useGateAccount();
+  const viewedId = viewedCompanyId(user ?? gateAccount);
   const tContext = useTranslations('reportingContext');
   // LP3-02 N1: the one reporting selection, carried in the URL. Summary,
   // breakdown, the ledger and intensity use it; Trends is the explicit
@@ -753,6 +758,8 @@ function EmissionsAnalysisPageInner() {
               subsidiaries={subsidiaries}
               nameById={nameById}
               context={context}
+              viewedCompanyId={viewedId}
+              role={(user ?? gateAccount)?.role}
             />
           ) : (
           <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">

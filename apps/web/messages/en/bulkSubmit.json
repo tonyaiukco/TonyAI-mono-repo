@@ -22,7 +22,7 @@
     "notAuthor": "Entered by someone else.",
     "locked": "{period} {year} is locked.",
     "evidence": "Needs an evidence file.",
-    "inBatch": "A fuel batch's record — submit it with its batch on Fuel files."
+    "inBatch": "A fuel package's record — submit it with its package."
   },
   "capRefused": "{max} records is the most one submission can carry.",
   "selectedFirst": "Selected the first {taken}. {more} more can go in a second submission.",

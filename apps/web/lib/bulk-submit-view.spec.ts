@@ -405,7 +405,7 @@ describe('submitBlockReason', () => {
   });
 
   it('offers no checkbox for a fuel batch\'s record, which is submitted with its batch (inc28-fuel-bulk)', () => {
-    expect(submitBlockReason({ ...draft(), fuelBatchId: 'b-1' }, ME)).toMatch(/fuel batch/i);
+    expect(submitBlockReason({ ...draft(), fuelBatchId: 'b-1' }, ME)).toMatch(/fuel package/i);
   });
 
   it('refuses a REJECTED record, and says why rather than echoing the status', () => {

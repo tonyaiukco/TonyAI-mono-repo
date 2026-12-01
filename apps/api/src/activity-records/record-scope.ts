@@ -93,7 +93,28 @@ export class CategoryNotGrantedError extends ForbiddenException {
  */
 export function assertCategoryGranted(user: RequestUser, subsidiaryId: string, category: string): void {
   if (!can(user.role, 'scope.categories')) return;
+  if ((user.closedCategories?.[subsidiaryId] ?? []).includes(category as Category)) {
+    throw new CategoryEnteredByCentralReporterError(category);
+  }
   if (!(grantedCategories(user, subsidiaryId) as readonly string[]).includes(category)) {
     throw new CategoryNotGrantedError(category);
+  }
+}
+
+/**
+ * 403 `category_entered_by_central_reporter` (phase3 design D7): a standard
+ * user's ticked category that a central reporter enters for the company. The
+ * user's own earlier records stay readable; the category opens again when the
+ * grant no longer names it.
+ */
+export class CategoryEnteredByCentralReporterError extends ForbiddenException {
+  constructor(category: string) {
+    super(
+      errorBody(
+        'category_entered_by_central_reporter',
+        `The category "${category}" is entered for this company by the central reporter.`,
+        { category },
+      ),
+    );
   }
 }

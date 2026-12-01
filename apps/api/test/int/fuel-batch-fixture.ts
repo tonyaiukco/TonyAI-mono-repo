@@ -1,19 +1,18 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { RequestUser } from '../../src/auth/auth.types';
 import { AuditService } from '../../src/audit/audit.service';
-import { FuelBatchFormationService } from '../../src/fuel-batches/fuel-batch-formation.service';
-import { FuelFilesService } from '../../src/fuel-files/fuel-files.service';
-import { FuelUploadsService } from '../../src/fuel-files/fuel-uploads.service';
+import { BulkPackageFormationService } from '../../src/bulk-uploads/package-formation.service';
 import type { PrismaService } from '../../src/prisma/prisma.service';
-import { row as sheetRow, xlsx } from '../xlsx';
 import { connect, type Tenant } from './db';
 import { lifecycleServices } from './services';
 
 /**
- * One formed Petrol Ofisi fuel batch of the tenant's company (one on-road
- * diesel fill on 5 March 2025), through the real upload and formation
- * services, as `fuel-batch-lifecycle.int.spec.ts` forms its batches. Answers
- * the batch and its one record. The tenant's company must be in Türkiye.
+ * One formed fuel batch of the tenant's company — an upload's package (phase3
+ * design D9) holding one on-road diesel record of 100 L for March 2025 —
+ * through the real package formation, from a sent bulk upload staged as the
+ * send leaves it (`bulk-package-formation.int.spec.ts` forms its packages
+ * so). Answers the batch and its one record. The tenant's company must be in
+ * Türkiye.
  */
 export async function formedBatchRecord(
   owner: PrismaService,
@@ -28,34 +27,31 @@ export async function formedBatchRecord(
   }
 }
 
+const MC = 'Mobile Combustion';
+
 async function formed(runtime: PrismaService, owner: PrismaService, tenant: Tenant): Promise<{ batchId: string; recordId: string }> {
   const companies = await owner.subsidiary.findMany({ where: { organisationId: tenant.organisationId }, select: { id: true } });
   const user: RequestUser = { ...tenant.users.masterkey, accessibleSubsidiaryIds: companies.map((c) => c.id) };
-  const code = 'RP-FIXTURE';
-  const invoice = 'OZK-RP';
-  await runtime.fuelAccount.create({
+  const upload = randomUUID();
+  await owner.importBatch.create({
     data: {
-      organisationId: tenant.organisationId, source: 'petrol_ofisi', code, name: code, subsidiaryId: tenant.subsidiaryId,
-      state: 'confirmed', confirmedBy: user.id, confirmedAt: new Date(), createdBy: user.id,
+      id: upload, organisationId: tenant.organisationId, uploadedBy: user.id, subsidiaryIds: [], fileName: 'fixture.xlsx',
+      fileFormat: 'xlsx', sizeBytes: 1, sha256: createHash('sha256').update(upload).digest('hex'),
+      storagePath: `bulk/${tenant.organisationId}/${upload}.xlsx`, totalRows: 1, source: 'bulk', state: 'sent', category: MC,
     },
   });
-  const header = ['Satış ID', 'Filo Kod Adı', 'Filo', 'Tarih', 'Tip', 'Miktar', 'Fatura Numarası'];
-  const buffer = xlsx({
-    sheetData: [sheetRow(1, header), sheetRow(2, [`${invoice}-1`, code, 'Fleet', '05.03.2025 08:00', 'Motorin', 100, invoice])].join(''),
+  await owner.bulkRow.create({
+    data: {
+      organisationId: tenant.organisationId, importBatchId: upload, category: MC, uploadedBy: user.id, rowNumber: 2,
+      subsidiaryId: tenant.subsidiaryId, locationId: null, state: 'staged', periodKind: 'monthly', year: 2025, month: 3,
+      quantity: '100', fields: { plate: '34RP001', fuel: 'diesel', usage: 'on_road', product: 'MOTORIN' },
+      dedupeDigest: createHash('sha256').update(`${upload}|fixture`).digest('hex'),
+    },
   });
-  const audit = new AuditService(runtime);
-  const uploads = new FuelUploadsService(runtime, audit);
-  const files = new FuelFilesService(runtime, audit, uploads);
-  const formation = new FuelBatchFormationService(runtime, audit, lifecycleServices(runtime).records, uploads);
-  const upload = await files.apply(user, { buffer, size: buffer.length, originalname: 'f.xlsx' } as Express.Multer.File, {
-    source: 'petrol_ofisi', usage: 'on_road', fileSha256: createHash('sha256').update(buffer).digest('hex'),
-  });
-  await formation.formBatches(user, upload.id);
-  const batch = await owner.fuelBatch.findFirst({ where: { organisationId: tenant.organisationId, invoiceRef: invoice } });
-  if (!batch) {
-    const rows = await owner.fuelRow.findMany({ where: { importBatchId: upload.id }, select: { state: true, holdReason: true } });
-    throw new Error(`no batch formed; the upload's rows: ${JSON.stringify(rows)}`);
-  }
+  const formation = new BulkPackageFormationService(runtime, new AuditService(runtime), lifecycleServices(runtime).records);
+  const out = await formation.formPackages(user, upload);
+  const batch = await owner.fuelBatch.findFirst({ where: { organisationId: tenant.organisationId, importBatchId: upload } });
+  if (!batch) throw new Error(`no package formed: ${JSON.stringify(out)}`);
   const record = await owner.activityRecord.findFirstOrThrow({ where: { fuelBatchId: batch.id } });
   return { batchId: batch.id, recordId: record.id };
 }

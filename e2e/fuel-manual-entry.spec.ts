@@ -1,45 +1,34 @@
 import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import en from '../apps/web/messages/en/dataEntry.json';
-import enFuel from '../apps/web/messages/en/fuelFiles.json';
-import trFuel from '../apps/web/messages/tr/fuelFiles.json';
-import enNav from '../apps/web/messages/en/nav.json';
-import trNav from '../apps/web/messages/tr/nav.json';
+import enFuel from '../apps/web/messages/en/fuel.json';
 import enCategories from '../apps/web/messages/en/categories.json';
 import enPeriods from '../apps/web/messages/en/periods.json';
 import enUnits from '../apps/web/messages/en/units.json';
-import enErrors from '../apps/web/messages/en/errors.json';
 import {
   ADMIN_EMAIL,
   API_BASE,
-  APPROVER_EMAIL,
   E2E_YEAR,
-  FUEL_FIXTURES,
   SUB,
   bearer,
-  cleanupFuelData,
   cleanupFuelFactorFixture,
   deleteRecordsAsService,
   getAccessToken,
   login,
   pickByFieldLabel,
   seedFuelFactorFixture,
-  listFuelUploads,
-  trackFuelUploads,
 } from './helpers';
 
 /**
  * inc28-fuel-bulk task 10.3: Data Entry's fuel and usage for a company on the
  * Türkiye factor set — the usage is mandatory, a stationary pair is filed as a
  * `Fuel` record (LPG in kg), marine gas oil's usage is fixed, another fuel is
- * added for the same period, and the card-fuel note reads in Turkish and
- * English — and the tanker file: read first, declared per delivery, with its
- * `TOPLAM` row refused.
+ * added for the same period. The card-fuel note and the tanker file went
+ * with the Fuel files page (phase3 task 10.5): fuel files are now sent through
+ * the bulk upload.
  *
  * Lane: TonyAI Energy (TR), `E2E_YEAR` Q4 (and Q3) quarterly, drafts only, deleted in
- * `afterAll` (and swept by the quarterly teardown). The tanker upload is the
- * super_admin's (its import budget is its own); its rows wait for accounts and
- * are removed by `cleanupFuelData`. The fixture release prices the pairs where
- * no TR release exists (CI).
+ * `afterAll` (and swept by the quarterly teardown). The fixture release prices
+ * the pairs where no TR release exists (CI).
  */
 test.describe.configure({ mode: 'serial' });
 
@@ -74,17 +63,12 @@ async function clearLane(request: APIRequestContext): Promise<void> {
   await deleteRecordsAsService(request, ids);
 }
 
-// Every upload a test applies is recorded, so the cleanup removes exactly those.
-test.beforeEach(({ page }) => trackFuelUploads(page));
-
 test.beforeAll(async ({ request }) => {
   await clearLane(request);
-  await cleanupFuelData(request);
   await seedFuelFactorFixture();
 });
 test.afterAll(async ({ request }) => {
   await clearLane(request);
-  await cleanupFuelData(request);
   await cleanupFuelFactorFixture();
 });
 
@@ -258,84 +242,20 @@ test('after "Add another fuel" both controls are cleared: on-road petrol follows
   ]);
 });
 
-test('the card-fuel note shows on Mobile Combustion and Fuel, in English and Turkish; a company off the TR set keeps the old entry', async ({ page }) => {
+test('no card-fuel note on Mobile Combustion or Fuel (phase3 task 10.5); a company off the TR set keeps the old entry', async ({ page }) => {
   await openMobileCombustion(page);
-  const note = page.getByTestId('card-fuel-note');
-  await expect(note).toContainText(enFuel.entry.cardFuelNote);
-  await expect(note.getByRole('link', { name: enFuel.entry.fuelFilesLink })).toHaveAttribute('href', '/fuel-files');
+  await expect(fuelSelect(page)).toBeVisible();
+  await expect(page.getByTestId('card-fuel-note')).toHaveCount(0);
+  // Fuel chosen by hand is the Fuel entry as before (inc28-fuel-bulk D6: the
+  // pair shows on Fuel only for a record a stationary pair made).
   await pickByFieldLabel(page, en.category, enCategories.Fuel);
-  await expect(note).toContainText(enFuel.entry.cardFuelNote);
+  await expect(page.getByText(en.fuelOrGas, { exact: true })).toBeVisible();
+  await expect(fuelSelect(page)).toHaveCount(0);
+  await expect(page.getByTestId('card-fuel-note')).toHaveCount(0);
 
-  await page.getByRole('button', { name: enNav.languages.tr }).click();
-  try {
-    await expect(note).toContainText(trFuel.entry.cardFuelNote);
-    await expect(note.getByRole('link', { name: trFuel.entry.fuelFilesLink })).toBeVisible();
-  } finally {
-    await page.getByRole('button', { name: trNav.languages.en }).click();
-  }
-  await expect(note).toContainText(enFuel.entry.cardFuelNote);
-
-  // A company on another factor set: no note, no fuel-and-usage pair; Mobile Combustion asks its type as before.
+  // A company on another factor set: no fuel-and-usage pair; Mobile Combustion asks its type as before.
   await pickByFieldLabel(page, en.subsidiary, 'TonyAI Gas (UK)');
   await pickByFieldLabel(page, en.category, enCategories['Mobile Combustion']);
-  await expect(note).toHaveCount(0);
   await expect(fuelSelect(page)).toHaveCount(0);
   await expect(page.getByText(en.fuelOrGas, { exact: true })).toBeVisible();
-});
-
-test('a tanker file is read first and declared per delivery; its TOPLAM row is refused', async ({ page, request }) => {
-  await login(page, APPROVER_EMAIL);
-  await page.goto('/fuel-files');
-  await expect(page.getByRole('heading', { name: enFuel.title })).toBeVisible();
-  await page.locator('#fuel-source').click();
-  await page.getByRole('option', { name: enFuel.sources.tanker, exact: true }).click();
-  // A tanker file declares its usage per delivery, not for the file.
-  await expect(page.locator('#fuel-usage')).toHaveCount(0);
-  await page.locator('#fuel-file').setInputFiles(FUEL_FIXTURES.tanker);
-  await page.getByRole('button', { name: enFuel.upload.read }).click();
-
-  // ── The first read stores nothing: five deliveries ask for a declaration; the total row is refused.
-  await expect(page.getByText('6 rows read · 1 refused · 0 already stored or repeated')).toBeVisible();
-  await expect(page.getByText(`Row 9: ${enErrors.bulkUploadIssues.fuel_key_missing}`)).toBeVisible();
-  const deliveries = page.locator('table tbody tr', { has: page.getByRole('combobox', { name: enFuel.upload.fuel }) });
-  await expect(deliveries).toHaveCount(5);
-  await expect(page.locator('table tbody tr', { hasText: 'TOPLAM' })).toHaveCount(0);
-  for (const name of [enFuel.upload.fuel, enFuel.upload.usage, enFuel.upload.year, enFuel.upload.month]) {
-    const controls = deliveries.getByRole('combobox', { name, exact: true });
-    await expect(controls).toHaveCount(5);
-    for (let i = 0; i < 5; i += 1) await expect(controls.nth(i)).toHaveText(enFuel.upload.choose);
-  }
-  await expect(page.getByText(enFuel.upload.declareAll)).toBeVisible();
-  const apply = page.getByRole('button', { name: enFuel.upload.apply });
-  await expect(apply).toBeDisabled();
-  const token = await getAccessToken(request, APPROVER_EMAIL);
-  expect(await listFuelUploads(request, token)).toEqual([]);
-
-  // ── One delivery declared: generator diesel, March 2025. The rest still hold the apply.
-  const first = deliveries.filter({ hasText: '000101' });
-  await expect(first).toContainText('ÖRNEK DEPO A.Ş.');
-  await expect(first).toContainText('10,000 L');
-  await choose(page, first.getByRole('combobox', { name: enFuel.upload.fuel, exact: true }), enFuel.fuels.diesel);
-  await choose(page, first.getByRole('combobox', { name: enFuel.upload.usage, exact: true }), enFuel.usages.stationary);
-  await choose(page, first.getByRole('combobox', { name: enFuel.upload.year, exact: true }), '2025');
-  await choose(page, first.getByRole('combobox', { name: enFuel.upload.month, exact: true }), enPeriods.values.March);
-  await expect(apply).toBeDisabled();
-  await expect(page.getByText(enFuel.upload.declareAll)).toBeVisible();
-
-  // "Copy to all" repeats its choices; every delivery is declared and the file can be applied.
-  await first.getByRole('button', { name: enFuel.upload.copyToAll }).click();
-  await expect(page.getByText(enFuel.upload.declareAll)).toHaveCount(0);
-  await expect(deliveries.getByRole('combobox', { name: enFuel.upload.usage, exact: true }).nth(4)).toHaveText(enFuel.usages.stationary);
-  await expect(apply).toBeEnabled();
-  await apply.click();
-  await expect(page.getByText('5 rows stored.')).toBeVisible();
-
-  // Stored, one row per delivery; no account maps these receiving companies yet, so they wait.
-  const listed = await listFuelUploads<{
-    createdAt: string; source: string; rowsRead: number; rowsRefused: number; rowsDuplicate: number; rows: Record<string, { rows: number; litres: string }>;
-  }>(request, token);
-  expect(listed).toHaveLength(1);
-  expect(listed[0]).toMatchObject({ source: 'tanker', rowsRead: 6, rowsRefused: 1, rowsDuplicate: 0 });
-  expect(listed[0].rows.waiting_account.rows).toBe(5);
-  expect(Number(listed[0].rows.waiting_account.litres)).toBeCloseTo(42750.75, 6);
 });

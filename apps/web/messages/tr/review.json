@@ -89,7 +89,8 @@
       "super_admin": "Bu kayda şirketinin bir Süper Yöneticisi karar verir. Kaydı okuyabilirsiniz, ancak incelemeye alamaz, iade edemez veya onaylayamazsınız.",
       "masterkey": "Bu kayda bir Masterkey karar verir. Kaydı okuyabilirsiniz, ancak incelemeye alamaz, iade edemez veya onaylayamazsınız."
     },
-    "reportedBy": "Raporlayan şirket"
+    "reportedBy": "Raporlayan şirket",
+    "centralReporter": "Bu kaydı merkezi raportör girdi"
   },
   "toast": {
     "reviewed": "İncelemeye alındı",
@@ -105,5 +106,11 @@
   "awaits": {
     "super_admin": "Süper Yönetici bekliyor",
     "masterkey": "Masterkey bekliyor"
+  },
+  "queue": {
+    "label": "İnceleme kuyruğu",
+    "company": "Şirket kuyruğu",
+    "masterkey": "Masterkey kuyruğu",
+    "masterkeyHint": "Masterkey kararı bekleyen tüm kayıtlar ve paketler, hangi şirkete ait olursa olsun. Şirket değiştirmeden burada karar verin."
   }
 }

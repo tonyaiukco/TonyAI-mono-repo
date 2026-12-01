@@ -38,6 +38,8 @@ const REPORT_ISSUANCE_PREVIEW_ROUTE = /^\/api\/v1\/report-datasets\/[^/]+\/issua
  * (`MUTATION_USER_CONCURRENCY`), and a Save or Submit pressed while it ran was
  * refused 429; it also held one of the API-wide permits every write needs. */
 const READ_ONLY_POSTS = new Set(['/api/v1/calculations/preview']);
+/** phase3 D9: the bulk upload's values and preview steps re-read the stored file and store nothing. */
+const READ_ONLY_POST_ROUTES = [/^\/api\/v1\/bulk-uploads\/[^/]+\/(values|preview)$/];
 
 /** LP4-03: a live report's preview (`GET /reports/meta`, `/reports/context/meta`)
  * reads its counts, Scope 1/2 rows, Scope 3 disclosure and the boundary's
@@ -53,14 +55,47 @@ export const isReportPreview = (method: string, path: string): boolean =>
   ['GET', 'HEAD'].includes(method) && REPORT_PREVIEW_PATHS.has(path.split('?')[0].toLowerCase().replace(/\/+$/, ''));
 
 /**
- * The fuel file routes (inc28-fuel-bulk D15): a preview and an apply each read
- * a provider workbook of up to `FUEL_UPLOAD_MAX_SIZE_BYTES`, so they share the
- * import group's per-user quota and its concurrency permit, under a body cap
- * of their own.
+ * The bulk upload's file step (phase3 D9, the only step that carries a file):
+ * it reads a workbook of up to `FUEL_UPLOAD_MAX_SIZE_BYTES`
+ * (= `BULK_FILE_MAX_SIZE_BYTES`), so it takes the import group's per-user
+ * quota and its concurrency permit, under a body cap of its own. The provider
+ * fuel file routes that shared it were retired (phase3 task 9.8).
  */
-export const FUEL_UPLOAD_ROUTES: ReadonlySet<string> = new Set(['/api/v1/fuel-files/preview', '/api/v1/fuel-files']);
+export const FUEL_UPLOAD_ROUTES: ReadonlySet<string> = new Set([
+  '/api/v1/bulk-uploads',
+]);
 export const isFuelUpload = (method: string, path: string): boolean =>
   method === 'POST' && FUEL_UPLOAD_ROUTES.has(path.split('?')[0].toLowerCase().replace(/\/+$/, ''));
+
+/**
+ * phase3 D9 (architect review P1; measured in task 11.1): every later step of
+ * a bulk upload re-reads the stored draft — a download of up to
+ * `BULK_FILE_MAX_SIZE_BYTES` and a parse (an `.xlsx` unpacked to 128 MiB, an
+ * `.xls` child capped at 384 MB) for up to 30 s — although only the file step
+ * is in the import group. A 29.6 MB, 44,902 × 57 workbook took the API to
+ * 847 MB resident on one step, so two parses side by side would exceed the
+ * 1 GiB container. These routes keep their own quota group (READ for the steps
+ * that store nothing, WRITE for the send and the sheet change) and share the
+ * file step's import permit (`IMPORT_CONCURRENCY`, 1 by default): one parse
+ * per replica, file step included, and one per user; a parallel call is
+ * refused 429 instead of exhausting the container's memory.
+ *
+ * A HEAD is a GET here (owner review 2, P1): Express runs a route's GET
+ * handler for a HEAD when no HEAD handler is registered, and none is, so a
+ * HEAD on a parsing route parses the stored file as its GET does.
+ */
+export const BULK_READ_USER_CONCURRENCY = 1;
+const BULK_FILE_READ_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
+  ['GET', /^\/api\/v1\/bulk-uploads\/[^/]+(?:\/columns)?$/],
+  ['PATCH', /^\/api\/v1\/bulk-uploads\/[^/]+$/],
+  ['POST', /^\/api\/v1\/bulk-uploads\/[^/]+\/(?:values|preview|send)$/],
+];
+/** Does this request re-read a stored bulk upload's file — normalised as `routeGroup` normalises? */
+export const isBulkFileRead = (method: string, path: string): boolean => {
+  const route = path.split('?')[0].toLowerCase().replace(/\/+$/, '');
+  const as = method.toUpperCase() === 'HEAD' ? 'GET' : method.toUpperCase();
+  return BULK_FILE_READ_ROUTES.some(([m, r]) => m === as && r.test(route));
+};
 
 export type RouteGroup = 'READ' | 'WRITE' | 'IMPORT' | 'EXPORT' | 'SUBMIT';
 export const routeGroup = (method: string, path: string): RouteGroup => {
@@ -75,7 +110,7 @@ export const routeGroup = (method: string, path: string): RouteGroup => {
   if (method === 'POST' && route === REPORT_ISSUANCES_ROUTE) return 'EXPORT';
   if (['GET', 'HEAD'].includes(method) && REPORT_ISSUANCE_PDF_ROUTE.test(route)) return 'EXPORT';
   if (['GET', 'HEAD'].includes(method) && REPORT_ISSUANCE_PREVIEW_ROUTE.test(route)) return 'EXPORT';
-  if (method === 'POST' && READ_ONLY_POSTS.has(route)) return 'READ';
+  if (method === 'POST' && (READ_ONLY_POSTS.has(route) || READ_ONLY_POST_ROUTES.some((r) => r.test(route)))) return 'READ';
   return ['GET', 'HEAD', 'OPTIONS'].includes(method) ? 'READ' : 'WRITE';
 };
 
@@ -112,11 +147,46 @@ export const CSP_REPORT_MEDIA_TYPES: readonly string[] = ['application/csp-repor
 export const isCspReportPost = (method: string, path: string): boolean =>
   method === 'POST' && path.split('?')[0].toLowerCase().replace(/\/+$/, '') === CSP_REPORT_ROUTE;
 
+/**
+ * phase3 D9 (owner review P2; owner review 2, P2): a bulk upload's values,
+ * preview and send steps carry every choice the screen holds in one JSON body —
+ * up to `BULK_FILE_MAX_ROWS` (60,000) answers of each of three kinds (entity,
+ * product and usage; the DTO's `ArrayMaxSize` on each), since a file of that
+ * many rows can ask that many distinct values in each column. A few thousand
+ * already passed the global 100 KiB, and three kinds of short distinct values
+ * over 60,000 rows measured 10,020,047 bytes, past a cap sized for one kind.
+ * The cap is set here in code, never by an environment value:
+ *
+ *   3 kinds × 60,000 answers × 128 bytes = 23,040,000 bytes
+ *   + the column choice and file values (a few hundred bytes), 64 KiB = 65,536
+ *   = 23,105,536 ≤ 24 MiB = 25,165,824
+ *
+ * 128 bytes holds an entity answer — 80 bytes of JSON framing and entity id,
+ * `{"key":"","answer":"entity","entityKey":"<36>"},` — with a 48-byte key; a
+ * product answer (at most 37 bytes, `{"key":"","answer":"marine_gas_oil"},`)
+ * or a usage answer (30, `{"key":"","usage":"off_road"},`) with a longer one.
+ * Keys may reach `BULK_KEY_MAX` (512) code points: a file whose every row asks
+ * keys far past 48 bytes in all three columns is past this cap and is answered
+ * 413, as any body over its cap is (an open question: answers held on the
+ * draft, sent incrementally). The bearer is verified before a byte of the body
+ * is read (`runtime-http.ts`), so only a signed-in caller makes the API read
+ * this much, bounded by the per-IP in-flight and rate quotas; the stored-file
+ * parse that follows takes the replica's one parse permit (`isBulkFileRead`).
+ * Every other bulk route keeps `BODY_MAX_BYTES`.
+ */
+export const BULK_CHOICES_BODY_MAX_BYTES = 24 * 1024 * 1024;
+const BULK_CHOICES_ROUTE = /^\/api\/v1\/bulk-uploads\/[^/]+\/(?:values|preview|send)$/;
+
+/** Is this a bulk upload's values, preview or send POST — normalised as `routeGroup` normalises? */
+export const isBulkChoicesPost = (method: string, path: string): boolean =>
+  method === 'POST' && BULK_CHOICES_ROUTE.test(path.split('?')[0].toLowerCase().replace(/\/+$/, ''));
+
 /** A non-multipart body's cap on this route. */
 export const jsonBodyLimit = (method: string, path: string, global: number): number =>
   isInventoryDeclarationPut(method, path) ? INVENTORY_DECLARATION_BODY_MAX_BYTES
-    : isCspReportPost(method, path) ? CSP_REPORT_BODY_MAX_BYTES
-      : global;
+    : isBulkChoicesPost(method, path) ? BULK_CHOICES_BODY_MAX_BYTES
+      : isCspReportPost(method, path) ? CSP_REPORT_BODY_MAX_BYTES
+        : global;
 
 @Injectable()
 export class RuntimeLimits implements OnApplicationShutdown {

@@ -5,6 +5,7 @@ import {
   IsArray,
   IsEmail,
   IsIn,
+  IsBoolean,
   IsOptional,
   IsString,
   Matches,
@@ -18,6 +19,7 @@ import {
 } from 'class-validator';
 import {
   CATEGORIES,
+  COMPANY_ROLES,
   REGISTRATION_CONSENT_VERSION,
   REGISTRATION_COMPANY_NAME_MIN, REGISTRATION_FIELD_MAX,
   SUPPORTED_LOCALES,
@@ -29,6 +31,7 @@ import {
   type ReplaceUserAccessRequest,
   type Category,
   type CentralReporterGrantInput,
+  type CompanyRole,
   type UpdateUserRoleRequest,
   type UserAccessGrantDTO,
   type UserRole,
@@ -61,6 +64,11 @@ export class AccessGrantDto implements UserAccessGrantDTO {
   @ArrayMaxSize(CATEGORIES.length)
   @IsIn(CATEGORIES, { each: true })
   categories!: Category[];
+
+  /** The role held in this company (phase3 design D1). */
+  @IsOptional()
+  @IsIn(COMPANY_ROLES)
+  role?: CompanyRole;
 }
 
 /** POST /api/v1/users/invitations */
@@ -88,6 +96,11 @@ export class InviteUserDto implements InviteUserRequest {
   @ValidateNested({ each: true })
   @Type(() => AccessGrantDto)
   access?: AccessGrantDto[];
+
+  /** A masterkey's confirmed replacement of another role (phase3 design D5). */
+  @IsOptional()
+  @IsBoolean()
+  replaceRole?: boolean;
 }
 
 /** PATCH /api/v1/users/:id/role */
@@ -120,10 +133,14 @@ class GrantNamesCategories implements ValidatorConstraintInterface {
 
 /**
  * PUT /api/v1/users/:id/central-reporter-grant — the whole grant
- * (inc26-central-reporter-onboarding D6): the companies and the one category
- * list. No company withdraws it; companies with no category are invalid input.
+ * (inc26-central-reporter-onboarding D6; phase3 design D8): the role it names,
+ * the companies and the one category list. No company withdraws it; companies
+ * with no category are invalid input.
  */
 export class CentralReporterGrantDto implements CentralReporterGrantInput {
+  @IsIn(COMPANY_ROLES)
+  role!: CompanyRole;
+
   @IsArray()
   @ArrayMaxSize(MAX_GRANTS)
   @Transform(({ value }: { value: unknown }) => (Array.isArray(value) ? value.map((v) => canonicalUuid(v) ?? v) : value))

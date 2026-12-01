@@ -14,6 +14,7 @@ import { AuditService } from '../audit/audit.service';
 import type { RequestUser } from '../auth/auth.types';
 import { QueryTooBroadError, ResourceNotFoundError } from '../common/api-error';
 import { CaptureSnapshot } from '../common/capture-snapshot';
+import { viewedSubsidiaryIds } from '../common/page-filters';
 import { readRuntimeConfig } from '../common/runtime-config';
 import { lockBoundaryHeader } from '../inventory-boundary/boundary-lock';
 import { readInventoryBoundary } from '../inventory-boundary/boundary-reader';
@@ -289,10 +290,14 @@ export class ReportDatasetsService {
     return content;
   }
 
-  /** A year's datasets the caller may read, newest first. */
+  /**
+   * A year's datasets the caller may read, newest first. A company screen's
+   * list (phase3 design D3): with a company selected, only the datasets wholly
+   * about it; one dataset by id is read under the whole access.
+   */
   async list(user: RequestUser, year: number): Promise<ReportDatasetList> {
     if (!can(user.role, 'dataset.read')) throw new ForbiddenException('Only a masterkey or an auditor reads report datasets');
     if (!user.organisationId) return { items: [], truncated: false };
-    return listDatasetSummaries(this.prisma, user.organisationId, year, user.accessibleSubsidiaryIds);
+    return listDatasetSummaries(this.prisma, user.organisationId, year, viewedSubsidiaryIds(user));
   }
 }

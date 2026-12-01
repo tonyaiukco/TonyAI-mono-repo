@@ -2,7 +2,6 @@
   "platform": "Sustainability Platform",
   "dashboard": "Dashboard",
   "dataEntry": "Data Entry",
-  "fuelFiles": "Fuel Files",
   "subsidiaries": "Subsidiaries",
   "emissions": "Emissions",
   "review": "Review Queue",
@@ -17,5 +16,7 @@
   "languages": {
     "en": "English",
     "tr": "Turkish"
-  }
+  },
+  "switchCompany": "Switch company",
+  "workingIn": "Working in: {company}"
 }

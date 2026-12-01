@@ -17,6 +17,7 @@ import { AuditService } from '../audit/audit.service';
 import type { RequestUser } from '../auth/auth.types';
 import { errorBody, QueryTooBroadError, ResourceNotFoundError } from '../common/api-error';
 import { CaptureSnapshot } from '../common/capture-snapshot';
+import { viewedSubsidiaryIds } from '../common/page-filters';
 import { readRuntimeConfig } from '../common/runtime-config';
 import { readInventoryBoundary } from '../inventory-boundary/boundary-reader';
 import { captureException } from '../observability/sentry';
@@ -347,11 +348,16 @@ export class ReportIssuancesService {
     };
   }
 
-  /** A year's issuances the caller may read, newest first, as summaries (K7). */
+  /**
+   * A year's issuances the caller may read, newest first, as summaries (K7).
+   * A company screen's list (phase3 design D3): with a company selected, only
+   * the issuances wholly about it — the read rule applied to the selection;
+   * one issuance by id is read under the whole access.
+   */
   async list(user: RequestUser, year: number, status?: 'final' | 'partial'): Promise<ReportIssuanceList> {
     if (!can(user.role, 'dataset.read')) throw new ForbiddenException('Only a masterkey or an auditor reads report issuances');
     if (!user.organisationId) return { items: [], truncated: false, currentFinalIssuanceId: null };
-    return readIssuanceList(this.prisma, user.organisationId, user.accessibleSubsidiaryIds, year, status);
+    return readIssuanceList(this.prisma, user.organisationId, viewedSubsidiaryIds(user), year, status);
   }
 
   /**

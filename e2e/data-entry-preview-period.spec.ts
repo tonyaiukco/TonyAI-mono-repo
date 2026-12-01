@@ -10,7 +10,8 @@ import { ENTRY_EMAIL, login, pickByFieldLabel } from './helpers';
  * the form files a new TR refrigerant record on the year itself, so the period
  * change is exercised on Water, and the refrigerant form is held to annual.
  *
- * Lane: none. Nothing is saved; a preview writes nothing.
+ * Lane: none. Nothing is saved; a preview writes nothing. TonyAI Energy (TR),
+ * the company `entry@` signs in to by default (phase3 design D3).
  */
 const isPreview = (period: string) => (req: Request) =>
   req.method() === 'POST' &&
@@ -26,7 +27,7 @@ async function previewAsked(page: Page, period: string, change: () => Promise<vo
 test('a change of reporting period asks for a new preview', async ({ page }) => {
   await login(page, ENTRY_EMAIL);
   await page.goto('/data-entry');
-  await pickByFieldLabel(page, 'Subsidiary', 'TonyAI Logistics (TR)');
+  await pickByFieldLabel(page, 'Subsidiary', 'TonyAI Energy (TR)');
   await pickByFieldLabel(page, 'Category', 'Water');
   await pickByFieldLabel(page, 'Period', 'Quarterly');
 
@@ -37,7 +38,7 @@ test('a change of reporting period asks for a new preview', async ({ page }) => 
 test('a new TR refrigerant record is annual, and its preview says so', async ({ page }) => {
   await login(page, ENTRY_EMAIL);
   await page.goto('/data-entry');
-  await pickByFieldLabel(page, 'Subsidiary', 'TonyAI Logistics (TR)');
+  await pickByFieldLabel(page, 'Subsidiary', 'TonyAI Energy (TR)');
   await pickByFieldLabel(page, 'Category', 'Refrigerants');
   await pickByFieldLabel(page, 'Fuel or gas', 'R-134a');
 

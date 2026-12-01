@@ -52,6 +52,10 @@ import {
 import { UploadExpiredError } from '../storage/storage-intents.service';
 import { checkEvidenceFile } from '../evidence/file-content';
 import { unpackedTooLarge, unreadableWorkbook } from '../bulk-upload/zip-reader';
+import { xlsTooLarge } from '../bulk-upload/xls-reader';
+import { fileTooLarge, headerRowNotOffered, readTooSlow } from '../bulk-upload/bulk-file-reader';
+import { sheetPositionMissing } from '../bulk-upload/xlsx-reader';
+import { BulkMappingNotFoundError, BulkUploadNotFoundError, bulkErrors } from '../bulk-uploads/errors';
 import { ReportAlreadyIssuedError, ReportFinalForbiddenError } from '../report-issuances/report-issuances.service';
 import { errorBody, errorCodeOf, QueryTooBroadError, ResourceNotFoundError, toErrorBody } from './api-error';
 import { plainToInstance } from 'class-transformer';
@@ -76,11 +80,13 @@ import {
   LastMasterkeyError,
   OwnAccountError,
   SessionRevokedError,
-  StandardUserSingleCompanyError,
+  MembershipExistsError,
+  MembershipRoleConflictError,
   UserDisabledError,
+  CompanySelectionRequiredError,
 } from '../auth/access-errors';
 import { NotRecordApproverError } from '../activity-records/record-approver';
-import { CategoryNotGrantedError } from '../activity-records/record-scope';
+import { CategoryEnteredByCentralReporterError, CategoryNotGrantedError } from '../activity-records/record-scope';
 import {
   boundarySubsidiaryNotReportable,
   controlChangeBlocked,
@@ -93,8 +99,6 @@ import {
   treeCycle,
 } from '../subsidiaries/tree-errors';
 import {
-  CentralReporterNeedsMainEntityError,
-  SingleEntryConflictError,
   SingleEntryPeriodConflictError,
 } from '../central-reporting/central-reporting-errors';
 
@@ -153,6 +157,7 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   self_review_forbidden: () => new SelfReviewRefusedError(),
   not_record_approver: () => new NotRecordApproverError('super_admin'),
   category_not_granted: () => new CategoryNotGrantedError('Electricity'),
+  category_entered_by_central_reporter: () => new CategoryEnteredByCentralReporterError('Mobile Combustion'),
   subsidiary_not_found: () => new ResourceNotFoundError('subsidiary_not_found'),
   location_not_found: () => new ResourceNotFoundError('location_not_found'),
   record_not_found: () => new ResourceNotFoundError('record_not_found'),
@@ -180,7 +185,8 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   company_already_registered: () => companyAlreadyRegistered('Ahlatcı Metal Rafineri A.Ş.'),
   company_logo_invalid: () => companyLogoInvalid(),
   access_role_mismatch: () => new AccessRoleMismatchError(),
-  standard_user_single_company: () => new StandardUserSingleCompanyError(),
+  membership_role_conflict: () => new MembershipRoleConflictError('standard_user'),
+  membership_exists: () => new MembershipExistsError('standard_user'),
   email_unavailable: () => new EmailUnavailableError(),
   invite_refusals_exhausted: () => new InviteRefusalsExhaustedError(60),
   invitation_closed: () => new InvitationClosedError(),
@@ -206,6 +212,7 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   subsidiary_in_use: () => new ConflictException(errorBody('subsidiary_in_use', 'x')),
   location_in_boundary: () => new ConflictException(errorBody('location_in_boundary', 'x', { count: 2 })),
   location_has_records: () => new ConflictException(errorBody('location_has_records', 'x', { count: 1 })),
+  location_has_uploaded_rows: () => new ConflictException(errorBody('location_has_uploaded_rows', 'x', { count: 1 })),
   location_declared_during_delete: () => new ConflictException(errorBody('location_declared_during_delete', 'x')),
   period_lock_value_invalid: () =>
     new BadRequestException(errorBody('period_lock_value_invalid', 'x', { granularity: 'quarterly' })),
@@ -255,6 +262,7 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   bulk_workbook_no_sheets: () => new BadRequestException(errorBody('bulk_workbook_no_sheets', 'x')),
   bulk_workbook_first_sheet_not_worksheet: () => new BadRequestException(errorBody('bulk_workbook_first_sheet_not_worksheet', 'x')),
   bulk_workbook_too_large: () => unpackedTooLarge(10 * 1024 * 1024),
+  bulk_xls_too_large: () => xlsTooLarge(),
   node_placement_invalid: () => nodePlacementInvalid(),
   node_type_fixed: () => nodeTypeFixed(),
   tree_cycle: () => treeCycle(),
@@ -264,36 +272,27 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   subsidiary_not_assignable: () => subsidiaryNotAssignable(),
   boundary_subsidiary_not_reportable: () => boundarySubsidiaryNotReportable(),
   geography_without_factors: () => geographyWithoutFactors('UK'),
-  central_reporter_needs_main_entity: () => new CentralReporterNeedsMainEntityError(),
-  single_entry_conflict: () => new SingleEntryConflictError('company_users', [{ subsidiaryId: 'company-a', categories: ['Mobile Combustion'] }]),
+  company_selection_required: () => new CompanySelectionRequiredError(),
   single_entry_period_conflict: () =>
     new SingleEntryPeriodConflictError('central_reporter', { category: 'Electricity', reportingYear: 2026, periodValue: 'March' }),
-  // inc28-fuel-bulk PR A: the contract only. The fuel services' throw sites
-  // (PR B) are pinned by their own specs (code and params).
-  fuel_file_source_required: () => new BadRequestException(errorBody('fuel_file_source_required', 'x')),
-  fuel_file_usage_required: () => new BadRequestException(errorBody('fuel_file_usage_required', 'x')),
-  fuel_file_declarations_incomplete: () =>
-    new BadRequestException(errorBody('fuel_file_declarations_incomplete', 'x', { row: 12 })),
-  fuel_file_declaration_unknown: () => new BadRequestException(errorBody('fuel_file_declaration_unknown', 'x')),
-  fuel_file_changed: () => new ConflictException(errorBody('fuel_file_changed', 'x')),
-  fuel_file_columns_missing: () =>
-    new BadRequestException(errorBody('fuel_file_columns_missing', 'x', { columns: 'Miktar, Tip' })),
-  fuel_file_columns_ambiguous: () =>
-    new BadRequestException(errorBody('fuel_file_columns_ambiguous', 'x', { columns: 'Miktar' })),
   fuel_file_sheet_missing: () => new BadRequestException(errorBody('fuel_file_sheet_missing', 'x')),
-  fuel_file_too_many_rows: () =>
-    new BadRequestException(errorBody('fuel_file_too_many_rows', 'x', { rows: 60001, max: 60000 })),
-  fuel_file_too_large: () => new HttpException(errorBody('fuel_file_too_large', 'x', { limitMb: 32 }), 413),
   record_in_batch: () => new ConflictException(errorBody('record_in_batch', 'x')),
   fuel_batch_not_found: () => new ResourceNotFoundError('fuel_batch_not_found'),
-  fuel_account_not_found: () => new ResourceNotFoundError('fuel_account_not_found'),
-  fuel_file_not_found: () => new ResourceNotFoundError('fuel_file_not_found'),
   fuel_batch_not_open: () => new ConflictException(errorBody('fuel_batch_not_open', 'x')),
   fuel_batch_reporting_changed: () => new ConflictException(errorBody('fuel_batch_reporting_changed', 'x')),
-  fuel_account_in_use: () => new ConflictException(errorBody('fuel_account_in_use', 'x', { rows: 3 })),
-  fuel_account_exists: () => new ConflictException(errorBody('fuel_account_exists', 'x')),
-  fuel_account_target_forbidden: () => new ForbiddenException(errorBody('fuel_account_target_forbidden', 'x')),
-  fuel_account_target_invalid: () => new HttpException(errorBody('fuel_account_target_invalid', 'x'), 422),
+  bulk_file_too_large: () => fileTooLarge(32 * 1024 * 1024),
+  bulk_read_too_slow: () => readTooSlow(30_000),
+  bulk_header_row_not_offered: () => headerRowNotOffered(25),
+  bulk_sheet_not_found: () => sheetPositionMissing(2),
+  bulk_category_closed: () => bulkErrors.categoryClosed('Electricity'),
+  bulk_file_uploaded_before: () => bulkErrors.uploadedBefore(),
+  bulk_upload_not_found: () => new BulkUploadNotFoundError(),
+  bulk_upload_not_draft: () => bulkErrors.notDraft(),
+  bulk_upload_other_membership: () => bulkErrors.otherMembership(),
+  bulk_columns_invalid: () => bulkErrors.columnsInvalid(),
+  bulk_values_unanswered: () => bulkErrors.valuesUnanswered(3),
+  bulk_mapping_not_found: () => new BulkMappingNotFoundError(),
+  bulk_mapping_target_invalid: () => bulkErrors.mappingTargetInvalid(),
 };
 
 /** What `fn` threw — it must throw. */

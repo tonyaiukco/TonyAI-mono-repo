@@ -1,0 +1,323 @@
+"use client";
+
+import { useReducer, useRef, useState } from "react";
+import { useTranslations } from "use-intl";
+import { toast } from "sonner";
+import { BookMarked, Check, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
+import { api } from "@/lib/api";
+import {
+  BULK_STEPS,
+  INITIAL_BULK_FLOW,
+  bulkFlowReducer,
+  choicesRequest,
+  emptyHeldEvidence,
+  managedBulkCategories,
+  needsFileEntity,
+  packageKey,
+  sendBulkUpload,
+  stepReachable,
+  valuesRequest,
+  type BulkFlowAction,
+  type BulkFlowState,
+  type BulkSendOutcome,
+  type BulkStep,
+  type HeldPackageEvidence,
+} from "@/lib/bulk-flow-view";
+import { useErrorToast } from "@/lib/i18n/hooks";
+import { bulkDefinitionFor, type AuthUser } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { BULK_SEND_DEPS } from "./deps";
+import { PackagesPanel } from "./packages-panel";
+import { RecentUploads } from "./recent-uploads";
+import { SavedMappings } from "./saved-mappings";
+import { StepColumns } from "./step-columns";
+import { StepFile } from "./step-file";
+import { StepPreview } from "./step-preview";
+import { StepValues } from "./step-values";
+import { useBulkEntities } from "./use-bulk-entities";
+
+/** The packages shown in place of the steps: after a send, or an unfinished upload resumed. */
+interface PackagesView {
+  uploadId: string;
+  initial: BulkSendOutcome | null;
+  /** Entity key → the preview plan's name. */
+  planNames: Map<string, string>;
+}
+
+/**
+ * "Toplu yükleme" (phase3 design D12): the four-step upload over the
+ * category's field definition, with "Son yüklemeler" under it and, for a
+ * masterkey or a central reporter, "Kayıtlı eşleştirmeler". The steps hold
+ * the column and value choices until send; the file is stored once as a
+ * draft and named by id from then on, so going back never asks for it again.
+ */
+export function BulkUploadBox({
+  category,
+  user,
+  onSent,
+}: {
+  category: string;
+  user: Pick<AuthUser, "role" | "access" | "selectedMembership"> | null;
+  onSent?: () => void;
+}) {
+  const t = useTranslations("bulkFlow");
+  const tCommon = useTranslations("common");
+  const showError = useErrorToast();
+  const definition = bulkDefinitionFor(category);
+  const [state, dispatch] = useReducer(bulkFlowReducer, INITIAL_BULK_FLOW);
+  const [held, setHeld] = useState<HeldPackageEvidence<File>>(emptyHeldEvidence);
+  const [packagesView, setPackagesView] = useState<PackagesView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [recentKey, setRecentKey] = useState(0);
+  const [mappingsOpen, setMappingsOpen] = useState(false);
+  const top = useRef<HTMLDivElement>(null);
+  const entities = useBulkEntities();
+  const managesMappings = managedBulkCategories(user).includes(category);
+
+  if (!definition) return null;
+
+  /** Applies an action and answers the state it leads to, for a load that must read it now. */
+  function apply(action: BulkFlowAction): BulkFlowState {
+    dispatch(action);
+    return bulkFlowReducer(state, action);
+  }
+
+  async function run(work: () => Promise<void>) {
+    setBusy(true);
+    try {
+      await work();
+    } catch (error) {
+      showError(error);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const toColumns = (from: BulkFlowState = state) =>
+    run(async () => {
+      if (!from.uploadId) return;
+      if (from.columnsInfo === null) dispatch({ type: "columnsLoaded", info: await api.bulkUploadColumns(from.uploadId) });
+      dispatch({ type: "goTo", step: "columns" });
+    });
+
+  const toValues = (from: BulkFlowState = state) =>
+    run(async () => {
+      if (!from.uploadId) return;
+      if (from.values === null) dispatch({ type: "valuesLoaded", values: await api.bulkUploadValues(from.uploadId, valuesRequest(from)) });
+      dispatch({ type: "goTo", step: "values" });
+    });
+
+  const toPreview = (from: BulkFlowState = state) =>
+    run(async () => {
+      if (!from.uploadId) return;
+      dispatch({ type: "previewLoaded", preview: await api.previewBulkUpload(from.uploadId, choicesRequest(from)) });
+      dispatch({ type: "goTo", step: "preview" });
+    });
+
+  async function send() {
+    if (!state.uploadId || !state.preview) return;
+    const planNames = new Map(state.preview.packages.map((p) => [packageKey(p), p.name]));
+    setSending(true);
+    try {
+      const outcome = await sendBulkUpload(BULK_SEND_DEPS, state.uploadId, choicesRequest(state), held);
+      toast.success(t("result.sent"));
+      setPackagesView({ uploadId: state.uploadId, initial: outcome, planNames });
+      dispatch({ type: "reset" });
+      setHeld(emptyHeldEvidence());
+      setRecentKey((k) => k + 1);
+      onSent?.();
+    } catch (error) {
+      showError(error);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function continueDraft(id: string) {
+    setPackagesView(null);
+    await run(async () => {
+      const upload = await api.getBulkUpload(id);
+      if (upload.id !== state.uploadId) setHeld(emptyHeldEvidence());
+      dispatch({ type: "uploaded", upload });
+    });
+    top.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function resume(id: string) {
+    setPackagesView({ uploadId: id, initial: null, planNames: new Map() });
+    top.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  const companyName = (subsidiaryId: string) =>
+    entities.nameOf(subsidiaryId) ?? state.preview?.packages.find((p) => p.subsidiaryId === subsidiaryId && !p.locationId)?.name ?? t("unknownEntity");
+
+  const packageName = (view: PackagesView) => (subsidiaryId: string, locationId: string | null) =>
+    view.planNames.get(locationId ?? subsidiaryId) || entities.nameOf(subsidiaryId, locationId) || t("unknownEntity");
+
+  const stepIndex = BULK_STEPS.indexOf(state.step);
+
+  return (
+    <Card data-testid="bulk-upload-box">
+      <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+        <div className="space-y-1">
+          <CardTitle className="text-base">{t("title")}</CardTitle>
+          <CardDescription>{t("description")}</CardDescription>
+        </div>
+        {managesMappings && (
+          <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => setMappingsOpen(true)} data-testid="bulk-saved-mappings">
+            <BookMarked className="h-3.5 w-3.5" />
+            {t("savedMappings")}
+          </Button>
+        )}
+      </CardHeader>
+      <CardContent className="space-y-6">
+        <div ref={top} />
+        {packagesView ? (
+          <PackagesPanel
+            key={packagesView.uploadId}
+            uploadId={packagesView.uploadId}
+            initial={packagesView.initial}
+            names={packageName(packagesView)}
+            onChanged={() => setRecentKey((k) => k + 1)}
+            onClose={() => setPackagesView(null)}
+          />
+        ) : (
+          <>
+            {/* The four steps; a reachable one is a button, so going back keeps every choice. */}
+            <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label={t("stepsLabel")}>
+              {BULK_STEPS.map((step: BulkStep, i) => {
+                const current = step === state.step;
+                const done = i < stepIndex;
+                const reachable = stepReachable(state, step) && !current && !busy && !sending;
+                return (
+                  <li key={step}>
+                    <button
+                      type="button"
+                      disabled={!reachable}
+                      aria-current={current ? "step" : undefined}
+                      onClick={() => dispatch({ type: "goTo", step })}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors",
+                        current && "border-emerald-500 bg-emerald-500/10 font-medium text-emerald-900",
+                        !current && reachable && "hover:bg-muted/50",
+                        !current && !reachable && "text-muted-foreground",
+                      )}
+                      data-testid={`bulk-step-${step}-tab`}
+                    >
+                      <span
+                        className={cn(
+                          "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-xs",
+                          (current || done) && "border-emerald-600 bg-emerald-600 text-white",
+                        )}
+                        aria-hidden
+                      >
+                        {done ? <Check className="h-3 w-3" /> : i + 1}
+                      </span>
+                      <span className="sr-only">{t("stepLabel", { number: String(i + 1), name: t(`steps.${step}`) })}</span>
+                      <span aria-hidden>{t(`steps.${step}`)}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+            <Separator />
+
+            {state.step === "file" && (
+              <StepFile
+                category={category}
+                upload={state.upload}
+                busy={busy}
+                onUploaded={(upload) => {
+                  if (upload.id !== state.uploadId) setHeld(emptyHeldEvidence());
+                  dispatch({ type: "uploaded", upload });
+                  setRecentKey((k) => k + 1);
+                }}
+                onChanged={(upload) => dispatch({ type: "fileChanged", upload })}
+                onDiscarded={() => {
+                  dispatch({ type: "reset" });
+                  setHeld(emptyHeldEvidence());
+                  setRecentKey((k) => k + 1);
+                }}
+                onNext={() => void toColumns()}
+              />
+            )}
+
+            {state.step === "columns" && state.columnsInfo && state.columns && (
+              <StepColumns
+                definition={definition}
+                info={state.columnsInfo}
+                columns={state.columns}
+                fileValues={state.fileValues}
+                busy={busy}
+                onColumn={(field, column) => dispatch({ type: "setColumn", field, column })}
+                onFileValue={(patch, clear) => dispatch({ type: "setFileValue", patch, clear })}
+                onBack={() => dispatch({ type: "goTo", step: "file" })}
+                onNext={() => void toValues()}
+              />
+            )}
+
+            {state.step === "values" && state.values && (
+              <StepValues
+                values={state.values}
+                answers={state.answers}
+                fileEntity={state.fileValues.entity?.entityKey ?? null}
+                needsFileEntityChoice={(state.columns?.entity ?? null) === null}
+                busy={busy}
+                onEntity={(key, answer) => dispatch({ type: "answerEntity", key, answer })}
+                onFuel={(key, answer) => dispatch({ type: "answerFuel", key, answer })}
+                onUsage={(key, usage) => dispatch({ type: "answerUsage", key, usage })}
+                onFileEntity={(entityKey) => dispatch({ type: "setFileEntity", entityKey })}
+                onBack={() => dispatch({ type: "goTo", step: "columns" })}
+                onNext={() => {
+                  if (!needsFileEntity(state)) void toPreview();
+                }}
+              />
+            )}
+
+            {state.step === "preview" && state.values && (
+              state.preview ? (
+                <StepPreview
+                  preview={state.preview}
+                  values={state.values}
+                  answers={state.answers}
+                  held={held}
+                  onHeld={setHeld}
+                  companyName={companyName}
+                  busy={busy}
+                  sending={sending}
+                  onUsage={(key, usage) => void toPreview(apply({ type: "answerUsage", key, usage }))}
+                  onBack={() => dispatch({ type: "goTo", step: "values" })}
+                  onSend={() => void send()}
+                />
+              ) : (
+                <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  {tCommon("loading")}
+                </p>
+              )
+            )}
+          </>
+        )}
+
+        <Separator />
+        <RecentUploads
+          category={category}
+          refreshKey={recentKey}
+          onContinue={(id) => void continueDraft(id)}
+          onResume={resume}
+          onDiscarded={(id) => {
+            if (id === state.uploadId) {
+              dispatch({ type: "reset" });
+              setHeld(emptyHeldEvidence());
+            }
+          }}
+        />
+      </CardContent>
+      {managesMappings && <SavedMappings open={mappingsOpen} onOpenChange={setMappingsOpen} category={category} user={user} entities={entities} />}
+    </Card>
+  );
+}

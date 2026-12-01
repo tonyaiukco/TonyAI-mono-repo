@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/card";
 import { Leaf } from "lucide-react";
 import { toast } from "sonner";
-import { useAuthStore, useReportingContextStore } from "@/lib/store";
+import { forgetSignedInUser } from "@/lib/store";
 
 // `useSearchParams` needs a Suspense boundary for the page to prerender.
 export default function LoginPage() {
@@ -86,10 +86,10 @@ function LoginForm() {
       return;
     }
     toast.success(t("signIn.success"));
-    // A new session: the previous person's remembered reporting context goes (LP3-02 N1).
-    useReportingContextStore.getState().clear();
-    // …and the previous person's role, until the new one is read (pre-pilot defects).
-    useAuthStore.getState().clear();
+    // A new session: the previous person's remembered reporting context
+    // (LP3-02 N1), selected company (phase3) and role, until the new one is
+    // read (pre-pilot defects), go.
+    forgetSignedInUser();
     // An invitation whose acceptance never got through closes now (Codex review
     // of #350); waited for `ACCEPT_WAIT_MS` at most.
     await acceptOwnInvitation(data.session?.access_token);

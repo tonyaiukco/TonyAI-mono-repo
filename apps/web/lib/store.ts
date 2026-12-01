@@ -15,29 +15,106 @@ export const useAuthStore = create<AuthState>((set) => ({
   clear: () => set({ user: null, loaded: true }),
 }));
 
+/** The membership a signed-in person works under (phase3 design D3): the
+ *  `MembershipDTO.key` sent as `X-TonyAI-Membership`, kept with its user. */
+export interface SelectedMembership {
+  userId: string;
+  key: string;
+}
+
+/**
+ * Where the selection outlives a reload of this tab, and nothing else: the
+ * tab's own `sessionStorage`. A reload or a full navigation (a direct link)
+ * keeps the company; signing out, the idle sign-out and the next sign-in clear
+ * it with the store, so the picker returns (spec "The picker returns after the
+ * session ends").
+ */
+export const MEMBERSHIP_STORAGE_KEY = "tonyai.selectedMembership";
+
+function tabStorage(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.sessionStorage;
+  } catch {
+    return null; // storage refused (a privacy mode): the selection lives in memory only
+  }
+}
+
+function readStoredMembership(): SelectedMembership | null {
+  try {
+    const raw = tabStorage()?.getItem(MEMBERSHIP_STORAGE_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === "object") {
+      const { userId, key } = parsed as Record<string, unknown>;
+      if (typeof userId === "string" && userId && typeof key === "string" && key) return { userId, key };
+    }
+  } catch {
+    /* unreadable: no selection */
+  }
+  return null;
+}
+
+function writeStoredMembership(membership: SelectedMembership | null): void {
+  try {
+    const storage = tabStorage();
+    if (!storage) return;
+    if (membership) storage.setItem(MEMBERSHIP_STORAGE_KEY, JSON.stringify(membership));
+    else storage.removeItem(MEMBERSHIP_STORAGE_KEY);
+  } catch {
+    /* storage full or refused: the in-memory selection still holds */
+  }
+}
+
 interface ReportingContextState {
   /** The last reporting context a signed-in user resolved (LP3-02 N1). In
    * memory only: a reload is the URL's job, and nothing outlives the tab. Kept
    * per user, and cleared at every sign-in, so one person's selection never
    * narrows the next person's screens in the same tab. */
   remembered: { userId: string; context: ReportingContext } | null;
+  /** The selected membership (phase3 design D3, D4), per user like the
+   * context, and cleared with it: at every sign-in, sign-out and idle sign-out. */
+  membership: SelectedMembership | null;
   remember: (userId: string, context: ReportingContext) => void;
+  /** Choose a membership: the previous company's remembered context goes with it. */
+  selectMembership: (userId: string, key: string) => void;
+  /** Drop the selection alone (a `company_selection_required` answer). */
+  forgetMembership: () => void;
+  /** Drop everything: the context and the selection. */
   clear: () => void;
 }
 
 export const useReportingContextStore = create<ReportingContextState>((set) => ({
   remembered: null,
+  membership: readStoredMembership(),
   remember: (userId, context) => set({ remembered: { userId, context } }),
-  clear: () => set({ remembered: null }),
+  selectMembership: (userId, key) => {
+    const membership = { userId, key };
+    writeStoredMembership(membership);
+    set({ membership, remembered: null });
+  },
+  forgetMembership: () => {
+    writeStoredMembership(null);
+    set({ membership: null });
+  },
+  clear: () => {
+    writeStoredMembership(null);
+    set({ remembered: null, membership: null });
+  },
 }));
 
+/** The selected membership's key, only for the user it belongs to. */
+export function membershipKeyFor(membership: SelectedMembership | null, userId: string | undefined): string | null {
+  return membership && userId !== undefined && membership.userId === userId ? membership.key : null;
+}
+
 /** A Supabase auth event in this tab — including another tab's sign-in or
- * sign-out on the shared session — drops a remembered selection that belongs
+ * sign-out on the shared session — drops a remembered selection (the context
+ * and the selected membership) that belongs
  * to anyone but the session's user (`security-rls` P3-3), and the signed-in
  * user too when the session ends or is now someone else's (pre-pilot defects). */
 export function forgetOnSessionChange(event: string, sessionUserId: string | undefined): void {
-  const { remembered, clear } = useReportingContextStore.getState();
-  if (remembered && (event === "SIGNED_OUT" || sessionUserId !== remembered.userId)) clear();
+  const { remembered, membership, clear } = useReportingContextStore.getState();
+  const foreign = (owner: { userId: string } | null) => owner !== null && (event === "SIGNED_OUT" || sessionUserId !== owner.userId);
+  if (foreign(remembered) || foreign(membership)) clear();
   const auth = useAuthStore.getState();
   // A session with no user (signed out, or none at start) is not this user's either.
   if (auth.user && (event === "SIGNED_OUT" || sessionUserId !== auth.user.id)) {
@@ -51,4 +128,16 @@ export function rememberedContextFor(
   userId: string | undefined,
 ): ReportingContext | null {
   return remembered && userId !== undefined && remembered.userId === userId ? remembered.context : null;
+}
+
+/**
+ * Forget the signed-in person in this tab: their account and everything kept
+ * for them — the remembered reporting context and the selected membership.
+ * Called at every sign-in (before the new account is read), at sign-out and at
+ * the idle sign-out, so a person with several memberships meets the picker
+ * again (phase3 spec "The picker returns after the session ends").
+ */
+export function forgetSignedInUser(): void {
+  useReportingContextStore.getState().clear();
+  useAuthStore.getState().clear();
 }

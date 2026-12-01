@@ -24,6 +24,19 @@
     "expiry": "Bağlantı yalnızca bir kez kullanılabilir ve {hours, plural, one {# saat} other {# saat}} sonra geçerliliğini yitirir. Giriş sayfasından yenisini isteyebilirsiniz.",
     "ignore": "Bu isteği siz yapmadıysanız bu e-postayı yok sayabilirsiniz; şifreniz değişmeden kalır."
   },
+  "membershipAdded": {
+    "subject": "{company} şirketinde {role} olarak eklendiniz",
+    "greeting": "Merhaba {name},",
+    "body": "TonyAI'da {company} şirketinde {role} olarak eklendiniz. Her zamanki adresiniz ve şifrenizle giriş yapın; TonyAI hangi şirketle çalışmak istediğinizi sorduğunda {company} şirketini seçin.",
+    "action": "Giriş yap",
+    "ignore": "Bunu beklemiyorsanız TonyAI yöneticinize bildirin.",
+    "roles": {
+      "masterkey": "Masterkey",
+      "super_admin": "Süper Yönetici",
+      "standard_user": "Standart Kullanıcı",
+      "auditor": "Denetçi"
+    }
+  },
   "footer": "TonyAI — karbon muhasebesi ve ESG raporlama",
   "linkFallback": "Düğme çalışmazsa bu adresi tarayıcınıza kopyalayın:"
 }

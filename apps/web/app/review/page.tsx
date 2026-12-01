@@ -60,6 +60,8 @@ import { anomalyStatement, isFirstPeriodRecord } from "@/lib/anomaly-view";
 import { factorReleaseId, formatSealDate, sealDateFor } from "@/lib/release-seal-view";
 import { useReleaseSealDates } from "@/lib/use-release-seal-dates";
 import { useAuthStore } from "@/lib/store";
+import { useGateAccount } from "@/components/auth/onboarding-gate";
+import { companiesInView, viewedCompanyId } from "@/lib/select-company-view";
 import {
   entityLabel,
   isCalculated,
@@ -70,6 +72,7 @@ import {
   unitSymbol,
   type ActivityRecordDTO,
   type ActivityRecordPageFilters,
+  type ReviewQueue,
   type EvidenceDTO,
   type Locale,
   type SubsidiaryDTO,
@@ -78,11 +81,11 @@ import {
 } from "@/lib/types";
 import { appendById, isStaleCursor } from "@/lib/cursor-pages";
 import { readEvidencePage, sharedWithNote } from "@/lib/evidence-view";
-import { EvidenceAssistantPanel } from "@/components/fuel-files/evidence-assistant-panel";
+import { EvidenceAssistantPanel } from "@/components/review/evidence-assistant-panel";
 import { useActorWords, useEntityWords, useErrorToast, useRecordWords, useStableErrorToast } from "@/lib/i18n/hooks";
 import { formatComputedAmount, formatNumber, formatReadAmount } from "@/lib/i18n/number";
-import { reviewCalorificBasis, reviewRecordFilters, reviewReferences, reviewReportingEntity, reviewSelfGeneration, waitingLabel } from "@/lib/review-view";
-import { ReviewBatches, reviewBatchCount } from "@/components/fuel-files/review-batches";
+import { offersMasterkeyQueue, reviewCalorificBasis, reviewEntryParty, reviewRecordFilters, reviewReferences, reviewSelfGeneration, shownReviewQueue, waitingLabel } from "@/lib/review-view";
+import { ReviewPackages, reviewPackageCount } from "@/components/fuel-packages/review-packages";
 import { categoryWithActivity } from "@/lib/vocabulary";
 import { recordActorLabel } from "@/lib/record-actor";
 import {
@@ -119,7 +122,7 @@ export default function ReviewPage() {
   const tEvidence = useTranslations("evidence");
   const tCommon = useTranslations("common");
   const t = useTranslations("review");
-  const tFuel = useTranslations("fuelFiles");
+  const tFuel = useTranslations("fuel");
   const showError = useErrorToast();
   const showStableError = useStableErrorToast();
   const entityWords = useEntityWords();
@@ -131,6 +134,10 @@ export default function ReviewPage() {
   const signOut = useSignOut();
   const user = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
+  // phase3 (design D4): a company other than the root selected — the company
+  // filter offers that company alone (names of other companies stay known).
+  const gateAccount = useGateAccount();
+  const viewedId = viewedCompanyId(user ?? gateAccount);
   const [rows, setRows] = useState<ActivityRecordDTO[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   // The whole queue's size from GET /activity-records/metadata, never the
@@ -300,6 +307,14 @@ export default function ReviewPage() {
   const [showAll, setShowAll] = useState(false);
 
   /**
+   * phase3 (design D6): a masterkey opens the organisation's masterkey queue
+   * beside the selected company's — every pending record and package a
+   * masterkey decides, of any company, decided there without switching.
+   */
+  const [chosenQueue, setChosenQueue] = useState<ReviewQueue>("company");
+  const queue = shownReviewQueue(user, chosenQueue);
+
+  /**
    * Records and fuel batches are two lists, each with its own count
    * (inc28-fuel-bulk D10): a batch's records are decided with the batch, so
    * the Records list leaves them out (`inBatch=false`).
@@ -310,19 +325,19 @@ export default function ReviewPage() {
   useEffect(() => {
     if (!user || !mayUseReviewQueue(user)) return;
     let live = true;
-    reviewBatchCount(subsidiaryId === ANY ? null : subsidiaryId, showAll)
+    reviewPackageCount(subsidiaryId === ANY ? null : subsidiaryId, showAll, queue)
       .then((n) => live && setBatchTotal(n))
       .catch(() => live && setBatchTotal(null));
     return () => {
       live = false;
     };
-  }, [user, subsidiaryId, showAll, batchVersion]);
+  }, [user, subsidiaryId, showAll, queue, batchVersion]);
 
   /** The queue's filters: the pending statuses, the subsidiary picked, and whose decision. */
   const queueFilters = useCallback(
     (): ActivityRecordPageFilters =>
-      reviewRecordFilters({ statuses: PENDING_REVIEW_STATUSES, subsidiaryId: subsidiaryId === ANY ? null : subsidiaryId, showAll }),
-    [subsidiaryId, showAll],
+      reviewRecordFilters({ statuses: PENDING_REVIEW_STATUSES, subsidiaryId: subsidiaryId === ANY ? null : subsidiaryId, showAll, queue }),
+    [subsidiaryId, showAll, queue],
   );
 
   /**
@@ -617,7 +632,32 @@ export default function ReviewPage() {
             </Card>
           ) : (
             <>
+              {offersMasterkeyQueue(user) && (
+                <div className="space-y-1.5">
+                  <div className="inline-flex rounded-md border p-1" role="tablist" aria-label={t("queue.label")}>
+                    {(["company", "masterkey"] as const).map((q) => (
+                      <Button
+                        key={q}
+                        role="tab"
+                        aria-selected={queue === q}
+                        size="sm"
+                        variant={queue === q ? "default" : "ghost"}
+                        onClick={() => setChosenQueue(q)}
+                        data-testid={`review-queue-${q}`}
+                      >
+                        {t(`queue.${q}`)}
+                      </Button>
+                    ))}
+                  </div>
+                  {queue === "masterkey" && (
+                    <p className="text-xs text-muted-foreground" data-testid="review-masterkey-queue-hint">
+                      {t("queue.masterkeyHint")}
+                    </p>
+                  )}
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-3">
+                {queue === "company" && (<>
                 <Select
                   value={subsidiaryId}
                   onValueChange={(v) => setSubsidiaryId(v)}
@@ -629,7 +669,7 @@ export default function ReviewPage() {
                     <SelectItem value={ANY}>{t("allSubsidiaries")}</SelectItem>
                     {/* Companies that hold records only: a sector group's or an
                         associate's queue is always empty (owner's fourth review of WP7, P3). */}
-                    {subsidiaries.filter((s) => holdsRecords(s)).map((s) => (
+                    {companiesInView(subsidiaries.filter((s) => holdsRecords(s)), viewedId).map((s) => (
                       <SelectItem key={s.id} value={s.id}>
                         {s.legalName}
                       </SelectItem>
@@ -647,6 +687,7 @@ export default function ReviewPage() {
                     {t("showAll")}
                   </Label>
                 </div>
+                </>)}
                 <span className="text-sm text-muted-foreground ml-auto" data-testid="review-queue-total">
                   {t("awaitingReview", { count: total === null ? "—" : formatNumber(total, locale) })}
                 </span>
@@ -665,16 +706,17 @@ export default function ReviewPage() {
                   >
                     {tab === "records"
                       ? tFuel("review.recordsTab", { count: total === null ? "—" : formatNumber(total, locale) })
-                      : tFuel("review.batchesTab", { count: batchTotal === null ? "—" : formatNumber(batchTotal, locale) })}
+                      : tFuel("review.packagesTab", { count: batchTotal === null ? "—" : formatNumber(batchTotal, locale) })}
                   </Button>
                 ))}
               </div>
 
               {queueTab === "batches" ? (
-                <ReviewBatches
+                <ReviewPackages
                   user={user}
                   subsidiaryId={subsidiaryId === ANY ? null : subsidiaryId}
                   showAll={showAll}
+                  queue={queue}
                   refreshKey={batchVersion}
                   onChanged={() => setBatchVersion((v) => v + 1)}
                 />
@@ -1074,32 +1116,34 @@ export default function ReviewPage() {
                     that appeared only once populated would hide. */}
                 {(
                   [
-                    [t("sheet.enteredBy"), selected.createdBy, selected.createdByName],
-                    [t("sheet.reviewedBy"), selected.reviewedBy, selected.reviewedByName],
+                    [t("sheet.enteredBy"), selected.createdBy, selected.createdByName, true],
+                    [t("sheet.reviewedBy"), selected.reviewedBy, selected.reviewedByName, false],
                   ] as const
-                ).map(([label, id, name]) => {
+                ).map(([label, id, name, author]) => {
                   const actor = recordActorLabel(id, name, actorWords);
+                  // Who entered it, beside its author (phase3 design D7).
+                  const party = author ? reviewEntryParty(selected) : null;
                   return (
                     <Fragment key={label}>
                       <span className="text-muted-foreground">{label}</span>
-                      <span
-                        className={cn(
-                          "col-span-2",
-                          actor.muted && "italic text-muted-foreground",
+                      <span className="col-span-2">
+                        <span className={cn(actor.muted && "italic text-muted-foreground")}>{actor.text}</span>
+                        {party?.centralReporter && (
+                          <span className="block text-xs text-muted-foreground" data-testid="review-central-reporter">
+                            {t("sheet.centralReporter")}
+                          </span>
                         )}
-                      >
-                        {actor.text}
                       </span>
                     </Fragment>
                   );
                 })}
-                {/* A central reporter's record: the company that reported it,
-                    beside its author (inc26-central-reporter-onboarding, C4). */}
-                {reviewReportingEntity(selected) !== null && (
+                {/* An older central reporter's record keeps naming the company
+                    that reported it (inc26-central-reporter-onboarding, C4). */}
+                {reviewEntryParty(selected).reportedBy !== null && (
                   <>
                     <span className="text-muted-foreground">{t("sheet.reportedBy")}</span>
                     <span className="col-span-2" data-testid="review-reported-by">
-                      {reviewReportingEntity(selected)}
+                      {reviewEntryParty(selected).reportedBy}
                     </span>
                   </>
                 )}
@@ -1270,11 +1314,12 @@ export default function ReviewPage() {
 
               {/* The evidence assistant for a manual fuel record in litres, as a package of one record
                   (inc29-evidence-assistant C6): on its own request, so approve and return never wait for it;
-                  asked again when the record is resubmitted or its files change. A batch's record is compared on its batch. */}
+                  asked again when the record is resubmitted or its files change. Off by default, it shows nothing; a
+                  package's record is never compared (fuel-batch-review: no reading mark in this phase). */}
               {selected.status !== "voided" &&
                 assistantRecordFuel({ fuelBatchId: selected.fuelBatchId, category: selected.category, activityType: selected.activityType ?? null, activityUnit: selected.activityUnit }) !== null && (
                   <EvidenceAssistantPanel
-                    source={{ kind: "record", id: selected.id }}
+                    recordId={selected.id}
                     // Not `updatedAt`: taking the record into review changes it, and a second
                     // request racing the first would find the one reader busy.
                     version={`${selected.submittedAt ?? ""}|${selected.evidenceCount}`}

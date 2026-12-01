@@ -1,9 +1,10 @@
 import { RuntimeAuthGuard } from './common/runtime-request';
-import { Module, type ExecutionContext } from '@nestjs/common';
+import { Module, RequestMethod, type ExecutionContext } from '@nestjs/common';
 import 'reflect-metadata';
 import { describe, expect, it } from 'vitest';
 import { Test } from '@nestjs/testing';
 import { APP_GUARD, Reflector } from '@nestjs/core';
+import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { AppModule } from './app.module';
 import { PdfRenderer } from './common/pdf-renderer';
 import { PdfRendererModule } from './common/pdf-renderer.module';
@@ -96,5 +97,70 @@ describe('AppModule — the one PdfRenderer', () => {
     Reflect.defineMetadata('providers', [{ provide: PdfRenderer, useClass: PdfRenderer }], Stray);
     Reflect.defineMetadata('imports', [AppModule], Stray);
     expect(hostsOf(Stray)).toEqual([Stray, PdfRendererModule]);
+  });
+});
+
+/**
+ * The routes the application serves, read from every controller in the import
+ * graph (phase3 task 9.8): the provider fuel upload, fuel accounts, the
+ * unmatched-row tray and the take-over are retired, and the package lifecycle
+ * that replaced them is served.
+ */
+describe('AppModule — its routes', () => {
+  type Imported = { forwardRef?: () => unknown; module?: unknown; controllers?: unknown[]; imports?: unknown[] };
+  type Controller = abstract new (...args: never[]) => unknown;
+
+  function controllersOf(entry: unknown, seen = new Set<unknown>(), out = new Set<Controller>()): Set<Controller> {
+    const resolved = typeof entry === 'object' && entry !== null && 'forwardRef' in entry ? (entry as Imported).forwardRef!() : entry;
+    if (resolved === undefined || resolved === null || resolved instanceof Promise || seen.has(resolved)) return out;
+    seen.add(resolved);
+    const dynamic = typeof resolved === 'object' ? (resolved as Imported) : undefined;
+    const cls = (dynamic?.module ?? resolved) as object;
+    for (const c of [...((Reflect.getMetadata('controllers', cls) as Controller[] | undefined) ?? []), ...((dynamic?.controllers ?? []) as Controller[])]) out.add(c);
+    for (const imported of [...((Reflect.getMetadata('imports', cls) as unknown[] | undefined) ?? []), ...(dynamic?.imports ?? [])]) {
+      controllersOf(imported, seen, out);
+    }
+    return out;
+  }
+
+  const join = (...parts: string[]) => '/' + parts.map((p) => p.replace(/^\/+|\/+$/g, '')).filter(Boolean).join('/');
+
+  function routes(): string[] {
+    const out: string[] = [];
+    for (const controller of controllersOf(AppModule)) {
+      const base = [Reflect.getMetadata(PATH_METADATA, controller) as string | string[] | undefined].flat()[0] ?? '';
+      const proto = controller.prototype as Record<string, unknown>;
+      for (const name of Object.getOwnPropertyNames(proto)) {
+        const handler = proto[name];
+        if (name === 'constructor' || typeof handler !== 'function') continue;
+        const method = Reflect.getMetadata(METHOD_METADATA, handler) as RequestMethod | undefined;
+        const path = Reflect.getMetadata(PATH_METADATA, handler) as string | string[] | undefined;
+        if (method === undefined || path === undefined) continue;
+        for (const p of [path].flat()) out.push(`${RequestMethod[method]} ${join(base, p)}`);
+      }
+    }
+    return out.sort();
+  }
+
+  const RETIRED = [
+    'POST /fuel-files/preview', 'POST /fuel-files', 'GET /fuel-files', 'GET /fuel-files/tray', 'GET /fuel-files/:id',
+    'GET /fuel-files/:id/withdrawable', 'POST /fuel-files/:id/withdraw-rows', 'POST /fuel-files/:id/take-over',
+    'POST /fuel-files/:id/form-batches',
+    'GET /fuel-accounts', 'POST /fuel-accounts', 'POST /fuel-accounts/:id/confirm', 'PATCH /fuel-accounts/:id',
+  ];
+
+  it('serves no retired route: no provider upload, fuel account, tray or take-over', () => {
+    const served = routes();
+    expect(served.filter((r) => RETIRED.includes(r))).toEqual([]);
+    expect(served.filter((r) => /\/(fuel-files|fuel-accounts)(\/|$)|\/tray$|take-over/.test(r))).toEqual([]);
+  });
+
+  it('serves the package lifecycle and the old rows of a batch formed before (phase3 D9)', () => {
+    expect(routes()).toEqual(expect.arrayContaining([
+      'POST /bulk-uploads', 'POST /bulk-uploads/:id/send', 'POST /bulk-uploads/:id/packages',
+      'GET /fuel-batches/:id', 'GET /fuel-batches/:id/rows', 'GET /fuel-batches/:id/package-rows',
+      'POST /fuel-batches/:id/submit', 'POST /fuel-batches/:id/approve', 'POST /fuel-batches/:id/reject',
+      'POST /fuel-batches/:id/withdraw', 'GET /fuel-batches/:id/evidence-assistant',
+    ]));
   });
 });

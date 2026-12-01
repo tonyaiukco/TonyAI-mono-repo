@@ -33,8 +33,10 @@ import enAudit from "./en/audit.json";
 import enRecordTrail from "./en/recordTrail.json";
 import enSubsidiaries from "./en/subsidiaries.json";
 import enOnboarding from "./en/onboarding.json";
-import enFuelFiles from "./en/fuelFiles.json";
+import enFuel from "./en/fuel.json";
 import enEvidenceAssistant from "./en/evidenceAssistant.json";
+import enCompanySelection from "./en/companySelection.json";
+import enBulkFlow from "./en/bulkFlow.json";
 import trAuth from "./tr/auth.json";
 import trBoundary from "./tr/boundary.json";
 import trCategories from "./tr/categories.json";
@@ -69,8 +71,10 @@ import trAudit from "./tr/audit.json";
 import trRecordTrail from "./tr/recordTrail.json";
 import trSubsidiaries from "./tr/subsidiaries.json";
 import trOnboarding from "./tr/onboarding.json";
-import trFuelFiles from "./tr/fuelFiles.json";
+import trFuel from "./tr/fuel.json";
 import trEvidenceAssistant from "./tr/evidenceAssistant.json";
+import trCompanySelection from "./tr/companySelection.json";
+import trBulkFlow from "./tr/bulkFlow.json";
 
 /**
  * The UI catalogues (LP3-01): one JSON file per namespace per locale, so two
@@ -116,10 +120,13 @@ import trEvidenceAssistant from "./tr/evidenceAssistant.json";
  *   recordTrail one record's history as a timeline — review sheet, Data Entry, audit page (WP5)
  *   subsidiaries  the Subsidiaries list and detail, locations and period locks (LP4-04 slice 2 PR C)
  *   onboarding    the masterkey's setup wizard and its gate (inc26-central-reporter-onboarding)
- *   fuelFiles     the Fuel files page, the review queue's batches and the batch sheet; fuel, usage and
- *                 row-state words (inc28-fuel-bulk)
+ *   fuel        fuel and usage words (the manual fuel entry, inc28-fuel-bulk), the review queue's
+ *               package card and the package sheet with its row table (phase3 fuel-batch-review)
  *   evidenceAssistant  the review queue's invoice comparison beside a fuel package, and a split upload's
  *               summary (inc29-evidence-assistant; Turkish state labels verbatim from INC-2.9 §5, INC-2.8 §7)
+ *   companySelection  the company picker in front of the screens (phase3 design D4)
+ *   bulkFlow    the bulk upload: its four steps, the packages and their evidence, Recent uploads and
+ *               Saved mappings (phase3 design D12)
  *   emissions   the Emissions screen — its tabs, the record drawer and the withdrawal (`lib/void-view.ts`) (LP4-04)
  */
 const en = {
@@ -157,8 +164,10 @@ const en = {
   recordTrail: enRecordTrail,
   subsidiaries: enSubsidiaries,
   onboarding: enOnboarding,
-  fuelFiles: enFuelFiles,
+  fuel: enFuel,
   evidenceAssistant: enEvidenceAssistant,
+  companySelection: enCompanySelection,
+  bulkFlow: enBulkFlow,
 };
 
 export type Messages = typeof en;
@@ -198,8 +207,10 @@ const tr: Messages = {
   recordTrail: trRecordTrail,
   subsidiaries: trSubsidiaries,
   onboarding: trOnboarding,
-  fuelFiles: trFuelFiles,
+  fuel: trFuel,
   evidenceAssistant: trEvidenceAssistant,
+  companySelection: trCompanySelection,
+  bulkFlow: trBulkFlow,
 };
 
 export const MESSAGES: Readonly<Record<Locale, Messages>> = { en, tr };

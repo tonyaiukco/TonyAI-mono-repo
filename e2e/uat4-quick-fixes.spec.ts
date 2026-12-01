@@ -2,8 +2,10 @@ import { test, expect, type APIRequestContext } from '@playwright/test';
 import enDataEntry from '../apps/web/messages/en/dataEntry.json';
 import enReview from '../apps/web/messages/en/review.json';
 import {
+  ADMIN_EMAIL,
   API_BASE,
   APPROVER_EMAIL,
+  CENTRAL_REPORTER_MEMBERSHIP,
   E2E_TR_INPUTS,
   E2E_TR_INPUTS_YEAR,
   ENTRY_EMAIL,
@@ -11,6 +13,7 @@ import {
   attachEvidence,
   auditRowsFor,
   bearer,
+  bearerFor,
   cleanupTrInputsFixture,
   deleteRecordsAsService,
   getAccessToken,
@@ -29,7 +32,8 @@ import {
  * Lane of the one test that writes: `SUB.logistics` (TR), Mobile Combustion,
  * quarterly Q1 of `E2E_TR_INPUTS_YEAR`, priced by the TR inputs fixture.
  * `data-entry-tr-inputs.spec.ts` uses Q2 to Q4 of the same category there.
- * The record is deleted in `finally`.
+ * The record is deleted in `finally`. `entry@` works there under its central
+ * reporter membership, `approver@` under its role in Logistics (phase3 design D3).
  */
 test.describe.configure({ mode: 'serial' });
 
@@ -60,7 +64,7 @@ test.describe('a record\'s invoice number and supplier (BUG-16)', () => {
   });
 
   const read = async (request: APIRequestContext, token: string, id: string) =>
-    (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) })).json();
+    (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) })).json();
 
   test('the API refuses a value that is not text or is too long, and stores nothing', async ({ request }) => {
     const token = await getAccessToken(request, ENTRY_EMAIL);
@@ -70,7 +74,7 @@ test.describe('a record\'s invoice number and supplier (BUG-16)', () => {
       { invoice_no: 2025000011923 },
       { supplier: { name: SUPPLIER } },
     ]) {
-      const res = await request.post(`${API_BASE}/activity-records`, { headers: bearer(token), data: draftBody(input) });
+      const res = await request.post(`${API_BASE}/activity-records`, { headers: bearerFor(token, SUB.logistics), data: draftBody(input) });
       expect(res.status(), JSON.stringify(input).slice(0, 60)).toBe(400);
       const body = await res.json();
       expect(body.code).toBe('validation_failed');
@@ -80,7 +84,7 @@ test.describe('a record\'s invoice number and supplier (BUG-16)', () => {
     }
     const found = await request.get(
       `${API_BASE}/activity-records/metadata?subsidiaryId=${SUB.logistics}&year=${E2E_TR_INPUTS_YEAR}&category=${encodeURIComponent('Mobile Combustion')}`,
-      { headers: bearer(token) },
+      { headers: bearerFor(token, SUB.logistics) },
     );
     expect((await found.json()).total).toBe(0);
   });
@@ -89,7 +93,7 @@ test.describe('a record\'s invoice number and supplier (BUG-16)', () => {
     const token = await getAccessToken(request, ENTRY_EMAIL);
     const electricity = (input: unknown) => ({ ...draftBody(input), category: 'Electricity', activityType: null, activityUnit: 'kWh' });
     for (const input of [{ utility_provider: 'y'.repeat(201) }, { utility_provider: { name: 'Enerjisa' } }]) {
-      const res = await request.post(`${API_BASE}/activity-records`, { headers: bearer(token), data: electricity(input) });
+      const res = await request.post(`${API_BASE}/activity-records`, { headers: bearerFor(token, SUB.logistics), data: electricity(input) });
       expect(res.status(), JSON.stringify(input).slice(0, 60)).toBe(400);
       const body = await res.json();
       expect(body.code).toBe('validation_failed');
@@ -98,14 +102,14 @@ test.describe('a record\'s invoice number and supplier (BUG-16)', () => {
     }
     const found = await request.get(
       `${API_BASE}/activity-records/metadata?subsidiaryId=${SUB.logistics}&year=${E2E_TR_INPUTS_YEAR}&category=Electricity`,
-      { headers: bearer(token) },
+      { headers: bearerFor(token, SUB.logistics) },
     );
     expect((await found.json()).total).toBe(0);
   });
 
   test('entered on a draft, they are saved, shown again on reopening, audited, and shown to the reviewer, with the figure unchanged', async ({ page, request }) => {
     const token = await getAccessToken(request, ENTRY_EMAIL);
-    const created = await request.post(`${API_BASE}/activity-records`, { headers: bearer(token), data: draftBody(null) });
+    const created = await request.post(`${API_BASE}/activity-records`, { headers: bearerFor(token, SUB.logistics), data: draftBody(null) });
     expect(created.status(), await created.text()).toBe(201);
     const before = await created.json();
     const id = before.id as string;
@@ -114,9 +118,9 @@ test.describe('a record\'s invoice number and supplier (BUG-16)', () => {
       // 100 L on the fixture's 3 kg/L.
       expect(before.calculation.kgCo2e).toBeCloseTo(100 * E2E_TR_INPUTS.modeFactor, 9);
       // Mobile Combustion needs its evidence at submit (K3).
-      await attachEvidence(request, token, id);
+      await attachEvidence(request, token, id, CENTRAL_REPORTER_MEMBERSHIP);
 
-      await login(page, ENTRY_EMAIL);
+      await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
       await page.goto('/data-entry');
       await pickByFieldLabel(page, enDataEntry.subsidiary, LOGISTICS_OPTION);
       await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_TR_INPUTS_YEAR));
@@ -173,7 +177,7 @@ test.describe('a record\'s invoice number and supplier (BUG-16)', () => {
 
       // The reviewer sees both beside the quantity, to match against the evidence
       // file: the standard user's record, so Logistics' super_admin.
-      await switchUser(page, APPROVER_EMAIL);
+      await switchUser(page, APPROVER_EMAIL, { membership: SUB.logistics });
       await page.goto('/review');
       await page
         .locator('table tbody tr')
@@ -194,8 +198,8 @@ test.describe('a record\'s invoice number and supplier (BUG-16)', () => {
 });
 
 test.describe('the way to the entered records from the top of Data Entry (BUG-15, screen part)', () => {
-  const total = async (request: APIRequestContext, subsidiaryId: string) => {
-    const token = await getAccessToken(request, ENTRY_EMAIL);
+  const total = async (request: APIRequestContext, subsidiaryId: string, email = ENTRY_EMAIL) => {
+    const token = await getAccessToken(request, email);
     const res = await request.get(`${API_BASE}/activity-records/metadata?subsidiaryId=${subsidiaryId}`, { headers: bearer(token) });
     expect(res.ok(), await res.text()).toBe(true);
     return (await res.json()).total as number;
@@ -203,13 +207,15 @@ test.describe('the way to the entered records from the top of Data Entry (BUG-15
   const label = (count: number) => enDataEntry.records.jump.count.replace('{count}', String(count));
 
   test('the control shows the subsidiary\'s record count, follows the subsidiary, and lands on the table with the form untouched', async ({ page, request }) => {
-    const energy = await total(request, SUB.energy);
-    const logistics = await total(request, SUB.logistics);
-    // The seed gives both of the entry user's subsidiaries records, in different numbers.
+    // The masterkey on the whole organisation: a company role's Data Entry offers
+    // its selected company alone (phase3 design D4), so there is no other to follow.
+    const energy = await total(request, SUB.energy, ADMIN_EMAIL);
+    const logistics = await total(request, SUB.logistics, ADMIN_EMAIL);
+    // The seed gives both subsidiaries records, in different numbers.
     expect(energy).toBeGreaterThan(0);
     expect(logistics).toBeGreaterThan(0);
 
-    await login(page, ENTRY_EMAIL);
+    await login(page, ADMIN_EMAIL);
     await page.goto('/data-entry');
     await pickByFieldLabel(page, enDataEntry.subsidiary, 'TonyAI Energy (TR)');
     const jump = page.getByTestId('entries-jump');

@@ -48,6 +48,8 @@ def arguments(name, image, bundle, engine, network='bridge'):
             '--mount', f'type=bind,src={engine},dst=/engine,readonly',
             '--mount', f'type=bind,src={ROOT / "infra/scripts/migration-engine.mjs"},dst=/runner.mjs,readonly',
             '--mount', f'type=bind,src={ROOT / "infra/scripts/migration-role-check.mjs"},dst=/migration-role-check.mjs,readonly',
+            # The hosted bucket contract (limits, MIME types) the Storage preflight compares against.
+            '--mount', f'type=bind,src={ROOT / "infra/scripts/hosted-storage-probe.mjs"},dst=/storage-contract.mjs,readonly',
             '--workdir=/migration', '--entrypoint=node', image, '/runner.mjs']
 
 
@@ -65,7 +67,7 @@ def run(image, bundle, engine, url, operation, network='bridge', env=None):
             report = json.loads(out)
             if operation == 'bucket-preflight':
                 if child.returncode or report != {'status': 'PRIVATE_BUCKETS_VERIFIED'}:
-                    raise SafeFailure('Required private Storage buckets could not be verified. Check the candidate bucket list and runbook 04 section 4.3 before retrying.')
+                    raise SafeFailure('Required private Storage buckets could not be verified (missing, public, or a size limit/MIME list not yet reconciled). Run the owner bucket reconciliation in runbook 04 section 4.3 before retrying.')
                 return report
             expected = 'PRIVILEGES_CHECKED' if operation.endswith('-check') else 'READ_ONLY_QUERY_SUCCEEDED' if operation == 'probe' else 'MIGRATIONS_CURRENT'
             if child.returncode or report.get('status') != expected:

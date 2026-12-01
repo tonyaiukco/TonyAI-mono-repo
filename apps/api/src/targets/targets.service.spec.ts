@@ -157,6 +157,50 @@ describe('TargetsService', () => {
     expect(prisma.target.findMany).not.toHaveBeenCalled();
   });
 
+  // Third owner review, P2: on a company screen an organisation-wide reader
+  // saw every reachable company's targets. The list reads the company selected
+  // in the picker (phase3 design D3); the root (no view) keeps the whole organisation.
+  it.each([
+    ['a masterkey', { ...admin, viewSubsidiaryId: 'sub-2' } as RequestUser],
+    ['an auditor', makeAuditor({ viewSubsidiaryId: 'sub-2' })],
+  ])('the list reads only the company %s selected in the picker', async (_who, viewer) => {
+    prisma.target.findMany.mockResolvedValue([makeTarget({ subsidiaryId: 'sub-2' })]);
+    await service.listPage(viewer, {});
+    expect(prisma.target.findMany.mock.calls[0][0].where).toEqual({ subsidiaryId: { in: ['sub-2'] } });
+  });
+
+  it('the list with the root selected (no view) keeps the whole organisation', async () => {
+    await service.listPage({ ...admin, viewSubsidiaryId: null }, {});
+    expect(prisma.target.findMany.mock.calls[0][0].where).toEqual({ subsidiaryId: { in: ['sub-1', 'sub-2'] } });
+  });
+
+  it('the list naming a company outside the selected one is empty, without a query', async () => {
+    const page = await service.listPage({ ...admin, viewSubsidiaryId: 'sub-2' }, { subsidiaryId: 'sub-1' });
+    expect(page).toEqual({ items: [], limit: 50, nextCursor: null });
+    expect(prisma.target.findMany).not.toHaveBeenCalled();
+  });
+
+  it("progress reads only the selected company's targets: another company's is omitted, never a false n/a", async () => {
+    await service.progress({ ...admin, viewSubsidiaryId: 'sub-2' }, IDS);
+    expect(prisma.target.findMany).toHaveBeenCalledWith({
+      where: { id: { in: IDS.targetIds }, subsidiaryId: { in: ['sub-2'] } },
+    });
+  });
+
+  it('progress with the selected company outside the access reads nothing', async () => {
+    expect(await service.progress({ ...admin, viewSubsidiaryId: 'sub-999' }, IDS)).toEqual([]);
+    expect(prisma.target.findMany).not.toHaveBeenCalled();
+  });
+
+  it('update and remove by id are not narrowed by the selected company', async () => {
+    const viewer = { ...admin, viewSubsidiaryId: 'sub-2' } as RequestUser;
+    const existing = makeTarget({ subsidiaryId: 'sub-1' });
+    prisma.target.findUnique.mockResolvedValue(existing);
+    prisma.tx.target.update.mockResolvedValue({ ...existing, name: 'x' });
+    await expect(service.update(viewer, 'tgt-1', { name: 'x' })).resolves.toMatchObject({ name: 'x' });
+    await expect(service.remove(viewer, 'tgt-1')).resolves.toEqual({ id: 'tgt-1', deleted: true });
+  });
+
   it('derives reductionPercent in the DTO', async () => {
     prisma.target.findMany.mockResolvedValue([makeTarget()]); // 1600 -> 900
     const [dto] = (await service.listPage(admin, {})).items;

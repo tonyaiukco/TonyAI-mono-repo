@@ -62,8 +62,31 @@ export class NoControlCharacters implements ValidatorConstraintInterface {
  * requested one. A subsidiary the caller cannot see is an empty set — answered
  * exactly like one that holds nothing, so no list is an existence oracle.
  */
-export function scopedSubsidiaryIds(user: RequestUser, requested: string | undefined): string[] {
-  return requested === undefined
-    ? [...user.accessibleSubsidiaryIds]
-    : user.accessibleSubsidiaryIds.filter((id) => id === requested);
+export function scopedSubsidiaryIds(
+  user: RequestUser,
+  requested: string | undefined,
+  options: { applyView?: boolean } = {},
+): string[] {
+  // A company screen's list opts into the selected company (design D3).
+  const viewed = options.applyView ? viewedSubsidiaryIds(user) : [...user.accessibleSubsidiaryIds];
+  return requested === undefined ? viewed : viewed.filter((id) => id === requested);
+}
+
+/**
+ * The companies a company screen's list read shows (phase3 design D3): the
+ * caller's access, narrowed to the company a masterkey or an auditor selected
+ * (`viewSubsidiaryId`; null — the root or no selection — is the whole
+ * organisation). A company role's access is already its one company. Single
+ * reads, writes, decisions, the company register and the masterkey queue do
+ * not use it.
+ */
+export function viewedSubsidiaryIds(user: RequestUser): string[] {
+  const view = user.viewSubsidiaryId;
+  if (!view) return [...user.accessibleSubsidiaryIds];
+  return user.accessibleSubsidiaryIds.filter((id) => id === view);
+}
+
+/** Whether a review list reads a masterkey's organisation-wide queue (design D6). */
+export function readsMasterkeyQueue(user: RequestUser, queue: string | undefined): boolean {
+  return queue === 'masterkey' && user.role === 'masterkey';
 }

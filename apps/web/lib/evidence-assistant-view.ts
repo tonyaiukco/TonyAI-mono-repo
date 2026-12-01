@@ -16,7 +16,7 @@ import type {
   Locale,
   ManualFuel,
 } from "@/lib/types";
-import { formatLitresText } from "@/lib/fuel-upload-view";
+import { formatLitresText } from "@/lib/fuel-litres";
 import { formatNumber } from "@/lib/i18n/number";
 import type { ViewCopy } from "@/lib/i18n/view-translator";
 

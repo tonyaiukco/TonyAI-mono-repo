@@ -1,7 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import { InvitationStatus, Prisma } from '@tonyai/db';
 import {
-  ROLE_CAPABILITIES,
   can,
   mayDecideRecord,
   recordApprover,
@@ -46,23 +45,23 @@ export class NotRecordApproverError extends ForbiddenException {
 }
 
 /**
- * "An active super_admin" of a company (ruling R3): the role, a grant for the
- * company, not disabled, and an accepted invitation — or none, for an account
- * that was never invited (seeded or provisioned). Exported so the review
- * queue's "awaiting my decision" filter reads the same rule.
+ * "An active super_admin" of a company (ruling R3; phase3 design D6): an
+ * account holding a super_admin's company row there (never a grant row, which
+ * gives entry only), not disabled, with an accepted invitation — or none, for
+ * an account that was never invited (seeded or provisioned).
  */
-export const ACTIVE_SUPER_ADMIN_PROFILE: Prisma.ProfileWhereInput = {
-  role: 'super_admin',
+export const ACTIVE_ACCOUNT: Prisma.ProfileWhereInput = {
   disabledAt: null,
   OR: [{ invitation: null }, { invitation: { status: InvitationStatus.accepted } }],
 };
+const SUPER_ADMIN_ROW = { kind: 'assigned', role: 'super_admin' } as const;
 
 /** The companies among `subsidiaryIds` that have an active super_admin — one query. */
 export async function companiesWithActiveSuperAdmin(db: Db, subsidiaryIds: readonly string[]): Promise<Set<string>> {
   const ids = [...new Set(subsidiaryIds)];
   if (!ids.length) return new Set();
   const rows = await db.userSubsidiaryAccess.findMany({
-    where: { subsidiaryId: { in: ids }, profile: ACTIVE_SUPER_ADMIN_PROFILE },
+    where: { subsidiaryId: { in: ids }, ...SUPER_ADMIN_ROW, profile: ACTIVE_ACCOUNT },
     select: { subsidiaryId: true },
     distinct: ['subsidiaryId'],
   });
@@ -77,31 +76,63 @@ interface PendingRef {
 }
 
 /**
- * Each pending record's approver, for a page of records: one query for the
- * page's authors and one for its companies, never one per row. A record in
- * any other status maps to null.
+ * Each author's role as the approver rule reads it (design D6): an
+ * organisation-wide role, else the role of the author's company row in the
+ * record's company — a role held in another company, or a central reporter's
+ * grant row, counts for nothing. Keyed `author|company`.
+ */
+async function authorRolesIn(
+  db: Db,
+  refs: readonly { createdBy: string | null; subsidiaryId: string }[],
+): Promise<{ roleOf: (ref: { createdBy: string | null; subsidiaryId: string }) => string | null; disabled: (id: string | null) => boolean }> {
+  const authorIds = [...new Set(refs.map((r) => r.createdBy).filter((id): id is string => !!id))];
+  const companies = [...new Set(refs.map((r) => r.subsidiaryId))];
+  const [profiles, rows] = authorIds.length
+    ? await Promise.all([
+        db.profile.findMany({ where: { id: { in: authorIds } }, select: { id: true, role: true, disabledAt: true } }),
+        db.userSubsidiaryAccess.findMany({
+          where: { userId: { in: authorIds }, subsidiaryId: { in: companies }, kind: 'assigned' },
+          select: { userId: true, subsidiaryId: true, role: true },
+        }),
+      ])
+    : [[], []];
+  const byId = new Map(profiles.map((p) => [p.id, p]));
+  const rowRole = new Map(rows.map((r) => [`${r.userId}|${r.subsidiaryId}`, r.role as string]));
+  return {
+    roleOf: (ref) => {
+      const author = ref.createdBy ? byId.get(ref.createdBy) : undefined;
+      if (!author) return null;
+      if (can(author.role, 'scope.organisation')) return author.role;
+      return rowRole.get(`${ref.createdBy}|${ref.subsidiaryId}`) ?? null;
+    },
+    // A profile that is gone cannot sign in: it routes like a disabled one.
+    disabled: (id) => {
+      const author = id ? byId.get(id) : undefined;
+      return author ? author.disabledAt !== null : true;
+    },
+  };
+}
+
+/**
+ * Each pending record's approver, for a page of records: one query each for
+ * the page's authors, their company rows and its companies, never one per row.
+ * A record in any other status maps to null.
  */
 export async function approversFor(db: Db, records: readonly PendingRef[]): Promise<Map<string, RecordApprover | null>> {
   const out = new Map<string, RecordApprover | null>();
   const pending = records.filter((r) => isPending(r.status));
   for (const r of records) if (!isPending(r.status)) out.set(r.id, null);
   if (!pending.length) return out;
-  const authorIds = [...new Set(pending.map((r) => r.createdBy).filter((id): id is string => !!id))];
   const [authors, staffed] = await Promise.all([
-    authorIds.length
-      ? db.profile.findMany({ where: { id: { in: authorIds } }, select: { id: true, role: true, disabledAt: true } })
-      : Promise.resolve([] as { id: string; role: string; disabledAt: Date | null }[]),
+    authorRolesIn(db, pending),
     companiesWithActiveSuperAdmin(db, pending.map((r) => r.subsidiaryId)),
   ]);
-  const byId = new Map(authors.map((a) => [a.id, a]));
   for (const r of pending) {
-    const author = r.createdBy ? byId.get(r.createdBy) : undefined;
     out.set(
       r.id,
       recordApprover({
-        authorRole: author?.role ?? null,
-        // A profile that is gone cannot sign in: it routes like a disabled one.
-        authorDisabled: author ? author.disabledAt !== null : true,
+        authorRole: authors.roleOf(r),
+        authorDisabled: authors.disabled(r.createdBy),
         companyHasActiveSuperAdmin: staffed.has(r.subsidiaryId),
       }),
     );
@@ -114,12 +145,17 @@ export type DecisionKind = 'review' | 'reject' | 'approve';
 /**
  * The approver check of a decision, inside `withLockedRecord` AFTER the
  * re-gate (so a stale submission answers `record_changed` first): re-reads,
- * in the decision's own transaction, the decider's role, disabled state and
- * grant for the company, the author's role and disabled state, and whether the
- * company has an active super_admin — so a role or grant changed since the
- * request was authenticated cannot be used. Refusals, in order:
- *  1. the decider's role no longer decides → forbidden (the role gate's answer);
- *  2. a scoped decider no longer granted the company → as an unknown record;
+ * in the decision's own transaction, the decider's role (its organisation-wide
+ * role, or the role of its company row in the record's company under the
+ * request's company membership), its disabled state, the author's role in the
+ * record's company, and whether the company has an active super_admin — so a
+ * role or row changed since the request was authenticated cannot be used.
+ * Refusals, in order:
+ *  1. a decider under the central reporter membership → forbidden; a scoped
+ *     decider holding no company row in the record's company → as an
+ *     unknown record;
+ *  2. the decider's role (re-read) no longer decides → forbidden (the role
+ *     gate's answer);
  *  3. the decider created the record and is not a masterkey →
  *     `self_review_forbidden` (review) or `self_approval_forbidden` (approve);
  *  4. not this record's approver → `not_record_approver`.
@@ -138,9 +174,7 @@ export async function assertRecordApprover(
  * `assertRecordApprover`, answering the decider as verified in the
  * transaction: the caller with the role just re-read, so the decision's audit
  * row names the role that authorised it, not the one the request was
- * authenticated with (owner's review: a masterkey made a super_admin of the
- * company while waiting for the record's lock decides, and is logged, as a
- * super_admin).
+ * authenticated with.
  */
 export async function deciderFor(
   tx: Db,
@@ -158,76 +192,92 @@ async function checkRecordApprover(
   record: { createdBy: string | null; subsidiaryId: string },
   kind: DecisionKind,
 ): Promise<{ approver: RecordApprover; deciderRole: RequestUser['role'] }> {
-  const [decider, author, staffed] = await Promise.all([
+  const [decider, authors, staffed] = await Promise.all([
     tx.profile.findUnique({
       where: { id: user.id },
       select: {
         role: true,
         disabledAt: true,
-        subsidiaryAccess: { where: { subsidiaryId: record.subsidiaryId }, select: { subsidiaryId: true } },
+        subsidiaryAccess: { where: { subsidiaryId: record.subsidiaryId, kind: 'assigned' }, select: { role: true } },
       },
     }),
-    record.createdBy
-      ? tx.profile.findUnique({ where: { id: record.createdBy }, select: { role: true, disabledAt: true } })
-      : Promise.resolve(null),
+    authorRolesIn(tx, [record]),
     companiesWithActiveSuperAdmin(tx, [record.subsidiaryId]),
   ]);
   if (!decider || decider.disabledAt) throw new AccountDisabledError();
-  if (!can(decider.role, 'record.decide')) {
+  let deciderRole: RequestUser['role'];
+  if (can(decider.role, 'scope.organisation')) {
+    deciderRole = decider.role;
+  } else {
+    // Under the central reporter membership a person decides nothing, whatever
+    // role the grant names (design D3); under a company membership, with the
+    // role of its row in the record's company, which must still exist.
+    if (user.membership?.kind === 'central_reporter') {
+      throw new ForbiddenException('Only a masterkey or a super_admin may decide records');
+    }
+    const row = decider.subsidiaryAccess[0];
+    if (!row) throw new ResourceNotFoundError('record_not_found');
+    deciderRole = row.role as RequestUser['role'];
+  }
+  if (!can(deciderRole, 'record.decide')) {
     throw new ForbiddenException('Only a masterkey or a super_admin may decide records');
   }
-  if (can(decider.role, 'scope.granted') && decider.subsidiaryAccess.length === 0) {
-    throw new ResourceNotFoundError('record_not_found');
-  }
   const isAuthor = record.createdBy === user.id;
-  if (isAuthor && decider.role !== 'masterkey') {
+  if (isAuthor && deciderRole !== 'masterkey') {
     if (kind === 'review') throw new SelfReviewRefusedError();
     if (kind === 'approve') throw new SelfApprovalRefusedError();
   }
   const approver = recordApprover({
-    authorRole: author?.role ?? null,
-    authorDisabled: author ? author.disabledAt !== null : true,
+    authorRole: authors.roleOf(record),
+    authorDisabled: authors.disabled(record.createdBy),
     companyHasActiveSuperAdmin: staffed.has(record.subsidiaryId),
   });
-  if (!mayDecideRecord({ id: user.id, role: decider.role }, record, approver)) {
+  if (!mayDecideRecord({ id: user.id, role: deciderRole }, record, approver)) {
     throw new NotRecordApproverError(approver);
   }
-  return { approver, deciderRole: decider.role as RequestUser['role'] };
+  return { approver, deciderRole };
 }
 
 /**
  * The review queue's "awaiting my decision" view as a filter the database
- * applies, so paging stays correct (design Decision 7): the pending records
- * whose approver is the caller, from the same facts `recordApprover` reads.
- * Null when the caller decides nothing (a standard user, an auditor).
+ * applies, so paging stays correct (design Decision 7; phase3 D6): the pending
+ * records whose approver is the caller, from the same facts `recordApprover`
+ * reads. A masterkey gets every record routed to the masterkeys, across the
+ * organisation (its company queue narrows this to the viewed company; the
+ * masterkey queue does not). A super_admin gets the records of its companies
+ * routed to their super_admin. Null when the caller decides nothing.
+ *
+ * Routed to the masterkeys: a record by an active masterkey; a record by an
+ * active super_admin of its own company; any record of a company with no
+ * active super_admin. The pairs (author, company) of active super_admin rows
+ * are read once; an organisation holds few.
  */
 export async function awaitingDecisionWhere(db: Db, user: RequestUser): Promise<Prisma.ActivityRecordWhereInput | null> {
   if (!can(user.role, 'record.decide') || !user.organisationId) return null;
-  const [deciders, staffed] = await Promise.all([
-    // The organisation's active masterkeys and super_admins: their records
-    // route to `masterkey` (Phase 3, item 04: a masterkey's record is decided
-    // by every masterkey, its author included); everyone else's to the company.
-    db.profile.findMany({
-      where: { organisationId: user.organisationId, disabledAt: null, role: { in: [...ROLE_CAPABILITIES['record.decide']] } },
-      select: { id: true, role: true },
+  const organisationId = user.organisationId;
+  const [masterkeys, superAdminRows] = await Promise.all([
+    db.profile.findMany({ where: { organisationId, role: 'masterkey', disabledAt: null }, select: { id: true } }),
+    db.userSubsidiaryAccess.findMany({
+      where: { organisationId, ...SUPER_ADMIN_ROW, profile: { disabledAt: null } },
+      select: { userId: true, subsidiaryId: true, profile: { select: { disabledAt: true, invitation: { select: { status: true } } } } },
     }),
-    companiesWithActiveSuperAdmin(db, user.accessibleSubsidiaryIds),
   ]);
-  const toMasterkeys = deciders.map((d) => d.id);
-  const routedElsewhere = deciders.map((d) => d.id);
-  // Authored by neither an active masterkey nor an active super_admin (a
-  // standard user, an auditor, a disabled account, a profile that is gone).
-  const companyRecord: Prisma.ActivityRecordWhereInput = { createdBy: { notIn: routedElsewhere } };
+  const masterkeyIds = masterkeys.map((m) => m.id);
+  // Authors who are super_admins of the record's company (their records go to
+  // the masterkeys while they are not disabled, whether or not they accepted).
+  const bySuperAdmin: Prisma.ActivityRecordWhereInput[] = superAdminRows.map((r) => ({ createdBy: r.userId, subsidiaryId: r.subsidiaryId }));
+  // Companies staffed by an ACTIVE super_admin (an accepted invitation or none).
+  const staffed = [...new Set(superAdminRows
+    .filter((r) => r.profile.invitation === null || r.profile.invitation.status === InvitationStatus.accepted)
+    .map((r) => r.subsidiaryId))];
   const pending: Prisma.ActivityRecordWhereInput = { status: { in: [...PENDING_STATUSES] } };
-  if (user.role === 'masterkey') {
-    return {
-      ...pending,
-      OR: [
-        ...(toMasterkeys.length ? [{ createdBy: { in: toMasterkeys } }] : []),
-        { AND: [companyRecord, { subsidiaryId: { notIn: [...staffed] } }] },
-      ],
-    };
-  }
-  // A super_admin: company records of its companies (which it staffs).
-  return { ...pending, AND: [companyRecord, { subsidiaryId: { in: [...staffed] } }] };
+  const toMasterkeys: Prisma.ActivityRecordWhereInput[] = [
+    ...(masterkeyIds.length ? [{ createdBy: { in: masterkeyIds } }] : []),
+    ...bySuperAdmin,
+    { subsidiaryId: { notIn: staffed } },
+  ];
+  if (user.role === 'masterkey') return { ...pending, OR: toMasterkeys };
+  // A super_admin: the records of its companies routed to their super_admin.
+  const mine = user.accessibleSubsidiaryIds.filter((id) => staffed.includes(id));
+  return { ...pending, AND: [{ subsidiaryId: { in: mine } }, { NOT: { OR: toMasterkeys } }] };
 }

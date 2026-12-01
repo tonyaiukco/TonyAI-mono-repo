@@ -44,7 +44,7 @@
     "notAuthor": "Başka biri tarafından girildi.",
     "already": "Zaten {status}.",
     "locked": "{period} {year} kilitli.",
-    "inBatch": "Bir yakıt paketinin kaydı — dosyaları Yakıt dosyaları'nda paketine ekleyin."
+    "inBatch": "Bir yakıt paketinin kaydı — dosyaları paketine ekleyin."
   },
   "attachNone": "Tek dosya ekle",
   "attachOne": "Tek dosyayı {count} kayda ekle",

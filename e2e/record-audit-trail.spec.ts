@@ -308,8 +308,12 @@ test('the audit page opens a record event in its timeline, marked; a deleted dra
 
     await login(page, ADMIN_EMAIL);
     await page.goto('/audit');
-    // Newest first: the edit just made.
-    await page.locator('table tbody tr').first().click();
+    // Newest first: the edit just made — wait for the loaded rows, not the
+    // loading row (a large local audit table takes a moment).
+    const newest = page.locator('table tbody tr').first();
+    await expect(newest).toContainText('update');
+    await expect(newest).toContainText('activity record');
+    await newest.click();
     const trail = page.getByTestId('record-trail');
     const marked = trail.locator('[data-testid="record-trail-event"][data-marked="true"]');
     await expect(marked).toHaveAttribute('data-kind', 'edited');

@@ -2242,3 +2242,81 @@ describe('the reporting set (inc26-group-tree, 5.4)', () => {
     });
   });
 });
+
+describe('EmissionsService — the selected company (phase3 design D3)', () => {
+  // ROOT, A and B of one organisation.
+  const ORG_WIDE = ['root', 'sub-a', 'sub-b'];
+  const viewing = (subsidiaryId: string | null) => masterkey({ accessibleSubsidiaryIds: ORG_WIDE, viewSubsidiaryId: subsidiaryId });
+  let prisma: PrismaMock;
+  let service: EmissionsService;
+
+  beforeEach(() => {
+    seq = 0;
+    prisma = createPrismaMock();
+    prisma.activityRecord.findMany.mockResolvedValue([]);
+    prisma.subsidiary.findMany.mockResolvedValue([]);
+    service = new EmissionsService(prisma as unknown as PrismaService);
+  });
+
+  /** The companies the record read and the subsidiary read were narrowed to. */
+  const readIds = () => [
+    prisma.activityRecord.findMany.mock.calls[0][0].where.subsidiaryId,
+    prisma.subsidiary.findMany.mock.calls[0][0].where.id,
+  ];
+
+  describe('summary', () => {
+    it('a masterkey or an auditor with B selected reads B only', async () => {
+      await service.summary(viewing('sub-b'), {});
+      expect(readIds()).toEqual([{ in: ['sub-b'] }, { in: ['sub-b'] }]);
+      prisma.activityRecord.findMany.mockClear();
+      prisma.subsidiary.findMany.mockClear();
+      await service.summary({ ...viewing('sub-b'), role: 'auditor' }, {});
+      expect(readIds()).toEqual([{ in: ['sub-b'] }, { in: ['sub-b'] }]);
+    });
+
+    it('with no selection reads the organisation', async () => {
+      await service.summary(viewing(null), {});
+      expect(readIds()).toEqual([{ in: ORG_WIDE }, { in: ORG_WIDE }]);
+    });
+
+    it('A requested while viewing B is the empty summary, with no read', async () => {
+      const s = await service.summary(viewing('sub-b'), { subsidiaryId: 'sub-a' });
+      expect(s.recordCount).toBe(0);
+      expect(prisma.activityRecord.findMany).not.toHaveBeenCalled();
+    });
+
+    it('a company role (no view) reads its granted companies, unchanged', async () => {
+      await service.summary(standardUser({ accessibleSubsidiaryIds: ['sub-a', 'sub-b'] }), {});
+      expect(readIds()).toEqual([{ in: ['sub-a', 'sub-b'] }, { in: ['sub-a', 'sub-b'] }]);
+    });
+  });
+
+  describe('trackingMatrix', () => {
+    it('a masterkey with B selected reads B only', async () => {
+      await service.trackingMatrix(viewing('sub-b'), { year: 2024 });
+      expect(readIds()).toEqual([{ in: ['sub-b'] }, { in: ['sub-b'] }]);
+    });
+
+    it('with no selection reads the organisation', async () => {
+      await service.trackingMatrix(viewing(null), { year: 2024 });
+      expect(readIds()).toEqual([{ in: ORG_WIDE }, { in: ORG_WIDE }]);
+    });
+
+    it('A requested while viewing B is the empty matrix, with no read', async () => {
+      const m = await service.trackingMatrix(viewing('sub-b'), { year: 2024, subsidiaryId: 'sub-a' });
+      expect(m.rows).toEqual([]);
+      expect(prisma.activityRecord.findMany).not.toHaveBeenCalled();
+      expect(prisma.subsidiary.findMany).not.toHaveBeenCalled();
+    });
+
+    it('a company role (no view) reads its granted companies, and one it names', async () => {
+      const user = standardUser({ accessibleSubsidiaryIds: ['sub-a', 'sub-b'] });
+      await service.trackingMatrix(user, { year: 2024 });
+      expect(readIds()).toEqual([{ in: ['sub-a', 'sub-b'] }, { in: ['sub-a', 'sub-b'] }]);
+      prisma.activityRecord.findMany.mockClear();
+      prisma.subsidiary.findMany.mockClear();
+      await service.trackingMatrix(user, { year: 2024, subsidiaryId: 'sub-a' });
+      expect(readIds()).toEqual(['sub-a', 'sub-a']);
+    });
+  });
+});

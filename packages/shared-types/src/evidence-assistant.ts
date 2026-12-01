@@ -86,7 +86,8 @@ type EvidenceAssistantComparisonDTO = EvidenceAssistantComparisonBase & (
       shared: {
         accounts: number;
         /** Only siblings the caller can read. */
-        siblings: Pick<FuelBatchDTO, 'id' | 'accountName' | 'subsidiaryName' | 'sequence'>[];
+        /** Provider batches only (matched by account and invoice). */
+        siblings: Array<Pick<FuelBatchDTO, 'id' | 'accountName' | 'subsidiaryName'> & { sequence: number }>;
       };
     }
 );

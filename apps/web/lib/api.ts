@@ -1,30 +1,28 @@
 import type {
+  BulkColumnsDTO,
+  BulkMappingDTO,
+  BulkPackagesResultDTO,
+  BulkPreviewDTO,
+  BulkOpenUploadsParams,
+  BulkRecentUploadDTO,
+  BulkRecentUploadsDTO,
+  BulkReleaseResultDTO,
+  BulkSendResultDTO,
+  BulkUploadDTO,
+  BulkValuesDTO,
   BulkSubmitFuelBatchesRequest,
   BulkSubmitFuelBatchesResultDTO,
-  ConfirmFuelAccountRequest,
-  CreateFuelAccountRequest,
-  FormFuelBatchesRequest,
-  FormFuelBatchesResultDTO,
-  FuelAccountDTO,
   FuelBatchDTO,
   FuelBatchAuditTrailDTO,
   FuelBatchDetailDTO,
   FuelBatchFilters,
   FuelBatchMetadataDTO,
   FuelBatchRowDTO,
-  FuelFilePreviewDTO,
-  FuelSource,
-  FuelTankerDeclaration,
-  FuelTrayDTO,
-  FuelUploadDTO,
-  FuelUsage,
+  FuelPackageRowFilters,
+  FuelPackageRowsDTO,
+  FuelPackagesEvidenceUploadDTO,
   SubmitFuelBatchRequest,
-  TakeOverFuelRowsRequest,
-  UpdateFuelAccountRequest,
-  UpdateFuelBatchDeclarationsRequest,
   WithdrawFuelBatchRequest,
-  WithdrawFuelRowsRequest,
-  FuelWithdrawableDTO,
 } from "@/lib/types";
 import type {
   ReleaseParametersDTO,
@@ -32,7 +30,6 @@ import type {
   SealedFactorReleaseDTO,
   ReleaseParametersQuery,
   ActivityRecordDTO,
-  EvidenceAssistantDTO,
   EvidenceAssistantRecordDTO,
   FuelBatchEvidenceUploadDTO,
   RecordAuditTrailDTO,
@@ -127,15 +124,17 @@ import type {
   UpdateUserRoleRequest,
   UserSummaryDTO,
   CentralReporterGrantInput,
-  SingleEntryConflictDTO,
 } from "@tonyai/shared-types";
 import {
-  DEFAULT_PAGE_LIMIT, TARGET_PROGRESS_MAX_IDS, isApiErrorCode, isCategory, isCursorPage,
+  BULK_OPEN_UPLOADS_FIRST_PAGE, DEFAULT_PAGE_LIMIT, MEMBERSHIP_HEADER, TARGET_PROGRESS_MAX_IDS, isApiErrorCode, isCursorPage,
   REPORTING_CONTEXT_API_PATHS, REPORTING_CONTEXT_KEYS, GROUP_INTENSITY_METRICS,
   isReportingContext, matchesReportingContext,
 } from "@tonyai/shared-types";
 import { endingSessionHere } from "./session-watch";
+import { SELECT_COMPANY_PATH, isSelectCompanyPath } from "./select-company-view";
+import { membershipKeyFor, useReportingContextStore } from "./store";
 import { getSupabaseBrowserClient } from "./supabase";
+import type { BulkChoicesRequest, BulkMappingUpdate, BulkUploadPick, BulkValuesRequest } from "./bulk-requests";
 
 // Preserve the old import path; shared-types is the canonical definition.
 export type { EmissionsSummaryParams } from "@tonyai/shared-types";
@@ -143,11 +142,18 @@ export type { EmissionsSummaryParams } from "@tonyai/shared-types";
 const BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:3001/api/v1";
 
+/**
+ * The session's bearer token, and the selected membership as
+ * `X-TonyAI-Membership` (phase3 design D3) when this session's user selected
+ * one — never another person's selection left in the tab.
+ */
 async function authHeaders(): Promise<Record<string, string>> {
   const supabase = getSupabaseBrowserClient();
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  if (!token) return {};
+  const key = membershipKeyFor(useReportingContextStore.getState().membership, data.session?.user?.id);
+  return key ? { Authorization: `Bearer ${token}`, [MEMBERSHIP_HEADER]: key } : { Authorization: `Bearer ${token}` };
 }
 
 /**
@@ -174,9 +180,6 @@ export class ApiError extends Error {
     /** Raw Retry-After value on a 429, if exposed by the API/proxy. PR B exposes
      * it through CORS. No automatic batch retry is implied. */
     readonly retryAfter?: string,
-    /** `single_entry_conflict` only: the companies in conflict with their
-     *  categories, as identifiers the screen words (inc26-central-reporter-onboarding). */
-    readonly conflicts?: SingleEntryConflictDTO[],
   ) {
     super(message);
     this.name = "ApiError";
@@ -189,12 +192,14 @@ export class ApiError extends Error {
 const PAGE_KEYS = ["limit", "cursor"] as const satisfies readonly (keyof CursorPageParams)[];
 // `awaitingMyDecision`: the review queue's default view (inc26-roles-approval-chain), sent as `true`.
 // `inBatch`: `false` keeps a fuel batch's records out of the review queue's Records list (inc28-fuel-bulk D10).
-const ACTIVITY_FILTER_KEYS = ["subsidiaryId", "year", "period", "category", "status", "locationId", "periodValue", "scope", "search", "awaitingMyDecision", "inBatch"] as const satisfies readonly (keyof ActivityRecordPageFilters)[];
+// `queue`: the company or the masterkey review queue (phase3 design D6).
+const ACTIVITY_FILTER_KEYS = ["subsidiaryId", "year", "period", "category", "status", "locationId", "periodValue", "scope", "search", "awaitingMyDecision", "inBatch", "queue"] as const satisfies readonly (keyof ActivityRecordPageFilters)[];
 const ACTIVITY_PAGE_KEYS = [...PAGE_KEYS, ...ACTIVITY_FILTER_KEYS, "sort"] as const satisfies readonly (keyof ActivityRecordPageParams)[];
 const PERIOD_LOCK_PAGE_KEYS = [...PAGE_KEYS, "subsidiaryId", "year", "period", "periodValue"] as const satisfies readonly (keyof PeriodLockPageParams)[];
 const TARGET_PAGE_KEYS = [...PAGE_KEYS, "subsidiaryId"] as const satisfies readonly (keyof TargetPageParams)[];
 const TARGET_PROGRESS_KEYS = ["targetIds"] as const satisfies readonly (keyof TargetProgressParams)[];
 const DENOMINATOR_PAGE_KEYS = [...PAGE_KEYS, "subsidiaryId", "year"] as const satisfies readonly (keyof DenominatorPageParams)[];
+const BULK_OPEN_UPLOADS_KEYS = [...PAGE_KEYS, "category", "open"] as const satisfies readonly (keyof BulkOpenUploadsParams)[];
 
 // `satisfies` rejects unknown keys, but optional fields can still be omitted.
 // Fail compilation if any endpoint forgets a key, including a future filter.
@@ -206,6 +211,7 @@ const _noMissingQueryKeys: never = null as unknown as (
   | Exclude<keyof TargetPageParams, (typeof TARGET_PAGE_KEYS)[number]>
   | Exclude<keyof TargetProgressParams, (typeof TARGET_PROGRESS_KEYS)[number]>
   | Exclude<keyof DenominatorPageParams, (typeof DENOMINATOR_PAGE_KEYS)[number]>
+  | Exclude<keyof BulkOpenUploadsParams, (typeof BULK_OPEN_UPLOADS_KEYS)[number]>
 );
 void _noMissingQueryKeys;
 
@@ -268,37 +274,23 @@ export async function apiError(res: Response): Promise<ApiError> {
   let message: string | string[] = `API ${res.status}`;
   let code: ApiErrorCode | undefined;
   let params: ApiErrorParams | undefined;
-  let conflicts: SingleEntryConflictDTO[] | undefined;
   try {
     const body = await res.json();
     message = body?.message ?? message;
     code = isApiErrorCode(body?.code) ? body.code : undefined;
     params = errorParams(body?.params);
-    conflicts = code === "single_entry_conflict" ? conflictList(body?.conflicts) : undefined;
   } catch {
     /* a 413 from the proxy, or any non-JSON body — keep the status sentence */
   }
   if (res.status === 401 && (code === "account_disabled" || code === "session_revoked")) endSession(code);
+  if (code === "company_selection_required") toCompanyPicker();
   return new ApiError(
     Array.isArray(message) ? message.join(", ") : String(message),
     res.status,
     code,
     params,
     res.status === 429 ? res.headers.get("Retry-After") ?? undefined : undefined,
-    conflicts,
   );
-}
-
-/** A `single_entry_conflict` body's list, keeping only well-formed entries:
- *  an id string and the categories this build knows. */
-function conflictList(raw: unknown): SingleEntryConflictDTO[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((entry): SingleEntryConflictDTO[] => {
-    const id = (entry as { subsidiaryId?: unknown })?.subsidiaryId;
-    const list = (entry as { categories?: unknown })?.categories;
-    if (typeof id !== "string" || !Array.isArray(list)) return [];
-    return [{ subsidiaryId: id, categories: list.filter(isCategory) }];
-  });
 }
 
 /** Where a disabled account lands: the sign-in page, which says why. */
@@ -326,6 +318,24 @@ function endSession(reason: "account_disabled" | "session_revoked"): void {
     .auth.signOut({ scope: "local" })
     .catch(() => undefined)
     .finally(() => window.location.assign(reason === "account_disabled" ? ACCOUNT_DISABLED_PATH : SESSION_REVOKED_PATH));
+}
+
+export { SELECT_COMPANY_PATH };
+let leavingForPicker = false;
+
+/**
+ * phase3 (design D3): a person with several memberships whose request named
+ * none — the tab's selection was lost, or never made — is answered 409
+ * `company_selection_required`. The selection is dropped and the browser goes
+ * to the picker, once however many calls fail; on the picker itself only the
+ * selection is dropped.
+ */
+function toCompanyPicker(): void {
+  useReportingContextStore.getState().forgetMembership();
+  if (leavingForPicker || typeof window === "undefined") return;
+  if (isSelectCompanyPath(window.location.pathname)) return;
+  leavingForPicker = true;
+  window.location.assign(SELECT_COMPANY_PATH);
 }
 
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -439,8 +449,8 @@ async function downloadIssuance(issuanceId: string, format: IssuedFileFormat): P
 /** The issued report's three files: the retained PDF and its two projections. */
 export type IssuedFileFormat = "pdf" | "xlsx" | "csv";
 
-/** A fuel file posted with its fields (multipart; the browser sets the boundary). */
-async function fuelMultipart<T>(path: string, file: File, fields: Record<string, string | undefined>): Promise<T> {
+/** A file posted with its fields (multipart; the browser sets the boundary): a bulk upload. */
+async function postMultipart<T>(path: string, file: File, fields: Record<string, string | undefined>): Promise<T> {
   const form = new FormData();
   form.append("file", file);
   for (const [key, value] of Object.entries(fields)) if (value !== undefined) form.append(key, value);
@@ -455,6 +465,8 @@ function fuelBatchQuery(filters: FuelBatchFilters): string {
   if (filters.status) search.set("status", filters.status);
   if (filters.subsidiaryId) search.set("subsidiaryId", filters.subsidiaryId);
   if (filters.awaitingMyDecision) search.set("awaitingMyDecision", "true");
+  // phase3 (design D6): the masterkey queue; the company queue is the default and is not sent.
+  if (filters.queue === "masterkey") search.set("queue", "masterkey");
   if (filters.mine) search.set("mine", "true");
   if (filters.inReview) search.set("inReview", "true");
   if (filters.after) search.set("after", filters.after);
@@ -530,7 +542,21 @@ export const api = {
     return result;
   },
   downloadReportingReport,
-  me: () => apiFetch<AuthUser>("/me"),
+  /**
+   * `GET /me`. A selection the API no longer recognises (the role in that
+   * company was withdrawn) is answered 404 `subsidiary_not_found`: it is
+   * dropped and the account read again with none, so the picker is offered.
+   */
+  me: async (): Promise<AuthUser> => {
+    try {
+      return await apiFetch<AuthUser>("/me");
+    } catch (error) {
+      const store = useReportingContextStore.getState();
+      if (!(error instanceof ApiError) || error.code !== "subsidiary_not_found" || !store.membership) throw error;
+      store.forgetMembership();
+      return apiFetch<AuthUser>("/me");
+    }
+  },
   /** The caller's own preferences (today the UI language); answers the updated user. */
   updateMyPreferences: (body: UpdatePreferencesRequest) =>
     apiFetch<AuthUser>("/me/preferences", { method: "PATCH", body: JSON.stringify(body) }),
@@ -634,8 +660,16 @@ export const api = {
     }),
   // --- A company's logo (Phase 3, Bug Report v5 item 08) ---
   /** A short-lived signed URL of the logo, or `{ url: null }` when it has none. */
-  getSubsidiaryLogo: (id: string) =>
-    apiFetch<SubsidiaryLogoUrlDTO>(`/subsidiaries/${encodeURIComponent(id)}/logo`),
+  /**
+   * A company's logo. `membership`: the membership to read it under — the
+   * picker reads each tile's logo under that tile's own membership, since a
+   * person with company roles reads only the selected company otherwise.
+   */
+  getSubsidiaryLogo: (id: string, membership?: string) =>
+    apiFetch<SubsidiaryLogoUrlDTO>(
+      `/subsidiaries/${encodeURIComponent(id)}/logo`,
+      membership ? { headers: { [MEMBERSHIP_HEADER]: membership } } : {},
+    ),
   /** Set or replace the logo: a PNG or JPEG of at most 1 MB. Multipart, so the
    *  browser sets the boundary; same auth and error shape as `apiFetch`. */
   uploadSubsidiaryLogo: async (id: string, file: File) => {
@@ -1004,51 +1038,10 @@ export const api = {
   submitImportBatch: (id: string) =>
     apiFetch<BulkSubmitReportDTO>(`/import-batches/${id}/submit`, { method: "POST" }),
 
-  // --- Fuel files, accounts and batches (inc28-fuel-bulk) ---
-  // A fuel file is read first (preview: nothing stored), then applied with
-  // the previewed digest; its rows form batches in steps the page repeats
-  // while `processableRows` > 0. A batch is the lifecycle unit of its records.
-
-  /** `POST /fuel-files/preview`: reads the file, stores nothing (D3). */
-  previewFuelFile: (file: File, fields: { source: FuelSource; usage?: FuelUsage }) =>
-    fuelMultipart<FuelFilePreviewDTO>("/fuel-files/preview", file, fields),
-  /**
-   * `POST /fuel-files`: stores the rows of the file the preview read. The
-   * digest names that file (`fuel_file_changed` otherwise); a tanker file
-   * carries a declaration per delivery.
-   */
-  applyFuelFile: (
-    file: File,
-    fields: { source: FuelSource; usage?: FuelUsage; fileSha256: string; declarations?: FuelTankerDeclaration[] },
-  ) =>
-    fuelMultipart<FuelUploadDTO>("/fuel-files", file, {
-      source: fields.source,
-      usage: fields.usage,
-      fileSha256: fields.fileSha256,
-      declarations: fields.declarations ? JSON.stringify(fields.declarations) : undefined,
-    }),
-  /** A page of fuel uploads, newest first; `after`: `fuelUploadCursor` of the last one loaded. */
-  listFuelUploads: (after?: string) => apiFetch<FuelUploadDTO[]>(after ? `/fuel-files?after=${encodeURIComponent(after)}` : "/fuel-files"),
-  getFuelUpload: (id: string) => apiFetch<FuelUploadDTO>(`/fuel-files/${encodeURIComponent(id)}`),
-  fuelTray: () => apiFetch<FuelTrayDTO>("/fuel-files/tray"),
-  /** One step of batch formation; call again while `processableRows` > 0. */
-  formFuelBatches: (id: string, body: FormFuelBatchesRequest = {}) =>
-    apiFetch<FormFuelBatchesResultDTO>(`/fuel-files/${encodeURIComponent(id)}/form-batches`, { method: "POST", body: JSON.stringify(body) }),
-  /** What the caller may withdraw of an upload's unbatched rows, by account and by waiting fuel name. */
-  fuelWithdrawable: (id: string) => apiFetch<FuelWithdrawableDTO>(`/fuel-files/${encodeURIComponent(id)}/withdrawable`),
-  withdrawFuelRows: (id: string, body: WithdrawFuelRowsRequest) =>
-    apiFetch<FuelUploadDTO>(`/fuel-files/${encodeURIComponent(id)}/withdraw-rows`, { method: "POST", body: JSON.stringify(body) }),
-  /** A masterkey becomes the holder of an upload's rows that are in no batch. */
-  takeOverFuelRows: (id: string, body: TakeOverFuelRowsRequest = {}) =>
-    apiFetch<FuelUploadDTO>(`/fuel-files/${encodeURIComponent(id)}/take-over`, { method: "POST", body: JSON.stringify(body) }),
-
-  listFuelAccounts: () => apiFetch<FuelAccountDTO[]>("/fuel-accounts"),
-  createFuelAccount: (body: CreateFuelAccountRequest) =>
-    apiFetch<FuelAccountDTO>("/fuel-accounts", { method: "POST", body: JSON.stringify(body) }),
-  confirmFuelAccount: (id: string, body: ConfirmFuelAccountRequest) =>
-    apiFetch<FuelAccountDTO>(`/fuel-accounts/${encodeURIComponent(id)}/confirm`, { method: "POST", body: JSON.stringify(body) }),
-  updateFuelAccount: (id: string, body: UpdateFuelAccountRequest) =>
-    apiFetch<FuelAccountDTO>(`/fuel-accounts/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }),
+  // --- Fuel packages (inc28-fuel-bulk; phase3 fuel-batch-review) ---
+  // A package is formed by the bulk upload (`/bulk-uploads`) and is the
+  // lifecycle unit of its records. A provider batch formed before phase3 is
+  // still read and decided here; its rows stay on `/rows`.
 
   listFuelBatches: (filters: FuelBatchFilters = {}) =>
     apiFetch<FuelBatchDTO[]>(`/fuel-batches${fuelBatchQuery(filters)}`),
@@ -1057,8 +1050,6 @@ export const api = {
   getFuelBatch: (id: string) => apiFetch<FuelBatchDetailDTO>(`/fuel-batches/${encodeURIComponent(id)}`),
   getFuelBatchAuditTrail: (id: string) =>
     apiFetch<FuelBatchAuditTrailDTO>(`/fuel-batches/${encodeURIComponent(id)}/audit-trail`),
-  getFuelBatchEvidenceAssistant: (id: string) =>
-    apiFetch<EvidenceAssistantDTO>(`/fuel-batches/${encodeURIComponent(id)}/evidence-assistant`),
   fuelBatchRows: (id: string, page: { offset?: number; limit?: number } = {}) => {
     const search = new URLSearchParams();
     if (page.offset !== undefined) search.set("offset", String(page.offset));
@@ -1066,6 +1057,59 @@ export const api = {
     const qs = search.toString();
     return apiFetch<{ rows: FuelBatchRowDTO[]; total: number }>(`/fuel-batches/${encodeURIComponent(id)}/rows${qs ? `?${qs}` : ""}`);
   },
+  /** An upload's package's rows, filtered (fuel, usage, period, plate text), with the total of the rows kept. */
+  fuelPackageRows: (id: string, filters: FuelPackageRowFilters = {}) => {
+    const search = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) {
+      if (value !== undefined && value !== "" && value !== false) search.set(key, String(value));
+    }
+    const qs = search.toString();
+    return apiFetch<FuelPackageRowsDTO>(`/fuel-batches/${encodeURIComponent(id)}/package-rows${qs ? `?${qs}` : ""}`);
+  },
+  // --- Bulk upload (phase3 D9, D12) ---
+  // The file is posted once and kept as a draft; every later step names the
+  // draft by id, so going back a step never sends the file again.
+
+  /** "Son yüklemeler": the latest uploads of a category the caller may read and the first page of its own open ones; `openNextCursor` continues them. */
+  listBulkUploads: (category: string) =>
+    apiFetch<BulkRecentUploadsDTO>(`/bulk-uploads?category=${encodeURIComponent(category)}`),
+  /** The caller's own open (draft and unfinished) uploads of a category, a page from `openNextCursor` or a page's `nextCursor`. */
+  listOpenBulkUploads: (category: string, cursor: string, limit: number = BULK_OPEN_UPLOADS_FIRST_PAGE) => {
+    const params: BulkOpenUploadsParams = { category, open: "true", cursor, limit };
+    return apiCursorPage<BulkRecentUploadDTO>("/bulk-uploads", params, BULK_OPEN_UPLOADS_KEYS);
+  },
+  /** The file step: stores the file as a draft (or answers the caller's draft of the same file, `existingDraft`). */
+  createBulkUpload: (file: File, category: string) =>
+    postMultipart<BulkUploadDTO>("/bulk-uploads", file, { category }),
+  getBulkUpload: (id: string) => apiFetch<BulkUploadDTO>(`/bulk-uploads/${encodeURIComponent(id)}`),
+  /** Another sheet or header row for a draft. */
+  updateBulkUpload: (id: string, pick: BulkUploadPick) =>
+    apiFetch<BulkUploadDTO>(`/bulk-uploads/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(pick) }),
+  /** Discards a draft; its stored file is removed. */
+  discardBulkUpload: (id: string) =>
+    apiFetch<BulkUploadDTO>(`/bulk-uploads/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  /** A short-lived signed URL of the file as uploaded. */
+  bulkUploadFileUrl: (id: string) => apiFetch<EvidenceUrlDTO>(`/bulk-uploads/${encodeURIComponent(id)}/file`),
+  bulkUploadColumns: (id: string) => apiFetch<BulkColumnsDTO>(`/bulk-uploads/${encodeURIComponent(id)}/columns`),
+  bulkUploadValues: (id: string, body: BulkValuesRequest) =>
+    apiFetch<BulkValuesDTO>(`/bulk-uploads/${encodeURIComponent(id)}/values`, { method: "POST", body: JSON.stringify(body) }),
+  previewBulkUpload: (id: string, body: BulkChoicesRequest) =>
+    apiFetch<BulkPreviewDTO>(`/bulk-uploads/${encodeURIComponent(id)}/preview`, { method: "POST", body: JSON.stringify(body) }),
+  sendBulkUpload: (id: string, body: BulkChoicesRequest) =>
+    apiFetch<BulkSendResultDTO>(`/bulk-uploads/${encodeURIComponent(id)}/send`, { method: "POST", body: JSON.stringify(body) }),
+  /** Forms a sent upload's remaining packages: the send's second step, and how an interrupted send resumes. */
+  formBulkUploadPackages: (uploadId: string) =>
+    apiFetch<BulkPackagesResultDTO>(`/bulk-uploads/${encodeURIComponent(uploadId)}/packages`, { method: "POST" }),
+  /** The uploader gives up an entity's staged rows that formation keeps refusing. */
+  releaseBulkUploadEntity: (uploadId: string, entity: { subsidiaryId: string; locationId: string | null }) =>
+    apiFetch<BulkReleaseResultDTO>(`/bulk-uploads/${encodeURIComponent(uploadId)}/release`, { method: "POST", body: JSON.stringify(entity) }),
+  /** "Kayıtlı eşleştirmeler": the organisation's saved column and value choices. */
+  listBulkMappings: (category?: string) =>
+    apiFetch<BulkMappingDTO[]>(`/bulk-mappings${category ? `?category=${encodeURIComponent(category)}` : ""}`),
+  updateBulkMapping: (id: string, body: BulkMappingUpdate) =>
+    apiFetch<BulkMappingDTO>(`/bulk-mappings/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteBulkMapping: (id: string) =>
+    apiFetch<{ id: string }>(`/bulk-mappings/${encodeURIComponent(id)}`, { method: "DELETE" }),
   submitFuelBatch: (id: string, body: SubmitFuelBatchRequest = {}) =>
     apiFetch<FuelBatchDetailDTO>(`/fuel-batches/${encodeURIComponent(id)}/submit`, { method: "POST", body: JSON.stringify(body) }),
   bulkSubmitFuelBatches: (batchIds: string[]) =>
@@ -1079,8 +1123,6 @@ export const api = {
     apiFetch<FuelBatchDetailDTO>(`/fuel-batches/${encodeURIComponent(id)}/approve`, { method: "POST", body: JSON.stringify(body) }),
   rejectFuelBatch: (id: string, body: RejectInput) =>
     apiFetch<FuelBatchDetailDTO>(`/fuel-batches/${encodeURIComponent(id)}/reject`, { method: "POST", body: JSON.stringify(body) }),
-  changeFuelBatchDeclarations: (id: string, body: UpdateFuelBatchDeclarationsRequest) =>
-    apiFetch<FuelBatchDetailDTO>(`/fuel-batches/${encodeURIComponent(id)}/declarations`, { method: "PATCH", body: JSON.stringify(body) }),
   withdrawFuelBatch: (id: string, body: WithdrawFuelBatchRequest) =>
     apiFetch<FuelBatchDetailDTO>(`/fuel-batches/${encodeURIComponent(id)}/withdraw`, { method: "POST", body: JSON.stringify(body) }),
   /** One file for every live record of a draft or returned batch (author only). */
@@ -1091,6 +1133,15 @@ export const api = {
     const res = await fetch(`${BASE_URL}/evidence`, { method: "POST", headers: await authHeaders(), body: form });
     if (!res.ok) throw await apiError(res);
     return (await res.json()) as FuelBatchEvidenceUploadDTO;
+  },
+  /** "Tüm paketlere ekle": one file for several open packages, stored once per package (author only). */
+  uploadPackagesEvidence: async (batchIds: string[], file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("fuelBatchIds", JSON.stringify(batchIds));
+    const res = await fetch(`${BASE_URL}/evidence`, { method: "POST", headers: await authHeaders(), body: form });
+    if (!res.ok) throw await apiError(res);
+    return (await res.json()) as FuelPackagesEvidenceUploadDTO;
   },
   detachFuelBatchEvidence: (batchId: string, evidenceId: string) =>
     apiFetch<{ fileDeleted: boolean }>(

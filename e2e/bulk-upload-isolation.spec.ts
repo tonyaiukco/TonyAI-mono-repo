@@ -313,18 +313,19 @@ test('a super admin\'s file naming a company outside its grants is refused WHOLE
 
 test('a standard user\'s row in a category not ticked for its company is refused on its row (category_not_granted)', async ({ request }) => {
   // The categories bound what a standard user enters (INC-2.6 §1, §7.3): its
-  // super admin unticks this file's category for Energy, Logistics keeps it.
+  // super admin (acting under its TonyAI Energy role) unticks this file's
+  // category for Energy; the row of another category in the same file still
+  // lands — refused on its row, not the file. Under its TonyAI Energy
+  // membership `entry@` reaches Energy alone (phase3 design D3); its
+  // Logistics grant is another membership, never touched here.
   const approver = await getAccessToken(request, APPROVER_EMAIL);
   const users = await listAllPages<UserSummaryDTO>(request, approver, '/users');
   const entry = users.find((u) => u.email === ENTRY_EMAIL)!;
   try {
     const narrowed = await request.put(`${API_BASE}/users/${entry.id}/access`, {
-      headers: bearer(approver),
+      headers: bearer(approver, SUB.energy),
       data: {
         access: [
-          // The main company only: Logistics is the seed's central reporter
-          // grant, every category, which this request never touches
-          // (inc26-central-reporter-onboarding).
           { subsidiaryId: SUB.energy, categories: SEED_ENTRY_CATEGORIES.filter((c) => c !== E2E_BULK_CATEGORY) },
         ],
       },
@@ -334,9 +335,10 @@ test('a standard user\'s row in a category not ticked for its company is refused
     const res = await postBulkImport(request, await getAccessToken(request, ENTRY_EMAIL), {
       buffer: buildBulkCsv([
         { subsidiaryId: SUB.energy, periodValue: 'Q3', activityValue: 5 },
-        { subsidiaryId: SUB.logistics, periodValue: 'Q3', activityValue: 5 },
+        { subsidiaryId: SUB.energy, periodValue: 'Q4', category: 'Water', activityValue: 5, activityUnit: 'cubic_metres' },
       ]),
       dryRun: 'true',
+      membership: SUB.energy,
     });
     expect(res.ok(), await res.text()).toBe(true);
     const report = (await res.json()) as BulkUploadReportDTO;

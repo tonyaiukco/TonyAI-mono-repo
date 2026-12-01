@@ -1,0 +1,859 @@
+/**
+ * The bulk upload's screen logic (phase3 design D9, D12; spec `bulk-upload`,
+ * `fuel-batch-review` "A package is sent only with evidence"), kept out of
+ * React so a spec can pin it:
+ *
+ * - the four steps and the choices held between them (`bulkFlowReducer`):
+ *   the file is stored once as a draft, and every later step names the draft
+ *   by id, so going back never asks for the file again;
+ * - the requests built from those choices (`valuesRequest`, `choicesRequest`),
+ *   which keep an answer only while its value is still in the file;
+ * - one question per distinct value (`valueQuestions`);
+ * - the send: packages formed (resumed while a step stops), the evidence held
+ *   in the browser uploaded to each package, and only a package with evidence
+ *   submitted (`sendBulkUpload`, `finishPackages`);
+ * - "Son yüklemeler", the overlap notes, the entry boxes and who sees
+ *   "Kayıtlı eşleştirmeler".
+ *
+ * No English here: sentences come from the `bulkFlow` catalogue the screen
+ * passes (`ViewCopy`).
+ */
+import {
+  BULK_OUT_OF_SCOPE,
+  BULK_SKIP_ANSWER,
+  CATEGORIES,
+  FUEL_BULK_SUBMIT_MAX,
+  centralReporterGrantOf,
+  can,
+  opensBulkUpload,
+  type AuthUser,
+  type BulkCategoryDefinition,
+  type BulkColumnsDTO,
+  type BulkEntityOptionDTO,
+  type BulkEntityValueDTO,
+  type BulkFieldValueDTO,
+  type BulkPackagesResultDTO,
+  type BulkPeriodOverlapDTO,
+  type BulkPreviewDTO,
+  type BulkRecentUploadDTO,
+  type BulkSendResultDTO,
+  type BulkSubmitFuelBatchesResultDTO,
+  type BulkUploadDTO,
+  type BulkUploadFileDTO,
+  type BulkUploadPackageDTO,
+  type BulkUsageValueDTO,
+  type BulkValuesDTO,
+  type FuelBatchStatus,
+  type FuelPackagesEvidenceUploadDTO,
+  type Locale,
+} from "@/lib/types";
+import { isCentralReporterSession } from "@/lib/entry-categories-view";
+import { NUMBER_SEPARATORS, formatNumber } from "@/lib/i18n/number";
+import type { ViewCopy } from "@/lib/i18n/view-translator";
+import type {
+  BulkAnswersChoice,
+  BulkChoicesRequest,
+  BulkColumnChoice,
+  BulkEntityAnswer,
+  BulkFileValuesChoice,
+  BulkValuesRequest,
+} from "@/lib/bulk-requests";
+
+// ── The entry boxes ─────────────────────────────────────────────────────────
+
+/** "Manuel giriş" and "Toplu yükleme" (spec "Bulk upload is offered where its category opens it"). */
+export type EntryMode = "manual" | "bulk";
+
+/**
+ * The boxes a category's data entry offers: manual entry, and bulk upload as
+ * well where the category opens it and the person may author records. Every
+ * other category — Electricity among them — offers manual entry alone.
+ */
+export function entryModesFor(category: string, mayAuthor: boolean): EntryMode[] {
+  return mayAuthor && opensBulkUpload(category) ? ["manual", "bulk"] : ["manual"];
+}
+
+/** The mode shown: bulk only while the category still offers it. */
+export function effectiveEntryMode(chosen: EntryMode, offered: readonly EntryMode[]): EntryMode {
+  return offered.includes(chosen) ? chosen : "manual";
+}
+
+// ── Who manages the saved choices ───────────────────────────────────────────
+
+/**
+ * Whether "Kayıtlı eşleştirmeler" is offered: a masterkey (`bulk_mapping.manage`),
+ * or the central reporter membership when its grant ticks a category that
+ * opens bulk upload. Anyone else — a company role, an auditor — is not
+ * offered it (the API refuses them too).
+ */
+export function mayManageBulkMappings(
+  user: Pick<AuthUser, "role" | "access" | "selectedMembership"> | null | undefined,
+): boolean {
+  if (!user) return false;
+  if (can(user.role, "bulk_mapping.manage")) return true;
+  if (!isCentralReporterSession(user)) return false;
+  const grant = centralReporterGrantOf(user.access ?? []);
+  return grant !== null && grant.categories.some((c) => opensBulkUpload(c));
+}
+
+/** The bulk categories a mappings reader manages, in the product's order. */
+export function managedBulkCategories(user: Pick<AuthUser, "role" | "access" | "selectedMembership"> | null | undefined): string[] {
+  if (!mayManageBulkMappings(user)) return [];
+  const bulk = CATEGORIES.filter((c) => opensBulkUpload(c));
+  if (can(user!.role, "bulk_mapping.manage")) return [...bulk];
+  const grant = centralReporterGrantOf(user!.access ?? []);
+  return bulk.filter((c) => grant?.categories.includes(c));
+}
+
+// ── The four steps ──────────────────────────────────────────────────────────
+
+export const BULK_STEPS = ["file", "columns", "values", "preview"] as const;
+export type BulkStep = (typeof BULK_STEPS)[number];
+
+export interface BulkAnswersState {
+  /** Folded name → the answer. */
+  entities: Record<string, Omit<BulkEntityAnswer, "key">>;
+  /** Folded product name → a fuel, `not_fuel` or `skip`. */
+  fuels: Record<string, string>;
+  /** Normalised plate or unit number → a usage. */
+  usages: Record<string, string>;
+}
+
+/**
+ * What the screen holds between the steps. The file is not among it: once
+ * stored as a draft, `uploadId` names it, and nothing later needs it again.
+ */
+export interface BulkFlowState {
+  uploadId: string | null;
+  upload: BulkUploadDTO | null;
+  step: BulkStep;
+  /** Loaded with the columns step; null until then (and after the sheet or header row changes). */
+  columnsInfo: BulkColumnsDTO | null;
+  /** Field → 1-based column; null until the columns step's suggestions are taken. */
+  columns: BulkColumnChoice | null;
+  fileValues: BulkFileValuesChoice;
+  answers: BulkAnswersState;
+  /** The values step's answer for the current columns; null when they changed since. */
+  values: BulkValuesDTO | null;
+  /** The preview for the current choices; null when any changed since. */
+  preview: BulkPreviewDTO | null;
+}
+
+export const EMPTY_ANSWERS: BulkAnswersState = Object.freeze({ entities: {}, fuels: {}, usages: {} }) as BulkAnswersState;
+
+export const INITIAL_BULK_FLOW: BulkFlowState = Object.freeze({
+  uploadId: null,
+  upload: null,
+  step: "file",
+  columnsInfo: null,
+  columns: null,
+  fileValues: {},
+  answers: EMPTY_ANSWERS,
+  values: null,
+  preview: null,
+}) as BulkFlowState;
+
+export type BulkFlowAction =
+  /** A file stored as a draft, or a draft resumed from the recent uploads. */
+  | { type: "uploaded"; upload: BulkUploadDTO }
+  /** Another sheet or header row: the columns are read again. */
+  | { type: "fileChanged"; upload: BulkUploadDTO }
+  | { type: "columnsLoaded"; info: BulkColumnsDTO }
+  | { type: "setColumn"; field: string; column: number | null }
+  | { type: "setFileValue"; patch: Partial<BulkFileValuesChoice>; clear?: (keyof BulkFileValuesChoice)[] }
+  /** The entity of every row, for a file with no company column: asked in the values step, so the values stay. */
+  | { type: "setFileEntity"; entityKey: string }
+  | { type: "valuesLoaded"; values: BulkValuesDTO }
+  | { type: "answerEntity"; key: string; answer: Omit<BulkEntityAnswer, "key"> | null }
+  | { type: "answerFuel"; key: string; answer: string | null }
+  | { type: "answerUsage"; key: string; usage: string | null }
+  | { type: "previewLoaded"; preview: BulkPreviewDTO }
+  | { type: "goTo"; step: BulkStep }
+  | { type: "reset" };
+
+/** Whether the screen may show a step with what it holds: an earlier step always; a later one once its data is loaded for the current choices. */
+export function stepReachable(state: BulkFlowState, step: BulkStep): boolean {
+  switch (step) {
+    case "file":
+      return true;
+    case "columns":
+      return state.uploadId !== null && state.columnsInfo !== null && state.columns !== null;
+    case "values":
+      return stepReachable(state, "columns") && state.values !== null;
+    case "preview":
+      return stepReachable(state, "values") && state.preview !== null;
+  }
+}
+
+function withAnswer<V>(map: Record<string, V>, key: string, value: V | null): Record<string, V> {
+  const next = { ...map };
+  if (value === null) delete next[key];
+  else next[key] = value;
+  return next;
+}
+
+export function bulkFlowReducer(state: BulkFlowState, action: BulkFlowAction): BulkFlowState {
+  switch (action.type) {
+    case "uploaded":
+      // A draft already on screen keeps its choices; another starts afresh.
+      if (state.uploadId === action.upload.id) return { ...state, upload: action.upload, step: "file" };
+      return { ...INITIAL_BULK_FLOW, uploadId: action.upload.id, upload: action.upload };
+    case "fileChanged":
+      return { ...state, upload: action.upload, columnsInfo: null, columns: null, values: null, preview: null, step: "file" };
+    case "columnsLoaded": {
+      const suggested: BulkColumnChoice = {};
+      for (const f of action.info.fields) if (f.kind !== "automatic") suggested[f.key] = f.column;
+      return { ...state, columnsInfo: action.info, columns: state.columns ?? suggested };
+    }
+    case "setColumn":
+      if (state.columns === null) return state;
+      return { ...state, columns: { ...state.columns, [action.field]: action.column }, values: null, preview: null };
+    case "setFileValue": {
+      const fileValues: BulkFileValuesChoice = { ...state.fileValues, ...action.patch };
+      for (const key of action.clear ?? []) delete fileValues[key];
+      return { ...state, fileValues, values: null, preview: null };
+    }
+    case "setFileEntity":
+      return { ...state, fileValues: { ...state.fileValues, entity: { entityKey: action.entityKey } }, preview: null };
+    case "valuesLoaded":
+      return { ...state, values: action.values, preview: null };
+    case "answerEntity":
+      return { ...state, answers: { ...state.answers, entities: withAnswer(state.answers.entities, action.key, action.answer) }, preview: null };
+    case "answerFuel":
+      return { ...state, answers: { ...state.answers, fuels: withAnswer(state.answers.fuels, action.key, action.answer) }, preview: null };
+    case "answerUsage":
+      return { ...state, answers: { ...state.answers, usages: withAnswer(state.answers.usages, action.key, action.usage) }, preview: null };
+    case "previewLoaded":
+      return { ...state, preview: action.preview };
+    case "goTo":
+      return stepReachable(state, action.step) ? { ...state, step: action.step } : state;
+    case "reset":
+      return INITIAL_BULK_FLOW;
+  }
+}
+
+// ── The file step ───────────────────────────────────────────────────────────
+
+/** The sheet picker of step 1: one option per tab, a chart sheet listed but not choosable. */
+export interface SheetChoice {
+  /** The tab the draft was read from (the API's first sheet with data), as the Select's value. */
+  selected: string;
+  options: { value: string; name: string; selectable: boolean }[];
+  /** More than one tab: the user may switch, and is shown the picker. */
+  several: boolean;
+}
+
+/**
+ * The sheet picker as the draft answers it (owner review P2: a workbook whose
+ * first sheet is a cover): the picker follows `file.sheet`, so the data sheet
+ * the API chose is selected right after the upload, and every worksheet,
+ * the cover included, can be chosen.
+ */
+export function sheetChoice(file: Pick<BulkUploadFileDTO, "sheets" | "sheet"> | null): SheetChoice | null {
+  if (!file) return null;
+  return {
+    selected: String(file.sheet.index),
+    options: file.sheets.map((s) => ({ value: String(s.index), name: s.name, selectable: s.worksheet })),
+    several: file.sheets.length > 1,
+  };
+}
+
+// ── The columns step ────────────────────────────────────────────────────────
+
+export type ColumnIssue =
+  /** A required field with no column that takes no value for the file (the quantity). */
+  | { field: string; issue: "needs_column" }
+  /** A required field with neither a column nor a value for the whole file. */
+  | { field: string; issue: "needs_column_or_value" }
+  /** One column chosen for two fields. */
+  | { field: string; issue: "same_column" };
+
+/** Whether a file value stands for the field (the entity is chosen in the values step, never here). */
+export function hasFileValue(field: string, fileValues: BulkFileValuesChoice): boolean {
+  switch (field) {
+    case "plate":
+      return (fileValues.plate ?? "").trim() !== "";
+    case "fuel":
+      return Boolean(fileValues.fuel);
+    case "period": {
+      const p = fileValues.period;
+      if (!p || !Number.isInteger(p.year) || p.year < 2000 || p.year > 2100) return false;
+      return p.kind === "annual" || (Number.isInteger(p.month) && p.month! >= 1 && p.month! <= 12);
+    }
+    case "entity":
+      return Boolean(fileValues.entity?.entityKey);
+    default:
+      return false;
+  }
+}
+
+/**
+ * What stops the columns step going on. A required field the file lacks
+ * takes one value for the whole file (a period, a unit number, a fuel); the
+ * entity is asked in the values step, from the entities the uploader may write.
+ */
+export function columnIssues(
+  definition: Pick<BulkCategoryDefinition, "fields">,
+  columns: BulkColumnChoice,
+  fileValues: BulkFileValuesChoice,
+): ColumnIssue[] {
+  const issues: ColumnIssue[] = [];
+  const seen = new Map<number, string>();
+  for (const f of definition.fields) {
+    if (f.kind === "automatic") continue;
+    const column = columns[f.key] ?? null;
+    if (column !== null) {
+      if (seen.has(column)) issues.push({ field: f.key, issue: "same_column" });
+      else seen.set(column, f.key);
+      continue;
+    }
+    if (f.kind !== "required" || f.key === "entity") continue;
+    if (!f.fileValue) issues.push({ field: f.key, issue: "needs_column" });
+    else if (!hasFileValue(f.key, fileValues)) issues.push({ field: f.key, issue: "needs_column_or_value" });
+  }
+  return issues;
+}
+
+/** Only the file values of fields with no column: a value is never sent beside a column. */
+function fileValuesFor(columns: BulkColumnChoice, fileValues: BulkFileValuesChoice): BulkFileValuesChoice | undefined {
+  const out: BulkFileValuesChoice = {};
+  if ((columns.entity ?? null) === null && fileValues.entity?.entityKey) out.entity = { entityKey: fileValues.entity.entityKey };
+  if ((columns.plate ?? null) === null && hasFileValue("plate", fileValues)) out.plate = fileValues.plate!.trim();
+  if ((columns.fuel ?? null) === null && hasFileValue("fuel", fileValues)) out.fuel = fileValues.fuel;
+  if ((columns.period ?? null) === null && hasFileValue("period", fileValues)) {
+    const p = fileValues.period!;
+    out.period = p.kind === "annual" ? { kind: "annual", year: p.year } : { kind: "monthly", year: p.year, month: p.month };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** The columns the request names: those chosen, none for an automatic field. */
+function chosenColumns(columns: BulkColumnChoice): BulkColumnChoice {
+  const out: BulkColumnChoice = {};
+  for (const [field, column] of Object.entries(columns)) if (column !== null) out[field] = column;
+  return out;
+}
+
+/** `POST /bulk-uploads/:id/values`. */
+export function valuesRequest(state: Pick<BulkFlowState, "columns" | "fileValues">): BulkValuesRequest {
+  const columns = state.columns ?? {};
+  const fileValues = fileValuesFor(columns, state.fileValues);
+  return fileValues ? { columns: chosenColumns(columns), fileValues } : { columns: chosenColumns(columns) };
+}
+
+/**
+ * `POST /bulk-uploads/:id/preview` and `/send`: every choice the screen holds.
+ * An answer is sent only while its value is still among the file's values for
+ * the current columns — an answer to a value a changed column took away is
+ * kept on screen but not sent. A usage may be given for a recognised road
+ * plate (changed in the preview), never for a saved one (changed only on the
+ * saved mappings screen).
+ */
+export function choicesRequest(state: Pick<BulkFlowState, "columns" | "fileValues" | "answers" | "values">): BulkChoicesRequest {
+  const base = valuesRequest(state);
+  const values = state.values;
+  if (!values) return base;
+  const entityKeys = new Set(values.entityValues.filter((v) => v.mark === "unknown").map((v) => v.key));
+  const fuelKeys = new Set(values.fuelValues.filter((v) => v.mark === "unknown").map((v) => v.key));
+  const usageKeys = new Set(values.usageValues.filter((v) => v.mark !== "saved").map((v) => v.key));
+  const answers: BulkAnswersChoice = {
+    entities: Object.entries(state.answers.entities)
+      .filter(([key]) => entityKeys.has(key))
+      .map(([key, a]) => (a.answer === "entity" ? { key, answer: "entity" as const, entityKey: a.entityKey } : { key, answer: a.answer })),
+    fuels: Object.entries(state.answers.fuels).filter(([key]) => fuelKeys.has(key)).map(([key, answer]) => ({ key, answer })),
+    usages: Object.entries(state.answers.usages).filter(([key]) => usageKeys.has(key)).map(([key, usage]) => ({ key, usage })),
+  };
+  if (answers.entities.length + answers.fuels.length + answers.usages.length === 0) return base;
+  return { ...base, answers };
+}
+
+// ── The values step ─────────────────────────────────────────────────────────
+
+export type ValueQuestion =
+  | { kind: "entity"; key: string; value: BulkEntityValueDTO }
+  | { kind: "fuel"; key: string; value: BulkFieldValueDTO }
+  | { kind: "usage"; key: string; value: BulkUsageValueDTO };
+
+/**
+ * One question per distinct value the product could not settle, whatever
+ * the number of rows that carry it: a company or unit name, a product name,
+ * a unit number's usage. A value the API lists twice is still asked once.
+ */
+export function valueQuestions(values: BulkValuesDTO): ValueQuestion[] {
+  const out: ValueQuestion[] = [];
+  const asked = new Set<string>();
+  const ask = (q: ValueQuestion) => {
+    const id = `${q.kind}:${q.key}`;
+    if (asked.has(id)) return;
+    asked.add(id);
+    out.push(q);
+  };
+  for (const v of values.entityValues) if (v.mark === "unknown") ask({ kind: "entity", key: v.key, value: v });
+  for (const v of values.fuelValues) if (v.mark === "unknown") ask({ kind: "fuel", key: v.key, value: v });
+  for (const v of values.usageValues) if (v.mark === "unknown") ask({ kind: "usage", key: v.key, value: v });
+  return out;
+}
+
+export function isAnswered(q: ValueQuestion, answers: BulkAnswersState): boolean {
+  switch (q.kind) {
+    case "entity": {
+      const a = answers.entities[q.key];
+      return a !== undefined && (a.answer !== "entity" || Boolean(a.entityKey));
+    }
+    case "fuel":
+      return answers.fuels[q.key] !== undefined;
+    case "usage":
+      return answers.usages[q.key] !== undefined;
+  }
+}
+
+/** Whether every row needs one entity chosen for the whole file: no entity column, none chosen yet. */
+export function needsFileEntity(state: Pick<BulkFlowState, "columns" | "fileValues">): boolean {
+  return (state.columns?.entity ?? null) === null && !state.fileValues.entity?.entityKey;
+}
+
+/** Questions still open in the values step, the file's entity among them. */
+export function openQuestions(state: Pick<BulkFlowState, "columns" | "fileValues" | "answers" | "values">): number {
+  if (!state.values) return 0;
+  const open = valueQuestions(state.values).filter((q) => !isAnswered(q, state.answers)).length;
+  return open + (needsFileEntity(state) ? 1 : 0);
+}
+
+/**
+ * An entity question's options: the three most similar on top as suggestions
+ * (a display order only — nothing is chosen for the user), then every other
+ * entity the uploader may write, by name.
+ */
+export function entityOptionsFor(
+  value: Pick<BulkEntityValueDTO, "suggestions">,
+  entities: readonly BulkEntityOptionDTO[],
+): { suggested: BulkEntityOptionDTO[]; others: BulkEntityOptionDTO[] } {
+  const byKey = new Map(entities.map((e) => [e.key, e]));
+  const suggested = value.suggestions.map((k) => byKey.get(k)).filter((e): e is BulkEntityOptionDTO => e !== undefined);
+  const taken = new Set(suggested.map((e) => e.key));
+  const others = entities.filter((e) => !taken.has(e.key)).sort((a, b) => entityLabel(a).localeCompare(entityLabel(b)));
+  return { suggested, others };
+}
+
+/** An entity's label: a location with its company. */
+export function entityLabel(e: Pick<BulkEntityOptionDTO, "name" | "companyName" | "locationId">): string {
+  return e.locationId ? `${e.companyName} / ${e.name}` : e.name;
+}
+
+/** The select value of an entity answer (`entity:<key>`, `out_of_scope`, `skip`), "" when none. */
+export function entityAnswerValue(answer: Omit<BulkEntityAnswer, "key"> | undefined): string {
+  if (!answer) return "";
+  return answer.answer === "entity" ? `entity:${answer.entityKey ?? ""}` : answer.answer;
+}
+
+export function entityAnswerOf(value: string): Omit<BulkEntityAnswer, "key"> | null {
+  if (value.startsWith("entity:")) {
+    const entityKey = value.slice("entity:".length);
+    return entityKey ? { answer: "entity", entityKey } : null;
+  }
+  if (value === BULK_OUT_OF_SCOPE) return { answer: BULK_OUT_OF_SCOPE };
+  if (value === BULK_SKIP_ANSWER) return { answer: BULK_SKIP_ANSWER };
+  return null;
+}
+
+// ── The preview ─────────────────────────────────────────────────────────────
+
+/** Whether the preview may be sent: nothing left to answer and something to send. Overlap notes never block. */
+export function canSendPreview(preview: Pick<BulkPreviewDTO, "unanswered" | "rowsToSend">): boolean {
+  const open = preview.unanswered.entities + preview.unanswered.fuels + preview.unanswered.usages;
+  return open === 0 && preview.rowsToSend > 0;
+}
+
+export type UploadedBeforeKey = "preview.uploadedBefore";
+
+/**
+ * The same file sent before (owner decision 2026-12-01, option C): a note,
+ * never a refusal — only rows not stored now are sent. A send that would add
+ * no row is refused by the API (`bulk_file_uploaded_before`), shown as its
+ * error toast.
+ */
+export function uploadedBeforeNote(preview: Pick<BulkPreviewDTO, "uploadedBefore">, { t }: ViewCopy<UploadedBeforeKey>): string | null {
+  return preview.uploadedBefore ? t("preview.uploadedBefore") : null;
+}
+
+export type OverlapKey = "overlap.note";
+
+/**
+ * The yearly-beside-monthly notes (owner decision 2026-12-01): one line per
+ * company, fuel and year, never a refusal. Several usages of one fuel read
+ * as one line.
+ */
+export function overlapNotes(
+  overlaps: readonly BulkPeriodOverlapDTO[],
+  names: { company: (subsidiaryId: string) => string; fuel: (fuel: string) => string },
+  { t }: ViewCopy<OverlapKey>,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const o of overlaps) {
+    const id = `${o.subsidiaryId}|${o.fuel}|${o.year}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(t("overlap.note", { company: names.company(o.subsidiaryId), fuel: names.fuel(o.fuel), year: String(o.year) }));
+  }
+  return out;
+}
+
+/** An entity's key, as a package and the preview's plan name it: the location's id, else the company's. */
+export function packageKey(entity: { subsidiaryId: string; locationId: string | null }): string {
+  return entity.locationId ?? entity.subsidiaryId;
+}
+
+/**
+ * A decimal text as the screens print it, never through a float: the integer
+ * part grouped as the locale groups it, every decimal the text holds after
+ * the locale's separator. Anything that is not a plain decimal is shown as sent.
+ */
+export function formatDecimalText(text: string, locale: Locale): string {
+  const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(text.trim());
+  if (!m) return text;
+  const whole = formatNumber(BigInt(m[2]!), locale);
+  const fraction = (m[3] ?? "").replace(/0+$/, "");
+  return `${m[1]}${whole}${fraction ? `${NUMBER_SEPARATORS[locale].decimal}${fraction}` : ""}`;
+}
+
+// ── Evidence held for the packages ──────────────────────────────────────────
+
+/** Files chosen in the preview, held in the browser until the packages exist. */
+export interface HeldPackageEvidence<F> {
+  /** Entity key (`packageKey`) → files for that package. */
+  byPackage: Record<string, F[]>;
+  /** "Tüm paketlere ekle": files for every package of the upload. */
+  all: F[];
+}
+
+export function emptyHeldEvidence<F>(): HeldPackageEvidence<F> {
+  return { byPackage: {}, all: [] };
+}
+
+/** Whether a package will take evidence on send: a file of its own, or one for every package. */
+export function holdsEvidence<F>(held: HeldPackageEvidence<F>, key: string): boolean {
+  return held.all.length > 0 || (held.byPackage[key]?.length ?? 0) > 0;
+}
+
+// ── Sending ─────────────────────────────────────────────────────────────────
+
+/** A package's state after a send or a resume. */
+export type PackageOutcome =
+  | { kind: "submitted" }
+  /** Not sent: no evidence ("Bu paket için kanıt ekleyin."). */
+  | { kind: "needs_evidence" }
+  /** The submit was refused for another reason (its code), or an evidence file failed. */
+  | { kind: "failed"; code: string }
+  /** Already past draft (submitted before, under review, decided). */
+  | { kind: "not_open"; status: FuelBatchStatus };
+
+export interface PackageResult extends BulkUploadPackageDTO {
+  outcome: PackageOutcome;
+  /** Files that could not be attached, each with the refusal's code. */
+  evidenceFailures: { fileName: string; code: string }[];
+}
+
+export interface BulkSendOutcome {
+  uploadId: string;
+  /** The formation as last read; null when it could not be read (the connection dropped). */
+  formation: BulkPackagesResultDTO | null;
+  /** The error that stopped formation, when it did. */
+  formationError: unknown;
+  packages: PackageResult[];
+  /** Rows waiting for a package, or a package not submitted: resumed from "Son yüklemeler". */
+  unfinished: boolean;
+}
+
+export interface BulkSendDeps<F extends { name: string }> {
+  send(uploadId: string, body: BulkChoicesRequest): Promise<BulkSendResultDTO>;
+  formPackages(uploadId: string): Promise<BulkPackagesResultDTO>;
+  uploadToPackage(batchId: string, file: F): Promise<unknown>;
+  uploadToPackages(batchIds: string[], file: F): Promise<FuelPackagesEvidenceUploadDTO>;
+  submitPackages(batchIds: string[]): Promise<BulkSubmitFuelBatchesResultDTO>;
+}
+
+/** How many formation steps one send or resume takes before it leaves the rest to "Son yüklemeler". */
+export const MAX_FORMATION_STEPS = 50;
+
+/**
+ * Forms the upload's packages until no row waits or a step forms nothing
+ * (an entity the record path keeps refusing): `first` is the send's own
+ * formation, or null when it stopped and must be resumed. Idempotent on the
+ * server, so calling again stores nothing twice.
+ */
+export async function formUntilSettled(
+  formPackages: (uploadId: string) => Promise<BulkPackagesResultDTO>,
+  uploadId: string,
+  first: BulkPackagesResultDTO | null,
+): Promise<BulkPackagesResultDTO> {
+  let result = first ?? (await formPackages(uploadId));
+  for (let step = 1; step < MAX_FORMATION_STEPS && result.stagedRows > 0 && result.formed > 0; step += 1) {
+    result = await formPackages(uploadId);
+  }
+  return result;
+}
+
+const OPEN_PACKAGE: readonly FuelBatchStatus[] = ["draft", "rejected"];
+
+/**
+ * Package ids in groups of at most FUEL_BULK_SUBMIT_MAX, in order: the most
+ * `POST /evidence` (`fuelBatchIds`) and `POST /fuel-batches/bulk-submit` take
+ * a call (owner review P2: an upload of 201 packages was refused whole).
+ */
+export function inGroups(ids: readonly string[], size: number = FUEL_BULK_SUBMIT_MAX): string[][] {
+  const groups: string[][] = [];
+  for (let i = 0; i < ids.length; i += size) groups.push(ids.slice(i, i + size));
+  return groups;
+}
+
+function codeOf(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : "internal_error";
+}
+
+/**
+ * The packages' last step: the held evidence uploaded to each open package
+ * (the files for every package once, to all of them; each package's own to
+ * it), then every open package that has evidence submitted — both calls in
+ * groups of FUEL_BULK_SUBMIT_MAX (`inGroups`), their answers merged. A package with
+ * none is not submitted and says so. On a resume (`submitUnheld`) a package
+ * may hold evidence attached before, so it is submitted and the server's
+ * `evidence_required` read as the same message.
+ */
+export async function finishPackages<F extends { name: string }>(
+  deps: Pick<BulkSendDeps<F>, "uploadToPackage" | "uploadToPackages" | "submitPackages">,
+  formation: BulkPackagesResultDTO,
+  held: HeldPackageEvidence<F>,
+  options: { submitUnheld: boolean },
+): Promise<PackageResult[]> {
+  const results = new Map<string, PackageResult>();
+  for (const p of formation.packages) {
+    results.set(p.fuelBatchId, {
+      ...p,
+      outcome: OPEN_PACKAGE.includes(p.status) ? { kind: "needs_evidence" } : { kind: "not_open", status: p.status },
+      evidenceFailures: [],
+    });
+  }
+  const open = formation.packages.filter((p) => OPEN_PACKAGE.includes(p.status));
+  const attached = new Set<string>();
+
+  for (const file of held.all) {
+    // One call carries at most FUEL_BULK_SUBMIT_MAX packages: a larger upload goes in groups.
+    for (const group of inGroups(open.map((p) => p.fuelBatchId))) {
+      try {
+        const answer = await deps.uploadToPackages(group, file);
+        for (const a of answer.attached) attached.add(a.fuelBatchId);
+        for (const f of answer.failed) results.get(f.fuelBatchId)?.evidenceFailures.push({ fileName: file.name, code: f.code });
+      } catch (error) {
+        for (const id of group) results.get(id)!.evidenceFailures.push({ fileName: file.name, code: codeOf(error) });
+      }
+    }
+  }
+  for (const p of open) {
+    for (const file of held.byPackage[packageKey(p)] ?? []) {
+      try {
+        await deps.uploadToPackage(p.fuelBatchId, file);
+        attached.add(p.fuelBatchId);
+      } catch (error) {
+        results.get(p.fuelBatchId)!.evidenceFailures.push({ fileName: file.name, code: codeOf(error) });
+      }
+    }
+  }
+
+  const toSubmit = open.filter((p) => attached.has(p.fuelBatchId) || options.submitUnheld).map((p) => p.fuelBatchId);
+  for (const group of inGroups(toSubmit)) {
+    try {
+      const answer = await deps.submitPackages(group);
+      for (const id of answer.submitted) {
+        const r = results.get(id);
+        if (r) {
+          r.outcome = { kind: "submitted" };
+          r.status = "submitted";
+        }
+      }
+      for (const f of answer.failed) {
+        const r = results.get(f.batchId);
+        if (r) r.outcome = f.code === "evidence_required" ? { kind: "needs_evidence" } : { kind: "failed", code: f.code };
+      }
+    } catch (error) {
+      for (const id of group) results.get(id)!.outcome = { kind: "failed", code: codeOf(error) };
+    }
+  }
+  // An evidence file that failed on a package nothing else reached: the package waits for evidence.
+  for (const r of results.values()) {
+    if (r.outcome.kind === "needs_evidence" && r.evidenceFailures.length > 0) r.outcome = { kind: "failed", code: r.evidenceFailures[0]!.code };
+  }
+  return formation.packages.map((p) => results.get(p.fuelBatchId)!);
+}
+
+function unfinishedAfter(formation: BulkPackagesResultDTO, packages: readonly PackageResult[]): boolean {
+  return formation.stagedRows > 0 || packages.some((p) => p.outcome.kind !== "submitted" && p.outcome.kind !== "not_open");
+}
+
+/**
+ * The send (spec "Nothing enters the inventory before sending and approval",
+ * "An interrupted send is resumed"): the rows applied, the packages formed —
+ * resumed when the send's own formation stopped (`formation: null`) — then
+ * evidence and submission per package. A formation that cannot be read
+ * leaves the upload unfinished; its uploader resumes it from "Son yüklemeler".
+ * The send's own refusal (a value unanswered, the file sent before) is thrown.
+ */
+export async function sendBulkUpload<F extends { name: string }>(
+  deps: BulkSendDeps<F>,
+  uploadId: string,
+  body: BulkChoicesRequest,
+  held: HeldPackageEvidence<F>,
+): Promise<BulkSendOutcome> {
+  const sent = await deps.send(uploadId, body);
+  return continueBulkUpload(deps, uploadId, held, { first: sent.formation, submitUnheld: false });
+}
+
+/**
+ * Resuming an unfinished upload, or the send's own second half: forms what
+ * remains, attaches the held evidence and submits each package that has it.
+ */
+export async function continueBulkUpload<F extends { name: string }>(
+  deps: Pick<BulkSendDeps<F>, "formPackages" | "uploadToPackage" | "uploadToPackages" | "submitPackages">,
+  uploadId: string,
+  held: HeldPackageEvidence<F>,
+  options: { first?: BulkPackagesResultDTO | null; submitUnheld: boolean },
+): Promise<BulkSendOutcome> {
+  let formation: BulkPackagesResultDTO;
+  try {
+    formation = await formUntilSettled(deps.formPackages, uploadId, options.first ?? null);
+  } catch (formationError) {
+    return { uploadId, formation: null, formationError, packages: [], unfinished: true };
+  }
+  const packages = await finishPackages(deps, formation, held, { submitUnheld: options.submitUnheld });
+  return { uploadId, formation, formationError: null, packages, unfinished: unfinishedAfter(formation, packages) };
+}
+
+/**
+ * A formation read again (a resume, or after an entity's rows were released),
+ * with the outcomes the screen already knows kept: a package past draft is
+ * shown by its status (or as submitted, when this screen submitted it); an
+ * open one keeps its known wait (no evidence, a refusal), else waits for evidence.
+ */
+export function mergeFormation(previous: readonly PackageResult[], formation: BulkPackagesResultDTO): PackageResult[] {
+  const before = new Map(previous.map((p) => [p.fuelBatchId, p]));
+  return formation.packages.map((p) => {
+    const known = before.get(p.fuelBatchId);
+    const evidenceFailures = known?.evidenceFailures ?? [];
+    if (!OPEN_PACKAGE.includes(p.status)) {
+      const outcome: PackageOutcome = known?.outcome.kind === "submitted" ? known.outcome : { kind: "not_open", status: p.status };
+      return { ...p, outcome, evidenceFailures };
+    }
+    const waits = known && (known.outcome.kind === "needs_evidence" || known.outcome.kind === "failed");
+    return { ...p, outcome: waits ? known.outcome : { kind: "needs_evidence" }, evidenceFailures };
+  });
+}
+
+// ── "Son yüklemeler" ────────────────────────────────────────────────────────
+
+export type RecentUploadAction = "continue" | "discard" | "resume" | "download";
+
+/**
+ * What a recent upload offers its reader: its uploader continues or discards
+ * a draft and resumes an unfinished send; anyone who reads it downloads the
+ * original of a sent one.
+ */
+export function recentUploadActions(upload: Pick<BulkRecentUploadDTO, "status" | "mine">): RecentUploadAction[] {
+  switch (upload.status) {
+    case "draft":
+      return upload.mine ? ["continue", "discard"] : [];
+    case "unfinished":
+      return upload.mine ? ["resume", "download"] : ["download"];
+    case "completed":
+      return ["download"];
+  }
+}
+
+/** A recent upload's packages, counted by status, in the lifecycle's order. */
+export function packageStatusCounts(upload: Pick<BulkRecentUploadDTO, "packages">): { status: FuelBatchStatus; count: number }[] {
+  const order: FuelBatchStatus[] = ["draft", "rejected", "submitted", "under_review", "approved", "withdrawn"];
+  const counts = new Map<FuelBatchStatus, number>();
+  for (const p of upload.packages) counts.set(p.status, (counts.get(p.status) ?? 0) + 1);
+  return order.filter((s) => counts.has(s)).map((status) => ({ status, count: counts.get(status)! }));
+}
+
+/**
+ * "Son yüklemeler" in the order shown (owner review P2): the API answers the
+ * latest uploads and, beyond them, the caller's own draft and unfinished
+ * ones, so the list has no fixed length. The caller's open work (what it may
+ * continue or resume) comes first, then everything else; each part keeps the
+ * API's order (newest first), and an upload the answer repeats is shown once.
+ */
+export function recentUploadsInOrder<U extends Pick<BulkRecentUploadDTO, "id" | "status" | "mine">>(uploads: readonly U[]): U[] {
+  const once = [...new Map(uploads.map((u) => [u.id, u] as const)).values()];
+  const open = (u: U) => u.mine && (u.status === "draft" || u.status === "unfinished");
+  return [...once.filter(open), ...once.filter((u) => !open(u))];
+}
+
+/**
+ * "Load more open uploads": a further page of the caller's own open uploads
+ * (`GET /bulk-uploads?open=true`, older than those shown) joined to the list,
+ * each upload once (a page boundary may repeat one; the page's copy is the
+ * fresher), the caller's open work still first (`recentUploadsInOrder`).
+ */
+export function withOpenUploadsPage<U extends Pick<BulkRecentUploadDTO, "id" | "status" | "mine">>(
+  shown: readonly U[],
+  page: readonly U[],
+): U[] {
+  return recentUploadsInOrder([...shown, ...page]);
+}
+
+/**
+ * "Son yüklemeler" as the screen holds it (owner review 3, P2): the uploads
+ * shown (null until the first answer), where the caller's open uploads
+ * continue, and the list's version. Every request records the version it
+ * started under; an answer for an older version changes nothing. A refresh
+ * (the first page again: on load, after a discard, after a stale cursor)
+ * moves the version when it starts and again when its answer lands, so
+ * neither a "Load more open uploads" page asked before the refresh nor one
+ * asked with the old list's cursor while it ran is appended to the new list
+ * or moves its cursor.
+ */
+export interface RecentUploadsList<U> {
+  version: number;
+  uploads: U[] | null;
+  openCursor: string | null;
+}
+
+export const INITIAL_RECENT_UPLOADS: RecentUploadsList<never> = { version: 0, uploads: null, openCursor: null };
+
+/** Whether an answer for a request started under `startedUnder` still belongs to the list. */
+export function isCurrentRecentUploads(list: Pick<RecentUploadsList<unknown>, "version">, startedUnder: number): boolean {
+  return list.version === startedUnder;
+}
+
+/** A refresh starts: what is shown stays until its answer, but no earlier request may land. */
+export function recentUploadsRefreshStarted<U>(list: RecentUploadsList<U>): RecentUploadsList<U> {
+  return { ...list, version: list.version + 1 };
+}
+
+/** The first page's answer: the list starts again from it, unless a newer request has started since. */
+export function withRecentUploadsAnswer<U extends Pick<BulkRecentUploadDTO, "id" | "status" | "mine">>(
+  list: RecentUploadsList<U>,
+  startedUnder: number,
+  answer: { items: readonly U[]; openNextCursor: string | null },
+): RecentUploadsList<U> {
+  if (!isCurrentRecentUploads(list, startedUnder)) return list;
+  return { version: list.version + 1, uploads: recentUploadsInOrder(answer.items), openCursor: answer.openNextCursor };
+}
+
+/** A refresh that failed: an empty list rather than the skeleton forever, if nothing was shown. */
+export function withRecentUploadsFailure<U>(list: RecentUploadsList<U>, startedUnder: number): RecentUploadsList<U> {
+  if (!isCurrentRecentUploads(list, startedUnder)) return list;
+  return { ...list, uploads: list.uploads ?? [] };
+}
+
+/** A "Load more open uploads" page: joined and the cursor moved, only for the list it was asked for. */
+export function withOpenUploadsAnswer<U extends Pick<BulkRecentUploadDTO, "id" | "status" | "mine">>(
+  list: RecentUploadsList<U>,
+  startedUnder: number,
+  page: { items: readonly U[]; nextCursor: string | null },
+): RecentUploadsList<U> {
+  if (!isCurrentRecentUploads(list, startedUnder)) return list;
+  return { ...list, uploads: withOpenUploadsPage(list.uploads ?? [], page.items), openCursor: page.nextCursor };
+}

@@ -89,7 +89,7 @@ async function promote(user: RequestUser, role: UserRole): Promise<RequestUser> 
   const granted = role === UserRole.super_admin || role === UserRole.standard_user;
   if (granted) {
     await owner.userSubsidiaryAccess.create({
-      data: { userId: user.id, subsidiaryId: tenant.subsidiaryId, organisationId: tenant.organisationId },
+      data: { userId: user.id, subsidiaryId: tenant.subsidiaryId, organisationId: tenant.organisationId, role },
     });
   }
   return {

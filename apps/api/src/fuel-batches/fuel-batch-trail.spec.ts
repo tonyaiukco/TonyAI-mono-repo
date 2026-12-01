@@ -30,6 +30,18 @@ function row(action: string, diff: unknown, over: Partial<TrailAuditRow> = {}): 
 const transition = (from: string, to: string) => ({ transition: { from, to }, records: 3 });
 
 describe('buildFuelBatchTrail — a fuel batch\'s audit rows as one history (INC-2.6 §1.2)', () => {
+  it('names a bulk upload\'s package formation "created", with its rows and quantity and no plate (phase3 D9, D11)', () => {
+    const events = buildFuelBatchTrail(
+      [row('create', { fuelPackage: { importId: 'imp-1', subsidiaryId: 'sub-1', locationId: null, rows: 4, quantity: '180.50', records: 2 } })],
+      lookups,
+    );
+    expect(events.map((e) => e.kind)).toEqual(['created']);
+    expect(events[0].changes).toEqual([
+      { field: 'rows', before: null, after: 4 },
+      { field: 'litres', before: null, after: '180.50' },
+    ]);
+  });
+
   it('tells a batch\'s whole story in order: formed, rows joined, declarations, files, submits, review, return, approval', () => {
     const decider = { userId: 'u-sa', role: 'super_admin' };
     const events = buildFuelBatchTrail(

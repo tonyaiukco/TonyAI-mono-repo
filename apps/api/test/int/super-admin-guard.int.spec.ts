@@ -23,24 +23,46 @@ const profile = (organisationId: string, role: UserRole) => ({
   organisationId,
 });
 
-describe('profiles_super_admin_needs_masterkey', () => {
-  it('refuses a super_admin in an organisation with no masterkey — the deploy window\'s registration', async () => {
+describe('a super_admin row needs a masterkey (TA030, moved from profiles by phase3 design D1)', () => {
+  const company = (tx: Parameters<Parameters<typeof withRollback>[1]>[0], organisationId: string) =>
+    tx.subsidiary.create({ data: { organisationId, legalName: `Int guard co ${randomUUID().slice(0, 6)}`, geographyCode: 'UK' } });
+
+  it('refuses a super_admin company row in an organisation with no masterkey', async () => {
     await expect(
       withRollback(owner, async (tx) => {
         const org = await organisation(tx);
-        await tx.profile.create({ data: profile(org.id, UserRole.super_admin) });
+        const sub = await company(tx, org.id);
+        const user = await tx.profile.create({ data: profile(org.id, UserRole.super_admin) });
+        await tx.userSubsidiaryAccess.create({ data: { userId: user.id, subsidiaryId: sub.id, organisationId: org.id, role: UserRole.super_admin } });
       }),
     ).rejects.toThrow(/A super_admin needs a masterkey in its organisation/);
   });
 
-  it('refuses a role change to super_admin in an organisation with no masterkey', async () => {
+  it('refuses changing a standard user row to super_admin in an organisation with no masterkey', async () => {
     await expect(
       withRollback(owner, async (tx) => {
         const org = await organisation(tx);
-        const auditor = await tx.profile.create({ data: profile(org.id, UserRole.auditor) });
-        await tx.profile.update({ where: { id: auditor.id }, data: { role: UserRole.super_admin } });
+        const sub = await company(tx, org.id);
+        const user = await tx.profile.create({ data: profile(org.id, UserRole.standard_user) });
+        await tx.userSubsidiaryAccess.create({ data: { userId: user.id, subsidiaryId: sub.id, organisationId: org.id, role: UserRole.standard_user } });
+        await tx.userSubsidiaryAccess.update({
+          where: { userId_subsidiaryId_kind: { userId: user.id, subsidiaryId: sub.id, kind: 'assigned' } },
+          data: { role: UserRole.super_admin },
+        });
       }),
     ).rejects.toThrow(/A super_admin needs a masterkey in its organisation/);
+  });
+
+  it('accepts the row once the organisation has a masterkey', async () => {
+    const rows = await withRollback(owner, async (tx) => {
+      const org = await organisation(tx);
+      const sub = await company(tx, org.id);
+      await tx.profile.create({ data: profile(org.id, UserRole.masterkey) });
+      const user = await tx.profile.create({ data: profile(org.id, UserRole.super_admin) });
+      await tx.userSubsidiaryAccess.create({ data: { userId: user.id, subsidiaryId: sub.id, organisationId: org.id, role: UserRole.super_admin } });
+      return tx.userSubsidiaryAccess.count({ where: { subsidiaryId: sub.id } });
+    });
+    expect(rows).toBe(1);
   });
 
   it('accepts a super_admin once the organisation has a masterkey, and a masterkey may not count itself', async () => {

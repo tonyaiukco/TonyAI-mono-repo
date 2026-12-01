@@ -1,10 +1,10 @@
 import { endingSessionHere } from "./session-watch";
-import { useAuthStore, useReportingContextStore } from "./store";
+import { forgetSignedInUser } from "./store";
 import { getSupabaseBrowserClient } from "./supabase";
 
 /**
- * Signs this browser out and forgets who was signed in: the signed-in user and
- * their remembered reporting context (pre-pilot defects). Answers whether the
+ * Signs this browser out and forgets who was signed in: the signed-in user,
+ * their remembered reporting context (pre-pilot defects) and selected company. Answers whether the
  * browser is signed out, judged by the session it still holds, not by the
  * sign-out's answer: Supabase Auth answers an upstream failure with an error
  * and keeps the session (Codex review of #350). Then the user is still signed
@@ -22,8 +22,7 @@ export async function signOutHere(): Promise<boolean> {
     () => false,
   );
   if (signedOut) {
-    useAuthStore.getState().clear();
-    useReportingContextStore.getState().clear();
+    forgetSignedInUser();
   } else {
     endingSessionHere(false);
   }

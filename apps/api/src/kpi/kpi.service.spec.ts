@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   createPrismaMock,
   makeSubsidiary,
+  makeAuditor,
   makeMasterkey,
   makeStandardUser,
   makeSuperAdmin,
@@ -109,5 +110,34 @@ describe('KpiService.summary', () => {
 
     expect(prisma.subsidiary.findMany.mock.calls[0][0].where).toEqual({ id: { in: ['sub-2'] }, ...{ nodeType: { not: 'sector_group' }, control: 'controlled' } });
     expect(prisma.location.count.mock.calls[0][0].where).toEqual({ subsidiaryId: { in: ['sub-2'] }, subsidiary: { nodeType: { not: 'sector_group' }, control: 'controlled' } });
+  });
+
+  describe('the selected company (phase3 design D3)', () => {
+    const ORG_WIDE = ['root', 'sub-a', 'sub-b'];
+    const readIds = () => [
+      prisma.subsidiary.findMany.mock.calls[0][0].where.id,
+      prisma.location.count.mock.calls[0][0].where.subsidiaryId,
+    ];
+
+    beforeEach(() => prisma.subsidiary.findMany.mockResolvedValue([]));
+
+    it('a masterkey or an auditor with B selected reads B only', async () => {
+      await service.summary(makeMasterkey({ accessibleSubsidiaryIds: ORG_WIDE, viewSubsidiaryId: 'sub-b' }));
+      expect(readIds()).toEqual([{ in: ['sub-b'] }, { in: ['sub-b'] }]);
+      prisma.subsidiary.findMany.mockClear();
+      prisma.location.count.mockClear();
+      await service.summary(makeAuditor({ accessibleSubsidiaryIds: ORG_WIDE, viewSubsidiaryId: 'sub-b' }));
+      expect(readIds()).toEqual([{ in: ['sub-b'] }, { in: ['sub-b'] }]);
+    });
+
+    it('with no selection (the root company) reads the whole organisation', async () => {
+      await service.summary(makeMasterkey({ accessibleSubsidiaryIds: ORG_WIDE, viewSubsidiaryId: null }));
+      expect(readIds()).toEqual([{ in: ORG_WIDE }, { in: ORG_WIDE }]);
+    });
+
+    it('a company role (no view) reads its granted companies, unchanged', async () => {
+      await service.summary(makeSuperAdmin({ accessibleSubsidiaryIds: ['sub-a', 'sub-b'] }));
+      expect(readIds()).toEqual([{ in: ['sub-a', 'sub-b'] }, { in: ['sub-a', 'sub-b'] }]);
+    });
   });
 });

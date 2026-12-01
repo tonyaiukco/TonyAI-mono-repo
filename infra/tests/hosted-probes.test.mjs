@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { bootstrap, validateTarget } from '../scripts/hosted-lifecycle-bootstrap.mjs';
 import { execute, validateOwnerUrl } from '../scripts/hosted-smoke-fixture.mjs';
-import { probe, plan, BUCKETS, absent, validateSigned, guardedFetch } from '../scripts/hosted-storage-probe.mjs';
+import { probe, plan, BUCKETS, absent, validateSigned, guardedFetch, MAX_RESPONSE_BYTES } from '../scripts/hosted-storage-probe.mjs';
 
 const project = 'abcdefghijklmnopqrst';
 const url = `postgresql://postgres.${project}:SYNTHETIC@aws-0-eu-north-1.pooler.supabase.com:5432/postgres?sslmode=require&sslaccept=strict&sslcert=/app/infra/certs/prod-ca-2021.crt`;
@@ -109,6 +109,13 @@ test('Storage probe executes all 16 unique boundaries with four signed expiry co
   // The logo bucket is probed as the others are (Phase 3, item 08): private, its limit and types.
   assert.deepEqual(BUCKETS['company-logos'], { limit: 1024 * 1024, mimes: ['image/png', 'image/jpeg'] });
   assert.equal(seen.deleted.filter(([bucket]) => bucket === 'company-logos').length, 4);
+  // Phase 3 (D9): a bulk upload's original, up to 32 MiB, .xlsx, .xls or .csv — as supabase/config.toml.
+  assert.deepEqual(BUCKETS['import-sources'], { limit: 32 * 1024 * 1024,
+    mimes: ['text/csv', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-excel'] });
+  const atLimit = seen.records[0].entries.find((e) => e.bucket === 'import-sources' && e.kind === 'limit');
+  assert.equal(atLimit.size, 32 * 1024 * 1024);
+  // The at-limit download of the largest bucket must fit the guarded response cap.
+  assert.ok(MAX_RESPONSE_BYTES > Math.max(...Object.values(BUCKETS).map((b) => b.limit)));
 });
 for (const defect of ['public-bucket', 'lost-ack', 'wrong-refusal', 'unexpected-negative-commit', 'cleanup-left-object', 'foreign-signed', 'public-bytes', 'wrong-404', 'interrupted-wait']) {
   test(`Storage probe fails closed for ${defect} and cleans only attempted exact paths`, async () => {

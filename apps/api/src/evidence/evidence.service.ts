@@ -9,7 +9,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { errorBody, QueryTooBroadError, ResourceNotFoundError } from '../common/api-error';
+import { errorBody, errorCodeOf, QueryTooBroadError, ResourceNotFoundError } from '../common/api-error';
 import { readRuntimeConfig } from '../common/runtime-config';
 import { randomUUID } from 'node:crypto';
 import { ActivityRecordStatus, Prisma, type ActivityRecord } from '@tonyai/db';
@@ -22,6 +22,7 @@ import {
   type EvidenceSourceDTO,
   type EvidenceSplitDTO,
   type FuelBatchEvidenceUploadDTO,
+  type FuelPackagesEvidenceUploadDTO,
   FUEL_BATCH_OPEN_STATUSES,
   type EvidenceLinkRefusal,
   type EvidenceLinkRefusedDTO,
@@ -40,6 +41,7 @@ import { AuditService } from '../audit/audit.service';
 import { PeriodLockedError, RecordChangedError, RecordInBatchError } from '../activity-records/errors';
 import { lockAuthorAccess } from '../central-reporting/record-entities';
 import { fuelBatchScopeWhere } from '../fuel-batches/fuel-batch-scope';
+import { isProviderBatch } from '../fuel-batches/provider-batch';
 import {
   LIFECYCLE_TX,
   asLostRace,
@@ -462,7 +464,8 @@ export class EvidenceService {
     const checked = checkEvidenceFile(file);
     // inc29 (D4, D5): read before anything is stored, with no lock or
     // transaction open; whatever the reader answers, the upload goes on.
-    const plan = this.uploadReading
+    // An upload's package has no invoice to split a file by: stored whole.
+    const plan = this.uploadReading && isProviderBatch(batch)
       ? await this.uploadReading.plan(batch, checked.mimeType, file.buffer, checked.sha256)
       : ({ kind: 'whole', reading: null } as const);
     if (plan.kind === 'whole') {
@@ -516,6 +519,46 @@ export class EvidenceService {
       if (!attached) split.notAttached.push({ invoiceNo: part.invoiceNo, reason: failed ? 'attachment_failed' : 'no_eligible_batch' });
     }
     return { ...primary, split };
+  }
+
+  /**
+   * `POST /evidence` with `fuelBatchIds` — "Tüm paketlere ekle" (phase3 D9;
+   * bulk-upload spec "One document can be added to several packages"). An
+   * evidence row belongs to one company, so the file is stored once per
+   * package, under the package's company, through the one-batch path
+   * (`storeFile`, as the split invoice's parts are): each package's approver
+   * opens it from that package and is shown nothing of the others.
+   *
+   * Every package is checked first — readable, open, the caller's, holding
+   * live records — and one that is not refuses the whole request, storing
+   * nothing. A copy that fails afterwards (its package changed meanwhile) is
+   * named in `failed`, the others stay; repeating the request for a PDF
+   * already stored whole on a package stores no second copy there.
+   */
+  async uploadForFuelBatches(user: RequestUser, fuelBatchIds: string[], file: Express.Multer.File): Promise<FuelPackagesEvidenceUploadDTO> {
+    this.assertRole(user);
+    const ids = [...new Set(fuelBatchIds.map((id) => canonicalUuid(id) ?? id))].sort();
+    const batches = await this.prisma.fuelBatch.findMany({ where: { AND: [{ id: { in: ids } }, fuelBatchScopeWhere(user)] }, orderBy: { id: 'asc' } });
+    if (batches.length !== ids.length) throw new ResourceNotFoundError('fuel_batch_not_found');
+    const records = new Map<string, ActivityRecord[]>();
+    for (const batch of batches) {
+      assertOpenBatchAuthor(user, batch);
+      const live = await this.liveBatchRecords(batch.id);
+      if (live.length === 0) throw new ResourceNotFoundError('fuel_batch_not_found');
+      records.set(batch.id, live);
+    }
+    const checked = checkEvidenceFile(file);
+    const out: FuelPackagesEvidenceUploadDTO = { attached: [], failed: [] };
+    for (const batch of batches) {
+      try {
+        const { dto } = await this.storeFile(user, records.get(batch.id)!, file.buffer, checked, { fuelBatchId: batch.id });
+        out.attached.push({ fuelBatchId: batch.id, evidenceId: dto.id });
+      } catch (error) {
+        this.logger.warn(`Evidence not attached to a package: ${error instanceof Error ? error.name : 'Error'}`);
+        out.failed.push({ fuelBatchId: batch.id, code: errorCodeOf(error) ?? 'unexpected' });
+      }
+    }
+    return out;
   }
 
   private liveBatchRecords(fuelBatchId: string): Promise<ActivityRecord[]> {

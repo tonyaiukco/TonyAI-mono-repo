@@ -17,12 +17,14 @@ import {
   ACTIVITY_RECORD_STATUSES,
   CATEGORIES,
   REPORTING_PERIODS,
+  REVIEW_QUEUES,
   type ActivityRecordPageFilters,
   type ActivityRecordPageParams,
   type ActivityRecordSort,
   type ActivityRecordStatus,
   type Category,
   type ReportingPeriod,
+  type ReviewQueue,
 } from '@tonyai/shared-types';
 import { decimalInt, PageCursor, PageLimit } from '../../common/cursor-page-query.dto';
 import { IdFilter, NoControlCharacters, PeriodValueOfPeriod, YearFilter } from '../../common/page-filters';
@@ -98,6 +100,12 @@ export class ActivityRecordFiltersQueryDto implements ActivityRecordPageFilters 
   @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value))
   @IsBoolean()
   awaitingMyDecision?: boolean;
+
+  /** phase3 (design D6): `company` (default) or `masterkey` — a masterkey's
+   *  organisation-wide queue, whatever company is selected. */
+  @IsOptional()
+  @IsIn(REVIEW_QUEUES)
+  queue?: ReviewQueue;
 
   /** `false`: no fuel batch's record (the review queue's Records list); `true`: only those (inc28-fuel-bulk D10). */
   @IsOptional()

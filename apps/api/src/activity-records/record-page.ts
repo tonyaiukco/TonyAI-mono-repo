@@ -10,7 +10,7 @@ import {
 import type { RequestUser } from '../auth/auth.types';
 import { recordScopeWhere } from './record-scope';
 import type { KeysetSort } from '../common/keyset-cursor';
-import { scopedSubsidiaryIds } from '../common/page-filters';
+import { readsMasterkeyQueue, scopedSubsidiaryIds } from '../common/page-filters';
 
 /** The two orders of GET /activity-records — each ends on the id, so ties never reorder between pages. */
 export const RECORD_SORTS: Record<ActivityRecordSort, KeysetSort> = {
@@ -53,6 +53,9 @@ export interface RecordFilters {
   awaitingMyDecision?: true;
   /** inc28-fuel-bulk D10: with or without fuel batches' records. */
   inBatch?: boolean;
+  /** phase3 (design D6): a masterkey's organisation-wide queue; absent for
+   *  the company queue, the default. */
+  queue?: 'masterkey';
 }
 
 export function normaliseRecordFilters(query: ActivityRecordPageFilters): RecordFilters {
@@ -72,6 +75,7 @@ export function normaliseRecordFilters(query: ActivityRecordPageFilters): Record
     search: query.search ? query.search : undefined,
     awaitingMyDecision: query.awaitingMyDecision === true ? true : undefined,
     inBatch: typeof query.inBatch === 'boolean' ? query.inBatch : undefined,
+    queue: query.queue === 'masterkey' ? 'masterkey' : undefined,
   };
 }
 
@@ -108,7 +112,8 @@ function searchWhere(search: string): Prisma.ActivityRecordWhereInput[] {
  * empty set, answered exactly like one that holds no records.
  */
 export function recordFilterWhere(user: RequestUser, f: RecordFilters): Prisma.ActivityRecordWhereInput | null {
-  const subsidiaryIds = scopedSubsidiaryIds(user, f.subsidiaryId);
+  // The selected company's records, except in a masterkey's own queue (D6).
+  const subsidiaryIds = scopedSubsidiaryIds(user, f.subsidiaryId, { applyView: !readsMasterkeyQueue(user, f.queue) });
   if (subsidiaryIds.length === 0) return null;
   return {
     subsidiaryId: { in: subsidiaryIds },

@@ -163,6 +163,8 @@ class RunnerTests(unittest.TestCase):
             self.assertIn(flag, args)
         self.assertNotIn('--datasource', args)
         self.assertNotIn('/var/run/docker.sock', ' '.join(args))
+        # The Storage preflight's bucket contract is the probe's, mounted read-only.
+        self.assertIn('dst=/storage-contract.mjs,readonly', ' '.join(args))
 
     def test_cleanup_error_still_kills_client_and_reports_unknown_outcome(self):
         child = Mock(pid=4242, returncode=0)

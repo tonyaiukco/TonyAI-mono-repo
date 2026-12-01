@@ -156,10 +156,11 @@ export function jumpToRecords(
 }
 
 /**
- * A fuel batch's record in the entered-records table (inc28-fuel-bulk D16):
- * marked, and linked to its batch on Fuel files in place of the record's own
- * edit, delete, submit, recall and file actions. Null for any other record.
+ * A fuel package's record in the entered-records table (inc28-fuel-bulk D16;
+ * phase3 fuel-batch-review): marked, and opening its package's sheet in place
+ * of the record's own edit, delete, submit, recall and file actions. The
+ * package's id; null for any other record.
  */
-export function fuelBatchLink(row: { fuelBatchId?: string | null }): string | null {
-  return row.fuelBatchId ? `/fuel-files?batch=${encodeURIComponent(row.fuelBatchId)}` : null;
+export function fuelPackageOf(row: { fuelBatchId?: string | null }): string | null {
+  return row.fuelBatchId ? row.fuelBatchId : null;
 }

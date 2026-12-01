@@ -8,13 +8,19 @@ import { pathToFileURL } from 'node:url';
 import { setTimeout as pause } from 'node:timers/promises';
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const XLS = 'application/vnd.ms-excel';
 export const BUCKETS = Object.freeze({
   evidence: { limit: 10 * 1024 * 1024, mimes: ['application/pdf', 'image/jpeg', 'image/png', XLSX, 'text/csv'] },
-  'import-sources': { limit: 2 * 1024 * 1024, mimes: ['text/csv', XLSX] },
+  // Phase 3 (D9): a bulk upload's original (.xlsx, .xls or .csv), up to 32 MiB.
+  'import-sources': { limit: 32 * 1024 * 1024, mimes: ['text/csv', XLSX, XLS] },
   'report-artifacts': { limit: 20 * 1024 * 1024, mimes: ['application/pdf'] },
   // Phase 3, item 08: a company's logo.
   'company-logos': { limit: 1024 * 1024, mimes: ['image/png', 'image/jpeg'] },
 });
+/** The largest successful body: a download of the biggest bucket's at-limit object, plus headroom. */
+export const MAX_RESPONSE_BYTES = Math.max(...Object.values(BUCKETS).map(({ limit }) => limit)) + 1024 * 1024;
+/** Per-request deadline: a 32 MiB at-limit upload or download must fit on an ordinary operator link. */
+export const REQUEST_TIMEOUT_MS = 120000;
 /** Each bucket's probe object: its extension and an allowed type. */
 const PROBE_FILE = Object.freeze({
   evidence: { extension: 'csv', mime: 'text/csv' },
@@ -135,8 +141,8 @@ export async function probe(input, adapters) {
   };
 }
 
-export function guardedFetch(origin, entries, fetcher = fetch, timeoutMs = 30000) {
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) throw fail();
+export function guardedFetch(origin, entries, fetcher = fetch, timeoutMs = REQUEST_TIMEOUT_MS) {
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > REQUEST_TIMEOUT_MS) throw fail();
   const paths = new Set(entries.flatMap((entry) => [
     `/storage/v1/object/${entry.bucket}/${entry.path}`, `/storage/v1/object/authenticated/${entry.bucket}/${entry.path}`,
     `/storage/v1/object/sign/${entry.bucket}/${entry.path}`, `/storage/v1/object/public/${entry.bucket}/${entry.path}`,
@@ -168,7 +174,7 @@ export function guardedFetch(origin, entries, fetcher = fetch, timeoutMs = 30000
     let reader; let abortHandler;
     try {
       const result = await fetcher(value, { ...init, redirect: 'error', signal: controller.signal });
-      const maximum = result.ok ? 21 * 1024 * 1024 : 8192;
+      const maximum = result.ok ? MAX_RESPONSE_BYTES : 8192;
       const declared = result.headers.get('content-length');
       if (declared && Number(declared) > maximum) throw fail();
       reader = result.body?.getReader();

@@ -1,7 +1,5 @@
 import type { Prisma } from '@tonyai/db';
-import { can } from '@tonyai/shared-types';
 import type { RequestUser } from '../auth/auth.types';
-import { accessRowsOf, reportingEntityOf } from '../central-reporting/record-entities';
 
 /**
  * Keep on the batch the reporting company its records were written for
@@ -28,13 +26,10 @@ export async function keepReportingCompany(tx: Pick<Prisma.TransactionClient, '$
 
 /**
  * The reporting company a record the caller writes for `subsidiaryId` now
- * would carry, as the batch header keeps it (null: the company itself): a
- * standard user's by its grants (`reportingEntityOf`, as the create core);
- * any other role writes for the company itself. A batch's live records all
- * carry one — a group joins an open batch, and a declaration change rebuilds
- * one, only when this equals the batch's (sixth review of WP9 PR B).
+ * would carry, as the batch header keeps it: none (null, the company itself)
+ * for every writer since phase3 (design D7: new records name no other
+ * reporting company). A batch formed before keeps the one its records name.
  */
-export function reportingHeaderFor(user: RequestUser, subsidiaryId: string): string | null {
-  const entity = can(user.role, 'scope.categories') ? reportingEntityOf(accessRowsOf(user), subsidiaryId) : subsidiaryId;
-  return entity === subsidiaryId ? null : entity;
+export function reportingHeaderFor(_user: RequestUser, _subsidiaryId: string): string | null {
+  return null;
 }

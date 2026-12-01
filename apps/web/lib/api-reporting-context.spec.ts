@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReportingContext, ReportingExportParams } from '@tonyai/shared-types';
 import { api } from './api';
+import { useReportingContextStore } from './store';
 
 vi.mock('./supabase', () => ({
   getSupabaseBrowserClient: () => ({
-    auth: { getSession: async () => ({ data: { session: { access_token: 'fixture-token' } } }) },
+    auth: { getSession: async () => ({ data: { session: { access_token: 'fixture-token', user: { id: 'user-a' } } } }) },
   }),
 }));
 
@@ -27,7 +28,7 @@ const unsupportedNarrowings = ['locationId', 'period', 'periodValue'].flatMap((k
   ['narrow-selection', '', null, false, 0].map((value) => ({ key, value })));
 
 beforeEach(() => { vi.stubGlobal('fetch', fetchMock); });
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); useReportingContextStore.getState().clear(); });
 
 const reads = [
   { name: 'summary', call: api.reportingSummary, path: '/api/v1/emissions/context/summary', data: {} },
@@ -46,6 +47,20 @@ describe.each(reads)('annual $name client', ({ call, path, data }) => {
     });
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer fixture-token');
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the selected membership (phase3 D3) only when this session\'s user selected one', async () => {
+    respond({ context, data });
+    await call(context);
+    expect(fetchMock.mock.calls[0][1].headers['X-TonyAI-Membership']).toBeUndefined();
+    useReportingContextStore.getState().selectMembership('user-a', 'sub-a');
+    respond({ context, data });
+    await call(context);
+    expect(fetchMock.mock.calls[1][1].headers['X-TonyAI-Membership']).toBe('sub-a');
+    useReportingContextStore.getState().selectMembership('user-b', 'sub-b');
+    respond({ context, data });
+    await call(context);
+    expect(fetchMock.mock.calls[2][1].headers['X-TonyAI-Membership']).toBeUndefined();
   });
 
   it('allows empty authorized results without converting a selected entity to all', async () => {

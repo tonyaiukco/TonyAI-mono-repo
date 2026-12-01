@@ -16,9 +16,12 @@ from pooler import SafeFailure, validate_pooler, local_ca_url
 
 ROOT = Path(__file__).resolve().parents[2]
 XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+XLS = 'application/vnd.ms-excel'
 BUCKETS = {
     'evidence': (10 * 1024 * 1024, ['application/pdf', 'image/jpeg', 'image/png', XLSX, 'text/csv']),
-    'import-sources': (2 * 1024 * 1024, ['text/csv', XLSX]),
+    # Phase 3 (D9): a bulk upload keeps its original .xlsx, .xls or .csv, up to 32 MiB;
+    # the same as supabase/config.toml and the seed.
+    'import-sources': (32 * 1024 * 1024, ['text/csv', XLSX, XLS]),
     'report-artifacts': (20 * 1024 * 1024, ['application/pdf']),
     # Phase 3 (Bug Report v5 item 08): company logos, PNG or JPEG.
     'company-logos': (1024 * 1024, ['image/png', 'image/jpeg']),

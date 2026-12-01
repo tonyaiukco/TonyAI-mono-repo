@@ -2,57 +2,17 @@ import { ConflictException, type HttpException } from '@nestjs/common';
 import { Prisma } from '@tonyai/db';
 import {
   SINGLE_ENTRY_SIDES,
-  type ApiErrorBody,
   type Category,
-  type SingleEntryConflictDTO,
   type SingleEntrySide,
 } from '@tonyai/shared-types';
-import { errorBody } from '../common/api-error';
+import { AccessRoleMismatchError } from '../auth/access-errors';
+import { ResourceNotFoundError, errorBody } from '../common/api-error';
 
 /**
  * Central reporting's refusals (inc26-central-reporter-onboarding, design
  * "Error codes"). One factory per code, so the services, the database-refusal
  * mapping and the registry spec (`api-error.spec.ts`) build the same body.
  */
-
-/** B2: a grant holder keeps exactly one main company outside the grant. */
-export class CentralReporterNeedsMainEntityError extends ConflictException {
-  constructor() {
-    super(
-      errorBody(
-        'central_reporter_needs_main_entity',
-        'A central reporter keeps exactly one main company outside the grant; this change would leave none, or several. Nothing was changed.',
-      ),
-    );
-  }
-}
-
-const SIDE_WORDS: Readonly<Record<SingleEntrySide, string>> = {
-  company_users: "the company's own standard users",
-  central_reporter: 'a central reporter',
-};
-
-/**
- * §4.2: a category at a company would be opened to both parties. `side` is the
- * party that already holds it; `conflicts` the companies in conflict the
- * reader may read, as identifiers (the screen words them) — empty for a
- * refusal the database raised in a race. Never an account.
- */
-export class SingleEntryConflictError extends ConflictException {
-  constructor(side: SingleEntrySide, conflicts: readonly SingleEntryConflictDTO[]) {
-    const body: ApiErrorBody = {
-      ...errorBody(
-        'single_entry_conflict',
-        `These categories are already open to ${SIDE_WORDS[side]} at this company, so they cannot also be opened to ${
-          side === 'company_users' ? 'a central reporter' : "the company's own standard users"
-        }. Nothing was changed.`,
-        { side },
-      ),
-      conflicts: conflicts.map((c) => ({ subsidiaryId: c.subsidiaryId, categories: [...c.categories] })),
-    };
-    super(body);
-  }
-}
 
 /** The canonical period a record names, as a refusal's params carry it. */
 export interface SingleEntryPeriod {
@@ -91,7 +51,7 @@ function triggerRaise(e: unknown, codes: readonly string[]): { sqlstate: string;
   if (e instanceof Prisma.PrismaClientUnknownRequestError) {
     // Anchored on the engine's own framing, so text elsewhere in the message
     // cannot be read as a code.
-    const match = /PostgresError \{ code: "(TA02[4-7])", message: "([^"]*)"/.exec(e.message);
+    const match = /PostgresError \{ code: "(TA02[5-7]|TA030)", message: "([^"]*)"/.exec(e.message);
     if (match && codes.includes(match[1]!)) return { sqlstate: match[1]!, message: match[2]! };
   }
   return null;
@@ -104,23 +64,24 @@ function sideIn(message: string): SingleEntrySide | null {
 }
 
 /**
- * The refusal an access trigger raised (TA024 single entry, TA025's missing
- * main company on a record never reaches here), as the API's own exception,
- * or null for any other error. The API checks first; this answers the same
- * code when a concurrent request got there first and only the database saw
- * it — with its side and an empty list (design D4).
+ * The refusal an access trigger raised (TA030: an access row for an account
+ * with an organisation-wide role, or such a role for an account holding rows),
+ * as the API's own exception, or null for any other error. The API checks
+ * first; this answers when a concurrent change got there first.
  */
 export function accessTriggerRefusal(e: unknown): HttpException | null {
-  const raised = triggerRaise(e, ['TA024']);
-  if (!raised || !raised.message.startsWith('single_entry_conflict:')) return null;
-  const side = sideIn(raised.message);
-  return side ? new SingleEntryConflictError(side, []) : null;
+  const raised = triggerRaise(e, ['TA030']);
+  if (!raised || !raised.message.startsWith('access_role_mismatch:')) return null;
+  return new AccessRoleMismatchError();
 }
 
 /**
- * The refusal a record trigger raised for central reporting (TA025's missing
- * main company, TA026's period rule) as the API's own exception, or null. The
- * period's params come from the record the caller was writing.
+ * The refusal a record trigger raised for central reporting (TA025's entry
+ * party, TA026's period rule) as the API's own exception, or null. The
+ * period's params come from the record the caller was writing. An entry party
+ * the author's access no longer gives — a grant withdrawn and committed while
+ * the write waited — is refused as for an unknown company, as the API's own
+ * scope check would have answered it (phase3 design D7).
  */
 export function recordCentralReportingRefusal(e: unknown, period: SingleEntryPeriod): HttpException | null {
   const raised = triggerRaise(e, ['TA025', 'TA026']);
@@ -129,8 +90,8 @@ export function recordCentralReportingRefusal(e: unknown, period: SingleEntryPer
     const side = sideIn(raised.message);
     return side ? new SingleEntryPeriodConflictError(side, period) : null;
   }
-  if (raised.sqlstate === 'TA025' && raised.message.startsWith('central_reporter_needs_main_entity:')) {
-    return new CentralReporterNeedsMainEntityError();
+  if (raised.sqlstate === 'TA025' && raised.message.startsWith('entry_party_mismatch:')) {
+    return new ResourceNotFoundError('subsidiary_not_found');
   }
   return null;
 }

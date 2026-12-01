@@ -98,7 +98,7 @@ export function attachBlockReason(
   { t, words }: EvidenceCopy,
 ): string | null {
   if (!mayAuthorRecords(user)) return t('block.role');
-  // A fuel batch's files are attached to the batch, on Fuel files (inc28-fuel-bulk D11).
+  // A fuel package's files are attached to the package, on its sheet (inc28-fuel-bulk D11; fuel-batch-review).
   if (row.fuelBatchId) return t('block.inBatch');
   // Author-only, masterkey included (Decisions 2026-11-12): the API refuses
   // anyone else, so a colleague's record never offers a checkbox.

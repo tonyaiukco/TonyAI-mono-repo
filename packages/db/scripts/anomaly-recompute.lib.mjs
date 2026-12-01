@@ -24,7 +24,6 @@ import {
   isCeilingEligible,
   isLegacyPreCeilingVerdict,
   isLegacyShortWindowVerdict,
-  judgeFuelBatch,
   PENDING_REVIEW_STATUSES,
   withFirstPeriodCeiling,
   PERIOD_VALUES,
@@ -116,9 +115,10 @@ export const indexRecord = (row) => ({
  * job; judging it is `computeAnomalyVerdict`'s, shared with the API so a record
  * re-scored here is bitwise identical to the same record re-saved through it.
  */
-export function freshVerdict(item, pools, batchVerdicts = new Map()) {
-  // A fuel batch's record: its invoice's verdict, by `judgeFuelBatch` (D12).
-  if (item.row.fuelBatchId) return batchVerdicts.get(item.row.id) ?? anomalyNotEvaluated();
+export function freshVerdict(item, pools) {
+  // A fuel batch's record is judged as a manual record is, against the same
+  // pool (phase3 design D9 retired the check keyed by account and invoice,
+  // inc28-fuel-bulk D12) — the API's batch submit does the same.
   if (item.tCo2e === null) return anomalyNotEvaluated();
   const history = computeAnomalyVerdict(
     item.tCo2e,
@@ -169,6 +169,19 @@ export const keepsPreCeilingVerdict = (row) =>
  * beside a count of 1–2 and no average is a row no writer ever produced —
  * corruption or a direct write. That must stay loud, not be filed as history.
  */
+/**
+ * A committed record of a provider fuel batch (formed before phase3) keeps
+ * the verdict its batch's submit gave it under the retired invoice rule
+ * (inc28-fuel-bulk D12): re-scoring it by the record rule would put a flag in
+ * front of a reviewer, or on an approved record, that its batch's author never
+ * saw and never explained — the reasoning of `keepsLegacyVerdict`. Not drift.
+ * A draft or returned one is re-scored, as the API re-judges it at its next
+ * submit. A bulk package's records are judged by the record rule at their
+ * submit, so they are compared as any other record.
+ */
+export const keepsProviderBatchVerdict = (row, providerBatchIds) =>
+  COUNTED_STATUSES.includes(row.status) && row.fuelBatchId != null && providerBatchIds.has(row.fuelBatchId);
+
 export const keepsLegacyVerdict = (row) =>
   COUNTED_STATUSES.includes(row.status) &&
   row.anomalyFlag === false &&
@@ -213,17 +226,22 @@ export function verdictsAgree(stored, fresh) {
  * and dropping it lets `--apply` put a flag on a submitted record whose author
  * never saw one.
  */
-export function findStale(scoreable, pools, lockedPeriods, batchVerdicts = new Map()) {
+export function findStale(scoreable, pools, lockedPeriods, providerBatchIds = new Set()) {
   const stale = [];
   let keptLegacy = 0;
   let keptPreCeiling = 0;
+  let keptProviderBatch = 0;
   for (const item of scoreable) {
     if (keepsLegacyVerdict(item.row)) {
       keptLegacy++;
       continue;
     }
+    if (keepsProviderBatchVerdict(item.row, providerBatchIds)) {
+      keptProviderBatch++;
+      continue;
+    }
     const stored = storedVerdict(item.row);
-    const fresh = freshVerdict(item, pools, batchVerdicts);
+    const fresh = freshVerdict(item, pools);
     // Only while history still cannot judge it, and only when the stored count
     // and average are the ones history gives today: a moved pool, or a broken
     // stored average, is ordinary drift (owner review, 2026-11-13).
@@ -239,7 +257,7 @@ export function findStale(scoreable, pools, lockedPeriods, batchVerdicts = new M
     if (verdictsAgree(stored, fresh)) continue;
     stale.push({ item, stored, fresh, disposition: classify(item.row, lockedPeriods, { stored, fresh }) });
   }
-  return { stale, keptLegacy, keptPreCeiling };
+  return { stale, keptLegacy, keptPreCeiling, keptProviderBatch };
 }
 
 /**
@@ -342,43 +360,6 @@ export function parseArgs(argv) {
     allowRemoteHost: allowRemoteHost ?? null,
     unknown,
   };
-}
-
-/**
- * Every fuel batch record's verdict (inc28-fuel-bulk D12), by the API's own
- * `judgeFuelBatch`: `invoices` are the batches with their account, usage,
- * invoice reference, status and invoice period; `records` the loaded records.
- * A batch's history is the counted batches of its account and usage.
- */
-export const BATCH_COUNTED = Object.freeze(['submitted', 'under_review', 'approved']);
-export function batchVerdictsOf(invoices, records) {
-  const byBatch = new Map();
-  for (const r of records) {
-    if (!r.fuelBatchId || r.status === 'voided') continue;
-    if (!byBatch.has(r.fuelBatchId)) byBatch.set(r.fuelBatchId, []);
-    byBatch.get(r.fuelBatchId).push(r);
-  }
-  const asInvoice = (b, own) => ({
-    id: b.id,
-    period: b.period,
-    invoiceRef: b.invoiceRef,
-    counted: BATCH_COUNTED.includes(b.status),
-    records: (byBatch.get(b.id) ?? [])
-      .filter((r) => own || !['rejected', 'draft'].includes(r.status))
-      .map((r) => ({
-        id: r.id,
-        activityType: r.activityType,
-        tCo2e: isCalculated(r.calculation) ? r.calculation.tCo2e : null,
-        ceiling: ceilingInputOf(r),
-      })),
-  });
-  const verdicts = new Map();
-  for (const b of invoices) {
-    const peers = invoices.filter((o) => o.id !== b.id && o.accountId === b.accountId && o.usage === b.usage);
-    const judged = judgeFuelBatch(asInvoice(b, true), peers.map((o) => asInvoice(o, false)));
-    for (const [id, v] of Object.entries(judged)) verdicts.set(id, v);
-  }
-  return verdicts;
 }
 
 /**

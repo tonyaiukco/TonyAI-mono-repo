@@ -1,8 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
-import { toast } from "sonner";
 import { AlertTriangle, Info } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -38,7 +37,6 @@ import {
   type UserSummaryDTO,
 } from "@/lib/types";
 import {
-  singleEntryLines,
   accessWarnings,
   categorySelection,
   chooseCompany,
@@ -49,14 +47,17 @@ import {
   pickerKind,
   restoreCompany,
   initialInviteRole,
+  inviteConflict,
+  inviteOutcome,
   selectAllCategories,
   selectAllCompanies,
   toggleCategory,
   toggleCompany,
-  usersErrorKey,
   withdrawCompany,
   type AccessDraft,
+  type InviteConflict,
   type InviteDrafts,
+  type Reader,
 } from "@/lib/users-view";
 import { cn } from "@/lib/utils";
 
@@ -66,25 +67,13 @@ import { cn } from "@/lib/utils";
  * them — Phase 3, Bug Report v5 items 02 and 07).
  */
 
-export function useUsersErrorToast(names: ReadonlyMap<string, string>): (error: unknown) => void {
-  const t = useTranslations("users");
-  const tCategory = useTranslations("categories");
-  const locale = useLocale() as Locale;
-  const errorToast = useErrorToast();
-  return useCallback(
-    (error: unknown) => {
-      // A single-entry refusal names each company and category in the reader's words.
-      const lines = singleEntryLines(error, names, (c) => tCategory(c), { t, locale });
-      if (lines) {
-        toast.error(lines.join(" "));
-        return;
-      }
-      const key = usersErrorKey(error);
-      if (key) toast.error(t(key));
-      else errorToast(error);
-    },
-    [t, tCategory, locale, names, errorToast],
-  );
+/**
+ * The users screen's refusal toast. Every refusal it meets has its own code
+ * and is worded by the shared error catalogue (the role in
+ * `membership_role_conflict` and `membership_exists` by its label).
+ */
+export function useUsersErrorToast(): (error: unknown) => void {
+  return useErrorToast();
 }
 
 export function WarningLine({ children, testId }: { children: React.ReactNode; testId: string }) {
@@ -371,22 +360,31 @@ export function AccessPicker({
 export function InviteDialog({
   open,
   onOpenChange,
+  reader,
   roles,
   assignable,
   names,
   defaultLanguage,
+  knownIds,
   onInvited,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Who sends it: decides whether a role conflict is offered for replacement. */
+  reader: Reader | null;
   roles: readonly UserRole[];
   assignable: SubsidiaryDTO[];
   names: ReadonlyMap<string, string>;
   defaultLanguage: Locale;
-  onInvited: (created: UserSummaryDTO) => void;
+  /** The accounts the screen already lists: an answer naming one added a role, it invited no one. */
+  knownIds?: ReadonlySet<string>;
+  /** The member as they now stand, and whether an invitation went out or a company role was added. */
+  onInvited: (created: UserSummaryDTO, outcome: "invited" | "added", role: UserRole) => void;
 }) {
   const t = useTranslations("users");
-  const usersErrorToast = useUsersErrorToast(names);
+  const usersErrorToast = useUsersErrorToast();
+  // phase3 (design D5): the registered-address branch's 409, said in the dialog.
+  const [conflict, setConflict] = useState<InviteConflict | null>(null);
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
   const [role, setRole] = useState<UserRole | null>(initialInviteRole(roles));
@@ -402,23 +400,35 @@ export function InviteDialog({
     setRole(firstRole);
     setLanguage(defaultLanguage);
     setDrafts({});
+    setConflict(null);
   }, [open, defaultLanguage, firstRole]);
 
-  async function onSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  // Any change to the request asks the question afresh.
+  useEffect(() => setConflict(null), [email, role, drafts]);
+
+  async function send(replaceRole: boolean) {
     if (!role) return;
     setSending(true);
+    const sentAt = Date.now();
     try {
-      const created = await api.inviteUser(invitePayload({ email, fullName, role, language, drafts }));
+      const body = invitePayload({ email, fullName, role, language, drafts });
+      const created = await api.inviteUser(replaceRole ? { ...body, replaceRole: true } : body);
       onOpenChange(false);
-      onInvited(created);
+      onInvited(created, inviteOutcome(created, knownIds ?? new Set(), sentAt), role);
     } catch (error) {
+      const found = inviteConflict(reader, error, role);
+      if (found) setConflict(found);
       // An organisation past its bound of refused invitations answers its own
       // code, `invite_refusals_exhausted`, worded by the errors catalogue.
-      usersErrorToast(error);
+      else usersErrorToast(error);
     } finally {
       setSending(false);
     }
+  }
+
+  function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    void send(false);
   }
 
   const kind = role ? pickerKind(role) : "wholeOrganisation";
@@ -486,16 +496,64 @@ export function InviteDialog({
               {t(role === "masterkey" ? "roleAccessNote.masterkey" : "roleAccessNote.auditor")}
             </p>
           ) : null}
+          {conflict && <ConflictNote conflict={conflict} sending={sending} onConfirm={() => void send(true)} onKeep={() => setConflict(null)} />}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               {t("inviteDialog.cancel")}
             </Button>
-            <Button type="submit" disabled={sending || !role}>
+            <Button type="submit" disabled={sending || !role || conflict !== null}>
               {sending ? t("inviteDialog.submitting") : t("inviteDialog.submit")}
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * What the invitation's 409 says, in the dialog (phase3 design D5): a
+ * masterkey is asked whether to replace the role held there; a super_admin is
+ * told the person holds it and a masterkey changes it; an identical role says
+ * the person already holds it. Nothing was written in any of them.
+ */
+function ConflictNote({
+  conflict,
+  sending,
+  onConfirm,
+  onKeep,
+}: {
+  conflict: InviteConflict;
+  sending: boolean;
+  onConfirm: () => void;
+  onKeep: () => void;
+}) {
+  const t = useTranslations("users");
+  const role = (r: UserRole) => t(`roles.${r}`);
+  if (conflict.kind === "confirmReplace") {
+    return (
+      <div role="alertdialog" aria-live="assertive" className="space-y-3 rounded-md border border-amber-300 bg-amber-50/60 p-3 text-sm text-amber-900" data-testid="invite-conflict">
+        <p className="flex items-start gap-2">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          {t("inviteConflict.confirmReplace", { role: role(conflict.held), newRole: role(conflict.wanted) })}
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={onKeep} disabled={sending} data-testid="invite-conflict-keep">
+            {t("inviteConflict.keep")}
+          </Button>
+          <Button type="button" size="sm" onClick={onConfirm} disabled={sending} data-testid="invite-conflict-confirm">
+            {t("inviteConflict.confirm")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <p role="status" className="flex items-start gap-2 rounded-md border bg-muted/40 p-3 text-sm" data-testid="invite-conflict">
+      <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+      {conflict.kind === "exists"
+        ? t("inviteConflict.exists", { role: role(conflict.role) })
+        : t("inviteConflict.heldMasterkeyChanges", { role: role(conflict.held) })}
+    </p>
   );
 }

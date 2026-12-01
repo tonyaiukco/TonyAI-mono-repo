@@ -4,7 +4,6 @@ import {
   can,
   isCategory,
   mayAuthorRecords,
-  reportingEntityFor,
   type Category,
   type RecordParty,
   type SingleEntrySide,
@@ -12,18 +11,18 @@ import {
 } from '@tonyai/shared-types';
 import type { RequestUser } from '../auth/auth.types';
 import { ResourceNotFoundError } from '../common/api-error';
-import { CategoryNotGrantedError } from '../activity-records/record-scope';
+import { CategoryEnteredByCentralReporterError, CategoryNotGrantedError } from '../activity-records/record-scope';
 import { ActivityTypeSlotConflictError, CreateRoleRefusedError, DuplicateActivityRecordError } from '../activity-records/errors';
-import { CentralReporterNeedsMainEntityError, SingleEntryPeriodConflictError } from './central-reporting-errors';
+import { SingleEntryPeriodConflictError } from './central-reporting-errors';
 
 type Db = Prisma.TransactionClient;
 
 /**
- * A record's owning and reporting entity on the API's record paths
- * (inc26-central-reporter-onboarding D1, D2, D5). The database works the
- * reporting entity out and freezes it (TA025) and holds the period rule
- * (TA026); these helpers give the preview and the write the same answers
- * first, and re-read a standard user's access inside the write (C10).
+ * A record's entry party on the API's record paths (phase3 design D7). The
+ * database works it out from the author's access and freezes it (TA025) and
+ * holds the period rule on it (TA026); these helpers give the preview and the
+ * write the same answers first, and re-read the author's access inside the
+ * write (C10).
  */
 
 /** The caller's access rows as the guard read them, with their kinds. */
@@ -36,25 +35,26 @@ export function accessRowsOf(user: RequestUser): UserAccessRowDTO[] {
   }));
 }
 
-/**
- * The reporting entity a record by `rows`' holder for `subsidiaryId` gets
- * (`reportingEntityFor`). A grant company with no single main company is the
- * refusal the database gives such a write (TA025; B2 keeps it from arising).
- */
-export function reportingEntityOf(rows: readonly UserAccessRowDTO[], subsidiaryId: string): string {
-  const entity = reportingEntityFor(rows, subsidiaryId);
-  if (entity === null) throw new CentralReporterNeedsMainEntityError();
-  return entity;
+/** Whether the caller writes for `subsidiaryId` under a central reporter grant. */
+export function writesAsCentralReporter(user: RequestUser, subsidiaryId: string): boolean {
+  if (user.membership !== undefined) return user.membership?.kind === 'central_reporter';
+  return user.grantKinds?.[subsidiaryId] === 'central_reporter';
 }
 
 /**
- * The single-entry party a new record of `authorRole` belongs to (C3): a
- * central reporter's when it reports for another company; the company's own
- * user's when its author is a standard user; neither otherwise.
+ * The entry party a new record by the caller for `subsidiaryId` is stored
+ * with (TA025): a central reporter's under the central reporter membership,
+ * whatever role the grant names; the company's own user's for a standard
+ * user's company role; none otherwise (a super_admin's, a masterkey's).
  */
-export function partyOf(authorRole: string, subsidiaryId: string, reportingEntity: string | null): RecordParty | null {
-  if (reportingEntity !== null && reportingEntity !== subsidiaryId) return 'central_reporter';
-  return authorRole === 'standard_user' ? 'company_user' : null;
+export function entryPartyOf(user: RequestUser, subsidiaryId: string): RecordParty | null {
+  if (writesAsCentralReporter(user, subsidiaryId)) return 'central_reporter';
+  return user.role === 'standard_user' ? 'company_user' : null;
+}
+
+/** A stored entry party as the period rule reads it. */
+export function storedParty(entryParty: string | null): RecordParty | null {
+  return entryParty === 'central_reporter' || entryParty === 'company_user' ? entryParty : null;
 }
 
 /** The refusal's side: the party that already entered. */
@@ -117,6 +117,51 @@ export async function lockSingleEntryYears(db: Db, years: readonly SingleEntryYe
   }
 }
 
+/** A (company, category) a central reporter's grant may close for the company's standard users (design D7). */
+export interface ReportedCategory {
+  subsidiaryId: string;
+  category: string;
+}
+
+/**
+ * The (company, category) lock between a standard user's record write and a
+ * central reporter grant that closes the category for the company (owner
+ * review of phase3, P1). The closed mask is read from grant rows, and a grant
+ * given for the first time has no row a record write could lock, so both
+ * writes meet on this advisory lock instead: SHARED by a record write before
+ * it reads the mask (`lockAuthorAccess`), EXCLUSIVE by a grant write for each
+ * (company, category) it adds, before it writes a row. A record write that
+ * took it first commits in the category, and the grant waits for it; one that
+ * comes after the grant reads the committed grant and is refused
+ * `category_entered_by_central_reporter`.
+ *
+ * Order: a grant write takes these after its organisation's administrative
+ * lock and its target's profile, before any access row, once each and in one
+ * fixed order; a record write after the author's profile, companies and rows,
+ * and while holding them it waits only on a grant write, which holds no lock
+ * on any of them.
+ */
+async function lockReportedCategories(db: Db, keys: readonly ReportedCategory[], mode: 'shared' | 'exclusive'): Promise<void> {
+  const distinct = new Map<string, ReportedCategory>();
+  for (const k of keys) distinct.set(`${k.subsidiaryId}|${k.category}`, k);
+  for (const [, k] of [...distinct.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (mode === 'shared') {
+      await db.$executeRaw`SELECT pg_catalog.pg_advisory_xact_lock_shared(
+        pg_catalog.hashtext('tonyai.reported_category'),
+        pg_catalog.hashtext(pg_catalog.concat_ws('|', ${k.subsidiaryId}::uuid, ${k.category}::text)))`;
+    } else {
+      await db.$executeRaw`SELECT pg_catalog.pg_advisory_xact_lock(
+        pg_catalog.hashtext('tonyai.reported_category'),
+        pg_catalog.hashtext(pg_catalog.concat_ws('|', ${k.subsidiaryId}::uuid, ${k.category}::text)))`;
+    }
+  }
+}
+
+/** A grant write's side of {@link lockReportedCategories}: every (company, category) it adds. */
+export function lockReportedCategoriesForGrant(db: Db, added: readonly ReportedCategory[]): Promise<void> {
+  return lockReportedCategories(db, added, 'exclusive');
+}
+
 /**
  * Single entry, what is entered (§4.2, §5.3; design D5): refuses a record of
  * `party` when a record of the other party, not voided, exists for the same
@@ -136,7 +181,6 @@ export async function assertSingleEntryPeriod(
   const rows = await db.$queryRaw<{ found: number }[]>`
     SELECT 1 AS found
       FROM activity_records r
-      LEFT JOIN profiles p ON p.id = r.created_by
      WHERE r.subsidiary_id = ${slot.subsidiaryId}::uuid
        AND r.category = ${slot.category}
        AND r.reporting_year = ${slot.reportingYear}
@@ -148,13 +192,9 @@ export async function assertSingleEntryPeriod(
        )}
        AND r.status::text <> 'voided'
        AND (${excludeId}::uuid IS NULL OR r.id <> ${excludeId}::uuid)
-       AND CASE ${party}::text
-             WHEN 'central_reporter' THEN
-               (r.reported_by_subsidiary_id IS NULL OR r.reported_by_subsidiary_id = r.subsidiary_id)
-               AND p.role::text = 'standard_user'
-             ELSE
-               r.reported_by_subsidiary_id IS NOT NULL AND r.reported_by_subsidiary_id <> r.subsidiary_id
-           END
+       -- The other party, as stored on each record (TA025, TA026).
+       AND r.entry_party IS NOT NULL
+       AND r.entry_party <> ${party}::text
      LIMIT 1`;
   if (rows.length > 0) {
     throw new SingleEntryPeriodConflictError(otherSideOf(party), {
@@ -167,35 +207,32 @@ export async function assertSingleEntryPeriod(
 
 /**
  * The author's standing as it is committed now, read inside the write's
- * transaction (C10), and locked until the write commits: a withdrawal, a role
- * change or a move of the main company either committed before this read —
- * and the write follows it — or waits for the write.
+ * transaction (C10), and locked until the write commits: a withdrawal or a
+ * role change either committed before this read — and the write follows it —
+ * or waits for the write.
  *
- * - The author's profile, `FOR SHARE`: an account whose role, organisation or
- *   enabled state is no longer the request's writes nothing (owner's second
- *   review of WP8, P1 — a super_admin made a standard user mid-upload). A
- *   create answers `record_create_forbidden`, an edit the edit's 403.
- * - A `super_admin`'s and a `standard_user`'s access rows, `FOR SHARE`: the
- *   company no longer held answers as unknown; a standard user's category no
- *   longer ticked, `category_not_granted`. A masterkey's scope is its
- *   organisation, which the profile read already judged.
+ * - The author's profile, `FOR SHARE`: an account disabled, moved, or made
+ *   organisation-wide (or no longer so) since the request writes nothing.
+ * - The access row the request acts under (phase3 design D3), `FOR SHARE`:
+ *   the company role's row in the record's company, which must still hold the
+ *   request's role; or the central reporter row there. Gone, the company
+ *   answers as unknown; a role changed, the role's refusal; a category no
+ *   longer granted, `category_not_granted`; a standard user's category now
+ *   entered by a central reporter, `category_entered_by_central_reporter`
+ *   (judged under the (company, category) lock a grant adding it takes, so a
+ *   grant given meanwhile — a first one included — waits or is seen; the
+ *   grant rows naming it are locked too). A masterkey's scope is its organisation, which the profile
+ *   read already judged.
  *
  * Order — the profile, then companies `FOR KEY SHARE`, then the rows: every
  * access write to an existing account locks its profile before its rows
  * (`AccessAdminService`'s `findMember`), a company delete locks the company
  * before its rows and never a profile, so neither can hold a lock this write
- * waits for while waiting for one it holds; and the companies are read after
- * an access change that held the profile has committed, so a company its rows
- * newly name is locked too (owner's reviews of WP8, P2; security review).
+ * waits for while waiting for one it holds.
  *
- * A move of the main company deletes one row and inserts another. A locking
- * read that waited on the deleted row skips it, and its snapshot predates the
- * new one: when a standard user's rows look short — the record's company
- * missing, or a central reporter without exactly one main company — the
- * companies and then the rows are taken once more, by statements that see what
- * committed while the first waited.
- *
- * Answers a standard user's rows; null for any other role.
+ * A locking read that waited on a row deleted and inserted again (a role
+ * replaced) skips it, and its snapshot predates the new one: when the row
+ * looks missing the companies and then the rows are taken once more.
  */
 export async function lockAuthorAccess(
   tx: Db,
@@ -203,39 +240,58 @@ export async function lockAuthorAccess(
   subsidiaryId: string,
   category: string,
   action: 'create' | 'edit',
-): Promise<UserAccessRowDTO[] | null> {
+): Promise<void> {
   // Every caller is an authoring write: a role that may not author records
   // (an auditor, or an author since made one) is refused here as well as at
   // the request, so no path that reaches a record core through another entry
-  // — a fuel batch's step or formation — writes as a read-only role (WP9 PR B review, P1).
+  // — a fuel batch's step or formation — writes as a read-only role.
   if (!user.organisationId || !mayAuthorRecords(user)) throw authorRefusal(action);
-  const [author] = await tx.$queryRaw<{ same: boolean }[]>`
-    SELECT (p.role::text = ${user.role} AND p.organisation_id = ${user.organisationId}::uuid AND p.disabled_at IS NULL) AS same
+  const [author] = await tx.$queryRaw<{ role: string; organisationId: string | null; disabled: boolean }[]>`
+    SELECT p.role::text AS role, p.organisation_id::text AS "organisationId", (p.disabled_at IS NOT NULL) AS disabled
       FROM profiles p
      WHERE p.id = ${user.id}::uuid
        FOR SHARE`;
-  if (!author?.same) throw authorRefusal(action);
+  const organisationWide = can(user.role, 'scope.organisation');
+  if (
+    !author || author.disabled || author.organisationId !== user.organisationId ||
+    (organisationWide ? author.role !== user.role : can(author.role, 'scope.organisation'))
+  ) {
+    throw authorRefusal(action);
+  }
   // After the profile: an access change that held it has committed, so the
-  // companies its rows now name are among those locked (security review).
-  // The record's company must still be in the author's organisation, judged
-  // under the lock, which a move to another organisation (a key change) waits
-  // for — for every role, a masterkey's included (owner's third review, P1).
+  // companies its rows now name are among those locked. The record's company
+  // must still be in the author's organisation, judged under the lock, which a
+  // move to another organisation (a key change) waits for.
   if (!(await lockAuthorCompanies(tx, user.id, subsidiaryId, user.organisationId))) {
     throw new ResourceNotFoundError('subsidiary_not_found');
   }
-  if (can(user.role, 'scope.organisation')) return null;
-  let access = await readLockedAccess(tx, user.id, user.organisationId);
-  if (can(user.role, 'scope.categories') && looksShort(access, subsidiaryId)) {
-    // The same order again: a company the second read can name (the new main
-    // company) is locked before its row, as on the first pass (security review).
+  if (organisationWide) return;
+  const kind = writesAsCentralReporter(user, subsidiaryId) ? 'central_reporter' : 'assigned';
+  let row = (await readLockedAccess(tx, user.id, user.organisationId)).find((r) => r.subsidiaryId === subsidiaryId && r.kind === kind);
+  if (!row) {
     await lockAuthorCompanies(tx, user.id, subsidiaryId, user.organisationId);
-    access = await readLockedAccess(tx, user.id, user.organisationId);
+    row = (await readLockedAccess(tx, user.id, user.organisationId)).find((r) => r.subsidiaryId === subsidiaryId && r.kind === kind);
   }
-  const row = access.find((r) => r.subsidiaryId === subsidiaryId);
   if (!row) throw new ResourceNotFoundError('subsidiary_not_found');
-  if (!can(user.role, 'scope.categories')) return null;
+  // A grant row gives entry whatever role it names; a company row must still
+  // hold the role the request acts with.
+  if (kind === 'assigned' && row.role !== user.role) throw authorRefusal(action);
+  if (kind === 'assigned' && !can(row.role, 'scope.categories')) return;
   if (!(row.categories as readonly string[]).includes(category)) throw new CategoryNotGrantedError(category);
-  return access;
+  if (kind === 'assigned') {
+    // Before the mask is read: a grant closing the category either committed
+    // (and is read below) or waits for this write (`lockReportedCategories`).
+    await lockReportedCategories(tx, [{ subsidiaryId, category }], 'shared');
+    const reported = await tx.$queryRaw<{ found: number }[]>`
+      SELECT 1 AS found
+        FROM user_subsidiary_access g
+       WHERE g.subsidiary_id = ${subsidiaryId}::uuid
+         AND g.kind = 'central_reporter'
+         AND ${category}::text = ANY (g.categories)
+       ORDER BY g.user_id
+         FOR SHARE`;
+    if (reported.length > 0) throw new CategoryEnteredByCentralReporterError(category);
+  }
 }
 
 /** The refusal for an author whose standing changed after the request was authorised. */
@@ -261,25 +317,19 @@ async function lockAuthorCompanies(tx: Db, userId: string, subsidiaryId: string,
   return rows.some((r) => r.id === subsidiaryId && r.organisationId === organisationId);
 }
 
-async function readLockedAccess(tx: Db, userId: string, organisationId: string): Promise<UserAccessRowDTO[]> {
-  const rows = await tx.$queryRaw<{ subsidiaryId: string; kind: string; categories: string[] }[]>`
-    SELECT subsidiary_id::text AS "subsidiaryId", kind, categories
+async function readLockedAccess(tx: Db, userId: string, organisationId: string): Promise<(Omit<UserAccessRowDTO, 'role'> & { role: string })[]> {
+  const rows = await tx.$queryRaw<{ subsidiaryId: string; kind: string; role: string; categories: string[] }[]>`
+    SELECT subsidiary_id::text AS "subsidiaryId", kind, role::text AS role, categories
       FROM user_subsidiary_access
      WHERE user_id = ${userId}::uuid AND organisation_id = ${organisationId}::uuid
-     ORDER BY subsidiary_id
+     ORDER BY subsidiary_id, kind
        FOR SHARE`;
   return rows.map((r) => ({
     subsidiaryId: r.subsidiaryId,
     categories: r.categories.filter(isCategory),
-    kind: r.kind === 'central_reporter' ? 'central_reporter' : 'assigned',
+    kind: r.kind === 'central_reporter' ? ('central_reporter' as const) : ('assigned' as const),
+    role: r.role,
   }));
-}
-
-/** The record's company missing, or a central reporter's row without exactly one main company. */
-function looksShort(access: readonly UserAccessRowDTO[], subsidiaryId: string): boolean {
-  const row = access.find((r) => r.subsidiaryId === subsidiaryId);
-  if (!row) return true;
-  return row.kind === 'central_reporter' && access.filter((r) => r.kind === 'assigned').length !== 1;
 }
 
 /** A record's full identity: the stored uniqueness key (company, facility, period, category, activity type). */

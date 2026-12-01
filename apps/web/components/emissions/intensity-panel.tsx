@@ -1,11 +1,17 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
 import { intensityFigureGap, nonAuthoritativeFigures } from '@/lib/emissions-view';
 import { NonAuthoritativeWarning } from '@/components/non-authoritative-warning';
 import { selectsScope3Only } from '@/lib/report-coverage-view';
-import { CATEGORY_SCOPE_MAP, GROUP_INTENSITY_METRICS, type Category } from '@/lib/types';
+import {
+  denominatorCompanyOptions,
+  denominatorYieldsFigure,
+  initialDenominatorCompany,
+  intensityReadsOneCompany,
+} from '@/lib/intensity-view';
+import { CATEGORY_SCOPE_MAP, type Category } from '@/lib/types';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -46,6 +52,7 @@ import type {
   ReportingContext,
   ReportingIntensityData,
   SubsidiaryDTO,
+  UserRole,
 } from '@/lib/types';
 
 const FOUR_DECIMALS = { maximumFractionDigits: 4 } as const;
@@ -57,10 +64,14 @@ interface IntensityPanelProps {
   nameById: Map<string, string>;
   /** The page's reporting context (LP3-02 N1): year, subsidiary, scope and category. */
   context: ReportingContext;
+  /** The company selected in the company picker (`viewedCompanyId`); null at the root. */
+  viewedCompanyId: string | null;
+  /** The reader's role under its selected membership, for the API's physical-metrics rule. */
+  role: UserRole | undefined;
 }
 
 /** Intensity view (WP5): emissions per configured denominator + masterkey CRUD. */
-export function IntensityPanel({ canManage, subsidiaries, nameById, context }: IntensityPanelProps) {
+export function IntensityPanel({ canManage, subsidiaries, nameById, context, viewedCompanyId, role }: IntensityPanelProps) {
   const t = useTranslations('reportingContext');
   const tIntensity = useTranslations('intensity');
   const tMetric = useTranslations('intensityMetrics');
@@ -85,6 +96,16 @@ export function IntensityPanel({ canManage, subsidiaries, nameById, context }: I
     metric: 'revenue' as IntensityMetricKey,
     unit: INTENSITY_METRIC_META.revenue.defaultUnit,
   });
+
+  // The screen's effective company scope (owner review 3): the form offers
+  // only the company the list beside it reads, and the explanation and the
+  // empty state follow the API's rule for physical metrics.
+  const formCompanies = useMemo(() => denominatorCompanyOptions(subsidiaries, viewedCompanyId), [subsidiaries, viewedCompanyId]);
+  const readsOneCompany = intensityReadsOneCompany(role, viewedCompanyId, context.subsidiaryId);
+  function openAdd(open: boolean) {
+    if (open) setForm((f) => ({ ...f, subsidiaryId: initialDenominatorCompany(formCompanies, context.subsidiaryId) }));
+    setAddOpen(open);
+  }
 
   // Typed in the user's locale (D15), as on Data Entry — never the browser's
   // `type="number"` reading (independent review P2-1).
@@ -153,7 +174,7 @@ export function IntensityPanel({ canManage, subsidiaries, nameById, context }: I
   }, [refresh]);
 
   async function handleCreate() {
-    if (!form.subsidiaryId || !valueCheck.ok) {
+    if (!formCompanies.some((s) => s.id === form.subsidiaryId) || !valueCheck.ok) {
       toast.error(tIntensity('pickRequired'));
       return;
     }
@@ -207,7 +228,7 @@ export function IntensityPanel({ canManage, subsidiaries, nameById, context }: I
           </p>
         </div>
         {canManage && (
-          <Dialog open={addOpen} onOpenChange={setAddOpen}>
+          <Dialog open={addOpen} onOpenChange={openAdd}>
             <DialogTrigger asChild>
               <Button className="gap-2">
                 <Plus className="h-4 w-4" />
@@ -224,7 +245,7 @@ export function IntensityPanel({ canManage, subsidiaries, nameById, context }: I
                   <Select value={form.subsidiaryId} onValueChange={(v) => setForm((f) => ({ ...f, subsidiaryId: v }))}>
                     <SelectTrigger><SelectValue placeholder={tIntensity('subsidiaryPlaceholder')} /></SelectTrigger>
                     <SelectContent>
-                      {subsidiaries.map((s) => (
+                      {formCompanies.map((s) => (
                         <SelectItem key={s.id} value={s.id}>
                           {s.tradingName ?? s.legalName} ({s.geographyCode})
                         </SelectItem>
@@ -273,7 +294,7 @@ export function IntensityPanel({ canManage, subsidiaries, nameById, context }: I
         )}
       </div>
 
-      {context.subsidiaryId === undefined && (
+      {!readsOneCompany && (
         <p className="text-xs text-muted-foreground">{t('intensityGroupOnly')}</p>
       )}
 
@@ -283,7 +304,7 @@ export function IntensityPanel({ canManage, subsidiaries, nameById, context }: I
             <Gauge className="h-8 w-8 text-muted-foreground" />
             {selectsScope3Only(context, (c) => CATEGORY_SCOPE_MAP[c as Category]) ? (
               <p className="text-sm font-medium text-foreground">{tIntensity('emptyScope3')}</p>
-            ) : denominators.some((d) => context.subsidiaryId !== undefined || (GROUP_INTENSITY_METRICS as readonly string[]).includes(d.metric)) ? (
+            ) : denominators.some((d) => denominatorYieldsFigure(d.metric, readsOneCompany)) ? (
               <p className="text-sm font-medium text-foreground">{tIntensity('emptyNoFigures', { year: yearText })}</p>
             ) : (
               <>

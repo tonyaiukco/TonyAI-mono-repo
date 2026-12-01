@@ -12,8 +12,9 @@ import { FuelBatchesService } from './fuel-batches.service';
 import { lockAuthorAccess } from '../central-reporting/record-entities';
 import { deciderFor } from '../activity-records/record-approver';
 
-// The author's standing re-read under lock is proven against the database
-// (`test/int/fuel-batch-lifecycle.int.spec.ts`); here, only when it is asked.
+// The author's standing re-read under lock is mocked here; only when it is
+// asked. (Its database proof went with `fuel-batch-lifecycle.int.spec.ts`,
+// phase3 task 9.8.)
 vi.mock('../central-reporting/record-entities', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../central-reporting/record-entities')>()),
   lockAuthorAccess: vi.fn(async () => null),
@@ -22,6 +23,8 @@ vi.mock('../central-reporting/record-entities', async (importOriginal) => ({
 vi.mock('../activity-records/record-approver', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../activity-records/record-approver')>()),
   deciderFor: vi.fn(async (_tx: unknown, user: unknown) => user),
+  // Who decides is the record rule's own (`record-approver.spec.ts`); the package read only carries it.
+  approversFor: vi.fn(async () => new Map()),
 }));
 
 /**
@@ -30,9 +33,10 @@ vi.mock('../activity-records/record-approver', async (importOriginal) => ({
  * without the capability, a stale or missing submission, an empty return
  * reason, a batch or its record set changed since the read — and that a
  * refusal raised by a record's own core stops the step before the batch row
- * or its audit row is written. The record cores' own refusals (evidence,
- * variance reason, approver) are proven against the database in
- * `test/int/fuel-batch-lifecycle.int.spec.ts`.
+ * or its audit row is written. The record cores' own refusals at a batch's
+ * step (evidence, approver) are proven against the database in
+ * `test/int/bulk-upload-flow.int.spec.ts` and
+ * `test/int/legacy-provider-batch.int.spec.ts`.
  */
 
 const ORG = '00000000-0000-4000-8000-0000000000aa';
@@ -399,6 +403,301 @@ describe('a batch step\'s audit row, as the batch\'s history reads it (INC-2.6 �
         diff: expect.objectContaining({ submission: 2, varianceReason: 'New generator' }),
       }),
       h.tx,
+    );
+  });
+});
+
+describe('FuelBatchesService — the selected company (phase3 design D3, D6)', () => {
+  // ROOT, A and B of one organisation, one submitted batch each; the masterkey has selected B.
+  const ROOT = '00000000-0000-4000-8000-0000000000c0';
+  const A = '00000000-0000-4000-8000-0000000000ca';
+  const B = '00000000-0000-4000-8000-0000000000cb';
+  const ORG_WIDE = [ROOT, A, B];
+  const batchIn = (subsidiaryId: string) => batchOf({ id: `00000000-0000-4000-8000-000000000${subsidiaryId.slice(-2)}d`, subsidiaryId, status: 'submitted' });
+  const BATCHES = ORG_WIDE.map(batchIn);
+
+  type Where = Record<string, unknown>;
+  /** The `where` shapes `filterWhere` and `visible` build: AND, OR, equality and `in`. */
+  const matches = (row: Record<string, unknown>, where: Where): boolean =>
+    Object.entries(where).every(([key, cond]) => {
+      if (key === 'AND') return (cond as Where[]).every((w) => matches(row, w));
+      if (key === 'OR') return (cond as Where[]).some((w) => matches(row, w));
+      if (cond !== null && typeof cond === 'object') {
+        const op = cond as { in?: unknown[] };
+        if (!op.in) throw new Error(`unsupported condition on ${key}: ${JSON.stringify(cond)}`);
+        return op.in.includes(row[key]);
+      }
+      return row[key] === cond;
+    });
+
+  function directory() {
+    const pick = (where: Where) => BATCHES.filter((b) => matches(b as unknown as Record<string, unknown>, where));
+    const prisma = {
+      fuelBatch: {
+        findMany: vi.fn(async ({ where }: { where: Where }) => pick(where)),
+        count: vi.fn(async ({ where }: { where: Where }) => pick(where).length),
+        findFirst: vi.fn(async ({ where }: { where: Where }) => pick(where)[0] ?? null),
+      },
+    };
+    const service = new FuelBatchesService(prisma as unknown as PrismaService, {} as AuditService, {} as ActivityRecordsService, {} as EvidenceService);
+    // The row shaping is not under test here: each batch as its company.
+    vi.spyOn(service, 'dtos').mockImplementation(async (_u, batches) => batches.map((b) => ({ id: b.id, subsidiaryId: b.subsidiaryId })) as never);
+    return { service, prisma };
+  }
+  const companies = (rows: Array<{ subsidiaryId: string }>) => rows.map((r) => r.subsidiaryId);
+  const masterkey = (viewSubsidiaryId: string | null): RequestUser => ({ ...user('masterkey'), accessibleSubsidiaryIds: ORG_WIDE, viewSubsidiaryId });
+
+  it('a masterkey with B selected lists and counts B\'s batches only', async () => {
+    const { service } = directory();
+    expect(companies(await service.list(masterkey(B), {}))).toEqual([B]);
+    expect(await service.metadata(masterkey(B), {})).toEqual({ total: 1 });
+  });
+
+  it('with no selection lists the organisation', async () => {
+    const { service } = directory();
+    expect(companies(await service.list(masterkey(null), {})).sort()).toEqual([...ORG_WIDE].sort());
+  });
+
+  it('A requested while viewing B is empty', async () => {
+    const { service } = directory();
+    expect(await service.list(masterkey(B), { subsidiaryId: A })).toEqual([]);
+    expect(await service.metadata(masterkey(B), { subsidiaryId: A })).toEqual({ total: 0 });
+  });
+
+  it('a company role (no view) is unaffected', async () => {
+    const { service } = directory();
+    const superAdmin: RequestUser = { ...user('super_admin'), accessibleSubsidiaryIds: [A, B] };
+    expect(companies(await service.list(superAdmin, {})).sort()).toEqual([A, B].sort());
+  });
+
+  it('the masterkey queue from a masterkey ignores the view; from a super_admin it does not', async () => {
+    const { service } = directory();
+    expect(companies(await service.list(masterkey(B), { queue: 'masterkey' })).sort()).toEqual([...ORG_WIDE].sort());
+    expect(companies(await service.list(masterkey(B), { queue: 'company' }))).toEqual([B]);
+    // A view on a super_admin is never set by the guard; set here to prove the flag alone cannot widen.
+    const superAdmin: RequestUser = { ...user('super_admin'), accessibleSubsidiaryIds: [A, B], viewSubsidiaryId: B };
+    expect(companies(await service.list(superAdmin, { queue: 'masterkey' }))).toEqual([B]);
+  });
+
+  it('a single read by id still answers A\'s batch while B is selected', async () => {
+    const { service } = directory();
+    await expect(service.visible(masterkey(B), batchIn(A).id)).resolves.toMatchObject({ subsidiaryId: A });
+  });
+});
+
+// ── phase3 task 9.7: an upload's package ────────────────────────────────────
+
+const UPLOAD = '00000000-0000-4000-8000-0000000000c1';
+const LOCATION = '00000000-0000-4000-8000-0000000000d1';
+const UPLOADER = '00000000-0000-4000-8000-0000000000f9';
+
+const packageOf = (over: Partial<FuelBatch> = {}): FuelBatch =>
+  batchOf({
+    source: 'bulk',
+    fuelAccountId: null,
+    invoiceRef: null,
+    sequence: null,
+    usage: null,
+    importBatchId: UPLOAD,
+    locationId: LOCATION,
+    createdBy: UPLOADER,
+    reviewedBy: null,
+    withdrawnBy: null,
+    createdAt: new Date('2026-12-01T09:00:00.000Z'),
+    updatedAt: new Date('2026-12-01T09:00:00.000Z'),
+    ...over,
+  } as Partial<FuelBatch>);
+
+const sqlText = (strings: unknown) => (Array.isArray(strings) ? (strings as string[]).join('?') : String(strings));
+
+function readHarness(batch: FuelBatch) {
+  const queries: Array<{ sql: string; values: unknown[] }> = [];
+  const prisma = {
+    fuelBatch: { findFirst: vi.fn(async () => batch), findMany: vi.fn(async () => [batch]) },
+    subsidiary: { findMany: vi.fn(async () => [{ id: COMPANY, legalName: 'Alpha Lojistik A.Ş.', tradingName: 'Alpha' }]) },
+    fuelAccount: { findMany: vi.fn(async () => []) },
+    location: { findMany: vi.fn(async () => [{ id: LOCATION, name: 'Gebze Depo' }]) },
+    importBatch: { findMany: vi.fn(async () => [{ id: UPLOAD, fileName: 'filo-2025.xlsx', uploadedBy: UPLOADER }]) },
+    profile: { findMany: vi.fn(async () => [{ id: UPLOADER, email: 'u@tonyai.test', fullName: 'Uploader' }]) },
+    activityRecord: {
+      findMany: vi.fn(async () => [
+        { id: 'r1', fuelBatchId: batch.id, calculation: { factorId: 'f1', tCo2e: 1.5 }, reportedBySubsidiaryId: null, createdBy: UPLOADER, subsidiaryId: COMPANY, status: 'draft', entryParty: 'central_reporter' },
+        { id: 'r2', fuelBatchId: batch.id, calculation: { factorId: 'f1', tCo2e: 0.25 }, reportedBySubsidiaryId: null, createdBy: UPLOADER, subsidiaryId: COMPANY, status: 'draft', entryParty: 'central_reporter' },
+      ]),
+    },
+    $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = sqlText(strings);
+      queries.push({ sql, values });
+      if (sql.includes("fields->>'fuel' AS fuel, count(*)")) {
+        return [
+          { id: batch.id, fuel: 'diesel', rows: 3, quantity: '150.5' },
+          { id: batch.id, fuel: 'petrol', rows: 1, quantity: '20' },
+        ];
+      }
+      if (sql.includes('SELECT DISTINCT fuel_batch_id::text AS id, year, CASE')) {
+        return [
+          { id: batch.id, year: 2025, month: null },
+          { id: batch.id, year: 2025, month: 1 },
+          { id: batch.id, year: 2025, month: 3 },
+        ];
+      }
+      if (sql.includes("(skip_reason = 'out_of_scope') AS out_of_scope")) {
+        return [
+          { id: UPLOAD, out_of_scope: true, rows: 6249, quantity: '272535.82' },
+          { id: UPLOAD, out_of_scope: false, rows: 3, quantity: null },
+        ];
+      }
+      if (sql.includes('FROM evidence e') && sql.includes('ANY(')) return [{ batch: batch.id, id: 'e1', fileName: 'statement.pdf' }];
+      if (sql.includes('FROM bulk_rows') && sql.includes('LIMIT')) {
+        return [
+          { id: 'row-1', row: 2, fields: { plate: '34ABC101', product: 'Motorin', fuel: 'diesel', usage: 'on_road', at: '2025-03-14T08:41:00' }, period_kind: 'monthly', year: 2025, month: 3, quantity: '100.50', state: 'packaged' },
+          { id: 'row-2', row: 9, fields: { plate: 'DEPO1', fuel: 'diesel', usage: 'off_road' }, period_kind: 'annual', year: 2025, month: null, quantity: '30', state: 'packaged' },
+        ];
+      }
+      if (sql.includes('FROM bulk_rows') && sql.includes('count(*)::int AS total')) return [{ total: 2, quantity: '130.50' }];
+      return [];
+    }),
+  };
+  const service = new FuelBatchesService(
+    prisma as unknown as PrismaService,
+    { record: vi.fn(async () => undefined) } as unknown as AuditService,
+    {} as ActivityRecordsService,
+    {} as EvidenceService,
+  );
+  return { service, prisma, queries };
+}
+
+describe('FuelBatchesService — an upload’s package read (phase3 task 9.7)', () => {
+  it('states the entity, the period range, rows, totals by fuel, tCO2e, evidence, the uploader and the upload’s out-of-scope and skipped counts', async () => {
+    const h = readHarness(packageOf());
+    const [dto] = await h.service.dtos(user('masterkey'), [packageOf()]);
+    expect(dto).toMatchObject({
+      source: 'bulk',
+      subsidiaryName: 'Alpha',
+      accountId: null,
+      invoiceRef: null,
+      sequence: null,
+      usage: null,
+      hasSiblings: false,
+      rowCount: 4,
+      litres: '170.5',
+      tCo2e: 1.75,
+      uploaders: [{ id: UPLOADER, name: 'Uploader' }],
+      periods: [{ year: 2025, month: 1 }, { year: 2025, month: 3 }],
+      package: {
+        uploadId: UPLOAD,
+        fileName: 'filo-2025.xlsx',
+        locationId: LOCATION,
+        locationName: 'Gebze Depo',
+        entityName: 'Gebze Depo',
+        uploader: { id: UPLOADER, name: 'Uploader' },
+        enteredByCentralReporter: true,
+        periodRange: { first: { year: 2025, month: null }, last: { year: 2025, month: 3 } },
+        unit: 'litres',
+        totalsByFuel: [
+          { fuel: 'diesel', rows: 3, quantity: '150.5' },
+          { fuel: 'petrol', rows: 1, quantity: '20' },
+        ],
+        evidence: [{ id: 'e1', fileName: 'statement.pdf' }],
+        upload: { outOfScope: { rows: 6249, quantity: '272535.82' }, skipped: { rows: 3, quantity: '0' } },
+      },
+    });
+    // A package never reads provider rows or accounts.
+    expect(h.prisma.fuelAccount.findMany).not.toHaveBeenCalled();
+  });
+
+  it('names a company’s own package by the company, and a provider batch carries no package', async () => {
+    const h = readHarness(packageOf({ locationId: null }));
+    const [own] = await h.service.dtos(user('masterkey'), [packageOf({ locationId: null })]);
+    expect(own!.package).toMatchObject({ locationId: null, locationName: null, entityName: 'Alpha' });
+
+    const provider = batchOf({ source: 'shell', fuelAccountId: 'acc-1', invoiceRef: '2025-03-1', sequence: 1, usage: 'on_road', importBatchId: null, locationId: null, createdAt: new Date(), updatedAt: new Date() } as Partial<FuelBatch>);
+    const p = readHarness(provider);
+    const [dto] = await p.service.dtos(user('masterkey'), [provider]);
+    expect(dto).toMatchObject({ source: 'shell', invoiceRef: '2025-03-1', sequence: 1, usage: 'on_road', package: null });
+  });
+
+  it('answers the package’s rows with the plate, filtered, and the total of every row the filter keeps', async () => {
+    const h = readHarness(packageOf());
+    const out = await h.service.packageRows(user('masterkey'), BATCH, { fuel: 'diesel', usage: 'on_road', year: 2025, month: 3, plate: '34 abc', limit: 10 });
+    expect(out).toMatchObject({ total: 2, quantity: '130.5', unit: 'litres' });
+    expect(out.rows[0]).toEqual({
+      id: 'row-1', row: 2, at: '2025-03-14T08:41:00', plate: '34ABC101', product: 'Motorin', fuel: 'diesel', usage: 'on_road',
+      period: { year: 2025, month: 3 }, quantity: '100.5', recordNo: null, invoiceNo: null, state: 'packaged',
+    });
+    expect(out.rows[1]!.period).toEqual({ year: 2025, month: null });
+    const page = h.queries.find((q) => q.sql.includes('LIMIT'))!;
+    // Every filter is a bound value, the plate in its normalised form; the package itself scopes the rows.
+    const filter = page.values[0] as Prisma.Sql;
+    expect(filter.sql).toContain('fuel_batch_id =');
+    expect(filter.values).toEqual([BATCH, 'diesel', 'on_road', 2025, 3, '%34ABC%']);
+    expect(page.values.slice(1)).toEqual([10, 0]);
+    // The total is of the same filter, unpaged.
+    expect(h.queries.find((q) => q.sql.includes('AS total'))!.values[0]).toBe(filter);
+  });
+
+  it('refuses the package rows of a provider batch as unknown, and a package outside the reader’s scope as unknown', async () => {
+    const provider = batchOf({ source: 'shell', fuelAccountId: 'acc-1', invoiceRef: 'X', sequence: 1, usage: 'on_road', importBatchId: null } as Partial<FuelBatch>);
+    expect(await codeOf(readHarness(provider).service.packageRows(user('masterkey'), BATCH, {}))).toBe('fuel_batch_not_found');
+    const h = readHarness(packageOf());
+    h.prisma.fuelBatch.findFirst.mockResolvedValueOnce(null as never);
+    expect(await codeOf(h.service.packageRows(user('standard_user'), BATCH, {}))).toBe('fuel_batch_not_found');
+  });
+
+  it('refuses a declarations change on a package: its fuel, usage and period are settled by its upload', async () => {
+    const h = readHarness(packageOf({ createdBy: AUTHOR }));
+    expect(await codeOf(h.service.changeDeclarations(user('standard_user'), BATCH, { usage: 'off_road' }))).toBe('validation_failed');
+  });
+});
+
+describe('FuelBatchesService — a package’s lifecycle settles its upload (phase3 D9)', () => {
+  it('a submit of an upload’s package asks, in the step, whether the upload’s send is finished', async () => {
+    const h = harness(packageOf({ createdBy: AUTHOR }));
+    await h.service.submit(user('standard_user'), BATCH);
+    const calls = h.tx.$executeRaw.mock.calls as unknown as unknown[][];
+    const settle = calls.find(([strings]) => sqlText(strings).includes("UPDATE import_batches i SET status = 'completed'"));
+    expect(settle).toBeDefined();
+    expect(settle!.slice(1)).toEqual([UPLOAD]);
+  });
+
+  it('a provider batch’s submit touches no upload', async () => {
+    const h = harness(batchOf());
+    await h.service.submit(user('standard_user'), BATCH);
+    expect((h.tx.$executeRaw.mock.calls as unknown as unknown[][]).some(([strings]) => sqlText(strings).includes('import_batches'))).toBe(false);
+  });
+
+  it('a withdrawal takes the package’s rows with it, freeing their repeat keys, and audits their count', async () => {
+    const executed: string[] = [];
+    const tx = {
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+        const sql = sqlText(strings);
+        executed.push(sql);
+        if (sql.includes('FOR UPDATE')) return [{ id: BATCH }];
+        if (sql.includes('UPDATE bulk_rows')) return [{ rows: 4, litres: '170.5' }];
+        if (sql.includes('UPDATE fuel_rows')) return [{ rows: 0, litres: null }];
+        return [];
+      }),
+      $executeRaw: vi.fn(async (strings: TemplateStringsArray) => void executed.push(sqlText(strings))),
+      fuelBatch: { findUniqueOrThrow: vi.fn(async () => packageOf({ createdBy: AUTHOR })), update: vi.fn(async () => ({})) },
+      activityRecord: { findMany: vi.fn(async () => []) },
+    };
+    const audit = { record: vi.fn(async () => undefined) };
+    const service = new FuelBatchesService(
+      { fuelBatch: { findFirst: vi.fn(async () => packageOf({ createdBy: AUTHOR })) }, $transaction: vi.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)) } as unknown as PrismaService,
+      audit as unknown as AuditService,
+      {} as ActivityRecordsService,
+      { removeBlobs: vi.fn() } as unknown as EvidenceService,
+    );
+    vi.spyOn(service, 'detail').mockResolvedValue({ id: BATCH } as never);
+    await service.withdraw(user('standard_user'), BATCH, 'Wrong file');
+    const withdrawRows = executed.find((sql) => sql.includes('UPDATE bulk_rows'))!;
+    expect(withdrawRows).toContain("SET state = 'withdrawn'");
+    expect(withdrawRows).toContain("state = 'packaged'");
+    expect(executed.some((sql) => sql.includes("UPDATE import_batches i SET status = 'completed'"))).toBe(true);
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ action: 'retract', diff: expect.objectContaining({ rows: 4, litres: '170.5' }) }),
+      tx,
     );
   });
 });

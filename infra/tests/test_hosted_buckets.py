@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import sys
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -13,7 +14,7 @@ from pooler import SafeFailure
 
 EXPECTED = {
     'evidence': (10485760, ['application/pdf', 'image/jpeg', 'image/png', ops.XLSX, 'text/csv']),
-    'import-sources': (2097152, ['text/csv', ops.XLSX]),
+    'import-sources': (33554432, ['text/csv', ops.XLSX, 'application/vnd.ms-excel']),
     'report-artifacts': (20971520, ['application/pdf']),
     'company-logos': (1048576, ['image/png', 'image/jpeg']),
 }
@@ -51,6 +52,20 @@ class HostedBucketTests(unittest.TestCase):
                 self.assertIs(data['public'], False)
                 self.assertEqual(data['file_size_limit'], limit)
                 self.assertEqual(data['allowed_mime_types'], mimes)
+
+    def test_hosted_contract_matches_the_local_stack(self):
+        # supabase/config.toml is the local definition (and the seed's); hosted must not lag it,
+        # e.g. phase 3's 32 MiB .xlsx/.xls/.csv import-sources bucket against QA's old 2 MiB.
+        config = tomllib.loads((Path(__file__).resolve().parents[2] / 'supabase/config.toml').read_text())
+        local = config['storage']['buckets']
+        self.assertEqual(set(local), set(EXPECTED))
+        units = {'KiB': 1024, 'MiB': 1024 * 1024}
+        for name, (limit, mimes) in EXPECTED.items():
+            with self.subTest(name=name):
+                size = local[name]['file_size_limit']
+                self.assertEqual(int(size[:-3]) * units[size[-3:]], limit)
+                self.assertEqual(set(local[name]['allowed_mime_types']), set(mimes))
+                self.assertIs(local[name]['public'], False)
 
     def test_each_bucket_readback_refuses_public_wrong_limit_and_wrong_mime(self):
         for name in EXPECTED:

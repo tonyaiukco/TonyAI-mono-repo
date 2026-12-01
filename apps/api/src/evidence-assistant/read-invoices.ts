@@ -1,6 +1,6 @@
 import { recogniseFuel, type FileFuel } from '@tonyai/shared-types';
-import { sumDecimals } from '../fuel-files/decimal';
-import { readQuantity } from '../fuel-files/adapters/cells';
+import { sumDecimals } from '../common/decimal';
+import { readQuantity } from './quantity';
 import {
   INVOICE_NUMBER,
   LABELS,

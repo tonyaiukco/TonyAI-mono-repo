@@ -1,6 +1,6 @@
 ---
 name: bulk-ingest
-description: Import many rows from an uploaded CSV/XLSX into an existing TonyAI resource — parsing in memory, routing every row through the resource's own create service (never a bulk upsert), reporting row-level errors, and offering a dry run that provably persists nothing. Use when a feature must accept a file of records rather than one record at a time. Not for single-file attachments (supabase-storage), new resources (tenant-api-module) or analytics (aggregation-endpoint).
+description: Import many rows from an uploaded CSV/XLSX/XLS into an existing TonyAI resource — parsing in memory, routing every row through the resource's own create service (never a bulk upsert), reporting row-level errors, and offering a dry run that provably persists nothing; or, for large files of the user's own layout, the generic bulk upload (a kept file, staged rows, packages). Use when a feature must accept a file of records rather than one record at a time. Not for single-file attachments (supabase-storage), new resources (tenant-api-module) or analytics (aggregation-endpoint).
 ---
 
 # bulk-ingest
@@ -13,7 +13,7 @@ A feature where the user hands over many records at once — historical activity
 data, a supplier list, a factor set. If the file IS the deliverable (an evidence
 attachment), use `supabase-storage` instead. A file of many thousands of rows
 that must wait on a decision, or be reviewed as groups, follows the variant
-below ("Variant: staged rows, and a batch as the lifecycle unit").
+below ("Variant: the generic bulk upload").
 
 ## Rules (must hold)
 
@@ -209,104 +209,109 @@ for (const parsed of rows) {
 }
 ```
 
-## Variant: staged rows, and a batch as the lifecycle unit
+## Variant: the generic bulk upload (staged rows, packages, a kept file)
 
 Use this shape instead of "one row → one record" when a file holds far more
 rows than the records a screen can carry (a year of fuel card fills is ~45,000
-rows; as records they would break every list's limit), when a row cannot become
-a record until something outside the file is decided (whose company an account
-is, which fuel a name means), or when review must act on a group, not a record.
-The exemplar is `inc28-fuel-bulk`: `apps/api/src/fuel-files/` (read, stage,
-uploads), `apps/api/src/fuel-accounts/` (the mapping rows wait on) and
-`apps/api/src/fuel-batches/` (formation and the lifecycle). The rules above
-still hold: every record is still written by the record service's own create
-core. What changes is that **the file's rows are not records**.
+rows), when the file's layout is the user's and not ours (any provider, any
+headers, extra columns), or when review must act on a group, not a record.
+The exemplar is phase3 design D9–D11: `apps/api/src/bulk-uploads/` (the draft,
+columns, values, preview, send, formation, saved choices, recent uploads,
+release), `apps/api/src/bulk-upload/bulk-file-reader.ts` (+ `xlsx-reader.ts`,
+`xls-reader.ts` and its worker) and `apps/api/src/fuel-batches/` (the package
+lifecycle). The field definition is shared: `bulkDefinitionFor(category)` in
+`@tonyai/shared-types` (`bulk-fields.ts`, `bulk-reading.ts`,
+`mobile-combustion-bulk.ts`). The rules above still hold — every record is
+written by the record service's own create core. What changes is that **the
+file's rows are not records**, and **the file is kept**.
 
-1. **Rows are their own table, with states and a holder.** Store only the
-   columns you need (no card numbers, plates or other identifiers), the import
-   they came from (an `import_batches` row with its `source`; the file itself
-   need not be kept), a `holder_id` (the uploader until a masterkey takes the
-   rows over; only the holder forms batches, so the author and TA025's
-   reporting company follow the holder), and a state decided by ONE pure
-   function in shared-types (`fuelRowState`), in a fixed order: withdrawn, in a
-   batch, waiting for an account, excluded, waiting for a fuel name, held (with
-   its reason), ready. Every event re-states the rows it touches by that
-   function, in the transaction that caused it (`restateAccountRows` after a
-   mapping write). Nothing is deleted. Add the table's RLS with `rls-for-table`.
-2. **Read, preview with a digest, then apply.** Read with the product's reader
-   (`readWorksheet` in `bulk-upload/xlsx-reader.ts`: a sheet by name,
-   asynchronous inflation, slices) through per-source adapters
-   (`fuel-files/adapters/`: pure column maps, strict header refusal by name)
-   under a parse deadline (`withParserDeadlineMs`) and an unpacked-size budget.
-   Plan in a pure function over the reading, the stored reference rows and the
-   stored live keys (`fuel-files/staging.ts`, `planStaging`). The preview runs
-   the plan, stores nothing but its audit row, and answers the file's SHA-256.
-   The apply sends that digest back (a different file is `fuel_file_changed`),
-   then re-plans **inside one transaction** under the locks of what the plan
-   reads, and stores the import, the reference rows first seen and the rows
-   (chunked `INSERT … SELECT FROM jsonb_to_recordset`), with its audit row.
-   Whole or nothing, so a retry is the same request; give it its own longer
-   transaction timeout. This replaces the `dryRun` flag of the per-record loop.
-3. **Dedupe with a keyed digest in a partial unique index.** `dedupe_digest =
-   HMAC-SHA256(organisation key, sha256(source | key))`, unique per
-   organisation, source and digest `WHERE state <> 'withdrawn'`. Never store
-   a plain hash of a key that holds personal data (a card number with its
-   time, litres and station is brute-forceable): the adapters answer an
-   unkeyed `keyHash`, and `keyReading` swaps it for the keyed digest once,
-   right after the read, so no later code can store the wrong one (the types
-   differ). The key lives in `fuel_dedupe_keys`, no client grant. Insert with `ON CONFLICT … DO NOTHING RETURNING`, and
-   count what did not come back as duplicates (a concurrent upload stored it).
-   Report a stored key that waits in no batch under another holder apart
-   (`fuel_duplicate_unbatched`), without naming the holder. A withdrawn key is
-   free again; its new row names the one it replaces (`replaces_id`).
-4. **A batch is the lifecycle unit; its records are sums per key.** Batches
-   are formed by the holder in bounded steps (`FuelBatchFormationService`,
-   stopping at a `WorkDeadline` of `BULK_DEADLINE_MS`), and each step answers
-   `processableRows` so the page calls again only while it is above zero.
-   **One group is one transaction:** an advisory lock on the group's natural
-   key, the reference row `FOR SHARE`, the group's ready rows `FOR UPDATE`, the
-   holder's open batch `FOR UPDATE` (or a new one with the next `sequence`),
-   `declareFuelBatchStep`, `lockPeriodsShared` over every period the group
-   writes (sorted, before any record row lock — a writer never waits on a
-   period lock while holding a row lock), then each per-key sum through `previewCreate` +
-   `createInTransaction` (+ `createRefusal`), the same gates a typed record
-   meets, or `updateBatchQuantityLocked` for a key the batch already holds;
-   link the rows; one audit row. On any refusal let the transaction roll back,
-   then hold the group's ready rows with `holdReasonOf(error)` (by exception
-   class) in a second, small statement. Held rows are tried again only on the
-   holder's request (`retryHeld`), after a takeover or after a mapping write.
-5. **Lifecycle steps act on the batch through the record cores.**
-   `FuelBatchesService.step`: batch row `FOR UPDATE` → compare its status and
-   submission with the caller's read → the step's gate → declare the batch →
-   `lockPeriodsShared` over every record's period (sorted) → compare the live
-   record set → each record by id through `lockSeenRecord` and the lifted core
-   (`submitLocked`, `recallLocked`, `startReviewLocked`, `approveLocked`,
-   `rejectLocked`) → the batch's status and one audit row. Take the periods of
-   every record you will create, re-price or remove before any record row lock
-   (the lifecycle protocol, `lifecycle-lock.ts`). Single-record paths refuse a
-   batch's record (`assertNotInFuelBatch` → `RecordInBatchError`), and trigger
-   TA029 refuses any write of one from a transaction that did not declare its
-   batch, so an older image cannot act on it.
-6. **Withdraw; never delete.** Withdrawing an open batch removes its records
-   through the delete core (`removeLocked`) and keeps the batch and its rows
-   `withdrawn` with who, when and why; unbatched rows are withdrawn the same
-   way. Because the dedupe index covers live rows only, uploading the file
-   again stores exactly the withdrawn rows again, as replacing rows, and they
-   form a batch again.
-7. **Files go on the group.** One file links to every live record of the batch
-   under the batch row lock (`EvidenceService.uploadForFuelBatch`,
-   `detachFromFuelBatch`); the evidence rule is still judged by the record
-   cores at submit and approval.
+1. **One component, driven by the category's field definition.** A category
+   opens bulk upload by having a definition: its fields are the manual entry
+   form's fields (required marks, allowed values, units, known headers per
+   field). Never per-provider adapters: suggest a column only on an exact
+   known header (or the column set saved for this header sequence), and let
+   the user choose every other one; a field the file lacks takes one value for
+   the whole file (an entity, a fuel, a period).
+2. **The file step stores a draft, never rows.** `POST /bulk-uploads` keeps the
+   original in the private `import-sources` bucket through storage intents
+   (whole or nothing — `supabase-storage`), as an `import_batches` row in state
+   `draft`. Every later step names the draft by id and re-reads the stored file:
+   going back never asks for the file again, and only the file step spends the
+   import quota. A file already SENT for the organisation and category is
+   stored as a draft too: the preview notes it (`uploadedBefore`) and the send
+   refuses it (`bulk_file_uploaded_before`, nothing stored) only when it adds
+   no new row, under an advisory lock on (organisation, category, sha256). The
+   same file over the caller's own draft answers that draft.
+3. **Read under fixed bounds, by the reader that fits the format.** `.csv`
+   through papaparse, `.xlsx` through the streaming reader (zip, unpacked-size
+   and UTF-8 defences), `.xls` through SheetJS CE from the pinned vendor
+   tarball (never the npm registry's stale `xlsx`), in a `worker_threads`
+   worker with a capped heap, terminated at the deadline. Size, rows and time
+   are shared-types constants (`BULK_FILE_MAX_SIZE_BYTES`, `BULK_FILE_MAX_ROWS`,
+   `BULK_FILE_READ_TIMEOUT_MS`). Find the header row by the definition's known
+   headers (`BULK_KNOWN_HEADER_MIN_MATCHES`) among the leading rows, offer the
+   candidates, and let the user pick another — text-heavy data rows beat a
+   "most filled row" rule.
+4. **Reading rules are pure functions in shared-types**, each with a spec:
+   one number format per column decided by the column's own cells (Turkish
+   when nothing decides, and say so); the date forms with and without time,
+   wall clock, no zone; the two total-row rules (a `TOPLAM` label, or a
+   quantity equal to the sum of the rows before it); plate normalisation and
+   the road-plate test; fuel recognition with the not-fuel words first.
+5. **Each distinct value is settled once, and the answer is saved.** The values
+   step lists every distinct entity name, fuel name and unit number with its
+   mark (`recognised`, `saved`, `unknown`). An entity is assigned automatically
+   only on an exact match with the company register, and only among entities
+   the uploader may write. The send saves the answers (`bulk_mappings`, per
+   organisation and category, attributed); a saved answer never overrides one
+   given now; a masterkey or a central reporter corrects them on the saved
+   mappings routes, each correction audited.
+6. **Preview stores nothing; send stores every row in ONE transaction.** The
+   preview answers rows read, to send and skipped with a reason each, the file
+   total beside the total to send, the packages it would form and non-blocking
+   notes (a yearly figure beside monthly ones of the same slot). The send
+   re-reads the uploader, plans again, and stores each row in `bulk_rows` —
+   `staged` with its keyed digest, or `skipped` with the reason — the upload
+   `sent`, the choices saved, one audit row. A row's repeat key is its record
+   number when the file has one, else every field; a row with neither a record
+   number nor a time-bearing date adds its occurrence in the file (equal rows
+   of one file are never repeats of each other; earlier files still dedupe
+   them as a multiset). The digest is
+   HMAC-SHA256 under the organisation's key, unique among live rows (a partial
+   unique index), so a concurrent upload's row lands as a `repeat`.
+7. **Plates are stored, in the staged rows only (D11).** The normalised plate
+   or unit number lives in `bulk_rows.fields` and is part of the repeat key; it
+   is returned only by the upload's and the package's row reads, and never
+   copied to records, audit rows (count rows, never list plates), logs (the
+   observability redaction list names the field) or reports.
+8. **Packages are formed in bounded, idempotent steps.** One package
+   (`fuel_batches`, `source = 'bulk'`) per upload and entity; one record per
+   fuel, usage and period, each through `previewCreate` + `createInTransaction`
+   under the lifecycle lock order (`lockPeriodsShared`, the single-entry year
+   locks, `declareFuelBatchStep` for TA029). One entity is one transaction; a
+   unique key on (upload, entity) makes a repeated step form only what is still
+   staged, so the resume route (`POST /bulk-uploads/:id/packages`) is the same
+   call. Re-read the uploader's authority at every step: a lost company skips
+   its rows `outside_access`; any other refusal leaves them staged and names
+   the code, and the uploader may release them (`skipped_by_user`). Settle the
+   upload `completed` only when no row is staged and no package is a
+   never-submitted draft.
+9. **Evidence per package, one copy each.** "Add to all packages" stores one
+   copy per package under that package's company, so each approver opens its
+   own; a package without evidence is not submitted (`evidence_required`), and
+   the upload stays unfinished until it is.
 
-Specs: DB-free for the reader and the writers (`read-fuel-file.spec.ts`,
-`fuel-files.service.spec.ts`, `fuel-accounts.service.spec.ts`,
-`fuel-batch-formation.service.spec.ts`, `fuel-batches.service.spec.ts`: joins,
-further batches, refusals held with their reason, scope refusals, the step's
-own refusals); the transactions, locks, races and the trigger against a real
-database (`apps/api/test/int/fuel-*.int.spec.ts`), on synthetic fixtures
-generated under `apps/api/test/fixtures/` (never a real provider file). State
-the limits as provisional until a measurement sets them
-(`fuel-files/limits.ts`).
+Specs: DB-free for the pure rules (shared-types), the reader, the plan, the
+service (draft, preview stores nothing, the send's single transaction, repeats,
+a withdrawn grant between preview and send), formation (idempotence, refusals,
+release) and the routes' groups; the transactions, triggers, RLS and races
+against a real database (`apps/api/test/int/bulk-*.int.spec.ts`), on synthetic
+fixtures shaped like the real files (never a real provider file).
+
+The provider pipeline it replaced (`inc28-fuel-bulk`: adapters, `fuel_rows`,
+`fuel_accounts`, a holder and a takeover, batches per invoice) is retired:
+its tables are no longer written and not dropped, and a batch formed before
+phase3 stays decidable on the `/fuel-batches` routes.
 
 ## Traps this skill exists to record
 

@@ -7,7 +7,8 @@ import {
   E2E_TR_INPUTS_YEAR,
   ENTRY_EMAIL,
   SUB,
-  bearer,
+  CENTRAL_REPORTER_MEMBERSHIP,
+  bearerFor,
   cleanupTrInputsFixture,
   findRecordId,
   getAccessToken,
@@ -23,6 +24,7 @@ import {
  * fire extinguisher at 10%), never the fire edition.
  *
  * Lane: `SUB.logistics` (TR, entry-accessible) in `E2E_TR_INPUTS_YEAR`, Annual,
+ * entered by `entry@` under its central reporter membership (phase3 design D3),
  * category Fire Suppression, which no other spec writes and no spec locks
  * (the Logistics locks are on `E2E_YEAR`). Each test deletes its own draft.
  */
@@ -36,7 +38,7 @@ const fire = en.inputs.fireSuppression;
 const QUERY = { category: 'Fire Suppression', reportingPeriod: 'annual', periodValue: 'Annual' } as const;
 
 async function openForm(page: Page, category: keyof typeof enCategories): Promise<void> {
-  await login(page, ENTRY_EMAIL);
+  await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
   await page.goto('/data-entry');
   await pickByFieldLabel(page, en.subsidiary, SUBSIDIARY);
   await pickByFieldLabel(page, en.category, enCategories[category]);
@@ -55,7 +57,7 @@ async function startFire(page: Page, gas: string): Promise<void> {
 async function deleteSaved(request: APIRequestContext): Promise<void> {
   const token = await getAccessToken(request, ENTRY_EMAIL);
   const id = await findRecordId(request, token, { subsidiaryId: SUB.logistics, ...QUERY });
-  const removed = await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) });
+  const removed = await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) });
   expect(removed.ok()).toBe(true);
 }
 
@@ -75,7 +77,7 @@ test('a new line starts on grams; 6000 g previews and saves as 6 kg', async ({ p
   let id: string | null = null;
   try {
     id = await findRecordId(request, token, { subsidiaryId: SUB.logistics, ...QUERY });
-    const record = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) })).json();
+    const record = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) })).json();
     expect(record.activityValue).toBe(6);
     expect(record.activityUnit).toBe('kg');
     expect(record.parameters).toEqual({
@@ -92,7 +94,7 @@ test('a new line starts on grams; 6000 g previews and saves as 6 kg', async ({ p
     await page.getByRole('button', { name: en.inputs.addLine }).click();
     await expect(page.getByRole('combobox', { name: `${fire.unit} 2` })).toHaveText(fire.units.g);
   } finally {
-    if (id) await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) });
+    if (id) await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) });
     else await deleteSaved(request).catch(() => {});
   }
 });
@@ -112,14 +114,14 @@ test('a refilled extinguisher previews and saves its estimate plus its refill', 
   let id: string | null = null;
   try {
     id = await findRecordId(request, token, { subsidiaryId: SUB.logistics, ...QUERY });
-    const record = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) })).json();
+    const record = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) })).json();
     expect(record.parameters).toEqual({
       equipment: [{ equipmentType: 'fire_extinguisher', capacityKg: 6, refillKg: 1, leakRateChoice: 'default' }],
     });
     expect(record.calculation.kgCo2e).toBeCloseTo(16, 9);
     expect(record.calculation.refrigerantTerms[0]).not.toHaveProperty('pricedBy');
   } finally {
-    if (id) await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) });
+    if (id) await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) });
     else await deleteSaved(request).catch(() => {});
   }
 });
@@ -188,12 +190,12 @@ test('a dry powder or foam record saves with a figure of zero, and its matrix ce
   const token = await getAccessToken(request, ENTRY_EMAIL);
   try {
     const id = await findRecordId(request, token, { subsidiaryId: SUB.logistics, ...QUERY });
-    const record = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) })).json();
+    const record = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) })).json();
     expect(record.activityType).toBe(E2E_TR_INPUTS.fireNoGas);
     expect(record.calculation.kgCo2e).toBe(0);
     expect(record.calculation.factorValue).toBe(0);
 
-    const matrix = await request.get(`${API_BASE}/emissions/tracking-matrix?year=${E2E_TR_INPUTS_YEAR}`, { headers: bearer(token) });
+    const matrix = await request.get(`${API_BASE}/emissions/tracking-matrix?year=${E2E_TR_INPUTS_YEAR}`, { headers: bearerFor(token, SUB.logistics) });
     expect(matrix.ok()).toBe(true);
     const row = ((await matrix.json()) as {
       rows: { subsidiaryId: string; cells: { category: string; status: string }[] }[];
@@ -233,7 +235,7 @@ test('the refrigerant form lists no fire device for a new line and no fire gas f
 test('an opened refrigerant draft keeps its fire device selectable after the line moves off it', async ({ page, request }) => {
   const token = await getAccessToken(request, ENTRY_EMAIL);
   const res = await request.post(`${API_BASE}/activity-records`, {
-    headers: bearer(token),
+    headers: bearerFor(token, SUB.logistics),
     data: {
       subsidiaryId: SUB.logistics, locationId: null, reportingYear: E2E_TR_INPUTS_YEAR, reportingPeriod: 'annual', periodValue: 'Annual',
       category: 'Refrigerants', activityType: E2E_TR_INPUTS.refrigerant, activityValue: 40, activityUnit: 'kg', varianceReason: null, input: null,
@@ -243,7 +245,7 @@ test('an opened refrigerant draft keeps its fire device selectable after the lin
   expect(res.status()).toBe(201);
   const id = (await res.json()).id as string;
   try {
-    await login(page, ENTRY_EMAIL);
+    await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
     await page.goto(`/data-entry?subsidiaryId=${SUB.logistics}&category=Refrigerants&year=${E2E_TR_INPUTS_YEAR}`);
     await page.getByRole('button', { name: new RegExp(`^Annual ${E2E_TR_INPUTS_YEAR}`) }).click();
     await expect(page.getByText(/Editing draft/)).toBeVisible();
@@ -265,7 +267,7 @@ test('an opened refrigerant draft keeps its fire device selectable after the lin
     await page.getByRole('option', { name: en.equipmentTypes.fire_suppression_system, exact: true }).click();
     await expect(device).toHaveText(en.equipmentTypes.fire_suppression_system);
   } finally {
-    await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) });
+    await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) });
   }
 });
 
@@ -274,7 +276,7 @@ test('an opened refrigerant draft keeps its fire device selectable after the lin
 test('an opened refrigerant draft moved to another year drops its stored fire device', async ({ page, request }) => {
   const token = await getAccessToken(request, ENTRY_EMAIL);
   const res = await request.post(`${API_BASE}/activity-records`, {
-    headers: bearer(token),
+    headers: bearerFor(token, SUB.logistics),
     data: {
       subsidiaryId: SUB.logistics, locationId: null, reportingYear: E2E_TR_INPUTS_YEAR, reportingPeriod: 'annual', periodValue: 'Annual',
       category: 'Refrigerants', activityType: E2E_TR_INPUTS.refrigerant, activityValue: 40, activityUnit: 'kg', varianceReason: null, input: null,
@@ -284,7 +286,7 @@ test('an opened refrigerant draft moved to another year drops its stored fire de
   expect(res.status()).toBe(201);
   const id = (await res.json()).id as string;
   try {
-    await login(page, ENTRY_EMAIL);
+    await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
     await page.goto(`/data-entry?subsidiaryId=${SUB.logistics}&category=Refrigerants&year=${E2E_TR_INPUTS_YEAR}`);
     await page.getByRole('button', { name: new RegExp(`^Annual ${E2E_TR_INPUTS_YEAR}`) }).click();
     await expect(page.getByText(/Editing draft/)).toBeVisible();
@@ -297,7 +299,7 @@ test('an opened refrigerant draft moved to another year drops its stored fire de
     await expect(page.getByRole('option', { name: en.equipmentTypes.fire_suppression_system, exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape');
   } finally {
-    await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) });
+    await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) });
   }
 });
 

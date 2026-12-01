@@ -17,6 +17,7 @@ import { AuditService } from '../audit/audit.service';
 import { ResourceNotFoundError } from '../common/api-error';
 import { recordScopeWhere } from '../activity-records/record-scope';
 import { fuelBatchScopeWhere } from '../fuel-batches/fuel-batch-scope';
+import { isProviderBatch } from '../fuel-batches/provider-batch';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { EVIDENCE_BUCKET } from '../storage/buckets';
@@ -90,9 +91,12 @@ export class EvidenceAssistantService {
   /** `GET /fuel-batches/:id/evidence-assistant`. */
   async forBatch(user: RequestUser, fuelBatchId: string): Promise<EvidenceAssistantDTO> {
     // The batch's scope first, the assistant on or off (D7).
-    const batch = await this.prisma.fuelBatch.findFirst({ where: { AND: [{ id: fuelBatchId }, fuelBatchScopeWhere(user)] } });
-    if (!batch) throw new ResourceNotFoundError('fuel_batch_not_found');
-    if (!this.runtime.enabled) return { enabled: false };
+    const read = await this.prisma.fuelBatch.findFirst({ where: { AND: [{ id: fuelBatchId }, fuelBatchScopeWhere(user)] } });
+    if (!read) throw new ResourceNotFoundError('fuel_batch_not_found');
+    // An upload's package has no invoice to compare and shows no evidence
+    // reading (phase3 fuel-batch-review): the assistant is off for it.
+    if (!this.runtime.enabled || !isProviderBatch(read)) return { enabled: false };
+    const batch = read;
     const tolerancePercent = Number(this.runtime.config.tolerancePercent);
     const unread = (reason: EvidenceAssistantUnreadReason): EvidenceAssistantDTO => ({ enabled: true, tolerancePercent, unread: { reason } });
     if (batch.source === 'tanker') return unread('tanker');
@@ -429,7 +433,13 @@ export class EvidenceAssistantService {
       include: { fuelAccount: { select: { name: true } }, subsidiary: { select: { legalName: true, tradingName: true } } },
       orderBy: [{ id: 'asc' }],
     });
-    return batches.map((b) => ({ id: b.id, accountName: b.fuelAccount.name, subsidiaryName: b.subsidiary.tradingName || b.subsidiary.legalName, sequence: b.sequence }));
+    // Matched by account and invoice: a package has neither, so none is listed.
+    return batches.filter(isProviderBatch).map((b) => ({
+      id: b.id,
+      accountName: b.fuelAccount?.name ?? '',
+      subsidiaryName: b.subsidiary.tradingName || b.subsidiary.legalName,
+      sequence: b.sequence,
+    }));
   }
 
   // ── Neighbours (period shift) ──────────────────────────────────────────────

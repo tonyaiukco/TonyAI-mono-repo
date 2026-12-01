@@ -570,10 +570,6 @@
     "notUploaded": "Taslak kaydedildi, ancak şu dosyalar yüklenmeden başka bir kayda geçtiniz: {files}. Eklemek için taslağı açın.",
     "resolveFailed": "Göndermeden önce yüklenemeyen dosyaları tekrar deneyin veya kaldırın."
   },
-  "bulkSection": {
-    "title": "Toplu yükleme",
-    "hint": "Bir dosyadan çok sayıda kayıt içe aktarın ve son içe aktarımları görün"
-  },
   "records": {
     "title": "Girilen kayıtlar",
     "jump": {
@@ -608,7 +604,23 @@
   "categoryGate": {
     "none": "{company} için size henüz bir kategori atanmadı, bu yüzden burada girilecek bir şey yok. Kategorileri şirketin bir Süper Yöneticisi atar.",
     "notGranted": "{category} kategorisi {company} için size atanmadı, bu yüzden burada girilemez. Kategorileri şirketin bir Süper Yöneticisi atar.",
-    "noneShort": "Size atanmış kategori yok"
+    "noneShort": "Size atanmış kategori yok",
+    "closed": "Bu kategori merkezi raportör tarafından giriliyor"
   },
-  "reportedBy": "Raporlayan şirket: {company}"
+  "reportedBy": "Raporlayan şirket: {company}",
+  "centralReporterEntry": {
+    "title": "Merkezi raportör yetkiniz",
+    "description": "Yetkinizdeki kategorileri yetkinin şirketleri ve lokasyonları için girin.",
+    "manual": "Manuel giriş",
+    "manualFor": "Manuel giriş: {category}",
+    "bulk": "Toplu yükleme",
+    "bulkFor": "Toplu yükleme: {category}"
+  },
+  "entryMode": {
+    "label": "Giriş yöntemi",
+    "manual": "Manuel giriş",
+    "manualHint": "Her seferinde bir kayıt, kanıtıyla birlikte.",
+    "bulk": "Toplu yükleme",
+    "bulkHint": "Bir tablodan çok sayıda satır, incelemeye paketler hâlinde gönderilir."
+  }
 }

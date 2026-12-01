@@ -5,6 +5,7 @@ import {
   API_BASE,
   attachEvidence,
   bearer,
+  bearerFor,
   buildBulkCsv,
   AUDITOR_EMAIL,
   deleteRecordsAsService,
@@ -13,11 +14,13 @@ import {
   ENTRY_EMAIL,
   getAccessToken,
   lockPeriod,
+  membershipFor,
   postBulkImport,
   readAuditSince,
   serviceReadRecords,
   waitOutImportThrottle,
   SUB,
+  tokenOwner,
 } from './helpers';
 
 /**
@@ -31,7 +34,8 @@ import {
  * submitted record, so the `finally` here must go through the service role.
  *
  * Lane: `SUB.logistics` / quarterly `E2E_YEAR` / Q2, Q3 and Q4 — the least
- * contended of the two subsidiaries `entry@` can reach. Q2 is the one this file
+ * contended of the two subsidiaries `entry@` can reach, which it enters under
+ * its central reporter membership (phase3 design D3; `bearerFor`). Q2 is the one this file
  * also LOCKS, and unlocks again in its `finally`. `SUB.trading` Q1 is never
  * touched: that is the tuple `gates` locks.
  */
@@ -70,6 +74,7 @@ async function importOne(
       },
     ]),
     dryRun: 'false',
+    membership: membershipFor(tokenOwner(token), SUBSIDIARY),
   });
   const body = await res.json();
   if (body.accepted?.length !== 1) {
@@ -84,7 +89,7 @@ function submitMany(
   recordIds: string[],
 ) {
   return request.post(`${API_BASE}/activity-records/bulk-submit`, {
-    headers: bearer(token),
+    headers: bearerFor(token, SUBSIDIARY),
     data: { recordIds },
   });
 }
@@ -189,7 +194,7 @@ test('a draft with evidence really does move, and only once', async ({ request }
   try {
     const id = await importOne(request, entryToken, 'Q3');
     created.push(id);
-    await attachEvidence(request, entryToken, id);
+    await attachEvidence(request, entryToken, id, membershipFor(ENTRY_EMAIL, SUBSIDIARY));
 
     const first = await (await submitMany(request, entryToken, [id])).json();
     expect(first.submitted).toHaveLength(1);

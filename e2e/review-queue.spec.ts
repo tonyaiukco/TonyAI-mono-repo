@@ -19,6 +19,9 @@ import {
   selectSubsidiary,
   deleteRecordsAsService,
   E2E_YEAR,
+  CENTRAL_REPORTER_MEMBERSHIP,
+  bearerFor,
+  readAuditSince,
 } from './helpers';
 
 /**
@@ -63,7 +66,8 @@ test("a super admin's record waits for the masterkey, and the masterkey's approv
 
   // The creator's default view is what awaits THEIR decision, so their own
   // record is not in it; "every pending record" shows it, with whom it awaits.
-  await login(page, APPROVER_EMAIL);
+  // Under its TonyAI Gas role (phase3 design D3), the record's company.
+  await login(page, APPROVER_EMAIL, { membership: SUB.gas });
   await page.goto('/review');
   await expect(page.getByRole('heading', { name: 'Review Queue' })).toBeVisible();
   await expect(page.getByTestId('review-queue-total')).not.toContainText('—');
@@ -79,8 +83,8 @@ test("a super admin's record waits for the masterkey, and the masterkey's approv
   await page.keyboard.press('Escape');
   // ...and the API says the same, by the routing's own code.
   const own = await request.post(`${API_BASE}/activity-records/${id}/approve`, {
-    headers: bearer(token),
-    data: { seenSubmittedAt: await seenSubmittedAt(request, token, id) },
+    headers: bearer(token, SUB.gas),
+    data: { seenSubmittedAt: await seenSubmittedAt(request, token, id, SUB.gas) },
   });
   expect(own.status()).toBe(403);
   expect((await own.json()).code).toBe('self_approval_forbidden');
@@ -146,7 +150,7 @@ test("a super admin's record waits for the masterkey, and the masterkey's approv
 
   // Cross-check the actual state rather than trusting the screen.
   const after = await request.get(`${API_BASE}/activity-records/${id}`, {
-    headers: bearer(token),
+    headers: bearer(token, SUB.gas),
   });
   const approved = await after.json();
   expect(approved.status).toBe('approved');
@@ -196,7 +200,8 @@ test('rejecting requires a reason, and that reason reaches the submitter', async
   expect(record.reviewNote).toBe('Invoice total does not match the meter reading');
 
   // FR §6.5 — the submitter must be able to read why it came back.
-  await switchUser(page, ENTRY_EMAIL);
+  // Logistics is `entry@`'s central reporter company: read under that membership (phase3 design D3).
+  await switchUser(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
   await page.goto('/emissions');
   await page.getByRole('tab', { name: /History/i }).click();
   // No `.first()`: strict mode should fail loudly if a second row ever matches,
@@ -229,7 +234,7 @@ test('rejecting requires a reason, and that reason reaches the submitter', async
   const entryToken = await getAccessToken(request, ENTRY_EMAIL);
   const byOther = await request.post(
     `${API_BASE}/activity-records/${id}/submit`,
-    { headers: bearer(entryToken) },
+    { headers: bearer(entryToken, CENTRAL_REPORTER_MEMBERSHIP) },
   );
   expect(byOther.status()).toBe(403);
 
@@ -410,8 +415,10 @@ test("the API decides who approves: the record's approver, with the submission s
     varianceReason: 'e2e: approval chain lane',
   });
   try {
+    // Each under the membership that reaches Logistics: `entry@` its central
+    // reporter grant, `approver@` its Logistics role (phase3 design D3).
     const approveAs = (token: string, data?: Record<string, unknown>) =>
-      request.post(`${API_BASE}/activity-records/${id}/approve`, { headers: bearer(token), data });
+      request.post(`${API_BASE}/activity-records/${id}/approve`, { headers: bearerFor(token, SUB.logistics), data });
     const seen = async () => ({ seenSubmittedAt: await seenSubmittedAt(request, admin, id) });
 
     // Both auditors (a former consultant and a former executive viewer) read
@@ -462,12 +469,12 @@ test("the API decides who approves: the record's approver, with the submission s
 
     // The approver returns it; the author resubmits.
     const reject = await request.post(`${API_BASE}/activity-records/${id}/reject`, {
-      headers: bearer(superAdmin),
+      headers: bearerFor(superAdmin, SUB.logistics),
       data: { varianceReason: 'meter reading missing', ...(await seen()) },
     });
     expect(reject.status()).toBe(200);
     expect((await reject.json()).status).toBe('rejected');
-    const resubmit = await request.post(`${API_BASE}/activity-records/${id}/submit`, { headers: bearer(entry) });
+    const resubmit = await request.post(`${API_BASE}/activity-records/${id}/submit`, { headers: bearerFor(entry, SUB.logistics) });
     expect(resubmit.status()).toBe(200);
 
     // Naming the submission seen, the approver's approval goes through.
@@ -479,7 +486,7 @@ test("the API decides who approves: the record's approver, with the submission s
 
     // Approving is not voiding: void stays the masterkey's.
     const voided = await request.post(`${API_BASE}/activity-records/${id}/void`, {
-      headers: bearer(superAdmin),
+      headers: bearerFor(superAdmin, SUB.logistics),
       data: { voidReason: 'a super admin tries to withdraw' },
     });
     expect(voided.status()).toBe(403);
@@ -524,7 +531,7 @@ test("a reviewer's open closes the author's recall: the refusal names the status
   });
   try {
     // The author's list is read while the record still waits.
-    await login(page, ENTRY_EMAIL);
+    await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
     await page.goto('/data-entry');
     await selectSubsidiary(page, 'TonyAI Logistics (TR)');
     const list = page.locator('[data-testid="previous-submissions"]');
@@ -536,7 +543,7 @@ test("a reviewer's open closes the author's recall: the refusal names the status
     const reviewer = await browser.newContext({ baseURL: test.info().project.use.baseURL });
   try {
       const rp = await reviewer.newPage();
-      await login(rp, APPROVER_EMAIL);
+      await login(rp, APPROVER_EMAIL, { membership: SUB.logistics });
       await rp.goto('/review');
       const started = rp.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/activity-records/${id}/review`));
       await reviewRow(rp, 'TonyAI Logistics', 'Q1', 'Electricity').click();
@@ -554,7 +561,7 @@ test("a reviewer's open closes the author's recall: the refusal names the status
   await expect(page.getByText(/This one is "Under review"/)).toBeVisible();
   await reread;
   await expect(list.getByRole('button', { name: `Recall Q1 ${E2E_YEAR} Electricity` })).toHaveCount(0);
-  const record = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(entry) })).json();
+  const record = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(entry, SUB.logistics) })).json();
   expect(record.status).toBe('under_review');
   } finally {
     await deleteRecordsAsService(request, [id]);
@@ -580,7 +587,7 @@ test('a super admin opening their own submitted record leaves it submitted, with
       if (r.method() === 'POST' && r.url().endsWith(`/activity-records/${id}/review`)) starts.push(r.url());
     });
 
-    await login(page, APPROVER_EMAIL);
+    await login(page, APPROVER_EMAIL, { membership: SUB.mfg });
     await page.goto('/review');
     // Not in the default view (a masterkey decides it): every pending record shows it.
     await page.getByTestId('review-show-all').click();
@@ -593,7 +600,7 @@ test('a super admin opening their own submitted record leaves it submitted, with
     expect(starts).toEqual([]);
 
     // ...and the author can still recall it.
-    const recalled = await request.post(`${API_BASE}/activity-records/${id}/recall`, { headers: bearer(own) });
+    const recalled = await request.post(`${API_BASE}/activity-records/${id}/recall`, { headers: bearer(own, SUB.mfg) });
     expect(recalled.status()).toBe(200);
     expect((await recalled.json()).status).toBe('draft');
   } finally {
@@ -657,7 +664,7 @@ test('a recalled, edited and resubmitted record is marked Revised in the queue a
   });
   try {
     const ok = async (path: string, data?: unknown, method: 'post' | 'patch' = 'post') => {
-      const res = await request[method](`${API_BASE}/activity-records/${id}${path}`, { headers: bearer(entry), ...(data ? { data } : {}) });
+      const res = await request[method](`${API_BASE}/activity-records/${id}${path}`, { headers: bearerFor(entry, SUB.logistics), ...(data ? { data } : {}) });
       expect(res.ok(), await res.text()).toBe(true);
       return res.json();
     };
@@ -666,8 +673,8 @@ test('a recalled, edited and resubmitted record is marked Revised in the queue a
     const resubmitted = await ok('/submit');
     expect(resubmitted.submissionCount).toBe(2);
 
-    // Its approver: Logistics' super_admin.
-    await login(page, APPROVER_EMAIL);
+    // Its approver: Logistics' super_admin, under its Logistics role.
+    await login(page, APPROVER_EMAIL, { membership: SUB.logistics });
     await page.goto('/review');
     const row = reviewRow(page, 'TonyAI Logistics', 'Q4', 'Electricity');
     await expect(row.getByTestId('revised-badge')).toHaveText('Revised');
@@ -701,8 +708,8 @@ test('a start of review that fails for another reason keeps the sheet usable, wi
     page.on('requestfailed', (r) => {
       if (r.method() === 'POST' && r.url().endsWith(`/activity-records/${id}/review`)) failedStarts += 1;
     });
-    // Its approver: Logistics' super_admin.
-    await login(page, APPROVER_EMAIL);
+    // Its approver: Logistics' super_admin, under its Logistics role.
+    await login(page, APPROVER_EMAIL, { membership: SUB.logistics });
     await page.goto('/review');
     await reviewRow(page, 'TonyAI Logistics', 'Q1', 'Electricity').click();
     const sheet = page.getByRole('dialog');
@@ -720,6 +727,147 @@ test('a start of review that fails for another reason keeps the sheet usable, wi
     await expect(page.getByText('Taken into review')).toBeVisible();
     await expect(sheet.getByTestId('review-sheet-status')).toContainText('under review');
     await expect(start).toHaveCount(0);
+  } finally {
+    await deleteRecordsAsService(request, [id]);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// phase3 (design D4, D6; Bug Report v5 items 03 and 04): a masterkey works
+// under a selected company, and opens the organisation's MASTERKEY QUEUE
+// beside that company's queue — every pending record a masterkey decides,
+// whatever its company — and decides there without switching company.
+
+/** The pending records `headers`' person reads in one queue (the API the screen reads). */
+async function queueIds(
+  request: import('@playwright/test').APIRequestContext,
+  headers: Record<string, string>,
+  queue: 'company' | 'masterkey',
+): Promise<string[]> {
+  const search = new URLSearchParams({ status: 'submitted,under_review', awaitingMyDecision: 'true', inBatch: 'false', limit: '100' });
+  if (queue === 'masterkey') search.set('queue', 'masterkey');
+  const res = await request.get(`${API_BASE}/activity-records?${search}`, { headers });
+  expect(res.status(), await res.text()).toBe(200);
+  return ((await res.json()) as { items: Array<{ id: string }> }).items.map((r) => r.id);
+}
+
+test("items 03 + 04: MK-A's record waits in the masterkey queue, not in company B's queue; MK-B approves it there without switching, and it leaves both queues", async ({
+  page,
+  browser,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  // MK-A (admin@) enters and submits a record for company A, TonyAI Gas.
+  // Gas·Water·Q3: no other spec's tuple; Water is priced by no factor.
+  const mkA = await getAccessToken(request, ADMIN_EMAIL);
+  const mkB = await getAccessToken(request, ADMIN2_EMAIL);
+  const since = new Date().toISOString();
+  const id = await createCommittedRecord(request, mkA, {
+    subsidiaryId: SUB.gas,
+    category: 'Water',
+    periodValue: 'Q3',
+    activityValue: 95,
+    activityUnit: 'cubic_metres',
+    varianceReason: 'e2e: masterkey queue lane',
+  });
+  try {
+    const record = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(mkA) })).json();
+    // Not auto-approved: submitted, and a masterkey's to decide.
+    expect(record).toMatchObject({ status: 'submitted', approver: 'masterkey' });
+
+    // The API, as each masterkey works: MK-A with company A selected, MK-B with company B.
+    const aHeaders = bearer(mkA, SUB.gas);
+    const bHeaders = bearer(mkB, SUB.mfg);
+    expect(await queueIds(request, bHeaders, 'company')).not.toContain(id);
+    expect(await queueIds(request, bHeaders, 'masterkey')).toContain(id);
+    expect(await queueIds(request, aHeaders, 'masterkey')).toContain(id);
+
+    // MK-A, in a browser of its own, with company A selected: the masterkey queue holds it.
+    const contextA = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+    try {
+      const pageA = await contextA.newPage();
+      await login(pageA, ADMIN_EMAIL, { membership: SUB.gas });
+      await pageA.goto('/review');
+      await pageA.getByTestId('review-queue-masterkey').click();
+      await expect(pageA.getByTestId('review-masterkey-queue-hint')).toBeVisible();
+      await expect(pageA.getByTestId('review-queue-total')).not.toContainText('—');
+      await expect(reviewRow(pageA, 'TonyAI Gas', 'Q3', 'Water')).toContainText('submitted');
+
+      // MK-B works in company B, TonyAI Mfg.
+      await login(page, ADMIN2_EMAIL, { membership: SUB.mfg });
+      await page.goto('/review');
+      await expect(page.getByRole('heading', { name: 'Review Queue' })).toBeVisible();
+      // The company queue is B's: the record of A is not in it.
+      await expect(page.getByTestId('review-queue-company')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByTestId('review-queue-total')).not.toContainText('—');
+      await expect(reviewRow(page, 'TonyAI Gas', 'Q3', 'Water')).toHaveCount(0);
+
+      // The masterkey queue, beside it: the record of A, awaiting a decision.
+      await page.getByTestId('review-queue-masterkey').click();
+      await expect(page.getByTestId('review-queue-masterkey')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByTestId('review-masterkey-queue-hint')).toHaveText(enReview.queue.masterkeyHint);
+      const row = reviewRow(page, 'TonyAI Gas', 'Q3', 'Water');
+      await expect(row).toContainText('submitted');
+      await expect(row.getByTestId('review-row-awaits')).toHaveCount(0);
+
+      // MK-B decides it there, without switching company.
+      const started = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/activity-records/${id}/review`));
+      await row.click();
+      expect((await started).status()).toBe(200);
+      await expect(page.getByTestId('review-sheet-status')).toContainText('under review');
+      // Not MK-B's own record: no self-approval note.
+      await expect(page.getByTestId('review-sheet-self-approval-note')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Approve', exact: true }).click();
+      await expect(page.getByText('Record approved')).toBeVisible();
+      await expect(row).toHaveCount(0);
+      // Still in company B.
+      await expect(page.getByTestId('current-company')).toContainText('TonyAI Mfg');
+
+      // It leaves every queue: MK-A's masterkey queue, read again.
+      await pageA.reload();
+      await pageA.getByTestId('review-queue-masterkey').click();
+      await expect(pageA.getByTestId('review-queue-total')).not.toContainText('—');
+      await expect(reviewRow(pageA, 'TonyAI Gas', 'Q3', 'Water')).toHaveCount(0);
+    } finally {
+      await contextA.close();
+    }
+    expect(await queueIds(request, aHeaders, 'masterkey')).not.toContain(id);
+    expect(await queueIds(request, bHeaders, 'masterkey')).not.toContain(id);
+
+    // Approved by MK-B, audited as an approval, not a self-approval.
+    const after = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(mkA) })).json();
+    expect(after).toMatchObject({ status: 'approved', reviewedByName: 'Mira Masterkey', createdByName: 'Tony Admin' });
+    expect((await readAuditSince(request, { entity: 'activity_record', action: 'self_approve', since })).filter((r) => r.entityId === id)).toHaveLength(0);
+    expect((await readAuditSince(request, { entity: 'activity_record', action: 'approve', since })).filter((r) => r.entityId === id)).toHaveLength(1);
+  } finally {
+    await deleteRecordsAsService(request, [id]);
+  }
+});
+
+test('item 04: two masterkeys approving the same record at once — exactly one passes, the other is told the record changed', async ({ request }) => {
+  const mkA = await getAccessToken(request, ADMIN_EMAIL);
+  const mkB = await getAccessToken(request, ADMIN2_EMAIL);
+  // Gas·Water·Q4: no other spec's tuple.
+  const id = await createCommittedRecord(request, mkA, {
+    subsidiaryId: SUB.gas,
+    category: 'Water',
+    periodValue: 'Q4',
+    activityValue: 96,
+    activityUnit: 'cubic_metres',
+    varianceReason: 'e2e: masterkey queue lane',
+  });
+  try {
+    const seen = await seenSubmittedAt(request, mkA, id);
+    const [a, b] = await Promise.all([
+      request.post(`${API_BASE}/activity-records/${id}/approve`, { headers: bearer(mkA, SUB.gas), data: { seenSubmittedAt: seen } }),
+      request.post(`${API_BASE}/activity-records/${id}/approve`, { headers: bearer(mkB, SUB.mfg), data: { seenSubmittedAt: seen } }),
+    ]);
+    const statuses = [a.status(), b.status()].sort();
+    expect(statuses).toEqual([200, 409]);
+    const loser = a.status() === 409 ? a : b;
+    expect(((await loser.json()) as { code: string }).code).toBe('record_changed');
+    const after = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(mkA) })).json();
+    expect(after.status).toBe('approved');
   } finally {
     await deleteRecordsAsService(request, [id]);
   }

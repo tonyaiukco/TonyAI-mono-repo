@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
+import ExcelJS from 'exceljs';
 import {
+  BULK_UPLOAD_COLUMNS,
   BULK_UPLOAD_MAX_SIZE_BYTES,
   type BulkUploadAcceptedRow,
   type BulkUploadRowIssue,
@@ -9,7 +11,9 @@ import {
   API_BASE,
   bearer,
   AUDITOR_EMAIL,
+  CENTRAL_REPORTER_MEMBERSHIP,
   ENTRY_EMAIL,
+  OUT_OF_SCOPE_SUB,
   buildBulkCsv,
   deleteRecordsAsService,
   E2E_BULK_CATEGORY,
@@ -418,4 +422,57 @@ test('a file over the size cap is refused by the server, not just the browser', 
   // whole file had been buffered before anything checked its size.
   expect(tooBig.status()).toBe(413);
   expect((await tooBig.json()).message).toBe('File too large');
+});
+
+/**
+ * The template, moved here from the Data Entry panel's spec when phase3 task
+ * 10.2 removed that panel: its route is unchanged, and so is the property —
+ * the reference sheet is the caller's own entity register. Since phase3
+ * design D3 the register is the SELECTED MEMBERSHIP's: `entry@` under its
+ * TonyAI Energy role names Energy and not its central reporter company, and
+ * under the central reporter membership the other way round. Read quota, not
+ * the import budget.
+ */
+async function templateReferenceIds(request: Parameters<typeof getAccessToken>[0], headers: Record<string, string>): Promise<string[]> {
+  const res = await request.get(`${API_BASE}/bulk-upload/template`, { headers });
+  expect(res.ok(), await res.text()).toBe(true);
+  const buffer = await res.body();
+  expect(buffer.subarray(0, 2).toString('utf8')).toBe('PK');
+  const workbook = await new ExcelJS.Workbook().xlsx.load(buffer as unknown as ArrayBuffer);
+  // Sheet 1 is the importer's contract, by POSITION: the importer reads sheet one whatever it is called.
+  expect(workbook.worksheets[0].name).toBe('Records');
+  expect((workbook.getWorksheet('Records')!.getRow(1).values as unknown[]).slice(1).map(String)).toEqual([...BULK_UPLOAD_COLUMNS]);
+  const reference = workbook.getWorksheet('Reference');
+  expect(reference).toBeTruthy();
+  const ids: string[] = [];
+  reference!.eachRow((row) => ids.push(String(row.getCell(1).value ?? '')));
+  return ids;
+}
+
+test('the template names only the entities of the selected membership', async ({ request }) => {
+  const token = await getAccessToken(request, ENTRY_EMAIL);
+  const asCompany = await templateReferenceIds(request, bearer(token, SUB.energy));
+  expect(asCompany).toContain(SUB.energy);
+  expect(asCompany, 'the central reporter grant is another membership').not.toContain(SUB.logistics);
+  expect(asCompany, 'the register must be scoped to the caller').not.toContain(OUT_OF_SCOPE_SUB);
+
+  const asReporter = await templateReferenceIds(request, bearer(token, CENTRAL_REPORTER_MEMBERSHIP));
+  expect(asReporter).toContain(SUB.logistics);
+  expect(asReporter).not.toContain(SUB.energy);
+  expect(asReporter).not.toContain(OUT_OF_SCOPE_SUB);
+
+  // With two memberships and none named, the register is not answered at all.
+  const unselected = await request.get(`${API_BASE}/bulk-upload/template`, { headers: bearer(token, null) });
+  expect(unselected.status()).toBe(409);
+  expect(((await unselected.json()) as { code: string }).code).toBe('company_selection_required');
+});
+
+test('the template response is never cached', async ({ request }) => {
+  // The body is the caller's own entity register and the response carries no
+  // `Vary: Authorization`. Behind a caching intermediary an ETag match could
+  // otherwise serve one tenant's register to another. Nothing else tests it.
+  const token = await getAccessToken(request, ENTRY_EMAIL);
+  const res = await request.get(`${API_BASE}/bulk-upload/template`, { headers: bearer(token) });
+  expect(res.ok()).toBe(true);
+  expect(res.headers()['cache-control']).toBe('no-store');
 });

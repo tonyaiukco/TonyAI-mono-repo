@@ -689,6 +689,23 @@ describe('LocationsService', () => {
       expect(audit.record).not.toHaveBeenCalled();
     });
 
+    it('refuses to delete a location a bulk upload\'s rows or a package name: a 409, not the foreign key\'s 500 (phase3 D9)', async () => {
+      const user = makeMasterkey();
+      const existing = makeLocation({ subsidiaryId: 'sub-1' });
+      prisma.location.findUnique.mockResolvedValue(existing);
+      prisma.activityRecord.count.mockResolvedValue(0);
+      for (const db of [prisma, prisma.txClient]) {
+        db.bulkRow.count.mockResolvedValue(4);
+        db.fuelBatch.count.mockResolvedValue(1);
+      }
+
+      await expect(service.remove(user, existing.id)).rejects.toMatchObject({
+        response: { code: 'location_has_uploaded_rows', params: { count: 5 } },
+      });
+      expect(prisma.txClient.location.delete).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+    });
+
     it('removes a scoped location and audits it', async () => {
       const user = makeMasterkey();
       const existing = makeLocation({ subsidiaryId: 'sub-1' });

@@ -32,7 +32,7 @@ import {
   toCursorPage,
   type KeysetSort,
 } from '../common/keyset-cursor';
-import { scopedSubsidiaryIds } from '../common/page-filters';
+import { scopedSubsidiaryIds, viewedSubsidiaryIds } from '../common/page-filters';
 import { readRuntimeConfig } from '../common/runtime-config';
 
 /** GET /targets: by target year, then newest first, the id breaking ties. */
@@ -119,12 +119,17 @@ export class TargetsService {
     }
   }
 
-  /** One `CursorPage` of the caller's targets, inside their current access. */
+  /**
+   * One `CursorPage` of the caller's targets, inside their current access,
+   * narrowed to the company a masterkey or an auditor selected in the picker
+   * (phase3 design D3; third owner review, P2) — the root (no view) is the
+   * whole organisation. Updates and deletes by id are not narrowed by the view.
+   */
   async listPage(user: RequestUser, query: TargetPageQueryDto): Promise<CursorPage<TargetDTO>> {
     const limit = pageLimit(query.limit);
     const binding = cursorBinding(TARGET_SORT, { subsidiaryId: query.subsidiaryId });
     const after = query.cursor !== undefined ? decodeCursor(TARGET_SORT, binding, query.cursor) : null;
-    const subsidiaryIds = scopedSubsidiaryIds(user, query.subsidiaryId);
+    const subsidiaryIds = scopedSubsidiaryIds(user, query.subsidiaryId, { applyView: true });
     if (subsidiaryIds.length === 0) return { items: [], limit, nextCursor: null };
     const where: Prisma.TargetWhereInput = { subsidiaryId: { in: subsidiaryIds } };
     const rows = await this.prisma.target.findMany({
@@ -248,12 +253,16 @@ export class TargetsService {
    * omitted alike. Batched: one query for every target's latest committed year
    * (per subsidiary and scope), and one bounded summary per distinct
    * subsidiary, year and scope — computed one at a time, so a page of a
-   * hundred holds one pooled connection, not a hundred.
+   * hundred holds one pooled connection, not a hundred. Inside the company
+   * selected in the picker, like the list that names the ids: the figures come
+   * from `emissions.summary`, which reads only that company, so another
+   * company's target is omitted rather than answered with a false n/a.
    */
   async progress(user: RequestUser, query: TargetProgressQueryDto): Promise<TargetProgressDTO[]> {
-    if (user.accessibleSubsidiaryIds.length === 0) return [];
+    const viewed = viewedSubsidiaryIds(user);
+    if (viewed.length === 0) return [];
     const rows = await this.prisma.target.findMany({
-      where: { id: { in: query.targetIds }, subsidiaryId: { in: [...user.accessibleSubsidiaryIds] } },
+      where: { id: { in: query.targetIds }, subsidiaryId: { in: viewed } },
     });
     if (rows.length === 0) return [];
     const years = await this.prisma.activityRecord.groupBy({

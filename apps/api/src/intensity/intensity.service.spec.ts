@@ -274,6 +274,28 @@ describe('IntensityService', () => {
     expect(prisma.subsidiaryDenominator.findMany.mock.calls[0][0].where.subsidiaryId).toEqual({ in: ['sub-1'] });
   });
 
+  it('reads the company a masterkey or an auditor selected (phase3 D3), on both routes, and nothing outside it', async () => {
+    for (const who of [admin, makeAuditor({ accessibleSubsidiaryIds: ['sub-1', 'sub-2'] })]) {
+      prisma.subsidiaryDenominator.findMany.mockClear();
+      const viewing = { ...who, viewSubsidiaryId: 'sub-2' } as RequestUser;
+      // The year alone: the selected company, never the whole organisation.
+      await service.intensity(viewing, 2027);
+      expect((await service.contextIntensity(viewing, { year: 2027 })).data.selectedSubsidiaryIds).toEqual(['sub-2']);
+      for (const [query] of prisma.subsidiaryDenominator.findMany.mock.calls) {
+        expect(query.where.subsidiaryId).toEqual({ in: ['sub-2'] });
+      }
+      // Another company named on the selected company's screen reads nothing,
+      // as the emissions numerator (`EmissionsService.summary`) does.
+      prisma.subsidiaryDenominator.findMany.mockClear();
+      expect(await service.intensity(viewing, 2027, 'sub-1')).toEqual({ year: 2027, metrics: [] });
+      expect((await service.contextIntensity(viewing, { year: 2027, subsidiaryId: 'sub-1' })).data.selectedSubsidiaryIds).toEqual([]);
+      expect(prisma.subsidiaryDenominator.findMany).not.toHaveBeenCalled();
+    }
+    // The root (no selection) is the whole organisation.
+    expect((await service.contextIntensity({ ...admin, viewSubsidiaryId: null } as RequestUser, { year: 2027 })).data.selectedSubsidiaryIds)
+      .toEqual(['sub-1', 'sub-2']);
+  });
+
   it('restricts group intensity to revenue, including a single accessible subsidiary and the legacy route', async () => {
     const user = { ...admin, accessibleSubsidiaryIds: ['sub-1'] };
     await service.contextIntensity(user, { year: 2027 });
@@ -385,6 +407,52 @@ describe('IntensityService', () => {
     expect(result.data.metrics).toEqual([expect.objectContaining({ calculatedRecordCount: 0, uncalculatedRecordCount: 2 })]);
     // The older response cannot say so, so it reads no metric rather than a 0.
     expect((await service.intensity({ ...admin, accessibleSubsidiaryIds: ['sub-1'] }, 2027)).metrics).toEqual([]);
+  });
+
+  it('reads a selected company\'s physical metrics with the year alone, as its numerator is that company (owner review 2, P2)', async () => {
+    for (const who of [admin, makeAuditor({ accessibleSubsidiaryIds: ['sub-1', 'sub-2'] })]) {
+      prisma.subsidiaryDenominator.findMany.mockReset();
+      prisma.subsidiaryDenominator.findMany.mockResolvedValue([makeDenominator({ subsidiaryId: 'sub-2', metric: 'employees', value: 10, unit: 'FTE' })]);
+      emissions.summary.mockReset();
+      emissions.summary.mockResolvedValue(summaryOf(30, 0));
+      const viewing = { ...who, viewSubsidiaryId: 'sub-2' } as RequestUser;
+      const context = await service.contextIntensity(viewing, { year: 2027 });
+      const legacy = await service.intensity(viewing, 2027);
+      for (const [query] of prisma.subsidiaryDenominator.findMany.mock.calls) {
+        // The company the picker selected: no group rule (revenue only) on its own metrics.
+        expect(query.where).toEqual({ subsidiaryId: { in: ['sub-2'] }, subsidiary: { nodeType: { not: 'sector_group' }, control: 'controlled' }, year: 2027 });
+      }
+      expect(context.data.metrics.map((m) => [m.metric, m.intensity, m.contributingSubsidiaryIds])).toEqual([['employees', 3, ['sub-2']]]);
+      expect(legacy.metrics.map((m) => m.metric)).toEqual(['employees']);
+      // The numerator is the same company.
+      for (const [, ctx] of emissions.summary.mock.calls) expect(ctx).toMatchObject({ subsidiaryId: 'sub-2' });
+    }
+    // The root (no selection) keeps the group rule.
+    prisma.subsidiaryDenominator.findMany.mockClear();
+    await service.contextIntensity({ ...admin, viewSubsidiaryId: null } as RequestUser, { year: 2027 });
+    expect(prisma.subsidiaryDenominator.findMany.mock.calls[0]![0].where).toMatchObject({ metric: { in: ['revenue'] } });
+  });
+
+  it('lists the selected company\'s denominators only, as the intensity beside them reads (owner review 2, P2)', async () => {
+    for (const who of [admin, makeAuditor({ accessibleSubsidiaryIds: ['sub-1', 'sub-2'] })]) {
+      prisma.subsidiaryDenominator.findMany.mockClear();
+      const viewing = { ...who, viewSubsidiaryId: 'sub-2' } as RequestUser;
+      await service.listDenominatorPage(viewing, { year: 2027 });
+      expect(prisma.subsidiaryDenominator.findMany.mock.calls[0]![0].where).toEqual({ subsidiaryId: { in: ['sub-2'] }, year: 2027 });
+      // Another company named on the selected company's screen lists nothing, without a query.
+      prisma.subsidiaryDenominator.findMany.mockClear();
+      expect(await service.listDenominatorPage(viewing, { subsidiaryId: 'sub-1' })).toEqual({ items: [], limit: 50, nextCursor: null });
+      expect(prisma.subsidiaryDenominator.findMany).not.toHaveBeenCalled();
+    }
+    // The root lists the organisation's.
+    await service.listDenominatorPage({ ...admin, viewSubsidiaryId: null } as RequestUser, {});
+    expect(prisma.subsidiaryDenominator.findMany.mock.calls[0]![0].where).toEqual({ subsidiaryId: { in: ['sub-1', 'sub-2'] } });
+    // A read or a write by id is not narrowed by the view: a masterkey viewing
+    // sub-2 still corrects sub-1's figure by its id.
+    prisma.subsidiaryDenominator.findUnique.mockResolvedValue(makeDenominator({ subsidiaryId: 'sub-1' }));
+    prisma.tx.subsidiaryDenominator.update.mockResolvedValue(makeDenominator({ subsidiaryId: 'sub-1', value: 1 }));
+    await expect(service.updateDenominator({ ...admin, viewSubsidiaryId: 'sub-2' } as RequestUser, 'den-1', { value: 1, unit: 'M EUR' }))
+      .resolves.toMatchObject({ subsidiaryId: 'sub-1', value: 1 });
   });
 
   it('permits physical intensity only for an explicit subsidiary', async () => {

@@ -33,7 +33,7 @@ import {
   toCursorPage,
   type KeysetSort,
 } from '../common/keyset-cursor';
-import { scopedSubsidiaryIds } from '../common/page-filters';
+import { scopedSubsidiaryIds, viewedSubsidiaryIds } from '../common/page-filters';
 import { readRuntimeConfig } from '../common/runtime-config';
 
 /** GET /denominators: newest year first, then by metric code, the id breaking ties. */
@@ -81,13 +81,31 @@ export class IntensityService {
     }
   }
 
+  /**
+   * The intensity's companies: the caller's access narrowed to the company a
+   * masterkey or an auditor selected (phase3 design D3, owner review P2), as
+   * the emissions numerator (`EmissionsService.summary`) narrows it — so the
+   * denominator never sums companies the numerator leaves out. A company
+   * named outside the selection reads nothing.
+   */
   private scopeIds(user: RequestUser, subsidiaryId?: string): string[] {
+    const viewed = viewedSubsidiaryIds(user);
     if (hasSelectedSubsidiary(subsidiaryId)) {
-      return user.accessibleSubsidiaryIds.includes(subsidiaryId)
-        ? [subsidiaryId]
-        : [];
+      return viewed.includes(subsidiaryId) ? [subsidiaryId] : [];
     }
-    return user.accessibleSubsidiaryIds;
+    return viewed;
+  }
+
+  /**
+   * Whether the intensity reads ONE selected company — named in the request,
+   * or the company a masterkey or an auditor selected in the picker
+   * (`viewSubsidiaryId`) — so its physical metrics apply (D14: they need an
+   * explicitly selected company). The group rule (revenue only) is for the
+   * whole organisation. Owner review 2, P2: the picker's company narrowed the
+   * numerator but kept the group rule, leaving out its headcount.
+   */
+  private selectsOneCompany(user: RequestUser, subsidiaryId?: string): boolean {
+    return hasSelectedSubsidiary(subsidiaryId) || hasSelectedSubsidiary(user.viewSubsidiaryId);
   }
 
   // --- Denominator CRUD -----------------------------------------------------
@@ -100,7 +118,11 @@ export class IntensityService {
     const limit = pageLimit(query.limit);
     const binding = cursorBinding(DENOMINATOR_SORT, { subsidiaryId: query.subsidiaryId, year: query.year });
     const after = query.cursor !== undefined ? decodeCursor(DENOMINATOR_SORT, binding, query.cursor) : null;
-    const ids = scopedSubsidiaryIds(user, query.subsidiaryId);
+    // The company screen's list (phase3 D3; owner review 2, P2): the company
+    // selected in the picker, as the intensity beside it reads — never another
+    // company's figures and delete buttons. Reads and writes by id are not
+    // narrowed by the view.
+    const ids = scopedSubsidiaryIds(user, query.subsidiaryId, { applyView: true });
     if (ids.length === 0) return { items: [], limit, nextCursor: null };
     const where: Prisma.SubsidiaryDenominatorWhereInput = {
       subsidiaryId: { in: ids },
@@ -286,7 +308,7 @@ export class IntensityService {
         // enter the denominator either (architect review, P2-1).
         subsidiary: HOLDS_RECORDS_WHERE,
         year: context.year,
-        ...(!hasSelectedSubsidiary(context.subsidiaryId) ? { metric: { in: [...GROUP_INTENSITY_METRICS] } } : {}),
+        ...(!this.selectsOneCompany(user, context.subsidiaryId) ? { metric: { in: [...GROUP_INTENSITY_METRICS] } } : {}),
       },
       orderBy: [{ metric: 'asc' }, { unit: 'asc' }, { subsidiaryId: 'asc' }],
     });

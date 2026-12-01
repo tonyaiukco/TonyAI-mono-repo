@@ -16,7 +16,7 @@ import { authForCheckedSession } from "@/lib/session-bound-auth";
 import { acceptOwnInvitation } from "@/lib/invitation-acceptance";
 import { recordPasswordSet } from "@/lib/password-set-record";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
-import { useAuthStore, useReportingContextStore } from "@/lib/store";
+import { forgetSignedInUser } from "@/lib/store";
 
 /** What the screen can offer: nothing yet, no session, a session no email link opened here, or the form. */
 type Access =
@@ -114,10 +114,10 @@ export function SetPasswordForm() {
     // The account's own audit trail records the new password (`account-access`),
     // bounded the same way; the password is set whatever it answers.
     await recordPasswordSet(current.access_token, linkFlow);
-    // A new session: the previous person's remembered reporting context goes (LP3-02 N1).
-    useReportingContextStore.getState().clear();
-    // …and the previous person's role, until the new one is read (pre-pilot defects).
-    useAuthStore.getState().clear();
+    // A new session: the previous person's remembered reporting context
+    // (LP3-02 N1), selected company (phase3) and role, until the new one is
+    // read (pre-pilot defects), go.
+    forgetSignedInUser();
     router.replace("/");
     router.refresh();
   }

@@ -7,7 +7,7 @@ import { isPublicPath } from "@/lib/auth-view";
 import { lastActivity, recordActivity, withSessionLock } from "@/lib/idle-session";
 import { endingSessionHere, watchSession } from "@/lib/session-watch";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
-import { useAuthStore, useReportingContextStore } from "@/lib/store";
+import { forgetSignedInUser } from "@/lib/store";
 import { OnboardingGate } from "@/components/auth/onboarding-gate";
 
 export function SessionWatch({ children }: { children: ReactNode }) {
@@ -31,8 +31,8 @@ function SessionGate({ path, children }: { path: string; children: ReactNode }) 
       onExpire() {
         endingSessionHere(true);
         setReady(false);
-        useAuthStore.getState().clear();
-        useReportingContextStore.getState().clear();
+        // The account, its reporting context and its selected company (phase3).
+        forgetSignedInUser();
       },
       onReady() {
         watchSession();

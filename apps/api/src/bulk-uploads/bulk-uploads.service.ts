@@ -1,0 +1,827 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { extname } from 'node:path';
+import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import type { ImportBatch, Prisma } from '@tonyai/db';
+import {
+  BULK_FILE_MAX_SIZE_BYTES,
+  MOBILE_COMBUSTION_BULK_FUELS,
+  MOBILE_COMBUSTION_BULK_USAGES,
+  bulkDefinitionFor,
+  bulkFilePeriod,
+  can,
+  mobileCombustionBulkTarget,
+  suggestBulkColumns,
+  type BulkCategoryDefinition,
+  type BulkColumnsDTO,
+  type BulkFileKind,
+  type BulkPeriodOverlapDTO,
+  type BulkPreviewDTO,
+  type BulkSendResultDTO,
+  type BulkUploadDTO,
+  type BulkUploadFileDTO,
+  type BulkValuesDTO,
+  type EvidenceUrlDTO,
+  type FuelUsage,
+  type ManualFuel,
+} from '@tonyai/shared-types';
+import type { RequestUser } from '../auth/auth.types';
+import { AuditService } from '../audit/audit.service';
+import { errorBody } from '../common/api-error';
+import { sanitiseCallerText } from '../common/caller-text';
+import { BULK_FILE_LIMITS, bulkKnownHeaders, readBulkFile, readTooSlow, type BulkFileRead, type BulkFileType } from '../bulk-upload/bulk-file-reader';
+import { currentReader } from './current-reader';
+import { captureException } from '../observability/sentry';
+import { PrismaService } from '../prisma/prisma.service';
+import { IMPORT_SOURCES_BUCKET } from '../storage/buckets';
+import { StorageIntentsService, type ObjectRef } from '../storage/storage-intents.service';
+import { StorageObjectMissingError, StorageService } from '../storage/storage.service';
+import { bulkDigest, dedupeKeyInTransaction, readDedupeKey } from './digest';
+import { overlapSlots, periodOverlaps, type ExistingSlot } from './period-overlaps';
+import {
+  assertMayUpload,
+  authorisedCompanies,
+  authorisedEntities,
+  entityOption,
+  loadRegister,
+  nameIndex,
+  suggestEntities,
+} from './entities';
+import { BulkUploadNotFoundError, bulkErrors } from './errors';
+import { assertUploadMembership, uploadMembershipKey } from './upload-membership';
+import { stagedEntityGroups } from './package-seam';
+import { BulkPackageFormationService } from './package-formation.service';
+import {
+  MOBILE_COMBUSTION_COLUMN_FIELDS,
+  NO_ANSWERS,
+  markStoredRepeats,
+  planRows,
+  summarise,
+  type Answers,
+  type ColumnChoice,
+  type EntityAnswer,
+  type FileValues,
+  type FuelAnswer,
+  type Plan,
+  type PlannedRow,
+} from './plan';
+import { choicesToSave, headerSequenceHash, loadSavedChoices } from './saved-choices';
+import type { BulkChoicesDto, BulkValuesRequestDto, CreateBulkUploadFieldsDto, UpdateBulkUploadDto } from './dto/bulk-upload.dto';
+
+/** The file names an audit row and the upload keep, in code points (the template import's bound). */
+const FILE_NAME_MAX = 255;
+/** Seconds a download link of the original stays valid (the evidence module's). */
+const SIGNED_URL_TTL_SECONDS = 60;
+/** Rows per INSERT and per stored-key query (the fuel upload's chunk). */
+const CHUNK = 1_000;
+/**
+ * The send's transaction: the rows of a file of the documented scale (44,902)
+ * applied in one go, as the fuel upload's apply (`APPLY_TX`).
+ */
+const SEND_TX = { timeout: 120_000, maxWait: 10_000 } as const;
+
+const MIME: Readonly<Record<BulkFileType, string>> = {
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  xls: 'application/vnd.ms-excel',
+  csv: 'text/csv',
+};
+
+const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+
+/** A read that found a header and at least one data row below it. */
+const hasDataRows = (read: BulkFileRead): boolean => read.headerRow !== null && read.rows.length > 0;
+
+/**
+ * The bulk upload's steps over a stored draft (phase3 design D9, D10, D11;
+ * tasks 9.2–9.5). The file is uploaded once and kept privately with an
+ * `import_batches` row in state `draft` (storage intents: the row and the
+ * object together, or neither); the columns, values and preview steps read it
+ * again and store nothing; the send re-checks the uploader's authority,
+ * applies every row to `bulk_rows` in one transaction with its keyed repeat
+ * digest, marks the upload `sent` and saves the choices. Packages are formed
+ * next, from the staged rows (`package-formation.service.ts`, task 9.6).
+ *
+ * A plate or unit number is read here and stored only in `bulk_rows.fields`;
+ * it is returned only by this upload's own reads, never audited or logged.
+ */
+@Injectable()
+export class BulkUploadsService {
+  private readonly logger = new Logger(BulkUploadsService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+    private readonly storage: StorageService,
+    private readonly intents: StorageIntentsService,
+    private readonly packages: BulkPackageFormationService,
+  ) {}
+
+  // ── 9.2 The draft ─────────────────────────────────────────────────────────
+
+  /**
+   * Stores a file as a draft upload of `category` and answers what was read.
+   * Refused, storing nothing: a role that authors no record (403), a category
+   * that does not open bulk upload, one the caller may not enter, a file that
+   * cannot be read or holds no row. A file equal to one already sent for the
+   * organisation and category is stored as a draft like any other (owner
+   * decision 2026-12-01, option C): its preview notes it (`uploadedBefore`)
+   * and its send is refused only when it would add no new row. The same file
+   * uploaded again by the same person while its draft stands answers that
+   * draft (`existingDraft`), storing no second copy.
+   */
+  async create(user: RequestUser, file: Express.Multer.File | undefined, fields: CreateBulkUploadFieldsDto): Promise<BulkUploadDTO> {
+    // The role first, then the category, then the file (bulk-ingest: role first).
+    if (!can(user.role, 'record.author')) throw new ForbiddenException();
+    const definition = this.definitionOf(fields.category);
+    assertMayUpload(user, definition.category);
+    if (!file || !Buffer.isBuffer(file.buffer)) throw bulkErrors.fileMissing();
+    if (file.buffer.length > BULK_FILE_MAX_SIZE_BYTES) {
+      // readBulkFile refuses it too; refused here before a hash is taken.
+      throw bulkErrors.fileTooLarge();
+    }
+    const organisationId = this.organisationOf(user);
+    const sha256 = createHash('sha256').update(file.buffer).digest('hex');
+
+    // The caller's own draft of this file under the same membership (F2): the
+    // same file under another membership is another upload.
+    const membershipKey = uploadMembershipKey(user);
+    const existing = await this.prisma.importBatch.findFirst({
+      where: { organisationId, source: 'bulk', category: definition.category, uploadedBy: user.id, sha256, state: 'draft', membershipKey },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (existing) return this.toDTO(user, existing, await this.readStored(existing), true);
+
+    const read = await this.readNewFile(file, fields, definition);
+    if (!hasDataRows(read)) throw bulkErrors.noRows();
+
+    const id = randomUUID();
+    const storagePath = `${organisationId}/${id}/source.${read.type}`;
+    const ref: ObjectRef = { bucket: IMPORT_SOURCES_BUCKET, path: storagePath };
+    const origin = { reason: 'bulk_upload.source', organisationId };
+    const intentId = await this.intents.beginUpload(ref, origin);
+    try {
+      await this.storage.upload(IMPORT_SOURCES_BUCKET, storagePath, file.buffer, MIME[read.type]);
+    } catch (error) {
+      // Before the row's transaction: no row can own the bytes.
+      await this.intents.abandonUnadoptedUpload(intentId, ref, { organisationId });
+      throw error;
+    }
+    let created: ImportBatch;
+    try {
+      created = await this.prisma.$transaction(async (tx) => {
+        await this.intents.adoptUpload(tx, intentId);
+        const row = await tx.importBatch.create({
+          data: {
+            id,
+            organisationId,
+            uploadedBy: user.id,
+            subsidiaryIds: [],
+            fileName: sanitiseCallerText(file.originalname, FILE_NAME_MAX) || `upload.${read.type}`,
+            fileFormat: read.type,
+            sizeBytes: file.buffer.length,
+            sha256,
+            storagePath,
+            totalRows: read.rows.length,
+            source: 'bulk',
+            state: 'draft',
+            category: definition.category,
+            sheetName: read.sheet.name,
+            headerRow: read.headerRow,
+            membershipKey,
+          },
+        });
+        // No file name (it can carry personal data), no cell: what, how big, how read.
+        await this.audit.record(
+          user,
+          {
+            action: 'create',
+            entity: 'import_batch',
+            entityId: id,
+            diff: { bulk: { state: 'draft', category: definition.category, fileFormat: read.type, sizeBytes: file.buffer.length, rows: read.rows.length } },
+          },
+          tx,
+        );
+        return row;
+      });
+    } catch (error) {
+      await this.intents.abandonUpload(intentId, ref, error, { organisationId });
+      throw error;
+    }
+    return this.toDTO(user, created, read, false);
+  }
+
+  /**
+   * A new file read for its draft. With no sheet and no header row named, a
+   * workbook whose first worksheet holds no data row — a cover page — is
+   * stored on the first worksheet after it that does, in tab order (owner
+   * review P2): the answer lists every tab, so the screen's sheet picker can
+   * move the draft to another. The search shares the one read's time budget
+   * (`BULK_FILE_LIMITS.timeoutMs`), so a workbook of many empty tabs is
+   * refused as too slow, never read for longer. A sheet or header row the
+   * caller names is read as named.
+   */
+  private async readNewFile(file: Express.Multer.File, fields: CreateBulkUploadFieldsDto, definition: BulkCategoryDefinition): Promise<BulkFileRead> {
+    const knownHeaders = bulkKnownHeaders(definition);
+    const started = performance.now();
+    const first = await readBulkFile(file.buffer, file.originalname ?? '', {
+      ...(fields.sheetIndex === undefined ? {} : { sheetIndex: Number(fields.sheetIndex) }),
+      ...(fields.headerRow === undefined ? {} : { headerRow: Number(fields.headerRow) }),
+      knownHeaders,
+    });
+    if (hasDataRows(first) || fields.sheetIndex !== undefined || fields.headerRow !== undefined) return first;
+    for (const sheet of first.sheets) {
+      if (!sheet.worksheet || sheet.index <= first.sheet.index) continue;
+      const remaining = BULK_FILE_LIMITS.timeoutMs - (performance.now() - started);
+      if (remaining <= 0) throw readTooSlow(BULK_FILE_LIMITS.timeoutMs);
+      const next = await readBulkFile(file.buffer, file.originalname ?? '', { sheetIndex: sheet.index, knownHeaders, limits: { timeoutMs: remaining } });
+      if (hasDataRows(next)) return next;
+    }
+    return first;
+  }
+
+  /** An upload, to its uploader or a reader of every import (`import_batch.read_all`); the file step re-read for a draft. */
+  async get(user: RequestUser, id: string): Promise<BulkUploadDTO> {
+    const upload = await this.visible(user, id);
+    const read = upload.state === 'draft' && upload.uploadedBy === user.id ? await this.readStored(upload) : null;
+    return this.toDTO(user, upload, read, false);
+  }
+
+  /** Another sheet or header row for a draft: read again, stored on the draft, audited. */
+  async update(user: RequestUser, id: string, dto: UpdateBulkUploadDto): Promise<BulkUploadDTO> {
+    const upload = await this.draftOf(user, id);
+    const sheetChanged = dto.sheetIndex !== undefined;
+    const read = await this.readStored(upload, {
+      ...(sheetChanged ? { sheetIndex: dto.sheetIndex } : {}),
+      // A new sheet finds its own header unless one is named.
+      ...(dto.headerRow !== undefined ? { headerRow: dto.headerRow } : sheetChanged ? { headerRow: null } : {}),
+    });
+    if (!hasDataRows(read)) throw bulkErrors.noRows();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.importBatch.updateMany({
+        where: { id: upload.id, state: 'draft' },
+        data: { sheetName: read.sheet.name, headerRow: read.headerRow, totalRows: read.rows.length },
+      });
+      if (changed.count === 0) throw bulkErrors.notDraft();
+      await this.audit.record(
+        user,
+        {
+          action: 'update',
+          entity: 'import_batch',
+          entityId: upload.id,
+          diff: { bulk: { before: { headerRow: upload.headerRow }, after: { headerRow: read.headerRow, sheetChanged } } },
+        },
+        tx,
+      );
+      return tx.importBatch.findUniqueOrThrow({ where: { id: upload.id } });
+    });
+    return this.toDTO(user, updated, read, false);
+  }
+
+  /** Discards a draft: its uploader only; the file is removed, the row kept as `discarded`. */
+  async discard(user: RequestUser, id: string): Promise<BulkUploadDTO> {
+    const upload = await this.visible(user, id);
+    if (upload.uploadedBy !== user.id) throw new ForbiddenException();
+    if (upload.state !== 'draft' || !upload.storagePath) throw bulkErrors.notDraft();
+    const ref: ObjectRef = { bucket: IMPORT_SOURCES_BUCKET, path: upload.storagePath };
+    const discarded = await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.importBatch.updateMany({
+        where: { id: upload.id, state: 'draft' },
+        data: { state: 'discarded', storagePath: null },
+      });
+      if (changed.count === 0) throw bulkErrors.notDraft();
+      await this.audit.record(
+        user,
+        { action: 'delete', entity: 'import_batch', entityId: upload.id, diff: { bulk: { state: { before: 'draft', after: 'discarded' }, fileRemoved: true } } },
+        tx,
+      );
+      await this.intents.enqueueDeletes(tx, [ref], { reason: 'bulk_upload.discard', organisationId: upload.organisationId });
+      return tx.importBatch.findUniqueOrThrow({ where: { id: upload.id } });
+    });
+    // After the commit; the sweeper retries a removal that fails here.
+    await this.intents.runNow([ref]);
+    return this.toDTO(user, discarded, null, false);
+  }
+
+  /** A short-lived download link of the original file, byte for byte, to a reader of the upload. */
+  async fileUrl(user: RequestUser, id: string): Promise<EvidenceUrlDTO> {
+    const upload = await this.visible(user, id);
+    if (!upload.storagePath) throw new NotFoundException(errorBody('import_source_not_retained', 'This import has no source file.'));
+    const type = upload.fileFormat as BulkFileType;
+    const name = extname(upload.fileName).toLowerCase() === `.${type}` ? upload.fileName : `${upload.fileName}.${type}`;
+    try {
+      const url = await this.storage.createSignedUrl(IMPORT_SOURCES_BUCKET, upload.storagePath, SIGNED_URL_TTL_SECONDS, name);
+      return { url, expiresIn: SIGNED_URL_TTL_SECONDS };
+    } catch (error) {
+      if (error instanceof StorageObjectMissingError) throw this.sourceMissing(user, upload);
+      throw error;
+    }
+  }
+
+  // ── 9.3 Columns and values ────────────────────────────────────────────────
+
+  /**
+   * The column suggested for each field: the column set saved for this exact
+   * header sequence when there is one, else an exact known header (never a
+   * resemblance, never an empty column, never one column for two fields).
+   */
+  async columns(user: RequestUser, id: string): Promise<BulkColumnsDTO> {
+    const upload = await this.draftOf(user, id);
+    const definition = this.definitionOf(upload.category!);
+    const read = await this.readStored(upload);
+    const saved = await loadSavedChoices(this.prisma, upload.organisationId, definition.category);
+    const savedSet = saved.columnSets.get(headerSequenceHash(read.columns));
+    const usable = savedSet && this.validColumns(savedSet, read) ? savedSet : null;
+    const suggested = suggestBulkColumns(definition, read.columns);
+    return {
+      uploadId: upload.id,
+      columns: read.columns.map((c) => ({ index: c.index, header: c.header, empty: c.empty === true })),
+      savedColumnSet: usable !== null,
+      fields: definition.fields.map((f) => {
+        const fromSaved = usable ? (usable as Record<string, number | null | undefined>)[f.key] : undefined;
+        const column = f.kind === 'automatic' ? null : usable ? (fromSaved ?? null) : ((suggested as Record<string, number | null>)[f.key] ?? null);
+        return {
+          key: f.key,
+          kind: f.kind,
+          type: f.type,
+          fileValue: f.fileValue,
+          column,
+          source: column === null ? null : usable ? 'saved' : 'known_header',
+        };
+      }),
+    };
+  }
+
+  /**
+   * Each distinct value of the fields with a list, for the column choice
+   * given (nothing stored): a company or unit name settled by equality within
+   * the uploader's authority or by a saved answer, else asked with the three
+   * most similar entities on top; a product name in the fixed order; a plate
+   * or unit number's usage.
+   */
+  async values(user: RequestUser, id: string, body: BulkValuesRequestDto): Promise<BulkValuesDTO> {
+    const upload = await this.draftOf(user, id);
+    const { read, columns } = await this.readWithColumns(upload, body.columns);
+    const context = await this.context(this.prisma, user, upload);
+    const plan = planRows({ ...context, rows: read.rows, date1904: read.date1904, columns, fileValues: this.fileValuesOf(body), answers: NO_ANSWERS });
+    const mine = authorisedEntities(context.register, context.authorised);
+    return {
+      uploadId: upload.id,
+      entities: mine.map(entityOption),
+      entityValues: [...plan.entityValues].map(([key, v]) => ({
+        key,
+        name: v.name,
+        rows: v.rows,
+        mark: v.decision.mark,
+        reason: v.decision.mark === 'unknown' ? v.decision.reason : null,
+        target: v.decision.mark === 'saved' || v.decision.mark === 'recognised' ? v.decision.target : null,
+        suggestions: v.decision.mark === 'unknown' ? suggestEntities(key, mine) : [],
+      })),
+      fuelValues: [...plan.fuelValues].map(([key, v]) => ({ key, name: v.name, rows: v.rows, mark: v.mark, answer: v.answer })),
+      usageValues: [...plan.usageValues].map(([key, v]) => ({ key, rows: v.rows, roadPlate: v.roadPlate, mark: v.mark, usage: v.usage })),
+      allowed: { fuels: [...MOBILE_COMBUSTION_BULK_FUELS], usages: [...MOBILE_COMBUSTION_BULK_USAGES] },
+    };
+  }
+
+  // ── 9.4 Preview and send ──────────────────────────────────────────────────
+
+  /**
+   * What a send would do, storing nothing: rows read, to send and skipped
+   * with a reason each, the file total beside the total to send, and the
+   * packages (one per entity). A row equal to one already stored is a repeat.
+   * `uploadedBefore` notes a file already sent for the organisation and
+   * category — a note, never a refusal: only the rows not stored are sent.
+   */
+  async preview(user: RequestUser, id: string, body: BulkChoicesDto): Promise<BulkPreviewDTO> {
+    const upload = await this.draftOf(user, id);
+    const { read, columns } = await this.readWithColumns(upload, body.columns);
+    const answers = this.answersOf(body);
+    const context = await this.context(this.prisma, user, upload);
+    const plan = planRows({ ...context, rows: read.rows, date1904: read.date1904, columns, fileValues: this.fileValuesOf(body), answers });
+    // An organisation with no key has stored no keyed row: nothing to repeat.
+    const key = await readDedupeKey(this.prisma, upload.organisationId);
+    if (key) await this.markRepeats(this.prisma, upload, plan, key);
+    const summary = summarise(plan, answers);
+    const labels = context.register.byKey;
+    const definition = this.definitionOf(upload.category!);
+    return {
+      uploadId: upload.id,
+      uploadedBefore: (await this.sentBefore(this.prisma, upload)) !== null,
+      periodOverlaps: await this.periodOverlapsOf(definition.category, plan.rows),
+      unit: definition.unit,
+      numberFormat: plan.numberFormat ? { format: plan.numberFormat.format, basis: plan.numberFormat.basis } : null,
+      rowsRead: summary.rowsRead,
+      rowsToSend: summary.rowsToSend,
+      rowsSkipped: summary.rowsSkipped,
+      rowsUnanswered: summary.rowsUnanswered,
+      unanswered: summary.unanswered,
+      fileTotal: summary.fileTotal,
+      totalToSend: summary.totalToSend,
+      byReason: summary.byReason,
+      skipped: plan.rows.filter((r) => r.outcome === 'skipped').map((r) => ({ row: r.row, reason: r.reason!, field: r.field })),
+      packages: [...summary.groups].map(([entityKey, g]) => ({
+        subsidiaryId: g.subsidiaryId,
+        locationId: g.locationId,
+        name: labels.get(entityKey)?.label ?? '',
+        rows: g.rows,
+        quantity: g.quantity,
+      })),
+    };
+  }
+
+  /**
+   * The preview's yearly-beside-monthly notes (owner decision 2026-12-01: a
+   * note, never a refusal): the rows to send against live records (any status
+   * but voided) of the same company, category, fuel, usage and year, and
+   * against the file's own rows. Only entities the uploader may write carry a
+   * row to send, so the note names nothing outside its authority.
+   */
+  private async periodOverlapsOf(category: string, rows: PlannedRow[]): Promise<BulkPeriodOverlapDTO[]> {
+    const slots = overlapSlots(rows);
+    if (slots.length === 0) return periodOverlaps(slots, []);
+    const pairsByType = new Map<string, { fuel: ManualFuel; usage: FuelUsage }[]>();
+    for (const slot of slots) {
+      const type = mobileCombustionBulkTarget(slot.fuel, slot.usage)?.activityType;
+      if (!type) continue;
+      const pairs = pairsByType.get(type) ?? [];
+      if (!pairs.some((p) => p.fuel === slot.fuel && p.usage === slot.usage)) pairs.push({ fuel: slot.fuel, usage: slot.usage });
+      pairsByType.set(type, pairs);
+    }
+    const records = await this.prisma.activityRecord.findMany({
+      where: {
+        category,
+        subsidiaryId: { in: [...new Set(slots.map((s) => s.subsidiaryId))] },
+        reportingYear: { in: [...new Set(slots.map((s) => s.year))] },
+        activityType: { in: [...pairsByType.keys()] },
+        reportingPeriod: { in: ['monthly', 'annual'] },
+        status: { not: 'voided' },
+      },
+      select: { subsidiaryId: true, activityType: true, reportingYear: true, reportingPeriod: true },
+      distinct: ['subsidiaryId', 'activityType', 'reportingYear', 'reportingPeriod'],
+    });
+    const existing: ExistingSlot[] = records.flatMap((r) =>
+      (pairsByType.get(r.activityType ?? '') ?? []).map((pair) => ({
+        subsidiaryId: r.subsidiaryId,
+        ...pair,
+        year: r.reportingYear,
+        kind: r.reportingPeriod as 'monthly' | 'annual',
+      })),
+    );
+    return periodOverlaps(slots, existing);
+  }
+
+  /**
+   * Sends the upload: the caller re-read (a withdrawn grant counts now), the
+   * rows planned again under that authority, every row stored in ONE
+   * transaction — to send as `staged` with its keyed digest, the rest
+   * `skipped` with the reason — the upload marked `sent`, the choices saved.
+   * A row another upload stored meanwhile is a repeat (the live-row index).
+   * Refused while a value is unanswered, and — storing nothing — when the same
+   * file was sent before and would add no new row (`bulk_file_uploaded_before`;
+   * owner decision 2026-12-01, option C). Sends of one file serialise on an
+   * advisory lock, so the second of two concurrent sends sees the first's rows.
+   */
+  async send(user: RequestUser, id: string, body: BulkChoicesDto): Promise<BulkSendResultDTO> {
+    const upload = await this.draftOf(user, id);
+    const definition = this.definitionOf(upload.category!);
+    const { read, columns } = await this.readWithColumns(upload, body.columns);
+    const answers = this.answersOf(body);
+    const fileValues = this.fileValuesOf(body);
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const [locked] = await tx.$queryRaw<{ state: string }[]>`
+        SELECT state FROM import_batches WHERE id = ${upload.id}::uuid AND organisation_id = ${upload.organisationId}::uuid FOR UPDATE`;
+      if (locked?.state !== 'draft') throw bulkErrors.notDraft();
+      // One send of a file at a time per organisation and category: a send of
+      // the same file waits here until the other commits, then plans against
+      // the rows it stored (read committed: each statement sees them).
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('tonyai.bulk_upload_file'), hashtext(${`${upload.organisationId}|${definition.category}|${upload.sha256}`}))`;
+      const sentBefore = await this.sentBefore(tx, upload);
+      // The caller as it stands, under its profile's share lock: an access
+      // change committed before this point is the one the rows are judged by.
+      await tx.$queryRaw`SELECT 1 FROM profiles WHERE id = ${user.id}::uuid FOR SHARE`;
+      const reader = await currentReader(tx, user);
+      assertMayUpload(reader, definition.category);
+
+      const context = await this.context(tx, reader, upload);
+      const plan = planRows({ ...context, rows: read.rows, date1904: read.date1904, columns, fileValues, answers });
+      const before = summarise(plan, answers);
+      const asked = before.unanswered.entities + before.unanswered.fuels + before.unanswered.usages;
+      if (before.rowsUnanswered > 0) throw bulkErrors.valuesUnanswered(Math.max(asked, 1));
+
+      const key = await dedupeKeyInTransaction(tx, this.audit, reader);
+      await this.markRepeats(tx, upload, plan, key);
+      // The same file sent before that adds no new row: refused, and the
+      // transaction rolls back (nothing stored, the draft stays a draft).
+      if (sentBefore && plan.rows.every((row) => row.outcome !== 'send')) throw bulkErrors.uploadedBefore();
+
+      await tx.importBatch.update({ where: { id: upload.id }, data: { state: 'sent', headerRow: read.headerRow, sheetName: read.sheet.name, totalRows: read.rows.length } });
+      const lostToConcurrent = await this.insertRows(tx, reader, upload, plan, key);
+      markStoredRepeats(plan.rows, (row) => lostToConcurrent.has(row.row));
+      const summary = summarise(plan, answers);
+
+      const toSave = choicesToSave(plan, {
+        organisationId: upload.organisationId,
+        category: definition.category,
+        userId: user.id,
+        headerHash: headerSequenceHash(read.columns),
+        columns,
+        register: context.register,
+      });
+      const saved = toSave.length ? await tx.bulkMapping.createMany({ data: toSave, skipDuplicates: true }) : { count: 0 };
+      const savedChoices = {
+        columnSet: toSave.some((c) => c.kind === 'column_set'),
+        entities: toSave.filter((c) => c.kind === 'entity').length,
+        values: toSave.filter((c) => c.kind === 'value').length,
+        usages: toSave.filter((c) => c.kind === 'usage').length,
+      };
+
+      // Counts and reasons only: never a plate, a name or a cell.
+      await this.audit.record(
+        reader,
+        {
+          action: 'bulk_import',
+          entity: 'import_batch',
+          entityId: upload.id,
+          diff: {
+            bulk: {
+              state: { before: 'draft', after: 'sent' },
+              category: definition.category,
+              rowsRead: summary.rowsRead,
+              rowsStaged: summary.rowsToSend,
+              rowsSkipped: summary.rowsSkipped,
+              skippedByReason: Object.fromEntries(Object.entries(summary.byReason).map(([reason, t]) => [reason, t!.rows])),
+              entities: summary.groups.size,
+              savedChoices: saved.count,
+            },
+          },
+        },
+        tx,
+      );
+      return { summary, savedChoices };
+    }, SEND_TX);
+
+    // The rows are applied whatever follows: their packages are formed next,
+    // in bounded steps of their own (task 9.6). A step that stops — its
+    // deadline, a refusal, a failure — leaves the rest staged, and
+    // `POST /bulk-uploads/:id/packages` resumes it; the send itself has succeeded.
+    const groups = await stagedEntityGroups(this.prisma, upload.organisationId, upload.id);
+    let formation: BulkSendResultDTO['formation'] = null;
+    try {
+      formation = await this.packages.formPackages(user, upload.id);
+    } catch (error) {
+      this.logger.warn(`Bulk upload ${upload.id}: package formation stopped after the send (${error instanceof Error ? error.name : 'Error'}); resumable`);
+    }
+    return {
+      uploadId: upload.id,
+      state: 'sent',
+      rowsRead: result.summary.rowsRead,
+      rowsStaged: result.summary.rowsToSend,
+      rowsSkipped: result.summary.rowsSkipped,
+      byReason: result.summary.byReason,
+      savedChoices: result.savedChoices,
+      groups,
+      formation,
+    };
+  }
+
+  // ── Helpers ───────────────────────────────────────────────────────────────
+
+  private organisationOf(user: RequestUser): string {
+    if (!user.organisationId) throw new ForbiddenException();
+    return user.organisationId;
+  }
+
+  private definitionOf(category: string): BulkCategoryDefinition {
+    const definition = bulkDefinitionFor(category);
+    if (!definition) throw bulkErrors.categoryClosed(category);
+    return definition;
+  }
+
+  /**
+   * An upload the caller may read: its own, or any of the organisation's for
+   * a reader of every import. Another organisation's, and one the caller may
+   * not read, answer as unknown.
+   */
+  private async visible(user: RequestUser, id: string): Promise<ImportBatch> {
+    const upload = await this.prisma.importBatch.findFirst({
+      where: { id, organisationId: user.organisationId ?? NIL_UUID, source: 'bulk' },
+    });
+    if (!upload || (upload.uploadedBy !== user.id && !can(user.role, 'import_batch.read_all'))) throw new BulkUploadNotFoundError();
+    return upload;
+  }
+
+  /**
+   * A draft the caller works on: its uploader's, under the membership it was
+   * made under (`bulk_upload_other_membership`), still a draft, a category the
+   * caller may still enter.
+   */
+  private async draftOf(user: RequestUser, id: string): Promise<ImportBatch> {
+    const upload = await this.visible(user, id);
+    if (upload.uploadedBy !== user.id) throw new ForbiddenException();
+    assertUploadMembership(user, upload);
+    if (upload.state !== 'draft') throw bulkErrors.notDraft();
+    assertMayUpload(user, this.definitionOf(upload.category!).category);
+    return upload;
+  }
+
+  /** A sent upload of the same file for the organisation and category (the plain sha256 index), or null. */
+  private async sentBefore(client: Pick<Prisma.TransactionClient, 'importBatch'>, upload: ImportBatch): Promise<{ id: string } | null> {
+    return client.importBatch.findFirst({
+      where: { organisationId: upload.organisationId, source: 'bulk', category: upload.category, sha256: upload.sha256, state: 'sent', id: { not: upload.id } },
+      select: { id: true },
+    });
+  }
+
+  /** The stored file read again, with the draft's sheet and header row unless others are given. */
+  private async readStored(
+    upload: ImportBatch,
+    choice: { sheetIndex?: number; headerRow?: number | null } = {},
+  ): Promise<BulkFileRead> {
+    if (!upload.storagePath) throw bulkErrors.notDraft();
+    let buffer: Buffer;
+    try {
+      buffer = await this.storage.download(IMPORT_SOURCES_BUCKET, upload.storagePath);
+    } catch (error) {
+      if (error instanceof StorageObjectMissingError) throw this.sourceMissing(null, upload);
+      throw error;
+    }
+    const headerRow = choice.headerRow === undefined ? upload.headerRow : choice.headerRow;
+    return readBulkFile(buffer, `source.${upload.fileFormat}`, {
+      ...(choice.sheetIndex !== undefined ? { sheetIndex: choice.sheetIndex } : upload.sheetName ? { sheetName: upload.sheetName } : {}),
+      ...(headerRow === null || headerRow === undefined ? {} : { headerRow }),
+      // The header is found by the category's known names, as on upload.
+      knownHeaders: bulkKnownHeaders(upload.category ? bulkDefinitionFor(upload.category) : null),
+    });
+  }
+
+  private sourceMissing(user: RequestUser | null, upload: ImportBatch): NotFoundException {
+    // The row says the file was kept and Storage has no bytes: an integrity
+    // incident, reported by id — never the object key.
+    this.logger.error(`Bulk upload ${upload.id} has no source object in Storage`);
+    captureException(new Error(`Bulk upload ${upload.id} has no source object in Storage`), user ? { userId: user.id } : {});
+    return new NotFoundException(
+      errorBody('import_source_missing', "This import's source file is missing from storage. The problem has been reported to the administrators."),
+    );
+  }
+
+  private async readWithColumns(upload: ImportBatch, choice: BulkValuesRequestDto['columns']): Promise<{ read: BulkFileRead; columns: ColumnChoice }> {
+    const columns: ColumnChoice = {};
+    for (const field of MOBILE_COMBUSTION_COLUMN_FIELDS) {
+      const column = choice?.[field];
+      if (typeof column === 'number') columns[field] = column;
+    }
+    const read = await this.readStored(upload);
+    if (!this.validColumns(columns, read)) throw bulkErrors.columnsInvalid();
+    return { read, columns };
+  }
+
+  /** Every chosen column is a column of the file, and no column serves two fields. */
+  private validColumns(columns: ColumnChoice, read: BulkFileRead): boolean {
+    const present = new Set(read.columns.map((c) => c.index));
+    const chosen = Object.values(columns).filter((c): c is number => typeof c === 'number');
+    return chosen.every((c) => present.has(c)) && new Set(chosen).size === chosen.length;
+  }
+
+  private fileValuesOf(body: BulkValuesRequestDto): FileValues {
+    const v = body.fileValues;
+    if (!v) return {};
+    const out: FileValues = {};
+    if (v.entity) out.entity = { entityKey: v.entity.entityKey };
+    if (v.plate !== undefined) out.plate = v.plate;
+    if (v.fuel !== undefined) out.fuel = v.fuel as ManualFuel;
+    if (v.period) {
+      const period = bulkFilePeriod(v.period.kind, v.period.year, v.period.month ?? null);
+      if (!period) throw bulkErrors.periodInvalid();
+      out.period = period;
+    }
+    return out;
+  }
+
+  private answersOf(body: BulkChoicesDto): Answers {
+    const entities = new Map<string, EntityAnswer>();
+    for (const a of body.answers?.entities ?? []) {
+      if (a.answer === 'entity') {
+        if (!a.entityKey) throw bulkErrors.answerInvalid();
+        entities.set(a.key, { entityKey: a.entityKey });
+      } else entities.set(a.key, a.answer);
+    }
+    const fuels = new Map<string, FuelAnswer>();
+    for (const a of body.answers?.fuels ?? []) fuels.set(a.key, a.answer as FuelAnswer);
+    const usages = new Map<string, FuelUsage>();
+    for (const a of body.answers?.usages ?? []) usages.set(a.key, a.usage as FuelUsage);
+    return { entities, fuels, usages };
+  }
+
+  /** The register, the authority and the saved choices, read with `client` (the send's transaction). */
+  private async context(
+    client: Pick<Prisma.TransactionClient, 'subsidiary' | 'location' | 'bulkMapping'>,
+    user: RequestUser,
+    upload: ImportBatch,
+  ) {
+    const register = await loadRegister(client, upload.organisationId);
+    const authorised = authorisedCompanies(user, upload.category!, register);
+    const saved = await loadSavedChoices(client, upload.organisationId, upload.category!);
+    return { register, index: nameIndex(register), authorised, saved };
+  }
+
+  /** Rows to send whose keyed digest a counted row of the organisation and category already holds. */
+  private async markRepeats(client: Pick<Prisma.TransactionClient, '$queryRaw'>, upload: ImportBatch, plan: Plan, key: Buffer): Promise<void> {
+    const digestOf = new Map<number, string>();
+    for (const row of plan.rows) if (row.outcome === 'send') digestOf.set(row.row, bulkDigest(key, upload.category!, row.repeatKey!));
+    const digests = [...new Set(digestOf.values())];
+    const stored = new Set<string>();
+    for (let i = 0; i < digests.length; i += CHUNK) {
+      const chunk = digests.slice(i, i + CHUNK);
+      const rows = await client.$queryRaw<{ dedupe_digest: string }[]>`
+        SELECT dedupe_digest FROM bulk_rows
+        WHERE organisation_id = ${upload.organisationId}::uuid AND category = ${upload.category}
+          AND state IN ('staged', 'packaged') AND dedupe_digest = ANY(${chunk}::text[])`;
+      for (const r of rows) stored.add(r.dedupe_digest);
+    }
+    markStoredRepeats(plan.rows, (row) => stored.has(digestOf.get(row.row)!));
+  }
+
+  /**
+   * Every row read, in chunks: a row to send `staged` with its digest (one
+   * another writer stored first is skipped by the live-row index and
+   * returned), the others `skipped` with their reason. A row skipped as out
+   * of scope or outside the uploader's access names no entity.
+   */
+  private async insertRows(tx: Prisma.TransactionClient, user: RequestUser, upload: ImportBatch, plan: Plan, key: Buffer): Promise<Set<number>> {
+    const records = plan.rows.map((row) => {
+      const send = row.outcome === 'send';
+      const named = row.reason !== 'out_of_scope' && row.reason !== 'outside_access';
+      return {
+        row_number: row.row,
+        subsidiary_id: named ? row.subsidiaryId : null,
+        location_id: named ? row.locationId : null,
+        state: send ? 'staged' : 'skipped',
+        skip_reason: send ? null : row.reason,
+        period_kind: row.period?.kind ?? null,
+        year: row.period?.year ?? null,
+        month: row.period?.kind === 'monthly' ? row.period.month : null,
+        quantity: row.quantity,
+        fields: row.fields,
+        digest: send ? bulkDigest(key, upload.category!, row.repeatKey!) : null,
+      };
+    });
+    const inserted = new Set<number>();
+    for (let i = 0; i < records.length; i += CHUNK) {
+      const chunk = records.slice(i, i + CHUNK);
+      const back = await tx.$queryRaw<{ row_number: number }[]>`
+        INSERT INTO bulk_rows (id, organisation_id, import_batch_id, category, uploaded_by, row_number, subsidiary_id, location_id,
+          state, skip_reason, period_kind, year, month, quantity, fields, dedupe_digest, created_at, updated_at)
+        SELECT gen_random_uuid(), ${upload.organisationId}::uuid, ${upload.id}::uuid, ${upload.category}, ${user.id}::uuid,
+          r.row_number, r.subsidiary_id, r.location_id, r.state, r.skip_reason, r.period_kind, r.year, r.month,
+          r.quantity::numeric, r.fields, r.digest, now(), now()
+        FROM jsonb_to_recordset(${JSON.stringify(chunk)}::jsonb) AS r(row_number int, subsidiary_id uuid, location_id uuid,
+          state text, skip_reason text, period_kind text, year int, month int, quantity text, fields jsonb, digest text)
+        ON CONFLICT (organisation_id, category, dedupe_digest) WHERE state IN ('staged', 'packaged') DO NOTHING
+        RETURNING row_number`;
+      for (const r of back) inserted.add(r.row_number);
+    }
+    // A row to send another upload stored first (between the check and the
+    // insert): stored as a repeat, no digest.
+    const lost = records.filter((r) => !inserted.has(r.row_number));
+    for (let i = 0; i < lost.length; i += CHUNK) {
+      const chunk = lost.slice(i, i + CHUNK).map((r) => ({ ...r, state: 'skipped', skip_reason: 'repeat', digest: null }));
+      await tx.$executeRaw`
+        INSERT INTO bulk_rows (id, organisation_id, import_batch_id, category, uploaded_by, row_number, subsidiary_id, location_id,
+          state, skip_reason, period_kind, year, month, quantity, fields, dedupe_digest, created_at, updated_at)
+        SELECT gen_random_uuid(), ${upload.organisationId}::uuid, ${upload.id}::uuid, ${upload.category}, ${user.id}::uuid,
+          r.row_number, r.subsidiary_id, r.location_id, r.state, r.skip_reason, r.period_kind, r.year, r.month,
+          r.quantity::numeric, r.fields, NULL, now(), now()
+        FROM jsonb_to_recordset(${JSON.stringify(chunk)}::jsonb) AS r(row_number int, subsidiary_id uuid, location_id uuid,
+          state text, skip_reason text, period_kind text, year int, month int, quantity text, fields jsonb)`;
+    }
+    return new Set(lost.map((r) => r.row_number));
+  }
+
+  private toDTO(user: RequestUser, upload: ImportBatch, read: BulkFileRead | null, existingDraft: boolean): BulkUploadDTO {
+    return {
+      id: upload.id,
+      category: upload.category ?? '',
+      state: upload.state as BulkUploadDTO['state'],
+      fileName: upload.fileName,
+      fileType: upload.fileFormat as BulkFileKind,
+      sizeBytes: upload.sizeBytes,
+      uploadedBy: upload.uploadedBy,
+      createdAt: upload.createdAt.toISOString(),
+      mine: upload.uploadedBy === user.id,
+      file: read && read.headerRow !== null ? fileDTO(read) : null,
+      existingDraft,
+    };
+  }
+}
+
+function fileDTO(read: BulkFileRead): BulkUploadFileDTO {
+  return {
+    sheets: read.sheets.map((s) => ({ name: s.name, index: s.index, worksheet: s.worksheet })),
+    sheet: { name: read.sheet.name, index: read.sheet.index, worksheet: read.sheet.worksheet },
+    detectedHeaderRow: read.detectedHeaderRow,
+    headerRow: read.headerRow!,
+    headerCandidates: read.headerCandidates.map((r) => ({ row: r.row, cells: r.cells.map((c) => ({ column: c.column, value: c.value })) })),
+    columns: read.columns.map((c) => ({ index: c.index, header: c.header, empty: c.empty === true })),
+    dataRows: read.rows.length,
+  };
+}
+

@@ -77,10 +77,14 @@ export class EvidenceController {
     @UploadedFile() file: Express.Multer.File,
     @Body() body: UploadEvidenceForRecordsDto,
   ) {
+    const targets = [body.recordIds, body.fuelBatchId, body.fuelBatchIds].filter((t) => t !== undefined).length;
+    if (targets > 1) {
+      throw new BadRequestException(errorBody('validation_failed', 'Name the records, the fuel batch or the packages — one of them.'));
+    }
+    if (body.fuelBatchIds !== undefined) {
+      return this.service.uploadForFuelBatches(user, body.fuelBatchIds.map((id) => id.toLowerCase()), file);
+    }
     if (body.fuelBatchId !== undefined) {
-      if (body.recordIds !== undefined) {
-        throw new BadRequestException(errorBody('validation_failed', 'Name the records or the fuel batch, not both.'));
-      }
       return this.service.uploadForFuelBatch(user, body.fuelBatchId.toLowerCase(), file);
     }
     return this.service.uploadForRecords(user, body.recordIds!, file);

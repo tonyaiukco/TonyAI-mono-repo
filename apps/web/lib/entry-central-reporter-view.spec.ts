@@ -4,7 +4,7 @@ import { describeFor } from '@/lib/i18n/testing';
 import { MESSAGES } from '@/messages';
 import type { BulkUploadRowIssue, UserAccessRowDTO } from '@/lib/types';
 import { issueSentence } from './bulk-upload-view';
-import { categoryGate, entryReportingEntity, offeredCategories } from './entry-categories-view';
+import { categoryGate, grantCompaniesInView, grantEntryBoxes, isCentralReporterSession, offeredCategories } from './entry-categories-view';
 
 /**
  * Data Entry for a central reporter (inc26-central-reporter-onboarding, task
@@ -61,15 +61,42 @@ describe('the period refusal in the reader\'s language', () => {
   });
 });
 
-describe('Data Entry names the reporting company before the save (owner review of WP8, P2)', () => {
-  it("a grant company answers the main company; the main company and another role's answer nothing", () => {
-    expect(entryReportingEntity(reporter, 'A')).toBe('T');
-    expect(entryReportingEntity(reporter, 'T')).toBeNull();
-    expect(entryReportingEntity({ role: 'super_admin', access: [] }, 'A')).toBeNull();
-    expect(entryReportingEntity(null, 'A')).toBeNull();
+describe('the central reporter membership\'s Data Entry (phase3 task 6.4, design D8)', () => {
+  // GET /me under X-TonyAI-Membership: central_reporter answers the grant's rows alone.
+  const session = {
+    role: 'standard_user' as const,
+    selectedMembership: 'central_reporter',
+    access: [
+      { subsidiaryId: 'A', categories: ['Mobile Combustion', 'Electricity'], kind: 'central_reporter' },
+      { subsidiaryId: 'B', categories: ['Mobile Combustion', 'Electricity'], kind: 'central_reporter' },
+    ] satisfies UserAccessRowDTO[],
+  };
+  const companies = ['A', 'B', 'C'].map((id) => ({ id }));
+
+  it('two categories: one Manual entry box each, and Mobile Combustion with Bulk upload as well', () => {
+    expect(grantEntryBoxes(session)).toEqual([
+      { category: 'Electricity', bulk: false },
+      { category: 'Mobile Combustion', bulk: true },
+    ]);
   });
 
-  it('a grant company of an account with no single main company names none (the API refuses the save)', () => {
-    expect(entryReportingEntity({ role: 'standard_user', access: reporter.access.filter((r) => r.kind !== 'assigned') }, 'A')).toBeNull();
+  it("the entities offered are the grant's companies alone", () => {
+    expect(grantCompaniesInView(companies, session).map((c) => c.id)).toEqual(['A', 'B']);
+    expect(offeredCategories(session, 'A')).toEqual(['Electricity', 'Mobile Combustion']);
+    expect(categoryGate(session, 'C', null)).toEqual({ kind: 'none' });
+  });
+
+  it('a company membership shows no grant boxes and keeps its company list', () => {
+    const company = { ...session, selectedMembership: 'A' };
+    expect(isCentralReporterSession(company)).toBe(false);
+    expect(grantEntryBoxes(company)).toEqual([]);
+    expect(grantCompaniesInView(companies, company)).toEqual(companies);
+    expect(grantEntryBoxes(null)).toEqual([]);
+  });
+
+  it('names the boxes in Turkish and English', () => {
+    expect(MESSAGES.tr.dataEntry.centralReporterEntry.manual).toBe('Manuel giriş');
+    expect(MESSAGES.tr.dataEntry.centralReporterEntry.bulk).toBe('Toplu yükleme');
+    expect(MESSAGES.en.dataEntry.centralReporterEntry.manual).toBe('Manual entry');
   });
 });

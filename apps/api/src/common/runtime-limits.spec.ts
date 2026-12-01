@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LIMIT_DEFAULTS, configurePool, readRuntimeConfig } from './runtime-config';
 import {
-  CapacityError, INVENTORY_DECLARATION_BODY_MAX_BYTES, jsonBodyLimit, routeGroup, RuntimeLimits,
+  BULK_CHOICES_BODY_MAX_BYTES, CapacityError, INVENTORY_DECLARATION_BODY_MAX_BYTES, jsonBodyLimit, routeGroup, RuntimeLimits,
 } from './runtime-limits';
-import { REPORTING_CONTEXT_API_PATHS } from '@tonyai/shared-types';
+import { BULK_FILE_MAX_ROWS, MOBILE_COMBUSTION_BULK_USAGES, REPORTING_CONTEXT_API_PATHS } from '@tonyai/shared-types';
+import { FUEL_ANSWERS } from '../bulk-uploads/dto/bulk-upload.dto';
 import { WorkDeadline } from './work-deadline';
 
 afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
@@ -77,9 +78,11 @@ describe('bounded admission', () => {
   it.each([
     ['GET', '/api/v1/reports/pdf', 'EXPORT'], ['HEAD', '/api/v1/REPORTS/pdf/', 'EXPORT'],
     ['POST', '/api/v1/BULK-UPLOAD/activity-records', 'IMPORT'],
-    // inc28-fuel-bulk D15: a fuel file's preview and apply take the import quota and permit.
-    ['POST', '/api/v1/fuel-files/preview', 'IMPORT'], ['POST', '/api/v1/FUEL-FILES/', 'IMPORT'],
-    ['GET', '/api/v1/fuel-files', 'READ'], ['POST', '/api/v1/fuel-files/id/take-over', 'WRITE'],
+    // phase3 D9: the bulk upload's file step takes the import quota and permit;
+    // its later steps are writes. The retired fuel file routes are no upload.
+    ['POST', '/api/v1/bulk-uploads', 'IMPORT'], ['POST', '/api/v1/BULK-UPLOADS/', 'IMPORT'],
+    ['POST', '/api/v1/bulk-uploads/id/send', 'WRITE'],
+    ['POST', '/api/v1/fuel-files/preview', 'WRITE'], ['POST', '/api/v1/fuel-files', 'WRITE'],
     ['POST', '/api/v1/import-batches/id/submit', 'SUBMIT'],
     ['POST', '/api/v1/activity-records/bulk-submit', 'SUBMIT'],
     ['POST', '/api/v1/activity-records/id/submit', 'WRITE'],
@@ -132,6 +135,35 @@ describe('bounded admission', () => {
       ['POST', '/api/v1/inventory-boundaries/0b1d/confirm'], ['PUT', `${declaration}/extra`],
       ['PUT', '/api/v1/inventory-boundaries//subsidiaries/5b00'], ['PUT', `/x${declaration}`],
       ['PUT', '/api/v1/subsidiaries/5b00'],
+    ]) {
+      expect(jsonBodyLimit(method, path, 100)).toBe(100);
+    }
+  });
+  it("caps a bulk upload's values, preview and send at their own 24 MiB, sized from three kinds of answers at the file's row limit (owner review 2, P2)", () => {
+    // The arithmetic beside the constant: 3 kinds × 60,000 answers × 128 bytes + 64 KiB.
+    expect(3 * BULK_FILE_MAX_ROWS * 128 + 65_536).toBe(23_105_536);
+    expect(3 * BULK_FILE_MAX_ROWS * 128 + 65_536).toBeLessThanOrEqual(BULK_CHOICES_BODY_MAX_BYTES);
+    expect(BULK_CHOICES_BODY_MAX_BYTES).toBe(25_165_824);
+    // The framing the arithmetic counts, as JSON writes it: each leaves a key of 48 bytes or more.
+    const entity = JSON.stringify({ key: '', answer: 'entity', entityKey: '0b1d0000-0000-4000-8000-000000000001' });
+    expect(Buffer.byteLength(`${entity},`)).toBe(80);
+    for (const answer of FUEL_ANSWERS) {
+      expect(Buffer.byteLength(`${JSON.stringify({ key: '', answer })},`)).toBeLessThanOrEqual(80);
+    }
+    for (const usage of MOBILE_COMBUSTION_BULK_USAGES) {
+      expect(Buffer.byteLength(`${JSON.stringify({ key: '', usage })},`)).toBeLessThanOrEqual(80);
+    }
+    const id = '0b1d0000-0000-4000-8000-000000000001';
+    for (const step of ['values', 'preview', 'send']) {
+      for (const path of [`/api/v1/bulk-uploads/${id}/${step}`, `/API/V1/BULK-UPLOADS/${id}/${step.toUpperCase()}/`, `/api/v1/bulk-uploads/${id}/${step}?x=1`]) {
+        expect(jsonBodyLimit('POST', path, 100)).toBe(BULK_CHOICES_BODY_MAX_BYTES);
+      }
+      expect(jsonBodyLimit('PUT', `/api/v1/bulk-uploads/${id}/${step}`, 100)).toBe(100);
+    }
+    for (const [method, path] of [
+      ['POST', '/api/v1/bulk-uploads'], ['PATCH', `/api/v1/bulk-uploads/${id}`], ['POST', `/api/v1/bulk-uploads/${id}/packages`],
+      ['POST', `/api/v1/bulk-uploads/${id}/release`], ['POST', `/api/v1/bulk-uploads/${id}/values/extra`], ['POST', `/x/api/v1/bulk-uploads/${id}/values`],
+      ['POST', '/api/v1/bulk-uploads//values'],
     ]) {
       expect(jsonBodyLimit(method, path, 100)).toBe(100);
     }

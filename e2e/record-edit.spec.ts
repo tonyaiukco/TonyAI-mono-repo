@@ -10,7 +10,8 @@ import {
   SUB,
   approveRecord,
   attachEvidence,
-  bearer,
+  bearerFor,
+  CENTRAL_REPORTER_MEMBERSHIP,
   deleteRecordsAsService,
   getAccessToken,
   login,
@@ -29,7 +30,8 @@ import {
  *   - The author recalls a submitted record, edits it and submits it again.
  *   - A voided record is copied into a new draft by its author (D04's re-entry).
  *
- * Lane: `SUB.logistics`, monthly `E2E_YEAR`, July–December, Waste and Water.
+ * Lane: `SUB.logistics`, monthly `E2E_YEAR`, July–December, Waste and Water,
+ * which `entry@` enters under its central reporter membership (phase3 design D3).
  * Waste needs no evidence and Water no emission factor, so nothing here leans
  * on the factor library. `e2e/analytics.spec.ts` keeps the other half: a record
  * opened WITHOUT Edit still starts a new record when its period moves.
@@ -70,7 +72,7 @@ async function createDraft(
   activityUnit: string,
 ): Promise<string> {
   const res = await request.post(`${API_BASE}/activity-records`, {
-    headers: bearer(token),
+    headers: bearerFor(token, SUBSIDIARY),
     data: {
       subsidiaryId: SUBSIDIARY,
       reportingYear: E2E_YEAR,
@@ -86,7 +88,7 @@ async function createDraft(
 }
 
 async function post(request: Parameters<typeof serviceReadRecords>[0], token: string, path: string, data?: unknown) {
-  const res = await request.post(`${API_BASE}${path}`, { headers: bearer(token), ...(data ? { data } : {}) });
+  const res = await request.post(`${API_BASE}${path}`, { headers: bearerFor(token, SUBSIDIARY), ...(data ? { data } : {}) });
   if (!res.ok()) throw new Error(`POST ${path} failed: ${res.status()} ${await res.text()}`);
   return res.json();
 }
@@ -101,9 +103,9 @@ async function openDataEntry(page: Page) {
 test('Edit mode re-files the same record — category and period — after the evidence is confirmed', async ({ page, request }) => {
   const token = await getAccessToken(request, ENTRY_EMAIL);
   const id = await createWasteDraft(request, token, 'October');
-  await attachEvidence(request, token, id);
+  await attachEvidence(request, token, id, CENTRAL_REPORTER_MEMBERSHIP);
 
-  await login(page, ENTRY_EMAIL);
+  await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
   await openDataEntry(page);
   await listOf(page).getByRole('button', { name: `Edit October ${E2E_YEAR} ${E2E_BULK_CATEGORY}` }).click();
   const band = page.getByTestId('edit-mode-band');
@@ -115,7 +117,7 @@ test('Edit mode re-files the same record — category and period — after the e
   await band.getByRole('button', { name: 'Cancel editing' }).click();
   await expect(band).toHaveCount(0);
   await expect(page.getByText(/Editing draft/)).toBeVisible();
-  expect((await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) })).json()).periodValue).toBe('October');
+  expect((await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUBSIDIARY) })).json()).periodValue).toBe('October');
 
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await expect(band).toBeVisible();
@@ -144,7 +146,7 @@ test('Edit mode re-files the same record — category and period — after the e
   await expect(page.getByText('Changes saved to the record.')).toBeVisible();
   await expect(band).toHaveCount(0);
 
-  const after = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) })).json();
+  const after = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUBSIDIARY) })).json();
   expect(after).toMatchObject({ id, category: 'Water', periodValue: 'November', status: 'draft', evidenceCount: 0 });
   // The same record, not a second one: nothing is left in the old slot.
   const old = await serviceReadRecords(
@@ -159,7 +161,7 @@ test('a late Cancel of one record never refills the form over the record opened 
   const first = await createWasteDraft(request, token, 'July');
   const second = await createWasteDraft(request, token, 'August');
 
-  await login(page, ENTRY_EMAIL);
+  await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
   await openDataEntry(page);
   await listOf(page).getByRole('button', { name: `Edit July ${E2E_YEAR} ${E2E_BULK_CATEGORY}` }).click();
   const band = page.getByTestId('edit-mode-band');
@@ -200,7 +202,7 @@ test('the author recalls a submitted record, edits it and submits it again; a ma
   await openDataEntry(page);
   await expect(listOf(page).getByRole('button', { name: `Recall December ${E2E_YEAR} ${E2E_BULK_CATEGORY}` })).toHaveCount(0);
 
-  await switchUser(page, ENTRY_EMAIL);
+  await switchUser(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
   await openDataEntry(page);
   await listOf(page).getByRole('button', { name: `Recall December ${E2E_YEAR} ${E2E_BULK_CATEGORY}` }).click();
   const dialog = page.getByRole('dialog');
@@ -208,7 +210,7 @@ test('the author recalls a submitted record, edits it and submits it again; a ma
   await dialog.getByRole('button', { name: 'Recall to draft' }).click();
   await expect(page.getByText('Recalled to draft. Edit it, then submit it again.')).toBeVisible();
 
-  let record = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) })).json();
+  let record = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUBSIDIARY) })).json();
   expect(record.status).toBe('draft');
   expect(record.submittedAt).toBeNull();
 
@@ -217,7 +219,7 @@ test('the author recalls a submitted record, edits it and submits it again; a ma
   await page.getByRole('button', { name: 'Submit for review', exact: true }).click();
   await expect(page.getByText('Submitted for review', { exact: true })).toBeVisible();
 
-  record = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearer(token) })).json();
+  record = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUBSIDIARY) })).json();
   expect(record).toMatchObject({ id, status: 'submitted', activityValue: 7 });
 });
 
@@ -227,18 +229,18 @@ test('a voided evidence-required record is copied into a new draft, which needs 
   const entryToken = await getAccessToken(request, ENTRY_EMAIL);
   const adminToken = await getAccessToken(request, ADMIN_EMAIL);
   const id = await createDraft(request, entryToken, 'September', 'Water', 'cubic_metres');
-  await attachEvidence(request, entryToken, id);
+  await attachEvidence(request, entryToken, id, CENTRAL_REPORTER_MEMBERSHIP);
   await post(request, entryToken, `/activity-records/${id}/submit`);
   // A decision that names no submission — a review tab from before this
   // release — is told to reload, never applied (owner review P1).
-  const bare = await request.post(`${API_BASE}/activity-records/${id}/approve`, { headers: bearer(adminToken) });
+  const bare = await request.post(`${API_BASE}/activity-records/${id}/approve`, { headers: bearerFor(adminToken, SUBSIDIARY) });
   expect(bare.status()).toBe(409);
   expect((await bare.json()).code).toBe('record_changed');
   // The standard user's record is decided by its company's super_admin.
   await approveRecord(request, id);
   await post(request, adminToken, `/activity-records/${id}/void`, { voidReason: 'e2e: wrong meter reading' });
 
-  await login(page, ENTRY_EMAIL);
+  await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
   await openDataEntry(page);
   await listOf(page).getByRole('button', { name: `Copy September ${E2E_YEAR} Water to a new draft` }).click();
   await expect(page.getByText(/A new draft is filled in from the voided record/)).toBeVisible();
@@ -267,7 +269,7 @@ test('a voided evidence-required record is copied into a new draft, which needs 
   const fresh = rows.find((r) => r.id !== id);
   expect(rows.find((r) => r.id === id)?.status).toBe('voided');
   expect(fresh).toMatchObject({ status: 'submitted', activity_value: 4 });
-  const copied = await (await request.get(`${API_BASE}/activity-records/${String(fresh?.id)}`, { headers: bearer(entryToken) })).json();
+  const copied = await (await request.get(`${API_BASE}/activity-records/${String(fresh?.id)}`, { headers: bearerFor(entryToken, SUBSIDIARY) })).json();
   expect(copied.evidenceCount).toBe(1);
   // Its author is the user who copied it.
   expect(copied.createdBy).toBe(String(rows.find((r) => r.id === id)?.created_by));

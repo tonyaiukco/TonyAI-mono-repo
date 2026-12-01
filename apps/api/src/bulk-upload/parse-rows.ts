@@ -262,7 +262,7 @@ export const FILE_NOT_UTF8 =
  * "Unicode Text" export writes. No CSV a spreadsheet saves contains a NUL, and
  * the remedy is the same sentence, so it is the same refusal.
  */
-function requireUtf8(buffer: Buffer): void {
+export function requireUtf8(buffer: Buffer): void {
   if (!isUtf8(buffer) || buffer.includes(0)) throw new BadRequestException(errorBody('bulk_file_encoding', FILE_NOT_UTF8));
 }
 

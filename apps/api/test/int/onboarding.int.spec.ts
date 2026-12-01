@@ -1,3 +1,4 @@
+import { MembershipNoticeService } from '../../src/users/membership-notice.service';
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
@@ -77,8 +78,9 @@ function services(transport: MailTransport | null, overrides: { authAdmin?: Auth
   const authSync = new AuthSyncService(authAdmin);
   const delivery = new InvitationDeliveryService(authAdmin, mail, authSync);
   const query = new UsersQueryService(db);
-  const lifecycle = new UserLifecycleService(db, access, delivery, authSync, query, audit);
-  return { audit, access, delivery, authSync, query, lifecycle, mail, authAdmin };
+  const notices = new MembershipNoticeService(mail);
+  const lifecycle = new UserLifecycleService(db, access, delivery, notices, authSync, query, audit);
+  return { audit, access, delivery, authSync, query, lifecycle, mail, authAdmin, notices };
 }
 
 /** The member as the guard would build them — for calls an invitee makes. */
@@ -231,9 +233,13 @@ describe('an invitation — the database first, then Auth, then the email (K4, K
   });
 
   it('refuses an address that has an account here or in another organisation (D17), in any case', async () => {
-    for (const taken of [A.users.auditor.email, B.users.auditor.email.toUpperCase()]) {
-      await expect(invite(inbox().transport, { email: taken })).rejects.toMatchObject({ response: { code: 'email_unavailable' } });
-    }
+    // Another organisation's address, in any case: email_unavailable (D17).
+    await expect(invite(inbox().transport, { email: B.users.auditor.email.toUpperCase() })).rejects.toMatchObject({ response: { code: 'email_unavailable' } });
+    // This organisation's (phase3 design D5): not refused for the address — an
+    // auditor asked for another role answers the role held, nothing written.
+    await expect(invite(inbox().transport, { email: A.users.auditor.email })).rejects.toMatchObject({
+      response: { code: 'membership_role_conflict', params: { role: 'auditor' } },
+    });
   });
 
   it('refusals are audited without the address and bound an organisation to five an hour; another organisation is unaffected (pre-g5-security-hardening)', async () => {
@@ -802,7 +808,8 @@ describe('roles and subsidiary access', () => {
       // A company named twice is refused, not deduplicated (INC-2.6 DTO).
       await expect(s.lifecycle.replaceAccess(A.users.masterkey, target, [grant(extra.id), grant(extra.id)])).rejects.toMatchObject({ status: 400 });
       const updated = await s.lifecycle.replaceAccess(A.users.masterkey, target, [grant(extra.id)]);
-      expect(updated.access).toEqual([{ ...grant(extra.id), kind: 'assigned' }]);
+      // The target is a super_admin: a masterkey's row naming no role takes the account's company role.
+      expect(updated.access).toEqual([{ ...grant(extra.id), kind: 'assigned', role: 'super_admin' }]);
       // One transaction's rows can share `created_at` to the millisecond (and
       // tied rows come back in storage order), so they are compared as a set,
       // never by their order ("LP3-04 PR D follow-ups" (21)).
@@ -867,11 +874,11 @@ describe('the users list (CursorPage)', () => {
     expect(short.nextCursor).not.toBeNull();
   });
 
-  it('lists to a super_admin the standard users of its companies alone', async () => {
+  it('lists to a super_admin the people holding a role in its companies alone (phase3: its own row there included)', async () => {
     const q = services(null).query;
     const ids = (await q.list(A.users.superAdmin, { limit: 100 })).items.map((u) => u.id);
     expect(ids).toContain(A.users.standardUser.id);
-    for (const hidden of [A.users.masterkey.id, A.users.auditor.id, A.users.superAdmin.id, B.users.standardUser.id]) expect(ids).not.toContain(hidden);
+    for (const hidden of [A.users.masterkey.id, A.users.auditor.id, B.users.standardUser.id]) expect(ids).not.toContain(hidden);
     await expect(q.summary(A.users.superAdmin, A.users.auditor.id)).rejects.toMatchObject({ response: { code: 'user_not_found' } });
   });
 
@@ -1523,5 +1530,47 @@ describe('through the HTTP API (guard, routes, public reset)', () => {
     expect(known).toEqual({ status: 202, text: '', body: undefined });
     expect(unknown).toEqual(known);
     expect((await call('POST', '/auth/password-reset', undefined, { email: 'nope' })).status).toBe(400);
+  });
+});
+
+describe('a role added to a registered address is told by email (phase3 design D5, task 4.3)', () => {
+  const addTo = async (transport: MailTransport) => {
+    const company = await owner.subsidiary.create({
+      data: { organisationId: A.organisationId, legalName: `Int-test Enerya ${tag} ${randomUUID().slice(0, 6)} A.Ş.`, tradingName: `Enerya ${randomUUID().slice(0, 6)}`, geographyCode: 'UK' },
+    });
+    const s = services(transport);
+    const target = await addMember(owner, A, UserRole.standard_user, { grants: [A.subsidiaryId], categories: ['Electricity'] });
+    const email = (await owner.profile.findUniqueOrThrow({ where: { id: target.id }, select: { email: true } })).email;
+    const invitationsBefore = await owner.invitation.count({ where: { profileId: target.id } });
+    await s.lifecycle.invite(A.users.masterkey, {
+      email, fullName: 'Ignored For A Registered Address', role: UserRole.standard_user, language: 'en',
+      access: [{ subsidiaryId: company.id, categories: ['Mobile Combustion'] }],
+    });
+    return { company, target, email, invitationsBefore };
+  };
+
+  it('sends one email naming the company and the role, linking the sign-in page on APP_URL; no invitation, the notice sent', async () => {
+    const { sent, transport } = inbox();
+    const { company, target, email, invitationsBefore } = await addTo(transport);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.to).toBe(email);
+    expect(sent[0]!.subject).toBe(`You were added to ${company.tradingName} as Standard User`);
+    expect(sent[0]!.text).toContain('Sign in: http://localhost:3000/login');
+    expect(await owner.invitation.count({ where: { profileId: target.id } })).toBe(invitationsBefore);
+    const rows = await owner.userSubsidiaryAccess.findMany({ where: { userId: target.id }, select: { subsidiaryId: true, role: true } });
+    expect(rows.map((r) => r.subsidiaryId).sort()).toEqual([A.subsidiaryId, company.id].sort());
+    const notices = await owner.membershipNotice.findMany({ where: { profileId: target.id } });
+    expect(notices.map((n) => [n.subsidiaryIds, n.status, n.lastErrorCode])).toEqual([[[company.id], 'sent', null]]);
+  });
+
+  it('a refused delivery keeps the role and records the failure on the notice, a retry sends it', async () => {
+    const { company, target } = await addTo(failingTransport);
+    expect(await owner.userSubsidiaryAccess.count({ where: { userId: target.id, subsidiaryId: company.id } })).toBe(1);
+    const [notice] = await owner.membershipNotice.findMany({ where: { profileId: target.id } });
+    expect(notice).toMatchObject({ status: 'failed', lastErrorCode: 'smtp_failed', sentAt: null });
+    const { sent, transport } = inbox();
+    expect(await services(transport).notices.deliver(owner, notice!.id)).toBe('sent');
+    expect(sent).toHaveLength(1);
+    expect(await owner.membershipNotice.findUniqueOrThrow({ where: { id: notice!.id } })).toMatchObject({ status: 'sent', lastErrorCode: null });
   });
 });

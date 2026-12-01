@@ -8,7 +8,6 @@ import {
   missingChoice,
   pairOf,
   pairTarget,
-  showsCardFuelNote,
   showsFuelPair,
   usagesOffered,
 } from "./fuel-entry-view";
@@ -73,12 +72,6 @@ describe("an opened record shows its pair", () => {
     expect(pairOf("Mobile Combustion", null)).toBeNull();
     // A Fuel record of diesel reads as the stationary pair; the same token under Mobile Combustion as none.
     expect(pairOf("Mobile Combustion", "diesel")).toBeNull();
-  });
-
-  it("shows the card-fuel note on the Mobile Combustion and Fuel entries only", () => {
-    expect(showsCardFuelNote("Mobile Combustion")).toBe(true);
-    expect(showsCardFuelNote("Fuel")).toBe(true);
-    expect(showsCardFuelNote("Electricity")).toBe(false);
   });
 });
 

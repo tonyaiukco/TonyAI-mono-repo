@@ -59,7 +59,8 @@ export class ImportBatchesService {
     const rows = await this.prisma.importBatch.findMany({
       where: {
         organisationId: user.organisationId,
-        // A fuel upload is read through `/fuel-files` only (inc28-fuel-bulk D14).
+        // A fuel or bulk upload is not a template import: its rows are read
+        // through its batches and packages (`/fuel-batches`, phase3 task 9.8).
         source: 'template',
         ...(organisationReader ? {} : { uploadedBy: user.id }),
       },

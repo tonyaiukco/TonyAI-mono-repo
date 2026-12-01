@@ -79,6 +79,7 @@ const record = (over: Partial<ActivityRecordDTO> = {}): ActivityRecordDTO => ({
   id: 'rec-1',
   reportedBySubsidiaryId: 'sub-1',
   reportedBySubsidiaryName: null,
+  entryParty: 'company_user',
   importBatchId: null,
   fuelBatchId: null,
   subsidiaryId: 'sub-1',

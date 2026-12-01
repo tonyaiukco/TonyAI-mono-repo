@@ -54,4 +54,13 @@ describe('UploadEvidenceForRecordsDto', () => {
     expect(parse({ recordIds: ids(EVIDENCE_MAX_LINKED_RECORDS) }).errors).toEqual([]);
     expect(parse({ recordIds: ids(EVIDENCE_MAX_LINKED_RECORDS + 1) }).errors).toHaveLength(1);
   });
+
+  it('reads the packages of "Tüm paketlere ekle" as a JSON array of ids, in place of the records', () => {
+    const { dto, errors } = parse({ fuelBatchIds: JSON.stringify([A, B]) });
+    expect(errors).toEqual([]);
+    expect(dto.fuelBatchIds).toEqual([A, B]);
+    expect(parse({ fuelBatchIds: '[]' }).errors).toHaveLength(1);
+    expect(parse({ fuelBatchIds: JSON.stringify(['not-an-id']) }).errors).toHaveLength(1);
+    expect(parse({ fuelBatchIds: [A, B] }).errors).toHaveLength(1);
+  });
 });

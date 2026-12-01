@@ -1594,3 +1594,90 @@ describe('EvidenceService', () => {
     });
   });
 });
+
+/**
+ * "Tüm paketlere ekle" (phase3 D9; task 9.7): one document for several
+ * packages, stored once per package under the package's company through the
+ * one-batch write (`storeFile`, whose transaction — batch lock, periods,
+ * author's access, records — the batch paths share and the integration
+ * specs prove). Here: every package checked before anything is stored, one
+ * copy per package with that package's own records, and a copy that fails
+ * afterwards named without undoing the others.
+ */
+describe('EvidenceService — one document for several packages (phase3 task 9.7)', () => {
+  const author = standardUser({ id: 'user-entry', accessibleSubsidiaryIds: ['sub-1', 'sub-2'] });
+  const pkg = (id: string, subsidiaryId: string, over: Record<string, unknown> = {}) => ({
+    id, subsidiaryId, status: 'draft', createdBy: 'user-entry', source: 'bulk', importBatchId: 'upload-1', ...over,
+  });
+  const P1 = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const P2 = 'aaaaaaaa-0000-4000-8000-000000000002';
+
+  function setup(packages: Array<Record<string, unknown>>, records: Record<string, ActivityRecord[]>) {
+    const prisma = {
+      fuelBatch: { findMany: vi.fn(async () => packages) },
+      activityRecord: { findMany: vi.fn(async ({ where }: { where: { fuelBatchId: string } }) => records[where.fuelBatchId] ?? []) },
+    };
+    const service = new EvidenceService(
+      prisma as unknown as PrismaService,
+      createStorageMock() as unknown as StorageService,
+      auditMock(),
+      createIntentsMock() as unknown as StorageIntentsService,
+    );
+    const stored: Array<{ records: string[]; subsidiaryId: string; fuelBatchId: string }> = [];
+    const storeFile = vi
+      .spyOn(service as unknown as { storeFile: (...a: unknown[]) => Promise<unknown> }, 'storeFile')
+      .mockImplementation(async (...args: unknown[]) => {
+        const [, recs, , , extra] = args as [unknown, ActivityRecord[], unknown, unknown, { fuelBatchId: string }];
+        stored.push({ records: recs.map((r) => r.id), subsidiaryId: recs[0]!.subsidiaryId, fuelBatchId: extra.fuelBatchId });
+        return { dto: { id: `ev-${extra.fuelBatchId.slice(-1)}` }, reused: false };
+      });
+    return { service, prisma, stored, storeFile };
+  }
+
+  it('stores one copy per package, each under its package’s company with that package’s records only', async () => {
+    const r1 = makeRecord({ subsidiaryId: 'sub-1', fuelBatchId: P1 } as Partial<ActivityRecord>);
+    const r2 = makeRecord({ subsidiaryId: 'sub-2', fuelBatchId: P2 } as Partial<ActivityRecord>);
+    const h = setup([pkg(P1, 'sub-1'), pkg(P2, 'sub-2')], { [P1]: [r1], [P2]: [r2] });
+    const out = await h.service.uploadForFuelBatches(author, [P2, P1, P1.toUpperCase()], makeFile());
+    expect(h.stored).toEqual([
+      { records: [r1.id], subsidiaryId: 'sub-1', fuelBatchId: P1 },
+      { records: [r2.id], subsidiaryId: 'sub-2', fuelBatchId: P2 },
+    ]);
+    expect(out).toEqual({ attached: [{ fuelBatchId: P1, evidenceId: 'ev-1' }, { fuelBatchId: P2, evidenceId: 'ev-2' }], failed: [] });
+  });
+
+  it('stores nothing when one package cannot take the file: unreadable, closed, another author’s, or holding no live record', async () => {
+    const r1 = makeRecord({ subsidiaryId: 'sub-1', fuelBatchId: P1 } as Partial<ActivityRecord>);
+    const cases: Array<[string, Array<Record<string, unknown>>, Record<string, ActivityRecord[]>, string | number]> = [
+      ['a package outside the reader’s scope', [pkg(P1, 'sub-1')], { [P1]: [r1] }, 'fuel_batch_not_found'],
+      ['a submitted package', [pkg(P1, 'sub-1'), pkg(P2, 'sub-2', { status: 'submitted' })], { [P1]: [r1], [P2]: [r1] }, 'fuel_batch_not_open'],
+      ['another author’s package', [pkg(P1, 'sub-1'), pkg(P2, 'sub-2', { createdBy: 'someone-else' })], { [P1]: [r1], [P2]: [r1] }, 'record_author_forbidden'],
+      ['a package with no live record', [pkg(P1, 'sub-1'), pkg(P2, 'sub-2')], { [P1]: [r1] }, 'fuel_batch_not_found'],
+    ];
+    for (const [, packages, records, code] of cases) {
+      const h = setup(packages, records);
+      const error = await h.service.uploadForFuelBatches(author, [P1, P2], makeFile()).catch((e: unknown) => e);
+      expect((error as { getResponse(): { code: string } }).getResponse().code).toBe(code);
+      expect(h.storeFile).not.toHaveBeenCalled();
+    }
+  });
+
+  it('refuses a role that authors no record before reading any package', async () => {
+    const h = setup([pkg(P1, 'sub-1')], {});
+    await expect(h.service.uploadForFuelBatches({ ...author, role: 'auditor' }, [P1], makeFile())).rejects.toBeInstanceOf(ForbiddenException);
+    expect(h.prisma.fuelBatch.findMany).not.toHaveBeenCalled();
+  });
+
+  it('names a copy that failed after the checks, keeping the others', async () => {
+    const r1 = makeRecord({ subsidiaryId: 'sub-1', fuelBatchId: P1 } as Partial<ActivityRecord>);
+    const r2 = makeRecord({ subsidiaryId: 'sub-2', fuelBatchId: P2 } as Partial<ActivityRecord>);
+    const h = setup([pkg(P1, 'sub-1'), pkg(P2, 'sub-2')], { [P1]: [r1], [P2]: [r2] });
+    h.storeFile.mockImplementationOnce(async () => {
+      throw new RecordChangedError();
+    });
+    const out = await h.service.uploadForFuelBatches(author, [P1, P2], makeFile());
+    expect(out.failed).toEqual([{ fuelBatchId: P1, code: 'record_changed' }]);
+    expect(out.attached.map((a) => a.fuelBatchId)).toEqual([P2]);
+  });
+});
+

@@ -1,3 +1,4 @@
+import { MembershipNoticeService } from '../../src/users/membership-notice.service';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
@@ -67,9 +68,10 @@ function wire(transport: MailTransport | null, db: PrismaService = runtime) {
   const access = new AccessAdminService(db, audit);
   const authAdmin = new AuthAdminService();
   const authSync = new AuthSyncService(authAdmin);
-  const delivery = new InvitationDeliveryService(authAdmin, new MailService(transport ?? undefined, transport ? MAIL : null), authSync);
+  const mail = new MailService(transport ?? undefined, transport ? MAIL : null);
+  const delivery = new InvitationDeliveryService(authAdmin, mail, authSync);
   const registrations = new RegistrationService(db, access, delivery, {} as never, CONFIG);
-  const lifecycle = new UserLifecycleService(db, access, delivery, authSync, new UsersQueryService(db), audit);
+  const lifecycle = new UserLifecycleService(db, access, delivery, new MembershipNoticeService(mail), authSync, new UsersQueryService(db), audit);
   return { registrations, access, delivery, lifecycle, audit };
 }
 

@@ -28,19 +28,38 @@ export const runRoleCheck = async (url, operation) => {
   finally { await client.$disconnect(); }
 };
 
-/** Compare the candidate API's readiness contract with hosted Storage metadata. */
-export const checkPrivateBuckets = async (client, required) => {
-  if (!Array.isArray(required) || !required.length) throw new Error('Missing bucket contract.');
-  const rows = await client.$queryRaw`SELECT id FROM storage.buckets WHERE public IS FALSE`;
-  const privateIds = new Set(rows.map(({ id }) => id));
-  if (!required.every((id) => privateIds.has(id))) throw new Error('Required private bucket unavailable.');
+const sorted = (values) => JSON.stringify([...values].sort());
+
+/**
+ * Compare the candidate API's bucket list with hosted Storage metadata: every
+ * bucket it needs exists, is private, and carries the hosted contract's size
+ * limit and MIME types (`hosted-storage-probe.mjs` BUCKETS, as `cloud_ops.py`).
+ * Read-only: a drifted bucket (a raised limit not yet applied) stops the deploy
+ * for the owner's `cloud_ops.py buckets` reconciliation, which updates it.
+ */
+export const checkPrivateBuckets = async (client, required, contract) => {
+  if (!Array.isArray(required) || !required.length || !contract || typeof contract !== 'object') {
+    throw new Error('Missing bucket contract.');
+  }
+  const rows = await client.$queryRaw`SELECT id, public, file_size_limit, allowed_mime_types FROM storage.buckets`;
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  for (const id of required) {
+    const expected = Object.hasOwn(contract, id) ? contract[id] : null;
+    const row = byId.get(id);
+    if (!expected || !row || row.public !== false || row.file_size_limit == null
+        || Number(row.file_size_limit) !== expected.limit || !Array.isArray(row.allowed_mime_types)
+        || sorted(row.allowed_mime_types) !== sorted(expected.mimes)) {
+      throw new Error('Required private bucket unavailable or not reconciled.');
+    }
+  }
   return { status: 'PRIVATE_BUCKETS_VERIFIED' };
 };
 
 export const runBucketPreflight = async (url) => {
   const { PrismaClient } = await import('/app/packages/db/generated/client/index.js');
   const { default: { BUCKETS } } = await import('/app/apps/api/dist/storage/buckets.js');
+  const { BUCKETS: contract } = await import('/storage-contract.mjs');
   const client = new PrismaClient({ datasourceUrl: url, log: [] });
-  try { return await checkPrivateBuckets(client, BUCKETS); }
+  try { return await checkPrivateBuckets(client, BUCKETS, contract); }
   finally { await client.$disconnect(); }
 };

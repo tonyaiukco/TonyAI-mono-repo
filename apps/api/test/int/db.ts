@@ -235,8 +235,8 @@ async function populateTenant(
   };
   await prisma.userSubsidiaryAccess.createMany({
     data: [
-      { userId: users.standardUser.id, subsidiaryId: subsidiary.id, organisationId: organisation.id, categories: everyCategory },
-      { userId: users.superAdmin.id, subsidiaryId: subsidiary.id, organisationId: organisation.id },
+      { userId: users.standardUser.id, subsidiaryId: subsidiary.id, organisationId: organisation.id, categories: everyCategory, role: UserRole.standard_user },
+      { userId: users.superAdmin.id, subsidiaryId: subsidiary.id, organisationId: organisation.id, role: UserRole.super_admin },
     ],
   });
   const profileIds = Object.values(users).map((u) => u.id);
@@ -283,10 +283,13 @@ async function populateTenant(
  * product, and their keys RESTRICT the organisation's deletion.
  */
 export async function deleteFuelData(
-  prisma: Pick<PrismaService, 'fuelBatch' | 'fuelRow' | 'fuelAccount' | '$transaction'>,
+  prisma: Pick<PrismaService, 'fuelBatch' | 'fuelRow' | 'fuelAccount' | 'bulkRow' | '$transaction'>,
   organisationIds: string[],
 ): Promise<void> {
   if (organisationIds.length === 0) return;
+  // A bulk upload's staged rows (phase3 D9) name their package and upload,
+  // whose keys RESTRICT: they go first.
+  await prisma.bulkRow.deleteMany({ where: { organisationId: { in: organisationIds } } });
   const batches = await prisma.fuelBatch.findMany({
     where: { organisationId: { in: organisationIds } },
     select: { id: true },
@@ -344,7 +347,10 @@ export async function addMember(
   const categories = role === UserRole.standard_user ? [...(options.categories ?? CATEGORIES)].sort() : [];
   if (grants.length) {
     await prisma.userSubsidiaryAccess.createMany({
-      data: grants.map((subsidiaryId) => ({ userId: profile.id, subsidiaryId, organisationId: tenant.organisationId, categories })),
+      data: grants.map((subsidiaryId) => ({
+        userId: profile.id, subsidiaryId, organisationId: tenant.organisationId, categories,
+        role: role === UserRole.super_admin ? UserRole.super_admin : UserRole.standard_user,
+      })),
     });
   }
   if (options.invitation) {

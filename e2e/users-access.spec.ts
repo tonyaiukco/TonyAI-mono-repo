@@ -8,7 +8,11 @@ import {
   API_BASE,
   APPROVER_EMAIL,
   AUDITOR_EMAIL,
+  CENTRAL_REPORTER_MEMBERSHIP,
+  DUAL_EMAIL,
   ENTRY_EMAIL,
+  PASSWORD,
+  REPORTER_EMAIL,
   SEED_APPROVER_GRANTS,
   SEED_ENTRY_ACCESS,
   SEED_ENTRY_GRANT,
@@ -25,23 +29,25 @@ import {
 } from './helpers';
 
 /**
- * User Management on the four roles (inc26-roles-approval-chain, INC-2.6 §1,
- * §6; design Decision 9; BUG-R2-01's visible access kept): the access column
- * names each granted account's companies, and "Edit access" sits in the
- * access cell of the rows the reader may set — a masterkey's super_admin
- * and standard user rows, a super_admin's standard user rows. A masterkey
- * invites every role (Phase 3, Bug Report v5 item 02) and changes roles; a
- * masterkey or a super admin sets a standard user's one company and its
- * categories, and a super admin sees a carried-over
- * account's companies as held. Empty selections are warned, never refused.
+ * User Management with roles held per company (phase3 design D1, D5; Bug
+ * Report v5 items 01 and 02; inc26-roles-approval-chain before it): the list
+ * states each person's role in each company; the access editor sets, per
+ * company, the role (a masterkey) and a standard user's categories (a
+ * masterkey, or the company's super admin); a masterkey invites every role.
  *
- * No account is created: the seed's users are changed and put back to their
- * SEED values before and after every test (roles, both granted users' grants,
- * and the languages, through the API) — not to values a test captured — and
- * globalSetup does the same, so a run killed mid-test is repaired before the
- * next run's other specs. The invite dialog is cancelled (an invitation that
- * is sent is `roles-approval-chain.spec.ts`'s BUG-14 case). Copy is read from
- * the catalogues.
+ * Item 01, an invitation to an address already in the organisation:
+ *  - another company → the role is added: no error, no new account, and the
+ *    person meets two tiles at the next sign-in;
+ *  - the same company, another role → the dialog asks whether to replace the
+ *    role held there; confirmed, the person holds that one role there;
+ *  - the same company and role → "already", and nothing is written.
+ *
+ * No account is created: the seed's people are changed and put back to their
+ * SEED values before and after every test (roles, company roles and grants of
+ * `approver@`, `entry@`, `dual@` and `reporter@`, and the two administrators'
+ * languages, through the API) — and globalSetup does the same, so a run
+ * killed mid-test is repaired before the next run's other specs. Copy is read
+ * from the catalogues.
  */
 
 type Copy = typeof enUsers;
@@ -67,17 +73,17 @@ async function setLanguage(email: string, language: 'tr' | 'en') {
   }
 }
 
-async function seedUser(email: string): Promise<UserSummaryDTO> {
-  return withApi(async (api, token) => {
-    const users = await listAllPages<UserSummaryDTO>(api, token, '/users');
-    const user = users.find((u) => u.email === email);
-    if (!user) throw new Error(`seed user ${email} not found`);
-    return user;
-  });
+async function everyone(): Promise<UserSummaryDTO[]> {
+  return withApi((api, token) => listAllPages<UserSummaryDTO>(api, token, '/users'));
 }
 
-/** The companies the access picker lists: those that can hold a grant —
- *  never a sector group or an associate (inc26-group-tree). */
+async function seedUser(email: string): Promise<UserSummaryDTO> {
+  const user = (await everyone()).find((u) => u.email === email);
+  if (!user) throw new Error(`seed user ${email} not found`);
+  return user;
+}
+
+/** The companies the pickers list: those that can hold a role — never a sector group or an associate (inc26-group-tree). */
 async function subsidiaries(): Promise<SubsidiaryDTO[]> {
   return withApi(async (api, token) => {
     const res = await api.get(`${API_BASE}/subsidiaries`, { headers: bearer(token) });
@@ -86,7 +92,7 @@ async function subsidiaries(): Promise<SubsidiaryDTO[]> {
   });
 }
 
-/** The seed's state for everything this file changes: roles, both granted users' grants, the two administrators' languages. */
+/** The seed's state for everything this file changes: roles, company roles and grants, the two administrators' languages. */
 async function restoreSeed() {
   await setLanguage(ADMIN_EMAIL, 'en');
   await setLanguage(APPROVER_EMAIL, 'en');
@@ -112,6 +118,14 @@ async function openUsers(page: Page, copy: Copy, visibleEmail = APPROVER_EMAIL) 
   await expect(rowOf(page, visibleEmail)).toBeVisible();
 }
 
+/** A person's company role rows (not the central reporter grant), as comparable values. */
+type Row = { subsidiaryId: string; categories: string[]; kind?: string; role?: string };
+const companyRows = (user: UserSummaryDTO) =>
+  (user.access as Row[])
+    .filter((g) => g.kind !== 'central_reporter')
+    .map((g) => ({ subsidiaryId: g.subsidiaryId, role: g.role, categories: [...g.categories].sort() }))
+    .sort((a, b) => a.subsidiaryId.localeCompare(b.subsidiaryId));
+
 const sortedNames = (subs: SubsidiaryDTO[], ids: readonly string[], locale: string) =>
   ids.map((id) => subs.find((s) => s.id === id)!.legalName).sort((a, b) => a.localeCompare(b, locale, { sensitivity: 'base' }));
 
@@ -119,60 +133,81 @@ const sortedNames = (subs: SubsidiaryDTO[], ids: readonly string[], locale: stri
 test.beforeEach(restoreSeed);
 test.afterEach(restoreSeed);
 
-test('the access column names the grants; a masterkey edits a super admin\'s companies from the row', async ({ page }) => {
+test("the list states each person's roles by company; a masterkey adds a company and sets its role from the row", async ({ page }) => {
   const approver = await seedUser(APPROVER_EMAIL);
-  const entry = await seedUser(ENTRY_EMAIL);
   const subs = await subsidiaries();
+  const legal = (id: string) => subs.find((s) => s.id === id)!.legalName;
   expect(approver.access.map((g) => g.subsidiaryId).sort()).toEqual([...SEED_APPROVER_GRANTS].sort());
 
   await login(page, ADMIN_EMAIL);
   await openUsers(page, enUsers);
 
-  // Five companies (inc26-group-tree adds the child company it created): three
-  // names in name order, then "+2 more" — never "Subsidiaries: 5".
+  // Five companies, each with its role: three lines in name order, then "+2 more".
   const row = rowOf(page, APPROVER_EMAIL);
-  const four = sortedNames(subs, SEED_APPROVER_GRANTS, 'en');
-  await expect(row.getByTestId('user-access-names')).toHaveText(four.slice(0, 3).join(', '));
+  const five = sortedNames(subs, SEED_APPROVER_GRANTS, 'en');
+  await expect(row.getByTestId('user-access-names')).toHaveText(five.slice(0, 3).join(', '));
+  const lines = row.getByTestId('user-company-role');
+  await expect(lines).toHaveCount(3);
+  for (let i = 0; i < 3; i += 1) {
+    await expect(lines.nth(i)).toContainText(five[i]!);
+    await expect(lines.nth(i)).toContainText(enUsers.roles.super_admin);
+  }
   await expect(row).toContainText(fill(enUsers.accessMore, { count: SEED_APPROVER_GRANTS.length - 3 }));
-  await expect(row).toContainText(enUsers.roles.super_admin);
+  await expect(row.getByTestId('user-roles')).toHaveText(enUsers.roles.super_admin);
 
-  // A standard user's row is named and the masterkey's to edit too (Phase 3, item 02).
+  // Two roles in two companies (item 01): each company with its own role; the Role column names both.
+  const dualRow = rowOf(page, DUAL_EMAIL);
+  await expect(dualRow.getByTestId('user-roles')).toHaveText(`${enUsers.roles.super_admin}, ${enUsers.roles.standard_user}`);
+  const gasLine = dualRow.getByTestId('user-company-role').filter({ hasText: legal(SUB.gas) });
+  const mfgLine = dualRow.getByTestId('user-company-role').filter({ hasText: legal(SUB.mfg) });
+  await expect(gasLine).toContainText(enUsers.roles.super_admin);
+  await expect(gasLine).not.toContainText(enCategories.Electricity);
+  await expect(mfgLine).toContainText(enUsers.roles.standard_user);
+  await expect(mfgLine).toContainText(enCategories.Electricity);
+
+  // A standard user's row: its company with its role, and its central reporter grant stated apart.
   const entryRow = rowOf(page, ENTRY_EMAIL);
-  // Its main company, and its central reporter grant stated apart (inc26-central-reporter-onboarding).
-  await expect(entryRow.getByTestId('user-access-names')).toHaveText(sortedNames(subs, [SEED_ENTRY_MAIN], 'en').join(', '));
-  await expect(entryRow.getByTestId('user-access-grant')).toContainText(sortedNames(subs, [SEED_ENTRY_GRANT], 'en')[0]!);
-  await expect(entryRow.getByRole('button', { name: fill(enUsers.actions.editAccessFor, { name: entry.fullName }) })).toBeVisible();
-  await expect(entryRow).toContainText(enUsers.roles.standard_user);
+  await expect(entryRow.getByTestId('user-company-role')).toHaveCount(1);
+  await expect(entryRow.getByTestId('user-company-role')).toContainText(legal(SEED_ENTRY_MAIN));
+  await expect(entryRow.getByTestId('user-company-role')).toContainText(enUsers.roles.standard_user);
+  await expect(entryRow.getByTestId('user-access-grant')).toContainText(legal(SEED_ENTRY_GRANT));
+  // A grant-only person: no company line, the grant alone.
+  const reporterRow = rowOf(page, REPORTER_EMAIL);
+  await expect(reporterRow.getByTestId('user-company-role')).toHaveCount(0);
+  await expect(reporterRow.getByTestId('user-access-grant')).toContainText(legal(SUB.gas));
 
   // An auditor row has no access button and reads the whole parent company.
   const auditorRow = rowOf(page, AUDITOR_EMAIL);
   await expect(auditorRow).toContainText(enUsers.wholeOrganisation);
-  await expect(auditorRow).toContainText(enUsers.roles.auditor);
+  await expect(auditorRow.getByTestId('user-roles')).toHaveText(enUsers.roles.auditor);
   await expect(auditorRow.getByRole('button', { name: enUsers.actions.editAccess })).toHaveCount(0);
 
+  // The access editor: one row per company, each with its role.
   await row.getByRole('button', { name: fill(enUsers.actions.editAccessFor, { name: approver.fullName }) }).click();
   const dialog = page.getByRole('dialog', { name: fill(enUsers.accessDialog.title, { name: approver.fullName }) });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByText(enUsers.accessDialog.superAdminDescription)).toBeVisible();
-  await expect(dialog.getByTestId('subsidiary-picker-count')).toHaveText(
-    fill(enUsers.picker.selectedCount, { count: SEED_APPROVER_GRANTS.length, total: subs.length }),
-  );
-  // A super admin's grant carries no category list.
-  await expect(dialog.getByTestId('category-picker')).toHaveCount(0);
-  const trading = subs.find((s) => s.id === SUB.trading)!.legalName;
-  await dialog.getByRole('checkbox', { name: trading }).click();
-  await expect(dialog.getByTestId('subsidiary-picker-count')).toHaveText(
-    fill(enUsers.picker.selectedCount, { count: SEED_APPROVER_GRANTS.length + 1, total: subs.length }),
-  );
-  // The group's root is assignable too (inc26-group-tree), so not every company is ticked yet.
-  await expect(dialog.getByRole('button', { name: enUsers.picker.selectAll })).toBeEnabled();
+  await expect(dialog.getByText(enUsers.accessDialog.description)).toBeVisible();
+  const editor = dialog.getByTestId('company-roles-editor');
+  await expect(editor.getByTestId('company-role-row')).toHaveCount(SEED_APPROVER_GRANTS.length);
+  // A super admin's row carries no category list.
+  await expect(editor.getByTestId('category-picker')).toHaveCount(0);
+  // Add TonyAI Trading: it starts as a standard user's, nothing ticked; the masterkey makes it Super Admin.
+  await editor.getByRole('combobox', { name: enUsers.accessDialog.addCompany }).click();
+  await page.getByRole('option', { name: legal(SUB.trading), exact: true }).click();
+  await editor.getByRole('button', { name: enUsers.accessDialog.addCompany }).click();
+  await expect(editor.getByTestId('company-role-row')).toHaveCount(SEED_APPROVER_GRANTS.length + 1);
+  const added = editor.getByTestId('company-role-row').filter({ hasText: legal(SUB.trading) });
+  await expect(added.getByTestId('category-picker-empty')).toHaveText(fill(enUsers.picker.noCategoryWarning, { name: legal(SUB.trading) }));
+  await added.getByRole('combobox', { name: fill(enUsers.accessDialog.companyRole, { name: legal(SUB.trading) }) }).click();
+  await page.getByRole('option', { name: enUsers.roles.super_admin, exact: true }).click();
+  await expect(added.getByTestId('category-picker')).toHaveCount(0);
   await dialog.getByRole('button', { name: enUsers.accessDialog.submit }).click();
   await expect(page.getByText(enUsers.accessSaved)).toBeVisible();
 
   await expect(row).toContainText(fill(enUsers.accessMore, { count: SEED_APPROVER_GRANTS.length + 1 - 3 }));
   const after = await seedUser(APPROVER_EMAIL);
-  expect(after.access.map((g) => g.subsidiaryId).sort()).toEqual([...SEED_APPROVER_GRANTS, SUB.trading].sort());
-  expect(after.access.every((g) => g.categories.length === 0)).toBe(true);
+  expect(companyRows(after)).toEqual(
+    [...SEED_APPROVER_GRANTS, SUB.trading].sort().map((subsidiaryId) => ({ subsidiaryId, role: 'super_admin', categories: [] })),
+  );
 });
 
 test('the masterkey invites a super admin or an auditor; the picker counts, selects all, clears and warns', async ({ page }) => {
@@ -228,7 +263,164 @@ test('the masterkey invites a super admin or an auditor; the picker counts, sele
   await expect(dialog).toHaveCount(0);
 });
 
-test('a role change to Super Admin opens the access editor; the account starts with none', async ({ page }) => {
+// --- Item 01: an invitation to an address already in the organisation ----------
+
+test('item 01: a registered address invited to another company as a standard user gets the role added — no error, no new account, two tiles at sign-in', async ({ page }) => {
+  const before = await everyone();
+  const reporter = before.find((u) => u.email === REPORTER_EMAIL)!;
+  const subs = await subsidiaries();
+  const energy = subs.find((s) => s.id === SUB.energy)!.legalName;
+  expect(companyRows(reporter)).toEqual([]);
+
+  await login(page, ADMIN_EMAIL);
+  await openUsers(page, enUsers);
+  await page.getByRole('button', { name: enUsers.invite }).click();
+  const dialog = page.getByRole('dialog', { name: enUsers.inviteDialog.title });
+  await dialog.getByLabel(enUsers.inviteDialog.email, { exact: true }).fill(REPORTER_EMAIL);
+  await dialog.getByLabel(enUsers.inviteDialog.name, { exact: true }).fill(reporter.fullName);
+  await pickByFieldLabel(page, enUsers.inviteDialog.role, enUsers.roles.standard_user);
+  await dialog.getByRole('radio', { name: energy }).click();
+  await dialog.getByTestId('category-picker').getByRole('checkbox', { name: enCategories.Electricity }).click();
+  await dialog.getByRole('button', { name: enUsers.inviteDialog.submit }).click();
+
+  // No refusal: the role was added and no invitation went out.
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText(fill(enUsers.added, { email: REPORTER_EMAIL, role: enUsers.roles.standard_user }))).toBeVisible();
+  await expect(page.getByTestId('invite-conflict')).toHaveCount(0);
+  const reporterRow = rowOf(page, REPORTER_EMAIL);
+  await expect(reporterRow).toHaveCount(1);
+  await expect(reporterRow.getByTestId('user-company-role')).toContainText(energy);
+  await expect(reporterRow.getByTestId('user-company-role')).toContainText(enUsers.roles.standard_user);
+  await expect(reporterRow.getByTestId('user-access-grant')).toBeVisible();
+
+  // One account still: the same person, the role added beside the grant.
+  const after = await everyone();
+  expect(after.length).toBe(before.length);
+  const same = after.find((u) => u.email === REPORTER_EMAIL)!;
+  expect(same.id).toBe(reporter.id);
+  expect(companyRows(same)).toEqual([{ subsidiaryId: SUB.energy, role: 'standard_user', categories: ['Electricity'] }]);
+
+  // At the next sign-in, two tiles: TonyAI Energy as a standard user, and the central reporter.
+  await page.getByTestId('sign-out').click();
+  await page.waitForURL('**/login');
+  await page.locator('#email').fill(REPORTER_EMAIL);
+  await page.locator('#password').fill(PASSWORD);
+  await page.locator('#password').press('Enter');
+  await page.waitForURL((url) => url.pathname === '/select-company');
+  await expect(page.getByTestId('select-company-tiles').getByRole('button')).toHaveCount(2);
+  await expect(page.getByTestId(`membership-tile-${SUB.energy}`).getByTestId('membership-tile-role')).toHaveText(enUsers.roles.standard_user);
+  await expect(page.getByTestId(`membership-tile-${CENTRAL_REPORTER_MEMBERSHIP}`)).toBeVisible();
+});
+
+test('item 01: the same company with another role asks to replace the role held there; kept, nothing changes; confirmed, one role remains', async ({ page, request }) => {
+  const dual = await seedUser(DUAL_EMAIL);
+  const subs = await subsidiaries();
+  const mfg = subs.find((s) => s.id === SUB.mfg)!.legalName;
+  const admin = await getAccessToken(request, ADMIN_EMAIL);
+
+  // The API's answer without the confirmation: the role held, and nothing written.
+  const asked = await request.post(`${API_BASE}/users/invitations`, {
+    headers: bearer(admin),
+    data: { email: DUAL_EMAIL, fullName: dual.fullName, role: 'super_admin', language: 'en', access: [{ subsidiaryId: SUB.mfg, categories: [] }] },
+  });
+  expect(asked.status()).toBe(409);
+  expect(await asked.json()).toMatchObject({ code: 'membership_role_conflict', params: { role: 'standard_user' } });
+  expect(companyRows(await seedUser(DUAL_EMAIL))).toEqual(companyRows(dual));
+
+  await login(page, ADMIN_EMAIL);
+  await openUsers(page, enUsers);
+  const send = async () => {
+    await page.getByRole('button', { name: enUsers.invite }).click();
+    const dialog = page.getByRole('dialog', { name: enUsers.inviteDialog.title });
+    await dialog.getByLabel(enUsers.inviteDialog.email, { exact: true }).fill(DUAL_EMAIL);
+    await dialog.getByLabel(enUsers.inviteDialog.name, { exact: true }).fill(dual.fullName);
+    // Super Admin is the masterkey's first role.
+    await expect(dialog.getByRole('combobox', { name: enUsers.inviteDialog.role })).toHaveText(enUsers.roles.super_admin);
+    await dialog.getByRole('checkbox', { name: mfg }).click();
+    await dialog.getByRole('button', { name: enUsers.inviteDialog.submit }).click();
+    return dialog;
+  };
+
+  // The question names the role held and the new one.
+  let dialog = await send();
+  const conflict = dialog.getByTestId('invite-conflict');
+  await expect(conflict).toContainText(fill(enUsers.inviteConflict.confirmReplace, { role: enUsers.roles.standard_user, newRole: enUsers.roles.super_admin }));
+  await expect(dialog.getByRole('button', { name: enUsers.inviteDialog.submit })).toBeDisabled();
+  // Kept: the question goes, and nothing was written.
+  await dialog.getByTestId('invite-conflict-keep').click();
+  await expect(conflict).toHaveCount(0);
+  await dialog.getByRole('button', { name: enUsers.inviteDialog.cancel }).click();
+  expect(companyRows(await seedUser(DUAL_EMAIL))).toEqual(companyRows(dual));
+
+  // Confirmed: the role in TonyAI Mfg is replaced — one role there, the other company untouched.
+  dialog = await send();
+  await dialog.getByTestId('invite-conflict-confirm').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText(fill(enUsers.added, { email: DUAL_EMAIL, role: enUsers.roles.super_admin }))).toBeVisible();
+  const after = await seedUser(DUAL_EMAIL);
+  expect(companyRows(after)).toEqual(
+    [
+      { subsidiaryId: SUB.gas, role: 'super_admin', categories: [] },
+      { subsidiaryId: SUB.mfg, role: 'super_admin', categories: [] },
+    ].sort((a, b) => a.subsidiaryId.localeCompare(b.subsidiaryId)),
+  );
+  expect((after.access as Row[]).filter((g) => g.subsidiaryId === SUB.mfg)).toHaveLength(1);
+  await expect(rowOf(page, DUAL_EMAIL).getByTestId('user-roles')).toHaveText(enUsers.roles.super_admin);
+});
+
+test('item 01: the same company and the same role says the person already holds it, in Turkish too, and writes nothing', async ({ page, request }) => {
+  const dual = await seedUser(DUAL_EMAIL);
+  const subs = await subsidiaries();
+  const gas = subs.find((s) => s.id === SUB.gas)!.legalName;
+  const admin = await getAccessToken(request, ADMIN_EMAIL);
+  const users = (await everyone()).length;
+
+  // The API: `membership_exists` with the role, nothing written, confirmed or not.
+  for (const replaceRole of [false, true]) {
+    const res = await request.post(`${API_BASE}/users/invitations`, {
+      headers: bearer(admin),
+      data: { email: DUAL_EMAIL, fullName: dual.fullName, role: 'super_admin', language: 'en', access: [{ subsidiaryId: SUB.gas, categories: [] }], ...(replaceRole ? { replaceRole } : {}) },
+    });
+    expect(res.status(), `replaceRole ${replaceRole}`).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'membership_exists', params: { role: 'super_admin' } });
+  }
+  // An organisation-wide role is a role held in every company: asked, never added beside it.
+  const viewer = await seedUser(VIEWER_EMAIL);
+  const orgWide = await request.post(`${API_BASE}/users/invitations`, {
+    headers: bearer(admin),
+    data: { email: VIEWER_EMAIL, fullName: viewer.fullName, role: 'standard_user', language: 'en', access: [{ subsidiaryId: SUB.energy, categories: ['Water'] }] },
+  });
+  expect(orgWide.status()).toBe(409);
+  expect(await orgWide.json()).toMatchObject({ code: 'membership_role_conflict', params: { role: 'auditor' } });
+  // A super admin inviting its own standard user to its own company again: "already" too.
+  const approver = await getAccessToken(request, APPROVER_EMAIL);
+  const entry = await seedUser(ENTRY_EMAIL);
+  const again = await request.post(`${API_BASE}/users/invitations`, {
+    headers: bearer(approver, SUB.energy),
+    data: { email: ENTRY_EMAIL, fullName: entry.fullName, role: 'standard_user', language: 'en', access: [{ subsidiaryId: SUB.energy, categories: ['Water'] }] },
+  });
+  expect(again.status()).toBe(409);
+  expect(((await again.json()) as { code: string }).code).toBe('membership_exists');
+
+  // On the screen, in Turkish (the bug report's words).
+  await setLanguage(ADMIN_EMAIL, 'tr');
+  await login(page, ADMIN_EMAIL);
+  await openUsers(page, trUsers);
+  await page.getByRole('button', { name: trUsers.invite }).click();
+  const dialog = page.getByRole('dialog', { name: trUsers.inviteDialog.title });
+  await dialog.getByLabel(trUsers.inviteDialog.email, { exact: true }).fill(DUAL_EMAIL);
+  await dialog.getByLabel(trUsers.inviteDialog.name, { exact: true }).fill(dual.fullName);
+  await dialog.getByRole('checkbox', { name: gas }).click();
+  await dialog.getByRole('button', { name: trUsers.inviteDialog.submit }).click();
+  await expect(dialog.getByTestId('invite-conflict')).toHaveText(fill(trUsers.inviteConflict.exists, { role: trUsers.roles.super_admin }));
+  expect(fill(trUsers.inviteConflict.exists, { role: trUsers.roles.super_admin })).toBe(`Bu kişi bu şirkette zaten ${trUsers.roles.super_admin}.`);
+  // Nothing to confirm, nothing written, no new account.
+  await expect(dialog.getByTestId('invite-conflict-confirm')).toHaveCount(0);
+  expect(companyRows(await seedUser(DUAL_EMAIL))).toEqual(companyRows(dual));
+  expect((await everyone()).length).toBe(users);
+});
+
+test('a role change to Super Admin opens the access editor; the account starts with no company', async ({ page }) => {
   const viewer = await seedUser(VIEWER_EMAIL);
   expect(viewer.role).toBe('auditor');
 
@@ -250,7 +442,7 @@ test('a role change to Super Admin opens the access editor; the account starts w
 
   const accessDialog = page.getByRole('dialog', { name: fill(enUsers.accessDialog.title, { name: viewer.fullName }) });
   await expect(accessDialog).toBeVisible();
-  await expect(accessDialog.getByTestId('subsidiary-picker-empty')).toBeVisible();
+  await expect(accessDialog.getByText(enUsers.accessDialog.noCompanies)).toBeVisible();
   await accessDialog.getByRole('button', { name: enUsers.accessDialog.cancel }).click();
   await expect(accessDialog).toHaveCount(0);
 
@@ -261,9 +453,10 @@ test('a role change to Super Admin opens the access editor; the account starts w
   expect(after.access).toEqual([]);
 });
 
-test('a standard user made by the masterkey: the masterkey\'s access editor opens; closed, the super admin assigns one company and its categories', async ({ page }) => {
+test("a standard user made by the masterkey: one company and its categories; the company's super admin then changes the categories", async ({ page }) => {
   const viewer = await seedUser(VIEWER_EMAIL);
   const subs = await subsidiaries();
+  const energy = subs.find((s) => s.id === SUB.energy)!.legalName;
 
   await login(page, ADMIN_EMAIL);
   await openUsers(page, enUsers);
@@ -274,77 +467,54 @@ test('a standard user made by the masterkey: the masterkey\'s access editor open
   await roleDialog.getByRole('combobox', { name: enUsers.columns.role }).click();
   await page.getByRole('option', { name: enUsers.roles.standard_user, exact: true }).click();
   await roleDialog.getByRole('button', { name: enUsers.roleDialog.submit }).click();
-  // The masterkey's access editor opens at once, asking for one company and its categories (Phase 3, item 02).
+  // The masterkey's access editor opens at once: add TonyAI Energy, tick two categories.
   const mkDialog = page.getByRole('dialog', { name: fill(enUsers.accessDialog.title, { name: viewer.fullName }) });
-  await expect(mkDialog).toBeVisible();
-  await expect(mkDialog.getByText(enUsers.accessDialog.standardUserDescription)).toBeVisible();
-  await expect(mkDialog.getByText(enUsers.picker.singleHeading)).toBeVisible();
-  await mkDialog.getByRole('button', { name: enUsers.accessDialog.cancel }).click();
-  await expect(mkDialog).toHaveCount(0);
-  await expect(adminRow.getByTestId('user-access-none')).toHaveText(enUsers.noAccess);
-  await expect(adminRow.getByRole('button', { name: fill(enUsers.actions.editAccessFor, { name: viewer.fullName }) })).toBeVisible();
+  const editor = mkDialog.getByTestId('company-roles-editor');
+  await editor.getByRole('combobox', { name: enUsers.accessDialog.addCompany }).click();
+  await page.getByRole('option', { name: energy, exact: true }).click();
+  await editor.getByRole('button', { name: enUsers.accessDialog.addCompany }).click();
+  const energyRow = editor.getByTestId('company-role-row').filter({ hasText: energy });
+  await expect(energyRow.getByTestId('category-picker-empty')).toBeVisible();
+  await energyRow.getByTestId('category-picker').getByRole('checkbox', { name: enCategories.Electricity }).click();
+  await energyRow.getByTestId('category-picker').getByRole('checkbox', { name: enCategories.Water }).click();
+  await expect(energyRow.getByTestId('category-picker-empty')).toHaveCount(0);
+  await mkDialog.getByRole('button', { name: enUsers.accessDialog.submit }).click();
+  await expect(page.getByText(enUsers.accessSaved)).toBeVisible();
+  const saved = await seedUser(VIEWER_EMAIL);
+  expect(saved.role).toBe('standard_user');
+  expect(companyRows(saved)).toEqual([{ subsidiaryId: SUB.energy, role: 'standard_user', categories: ['Electricity', 'Water'] }]);
 
-  // The super admin lists it (a standard user with no grant) and assigns it.
-  await switchUser(page, APPROVER_EMAIL);
+  // The company's super admin (under its TonyAI Energy role) lists it and sets its categories; the role is not its to change.
+  await switchUser(page, APPROVER_EMAIL, { membership: SUB.energy });
   await openUsers(page, enUsers, VIEWER_EMAIL);
   const row = rowOf(page, VIEWER_EMAIL);
   await row.getByRole('button', { name: fill(enUsers.actions.editAccessFor, { name: viewer.fullName }) }).click();
   const dialog = page.getByRole('dialog', { name: fill(enUsers.accessDialog.title, { name: viewer.fullName }) });
-  await expect(dialog.getByText(enUsers.accessDialog.standardUserDescription)).toBeVisible();
-  await expect(dialog.getByText(enUsers.picker.singleHeading)).toBeVisible();
-  // Only the super admin's own four companies, one at a time.
-  await expect(dialog.getByRole('radio')).toHaveCount(SEED_APPROVER_GRANTS.length);
-  await expect(dialog.getByRole('radio', { name: subs.find((s) => s.id === SUB.trading)!.legalName })).toHaveCount(0);
-  await expect(dialog.getByTestId('subsidiary-picker-count')).toHaveText(
-    fill(enUsers.picker.selectedCount, { count: 0, total: SEED_APPROVER_GRANTS.length }),
-  );
-  await expect(dialog.getByTestId('subsidiary-picker-empty')).toHaveText(enUsers.picker.emptyWarning);
-  const energy = subs.find((s) => s.id === SUB.energy)!.legalName;
-  const gas = subs.find((s) => s.id === SUB.gas)!.legalName;
-  await dialog.getByRole('radio', { name: gas }).click();
-  await dialog.getByRole('radio', { name: energy }).click();
-  await expect(dialog.getByRole('radio', { name: gas })).not.toBeChecked();
-  await expect(dialog.getByTestId('subsidiary-picker-count')).toHaveText(
-    fill(enUsers.picker.selectedCount, { count: 1, total: SEED_APPROVER_GRANTS.length }),
-  );
-
-  // A newly chosen company starts with no category: warned.
-  const categories = dialog.getByTestId('category-picker');
-  await expect(categories.getByTestId('category-picker-count')).toHaveText(
-    fill(enUsers.picker.categoriesCount, { count: 0, total: 13 }),
-  );
-  await expect(categories.getByTestId('category-picker-empty')).toHaveText(fill(enUsers.picker.noCategoryWarning, { name: energy }));
-  await categories.getByRole('button', { name: fill(enUsers.picker.selectAllCategoriesFor, { name: energy }) }).click();
-  await expect(categories.getByTestId('category-picker-count')).toHaveText(
-    fill(enUsers.picker.categoriesCount, { count: 13, total: 13 }),
-  );
-  await categories.getByRole('button', { name: fill(enUsers.picker.clearCategoriesFor, { name: energy }) }).click();
-  await categories.getByRole('checkbox', { name: enCategories.Electricity }).click();
-  await categories.getByRole('checkbox', { name: enCategories.Water }).click();
-  await expect(categories.getByTestId('category-picker-count')).toHaveText(
-    fill(enUsers.picker.categoriesCount, { count: 2, total: 13 }),
-  );
-  await expect(categories.getByTestId('category-picker-empty')).toHaveCount(0);
+  const saRow = dialog.getByTestId('company-role-row');
+  await expect(saRow).toHaveCount(1);
+  await expect(saRow.getByRole('combobox', { name: fill(enUsers.accessDialog.companyRole, { name: energy }) })).toHaveCount(0);
+  await expect(saRow).toContainText(enUsers.roles.standard_user);
+  await saRow.getByTestId('category-picker').getByRole('checkbox', { name: enCategories.Water }).click();
   await dialog.getByRole('button', { name: enUsers.accessDialog.submit }).click();
   await expect(page.getByText(enUsers.accessSaved)).toBeVisible();
-  await expect(row.getByTestId('user-access-names')).toHaveText(energy);
-
-  const after = await seedUser(VIEWER_EMAIL);
-  expect(after.role).toBe('standard_user');
-  // The main company as saved; the seed's central reporter grant stands beside it (inc26-central-reporter-onboarding).
-  expect(after.access.filter((g) => g.kind === 'assigned')).toEqual([{ subsidiaryId: SUB.energy, categories: ['Electricity', 'Water'], kind: 'assigned' }]);
+  expect(companyRows(await seedUser(VIEWER_EMAIL))).toEqual([{ subsidiaryId: SUB.energy, role: 'standard_user', categories: ['Electricity'] }]);
 });
 
-test('a super admin lists only the standard users it administers; a central reporter\'s grant is shown read-only beside its main company', async ({ page }) => {
+test("a super admin lists the standard users of its selected company only; a central reporter's grant is shown read-only", async ({ page }) => {
   const entry = await seedUser(ENTRY_EMAIL);
   const subs = await subsidiaries();
-  await login(page, APPROVER_EMAIL);
+  const energy = subs.find((s) => s.id === SUB.energy)!.legalName;
+  await login(page, APPROVER_EMAIL, { membership: SUB.energy });
   await openUsers(page, enUsers, ENTRY_EMAIL);
 
-  // Not the masterkey, not the auditors, not itself: the standard users of its companies.
-  for (const email of [ADMIN_EMAIL, AUDITOR_EMAIL, VIEWER_EMAIL, APPROVER_EMAIL]) {
+  // Not the masterkey, not the auditors — and not dual@, whose companies are
+  // not TonyAI Energy. The people holding a role in the selected company are
+  // listed with the role held there (phase3 "The users list states each
+  // person's roles by company"), so the super admin itself is listed too.
+  for (const email of [ADMIN_EMAIL, AUDITOR_EMAIL, VIEWER_EMAIL, DUAL_EMAIL, REPORTER_EMAIL]) {
     await expect(rowOf(page, email), email).toHaveCount(0);
   }
+  await expect(rowOf(page, APPROVER_EMAIL)).toContainText(enUsers.roles.super_admin);
   // The super admin invites standard users only.
   await page.getByRole('button', { name: enUsers.invite }).click();
   const invite = page.getByRole('dialog', { name: enUsers.inviteDialog.title });
@@ -356,20 +526,21 @@ test('a super admin lists only the standard users it administers; a central repo
   const row = rowOf(page, ENTRY_EMAIL);
   await row.getByRole('button', { name: fill(enUsers.actions.editAccessFor, { name: entry.fullName }) }).click();
   const dialog = page.getByRole('dialog', { name: fill(enUsers.accessDialog.title, { name: entry.fullName }) });
-  // The main company is the one company it chooses, with its thirteen categories;
-  // the grant's company is drawn read-only and is not part of what the editor saves.
-  await expect(dialog.getByTestId('held-company')).toHaveCount(0);
-  await expect(dialog.getByTestId('category-picker-count')).toHaveText(fill(enUsers.picker.categoriesCount, { count: 13, total: 13 }));
-  const grant = dialog.getByTestId('access-grant-rows');
-  await expect(grant).toContainText(enUsers.accessDialog.grantHeading);
-  await expect(grant).toContainText(subs.find((s) => s.id === SEED_ENTRY_GRANT)!.legalName);
-  await expect(grant).toContainText(enUsers.accessDialog.grantNote);
-  await expect(grant.getByRole('checkbox')).toHaveCount(0);
+  // Its one company, its thirteen categories. The central reporter grant
+  // (TonyAI Logistics) is outside the company this super admin works in, so
+  // the API answers no row of it here (phase3 design D3) — and the save never
+  // touches it.
+  const companyRow = dialog.getByTestId('company-role-row');
+  await expect(companyRow).toHaveCount(1);
+  await expect(companyRow).toContainText(energy);
+  await expect(companyRow.getByTestId('category-picker').getByRole('checkbox', { checked: true })).toHaveCount(13);
+  await expect(dialog.getByTestId('access-grant-rows')).toHaveCount(0);
+  await expect(dialog.getByText(subs.find((s) => s.id === SEED_ENTRY_GRANT)!.legalName)).toHaveCount(0);
   // Saved unchanged: nothing is written, and the grant stands.
   await dialog.getByRole('button', { name: enUsers.accessDialog.submit }).click();
   await expect(dialog).toHaveCount(0);
   const after = await seedUser(ENTRY_EMAIL);
-  expect(after.access.map((g) => `${g.subsidiaryId}:${g.kind}`).sort()).toEqual(
+  expect(after.access.map((g) => `${g.subsidiaryId}:${(g as Row).kind}`).sort()).toEqual(
     SEED_ENTRY_ACCESS.map((g) => `${g.subsidiaryId}:${g.kind}`).sort(),
   );
 });
@@ -397,20 +568,15 @@ test('the access copy speaks Turkish', async ({ page }) => {
   const row = rowOf(page, APPROVER_EMAIL);
   await expect(row.getByTestId('user-access-names')).toHaveText(names.slice(0, 3).join(', '));
   await expect(row).toContainText(fill(trUsers.accessMore, { count: SEED_APPROVER_GRANTS.length - 3 }));
-  await expect(row).toContainText(trUsers.roles.super_admin);
+  await expect(row.getByTestId('user-roles')).toHaveText(trUsers.roles.super_admin);
   await expect(rowOf(page, AUDITOR_EMAIL)).toContainText(trUsers.wholeOrganisation);
   await expect(rowOf(page, AUDITOR_EMAIL)).toContainText(trUsers.roles.auditor);
 
   await row.getByRole('button', { name: fill(trUsers.actions.editAccessFor, { name: approver.fullName }) }).click();
   const dialog = page.getByRole('dialog', { name: fill(trUsers.accessDialog.title, { name: approver.fullName }) });
-  await expect(dialog.getByText(trUsers.picker.heading)).toBeVisible();
-  await expect(dialog.getByTestId('subsidiary-picker-count')).toHaveText(
-    fill(trUsers.picker.selectedCount, { count: names.length, total: subs.length }),
-  );
-  await expect(dialog.getByRole('button', { name: trUsers.picker.selectAll })).toBeVisible();
-  await dialog.getByRole('button', { name: trUsers.picker.clear }).click();
-  await expect(dialog.getByTestId('subsidiary-picker-empty')).toHaveText(trUsers.picker.emptyWarning);
-  // Not saved: the grants stay as seeded.
+  await expect(dialog.getByText(trUsers.accessDialog.description)).toBeVisible();
+  await expect(dialog.getByRole('combobox', { name: fill(trUsers.accessDialog.companyRole, { name: names[0]! }) })).toBeVisible();
+  // Not saved: the companies stay as seeded.
   await dialog.getByRole('button', { name: trUsers.accessDialog.cancel }).click();
   await expect(dialog).toHaveCount(0);
 
@@ -422,7 +588,7 @@ test('the access copy speaks Turkish', async ({ page }) => {
 });
 
 for (const [language, copy] of [['en', enUsers], ['tr', trUsers]] as const) {
-  test(`with no subsidiary at all the picker still counts and warns (${language})`, async ({ page }) => {
+  test(`with no subsidiary at all the pickers still count and warn (${language})`, async ({ page }) => {
     // A parent company with no subsidiary yet (a fresh registration): the
     // browser's read of the list answers empty; everything else is real.
     await page.route(/\/api\/v1\/subsidiaries$/, async (route) => {
@@ -448,7 +614,7 @@ for (const [language, copy] of [['en', enUsers], ['tr', trUsers]] as const) {
     await expect(dialog.getByRole('button', { name: copy.inviteDialog.submit })).toBeEnabled();
     await dialog.getByRole('button', { name: copy.inviteDialog.cancel }).click();
 
-    // The same picker in the access editor after a role change to Super Admin.
+    // The access editor after a role change to Super Admin: no company held, none to add.
     const viewer = await seedUser(VIEWER_EMAIL);
     await rowOf(page, VIEWER_EMAIL).getByRole('button', { name: fill(copy.actions.menu, { name: viewer.fullName }) }).click();
     await page.getByRole('menuitem', { name: copy.actions.changeRole }).click();
@@ -457,11 +623,8 @@ for (const [language, copy] of [['en', enUsers], ['tr', trUsers]] as const) {
     await page.getByRole('option', { name: copy.roles.super_admin, exact: true }).click();
     await roleDialog.getByRole('button', { name: copy.roleDialog.submit }).click();
     const accessDialog = page.getByRole('dialog', { name: fill(copy.accessDialog.title, { name: viewer.fullName }) });
-    await expect(accessDialog.getByTestId('subsidiary-picker-none')).toHaveText(copy.picker.noneAssignable);
-    await expect(accessDialog.getByTestId('subsidiary-picker-count')).toHaveText(
-      fill(copy.picker.selectedCount, { count: 0, total: 0 }),
-    );
-    await expect(accessDialog.getByTestId('subsidiary-picker-empty')).toHaveText(copy.picker.emptyWarning);
+    await expect(accessDialog.getByText(copy.accessDialog.noCompanies)).toBeVisible();
+    await expect(accessDialog.getByRole('combobox', { name: copy.accessDialog.addCompany })).toHaveCount(0);
     await expect(accessDialog.getByRole('button', { name: copy.accessDialog.submit })).toBeEnabled();
     await accessDialog.getByRole('button', { name: copy.accessDialog.cancel }).click();
   });

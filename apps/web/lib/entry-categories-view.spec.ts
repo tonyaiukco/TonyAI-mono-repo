@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CATEGORIES, type Category, type UserRole } from '@/lib/types';
 import { copyFor } from '@/lib/i18n/testing';
 import { MESSAGES } from '@/messages';
-import { entryCompanies, categoryGate, categoryGateMessage, fallbackCategory, offeredCategories, type EntryUser } from './entry-categories-view';
+import { closedCategories, entryCompanies, categoryGate, categoryGateMessage, fallbackCategory, offeredCategories, type EntryUser } from './entry-categories-view';
 
 /**
  * Spec "Data Entry offers a standard user only granted categories"
@@ -102,5 +102,48 @@ describe('entryCompanies — the companies Data Entry offers (inc26-group-tree)'
       node('C', 'child_company'), node('X', 'company', 'associate'),
     ];
     expect(entryCompanies(list).map((s) => s.id)).toEqual(['H', 'A', 'B', 'C']);
+  });
+});
+
+describe('a category closed by a central reporter is shown as closed (phase3 task 6.4, design D7)', () => {
+  // A standard user of A holding Mobile Combustion and Electricity; a central reporter enters Mobile Combustion for A.
+  const user: EntryUser = {
+    ...standardUser([{ subsidiaryId: A, categories: ['Mobile Combustion', 'Electricity'] }, { subsidiaryId: B, categories: ['Mobile Combustion'] }]),
+    closedCategories: [{ subsidiaryId: A, categories: ['Mobile Combustion'] }],
+  };
+
+  it('the closed category stays in the picker, and the notice replaces its form', () => {
+    expect(closedCategories(user, A)).toEqual(['Mobile Combustion']);
+    expect(categoryGate(user, A, null, 'Mobile Combustion')).toEqual({ kind: 'closed', category: 'Mobile Combustion', categories: ['Electricity', 'Mobile Combustion'] });
+    // A link to it, too.
+    expect(categoryGate(user, A, 'Mobile Combustion', 'Electricity')).toMatchObject({ kind: 'closed', category: 'Mobile Combustion' });
+  });
+
+  it('another category the grant does not name is entered as before', () => {
+    expect(categoryGate(user, A, null, 'Electricity')).toEqual({ kind: 'open', categories: ['Electricity', 'Mobile Combustion'] });
+  });
+
+  it('the same category for another company, where no central reporter enters it, is open', () => {
+    expect(closedCategories(user, B)).toEqual([]);
+    expect(categoryGate(user, B, null, 'Mobile Combustion')).toEqual({ kind: 'open', categories: ['Mobile Combustion'] });
+  });
+
+  it('narrowing the grant reopens it, the access untouched', () => {
+    const reopened: EntryUser = { ...user, closedCategories: [] };
+    expect(categoryGate(reopened, A, null, 'Mobile Combustion')).toEqual({ kind: 'open', categories: ['Electricity', 'Mobile Combustion'] });
+  });
+
+  it('says so in Turkish and English, and the form is not moved off it', () => {
+    const gate = categoryGate(user, A, null, 'Mobile Combustion');
+    expect(categoryGateMessage(gate, named('tr'), copyFor('dataEntry', 'tr'))).toBe('Bu kategori merkezi raportör tarafından giriliyor');
+    expect(categoryGateMessage(gate, named('en'), copyFor('dataEntry', 'en'))).toBe('This category is entered by the central reporter');
+    expect(fallbackCategory(gate, 'Mobile Combustion', closedCategories(user, A))).toBeNull();
+  });
+
+  it('a fallback prefers a category the user enters', () => {
+    const gate = categoryGate(user, A, null, 'Water');
+    expect(gate.kind).toBe('open');
+    expect(fallbackCategory(gate, 'Water', ['Electricity'])).toBe('Mobile Combustion');
+    expect(fallbackCategory(gate, 'Water', [])).toBe('Electricity');
   });
 });

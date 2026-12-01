@@ -662,6 +662,7 @@ export class SubsidiariesService {
       fuelBatches,
       fuelAccounts,
       reportedBatches,
+      bulkRows,
     ] =
       await Promise.all([
         db.activityRecord.count({
@@ -689,15 +690,11 @@ export class SubsidiariesService {
         countReporting
           ? db.activityRecord.count({ where: { reportedBySubsidiaryId: id, subsidiaryId: { not: id } } })
           : Promise.resolve(0),
-        countReporting
-          ? db.userSubsidiaryAccess.count({
-              where: {
-                subsidiaryId: id,
-                kind: 'assigned',
-                profile: { role: 'standard_user', subsidiaryAccess: { some: { kind: 'central_reporter' } } },
-              },
-            })
-          : Promise.resolve(0),
+        // A central reporter's main company no longer blocks a delete (phase3:
+        // organisation-hierarchy "The main company of a central reporter is not
+        // deleted" is removed; a grant needs no main company). Kept at zero so
+        // the counts' shape is unchanged.
+        Promise.resolve(0),
         countReporting ? db.fuelRow.count({ where: { subsidiaryId: id } }) : Promise.resolve(0),
         countReporting ? db.fuelBatch.count({ where: { subsidiaryId: id } }) : Promise.resolve(0),
         countReporting ? db.fuelAccount.count({ where: { subsidiaryId: id } }) : Promise.resolve(0),
@@ -706,6 +703,9 @@ export class SubsidiariesService {
         countReporting
           ? db.fuelBatch.count({ where: { reportedBySubsidiaryId: id, subsidiaryId: { not: id } } })
           : Promise.resolve(0),
+        // A bulk upload's rows naming the company (phase3 D9; any state —
+        // skipped and staged ones too) hold it by a RESTRICT key, as fuel rows do.
+        countReporting ? db.bulkRow.count({ where: { subsidiaryId: id } }) : Promise.resolve(0),
       ]);
     return {
       terminalRecords,
@@ -714,7 +714,7 @@ export class SubsidiariesService {
       centralReporters,
       // A batch always holds rows; its own count only keeps the delete from
       // reaching a foreign key should one ever stand alone.
-      fuelRows: fuelRows > 0 ? fuelRows : fuelBatches,
+      fuelRows: fuelRows + bulkRows > 0 ? fuelRows + bulkRows : fuelBatches,
       fuelAccounts,
       frozenBoundaryVersions,
       openBoundaryVersions,

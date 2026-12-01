@@ -1,5 +1,4 @@
-import { useAuthStore } from "@/lib/store";
-import { AccountsList } from "@/components/fuel-files/accounts-tab";
+import { rememberedContextFor, useAuthStore, useReportingContextStore } from "@/lib/store";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
@@ -26,7 +25,6 @@ import { useErrorToast } from "@/lib/i18n/hooks";
 import {
   approachWrite,
   companiesOf,
-  grantCandidatesIn,
   organisationAction,
   derivedAffiliated,
   rootOf,
@@ -39,9 +37,12 @@ import { usePricedGeographies } from "@/lib/use-priced-geographies";
 import { boundaryCalls } from "@/lib/use-boundary-calls";
 import { useReportingContext } from "@/lib/use-reporting-context";
 import { assignableCompanies, invitableRoles } from "@/lib/users-view";
+import { assignedReporters } from "@/lib/central-reporter-assignment-view";
 import { everyUser } from "@/lib/every-user";
 import {
   CONSOLIDATION_APPROACHES,
+  DEFAULT_REPORTING_YEAR,
+  can,
   UPCOMING_CONSOLIDATION_APPROACHES,
   type ConsolidationApproach,
   type CreateSubsidiaryInput,
@@ -552,12 +553,15 @@ export function UsersStep({ nodes, onNext, footer }: StepProps) {
       <InviteDialog
         open={open}
         onOpenChange={setOpen}
+        reader={user}
         roles={invitableRoles(user)}
         assignable={assignable}
         names={names}
         defaultLanguage={locale}
-        onInvited={(created) => {
-          if (created.invitation?.status === "sent") toast.success(tUsers("invited", { email: created.email }));
+        knownIds={new Set((accounts ?? []).map((a) => a.id))}
+        onInvited={(created, outcome, role) => {
+          if (outcome === "added") toast.success(tUsers("added", { email: created.email, role: tUsers(`roles.${role}`) }));
+          else if (created.invitation?.status === "sent") toast.success(tUsers("invited", { email: created.email }));
           else toast.warning(tUsers("invitedNotDelivered", { email: created.email }));
           load().catch(showError);
         }}
@@ -567,51 +571,96 @@ export function UsersStep({ nodes, onNext, footer }: StepProps) {
   );
 }
 
+/**
+ * Step 7 (phase3 design D8; spec `organisation-onboarding` "Step seven assigns
+ * central reporters and may be skipped"): the central reporters already
+ * assigned, and the users screen's own four-field assignment. Optional.
+ */
 export function CentralReporterStep({ nodes, onNext, footer }: StepProps) {
   const t = useTranslations("onboarding");
-  const role = useAuthStore((s) => s.user?.role);
+  const tUsers = useTranslations("users");
+  const tCategory = useTranslations("categories");
+  const locale = useLocale() as Locale;
   const showError = useErrorToast();
+  const user = useAuthStore((s) => s.user);
+  const remembered = useReportingContextStore((s) => s.remembered);
+  const year = rememberedContextFor(remembered, user?.id)?.year ?? DEFAULT_REPORTING_YEAR;
   const [users, setUsers] = useState<UserSummaryDTO[] | null>(null);
+  const [open, setOpen] = useState(false);
   const [target, setTarget] = useState<UserSummaryDTO | null>(null);
   const names = useMemo(() => new Map(nodes.map((n) => [n.id, n.legalName])), [nodes]);
+  const load = useCallback(async () => setUsers(await everyUser()), []);
   useEffect(() => {
-    // Only a standard user with one main company can take the grant (B2; owner review of WP8, P2).
-    everyUser().then((all) => setUsers(grantCandidatesIn(all, nodes)), showError);
-  }, [showError, nodes]);
+    load().catch(showError);
+  }, [load, showError]);
 
+  const reporters = assignedReporters(users ?? [], locale);
+  const mayAssign = can(user?.role, "central_reporter.grant");
+  const list = new Intl.ListFormat(locale, { style: "short", type: "conjunction" });
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">{t("centralReporter.description")}</p>
-      {users !== null && users.length === 0 ? (
-        <p className="rounded-md border p-3 text-sm text-muted-foreground" data-testid="onboarding-no-reporter">{t("centralReporter.noUser")}</p>
-      ) : (
-        <ul className="divide-y rounded-md border" data-testid="onboarding-reporter-list">
-          {(users ?? []).map((u) => (
-            <li key={u.id} className="flex items-center justify-between gap-2 p-2 text-sm">
-              <span>{u.fullName}</span>
-              <Button size="sm" variant="outline" onClick={() => setTarget(u)}>
-                {t("centralReporter.give")}
-              </Button>
-            </li>
-          ))}
-        </ul>
+      {mayAssign && (
+        <Button
+          variant="outline"
+          className="gap-2"
+          onClick={() => {
+            setTarget(null);
+            setOpen(true);
+          }}
+          data-testid="onboarding-assign-reporter"
+        >
+          <Plus className="h-4 w-4" />
+          {t("centralReporter.assign")}
+        </Button>
       )}
-      <CentralReporterDialog
-        target={target}
-        companies={nodes}
-        names={names}
-        onClose={() => setTarget(null)}
-        onSaved={(updated) => {
-          setUsers((list) => (list ?? []).map((u) => (u.id === updated.id ? updated : u)));
-          setTarget(null);
-        }}
-      />
-      {/* inc28-fuel-bulk: fuel-card accounts mapped by hand, under the mapping's own rules; optional like the step. */}
-      <section className="space-y-2 border-t pt-4" data-testid="onboarding-fuel-accounts">
-        <h3 className="text-sm font-medium">{t("centralReporter.accountsTitle")}</h3>
-        <p className="text-sm text-muted-foreground">{t("centralReporter.accountsDescription")}</p>
-        <AccountsList role={role} compact />
-      </section>
+      <div className="space-y-1" data-testid="onboarding-reporter-list">
+        <p className="text-xs font-medium">{tUsers("grantDialog.assignedHeading")}</p>
+        {users !== null && reporters.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{tUsers("grantDialog.assignedNone")}</p>
+        ) : (
+          <ul className="divide-y rounded-md border">
+            {reporters.map((r) => (
+              <li key={r.user.id} className="flex items-center justify-between gap-2 p-2 text-sm" data-testid="onboarding-reporter">
+                <span className="min-w-0">
+                  <span className="block truncate">
+                    {r.user.fullName} · {tUsers(`roles.${r.role}`)}
+                  </span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {list.format(r.categories.map((c) => tCategory(c)))} · {r.subsidiaryIds.map((id) => names.get(id) ?? "—").join(", ")}
+                  </span>
+                </span>
+                {mayAssign && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setTarget(r.user);
+                      setOpen(true);
+                    }}
+                  >
+                    {t("centralReporter.edit")}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {mayAssign && (
+        <CentralReporterDialog
+          open={open}
+          onOpenChange={(next) => {
+            setOpen(next);
+            if (!next) setTarget(null);
+          }}
+          person={target}
+          companies={nodes}
+          names={names}
+          year={year}
+          onSaved={() => load().catch(showError)}
+        />
+      )}
       {footer({ label: t("skip"), onClick: onNext })}
     </div>
   );

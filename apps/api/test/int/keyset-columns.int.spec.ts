@@ -7,6 +7,7 @@ import { DENOMINATOR_SORT } from '../../src/intensity/intensity.service';
 import { PERIOD_LOCK_SORT } from '../../src/period-locks/period-locks.service';
 import { TARGET_SORT } from '../../src/targets/targets.service';
 import { USERS_SORT } from '../../src/users/users-query.service';
+import { OPEN_UPLOADS_SORT } from '../../src/bulk-uploads/recent-uploads';
 import { connectOwner } from './db';
 
 /**
@@ -24,6 +25,7 @@ const SORTS: KeysetSort[] = [
   DENOMINATOR_SORT,
   EVIDENCE_SORT,
   USERS_SORT,
+  OPEN_UPLOADS_SORT,
 ];
 
 const EXPECTED: Record<KeyKind, { dataType: string; precision?: number }> = {

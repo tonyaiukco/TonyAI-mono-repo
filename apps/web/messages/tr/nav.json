@@ -2,7 +2,6 @@
   "platform": "Sürdürülebilirlik Platformu",
   "dashboard": "Gösterge Paneli",
   "dataEntry": "Veri Girişi",
-  "fuelFiles": "Yakıt Dosyaları",
   "subsidiaries": "Bağlı Şirketler",
   "emissions": "Emisyonlar",
   "review": "İnceleme Kuyruğu",
@@ -17,5 +16,7 @@
   "languages": {
     "en": "İngilizce",
     "tr": "Türkçe"
-  }
+  },
+  "switchCompany": "Şirket değiştir",
+  "workingIn": "Çalışılan şirket: {company}"
 }

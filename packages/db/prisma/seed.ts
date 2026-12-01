@@ -431,17 +431,25 @@ async function ensureEvidenceBucket(): Promise<void> {
  * `supabase/config.toml` too; this covers a stack started before it was.
  */
 async function ensureImportSourcesBucket(): Promise<void> {
-  const { error } = await admin.storage.createBucket('import-sources', {
+  const settings = {
     public: false,
     // Bytes, not a unit string: the Storage API refuses "2MiB" ("use 20MB")
-    // — this is the 2 MiB of `BULK_UPLOAD_MAX_SIZE_BYTES` and config.toml.
-    fileSizeLimit: 2 * 1024 * 1024,
+    // — the 32 MiB of `BULK_FILE_MAX_SIZE_BYTES` and config.toml (phase3 D9:
+    // a bulk upload's original, .xlsx, .xls or .csv; the template import
+    // keeps its own 2 MiB cap in the API).
+    fileSizeLimit: 32 * 1024 * 1024,
     allowedMimeTypes: [
       'text/csv',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'application/vnd.ms-excel',
     ],
-  });
-  if (error && !/exist/i.test(error.message)) throw error;
+  };
+  const { error } = await admin.storage.createBucket('import-sources', settings);
+  if (!error) return;
+  if (!/exist/i.test(error.message)) throw error;
+  // A stack made before phase 3 holds the 2 MiB bucket: bring it to the limit.
+  const updated = await admin.storage.updateBucket('import-sources', settings);
+  if (updated.error) throw updated.error;
 }
 
 /**
@@ -805,6 +813,11 @@ async function main() {
   // Read-only (LP4-04 slice 2 PR C, M5): an auditor — dashboards, Emissions,
   // reports and the audit log, no writes anywhere.
   const viewerId = await ensureAuthUser('viewer@tonyai.local', SEED_PASSWORD, 'Vera Viewer');
+  // Roles per company (phase3 design D1, Bug Report v5 item 01): a person who
+  // is a super_admin in TonyAI Gas and a standard user in TonyAI Mfg, and a
+  // person whose only membership is a central reporter grant (item 05).
+  const dualId = await ensureAuthUser('dual@tonyai.local', SEED_PASSWORD, 'Defne Dual');
+  const reporterId = await ensureAuthUser('reporter@tonyai.local', SEED_PASSWORD, 'Rana Reporter');
 
   // The organisation-wide administrator ("godmode", INC-2.6 §1). Holds no grant.
   await prisma.profile.upsert({
@@ -818,9 +831,8 @@ async function main() {
     create: { id: admin2Id, email: 'admin2@tonyai.local', fullName: 'Mira Masterkey', role: UserRole.masterkey, organisationId: ORG_ID },
   });
 
-  // The seed's carried-over standard user: two companies, every category, the
-  // shape an account of the earlier role model keeps until
-  // inc26-central-reporter-onboarding converts it (ruling R6).
+  // The seed's standard user: a standard user's role in TonyAI Energy and a
+  // central reporter grant for TonyAI Logistics.
   await prisma.profile.upsert({
     where: { id: entryId },
     update: { role: UserRole.standard_user, organisationId: ORG_ID },
@@ -850,42 +862,77 @@ async function main() {
     create: { id: viewerId, email: 'viewer@tonyai.local', fullName: 'Vera Viewer', role: UserRole.auditor, organisationId: ORG_ID },
   });
 
-  // The standard user reaches two of the five subsidiaries (tenant isolation
-  // demo), with every category ticked on both: TonyAI Energy is its main
-  // company (`assigned`), TonyAI Logistics a company of its central reporter
-  // grant (inc26-central-reporter-onboarding D11; no other standard user holds
-  // Logistics, so single entry holds). Written before any record, so a record
-  // it enters for Logistics names Energy as its reporting entity (TA025). A
-  // re-run restores both rows, their kinds and their categories.
+  // The derived account roles of the two phase3 people (design D1): a person
+  // with a super_admin row reads as super_admin; a grant-only person as the
+  // role the grant names.
+  await prisma.profile.upsert({
+    where: { id: dualId },
+    update: { role: UserRole.super_admin, organisationId: ORG_ID },
+    create: { id: dualId, email: 'dual@tonyai.local', fullName: 'Defne Dual', role: UserRole.super_admin, organisationId: ORG_ID },
+  });
+  await prisma.profile.upsert({
+    where: { id: reporterId },
+    update: { role: UserRole.standard_user, organisationId: ORG_ID },
+    create: { id: reporterId, email: 'reporter@tonyai.local', fullName: 'Rana Reporter', role: UserRole.standard_user, organisationId: ORG_ID },
+  });
+
+  // Each person's access rows, by company and kind, with the role held there
+  // (phase3 design D1). A re-run restores every row's role and categories and
+  // drops any row of these people the list does not name, so a database seeded
+  // before roles moved onto the rows ends in the same state.
+  //   * entry@: a standard user in TonyAI Energy and a central reporter for
+  //     TonyAI Logistics, every category on both (no other standard user holds
+  //     Logistics, so the period rule never meets another party there);
+  //   * dual@: a super_admin in TonyAI Gas and a standard user in TonyAI Mfg
+  //     with Electricity (two memberships with two roles, item 01);
+  //   * reporter@: a central reporter for TonyAI Gas and TonyAI Mfg with Mobile
+  //     Combustion, naming the role standard_user, and no company role (item
+  //     05). No standard user of either company holds Mobile Combustion.
   const everyCategory = [...CATEGORIES].sort();
-  const entryAccess = [
-    { subsidiaryId: SUBSIDIARIES[0].id, kind: 'assigned' },
-    { subsidiaryId: SUBSIDIARIES[3].id, kind: 'central_reporter' },
-  ] as const;
-  for (const { subsidiaryId, kind } of entryAccess) {
-    await prisma.userSubsidiaryAccess.upsert({
-      where: { userId_subsidiaryId: { userId: entryId, subsidiaryId } },
-      update: { categories: everyCategory, kind },
-      // Same organisation as the profile — the composite keys refuse anything else.
-      create: { userId: entryId, subsidiaryId, organisationId: ORG_ID, categories: everyCategory, kind },
+  const rowsOf = [
+    { userId: entryId, rows: [
+      { subsidiaryId: SUBSIDIARIES[0].id, kind: 'assigned', role: UserRole.standard_user, categories: everyCategory },
+      { subsidiaryId: SUBSIDIARIES[3].id, kind: 'central_reporter', role: UserRole.standard_user, categories: everyCategory },
+    ] },
+    { userId: dualId, rows: [
+      { subsidiaryId: SUBSIDIARIES[1].id, kind: 'assigned', role: UserRole.super_admin, categories: [] as string[] },
+      { subsidiaryId: SUBSIDIARIES[2].id, kind: 'assigned', role: UserRole.standard_user, categories: ['Electricity'] },
+    ] },
+    { userId: reporterId, rows: [
+      { subsidiaryId: SUBSIDIARIES[1].id, kind: 'central_reporter', role: UserRole.standard_user, categories: ['Mobile Combustion'] },
+      { subsidiaryId: SUBSIDIARIES[2].id, kind: 'central_reporter', role: UserRole.standard_user, categories: ['Mobile Combustion'] },
+    ] },
+  ];
+  for (const { userId, rows } of rowsOf) {
+    await prisma.userSubsidiaryAccess.deleteMany({
+      where: { userId, NOT: { OR: rows.map(({ subsidiaryId, kind }) => ({ subsidiaryId, kind })) } },
     });
+    for (const { subsidiaryId, kind, role, categories } of rows) {
+      await prisma.userSubsidiaryAccess.upsert({
+        where: { userId_subsidiaryId_kind: { userId, subsidiaryId, kind } },
+        update: { categories, role },
+        // Same organisation as the profile — the composite keys refuse anything else.
+        create: { userId, subsidiaryId, organisationId: ORG_ID, categories, kind, role },
+      });
+    }
   }
 
   // The super_admin's companies: every seed company but TonyAI Trading (the
-  // fallback company). A super_admin's grant carries no category list.
+  // fallback company), each a super_admin's company row. A super_admin's row
+  // carries no category list.
   const FALLBACK_SUBSIDIARY_ID = SUBSIDIARIES[4].id; // TonyAI Trading Ltd.
   for (const { id: subsidiaryId } of SUBSIDIARIES.filter((s) => s.id !== FALLBACK_SUBSIDIARY_ID)) {
     await prisma.userSubsidiaryAccess.upsert({
-      where: { userId_subsidiaryId: { userId: approverId, subsidiaryId } },
-      update: { categories: [] },
-      create: { userId: approverId, subsidiaryId, organisationId: ORG_ID },
+      where: { userId_subsidiaryId_kind: { userId: approverId, subsidiaryId, kind: 'assigned' } },
+      update: { categories: [], role: UserRole.super_admin },
+      create: { userId: approverId, subsidiaryId, organisationId: ORG_ID, role: UserRole.super_admin },
     });
   }
   // The child company approver@ "created" (inc26-group-tree): its creator holds it.
   await prisma.userSubsidiaryAccess.upsert({
-    where: { userId_subsidiaryId: { userId: approverId, subsidiaryId: SEED_TREE_NODES.childCompany.id } },
-    update: { categories: [] },
-    create: { userId: approverId, subsidiaryId: SEED_TREE_NODES.childCompany.id, organisationId: ORG_ID },
+    where: { userId_subsidiaryId_kind: { userId: approverId, subsidiaryId: SEED_TREE_NODES.childCompany.id, kind: 'assigned' } },
+    update: { categories: [], role: UserRole.super_admin },
+    create: { userId: approverId, subsidiaryId: SEED_TREE_NODES.childCompany.id, organisationId: ORG_ID, role: UserRole.super_admin },
   });
   // A re-run against a database where the super_admin held Trading drops it.
   await prisma.userSubsidiaryAccess.deleteMany({ where: { userId: approverId, subsidiaryId: FALLBACK_SUBSIDIARY_ID } });
@@ -1299,7 +1346,9 @@ const LOCATION_ACTIVITY = [
   console.log(`  masterkey     -> admin@tonyai.local / ${passwordLabel} (sees all 5 subsidiaries; decides super_admin records, every masterkey's, and the fallback)`);
   console.log(`  masterkey     -> admin2@tonyai.local / ${passwordLabel} (the second masterkey; decides the same records as admin@)`);
   console.log(`  super_admin   -> approver@tonyai.local / ${passwordLabel} (granted 4 subsidiaries, not TonyAI Trading; decides standard users' records there)`);
-  console.log(`  standard_user -> entry@tonyai.local / ${passwordLabel} (main company TonyAI Energy; central reporter for TonyAI Logistics; every category)`);
+  console.log(`  standard_user -> entry@tonyai.local / ${passwordLabel} (standard user in TonyAI Energy; central reporter for TonyAI Logistics; every category)`);
+  console.log(`  two roles     -> dual@tonyai.local / ${passwordLabel} (super_admin in TonyAI Gas; standard user in TonyAI Mfg with Electricity)`);
+  console.log(`  reporter only -> reporter@tonyai.local / ${passwordLabel} (central reporter for TonyAI Gas and TonyAI Mfg, Mobile Combustion; no company role)`);
   console.log(`  auditor       -> review@tonyai.local / ${passwordLabel} (org-wide read only)`);
   console.log(`  auditor       -> viewer@tonyai.local / ${passwordLabel} (org-wide read only)`);
 }

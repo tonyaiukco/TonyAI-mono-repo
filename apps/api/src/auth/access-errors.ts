@@ -62,18 +62,6 @@ export class AccessRoleMismatchError extends ConflictException {
   }
 }
 
-/** A standard user is assigned one company (INC-2.6 §1, ruling R6). */
-export class StandardUserSingleCompanyError extends ConflictException {
-  constructor() {
-    super(
-      errorBody(
-        'standard_user_single_company',
-        'A standard user is assigned one company; withdraw the one they hold before adding another.',
-      ),
-    );
-  }
-}
-
 /**
  * `pre-g5-security-hardening`: the inviting organisation met its bound of
  * refused invitations (`INVITE_REFUSALS_PER_HOUR`). 429 with its own code, so
@@ -113,5 +101,30 @@ export class InvitationClosedError extends ConflictException {
 export class UserDisabledError extends ConflictException {
   constructor() {
     super(errorBody('user_disabled', 'This account is disabled; enable it before re-sending its invitation.'));
+  }
+}
+
+/** 409 `company_selection_required` (phase3 design D3): a person with several
+ *  memberships sent a request that names none. Nothing was read or written. */
+export class CompanySelectionRequiredError extends ConflictException {
+  constructor() {
+    super(errorBody('company_selection_required', 'Choose the company to work with first.'));
+  }
+}
+
+/** 409 `membership_role_conflict` (phase3 design D5): the invited person holds
+ *  another role in the named company, or an organisation-wide role; `role` is
+ *  the role held. Replaced only on a masterkey's confirmation. */
+export class MembershipRoleConflictError extends ConflictException {
+  constructor(role: string) {
+    super(errorBody('membership_role_conflict', `This person already holds the role ${role}; confirm to replace it.`, { role }));
+  }
+}
+
+/** 409 `membership_exists` (phase3 design D5): the invited person already holds
+ *  the named role in the named company. Nothing was written. */
+export class MembershipExistsError extends ConflictException {
+  constructor(role: string) {
+    super(errorBody('membership_exists', `This person already holds the role ${role} in this company.`, { role }));
   }
 }

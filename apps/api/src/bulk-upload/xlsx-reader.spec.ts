@@ -10,10 +10,15 @@ import {
 } from '../../test/xlsx';
 import {
   FIRST_SHEET_NOT_A_WORKSHEET,
+  MAX_WORKBOOK_SHEETS,
+  SHEET_POSITION_MISSING,
   WORKBOOK_HAS_NO_SHEETS,
   isDateFormatCode,
+  listWorksheets,
   readFirstWorksheet,
+  readWorksheet,
   type MergedRange,
+  type WorksheetReadOptions,
 } from './xlsx-reader';
 import { WORKBOOK_UNREADABLE } from './zip-reader';
 
@@ -567,5 +572,88 @@ describe('readFirstWorksheet — work that could hold the event loop', () => {
 
     expect(judged.every((isDate) => isDate === false)).toBe(true);
     expect(elapsed).toBeLessThan(100);
+  });
+});
+
+describe('readWorksheet — listing the tabs and choosing one (task 8.2)', () => {
+  const sheet = (text: string) =>
+    `<worksheet xmlns="${SPREADSHEETML}"><sheetData>${oneRow(inline('A1', text))}</sheetData></worksheet>`;
+  /** A chart sheet first, then two worksheets — the second tab is `sheet1.xml`. */
+  const threeTabs = () =>
+    xlsx({
+      sheetXml: sheet('records'),
+      workbookXml: `<workbook xmlns="${SPREADSHEETML}" xmlns:r="${OFFICE_RELATIONSHIPS}"><workbookPr date1904="1"/><sheets><sheet name="Chart" sheetId="3" r:id="rId7"/><sheet name="Records" sheetId="1" r:id="rId1"/><sheet name="Notes" sheetId="2" r:id="rId8"/></sheets></workbook>`,
+      workbookRelsXml: `<Relationships xmlns="${PACKAGE_RELATIONSHIPS}"><Relationship Id="rId1" Type="${OFFICE_RELATIONSHIPS}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId7" Type="${OFFICE_RELATIONSHIPS}/chartsheet" Target="chartsheets/sheet1.xml"/><Relationship Id="rId8" Type="${OFFICE_RELATIONSHIPS}/worksheet" Target="worksheets/notes.xml"/></Relationships>`,
+      extraParts: [{ name: 'xl/worksheets/notes.xml', data: sheet('notes') }],
+    });
+
+  async function valuesOf(buffer: Buffer, options: WorksheetReadOptions) {
+    const values: string[] = [];
+    const read = await readWorksheet(
+      buffer,
+      {
+        row(_n, cells) {
+          values.push(...cells.map((cell) => cell.value));
+        },
+        merge() {},
+      },
+      options,
+    );
+    return { values, read };
+  }
+
+  it('lists every tab in order, naming which hold cells, without reading a sheet', async () => {
+    expect(await listWorksheets(threeTabs())).toEqual({
+      sheets: [
+        { name: 'Chart', index: 0, worksheet: false },
+        { name: 'Records', index: 1, worksheet: true },
+        { name: 'Notes', index: 2, worksheet: true },
+      ],
+      date1904: true,
+    });
+  });
+
+  it('reads a tab by its position, and says which it read', async () => {
+    const { values, read } = await valuesOf(threeTabs(), { sheetIndex: 2 });
+    expect(values).toEqual(['notes']);
+    expect(read.sheet).toEqual({ name: 'Notes', index: 2, worksheet: true });
+    expect(read.sheets).toHaveLength(3);
+    expect(read.date1904).toBe(true);
+  });
+
+  it('passes over a chart sheet in front to the first worksheet when asked to', async () => {
+    const { values, read } = await valuesOf(threeTabs(), { firstWorksheet: true });
+    expect(values).toEqual(['records']);
+    expect(read.sheet.name).toBe('Records');
+  });
+
+  it('still refuses a chart sheet in front without that option, as the template import did', async () => {
+    expect(await refusal(threeTabs())).toBe(FIRST_SHEET_NOT_A_WORKSHEET);
+  });
+
+  it('refuses a position past the last tab, or one holding a chart', async () => {
+    for (const sheetIndex of [0, 3]) {
+      const error = await valuesOf(threeTabs(), { sheetIndex }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as Error).message).toBe(SHEET_POSITION_MISSING(sheetIndex));
+    }
+  });
+
+  it('refuses a workbook listing more tabs than any person keeps', async () => {
+    const tabs = Array.from(
+      { length: MAX_WORKBOOK_SHEETS + 1 },
+      (_, i) => `<sheet name="S${i}" sheetId="${i + 1}" r:id="rId1"/>`,
+    ).join('');
+    const buffer = xlsx({
+      workbookXml: `<workbook xmlns="${SPREADSHEETML}" xmlns:r="${OFFICE_RELATIONSHIPS}"><sheets>${tabs}</sheets></workbook>`,
+    });
+    expect(await refusalCode(buffer)).toBe('bulk_workbook_unreadable');
+    await expect(listWorksheets(buffer)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('refuses a listing of a file that is not a workbook as unreadable', async () => {
+    const error = await listWorksheets(Buffer.from('Plate,Litres\n34 AB 123,10\n')).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as Error).message).toBe(WORKBOOK_UNREADABLE);
   });
 });

@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from '@/lib/utils';
-import { BarChart3, Building2, ChevronLeft, ChevronRight, ClipboardEdit, FileText, Fuel, LayoutDashboard, Leaf, ScrollText, Stamp, Users, Waypoints } from 'lucide-react';
+import { ArrowLeftRight, BarChart3, Building2, ChevronLeft, ChevronRight, ClipboardEdit, FileText, LayoutDashboard, Leaf, ScrollText, Stamp, Users, Waypoints } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { LanguageSwitcher } from '@/components/i18n/language-switcher';
@@ -9,12 +9,13 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useGateAccount } from '@/components/auth/onboarding-gate';
+import { maySwitchCompany, selectedMembershipOf, SELECT_COMPANY_PATH } from '@/lib/select-company-view';
+import { useAuthStore } from '@/lib/store';
 
 const navItems = [
   { id: 'overview', label: 'dashboard', icon: LayoutDashboard, href: '/' },
   { id: 'data-entry', label: 'dataEntry', icon: ClipboardEdit, href: '/data-entry' },
-  // inc28-fuel-bulk: fuel card and tanker files, beside the manual entry they replace.
-  { id: 'fuel-files', label: 'fuelFiles', icon: Fuel, href: '/fuel-files' },
   { id: 'subsidiaries', label: 'subsidiaries', icon: Building2, href: '/subsidiaries' },
   { id: 'emissions', label: 'emissions', icon: BarChart3, href: '/emissions' },
   // Sits next to Emissions because that is where the records it decides live.
@@ -36,6 +37,16 @@ export function Sidebar() {
   const [collapsed, setCollapsed] = useState(false);
   const pathname = usePathname();
   const t = useTranslations('nav');
+  const tCompany = useTranslations('companySelection');
+  const stored = useAuthStore((s) => s.user);
+  const gateAccount = useGateAccount();
+  const account = stored ?? gateAccount;
+  // "Şirket değiştir" (phase3 design D4): only for a person with more than one membership.
+  const switchable = maySwitchCompany(account);
+  const selected = selectedMembershipOf(account);
+  const selectedName = selected
+    ? selected.kind === 'central_reporter' ? tCompany('centralReporter') : (selected.shortName ?? '—')
+    : null;
 
   return (
     <TooltipProvider delayDuration={0}>
@@ -101,6 +112,9 @@ export function Sidebar() {
         {/* Language & Collapse. The language switcher replaces a Settings
             button that had no handler (LP3-01). */}
         <div className="border-t border-[#D8D8DC] p-3">
+          {switchable && (
+            <SwitchCompany collapsed={collapsed} label={t('switchCompany')} current={selectedName ? t('workingIn', { company: selectedName }) : null} />
+          )}
           <LanguageSwitcher collapsed={collapsed} />
 
           <Button
@@ -115,5 +129,50 @@ export function Sidebar() {
         </div>
       </aside>
     </TooltipProvider>
+  );
+}
+
+/** The selected company and "Şirket değiştir", which opens the picker. */
+function SwitchCompany({
+  collapsed,
+  label,
+  current,
+}: {
+  collapsed: boolean;
+  label: string;
+  /** "Working in: <company>", or null before a company is selected. */
+  current: string | null;
+}) {
+  const link = (
+    <Link
+      href={SELECT_COMPANY_PATH}
+      data-testid="switch-company"
+      aria-label={collapsed ? label : undefined}
+      className={cn(
+        'mb-2 flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-semibold text-[#1D1D1F] transition-colors hover:bg-[#E0E0E5]',
+        collapsed && 'justify-center px-0',
+      )}
+    >
+      <ArrowLeftRight className="h-5 w-5 shrink-0 text-[#6E6E73]" />
+      {!collapsed && (
+        <span className="min-w-0 flex-1">
+          {current && (
+            <span className="block truncate text-xs font-medium text-[#6E6E73]" data-testid="current-company">
+              {current}
+            </span>
+          )}
+          <span className="block">{label}</span>
+        </span>
+      )}
+    </Link>
+  );
+  if (!collapsed) return link;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{link}</TooltipTrigger>
+      <TooltipContent side="right" className="bg-[#1D1D1F] text-white border-0 font-semibold shadow-lg">
+        {label}
+      </TooltipContent>
+    </Tooltip>
   );
 }

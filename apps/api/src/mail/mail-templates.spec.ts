@@ -24,7 +24,26 @@ describe('the email catalogues (D16)', () => {
   });
 
   it('translate every sentence — none left in English', () => {
-    for (const [key, message] of en) expect(tr.get(key), key).not.toBe(message);
+    // A role's name the product keeps in both languages (the web's catalogue does too).
+    const sameInBoth = new Set(['membershipAdded.roles.masterkey']);
+    for (const [key, message] of en) {
+      if (sameInBoth.has(key)) expect(tr.get(key), key).toBe(message);
+      else expect(tr.get(key), key).not.toBe(message);
+    }
+  });
+
+  it("render the membership email (phase3 design D5): the company and the role in the recipient's language, escaped in HTML, the sign-in link", () => {
+    const mail = renderMail({
+      kind: 'membership_added', language: 'tr', name: 'Ayşe <b>', company: 'Enerya Konya', role: 'standard_user',
+      link: 'https://app.example.com/login',
+    });
+    expect(mail.subject).toBe('Enerya Konya şirketinde Standart Kullanıcı olarak eklendiniz');
+    expect(mail.text).toContain('Merhaba Ayşe <b>,');
+    expect(mail.text).toContain('Giriş yap: https://app.example.com/login');
+    expect(mail.html).toContain('Ayşe &lt;b&gt;');
+    expect(mail.html).not.toContain('Ayşe <b>');
+    const en = renderMail({ kind: 'membership_added', language: 'en', name: 'A', company: 'Enerya Konya', role: 'super_admin', link: 'https://x/login' });
+    expect(en.subject).toBe('You were added to Enerya Konya as Super Admin');
   });
 
   it('carry no control, bidi, zero-width or no-break character', () => {

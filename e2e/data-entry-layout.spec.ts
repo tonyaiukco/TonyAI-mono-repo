@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import {
+  ADMIN_EMAIL,
   API_BASE,
   ENTRY_EMAIL,
   E2E_YEAR,
@@ -46,8 +47,8 @@ test.afterAll(async ({ request }) => sweepLane(request));
 const records = (page: Page) => page.getByTestId('records-table');
 const vault = (page: Page) => page.getByTestId('evidence-vault');
 
-async function openDataEntry(page: Page) {
-  await login(page, ENTRY_EMAIL);
+async function openDataEntry(page: Page, email = ENTRY_EMAIL) {
+  await login(page, email);
   await page.goto('/data-entry');
   await selectSubsidiary(page, OPTION);
 }
@@ -84,26 +85,22 @@ test('the sections read in QA order, and the secondary ones start collapsed', as
   const evidence = await top(vault(page));
   const context = await top(page.getByTestId('context-section'));
   const submit = await top(page.getByRole('button', { name: 'Submit for review' }));
-  const bulk = await top(page.getByTestId('bulk-upload-section'));
   const table = await top(page.getByTestId('previous-submissions'));
-  expect([scope, activity, evidence, context, submit, bulk, table]).toEqual(
-    [scope, activity, evidence, context, submit, bulk, table].slice().sort((a, b) => a - b),
+  expect([scope, activity, evidence, context, submit, table]).toEqual(
+    [scope, activity, evidence, context, submit, table].slice().sort((a, b) => a - b),
   );
-  expect(new Set([scope, activity, evidence, context, submit, bulk, table]).size).toBe(7);
+  expect(new Set([scope, activity, evidence, context, submit, table]).size).toBe(6);
+  // The template import panel is gone from Data Entry (phase3 task 10.2): bulk
+  // upload is the Mobile Combustion box of `bulk-upload.spec.ts`.
+  await expect(page.getByTestId('bulk-upload-section')).toHaveCount(0);
+  await expect(page.getByText('Recent imports', { exact: true })).toHaveCount(0);
 
   // The vault is there before any save, held mode.
   await expect(vault(page)).toHaveAttribute('data-mode', 'held');
 
-  // Both secondary sections are closed, and open from the keyboard.
+  // The secondary section is closed, and opens from the keyboard.
   const contextToggle = page.getByTestId('context-section').getByRole('button', { name: 'Additional context' });
-  const bulkToggle = page.getByTestId('bulk-upload-section').getByRole('button', { name: /^Bulk upload/ });
   await expect(contextToggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(bulkToggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByText('Recent imports', { exact: true })).toBeHidden();
-  await bulkToggle.focus();
-  await page.keyboard.press('Enter');
-  await expect(bulkToggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByText('Recent imports', { exact: true })).toBeVisible();
   await contextToggle.focus();
   await page.keyboard.press('Space');
   await expect(contextToggle).toHaveAttribute('aria-expanded', 'true');
@@ -160,7 +157,10 @@ test('a file chosen before the first save lets an evidence-required record submi
 });
 
 test('a file chosen and then left behind by a subsidiary switch reaches no record', async ({ page, request }) => {
-  await openDataEntry(page);
+  // The masterkey on the whole organisation: the one seat whose Data Entry still
+  // offers a second company (phase3 design D4 collapses a company role's picker
+  // to its selected company, so `entry@` under TonyAI Energy has none to switch to).
+  await openDataEntry(page, ADMIN_EMAIL);
   await fillWater(page, 'Q2');
   await page.getByTestId('evidence-vault-input').setInputFiles(EVIDENCE_FIXTURE);
   await expect(vault(page)).toContainText('sample-invoice.pdf');
@@ -297,7 +297,10 @@ test('the table filters by year (following the form until picked) and by status,
     expect(res.ok(), await res.text()).toBe(true);
   }
 
-  await openDataEntry(page);
+  // Read by the masterkey on the whole organisation, which lists every record of
+  // the company and, unlike `entry@` under TonyAI Energy, still has a second
+  // company to switch to for the A -> B -> A step (phase3 design D4).
+  await openDataEntry(page, ADMIN_EMAIL);
   await pickByFieldLabel(page, 'Category', 'Water');
   await pickByFieldLabel(page, 'Reporting year', String(E2E_YEAR));
   const thisYear = records(page).getByRole('button', { name: `Q4 ${E2E_YEAR} Water, Whole subsidiary` });

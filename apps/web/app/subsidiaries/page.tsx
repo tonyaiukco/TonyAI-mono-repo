@@ -43,7 +43,8 @@ import {
 import { Building2, CheckCircle2, ChevronRight, Clock, Globe, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
-import { useAuthStore } from "@/lib/store";
+import { useAuthStore, useReportingContextStore } from "@/lib/store";
+import { childNeedsOwnMembership } from "@/lib/select-company-view";
 import { can } from "@/lib/types";
 import type { LocationDTO, SubsidiaryDTO } from "@/lib/types";
 import { ConsolidationCard } from "@/components/subsidiaries/consolidation-card";
@@ -188,6 +189,13 @@ export default function SubsidiariesPage() {
       }
       toast.success(t("list.created"));
       setAddOpen(false);
+      // A super_admin's child company is a membership of its own (phase3
+      // design D3: the creator is granted it alone): work in it, so its page
+      // opens under the role held there rather than as an unknown company.
+      if (user && childNeedsOwnMembership(user, created.id)) {
+        useReportingContextStore.getState().selectMembership(user.id, created.id);
+        setUser(await api.me());
+      }
       // Straight to its page: locations, its boundary and its accounts live there.
       router.push(`/subsidiaries/${created.id}`);
     } catch (e) {

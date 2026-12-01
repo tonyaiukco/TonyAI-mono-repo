@@ -9,6 +9,7 @@
  * No runtime import from `./index`: `index.ts` re-exports this module.
  */
 import type { ActivityRecordStatus, Category, RecordApprover } from './index';
+import type { FuelPackageDTO } from './bulk-upload';
 import { RECORD_INVOICE_NO_MAX_LENGTH } from './record-references';
 
 // ── Sources ─────────────────────────────────────────────────────────────────
@@ -20,10 +21,6 @@ import { RECORD_INVOICE_NO_MAX_LENGTH } from './record-references';
 export const FUEL_SOURCES = ['shell', 'petrol_ofisi', 'tanker'] as const;
 export type FuelSource = (typeof FUEL_SOURCES)[number];
 
-export function isFuelSource(value: unknown): value is FuelSource {
-  return typeof value === 'string' && (FUEL_SOURCES as readonly string[]).includes(value);
-}
-
 /** The card sources: one usage per upload, on-road preselected on the screen (C3). */
 export const FUEL_CARD_SOURCES = ['shell', 'petrol_ofisi'] as const satisfies readonly FuelSource[];
 export type FuelCardSource = (typeof FUEL_CARD_SOURCES)[number];
@@ -33,12 +30,21 @@ export function isFuelCardSource(value: unknown): value is FuelCardSource {
 }
 
 /**
- * What an import (`import_batches.source`) is: the TonyAI template, or one of
- * the fuel sources. Every import of today is `template`; the template import's
- * endpoints list and serve only those (D14).
+ * What an import (`import_batches.source`) is: the TonyAI template, one of
+ * the fuel sources, or a bulk upload (phase3 D9). The template import's
+ * endpoints list and serve only `template` (D14).
  */
-export const IMPORT_SOURCES = ['template', ...FUEL_SOURCES] as const;
+export const BULK_IMPORT_SOURCE = 'bulk' as const;
+export const IMPORT_SOURCES = ['template', ...FUEL_SOURCES, BULK_IMPORT_SOURCE] as const;
 export type ImportSource = (typeof IMPORT_SOURCES)[number];
+
+/**
+ * What a fuel batch (`fuel_batches.source`) is: a provider batch of a fuel
+ * source, or an upload's package (`bulk`, phase3 D9), which has no account,
+ * invoice, sequence or single usage.
+ */
+export const FUEL_BATCH_SOURCES = [...FUEL_SOURCES, BULK_IMPORT_SOURCE] as const;
+export type FuelBatchSource = (typeof FUEL_BATCH_SOURCES)[number];
 
 // ── Fuels and usages ────────────────────────────────────────────────────────
 
@@ -234,22 +240,6 @@ export function parseShellInvoiceRef(ref: string): { year: number; month: number
   return { year: Number(match[1]), month: Number(match[2]), half: match[3] === '1' ? 1 : 2 };
 }
 
-/**
- * A Petrol Ofisi invoice's reference (`Fatura Numarası`) or a tanker
- * delivery's (`EVRAK NO`): the code as written, trimmed (D4). An empty cell
- * and a reference longer than the stored limit both refuse the row, each for
- * its own reason (`fuel_reference_too_long`; the empty cell's code is the
- * adapter's: `fuel_key_missing` for a key, `fuel_cell_missing` otherwise).
- */
-export type DocumentInvoiceRef = { ref: string } | { refused: 'empty' | 'too_long' };
-
-export function documentInvoiceRef(raw: string | null | undefined): DocumentInvoiceRef {
-  const ref = typeof raw === 'string' ? raw.trim() : '';
-  if (ref.length === 0) return { refused: 'empty' };
-  if (ref.length > FUEL_INVOICE_REF_MAX_LENGTH) return { refused: 'too_long' };
-  return { ref };
-}
-
 // ── Row states ──────────────────────────────────────────────────────────────
 
 /**
@@ -268,44 +258,8 @@ export const FUEL_ROW_STATES = [
 ] as const;
 export type FuelRowState = (typeof FUEL_ROW_STATES)[number];
 
-/** The rows the unmatched tray holds. */
-export const FUEL_TRAY_ROW_STATES = ['waiting_account', 'waiting_fuel'] as const satisfies readonly FuelRowState[];
-
 /** The live rows of an invoice: what its stored litres add up (D13). */
 export const FUEL_INVOICE_ROW_STATES = ['assigned', 'excluded'] as const satisfies readonly FuelRowState[];
-
-/**
- * What the row's account is mapped to at this moment: no confirmed company
- * (`none`, a proposal included), an associate, or a company that holds
- * records.
- */
-export type FuelAccountTarget = 'none' | 'associate' | 'records';
-
-export interface FuelRowStateInput {
-  withdrawn: boolean;
-  inBatch: boolean;
-  account: FuelAccountTarget;
-  fuel: FileFuel | null;
-  /** The refusal of the row's last formation attempt, or null. */
-  holdReason: string | null;
-}
-
-/**
- * The one state function (D8), its conditions in this order whatever else is
- * true of the row: withdrawn, in a batch, no confirmed company, an associate
- * (whatever the fuel name), an unrecognised fuel name, a stored hold reason,
- * otherwise ready. A caller that re-states a row after a mapping change
- * passes no hold reason, so a held row becomes ready again.
- */
-export function fuelRowState(input: FuelRowStateInput): FuelRowState {
-  if (input.withdrawn) return 'withdrawn';
-  if (input.inBatch) return 'assigned';
-  if (input.account === 'none') return 'waiting_account';
-  if (input.account === 'associate') return 'excluded';
-  if (input.fuel === null) return 'waiting_fuel';
-  if (input.holdReason !== null) return 'held';
-  return 'ready';
-}
 
 // ── Accounts and batches ────────────────────────────────────────────────────
 
@@ -323,32 +277,9 @@ export const FUEL_BATCH_OPEN_STATUSES = ['draft', 'rejected'] as const satisfies
 // ── Row codes ───────────────────────────────────────────────────────────────
 
 /**
- * Why a file row is refused and never stored (B12, D4): an empty key cell,
- * another cell the column map needs, an invoice or delivery number over the
- * stored limit, a quantity that is not a positive number or Turkish-format
- * text, a transaction date that cannot be read.
- */
-export const FUEL_ROW_REFUSAL_CODES = [
-  'fuel_key_missing',
-  'fuel_cell_missing',
-  /** An invoice or delivery number longer than `FUEL_INVOICE_REF_MAX_LENGTH`. */
-  'fuel_reference_too_long',
-  'fuel_quantity_unreadable',
-  'fuel_date_unreadable',
-] as const;
-
-/**
- * A row whose key is stored and live, or earlier in the same file (D5); the
- * second when that stored row is in no batch and held by another user, said
- * without naming them.
- */
-export const FUEL_ROW_DUPLICATE_CODES = ['fuel_duplicate', 'fuel_duplicate_unbatched'] as const;
-
-/** Why a stored row waits in the unmatched tray (D8 rows 3 and 5). */
-export const FUEL_ROW_WAITING_CODES = ['fuel_account_unmatched', 'fuel_name_unmatched'] as const;
-
-/**
- * Why a formation step held a row (D8 row 6), stored in `fuel_rows.hold_reason`:
+ * Why a formation step held a row (D8 row 6), stored in `fuel_rows.hold_reason`
+ * (the column and its CHECK stay with the legacy rows; no screen words them
+ * since the Fuel files page went, phase3 task 10.5):
  * outside the holder's scope (B4), or the record service's own refusal under
  * the bulk import's name. `unexpected` is a refusal the server did not
  * anticipate, as for the template import.
@@ -365,38 +296,25 @@ export const FUEL_HOLD_REASONS = [
 ] as const;
 export type FuelHoldReason = (typeof FUEL_HOLD_REASONS)[number];
 
-export function isFuelHoldReason(value: unknown): value is FuelHoldReason {
-  return typeof value === 'string' && (FUEL_HOLD_REASONS as readonly string[]).includes(value);
-}
-
-/** Every code a fuel upload or a formation step names a row by; worded under `errors.bulkUploadIssues`. */
-export const FUEL_ROW_ISSUE_CODES = [
-  ...FUEL_ROW_REFUSAL_CODES,
-  ...FUEL_ROW_DUPLICATE_CODES,
-  ...FUEL_ROW_WAITING_CODES,
-  ...FUEL_HOLD_REASONS,
-] as const;
-export type FuelRowIssueCode = (typeof FUEL_ROW_ISSUE_CODES)[number];
-
 // ── Limits ──────────────────────────────────────────────────────────────────
 
 /**
- * The fuel upload's limits (C18), confirmed by task 10.4's measurement of a
- * file of the documented scale (44,902 rows, 3.2 MB: read in 2.0 s, stored in
- * 4.5 s, 560 batches formed in one 17.2 s step; `apps/api/src/fuel-files/limits.ts`). The
- * template import keeps its own (`BULK_UPLOAD_MAX_ROWS`, `BULK_UPLOAD_MAX_SIZE_BYTES`).
+ * The retired fuel upload's limits (C18), confirmed by inc28 task 10.4's
+ * measurement of a file of the documented scale (44,902 rows, 3.2 MB: read in
+ * 2.0 s, stored in 4.5 s, 560 batches formed in one 17.2 s step); the bulk
+ * upload's file limits equal them (`BULK_FILE_MAX_SIZE_BYTES`,
+ * `BULK_FILE_MAX_ROWS`). The template import keeps its own
+ * (`BULK_UPLOAD_MAX_ROWS`, `BULK_UPLOAD_MAX_SIZE_BYTES`).
  */
 export const FUEL_UPLOAD_MAX_ROWS = 60_000;
 export const FUEL_UPLOAD_MAX_SIZE_BYTES = 32 * 1024 * 1024;
-export const FUEL_TANKER_MAX_DELIVERIES = 1_000;
 
 // ── DTOs ────────────────────────────────────────────────────────────────────
 //
 // Litres travel as decimal text (`"669.38"`), with the precision the file gave
 // (the column is an unconstrained `numeric`): a sum of 45,000 rows is never a
-// float, and no digit is rounded away. A company the reader may
-// not read is never named (D14): its id and name are null, and the outcome
-// says "outside your scope".
+// float, and no digit is rounded away. The Fuel files page's DTOs (accounts,
+// previews, uploads, the tray, take-over) went with the page (phase3 task 10.5).
 
 /** Rows and litres of one group of rows. */
 export interface FuelRowCountDTO {
@@ -404,241 +322,30 @@ export interface FuelRowCountDTO {
   litres: string;
 }
 
-/** A fuel account as `GET /fuel-accounts` lists it (D7). */
-export interface FuelAccountDTO {
-  id: string;
-  source: FuelSource;
-  /** `Müşteri Kodu`, `Filo Kod Adı`, or the tanker file's `AÇIKLAMA`, trimmed, as written. */
-  code: string;
-  /** Display only (INC-2.8 §3.2). */
-  name: string;
-  state: FuelAccountState;
-  /** The proposed or confirmed company; null when unmatched. */
-  subsidiaryId: string | null;
-  subsidiaryName: string | null;
-  /** Whether that company is an associate (its rows are excluded). */
-  subsidiaryIsAssociate: boolean;
-  confirmedBy: string | null;
-  confirmedByName: string | null;
-  confirmedAt: string | null;
-  /** The account's live rows by state; `withdrawn` rows are not counted. */
-  rows: Record<Exclude<FuelRowState, 'withdrawn'>, FuelRowCountDTO>;
-  /** C20: excluded rows of a company that now holds records. */
-  holdsExcludedOfControlledCompany: boolean;
-  /** Whether the reader may confirm the proposal (C5). */
-  canConfirm: boolean;
-  createdAt: string;
-  updatedAt: string;
-}
-
-/** `POST /fuel-accounts` (masterkey): an account mapped by hand before any upload (B7). */
-export interface CreateFuelAccountRequest {
-  source: FuelSource;
-  code: string;
-  name: string;
-  subsidiaryId: string;
-}
-
-/** `POST /fuel-accounts/:id/confirm`: the proposal, or (masterkey) another company. */
-export interface ConfirmFuelAccountRequest {
-  subsidiaryId: string;
-}
-
-/** `PATCH /fuel-accounts/:id` (masterkey): a change of company, or null to withdraw the mapping. */
-export interface UpdateFuelAccountRequest {
-  subsidiaryId: string | null;
-}
-
-/** What a file row was refused, held or kept waiting for, with its file row. */
-export interface FuelRowIssueDTO {
-  /** The 1-based row of the sheet. */
-  row: number;
-  code: FuelRowIssueCode;
-}
-
 /**
- * What a previewed file's rows of one account would become (D3, D8): enter
- * batches, be excluded (an associate's), wait for an account, wait for a fuel
- * name no rule recognises, or be held as outside the caller's scope.
+ * A batch as the lists and its sheet read it (D10): a provider batch formed
+ * before phase3, or an upload's package (`source` `bulk`, phase3 D9), which
+ * has no account, invoice, sequence or single usage and carries `package`.
  */
-/**
- * What a previewed row will be. `depends_on_usage`: a tanker delivery not yet
- * declared, whose company the reader's batches take for some usages and not
- * others (its categories) — decided by the declaration (fourth review of WP9 PR B).
- */
-export const FUEL_PREVIEW_OUTCOMES = ['batches', 'excluded', 'waiting_account', 'waiting_fuel', 'outside_scope', 'depends_on_usage'] as const;
-export type FuelPreviewOutcome = (typeof FUEL_PREVIEW_OUTCOMES)[number];
-
-/**
- * One account of a previewed file. Its rows can split: 100 L of diesel enter
- * batches while 20 L of an unrecognised product wait in the tray, so each
- * outcome carries its own rows and litres (only outcomes with rows are listed).
- */
-export interface FuelPreviewAccountDTO {
-  /** Null for an account not stored yet. */
-  accountId: string | null;
-  code: string;
-  name: string;
-  /** Named only when the caller may read the company. */
-  subsidiaryId: string | null;
-  subsidiaryName: string | null;
-  /** Whether the company is the tool's proposal rather than a confirmed mapping. */
-  proposed: boolean;
-  outcomes: Array<FuelRowCountDTO & { outcome: FuelPreviewOutcome }>;
-}
-
-/** A tanker delivery of a first read (C3): what it needs before the file is applied. */
-export interface FuelTankerDeliveryDTO {
-  /** `EVRAK NO`, as written. */
-  documentNo: string;
-  /** `AÇIKLAMA`, the receiving company's text. */
-  receiving: string;
-  litres: string;
-  row: number;
-  needs: 'declaration' | 'refused' | 'stored';
-}
-
-/** One delivery's declaration (C3): nothing preselected, every field required. */
-export interface FuelTankerDeclaration {
-  documentNo: string;
-  fuel: FileFuel;
-  usage: FuelUsage;
-  year: number;
-  /** 1–12. */
-  month: number;
-}
-
-/** `POST /fuel-files/preview`: stores no data (D3). */
-export interface FuelFilePreviewDTO {
-  source: FuelSource;
-  fileName: string;
-  fileSize: number;
-  /** Lowercase hex SHA-256; the apply names it (`fuel_file_changed`). */
-  fileSha256: string;
-  /** A card file's declared usage; null for a tanker file. */
-  usage: FuelUsage | null;
-  rowsRead: number;
-  refused: FuelRowIssueDTO[];
-  /** Duplicates of a stored row or of an earlier row of the file. */
-  duplicates: FuelRowIssueDTO[];
-  accounts: FuelPreviewAccountDTO[];
-  /** Raw fuel names no rule recognises, per account (its code), with their rows and litres. */
-  unrecognisedNames: Array<FuelRowCountDTO & { accountCode: string; rawName: string }>;
-  /** A tanker file's deliveries; empty for a card file. */
-  deliveries: FuelTankerDeliveryDTO[];
-}
-
-/**
- * `POST /fuel-files` multipart fields beside `file` (D3). `declarations` is a
- * JSON array of `FuelTankerDeclaration`, for a tanker file only.
- */
-export interface ApplyFuelFileFields {
-  source: FuelSource;
-  usage?: FuelUsage;
-  fileSha256: string;
-  declarations?: string;
-}
-
-/** An applied fuel upload (an import of a fuel source) and where its rows stand. */
-export interface FuelUploadDTO {
-  /** The import's id (`import_batches.id`). */
-  id: string;
-  source: FuelSource;
-  fileName: string;
-  fileSize: number;
-  fileSha256: string;
-  uploadedBy: string;
-  uploadedByName: string | null;
-  createdAt: string;
-  /** The import's `total_rows`, `rejected_count`, and the rest that were not stored: `total − accepted − rejected`. */
-  rowsRead: number;
-  rowsRefused: number;
-  rowsDuplicate: number;
-  /** The upload's live rows by state (the reader's scope; `withdrawn` apart). */
-  rows: Record<FuelRowState, FuelRowCountDTO>;
-  /** Ready rows a formation step of the reader can process now (D8). */
-  processableRows: number;
-  /** Held rows by their reason. */
-  held: Array<FuelRowCountDTO & { reason: FuelHoldReason }>;
-  /** Whether the reader holds rows of it (forms batches, tries again). */
-  readerIsHolder: boolean;
-}
-
-/** `POST /fuel-files/:id/form-batches` (D8). The page calls again while `processableRows` > 0. */
-export interface FormFuelBatchesRequest {
-  /** Make the reader's held rows ready again first. */
-  retryHeld?: boolean;
-}
-
-export interface FormFuelBatchesResultDTO {
-  /** Batches inserted by this step. */
-  formedBatches: number;
-  /** Open batches whose rows this step joined (C9). */
-  joinedBatches: number;
-  processableRows: number;
-  held: Array<FuelRowCountDTO & { reason: FuelHoldReason }>;
-  waiting: Array<FuelRowCountDTO & { reason: (typeof FUEL_ROW_WAITING_CODES)[number] }>;
-}
-
-/** `POST /fuel-files/:id/withdraw-rows` (C14): by account or by raw fuel name, with a reason. */
-export interface WithdrawFuelRowsRequest {
-  accountId?: string;
-  rawFuelName?: string;
-  reason: string;
-}
-
-/**
- * `GET /fuel-files/:id/withdrawable`: the upload's live rows in no batch that
- * the caller may withdraw (`POST /fuel-files/:id/withdraw-rows`) — its own
- * held rows, or a masterkey's any — by account, and by raw fuel name for the
- * rows waiting for one. Excluded rows are among them: an associate's account
- * later made a controlled company is withdrawn and the file uploaded again
- * (C20; WP9 PR B review, P2).
- */
-export interface FuelWithdrawableDTO {
-  /** `name`: null when some of the rows lie outside what the caller reads (its company not granted). */
-  accounts: Array<FuelRowCountDTO & { accountId: string; code: string; name: string | null; excluded: number }>;
-  fuelNames: Array<FuelRowCountDTO & { rawName: string }>;
-}
-
-/** `POST /fuel-files/:id/take-over` (masterkey, C8): optionally one account's rows only. */
-export interface TakeOverFuelRowsRequest {
-  accountId?: string;
-}
-
-/** `GET /fuel-files/tray`: the rows waiting for an account or a fuel name, in the reader's scope. */
-export interface FuelTrayDTO {
-  accounts: Array<
-    FuelRowCountDTO & {
-      accountId: string;
-      source: FuelSource;
-      code: string;
-      name: string;
-      /** The tool's proposal, named only when the reader may read it. */
-      proposedSubsidiaryId: string | null;
-      proposedSubsidiaryName: string | null;
-      canConfirm: boolean;
-    }
-  >;
-  fuelNames: Array<FuelRowCountDTO & { source: FuelSource; rawName: string; accountId: string; accountCode: string }>;
-}
-
-/** A batch as the lists and its sheet read it (D10). */
 export interface FuelBatchDTO {
   id: string;
-  source: FuelSource;
+  source: FuelBatchSource;
   subsidiaryId: string;
   subsidiaryName: string;
-  accountId: string;
+  /** A provider batch's account; null for a package. */
+  accountId: string | null;
+  /** '' for a package. */
   accountCode: string;
+  /** '' for a package. */
   accountName: string;
-  /** `Fatura Numarası`, the Shell half-month (`2025-03-1`) or `EVRAK NO`. */
-  invoiceRef: string;
-  /** 1 for an invoice's first batch; a further batch of it counts on (C9). */
-  sequence: number;
-  /** Whether the invoice has another live batch (C9, "this invoice has other batches"). */
+  /** `Fatura Numarası`, the Shell half-month (`2025-03-1`) or `EVRAK NO`; null for a package. */
+  invoiceRef: string | null;
+  /** 1 for an invoice's first batch; a further batch of it counts on (C9); null for a package. */
+  sequence: number | null;
+  /** Whether the invoice has another live batch (C9, "this invoice has other batches"); false for a package. */
   hasSiblings: boolean;
-  usage: FuelUsage;
+  /** A provider batch's one usage; null for a package, whose records each name theirs. */
+  usage: FuelUsage | null;
   category: Extract<Category, 'Mobile Combustion' | 'Fuel'>;
   status: FuelBatchStatus;
   /** The holder who formed it: its records' author (C8). */
@@ -669,9 +376,12 @@ export interface FuelBatchDTO {
   /**
    * The months its rows fall in, oldest first: what the review queue shows a
    * batch covers without opening it (opening takes it into review; D10, sixth
-   * review of WP9 PR B).
+   * review of WP9 PR B). For a package, its monthly periods only; a yearly
+   * period is in `package.periodRange`.
    */
   periods: Array<{ year: number; month: number }>;
+  /** An upload's package's own facts (phase3 D9, fuel-batch-review); null for a provider batch. */
+  package: FuelPackageDTO | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -680,8 +390,11 @@ export interface FuelBatchDTO {
 export interface FuelBatchRecordDTO {
   id: string;
   reportingYear: number;
-  /** 1–12. */
-  month: number;
+  /** `monthly`, or `annual` for a package's yearly record (phase3 D9). */
+  reportingPeriod: 'monthly' | 'annual';
+  /** 1–12; null for a yearly record. */
+  month: number | null;
+  /** A package's records name their usage through it (`on_road_diesel`, …). */
   activityType: string;
   status: ActivityRecordStatus;
   litres: string;
@@ -716,7 +429,9 @@ export interface FuelBatchFilters {
   subsidiaryId?: string;
   /** The batches the caller decides (the review queue's default). */
   awaitingMyDecision?: boolean;
-  /** The caller's own batches (the Fuel files page's Batches tab). */
+  /** phase3 (design D6): the company queue (default) or a masterkey's queue. */
+  queue?: 'company' | 'masterkey';
+  /** The caller's own batches. */
   mine?: boolean;
   /**
    * Every batch awaiting a decision — submitted or under review — as one list
@@ -745,25 +460,6 @@ const UUID_TEXT = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 function instantOf(text: string): Date | null {
   const date = new Date(text);
   return !Number.isNaN(date.getTime()) && date.toISOString() === text ? date : null;
-}
-
-/** `GET /fuel-files` answers at most this many uploads a call, newest first; `?after=` the next page. */
-export const FUEL_UPLOAD_PAGE = 100;
-
-/** An upload's place in its list (newest first): its creation and id, as the list answered them. */
-export function fuelUploadCursor(upload: { id: string; createdAt: string }): string {
-  return `${upload.createdAt}~${upload.id}`;
-}
-
-/** A cursor's shape: an ISO instant and an id. */
-export const FUEL_UPLOAD_CURSOR_SHAPE = new RegExp(`^${ISO_MS}~${UUID_TEXT}$`, 'i');
-
-/** A cursor as `fuelUploadCursor` writes it; null for anything else (the API answers 400). */
-export function parseFuelUploadCursor(cursor: string): { createdAt: Date; id: string } | null {
-  if (!FUEL_UPLOAD_CURSOR_SHAPE.test(cursor)) return null;
-  const [createdText, id] = cursor.split('~') as [string, string];
-  const createdAt = instantOf(createdText);
-  return createdAt ? { createdAt, id: id.toLowerCase() } : null;
 }
 
 /** `POST /fuel-batches/bulk-submit` takes at most this many batches a call; the screen sends more in parts. */

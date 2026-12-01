@@ -3,7 +3,8 @@ import {
   ADMIN_EMAIL,
   API_BASE,
   APPROVER_EMAIL,
-  bearer,
+  bearerFor,
+  CENTRAL_REPORTER_MEMBERSHIP,
   deleteRecordsAsService,
   E2E_PERIOD as PERIOD,
   E2E_BULK_CATEGORY,
@@ -13,6 +14,7 @@ import {
   ENTRY_EMAIL,
   getAccessToken,
   login,
+  membershipFor,
   switchUser,
   selectSubsidiary,
   serviceReadRecords,
@@ -31,7 +33,8 @@ import {
  * reachable from `lib/` — `vitest.config.ts` collects only `lib/**`, so the
  * component is permanently uncovered in both directions.
  *
- * Lane: `SUB.logistics` / quarterly `E2E_YEAR` / Q1, Q3 and Q4, category
+ * Lane: `SUB.logistics` (which `entry@` enters under its central reporter
+ * membership, phase3 design D3) / quarterly `E2E_YEAR` / Q1, Q3 and Q4, category
  * `Waste` — the fixture-factor category, because every category the seed's
  * factor library covers is evidence-required and would be held back by the
  * very rule under test.
@@ -74,7 +77,7 @@ async function createDraft(
   },
 ): Promise<string> {
   const res = await request.post(`${API_BASE}/activity-records`, {
-    headers: bearer(token),
+    headers: bearerFor(token, SUBSIDIARY),
     data: {
       subsidiaryId: SUBSIDIARY,
       reportingYear: E2E_YEAR,
@@ -111,7 +114,7 @@ test('sends the drafts that were ticked, and leaves the rest a draft', async ({
     const untouched = await createDraft(request, token, { periodValue: 'Q4' });
     created.push(untouched);
 
-    await login(page, ENTRY_EMAIL);
+    await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
     await page.goto('/data-entry');
     await selectSubsidiary(page, OPTION);
 
@@ -196,7 +199,7 @@ test('a draft you cannot send has no checkbox, and the row says why', async ({
     });
     created.push(needsInvoice);
 
-    await login(page, ENTRY_EMAIL);
+    await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
     await page.goto('/data-entry');
     await selectSubsidiary(page, OPTION);
 
@@ -290,16 +293,19 @@ test('a rejected record is not offered, and the row says to open it alone', asyn
     created.push(id);
 
     const submitted = await request.post(`${API_BASE}/activity-records/${id}/submit`, {
-      headers: bearer(entryToken),
+      headers: bearerFor(entryToken, SUBSIDIARY),
     });
     if (!submitted.ok()) throw new Error(`submit failed: ${submitted.status()}`);
     const rejected = await request.post(`${API_BASE}/activity-records/${id}/reject`, {
-      headers: bearer(approverToken),
-      data: { varianceReason: 'E2E: sent back so the row can be looked at.', seenSubmittedAt: await seenSubmittedAt(request, approverToken, id) },
+      headers: bearerFor(approverToken, SUBSIDIARY),
+      data: {
+        varianceReason: 'E2E: sent back so the row can be looked at.',
+        seenSubmittedAt: await seenSubmittedAt(request, approverToken, id, membershipFor(APPROVER_EMAIL, SUBSIDIARY)),
+      },
     });
     if (!rejected.ok()) throw new Error(`reject failed: ${rejected.status()}`);
 
-    await login(page, ENTRY_EMAIL);
+    await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
     await page.goto('/data-entry');
     await selectSubsidiary(page, OPTION);
 

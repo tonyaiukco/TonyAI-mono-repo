@@ -78,6 +78,54 @@ describe('verified-user runtime admission', () => {
     after.req.runtimeLease.release();
   });
 
+  it('admits one stored-file parse per replica, sharing the file step\'s import permit, and one per user (architect review P1; task 11.1)', async () => {
+    const guard = new RuntimeAuthGuard(auth as never, policy());
+    const id = '5f0e1c1a-0000-4000-8000-000000000001';
+    const first = request(`/api/v1/bulk-uploads/${id}/columns`, 'GET', 'a');
+    expect(await guard.canActivate(first.context)).toBe(true);
+    // Another user's re-read meets the replica's one parse, as does the same user's.
+    for (const [method, path, user] of [
+      ['POST', `/api/v1/bulk-uploads/${id}/preview`, 'a'], ['GET', `/api/v1/bulk-uploads/${id}`, 'a'],
+      ['POST', `/api/v1/bulk-uploads/${id}/values`, 'b'], ['POST', `/api/v1/bulk-uploads/${id}/send`, 'c'],
+    ]) {
+      const again = request(path, method, user);
+      await expect(guard.canActivate(again.context)).rejects.toBeInstanceOf(CapacityError);
+    }
+    // Reads that open no file take no such permit: the recent list, the signed URL, formation.
+    for (const [method, path] of [['GET', '/api/v1/bulk-uploads?category=Mobile%20Combustion'], ['GET', `/api/v1/bulk-uploads/${id}/file`], ['POST', `/api/v1/bulk-uploads/${id}/packages`]]) {
+      const free = request(path, method, 'c');
+      expect(await guard.canActivate(free.context)).toBe(true);
+      free.req.runtimeLease.release();
+    }
+    first.req.runtimeLease.release();
+    const after = request(`/api/v1/bulk-uploads/${id}/preview`, 'POST', 'b');
+    expect(await guard.canActivate(after.context)).toBe(true);
+    after.req.runtimeLease.release();
+  });
+  it('takes the parse permit for HEAD as for GET: Express runs the GET handler, so HEAD parses the stored file too (owner review 2, P1)', async () => {
+    const guard = new RuntimeAuthGuard(auth as never, policy());
+    const id = '5f0e1c1a-0000-4000-8000-000000000001';
+    for (const path of [`/api/v1/bulk-uploads/${id}`, `/api/v1/bulk-uploads/${id}/columns/`]) {
+      const head = request(path, 'HEAD', 'a');
+      expect(await guard.canActivate(head.context)).toBe(true);
+      // Another user's HEAD or GET meets the replica's one parse, and the same user's too.
+      for (const [method, user] of [['HEAD', 'b'], ['GET', 'c'], ['GET', 'a']]) {
+        await expect(guard.canActivate(request(`/api/v1/bulk-uploads/${id}/columns`, method, user).context)).rejects.toBeInstanceOf(CapacityError);
+      }
+      head.req.runtimeLease.release();
+    }
+    // A GET's parse also refuses a HEAD beside it.
+    const get = request(`/api/v1/bulk-uploads/${id}/columns`, 'GET', 'a');
+    expect(await guard.canActivate(get.context)).toBe(true);
+    await expect(guard.canActivate(request(`/api/v1/bulk-uploads/${id}`, 'HEAD', 'b').context)).rejects.toBeInstanceOf(CapacityError);
+    get.req.runtimeLease.release();
+    // HEAD on a route that opens no file stays free: the recent list, the signed URL.
+    for (const path of ['/api/v1/bulk-uploads', `/api/v1/bulk-uploads/${id}/file`]) {
+      const free = request(path, 'HEAD', 'b');
+      expect(await guard.canActivate(free.context)).toBe(true);
+      expect(await guard.canActivate(request(path, 'HEAD', 'b').context)).toBe(true);
+    }
+  });
   it('shares the reports concurrency lease across legacy and context exports', async () => {
     vi.stubEnv('REPORT_CONCURRENCY', '1');
     const guard = new RuntimeAuthGuard(auth as never, policy());

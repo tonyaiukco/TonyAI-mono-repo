@@ -23,7 +23,8 @@ import { TargetsModule } from './targets/targets.module';
 import { IntensityModule } from './intensity/intensity.module';
 import { ReportsModule } from './reports/reports.module';
 import { BulkUploadModule } from './bulk-upload/bulk-upload.module';
-import { FuelFilesModule } from './fuel-files/fuel-files.module';
+import { FuelBatchesModule } from './fuel-batches/fuel-batches.module';
+import { BulkUploadsModule } from './bulk-uploads/bulk-uploads.module';
 import { UsersModule } from './users/users.module';
 import { InventoryBoundaryModule } from './inventory-boundary/inventory-boundary.module';
 import { ReportDatasetsModule } from './report-datasets/report-datasets.module';
@@ -53,7 +54,11 @@ import { RequestContextMiddleware } from './observability/request-context.middle
     IntensityModule,
     ReportsModule,
     BulkUploadModule,
-    FuelFilesModule,
+    // Fuel batches: an upload's packages, and provider batches formed before
+    // the provider upload and fuel accounts were retired (phase3 task 9.8).
+    FuelBatchesModule,
+    // phase3 D9–D11: the generic bulk upload and its saved choices.
+    BulkUploadsModule,
     // LP4-01: onboarding and the user lifecycle (its MailModule with it).
     UsersModule,
     // LP3-04: the inventory boundary's routes (W1, W13).

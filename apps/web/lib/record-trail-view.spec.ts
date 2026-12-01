@@ -189,16 +189,16 @@ describe("fuel batch trail (INC-2.6 §1.2)", () => {
     // A batch's recall and withdrawal in the fuel screens' words (QA review):
     // the sheet's recall message and its withdrawn badge.
     const fuel = (locale: Locale) =>
-      createTranslator({ locale, messages: MESSAGES[locale], namespace: "fuelFiles" }) as unknown as TrailTranslator;
+      createTranslator({ locale, messages: MESSAGES[locale], namespace: "fuel" }) as unknown as TrailTranslator;
     for (const locale of ["en", "tr"] as const) {
       const t = tFor(locale);
       const withdrawn = trailKindLabel({ kind: "withdrawn", action: "retract" }, t, "fuel_batch");
       const recalled = trailKindLabel({ kind: "recalled", action: "recall" }, t, "fuel_batch");
-      expect(withdrawn).toBe(fuel(locale)("batchStatus.withdrawn"));
+      expect(withdrawn).toBe(fuel(locale)("status.withdrawn"));
       expect(recalled).not.toBe(withdrawn);
     }
     expect(trailKindLabel({ kind: "recalled", action: "recall" }, tFor("tr"), "fuel_batch")).toBe("Geri alındı");
-    expect(fuel("tr")("batches.recalled")).toContain("geri alındı");
+    expect(fuel("tr")("sheet.recalled")).toContain("geri alındı");
     expect(trailKindLabel({ kind: "self_approved", action: "self_approve" }, tFor("tr"), "fuel_batch")).toBe("Kendi paketini onayladı");
     // A record's words are unchanged.
     expect(trailKindLabel({ kind: "recalled", action: "recall" }, tFor("tr"))).toBe("Geri çekildi");
@@ -210,7 +210,7 @@ describe("fuel batch trail (INC-2.6 §1.2)", () => {
     expect(formatTrailValue("fuel", "diesel", copy("en"))).toBe("Diesel");
     expect(formatTrailChange("month", 3, 4, copy("en"))).toEqual({ before: "March", after: "April" });
     expect(formatTrailValue("year", 2026, copy("tr"))).toBe("2026");
-    // Litres from the stored decimal's text, every digit, as the batch sheet prints them (formatLitres).
+    // Litres from the stored decimal's text, every digit, as the package sheet prints them (formatLitres).
     expect(formatTrailValue("litres", "1200.5", copy("tr"))).toBe("1.200,5");
     expect(formatTrailValue("litres", "50.0000001", copy("en"))).toBe("50.0000001");
     expect(formatTrailValue("litres", "50.0000001", copy("tr"))).toBe("50,0000001");

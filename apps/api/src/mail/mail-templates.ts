@@ -52,7 +52,19 @@ export type PasswordResetMail = {
   link: string;
 };
 
-export type MailContent = InvitationMail | PasswordResetMail;
+/** phase3 (design D5): a company role added to an existing account. */
+export type MembershipAddedMail = {
+  kind: 'membership_added';
+  language: Locale;
+  name: string;
+  /** The company's short name (trading name, else legal name). */
+  company: string;
+  role: 'masterkey' | 'super_admin' | 'standard_user' | 'auditor';
+  /** The sign-in page on `APP_URL` (`MailService.signInLink`). */
+  link: string;
+};
+
+export type MailContent = InvitationMail | PasswordResetMail | MembershipAddedMail;
 
 /** HTML-escapes a value an administrator or user typed (a name, an organisation). */
 export function escapeHtml(value: string): string {
@@ -75,6 +87,7 @@ function format(language: Locale, message: string, values: Record<string, string
 }
 
 export function renderMail(content: MailContent): RenderedMail {
+  if (content.kind === 'membership_added') return renderMembershipAdded(content);
   const catalogue = MAIL_CATALOGUES[content.language];
   const section = content.kind === 'invitation' ? catalogue.invitation : catalogue.passwordReset;
   const plain: Record<string, string | number> = { hours: AUTH_LINK_TTL_HOURS };
@@ -136,6 +149,45 @@ export function renderMail(content: MailContent): RenderedMail {
 <p style="margin:0 0 24px;line-height:1.5;">${h.body}</p>
 <p style="margin:0 0 24px;"><a href="${escapeHtml(link)}" style="display:inline-block;background:#059669;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:600;">${h.action}</a></p>
 <p style="margin:0 0 12px;font-size:13px;line-height:1.5;color:#4b5563;">${h.expiry}</p>
+<p style="margin:0 0 12px;font-size:13px;line-height:1.5;color:#4b5563;">${h.ignore}</p>
+<p style="margin:0 0 4px;font-size:12px;color:#6b7280;">${escapeHtml(catalogue.linkFallback)}</p>
+<p style="margin:0 0 24px;font-size:12px;word-break:break-all;color:#6b7280;">${escapeHtml(link)}</p>
+<p style="margin:0;font-size:12px;color:#9ca3af;">${escapeHtml(catalogue.footer)}</p>
+</td></tr>
+</table>
+</body>
+</html>`;
+  return { subject, text, html };
+}
+
+/** The "you were added to <company> as <role>" email (phase3 design D5): no
+ *  token, a plain link to the sign-in page. Typed names are escaped in the
+ *  HTML part only. */
+function renderMembershipAdded(content: MembershipAddedMail): RenderedMail {
+  const catalogue = MAIL_CATALOGUES[content.language];
+  const section = catalogue.membershipAdded;
+  const plain = { name: content.name, company: content.company, role: section.roles[content.role] };
+  const escaped = { name: escapeHtml(plain.name), company: escapeHtml(plain.company), role: escapeHtml(plain.role) };
+  const parts = (values: Record<string, string>) => ({
+    greeting: format(content.language, section.greeting, values),
+    body: format(content.language, section.body, values),
+    action: format(content.language, section.action, values),
+    ignore: format(content.language, section.ignore, values),
+  });
+  const t = parts(plain);
+  const h = parts(escaped);
+  const link = content.link;
+  const subject = oneLine(format(content.language, section.subject, plain));
+  const text = [t.greeting, '', t.body, '', `${t.action}: ${link}`, '', t.ignore, '', '—', catalogue.footer].join('\n');
+  const html = `<!doctype html>
+<html lang="${content.language}">
+<body style="margin:0;padding:24px;background:#f6f7f6;font-family:Inter,Segoe UI,Helvetica,Arial,sans-serif;color:#1f2937;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:8px;padding:32px;">
+<tr><td>
+<p style="margin:0 0 16px;font-size:18px;font-weight:600;color:#047857;">TonyAI</p>
+<p style="margin:0 0 12px;">${h.greeting}</p>
+<p style="margin:0 0 24px;line-height:1.5;">${h.body}</p>
+<p style="margin:0 0 24px;"><a href="${escapeHtml(link)}" style="display:inline-block;background:#059669;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:600;">${h.action}</a></p>
 <p style="margin:0 0 12px;font-size:13px;line-height:1.5;color:#4b5563;">${h.ignore}</p>
 <p style="margin:0 0 4px;font-size:12px;color:#6b7280;">${escapeHtml(catalogue.linkFallback)}</p>
 <p style="margin:0 0 24px;font-size:12px;word-break:break-all;color:#6b7280;">${escapeHtml(link)}</p>

@@ -1,6 +1,6 @@
 import type { CursorPageParams } from './bounded-access';
 import type { ConsolidationApproach, ControlKind, LocationType, NodeType, OfferedLocationType } from './group-tree';
-import type { SingleEntryConflictDTO, UserAccessRowDTO } from './central-reporting';
+import type { RecordParty, UserAccessRowDTO } from './central-reporting';
 
 export type DataStatus = 'complete' | 'incomplete' | 'missing';
 
@@ -689,16 +689,8 @@ export const ROLE_CAPABILITIES = Object.freeze({
   /** Run the setup wizard of a new organisation and finish it (INC-2.6 §7.1:
    *  the masterkey's onboarding flow). */
   'onboarding.run': ['masterkey'],
-  /** Add a fuel account by hand, confirm it to any company, change or
-   *  withdraw its mapping (inc28-fuel-bulk C5, D7; an associate only so). */
-  'fuel_account.write': ['masterkey'],
-  /** Confirm a proposal that names a granted company (INC-2.6 §6, INC-2.9
-   *  §3.3: "yalnız kendi şirketine"); a masterkey any company. */
-  'fuel_account.confirm_granted': ['masterkey', 'super_admin'],
-  /** Every fuel account, row and upload of the organisation (D14); a
-   *  super_admin reads its granted companies' by scope, a standard user none. */
-  'fuel_account.read_all': ['masterkey', 'auditor'],
-  /** Become the holder of an upload's unbatched rows (C8, D8), audited. */
+  /** Withdraw any open fuel batch, not only one's own (inc28-fuel-bulk C8,
+   *  C14); it also named the retired takeover of an upload's unbatched rows. */
   'fuel_rows.take_over': ['masterkey'],
   /** Read a company's network gas composition (calc-engine-v2-1-conformance):
    *  the masterkey and auditors the organisation's, a super_admin its granted
@@ -707,6 +699,11 @@ export const ROLE_CAPABILITIES = Object.freeze({
   /** Write or withdraw it, for a granted company only (specification v2.1
    *  §2.4 names the super_admin alone, so the masterkey does not). */
   'network_gas_composition.write': ['super_admin'],
+  /** See, correct and delete the organisation's saved bulk upload choices
+   *  (phase3 design D9, D10; the saved mappings screen). Also held under the
+   *  central reporter membership for the grant's categories, which the API
+   *  decides from the membership (its effective role is `standard_user`). */
+  'bulk_mapping.manage': ['masterkey'],
 } as const satisfies Record<string, readonly UserRole[]>);
 export type Capability = keyof typeof ROLE_CAPABILITIES;
 export const CAPABILITIES = Object.freeze(Object.keys(ROLE_CAPABILITIES)) as readonly Capability[];
@@ -715,6 +712,18 @@ export const CAPABILITIES = Object.freeze(Object.keys(ROLE_CAPABILITIES)) as rea
 export function can(role: string | null | undefined, capability: Capability): boolean {
   if (!role || !Object.prototype.hasOwnProperty.call(ROLE_CAPABILITIES, capability)) return false;
   return (ROLE_CAPABILITIES[capability] as readonly string[]).includes(role);
+}
+
+/**
+ * The roles held per company (phase3 design D1, Bug Report v5 item 01): a
+ * person holds one of them in each company they work in, and may hold
+ * different ones in different companies. `masterkey` and `auditor` stay roles
+ * of the whole organisation and are never held per company.
+ */
+export const COMPANY_ROLES = ['super_admin', 'standard_user'] as const;
+export type CompanyRole = (typeof COMPANY_ROLES)[number];
+export function isCompanyRole(role: string | null | undefined): role is CompanyRole {
+  return role != null && (COMPANY_ROLES as readonly string[]).includes(role);
 }
 
 /** The roles that hold company grants (`user_subsidiary_access`). */
@@ -850,6 +859,9 @@ export function mayDecideRecord(
 export interface UserAccessGrantDTO {
   subsidiaryId: string;
   categories: Category[];
+  /** The role held in this company (phase3 design D1). On a write, left out
+   *  keeps the role held there, or for a new company a standard user's. */
+  role?: CompanyRole;
 }
 
 export type SubmissionStatus = 'draft' | 'submitted' | 'in_review' | 'approved' | 'revision_requested';
@@ -1858,9 +1870,14 @@ export interface InviteUserRequest {
   role: UserRole;
   /** The invitation email's language (D16); also the account's first UI language. */
   language: Locale;
-  /** super_admin (companies, no categories) or standard_user (one company,
-   *  with categories) only. */
+  /** The companies the role is held in (with a standard user's categories);
+   *  none for an organisation-wide role. */
   access?: UserAccessGrantDTO[];
+  /** phase3 (design D5): for an address that already holds another role in a
+   *  named company (or an organisation-wide role), the masterkey's confirmed
+   *  replacement. Without it such an invitation is refused
+   *  `membership_role_conflict`. */
+  replaceRole?: boolean;
 }
 
 /** PATCH /api/v1/users/:id/role */
@@ -1960,13 +1977,71 @@ export interface RegistrationRequest {
 // ---------------------------------------------------------------------------
 
 /** Authenticated user as returned by GET /api/v1/me */
+/**
+ * The request header naming the membership a request acts under (phase3
+ * design D3): a company id, or `CENTRAL_REPORTER_MEMBERSHIP`. The web sends it
+ * on every request once a company is selected. A person with more than one
+ * membership must name one (`company_selection_required`); with one it may be
+ * left out. For a masterkey or an auditor it chooses the company the company
+ * screens show, and the root company (or none) the whole organisation.
+ */
+export const MEMBERSHIP_HEADER = 'X-TonyAI-Membership';
+/** The header value of the central reporter membership ("Merkezi raportör"). */
+export const CENTRAL_REPORTER_MEMBERSHIP = 'central_reporter';
+
+/**
+ * One membership of the signed-in person (`GET /me`; phase3 design D4): a
+ * company with the role held there, the central reporter membership, or, for
+ * a masterkey or an auditor, one company of the organisation that holds
+ * records, with the organisation-wide role.
+ */
+export interface MembershipDTO {
+  /** The `MEMBERSHIP_HEADER` value that selects it. */
+  key: string;
+  kind: 'company' | 'central_reporter';
+  /** The company; null for the central reporter membership. */
+  subsidiaryId: string | null;
+  /** The company's short name (its trading name, else its legal name); null
+   *  for the central reporter membership. */
+  shortName: string | null;
+  /** Whether the company has a logo, read from `GET /subsidiaries/:id/logo`
+   *  (the picker shows the initials otherwise). */
+  hasLogo: boolean;
+  /** The role the person acts with under it: the company role, the
+   *  organisation-wide role, or for the central reporter membership the role
+   *  the grant names (which gives entry and nothing more). */
+  role: UserRole;
+  /** For an organisation-wide role: the root company, whose selection shows
+   *  the whole organisation. */
+  root: boolean;
+}
+
+/** A category a central reporter enters for a company, closed for that
+ *  company's own standard users (phase3 design D7). */
+export interface ClosedCategoryDTO {
+  subsidiaryId: string;
+  categories: Category[];
+}
+
 export interface AuthUser {
   id: string;
   email: string;
   fullName: string;
+  /** The role the answer was given under: the selected membership's (a company
+   *  role, or `standard_user` under the central reporter membership), the
+   *  organisation-wide role, or with no selection the account's own. */
   role: UserRole;
   organisationId: string | null;
   accessibleSubsidiaryIds: string[];
+  /** Every membership the person may select (phase3 design D4). */
+  memberships: MembershipDTO[];
+  /** The membership this answer was read under (its `key`), or null when none
+   *  is selected and the person has several. */
+  selectedMembership: string | null;
+  /** The categories closed for the caller under the selected company
+   *  membership because a central reporter enters them (a standard user's
+   *  data entry shows a notice for each); empty otherwise. */
+  closedCategories: ClosedCategoryDTO[];
   /** The caller's own grants with their categories (`GET /me`): lists for a
    *  super_admin and a standard user, empty for the organisation-wide roles.
    *  Each row states its `kind` (a central reporter grant's companies are
@@ -3240,6 +3315,9 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   /** A standard user's grant for the company does not tick the category
    *  (INC-2.6 §1, §7.3). params: `category`. */
   category_not_granted: 403,
+  /** phase3 (design D7): a standard user's ticked category that a central
+   *  reporter enters for the company. params: `category`. */
+  category_entered_by_central_reporter: 403,
   /** WP5 (`uat4-review-resubmit`): a record's author, whatever role they hold
    *  now, may not take it into review — the trail would read a four-eyes step
    *  the author took on their own figure. Checked after the role gate, so a
@@ -3296,9 +3374,14 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
    *  and categories to a standard user's: the organisation-wide roles read
    *  everything, and a stored grant would widen access on a later role change. */
   access_role_mismatch: 409,
-  /** A standard user is assigned one company (INC-2.6 §1, ruling R6): an
-   *  added company that would leave them holding more than one. */
-  standard_user_single_company: 409,
+  /** phase3 (design D5, Bug Report v5 item 01): the invited person already
+   *  holds another role in the named company, or an organisation-wide role.
+   *  params: `role` — the role held (a `UserRole`). A masterkey replaces it
+   *  only by confirming (`replaceRole`); nothing was written. */
+  membership_role_conflict: 409,
+  /** The invited person already holds the named role in the named company.
+   *  params: `role` — that role. Nothing was written and no email sent. */
+  membership_exists: 409,
   /** The address already has an account — in this organisation or another
    *  (D17: one organisation per account). */
   email_unavailable: 409,
@@ -3376,6 +3459,8 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   location_in_boundary: 409,
   /** params: `count` — the activity records recorded at the site. */
   location_has_records: 409,
+  /** params: `count` — bulk upload rows or packages naming the site (phase3 D9); they are never deleted. */
+  location_has_uploaded_rows: 409,
   /** A boundary version declared the site while it was being deleted. */
   location_declared_during_delete: 409,
   /** params: `granularity` (canonical: `monthly`, `quarterly`, `annual`).
@@ -3446,6 +3531,8 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   bulk_workbook_first_sheet_not_worksheet: 400,
   /** params: `limitMb` — the unpacked size limit. */
   bulk_workbook_too_large: 400,
+  /** An `.xls` over what its reader takes (`XLS_MAX_BYTES`, or its child ran out of memory): save it as `.xlsx`. params: `limitMb`. */
+  bulk_xls_too_large: 400,
   /** A complete read/export exceeds its work or output budget after authorization,
    * over the caller's accessible set only. Inaccessible filters equal empty sets.
    * No partial result. Body depends only on this code: fixed message, no params
@@ -3474,60 +3561,58 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   /** params: `geography` — a `GEOGRAPHY_CODES` entry the environment's factor
    *  library prices no set for (the DTO admits only those codes). */
   geography_without_factors: 422,
-  /** The change would leave a central reporter grant's holder without exactly
-   *  one main company outside the grant (inc26-central-reporter-onboarding, B2). */
-  central_reporter_needs_main_entity: 409,
-  /** A category at a company would be opened both to the company's own
-   *  standard users and to a central reporter (§4.2). params: `side`
-   *  (`SingleEntrySide`, a SENTENCE SELECTOR: the party that already holds
-   *  them); the body adds a typed `conflicts` list (`SingleEntryConflictDTO[]`)
-   *  filtered to companies the reader may read, empty for a raced refusal. */
-  single_entry_conflict: 409,
+  /** phase3 (design D3): a person with several memberships sent a request
+   *  that names none in `X-TonyAI-Membership`. Nothing was read or written. */
+  company_selection_required: 409,
   /** The other party already entered this category for this company and
    *  period (§4.2, §5.3). params: `side` (`SingleEntrySide`, a SENTENCE
    *  SELECTOR), `category`, `year`, `period` (the `PERIOD_VALUES` entry). */
   single_entry_period_conflict: 409,
-  /** inc28-fuel-bulk (design "Error codes"). A fuel upload names no source,
-   *  a card upload no usage, a tanker upload lacks a delivery's declaration
-   *  (params: `row`, the file row of the first such delivery — its `EVRAK
-   *  NO` is file text, never a param), or declares a delivery it does not store. */
-  fuel_file_source_required: 400,
-  fuel_file_usage_required: 400,
-  fuel_file_declarations_incomplete: 400,
-  fuel_file_declaration_unknown: 400,
-  /** The applied file's SHA-256 is not the previewed one (D3). */
-  fuel_file_changed: 409,
-  /** Strict header refusal (D4). params: `columns` — the source's own
-   *  expected headers, comma-joined, never a header the file wrote. */
-  fuel_file_columns_missing: 400,
-  fuel_file_columns_ambiguous: 400,
-  /** The source's named sheet (Shell: `items`) is not in the workbook. */
+  // inc28-fuel-bulk's provider upload codes (`fuel_file_*`, `fuel_account_*`)
+  // went with its routes (phase3 tasks 9.8, 10.5), but for this one:
+  /** A named sheet is not in the workbook (the xlsx and xls readers). */
   fuel_file_sheet_missing: 400,
-  /** params: `rows` (the populated rows) and `max` (C18). */
-  fuel_file_too_many_rows: 400,
-  /** params: `limitMb` (C18). */
-  fuel_file_too_large: 413,
   /** A single-record step on a record of a fuel batch (D9); void and the
    *  period lock are the exceptions. */
   record_in_batch: 409,
   /** Outside the reader's scope, or of another organisation (D14). */
   fuel_batch_not_found: 404,
-  fuel_account_not_found: 404,
-  fuel_file_not_found: 404,
   /** Declarations, files, withdrawal or submit on a batch that is not a draft
    *  or returned (C14). */
   fuel_batch_not_open: 409,
   // A batch written for one reporting company cannot be rewritten for another:
   // its author's main company moved since (TA025 fixes a record's entity).
   fuel_batch_reporting_changed: 409,
-  /** A mapping holding live assigned or excluded rows (C14). params: `rows`. */
-  fuel_account_in_use: 409,
-  /** Adding a source and code already stored. */
-  fuel_account_exists: 409,
-  /** A target the actor may not confirm (C5). */
-  fuel_account_target_forbidden: 403,
-  /** A target that is a sector group, or not of the organisation (C5). */
-  fuel_account_target_invalid: 422,
+  // phase3 D9 — the generic bulk upload (`/bulk-uploads`, `/bulk-mappings`).
+  /** The file is over the upload size (`BULK_FILE_MAX_SIZE_BYTES`), before
+   *  anything is read. params: `limitMb`. */
+  bulk_file_too_large: 400,
+  /** Reading the file took longer than `BULK_FILE_READ_TIMEOUT_MS`. params: `seconds`. */
+  bulk_read_too_slow: 400,
+  /** A chosen header row that is not among the first `max` filled rows. params: `row`, `max`. */
+  bulk_header_row_not_offered: 400,
+  /** A chosen sheet position the workbook has no worksheet at. params: `position` (1-based). */
+  bulk_sheet_not_found: 400,
+  /** A category that does not open bulk upload (only Mobile Combustion in this phase). params: `category`. */
+  bulk_category_closed: 400,
+  /** The same file (its SHA-256) was already sent for the organisation and category. */
+  bulk_file_uploaded_before: 409,
+  /** Not the caller's to read, or of another organisation. */
+  bulk_upload_not_found: 404,
+  /** A step that needs a draft, on an upload already sent or discarded. */
+  bulk_upload_not_draft: 409,
+  /** A step of an upload (a draft step, the send, forming its packages,
+   *  releasing its rows) under another membership of its uploader than the
+   *  one it was made under (security review 11.3, F2). */
+  bulk_upload_other_membership: 409,
+  /** A column chosen for a field that the file does not have, or one column for two fields. */
+  bulk_columns_invalid: 400,
+  /** A send while values are still to be answered. params: `count` — the distinct values asked. */
+  bulk_values_unanswered: 400,
+  bulk_mapping_not_found: 404,
+  /** A saved choice corrected to an answer its kind does not take, or to an
+   *  entity outside the organisation's register or the caller's authority. */
+  bulk_mapping_target_invalid: 422,
 } as const);
 export type DomainErrorCode = keyof typeof DOMAIN_ERROR_STATUS;
 
@@ -3579,6 +3664,7 @@ export const API_ERROR_PARAMS: Readonly<Partial<Record<ApiErrorCode, readonly st
     company_already_registered: Object.freeze(['name']),
     location_in_boundary: Object.freeze(['count']),
     location_has_records: Object.freeze(['count']),
+    location_has_uploaded_rows: Object.freeze(['count']),
     period_lock_value_invalid: Object.freeze(['granularity']),
     period_records_awaiting_review: Object.freeze(['pending']),
     period_records_rejected: Object.freeze(['rejected']),
@@ -3602,20 +3688,23 @@ export const API_ERROR_PARAMS: Readonly<Partial<Record<ApiErrorCode, readonly st
     evidence_detach_required: Object.freeze(['linked']),
     bulk_too_many_rows: Object.freeze(['rows', 'max']),
     bulk_workbook_too_large: Object.freeze(['limitMb']),
+    bulk_xls_too_large: Object.freeze(['limitMb']),
     /** `approver` (`RecordApprover`): a SENTENCE SELECTOR. */
     not_record_approver: Object.freeze(['approver']),
     category_not_granted: Object.freeze(['category']),
+    category_entered_by_central_reporter: Object.freeze(['category']),
+    membership_role_conflict: Object.freeze(['role']),
+    membership_exists: Object.freeze(['role']),
     geography_without_factors: Object.freeze(['geography']),
     /** `side` (`SingleEntrySide`): a SENTENCE SELECTOR. */
-    single_entry_conflict: Object.freeze(['side']),
     /** `side` (`SingleEntrySide`): a SENTENCE SELECTOR. */
     single_entry_period_conflict: Object.freeze(['side', 'category', 'year', 'period']),
-    fuel_file_declarations_incomplete: Object.freeze(['row']),
-    fuel_file_columns_missing: Object.freeze(['columns']),
-    fuel_file_columns_ambiguous: Object.freeze(['columns']),
-    fuel_file_too_many_rows: Object.freeze(['rows', 'max']),
-    fuel_file_too_large: Object.freeze(['limitMb']),
-    fuel_account_in_use: Object.freeze(['rows']),
+    bulk_file_too_large: Object.freeze(['limitMb']),
+    bulk_read_too_slow: Object.freeze(['seconds']),
+    bulk_header_row_not_offered: Object.freeze(['row', 'max']),
+    bulk_sheet_not_found: Object.freeze(['position']),
+    bulk_category_closed: Object.freeze(['category']),
+    bulk_values_unanswered: Object.freeze(['count']),
   });
 
 /** What a `variance_reason_required` refusal rests on: a flag on history
@@ -3645,7 +3734,6 @@ export const API_ERROR_SENTENCE_SELECTORS: Readonly<Partial<Record<ApiErrorCode,
   parameters_required: 'input',
   not_record_approver: 'approver',
   evidence_backs_locked_records: 'reach',
-  single_entry_conflict: 'side',
   single_entry_period_conflict: 'side',
 });
 
@@ -3665,10 +3753,6 @@ export interface ApiErrorBody {
   message: string | string[];
   error?: string;
   params?: ApiErrorParams;
-  /** `single_entry_conflict` only: each company in conflict with its
-   *  categories, limited to companies the reader may read; empty when the
-   *  database refused a raced write. */
-  conflicts?: SingleEntryConflictDTO[];
 }
 
 export function isApiErrorCode(value: unknown): value is ApiErrorCode {
@@ -5332,10 +5416,15 @@ export interface ActivityRecordDTO {
    * The reporting entity (INC-2.6 §4; inc26-central-reporter-onboarding D1):
    * the company of the user who entered the record. `subsidiaryId` is the
    * owning entity, where the emission counts. Equal to `subsidiaryId` except
-   * for a central reporter's record, where it is the reporter's main company.
+   * for a central reporter's record stored before phase3, where it is the
+   * reporter's main company then (design D7: new records name no other).
    * Always present; a record stored before the rule answers its own company.
    */
   reportedBySubsidiaryId: string;
+  /** Whether a central reporter entered the record (phase3 design D7):
+   *  `central_reporter`, `company_user` (a standard user of the company), or
+   *  null (a super_admin's, a masterkey's). Fixed when the record is stored. */
+  entryParty: RecordParty | null;
   /** The reporting company's name, resolved within the reader's organisation
    *  (not through the reader's company scope): a trace the owning company's
    *  approver reads. `null` only when the company row is gone. */
@@ -7410,6 +7499,11 @@ export const AUDIT_ENTITIES = [
   // (`update`) or removed (`delete`); `entityId` is the company, the diff names
   // the file before and after (name, type, size, sha256) — never the object key.
   'subsidiary_logo',
+  // phase3 D9, D10: a saved bulk upload choice corrected (`update`) or
+  // deleted (`delete`) on the saved mappings screen; `entityId` is the choice.
+  // Its key and answer before and after are in the diff — never a road plate
+  // (only unit numbers are saved). A bulk upload itself is an `import_batch`.
+  'bulk_mapping',
 ] as const;
 export type AuditEntity = (typeof AUDIT_ENTITIES)[number];
 
@@ -8471,3 +8565,11 @@ export * from './central-reporting';
 export * from './fuel';
 
 export * from './company-names';
+
+export * from './bulk-reading';
+
+export * from './bulk-fields';
+
+export * from './mobile-combustion-bulk';
+
+export * from './bulk-upload';

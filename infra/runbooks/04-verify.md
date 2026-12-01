@@ -88,7 +88,7 @@ secret-resolution/image-pull failures privately; do not publish raw logs.
 | Idempotence | Repeat foundation plan/apply and the bucket command below; stable resource identities/origins and same private settings. |
 | No demo credentials | `verify.sql` counts, no `@tonyai.local` Auth users; before onboarding, zero Auth/factor rows, and the owner reconciliation check prints no placeholder or fixture release line. Inspect ACA env names: no `ALLOW_INSECURE_LOCAL_AUTH`, no `SUPABASE_JWT_SECRET`, JWKS pinned. |
 | Auth confinement | Run the public-key `/auth/v1/settings` probe (signup/unused providers disabled) and separately verify the dashboard redirect list; in a private owner test, signup is refused. Never post passwords/tokens as evidence. |
-| Storage works privately | All three bucket probes pass; SQL confirms default-deny policies. Also test authenticated browser direct read/write denial with a controlled user when onboarding exists. |
+| Storage works privately | All four bucket probes pass; SQL confirms default-deny policies. Also test authenticated browser direct read/write denial with a controlled user when onboarding exists. |
 | No exposed service keys | Compare deployment secret references and RBAC scopes; in private DevTools confirm web requests use only public browser credentials. No service key in assets/build settings/GitHub. |
 | Web environment binding | Browser login contacts the exact staging Supabase host and API URL; record public hosts and image digest. |
 | Federation | Subject/audience/issuer plus protected environment settings now; successful and denied OIDC exchanges from LP2-02 workflow later. |

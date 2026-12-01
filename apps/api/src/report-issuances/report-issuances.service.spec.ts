@@ -435,6 +435,29 @@ describe('reads', () => {
     expect(prisma.$queryRaw).toHaveBeenCalled();
   });
 
+  it('lists the selected company\'s issuances only (phase3 D3), and still reads another company\'s issuance by id', async () => {
+    // The access set the read rule (`referenced_subsidiary_ids <@ access`) is given.
+    // A fragment (`Prisma.sql`) carries its own values: look inside it too.
+    const valuesOf = (v: unknown): unknown[] => (typeof v === 'object' && v !== null && 'strings' in v && 'values' in v ? (v as { values: unknown[] }).values : [v]);
+    const accessOf = (call: unknown[]) => call.slice(1).flatMap(valuesOf).find((v) => Array.isArray(v)) as string[] | undefined;
+    for (const who of [admin, auditor]) {
+      prisma.$queryRaw.mockReset();
+      prisma.$queryRaw.mockResolvedValue([]);
+      await service.list({ ...who, viewSubsidiaryId: 'sub-b' }, 2026);
+      expect(prisma.$queryRaw).toHaveBeenCalled();
+      for (const call of prisma.$queryRaw.mock.calls) expect(accessOf(call)).toEqual(['sub-b']);
+      // The root (no selection): the whole organisation.
+      prisma.$queryRaw.mockClear();
+      await service.list({ ...who, viewSubsidiaryId: null }, 2026);
+      for (const call of prisma.$queryRaw.mock.calls) expect(accessOf(call)).toEqual(['sub-a', 'sub-b']);
+    }
+    // A single read by id is not narrowed by the selection.
+    prisma.$queryRaw.mockReset();
+    prisma.$queryRaw.mockResolvedValue([issuanceRow()]);
+    await service.get({ ...admin, viewSubsidiaryId: 'sub-b' }, issuanceRow().id);
+    expect(accessOf(prisma.$queryRaw.mock.calls[0]!)).toEqual(['sub-a', 'sub-b']);
+  });
+
   it('answers an unreadable issuance as report_issuance_not_found', async () => {
     expect(errorCodeOf(await refusal(service.get(admin, 'id')))).toBe('report_issuance_not_found');
     expect(errorCodeOf(await refusal(service.pdfOf(admin, 'id')))).toBe('report_issuance_not_found');

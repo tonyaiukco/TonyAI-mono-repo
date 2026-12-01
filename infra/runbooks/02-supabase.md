@@ -46,9 +46,10 @@ Enter the token at the hidden prompt. The helper:
    the disable without reading the disabled password or making replacement URLs.
    This disables a vault copy, not the owner's database password. Runtime login
    setup and independent rotation are in runbook 05.
-6. Reconciles all three private buckets (`evidence`: 10 MiB, `import-sources`: 2 MiB,
-   `report-artifacts`: 20 MiB, PDF only), limits/MIME types
-   and readback. Disables signup/anonymous/phone/SAML/passkeys/unused providers,
+6. Reconciles all four private buckets (`evidence`: 10 MiB, `import-sources`: 32 MiB,
+   CSV, XLSX and XLS, `report-artifacts`: 20 MiB, PDF only, `company-logos`: 1 MiB,
+   PNG and JPEG), limits/MIME types and readback. An existing bucket is updated
+   in place, so a rerun applies a changed limit. Disables signup/anonymous/phone/SAML/passkeys/unused providers,
    keeps the email provider enabled for password sign-in, sets the LP4-01 password/
    link/email policy, and pins site URL and redirects to `WEB_ORIGIN`,
    `WEB_ORIGIN/login` and `WEB_ORIGIN/auth/confirm`.
@@ -103,8 +104,8 @@ python3 infra/scripts/cloud_ops.py probe-storage --vault "$VAULT_NAME" --project
 Use `versions.backend_secret_version` from the completed setup journal, or the
 backend version from the selected release after rotation; never select latest.
 
-Expected for all three buckets (CSV probes for evidence/import-sources, PDF for
-report-artifacts): upload, public denial, 60-second signed download byte
+Expected for all four buckets (CSV probes for evidence/import-sources, PDF for
+report-artifacts, PNG for company-logos): upload, public denial, 60-second signed download byte
 match, and a deletion acknowledgment for the exact probe prefix. This is an API
 acknowledgment, not an independent absence readback. In the Storage dashboard
 confirm no objects remain under `lp2-foundation-probe/` before recording cleanup

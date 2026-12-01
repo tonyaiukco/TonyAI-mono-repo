@@ -1,21 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError } from '@/lib/api';
 import { MESSAGES } from '@/messages';
 import { copyFor } from '@/lib/i18n/testing';
-import type { Category, UserAccessRowDTO, UserSummaryDTO } from '@/lib/types';
+import type { Category, InventoryBoundarySnapshot, UserAccessRowDTO, UserSummaryDTO } from '@/lib/types';
 import {
   accessPayload,
   accessSummary,
-  grantPayload,
-  grantPreview,
   grantRowsOf,
-  grantableCompanies,
   initialDraft,
-  initialGrantDraft,
   rowActions,
-  singleEntryLines,
-  usersErrorKey,
 } from './users-view';
+import {
+  assignedReporters,
+  assignmentBlock,
+  assignmentInvitation,
+  assignmentPayload,
+  assignmentWithdraws,
+  boundaryOffer,
+  choosePerson,
+  emptyDraft,
+  grantBoundaryVersion,
+  grantPeople,
+  offeredCategories,
+  offeredCompanies,
+  selectedCompanies,
+  toggleAssignmentCategory,
+  toggleAssignmentCompany,
+  userByEmail,
+  NO_OFFER,
+  type AssignmentDraft,
+} from './central-reporter-assignment-view';
 
 /**
  * The users screen's central reporter decisions (inc26-central-reporter-
@@ -24,7 +37,8 @@ import {
  * and a single-entry refusal worded from the screen's own lists.
  */
 
-const row = (subsidiaryId: string, kind: UserAccessRowDTO['kind'], categories: Category[] = []): UserAccessRowDTO => ({ subsidiaryId, categories, kind });
+const row = (subsidiaryId: string, kind: UserAccessRowDTO['kind'], categories: Category[] = [], role?: UserAccessRowDTO['role']): UserAccessRowDTO =>
+  ({ subsidiaryId, categories, kind, ...(role ? { role } : {}) });
 const member = (role: UserSummaryDTO['role'], access: UserAccessRowDTO[], id = 'u-target'): UserSummaryDTO => ({
   id, email: 'x@y.test', fullName: 'Rana Reporter', role, language: 'en', status: 'active', access,
   disabledAt: null, authSyncPending: false, invitation: null, createdAt: '2026-11-26T09:00:00.000Z',
@@ -65,92 +79,190 @@ describe('the access editor leaves the grant out of what it saves (task 5.2)', (
   });
 });
 
-describe('the central reporter action and dialog (task 5.3)', () => {
-  it("is offered to a masterkey on a standard user's row only", () => {
+
+// --- The assignment (phase3 task 6.3; spec `central-reporting`) ---------------------
+
+const company = (id: string, extra: Partial<{ nodeType: 'company' | 'sector_group'; control: 'controlled' | 'associate' }> = {}) =>
+  ({ id, nodeType: 'company' as const, control: 'controlled' as const, ...extra });
+const FIVE = ['c1', 'c2', 'c3', 'c4', 'c5'];
+const companies = [...FIVE.map((id) => company(id)), company('x', { control: 'associate' }), company('g', { nodeType: 'sector_group' })];
+
+/** A boundary snapshot whose company cells tick `ticks[company]`. */
+function boundary(ticks: Record<string, Category[]>): Pick<InventoryBoundarySnapshot, 'subsidiaryIds' | 'applicability' | 'sources'> {
+  return {
+    subsidiaryIds: Object.keys(ticks),
+    applicability: Object.entries(ticks).flatMap(([subsidiaryId, categories]) =>
+      categories.map((category) => ({ subsidiaryId, locationId: null, category, applicability: 'included' }))),
+    sources: [],
+  } as unknown as Pick<InventoryBoundarySnapshot, 'subsidiaryIds' | 'applicability' | 'sources'>;
+}
+
+// The spec's boundary: Mobile Combustion for five companies, Electricity for two of them, nothing else.
+const yearBoundary = boundary({
+  c1: ['Mobile Combustion', 'Electricity'], c2: ['Mobile Combustion', 'Electricity'], c3: ['Mobile Combustion'], c4: ['Mobile Combustion'], c5: ['Mobile Combustion'],
+});
+const offer = boundaryOffer(yearBoundary, companies);
+const newPerson = member('standard_user', [], 'u-new');
+
+describe('the boundary the assignment reads (open version, else the newest confirmed)', () => {
+  const v = (version: number, decision: 'confirmed' | 'unconfirmed', frozenAt: string | null) => ({ version, decision, frozenAt });
+  it('the open version wins over a newer-looking confirmed one', () => {
+    expect(grantBoundaryVersion([v(1, 'confirmed', 'x'), v(2, 'unconfirmed', null)])).toEqual(v(2, 'unconfirmed', null));
+  });
+  it('with no open version, the newest confirmed one; a frozen unconfirmed version is not open', () => {
+    expect(grantBoundaryVersion([v(1, 'confirmed', 'x'), v(3, 'unconfirmed', 'y'), v(2, 'confirmed', 'z')])).toEqual(v(2, 'confirmed', 'z'));
+  });
+  it('none for a year with no version', () => {
+    expect(grantBoundaryVersion([])).toBeNull();
+  });
+});
+
+describe('the categories and companies offered follow the inventory boundary', () => {
+  it('offers the ticked categories, in the product order, and for Mobile Combustion preselects the five companies', () => {
+    expect(offer.categories).toEqual(['Electricity', 'Mobile Combustion']);
+    const draft = toggleAssignmentCategory(choosePerson(emptyDraft('en'), newPerson, offer, companies), 'Mobile Combustion', true);
+    expect(offeredCompanies(draft, offer, companies)).toEqual(FIVE);
+    expect(selectedCompanies(draft, offer, companies)).toEqual(FIVE);
+  });
+
+  it('Electricity alone offers its two companies; both categories offer the union', () => {
+    const base = choosePerson(emptyDraft('en'), newPerson, offer, companies);
+    expect(offeredCompanies(toggleAssignmentCategory(base, 'Electricity', true), offer, companies)).toEqual(['c1', 'c2']);
+    const both = toggleAssignmentCategory(toggleAssignmentCategory(base, 'Electricity', true), 'Mobile Combustion', true);
+    expect(offeredCompanies(both, offer, companies)).toEqual(FIVE);
+  });
+
+  it('narrowing: two of five unticked, the grant names three', () => {
+    let draft = toggleAssignmentCategory(choosePerson(emptyDraft('en'), newPerson, offer, companies), 'Mobile Combustion', true);
+    draft = toggleAssignmentCompany(toggleAssignmentCompany(draft, 'c4', false), 'c5', false);
+    expect(assignmentPayload(draft, offer, companies)).toEqual({ role: 'standard_user', subsidiaryIds: ['c1', 'c2', 'c3'], categories: ['Mobile Combustion'] });
+    // Ticked again: back in.
+    expect(selectedCompanies(toggleAssignmentCompany(draft, 'c4', true), offer, companies)).toEqual(['c1', 'c2', 'c3', 'c4']);
+  });
+
+  it('an associate or a sector group is never offered, whatever the boundary says', () => {
+    const odd = boundaryOffer(boundary({ x: ['Fuel'], g: ['Fuel'], c1: ['Fuel'] }), companies);
+    expect(odd.companiesFor.get('Fuel')).toEqual(['c1']);
+  });
+
+  it('no boundary, or one that ticks nothing: no category offered, and the save waits', () => {
+    expect(boundaryOffer(null, companies)).toBe(NO_OFFER);
+    const empty = boundaryOffer(boundary({ c1: [] }), companies);
+    expect(empty.categories).toEqual([]);
+    const draft = choosePerson(emptyDraft('en'), newPerson, empty, companies);
+    expect(offeredCategories(draft, empty)).toEqual([]);
+    expect(assignmentBlock(draft, empty, companies)).toBe('categories');
+  });
+});
+
+describe('the four fields and what the save sends', () => {
+  it('a super_admin as the role: the grant names it', () => {
+    const draft: AssignmentDraft = { ...toggleAssignmentCategory(choosePerson(emptyDraft('en'), newPerson, offer, companies), 'Electricity', true), role: 'super_admin' };
+    expect(assignmentPayload(draft, offer, companies)).toEqual({ role: 'super_admin', subsidiaryIds: ['c1', 'c2'], categories: ['Electricity'] });
+  });
+
+  it('waits for a person, a name for an invitation, a category and a company', () => {
+    const none = emptyDraft('en');
+    expect(assignmentBlock(none, offer, companies)).toBe('person');
+    expect(assignmentBlock({ ...none, mode: 'invite', email: 'not-an-address' }, offer, companies)).toBe('person');
+    expect(assignmentBlock({ ...none, mode: 'invite', email: 'new@x.test' }, offer, companies)).toBe('name');
+    const chosen = choosePerson(none, newPerson, offer, companies);
+    expect(assignmentBlock(chosen, offer, companies)).toBe('categories');
+    const allOut = FIVE.reduce((d, id) => toggleAssignmentCompany(d, id, false), toggleAssignmentCategory(chosen, 'Mobile Combustion', true));
+    expect(assignmentBlock(allOut, offer, companies)).toBe('companies');
+    expect(assignmentBlock(toggleAssignmentCategory(chosen, 'Mobile Combustion', true), offer, companies)).toBeNull();
+  });
+
+  it('a person invited on the screen: the invitation names the grant role and no company; the grant follows', () => {
+    const draft: AssignmentDraft = { ...emptyDraft('tr'), mode: 'invite', email: '  new@x.test ', fullName: ' New Person ', role: 'standard_user', categories: ['Mobile Combustion'] };
+    expect(assignmentBlock(draft, offer, companies)).toBeNull();
+    expect(assignmentInvitation(draft)).toEqual({ email: 'new@x.test', fullName: 'New Person', role: 'standard_user', language: 'tr' });
+    expect(assignmentPayload(draft, offer, companies).subsidiaryIds).toEqual(FIVE);
+  });
+
+  it('an address the screen already lists is that person, whatever its case', () => {
+    const listed = member('standard_user', [], 'u-listed');
+    expect(userByEmail([listed], ' X@Y.TEST ')).toBe(listed);
+    expect(userByEmail([listed], 'other@y.test')).toBeNull();
+    expect(userByEmail([listed], '')).toBeNull();
+  });
+});
+
+describe('a standing grant', () => {
+  const standing = member('super_admin', [row('t', 'assigned', []), row('c1', 'central_reporter', ['Mobile Combustion'], 'super_admin'), row('c3', 'central_reporter', ['Mobile Combustion'], 'super_admin')]);
+
+  it('opens as it is: its role, categories and companies; the boundary adds the others unticked', () => {
+    const draft = choosePerson(emptyDraft('en'), standing, offer, companies);
+    expect(draft.role).toBe('super_admin');
+    expect(draft.categories).toEqual(['Mobile Combustion']);
+    expect(selectedCompanies(draft, offer, companies)).toEqual(['c1', 'c3']);
+    expect(offeredCompanies(draft, offer, companies)).toEqual(FIVE);
+  });
+
+  it('keeps a company and a category the boundary no longer ticks', () => {
+    const narrowed = boundaryOffer(boundary({ c1: ['Electricity'] }), companies);
+    const draft = choosePerson(emptyDraft('en'), standing, narrowed, companies);
+    expect(offeredCategories(draft, narrowed)).toEqual(['Electricity', 'Mobile Combustion']);
+    expect(selectedCompanies(draft, narrowed, companies)).toEqual(['c1', 'c3']);
+  });
+
+  it('saved with no company withdraws it, with no category sent', () => {
+    let draft = choosePerson(emptyDraft('en'), standing, offer, companies);
+    draft = toggleAssignmentCompany(toggleAssignmentCompany(draft, 'c1', false), 'c3', false);
+    expect(assignmentWithdraws(draft, offer, companies)).toBe(true);
+    expect(assignmentBlock(draft, offer, companies)).toBeNull();
+    expect(assignmentPayload(draft, offer, companies)).toEqual({ role: 'super_admin', subsidiaryIds: [], categories: [] });
+  });
+
+  it('a person with no grant never "withdraws" anything', () => {
+    expect(assignmentWithdraws(choosePerson(emptyDraft('en'), newPerson, offer, companies), offer, companies)).toBe(false);
+  });
+});
+
+describe('who is offered the assignment and who may take it', () => {
+  it('only a masterkey is offered it, on any row but a masterkey\'s or an auditor\'s', () => {
     expect(rowActions(masterkey, reporter).centralReporter).toBe(true);
-    expect(rowActions(masterkey, member('super_admin', [row('a', 'assigned')])).centralReporter).toBe(false);
+    expect(rowActions(masterkey, member('super_admin', [row('a', 'assigned')])).centralReporter).toBe(true);
+    expect(rowActions(masterkey, member('standard_user', [])).centralReporter).toBe(true);
     expect(rowActions(masterkey, member('auditor', [])).centralReporter).toBe(false);
+    expect(rowActions(masterkey, member('masterkey', [], 'u-other')).centralReporter).toBe(false);
     expect(rowActions(superAdminOfA, reporter).centralReporter).toBe(false);
     expect(rowActions(masterkey, member('standard_user', [], 'u-mk')).centralReporter).toBe(false);
   });
 
-  it('offers only companies that hold records', () => {
-    const offered = grantableCompanies([
-      { id: 'a', nodeType: 'company' as const, control: 'controlled' as const },
-      { id: 'x', nodeType: 'company' as const, control: 'associate' as const },
-      { id: 'g', nodeType: 'sector_group' as const, control: 'controlled' as const },
+  it('the person field lists anyone but a masterkey, an auditor or a disabled account, by name', () => {
+    const people = [
+      member('standard_user', [], 'z'), { ...member('super_admin', [], 'b'), fullName: 'Ahmet Admin' },
+      member('masterkey', [], 'mk'), member('auditor', [], 'au'), { ...member('standard_user', [], 'off'), status: 'disabled' as const },
+    ];
+    expect(grantPeople(people, 'en').map((u) => u.id)).toEqual(['b', 'z']);
+  });
+
+  it('lists the reporters already assigned with the role, categories and companies of the grant', () => {
+    const plain = member('standard_user', [row('t', 'assigned', ['Water'])], 'plain');
+    const withRole = { ...member('standard_user', [row('a', 'central_reporter', ['Mobile Combustion'], 'super_admin')], 'sa'), fullName: 'Ada' };
+    expect(assignedReporters([plain, reporter, withRole], 'en')).toEqual([
+      { user: withRole, role: 'super_admin', categories: ['Mobile Combustion'], subsidiaryIds: ['a'] },
+      { user: reporter, role: 'standard_user', categories: ['Mobile Combustion'], subsidiaryIds: ['a', 'b'] },
     ]);
-    expect(offered.map((s) => s.id)).toEqual(['a']);
-  });
-
-  it('starts from the standing grant', () => {
-    expect(initialGrantDraft(reporter)).toEqual({ subsidiaryIds: ['a', 'b'], categories: ['Mobile Combustion'] });
-  });
-
-  it("a carried-over account whose companies hold different categories: the main company named, each company's categories now and after", () => {
-    const carried = member('standard_user', [row('a', 'assigned', ['Electricity']), row('b', 'assigned', ['Electricity']), row('c', 'assigned', ['Mobile Combustion'])]);
-    const preview = grantPreview(carried, { subsidiaryIds: ['b', 'c'], categories: ['Mobile Combustion'] });
-    expect(preview.mainCompanyId).toBe('a');
-    expect(preview.changes).toEqual([
-      { subsidiaryId: 'a', before: { kind: 'assigned', categories: ['Electricity'] }, after: { kind: 'assigned', categories: ['Electricity'] } },
-      { subsidiaryId: 'b', before: { kind: 'assigned', categories: ['Electricity'] }, after: { kind: 'central_reporter', categories: ['Mobile Combustion'] } },
-      { subsidiaryId: 'c', before: { kind: 'assigned', categories: ['Mobile Combustion'] }, after: { kind: 'central_reporter', categories: ['Mobile Combustion'] } },
-    ]);
-  });
-
-  it('a narrowed grant shows the withdrawn company; a grant naming every held company leaves no main company', () => {
-    const narrowed = grantPreview(reporter, { subsidiaryIds: ['a'], categories: ['Mobile Combustion'] });
-    expect(narrowed.changes.find((c) => c.subsidiaryId === 'b')).toEqual({
-      subsidiaryId: 'b', before: { kind: 'central_reporter', categories: ['Mobile Combustion'] }, after: null,
-    });
-    expect(grantPreview(reporter, { subsidiaryIds: ['t', 'a'], categories: ['Mobile Combustion'] }).mainCompanyId).toBeNull();
-  });
-
-  it('a save with no company withdraws the grant and sends no category', () => {
-    expect(grantPayload({ subsidiaryIds: [], categories: ['Water'] })).toEqual({ subsidiaryIds: [], categories: [] });
-    expect(grantPayload({ subsidiaryIds: ['a', 'a'], categories: ['Water', 'Electricity'] })).toEqual({ subsidiaryIds: ['a'], categories: ['Electricity', 'Water'] });
   });
 });
 
-describe('the refusals in the reader\'s words (tasks 5.1, 5.3)', () => {
-  const conflict = (side: 'company_users' | 'central_reporter', conflicts: { subsidiaryId: string; categories: Category[] }[]) =>
-    new ApiError('refused', 409, 'single_entry_conflict', { side }, undefined, conflicts);
-  const lines = (error: unknown, locale: 'en' | 'tr') =>
-    singleEntryLines(error, names, (c) => MESSAGES[locale].categories[c], copyFor('users', locale));
-
-  it('one conflict, in English and Turkish', () => {
-    const error = conflict('company_users', [{ subsidiaryId: 'a', categories: ['Mobile Combustion'] }]);
-    expect(lines(error, 'en')).toEqual(["Alpha: the company's own users already hold Mobile Combustion. Nothing was changed."]);
-    expect(lines(error, 'tr')).toEqual([`Alpha: şirketin kendi kullanıcıları ${MESSAGES.tr.categories['Mobile Combustion']} kategorilerini zaten tutuyor. Hiçbir şey değiştirilmedi.`]);
+describe('the assignment copy', () => {
+  it('names no fuel-card account and no "no user can take the grant" notice, in either language', () => {
+    for (const locale of ['en', 'tr'] as const) {
+      const dialog = JSON.stringify(MESSAGES[locale].users.grantDialog);
+      expect(dialog).not.toMatch(/fuel|yakıt/i);
+      expect(MESSAGES[locale].users.grantDialog).not.toHaveProperty('noUser');
+      expect(MESSAGES[locale].onboarding.centralReporter).not.toHaveProperty('noUser');
+      expect(MESSAGES[locale].onboarding.centralReporter).not.toHaveProperty('accountsTitle');
+    }
   });
 
-  it('several conflicts, one sentence each, the categories listed in the product\'s order', () => {
-    const error = conflict('company_users', [
-      { subsidiaryId: 'a', categories: ['Mobile Combustion'] },
-      { subsidiaryId: 'b', categories: ['Mobile Combustion', 'Electricity'] },
-    ]);
-    expect(lines(error, 'en')).toEqual([
-      "Alpha: the company's own users already hold Mobile Combustion. Nothing was changed.",
-      "Beta: the company's own users already hold Electricity and Mobile Combustion. Nothing was changed.",
-    ]);
-  });
-
-  it("a central reporter's side, and the general sentence for a raced refusal's empty list", () => {
-    expect(lines(conflict('central_reporter', [{ subsidiaryId: 'a', categories: ['Fuel'] }]), 'en'))
-      .toEqual(['Alpha: a central reporter already holds Fuel. Nothing was changed.']);
-    expect(lines(conflict('central_reporter', []), 'en')).toEqual([MESSAGES.en.users.errors.singleEntry.centralReporterGeneral]);
-    expect(lines(conflict('company_users', []), 'tr')).toEqual([MESSAGES.tr.users.errors.singleEntry.companyUsersGeneral]);
-  });
-
-  it('answers null for anything else, and words the main-company refusal itself', () => {
-    expect(lines(new ApiError('x', 409, 'standard_user_single_company'), 'en')).toBeNull();
-    expect(usersErrorKey(new ApiError('x', 409, 'central_reporter_needs_main_entity'))).toBe('errors.centralReporterNeedsMainEntity');
-  });
-});
-
-describe('the grant preview names no main company when several stay assigned (qa-auditor U4)', () => {
-  it('a carried-over account with three companies and a grant naming one', () => {
-    const carried = member('standard_user', [row('a', 'assigned', ['Fuel']), row('b', 'assigned', ['Fuel']), row('c', 'assigned', ['Fuel'])]);
-    expect(grantPreview(carried, { subsidiaryIds: ['c'], categories: ['Fuel'] }).mainCompanyId).toBeNull();
+  it('says the boundary must be declared first, naming the year', () => {
+    expect(copyFor('users', 'en').t('grantDialog.noBoundary', { year: '2026' })).toBe(
+      'No category is ticked in the 2026 inventory boundary yet. Declare the inventory boundary first, then assign a central reporter.',
+    );
+    expect(copyFor('users', 'tr').t('grantDialog.noBoundary', { year: '2026' })).toContain('2026');
   });
 });

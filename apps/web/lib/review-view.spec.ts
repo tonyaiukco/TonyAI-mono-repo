@@ -1,6 +1,6 @@
 import { MESSAGES } from '@/messages';
 import { describe, it, expect, vi } from 'vitest';
-import { reviewBatchFilters, reviewCalorificBasis, reviewRecordFilters, reviewReferences, reviewReportingEntity, reviewSelfGeneration, daysSince, waitingLabel as waitingLabelWith } from './review-view';
+import { offersMasterkeyQueue, reviewBatchFilters, reviewCalorificBasis, reviewEntryParty, reviewRecordFilters, reviewReferences, reviewSelfGeneration, shownReviewQueue, daysSince, waitingLabel as waitingLabelWith } from './review-view';
 import { copyFor } from '@/lib/i18n/testing';
 
 const waitingLabel = (iso: string | null, now?: number) => waitingLabelWith(iso, copyFor('review'), now);
@@ -246,15 +246,67 @@ describe('the review sheet\'s self-generation block (self-gen-form, design 7)', 
   });
 });
 
-describe('reviewReportingEntity (inc26-central-reporter-onboarding, task 5.5)', () => {
-  it("names the reporting company of a central reporter's record", () => {
-    expect(reviewReportingEntity({ subsidiaryId: 'a', reportedBySubsidiaryId: 't', reportedBySubsidiaryName: 'Supply Co' })).toBe('Supply Co');
-    expect(reviewReportingEntity({ subsidiaryId: 'a', reportedBySubsidiaryId: 't', reportedBySubsidiaryName: null })).toBe('—');
+describe('the review sheet says who entered the record (phase3 task 6.5, design D7)', () => {
+  const record = { subsidiaryId: 'a', reportedBySubsidiaryId: 'a', reportedBySubsidiaryName: 'Alpha' };
+
+  it('a central reporter\'s record: the line, and no other reporting company', () => {
+    expect(reviewEntryParty({ ...record, entryParty: 'central_reporter' })).toEqual({ centralReporter: true, reportedBy: null });
   });
 
-  it("shows no line for a record of the company's own user, nor for an older answer without the field", () => {
-    expect(reviewReportingEntity({ subsidiaryId: 'a', reportedBySubsidiaryId: 'a', reportedBySubsidiaryName: 'Alpha' })).toBeNull();
-    expect(reviewReportingEntity({ subsidiaryId: 'a', reportedBySubsidiaryId: undefined as never, reportedBySubsidiaryName: null })).toBeNull();
+  it("a company user's record, a super_admin's and a masterkey's: no line", () => {
+    expect(reviewEntryParty({ ...record, entryParty: 'company_user' })).toEqual({ centralReporter: false, reportedBy: null });
+    expect(reviewEntryParty({ ...record, entryParty: null })).toEqual({ centralReporter: false, reportedBy: null });
+  });
+
+  it('an older record naming another reporting company keeps naming it ("—" when its name is gone)', () => {
+    expect(reviewEntryParty({ subsidiaryId: 'a', reportedBySubsidiaryId: 't', reportedBySubsidiaryName: 'Supply Co', entryParty: null }))
+      .toEqual({ centralReporter: false, reportedBy: 'Supply Co' });
+    expect(reviewEntryParty({ subsidiaryId: 'a', reportedBySubsidiaryId: 't', reportedBySubsidiaryName: null, entryParty: 'central_reporter' }))
+      .toEqual({ centralReporter: true, reportedBy: '—' });
+    // An older answer without the field names nothing.
+    expect(reviewEntryParty({ subsidiaryId: 'a', reportedBySubsidiaryId: undefined as never, reportedBySubsidiaryName: null, entryParty: null }).reportedBy).toBeNull();
+  });
+
+  it('the line in Turkish and English', () => {
+    expect(copyFor('review', 'en').t('sheet.centralReporter')).toBe('A central reporter entered this record');
+    expect(copyFor('review', 'tr').t('sheet.centralReporter')).toBe('Bu kaydı merkezi raportör girdi');
+  });
+});
+
+describe('the masterkey queue beside the company queue (phase3 task 5.4, design D6)', () => {
+  const masterkey = { id: 'mk', role: 'masterkey' };
+
+  it('is offered to a masterkey alone', () => {
+    expect(offersMasterkeyQueue(masterkey)).toBe(true);
+    for (const role of ['super_admin', 'standard_user', 'auditor']) expect(offersMasterkeyQueue({ id: 'x', role })).toBe(false);
+    expect(offersMasterkeyQueue(null)).toBe(false);
+  });
+
+  it('a masterkey sees the queue chosen; anyone else the company queue, whatever was chosen', () => {
+    expect(shownReviewQueue(masterkey, 'masterkey')).toBe('masterkey');
+    expect(shownReviewQueue(masterkey, 'company')).toBe('company');
+    expect(shownReviewQueue({ id: 'sa', role: 'super_admin' }, 'masterkey')).toBe('company');
+  });
+
+  it("records: queue=masterkey awaiting the caller's decision, never narrowed to a company or widened by show-all", () => {
+    expect(reviewRecordFilters({ statuses: ['submitted', 'under_review'], subsidiaryId: 's1', showAll: true, queue: 'masterkey' }))
+      .toEqual({ status: ['submitted', 'under_review'], queue: 'masterkey', awaitingMyDecision: true, inBatch: false });
+  });
+
+  it('packages: queue=masterkey awaiting the caller\'s decision', () => {
+    expect(reviewBatchFilters({ subsidiaryId: 's1', showAll: true, queue: 'masterkey' })).toEqual([{ queue: 'masterkey', awaitingMyDecision: true }]);
+  });
+
+  it('the company queue is unchanged: no queue parameter sent', () => {
+    expect(reviewRecordFilters({ statuses: ['submitted'], subsidiaryId: 's1', showAll: false, queue: 'company' }))
+      .toEqual({ status: ['submitted'], subsidiaryId: 's1', awaitingMyDecision: true, inBatch: false });
+    expect(reviewBatchFilters({ subsidiaryId: null, showAll: false, queue: 'company' })).toEqual([{ awaitingMyDecision: true }]);
+  });
+
+  it('names the two queues in Turkish and English', () => {
+    expect(copyFor('review', 'tr').t('queue.masterkey')).toBe('Masterkey kuyruğu');
+    expect(copyFor('review', 'en').t('queue.masterkey')).toBe('Masterkey queue');
+    expect(copyFor('review', 'en').t('queue.company')).toBe('Company queue');
   });
 });
 
