@@ -407,7 +407,7 @@ class MigrationTests(unittest.TestCase):
     def test_migrates_then_checks_owner_privileges_with_the_exact_version(self):
         (applied, checked), seen = self.run_migrate()
         self.assertEqual(applied['applied_count'], 1)
-        self.assertEqual(seen['operations'], ['migrate', 'owner-check'])
+        self.assertEqual(seen['operations'], ['bucket-preflight', 'migrate', 'owner-check'])
         self.assertEqual(checked.get('platform_default_findings'), 3)
         self.assertEqual(seen['secret'], ('tonyaiqt-kv', 'direct-url', 'e' * 32))
         self.assertEqual(seen['pulled'], 'img@sha256:x')

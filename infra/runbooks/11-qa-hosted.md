@@ -193,7 +193,11 @@ extension. Measured on 2026-11-03, CI on `main` takes 3–7 minutes.
    still `main`'s head and logs in to Azure again for fresh tokens.
 5. **migrate:** the same pinned schema-engine transport as `hosted_migrate.py`
    (checksum-bound engine, read-only container, strict TLS). It reads **only**
-   `direct-url`, at the exact version in `QA_DIRECT_URL_SECRET_VERSION`, then runs
+   `direct-url`, at the exact version in `QA_DIRECT_URL_SECRET_VERSION`, and first checks that every bucket required by
+   the candidate API exists and is private. A failed Storage preflight stops
+   before migrations and API drain. Verify the target and reconcile its buckets
+   using [runbook 04 §4.3](04-verify.md#43-acceptance-matrix-and-remaining-live-proof)
+   with owner approval. After the Storage check it applies pending migrations and runs
    runbook 03's read-only `owner-check`. Any privilege problem, PUBLIC exposure or
    factor-library notice stops the deploy before rollout. The log reports
    platform-default findings for owner review. With no migration pending, zero are

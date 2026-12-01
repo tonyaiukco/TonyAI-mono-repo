@@ -27,3 +27,20 @@ export const runRoleCheck = async (url, operation) => {
   try { return await checkRoles(client, checkAll, operation); }
   finally { await client.$disconnect(); }
 };
+
+/** Compare the candidate API's readiness contract with hosted Storage metadata. */
+export const checkPrivateBuckets = async (client, required) => {
+  if (!Array.isArray(required) || !required.length) throw new Error('Missing bucket contract.');
+  const rows = await client.$queryRaw`SELECT id FROM storage.buckets WHERE public IS FALSE`;
+  const privateIds = new Set(rows.map(({ id }) => id));
+  if (!required.every((id) => privateIds.has(id))) throw new Error('Required private bucket unavailable.');
+  return { status: 'PRIVATE_BUCKETS_VERIFIED' };
+};
+
+export const runBucketPreflight = async (url) => {
+  const { PrismaClient } = await import('/app/packages/db/generated/client/index.js');
+  const { default: { BUCKETS } } = await import('/app/apps/api/dist/storage/buckets.js');
+  const client = new PrismaClient({ datasourceUrl: url, log: [] });
+  try { return await checkPrivateBuckets(client, BUCKETS); }
+  finally { await client.$disconnect(); }
+};

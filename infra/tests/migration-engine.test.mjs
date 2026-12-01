@@ -102,3 +102,14 @@ test('privilege checker pins identity and uses read-only transaction, preserving
     await assert.rejects(checkRoles(client, async () => report, 'owner-check'));
   }
 });
+
+test('QA storage preflight requires every candidate bucket to be private', async () => {
+  const { checkPrivateBuckets } = await import('../scripts/migration-role-check.mjs');
+  const client = { $queryRaw: async ([sql]) => {
+    assert.equal(sql, 'SELECT id FROM storage.buckets WHERE public IS FALSE');
+    return [{ id: 'evidence' }];
+  } };
+  assert.deepEqual(await checkPrivateBuckets(client, ['evidence']), { status: 'PRIVATE_BUCKETS_VERIFIED' });
+  await assert.rejects(checkPrivateBuckets(client, ['evidence', 'company-logos']));
+  await assert.rejects(checkPrivateBuckets(client, []));
+});
