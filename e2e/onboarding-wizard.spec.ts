@@ -16,10 +16,12 @@ import {
   bearer,
   chooseMembership,
   cleanupE2ERegistrations,
+  cleanupFuelFactorFixture,
   getAccessToken,
   login,
   registeredAccount,
   registrationInvitePath,
+  seedFuelFactorFixture,
 } from './helpers';
 
 /**
@@ -43,7 +45,13 @@ const password = `wizard-${run}-pass`;
 const INVITED = `${E2E_INVITED_PREFIX}wizard-${run}@tonyai.local`;
 
 test.describe.configure({ mode: 'serial' });
-test.beforeAll(async ({ request }) => cleanupE2ERegistrations(request));
+test.beforeAll(async ({ request }) => {
+  await cleanupE2ERegistrations(request);
+  // The clean CI seed covers three TR inventory categories. The wizard's
+  // ten-by-four boundary scenario also needs Mobile Combustion.
+  await seedFuelFactorFixture();
+});
+test.afterAll(cleanupFuelFactorFixture);
 test.afterAll(async ({ request }) => cleanupE2ERegistrations(request));
 
 const step = (page: Page) => page.getByTestId('onboarding-step-title');
@@ -319,9 +327,10 @@ test('ten companies by four categories: the boundary step saves them with no war
   // save; then one summary line and nothing else.
   await expect(step(page)).toHaveText(enOnboarding.steps.boundaries);
   await expect(page.getByTestId('boundary-table-row')).toHaveCount(10);
-  const columns = page.locator('[data-testid^="boundary-all-column-"]');
-  expect(await columns.count()).toBeGreaterThanOrEqual(4);
-  for (let i = 0; i < 4; i += 1) await columns.nth(i).click();
+  const columns = ['Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion'].map(
+    (category) => page.getByTestId(`boundary-all-column-${category}`),
+  );
+  for (const column of columns) await column.click();
   // The third row's write fails once: nothing ticked is lost, and going on again
   // writes every row into the version the first try opened (review P2).
   let failed = 0;
@@ -346,7 +355,7 @@ test('ten companies by four categories: the boundary step saves them with no war
   expect(failed).toBe(3);
   await expect(page.getByTestId('boundary-table-summary')).toHaveCount(0);
   await expect(step(page)).toHaveText(enOnboarding.steps.boundaries);
-  for (let i = 0; i < 4; i += 1) await expect(columns.nth(i)).toBeChecked();
+  for (const column of columns) await expect(column).toBeChecked();
   // The first row was written before the failure; clearing one of its ticks now
   // must reach the server on the retry, not be measured against the old version (review P1).
   await expect(firstCell).toBeEnabled();
