@@ -1269,7 +1269,17 @@ const BULK_PROBE = {
   mapEntity: '99999999-0b17-4000-8000-0000000000e2',
   mapColumns: '99999999-0b17-4000-8000-0000000000e3',
   mapForeign: '99999999-0b17-4000-8000-0000000000e4',
+  // Group B item 19: entry@'s central reporter grant is Logistics only, so an
+  // answer naming Energy (mapEntity) or a location of Energy is hidden from it;
+  // one naming Logistics, a Logistics location, or out of scope is read.
+  mapLocationEnergy: '99999999-0b17-4000-8000-0000000000e5',
+  mapEntityLogistics: '99999999-0b17-4000-8000-0000000000e6',
+  mapLocationLogistics: '99999999-0b17-4000-8000-0000000000e7',
+  mapOutOfScope: '99999999-0b17-4000-8000-0000000000e8',
 };
+// Seed locations (packages/db/prisma/seed.ts): Istanbul HQ of Energy, Izmir Freight Hub of Logistics.
+const ENERGY_LOCATION = '33333333-3333-3333-3333-333333330001';
+const LOGISTICS_LOCATION = '33333333-3333-3333-3333-333333330006';
 const BULK_PROBE_CATEGORY = 'Mobile Combustion';
 
 async function cleanupBulkProbe() {
@@ -1322,6 +1332,10 @@ async function seedBulkProbe(entryId) {
       map(P.mapEntity, org, 'entity', { foldedKey: 'rls probe energy', subsidiaryId: ENERGY }),
       map(P.mapColumns, org, 'column_set', { foldedKey: 'b'.repeat(64), value: { entity: 0, quantity: 1 } }),
       map(P.mapForeign, FOREIGN_ORG, 'value', { fieldKey: 'fuel', foldedKey: 'rls probe motorin', value: 'diesel' }),
+      map(P.mapLocationEnergy, org, 'entity', { foldedKey: 'rls probe energy depot', subsidiaryId: ENERGY, locationId: ENERGY_LOCATION }),
+      map(P.mapEntityLogistics, org, 'entity', { foldedKey: 'rls probe logistics', subsidiaryId: LOGISTICS }),
+      map(P.mapLocationLogistics, org, 'entity', { foldedKey: 'rls probe logistics hub', subsidiaryId: LOGISTICS, locationId: LOGISTICS_LOCATION }),
+      map(P.mapOutOfScope, org, 'entity', { foldedKey: 'rls probe out of scope', value: 'out_of_scope' }),
     ],
   });
 }
@@ -1363,7 +1377,9 @@ async function probeBulkTables(entryToken) {
       return Array.isArray(body) ? body.map((r) => r.id).sort() : body;
     };
     const ORG_ROWS = planted('row').filter((id) => id !== P.rowForeign && id !== P.rowForeignNoEntity);
-    const ORG_MAPS = [P.mapValue, P.mapEntity, P.mapColumns];
+    const ORG_MAPS = planted('map').filter((id) => id !== P.mapForeign);
+    // entry@'s grant is Logistics only: no answer naming Energy or an Energy location (group B item 19).
+    const GRANT_MAPS = ORG_MAPS.filter((id) => id !== P.mapEntity && id !== P.mapLocationEnergy);
     const expected = {
       anon: { row: [], map: [] },
       // Organisation-wide, never the foreign organisation's (its row with no
@@ -1376,8 +1392,8 @@ async function probeBulkTables(entryToken) {
       // Energy (Mobile Combustion unticked): its own upload's row only;
       // Logistics by its grant's categories; its own row with no entity; never
       // Trading, even its own upload's row there; the saved choices through its
-      // central reporter grant.
-      standard_user: { row: [P.rowEnergyEntry, P.rowLogisticsAdmin, P.rowNoEntityEntry], map: ORG_MAPS },
+      // central reporter grant, less the answers naming a company outside it.
+      standard_user: { row: [P.rowEnergyEntry, P.rowLogisticsAdmin, P.rowNoEntityEntry], map: GRANT_MAPS },
     };
     const tokens = {
       anon: null,
@@ -1396,6 +1412,13 @@ async function probeBulkTables(entryToken) {
         );
       }
     }
+    const entryMaps = await seen(entryToken, 'map');
+    check(
+      'bulk_mappings: a central reporter reads no saved answer naming a company outside its grant or one of its locations, and reads those inside it (group B item 19)',
+      !entryMaps.includes(P.mapEntity) && !entryMaps.includes(P.mapLocationEnergy)
+        && [P.mapEntityLogistics, P.mapLocationLogistics, P.mapOutOfScope].every((id) => entryMaps.includes(id)),
+      `seen=${JSON.stringify(entryMaps)}`,
+    );
     // The central reporter grant without the category: Logistics' row and
     // the saved choices close; its own uploads stay.
     await setEntryLogisticsCategories(entryId, NARROWED);

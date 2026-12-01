@@ -15,6 +15,7 @@ import {
   choicesRequest,
   emptyHeldEvidence,
   managedBulkCategories,
+  savesRowHidingAnswers,
   needsFileEntity,
   packageKey,
   sendBulkUpload,
@@ -267,6 +268,7 @@ export function BulkUploadBox({
                 fileEntity={state.fileValues.entity?.entityKey ?? null}
                 needsFileEntityChoice={(state.columns?.entity ?? null) === null}
                 busy={busy}
+                savesRowHidingAnswers={savesRowHidingAnswers(user, category)}
                 onEntity={(key, answer) => dispatch({ type: "answerEntity", key, answer })}
                 onFuel={(key, answer) => dispatch({ type: "answerFuel", key, answer })}
                 onUsage={(key, usage) => dispatch({ type: "answerUsage", key, usage })}

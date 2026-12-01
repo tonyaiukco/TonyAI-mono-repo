@@ -75,7 +75,17 @@ the ledger too); intensity (`reportingIntensity`, each metric disclosing how man
 selected subsidiaries contribute and how many committed records have no usable
 figure); and Reports (preview through `reportingSummary` and `reportingMeta`; an
 export sends exactly the context the preview on screen was computed for and stays
-disabled until that preview has loaded). Trends is the one explicit all-year
+disabled until that preview has loaded, and while the selection is unavailable: a
+link naming a company outside the selected one or outside the reader's access is
+shown by the filter as *Unavailable subsidiary*, the preview's header reads the
+same, never the company's name, and the export buttons give the reason; one helper,
+`reportingSelectionAvailable`, answers for the filter, the header and the export.
+The header names every selection, *All accessible subsidiaries* included. A company
+selection stays unchecked, and its exports off, while the subsidiary list has not
+loaded. When that read fails, a retry is offered beside the subsidiary filter
+whatever is selected (so a company can be chosen again from "all"), the exports
+of a company selection give the reason, and the preview's own retry reads the
+list too). Trends is the one explicit all-year
 comparison: labelled *All years*, it inherits only the subsidiary. Targets
 inherit only the subsidiary, and say so. A scope or category shows a *Filtered
 view* notice on the dashboard and a *Filtered extract* notice on Reports

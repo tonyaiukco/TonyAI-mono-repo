@@ -1346,6 +1346,49 @@ describe('RLS on bulk_rows and bulk_mappings: a direct client reads its scope on
     }
   });
 
+  it('hides from a central reporter a saved answer that points at a company outside its grant, or at one of its locations (group B item 19)', async () => {
+    const keysAs = (userId: string) =>
+      withRollback(owner, async (tx) => {
+        await tx.$executeRawUnsafe('SET LOCAL ROLE authenticated');
+        await tx.$executeRaw`SELECT set_config('request.jwt.claim.sub', ${userId}, true),
+                                    set_config('request.jwt.claims', ${JSON.stringify({ sub: userId, role: 'authenticated' })}, true)`;
+        const rows = await tx.$queryRaw<{ folded_key: string }[]>`
+          SELECT folded_key FROM bulk_mappings WHERE organisation_id = ${tenant.organisationId}::uuid`;
+        return rows.map((r) => r.folded_key).sort();
+      });
+    // A central reporter granted the company only, for Mobile Combustion.
+    const reporter = await addMember(owner, tenant, UserRole.standard_user);
+    await owner.userSubsidiaryAccess.create({
+      data: { userId: reporter.id, subsidiaryId: tenant.subsidiaryId, organisationId: tenant.organisationId, kind: 'central_reporter', role: UserRole.standard_user, categories: [MC] },
+    });
+    const depot = await owner.location.create({ data: { subsidiaryId: tenant.subsidiaryId, name: 'Depo', geographyCode: 'UK' } });
+    const elsewhere = await owner.location.create({ data: { subsidiaryId: tenant.otherSubsidiaryId, name: 'Uzak Depo', geographyCode: 'UK' } });
+    const entity = { kind: 'entity', fieldKey: null, value: Prisma.DbNull } as const;
+    await mapping({ ...entity, foldedKey: 'a company', subsidiaryId: tenant.subsidiaryId });
+    await mapping({ ...entity, foldedKey: 'a location', subsidiaryId: tenant.subsidiaryId, locationId: depot.id });
+    await mapping({ ...entity, foldedKey: 'b company', subsidiaryId: tenant.otherSubsidiaryId });
+    await mapping({ ...entity, foldedKey: 'b location', subsidiaryId: tenant.otherSubsidiaryId, locationId: elsewhere.id });
+    await mapping({ kind: 'entity', fieldKey: null, foldedKey: 'out', value: 'out_of_scope' });
+    await mapping({ fieldKey: 'fuel', foldedKey: 'v power', value: 'diesel' });
+    await mapping({ kind: 'usage', fieldKey: null, foldedKey: 'FORKLIFT07', value: 'off_road' });
+
+    expect(await keysAs(reporter.id)).toEqual(['FORKLIFT07', 'a company', 'a location', 'out', 'v power']);
+    // A company role in the other company is not a grant row: its answers stay hidden (security review of group B).
+    await owner.userSubsidiaryAccess.create({
+      data: { userId: reporter.id, subsidiaryId: tenant.otherSubsidiaryId, organisationId: tenant.organisationId, kind: 'assigned', role: UserRole.standard_user, categories: [MC] },
+    });
+    expect(await keysAs(reporter.id)).toEqual(['FORKLIFT07', 'a company', 'a location', 'out', 'v power']);
+    await owner.userSubsidiaryAccess.deleteMany({ where: { userId: reporter.id, subsidiaryId: tenant.otherSubsidiaryId, kind: 'assigned' } });
+    for (const reader of [tenant.users.masterkey.id, tenant.users.auditor.id]) {
+      expect(await keysAs(reader)).toEqual(['FORKLIFT07', 'a company', 'a location', 'b company', 'b location', 'out', 'v power']);
+    }
+    // A grant row for the other company — for another category — opens its answers, as in the API.
+    await owner.userSubsidiaryAccess.create({
+      data: { userId: reporter.id, subsidiaryId: tenant.otherSubsidiaryId, organisationId: tenant.organisationId, kind: 'central_reporter', role: UserRole.standard_user, categories: ['Electricity'] },
+    });
+    expect(await keysAs(reporter.id)).toEqual(['FORKLIFT07', 'a company', 'a location', 'b company', 'b location', 'out', 'v power']);
+  });
+
   it('refuses every direct write, the masterkey’s included', async () => {
     const upload = await bulkUpload();
     const row = await bulkRow(upload.id);

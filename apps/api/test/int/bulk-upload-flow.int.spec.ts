@@ -265,7 +265,8 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
     // The send: every row stored once with its state, one package per entity formed right after.
     const sent = ok(await http.call(entry().id, 'POST', `/bulk-uploads/${upload.id}/send`, body));
     expect(sent).toMatchObject({ state: 'sent', rowsStaged: 5, rowsSkipped: 8, formation: { formed: 2, stagedRows: 0, refused: [], unfinished: true } });
-    expect(sent.savedChoices).toMatchObject({ columnSet: true, entities: 1, values: 1, usages: 1 });
+    // A company user's "out of scope" applies to this upload only (group B item 14): the fuel and the usage are saved.
+    expect(sent.savedChoices).toMatchObject({ columnSet: true, entities: 0, values: 1, usages: 1 });
     expect(JSON.stringify(sent)).not.toMatch(PLATES);
     const rows = await bulkRows(upload.id);
     expect(rows).toHaveLength(CARD.length + 1);
@@ -467,6 +468,58 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
     expect(live).toHaveLength(2);
     expect(await owner.bulkRow.count({ where: { organisationId: tenant.organisationId } })).toBe(2);
   }, 120_000);
+});
+
+describe('an answer that leaves rows out is saved by a manager of the saved choices only (group B of the phase3 follow-ups, item 14)', () => {
+  /** Draft and values of a file: the upload and its values step. */
+  async function valuesOf(user: RequestUser, bytes: Buffer) {
+    const upload = await draft(user, bytes);
+    const values = ok(await http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/values`, { columns: COLUMNS }));
+    const send = async (picks: Picks) => ok(await http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/send`, { columns: COLUMNS, answers: answersFor(values, picks) }));
+    return { upload, values, send };
+  }
+  const mark = (values: any, kind: 'entityValues' | 'fuelValues', name: string) => (values[kind] as any[]).find((v) => v.name === name);
+
+  it("a standard user's skip and out of scope apply to its upload only and are asked again of a masterkey; a masterkey's not fuel is saved and settles a standard user's next upload", async () => {
+    const masterkey = tenant.users.masterkey;
+    const SUBCONTRACTOR = 'Bilinmeyen Taşeron Ltd';
+
+    // The company user skips a product and puts a name out of scope.
+    const first = await valuesOf(entry(), await cardWorkbook([
+      row(LOJISTIK, '34 ABC 201', 'MOTORİN', at(2025, 5, 2, 8, 0), '10,00'),
+      row(LOJISTIK, '34 ABC 202', 'Ultimate Pro', at(2025, 5, 3, 8, 0), '11,00'),
+      row(SUBCONTRACTOR, '34 ABC 203', 'MOTORİN', at(2025, 5, 4, 8, 0), '12,00'),
+    ]));
+    expect(mark(first.values, 'fuelValues', 'Ultimate Pro')).toMatchObject({ mark: 'unknown' });
+    const mine = await first.send({ entities: { [SUBCONTRACTOR]: 'out_of_scope' }, fuels: { 'Ultimate Pro': 'skip' } });
+    expect(mine).toMatchObject({ rowsStaged: 1, rowsSkipped: 2, byReason: { out_of_scope: { rows: 1 }, skipped_by_user: { rows: 1 } } });
+    expect(mine.savedChoices).toMatchObject({ entities: 0, values: 0 });
+    expect(await owner.bulkMapping.count({ where: { organisationId: tenant.organisationId, kind: { in: ['entity', 'value'] } } })).toBe(0);
+
+    // The masterkey's next upload asks both again; it marks a product not fuel, and that is saved.
+    const second = await valuesOf(masterkey, await cardWorkbook([
+      row(LOJISTIK, '34 ABC 204', 'Ultimate Pro', at(2025, 6, 2, 8, 0), '13,00'),
+      row(SUBCONTRACTOR, '34 ABC 205', 'MOTORİN', at(2025, 6, 3, 8, 0), '14,00'),
+      row(LOJISTIK, '34 ABC 206', 'Kahve Makinesi', at(2025, 6, 4, 8, 0), '1,00'),
+    ]));
+    expect(mark(second.values, 'entityValues', SUBCONTRACTOR)).toMatchObject({ mark: 'unknown', target: null });
+    expect(mark(second.values, 'fuelValues', 'Ultimate Pro')).toMatchObject({ mark: 'unknown', answer: null });
+    expect(mark(second.values, 'fuelValues', 'Kahve Makinesi')).toMatchObject({ mark: 'unknown', answer: null });
+    const theirs = await second.send({ entities: { [SUBCONTRACTOR]: 'out_of_scope' }, fuels: { 'Ultimate Pro': 'diesel', 'Kahve Makinesi': 'not_fuel' } });
+    expect(theirs.savedChoices).toMatchObject({ entities: 1, values: 2 });
+
+    // The company user's next upload: every answer settled from the masterkey's, nothing asked.
+    const third = await valuesOf(entry(), await cardWorkbook([
+      row(LOJISTIK, '34 ABC 207', 'Kahve Makinesi', at(2025, 7, 2, 8, 0), '2,00'),
+      row(LOJISTIK, '34 ABC 208', 'Ultimate Pro', at(2025, 7, 3, 8, 0), '15,00'),
+      row(SUBCONTRACTOR, '34 ABC 209', 'MOTORİN', at(2025, 7, 4, 8, 0), '16,00'),
+    ]));
+    expect(mark(third.values, 'fuelValues', 'Kahve Makinesi')).toMatchObject({ mark: 'saved', answer: 'not_fuel' });
+    expect(mark(third.values, 'fuelValues', 'Ultimate Pro')).toMatchObject({ mark: 'saved', answer: 'diesel' });
+    expect(mark(third.values, 'entityValues', SUBCONTRACTOR)).toMatchObject({ mark: 'saved', target: 'out_of_scope' });
+    const settled = await third.send({});
+    expect(settled).toMatchObject({ rowsStaged: 1, rowsSkipped: 2, byReason: { not_fuel: { rows: 1 }, out_of_scope: { rows: 1 } } });
+  });
 });
 
 describe('equal rows with no record number and no time (owner decision 2026-12-01, option A)', () => {

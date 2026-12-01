@@ -38,15 +38,29 @@ interface ManageScope {
 }
 
 export function manageScope(user: RequestUser): ManageScope {
+  const categories = managedCategories(user);
+  if (categories.length === 0) throw new ForbiddenException();
+  return { categories, companies: can(user.role, 'bulk_mapping.manage') ? null : new Set(user.accessibleSubsidiaryIds) };
+}
+
+/**
+ * Whether the caller manages the saved choices of this bulk category — the
+ * one rule `manageScope` and a send both read. Only such an uploader saves an
+ * answer that leaves rows out of later uploads (out of scope, a fuel's skip
+ * or not fuel; group B of the phase3 follow-ups, item 14, owner decision
+ * 2026-12-02); from anyone else it applies to that upload only.
+ */
+export function managesSavedChoices(user: RequestUser, category: string): boolean {
+  return managedCategories(user).includes(category);
+}
+
+/** The bulk categories whose saved choices the caller manages; none for anyone but a masterkey or a central reporter. */
+function managedCategories(user: RequestUser): string[] {
   const bulkCategories = Object.keys(BULK_CATEGORY_DEFINITIONS);
-  if (can(user.role, 'bulk_mapping.manage')) return { categories: bulkCategories, companies: null };
-  if (user.membership?.kind === 'central_reporter') {
-    const granted = new Set(user.accessibleSubsidiaryIds.flatMap((id) => grantedCategories(user, id) as string[]));
-    const categories = bulkCategories.filter((c) => granted.has(c));
-    if (categories.length === 0) throw new ForbiddenException();
-    return { categories, companies: new Set(user.accessibleSubsidiaryIds) };
-  }
-  throw new ForbiddenException();
+  if (can(user.role, 'bulk_mapping.manage')) return bulkCategories;
+  if (user.membership?.kind !== 'central_reporter') return [];
+  const granted = new Set(user.accessibleSubsidiaryIds.flatMap((id) => grantedCategories(user, id) as string[]));
+  return bulkCategories.filter((c) => granted.has(c));
 }
 
 @Injectable()
@@ -56,7 +70,13 @@ export class BulkMappingsService {
     private readonly audit: AuditService,
   ) {}
 
-  /** The organisation's saved choices of the categories the caller manages (or of one of them). */
+  /**
+   * The organisation's saved choices of the categories the caller manages (or
+   * of one of them). A central reporter is not listed an answer it may not
+   * touch — one that points at a company outside the grant, or at one of its
+   * locations (group B of the phase3 follow-ups, item 19): the same test as
+   * `assertMayTouch`, so what is hidden is exactly what is refused.
+   */
   async list(user: RequestUser, category?: string): Promise<BulkMappingDTO[]> {
     const scope = manageScope(user);
     let categories = scope.categories;
@@ -70,7 +90,7 @@ export class BulkMappingsService {
       orderBy: [{ category: 'asc' }, { kind: 'asc' }, { foldedKey: 'asc' }, { id: 'asc' }],
     });
     const register = await loadRegister(this.prisma, user.organisationId!);
-    return rows.map((row) => toDTO(row, register));
+    return rows.filter((row) => mayTouch(scope, row)).map((row) => toDTO(row, register));
   }
 
   /**
@@ -166,8 +186,7 @@ export class BulkMappingsService {
 
   /** A central reporter touches an entity answer only while it points into the grant (or out of scope). */
   private assertMayTouch(scope: ManageScope, mapping: BulkMapping): void {
-    if (scope.companies === null || mapping.kind !== 'entity' || mapping.subsidiaryId === null) return;
-    if (!scope.companies.has(mapping.subsidiaryId)) throw new ForbiddenException();
+    if (!mayTouch(scope, mapping)) throw new ForbiddenException();
   }
 
   private correction(scope: ManageScope, mapping: BulkMapping, dto: UpdateBulkMappingDto, register: EntityRegister): Prisma.BulkMappingUncheckedUpdateManyInput {
@@ -205,6 +224,16 @@ export class BulkMappingsService {
         throw bulkErrors.mappingTargetInvalid();
     }
   }
+}
+
+/**
+ * Whether the manager may see and touch a saved choice: anything for a
+ * masterkey; for a central reporter, an entity answer only while it points
+ * into the grant (a location answer carries its company) or out of scope.
+ */
+function mayTouch(scope: ManageScope, mapping: Pick<BulkMapping, 'kind' | 'subsidiaryId'>): boolean {
+  if (scope.companies === null || mapping.kind !== 'entity' || mapping.subsidiaryId === null) return true;
+  return scope.companies.has(mapping.subsidiaryId);
 }
 
 /** Whether a saved choice still holds the answer it held when it was read. */

@@ -86,11 +86,22 @@ export async function loadSavedChoices(client: MappingReader, organisationId: st
  * is saved for it), and each answer the user gave to a value that was asked
  * — an entity or out of scope (a "skip" for a name is not saved), a fuel name's
  * fuel, not fuel or skip, a unit number's usage. A road plate's usage changed
- * in the preview is this upload's only.
+ * in the preview is this upload's only. An answer that leaves rows out — out
+ * of scope, a fuel's not fuel or skip — is saved only when
+ * `savesRowHidingAnswers` (the uploader manages the category's saved choices,
+ * `managesSavedChoices`); otherwise it applied to this upload only.
  */
 export function choicesToSave(
   plan: Plan,
-  input: { organisationId: string; category: string; userId: string; headerHash: string; columns: ColumnChoice; register: { byKey: ReadonlyMap<string, { subsidiaryId: string; locationId: string | null }> } },
+  input: {
+    organisationId: string;
+    category: string;
+    userId: string;
+    headerHash: string;
+    columns: ColumnChoice;
+    register: { byKey: ReadonlyMap<string, { subsidiaryId: string; locationId: string | null }> };
+    savesRowHidingAnswers: boolean;
+  },
 ): Prisma.BulkMappingCreateManyInput[] {
   const base = { organisationId: input.organisationId, category: input.category, savedBy: input.userId };
   // Every key is already bounded (`boundedBulkKey`); counted in code points, as `varchar(512)` counts.
@@ -107,6 +118,7 @@ export function choicesToSave(
   for (const [folded, answer] of plan.applied.entities) {
     if (!fits(folded)) continue;
     if (answer === BULK_OUT_OF_SCOPE) {
+      if (!input.savesRowHidingAnswers) continue;
       out.push({ ...base, kind: 'entity', fieldKey: null, foldedKey: folded, value: BULK_OUT_OF_SCOPE });
     } else {
       const entity = input.register.byKey.get(answer.entityKey);
@@ -116,6 +128,7 @@ export function choicesToSave(
   }
   for (const [key, answer] of plan.applied.fuels) {
     if (!fits(key)) continue;
+    if (!input.savesRowHidingAnswers && (answer === BULK_NOT_FUEL || answer === BULK_SKIP_ANSWER)) continue;
     out.push({ ...base, kind: 'value', fieldKey: FUEL_FIELD_KEY, foldedKey: key, value: answer as ManualFuel | string });
   }
   for (const [plate, usage] of plan.applied.usages) {

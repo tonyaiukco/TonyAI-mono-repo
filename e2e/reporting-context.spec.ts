@@ -291,6 +291,77 @@ test('with a company selected, the filter offers that company alone; a link nami
   await closeOptions(page);
 });
 
+test('a reports link naming another company: the header reads unavailable and the exports are disabled with the reason, until an offered selection is chosen', async ({ page }) => {
+  // Group B of the phase3 follow-ups, item 28 (design D5): the auditor working
+  // in TonyAI Gas opens a reports link naming TonyAI Mfg. Read-only: nothing
+  // is exported or written.
+  await login(page, AUDITOR_EMAIL, { membership: SUB.gas });
+  await page.goto(`/reports?year=${E2E_YEAR}&subsidiaryId=${SUB.mfg}&scope=all&category=all`);
+  await expect(page.getByTestId('context-unavailable')).toBeVisible();
+  const subtitle = page.getByTestId('report-preview-subtitle');
+  await expect(subtitle).toContainText('Unavailable subsidiary');
+  await expect(subtitle).not.toContainText('TonyAI Mfg');
+  const exports = ['Download PDF', 'Export Excel', 'Export CSV'].map((name) => page.getByRole('button', { name, exact: true }));
+  for (const button of exports) await expect(button).toBeDisabled();
+  await expect(page.getByTestId('reports-export-unavailable')).toBeVisible();
+
+  // Choosing the selected company names it and enables the exports once its preview has loaded.
+  await pick(page, 'context-subsidiary', 'TonyAI Gas (UK)');
+  await expect(page).toHaveURL(new RegExp(`subsidiaryId=${SUB.gas}`));
+  await expect(subtitle).toContainText('TonyAI Gas');
+  await expect(subtitle).not.toContainText('Unavailable subsidiary');
+  for (const button of exports) await expect(button).toBeEnabled();
+  await expect(page.getByTestId('reports-export-unavailable')).toHaveCount(0);
+
+  // So does "all accessible subsidiaries", named in the header too.
+  await pick(page, 'context-subsidiary', 'All accessible subsidiaries');
+  await expect(page).toHaveURL(/subsidiaryId=all/);
+  await expect(subtitle).toContainText('All accessible subsidiaries');
+  for (const button of exports) await expect(button).toBeEnabled();
+});
+
+/** Fails the next `count` reads of the subsidiary list with a 503, then lets them through. */
+async function failSubsidiaryList(page: Page, count: number) {
+  let failures = count;
+  await page.route(/\/api\/v1\/subsidiaries(\?|$)/, async (route) => {
+    if (route.request().method() === 'GET' && failures > 0) {
+      failures -= 1;
+      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'service_unavailable' }) });
+      return;
+    }
+    await route.continue();
+  });
+}
+
+test('a reports company selection the failed subsidiary list could not check: exports off with the reason, enabled once a retry loads the list', async ({ page }) => {
+  // Group B review: a failed list read must not leave the exports off for good.
+  await login(page, AUDITOR_EMAIL, { membership: SUB.gas });
+  await failSubsidiaryList(page, 1);
+  await page.goto(`/reports?year=${E2E_YEAR}&subsidiaryId=${SUB.gas}&scope=all&category=all`);
+  const exports = ['Download PDF', 'Export Excel', 'Export CSV'].map((name) => page.getByRole('button', { name, exact: true }));
+  await expect(page.getByTestId('reports-export-unchecked')).toBeVisible();
+  for (const button of exports) await expect(button).toBeDisabled();
+  await page.getByTestId('reports-subsidiaries-retry').click();
+  await expect(page.getByTestId('reports-subsidiaries-failed')).toHaveCount(0);
+  await expect(page.getByTestId('reports-export-unchecked')).toHaveCount(0);
+  await expect(page.getByTestId('report-preview-subtitle')).toContainText('TonyAI Gas');
+  for (const button of exports) await expect(button).toBeEnabled();
+});
+
+test('with "all" selected, a failed subsidiary list is retried beside the filter, which then offers the company again', async ({ page }) => {
+  // The owner's review of group B: the retry does not depend on the selection.
+  await login(page, AUDITOR_EMAIL, { membership: SUB.gas });
+  await failSubsidiaryList(page, 1);
+  await page.goto(`/reports?${CANONICAL_DEFAULT}`);
+  await expect(page.getByTestId('reports-subsidiaries-failed')).toBeVisible();
+  await expect(page.getByTestId('reports-export-unchecked')).toHaveCount(0);
+  await page.getByTestId('reports-subsidiaries-retry').click();
+  await expect(page.getByTestId('reports-subsidiaries-failed')).toHaveCount(0);
+  await pick(page, 'context-subsidiary', 'TonyAI Gas (UK)');
+  await expect(page).toHaveURL(new RegExp(`subsidiaryId=${SUB.gas}`));
+  await expect(page.getByTestId('report-preview-subtitle')).toContainText('TonyAI Gas');
+});
+
 test('Data Entry refuses a link with an invalid year instead of opening the default year', async ({ page }) => {
   await login(page, ENTRY_EMAIL);
   await page.goto(`/data-entry?subsidiaryId=${SUB.energy}&category=Natural%20Gas&year=02027`);

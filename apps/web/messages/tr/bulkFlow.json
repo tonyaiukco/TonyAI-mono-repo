@@ -90,7 +90,8 @@
     "markRecognised": "Tanındı",
     "markSaved": "Kayıtlı yanıt",
     "markOutside": "Erişiminizin dışında: satırları alınmaz",
-    "noEntities": "Bu kategoride hiçbir şirkete giriş yapamazsınız."
+    "noEntities": "Bu kategoride hiçbir şirkete giriş yapamazsınız.",
+    "uploadOnlyAnswers": "“Kapsam dışı”, “Satırı alma” ve “Yakıt değil” yalnızca bu yükleme için geçerlidir: kaydedilmez, sonraki bir yüklemede ad yeniden sorulur. Seçtiğiniz şirket, lokasyon ya da yakıt kaydedilir."
   },
   "preview": {
     "uploadedBefore": "Bu dosya daha önce yüklendi; yalnızca daha önce gönderilmemiş ya da geri çekilmiş satırlar gönderilecek.",
