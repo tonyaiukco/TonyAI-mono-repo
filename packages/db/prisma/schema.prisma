@@ -755,7 +755,7 @@ model Target {
 model SubsidiaryDenominator {
   id           String     @id @default(uuid()) @db.Uuid
   subsidiaryId String     @map("subsidiary_id") @db.Uuid
-  subsidiary   Subsidiary @relation(fields: [subsidiaryId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  subsidiary   Subsidiary @relation(fields: [subsidiaryId], references: [id], onDelete: Cascade)
   year         Int
   metric       String // 'area' | 'revenue' | 'headcount' | 'production_output' | 'sales_output'
   value        Float
