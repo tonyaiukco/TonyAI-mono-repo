@@ -108,8 +108,12 @@ export function companyCreateBody(form: CompanyFormValues, nodes: readonly Node[
   const nace = form.naceCode.trim();
   if (nace && (nace.length > NACE_CODE_MAX_LENGTH || !NACE_CODE_PATTERN.test(nace.toUpperCase()))) return { refusal: 'naceInvalid' };
   const nodeType: NodeType = admitsChild(parent, 'company') ? 'company' : 'child_company';
-  const root = rootCompanyOf(nodes);
-  const underGroup = nodeType === 'company' && sector.groupId !== null && parent.id === root?.id;
+  // Under the sector group only when that group sits directly beneath the
+  // chosen parent company: a group elsewhere in the tree would move the company
+  // under another parent than the one chosen (review P2). Otherwise the sector
+  // is stored by name and the parent stays as chosen.
+  const group = sector.groupId === null ? undefined : nodes.find((n) => n.id === sector.groupId);
+  const underGroup = nodeType === 'company' && group !== undefined && group.parentId === parent.id;
   return {
     body: {
       legalName,

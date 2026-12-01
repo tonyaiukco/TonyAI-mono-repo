@@ -333,8 +333,17 @@ describe('slow and refused uploads cannot monopolise settled work', () => {
     const put = await fetch(`${url}/api/v1/subsidiaries/${id}/logo`, { method: 'PUT', body: form() });
     expect(put.status).toBe(200);
     expect(await put.json()).toEqual({ bytes: 64 });
-    expect((await fetch(`${url}/api/v1/subsidiaries/${id}/logo`, { method: 'POST', body: form() })).status).toBe(415);
-    expect((await fetch(`${url}/api/v1/inventory-boundaries/b/subsidiaries/${id}`, { method: 'PUT', body: form() })).status).toBe(415);
+    // Refused from the headers alone, so only the headers are sent: a body
+    // written after the refusal closed the socket would fail the client (EPIPE).
+    const statusOf = (method: string, path: string) => new Promise<string>((resolve, reject) => {
+      const socket = connect(Number(new URL(url).port), '127.0.0.1', () => socket.write(
+        `${method} ${path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; boundary=b\r\nContent-Length: 100\r\n\r\n`,
+      ));
+      socket.once('data', (chunk) => { resolve(chunk.toString().split('\r\n')[0]); socket.destroy(); });
+      socket.once('error', reject);
+    });
+    expect(await statusOf('POST', `/api/v1/subsidiaries/${id}/logo`)).toMatch(/^HTTP\/1\.1 415/);
+    expect(await statusOf('PUT', `/api/v1/inventory-boundaries/b/subsidiaries/${id}`)).toMatch(/^HTTP\/1\.1 415/);
   });
   it("refuses a logo body past twice the product limit before Multer reads it", async () => {
     const { url } = await boot();

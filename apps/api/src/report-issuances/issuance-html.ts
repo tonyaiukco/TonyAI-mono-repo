@@ -3,6 +3,7 @@ import {
   cardFuelAttributionOf,
   CATEGORY_ACTIVITY_TYPES,
   CATEGORY_SCOPE_MAP,
+  datasetGapRules,
   UNSPECIFIED_ACTIVITY_TYPE,
   isCalculated,
   LOCALE_FORMAT_TAGS,
@@ -290,6 +291,7 @@ export function buildIssuanceHtml(doc: IssuanceDocument): string {
 </header>
 <section class="status"><p>${final ? t('statusFinalNote') : t('statusPartialNote', { count: doc.gaps.length })}${
   dataset.selection === 'inventory' && dataset.boundary.decision === 'confirmed' && dataset.coverage.obligations.length === 0
+    && tickScopes(dataset).size === 0
     ? ` ${t('finalNoSourcesNote')}`
     : ''}</p></section>
 ${final ? '' : `<h2>${t('gapsHeading')}</h2>${table([t('colGap'), t('colEntity'), t('colCategory'), t('colSources'), t('colObligations'), t('colRecords')], gapRows, [3, 4, 5])}`}
@@ -352,6 +354,23 @@ export function earlierDataYearCount(dataset: ReportDataset): number {
   return dataset.provenance.records.filter((r) => counted.has(r.recordId) && r.issues.includes('declared_year_fallback')).length;
 }
 
+/**
+ * Schema 5 on (Phase 3, design D10): the scopes the selection's ticks — an
+ * included company-level cell with no named source — declare. A tick is an
+ * included declaration with no obligation, so neither "every category is
+ * excluded" nor "no included source" may be said of its scope (review P1).
+ */
+export function tickScopes(dataset: ReportDataset): Set<number> {
+  if (datasetGapRules(dataset.schemaVersion) !== 'declaration') return new Set();
+  const { subsidiaryId, scope, category } = dataset.context;
+  return new Set(dataset.boundary.applicability
+    .filter((c) => c.applicability === 'included' && c.locationId === null && c.sourceIds.length === 0)
+    .filter((c) => (subsidiaryId === undefined || c.subsidiaryId === subsidiaryId)
+      && (category === undefined || c.category === category)
+      && (scope === undefined || CATEGORY_SCOPE_MAP[c.category] === scope))
+    .map((c) => CATEGORY_SCOPE_MAP[c.category]));
+}
+
 /** How one retained scope reads: outside an extract's filters, with no included source, or its figure (null: none calculated). */
 export type ScopeReading = { kind: 'not_in_extract' } | { kind: 'no_source' } | { kind: 'figure'; tCo2e: number | null };
 
@@ -363,7 +382,7 @@ export function scopeReading(dataset: ReportDataset, s: ReportDataset['scopes'][
   if (!selected) return { kind: 'not_in_extract' };
   const sourceScope = new Map(dataset.boundary.sources.flatMap((src) => (src.applicability === 'included' ? src.obligations.map((o) => [o.id, src.scope] as const) : [])));
   const withSources = new Set(dataset.coverage.obligations.map((o) => sourceScope.get(o.obligationId)));
-  if (s.tCo2e === null && !withSources.has(s.scope)) return { kind: 'no_source' };
+  if (s.tCo2e === null && !withSources.has(s.scope) && !tickScopes(dataset).has(s.scope)) return { kind: 'no_source' };
   return { kind: 'figure', tCo2e: s.tCo2e };
 }
 

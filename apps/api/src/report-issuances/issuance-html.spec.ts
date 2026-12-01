@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ReportDataset } from '@tonyai/shared-types';
-import { complete, SUB } from '../../test/boundary-fixtures';
-import { allExcludedBoundary, datasetOf, fireSuppressionDataset, frozenBoundary, fullYear, priced, record, refrigerantDataset, release, standing, UNCALCULATED } from '../../test/issuance-fixtures';
+import { cell, complete, policy, SUB, SUB_B } from '../../test/boundary-fixtures';
+import { allExcludedBoundary, datasetOf, fireSuppressionDataset, frozenBoundary, fullYear, lock, priced, record, refrigerantDataset, release, standing, UNCALCULATED } from '../../test/issuance-fixtures';
 import { deriveIssuance } from './issuance-gate';
 import { buildIssuanceHtml, earlierDataYearCount, ISSUANCE_CATALOGUES, ISSUANCE_RENDERER, type IssuanceDocument } from './issuance-html';
 import en from './i18n/en.json';
@@ -104,6 +104,37 @@ describe('buildIssuanceHtml', () => {
     // A scope with sources but no figure still reads "Not calculated".
     const none = datasetOf({ records: fullYear().map((r) => (r.scope === 1 ? { ...r, calculation: UNCALCULATED } : r)) });
     expect(html(none)).not.toContain('This boundary includes no emission source');
+  });
+
+  it('a final declared by ticks alone never says every category is excluded, nor "no included source" of its scope (review P1)', () => {
+    const rows = complete();
+    const ticked = frozenBoundary({
+      ...rows,
+      sites: [],
+      policies: [policy('Fuel', 'company'), policy('Electricity', 'company', 'annual'), ...rows.policies.filter((p) => p.subsidiaryId === SUB_B)],
+      cells: [cell(null, 'Fuel'), cell(null, 'Electricity'), ...rows.cells.filter((c) => c.subsidiaryId === SUB_B)],
+      sources: [],
+    });
+    const fuel = record('f-annual', { locationId: null, locationName: null, category: 'Fuel', scope: 1, reportingPeriod: 'annual', periodValue: 'Annual' });
+    const electricity = record('e-annual', { locationId: null, locationName: null, reportingPeriod: 'annual', periodValue: 'Annual', calculation: UNCALCULATED });
+    const final = datasetOf({ boundary: ticked, records: [fuel], locks: [lock('Annual', 'annual')] });
+    expect(final.coverage.obligations).toEqual([]);
+    expect(deriveIssuance(final).status).toBe('partial'); // Electricity's tick has no record
+    const finalOnly = datasetOf({
+      boundary: frozenBoundary({ ...rows, sites: [], policies: [policy('Fuel', 'company'), ...rows.policies.filter((p) => p.subsidiaryId === SUB_B)], cells: [cell(null, 'Fuel'), ...rows.cells.filter((c) => c.subsidiaryId === SUB_B)], sources: [] }),
+      records: [fuel], locks: [lock('Annual', 'annual')],
+    });
+    expect(deriveIssuance(finalOnly)).toEqual({ status: 'final', gaps: [] });
+    for (const template of ['executive_summary', 'ghg_protocol_detail'] as const) {
+      const page = html(finalOnly, { template });
+      expect(page).toContain('class="badge final"');
+      expect(page).not.toContain('This boundary includes no emission source');
+    }
+    // A ticked scope with no figure reads "Not calculated", never "No included source".
+    const uncalculated = datasetOf({ boundary: ticked, records: [fuel, electricity], locks: [lock('Annual', 'annual')] });
+    const page = html(uncalculated);
+    expect(page).not.toContain('This boundary includes no emission source');
+    expect(page).not.toContain('<div class="v">No included source</div>');
   });
 
   it('states an earlier data year for counted figures only, and never for a record it does not count', () => {

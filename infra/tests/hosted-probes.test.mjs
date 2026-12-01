@@ -99,13 +99,16 @@ function mockStorage(selected, defect) {
     observed: () => ({ stored, deleted, records, uploads }) };
 }
 
-test('Storage probe executes all 12 unique boundaries with three signed expiry controls and exact absence', async () => {
+test('Storage probe executes all 16 unique boundaries with four signed expiry controls and exact absence', async () => {
   const selected = input(); const adapters = mockStorage(selected); const report = await probe(selected, adapters);
-  assert.equal(report.upload_attempts, 12); assert.equal(report.absent_objects, 12); assert.equal(report.private_signed_expiry_checks, 3);
-  const seen = adapters.observed(); assert.equal(seen.stored.size, 0); assert.equal(seen.deleted.length, 12);
-  assert.equal(seen.records[0].entries.length, 12); assert.equal(seen.records[0].entries.filter((x) => x.attempted).length, 0);
+  assert.equal(report.upload_attempts, 16); assert.equal(report.absent_objects, 16); assert.equal(report.private_signed_expiry_checks, 4);
+  const seen = adapters.observed(); assert.equal(seen.stored.size, 0); assert.equal(seen.deleted.length, 16);
+  assert.equal(seen.records[0].entries.length, 16); assert.equal(seen.records[0].entries.filter((x) => x.attempted).length, 0);
   assert.equal(seen.records.at(-1).complete, true);
-  assert.equal(new Set(seen.deleted.map(([bucket, path]) => bucket + '/' + path)).size, 12);
+  assert.equal(new Set(seen.deleted.map(([bucket, path]) => bucket + '/' + path)).size, 16);
+  // The logo bucket is probed as the others are (Phase 3, item 08): private, its limit and types.
+  assert.deepEqual(BUCKETS['company-logos'], { limit: 1024 * 1024, mimes: ['image/png', 'image/jpeg'] });
+  assert.equal(seen.deleted.filter(([bucket]) => bucket === 'company-logos').length, 4);
 });
 for (const defect of ['public-bucket', 'lost-ack', 'wrong-refusal', 'unexpected-negative-commit', 'cleanup-left-object', 'foreign-signed', 'public-bytes', 'wrong-404', 'interrupted-wait']) {
   test(`Storage probe fails closed for ${defect} and cleans only attempted exact paths`, async () => {

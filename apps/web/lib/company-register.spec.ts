@@ -73,6 +73,17 @@ describe('the company form derives the type and the place in the tree (design D6
     expect(made.body).toMatchObject({ nodeType: 'company', parentId: GAS.id, sector: 'Doğal gaz', tradingName: 'Ankara' });
   });
 
+  it("never moves the company under a sector group beneath another parent than the one chosen (review P2)", () => {
+    const SUB_HOLDING = node('Ahlatcı Enerji Holding', { nodeType: 'sub_holding', parentId: ROOT.id });
+    const DEEP = node('Madencilik', { nodeType: 'sector_group', parentId: SUB_HOLDING.id });
+    const all = [...nodes, SUB_HOLDING, DEEP];
+    const made = companyCreateBody({ ...form, sector: `group:${DEEP.id}`, parentId: ROOT.id }, all, sectorChoices(all, label as never));
+    expect(made.body).toMatchObject({ nodeType: 'company', parentId: ROOT.id, sector: 'Madencilik' });
+    // Chosen beneath the sub-holding, the group's own parent: placed under the group.
+    const under = companyCreateBody({ ...form, sector: `group:${DEEP.id}`, parentId: SUB_HOLDING.id }, all, sectorChoices(all, label as never));
+    expect(under.body).toMatchObject({ parentId: DEEP.id });
+  });
+
   it('a company chosen as the parent company gives a child company under it', () => {
     const made = companyCreateBody({ ...form, sector: `group:${GAS.id}`, parentId: ENERYA.id }, nodes, sectors);
     expect(made.body).toMatchObject({ nodeType: 'child_company', parentId: ENERYA.id, sector: 'Doğal gaz' });

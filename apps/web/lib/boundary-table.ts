@@ -80,6 +80,18 @@ export function changedCompanies(stored: Ticks, current: Ticks): string[] {
   return [...current.keys()].filter((id) => !sameSet(stored.get(id), current.get(id)));
 }
 
+/**
+ * What the server holds now: the version's ticks, each row a save has written
+ * since overlaid (a save that failed part-way). The rows to write next are the
+ * ones that differ from this, not from the version as it was read — a tick
+ * changed back after a partial save is then written too (review P1).
+ */
+export function overlayWritten(stored: Ticks, written: Ticks): Ticks {
+  const next = new Map(stored);
+  for (const [id, categories] of written) next.set(id, categories);
+  return next;
+}
+
 /** The one summary line's facts: the companies with a tick, the distinct categories ticked, and the companies with none, by name. */
 export function tableSummary(current: Ticks, companies: readonly TableCompany[]): { entities: number; categories: number; withoutData: string[] } {
   const ticked = companies.filter((c) => (current.get(c.id)?.size ?? 0) > 0);

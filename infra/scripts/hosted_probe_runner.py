@@ -186,8 +186,9 @@ def run(image, bundle, operation, payload, receipt, seal, env):
             raise ValueError()
         if operation == 'bootstrap' and (report.get('application_rows') != 2 or report.get('audit_rows') != 2):
             raise ValueError()
-        if operation == 'storage' and (report.get('upload_attempts') != 12 or report.get('absent_objects') != 12
-                                       or report.get('private_signed_expiry_checks') != 3):
+        # Four buckets (evidence, import-sources, report-artifacts, company-logos), four boundaries each.
+        if operation == 'storage' and (report.get('upload_attempts') != 16 or report.get('absent_objects') != 16
+                                       or report.get('private_signed_expiry_checks') != 4):
             raise ValueError()
         if operation == 'lifecycle':
             if report.get('step') != payload.get('step'):

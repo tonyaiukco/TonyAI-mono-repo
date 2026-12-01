@@ -1,11 +1,16 @@
 import { BadRequestException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import { decode as decodeJpeg } from 'jpeg-js';
+import { PNG } from 'pngjs';
 import { COMPANY_LOGO_MAX_BYTES, type CompanyLogoMimeType } from '@tonyai/shared-types';
 import { errorBody } from '../common/api-error';
 import { sanitiseCallerText } from '../common/caller-text';
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const FILE_NAME_MAX_CODE_POINTS = 255;
+/** A logo's largest side, read from its header before any pixel is decoded:
+ *  a 1 MiB file can declare an image that would take gigabytes to decode. */
+export const COMPANY_LOGO_MAX_SIDE = 4096;
 const EXTENSION: Record<CompanyLogoMimeType, string> = { 'image/png': '.png', 'image/jpeg': '.jpg' };
 
 export interface CheckedLogo {
@@ -59,7 +64,9 @@ function isWholePng(bytes: Buffer): boolean {
     if (!/^[A-Za-z]{4}$/.test(type)) return false;
     if (crc32(bytes.subarray(at + 4, at + 8 + length)) !== bytes.readUInt32BE(at + 8 + length)) return false;
     if (first) {
-      if (type !== 'IHDR' || length !== 13 || bytes.readUInt32BE(at + 8) === 0 || bytes.readUInt32BE(at + 12) === 0) return false;
+      const width = bytes.readUInt32BE(at + 8);
+      const height = bytes.readUInt32BE(at + 12);
+      if (type !== 'IHDR' || length !== 13 || !sideOk(width) || !sideOk(height)) return false;
       first = false;
     }
     if (type === 'IDAT') idat = true;
@@ -68,6 +75,8 @@ function isWholePng(bytes: Buffer): boolean {
   }
   return false;
 }
+
+const sideOk = (side: number) => side > 0 && side <= COMPANY_LOGO_MAX_SIDE;
 
 /** JPEG markers that open a frame (SOF0–SOF15 but DHT, JPG and DAC). */
 const isFrameMarker = (m: number) => m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc;
@@ -90,7 +99,7 @@ function isWholeJpeg(bytes: Buffer): boolean {
     const length = bytes.readUInt16BE(at + 2);
     if (length < 2 || at + 2 + length > bytes.length) return false;
     if (isFrameMarker(marker)) {
-      if (length < 8 || bytes.readUInt16BE(at + 5) === 0 || bytes.readUInt16BE(at + 7) === 0) return false;
+      if (length < 8 || !sideOk(bytes.readUInt16BE(at + 5)) || !sideOk(bytes.readUInt16BE(at + 7))) return false;
       frame = true;
     }
     // The scan's entropy-coded data runs to EOI, already checked above.
@@ -108,9 +117,27 @@ function isWholeJpeg(bytes: Buffer): boolean {
  * whatever it is called.
  */
 function sniff(bytes: Buffer): CompanyLogoMimeType | null {
-  if (isWholePng(bytes)) return 'image/png';
-  if (isWholeJpeg(bytes)) return 'image/jpeg';
+  if (isWholePng(bytes)) return decodes(() => PNG.sync.read(bytes)) ? 'image/png' : null;
+  if (isWholeJpeg(bytes)) {
+    return decodes(() => decodeJpeg(bytes, { useTArray: true, tolerantDecoding: false, maxResolutionInMP: 17, maxMemoryUsageInMB: 128 }))
+      ? 'image/jpeg' : null;
+  }
   return null;
+}
+
+/**
+ * Whether the image decodes to pixels (review P2): a file whose structure is
+ * whole can still lack what a decoder needs (a JPEG with no quantisation
+ * table, a PNG whose compressed data is broken), and must not replace a good
+ * logo. Its sides were bounded from its header first.
+ */
+function decodes(decode: () => { width: number; height: number }): boolean {
+  try {
+    const image = decode();
+    return image.width > 0 && image.height > 0;
+  } catch {
+    return false;
+  }
 }
 
 /**

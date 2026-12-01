@@ -12,6 +12,7 @@ import { versionState } from "@/lib/inventory-boundary-view";
 import {
   cellOffered,
   changedCompanies,
+  overlayWritten,
   rowCategories,
   tableColumns,
   tableSummary,
@@ -22,7 +23,7 @@ import {
   type TableCompany,
   type Ticks,
 } from "@/lib/boundary-table";
-import { tickDeclaration, type FactorCoverageEntry, type InventoryBoundaryVersionDTO } from "@/lib/types";
+import { tickDeclaration, type FactorCoverageEntry, type InventoryBoundaryVersionDTO, type InventoryCategory } from "@/lib/types";
 
 export interface BoundaryTableHandle {
   /** Writes the changed rows (only those), and answers the summary line to show. */
@@ -68,6 +69,11 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
   // the server's, and a failed save's retry would lose them (review P2). A
   // retry writes into this version instead of opening another.
   const opened = useRef<InventoryBoundaryVersionDTO | null>(null);
+  // Each row a save wrote before it failed, as written: the server's state
+  // until the screen learns of the version. The next save is measured against
+  // it, so a tick changed back after a partial save is written too (review P1).
+  const written = useRef<Map<string, ReadonlySet<InventoryCategory>>>(new Map());
+  const baseline = () => overlayWritten(stored, written.current);
   useEffect(() => {
     setTicks(stored);
   }, [stored]);
@@ -84,7 +90,7 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
   }
 
   async function save(): Promise<string | null> {
-    const changed = changedCompanies(stored, ticks).filter(writable);
+    const changed = changedCompanies(baseline(), ticks).filter(writable);
     setSaving(true);
     try {
       let target = opened.current?.id ?? (version !== null && open ? version.id : null);
@@ -96,14 +102,17 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
       }
       let last: InventoryBoundaryVersionDTO | null = null;
       for (const id of changed) {
-        last = await boundaryCalls.declare(target, year, id, tickDeclaration(rowCategories(ticks, id)), (first) => {
+        const categories = rowCategories(ticks, id);
+        last = await boundaryCalls.declare(target, year, id, tickDeclaration(categories), (first) => {
           opened.current = first;
           target = first.id;
         });
         target = last.id;
+        written.current.set(id, new Set(categories));
       }
       if (last) {
         opened.current = null;
+        written.current = new Map();
         onWritten(last);
         toast.success(t("table.saved"));
       }
@@ -118,10 +127,22 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
     }
   }
 
-  useImperativeHandle(ref, () => ({ save, pending: () => changedCompanies(stored, ticks).some(writable) }));
+  useImperativeHandle(ref, () => ({ save, pending: () => changedCompanies(baseline(), ticks).some(writable) }));
 
-  if (companies.length === 0) return <p className="text-sm text-muted-foreground">{t("table.noCompanies")}</p>;
-  if (columns.length === 0) return <p className="text-sm text-muted-foreground">{t("table.none", { year })}</p>;
+  const summaryNote = summary && (
+    <p className="text-sm" role="status" data-testid="boundary-table-summary">
+      {summary}
+    </p>
+  );
+  // Nothing to tick still says what going on means (review P2).
+  if (companies.length === 0 || columns.length === 0) {
+    return (
+      <div className="space-y-3" data-testid="boundary-table">
+        <p className="text-sm text-muted-foreground">{companies.length === 0 ? t("table.noCompanies") : t("table.none", { year })}</p>
+        {summaryNote}
+      </div>
+    );
+  }
 
   const columnAllTicked = (category: (typeof columns)[number]) =>
     companies.filter((c) => cellOffered(c, category, coverage, year)).every((c) => ticks.get(c.id)?.has(category));
@@ -140,10 +161,11 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
                 <th key={category} className="p-2 text-center font-medium">
                   <div className="flex flex-col items-center gap-1">
                     <span>{tCategories(category)}</span>
-                    {companies.length > 1 && anyWritable && (
+                    {anyWritable && (
                       <label className="flex items-center gap-1 text-xs font-normal text-muted-foreground">
                         <Checkbox
                           checked={columnAllTicked(category)}
+                          disabled={saving}
                           onCheckedChange={() => setTicks((cur) => toggleColumn(cur, category, companies.filter((c) => writable(c.id)), coverage, year))}
                           aria-label={t("table.allColumn", { category: tCategories(category) })}
                           data-testid={`boundary-all-column-${category}`}
@@ -169,7 +191,7 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
                       {cellOffered(company, category, coverage, year) ? (
                         <Checkbox
                           checked={ticks.get(company.id)?.has(category) ?? false}
-                          disabled={!rowWritable}
+                          disabled={!rowWritable || saving}
                           onCheckedChange={() => setTicks((cur) => toggleCell(cur, company.id, category))}
                           aria-label={t("table.cell", { category: tCategories(category), name: company.legalName })}
                         />
@@ -184,7 +206,7 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
                     <td className="p-2 text-center">
                       <Checkbox
                         checked={offered.length > 0 && offered.every((c) => ticks.get(company.id)?.has(c))}
-                        disabled={!rowWritable || offered.length === 0}
+                        disabled={!rowWritable || offered.length === 0 || saving}
                         onCheckedChange={() => setTicks((cur) => toggleRow(cur, company, columns, coverage, year))}
                         aria-label={t("table.allRow", { name: company.legalName })}
                       />
@@ -196,11 +218,7 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
           </tbody>
         </table>
       </div>
-      {summary && (
-        <p className="text-sm" role="status" data-testid="boundary-table-summary">
-          {summary}
-        </p>
-      )}
+      {summaryNote}
       {showSave && anyWritable && (
         <Button size="sm" onClick={() => void save()} disabled={saving} data-testid="boundary-table-save">
           {t("table.save")}

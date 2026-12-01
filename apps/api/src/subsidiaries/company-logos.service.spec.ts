@@ -1,4 +1,4 @@
-import { jpegOf, pngOf } from '../../test/logo-fixtures';
+import { jpegOf, jpegShapeOnly, pngClaiming, pngOf, pngWithBrokenData, withoutJpegSegment } from '../../test/logo-fixtures';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { COMPANY_LOGO_MAX_BYTES } from '@tonyai/shared-types';
@@ -108,7 +108,12 @@ describe('CompanyLogosService (Phase 3, Bug Report v5 item 08)', () => {
     ['a PNG with a corrupted chunk', file(Buffer.from(PNG.map((b, i) => (i === 40 ? b ^ 0xff : b))), 'image/png')],
     ['a JPEG cut short', file(JPEG.subarray(0, JPEG.length - 2), 'image/jpeg')],
     ['a JPEG start and padding', file(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 2)]), 'image/jpeg')],
-    ['a JPEG with no frame header', file(Buffer.concat([JPEG.subarray(0, 20), JPEG.subarray(39)]), 'image/jpeg')],
+    ['a JPEG with no frame header', file(withoutJpegSegment(JPEG, 0xc0), 'image/jpeg')],
+    // Review P2: whole by its shape, but nothing a decoder can read.
+    ['a JPEG with no quantisation table', file(withoutJpegSegment(JPEG, 0xdb), 'image/jpeg')],
+    ['a JPEG of markers alone', file(jpegShapeOnly(), 'image/jpeg')],
+    ['a PNG whose compressed data is broken', file(pngWithBrokenData(), 'image/png')],
+    ['a PNG declaring a side past the limit', file(pngClaiming(5000, 1), 'image/png')],
     ['an empty file', file(Buffer.alloc(0), 'image/png')],
     ['no file', undefined],
   ])('refuses %s with company_logo_invalid before anything is stored; the logo it had stays', async (_label, f) => {

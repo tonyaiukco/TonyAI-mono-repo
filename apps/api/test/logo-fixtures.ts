@@ -1,4 +1,5 @@
 import { deflateSync } from 'node:zlib';
+import { encode as encodeJpeg } from 'jpeg-js';
 import { crc32 } from '../src/subsidiaries/company-logo-file';
 
 /**
@@ -15,6 +16,16 @@ function chunk(type: string, data: Buffer): Buffer {
 }
 
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** A PNG whole by its chunks and CRCs whose IDAT is not zlib data: undecodable. */
+export function pngWithBrokenData(): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(1, 0);
+  ihdr.writeUInt32BE(1, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  return Buffer.concat([SIGNATURE, chunk('IHDR', ihdr), chunk('IDAT', Buffer.from('this is not deflate data')), chunk('IEND', Buffer.alloc(0))]);
+}
 
 /** A 1x1 RGBA PNG, made exactly `size` bytes long by a text chunk when given. */
 export function pngOf(size?: number): Buffer {
@@ -34,14 +45,42 @@ export function pngOf(size?: number): Buffer {
   return Buffer.concat([...parts, iend]);
 }
 
-/** A baseline JPEG's structure: SOI, APP0, SOF0 (1x1), SOS, scan data, EOI. */
-export function jpegOf(scanBytes = 64): Buffer {
+/** A real baseline JPEG (`size` x `size` pixels), as an encoder writes it. */
+export function jpegOf(size = 8): Buffer {
+  const data = Buffer.alloc(size * size * 4, 0x80);
+  return Buffer.from(encodeJpeg({ data, width: size, height: size }, 80).data);
+}
+
+/** A JPEG's marker structure alone — SOI, APP0, SOF0 (1x1), SOS, filler, EOI —
+ *  with no quantisation or Huffman table: whole by its shape, undecodable. */
+export function jpegShapeOnly(): Buffer {
   return Buffer.concat([
     Buffer.from([0xff, 0xd8]),
     Buffer.from([0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00]),
     Buffer.from([0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00]),
     Buffer.from([0xff, 0xda, 0x00, 0x0c, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3f, 0x00]),
-    Buffer.alloc(scanBytes, 0x2a),
+    Buffer.alloc(64, 0x2a),
     Buffer.from([0xff, 0xd9]),
   ]);
+}
+
+/** The JPEG with its first segment of `marker` (e.g. 0xc0, the frame header) cut out. */
+export function withoutJpegSegment(jpeg: Buffer, marker: number): Buffer {
+  for (let at = 2; at + 4 <= jpeg.length;) {
+    const length = jpeg.readUInt16BE(at + 2);
+    if (jpeg[at + 1] === marker) return Buffer.concat([jpeg.subarray(0, at), jpeg.subarray(at + 2 + length)]);
+    if (jpeg[at + 1] === 0xda) break;
+    at += 2 + length;
+  }
+  throw new Error(`no segment 0x${marker.toString(16)} before the scan`);
+}
+
+/** A PNG whose sides are given in its header (the pixels stay 1x1: never decoded). */
+export function pngClaiming(width: number, height: number): Buffer {
+  const png = Buffer.from(pngOf());
+  png.writeUInt32BE(width, 16);
+  png.writeUInt32BE(height, 20);
+  const crc = crc32(png.subarray(12, 29));
+  png.writeUInt32BE(crc, 29);
+  return png;
 }

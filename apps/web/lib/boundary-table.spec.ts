@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { FactorCoverageEntry, InventoryBoundarySnapshot } from '@/lib/types';
+import type { FactorCoverageEntry, InventoryBoundarySnapshot, InventoryCategory } from '@/lib/types';
 import {
   changedCompanies, cellOffered, rowCategories, tableColumns, tableCompanies, tableSummary, ticksOf, toggleCell, toggleColumn, toggleRow,
+  overlayWritten,
 } from './boundary-table';
 
 const company = (id: string, over: Partial<{ geographyCode: string; nodeType: string; control: string }> = {}) =>
@@ -58,5 +59,17 @@ describe('the inventory boundary table (Phase 3, Bug Report v5 item 17)', () => 
     expect(tableSummary(ticks, ten)).toEqual({ entities: 10, categories: 4, withoutData: [] });
     const konya = company('Enerya Konya');
     expect(tableSummary(ticksOf(null, [konya]), [konya])).toEqual({ entities: 0, categories: 0, withoutData: ['Enerya Konya'] });
+  });
+
+  it("after a partial save, a row the save wrote and then changed back is written again (review P1)", () => {
+    const empty = new Map<string, ReadonlySet<InventoryCategory>>([['a', new Set()], ['b', new Set()]]);
+    // A and B ticked; A's row written, B's write failed; then A's tick is cleared again.
+    const written = new Map<string, ReadonlySet<InventoryCategory>>([['a', new Set<InventoryCategory>(['Electricity'])]]);
+    const current = new Map<string, ReadonlySet<InventoryCategory>>([['a', new Set()], ['b', new Set<InventoryCategory>(['Electricity'])]]);
+    expect(changedCompanies(empty, current)).toEqual(['b']);
+    expect(changedCompanies(overlayWritten(empty, written), current)).toEqual(['a', 'b']);
+    // Unchanged since the partial save: B alone is left to write.
+    const asSaved = new Map<string, ReadonlySet<InventoryCategory>>([['a', new Set<InventoryCategory>(['Electricity'])], ['b', new Set<InventoryCategory>(['Electricity'])]]);
+    expect(changedCompanies(overlayWritten(empty, written), asSaved)).toEqual(['b']);
   });
 });

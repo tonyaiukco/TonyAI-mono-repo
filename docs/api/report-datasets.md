@@ -553,7 +553,10 @@ naming the records) and its own period locked on the same key
 (`unlocked_period`). A counted tick record is an included declaration, so an
 inventory declared by ticks alone, approved, locked and with no coverage gap is
 final; a tick with no record is its `missing_record` coverage gap. Datasets of
-schemas 1 to 4 hold no tick and keep the rule as it was.
+schemas 1 to 4 hold no tick and keep the rule as it was. The PDF says "this
+boundary includes no emission source" only when no obligation and no tick is
+included, and reads a ticked scope with no figure "Not calculated", never "No
+included source".
 
 **The PDF (D16, D20).** A pure function of the dataset and the gate's result
 (`issuance-html.ts`), in the issuance's language from the module's own en/tr
