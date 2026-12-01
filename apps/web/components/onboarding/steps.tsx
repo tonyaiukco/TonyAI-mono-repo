@@ -460,9 +460,12 @@ function BoundariesInYear({ nodes, onNext, footer }: StepProps) {
     // (and summarised again) before the wizard goes on (review P1).
     if (summarised && !table.current?.pending()) return onNext();
     setBusy(true);
+    // The summary stands for the year it was saved in: a save answered after
+    // the bar has moved to another year summarises nothing there (review P2).
+    const savedYear = year;
     try {
       const line = await table.current?.save();
-      if (line !== null && line !== undefined) setSummarised(true);
+      if (line !== null && line !== undefined && shownYear.current === savedYear) setSummarised(true);
     } finally {
       setBusy(false);
     }

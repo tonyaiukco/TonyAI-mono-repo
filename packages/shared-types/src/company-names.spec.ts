@@ -55,7 +55,12 @@ describe('foldCompanyName — one company name, written many ways (Phase 3, item
     // A vowel sign is part of the name in scripts that write vowels as marks.
     expect(sameCompanyName('दिन', 'दीन')).toBe(false);
     expect(sameCompanyName('दिन', 'दिन')).toBe(true);
+    // A mark that makes another script's letter stays (fourth review, P2).
+    expect(sameCompanyName('Май', 'Маи')).toBe(false);
+    expect(sameCompanyName('Май', 'МАЙ')).toBe(true);
     // Latin diacritics still fold, as Turkish letters do.
+    expect(sameCompanyName('Şişecam A.Ş.', 'Sisecam AS')).toBe(true);
+    expect(sameCompanyName('İstanbul Gübre', 'istanbul gubre')).toBe(true);
     expect(sameCompanyName('Café A.Ş.', 'Cafe AS')).toBe(true);
   });
 });

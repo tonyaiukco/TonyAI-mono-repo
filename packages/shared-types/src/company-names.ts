@@ -28,7 +28,11 @@ const COMPANY_TYPE_FORMS: readonly (readonly [readonly string[], string])[] = [
 function words(name: string): string[] {
   return name
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    // Latin diacritics only, after a Latin letter: ş, ğ, ü, ö, ç and İ fold to
+    // their base letters; a mark that makes another script's letter (й, ё)
+    // stays, recomposed (fourth review, P2).
+    .replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1')
+    .normalize('NFC')
     .replace(/ı/g, 'i')
     .toLowerCase()
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')

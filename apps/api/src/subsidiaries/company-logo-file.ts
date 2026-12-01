@@ -62,18 +62,21 @@ const ADAM7 = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2,
  * used before inflated an interlaced image with no bound):
  * - the signature, then a chain of chunks each within the file and with a
  *   correct CRC — IHDR first and well formed (a colour type and bit depth the
- *   standard allows, within the pixel budget), PLTE before the data of a
- *   palette image, at least one IDAT, and IEND as the last bytes;
+ *   standard allows, within the pixel budget); at most one PLTE, never in a
+ *   grey image, of whole three-byte entries no more than the bit depth can
+ *   index, and before the data of a palette image; at least one IDAT; and
+ *   IEND as the last bytes;
  * - the image data inflated to EXACTLY the size its header implies (each pass
  *   of an interlaced image counted), never a byte more — the inflate stops at
- *   that bound — and every scanline's filter type one of the five.
+ *   that bound — and every scanline's filter type one of the five; in a
+ *   palette image, every pixel's index within the palette (fourth review, P2).
  * Every read is bounds-checked: a malformed file is refused, never an error.
  */
 function isWholePng(bytes: Buffer): boolean {
   if (bytes.length < PNG_SIGNATURE.length + 12 || !bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) return false;
   let at = PNG_SIGNATURE.length;
-  let header: { width: number; height: number; bits: number; interlaced: boolean; palette: boolean } | null = null;
-  let plte = false;
+  let header: { width: number; height: number; depth: number; bits: number; interlaced: boolean; palette: boolean; grey: boolean } | null = null;
+  let entries = 0;
   const data: Buffer[] = [];
   while (at + 12 <= bytes.length) {
     const length = bytes.readUInt32BE(at);
@@ -92,16 +95,20 @@ function isWholePng(bytes: Buffer): boolean {
       const kind = PNG_BITS[colour];
       if (!kind || !kind.depths.includes(depth) || compression !== 0 || filter !== 0 || interlace > 1) return false;
       if (!withinBudget(width, height)) return false;
-      header = { width, height, bits: depth * kind.channels, interlaced: interlace === 1, palette: colour === 3 };
+      header = { width, height, depth, bits: depth * kind.channels, interlaced: interlace === 1, palette: colour === 3, grey: colour === 0 || colour === 4 };
     } else if (type === 'IHDR') {
       return false;
     } else if (type === 'PLTE') {
-      plte = true;
+      // One, of whole entries, no more than 256 nor than the bit depth indexes; never in a grey image.
+      if (entries > 0 || data.length > 0 || header.grey || length === 0 || length % 3 !== 0) return false;
+      entries = length / 3;
+      if (entries > 256 || (header.palette && entries > 2 ** header.depth)) return false;
     } else if (type === 'IDAT') {
-      if (header.palette && !plte) return false;
+      if (header.palette && entries === 0) return false;
       data.push(body);
     } else if (type === 'IEND') {
-      return length === 0 && data.length > 0 && end === bytes.length && scanlinesWhole(header, Buffer.concat(data));
+      return length === 0 && data.length > 0 && end === bytes.length
+        && scanlinesWhole(header, Buffer.concat(data), header.palette ? entries : null);
     }
     at = end;
   }
@@ -109,11 +116,15 @@ function isWholePng(bytes: Buffer): boolean {
 }
 
 /** The image data inflated to exactly its expected size, every scanline's filter type 0 to 4. */
-function scanlinesWhole(h: { width: number; height: number; bits: number; interlaced: boolean }, compressed: Buffer): boolean {
+function scanlinesWhole(
+  h: { width: number; height: number; depth: number; bits: number; interlaced: boolean },
+  compressed: Buffer,
+  paletteEntries: number | null,
+): boolean {
   const passes = h.interlaced
     ? ADAM7.map(([x0, y0, dx, dy]) => [Math.max(0, Math.ceil((h.width - x0) / dx)), Math.max(0, Math.ceil((h.height - y0) / dy))] as const)
     : [[h.width, h.height] as const];
-  const rows = passes.filter(([w, rowsOf]) => w > 0 && rowsOf > 0).map(([w, rowsOf]) => ({ rowBytes: 1 + Math.ceil((w * h.bits) / 8), rows: rowsOf }));
+  const rows = passes.filter(([w, rowsOf]) => w > 0 && rowsOf > 0).map(([w, rowsOf]) => ({ width: w, rowBytes: 1 + Math.ceil((w * h.bits) / 8), rows: rowsOf }));
   const expected = rows.reduce((sum, p) => sum + p.rowBytes * p.rows, 0);
   let raw: Buffer;
   try {
@@ -124,7 +135,49 @@ function scanlinesWhole(h: { width: number; height: number; bits: number; interl
   if (raw.length !== expected) return false;
   let at = 0;
   for (const pass of rows) {
-    for (let r = 0; r < pass.rows; r += 1, at += pass.rowBytes) if (raw[at]! > 4) return false;
+    // A palette image's pixels are unfiltered row by row to read each index.
+    let previous = new Uint8Array(pass.rowBytes - 1);
+    for (let r = 0; r < pass.rows; r += 1, at += pass.rowBytes) {
+      const filter = raw[at]!;
+      if (filter > 4) return false;
+      if (paletteEntries === null) continue;
+      const line = unfilter(filter, raw.subarray(at + 1, at + pass.rowBytes), previous);
+      if (!indicesWithin(line, pass.width, h.depth, paletteEntries)) return false;
+      previous = line;
+    }
+  }
+  return true;
+}
+
+/** One scanline unfiltered (PNG §9; a palette pixel is at most one byte, so the filter unit is one byte). */
+function unfilter(filter: number, filtered: Uint8Array, previous: Uint8Array): Uint8Array {
+  const line = Uint8Array.from(filtered);
+  for (let i = 0; i < line.length; i += 1) {
+    const left = i > 0 ? line[i - 1]! : 0;
+    const up = previous[i]!;
+    const upLeft = i > 0 ? previous[i - 1]! : 0;
+    let add = 0;
+    if (filter === 1) add = left;
+    else if (filter === 2) add = up;
+    else if (filter === 3) add = (left + up) >> 1;
+    else if (filter === 4) {
+      const p = left + up - upLeft;
+      const [pa, pb, pc] = [Math.abs(p - left), Math.abs(p - up), Math.abs(p - upLeft)];
+      add = pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft;
+    }
+    line[i] = (line[i]! + add) & 0xff;
+  }
+  return line;
+}
+
+/** Whether each of a palette row's `width` pixel indices (packed `depth` bits each, high bits first) names an entry. */
+function indicesWithin(line: Uint8Array, width: number, depth: number, entries: number): boolean {
+  const perByte = 8 / depth;
+  const mask = (1 << depth) - 1;
+  for (let x = 0; x < width; x += 1) {
+    const byte = line[Math.floor(x / perByte)]!;
+    const index = (byte >> (8 - depth * ((x % perByte) + 1))) & mask;
+    if (index >= entries) return false;
   }
   return true;
 }
@@ -173,10 +226,13 @@ function sniff(bytes: Buffer): CompanyLogoMimeType | null {
   try {
     if (isWholePng(bytes)) return 'image/png';
     if (isWholeJpeg(bytes)) {
-      // Its frame header was held to the pixel budget; the decoder's own bounds match it.
+      // Its frame header was held to the pixel budget; the decoder's own bounds
+      // match it. Measured: a 4:4:4 three-component image at the budget needs
+      // about 77 MB of the decoder's accounting, four components somewhat more —
+      // so 128, a bound the pixel budget keeps (fourth review, P2).
       const image = decodeJpeg(bytes, {
         useTArray: true, tolerantDecoding: false,
-        maxResolutionInMP: COMPANY_LOGO_MAX_PIXELS / 1_000_000 + 0.01, maxMemoryUsageInMB: 64,
+        maxResolutionInMP: COMPANY_LOGO_MAX_PIXELS / 1_000_000 + 0.01, maxMemoryUsageInMB: 128,
       });
       return image.width > 0 && image.height > 0 ? 'image/jpeg' : null;
     }

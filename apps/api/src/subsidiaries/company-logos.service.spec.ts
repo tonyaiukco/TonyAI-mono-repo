@@ -1,4 +1,4 @@
-import { jpegOf, jpegShapeOnly, pngClaiming, pngOf, pngShortHeader, pngSized, pngWithBrokenData, withoutJpegSegment } from '../../test/logo-fixtures';
+import { jpegOf, jpegShapeOnly, pngClaiming, pngOf, pngPalette, pngPaletteFiltered, pngShortHeader, pngSized, pngWithBrokenData, withoutJpegSegment } from '../../test/logo-fixtures';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { COMPANY_LOGO_MAX_BYTES } from '@tonyai/shared-types';
@@ -119,6 +119,14 @@ describe('CompanyLogosService (Phase 3, Bug Report v5 item 08)', () => {
     ['an interlaced PNG whose data inflates past its header', file(pngSized(4, 4, { interlaced: true, extraRaw: 4096 }), 'image/png')],
     // Review P2: a malformed header is a refusal, never a 500.
     ['a PNG whose header chunk is empty', file(pngShortHeader(), 'image/png')],
+    // Fourth review, P2: a palette image's colours must be readable.
+    ['a palette PNG with no palette', file(pngPalette(4, 4, { plte: false }), 'image/png')],
+    ['a palette PNG whose palette is not whole entries', file(pngPalette(4, 4, { plteBytes: 10 }), 'image/png')],
+    ['a palette PNG with more entries than its depth indexes', file(pngPalette(4, 4, { depth: 2, entries: 5 }), 'image/png')],
+    ['a palette PNG whose pixels name a missing entry', file(pngPalette(4, 4, { entries: 4, index: 9 }), 'image/png')],
+    ['an interlaced palette PNG whose pixels name a missing entry', file(pngPalette(9, 9, { entries: 2, index: 3, interlaced: true }), 'image/png')],
+    // Every filter type unfiltered: raw bytes all small, one pixel past the palette once unfiltered.
+    ['a filtered palette PNG with one pixel past its palette', file(pngPaletteFiltered(6, 10, 16, (x, y) => (x === 5 && y === 9 ? 16 : (x + y) % 16)), 'image/png')],
     ['an empty file', file(Buffer.alloc(0), 'image/png')],
     ['no file', undefined],
   ])('refuses %s with company_logo_invalid before anything is stored; the logo it had stays', async (_label, f) => {
@@ -135,9 +143,23 @@ describe('CompanyLogosService (Phase 3, Bug Report v5 item 08)', () => {
     ['a 4,097 x 1 PNG (review P2: no side limit, a pixel budget)', pngSized(4097, 1)],
     ['an interlaced PNG', pngSized(9, 7, { interlaced: true })],
     ['a PNG at the pixel budget', pngSized(2048, 2048)],
+    ['a palette PNG', pngPalette(5, 3, { entries: 4, index: 3 })],
+    ['a palette PNG using every filter type', pngPaletteFiltered(6, 10, 16, (x, y) => (x * 3 + y * 5) % 16)],
+    ['a 2-bit interlaced palette PNG', pngPalette(9, 9, { depth: 2, entries: 4, index: 3, interlaced: true })],
   ])('accepts %s', async (_label, bytes) => {
     const h = harness();
     await h.service.upload(user('masterkey'), COMPANY, file(bytes, 'image/png'));
+    expect(h.storage.upload).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts a 4:4:4 JPEG at the pixel budget and under 1 MB (fourth review, P2: both stated limits met)', async () => {
+    const bytes = jpegOf(2048);
+    expect(bytes.length).toBeLessThan(COMPANY_LOGO_MAX_BYTES);
+    const sof = bytes.indexOf(Buffer.from([0xff, 0xc0]));
+    expect(bytes[sof + 9]).toBe(3); // three components
+    expect([bytes[sof + 11], bytes[sof + 14], bytes[sof + 17]]).toEqual([0x11, 0x11, 0x11]); // 4:4:4
+    const h = harness();
+    await h.service.upload(user('masterkey'), COMPANY, file(bytes, 'image/jpeg'));
     expect(h.storage.upload).toHaveBeenCalledTimes(1);
   });
 

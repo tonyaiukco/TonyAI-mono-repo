@@ -36,6 +36,68 @@ export function pngSized(width: number, height: number, { interlaced = false, ex
   return Buffer.concat([SIGNATURE, chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 
+/** A `width` x `height` palette PNG of 8-bit indices: `entries` palette colours, every pixel index `index`; `plte` false omits the palette, `plteBytes` overrides its length. */
+export function pngPalette(width: number, height: number, { entries = 4, index = 0, plte = true, plteBytes, depth = 8, interlaced = false }: {
+  entries?: number; index?: number; plte?: boolean; plteBytes?: number; depth?: number; interlaced?: boolean;
+} = {}): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = depth;
+  ihdr[9] = 3;
+  ihdr[12] = interlaced ? 1 : 0;
+  const perByte = 8 / depth;
+  const rowOf = (w: number) => {
+    const row = Buffer.alloc(1 + Math.ceil(w / perByte));
+    for (let x = 0; x < w; x += 1) row[1 + Math.floor(x / perByte)]! |= index << (8 - depth * ((x % perByte) + 1));
+    return row;
+  };
+  const passes = interlaced
+    ? [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]]
+      .map(([x0, y0, dx, dy]) => [Math.max(0, Math.ceil((width - x0!) / dx!)), Math.max(0, Math.ceil((height - y0!) / dy!))])
+    : [[width, height]];
+  const raw = Buffer.concat(passes.filter(([w, h]) => w! > 0 && h! > 0).flatMap(([w, h]) => Array.from({ length: h! }, () => rowOf(w!))));
+  return Buffer.concat([
+    SIGNATURE, chunk('IHDR', ihdr),
+    ...(plte ? [chunk('PLTE', Buffer.alloc(plteBytes ?? entries * 3, 0x40))] : []),
+    chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/**
+ * An 8-bit palette PNG whose rows use every filter type in turn (None, Sub,
+ * Up, Average, Paeth), its pixel indices `indexAt(x, y)`, with `entries`
+ * palette colours. The filtered bytes are what a reader unfilters back.
+ */
+export function pngPaletteFiltered(width: number, height: number, entries: number, indexAt: (x: number, y: number) => number): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 3;
+  const lines = Array.from({ length: height }, (_, y) => Uint8Array.from({ length: width }, (_, x) => indexAt(x, y) & 0xff));
+  const rows = lines.map((line, y) => {
+    const prev = y > 0 ? lines[y - 1]! : new Uint8Array(width);
+    const filter = y % 5;
+    const out = Buffer.alloc(width + 1);
+    out[0] = filter;
+    for (let i = 0; i < width; i += 1) {
+      const left = i > 0 ? line[i - 1]! : 0;
+      const up = prev[i]!;
+      const upLeft = i > 0 ? prev[i - 1]! : 0;
+      const p = left + up - upLeft;
+      const paeth = Math.abs(p - left) <= Math.abs(p - up) && Math.abs(p - left) <= Math.abs(p - upLeft) ? left : Math.abs(p - up) <= Math.abs(p - upLeft) ? up : upLeft;
+      const predictor = [0, left, up, (left + up) >> 1, paeth][filter]!;
+      out[i + 1] = (line[i]! - predictor) & 0xff;
+    }
+    return out;
+  });
+  return Buffer.concat([
+    SIGNATURE, chunk('IHDR', ihdr), chunk('PLTE', Buffer.alloc(entries * 3, 0x40)),
+    chunk('IDAT', deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
 /** A PNG whose first chunk is an empty "IHDR", then the file ends: malformed, never readable. */
 export function pngShortHeader(): Buffer {
   return Buffer.concat([SIGNATURE, chunk('IHDR', Buffer.alloc(0)), chunk('IEND', Buffer.alloc(0))]);
@@ -69,10 +131,10 @@ export function pngOf(size?: number): Buffer {
   return Buffer.concat([...parts, iend]);
 }
 
-/** A real baseline JPEG (`size` x `size` pixels), as an encoder writes it. */
-export function jpegOf(size = 8): Buffer {
-  const data = Buffer.alloc(size * size * 4, 0x80);
-  return Buffer.from(encodeJpeg({ data, width: size, height: size }, 80).data);
+/** A real baseline JPEG (`size` x `size` pixels, or `width` x `height`), as an encoder writes it — 4:4:4, three components. */
+export function jpegOf(size = 8, height = size): Buffer {
+  const data = Buffer.alloc(size * height * 4, 0x80);
+  return Buffer.from(encodeJpeg({ data, width: size, height }, 80).data);
 }
 
 /** A JPEG's marker structure alone — SOI, APP0, SOF0 (1x1), SOS, filler, EOI —

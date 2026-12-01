@@ -406,9 +406,15 @@ test("a boundary save answered after its year was left never lands in the year s
   release();
   await expect.poll(() => writes).toBe(1);
   await expect(page.locator('[data-sonner-toast]').filter({ hasText: enBoundary.table.saved }).first()).toBeVisible();
+  // That answer summarised the first year, not this one: going on here still
+  // shows this year's summary first, and stays (review P2).
+  await next(page);
+  await expect(page.getByTestId('boundary-table-summary')).toBeVisible();
+  await expect(step(page)).toHaveText(enOnboarding.steps.boundaries);
   await cells().nth(1).click();
   await next(page);
   await expect(page.getByTestId('boundary-table-summary')).toBeVisible();
+  await expect(step(page)).toHaveText(enOnboarding.steps.boundaries);
   await page.unroute(rowWrite);
 
   // Each year holds its own tick, and only it.
