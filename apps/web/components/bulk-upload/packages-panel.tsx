@@ -24,6 +24,7 @@ import {
   mergeFormation,
   allFileTargets,
   sendWaits,
+  heldForOpenPackages,
   continueBulkUpload,
   emptyHeldEvidence,
   formUntilSettled,
@@ -82,6 +83,8 @@ export function PackagesPanel({
         const packages = mergeFormation(prev?.packages ?? [], formation);
         return { uploadId, formation, formationError: null, packages, unfinished: formation.unfinished };
       });
+      // A package sent again from its sheet meanwhile keeps no held file here.
+      setHeld((h) => heldForOpenPackages(h, formation.packages));
     } catch (error) {
       showError(error);
       setOutcome((prev) => ({ uploadId, formation: prev?.formation ?? null, formationError: error, packages: prev?.packages ?? [], unfinished: true }));
@@ -283,7 +286,12 @@ export function PackagesPanel({
         batchId={openPackage}
         viewer={user ? { id: user.id, role: user.role } : null}
         onClose={() => setOpenPackage(null)}
-        onChanged={onChanged}
+        // A step taken on the sheet (sent again, withdrawn) is read back here
+        // too, not only in the recent uploads list (external review P2).
+        onChanged={() => {
+          onChanged();
+          void resume();
+        }}
       />
 
       <AlertDialog open={releasing !== null} onOpenChange={(open) => !open && setReleasing(null)}>

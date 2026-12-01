@@ -577,7 +577,7 @@ enum ImportBatchStatus {
 // runtime role's column grants (phase3-follow-ups-group-a). `processing` with
 // null counts is an interrupted import — the FK, not the counts, says which
 // records it produced. `storagePath` null means the source file is not
-// retained; once set it is never moved, only cleared (TA031).
+// retained; it is the upload's own, never moved, and cleared only by a draft's discard (TA031).
 model ImportBatch {
   id               String            @id @default(uuid()) @db.Uuid
   organisationId   String            @map("organisation_id") @db.Uuid

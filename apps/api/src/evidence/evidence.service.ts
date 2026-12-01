@@ -8,6 +8,7 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  PayloadTooLargeException,
 } from '@nestjs/common';
 import { errorBody, errorCodeOf, QueryTooBroadError, ResourceNotFoundError } from '../common/api-error';
 import { readRuntimeConfig } from '../common/runtime-config';
@@ -469,7 +470,9 @@ export class EvidenceService {
       ? await this.uploadReading.plan(batch, checked.mimeType, file.buffer, checked.sha256)
       : ({ kind: 'whole', reading: null } as const);
     if (plan.kind === 'whole') {
-      return (await this.storeFile(user, records, file.buffer, checked, { fuelBatchId: batch.id, reading: plan.reading })).dto;
+      const stored = await this.storeFile(user, records, file.buffer, checked, { fuelBatchId: batch.id, reading: plan.reading });
+      // Said when nothing new was stored (phase3-follow-ups-group-a, D9).
+      return stored.reused ? { ...stored.dto, reused: true } : stored.dto;
     }
     // The selected batch's own invoice first; its failure fails the upload as any upload's would.
     const primary = await this.storePart(user, records, batch.id, plan.primary, checked.fileName, plan.sourceSha256);
@@ -549,11 +552,19 @@ export class EvidenceService {
     }
     const checked = checkEvidenceFile(file);
     const out: FuelPackagesEvidenceUploadDTO = { attached: [], failed: [] };
-    for (const batch of batches) {
+    for (const [i, batch] of batches.entries()) {
       try {
         const { dto } = await this.storeFile(user, records.get(batch.id)!, file.buffer, checked, { fuelBatchId: batch.id });
         out.attached.push({ fuelBatchId: batch.id, evidenceId: dto.id });
       } catch (error) {
+        // Storage's size refusal is the bucket's, the same for every copy
+        // (phase3-follow-ups-group-a, D5): one 413 when nothing was stored,
+        // else the rest named, never the same file tried and logged again.
+        if (error instanceof PayloadTooLargeException) {
+          if (out.attached.length === 0) throw error;
+          for (const rest of batches.slice(i)) out.failed.push({ fuelBatchId: rest.id, code: 'payload_too_large' });
+          break;
+        }
         this.logger.warn(`Evidence not attached to a package: ${error instanceof Error ? error.name : 'Error'}`);
         out.failed.push({ fuelBatchId: batch.id, code: errorCodeOf(error) ?? 'unexpected' });
       }

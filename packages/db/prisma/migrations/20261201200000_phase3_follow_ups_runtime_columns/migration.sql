@@ -45,11 +45,14 @@ GRANT UPDATE ("status", "accepted_count", "rejected_count", "completed_at", "she
 -- ---------------------------------------------------------------------------
 -- A new row names its own file — `<organisation_id>/<id>/source.<csv|xlsx|xls>`,
 -- the one shape the API writes (`BulkUploadsService.create`, the template
--- importer) — or none, so no row can claim another upload's object or one
--- still in flight between the upload and its row (security review F1, owner's
--- choice 2026-12-01). Afterwards the discard clears it
--- (`BulkUploadsService.discard`), so the column stays granted; any other change
--- is refused. Both bind every writer, the owner included. Existing rows are not
+-- importer) — or none, so no row can claim another upload's object (security
+-- review F1, owner's choice 2026-12-01). An object written but not yet recorded
+-- can still be claimed by a writer holding the runtime role's credentials: the
+-- database cannot tell two such writers apart (accepted for the pilot,
+-- D-20261201-12; LP5-02). Afterwards only a draft's discard clears it — `draft` to
+-- `discarded` with the location (`BulkUploadsService.discard`), so the column
+-- stays granted; a sent upload or import keeps its original, and any other
+-- change is refused (external review P2). Both bind every writer, the owner included. Existing rows are not
 -- re-checked. No replica-mode exception: a restore's rows were written by the
 -- API, in that shape.
 CREATE OR REPLACE FUNCTION "public"."import_batches_storage_path_fixed"() RETURNS trigger
@@ -69,10 +72,11 @@ BEGIN
     END IF;
     RETURN NEW;
   END IF;
-  IF NEW."storage_path" IS NOT NULL AND NEW."storage_path" IS DISTINCT FROM OLD."storage_path" THEN
+  IF NEW."storage_path" IS DISTINCT FROM OLD."storage_path"
+     AND (NEW."storage_path" IS NOT NULL OR OLD."state" <> 'draft' OR NEW."state" <> 'discarded') THEN
     RAISE EXCEPTION USING
       ERRCODE = 'TA031',
-      MESSAGE = format('storage_path_fixed: the file of upload %s is not moved; its location is only cleared', OLD."id");
+      MESSAGE = format('storage_path_fixed: the file of upload %s is not moved; only a draft''s discard clears it', OLD."id");
   END IF;
   RETURN NEW;
 END

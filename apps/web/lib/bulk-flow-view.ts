@@ -670,7 +670,10 @@ export async function finishPackages<F extends { name: string }>(
   for (const p of open) {
     for (const file of held.byPackage[packageKey(p)] ?? []) {
       try {
-        await deps.uploadToPackage(p.fuelBatchId, file);
+        const answer = await deps.uploadToPackage(p.fuelBatchId, file);
+        // A returned package goes again only with a document new to it: a
+        // file it already held is no addition (D9; external review P2).
+        if (p.status === "rejected" && (answer as { reused?: unknown } | null)?.reused === true) continue;
         attached.add(p.fuelBatchId);
       } catch (error) {
         results.get(p.fuelBatchId)!.evidenceFailures.push({ fileName: file.name, code: codeOf(error) });
@@ -699,12 +702,11 @@ export async function finishPackages<F extends { name: string }>(
       for (const id of group) results.get(id)!.outcome = { kind: "failed", code: codeOf(error) };
     }
   }
-  // An evidence file that failed on a package nothing else reached (waiting
-  // for evidence, or returned and added to): the refusal is shown.
+  // An evidence file that failed on a package waiting for evidence: the
+  // refusal is its state. A returned package stays returned, its link to the
+  // approver's note kept, the failure listed under it (external review P2).
   for (const r of results.values()) {
-    if ((r.outcome.kind === "needs_evidence" || r.outcome.kind === "returned") && r.evidenceFailures.length > 0) {
-      r.outcome = { kind: "failed", code: r.evidenceFailures[0]!.code };
-    }
+    if (r.outcome.kind === "needs_evidence" && r.evidenceFailures.length > 0) r.outcome = { kind: "failed", code: r.evidenceFailures[0]!.code };
   }
   return formation.packages.map((p) => results.get(p.fuelBatchId)!);
 }
@@ -732,6 +734,20 @@ export function sendWaits<F>(
 ): boolean {
   if (allFileTargets(packages).length > 0) return true;
   return packages.some((p) => p.status === "rejected" && (held.byPackage[packageKey(p)]?.length ?? 0) > 0);
+}
+
+/**
+ * The held evidence still meant for a package the panel may send: files held
+ * for a package no longer open (sent again from its package sheet meanwhile,
+ * or decided) are dropped when the panel reads its packages again (external
+ * review P2), so they are neither offered nor sent.
+ */
+export function heldForOpenPackages<F>(
+  held: HeldPackageEvidence<F>,
+  packages: readonly Pick<PackageResult, "status" | "subsidiaryId" | "locationId">[],
+): HeldPackageEvidence<F> {
+  const open = new Set(packages.filter((p) => OPEN_PACKAGE.includes(p.status)).map((p) => packageKey(p)));
+  return { ...held, byPackage: Object.fromEntries(Object.entries(held.byPackage).filter(([key]) => open.has(key))) };
 }
 
 function unfinishedAfter(formation: BulkPackagesResultDTO, packages: readonly PackageResult[]): boolean {
@@ -794,8 +810,9 @@ export function mergeFormation(previous: readonly PackageResult[], formation: Bu
     }
     const waits = known && (known.outcome.kind === "needs_evidence" || known.outcome.kind === "failed");
     if (p.status === "rejected") {
-      // Returned by its approver: shown as returned, unless this screen's own refusal is newer (D9).
-      return { ...p, outcome: known?.outcome.kind === "failed" ? known.outcome : { kind: "returned" }, evidenceFailures };
+      // Returned by its approver: shown as returned, with its link, and any
+      // failure this screen met listed under it (D9; external review P2).
+      return { ...p, outcome: { kind: "returned" }, evidenceFailures };
     }
     return { ...p, outcome: waits ? known.outcome : { kind: "needs_evidence" }, evidenceFailures };
   });

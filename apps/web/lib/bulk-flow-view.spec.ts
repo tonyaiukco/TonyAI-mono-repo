@@ -35,6 +35,7 @@ import {
   mayManageBulkMappings,
   mergeFormation,
   allFileTargets,
+  heldForOpenPackages,
   sendWaits,
   openQuestions,
   overlapNotes,
@@ -622,20 +623,43 @@ describe('spec "An interrupted send is resumed and stores nothing twice"', () =>
     expect(sendWaits(twoReturned, held({ [ENTITY_A]: [{ name: 'a.pdf' }] }))).toBe(true);
   });
 
-  it('a returned package whose own document failed to attach shows the failure, not "returned" (QA B4)', async () => {
+  // External review of group A, P2: the failure is listed under the package,
+  // which stays returned with its link to the approver's note (was QA B4/B7).
+  it('a returned package whose own document failed to attach stays returned, the failure listed under it', async () => {
     const deps = fakeDeps({
       formPackages: vi.fn(async () => formation([pkg('P-A', ENTITY_A, 'rejected')], { formed: 0 })),
       uploadToPackage: vi.fn(async () => { throw Object.assign(new Error('bad type'), { code: 'evidence_file_type' }); }),
     });
     const resumed = await continueBulkUpload(deps, UPLOAD, held({ [ENTITY_A]: [{ name: 'a.exe' }] }), { submitUnheld: true });
     expect(deps.submitPackages).not.toHaveBeenCalled();
-    expect(resumed.packages[0]!.outcome).toEqual({ kind: 'failed', code: 'evidence_file_type' });
-    expect(resumed.unfinished).toBe(true);
+    expect(resumed.packages[0]!.outcome).toEqual({ kind: 'returned' });
+    expect(resumed.packages[0]!.evidenceFailures).toEqual([{ fileName: 'a.exe', code: 'evidence_file_type' }]);
   });
 
-  it('a formation read again keeps this screen\'s newer refusal on a returned package (QA B7)', () => {
-    const failed = { ...mergeFormation([], formation([pkg('P-A', ENTITY_A, 'rejected')]))[0]!, outcome: { kind: 'failed' as const, code: 'evidence_file_type' } };
-    expect(mergeFormation([failed], formation([pkg('P-A', ENTITY_A, 'rejected')]))[0]!.outcome).toEqual({ kind: 'failed', code: 'evidence_file_type' });
+  it('a formation read again shows a returned package returned, keeping the failures this screen met', () => {
+    const before = { ...mergeFormation([], formation([pkg('P-A', ENTITY_A, 'rejected')]))[0]!, evidenceFailures: [{ fileName: 'a.exe', code: 'evidence_file_type' }] };
+    const merged = mergeFormation([before], formation([pkg('P-A', ENTITY_A, 'rejected')]))[0]!;
+    expect(merged.outcome).toEqual({ kind: 'returned' });
+    expect(merged.evidenceFailures).toEqual([{ fileName: 'a.exe', code: 'evidence_file_type' }]);
+  });
+
+  it('a returned package given back a file it already holds is not sent again (external review P2)', async () => {
+    const deps = fakeDeps({
+      formPackages: vi.fn(async () => formation([pkg('P-A', ENTITY_A, 'rejected')], { formed: 0 })),
+      uploadToPackage: vi.fn(async () => ({ id: 'ev-old', reused: true })),
+      submitPackages: vi.fn(async (ids: string[]) => ({ submitted: ids, failed: [] })),
+    });
+    const resumed = await continueBulkUpload(deps, UPLOAD, held({ [ENTITY_A]: [{ name: 'same.pdf' }] }), { submitUnheld: true });
+    expect(deps.submitPackages).not.toHaveBeenCalled();
+    expect(resumed.packages[0]!.outcome.kind).toBe('returned');
+  });
+
+  it('after a refresh, a file held for a package that is no longer open is dropped (external review P2)', () => {
+    // P-A was sent again from its package sheet meanwhile; P-B still waits.
+    const now = mergeFormation([], formation([pkg('P-A', ENTITY_A, 'submitted'), pkg('P-B', ENTITY_B)]));
+    const kept = heldForOpenPackages(held({ [ENTITY_A]: [{ name: 'a.pdf' }], [ENTITY_B]: [{ name: 'b.pdf' }] }), now);
+    expect(Object.values(kept.byPackage).flat()).toEqual([{ name: 'b.pdf' }]);
+    expect(sendWaits(now, kept)).toBe(true);
   });
 
   it('a formation read again labels a returned package returned, not waiting for evidence', () => {

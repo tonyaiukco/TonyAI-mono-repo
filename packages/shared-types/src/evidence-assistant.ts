@@ -125,4 +125,10 @@ export interface EvidenceSplitDTO {
 
 export interface FuelBatchEvidenceUploadDTO extends EvidenceDTO {
   split?: EvidenceSplitDTO;
+  /**
+   * True when the package already held this file whole: nothing new was
+   * stored, and the answer is that file (phase3-follow-ups-group-a: a returned
+   * package is sent again only with a document new to it). Absent otherwise.
+   */
+  reused?: true;
 }

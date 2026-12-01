@@ -1,5 +1,6 @@
 import { Injectable, InternalServerErrorException, PayloadTooLargeException, type Logger } from '@nestjs/common';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { errorBody } from '../common/api-error';
 
 /**
  * A row names an object Storage does not hold — bytes lost, or a database
@@ -51,7 +52,7 @@ function isTooLarge(error: unknown): boolean {
 export function uploadRefusal(error: unknown, logger: Pick<Logger, 'error'>): unknown {
   if (!(error instanceof StorageObjectTooLargeError)) return error;
   logger.error(`Storage bucket ${error.bucket} refused a file the API admitted: its file_size_limit is narrower than the product's`);
-  return new PayloadTooLargeException('The file store refused this file for its size.');
+  return new PayloadTooLargeException(errorBody('payload_too_large', 'The file store refused this file for its size.'));
 }
 
 /** Storage answers a missing object with HTTP 400 and `statusCode: "404"` in the body (measured, storage-js 2.x). */

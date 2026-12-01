@@ -989,6 +989,24 @@ describe('the runtime role updates only the columns the API writes (phase3-follo
       }
     });
 
+    // External review of group A, P2: clearing the file is the discard alone.
+    it("is not cleared by anything but a draft's discard: a sent upload or import keeps its file (TA031)", async () => {
+      const template = randomUUID();
+      await owner.importBatch.create({
+        data: {
+          id: template, organisationId: tenant.organisationId, uploadedBy: tenant.users.masterkey.id, subsidiaryIds: [tenant.subsidiaryId],
+          fileName: 'probe.csv', fileFormat: 'csv', sizeBytes: 1, sha256: createHash('sha256').update(template).digest('hex'),
+          storagePath: `${tenant.organisationId}/${template}/source.csv`, totalRows: 1, source: 'template', state: 'sent', status: 'completed',
+        },
+      });
+      expect(await attempt(`UPDATE import_batches SET storage_path = NULL WHERE id = '${template}'`)).toMatch(/TA031/);
+      const byOwner = await withRollback(owner, (tx) => tx.$executeRawUnsafe(`UPDATE import_batches SET storage_path = NULL WHERE id = '${template}'`))
+        .then(() => null, (err: unknown) => String(err));
+      expect(byOwner).toMatch(/TA031/);
+      // A draft cleared without being discarded, too.
+      expect(await attempt(`UPDATE import_batches SET storage_path = NULL WHERE id = '${batchId}'`)).toMatch(/TA031/);
+    });
+
     it('is cleared by a discard', async () => {
       // As `BulkUploadsService.discard` writes it: the state and the location together.
       expect(await attempt(`UPDATE import_batches SET storage_path = NULL, state = 'discarded' WHERE id = '${batchId}'`)).toBeNull();
