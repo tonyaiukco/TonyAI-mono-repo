@@ -4,6 +4,8 @@ One line per release that reached a hosted environment, newest first: the date o
 
 | Date | Env | Revision | Pull request | Retest / read-back |
 |---|---|---|---|---|
+| 2026-12-01 | QA | `ci117-1` | #381 | QA deploy run 46685548747 green: five migrations applied, owner privilege check passed, the actual-image smoke picked a membership; the owner widened `import-sources` (32 MiB, `.xls`) before the migrate step; a read-only read-back before it found no company rows of organisation-wide roles, no central reporter records and no fuel batches; QA's T1–T9 round with the real files started |
+| 2026-12-01 | QA | `ci116-1` | #379, #380 | QA deploy run 46567505671 green (#380's bucket check), carrying #379, whose own run 46557976000 failed at the rollout and rolled back; no retest recorded |
 | 2026-11-30 | QA | `ci114-3` | #378 | QA deploy run 46491743603 green on attempt 3: attempt 1 stopped on a transient migrate failure with nothing pending; attempt 2 failed on a transient Azure read in the drain and was rolled back (`ci114-2-rb`) |
 | 2026-11-29 | QA | `ci112-1` | #376 | QA deploy run 46322561539 green, serving `23b890d0`; no retest recorded |
 | 2026-11-29 | QA | `ci110-1` | #374 | Both errata loaded (TR ordinal 4, fire suppression ordinal 5; ordinals 1 and 3 withdrawn); 12 in-review records `calculation_stale`. Owner's retest 2026-11-30 passed (GV-1 to GV-9, the 129.60 t vector, a company's composition, the 422 for a mobile record without its mode, the card's views); the QA team's round is open |
