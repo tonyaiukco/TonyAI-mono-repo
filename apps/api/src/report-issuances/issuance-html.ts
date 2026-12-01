@@ -3,7 +3,6 @@ import {
   cardFuelAttributionOf,
   CATEGORY_ACTIVITY_TYPES,
   CATEGORY_SCOPE_MAP,
-  datasetGapRules,
   UNSPECIFIED_ACTIVITY_TYPE,
   isCalculated,
   LOCALE_FORMAT_TAGS,
@@ -18,6 +17,7 @@ import {
   type ReportTemplate,
 } from '@tonyai/shared-types';
 import { escapeHtmlText as esc } from '../common/html-escape';
+import { tickScopes } from './issuance-gate';
 import { calculationInputs } from '../common/calculation-inputs';
 import en from './i18n/en.json';
 import tr from './i18n/tr.json';
@@ -352,23 +352,6 @@ export function earlierDataYearCount(dataset: ReportDataset): number {
   const [scope1, scope2] = dataset.scopes;
   const counted = new Set([...scope1.countedRecordIds, ...scope2.countedRecordIds]);
   return dataset.provenance.records.filter((r) => counted.has(r.recordId) && r.issues.includes('declared_year_fallback')).length;
-}
-
-/**
- * Schema 5 on (Phase 3, design D10): the scopes the selection's ticks — an
- * included company-level cell with no named source — declare. A tick is an
- * included declaration with no obligation, so neither "every category is
- * excluded" nor "no included source" may be said of its scope (review P1).
- */
-export function tickScopes(dataset: ReportDataset): Set<number> {
-  if (datasetGapRules(dataset.schemaVersion) !== 'declaration') return new Set();
-  const { subsidiaryId, scope, category } = dataset.context;
-  return new Set(dataset.boundary.applicability
-    .filter((c) => c.applicability === 'included' && c.locationId === null && c.sourceIds.length === 0)
-    .filter((c) => (subsidiaryId === undefined || c.subsidiaryId === subsidiaryId)
-      && (category === undefined || c.category === category)
-      && (scope === undefined || CATEGORY_SCOPE_MAP[c.category] === scope))
-    .map((c) => CATEGORY_SCOPE_MAP[c.category]));
 }
 
 /** How one retained scope reads: outside an extract's filters, with no included source, or its figure (null: none calculated). */

@@ -1,4 +1,4 @@
-import { jpegOf, jpegShapeOnly, pngClaiming, pngOf, pngWithBrokenData, withoutJpegSegment } from '../../test/logo-fixtures';
+import { jpegOf, jpegShapeOnly, pngClaiming, pngOf, pngShortHeader, pngSized, pngWithBrokenData, withoutJpegSegment } from '../../test/logo-fixtures';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { COMPANY_LOGO_MAX_BYTES } from '@tonyai/shared-types';
@@ -113,7 +113,12 @@ describe('CompanyLogosService (Phase 3, Bug Report v5 item 08)', () => {
     ['a JPEG with no quantisation table', file(withoutJpegSegment(JPEG, 0xdb), 'image/jpeg')],
     ['a JPEG of markers alone', file(jpegShapeOnly(), 'image/jpeg')],
     ['a PNG whose compressed data is broken', file(pngWithBrokenData(), 'image/png')],
-    ['a PNG declaring a side past the limit', file(pngClaiming(5000, 1), 'image/png')],
+    ['a PNG declaring more pixels than the budget', file(pngClaiming(4096, 1025), 'image/png')],
+    // Review P1: the image data inflates past what its header implies — stopped at that bound.
+    ['a PNG whose data inflates past its header', file(pngSized(4, 4, { extraRaw: 4096 }), 'image/png')],
+    ['an interlaced PNG whose data inflates past its header', file(pngSized(4, 4, { interlaced: true, extraRaw: 4096 }), 'image/png')],
+    // Review P2: a malformed header is a refusal, never a 500.
+    ['a PNG whose header chunk is empty', file(pngShortHeader(), 'image/png')],
     ['an empty file', file(Buffer.alloc(0), 'image/png')],
     ['no file', undefined],
   ])('refuses %s with company_logo_invalid before anything is stored; the logo it had stays', async (_label, f) => {
@@ -124,6 +129,22 @@ describe('CompanyLogosService (Phase 3, Bug Report v5 item 08)', () => {
     expect(h.intents.beginUpload).not.toHaveBeenCalled();
     expect(h.storage.upload).not.toHaveBeenCalled();
     expect(h.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a 4,097 x 1 PNG (review P2: no side limit, a pixel budget)', pngSized(4097, 1)],
+    ['an interlaced PNG', pngSized(9, 7, { interlaced: true })],
+    ['a PNG at the pixel budget', pngSized(2048, 2048)],
+  ])('accepts %s', async (_label, bytes) => {
+    const h = harness();
+    await h.service.upload(user('masterkey'), COMPANY, file(bytes, 'image/png'));
+    expect(h.storage.upload).toHaveBeenCalledTimes(1);
+  });
+
+  it('says the size and the pixel budget in its refusal', async () => {
+    const h = harness();
+    const e = await h.service.upload(user('masterkey'), COMPANY, file(pngClaiming(4096, 1025), 'image/png')).catch((err: unknown) => err);
+    expect((e as BadRequestException).getResponse()).toMatchObject({ message: expect.stringContaining('4 megapixels') });
   });
 
   it('accepts a PNG of exactly 1 MiB', async () => {

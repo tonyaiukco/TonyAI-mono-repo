@@ -6646,6 +6646,10 @@ export const EVIDENCE_MAX_SIZE_BYTES = 10 * 1024 * 1024;
  * bucket `company-logos` holds the same limits.
  */
 export const COMPANY_LOGO_MAX_BYTES = 1024 * 1024;
+/** A logo's most pixels (width × height, any shape): read from its header
+ *  before it is decoded, so a small file can never make the API decode a huge
+ *  image. Said in the refusal and on the form, as the size is. */
+export const COMPANY_LOGO_MAX_PIXELS = 4 * 1024 * 1024;
 export const COMPANY_LOGO_MIME_TYPES = ['image/png', 'image/jpeg'] as const;
 export type CompanyLogoMimeType = (typeof COMPANY_LOGO_MIME_TYPES)[number];
 

@@ -7,6 +7,7 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 import { Input } from "@/components/ui/input";
+import { LOGO_ACCEPT } from "@/lib/company-logo-view";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { CompanyFields } from "@/components/subsidiaries/company-fields";
@@ -84,6 +85,10 @@ export function OrganisationStep({ nodes, reload, onNext, footer, affiliated, se
   const [short, setShort] = useState(root?.tradingName ?? "");
   const [missing, setMissing] = useState<"legalName" | "shortName" | "affiliated" | null>(null);
   const [busy, setBusy] = useState(false);
+  // Chosen with the names when the organisation has no company yet; set on
+  // the company it creates (review P3).
+  const [logoFile, setLogoFile] = useState<File | null>(null);
+  const tSubsidiaries = useTranslations("subsidiaries");
   useEffect(() => {
     setLegal(root?.legalName ?? "");
     setShort(root?.tradingName ?? "");
@@ -104,7 +109,10 @@ export function OrganisationStep({ nodes, reload, onNext, footer, affiliated, se
           geographyCode: pricedGeos.defaultFor(),
           locations: [],
         };
-        await api.createSubsidiary(body);
+        const created = await api.createSubsidiary(body);
+        // The company exists whatever the logo's answer: a refused logo is
+        // said, and can be set again on this step.
+        if (logoFile) await api.uploadSubsidiaryLogo(created.id, logoFile).catch(showError);
       } else if (action.kind === "update") {
         await api.updateSubsidiary(action.id, action.changes);
       }
@@ -151,7 +159,15 @@ export function OrganisationStep({ nodes, reload, onNext, footer, affiliated, se
         {root ? (
           <CompanyLogo subsidiaryId={root.id} shortName={root.tradingName} legalName={root.legalName} canManage />
         ) : (
-          <p className="text-xs text-muted-foreground">{t("organisation.logoAfter")}</p>
+          <>
+            <Input
+              type="file"
+              accept={LOGO_ACCEPT}
+              onChange={(e) => setLogoFile(e.target.files?.[0] ?? null)}
+              data-testid="onboarding-logo-input"
+            />
+            <p className="text-xs text-muted-foreground">{logoFile ? logoFile.name : tSubsidiaries("logo.hint")}</p>
+          </>
         )}
       </div>
       <div className="space-y-2" data-testid="onboarding-affiliated">
@@ -414,6 +430,13 @@ function BoundariesInYear({ nodes, onNext, footer }: StepProps) {
   const table = useRef<BoundaryTableHandle>(null);
   // Each load is numbered: an answer for a year the bar has left is dropped.
   const loadSeq = useRef(0);
+  // A save's answer too: a version of another year than the one shown is
+  // never taken (review P1 — the next save would write into it).
+  const shownYear = useRef(year);
+  shownYear.current = year;
+  const written = (v: InventoryBoundaryVersionDTO) => {
+    if (v.reportingYear === shownYear.current) setVersion(v);
+  };
   const load = useCallback(async () => {
     if (year === null) return;
     const seq = ++loadSeq.current;
@@ -461,7 +484,7 @@ function BoundariesInYear({ nodes, onNext, footer }: StepProps) {
           coverage={coverage}
           mayWrite={() => true}
           mayOpenVersion
-          onWritten={setVersion}
+          onWritten={written}
         />
       )}
       {footer({ onClick: () => void next(), busy, disabled: loadedFor !== year })}

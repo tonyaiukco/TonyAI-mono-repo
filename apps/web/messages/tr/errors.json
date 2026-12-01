@@ -131,7 +131,7 @@
     "subsidiary_location_required": "Bu bağlı şirketi konum bazında izlemeden önce en az bir konum ekleyin — tamlık kuralı her konum için ayda bir fatura sayar; hiç konum yoksa her dönem boş yere karşılanmış sayılır ve hiç verisi olmayan bir bağlı şirket tam görünür.",
     "subsidiary_in_use": "Bu bağlı şirkete bağlı veriler varken şirket silinemez — \"Bu bağlı şirkete bağlı olanlar\" bölümüne bakın.",
     "company_already_registered": "Bu şirket zaten kayıtlı: {name}.",
-    "company_logo_invalid": "Logo olarak en fazla 1 MB büyüklüğünde bir PNG veya JPEG görsel seçin.",
+    "company_logo_invalid": "Logo olarak en fazla 1 MB büyüklüğünde ve 4 megapikseli aşmayan bir PNG veya JPEG görsel seçin.",
     "location_in_boundary": "Bu konum {count} envanter sınırı sürümünde beyan edilmiş; bu sürümler envanterin kapsadığı konumları ve her birinin faaliyette olduğu ayları kaydeder. Önce açık bir sürümden çıkarın; onaylanmış veya rapora alınmış bir sürüm hiç değişmez, bu yüzden böyle bir sürümde beyan edilen konum kalır.",
     "location_has_records": "Bu konumda {count} faaliyet kaydı var. Konumu silmek, bu kayıtların hesaplandıkları coğrafyadan farklı bir coğrafya göstermesine yol açar. Önce taslak kayıtları başka bir konuma taşıyın; kesinleşmiş kaydı olan bir konum kalır, çünkü o rakamların anlamının bir parçasıdır.",
     "location_declared_during_delete": "Bu konum silinirken bir envanter sınırı sürümünde beyan edildi, bu yüzden silinmedi. Envanter sınırını kontrol edip yeniden deneyin.",

@@ -135,6 +135,13 @@ describe('buildIssuanceHtml', () => {
     const page = html(uncalculated);
     expect(page).not.toContain('This boundary includes no emission source');
     expect(page).not.toContain('<div class="v">No included source</div>');
+    // A tick with no record at all: partial on its missing record, never "no included emission source" (review P2).
+    const noData = datasetOf({ boundary: ticked, records: [], locks: [lock('Annual', 'annual')] });
+    for (const template of ['executive_summary', 'ghg_protocol_detail'] as const) {
+      const empty = html(noData, { template });
+      expect(empty).not.toContain('No included emission source');
+      expect(empty).not.toContain('This boundary includes no emission source');
+    }
   });
 
   it('states an earlier data year for counted figures only, and never for a record it does not count', () => {

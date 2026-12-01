@@ -17,6 +17,30 @@ function chunk(type: string, data: Buffer): Buffer {
 
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
+/** A real RGBA PNG of `width` x `height`, optionally Adam7-interlaced; `extraRaw` more inflated bytes than its header implies. */
+export function pngSized(width: number, height: number, { interlaced = false, extraRaw = 0 } = {}): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  ihdr[12] = interlaced ? 1 : 0;
+  const passes = interlaced
+    ? [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]]
+      .map(([x0, y0, dx, dy]) => [Math.max(0, Math.ceil((width - x0!) / dx!)), Math.max(0, Math.ceil((height - y0!) / dy!))])
+    : [[width, height]];
+  const raw = Buffer.concat([
+    ...passes.filter(([w, h]) => w! > 0 && h! > 0).flatMap(([w, h]) => Array.from({ length: h! }, () => Buffer.concat([Buffer.from([0]), Buffer.alloc(w! * 4, 0x7f)]))),
+    Buffer.alloc(extraRaw),
+  ]);
+  return Buffer.concat([SIGNATURE, chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/** A PNG whose first chunk is an empty "IHDR", then the file ends: malformed, never readable. */
+export function pngShortHeader(): Buffer {
+  return Buffer.concat([SIGNATURE, chunk('IHDR', Buffer.alloc(0)), chunk('IEND', Buffer.alloc(0))]);
+}
+
 /** A PNG whole by its chunks and CRCs whose IDAT is not zlib data: undecodable. */
 export function pngWithBrokenData(): Buffer {
   const ihdr = Buffer.alloc(13);

@@ -351,6 +351,80 @@ test('ten companies by four categories: the boundary step saves them with no war
   await expect(step(page)).toHaveText(enOnboarding.steps.approach);
 });
 
+test("a boundary save answered after its year was left never lands in the year shown (review P1)", async ({ page, request }) => {
+  test.setTimeout(180_000);
+  const yRun = `${run}-year`;
+  const yCompany = `${E2E_REGISTRATION_PREFIX}wizard-${yRun}`;
+  const yEmail = `e2e-wizard-${yRun}@tonyai.local`;
+  const yPassword = `wizard-${yRun}-pass`;
+  const registered = await request.post(`${API_BASE}/auth/registration`, {
+    data: {
+      firstName: 'Year', lastName: 'Race', companyName: yCompany, jobTitle: 'Sustainability Lead', email: yEmail,
+      registrationCode: 'local', consent: true, consentVersion: REGISTRATION_CONSENT_VERSION, language: 'en',
+    },
+  });
+  expect(registered.status()).toBe(202);
+  await expect.poll(async () => (await registeredAccount(yEmail))?.consents ?? 0, { timeout: 15_000 }).toBe(1);
+  const invitation = await registrationInvitePath(request, yEmail);
+  await page.goto(invitation.path);
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await page.waitForURL('**/auth/set-password**');
+  await page.locator('#new-password').fill(yPassword);
+  await page.locator('#repeat-password').fill(yPassword);
+  await page.getByRole('button', { name: 'Save the password', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/onboarding');
+  await page.getByTestId('onboarding-short-name').fill('E2E Year');
+  await page.getByRole('radio', { name: enOnboarding.organisation.no }).click();
+  await next(page);
+  await page.getByTestId('onboarding-sector-name').fill('E2E Year Sector');
+  await page.getByRole('button', { name: enOnboarding.sectorGroups.add, exact: true }).click();
+  await expect(page.getByTestId('onboarding-sector-list')).toContainText('E2E Year Sector');
+  await next(page);
+  await expect(step(page)).toHaveText(enOnboarding.steps.companies);
+  await next(page);
+  await expect(step(page)).toHaveText(enOnboarding.steps.boundaries);
+  const first = Number(await page.getByTestId('context-year').textContent());
+  const other = first - 1;
+
+  // The first year's row write is held until the bar has moved to the other year.
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const rowWrite = (url: URL) => /\/api\/v1\/inventory-boundaries\/[^/]+\/subsidiaries\/[^/]+$/.test(url.pathname);
+  let writes = 0;
+  await page.route(rowWrite, async (route) => {
+    if (route.request().method() === 'PUT' && ++writes === 1) await held;
+    return route.fallback();
+  });
+  const cells = () => page.getByTestId('boundary-table-row').first().getByRole('checkbox');
+  await cells().first().click();
+  await next(page);
+  await page.getByTestId('context-year').click();
+  await page.getByRole('option', { name: String(other), exact: true }).click();
+  await expect(page.getByTestId('context-year')).toHaveText(String(other));
+  await expect(cells().nth(1)).toBeEnabled();
+  // The other year has loaded; now the first year's write answers.
+  release();
+  await expect.poll(() => writes).toBe(1);
+  await expect(page.locator('[data-sonner-toast]').filter({ hasText: enBoundary.table.saved }).first()).toBeVisible();
+  await cells().nth(1).click();
+  await next(page);
+  await expect(page.getByTestId('boundary-table-summary')).toBeVisible();
+  await page.unroute(rowWrite);
+
+  // Each year holds its own tick, and only it.
+  const token = await getAccessToken(request, yEmail, yPassword);
+  const includedOf = async (year: number) => {
+    const listed = (await (await request.get(`${API_BASE}/inventory-boundaries?reportingYear=${year}`, { headers: bearer(token) })).json()) as { id: string }[];
+    expect(listed, `one version for ${year}`).toHaveLength(1);
+    const v = await (await request.get(`${API_BASE}/inventory-boundaries/${listed[0].id}`, { headers: bearer(token) })).json();
+    return (v.boundary.applicability as { applicability: string; category: string }[]).filter((c) => c.applicability === 'included').map((c) => c.category);
+  };
+  const [firstYear, otherYear] = [await includedOf(first), await includedOf(other)];
+  expect(firstYear).toHaveLength(1);
+  expect(otherYear).toHaveLength(1);
+  expect(otherYear[0]).not.toBe(firstYear[0]);
+});
+
 /** The company form of step 3: legal name, short name, the sector group; parent and geography as preset. */
 async function fillCompany(page: Page, legalName: string, shortName: string) {
   const form = page.getByTestId('onboarding-company-form');

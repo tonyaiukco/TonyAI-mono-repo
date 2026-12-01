@@ -301,7 +301,7 @@
     "remove": "Remove logo",
     "saved": "Logo saved",
     "removed": "Logo removed",
-    "hint": "PNG or JPEG, at most 1 MB."
+    "hint": "PNG or JPEG, at most 1 MB and 4 megapixels."
   },
   "form": {
     "legalName": "Legal name *",

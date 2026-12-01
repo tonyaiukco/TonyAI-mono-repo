@@ -112,7 +112,6 @@
     "legalName": "Legal name",
     "shortName": "Short name",
     "logo": "Logo (optional)",
-    "logoAfter": "The logo can be added once the legal name and short name are saved.",
     "legalNameMissing": "Enter the legal name to go on.",
     "shortNameMissing": "Enter the short name to go on.",
     "affiliated": "Do you have affiliated companies?",

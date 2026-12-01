@@ -112,7 +112,6 @@
     "legalName": "Ticari unvan",
     "shortName": "Kısa ad",
     "logo": "Logo (isteğe bağlı)",
-    "logoAfter": "Logo, ticari unvan ve kısa ad kaydedildikten sonra eklenebilir.",
     "legalNameMissing": "Devam etmek için ticari unvanı girin.",
     "shortNameMissing": "Devam etmek için kısa adı girin.",
     "affiliated": "Bağlı şirketleriniz var mı?",

@@ -21,16 +21,17 @@ const COMPANY_TYPE_FORMS: readonly (readonly [readonly string[], string])[] = [
   [['dag'], 'dagitim'],
 ];
 
-/** Lowercase words: Turkish letters folded, diacritics dropped, punctuation a
- *  word break. A letter or digit of any script is kept — a name written in
- *  another script is compared, never folded away (review P2). */
+/** Lowercase words: Turkish letters folded, Latin diacritics dropped,
+ *  punctuation a word break. A letter, mark or digit of any other script is
+ *  kept — a name written in another script is compared, never folded away,
+ *  and a vowel sign that tells two names apart stays (reviews P2). */
 function words(name: string): string[] {
   return name
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
     .replace(/ı/g, 'i')
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .trim()
     .split(' ')
     .filter((w) => w.length > 0);

@@ -1,4 +1,5 @@
 import {
+  CATEGORY_SCOPE_MAP,
   datasetGapRules,
   isProvenanceSnapshot,
   REPORT_DATASET_SCHEMA_VERSIONS,
@@ -199,6 +200,24 @@ const coverageGap = (g: ReportCoverageGap): ReportIssuanceGap => ({
 type Included = InventorySource & { applicability: 'included' };
 
 /**
+ * Schema 5 on (Phase 3, design D10): the scopes the selection's ticks — an
+ * included company-level cell with no named source — declare. A tick is an
+ * included declaration with no obligation, so neither "every category is
+ * excluded" nor "no included source" may be said of its scope (review P1).
+ */
+export function tickScopes(dataset: ReportDataset): Set<number> {
+  if (datasetGapRules(dataset.schemaVersion) !== 'declaration') return new Set();
+  const { subsidiaryId, scope, category } = dataset.context;
+  return new Set(dataset.boundary.applicability
+    .filter((c) => c.applicability === 'included' && c.locationId === null && c.sourceIds.length === 0)
+    .filter((c) => (subsidiaryId === undefined || c.subsidiaryId === subsidiaryId)
+      && (category === undefined || c.category === category)
+      && (scope === undefined || CATEGORY_SCOPE_MAP[c.category] === scope))
+    .map((c) => CATEGORY_SCOPE_MAP[c.category]));
+}
+
+
+/**
  * The issuance's status and gaps from the retained dataset alone (D13; docs/api/report-datasets.md
  * "The issuance"). Final requires at least one included obligation and, of the
  * selection's included obligations: the inventory, its boundary confirmed and without a coverage gap (missing
@@ -233,7 +252,9 @@ export function deriveIssuance(dataset: ReportDataset): IssuanceStatus {
 
   // An all-excluded inventory has no figure to certify (Decisions 2026-11-09 (4)).
   // Here and not in the assessment, so retained datasets and fingerprints hold.
-  if (dataset.selection === 'inventory' && dataset.coverage.obligations.length === 0 && tickRecords.length === 0) {
+  // A tick declared with no record is its own `missing_record` coverage gap,
+  // never "no included source" too (review P2): it is included.
+  if (dataset.selection === 'inventory' && dataset.coverage.obligations.length === 0 && tickScopes(dataset).size === 0) {
     gaps.push(gap('no_included_obligation'));
   }
 

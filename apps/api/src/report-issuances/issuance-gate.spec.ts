@@ -596,10 +596,10 @@ describe('deriveIssuance — a tick (schema 5; Phase 3, design D10)', () => {
     expect(deriveIssuance(dataset)).toEqual({ status: 'final', gaps: [] });
   });
 
-  it('a tick with no record leaves the inventory partial: its missing record, and nothing to certify', () => {
+  it('a tick with no record leaves the inventory partial on its missing record alone — it is included, never "no included source" (review P2)', () => {
     const result = deriveIssuance(datasetOf({ boundary: fuelOnly(), records: [], locks: [annualLock()] }));
     expect(result.status).toBe('partial');
-    expect(codes(gapsOf(result))).toEqual(expect.arrayContaining(['no_included_obligation', 'coverage_gap']));
+    expect(gapsOf(result).map((g) => [g.code, g.coverageCode, g.category])).toEqual([['coverage_gap', 'missing_record', 'Fuel']]);
   });
 
   it('a dataset retained under schema 4 keeps the old rule: no tick, so nothing included', () => {

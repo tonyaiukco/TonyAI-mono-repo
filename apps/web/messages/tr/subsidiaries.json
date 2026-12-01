@@ -301,7 +301,7 @@
     "remove": "Logoyu kaldır",
     "saved": "Logo kaydedildi",
     "removed": "Logo kaldırıldı",
-    "hint": "PNG veya JPEG, en fazla 1 MB."
+    "hint": "PNG veya JPEG, en fazla 1 MB ve 4 megapiksel."
   },
   "form": {
     "legalName": "Ticari unvan *",

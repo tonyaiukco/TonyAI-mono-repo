@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import { ClipboardCheck } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -33,6 +33,14 @@ export function CompanyBoundaryCard({ subsidiary, role }: { subsidiary: Subsidia
   const [loadedFor, setLoadedFor] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   const rows = tableCompanies([subsidiary], "en");
+  // A save answers after its year may have been left: a version of another
+  // year than the one shown is never taken (review P1 — the next save would
+  // write into it).
+  const shownYear = useRef(year);
+  shownYear.current = year;
+  const written = (v: InventoryBoundaryVersionDTO) => {
+    if (v.reportingYear === shownYear.current) setVersion(v);
+  };
 
   useEffect(() => {
     let live = true;
@@ -88,7 +96,7 @@ export function CompanyBoundaryCard({ subsidiary, role }: { subsidiary: Subsidia
             coverage={coverage}
             mayWrite={() => can(role, "boundary.write_granted")}
             mayOpenVersion={can(role, "boundary.write")}
-            onWritten={setVersion}
+            onWritten={written}
             showSave
           />
         )}
