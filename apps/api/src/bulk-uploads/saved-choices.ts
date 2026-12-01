@@ -12,7 +12,7 @@ import {
   type ManualFuel,
 } from '@tonyai/shared-types';
 import type { SavedEntityAnswer } from './entities';
-import { MOBILE_COMBUSTION_COLUMN_FIELDS, type ColumnChoice, type FuelAnswer, type Plan, type SavedChoices } from './plan';
+import { BULK_KEY_MAX, MOBILE_COMBUSTION_COLUMN_FIELDS, type ColumnChoice, type FuelAnswer, type Plan, type SavedChoices } from './plan';
 
 /**
  * The organisation's saved choices for a category (`bulk_mappings`, phase3
@@ -93,6 +93,8 @@ export function choicesToSave(
   input: { organisationId: string; category: string; userId: string; headerHash: string; columns: ColumnChoice; register: { byKey: ReadonlyMap<string, { subsidiaryId: string; locationId: string | null }> } },
 ): Prisma.BulkMappingCreateManyInput[] {
   const base = { organisationId: input.organisationId, category: input.category, savedBy: input.userId };
+  // Every key is already bounded (`boundedBulkKey`); counted in code points, as `varchar(512)` counts.
+  const fits = (key: string) => [...key].length <= BULK_KEY_MAX;
   const out: Prisma.BulkMappingCreateManyInput[] = [];
   const columnValue: Record<string, number> = {};
   for (const field of MOBILE_COMBUSTION_COLUMN_FIELDS) {
@@ -103,7 +105,7 @@ export function choicesToSave(
     out.push({ ...base, kind: 'column_set', fieldKey: null, foldedKey: input.headerHash, value: columnValue });
   }
   for (const [folded, answer] of plan.applied.entities) {
-    if (folded.length > 512) continue;
+    if (!fits(folded)) continue;
     if (answer === BULK_OUT_OF_SCOPE) {
       out.push({ ...base, kind: 'entity', fieldKey: null, foldedKey: folded, value: BULK_OUT_OF_SCOPE });
     } else {
@@ -113,11 +115,11 @@ export function choicesToSave(
     }
   }
   for (const [key, answer] of plan.applied.fuels) {
-    if (key.length > 512) continue;
+    if (!fits(key)) continue;
     out.push({ ...base, kind: 'value', fieldKey: FUEL_FIELD_KEY, foldedKey: key, value: answer as ManualFuel | string });
   }
   for (const [plate, usage] of plan.applied.usages) {
-    if (plate.length > 512) continue;
+    if (!fits(plate)) continue;
     out.push({ ...base, kind: 'usage', fieldKey: null, foldedKey: plate, value: usage });
   }
   return out;

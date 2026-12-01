@@ -5034,9 +5034,11 @@ describe('ActivityRecordsService — previewCreate is the read-only half of crea
     // Twice, deliberately: the read half's early answer, and the lifecycle
     // protocol's check once the period is held — a lock committed between
     // the two is only visible to the second. One extra indexed lookup per
-    // imported row, plus the period's advisory lock.
+    // imported row, plus the period's advisory lock — and, for a standard
+    // user's company row, the (company, category) lock a central reporter
+    // grant closing the category meets (owner review of phase3, P1).
     expect(prisma.periodLock.findFirst).toHaveBeenCalledTimes(2);
-    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
     // Three times: the closed-node gate's type, control and organisation
     // (inc26-group-tree, D6), the organisation again after the period and slot
     // reads (owner's fourth review of WP8), and the calculation's geography.

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '@tonyai/db';
 import { foldCompanyName, type UserRole } from '@tonyai/shared-types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as XLSX from 'xlsx';
 import type { RequestUser } from '../auth/auth.types';
 import type { AuditService } from '../audit/audit.service';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -180,6 +181,8 @@ function fakePrisma(db: Db) {
         return r ? [{ state: r.state }] : [];
       }
       if (sql.includes('FROM profiles') && sql.includes('FOR SHARE')) return [];
+      // A saved choice's lock before its correction or deletion (bulk-mappings.service).
+      if (sql.includes('FROM bulk_mappings') && sql.includes('FOR UPDATE')) return db.bulkMappings.some((m) => m.id === values[0]) ? [{ found: 1 }] : [];
       if (sql.startsWith(' SELECT dedupe_digest FROM bulk_rows') || sql.includes('SELECT dedupe_digest FROM bulk_rows')) {
         const [organisationId, category, digests] = values as [string, string, string[]];
         return db.bulkRows
@@ -294,6 +297,15 @@ const FEB_A = 'Alpha;34 ABC 102;Motorin;60;14.02.2025 09:00';
 const FEB_B = 'Beta;06 XY 42;Benzin;33,25;15.02.2025 10:00';
 const MAR = 'Alpha;34 ABC 103;Motorin;71;14.03.2025 11:00';
 
+/** A workbook of named sheets, each a table of rows (`.xlsx`, written by SheetJS). */
+function workbook(sheets: [string, (string | number)[][]][]): Express.Multer.File {
+  const book = XLSX.utils.book_new();
+  for (const [name, table] of sheets) XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(table), name);
+  const buffer = XLSX.write(book, { bookType: 'xlsx', type: 'buffer' }) as Buffer;
+  return { buffer, size: buffer.length, originalname: 'fuel-card.xlsx' } as Express.Multer.File;
+}
+const tableOf = (lines: string[]) => [HEADER, ...lines].map((line) => line.split(';'));
+
 const COLUMNS = { entity: 1, plate: 2, fuel: 3, quantity: 4, period: 5 };
 const choices = (extra: Partial<BulkChoicesDto> = {}): BulkChoicesDto => ({ columns: COLUMNS, ...extra }) as BulkChoicesDto;
 
@@ -398,6 +410,35 @@ describe('the draft upload (9.2)', () => {
     expect(intents.abandonUpload).toHaveBeenCalledTimes(1);
     expect(db.importBatches).toHaveLength(0);
     expect(objects.size).toBe(0);
+  });
+
+  it('stores a workbook whose first sheet holds no data on the first sheet that does, in order (owner review P2)', async () => {
+    const file = workbook([
+      ['Cover', [['Fuel card report 2025']]],
+      ['Blank', []],
+      ['Data', tableOf([JAN, FEB_A])],
+      ['Later', tableOf([MAR])],
+    ]);
+    const draft = await service.create(masterkey, file, { category: MC });
+    expect(draft.file).toMatchObject({ sheet: { name: 'Data', index: 2 }, headerRow: 1, dataRows: 2 });
+    // Every tab is offered, so the screen's sheet picker can move to another.
+    expect(draft.file!.sheets.map((s) => s.name)).toEqual(['Cover', 'Blank', 'Data', 'Later']);
+    expect(db.importBatches[0]).toMatchObject({ state: 'draft', sheetName: 'Data', totalRows: 2 });
+    // Every later step re-reads the stored sheet.
+    expect((await service.get(masterkey, draft.id)).file).toMatchObject({ sheet: { name: 'Data' }, dataRows: 2 });
+    // The sheet picker still moves the draft to a sheet with data, and refuses one without.
+    expect(await codeOf(service.update(masterkey, draft.id, { sheetIndex: 0 }))).toEqual({ status: 400, code: 'bulk_no_rows' });
+    await expect(service.update(masterkey, draft.id, { sheetIndex: 3 })).resolves.toMatchObject({ file: { sheet: { name: 'Later' }, dataRows: 1 } });
+  });
+
+  it('refuses a workbook in which no sheet holds data, and a sheet named that holds none, storing nothing', async () => {
+    const empty = workbook([['Cover', [['Fuel card report 2025']]], ['Blank', []]]);
+    expect(await codeOf(service.create(masterkey, empty, { category: MC }))).toEqual({ status: 400, code: 'bulk_no_rows' });
+    // A sheet the caller names is read as named: no other is taken for it.
+    const named = workbook([['Cover', [['Fuel card report 2025']]], ['Data', tableOf([JAN])]]);
+    expect(await codeOf(service.create(masterkey, named, { category: MC, sheetIndex: '0' }))).toEqual({ status: 400, code: 'bulk_no_rows' });
+    expect(intents.beginUpload).not.toHaveBeenCalled();
+    expect(db.importBatches).toHaveLength(0);
   });
 
   it('refuses an unreadable file whole and stores nothing', async () => {

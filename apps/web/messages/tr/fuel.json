@@ -95,6 +95,8 @@
     "clearFilters": "Filtreleri temizle",
     "shownTotal": "{rows} · toplam {quantity}",
     "noRows": "Bu filtrelere uyan satır yok.",
+    "rowsFailed": "Satırlar yüklenemedi.",
+    "retry": "Tekrar dene",
     "row": "Satır",
     "at": "Tarih",
     "plate": "Plaka",

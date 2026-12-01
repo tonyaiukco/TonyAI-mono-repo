@@ -13,6 +13,7 @@ const row = (over: Partial<PlannedRow> & { kind: 'monthly' | 'annual'; sub?: str
   quantity: '10',
   fields: { fuel: 'diesel', usage: 'on_road' },
   repeatKey: null,
+  valueKeys: { entity: null, fuel: null, usage: null },
   ...over,
 });
 

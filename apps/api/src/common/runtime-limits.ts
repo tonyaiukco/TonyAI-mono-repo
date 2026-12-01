@@ -68,17 +68,18 @@ export const isFuelUpload = (method: string, path: string): boolean =>
   method === 'POST' && FUEL_UPLOAD_ROUTES.has(path.split('?')[0].toLowerCase().replace(/\/+$/, ''));
 
 /**
- * phase3 D9 (architect review P1): every later step of a bulk upload re-reads
- * the stored draft — a download of up to `BULK_FILE_MAX_SIZE_BYTES` and a
- * parse (an `.xlsx` unpacked to 128 MiB, an `.xls` worker with a 256 MB heap)
- * for up to 30 s — although only the file step is in the import group. These
- * routes keep their own quota group (READ for the steps that store nothing,
- * WRITE for the send and the sheet change) and take a permit of their own:
- * one per user, and `BULK_READ_CONCURRENCY` across the replica, so parallel
- * calls are refused 429 instead of exhausting the container's memory. Set in
- * code, never by an environment value, as the other fixed caps here are.
+ * phase3 D9 (architect review P1; measured in task 11.1): every later step of
+ * a bulk upload re-reads the stored draft — a download of up to
+ * `BULK_FILE_MAX_SIZE_BYTES` and a parse (an `.xlsx` unpacked to 128 MiB, an
+ * `.xls` child capped at 384 MB) for up to 30 s — although only the file step
+ * is in the import group. A 29.6 MB, 44,902 × 57 workbook took the API to
+ * 847 MB resident on one step, so two parses side by side would exceed the
+ * 1 GiB container. These routes keep their own quota group (READ for the steps
+ * that store nothing, WRITE for the send and the sheet change) and share the
+ * file step's import permit (`IMPORT_CONCURRENCY`, 1 by default): one parse
+ * per replica, file step included, and one per user; a parallel call is
+ * refused 429 instead of exhausting the container's memory.
  */
-export const BULK_READ_CONCURRENCY = 2;
 export const BULK_READ_USER_CONCURRENCY = 1;
 const BULK_FILE_READ_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['GET', /^\/api\/v1\/bulk-uploads\/[^/]+(?:\/columns)?$/],
@@ -141,11 +142,40 @@ export const CSP_REPORT_MEDIA_TYPES: readonly string[] = ['application/csp-repor
 export const isCspReportPost = (method: string, path: string): boolean =>
   method === 'POST' && path.split('?')[0].toLowerCase().replace(/\/+$/, '') === CSP_REPORT_ROUTE;
 
+/**
+ * phase3 D9 (owner review P2): a bulk upload's values, preview and send
+ * steps carry every choice the screen holds in one JSON body — up to
+ * `BULK_FILE_MAX_ROWS` (60,000) answers of a kind (the DTO's `ArrayMaxSize`),
+ * since a file of that many rows can ask that many distinct unit numbers. A
+ * few thousand already passed the global 100 KiB, locking a valid file at the
+ * values step. The cap is set here in code, never by an environment value:
+ *
+ *   60,000 answers × 128 bytes   = 7,680,000 bytes
+ *   + the column choice and file values (a few hundred bytes), 64 KiB = 65,536
+ *   = 7,745,536 ≤ 8 MiB = 8,388,608
+ *
+ * 128 bytes holds an entity answer — 80 bytes of JSON framing and entity id,
+ * `{"key":"","answer":"entity","entityKey":"<36>"},` — with a 48-byte name
+ * key, or a usage answer — 30 bytes, `{"key":"","usage":"off_road"},` — with
+ * a 98-byte unit number. Keys may reach `BULK_KEY_MAX` code points; a file
+ * whose every row asks a key that long is past this cap and is answered 413,
+ * as any body over its cap is. Like the declaration's, the body is read and
+ * parsed before authentication, bounded by the per-IP in-flight and rate
+ * quotas. Every other bulk route keeps `BODY_MAX_BYTES`.
+ */
+export const BULK_CHOICES_BODY_MAX_BYTES = 8 * 1024 * 1024;
+const BULK_CHOICES_ROUTE = /^\/api\/v1\/bulk-uploads\/[^/]+\/(?:values|preview|send)$/;
+
+/** Is this a bulk upload's values, preview or send POST — normalised as `routeGroup` normalises? */
+export const isBulkChoicesPost = (method: string, path: string): boolean =>
+  method === 'POST' && BULK_CHOICES_ROUTE.test(path.split('?')[0].toLowerCase().replace(/\/+$/, ''));
+
 /** A non-multipart body's cap on this route. */
 export const jsonBodyLimit = (method: string, path: string, global: number): number =>
   isInventoryDeclarationPut(method, path) ? INVENTORY_DECLARATION_BODY_MAX_BYTES
-    : isCspReportPost(method, path) ? CSP_REPORT_BODY_MAX_BYTES
-      : global;
+    : isBulkChoicesPost(method, path) ? BULK_CHOICES_BODY_MAX_BYTES
+      : isCspReportPost(method, path) ? CSP_REPORT_BODY_MAX_BYTES
+        : global;
 
 @Injectable()
 export class RuntimeLimits implements OnApplicationShutdown {

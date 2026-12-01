@@ -18,6 +18,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { api } from "@/lib/api";
+import { sheetChoice } from "@/lib/bulk-flow-view";
 import { useErrorToast } from "@/lib/i18n/hooks";
 import { formatNumber } from "@/lib/i18n/number";
 import { BULK_FILE_EXTENSIONS, BULK_FILE_MAX_ROWS, BULK_FILE_MAX_SIZE_BYTES, type BulkUploadDTO, type Locale } from "@/lib/types";
@@ -116,6 +117,8 @@ export function StepFile({
   }
 
   const read = upload?.file ?? null;
+  // Follows the draft's own sheet: right after the upload, the first sheet with data (a cover before it stays choosable).
+  const sheets = sheetChoice(read);
   const disabled = busy || working !== null;
 
   return (
@@ -167,17 +170,17 @@ export function StepFile({
         )}
       </div>
 
-      {read && (
+      {read && sheets && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label>{t("file.sheet")}</Label>
-            <Select value={String(read.sheet.index)} disabled={disabled} onValueChange={(v) => void pick({ sheetIndex: Number(v) })}>
+            <Select value={sheets.selected} disabled={disabled || !sheets.several} onValueChange={(v) => void pick({ sheetIndex: Number(v) })}>
               <SelectTrigger aria-label={t("file.sheet")} data-testid="bulk-sheet">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {read.sheets.map((s) => (
-                  <SelectItem key={s.index} value={String(s.index)} disabled={!s.worksheet}>
+                {sheets.options.map((s) => (
+                  <SelectItem key={s.value} value={s.value} disabled={!s.selectable}>
                     {s.name}
                   </SelectItem>
                 ))}

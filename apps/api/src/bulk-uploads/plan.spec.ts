@@ -2,7 +2,19 @@ import { BULK_OUT_OF_SCOPE, bulkProductKey, foldCompanyName } from '@tonyai/shar
 import { describe, expect, it } from 'vitest';
 import type { BulkFileRow } from '../bulk-upload/bulk-file-reader';
 import { nameIndex, type EntityRegister, type RegisterEntity } from './entities';
-import { NO_ANSWERS, canonicalDecimal, markStoredRepeats, planRows, repeatKey, summarise, type Answers, type ColumnChoice, type PlanInput } from './plan';
+import {
+  BULK_KEY_MAX,
+  NO_ANSWERS,
+  boundedBulkKey,
+  canonicalDecimal,
+  markStoredRepeats,
+  planRows,
+  repeatKey,
+  summarise,
+  type Answers,
+  type ColumnChoice,
+  type PlanInput,
+} from './plan';
 
 /**
  * A mobile combustion file planned against the choices (bulk-upload and
@@ -299,5 +311,81 @@ describe('planRows — values', () => {
     // An answer naming an entity outside the authority skips the rows instead.
     const outside = plan(table, { answers: { ...NO_ANSWERS, entities: new Map([[foldCompanyName(name), { entityKey: C }]]) } });
     expect(reasons(outside.plan)).toEqual(['outside_access', 'outside_access', 'outside_access']);
+  });
+});
+
+describe('repeats — a long record number (owner review P2)', () => {
+  it('keys a record number by its whole text: two that share their first 256 characters are two rows', () => {
+    const shared = 'R'.repeat(256);
+    const { plan: p, summary } = plan([
+      ['Alpha', '34 ABC 11', 'Motorin', '10', '01.01.2025', `${shared}1`],
+      ['Alpha', '34 ABC 12', 'Motorin', '15', '01.01.2025', `${shared}2`],
+    ]);
+    expect(reasons(p)).toEqual(['send', 'send']);
+    expect(p.rows[0]!.repeatKey).not.toBe(p.rows[1]!.repeatKey);
+    expect(summary).toMatchObject({ fileTotal: '25', totalToSend: '25' });
+    // The same long record number twice is still one row and a repeat.
+    const again = plan([
+      ['Alpha', '34 ABC 11', 'Motorin', '10', '01.01.2025', `${shared}1`],
+      ['Alpha', '34 ABC 12', 'Motorin', '15', '01.01.2025', `${shared}1`],
+    ]);
+    expect(reasons(again.plan)).toEqual(['send', 'repeat']);
+  });
+});
+
+describe('planRows — a value longer than an answer key (owner review P2)', () => {
+  const codePoints = (s: string) => [...s].length;
+  const long = (tail: string) => `${'Kartlı Akaryakıt Ürünü '.repeat(30)}${tail}`;
+
+  it('returns every key within BULK_KEY_MAX, two long values never folded into one key, and settles them by that key', () => {
+    const table = [
+      [long('Fleet A'), '34 ABC 11', long('X'), '10', '01.01.2025', '1'],
+      [long('Fleet B'), '34 ABC 12', long('Y'), '15', '01.01.2025', '2'],
+      ['Alpha', `UNIT${'9'.repeat(600)}`, 'Motorin', '5', '01.01.2025', '3'],
+      ['Alpha', `UNIT${'9'.repeat(599)}8`, 'Motorin', '7', '01.01.2025', '4'],
+    ];
+    const asked = plan(table);
+    const entityKeys = [...asked.plan.entityValues.keys()];
+    const fuelKeys = [...asked.plan.fuelValues.keys()];
+    const usageKeys = [...asked.plan.usageValues.keys()];
+    expect(entityKeys).toHaveLength(3);
+    expect(fuelKeys).toHaveLength(3);
+    expect(usageKeys).toHaveLength(4);
+    for (const key of [...entityKeys, ...fuelKeys, ...usageKeys]) expect(codePoints(key)).toBeLessThanOrEqual(BULK_KEY_MAX);
+    // Every long value is waiting, and counted as waiting (the summary reads the plan's own keys).
+    expect(asked.summary.unanswered).toEqual({ entities: 2, fuels: 2, usages: 2 });
+
+    // Answered by the keys the values step returned: every row settles.
+    const longEntity = entityKeys.filter((k) => codePoints(k) === BULK_KEY_MAX);
+    const longFuel = fuelKeys.filter((k) => codePoints(k) === BULK_KEY_MAX);
+    const longUnit = usageKeys.filter((k) => codePoints(k) === BULK_KEY_MAX);
+    const answers: Answers = {
+      entities: new Map(longEntity.map((k) => [k, { entityKey: B }])),
+      fuels: new Map(longFuel.map((k) => [k, 'diesel'])),
+      usages: new Map(longUnit.map((k) => [k, 'off_road'])),
+    };
+    const { plan: p, summary } = plan(table, { answers });
+    expect(reasons(p)).toEqual(['send', 'send', 'send', 'send']);
+    expect(summary.unanswered).toEqual({ entities: 0, fuels: 0, usages: 0 });
+    // What a send saves is keyed as asked, and a saved answer is found again by that key.
+    expect([...p.applied.fuels.keys()].sort()).toEqual([...longFuel].sort());
+    expect([...p.applied.usages.keys()].sort()).toEqual([...longUnit].sort());
+    const saved = plan(table, {
+      saved: { entities: new Map(longEntity.map((k) => [k, { entityKey: B }])), fuels: new Map(longFuel.map((k) => [k, 'diesel'])), usages: new Map(longUnit.map((k) => [k, 'off_road'])) },
+    });
+    expect(reasons(saved.plan)).toEqual(['send', 'send', 'send', 'send']);
+    // The stored plate stays whole: the key is only the question's name.
+    expect(p.rows[2]!.fields.plate).toBe(`UNIT${'9'.repeat(600)}`);
+  });
+
+  it('leaves a value within the bound as its own key', () => {
+    expect(boundedBulkKey('motorin')).toBe('motorin');
+    const exact = 'a'.repeat(BULK_KEY_MAX);
+    expect(boundedBulkKey(exact)).toBe(exact);
+    expect(codePoints(boundedBulkKey(`${exact}b`))).toBe(BULK_KEY_MAX);
+    expect(boundedBulkKey(`${exact}b`)).not.toBe(boundedBulkKey(`${exact}c`));
+    // Counted in code points, as the DTO's `MaxLength` and `varchar(512)` count.
+    const astral = String.fromCodePoint(0x1f697).repeat(BULK_KEY_MAX);
+    expect(boundedBulkKey(astral)).toBe(astral);
   });
 });

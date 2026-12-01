@@ -78,21 +78,19 @@ describe('verified-user runtime admission', () => {
     after.req.runtimeLease.release();
   });
 
-  it('admits one stored-file re-read of a bulk upload per user and two per replica (architect review P1)', async () => {
+  it('admits one stored-file parse per replica, sharing the file step\'s import permit, and one per user (architect review P1; task 11.1)', async () => {
     const guard = new RuntimeAuthGuard(auth as never, policy());
     const id = '5f0e1c1a-0000-4000-8000-000000000001';
     const first = request(`/api/v1/bulk-uploads/${id}/columns`, 'GET', 'a');
     expect(await guard.canActivate(first.context)).toBe(true);
-    // The same user's second re-read — another step of the same draft — waits.
-    for (const [method, path] of [['POST', `/api/v1/bulk-uploads/${id}/preview`], ['GET', `/api/v1/bulk-uploads/${id}`], ['POST', `/api/v1/bulk-uploads/${id}/send`]]) {
-      const again = request(path, method, 'a');
+    // Another user's re-read meets the replica's one parse, as does the same user's.
+    for (const [method, path, user] of [
+      ['POST', `/api/v1/bulk-uploads/${id}/preview`, 'a'], ['GET', `/api/v1/bulk-uploads/${id}`, 'a'],
+      ['POST', `/api/v1/bulk-uploads/${id}/values`, 'b'], ['POST', `/api/v1/bulk-uploads/${id}/send`, 'c'],
+    ]) {
+      const again = request(path, method, user);
       await expect(guard.canActivate(again.context)).rejects.toBeInstanceOf(CapacityError);
     }
-    // Another user's re-read runs beside it; a third user's meets the replica's cap.
-    const other = request(`/api/v1/bulk-uploads/${id}/values`, 'POST', 'b');
-    expect(await guard.canActivate(other.context)).toBe(true);
-    const third = request(`/api/v1/bulk-uploads/${id}/columns`, 'GET', 'c');
-    await expect(guard.canActivate(third.context)).rejects.toBeInstanceOf(CapacityError);
     // Reads that open no file take no such permit: the recent list, the signed URL, formation.
     for (const [method, path] of [['GET', '/api/v1/bulk-uploads?category=Mobile%20Combustion'], ['GET', `/api/v1/bulk-uploads/${id}/file`], ['POST', `/api/v1/bulk-uploads/${id}/packages`]]) {
       const free = request(path, method, 'c');
@@ -100,8 +98,7 @@ describe('verified-user runtime admission', () => {
       free.req.runtimeLease.release();
     }
     first.req.runtimeLease.release();
-    other.req.runtimeLease.release();
-    const after = request(`/api/v1/bulk-uploads/${id}/preview`, 'POST', 'a');
+    const after = request(`/api/v1/bulk-uploads/${id}/preview`, 'POST', 'b');
     expect(await guard.canActivate(after.context)).toBe(true);
     after.req.runtimeLease.release();
   });

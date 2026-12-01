@@ -22,8 +22,13 @@ import {
   rowWhen,
   shownOf,
   takesIntoReview,
+  rowsReadReducer,
+  rowsReadStart,
+  rowsShown,
   withPage,
   type PackageBatch,
+  type RowsReadAction,
+  type RowsReadState,
 } from "./fuel-batch-view";
 
 const AUTHOR = { id: "u-author", role: "standard_user" };
@@ -327,5 +332,51 @@ describe("a package's evidence opens or downloads (fuel-batch-review)", () => {
     expect(parsed.searchParams.get("token")).toBe("abc");
     expect(parsed.searchParams.get("download")).toBe("Fatura Mart.pdf");
     expect(evidenceDownloadUrl("not a url", "a.pdf")).toBe("not a url");
+  });
+});
+
+describe("owner review P2: the package rows table after a failed or late read", () => {
+  /** A page as the table holds it: the rows and the total of what the filter keeps. */
+  interface Page { filter: string; rows: string[]; total: string }
+  const all: Page = { filter: "all", rows: ["r1", "r2", "r3"], total: "300" };
+  const diesel: Page = { filter: "diesel", rows: ["r2"], total: "100" };
+  const run = (...actions: RowsReadAction<Page>[]): RowsReadState<Page> => actions.reduce(rowsReadReducer<Page>, rowsReadStart<Page>());
+
+  it("all fuels, then diesel whose read fails: the old rows and total are gone, the failure is shown", () => {
+    const state = run({ type: "ask", ticket: 1 }, { type: "answered", ticket: 1, page: all }, { type: "ask", ticket: 2 }, { type: "failed", ticket: 2 });
+    expect(state.page).toBeNull();
+    expect(rowsShown(state)).toEqual({ kind: "failed" });
+  });
+
+  it("the first read fails: the table leaves loading and shows the failure", () => {
+    const state = run({ type: "ask", ticket: 1 }, { type: "failed", ticket: 1 });
+    expect(rowsShown(state)).toEqual({ kind: "failed" });
+  });
+
+  it("a retry after a failure loads again, and its answer is shown", () => {
+    const failed = run({ type: "ask", ticket: 1 }, { type: "failed", ticket: 1 });
+    const retrying = rowsReadReducer(failed, { type: "ask", ticket: 2 });
+    expect(rowsShown(retrying)).toEqual({ kind: "loading" });
+    expect(rowsShown(rowsReadReducer(retrying, { type: "answered", ticket: 2, page: diesel }))).toEqual({ kind: "page", page: diesel, stale: false });
+  });
+
+  it("an older answer never overwrites a newer filter's: all fuels answers after diesel did", () => {
+    const state = run(
+      { type: "ask", ticket: 1 },
+      { type: "ask", ticket: 2 },
+      { type: "answered", ticket: 2, page: diesel },
+      { type: "answered", ticket: 1, page: all },
+    );
+    expect(rowsShown(state)).toEqual({ kind: "page", page: diesel, stale: false });
+  });
+
+  it("an older read's failure does not clear a newer filter's rows", () => {
+    const state = run({ type: "ask", ticket: 1 }, { type: "ask", ticket: 2 }, { type: "answered", ticket: 2, page: diesel }, { type: "failed", ticket: 1 });
+    expect(rowsShown(state)).toEqual({ kind: "page", page: diesel, stale: false });
+  });
+
+  it("while the next filter loads, the previous rows stay, marked stale", () => {
+    const state = run({ type: "ask", ticket: 1 }, { type: "answered", ticket: 1, page: all }, { type: "ask", ticket: 2 });
+    expect(rowsShown(state)).toEqual({ kind: "page", page: all, stale: true });
   });
 });

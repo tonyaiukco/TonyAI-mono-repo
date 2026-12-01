@@ -28,7 +28,7 @@ import type { RequestUser } from '../auth/auth.types';
 import { AuditService } from '../audit/audit.service';
 import { errorBody } from '../common/api-error';
 import { sanitiseCallerText } from '../common/caller-text';
-import { bulkKnownHeaders, readBulkFile, type BulkFileRead, type BulkFileType } from '../bulk-upload/bulk-file-reader';
+import { BULK_FILE_LIMITS, bulkKnownHeaders, readBulkFile, readTooSlow, type BulkFileRead, type BulkFileType } from '../bulk-upload/bulk-file-reader';
 import { currentReader } from './current-reader';
 import { captureException } from '../observability/sentry';
 import { PrismaService } from '../prisma/prisma.service';
@@ -86,6 +86,9 @@ const MIME: Readonly<Record<BulkFileType, string>> = {
 };
 
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+
+/** A read that found a header and at least one data row below it. */
+const hasDataRows = (read: BulkFileRead): boolean => read.headerRow !== null && read.rows.length > 0;
 
 /**
  * The bulk upload's steps over a stored draft (phase3 design D9, D10, D11;
@@ -147,12 +150,8 @@ export class BulkUploadsService {
     });
     if (existing) return this.toDTO(user, existing, await this.readStored(existing), true);
 
-    const read = await readBulkFile(file.buffer, file.originalname ?? '', {
-      ...(fields.sheetIndex === undefined ? {} : { sheetIndex: Number(fields.sheetIndex) }),
-      ...(fields.headerRow === undefined ? {} : { headerRow: Number(fields.headerRow) }),
-      knownHeaders: bulkKnownHeaders(definition),
-    });
-    if (read.headerRow === null || read.rows.length === 0) throw bulkErrors.noRows();
+    const read = await this.readNewFile(file, fields, definition);
+    if (!hasDataRows(read)) throw bulkErrors.noRows();
 
     const id = randomUUID();
     const storagePath = `${organisationId}/${id}/source.${read.type}`;
@@ -210,6 +209,35 @@ export class BulkUploadsService {
     return this.toDTO(user, created, read, false);
   }
 
+  /**
+   * A new file read for its draft. With no sheet and no header row named, a
+   * workbook whose first worksheet holds no data row — a cover page — is
+   * stored on the first worksheet after it that does, in tab order (owner
+   * review P2): the answer lists every tab, so the screen's sheet picker can
+   * move the draft to another. The search shares the one read's time budget
+   * (`BULK_FILE_LIMITS.timeoutMs`), so a workbook of many empty tabs is
+   * refused as too slow, never read for longer. A sheet or header row the
+   * caller names is read as named.
+   */
+  private async readNewFile(file: Express.Multer.File, fields: CreateBulkUploadFieldsDto, definition: BulkCategoryDefinition): Promise<BulkFileRead> {
+    const knownHeaders = bulkKnownHeaders(definition);
+    const started = performance.now();
+    const first = await readBulkFile(file.buffer, file.originalname ?? '', {
+      ...(fields.sheetIndex === undefined ? {} : { sheetIndex: Number(fields.sheetIndex) }),
+      ...(fields.headerRow === undefined ? {} : { headerRow: Number(fields.headerRow) }),
+      knownHeaders,
+    });
+    if (hasDataRows(first) || fields.sheetIndex !== undefined || fields.headerRow !== undefined) return first;
+    for (const sheet of first.sheets) {
+      if (!sheet.worksheet || sheet.index <= first.sheet.index) continue;
+      const remaining = BULK_FILE_LIMITS.timeoutMs - (performance.now() - started);
+      if (remaining <= 0) throw readTooSlow(BULK_FILE_LIMITS.timeoutMs);
+      const next = await readBulkFile(file.buffer, file.originalname ?? '', { sheetIndex: sheet.index, knownHeaders, limits: { timeoutMs: remaining } });
+      if (hasDataRows(next)) return next;
+    }
+    return first;
+  }
+
   /** An upload, to its uploader or a reader of every import (`import_batch.read_all`); the file step re-read for a draft. */
   async get(user: RequestUser, id: string): Promise<BulkUploadDTO> {
     const upload = await this.visible(user, id);
@@ -226,7 +254,7 @@ export class BulkUploadsService {
       // A new sheet finds its own header unless one is named.
       ...(dto.headerRow !== undefined ? { headerRow: dto.headerRow } : sheetChanged ? { headerRow: null } : {}),
     });
-    if (read.headerRow === null || read.rows.length === 0) throw bulkErrors.noRows();
+    if (!hasDataRows(read)) throw bulkErrors.noRows();
     const updated = await this.prisma.$transaction(async (tx) => {
       const changed = await tx.importBatch.updateMany({
         where: { id: upload.id, state: 'draft' },

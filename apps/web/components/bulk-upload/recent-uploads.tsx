@@ -19,7 +19,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { api } from "@/lib/api";
-import { packageStatusCounts, recentUploadActions } from "@/lib/bulk-flow-view";
+import { packageStatusCounts, recentUploadActions, recentUploadsInOrder } from "@/lib/bulk-flow-view";
 import { useErrorToast, useStableErrorToast } from "@/lib/i18n/hooks";
 import { formatNumber } from "@/lib/i18n/number";
 import { LOCALE_FORMAT_TAGS, type BulkRecentUploadDTO, type Locale } from "@/lib/types";
@@ -33,7 +33,9 @@ const STATUS_STYLE: Record<BulkRecentUploadDTO["status"], string> = {
 
 /**
  * "Son yüklemeler" (spec "Recent uploads are listed under the box"): the
- * uploads of the category the reader may read, newest first, each with its
+ * uploads of the category the reader may read, the reader's own draft and
+ * unfinished ones first, then newest first, as many as the API answers
+ * (`recentUploadsInOrder`), each with its
  * file, date, uploader, packages and status. Its uploader continues or
  * discards a draft and resumes an unfinished send.
  */
@@ -61,7 +63,7 @@ export function RecentUploads({
 
   const load = useCallback(async () => {
     try {
-      setUploads(await api.listBulkUploads(category));
+      setUploads(recentUploadsInOrder(await api.listBulkUploads(category)));
     } catch (error) {
       loadError(error);
       setUploads((prev) => prev ?? []);

@@ -95,6 +95,8 @@
     "clearFilters": "Clear filters",
     "shownTotal": "{rows} · total {quantity}",
     "noRows": "No row matches these filters.",
+    "rowsFailed": "The rows could not be loaded.",
+    "retry": "Try again",
     "row": "Row",
     "at": "Date",
     "plate": "Plate",

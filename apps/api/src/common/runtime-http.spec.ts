@@ -5,7 +5,8 @@ import { NestFactory } from '@nestjs/core';
 import { FileInterceptor, type NestExpressApplication } from '@nestjs/platform-express';
 import { configureApp } from '../app-setup';
 import { JsonLogger } from '../observability/json-logger';
-import { RuntimeLimits } from './runtime-limits';
+import { BULK_FILE_MAX_ROWS } from '@tonyai/shared-types';
+import { BULK_CHOICES_BODY_MAX_BYTES, RuntimeLimits } from './runtime-limits';
 import { connect } from 'node:net';
 import { IMPORT_MULTIPART_LIMITS, EVIDENCE_MULTIPART_LIMITS, SHARED_EVIDENCE_MULTIPART_LIMITS, LOGO_MULTIPART_LIMITS } from './multipart-limits';
 import { RuntimeAuthGuard, RuntimeUploadWorkInterceptor } from './runtime-request';
@@ -17,6 +18,7 @@ class HttpProbe {
     return { bytes: JSON.stringify(body).length };
   }
   @Post('inventory-boundaries') boundary(@Body() body: unknown) { return body; }
+  @Post('bulk-uploads/:id/:step') bulkStep(@Body() body: unknown) { return { bytes: JSON.stringify(body).length }; }
   @Get('read') read() { return { ok: true }; }
   @Get('pool') pool() { throw Object.assign(new Error('pool full'), { code: 'P2024' }); }
   @Post('pool') mutationPool() { throw Object.assign(new Error('uncertain outcome'), { code: 'P2024' }); }
@@ -198,6 +200,32 @@ describe('transport and parser boundaries', () => {
     expect(create.status).toBe(413);
     const other = await fetch(`${url}/api/v1/json`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: json(17) });
     expect(other.status).toBe(413);
+  });
+  it("admits a bulk upload's values, preview and send bodies past the global cap, up to their own — and nothing else past the global (owner review P2)", async () => {
+    const { url } = await boot({ BODY_MAX_BYTES: '16', RATE_READ_PER_MINUTE: '1000', RATE_WRITE_PER_MINUTE: '1000' });
+    const ID = '0b1d0000-0000-4000-8000-000000000001';
+    // A file of the published size whose every row is another unit number, each answered.
+    const usages = Array.from({ length: BULK_FILE_MAX_ROWS }, (_, i) => ({ key: `DEPOUNIT${String(i).padStart(8, '0')}`, usage: 'off_road' }));
+    const body = JSON.stringify({ columns: { plate: 2, quantity: 4, period: 5 }, answers: { usages } });
+    expect(Buffer.byteLength(body)).toBeGreaterThan(102_400);
+    const post = (path: string, payload = body) => fetch(`${url}/api/v1/${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload,
+    });
+    for (const step of ['values', 'preview', 'send']) {
+      const ok = await post(`bulk-uploads/${ID}/${step}`);
+      expect(ok.status).toBe(201);
+      expect(((await ok.json()) as { bytes: number }).bytes).toBe(body.length);
+    }
+    // A declared length past the bulk cap is refused before a byte is read.
+    const head = `POST /api/v1/bulk-uploads/${ID}/values HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n`;
+    const declared = await rawRequest(url, `${head}Content-Length: ${BULK_CHOICES_BODY_MAX_BYTES + 1}\r\n\r\n{}`);
+    expect(declared).toMatch(/^HTTP\/1\.1 413/);
+    // The upload's other steps, and every other route, keep the global cap
+    // (a small body past it: a large one refused mid-send resets the socket).
+    const past = `{"x":"${'a'.repeat(9)}"}`;
+    expect((await post(`bulk-uploads/${ID}/packages`, past)).status).toBe(413);
+    expect((await post(`bulk-uploads/${ID}/release`, past)).status).toBe(413);
+    expect((await post('json', past)).status).toBe(413);
   });
   it.each([
     ['bulk-upload/activity-records', 2 * 1024 * 1024, 4, 16_384],

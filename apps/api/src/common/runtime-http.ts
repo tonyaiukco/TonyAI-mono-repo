@@ -4,7 +4,7 @@ import { STATUS_CODES, type Server, type ServerResponse } from 'node:http';
 import { isIP } from 'node:net';
 import { toErrorBody } from './api-error';
 import {
-  CapacityError, CSP_REPORT_BODY_MAX_BYTES, CSP_REPORT_MEDIA_TYPES, CSP_REPORT_PER_IP_PER_MINUTE, INVENTORY_DECLARATION_BODY_MAX_BYTES, isCspReportPost,
+  BULK_CHOICES_BODY_MAX_BYTES, CapacityError, CSP_REPORT_BODY_MAX_BYTES, CSP_REPORT_MEDIA_TYPES, CSP_REPORT_PER_IP_PER_MINUTE, INVENTORY_DECLARATION_BODY_MAX_BYTES, isBulkChoicesPost, isCspReportPost,
   isFuelUpload, isInventoryDeclarationPut, jsonBodyLimit, routeGroup, RuntimeLimits,
 } from './runtime-limits';
 import { COMPANY_LOGO_MAX_BYTES, FUEL_UPLOAD_MAX_SIZE_BYTES } from '@tonyai/shared-types';
@@ -147,6 +147,13 @@ export const configureRuntimeHttp = (app: NestExpressApplication, limits: Runtim
     limit: INVENTORY_DECLARATION_BODY_MAX_BYTES,
     inflate: false,
     type: (req: LimitedRequest) => isInventoryDeclarationPut(req.method, req.path) && mediaOf(req) === 'application/json',
+  });
+  // A bulk upload's values, preview and send: every choice in one body, at
+  // their own cap (`BULK_CHOICES_BODY_MAX_BYTES`, as admitted above).
+  app.useBodyParser('json', {
+    limit: BULK_CHOICES_BODY_MAX_BYTES,
+    inflate: false,
+    type: (req: LimitedRequest) => isBulkChoicesPost(req.method, req.path) && mediaOf(req) === 'application/json',
   });
   app.useBodyParser('json', { limit: c.BODY_MAX_BYTES, inflate: false });
   app.useBodyParser('urlencoded', { limit: c.BODY_MAX_BYTES, extended: false, parameterLimit: c.BODY_MAX_PARAMETERS, inflate: false });

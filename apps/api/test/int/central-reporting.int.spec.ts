@@ -1315,3 +1315,62 @@ describe("the security review of the owner's fourth round (2026-11-26)", () => {
     }
   });
 });
+
+describe('owner review of phase3 (P1): a first central reporter grant and a company user\'s record meet on one lock', () => {
+  const dto = {
+    subsidiaryId: '', reportingYear: 2026, reportingPeriod: 'monthly' as const, periodValue: 'July',
+    category: 'Electricity' as const, activityValue: 100, activityUnit: 'kWh',
+  };
+  /** A standard user of T (Water) with no grant row yet: the grant below is its first. */
+  const newReporter = async () => (await addMember(owner, tenant, UserRole.standard_user, { grants: [T()], categories: ['Water'] })).id;
+  const firstGrant = (client: PrismaService, id: string) =>
+    accessAdmin(client).setCentralReporterGrant(tenant.users.masterkey, id, { role: 'standard_user', subsidiaryIds: [S()], categories: ['Electricity'] });
+
+  it('a record started while the first grant is open waits for it, then is refused category_entered_by_central_reporter, nothing stored', async () => {
+    const reporterId = await newReporter();
+    const a = connect();
+    const b = connect();
+    try {
+      // The grant, held after its row is written and before it commits.
+      const hold = holdBefore(a, 'AuditLog', 'create');
+      const grant = firstGrant(hold.client, reporterId);
+      await hold.reached();
+      // The company's own standard user, authorised before the grant (no closed category).
+      const pidB = await backendPid(b);
+      const create = lifecycleServices(b).records.create(tenant.users.standardUser, { ...dto, subsidiaryId: S() });
+      const state = await settledOrBlocked(create, pidB, observer);
+      hold.release();
+      await grant;
+      expect(state).toBe('blocked');
+      await expect(create).rejects.toMatchObject({ response: expect.objectContaining({ code: 'category_entered_by_central_reporter' }) });
+      expect(await owner.activityRecord.count({ where: { createdBy: tenant.users.standardUser.id } })).toBe(0);
+    } finally {
+      await a.$disconnect();
+      await b.$disconnect();
+    }
+  });
+
+  it('a first grant given while a company user\'s record is being written waits for it: the record commits first, as the company user\'s', async () => {
+    const reporterId = await newReporter();
+    const a = connect();
+    const b = connect();
+    try {
+      // The record, held at its insert: the mask was judged under the lock.
+      const hold = holdBefore(b, 'ActivityRecord', 'create');
+      const create = lifecycleServices(hold.client).records.create(tenant.users.standardUser, { ...dto, subsidiaryId: S(), periodValue: 'August' });
+      await hold.reached();
+      const pidA = await backendPid(a);
+      const grant = firstGrant(a, reporterId);
+      const state = await settledOrBlocked(grant, pidA, observer);
+      hold.release();
+      const record = await create;
+      await grant;
+      expect(state).toBe('blocked');
+      expect(record.entryParty).toBe('company_user');
+      expect((await owner.userSubsidiaryAccess.findUniqueOrThrow({ where: accessKey(reporterId, S(), 'central_reporter') })).categories).toEqual(['Electricity']);
+    } finally {
+      await a.$disconnect();
+      await b.$disconnect();
+    }
+  });
+});

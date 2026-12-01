@@ -76,7 +76,6 @@ import {
   DRIFT_WHERE,
   LEGACY_WHERE,
   PRE_CEILING_WHERE,
-  BASELINE_STATUSES,
 } from './anomaly-probe.lib.mjs';
 
 const args = process.argv.slice(2);

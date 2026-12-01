@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { copyFor } from '@/lib/i18n/testing';
 import { MESSAGES } from '@/messages';
 import {
+  FUEL_BULK_SUBMIT_MAX,
   MOBILE_COMBUSTION_BULK_DEFINITION,
   type BulkColumnsDTO,
   type BulkPackagesResultDTO,
@@ -28,6 +29,7 @@ import {
   entryModesFor,
   formUntilSettled,
   formatDecimalText,
+  inGroups,
   isAnswered,
   managedBulkCategories,
   mayManageBulkMappings,
@@ -37,7 +39,9 @@ import {
   uploadedBeforeNote,
   packageStatusCounts,
   recentUploadActions,
+  recentUploadsInOrder,
   sendBulkUpload,
+  sheetChoice,
   stepReachable,
   valueQuestions,
   valuesRequest,
@@ -222,6 +226,46 @@ describe('spec "An upload has four steps": going back without choosing the file 
     const state = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: upload() }, { type: 'columnsLoaded', info: columnsInfo });
     expect(state.columns).toEqual({ entity: 1, plate: 4, fuel: 5, quantity: 3, period: 2, recordNo: null, invoiceNo: null });
     expect(valuesRequest(state)).toEqual({ columns: { entity: 1, plate: 4, fuel: 5, quantity: 3, period: 2 } });
+  });
+});
+
+describe('owner review P2: a workbook whose first sheet is a cover', () => {
+  const cover = { name: 'Kapak', index: 0, worksheet: true };
+  const data = { name: 'Satislar', index: 1, worksheet: true };
+  const twoSheets = (): BulkUploadDTO => {
+    const u = upload();
+    // As the API now stores the draft: read from the first sheet with data.
+    return { ...u, file: { ...u.file!, sheets: [cover, data], sheet: data } };
+  };
+
+  it('a two-sheet workbook whose first sheet is a cover offers the picker with the data sheet selected', () => {
+    const state = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: twoSheets() });
+    expect(state.step).toBe('file');
+    const choice = sheetChoice(state.upload!.file);
+    expect(choice).toEqual({
+      selected: '1',
+      several: true,
+      options: [
+        { value: '0', name: 'Kapak', selectable: true },
+        { value: '1', name: 'Satislar', selectable: true },
+      ],
+    });
+  });
+
+  it('the user switches to any sheet: the cover chosen is read again, and the columns wait for it', () => {
+    const atColumns = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: twoSheets() }, { type: 'columnsLoaded', info: columnsInfo });
+    const u = twoSheets();
+    const switched = run(atColumns, { type: 'fileChanged', upload: { ...u, file: { ...u.file!, sheet: cover } } });
+    expect(sheetChoice(switched.upload!.file)!.selected).toBe('0');
+    expect(switched.columnsInfo).toBeNull();
+    expect(switched.step).toBe('file');
+  });
+
+  it('a chart sheet is listed but cannot be chosen; a one-sheet file is not "several"', () => {
+    const chart = { name: 'Grafik', index: 2, worksheet: false };
+    expect(sheetChoice({ sheets: [cover, data, chart], sheet: data })!.options[2]).toEqual({ value: '2', name: 'Grafik', selectable: false });
+    expect(sheetChoice(upload().file)!.several).toBe(false);
+    expect(sheetChoice(null)).toBeNull();
   });
 });
 
@@ -518,6 +562,82 @@ describe('spec "An interrupted send is resumed and stores nothing twice"', () =>
   });
 });
 
+describe('owner review P2: more packages than one request takes are sent in groups of FUEL_BULK_SUBMIT_MAX', () => {
+  // 201 entities: one package each, a little over what one call may carry.
+  const many = Array.from({ length: FUEL_BULK_SUBMIT_MAX + 1 }, (_, i) =>
+    pkg(`P-${String(i).padStart(3, '0')}`, `b0000000-0000-4000-8000-${String(i).padStart(12, '0')}`),
+  );
+  const ids = many.map((p) => p.fuelBatchId);
+  /** Stubs that refuse a call over the cap, as the API's DTOs do. */
+  function cappedDeps(overrides: Partial<BulkSendDeps<FakeFile>> = {}) {
+    const refuseOverCap = (n: number) => {
+      if (n > FUEL_BULK_SUBMIT_MAX) throw Object.assign(new Error('validation'), { code: 'validation_failed' });
+    };
+    return fakeDeps({
+      send: vi.fn(async () => ({ ...(await fakeDeps().send(UPLOAD, { columns: {} })), formation: formation(many) })),
+      formPackages: vi.fn(async () => formation(many, { formed: 0 })),
+      uploadToPackages: vi.fn(async (batchIds: string[]) => {
+        refuseOverCap(batchIds.length);
+        return { attached: batchIds.map((fuelBatchId) => ({ fuelBatchId, evidenceId: `E-${fuelBatchId}` })), failed: [] };
+      }),
+      submitPackages: vi.fn(async (batchIds: string[]) => {
+        refuseOverCap(batchIds.length);
+        return { submitted: batchIds, failed: [] };
+      }),
+      ...overrides,
+    });
+  }
+
+  it('a send of 201 packages with "Add to all packages": evidence and submit each go in two calls (200 + 1), and every package is submitted', async () => {
+    const deps = cappedDeps();
+    const outcome = await sendBulkUpload(deps, UPLOAD, { columns: {} }, held({}, [{ name: 'statement.pdf' }]));
+    expect(vi.mocked(deps.uploadToPackages).mock.calls.map(([batch]) => batch.length)).toEqual([FUEL_BULK_SUBMIT_MAX, 1]);
+    expect(vi.mocked(deps.uploadToPackages).mock.calls.flatMap(([batch]) => batch)).toEqual(ids);
+    expect(vi.mocked(deps.submitPackages).mock.calls.map(([batch]) => batch.length)).toEqual([FUEL_BULK_SUBMIT_MAX, 1]);
+    expect(vi.mocked(deps.submitPackages).mock.calls.flatMap(([batch]) => batch)).toEqual(ids);
+    expect(outcome.packages.every((p) => p.outcome.kind === 'submitted')).toBe(true);
+    expect(outcome.unfinished).toBe(false);
+  });
+
+  it('the groups: none for no id, one for exactly the cap, the cap then the rest above it', () => {
+    expect(inGroups([])).toEqual([]);
+    expect(inGroups(ids.slice(0, FUEL_BULK_SUBMIT_MAX))).toHaveLength(1);
+    expect(inGroups(ids).map((g) => g.length)).toEqual([FUEL_BULK_SUBMIT_MAX, 1]);
+    expect(FUEL_BULK_SUBMIT_MAX).toBe(200);
+  });
+
+  it('the resume splits the same way, and the answers of the groups are merged', async () => {
+    const deps = cappedDeps({
+      submitPackages: vi.fn(async (batchIds: string[]) => {
+        if (batchIds.length > FUEL_BULK_SUBMIT_MAX) throw Object.assign(new Error('validation'), { code: 'validation_failed' });
+        // The second group's only package has no evidence attached before.
+        return batchIds.length === 1
+          ? { submitted: [], failed: [{ batchId: batchIds[0]!, code: 'evidence_required' }] }
+          : { submitted: batchIds, failed: [] };
+      }),
+    });
+    const resumed = await continueBulkUpload(deps, UPLOAD, emptyHeldEvidence<FakeFile>(), { submitUnheld: true });
+    expect(vi.mocked(deps.submitPackages).mock.calls.map(([batch]) => batch.length)).toEqual([FUEL_BULK_SUBMIT_MAX, 1]);
+    expect(resumed.packages.filter((p) => p.outcome.kind === 'submitted')).toHaveLength(FUEL_BULK_SUBMIT_MAX);
+    expect(resumed.packages.at(-1)!.outcome).toEqual({ kind: 'needs_evidence' });
+    expect(resumed.unfinished).toBe(true);
+  });
+
+  it('a group that fails as a whole marks only its own packages; the other group keeps its answer', async () => {
+    const deps = cappedDeps({
+      uploadToPackages: vi.fn(async (batchIds: string[]) => {
+        if (batchIds.length === 1) throw Object.assign(new Error('down'), { code: 'storage_unavailable' });
+        return { attached: batchIds.map((fuelBatchId) => ({ fuelBatchId, evidenceId: `E-${fuelBatchId}` })), failed: [] };
+      }),
+    });
+    const outcome = await sendBulkUpload(deps, UPLOAD, { columns: {} }, held({}, [{ name: 'statement.pdf' }]));
+    expect(vi.mocked(deps.submitPackages).mock.calls.flatMap(([batch]) => batch)).toEqual(ids.slice(0, FUEL_BULK_SUBMIT_MAX));
+    expect(outcome.packages.at(-1)!.outcome).toEqual({ kind: 'failed', code: 'storage_unavailable' });
+    expect(outcome.packages.at(-1)!.evidenceFailures).toEqual([{ fileName: 'statement.pdf', code: 'storage_unavailable' }]);
+    expect(outcome.packages.slice(0, FUEL_BULK_SUBMIT_MAX).every((p) => p.outcome.kind === 'submitted')).toBe(true);
+  });
+});
+
 describe('a refused entity released', () => {
   it('the formation read after the release keeps what the screen knew of each package', () => {
     const before = [
@@ -567,6 +687,22 @@ describe('spec "Recent uploads are listed under the box"', () => {
       { status: 'draft', count: 1 },
       { status: 'submitted', count: 2 },
     ]);
+  });
+
+  it('owner review P2: past the latest 20, the caller\'s draft and unfinished uploads are listed first, every one once, whatever the length', () => {
+    const sent = Array.from({ length: 20 }, (_, i) => ({ ...recent('completed', i % 2 === 0), id: `C-${i}` }));
+    const mineUnfinished = { ...recent('unfinished', true), id: 'U-old' };
+    const mineDraft = { ...recent('draft', true), id: 'D-old' };
+    const othersUnfinished = { ...recent('unfinished', false), id: 'U-other' };
+    // The API's answer: the latest 20, then the caller's own open work older than them (one repeated by the union).
+    const answer = [sent[0]!, othersUnfinished, ...sent.slice(1), mineUnfinished, mineDraft, { ...mineUnfinished }];
+    const shown = recentUploadsInOrder(answer);
+    expect(shown.map((u) => u.id).slice(0, 2)).toEqual(['U-old', 'D-old']);
+    expect(shown).toHaveLength(23);
+    expect(new Set(shown.map((u) => u.id)).size).toBe(23);
+    // The rest keep the API's order (newest first).
+    expect(shown.slice(2).map((u) => u.id)).toEqual(['C-0', 'U-other', ...sent.slice(1).map((u) => u.id)]);
+    expect(recentUploadsInOrder([])).toEqual([]);
   });
 
   it('the statuses read in both languages', () => {

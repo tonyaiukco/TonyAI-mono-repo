@@ -26,6 +26,7 @@ import {
   type UserRole,
 } from '@tonyai/shared-types';
 import { AuditService } from '../audit/audit.service';
+import { lockReportedCategoriesForGrant } from '../central-reporting/record-entities';
 import { createDefaultSubsidiary } from '../subsidiaries/default-subsidiary';
 import { subsidiaryNotAssignable, treeTriggerRefusal } from '../subsidiaries/tree-errors';
 import {
@@ -226,9 +227,11 @@ export class AccessAdminService {
    * its selected company, a standard user's role only, and never touches a
    * super_admin's row there. Rows outside the actor's scope, and a central
    * reporter grant's rows, are neither read back nor touched, so the person's
-   * roles in other companies stay as they are. Each row added, withdrawn or
-   * changed is audited on its own with the role (and categories) before and
-   * after; nothing changed writes nothing.
+   * roles in other companies stay as they are. A masterkey with a company
+   * selected is shown that company's rows alone, so it withdraws only there:
+   * a row of another company is changed when the body names it, else kept.
+   * Each row added, withdrawn or changed is audited on its own with the role
+   * (and categories) before and after; nothing changed writes nothing.
    */
   async replaceSubsidiaryAccess(actor: RequestUser, rawProfileId: string, access: UserAccessGrantDTO[]): Promise<void> {
     const organisationId = assertActorMay(actor, 'users.set_access');
@@ -247,14 +250,21 @@ export class AccessAdminService {
         select: { subsidiaryId: true, categories: true, role: true },
       });
       const inScope = (id: string) => admin.scope === null || admin.scope.has(id);
-      const held = heldAll.filter((g) => inScope(g.subsidiaryId));
-      const heldById = new Map(held.map((g) => [g.subsidiaryId, { role: g.role as CompanyRole, categories: sortedCategories(g.categories) }]));
+      const inScopeRows = heldAll.filter((g) => inScope(g.subsidiaryId));
+      const heldRoleOf = new Map(inScopeRows.map((g) => [g.subsidiaryId, g.role as CompanyRole]));
       // A row naming no role keeps the role held there; a new company takes,
       // from a masterkey, the account's company role (an earlier client's
       // body names none, and a super_admin moved to a new company stays one),
       // and from a super_admin, a standard user's.
       const fallback: CompanyRole = admin.scope === null && isCompanyRole(target.role) ? target.role : 'standard_user';
-      const wanted = normaliseAccess(access, (id) => heldById.get(id)?.role, fallback);
+      const wanted = normaliseAccess(access, (id) => heldRoleOf.get(id), fallback);
+      // A masterkey with a company selected is shown that company's rows alone
+      // (owner review of phase3, P2), so a row of another company the body
+      // does not name is one it was not shown: kept, never withdrawn.
+      const view = admin.scope === null ? (actor.viewSubsidiaryId ?? null) : null;
+      const named = new Set(wanted.map((g) => g.subsidiaryId));
+      const held = view === null ? inScopeRows : inScopeRows.filter((g) => g.subsidiaryId === view || named.has(g.subsidiaryId));
+      const heldById = new Map(held.map((g) => [g.subsidiaryId, { role: g.role as CompanyRole, categories: sortedCategories(g.categories) }]));
       // A scoped actor asking nothing of an account it does not administer
       // (no row inside its companies) learns nothing about it either: answered
       // as an unknown account, as its users list hides it. A central reporter
@@ -368,6 +378,14 @@ export class AccessAdminService {
       }
       if (changes.length === 0) return;
       changes.sort((x, y) => x.subsidiaryId.localeCompare(y.subsidiaryId));
+      // Each (company, category) the grant adds closes it for the company's
+      // standard users (design D7): locked before any row is written, so a
+      // record write judging it either committed before or reads this grant
+      // (owner review of phase3, P1).
+      await lockReportedCategoriesForGrant(tx, changes.flatMap((c) =>
+        (c.after?.categories ?? [])
+          .filter((category) => !(c.before?.categories ?? []).includes(category))
+          .map((category) => ({ subsidiaryId: c.subsidiaryId, category }))));
       const withdrawn = changes.filter((c) => c.after === null).map((c) => c.subsidiaryId);
       if (withdrawn.length) {
         await tx.userSubsidiaryAccess.deleteMany({
@@ -1232,7 +1250,8 @@ export async function lockAndReadActor(
  * rows as they stand: the organisation-wide role over the whole organisation;
  * the role of its row in the selected company, there only; under the central
  * reporter membership a standard user's, in the grant's companies. A role
- * withdrawn since the request was admitted acts with none. An actor built
+ * withdrawn since the request was admitted acts with none, as does a request
+ * under no membership (a person with no company row). An actor built
  * without a membership (only a test's hand-built user) acts with the
  * account's role over all its company rows.
  */
@@ -1245,7 +1264,9 @@ function actingRole(
   if (membership === undefined) {
     return { role: current.role, scope: new Set(rows.filter((r) => r.kind !== 'central_reporter').map((r) => r.subsidiaryId)) };
   }
-  if (membership === null) return { role: current.role, scope: new Set() };
+  // No membership: no company row to act with, so no company power — never
+  // the role left on the profile (owner review of phase3, P1).
+  if (membership === null) return { role: null, scope: new Set() };
   if (membership.kind === 'company') {
     const row = rows.find((r) => r.kind !== 'central_reporter' && r.subsidiaryId === membership.subsidiaryId);
     return row && isCompanyRole(row.role) ? { role: row.role, scope: new Set([row.subsidiaryId]) } : { role: null, scope: new Set() };

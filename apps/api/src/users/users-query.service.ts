@@ -26,6 +26,7 @@ import {
   toCursorPage,
   type KeysetSort,
 } from '../common/keyset-cursor';
+import { derivedAccountRole } from '../auth/access-admin.service';
 import type { RequestUser } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -58,11 +59,50 @@ type SummaryRow = Prisma.ProfileGetPayload<{ select: typeof SUMMARY_SELECT }>;
 const iso = (value: Date | null): string | null => (value ? value.toISOString() : null);
 
 /**
- * `scope` is the reader's companies when the reader is a super_admin (its
- * view of an account holds only the grants inside them), null for a
- * masterkey, who sees every grant.
+ * Which of an account's rows a reader is shown, and how its role is told
+ * (owner review of phase3, P2): `companies` is the reader's companies for a
+ * scoped reader (a super_admin: the selected company), the selected company
+ * for a masterkey who selected one (its company rows; a central reporter
+ * grant stays whole), null for the whole organisation.
+ * `scoped`: the reader administers only its companies, so nothing of a role
+ * held outside them may show.
  */
-export function toUserSummary(row: SummaryRow, scope: ReadonlySet<string> | null = null): UserSummaryDTO {
+export interface SummaryScope {
+  companies: ReadonlySet<string> | null;
+  scoped: boolean;
+}
+
+const WHOLE: SummaryScope = { companies: null, scoped: false };
+
+/**
+ * The account's role as the reader's view tells it: an organisation-wide
+ * role as held; for a person with company roles, the role its rows inside the
+ * view give (`derivedAccountRole`: super_admin when one of them is, else
+ * standard_user, else the role a grant row there names) — never the role
+ * derived from rows the reader is not shown. With no row inside the view, a
+ * scoped reader is told the least company role of an account that holds rows
+ * elsewhere, and the role it was given of one that holds none.
+ */
+function summaryRole(row: SummaryRow, visible: SummaryRow['subsidiaryAccess'], view: SummaryScope): UserRole {
+  if (view.companies === null || can(row.role, 'scope.organisation')) return row.role;
+  const derived = derivedAccountRole(visible);
+  if (derived !== null) return derived;
+  return view.scoped && row.subsidiaryAccess.length > 0 ? 'standard_user' : row.role;
+}
+
+/**
+ * `view` (or, as before, a bare set: a scoped reader's companies) decides the
+ * rows shown and the role told; null or nothing for a masterkey's whole
+ * organisation, every row.
+ */
+export function toUserSummary(row: SummaryRow, scope: SummaryScope | ReadonlySet<string> | null = null): UserSummaryDTO {
+  const view: SummaryScope = scope === null ? WHOLE : scope instanceof Set ? { companies: scope, scoped: true } : (scope as SummaryScope);
+  // A masterkey's company view keeps a central reporter grant whole: the
+  // grant is one membership of the organisation, given and saved whole
+  // (`PUT /users/:id/central-reporter-grant` withdraws every company it does
+  // not name), so a part hidden here would be withdrawn by its editor.
+  const visible = row.subsidiaryAccess.filter((g) =>
+    view.companies === null || view.companies.has(g.subsidiaryId) || (!view.scoped && g.kind === 'central_reporter'));
   const invitation: InvitationStateDTO | null = row.invitation
     ? {
         status: row.invitation.status,
@@ -81,11 +121,10 @@ export function toUserSummary(row: SummaryRow, scope: ReadonlySet<string> | null
     id: row.id,
     email: row.email,
     fullName: row.fullName,
-    role: row.role,
+    role: summaryRole(row, visible, view),
     language: isLocale(row.language) ? row.language : DEFAULT_LOCALE,
     status: row.disabledAt ? 'disabled' : invitation && invitation.status !== 'accepted' ? 'invited' : 'active',
-    access: row.subsidiaryAccess
-      .filter((g) => scope === null || scope.has(g.subsidiaryId))
+    access: visible
       .map((g) => ({
         subsidiaryId: g.subsidiaryId,
         // Categories are a standard user's row's (and a grant row's); a
@@ -95,7 +134,8 @@ export function toUserSummary(row: SummaryRow, scope: ReadonlySet<string> | null
           ? [...new Set(g.categories.filter(isCategory))].sort()
           : ([] as Category[]),
         // A company role or a central reporter grant's company (D3). A
-        // super_admin reader sees only the rows inside its own companies.
+        // super_admin reader sees only the rows inside its own companies, a
+        // masterkey with a company selected only that company's.
         kind: isGrantKind(g.kind) ? g.kind : 'assigned',
         // The role held in that company, or the role a grant row names.
         role: isCompanyRole(g.role) ? g.role : undefined,
@@ -132,8 +172,15 @@ interface UsersView {
   /** The roles a scoped reader administers (a super_admin: standard users). */
   administers: readonly UserRole[];
   /** A masterkey's selected company (phase3 design D3): the list shows the
-   *  people holding a role there, and the organisation-wide roles. */
+   *  people holding a role there, and the organisation-wide roles, each with
+   *  that company's rows alone (owner review of phase3, P2). */
   view: string | null;
+}
+
+/** The rows a view shows of each account, and how it tells the role. */
+function summaryScope(view: UsersView): SummaryScope {
+  if (view.scope !== null) return { companies: view.scope, scoped: true };
+  return view.view === null ? WHOLE : { companies: new Set([view.view]), scoped: false };
 }
 
 function usersView(actor: RequestUser): UsersView {
@@ -191,7 +238,7 @@ export class UsersQueryService {
       take: limit + 1,
       select: SUMMARY_SELECT,
     });
-    return toCursorPage(rows, limit, USERS_SORT, binding, (r) => [r.createdAt, r.id], (r) => toUserSummary(r, view.scope));
+    return toCursorPage(rows, limit, USERS_SORT, binding, (r) => [r.createdAt, r.id], (r) => toUserSummary(r, summaryScope(view)));
   }
 
   /**
@@ -210,6 +257,6 @@ export class UsersQueryService {
       : { id: profileId, organisationId: view.organisationId, role: { in: [...COMPANY_ROLES] } };
     const row = await this.prisma.profile.findFirst({ where, select: SUMMARY_SELECT });
     if (!row) throw new ResourceNotFoundError('user_not_found');
-    return toUserSummary(row, view.scope);
+    return toUserSummary(row, summaryScope(view));
   }
 }

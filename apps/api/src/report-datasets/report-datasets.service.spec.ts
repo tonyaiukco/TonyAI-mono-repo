@@ -371,6 +371,21 @@ describe('ReportDatasetsService reads', () => {
     expect(answered(await failure(service.get(auditor(), 'd-1')))).toBe('report_dataset_not_found');
   });
 
+  it('lists the selected company\'s datasets only (phase3 D3), and still reads another company\'s dataset by id', async () => {
+    const accessOf = (call: unknown[]) => call.slice(1).find((v) => Array.isArray(v)) as string[] | undefined;
+    for (const who of [makeMasterkey({ accessibleSubsidiaryIds: ['sub-1', 'sub-2'] }), makeAuditor({ accessibleSubsidiaryIds: ['sub-1', 'sub-2'] })]) {
+      db.prisma.$queryRaw.mockClear();
+      await service.list({ ...who, viewSubsidiaryId: 'sub-2' }, 2026);
+      expect(accessOf(db.prisma.$queryRaw.mock.calls[0] as unknown[])).toEqual(['sub-2']);
+      db.prisma.$queryRaw.mockClear();
+      await service.list({ ...who, viewSubsidiaryId: null }, 2026);
+      expect(accessOf(db.prisma.$queryRaw.mock.calls[0] as unknown[])).toEqual(['sub-1', 'sub-2']);
+    }
+    // A single read by id is not narrowed by the selection.
+    db.tx.reportDataset.findFirst.mockResolvedValueOnce({ content: '{}', referencedSubsidiaryIds: ['sub-1'] });
+    expect(await service.get({ ...auditor(), viewSubsidiaryId: 'sub-2' }, 'd-1')).toBe('{}');
+  });
+
   it('lists nothing for a caller with no organisation', async () => {
     expect(await service.list(makeMasterkey({ organisationId: null }), 2026)).toEqual({ items: [], truncated: false });
   });

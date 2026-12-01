@@ -108,6 +108,7 @@ const ID = {
   'sa-other': '06060606-0000-4000-8000-000000000006',
   'foreign-su': '07070707-0000-4000-8000-000000000007',
   'sa-c-su-a': '08080808-0000-4000-8000-000000000008',
+  'sa-c': '09090909-0000-4000-8000-000000000009',
 } as const;
 const name = (id: string) => (Object.entries(ID).find(([, v]) => v === id) ?? [id])[0];
 
@@ -401,6 +402,26 @@ describe('UsersQueryService — a company role decides, not the account role (ph
     await expect(service.summary(superAdminOfA(), ID.mk)).rejects.toMatchObject({ response: { code: 'user_not_found' } });
   });
 
+  it("a super_admin granted A is told the role held in A, never the super_admin held in C — in the list and by id (owner review P2)", async () => {
+    const { service } = twoRoles();
+    const [listed] = (await service.list(superAdminOfA(), {})).items;
+    expect(listed).toMatchObject({ role: 'standard_user', access: [{ subsidiaryId: A, role: 'standard_user' }] });
+    expect((await service.summary(superAdminOfA(), ID['sa-c-su-a'])).role).toBe('standard_user');
+    // A masterkey reading the whole organisation is told the account's role.
+    expect((await service.summary(makeMasterkey(), ID['sa-c-su-a'])).role).toBe('super_admin');
+  });
+
+  it('a super_admin granted A reading by id a super_admin of C alone (no row in A) is told the least company role, nothing of C', async () => {
+    const { service } = directory([member('sa-c', 'super_admin', { [C]: [] })]);
+    expect(await service.summary(superAdminOfA(), ID['sa-c'])).toMatchObject({ role: 'standard_user', access: [] });
+  });
+
+  it('an account with no row at all keeps the role it was given, for every reader', async () => {
+    const { service } = directory([member('sa-c', 'super_admin', {})]);
+    expect((await service.summary(superAdminOfA(), ID['sa-c'])).role).toBe('super_admin');
+    expect((await service.summary(makeMasterkey(), ID['sa-c'])).role).toBe('super_admin');
+  });
+
   it('a super_admin reads the other super_admin of A by id, with A alone', async () => {
     const { service } = scenario();
     expect((await service.summary(superAdminOfA(), ID['sa-other'])).access).toEqual([{ subsidiaryId: A, categories: [], kind: 'assigned', role: 'super_admin' }]);
@@ -410,11 +431,21 @@ describe('UsersQueryService — a company role decides, not the account role (ph
 describe("UsersQueryService — a masterkey's selected company (phase3 design D3)", () => {
   const viewing = (subsidiaryId: string | null) => makeMasterkey({ organisationId: ORG, accessibleSubsidiaryIds: [A, B, C], viewSubsidiaryId: subsidiaryId });
 
-  it('with A selected lists the organisation-wide roles and the people holding a role in A — every grant shown', async () => {
+  it("with A selected lists the organisation-wide roles and the people holding a role in A — with A's rows alone (owner review P2)", async () => {
     const { service } = scenario();
     const page = await service.list(viewing(A), {});
     expect(page.items.map((u) => name(u.id))).toEqual(['su-ac', 'mk', 'aud', 'sa-other']);
-    expect(page.items[0].access.map((g) => g.subsidiaryId)).toEqual([A, C]);
+    expect(page.items[0].access).toEqual([{ subsidiaryId: A, categories: ['Electricity'], kind: 'assigned', role: 'standard_user' }]);
+  });
+
+  it("with A selected, a super_admin in C who is a standard user in A is listed as a standard user with A's row alone; with no selection, both and super_admin (owner review P2)", async () => {
+    const { service } = directory([member('sa-c-su-a', 'super_admin', { [C]: [], [A]: ['Electricity'] }, ORG, { roles: { [A]: 'standard_user' } })]);
+    const [viewed] = (await service.list(viewing(A), {})).items;
+    expect(viewed).toMatchObject({ role: 'standard_user', access: [{ subsidiaryId: A, categories: ['Electricity'], kind: 'assigned', role: 'standard_user' }] });
+    expect(await service.summary(viewing(A), ID['sa-c-su-a'])).toMatchObject({ role: 'standard_user', access: [{ subsidiaryId: A }] });
+    const [whole] = (await service.list(viewing(null), {})).items;
+    expect(whole.role).toBe('super_admin');
+    expect(whole.access.map((g) => g.subsidiaryId)).toEqual([A, C].sort());
   });
 
   it('with no selection lists the whole organisation', async () => {
@@ -423,9 +454,19 @@ describe("UsersQueryService — a masterkey's selected company (phase3 design D3
     expect(page.items.map((u) => name(u.id))).toEqual(['su-ac', 'su-c', 'su-none', 'mk', 'aud', 'sa-other']);
   });
 
-  it('still reads by id a person who holds no role in the selected company', async () => {
+  it('with A selected, a central reporter grant is shown whole — its editor saves it whole — beside the company row in A alone', async () => {
+    const { service } = directory([
+      member('su-ac', 'standard_user', { [A]: ['Electricity'], [B]: ['Mobile Combustion'], [C]: ['Mobile Combustion'] }, ORG, { kinds: { [B]: 'central_reporter', [C]: 'central_reporter' } }),
+      member('su-c', 'standard_user', { [C]: ['Fuel'] }),
+    ]);
+    const page = await service.list(viewing(A), {});
+    expect(page.items.map((u) => name(u.id))).toEqual(['su-ac']);
+    expect(page.items[0].access.map((g) => [g.subsidiaryId, g.kind])).toEqual([[A, 'assigned'], [C, 'central_reporter'], [B, 'central_reporter']]);
+  });
+
+  it('still reads by id a person who holds no role in the selected company, with no row of another company', async () => {
     const { service } = scenario();
-    expect((await service.summary(viewing(A), ID['su-c'])).access).toEqual([{ subsidiaryId: C, categories: [], kind: 'assigned', role: 'standard_user' }]);
+    expect(await service.summary(viewing(A), ID['su-c'])).toMatchObject({ role: 'standard_user', access: [] });
     expect((await service.summary(viewing(A), ID['su-none'])).access).toEqual([]);
   });
 

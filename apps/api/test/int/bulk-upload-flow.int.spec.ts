@@ -1,4 +1,6 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import * as SheetJS from 'xlsx';
 import { UserRole } from '@tonyai/db';
 import type { RequestUser } from '../../src/auth/auth.types';
 import { BulkPackageFormationService } from '../../src/bulk-uploads/package-formation.service';
@@ -446,7 +448,16 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
     const mine = await trySend(entry(), bytes);
     const theirs = await trySend(tenant.users.masterkey, bytes);
     expect([mine.preview.uploadedBefore, theirs.preview.uploadedBefore]).toEqual([false, false]);
-    const answers = await Promise.all([mine.send(), theirs.send()]);
+    let answers = await Promise.all([mine.send(), theirs.send()]);
+    // One parse per replica (the import permit, task 11.1): the second send
+    // is refused 429 at the door while the first parses — or, when the two do
+    // not overlap there, meets the first's stored rows under the file lock.
+    // Sent again, the loser is refused 409: the file adds no row.
+    const loser = answers.findIndex((a) => a.status === 429);
+    if (loser >= 0) {
+      expect(answers.map((a) => a.status).sort()).toEqual([200, 429]);
+      answers = [answers[1 - loser]!, await (loser === 0 ? mine : theirs).send()];
+    }
     expect(answers.map((a) => a.status).sort()).toEqual([200, 409]);
     expect(answers.find((a) => a.status === 409)!.json).toMatchObject({ code: 'bulk_file_uploaded_before' });
     expect(answers.find((a) => a.status === 200)!.json).toMatchObject({ rowsStaged: 2 });
@@ -736,4 +747,78 @@ describe('tenant isolation and roles (bulk-upload)', () => {
     expect(closed.json).toMatchObject({ code: 'bulk_category_closed' });
     expect(await owner.importBatch.count({ where: { organisationId: tenant.organisationId } })).toBe(0);
   }, 60_000);
+});
+
+// ── Owner review P2 (2026-12-01) ────────────────────────────────────────────
+
+describe('owner review P2: a long record number or value, a cover sheet, a file of many answers, an old interrupted send', () => {
+  it('two record numbers sharing their first 256 characters are two rows; a product name past the key bound is answered by its key', async () => {
+    const shared = 'S'.repeat(256);
+    const longProduct = `${'Kartli Akaryakit Kalemi '.repeat(30)}Ek`;
+    const bytes = await cardWorkbook([
+      row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 4, 1, 8, 0), '10,00', `${shared}1`),
+      row(LOJISTIK, '34 ABC 102', 'MOTORİN', at(2025, 4, 1, 9, 0), '15,00', `${shared}2`),
+      row(LOJISTIK, '34 ABC 103', longProduct, at(2025, 4, 1, 10, 0), '5,00'),
+    ]);
+    // The values step shows the name cut to 256 code points; its key is within the DTO's bound.
+    const shown = [...longProduct].slice(0, 256).join('');
+    const { id, preview } = await sendFile(entry(), bytes, { fuels: { [shown]: 'diesel' } });
+    expect(preview).toMatchObject({ rowsRead: 3, rowsToSend: 3, rowsSkipped: 0, unanswered: { entities: 0, fuels: 0, usages: 0 } });
+    expect(preview.totalToSend).toBe(preview.fileTotal);
+    const stored = await bulkRows(id);
+    expect(stored.map((r) => r.skipReason)).toEqual([null, null, null]);
+    expect(new Set(stored.map((r) => r.dedupeDigest)).size).toBe(3);
+  }, 120_000);
+
+  it('a workbook whose first sheet is a cover is stored on the first sheet with data; one with none is refused', async () => {
+    const book = (sheets: [string, (string | number)[][]][]) => {
+      const wb = SheetJS.utils.book_new();
+      for (const [name, table] of sheets) SheetJS.utils.book_append_sheet(wb, SheetJS.utils.aoa_to_sheet(table), name);
+      return SheetJS.write(wb, { bookType: 'xlsx', type: 'buffer' }) as Buffer;
+    };
+    const data: (string | number)[][] = [['Şirket', 'Plaka', 'Ürün', 'Miktar (LT)', 'Tarih'], [LOJISTIK, '34 ABC 101', 'MOTORİN', '10,00', '01.04.2025']];
+    const upload = await draft(entry(), book([['Kapak', [['Kart Hareketleri Raporu']]], ['Hareketler', data]]));
+    expect(upload.file).toMatchObject({ sheet: { name: 'Hareketler', index: 1 }, dataRows: 1 });
+    expect(upload.file.sheets.map((s: { name: string }) => s.name)).toEqual(['Kapak', 'Hareketler']);
+    expect(await owner.importBatch.findUniqueOrThrow({ where: { id: upload.id }, select: { sheetName: true } })).toEqual({ sheetName: 'Hareketler' });
+    ok(await http.call(entry().id, 'GET', `/bulk-uploads/${upload.id}/columns`));
+    const none = await http.upload(entry().id, '/bulk-uploads', { bytes: book([['Kapak', [['Kart Hareketleri Raporu']]]]), name: 'x.xlsx', type: XLSX }, { category: MC });
+    expect(none.status).toBe(400);
+    expect(none.json).toMatchObject({ code: 'bulk_no_rows' });
+  }, 120_000);
+
+  it('a file of 3,000 unit numbers is answered whole: values, preview and send bodies past the global cap are admitted', async () => {
+    const units = Array.from({ length: 3_000 }, (_, i) => row(DEPOT, `JENERATOR-${String(i).padStart(5, '0')}`, 'MOTORİN', at(2025, 4, 2, 8, 0), '1,00', `U-${i}`));
+    const upload = await draft(entry(), await cardWorkbook(units));
+    const values = ok(await http.call(entry().id, 'POST', `/bulk-uploads/${upload.id}/values`, { columns: COLUMNS }));
+    const asked = (values.usageValues as any[]).filter((v) => v.mark === 'unknown');
+    expect(asked).toHaveLength(3_000);
+    const body = { columns: COLUMNS, answers: { usages: asked.map((v) => ({ key: v.key, usage: 'off_road' })) } };
+    expect(Buffer.byteLength(JSON.stringify(body))).toBeGreaterThan(102_400);
+    const preview = ok(await http.call(entry().id, 'POST', `/bulk-uploads/${upload.id}/preview`, body));
+    expect(preview).toMatchObject({ rowsToSend: 3_000, unanswered: { entities: 0, fuels: 0, usages: 0 } });
+  }, 180_000);
+
+  it('lists an interrupted send however many uploads came after it, so it can be resumed', async () => {
+    const user = entry();
+    const unfinished = await sendFile(user, await cardWorkbook([row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 5, 3, 8, 0), '10,00')]));
+    const now = Date.now();
+    await owner.importBatch.createMany({
+      data: Array.from({ length: 25 }, (_, i) => {
+        const id = randomUUID();
+        return {
+          id, organisationId: tenant.organisationId, uploadedBy: user.id, subsidiaryIds: [], fileName: `later-${i}.xlsx`, fileFormat: 'xlsx',
+          sizeBytes: 1, sha256: createHash('sha256').update(id).digest('hex'), storagePath: `${tenant.organisationId}/${id}/source.xlsx`,
+          status: 'completed' as const, totalRows: 1, source: 'bulk', state: 'sent', category: MC, sheetName: 'Hareketler', headerRow: 1,
+          createdAt: new Date(now + 60_000 + i * 1_000),
+        };
+      }),
+    });
+    const list = await recent(user);
+    expect(list).toHaveLength(21);
+    expect(list.at(-1)).toMatchObject({ id: unfinished.id, status: 'unfinished' });
+    expect(list.slice(0, 20).every((u) => u.status === 'completed')).toBe(true);
+    // Resumed from the list: formation answers for it.
+    ok(await http.call(user.id, 'POST', `/bulk-uploads/${unfinished.id}/packages`));
+  }, 120_000);
 });

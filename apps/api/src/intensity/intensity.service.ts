@@ -33,7 +33,7 @@ import {
   toCursorPage,
   type KeysetSort,
 } from '../common/keyset-cursor';
-import { scopedSubsidiaryIds } from '../common/page-filters';
+import { scopedSubsidiaryIds, viewedSubsidiaryIds } from '../common/page-filters';
 import { readRuntimeConfig } from '../common/runtime-config';
 
 /** GET /denominators: newest year first, then by metric code, the id breaking ties. */
@@ -81,13 +81,19 @@ export class IntensityService {
     }
   }
 
+  /**
+   * The intensity's companies: the caller's access narrowed to the company a
+   * masterkey or an auditor selected (phase3 design D3, owner review P2), as
+   * the emissions numerator (`EmissionsService.summary`) narrows it — so the
+   * denominator never sums companies the numerator leaves out. A company
+   * named outside the selection reads nothing.
+   */
   private scopeIds(user: RequestUser, subsidiaryId?: string): string[] {
+    const viewed = viewedSubsidiaryIds(user);
     if (hasSelectedSubsidiary(subsidiaryId)) {
-      return user.accessibleSubsidiaryIds.includes(subsidiaryId)
-        ? [subsidiaryId]
-        : [];
+      return viewed.includes(subsidiaryId) ? [subsidiaryId] : [];
     }
-    return user.accessibleSubsidiaryIds;
+    return viewed;
   }
 
   // --- Denominator CRUD -----------------------------------------------------

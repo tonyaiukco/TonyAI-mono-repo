@@ -16,6 +16,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import {
+  BULK_FILE_MAX_ROWS,
   BULK_NOT_FUEL,
   BULK_OUT_OF_SCOPE,
   BULK_PERIOD_KINDS,
@@ -24,6 +25,7 @@ import {
   MOBILE_COMBUSTION_BULK_USAGES,
 } from '@tonyai/shared-types';
 import { ID_SHAPE_MESSAGE, UUID_SHAPE, lowercaseUuid } from '../../common/parse-uuid-param.pipe';
+import { BULK_KEY_MAX } from '../plan';
 
 /**
  * The bulk upload's requests (phase3 design D9). The file step is multipart;
@@ -33,8 +35,17 @@ import { ID_SHAPE_MESSAGE, UUID_SHAPE, lowercaseUuid } from '../../common/parse-
 
 /** Excel's grid: 16,384 columns. */
 const MAX_COLUMN = 16_384;
-/** The folded keys a question names; `bulk_mappings.folded_key` holds 512. */
-const KEY_MAX = 512;
+/**
+ * The keys a question names: exactly the bound every key the values step
+ * returns is cut to (`boundedBulkKey`), so each is accepted back;
+ * `bulk_mappings.folded_key` holds as many.
+ */
+const KEY_MAX = BULK_KEY_MAX;
+/**
+ * Answers of one kind: a file holds at most `BULK_FILE_MAX_ROWS` rows, so at
+ * most as many distinct values of a kind can be asked (owner review P2).
+ */
+const ANSWERS_MAX = BULK_FILE_MAX_ROWS;
 
 /**
  * The multipart fields beside the file. Text here (multipart has no types);
@@ -107,11 +118,11 @@ export class BulkUsageAnswerDto {
 }
 
 export class BulkAnswersDto {
-  @IsOptional() @IsArray() @ArrayMaxSize(5_000) @ValidateNested({ each: true }) @Type(() => BulkEntityAnswerDto)
+  @IsOptional() @IsArray() @ArrayMaxSize(ANSWERS_MAX) @ValidateNested({ each: true }) @Type(() => BulkEntityAnswerDto)
   entities?: BulkEntityAnswerDto[];
-  @IsOptional() @IsArray() @ArrayMaxSize(5_000) @ValidateNested({ each: true }) @Type(() => BulkFuelAnswerDto)
+  @IsOptional() @IsArray() @ArrayMaxSize(ANSWERS_MAX) @ValidateNested({ each: true }) @Type(() => BulkFuelAnswerDto)
   fuels?: BulkFuelAnswerDto[];
-  @IsOptional() @IsArray() @ArrayMaxSize(5_000) @ValidateNested({ each: true }) @Type(() => BulkUsageAnswerDto)
+  @IsOptional() @IsArray() @ArrayMaxSize(ANSWERS_MAX) @ValidateNested({ each: true }) @Type(() => BulkUsageAnswerDto)
   usages?: BulkUsageAnswerDto[];
 }
 

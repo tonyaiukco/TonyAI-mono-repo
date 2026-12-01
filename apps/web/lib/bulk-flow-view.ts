@@ -22,6 +22,7 @@ import {
   BULK_OUT_OF_SCOPE,
   BULK_SKIP_ANSWER,
   CATEGORIES,
+  FUEL_BULK_SUBMIT_MAX,
   centralReporterGrantOf,
   can,
   opensBulkUpload,
@@ -38,6 +39,7 @@ import {
   type BulkSendResultDTO,
   type BulkSubmitFuelBatchesResultDTO,
   type BulkUploadDTO,
+  type BulkUploadFileDTO,
   type BulkUploadPackageDTO,
   type BulkUsageValueDTO,
   type BulkValuesDTO,
@@ -228,6 +230,32 @@ export function bulkFlowReducer(state: BulkFlowState, action: BulkFlowAction): B
     case "reset":
       return INITIAL_BULK_FLOW;
   }
+}
+
+// ── The file step ───────────────────────────────────────────────────────────
+
+/** The sheet picker of step 1: one option per tab, a chart sheet listed but not choosable. */
+export interface SheetChoice {
+  /** The tab the draft was read from (the API's first sheet with data), as the Select's value. */
+  selected: string;
+  options: { value: string; name: string; selectable: boolean }[];
+  /** More than one tab: the user may switch, and is shown the picker. */
+  several: boolean;
+}
+
+/**
+ * The sheet picker as the draft answers it (owner review P2: a workbook whose
+ * first sheet is a cover): the picker follows `file.sheet`, so the data sheet
+ * the API chose is selected right after the upload, and every worksheet,
+ * the cover included, can be chosen.
+ */
+export function sheetChoice(file: Pick<BulkUploadFileDTO, "sheets" | "sheet"> | null): SheetChoice | null {
+  if (!file) return null;
+  return {
+    selected: String(file.sheet.index),
+    options: file.sheets.map((s) => ({ value: String(s.index), name: s.name, selectable: s.worksheet })),
+    several: file.sheets.length > 1,
+  };
 }
 
 // ── The columns step ────────────────────────────────────────────────────────
@@ -568,6 +596,17 @@ export async function formUntilSettled(
 
 const OPEN_PACKAGE: readonly FuelBatchStatus[] = ["draft", "rejected"];
 
+/**
+ * Package ids in groups of at most FUEL_BULK_SUBMIT_MAX, in order: the most
+ * `POST /evidence` (`fuelBatchIds`) and `POST /fuel-batches/bulk-submit` take
+ * a call (owner review P2: an upload of 201 packages was refused whole).
+ */
+export function inGroups(ids: readonly string[], size: number = FUEL_BULK_SUBMIT_MAX): string[][] {
+  const groups: string[][] = [];
+  for (let i = 0; i < ids.length; i += size) groups.push(ids.slice(i, i + size));
+  return groups;
+}
+
 function codeOf(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === "string" ? code : "internal_error";
@@ -576,7 +615,8 @@ function codeOf(error: unknown): string {
 /**
  * The packages' last step: the held evidence uploaded to each open package
  * (the files for every package once, to all of them; each package's own to
- * it), then every open package that has evidence submitted. A package with
+ * it), then every open package that has evidence submitted — both calls in
+ * groups of FUEL_BULK_SUBMIT_MAX (`inGroups`), their answers merged. A package with
  * none is not submitted and says so. On a resume (`submitUnheld`) a package
  * may hold evidence attached before, so it is submitted and the server's
  * `evidence_required` read as the same message.
@@ -598,14 +638,15 @@ export async function finishPackages<F extends { name: string }>(
   const open = formation.packages.filter((p) => OPEN_PACKAGE.includes(p.status));
   const attached = new Set<string>();
 
-  if (open.length > 0) {
-    for (const file of held.all) {
+  for (const file of held.all) {
+    // One call carries at most FUEL_BULK_SUBMIT_MAX packages: a larger upload goes in groups.
+    for (const group of inGroups(open.map((p) => p.fuelBatchId))) {
       try {
-        const answer = await deps.uploadToPackages(open.map((p) => p.fuelBatchId), file);
+        const answer = await deps.uploadToPackages(group, file);
         for (const a of answer.attached) attached.add(a.fuelBatchId);
         for (const f of answer.failed) results.get(f.fuelBatchId)?.evidenceFailures.push({ fileName: file.name, code: f.code });
       } catch (error) {
-        for (const p of open) results.get(p.fuelBatchId)!.evidenceFailures.push({ fileName: file.name, code: codeOf(error) });
+        for (const id of group) results.get(id)!.evidenceFailures.push({ fileName: file.name, code: codeOf(error) });
       }
     }
   }
@@ -621,9 +662,9 @@ export async function finishPackages<F extends { name: string }>(
   }
 
   const toSubmit = open.filter((p) => attached.has(p.fuelBatchId) || options.submitUnheld).map((p) => p.fuelBatchId);
-  if (toSubmit.length > 0) {
+  for (const group of inGroups(toSubmit)) {
     try {
-      const answer = await deps.submitPackages(toSubmit);
+      const answer = await deps.submitPackages(group);
       for (const id of answer.submitted) {
         const r = results.get(id);
         if (r) {
@@ -636,7 +677,7 @@ export async function finishPackages<F extends { name: string }>(
         if (r) r.outcome = f.code === "evidence_required" ? { kind: "needs_evidence" } : { kind: "failed", code: f.code };
       }
     } catch (error) {
-      for (const id of toSubmit) results.get(id)!.outcome = { kind: "failed", code: codeOf(error) };
+      for (const id of group) results.get(id)!.outcome = { kind: "failed", code: codeOf(error) };
     }
   }
   // An evidence file that failed on a package nothing else reached: the package waits for evidence.
@@ -734,4 +775,17 @@ export function packageStatusCounts(upload: Pick<BulkRecentUploadDTO, "packages"
   const counts = new Map<FuelBatchStatus, number>();
   for (const p of upload.packages) counts.set(p.status, (counts.get(p.status) ?? 0) + 1);
   return order.filter((s) => counts.has(s)).map((status) => ({ status, count: counts.get(status)! }));
+}
+
+/**
+ * "Son yüklemeler" in the order shown (owner review P2): the API answers the
+ * latest uploads and, beyond them, the caller's own draft and unfinished
+ * ones, so the list has no fixed length. The caller's open work (what it may
+ * continue or resume) comes first, then everything else; each part keeps the
+ * API's order (newest first), and an upload the answer repeats is shown once.
+ */
+export function recentUploadsInOrder<U extends Pick<BulkRecentUploadDTO, "id" | "status" | "mine">>(uploads: readonly U[]): U[] {
+  const once = [...new Map(uploads.map((u) => [u.id, u] as const)).values()];
+  const open = (u: U) => u.mine && (u.status === "draft" || u.status === "unfinished");
+  return [...once.filter(open), ...once.filter((u) => !open(u))];
 }

@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
-import { Loader2, X } from "lucide-react";
+import { Loader2, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -18,11 +18,65 @@ import {
   periodOptions,
   periodValue,
   rowWhen,
+  rowsReadReducer,
+  rowsReadStart,
+  rowsShown,
   type PackageRowFilterState,
+  type RowsReadAction,
+  type RowsReadState,
+  type RowsShown,
 } from "@/lib/fuel-batch-view";
 import { useStableErrorToast } from "@/lib/i18n/hooks";
 import { MOBILE_COMBUSTION_BULK_USAGES, LOCALE_FORMAT_TAGS, type FuelBatchRowDTO, type FuelPackageDTO, type FuelPackageRowsDTO, type FuelUsage, type Locale, type ManualFuel } from "@/lib/types";
 import { useQuantityText, useRowsText } from "./common";
+
+/**
+ * One rows table's reads (`rowsReadReducer`): the latest read's answer alone
+ * is kept; a failed read clears the rows an earlier filter answered, toasts,
+ * and leaves a retry. `read` changes with the filters and the page.
+ */
+function useRowsRead<P>(read: () => Promise<P>): { shown: RowsShown<P>; retry: () => void } {
+  const showError = useStableErrorToast();
+  const [state, dispatch] = useReducer(
+    (now: RowsReadState<P>, action: RowsReadAction<P>) => rowsReadReducer(now, action),
+    undefined,
+    () => rowsReadStart<P>(),
+  );
+  const ticket = useRef(0);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const mine = ++ticket.current;
+    dispatch({ type: "ask", ticket: mine });
+    read()
+      .then((page) => dispatch({ type: "answered", ticket: mine, page }))
+      .catch((error: unknown) => {
+        if (mine === ticket.current) showError(error);
+        dispatch({ type: "failed", ticket: mine });
+      });
+  }, [read, attempt, showError]);
+
+  return { shown: rowsShown(state), retry: () => setAttempt((n) => n + 1) };
+}
+
+/** The table's failure: what happened, and a retry of the same read. */
+function RowsFailed({ onRetry }: { onRetry: () => void }) {
+  const t = useTranslations("fuel");
+  return (
+    <div className="flex items-center gap-3 rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground" data-testid="package-rows-failed">
+      <span>{t("sheet.rowsFailed")}</span>
+      <Button size="sm" variant="outline" className="gap-1" onClick={onRetry}>
+        <RotateCcw className="h-3.5 w-3.5" />
+        {t("sheet.retry")}
+      </Button>
+    </div>
+  );
+}
+
+function RowsLoading() {
+  const t = useTranslations("fuel");
+  return <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("loading")}</div>;
+}
 
 /** A Select's "every value" item: Radix refuses an empty item value. */
 const ALL = "all";
@@ -34,21 +88,18 @@ const PLATE_DEBOUNCE_MS = 300;
  * fuel-batch-review): filtered by fuel, usage, period and plate text, with the
  * count and the total of the rows the filters keep, answered by the API within
  * the reader's scope. Paged; a filter change starts again at the first page,
- * and an answer to an earlier filter is dropped.
+ * an answer to an earlier filter is dropped, and a failed read shows no rows
+ * of another filter (owner review P2).
  */
 export function PackageRows({ batchId, pkg }: { batchId: string; pkg: FuelPackageDTO }) {
   const t = useTranslations("fuel");
   const locale = useLocale() as Locale;
-  const showError = useStableErrorToast();
   const quantity = useQuantityText();
   const rowsText = useRowsText();
   const tag = LOCALE_FORMAT_TAGS[locale];
   const [filters, setFilters] = useState<PackageRowFilterState>(EMPTY_PACKAGE_ROW_FILTERS);
   const [plateText, setPlateText] = useState("");
   const [offset, setOffset] = useState(0);
-  const [page, setPage] = useState<FuelPackageRowsDTO | null>(null);
-  const [loading, setLoading] = useState(true);
-  const asked = useRef(0);
 
   // The plate is typed: ask once the typing pauses.
   useEffect(() => {
@@ -59,21 +110,10 @@ export function PackageRows({ batchId, pkg }: { batchId: string; pkg: FuelPackag
     return () => clearTimeout(timer);
   }, [plateText]);
 
-  useEffect(() => {
-    const mine = ++asked.current;
-    setLoading(true);
-    api
-      .fuelPackageRows(batchId, packageRowQuery(filters, offset))
-      .then((answer) => {
-        if (mine === asked.current) setPage(answer);
-      })
-      .catch((error: unknown) => {
-        if (mine === asked.current) showError(error);
-      })
-      .finally(() => {
-        if (mine === asked.current) setLoading(false);
-      });
-  }, [batchId, filters, offset, showError]);
+  const read = useCallback((): Promise<FuelPackageRowsDTO> => api.fuelPackageRows(batchId, packageRowQuery(filters, offset)), [batchId, filters, offset]);
+  const { shown, retry } = useRowsRead(read);
+  const page = shown.kind === "page" ? shown.page : null;
+  const loading = shown.kind === "page" && shown.stale;
 
   function change(next: Partial<PackageRowFilterState>) {
     setFilters((now) => ({ ...now, ...next }));
@@ -149,13 +189,15 @@ export function PackageRows({ batchId, pkg }: { batchId: string; pkg: FuelPackag
       </div>
 
       {page && (
-        <p className="text-sm font-medium tabular-nums" data-testid="package-rows-total">
+        <p className={`text-sm font-medium tabular-nums${loading ? " opacity-60 transition-opacity" : ""}`} data-testid="package-rows-total">
           {t("sheet.shownTotal", { rows: rowsText(page.total), quantity: quantity(page.quantity, page.unit) })}
         </p>
       )}
 
-      {page === null ? (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("loading")}</div>
+      {shown.kind === "failed" ? (
+        <RowsFailed onRetry={retry} />
+      ) : page === null ? (
+        <RowsLoading />
       ) : page.rows.length === 0 ? (
         <p className="text-sm text-muted-foreground" data-testid="package-rows-empty">{t("sheet.noRows")}</p>
       ) : (
@@ -220,31 +262,18 @@ function Pager({ offset, total, disabled, onMove }: { offset: number; total: num
  */
 export function LegacyBatchRows({ batchId }: { batchId: string }) {
   const t = useTranslations("fuel");
-  const showError = useStableErrorToast();
   const quantity = useQuantityText();
   const rowsText = useRowsText();
   const [offset, setOffset] = useState(0);
-  const [page, setPage] = useState<{ rows: FuelBatchRowDTO[]; total: number } | null>(null);
-  const [loading, setLoading] = useState(true);
-  const asked = useRef(0);
+  const read = useCallback(
+    (): Promise<{ rows: FuelBatchRowDTO[]; total: number }> => api.fuelBatchRows(batchId, { offset, limit: PACKAGE_ROW_PAGE }),
+    [batchId, offset],
+  );
+  const { shown, retry } = useRowsRead(read);
 
-  useEffect(() => {
-    const mine = ++asked.current;
-    setLoading(true);
-    api
-      .fuelBatchRows(batchId, { offset, limit: PACKAGE_ROW_PAGE })
-      .then((answer) => {
-        if (mine === asked.current) setPage(answer);
-      })
-      .catch((error: unknown) => {
-        if (mine === asked.current) showError(error);
-      })
-      .finally(() => {
-        if (mine === asked.current) setLoading(false);
-      });
-  }, [batchId, offset, showError]);
-
-  if (page === null) return <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("loading")}</div>;
+  if (shown.kind === "failed") return <RowsFailed onRetry={retry} />;
+  if (shown.kind === "loading") return <RowsLoading />;
+  const { page, stale: loading } = shown;
   return (
     <section className="space-y-2" data-testid="legacy-batch-rows">
       <h3 className="text-sm font-medium">{t("sheet.rowsTitle")} · {rowsText(page.total)}</h3>

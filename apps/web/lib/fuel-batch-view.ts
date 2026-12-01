@@ -357,3 +357,51 @@ export function evidenceDownloadUrl(signedUrl: string, fileName: string): string
     return signedUrl;
   }
 }
+
+// ── Reading a page of rows ──────────────────────────────────────────────────
+
+/**
+ * One rows table's reads: each read carries a ticket (`ask`), and only the
+ * answer to the latest ticket is kept, so an answer to an earlier filter or
+ * page never overwrites a later one's.
+ */
+export interface RowsReadState<P> {
+  /** The latest read's ticket. */
+  asked: number;
+  /** The page the screen shows, or null when there is none to show. */
+  page: P | null;
+  status: "loading" | "ready" | "failed";
+}
+
+export type RowsReadAction<P> =
+  | { type: "ask"; ticket: number }
+  | { type: "answered"; ticket: number; page: P }
+  | { type: "failed"; ticket: number };
+
+export function rowsReadStart<P>(): RowsReadState<P> {
+  return { asked: 0, page: null, status: "loading" };
+}
+
+export function rowsReadReducer<P>(state: RowsReadState<P>, action: RowsReadAction<P>): RowsReadState<P> {
+  switch (action.type) {
+    case "ask":
+      return { ...state, asked: action.ticket, status: "loading" };
+    case "answered":
+      return action.ticket === state.asked ? { ...state, page: action.page, status: "ready" } : state;
+    case "failed":
+      // A failed read clears what an earlier filter answered: its rows and total are not this filter's.
+      return action.ticket === state.asked ? { ...state, page: null, status: "failed" } : state;
+  }
+}
+
+/** What the table shows: a spinner, the failure with a retry, no row, or the rows (dimmed while the next read runs). */
+export type RowsShown<P> =
+  | { kind: "loading" }
+  | { kind: "failed" }
+  | { kind: "page"; page: P; stale: boolean };
+
+export function rowsShown<P>(state: RowsReadState<P>): RowsShown<P> {
+  if (state.status === "failed") return { kind: "failed" };
+  if (state.page === null) return { kind: "loading" };
+  return { kind: "page", page: state.page, stale: state.status === "loading" };
+}

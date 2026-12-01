@@ -108,6 +108,30 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
     expect(request.user).toMatchObject({ accessibleSubsidiaryIds: [], categoryGrants: {}, membership: null });
   });
 
+  it('a person with company roles and no company row left (the last withdrawn) acts as a standard user with no company, never with the role left on the profile (owner review P1)', async () => {
+    for (const role of ['super_admin', 'standard_user']) {
+      prisma.profile.findUnique.mockResolvedValue(profileOf(role, []));
+      expect(await run()).toMatchObject({ role: 'standard_user', accessibleSubsidiaryIds: [], categoryGrants: {}, membership: null });
+    }
+    // A row of another organisation is no row either.
+    prisma.profile.findUnique.mockResolvedValue(profileOf('super_admin', [{ subsidiaryId: FOREIGN, role: 'super_admin' }]));
+    organisation([]);
+    expect(await run()).toMatchObject({ role: 'standard_user', accessibleSubsidiaryIds: [], membership: null });
+  });
+
+  it('several memberships and none named on a route that allows it: no company power either (owner review P1)', async () => {
+    prisma.profile.findUnique.mockResolvedValue(profileOf('super_admin', [
+      { subsidiaryId: A, role: 'super_admin' },
+      { subsidiaryId: B, role: 'super_admin' },
+    ]));
+    organisation([A, B]);
+    const allowing = { getAllAndOverride: vi.fn((key: string) => key === 'allowUnselectedMembership') } as unknown as Reflector;
+    const lenient = new SupabaseAuthGuard(allowing, prisma as unknown as PrismaService);
+    const { context, request } = makeContext();
+    await lenient.canActivate(context);
+    expect(request.user).toMatchObject({ role: 'standard_user', accessibleSubsidiaryIds: [], membership: null });
+  });
+
   it('a company role and a grant are two memberships: the grant acts as a standard user in its companies and categories, whatever role it names', async () => {
     prisma.profile.findUnique.mockResolvedValue(profileOf('super_admin', [
       { subsidiaryId: A, role: 'super_admin' },

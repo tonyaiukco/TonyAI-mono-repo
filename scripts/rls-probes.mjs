@@ -1894,8 +1894,11 @@ async function main() {
     await seedForeignSubsidiary();
     await seedImportBatches(subjectOf(token));
     ACCESSIBLE_QUERY.profiles = `select=id&id=eq.${subjectOf(token)}`;
+    // An upload naming no company (a bulk upload: its rows name them; phase3
+    // D9) is not read by its uploader through RLS (`cardinality > 0`), so the
+    // expected set leaves it out, as the policy does.
     ACCESSIBLE_QUERY.import_batches =
-      `select=id&uploaded_by=eq.${subjectOf(token)}&subsidiary_ids=cd.{${ENERGY},${LOGISTICS}}`;
+      `select=id&uploaded_by=eq.${subjectOf(token)}&subsidiary_ids=cd.{${ENERGY},${LOGISTICS}}&subsidiary_ids=neq.{}`;
     for (const table of TENANT_TABLES) {
       console.log(`▸ ${table}`);
       const anon = await count(table, { query: COUNT_SELECT[table] });

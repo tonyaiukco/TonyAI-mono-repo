@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   BULK_NOT_FUEL,
   BULK_OUT_OF_SCOPE,
@@ -121,6 +122,8 @@ export interface PlannedRow {
   fields: RowFields;
   /** A row to send's repeat key (unkeyed; the send keys it with the organisation's key). */
   repeatKey: string | null;
+  /** The keys of the row's asked values (`boundedBulkKey`), as the values step names them; null where none. */
+  valueKeys: { entity: string | null; fuel: string | null; usage: string | null };
 }
 
 export interface EntityValue {
@@ -155,8 +158,32 @@ export interface Plan {
   };
 }
 
-/** The longest text kept from a cell in `fields`. */
+/** The longest text kept from a cell in `fields` (display and storage only; never a key). */
 const TEXT_MAX = 256;
+
+/**
+ * The longest key a value carries (owner review P2), in code points: what the
+ * choices' DTO accepts back (`MaxLength`, which counts code points) and what
+ * `bulk_mappings.folded_key` (`varchar(512)`) holds. Every key the values step
+ * returns, an answer is read by, a saved choice is stored and looked up under
+ * is `boundedBulkKey` of the folded value, so all of them agree.
+ */
+export const BULK_KEY_MAX = 512;
+/** Hex digits of the whole value's sha256 that end a bounded key: 96 bits. */
+const KEY_HASH_HEX = 24;
+
+/**
+ * A folded value as a key of at most `BULK_KEY_MAX` code points: itself when
+ * it fits; else its first code points, `~` and the first `KEY_HASH_HEX` hex
+ * digits of the sha256 of the WHOLE value — so two long values that share
+ * their first 487 code points are still two keys (never collapsed by the cut).
+ */
+export function boundedBulkKey(key: string): string {
+  const points = [...key];
+  if (points.length <= BULK_KEY_MAX) return key;
+  const digest = createHash('sha256').update(key, 'utf8').digest('hex').slice(0, KEY_HASH_HEX);
+  return `${points.slice(0, BULK_KEY_MAX - 1 - KEY_HASH_HEX).join('')}~${digest}`;
+}
 const INVOICE_MAX = bulkField(MOBILE_COMBUSTION_BULK_DEFINITION, 'invoiceNo')!.maxLength!;
 const QUANTITY_FIELD = bulkField(MOBILE_COMBUSTION_BULK_DEFINITION, 'quantity')!;
 
@@ -235,40 +262,48 @@ export function planRows(input: PlanInput): Plan {
   };
 
   // ── The distinct values, on the rows that are not totals ─────────────────
+  // Each value is matched by its whole folded text and keyed by its bounded
+  // form (`boundedBulkKey`): the key the values step returns, an answer is
+  // read by and a saved choice is stored under.
   const entityKeyOf: (string | null)[] = [];
   const productKeyOf: (string | null)[] = [];
   const plateOf: (string | null)[] = [];
+  const usageKeyOf: (string | null)[] = [];
   rows.forEach((_, i) => {
     const c = cells[i]!;
     const name = hasColumn(columns, 'entity') ? text(c.entity) : '';
     const folded = name ? foldCompanyName(name) : '';
-    entityKeyOf.push(folded || null);
+    const entityKey = folded ? boundedBulkKey(folded) : '';
+    entityKeyOf.push(entityKey || null);
     const product = hasColumn(columns, 'fuel') ? text(c.fuel) : '';
-    const productKey = product ? bulkProductKey(product) : '';
+    const productFolded = product ? bulkProductKey(product) : '';
+    const productKey = productFolded ? boundedBulkKey(productFolded) : '';
     productKeyOf.push(productKey || null);
     const rawPlate = hasColumn(columns, 'plate') ? text(c.plate) : (fileValues.plate ?? '');
     const plate = rawPlate ? normaliseBulkPlate(rawPlate) : '';
     plateOf.push(plate || null);
+    const usageKey = plate ? boundedBulkKey(plate) : '';
+    usageKeyOf.push(usageKey || null);
     if (totals.has(i)) return;
-    if (folded) {
-      const v = plan.entityValues.get(folded);
+    if (entityKey) {
+      const v = plan.entityValues.get(entityKey);
       if (v) v.rows += 1;
       else
-        plan.entityValues.set(folded, {
+        plan.entityValues.set(entityKey, {
           name: kept(name),
           rows: 1,
-          decision: decideEntityName(folded, input.index, input.authorised, saved.entities.get(folded), input.register),
+          decision: decideEntityName(folded, input.index, input.authorised, saved.entities.get(entityKey), input.register),
         });
     }
     if (productKey) {
       const v = plan.fuelValues.get(productKey);
       if (v) v.rows += 1;
-      else plan.fuelValues.set(productKey, { name: kept(product), rows: 1, ...fuelMark(productKey, saved) });
+      else plan.fuelValues.set(productKey, { name: kept(product), rows: 1, ...fuelMark(productFolded, saved) });
     }
-    if (plate) {
-      const v = plan.usageValues.get(plate);
+    if (usageKey) {
+      const v = plan.usageValues.get(usageKey);
       if (v) v.rows += 1;
-      else plan.usageValues.set(plate, { rows: 1, ...usageMark(plate, saved) });
+      else plan.usageValues.set(usageKey, { rows: 1, ...usageMark(plate, saved) });
     }
   });
 
@@ -291,6 +326,7 @@ export function planRows(input: PlanInput): Plan {
       quantity: q.ok && bulkNumberIssue(QUANTITY_FIELD, Number(q.decimal)) === null ? quantity : null,
       fields: {},
       repeatKey: null,
+      valueKeys: { entity: entityKeyOf[i] ?? null, fuel: productKeyOf[i] ?? null, usage: usageKeyOf[i] ?? null },
     };
     plan.rows.push(out);
     const skip = (reason: BulkSkipReason, field: string | null = null) => {
@@ -361,7 +397,11 @@ export function planRows(input: PlanInput): Plan {
     } else if (fileValues.period) out.period = fileValues.period;
     else return skip('missing_field', 'period');
 
-    if (hasColumn(columns, 'recordNo') && text(c.recordNo)) out.fields.recordNo = kept(text(c.recordNo));
+    // The record number is stored cut to `TEXT_MAX`, but a row is keyed by
+    // its whole text (owner review P2): two record numbers that differ only
+    // past the cut are two rows, never one row and a repeat.
+    const recordNo = hasColumn(columns, 'recordNo') ? text(c.recordNo) : '';
+    if (recordNo) out.fields.recordNo = kept(recordNo);
     if (hasColumn(columns, 'invoiceNo') && text(c.invoiceNo)) {
       const invoice = text(c.invoiceNo);
       if ([...invoice].length > INVOICE_MAX) return skip('not_valid_for_category', 'invoiceNo');
@@ -389,12 +429,13 @@ export function planRows(input: PlanInput): Plan {
 
     // The usage: an answer given now (a road plate's is changed in the
     // preview), else the road plate, else the saved answer, else asked.
-    const usageValue = plan.usageValues.get(plate);
+    const usageKey = usageKeyOf[i]!;
+    const usageValue = plan.usageValues.get(usageKey);
     let usage: FuelUsage | null = null;
-    const given = answers.usages.get(plate);
+    const given = answers.usages.get(usageKey);
     if (given !== undefined && usageValue?.mark !== 'saved') {
       usage = given;
-      if (usageValue?.mark === 'unknown') plan.applied.usages.set(plate, given);
+      if (usageValue?.mark === 'unknown') plan.applied.usages.set(usageKey, given);
     } else if (usageValue && usageValue.usage !== null) usage = usageValue.usage;
     else if (isRoadPlate(plate)) usage = 'on_road';
     if (usage === null) wait();
@@ -410,12 +451,12 @@ export function planRows(input: PlanInput): Plan {
     // deliveries on one day are two deliveries. Its key carries its occurrence
     // in the file instead, so each stays distinct.
     let occurrence = 1;
-    if (!out.fields.recordNo && !timed) {
+    if (!recordNo && !timed) {
       const base = repeatKey(out, at);
       occurrence = (occurrences.get(base) ?? 0) + 1;
       occurrences.set(base, occurrence);
     }
-    const key = repeatKey(out, at, occurrence);
+    const key = repeatKey(out, at, occurrence, recordNo || undefined);
     if (seen.has(key)) return skip('repeat');
     seen.add(key);
     out.repeatKey = key;
@@ -449,8 +490,10 @@ export function repeatKey(
   row: Pick<PlannedRow, 'fields' | 'subsidiaryId' | 'locationId' | 'quantity' | 'period'>,
   at: string | null,
   occurrence = 1,
+  /** The record number's whole text, when the stored one (`fields.recordNo`) was cut. */
+  recordNo: string | undefined = row.fields.recordNo,
 ): string {
-  if (row.fields.recordNo) return JSON.stringify(['record', row.fields.recordNo]);
+  if (recordNo) return JSON.stringify(['record', recordNo]);
   const key: (string | number | null)[] = [
     'row',
     row.subsidiaryId,
@@ -463,12 +506,13 @@ export function repeatKey(
   return JSON.stringify(key);
 }
 
+/** A product name's mark: recognised from its whole folded text, a saved answer looked up by its bounded key. */
 function fuelMark(productKey: string, saved: SavedChoices): Pick<FuelValue, 'mark' | 'answer'> {
-  const savedAnswer = saved.fuels.get(productKey);
+  const savedAnswer = saved.fuels.get(boundedBulkKey(productKey));
   if (savedAnswer === BULK_SKIP_ANSWER) return { mark: 'saved', answer: BULK_SKIP_ANSWER };
   const recognition = recogniseBulkFuel(productKey, {
     saved: (key) => {
-      const a = saved.fuels.get(key);
+      const a = saved.fuels.get(boundedBulkKey(key));
       return a === BULK_SKIP_ANSWER ? null : a;
     },
     fuels: MOBILE_COMBUSTION_BULK_FUELS,
@@ -480,7 +524,7 @@ function fuelMark(productKey: string, saved: SavedChoices): Pick<FuelValue, 'mar
 
 function usageMark(plate: string, saved: SavedChoices): Pick<UsageValue, 'mark' | 'usage' | 'roadPlate'> {
   if (isRoadPlate(plate)) return { mark: 'recognised', usage: 'on_road', roadPlate: true };
-  const answer = saved.usages.get(plate);
+  const answer = saved.usages.get(boundedBulkKey(plate));
   if (answer !== undefined && MOBILE_COMBUSTION_BULK_USAGES.includes(answer)) return { mark: 'saved', usage: answer, roadPlate: false };
   return { mark: 'unknown', usage: null, roadPlate: false };
 }
@@ -548,12 +592,14 @@ export function summarise(plan: Plan, answers: Answers): PlanSummary {
   const entityKeys = new Set<string>();
   const fuelKeys = new Set<string>();
   const usageKeys = new Set<string>();
+  // By the row's own keys: refolding the stored (cut) name would miss a long one.
   for (const row of waiting) {
-    const folded = row.fields.entityName ? foldCompanyName(row.fields.entityName) : null;
-    if (folded && plan.entityValues.get(folded)?.decision.mark === 'unknown' && !answers.entities.has(folded)) entityKeys.add(folded);
-    const product = row.fields.product ? bulkProductKey(row.fields.product) : null;
-    if (product && plan.fuelValues.get(product)?.mark === 'unknown' && !answers.fuels.has(product)) fuelKeys.add(product);
-    if (row.fields.plate && row.fields.usage === undefined) usageKeys.add(row.fields.plate);
+    const { entity, fuel, usage } = row.valueKeys;
+    if (entity && row.fields.entityName !== undefined && plan.entityValues.get(entity)?.decision.mark === 'unknown' && !answers.entities.has(entity)) {
+      entityKeys.add(entity);
+    }
+    if (fuel && row.fields.product !== undefined && plan.fuelValues.get(fuel)?.mark === 'unknown' && !answers.fuels.has(fuel)) fuelKeys.add(fuel);
+    if (usage && row.fields.plate && row.fields.usage === undefined) usageKeys.add(usage);
   }
   return {
     rowsRead: plan.rows.length,

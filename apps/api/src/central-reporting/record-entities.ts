@@ -117,6 +117,51 @@ export async function lockSingleEntryYears(db: Db, years: readonly SingleEntryYe
   }
 }
 
+/** A (company, category) a central reporter's grant may close for the company's standard users (design D7). */
+export interface ReportedCategory {
+  subsidiaryId: string;
+  category: string;
+}
+
+/**
+ * The (company, category) lock between a standard user's record write and a
+ * central reporter grant that closes the category for the company (owner
+ * review of phase3, P1). The closed mask is read from grant rows, and a grant
+ * given for the first time has no row a record write could lock, so both
+ * writes meet on this advisory lock instead: SHARED by a record write before
+ * it reads the mask (`lockAuthorAccess`), EXCLUSIVE by a grant write for each
+ * (company, category) it adds, before it writes a row. A record write that
+ * took it first commits in the category, and the grant waits for it; one that
+ * comes after the grant reads the committed grant and is refused
+ * `category_entered_by_central_reporter`.
+ *
+ * Order: a grant write takes these after its organisation's administrative
+ * lock and its target's profile, before any access row, once each and in one
+ * fixed order; a record write after the author's profile, companies and rows,
+ * and while holding them it waits only on a grant write, which holds no lock
+ * on any of them.
+ */
+async function lockReportedCategories(db: Db, keys: readonly ReportedCategory[], mode: 'shared' | 'exclusive'): Promise<void> {
+  const distinct = new Map<string, ReportedCategory>();
+  for (const k of keys) distinct.set(`${k.subsidiaryId}|${k.category}`, k);
+  for (const [, k] of [...distinct.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (mode === 'shared') {
+      await db.$executeRaw`SELECT pg_catalog.pg_advisory_xact_lock_shared(
+        pg_catalog.hashtext('tonyai.reported_category'),
+        pg_catalog.hashtext(pg_catalog.concat_ws('|', ${k.subsidiaryId}::uuid, ${k.category}::text)))`;
+    } else {
+      await db.$executeRaw`SELECT pg_catalog.pg_advisory_xact_lock(
+        pg_catalog.hashtext('tonyai.reported_category'),
+        pg_catalog.hashtext(pg_catalog.concat_ws('|', ${k.subsidiaryId}::uuid, ${k.category}::text)))`;
+    }
+  }
+}
+
+/** A grant write's side of {@link lockReportedCategories}: every (company, category) it adds. */
+export function lockReportedCategoriesForGrant(db: Db, added: readonly ReportedCategory[]): Promise<void> {
+  return lockReportedCategories(db, added, 'exclusive');
+}
+
 /**
  * Single entry, what is entered (§4.2, §5.3; design D5): refuses a record of
  * `party` when a record of the other party, not voided, exists for the same
@@ -174,8 +219,9 @@ export async function assertSingleEntryPeriod(
  *   answers as unknown; a role changed, the role's refusal; a category no
  *   longer granted, `category_not_granted`; a standard user's category now
  *   entered by a central reporter, `category_entered_by_central_reporter`
- *   (the grant rows naming it are locked too, so a grant given meanwhile waits
- *   or is seen). A masterkey's scope is its organisation, which the profile
+ *   (judged under the (company, category) lock a grant adding it takes, so a
+ *   grant given meanwhile — a first one included — waits or is seen; the
+ *   grant rows naming it are locked too). A masterkey's scope is its organisation, which the profile
  *   read already judged.
  *
  * Order — the profile, then companies `FOR KEY SHARE`, then the rows: every
@@ -233,6 +279,9 @@ export async function lockAuthorAccess(
   if (kind === 'assigned' && !can(row.role, 'scope.categories')) return;
   if (!(row.categories as readonly string[]).includes(category)) throw new CategoryNotGrantedError(category);
   if (kind === 'assigned') {
+    // Before the mask is read: a grant closing the category either committed
+    // (and is read below) or waits for this write (`lockReportedCategories`).
+    await lockReportedCategories(tx, [{ subsidiaryId, category }], 'shared');
     const reported = await tx.$queryRaw<{ found: number }[]>`
       SELECT 1 AS found
         FROM user_subsidiary_access g

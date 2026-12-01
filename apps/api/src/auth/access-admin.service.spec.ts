@@ -1467,6 +1467,57 @@ describe('inviteMember — refusals audited and bounded (pre-g5-security-hardeni
   });
 });
 
+describe("a masterkey's company view bounds what its access save withdraws (owner review of phase3, P2)", () => {
+  const people = (): Seed[] => [{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', grants: { [A]: ['Electricity'], [B]: ['Water'] } }];
+  const row = (subsidiaryId: string, categories: string[]): UserAccessGrantDTO => ({ subsidiaryId, categories: categories as Category[] });
+
+  it("with B selected it is shown B's row alone: saving B keeps A's row, untouched and unaudited", async () => {
+    const w = world(people());
+    await w.service.replaceSubsidiaryAccess(w.as(MK, { viewSubsidiaryId: B }), T, [row(B, ['Water', 'Fuel'])]);
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Electricity', [`${B}/assigned`]: 'standard_user:Fuel,Water' });
+    expect(w.audits().map((r) => [r.action, (r.diff as { subsidiaryId: string }).subsidiaryId])).toEqual([['update', B]]);
+  });
+
+  it('with B selected, an empty save withdraws B alone; a company the body names is added or changed', async () => {
+    const w = world(people());
+    await w.service.replaceSubsidiaryAccess(w.as(MK, { viewSubsidiaryId: B }), T, []);
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Electricity' });
+    await w.service.replaceSubsidiaryAccess(w.as(MK, { viewSubsidiaryId: B }), T, [row(A, ['Fuel']), row(C, ['Water'])]);
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Fuel', [`${C}/assigned`]: 'standard_user:Water' });
+  });
+
+  it('with no company selected the save is the whole selection, as before', async () => {
+    const w = world(people());
+    await w.service.replaceSubsidiaryAccess(w.as(MK, { viewSubsidiaryId: null }), T, [row(B, ['Water'])]);
+    expect(w.rowsOf(T)).toEqual({ [`${B}/assigned`]: 'standard_user:Water' });
+  });
+});
+
+describe('a company role with no company row holds no power (owner review of phase3, P1)', () => {
+  const NONE = 'sa-no-company'; // a super_admin whose last company role was withdrawn
+  const people = (): Seed[] => [{ id: MK, role: 'masterkey' }, { id: NONE, role: 'super_admin' }, { id: T, role: 'standard_user', grants: { [A]: ['Electricity'] } }];
+  const invite = { email: 'new@tonyai.test', fullName: 'New', role: UserRole.standard_user, language: 'en' as const, access: [] as UserAccessGrantDTO[] };
+
+  it.each([
+    ['no membership (as the guard admitted it before the fix)', { membership: null }],
+    ['the company membership it held (withdrawn since)', { membership: { kind: 'company' as const, subsidiaryId: A } }],
+  ])('under %s: a standard-user invitation with no company is refused, nothing written', async (_label, over) => {
+    const w = world(people());
+    const before = snapshot(w);
+    await expect(w.service.inviteMember(w.as(NONE, over), invite)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(w.state()).toEqual(before);
+  });
+
+  it('under no membership: an access write and a disable are refused too', async () => {
+    const w = world(people());
+    const before = snapshot(w);
+    const actor = w.as(NONE, { membership: null });
+    await expect(w.service.replaceSubsidiaryAccess(actor, T, [])).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.service.disableMember(actor, T)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(w.state()).toEqual(before);
+  });
+});
+
 describe("a child company's creator (inc26-group-tree, design D5)", () => {
   /** What `SubsidiariesService.create` does around its insert, in one transaction. */
   async function createChild(w: ReturnType<typeof world>, actor: RequestUser, parentId: string, childId: string) {
@@ -1611,6 +1662,27 @@ describe('central reporting — the masterkey gives, changes and withdraws the g
       diff: { subsidiaryId, kind: 'central_reporter', role: 'standard_user', categories: ['Mobile Combustion', 'Natural Gas'] },
     })));
     expect(JSON.stringify(w.audits())).not.toMatch(/@tonyai\.test/);
+  });
+
+  it('locks each (company, category) it adds, exclusive, in one order, before any row is written; a withdrawal or an unchanged category locks nothing (owner review P1)', async () => {
+    const w = base();
+    const rawCalls = () => w.tx.$executeRaw.mock.calls as unknown as [string[], ...unknown[]][];
+    const isReported = (strings: string[]) => strings.join('?').includes("'tonyai.reported_category'");
+    const reportedLocks = () => rawCalls()
+      .filter(([strings]) => isReported(strings))
+      .map(([strings, ...values]) => [strings.join('?').includes('lock_shared') ? 'shared' : 'exclusive', ...values]);
+    const firstWrite = () => Math.min(...['createMany', 'update', 'deleteMany'].flatMap((op) =>
+      (w.tx.userSubsidiaryAccess as unknown as Record<string, { mock: { invocationCallOrder: number[] } }>)[op]?.mock.invocationCallOrder ?? []));
+    await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [B, A], categories: ['Natural Gas', 'Mobile Combustion'] as Category[] });
+    expect(reportedLocks()).toEqual([
+      ['exclusive', A, 'Mobile Combustion'], ['exclusive', A, 'Natural Gas'], ['exclusive', B, 'Mobile Combustion'], ['exclusive', B, 'Natural Gas'],
+    ]);
+    const lockOrder = w.tx.$executeRaw.mock.invocationCallOrder.filter((_, i) => isReported(rawCalls()[i]![0]));
+    expect(Math.max(...lockOrder)).toBeLessThan(firstWrite());
+    w.tx.$executeRaw.mockClear();
+    // Natural Gas withdrawn, Electricity added, Mobile Combustion kept; B withdrawn.
+    await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [A], categories: ['Electricity', 'Mobile Combustion'] as Category[] });
+    expect(reportedLocks()).toEqual([['exclusive', A, 'Electricity']]);
   });
 
   it('narrows (a company withdrawn, audited with what it held), re-categorises, and withdraws the whole grant with no company', async () => {

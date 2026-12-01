@@ -10,6 +10,7 @@ import {
 } from '@tonyai/shared-types';
 import type { RequestUser } from '../auth/auth.types';
 import { AuditService } from '../audit/audit.service';
+import { RecordChangedError } from '../activity-records/errors';
 import { CategoryNotGrantedError, grantedCategories } from '../activity-records/record-scope';
 import { PrismaService } from '../prisma/prisma.service';
 import { FUEL_ANSWERS, type UpdateBulkMappingDto } from './dto/bulk-upload.dto';
@@ -78,16 +79,22 @@ export class BulkMappingsService {
    */
   async update(user: RequestUser, id: string, dto: UpdateBulkMappingDto): Promise<BulkMappingDTO> {
     const scope = manageScope(user);
-    const mapping = await this.find(user, scope, id);
+    const seen = await this.find(this.prisma, user, scope, id);
     const register = await loadRegister(this.prisma, user.organisationId!);
-    this.assertMayTouch(scope, mapping);
-    const data = this.correction(scope, mapping, dto, register);
+    // Early answers on the read outside the transaction (no lock for a refusal).
+    this.assertMayTouch(scope, seen);
+    this.correction(scope, seen, dto, register);
     const updated = await this.prisma.$transaction(async (tx) => {
-      const changed = await tx.bulkMapping.updateMany({
+      // Judged again on the row as it stands, locked until the write commits
+      // (owner review of phase3, P2): another manager's correction since the
+      // read either committed first — and is judged here — or waits.
+      const mapping = await this.lockCurrent(tx, user, scope, seen);
+      this.assertMayTouch(scope, mapping);
+      const data = this.correction(scope, mapping, dto, register);
+      await tx.bulkMapping.updateMany({
         where: { id: mapping.id, organisationId: mapping.organisationId },
         data: { ...data, updatedBy: user.id, updatedAt: new Date() },
       });
-      if (changed.count === 0) throw new BulkMappingNotFoundError();
       const after = await tx.bulkMapping.findUniqueOrThrow({ where: { id: mapping.id } });
       await this.audit.record(
         user,
@@ -102,19 +109,35 @@ export class BulkMappingsService {
   /** Deletes one saved choice: the next upload asks again. One audit row. */
   async remove(user: RequestUser, id: string): Promise<{ id: string }> {
     const scope = manageScope(user);
-    const mapping = await this.find(user, scope, id);
-    this.assertMayTouch(scope, mapping);
+    const seen = await this.find(this.prisma, user, scope, id);
+    this.assertMayTouch(scope, seen);
     await this.prisma.$transaction(async (tx) => {
-      const deleted = await tx.bulkMapping.deleteMany({ where: { id: mapping.id, organisationId: mapping.organisationId } });
-      if (deleted.count === 0) throw new BulkMappingNotFoundError();
+      // As for a correction: judged and audited on the locked row.
+      const mapping = await this.lockCurrent(tx, user, scope, seen);
+      this.assertMayTouch(scope, mapping);
+      await tx.bulkMapping.deleteMany({ where: { id: mapping.id, organisationId: mapping.organisationId } });
       await this.audit.record(user, { action: 'delete', entity: 'bulk_mapping', entityId: mapping.id, diff: { before: auditView(mapping) } }, tx);
     });
-    return { id: mapping.id };
+    return { id: seen.id };
+  }
+
+  /**
+   * The saved choice locked `FOR UPDATE` and read again: gone (or out of the
+   * caller's organisation or categories) answers as unknown; changed since
+   * the caller's read — another manager's correction — answers
+   * `record_changed` (409): the answer the request was judged on is not the
+   * one it would change.
+   */
+  private async lockCurrent(tx: Prisma.TransactionClient, user: RequestUser, scope: ManageScope, seen: BulkMapping): Promise<BulkMapping> {
+    await tx.$queryRaw`SELECT 1 FROM bulk_mappings WHERE id = ${seen.id}::uuid FOR UPDATE`;
+    const current = await this.find(tx, user, scope, seen.id);
+    if (!sameAnswer(seen, current)) throw new RecordChangedError();
+    return current;
   }
 
   /** A choice of the caller's organisation and of a category it manages; any other answers as unknown. */
-  private async find(user: RequestUser, scope: ManageScope, id: string): Promise<BulkMapping> {
-    const mapping = await this.prisma.bulkMapping.findFirst({
+  private async find(db: Pick<Prisma.TransactionClient, 'bulkMapping'>, user: RequestUser, scope: ManageScope, id: string): Promise<BulkMapping> {
+    const mapping = await db.bulkMapping.findFirst({
       where: { id, organisationId: user.organisationId ?? '00000000-0000-0000-0000-000000000000', category: { in: scope.categories } },
     });
     if (!mapping) throw new BulkMappingNotFoundError();
@@ -162,6 +185,16 @@ export class BulkMappingsService {
         throw bulkErrors.mappingTargetInvalid();
     }
   }
+}
+
+/** Whether a saved choice still holds the answer it held when it was read. */
+function sameAnswer(a: BulkMapping, b: BulkMapping): boolean {
+  return (
+    a.subsidiaryId === b.subsidiaryId &&
+    a.locationId === b.locationId &&
+    JSON.stringify(a.value ?? null) === JSON.stringify(b.value ?? null) &&
+    (a.updatedAt?.getTime() ?? null) === (b.updatedAt?.getTime() ?? null)
+  );
 }
 
 /** What an audit row keeps of a choice: never a unit number (D11), never a cell. */

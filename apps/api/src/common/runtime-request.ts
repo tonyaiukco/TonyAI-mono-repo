@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import type { CanActivate, ExecutionContext, CallHandler, NestInterceptor } from '@nestjs/common';
 import { defer, finalize } from 'rxjs';
 import type { SupabaseAuthGuard } from '../auth/auth.guard';
-import { BULK_READ_CONCURRENCY, BULK_READ_USER_CONCURRENCY, CapacityError, isBulkFileRead, isReportPreview, routeGroup, RuntimeLimits } from './runtime-limits';
+import { BULK_READ_USER_CONCURRENCY, CapacityError, isBulkFileRead, isReportPreview, routeGroup, RuntimeLimits } from './runtime-limits';
 
 export type LimitedRequest = Request & { runtimeMultipart?: boolean; runtimeAdmitWork?: () => void; runtimeLease?: {
   executing: boolean; releases: Array<() => void>; release: () => void;
@@ -45,9 +45,10 @@ export class RuntimeAuthGuard implements CanActivate {
           lease?.releases.push(this.limits.acquire(`report-preview:${user.id}`, 1));
         }
         // A bulk upload step that re-reads and re-parses the stored file
-        // (architect review P1): one per user, a few per replica.
+        // (architect review P1; task 11.1): the file step's import permit —
+        // one parse per replica — and one per user.
         if (isBulkFileRead(req.method, req.path)) {
-          lease?.releases.push(this.limits.acquire('bulk-reads', BULK_READ_CONCURRENCY));
+          lease?.releases.push(this.limits.acquire('imports', c.IMPORT_CONCURRENCY));
           lease?.releases.push(this.limits.acquire(`bulk-read:${user.id}`, BULK_READ_USER_CONCURRENCY));
         }
         // A read-only POST (`routeGroup`'s READ) takes no mutation permit.

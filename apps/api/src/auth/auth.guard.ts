@@ -176,6 +176,9 @@ const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  *    whatever role the grant names. With one membership the selection may be
  *    left out; with several it must be named (`company_selection_required`)
  *    unless the route allows none, which then reads no company at all.
+ *    With no membership — none held, or none named on such a route — the
+ *    person acts as a standard user with no company: the role left on the
+ *    profile gives no power.
  *  - A selection that names nothing the person holds — another organisation's
  *    company included — is answered as an unknown company.
  *
@@ -197,11 +200,17 @@ export async function readAccess(
     viewSubsidiaryId: null,
     closedCategories: {},
   });
+  // No membership acted under: a company role holds power only through a live
+  // row of the selected company, so a person with company roles and none
+  // selected (none held — the last one withdrawn — or several and none named)
+  // acts as the least company role, with no company: never with the role
+  // left on the profile (owner review of phase3, P1).
+  const unselected = (): ResolvedAccess => none(can(profile.role, 'scope.granted') ? 'standard_user' : profile.role);
   const named = selection?.trim() ? selection.trim().toLowerCase() : null;
   // No organisation → default-deny, for every role. Otherwise a null
   // `organisationId` would make the organisation-wide query below an
   // unfiltered `findMany` and expose EVERY subsidiary across all tenants.
-  if (!profile.organisationId) return none(profile.role);
+  if (!profile.organisationId) return unselected();
 
   if (can(profile.role, 'scope.organisation')) {
     const subs = await prisma.subsidiary.findMany({
@@ -238,9 +247,9 @@ export async function readAccess(
 
   let key = named;
   if (key === null) {
-    if (keys.length === 0) return none(profile.role);
+    if (keys.length === 0) return unselected();
     if (keys.length > 1) {
-      if (options.allowUnselected) return none(profile.role);
+      if (options.allowUnselected) return unselected();
       throw new CompanySelectionRequiredError();
     }
     key = keys[0]!;

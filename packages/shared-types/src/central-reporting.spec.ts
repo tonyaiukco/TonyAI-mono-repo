@@ -10,8 +10,6 @@ import {
 const T = 'company-t';
 const A = 'company-a';
 const B = 'company-b';
-const C = 'company-c';
-const U = 'company-u';
 
 const assigned = (subsidiaryId: string, categories: UserAccessRowDTO['categories'] = ['Electricity']): UserAccessRowDTO =>
   ({ subsidiaryId, categories, kind: 'assigned' });
