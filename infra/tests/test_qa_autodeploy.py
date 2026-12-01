@@ -277,6 +277,57 @@ class ArmTests(unittest.TestCase):
         with patch.object(qa.subprocess, 'run', side_effect=subprocess.TimeoutExpired('az', 1)), self.assertRaises(SafeFailure):
             qa.run_az(['az', 'rest'])
 
+    # QA deploy runs 46491743603 (ci114) and 46731023348 (ci119): one transient
+    # failed ARM read aborted the rollout and rolled it back. A read is retried
+    # on a failed `az` exit; a write (its outcome unknown) and a timeout never.
+    def flaky_arm(self, failures, error=None):
+        calls, sleeps = [], []
+        def call(argv):
+            calls.append(argv)
+            if len(calls) <= failures:
+                raise (error or qa.AzureCallFailed('Azure call failed; raw output withheld.'))
+            return json.dumps({'value': []}) if argv[argv.index('--output') + 1] == 'json' else ''
+        return qa.Arm(FOUNDATION, call, sleep=sleeps.append), calls, sleeps
+
+    def test_a_transient_failed_read_is_retried(self):
+        arm, calls, sleeps = self.flaky_arm(2)
+        try:
+            rows = arm('containerapp', 'revision', 'list', '--all', *self.scope())
+        except SafeFailure:
+            rows = None
+        self.assertEqual(rows, [])
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(sleeps, [2, 4])
+
+    def test_a_read_failing_every_attempt_still_refuses(self):
+        arm, calls, _ = self.flaky_arm(10)
+        with self.assertRaises(SafeFailure):
+            arm('containerapp', 'replica', 'list', *self.scope(), '--revision', 'x')
+        self.assertEqual(len(calls), qa.ARM_READ_ATTEMPTS)
+
+    def test_a_write_is_never_retried(self):
+        arm, calls, _ = self.flaky_arm(1)
+        with self.assertRaises(SafeFailure):
+            arm('containerapp', 'revision', 'deactivate', *self.scope(), '--revision', 'x')
+        self.assertEqual(len(calls), 1)
+
+    def test_a_timed_out_read_is_not_retried(self):
+        arm, calls, _ = self.flaky_arm(1, SafeFailure('Azure call timed out; outcome unknown.'))
+        with self.assertRaises(SafeFailure):
+            arm('containerapp', 'revision', 'list', '--all', *self.scope())
+        self.assertEqual(len(calls), 1)
+
+    def test_only_a_failed_az_exit_is_the_retryable_kind(self):
+        import subprocess
+        failed = subprocess.CompletedProcess(['az'], 1, '', 'boom')
+        with patch.object(qa.subprocess, 'run', return_value=failed), self.assertRaises(qa.AzureCallFailed):
+            qa.run_az(['az', 'rest'])
+        with patch.object(qa.subprocess, 'run', side_effect=subprocess.TimeoutExpired('az', 1)):
+            try:
+                qa.run_az(['az', 'rest'])
+            except SafeFailure as error:
+                self.assertNotIsInstance(error, qa.AzureCallFailed)
+
     def test_refuses_other_apps_groups_paged_lists_and_unknown_calls(self):
         arm, _ = self.arm({'https://management.azure.com' + APPS + '/' + STEM + '-api/revisions': {'value': [], 'nextLink': 'x'}})
         bad = (('containerapp', 'show', '--subscription', FOUNDATION['subscription_id'], '-g', 'tonyai-qatmp-apps', '-n', 'other-app'),

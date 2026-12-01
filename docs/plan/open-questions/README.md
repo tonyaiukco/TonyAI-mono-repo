@@ -8,7 +8,7 @@ Review follow-ups and findings that were not fixed in the change that raised the
 |---|---|---|---|---|
 | [Phase 3 memberships and bulk upload follow-ups](2026-12-01-phase3-memberships-and-bulk-upload.md) | 2026-12-01 | phase3-memberships-and-bulk-upload, phase3-follow-ups-group-a | 29 | — |
 | [Phase 3 organisation and review follow-ups](2026-12-01-phase3-organisation-and-review.md) | 2026-12-01 | phase3-organisation-and-review-fixes | 2 | — |
-| [Repository hygiene follow-ups](2026-11-30-repo-hygiene.md) | 2026-11-30 | prune-repo-dead-weight | 5 | — |
+| [Repository hygiene follow-ups](2026-11-30-repo-hygiene.md) | 2026-11-30 | prune-repo-dead-weight | 4 | — |
 | [Knowledge reorganisation follow-ups](2026-11-30-knowledge-reorganisation.md) | 2026-11-30 | reorganise-repo-knowledge | 14 | — |
 | [Known gaps / placeholders](known-gaps.md) | — | — | 9 | — |
 | [Go-Live Readiness Review Rev.3 against the repository](2026-11-30-go-live-readiness-review-rev-3-against-the-repository.md) | 2026-11-30 | fd875796 | 6 | — |
