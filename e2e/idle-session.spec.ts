@@ -63,8 +63,12 @@ test('the company picker comes back after the idle sign-out and a new sign-in', 
 
 for (const secondTab of [false, true]) {
   test(`activity at minute 59 keeps the viewer signed in (${secondTab ? 'another tab' : 'same tab'})`, async ({ page, context }) => {
-    await page.clock.install();
+    // Keep the simulated two hours inside the real auth server's token lifetime.
+    await page.clock.install({ time: Date.now() - 120 * minute });
     await login(page, VIEWER_EMAIL);
+    // Freeze the context before the second tab can write an activity timestamp
+    // that the first tab's independently running fake clock still sees as future.
+    await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 5000));
     const active = secondTab ? await context.newPage() : page;
     if (secondTab) {
       // The selection is per tab: a new tab asks for the company again.
@@ -73,8 +77,7 @@ for (const secondTab of [false, true]) {
       await chooseMembership(active, ROOT_MEMBERSHIP);
       await expect(active.getByTestId('dashboard-title')).toBeVisible();
     }
-    // Freeze both tabs on the same instant before advancing their timers.
-    await page.clock.pauseAt(new Date(Date.now() + 5000));
+    await expect(page.getByTestId('dashboard-title')).toBeVisible();
     await page.clock.fastForward(59 * minute);
     const activityAt = await active.evaluate(() => Date.now());
     await active.keyboard.press('Shift');
