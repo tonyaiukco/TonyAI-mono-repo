@@ -994,6 +994,12 @@ describe('the runtime role updates only the columns the API writes (phase3-follo
       expect(await attempt(`UPDATE import_batches SET storage_path = NULL, state = 'discarded' WHERE id = '${batchId}'`)).toBeNull();
       // Unchanged is no change.
       expect(await attempt(`UPDATE import_batches SET storage_path = storage_path, state = state WHERE id = '${batchId}'`)).toBeNull();
+      // Once cleared it stays cleared: not even its own path comes back (security re-review).
+      const restored = await withRollback(runtime, async (tx) => {
+        await tx.$executeRawUnsafe(`UPDATE import_batches SET storage_path = NULL, state = 'discarded' WHERE id = '${batchId}'`);
+        await tx.$executeRawUnsafe(`UPDATE import_batches SET storage_path = '${tenant.organisationId}/${batchId}/source.csv', state = 'sent' WHERE id = '${batchId}'`);
+      }).then(() => null, (err: unknown) => String(err));
+      expect(restored).toMatch(/TA031/);
     });
   });
 });
