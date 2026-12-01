@@ -113,6 +113,16 @@ def stem(foundation):
 
 # ---------------------------------------------------------------- ARM access
 
+# A read (GET) is tried this many times in all when `az` exits non-zero
+# (QA deploy runs 46491743603 and 46731023348: one transient ARM read failure
+# aborted the rollout and rolled it back). Writes and timeouts are never retried.
+ARM_READ_ATTEMPTS = 3
+
+
+class AzureCallFailed(SafeFailure):
+    """`az` answered and exited non-zero: a read may be tried again; a write's outcome is unknown."""
+
+
 def run_az(argv, timeout=180):
     """`az` with a hard timeout, so a hung call cannot outlive the rollout budget."""
     try:
@@ -120,7 +130,7 @@ def run_az(argv, timeout=180):
     except subprocess.TimeoutExpired:
         raise SafeFailure('Azure call timed out; outcome unknown.') from None
     if result.returncode:
-        raise SafeFailure('Azure call failed; raw output withheld.')
+        raise AzureCallFailed('Azure call failed; raw output withheld.')
     return result.stdout.strip()
 
 
@@ -158,8 +168,8 @@ class Arm:
     else is refused rather than guessed.
     """
 
-    def __init__(self, foundation, call=run_az):
-        self.foundation, self.call = foundation, call
+    def __init__(self, foundation, call=run_az, sleep=time.sleep):
+        self.foundation, self.call, self.sleep = foundation, call, sleep
         self.group = ('/subscriptions/' + foundation['subscription_id'] + '/resourceGroups/'
                       + foundation['resource_group'] + '/providers/Microsoft.App/containerApps')
 
@@ -173,7 +183,22 @@ class Arm:
         if method != 'get':
             self.call(argv + ['--output', 'none'])
             return None
-        return json.loads(self.call(argv + ['--output', 'json']))
+        return json.loads(self.read(argv + ['--output', 'json']))
+
+    def read(self, argv):
+        """A GET, tried again after a failed `az` exit (up to ARM_READ_ATTEMPTS, waiting 2 s, then 4 s).
+
+        Reads are idempotent, so a transient ARM error no longer fails the drain,
+        which reads every revision's replicas on every pass. A timeout is not
+        retried (its budget is already spent), and nor is any write.
+        """
+        for attempt in range(1, ARM_READ_ATTEMPTS + 1):
+            try:
+                return self.call(argv)
+            except AzureCallFailed:
+                if attempt == ARM_READ_ATTEMPTS:
+                    raise
+                self.sleep(2 * attempt)
 
     def listing(self, path):
         """Every row of an ARM listing, following its pages — or a refusal.

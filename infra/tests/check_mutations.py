@@ -112,6 +112,9 @@ MUTANTS = [
     ('qa deploy auth policy step removed', '.github/workflows/deploy-qa.yml', '        run: python3 infra/scripts/qa_autodeploy.py auth-policy\n', '        run: "true"\n'),
     ('auth policy digest ignores a setting', 'auth_settings.py', "    for key in ('site_url', 'uri_allow_list'):", "    for key in ('site_url', 'uri_allow_list', 'security_update_password_require_reauthentication'):"),
     ('qa deploy drift check removed', 'qa_autodeploy.py', '    if comparable(before) != comparable(after):', '    if False:'),
+    # QA deploy runs 46491743603 and 46731023348: a transient ARM read is retried, a write never.
+    ('qa deploy ARM read retry removed', 'qa_autodeploy.py', 'ARM_READ_ATTEMPTS = 3\n', 'ARM_READ_ATTEMPTS = 1\n'),
+    ('qa deploy ARM write retried', 'qa_autodeploy.py', "            self.call(argv + ['--output', 'none'])\n", "            self.read(argv + ['--output', 'none'])\n"),
     ('qa deploy rollback removed', 'qa_autodeploy.py', '                update(foundation, kind, before[kind], previous, rid + \'-rb\', source, read, patch, sleep, attempts)\n', ''),
     # QA deploy run 42889302849: listings are now read page by page, and each page link is validated.
     ('qa deploy listing accepts another resource as its next page', 'qa_autodeploy.py', "            or url.path.lower() != path.lower() or url.params or url.fragment", "            or url.params or url.fragment"),
