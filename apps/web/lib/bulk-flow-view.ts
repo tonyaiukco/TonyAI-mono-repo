@@ -770,16 +770,20 @@ export function heldForOpenPackages<F>(
 }
 
 /**
- * The panel's line after a send (external review 2, D9): `done` only when
- * every package was submitted or is past draft; a returned package left — not
- * sent, its document refused or its submit refused — is `returnedLeft`.
+ * The panel's line after a send (external reviews 2 and 3, D9), naming what is
+ * there: a returned package left — not sent, its document or its submit
+ * refused — is `returnedLeft`; a draft still waiting (a recalled one too) is
+ * `unfinished`; `done` only when some package was submitted or is past draft
+ * and none waits; no package, or only withdrawn ones, is `nothingSent`.
  */
-export type SendResultKey = "interrupted" | "unfinished" | "done" | "returnedLeft";
+export type SendResultKey = "interrupted" | "unfinished" | "done" | "returnedLeft" | "nothingSent";
 
 export function sendResultKey(outcome: Pick<BulkSendOutcome, "formation" | "unfinished" | "packages">): SendResultKey {
   if (outcome.formation === null) return "interrupted";
-  if (outcome.unfinished) return "unfinished";
-  return outcome.packages.every((p) => p.outcome.kind === "submitted" || p.outcome.kind === "not_open") ? "done" : "returnedLeft";
+  if (outcome.packages.some((p) => p.outcome.kind === "returned")) return "returnedLeft";
+  if (outcome.unfinished || outcome.packages.some((p) => p.outcome.kind === "needs_evidence" || p.outcome.kind === "failed")) return "unfinished";
+  const sent = outcome.packages.some((p) => p.outcome.kind === "submitted" || (p.outcome.kind === "not_open" && p.status !== "withdrawn"));
+  return sent ? "done" : "nothingSent";
 }
 
 /**
@@ -853,11 +857,10 @@ export function mergeFormation(previous: readonly PackageResult[], formation: Bu
     if (p.status === "rejected") {
       // Returned by its approver: shown as returned, with its link, and any
       // failure or refusal this screen met listed beside it (D9; external reviews).
-      return {
-        ...p, outcome: { kind: "returned" }, evidenceFailures,
-        ...(known?.documentAdded ? { documentAdded: true } : {}),
-        ...(known?.submitRefusal ? { submitRefusal: known.submitRefusal } : {}),
-      };
+      // Not the right to send again without a new file: a step on the
+      // package sheet (which reads the packages again) may have removed the
+      // document added here (external review 3, P2).
+      return { ...p, outcome: { kind: "returned" }, evidenceFailures, ...(known?.submitRefusal ? { submitRefusal: known.submitRefusal } : {}) };
     }
     return { ...p, outcome: waits ? known.outcome : { kind: "needs_evidence" }, evidenceFailures };
   });

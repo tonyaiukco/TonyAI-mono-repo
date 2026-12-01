@@ -691,10 +691,28 @@ describe('spec "An interrupted send is resumed and stores nothing twice"', () =>
     const second = await continueBulkUpload(deps, UPLOAD, emptyHeldEvidence<FakeFile>(), { submitUnheld: true, previous: first.packages });
     expect(deps.submitPackages).toHaveBeenLastCalledWith(['P-A']);
     expect(second.packages[0]!.outcome.kind).toBe('submitted');
-    // A formation read again keeps both.
+    // A formation read again (after a step on the package sheet, which may
+    // have removed that document) keeps the refusal but not the right to
+    // send again without a new file (external review 3, P2).
     const merged = mergeFormation(first.packages, formation([pkg('P-A', ENTITY_A, 'rejected')]))[0]!;
-    expect(merged).toMatchObject({ outcome: { kind: 'returned' }, submitRefusal: 'variance_reason_required', documentAdded: true });
-    expect(sendWaits([merged], emptyHeldEvidence<FakeFile>())).toBe(true);
+    expect(merged).toMatchObject({ outcome: { kind: 'returned' }, submitRefusal: 'variance_reason_required' });
+    expect(merged.documentAdded).toBeUndefined();
+    expect(sendWaits([merged], emptyHeldEvidence<FakeFile>())).toBe(false);
+    const third = await continueBulkUpload(deps, UPLOAD, emptyHeldEvidence<FakeFile>(), { submitUnheld: true, previous: [merged] });
+    expect(third.packages[0]!.outcome.kind).toBe('returned');
+    expect(deps.submitPackages).toHaveBeenCalledTimes(2);
+  });
+
+  it('names the send result for what is there: no package, only withdrawn, a recalled draft (external review 3, P3)', () => {
+    const at = (packages: Parameters<typeof mergeFormation>[1]['packages'], unfinished = false) => ({
+      formation: formation(packages), unfinished, packages: mergeFormation([], formation(packages)),
+    });
+    expect(sendResultKey(at([]))).toBe('nothingSent');
+    expect(sendResultKey(at([pkg('P-A', ENTITY_A, 'withdrawn')]))).toBe('nothingSent');
+    // Sent before and recalled: a draft again, waiting for its uploader — not a returned package.
+    expect(sendResultKey(at([pkg('P-A', ENTITY_A, 'draft')]))).toBe('unfinished');
+    expect(sendResultKey(at([pkg('P-A', ENTITY_A, 'rejected')]))).toBe('returnedLeft');
+    expect(sendResultKey(at([pkg('P-A', ENTITY_A, 'approved'), pkg('P-B', ENTITY_B, 'withdrawn')]))).toBe('done');
   });
 
   it('of two refreshes, only the later one is applied, whatever order they answer in (P2)', () => {

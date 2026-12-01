@@ -114,7 +114,12 @@ export function PackagesPanel({
       // The packages as shown: a returned one given a document here is tried again.
       const next = await continueBulkUpload(BULK_SEND_DEPS, uploadId, held, { first: null, submitUnheld: true, previous: outcome?.packages });
       onChanged();
-      if (!runs.current.isLatest(run)) return;
+      // A read started on the package sheet meanwhile may hold the state from
+      // before this send: read the packages again, now (external review 3, P2).
+      if (!runs.current.isLatest(run)) {
+        void resume();
+        return;
+      }
       if (next.formationError) showError(next.formationError);
       setOutcome(next);
       setHeld(emptyHeldEvidence());
@@ -176,6 +181,8 @@ export function PackagesPanel({
             size="sm"
             className="h-auto p-0 text-xs font-medium text-amber-700"
             onClick={() => setOpenPackage(p.fuelBatchId)}
+            // Not while a send runs: a step on the sheet would race it.
+            disabled={busy}
             data-testid="bulk-package-returned"
           >
             {t("result.returned")}
