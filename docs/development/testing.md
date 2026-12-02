@@ -147,3 +147,16 @@ With the loopback Supabase stack migrated and seeded, run `pnpm e2e:http`. The H
 | subsidiary-contact | 5 |
 
 The regular `pnpm e2e` command includes these cases alongside the 323 cases in the remaining files. Use the full command when the change crosses authentication, calculations, record lifecycle or unclear dependencies. The HTTP profile exercises actual multipart/XLSX ingestion, database-backed audit and isolation, including the independent principal quota.
+
+### Browser matrix review
+
+The electricity, gas and Turkish input review retained all 56 cases in their existing files. No case was moved, so the placement change accounts for zero tests and zero seconds of savings.
+
+| File | Cases | Coverage that requires the existing path |
+| --- | ---: | --- |
+| electricity-self-generation | 29 | Form state through edit, copy, undo, partial uploads, delayed responses, preview and review. The version-refusal case already uses HTTP directly. |
+| natural-gas-energy-bill | 12 | Displayed units, net/gross selection and persisted quantity across imported drafts, copies, corrections and period changes. |
+| data-entry-tr-inputs | 14 | Equipment refill defaults versus explicit choices, language and unit labels, preview-to-save agreement, fuel switches and evidence refusals on author and reviewer screens. |
+| data-entry-turkish | 1 | Locale-specific text entry, language switching and the value actually saved. |
+
+A calculation assertion alone cannot observe a stale selection, a discarded raw input, a mislabeled option or a response applied to the wrong form. No equivalent replacement covering those observations was demonstrated.
