@@ -194,9 +194,9 @@ test('the review queue names a legacy, an unfamiliar and an untyped record as Da
   const created: string[] = [];
   const fuel = (periodValue: string) => ({ ...diesel, periodValue });
   try {
-    created.push(await createLegacySubmittedRecord(request, token, fuel('Q4'), 'unspecified'));
-    created.push(await createLegacySubmittedRecord(request, token, fuel('Q4'), 'kerosene_2019'));
-    created.push(await createLegacySubmittedRecord(request, token, fuel('Q2'), null));
+    await createLegacySubmittedRecord(request, token, fuel('Q4'), 'unspecified', created);
+    await createLegacySubmittedRecord(request, token, fuel('Q4'), 'kerosene_2019', created);
+    await createLegacySubmittedRecord(request, token, fuel('Q2'), null, created);
 
     await setReviewerLanguage('en');
     await login(page, ADMIN_EMAIL);

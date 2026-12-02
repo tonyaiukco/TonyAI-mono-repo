@@ -600,14 +600,17 @@ export async function createCommittedRecord(
  * creates it as a draft (so its calculation is a real one); the database owner
  * (`E2E_OWNER_DATABASE_URL`, local or CI only) then sets `storedActivityType`
  * while it is still a draft and moves it to `submitted`, which only the owner
- * and the API's login may do (TA005, TA006). Returns the record id; delete it
- * with `deleteRecordsAsService`.
+ * and the API's login may do (TA005, TA006), both in one transaction. The id
+ * goes into `created` as soon as the draft exists, so the caller's teardown
+ * (`deleteRecordsAsService(request, created)`) removes it even when a later
+ * step fails. Returns the record id.
  */
 export async function createLegacySubmittedRecord(
   request: APIRequestContext,
   token: string,
   input: CommittedRecordInput,
   storedActivityType: string | null,
+  created: string[],
 ): Promise<string> {
   const headers = input.membership !== undefined ? bearer(token, input.membership) : bearerFor(token, input.subsidiaryId);
   const create = await request.post(`${API_BASE}/activity-records`, {
@@ -628,18 +631,22 @@ export async function createLegacySubmittedRecord(
   });
   if (!create.ok()) throw new Error(`create failed: ${create.status()} ${await create.text()}`);
   const id = (await create.json()).id as string;
-  await withOwner(async (owner) => {
-    const typed = await owner.$executeRawUnsafe(
-      `UPDATE activity_records SET activity_type = $2 WHERE id = $1::uuid AND status = 'draft'`,
-      id,
-      storedActivityType,
-    );
-    const submitted = await owner.$executeRawUnsafe(
-      `UPDATE activity_records SET status = 'submitted', submitted_at = now(), submission_count = 1, updated_at = now() WHERE id = $1::uuid`,
-      id,
-    );
-    if (typed !== 1 || submitted !== 1) throw new Error(`legacy record ${id}: ${typed} typed, ${submitted} submitted`);
-  });
+  created.push(id);
+  await withOwner((owner) =>
+    owner.$transaction(async (tx) => {
+      const typed = await tx.$executeRawUnsafe(
+        `UPDATE activity_records SET activity_type = $2 WHERE id = $1::uuid AND status = 'draft'`,
+        id,
+        storedActivityType,
+      );
+      if (typed !== 1) throw new Error(`legacy record ${id}: ${typed} rows typed`);
+      const submitted = await tx.$executeRawUnsafe(
+        `UPDATE activity_records SET status = 'submitted', submitted_at = now(), submission_count = 1, updated_at = now() WHERE id = $1::uuid`,
+        id,
+      );
+      if (submitted !== 1) throw new Error(`legacy record ${id}: ${submitted} rows submitted`);
+    }),
+  );
   return id;
 }
 
