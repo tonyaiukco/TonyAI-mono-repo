@@ -5,6 +5,10 @@ on:
   push:
     branches: [main]
     paths: ['scripts/rls-probes.mjs', 'infra/**', '.github/actions/supabase-stack/**', '.github/workflows/**', '.gitignore', '.dockerignore', 'apps/*/Dockerfile']
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || format('{0}-{1}', github.sha, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 # The self-hosted Supabase checks (selfhost root, its mutations and the R3
