@@ -120,3 +120,7 @@ For shared contracts, auth, calculations, locking or approval, migrations, and c
 ### Managed API startup
 
 Both `pnpm e2e` and `pnpm exec playwright test` build the API at managed server startup. Stop any existing API listener on port 3001 before running either command. A health response alone cannot identify which checkout built a running API, so both entry points require a free API port. Select several spec files in one command to share the verified process for the duration of that run. The local web server retains its existing reuse setting.
+
+### Bulk fixtures and API build cost
+
+The four import-quota files ran 24 cases in both the original and reversed order. At the baseline their combined first-to-last case interval was 249.867 s. With disposable principals the same interval was 8.310 s, including fixture costs. The real 429 and the second user's independent file validation both passed. A separate source-edit control counted one API compilation for both E2E entry points, and zero compilations when either refused an occupied API port.
