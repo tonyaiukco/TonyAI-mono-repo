@@ -23,6 +23,7 @@ One row per task card (states and columns defined in [execution rules § B3.4](e
 | LP2-QT | DONE (re-scoped by the owner, 2026-10-28) | Claude Code (main session) | `42f5c07` → `c95d39e` (#249, PR-T0) | — | — | — | #249 |
 | LP2-HQ | DONE (L9 COMPLETE; **L10 CLOSED 2026-11-07**, #286; **G2 MET 2026-11-08**; recovery continues as LP5-03) | Claude Code (orchestrator from 2026-11-07, rule 7; assigns tasks to Codex); coordinated L10 2026-11-04 → 2026-11-07; owner/Claude deployment | Live `rot1-1` (`ci17-1`'s images, source `d2a5f9b6f7e299297203506c1e5cd5eb56595f51`); #268 `3395b50`; #269 `bdf7646` | — | — | — | #268, #269, #286, #288 |
 | LP2-04 | IN PROGRESS (QA part; production deferred, Decisions 2026-11-09 second) | Claude Code with the owner (pilot production on Supabase Cloud — `tmp_supabase_azure_roadmap.md` WP-8 and §7) | `8fc3a9a` (#294, QA part) | `feat/lp2-04-qa-domain-mail` (merged, deleted); `chore/lp2-04-cutover-record` (the cutover record; OpenSpec archived 2026-11-10) | `infra/**` prod parameters, a separate Supabase Cloud project, ACS Email | LP2-03; email provider decided 2026-10-27 (ACS Email); the DPAs remain | The API's SMTP environment and hosted Auth reconciliation landed with LP4-01's handoff (#163, `163650f`); the processor (LP0-02), production parameters and hosted acceptance remain |
+| LP2-05 | DONE (2026-12-02) | Codex (handed over by the owner, [D-20261202-03](../decisions/log/2026-12.md#d-20261202-03)) | `14eb987d` → `a09b3fec` (#391, E2E and local feedback); `14eb987d` → `6a195647` (#390, CI and integration); `6a195647` → `fde5259c` (#392, target evaluation) | `chore/lp2-05-e2e-feedback`, `chore/lp2-05-ci-feedback`, `chore/lp2-05-evaluation` (merged) | — | LP2-02; D-20261202-03 | OpenSpec `optimize-test-feedback` (18 tasks) done and archived. Full serial E2E keeps all 360 case IDs; focused and HTTP-only profiles in docs/development/testing.md. One full main run took 22m32s against the 20-minute tuning target; serial CI kept and the shard pilot waived (D-20261202-03) |
 | LP3-01 | DONE | Claude Code (Codex lane, one-tool week) | `f95957c` → `f3f0ac8` (#155) | — | — | — | #155, #208 |
 | LP3-02 | DONE | Codex; Claude Code from 2026-10-15 (Codex lane, Decisions; P2-c, N1) | `da312d4` → `9b13101` (#161, PR A); `84abcdb` → `2e498e9` (#167, read routes); `ca22272` → `e7981db` (#168, into #167's branch) → `b3b4265` (#170, onto `main`); `42301b7` → `7457c93` (#173, P2-c, Claude Code); `8f5e69b` → `a152208` (#201, N1); `d27aed7` → `4df3cf5` (#204, N1's e2e test) | — | — | — | #157, #160, #161, #167, #168, #170, #173, #201, #204 |
 | LP3-03 | DONE | Claude Code | `34517bd` → `b5fafa5` (#152, PR A) → `a07c8db` (#153, PR B) | — | — | — | #151, #152, #153, #154 |
@@ -104,6 +105,8 @@ Every card states dependencies, suggested owner, edit area, deliverables and acc
 - **LP2-02 — Candidate image and CI/deployment path** — done (#187).
 
 - **LP2-03 — Health, observability and staging acceptance** — done (#145).
+
+- **LP2-05 — Test feedback optimisation** — done (#390, #391, #392; [D-20261202-03](../decisions/log/2026-12.md#d-20261202-03)).
 
 #### LP2-04 — Production environment and transactional email
 

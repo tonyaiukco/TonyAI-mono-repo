@@ -10,6 +10,7 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261202-03](log/2026-12.md#d-20261202-03) | 2026-12-02 | LP2-05 handed to Codex in three PRs; task 5.1 evaluated on one full main run (22m32s, over the 20-minute tuning target); serial E2E CI kept and the shard pilot waived (owner) |  |
 | [D-20261202-02](log/2026-12.md#d-20261202-02) | 2026-12-02 | The rest of group B of the phase3 follow-ups: 7, 10 and 17 closed; 1, 2, 3, 8, 9, 16 and 23 tied to their work; 4, 12, 13 and 15 external; item 27 left open until the owner has talked with the team (owner) |  |
 | [D-20261202-01](log/2026-12.md#d-20261202-01) | 2026-12-02 | Group B of the phase3 follow-ups: only a manager of saved choices saves an answer that hides rows; a central reporter is not listed a saved answer outside its grant; Reports names an unavailable selection so and disables its export (owner; items 14, 19, 28) |  |
 | [D-20261201-12](log/2026-12.md#d-20261201-12) | 2026-12-01 | An in-flight upload claimable with the runtime credentials is accepted for the pilot; storing the upload's row before its bytes is left to LP5-02 (owner; external review P1 of phase3 follow-ups group A) |  |
