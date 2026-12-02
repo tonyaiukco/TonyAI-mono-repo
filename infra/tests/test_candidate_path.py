@@ -114,6 +114,19 @@ class CandidateTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertIn('cloud targets are refused', result.stderr)
 
+    def test_focused_success_cannot_replace_full_e2e(self):
+        sha = 'a' * 40
+        good = {'head_sha': sha, 'head_branch': 'main', 'head_repository': {'full_name': 'owner/repo'},
+                'event': 'push', 'run_number': 1, 'id': 10, 'status': 'completed', 'conclusion': 'success'}
+        runs = {'ci.yml': [good], 'focused.yml': [good], 'integration.yml': [good], 'e2e.yml': []}
+
+        def read(path):
+            workflow = path.split('/workflows/')[1].split('/')[0]
+            return {'workflow_runs': runs[workflow]}
+
+        with self.assertRaisesRegex(SafeFailure, r'e2e\.yml'):
+            verify('owner/repo', sha, read)
+
     def test_integration_is_independently_required_at_exact_sha(self):
         good = {'head_sha': 'a'*40, 'head_branch': 'main', 'head_repository': {'full_name': 'owner/repo'},
                 'event': 'workflow_dispatch', 'run_number': 1, 'id': 10, 'status': 'completed', 'conclusion': 'success'}

@@ -110,7 +110,9 @@ class MutationShardTests(unittest.TestCase):
         validation = active['jobs']['validation']['steps']
         self.assertTrue(any(step.get('uses', '').startswith('hashicorp/setup-terraform@') for step in validation))
         commands = '\n'.join(step.get('run', '') for step in validation)
-        for command in ('python3 -m unittest discover -s infra/tests -v', 'python3 infra/tests/check_mutations.py',
+        self.assertNotIn('unittest discover -s infra/tests', commands)
+        self.assertEqual(commands.count('python3 infra/tests/check_mutations.py'), 1)
+        for command in (
                         'python3 infra/scripts/check_terraform_policy.py',
                         'terraform fmt -check -recursive infra/terraform',
                         'for root in foundation application; do',

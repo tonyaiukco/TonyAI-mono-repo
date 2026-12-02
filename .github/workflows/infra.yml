@@ -5,6 +5,10 @@ on:
   push:
     branches: [main]
     paths: ['scripts/rls-probes.mjs', 'infra/**', '.github/actions/supabase-stack/**', '.github/workflows/**', '.gitignore', '.dockerignore', 'apps/*/Dockerfile']
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || format('{0}-{1}', github.sha, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 # The self-hosted Supabase checks (selfhost root, its mutations and the R3
@@ -32,9 +36,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/infra-tests"
           "$RUNNER_TEMP/infra-tests/bin/python" -m pip install --only-binary=:all: --require-hashes -r infra/tests/requirements.txt
           echo "$RUNNER_TEMP/infra-tests/bin" >> "$GITHUB_PATH"
-      - name: Infrastructure unit and failure-path tests
-        run: python3 -m unittest discover -s infra/tests -v
-      - name: Regression mutation checks
+      - name: Infrastructure baseline and regression mutation checks
         run: python3 infra/tests/check_mutations.py
       - name: State security and writer policy
         run: python3 infra/scripts/check_terraform_policy.py

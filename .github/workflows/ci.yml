@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || format('{0}-{1}', github.sha, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -24,11 +28,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Generate Prisma client
-        run: pnpm --filter @tonyai/db run generate
-
-      - name: Build shared packages
-        run: pnpm --filter @tonyai/shared-types run build
+      - name: Build shared types and generate Prisma client
+        run: pnpm exec turbo run build --filter=@tonyai/db...
 
       # After Prisma generate and the shared-types build: the import resolver
       # follows `@tonyai/*` through their build output. Errors gate the merge;
@@ -210,7 +211,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - name: Install pinned Prisma
-        run: pnpm install --frozen-lockfile
+        run: pnpm --filter @tonyai/db... install --frozen-lockfile
       - name: Create policy target roles in disposable CI cluster
         run: >-
           docker exec ${{ job.services.postgres.id }} psql -U postgres -d postgres
