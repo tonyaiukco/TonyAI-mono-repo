@@ -9,6 +9,7 @@
     "dev": "turbo run dev",
     "build": "turbo run build",
     "lint": "eslint .",
+    "lint:cached": "eslint . --cache --cache-strategy content --cache-location node_modules/.cache/eslint/",
     "lint:fix": "eslint . --fix",
     "typecheck": "turbo run typecheck && pnpm typecheck:e2e",
     "typecheck:e2e": "tsc --noEmit -p tsconfig.e2e.json",

@@ -28,6 +28,7 @@ const IGNORES = [
   '**/dist/**',
   '**/.next/**',
   '**/.turbo/**',
+  '.code-review-graph/**',
   '**/.claude/worktrees/**',
   '**/.codex/worktrees/**',
   '**/.worktrees/**',

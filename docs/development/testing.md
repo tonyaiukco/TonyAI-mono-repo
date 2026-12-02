@@ -108,6 +108,8 @@ Use Node 22 and the repository's pinned pnpm. On a fresh checkout, install with 
 | API report vocabulary | `pnpm --filter @tonyai/api exec vitest run src/reports/report-vocabulary.spec.ts` | API report terminology |
 | Shared reporting context | `pnpm --filter @tonyai/shared-types exec vitest run src/reporting-context.spec.ts` | Parsing and normalization of the shared context |
 
+For repeat local lint runs, `pnpm lint:cached` stores results by file content under `node_modules/.cache/eslint/`. CI runs the full `pnpm lint`.
+
 For early type feedback, run `pnpm --filter @tonyai/web typecheck`, `pnpm --filter @tonyai/api typecheck` or `pnpm --filter @tonyai/shared-types typecheck` for the edited package. To check a changed source against the root lint rules, pass its path, for example `pnpm exec eslint apps/web/lib/report-coverage-view.ts`.
 
 For a reporting change that crosses the API and UI, run `pnpm exec playwright test e2e/reporting-context.spec.ts e2e/reports.spec.ts` on the local migrated and seeded stack. The two files share a single server startup, worker and cleanup cycle. Close other local E2E and integration runs before starting.
