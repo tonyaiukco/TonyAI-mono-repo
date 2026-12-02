@@ -102,6 +102,31 @@ The selected reporting flow ran both files in one invocation at the same SHA. Al
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Reporting context and reports | 25.273 s | 0.910 s | 21.306 s | 0.699 s | 0.221 s | 48 s | 0 |
 
+### Post-merge target evaluation
+
+The owner selected a single manual run of the full serial E2E workflow on merged `main` at `6a195647`. This sample supports the tuning decision for `optimize-test-feedback`. A ten-night median and long-term failure rate were not measured.
+
+On the prepared macOS machine with Node 22.23.5, one invocation of `pnpm exec playwright test e2e/reporting-context.spec.ts e2e/reports.spec.ts` launched the runtime-role API and production web server against the local seeded stack. Timing started immediately before the command. A timing-only reporter recorded the first completed case, and command exit included teardown. All 16 selected cases passed.
+
+| Local measurement | Observed | Target |
+| --- | ---: | ---: |
+| First completed case | 30.484 s | 2 min |
+| Both selected flows complete | 53.040 s | 5 min |
+
+The Ubuntu 24.04 job used Node 22, one Chromium worker and a newly provisioned local Supabase stack. Its report contained the same 360 case IDs across 64 files as the baseline. There were 359 passes, one expected skip and zero retries. The post-write RLS probes passed. The owner-selected sample contains one successful workflow, zero failures and zero cancellations. [Full E2E run 46900884964](https://github.com/tonyaiukco/TonyAI-mono-repo/actions/runs/46900884964)
+
+| Hosted measurement | Observed |
+| --- | ---: |
+| Job start to first E2E step, including 1m32s Supabase setup and 4m58s Chromium installation | 7m23s |
+| Full E2E command, including managed server startup | 14m54s |
+| Post-write RLS probes | 6s |
+| Reporting and job cleanup after RLS | 9s |
+| Elapsed critical path, first job start to last job completion | 22m32s |
+| Total runner time, one job, before billing rounding | 22.53 min |
+| Workflow creation to job completion, including queue | 22m38s |
+
+The job exceeded the 20-minute target by 2m32s in this observation.
+
 ## Choosing a local check
 
 Use Node 22 and the repository's pinned pnpm. On a fresh checkout, install with `pnpm install --frozen-lockfile` and prepare workspace dependencies with `pnpm exec turbo run build --filter=@tonyai/db...`. Run the examples from the repository root.
