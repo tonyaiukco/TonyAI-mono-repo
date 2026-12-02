@@ -139,13 +139,6 @@ export function rawHtml(html: string): PdfCell {
 /** Escapes what the PDF interpolates (`common/html-escape.ts`, shared with the issued report's). */
 export const esc = escapeHtmlText;
 
-/**
- * The PDF's number format — ONE decimal, where the CSV emits full precision.
- * A real cross-format divergence: this is a printed A4 page, and changing the
- * rounding changes an artifact an auditor keeps.
- */
-export const pdfNumber = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 1 });
-
 interface PdfSlot<R> {
   readonly label: string;
   /**

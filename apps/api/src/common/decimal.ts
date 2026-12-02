@@ -22,21 +22,3 @@ export function sumDecimals(values: Iterable<string>): string {
   return scale === 0 ? digits : `${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
 }
 
-/** Rows and litres of a group, as the DTOs count them. */
-export class LitreTally {
-  rows = 0;
-  private readonly litres: string[] = [];
-
-  add(litres: string): void {
-    this.rows += 1;
-    this.litres.push(litres);
-  }
-
-  get total(): string {
-    return sumDecimals(this.litres);
-  }
-
-  toDTO(): { rows: number; litres: string } {
-    return { rows: this.rows, litres: this.total };
-  }
-}

@@ -11,7 +11,7 @@
  * `READER_VERSION`, which makes every file attached before it read again once
  * at its next comparison (D4).
  */
-import { EVIDENCE_INVOICE_SERIES, type EvidenceInvoiceSeries, type FuelSource } from '@tonyai/shared-types';
+import { EVIDENCE_INVOICE_SERIES, type EvidenceInvoiceSeries } from '@tonyai/shared-types';
 
 /**
  * The reader's version, stored with every reading. Change it with any change to
@@ -20,12 +20,6 @@ import { EVIDENCE_INVOICE_SERIES, type EvidenceInvoiceSeries, type FuelSource } 
 export const READER_VERSION = 'inc29.2/pdfjs-6.5.438';
 
 export const INVOICE_SERIES = EVIDENCE_INVOICE_SERIES;
-
-/** The fuel source each known series invoices (C10). */
-export const SERIES_SOURCE: Readonly<Record<EvidenceInvoiceSeries, FuelSource>> = Object.freeze({
-  OZK: 'petrol_ofisi',
-  DAU: 'shell',
-});
 
 export function isInvoiceSeries(value: string): value is EvidenceInvoiceSeries {
   return (INVOICE_SERIES as readonly string[]).includes(value);

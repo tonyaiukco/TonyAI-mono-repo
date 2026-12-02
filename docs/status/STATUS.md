@@ -17,6 +17,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 - Group A of those follow-ups (`phase3-follow-ups-group-a`; items 5, 6, 11a–c, 18, 24–26 and an intensity 502): merged (#383) and live on QA as `ci119-3`.
 - Group B (`phase3-follow-ups-group-b`; items 14, 19, 28; [D-20261202-01](../decisions/log/2026-12.md#d-20261202-01)): merged (#388) and live on QA as `ci124-1`, with one read-policy migration.
 - The rest of group B is closed, tied to its work or external ([D-20261202-02](../decisions/log/2026-12.md#d-20261202-02)); item 27 waits for the owner (Owed).
+- Repository cleanup (`repository-cleanup-and-refactor`): one PR, dead code removed, saved-record labels shared with Review; the owner merges outside QA's rounds.
 - The three carried-over standard-user accounts on hosted QA need no conversion: a role is now held per company ([D-20261201-05](../decisions/log/2026-12.md#d-20261201-05)).
 - Cards in progress: LP4-09 (Bug Report v5), LP4-08 (the v4 sprint: every package's pull request merged, QA acceptance open), LP2-04 (QA part done; production deferred), LP3-04, LP4-05, LP0-02. Rows: [backlog](../plan/backlog.md).
 

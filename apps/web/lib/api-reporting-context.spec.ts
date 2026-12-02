@@ -230,9 +230,14 @@ describe('returned matrix selection', () => {
 });
 
 describe('report metadata retains LP4-05 row budgets', () => {
+  it.each([undefined, 4800, 10000])('accepts a legacy or server-configured limit %s', async (recordLimit) => {
+    respond({ context, data: { recordLimit } });
+    expect((await api.reportingMeta(context)).data.recordLimit).toBe(recordLimit);
+  });
+
   it.each([0, -1, 1.5, '5000', null, Number.MAX_SAFE_INTEGER + 1])('rejects invalid limit %s', async (recordLimit) => {
     respond({ context, data: { recordLimit } });
-    await expect(api.reportingMeta(context)).rejects.toMatchObject({ status: 502 });
+    await expect(api.reportingMeta(context)).rejects.toMatchObject({ status: 502, code: 'internal_error' });
   });
 });
 
@@ -287,11 +292,4 @@ describe('context exports', () => {
       .rejects.toMatchObject({ status: 400, code: 'validation_failed' });
     expect(fetchMock).not.toHaveBeenCalled();
   });
-});
-
-it('preserves the legacy optional-year intensity client until implementation', async () => {
-  respond({ year: null, metrics: [] });
-  expect(await api.intensity()).toEqual({ year: null, metrics: [] });
-  expect(requested().pathname).toBe('/api/v1/intensity');
-  expect(requested().search).toBe('');
 });

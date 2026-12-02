@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -11,8 +11,11 @@ import { describe, expect, it } from "vitest";
  * ASCII. Values inlined from the build's environment are out of this scan's reach.
  */
 const WEB_ROOT = fileURLToPath(new URL("..", import.meta.url));
+// `hooks/` is shadcn's home for hooks (components.json): none ships today, and
+// one added later is scanned.
+const OPTIONAL_DIRECTORIES = ["hooks"].filter((path) => existsSync(join(WEB_ROOT, path)));
 const SHIPPED_PATHS = [
-  ...["app", "components", "hooks", "lib", "messages", "public"],
+  ...["app", "components", "lib", "messages", "public", ...OPTIONAL_DIRECTORIES],
   ...["proxy.ts", "instrumentation.ts", "instrumentation-client.ts", "next.config.mjs"],
   "../../packages/shared-types/src",
 ].map((path) => join(WEB_ROOT, path));

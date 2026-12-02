@@ -25,16 +25,6 @@ type Db = Prisma.TransactionClient;
  * write (C10).
  */
 
-/** The caller's access rows as the guard read them, with their kinds. */
-export function accessRowsOf(user: RequestUser): UserAccessRowDTO[] {
-  if (!can(user.role, 'scope.granted')) return [];
-  return user.accessibleSubsidiaryIds.map((subsidiaryId) => ({
-    subsidiaryId,
-    categories: [...(user.categoryGrants?.[subsidiaryId] ?? [])],
-    kind: user.grantKinds?.[subsidiaryId] ?? 'assigned',
-  }));
-}
-
 /** Whether the caller writes for `subsidiaryId` under a central reporter grant. */
 export function writesAsCentralReporter(user: RequestUser, subsidiaryId: string): boolean {
   if (user.membership !== undefined) return user.membership?.kind === 'central_reporter';

@@ -64,14 +64,6 @@ export function subsidiaryError(
   return describe(error);
 }
 
-/** The `subsidiaries` keys the locations drawer's subtitle is worded with. */
-export type LocationCountKey = 'locations.drawerCountOne' | 'locations.drawerCountMany';
-
-export function locationCountLine(name: string, count: number, { t, locale }: ViewCopy<LocationCountKey>): string {
-  const values = { name, count: formatNumber(count, locale) };
-  return count === 1 ? t('locations.drawerCountOne', values) : t('locations.drawerCountMany', values);
-}
-
 // ---------------------------------------------------------------------------
 // The group tree (inc26-group-tree): the company screen draws its nodes
 // nested by `parentId`.

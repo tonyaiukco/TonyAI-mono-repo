@@ -1,12 +1,13 @@
 # Pilot launch v4 — UAT round 4 delivery plan
 
-**Written:** 2026-11-24 (Claude Code) · **QA handover:** 2026-11-29 · **Acceptance run:** 2026-11-30 · **Go-live (per the UAT v4 pack):** 2026-12-01
+**Written:** 2026-11-24 (Claude Code) · **QA handover:** 2026-11-29 · **Acceptance run:** 2026-11-30
 
 This file is the working plan for one sprint: the UAT round 4 bug list and the four increment specs under
-[`docs/uat/v4/`](../uat/v4). It exists on the owner's instruction (2026-11-24). Status, decisions and history
-still live in [`project_status_roadmap_phases.md`](../README.md#history); each package's PR records
-itself there, and this file only tracks the sprint's ledger below. When the sprint closes, its outcome is folded
-into the planning file and this file stops being updated.
+[`docs/uat/v4/`](../uat/v4). It exists on the owner's instruction (2026-11-24). Status lives in
+[`docs/status/STATUS.md`](../status/STATUS.md), the sprint's card is LP4-08 in [`backlog.md`](backlog.md) and
+decisions are indexed in [`docs/decisions/README.md`](../decisions/README.md); history before 2026-11-30 is in the
+tag `planning-file-final`. This file only tracks the sprint's ledger below. When the sprint closes, LP4-08 is
+reduced to one backlog line and this file becomes an archive in [`docs/README.md`](../README.md).
 
 ## 1. Sources
 
@@ -20,7 +21,7 @@ into the planning file and this file stops being updated.
 
 The five documents are the owner's originals (Turkish), tracked in the repository since `204618d4`. The go-live
 readiness review Rev.3 (`TONYAI_GoLive_Readiness_Review.md`, English) that fixed them is tracked from 11-30; its audit
-against the repository is under the planning file's Open questions (2026-11-30).
+against the repository is [`open-questions/2026-11-30-go-live-readiness-review-rev-3-against-the-repository.md`](open-questions/2026-11-30-go-live-readiness-review-rev-3-against-the-repository.md).
 
 ## 2. Where the code stands (measured 2026-11-24, `main` at `3ff43127`)
 
@@ -171,7 +172,7 @@ moves INC-2.8 §7's "before every release" gate to QA. A difference QA finds com
 
 ## 8. Working rules for this sprint
 
-- OpenSpec for every package: `/opsx:propose`, then `/opsx:apply`, ticking `tasks.md` as work lands; archive once its tasks are done (the owner asked for this on WP1, 2026-11-24). The OpenSpec tree and its archive stay local and are never committed (owner, 2026-11-25); the planning file and the PR description carry what a reader of the repository needs.
+- OpenSpec for every package: `/opsx:propose`, then `/opsx:apply`, ticking `tasks.md` as work lands; archive once its tasks are done (the owner asked for this on WP1, 2026-11-24). The OpenSpec tree and its archive stay local and are never committed (owner, 2026-11-25); the planning homes ([`docs/README.md`](../README.md)) and the PR description carry what a reader of the repository needs.
 - Verification by risk: WP1 gets typecheck, unit tests and its e2e specs; every other package adds `test:int`,
   the live API and the review pass. The whole e2e suite runs locally on built servers before the handover.
 - Build on what exists: recall, `ImportBatch`, the inventory boundary, the equipment lines and `cvBasis` are
@@ -184,13 +185,13 @@ moves INC-2.8 §7's "before every release" gate to QA. A difference QA finds com
 | WP | State | Branch / PR | QA revision | Notes |
 |---|---|---|---|---|
 | 1 `uat4-quick-fixes` | merged 11-24 (`ce3b1911`) | `fix/uat4-quick-fixes`, [#355](https://github.com/tonyaiukco/TonyAI-mono-repo/pull/355) | `ci90-1` | `uat4-quick-fixes` (archived 2026-11-24). Invoice number and supplier become bulk columns in WP9. QA retests BUG-09, 10, 11, 15 (screen part), 16 after the deploy |
-| 2 `uat4-refill-rule` | merged 11-24 (Codex; #356 `251ddfd3`, #358 `e14ccb27`), archived | `fix/uat4-refill-rule-contract`, [#356](https://github.com/tonyaiukco/TonyAI-mono-repo/pull/356); `fix/uat4-refill-rule`, [#358](https://github.com/tonyaiukco/TonyAI-mono-repo/pull/358) | `ci91-1` (#356), `ci93-1` (#358) | `uat4-refill-rule` (archived 2026-11-24). The hosted `draft-reprice` run (dry run, then `--apply --allow-remote`) needs the owner's release. QA retests BUG-17 with 126.00 t and GV-8 |
+| 2 `uat4-refill-rule` | merged 11-24 (Codex; #356 `251ddfd3`, #358 `e14ccb27`), archived | `fix/uat4-refill-rule-contract`, [#356](https://github.com/tonyaiukco/TonyAI-mono-repo/pull/356); `fix/uat4-refill-rule`, [#358](https://github.com/tonyaiukco/TonyAI-mono-repo/pull/358) | `ci91-1` (#356), `ci93-1` (#358) | `uat4-refill-rule` (archived 2026-11-24). The hosted `draft-reprice` dry run passed with every count zero, no apply (row 3). QA retests BUG-17 with 126.00 t and GV-8 |
 | 3 `uat4-fire-suppression-entry` | merged 11-24 (`da5b8924`; Claude Code), archived locally | `feat/uat4-fire-suppression-entry`, [PR #360](https://github.com/tonyaiukco/TonyAI-mono-repo/pull/360) | `ci95-1` | owner's rulings: Decisions 2026-11-24 (fifth) (supplementary edition, the dry powder or foam zero, CO2 at the device rates); four review seats, no blocking finding; the owner loaded `tr-fire-2026-11/ipcc-fire.json` on hosted QA (2026-11-24 23:37 UTC, dry run then `--apply`) and ran the boundary step (2026-11-25); QA retests BUG-12 and decides Fire Suppression in a new boundary version. WP2's hosted `draft-reprice` dry run (every count zero, no apply) and BUG-17's retest on `ci93-1` passed |
-| 4 `uat4-idle-session` | merged 11-25 (Codex; `452a7aaf`) | `fix/uat4-idle-session`, [#362](https://github.com/tonyaiukco/TonyAI-mono-repo/pull/362) | `ci98-1` | two review rounds (`security-rls`, `qa-auditor`); round 1's blocker fixed with a 2 h server backstop (Decisions 2026-11-25 (third)); the owner's Auth release set `QA_AUTH_POLICY_DIGEST` (`authpolicy-v1:961dc410…3229`) and the manual QA deploy passed its gate; ten notes under Open questions; QA retests BUG-13 |
+| 4 `uat4-idle-session` | merged 11-25 (Codex; `452a7aaf`) | `fix/uat4-idle-session`, [#362](https://github.com/tonyaiukco/TonyAI-mono-repo/pull/362) | `ci98-1` | two review rounds (`security-rls`, `qa-auditor`); round 1's blocker fixed with a 2 h server backstop (Decisions 2026-11-25 (third)); the owner's Auth release set `QA_AUTH_POLICY_DIGEST` (`authpolicy-v1:961dc410…3229`) and the manual QA deploy passed its gate; ten notes in [`open-questions/2026-11-25-wp4-idle-sign-out-follow-ups.md`](open-questions/2026-11-25-wp4-idle-sign-out-follow-ups.md); QA retests BUG-13 |
 | 5 `uat4-review-resubmit` | merged 11-25 (`5072cfa0`; Claude Code), archived locally | `feat/uat4-review-resubmit`, [#363](https://github.com/tonyaiukco/TonyAI-mono-repo/pull/363) | `ci99-1` | owner's rulings: Decisions 2026-11-25 (fifth); one expand-only migration (`submission_count`, backfilled); three review seats; the PR also records WP3's hosted load and WP4 (Decisions 2026-11-25 (fourth)); after the deploy QA retests BUG-15's workflow (open closes recall, "Revised", the history, the return wording) |
 | 6 `inc26-roles-approval-chain` | merged 11-25 (`b7edcb96`; Claude Code), archived locally | `feat/inc26-roles-approval-chain`, [#364](https://github.com/tonyaiukco/TonyAI-mono-repo/pull/364) | `ci100-2` | owner's rulings R1–R6 (§6, Decisions 2026-11-25 (sixth)) and the evidence ruling (seventh); one migration, not expand-only (deploy note in the PR); three review seats; e2e 311/311; `CLAUDE.md`'s canonical roles and seed users updated; hosted QA per-role counts read 11-26 (34 masterkey, 8 auditor, 10 standard user, 0 super_admin = 52) |
 | 7 `inc26-group-tree` | merged 11-26 (Claude Code), after seven owner reviews | [#365](https://github.com/tonyaiukco/TonyAI-mono-repo/pull/365) (`02e6a246`) | QA `ci101-1` (run 45818614665) | the owner's direction and readings RD1–RD14 (Decisions 2026-11-25 (eighth)); one expand-only migration with the carry-over and triggers TA018–TA023; a `super_admin`'s child companies and own-company declarations (R6); hosted readback 11-26: one root per organisation (20), 52 nodes and carry-over rows, 0 records on closed nodes; reference total 2026 Scope 1+2: 17 records, 371.540681472944 tCO2e |
-| 8 `inc26-central-reporter-onboarding` | merged 11-26 (`1d58203a`; Claude Code), archived locally | `feat/inc26-central-reporter-onboarding`, [#366](https://github.com/tonyaiukco/TonyAI-mono-repo/pull/366) | `ci102-1` | the owner's direction (the documents decide) and C1–C11 approved as written, no cut (Decisions 2026-11-26); two expand-only migrations, triggers TA024–TA027, the central reporter grant, single entry in both halves, the eight-step wizard; hosted readback part 1 11-26 (21 organisations, 25 access rows all assigned, 0 stored reporting entities, 2026 reference total unchanged: 17 records, 371.540681472944 tCO2e); **part 2 owed**: which of the 3 R6 accounts are converted, by the owner's decision |
+| 8 `inc26-central-reporter-onboarding` | merged 11-26 (`1d58203a`; Claude Code), archived locally | `feat/inc26-central-reporter-onboarding`, [#366](https://github.com/tonyaiukco/TonyAI-mono-repo/pull/366) | `ci102-1` | the owner's direction (the documents decide) and C1–C11 approved as written, no cut (Decisions 2026-11-26); two expand-only migrations, triggers TA024–TA027, the central reporter grant, single entry in both halves, the eight-step wizard; hosted readback part 1 11-26 (21 organisations, 25 access rows all assigned, 0 stored reporting entities, 2026 reference total unchanged: 17 records, 371.540681472944 tCO2e); part 2 settled: the 3 R6 accounts need no conversion, since a role is now held per company ([D-20261201-05](../decisions/log/2026-12.md#d-20261201-05)) |
 | 9 `inc28-fuel-bulk` | merged 11-27 (Claude Code): PR A (`0e0d3d91`); PR B, groups 4–10 (`e10684e8`, after six owner reviews; 44,902 rows measured) | `feat/inc28-fuel-bulk-contract`, [#367](https://github.com/tonyaiukco/TonyAI-mono-repo/pull/367) (PR A); `feat/inc28-fuel-bulk`, [#368](https://github.com/tonyaiukco/TonyAI-mono-repo/pull/368) (PR B) | `ci103-1` (PR A) · `ci104-1` (PR B) | C1–C20 approved as written, two PRs (Decisions 2026-11-27); PR A: three tables, the slot key widened by the batch, TA028, TA029, RLS by D14's matrix, the shared contract, synthetic fixtures; three review seats (one P1 fixed) and two owner reviews (ten findings fixed); e2e 324/324. The real files and A1–A15 are QA's full acceptance test after the deploy, not build inputs (owner, 11-27; §7) |
 | 10 `inc29-evidence-assistant` | built, both PRs merged, archived locally; QA's real-invoice run follows: PR A merged as #369 (`5ad3520d`, QA `ci105-2`; first commit `f1efa2f1` by Codex with the owner's approval; review fixes by Claude Code); PR B, the behaviour (reader, split, comparison, review-queue panel), built by Claude Code; groups 10 (hosted release block) and 11 (manual records) kept by the owner (2026-11-28) and built; five owner review rounds fixed; merged as #370 (`3e39067a`, QA `ci106-1`) | `feat/inc29-evidence-assistant-contract` (PR A, merged); `feat/inc29-evidence-assistant` (PR B) | #369 | K1 = B and C1–C11 approved as written, two PRs (Decisions 2026-11-28); isolation option A, `timed_out` and `reader_unavailable` (Decisions 2026-11-28 (second)); the real invoices are QA's acceptance test, not build inputs (§7) |
 | 11 ~~`uat4-self-generation-deferred`~~ | dropped 11-24 (owner) | — | — | self-generation stays live as it is |
@@ -207,3 +208,7 @@ row is corrected), a company's own gas composition for leakage, the 422 for a mo
 decimals on a record's figure and six fire suppression evidence documents. Merged 11-29 (`fd875796`, QA `ci110-1`); the two
 errata were loaded in order and `draft-reprice` applied on hosted QA the same evening; the owner's retest passed 11-30,
 and the package awaits the QA team's approval without holding the plan.
+
+**After this ledger.** The ledger stops at the handover. What is still open (QA's acceptance and the v2.1 round)
+is tracked in [`STATUS.md`](../status/STATUS.md) under In flight, against QA's checklist
+[`v4_qa_handover.md`](../uat/v4_qa_handover.md); the work that followed is LP4-09 in [`backlog.md`](backlog.md).

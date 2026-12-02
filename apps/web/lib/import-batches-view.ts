@@ -34,11 +34,6 @@ export type ImportsKey =
 
 export type ImportsCopy = ViewCopy<ImportsKey>;
 
-/** What the screen calls a batch's state. */
-export function batchStateLabel(state: BatchState, { t }: ImportsCopy): string {
-  return t(`state.${state}`);
-}
-
 /** `2 imported · 1 refused`, or what an interrupted batch can still say. */
 export function batchOutcome(batch: Pick<ImportBatchDTO, 'acceptedCount' | 'rejectedCount' | 'totalRows'>,
   // The screen's `errors` translator — no English default (LP4-04 slice 2 follow-up 2).

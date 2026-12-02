@@ -139,10 +139,7 @@
     "fuelAccounts": "{count} fuel account(s) mapped or proposed to it"
   },
   "locations": {
-    "drawerTitle": "Locations",
     "heading": "Location / Branch",
-    "drawerCountOne": "{name} · {count} location",
-    "drawerCountMany": "{name} · {count} locations",
     "empty": "No locations recorded for this subsidiary yet.",
     "edit": "Edit location",
     "delete": "Delete location",

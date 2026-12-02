@@ -139,10 +139,7 @@
     "fuelAccounts": "Ona eşlenmiş veya önerilmiş {count} yakıt hesabı"
   },
   "locations": {
-    "drawerTitle": "Konumlar",
     "heading": "Konum / Şube",
-    "drawerCountOne": "{name} · {count} konum",
-    "drawerCountMany": "{name} · {count} konum",
     "empty": "Bu bağlı şirket için henüz konum kaydedilmemiş.",
     "edit": "Konumu düzenle",
     "delete": "Konumu sil",
