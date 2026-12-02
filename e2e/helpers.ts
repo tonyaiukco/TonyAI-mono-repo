@@ -594,6 +594,56 @@ export async function createCommittedRecord(
 }
 
 /**
+ * A submitted record whose stored activity type no screen or API write can
+ * produce today — the legacy `unspecified`, a value no category lists, or none
+ * on a typed category — as a record written before those rules held. The API
+ * creates it as a draft (so its calculation is a real one); the database owner
+ * (`E2E_OWNER_DATABASE_URL`, local or CI only) then sets `storedActivityType`
+ * while it is still a draft and moves it to `submitted`, which only the owner
+ * and the API's login may do (TA005, TA006). Returns the record id; delete it
+ * with `deleteRecordsAsService`.
+ */
+export async function createLegacySubmittedRecord(
+  request: APIRequestContext,
+  token: string,
+  input: CommittedRecordInput,
+  storedActivityType: string | null,
+): Promise<string> {
+  const headers = input.membership !== undefined ? bearer(token, input.membership) : bearerFor(token, input.subsidiaryId);
+  const create = await request.post(`${API_BASE}/activity-records`, {
+    headers,
+    data: {
+      subsidiaryId: input.subsidiaryId,
+      locationId: input.locationId ?? null,
+      reportingYear: input.reportingYear ?? E2E_YEAR,
+      reportingPeriod: input.reportingPeriod ?? E2E_PERIOD,
+      periodValue: input.periodValue,
+      category: input.category,
+      activityType: input.activityType !== undefined ? input.activityType : e2eActivityTypeFor(input.category),
+      activityValue: input.activityValue,
+      activityUnit: input.activityUnit ?? 'kWh',
+      varianceReason: null,
+      input: null,
+    },
+  });
+  if (!create.ok()) throw new Error(`create failed: ${create.status()} ${await create.text()}`);
+  const id = (await create.json()).id as string;
+  await withOwner(async (owner) => {
+    const typed = await owner.$executeRawUnsafe(
+      `UPDATE activity_records SET activity_type = $2 WHERE id = $1::uuid AND status = 'draft'`,
+      id,
+      storedActivityType,
+    );
+    const submitted = await owner.$executeRawUnsafe(
+      `UPDATE activity_records SET status = 'submitted', submitted_at = now(), submission_count = 1, updated_at = now() WHERE id = $1::uuid`,
+      id,
+    );
+    if (typed !== 1 || submitted !== 1) throw new Error(`legacy record ${id}: ${typed} typed, ${submitted} submitted`);
+  });
+  return id;
+}
+
+/**
  * Find one activity record by its full reporting-entity tuple (for the API
  * approve step). Includes `locationId` (default `null` = subsidiary-level) so a
  * location-level twin with the same category/period can't be picked by mistake.

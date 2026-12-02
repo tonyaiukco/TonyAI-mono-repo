@@ -4,19 +4,25 @@ import { IntlProvider } from 'use-intl';
 import { describe, expect, it } from 'vitest';
 import { RecordsTable, type RecordsTableProps } from '@/components/data-entry/records-table';
 import { recordWordsFor } from '@/lib/i18n/testing';
-import type { ActivityRecordPageItemDTO, Category, Locale } from '@/lib/types';
+import type { ActivityRecordPageItemDTO, AuthUser, Category, Locale } from '@/lib/types';
 import { categoryWithActivity } from '@/lib/vocabulary';
 import { MESSAGES } from '@/messages';
 
 /**
  * A saved record's category and activity type read the same in the Data Entry
- * records table as in Review, which labels a row with `categoryWithActivity`.
- * The table is rendered for real, so the row's accessible name (the label the
- * open button and the checkbox carry) is what is compared.
+ * records table as in Review. Each case's label is written out from the
+ * catalogue here, not taken from a helper, and both sides are held to it: the
+ * table, rendered for real (the row's open button and its selection checkbox
+ * name the record), and `categoryWithActivity`, which the review queue and
+ * sheet print (`app/review/page.tsx`; the e2e `review-shows-gas` spec reads
+ * them on screen).
  */
 
 const noop = () => {};
 
+const AUTHOR = 'user-1';
+
+/** A draft its author may send: every row of the table gets a checkbox. */
 const row = (id: string, category: Category, activityType: string | null): ActivityRecordPageItemDTO => ({
   id,
   subsidiaryId: 'sub-1',
@@ -33,7 +39,7 @@ const row = (id: string, category: Category, activityType: string | null): Activ
   input: null,
   parameters: null,
   calculation: null as unknown as ActivityRecordPageItemDTO['calculation'],
-  createdBy: 'user-1',
+  createdBy: AUTHOR,
   createdByName: 'Entry User',
   reportedBySubsidiaryId: 'sub-1',
   entryParty: 'company_user',
@@ -54,7 +60,7 @@ const row = (id: string, category: Category, activityType: string | null): Activ
   voidedAt: null,
   importBatchId: null,
   fuelBatchId: null,
-  evidenceCount: 0,
+  evidenceCount: 1,
   generationFuelRecord: null,
   createdAt: '2026-02-01T00:00:00.000Z',
   updatedAt: '2026-02-01T00:00:00.000Z',
@@ -71,7 +77,37 @@ const RECORDS = {
   empty: row('empty', 'Fuel', ''),
 } satisfies Record<string, ActivityRecordPageItemDTO>;
 
-function renderTable(locale: Locale, records: ActivityRecordPageItemDTO[]): string {
+/** The label each case must read, spelled from the catalogue. */
+function expectedLabels(locale: Locale): Record<keyof typeof RECORDS, string> {
+  const { categories, dataEntry } = MESSAGES[locale];
+  const legacy = dataEntry.notSpecifiedLegacy;
+  return {
+    legacyFuel: `${categories.Fuel} (${legacy})`,
+    legacyWaste: `${categories.Waste} (${legacy})`,
+    listed: `${categories.Fuel} (${dataEntry.activityTypes.diesel})`,
+    unknown: `${categories.Fuel} (kerosene_2019)`,
+    // `diesel` is a fuel, not a refrigerant: in this category it is unfamiliar.
+    listedElsewhere: `${categories.Refrigerants} (diesel)`,
+    absent: categories.Fuel,
+    empty: categories.Fuel,
+  };
+}
+
+const author = {
+  id: AUTHOR,
+  email: 'entry@example.test',
+  fullName: 'Entry User',
+  role: 'standard_user',
+  organisationId: 'org-1',
+  accessibleSubsidiaryIds: ['sub-1'],
+  memberships: [],
+  selectedMembership: null,
+  closedCategories: [],
+  access: [],
+  language: 'en',
+} as unknown as AuthUser;
+
+function renderTable(locale: Locale, records: ActivityRecordPageItemDTO[], user: AuthUser | null = null): string {
   const props: RecordsTableProps = {
     records,
     loading: false,
@@ -84,7 +120,7 @@ function renderTable(locale: Locale, records: ActivityRecordPageItemDTO[]): stri
     onRecall: noop,
     onCopy: noop,
     onOpenPackage: noop,
-    user: null,
+    user,
     onSubmitted: noop,
     onEvidenceAttached: noop,
     filter: { year: 'all', status: 'all', category: 'all' },
@@ -110,41 +146,46 @@ const attribute = (value: string) =>
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
 
-/** The row's accessible name as the table builds it, around a category label. */
-function rowName(locale: Locale, category: string): string {
+/** The record's name as the table builds it, around a category label. */
+function recordName(locale: Locale, label: string): string {
   const words = recordWordsFor(locale);
-  const wholeCompany = MESSAGES[locale].dataEntry.wholeCompany;
-  return `aria-label="${attribute(`${words.period('January')} 2026 ${category}, ${wholeCompany}`)}"`;
+  return `${words.period('January')} 2026 ${label}, ${MESSAGES[locale].dataEntry.wholeCompany}`;
 }
 
-describe.each<Locale>(['en', 'tr'])('the records table labels a saved record as Review does (%s)', (locale) => {
+const ariaLabel = (name: string) => `aria-label="${attribute(name)}"`;
+
+describe.each<Locale>(['en', 'tr'])('a saved record reads the same in the records table and in Review (%s)', (locale) => {
   const words = recordWordsFor(locale);
+  const expected = expectedLabels(locale);
+  const select = MESSAGES[locale].dataEntry.submissions.checkboxSelect;
 
   // One record a table: a null and an empty activity expect the same name, so
   // in a shared table one row would vouch for the other.
-  it.each(Object.entries(RECORDS))('%s', (_name, record) => {
-    expect(renderTable(locale, [record])).toContain(rowName(locale, categoryWithActivity(words, record)));
+  it.each(Object.keys(RECORDS) as (keyof typeof RECORDS)[])('%s', (name) => {
+    const record = RECORDS[name];
+    const markup = renderTable(locale, [record], author);
+    const named = recordName(locale, expected[name]);
+
+    expect(markup).toContain(ariaLabel(named));
+    expect(markup).toContain(ariaLabel(select.replace('{record}', named)));
+    expect(categoryWithActivity(words, record)).toBe(expected[name]);
   });
 });
 
 describe('the labels the specification names', () => {
-  it('shows a legacy unspecified activity by the locale\'s legacy label, in any category', () => {
+  it('shows a legacy unspecified activity by the locale\'s legacy label, in any category, never the raw value', () => {
     const en = renderTable('en', [RECORDS.legacyFuel, RECORDS.legacyWaste]);
-    expect(en).toContain(rowName('en', 'Fuel (Not specified (entered before fuels were tracked))'));
-    expect(en).toContain(rowName('en', 'Waste (Not specified (entered before fuels were tracked))'));
+    expect(en).toContain(ariaLabel(recordName('en', 'Fuel (Not specified (entered before fuels were tracked))')));
+    expect(en).toContain(ariaLabel(recordName('en', 'Waste (Not specified (entered before fuels were tracked))')));
     expect(en).not.toContain('(unspecified)');
 
     const tr = renderTable('tr', [RECORDS.legacyFuel]);
-    expect(tr).toContain(rowName('tr', 'Yakıt (Belirtilmemiş (yakıt türleri izlenmeden önce girilmiş))'));
+    expect(tr).toContain(ariaLabel(recordName('tr', 'Yakıt (Belirtilmemiş (yakıt türleri izlenmeden önce girilmiş))')));
     expect(tr).not.toContain('(unspecified)');
   });
 
-  it('localises a listed activity, keeps an unfamiliar value as stored, and shows the category alone without one', () => {
-    const tr = renderTable('tr', [RECORDS.listed, RECORDS.unknown, RECORDS.listedElsewhere, RECORDS.absent]);
-    expect(tr).toContain(rowName('tr', `Yakıt (${MESSAGES.tr.dataEntry.activityTypes.diesel})`));
-    expect(tr).toContain(rowName('tr', 'Yakıt (kerosene_2019)'));
-    // `diesel` is a fuel, not a refrigerant: in this category it is unfamiliar.
-    expect(tr).toContain(rowName('tr', `${MESSAGES.tr.categories.Refrigerants} (diesel)`));
-    expect(tr).toContain(rowName('tr', 'Yakıt'));
+  it('shows no checkbox without a user who may send the drafts', () => {
+    const markup = renderTable('en', [RECORDS.listed]);
+    expect(markup).not.toContain(ariaLabel(`Select ${recordName('en', expectedLabels('en').listed)}`));
   });
 });

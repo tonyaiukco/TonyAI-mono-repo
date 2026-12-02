@@ -76,7 +76,7 @@ These are roles, not a statement that one model is more capable. One platform ma
 
 ### B3.3 Shared resources that need coordination
 
-No slot or reservation is needed to start work on any of these ([D-20261202-05](../decisions/log/2026-12.md#d-20261202-05)); the rules below coordinate concurrent writes. A change to the contract surface (`packages/shared-types/src/index.ts`, `apps/web/lib/api.ts`, the error-code registry) and every migration merges alone and first, before its consumers, unless the owner decides otherwise for one named change.
+No slot is needed to start work on the contract surface (`packages/shared-types/src/index.ts`, `apps/web/lib/api.ts`, the error-code registry) or on a migration ([D-20261202-05](../decisions/log/2026-12.md#d-20261202-05)). Such a change still merges alone and first, before its consumers, unless the owner decides otherwise for one named change. Concurrent writes to any shared file in this table are coordinated through the orchestrator (§ B3.2, rule 3). A shared test stack is still reserved, and its data-changing tests serialised (§ B3.2, rule 4). The other rows keep their own rule.
 
 | Resource | Why it conflicts | Coordination rule |
 |---|---|---|

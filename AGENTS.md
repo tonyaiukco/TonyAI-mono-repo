@@ -26,7 +26,18 @@ Owner-run from the owner's machine, or run by you only with the owner's explicit
 
 ## Non-negotiables
 
-CLAUDE.md states them and binds you in full (Read first, item 1): English only and its exceptions, Git and pull requests, emission factors and immutable snapshots, tenant isolation and RLS, the append-only audit log, runtime grants, one source of types, docs in their own homes, no target dates, and what is never committed. Two points it does not spell out for you:
+CLAUDE.md states them and binds you in full (Read first, item 1). In short:
+
+- Everything in the repository is English, apart from CLAUDE.md's three exceptions.
+- Never push to `main`; work on a `feat/`, `chore/` or `fix/` branch; the owner merges.
+- Never invent an emission factor, and never change a historic calculation snapshot.
+- Never weaken the API guard's tenant scoping or RLS, and never `FORCE` RLS.
+- Every mutation writes one `audit_log` row; nothing updates or deletes one.
+- A new table gets its runtime grant and its `runtime-role.mjs` entry.
+- Types come only from `@tonyai/shared-types`; the web reaches the API only through `api.ts`.
+- Docs go in their own homes, with no target dates; never commit `.env*`, `dist/`, `generated/` or `*.tsbuildinfo`.
+
+Two points CLAUDE.md does not spell out for you:
 
 - **UI copy and API errors:** every user-facing string goes through the TR/EN catalogues in `apps/web/messages/`, and an API refusal a screen words gets a registered error code — follow [`.claude/skills/localise-ui/SKILL.md`](.claude/skills/localise-ui/SKILL.md) and [`docs/architecture/localisation.md`](docs/architecture/localisation.md).
 - **OpenSpec is local only (owner decision 2026-11-25):** `openspec/` is git-ignored; never commit or push it, and never cite a path into it in the repository. Your plan is the task card; what a reader needs goes into the PR description. Name a change by its name, never by a path.

@@ -17,6 +17,7 @@ import {
   bearer,
   cleanupTrInputsFixture,
   createCommittedRecord,
+  createLegacySubmittedRecord,
   deleteRecordsAsService,
   getAccessToken,
   login,
@@ -175,6 +176,52 @@ test('the review queue and sheet name each record’s gas or fuel, in English an
       E2E_YEAR,
     );
     await expect(page.getByRole('dialog').getByText(trTitle, { exact: true })).toBeVisible();
+  } finally {
+    await deleteRecordsAsService(request, created);
+  }
+});
+
+/**
+ * The cases a saved record can hold that no write makes today (the records
+ * table's twin is `records-table-labels.spec.ts`): the legacy `unspecified`,
+ * a value no category lists, and no type at all. An empty string cannot be
+ * stored (`activity_records_activity_type_check`), so the untyped record
+ * stands for it. Lane: `SUB.mfg` Fuel, Q4 (two typed records) and Q2 (one
+ * untyped) of `E2E_YEAR`.
+ */
+test('the review queue names a legacy, an unfamiliar and an untyped record as Data Entry does, in English and Turkish', async ({ page, request }) => {
+  const token = await getAccessToken(request, ADMIN_EMAIL);
+  const created: string[] = [];
+  const fuel = (periodValue: string) => ({ ...diesel, periodValue });
+  try {
+    created.push(await createLegacySubmittedRecord(request, token, fuel('Q4'), 'unspecified'));
+    created.push(await createLegacySubmittedRecord(request, token, fuel('Q4'), 'kerosene_2019'));
+    created.push(await createLegacySubmittedRecord(request, token, fuel('Q2'), null));
+
+    await setReviewerLanguage('en');
+    await login(page, ADMIN_EMAIL);
+    await page.goto('/review');
+    await expect(row(page, MFG, enPeriods.values.Q4, E2E_YEAR, `${enCategories.Fuel} (${enDataEntry.notSpecifiedLegacy})`)).toHaveCount(1);
+    await expect(row(page, MFG, enPeriods.values.Q4, E2E_YEAR, `${enCategories.Fuel} (kerosene_2019)`)).toHaveCount(1);
+    await expect(row(page, MFG, enPeriods.values.Q4, E2E_YEAR, '(unspecified)')).toHaveCount(0);
+    const enUntyped = row(page, MFG, enPeriods.values.Q2, E2E_YEAR, enCategories.Fuel);
+    await expect(enUntyped).toHaveCount(1);
+    await expect(enUntyped).not.toContainText(`${enCategories.Fuel} (`);
+
+    await row(page, MFG, enPeriods.values.Q4, E2E_YEAR, `${enCategories.Fuel} (${enDataEntry.notSpecifiedLegacy})`).click();
+    const enTitle = title(enReview.sheet.title, `${enCategories.Fuel} (${enDataEntry.notSpecifiedLegacy})`, enPeriods.values.Q4, E2E_YEAR);
+    await expect(page.getByRole('dialog').getByText(enTitle, { exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    await setReviewerLanguage('tr');
+    await page.reload();
+    await expect(row(page, MFG, trPeriods.values.Q4, E2E_YEAR, `${trCategories.Fuel} (${trDataEntry.notSpecifiedLegacy})`)).toHaveCount(1);
+    await expect(row(page, MFG, trPeriods.values.Q4, E2E_YEAR, `${trCategories.Fuel} (kerosene_2019)`)).toHaveCount(1);
+    await expect(row(page, MFG, trPeriods.values.Q4, E2E_YEAR, '(unspecified)')).toHaveCount(0);
+    const trUntyped = row(page, MFG, trPeriods.values.Q2, E2E_YEAR, trCategories.Fuel);
+    await expect(trUntyped).toHaveCount(1);
+    await expect(trUntyped).not.toContainText(`${trCategories.Fuel} (`);
   } finally {
     await deleteRecordsAsService(request, created);
   }
