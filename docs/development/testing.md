@@ -125,7 +125,7 @@ The Ubuntu 24.04 job used Node 22, one Chromium worker and a newly provisioned l
 | Total runner time, one job, before billing rounding | 22.53 min |
 | Workflow creation to job completion, including queue | 22m38s |
 
-The job exceeded the 20-minute target by 2m32s in this observation.
+The job exceeded the 20-minute target by 2m32s in this observation. The owner accepted this result and chose to retain the serial, single-worker CI workflow. This closes the shard evaluation by owner decision. Shard performance was not measured.
 
 ## Choosing a local check
 
