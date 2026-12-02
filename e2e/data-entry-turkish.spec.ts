@@ -55,10 +55,8 @@ test('Data Entry speaks Turkish, and 1.234,5 typed in Turkish is saved as 1234.5
   await page.goto('/data-entry');
 
   await expect(page.getByText(trEntry.records.title, { exact: true })).toBeVisible();
-  // Collapsed (BUG-R2-05): its toggle names it. The template import section
-  // is gone from Data Entry (phase3 task 10.2).
+  // The collapsed context section is named by its toggle (BUG-R2-05).
   const toggle = (title: string) => page.getByRole('button', { name: new RegExp(`^${title}`) });
-  await expect(page.getByTestId('bulk-upload-section')).toHaveCount(0);
   await expect(toggle(trEntry.context.title)).toBeVisible();
   await expect(page.getByTestId('sign-out')).toHaveText('Çıkış yap');
 

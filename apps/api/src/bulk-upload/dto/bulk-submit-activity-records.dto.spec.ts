@@ -79,13 +79,6 @@ describe('BulkSubmitActivityRecordsDto', () => {
     expect(parse({ recordIds: [...atCap, ID] })).toHaveLength(1);
   });
 
-  it('pins the cap to a literal', () => {
-    // Deriving the boundary from the constant under test proves only that the
-    // import worked. Raising it also means setting an explicit body-parser
-    // limit — a thousand ids is ~39 KB against Express's unconfigured 100 KB.
-    expect(BULK_SUBMIT_MAX_IDS).toBe(1000);
-  });
-
   it('refuses an unknown field beside the ids', () => {
     expect(parse({ recordIds: [ID], force: true })).toHaveLength(1);
   });

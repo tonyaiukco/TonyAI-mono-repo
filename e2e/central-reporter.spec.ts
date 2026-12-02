@@ -176,7 +176,6 @@ test('a masterkey assigns a standard user two categories for five companies in t
 
     // No fuel card account anywhere (item 05).
     await expect(dialog.getByText(/fuel card/i)).toHaveCount(0);
-    await expect(page.getByTestId('onboarding-fuel-accounts')).toHaveCount(0);
     await dialog.getByRole('button', { name: enUsers.grantDialog.submit }).click();
     await expect(page.getByText(enUsers.grantDialog.saved)).toBeVisible();
     await expect(page.locator('tbody tr', { hasText: DUAL_EMAIL }).getByTestId('user-access-grant')).toBeVisible();

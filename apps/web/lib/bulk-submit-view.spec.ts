@@ -7,7 +7,6 @@ import type {
   BulkSubmitIssue,
   BulkSubmitIssueCode,
   BulkSubmitReportDTO,
-  BulkUploadAcceptedRow,
 } from '@/lib/types';
 import { ApiError, SESSION_EXPIRED_MESSAGE } from '@/lib/api';
 import {
@@ -16,7 +15,6 @@ import {
   capRefusedNotice as capRefusedNoticeIn,
   draftsSubmitLabel as draftsSubmitLabelIn,
   liveSelection,
-  eligibleForSubmit as eligibleForSubmitIn,
   failuresToShow,
   MAX_FAILURES_SHOWN,
   needsEvidenceBeforeSubmit,
@@ -42,7 +40,6 @@ import type { Locale } from '@/lib/types';
 const SUBMIT_ISSUE_LABEL: Record<BulkSubmitIssueCode, string> = en.bulkIssues;
 
 const copy = (locale: Locale = 'en') => copyFor('bulkSubmit', locale);
-const eligibleForSubmit = (rows: BulkUploadAcceptedRow[], locale: Locale = 'en') => eligibleForSubmitIn(rows, copy(locale));
 const submitConfirmation = (n: number, locale: Locale = 'en') => submitConfirmationIn(n, copy(locale));
 // The `errors` translator the screens pass for the deadline verdict.
 const errorsT = (locale: Locale = 'en') => copyFor('errors', locale).t as Parameters<typeof summariseSubmitIn>[1];
@@ -61,26 +58,6 @@ import type {
   SubmittingUser,
 } from '@/lib/bulk-submit-view';
 
-function imported(over: Partial<BulkUploadAcceptedRow> = {}): BulkUploadAcceptedRow {
-  return {
-    row: 2,
-    recordId: 'rec-1',
-    subsidiaryId: 'sub-1',
-    locationId: null,
-    reportingYear: 2024,
-    reportingPeriod: 'monthly',
-    periodValue: 'January',
-    category: 'Business Travel',
-    activityType: null,
-    activityValue: 1200,
-    activityUnit: 'kilometres',
-    tCo2e: 1.5,
-    parameters: null,
-    anomalous: false,
-    ...over,
-  };
-}
-
 function report(over: Partial<BulkSubmitReportDTO> = {}): BulkSubmitReportDTO {
   return { requested: 1, submitted: [], failed: [], ...over };
 }
@@ -92,89 +69,6 @@ const refused = (over: Partial<BulkSubmitIssue> = {}): BulkSubmitIssue => ({
   code: 'not_submittable',
   message: 'nope',
   ...over,
-});
-
-describe('eligibleForSubmit', () => {
-  it('offers the rows that can actually move', () => {
-    const { recordIds, blockedReason } = eligibleForSubmit([
-      imported({ recordId: 'a' }),
-      imported({ recordId: 'b' }),
-    ]);
-    expect(recordIds).toEqual(['a', 'b']);
-    expect(blockedReason).toBeNull();
-  });
-
-  it('holds back a category that needs an evidence file', () => {
-    // The server would refuse every one of them, and the import already warned
-    // on these rows — sending them to be told again teaches nothing.
-    const { recordIds, needingEvidence } = eligibleForSubmit([
-      imported({ recordId: 'a', category: 'Electricity' }),
-      imported({ recordId: 'b', category: 'Business Travel' }),
-    ]);
-    expect(recordIds).toEqual(['b']);
-    expect(needingEvidence).toBe(1);
-  });
-
-  it('explains an all-evidence import rather than offering a dead button', () => {
-    // This is the SEEDED case, and it is the whole feature on demo data: the
-    // factor library covers only Electricity, Natural Gas and Fuel, and all
-    // three require evidence — so everything importable is un-submittable in
-    // bulk. The copy has to name that, not present it as a failure.
-    const { recordIds, blockedReason } = eligibleForSubmit([
-      imported({ recordId: 'a', category: 'Electricity' }),
-      imported({ recordId: 'b', category: 'Natural Gas' }),
-    ]);
-    expect(recordIds).toEqual([]);
-    expect(blockedReason).toMatch(/evidence file/i);
-    expect(blockedReason).toMatch(/cannot attach/i);
-    expect(blockedReason).toBe(
-      'All 2 imported records need an evidence file before they can be submitted, and an import cannot attach one. Under Previous submissions, attach each invoice to the records it evidences — one file can cover several.',
-    );
-  });
-
-  it('uses the singular for one imported record', () => {
-    // It read "All 1 imported record needs an evidence file … Open each record
-    // below to add its invoice." This spec is now the ONLY verbatim pin: the
-    // e2e that used to repeat the sentence through a browser asserts the gate
-    // it names instead, so singular-versus-plural is owned here.
-    const { blockedReason } = eligibleForSubmit([
-      imported({ recordId: 'a', category: 'Water' }),
-    ]);
-    expect(blockedReason).toBe(
-      'The imported record needs an evidence file before it can be submitted, and an import cannot attach one. Open it below to add its invoice.',
-    );
-  });
-
-  it('says nothing at all when there was no import to speak of', () => {
-    expect(eligibleForSubmit([]).blockedReason).toBeNull();
-  });
-
-  it('drops rows with no id — a dry run has none by contract', () => {
-    expect(
-      eligibleForSubmit([imported({ recordId: null })]).recordIds,
-    ).toEqual([]);
-  });
-
-  it('never offers more ids than the endpoint accepts, and says how many it held back', () => {
-    // From the FRONT, and counted: a tail slice survived every assertion that
-    // checked only the length, and a silent overflow would show "Send 1,000
-    // records for review" after a 1,010-row import.
-    const rows = Array.from({ length: BULK_SUBMIT_MAX_IDS + 10 }, (_, i) =>
-      imported({ recordId: `rec-${i}` }),
-    );
-    const { recordIds, overCap } = eligibleForSubmit(rows);
-    expect(recordIds).toHaveLength(BULK_SUBMIT_MAX_IDS);
-    expect(recordIds[0]).toBe('rec-0');
-    expect(overCap).toBe(10);
-  });
-
-  it('holds nothing back when everything fits', () => {
-    expect(eligibleForSubmit([imported({ recordId: 'a' })]).overCap).toBe(0);
-  });
-
-  it('pins the cap to a literal', () => {
-    expect(BULK_SUBMIT_MAX_IDS).toBe(1000);
-  });
 });
 
 describe('SUBMIT_ISSUE_LABEL', () => {
@@ -383,19 +277,6 @@ describe('needsEvidenceBeforeSubmit', () => {
     expect(
       needsEvidenceBeforeSubmit({ category: 'Business Travel', evidenceCount: 0 }),
     ).toBe(false);
-  });
-
-  it('is the same rule the import surface applies', () => {
-    // Not a tautology: `eligibleForSubmit` passes `evidenceCount: 0` because an
-    // import cannot attach a file. If that literal is ever changed to read a
-    // field off the imported row — which carries none — this goes red rather
-    // than silently offering every evidence-required row.
-    const { recordIds, needingEvidence } = eligibleForSubmit([
-      imported({ recordId: 'a', category: 'Electricity' }),
-      imported({ recordId: 'b', category: 'Business Travel' }),
-    ]);
-    expect(recordIds).toEqual(['b']);
-    expect(needingEvidence).toBe(1);
   });
 });
 

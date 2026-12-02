@@ -90,7 +90,7 @@ describe('toUserSummary', () => {
 // service builds is evaluated on plain rows (the shapes it uses: equality,
 // `in`, `lt`, `OR`, `AND`, `some`/`none` on grants), so a scenario reads as
 // the database would answer it. The SQL itself is proven in
-// test/int/users.int.spec.ts.
+// test/int/onboarding.int.spec.ts.
 // ---------------------------------------------------------------------------
 
 const ORG = 'org-1';

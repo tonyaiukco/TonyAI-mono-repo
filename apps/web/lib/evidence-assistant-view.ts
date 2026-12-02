@@ -7,7 +7,6 @@
  * `evidenceAssistant` catalogue the screen passes (LP4-04, M2).
  */
 import type {
-  EvidenceAssistantDTO,
   EvidenceAssistantInvoiceDTO,
   EvidenceAssistantLineDTO,
   EvidenceAssistantUnreadReason,
@@ -30,7 +29,6 @@ export type AssistantKey =
   | "line"
   | "lineNoInvoice"
   | "lineNoPackage"
-  | "invoiceLevel"
   | "fuels.diesel"
   | "fuels.petrol"
   | "fuels.lpg"
@@ -100,12 +98,6 @@ export function lineText(
   });
 }
 
-/** The figure compared at invoice level, labelled as the invoice's rows in all packages — never as the invoice's figure. */
-export function invoiceLevelText(line: { fuel: "diesel" | "petrol"; invoiceLevelLitres: string | null }, copy: Copy): string | null {
-  if (line.invoiceLevelLitres === null) return null;
-  return copy.t("invoiceLevel", { litres: assistantLitres(line.invoiceLevelLitres, copy.locale), fuel: copy.t(`fuels.${line.fuel}`) });
-}
-
 /** The file the invoice was read from, with its pages in that file. */
 export function fileText(invoice: EvidenceAssistantInvoiceDTO, copy: Copy): string {
   return invoice.pageFrom === invoice.pageTo
@@ -142,11 +134,6 @@ export function splitSummary(
     notAttached: split.notAttached.map((n) => `${n.invoiceNo} — ${copy.t(`split.reasons.${n.reason}`)}`),
     failed: split.failedTargets.length > 0 ? copy.t("split.failed") : null,
   };
-}
-
-/** Whether the panel shows at all: off, nothing (the switch hides it, D8). */
-export function panelShown(dto: EvidenceAssistantDTO | null): boolean {
-  return dto === null || dto.enabled;
 }
 
 /**

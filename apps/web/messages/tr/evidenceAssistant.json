@@ -1,7 +1,6 @@
 {
   "title": "Kanıt Asistanı",
   "notADecision": "Size yardımcı bir karşılaştırma, karar değil: hiçbir adımı engellemez, karar sizindir.",
-  "loading": "Fatura okunuyor…",
   "tolerance": "Tolerans ±%{percent}",
   "states": {
     "consistent": "tutarlı görünüyor",
@@ -14,7 +13,6 @@
   "line": "Fatura: {invoice} L {fuel} ({number}, {period}) | Paket: {package} L",
   "lineNoInvoice": "Fatura: {fuel} satırı yok ({number}, {period}) | Paket: {package} L",
   "lineNoPackage": "Fatura: {invoice} L {fuel} ({number}, {period}) | Paket: {fuel} yok",
-  "invoiceLevel": "Bu faturanın tüm paketlerdeki satırları: {litres} L {fuel}",
   "fuels": {
     "diesel": "motorin",
     "petrol": "benzin",

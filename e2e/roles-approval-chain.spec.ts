@@ -178,7 +178,6 @@ test('a masterkey invites a standard user straight into a company with no super 
   await dialog.getByLabel(enUsers.inviteDialog.email, { exact: true }).fill(INVITED_STANDARD);
   await dialog.getByLabel(enUsers.inviteDialog.name, { exact: true }).fill('E2E Invited Standard User');
   await pickByFieldLabel(page, enUsers.inviteDialog.role, enUsers.roles.standard_user);
-  await expect(dialog.getByTestId('invite-standard-user-note')).toHaveCount(0);
   await dialog.getByRole('radio', { name: trading }).click();
   await dialog.getByTestId('category-picker').getByRole('checkbox', { name: enCategories.Electricity }).click();
   await dialog.getByRole('button', { name: enUsers.inviteDialog.submit }).click();

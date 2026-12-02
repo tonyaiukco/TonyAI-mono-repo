@@ -17,7 +17,6 @@ import enRecordStatus from "./en/recordStatus.json";
 import enUnits from "./en/units.json";
 import enGeography from "./en/geography.json";
 import enBulkSubmit from "./en/bulkSubmit.json";
-import enImports from "./en/imports.json";
 import enEvidence from "./en/evidence.json";
 import enCompleteness from "./en/completeness.json";
 import enEmissions from "./en/emissions.json";
@@ -54,7 +53,6 @@ import trRecordStatus from "./tr/recordStatus.json";
 import trUnits from "./tr/units.json";
 import trGeography from "./tr/geography.json";
 import trBulkSubmit from "./tr/bulkSubmit.json";
-import trImports from "./tr/imports.json";
 import trEvidence from "./tr/evidence.json";
 import trCompleteness from "./tr/completeness.json";
 import trEmissions from "./tr/emissions.json";
@@ -102,8 +100,7 @@ import trBulkFlow from "./tr/bulkFlow.json";
  *   recordStatus  an activity record's status: `label` (a badge) and `inline` (inside a sentence), keyed by ACTIVITY_RECORD_STATUSES
  *   units       ACTIVITY_UNITS' labels and blocked-unit reasons, keyed by the unit's value
  *   geography   GEOGRAPHY_CODES' names, keyed by the code
- *   bulkSubmit  sending several drafts for review at once — Previous submissions, Recent imports and the bulk upload (LP4-04)
- *   imports     Data Entry's Recent imports panel (LP4-04)
+ *   bulkSubmit  sending several drafts for review at once — Entered records (LP4-04)
  *   evidence    evidence files — the record's vault, attaching one file to several records, the review sheet's shared note (LP4-04)
  *   completeness  invoice coverage — Data Entry's coverage panel and the dashboard's cells and grid (LP4-04)
  *   targets     the Emissions screen's Targets tab (LP4-04)
@@ -145,7 +142,6 @@ const en = {
   units: enUnits,
   geography: enGeography,
   bulkSubmit: enBulkSubmit,
-  imports: enImports,
   evidence: enEvidence,
   completeness: enCompleteness,
   emissions: enEmissions,
@@ -187,7 +183,6 @@ const tr: Messages = {
   units: trUnits,
   geography: trGeography,
   bulkSubmit: trBulkSubmit,
-  imports: trImports,
   evidence: trEvidence,
   completeness: trCompleteness,
   emissions: trEmissions,

@@ -202,6 +202,3 @@ export async function repeatQuietly(
   }
   return false;
 }
-
-/** The name the acceptance callers and its tests know `repeatQuietly` by. */
-export const acceptInvitationQuietly = repeatQuietly;

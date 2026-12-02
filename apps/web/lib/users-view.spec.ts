@@ -23,7 +23,6 @@ import {
   chooseCompany,
   clearCategories,
   companySelection,
-  initialDraft,
   initialRoleChoice,
   invitableRoles,
   invitationNote,
@@ -174,8 +173,8 @@ describe('Access is edited from the row', () => {
   it('A masterkey edits a super_admin\'s companies: the action is on the row, a further company is sent', () => {
     const row = member({ id: 's1', role: 'super_admin', access: [grant('a'), grant('b')] });
     expect(rowActions(masterkey, row)).toMatchObject({ editAccess: true, menu: true });
-    const draft = toggleCompany(initialDraft(row), 'c', true);
-    expect(accessPayload('super_admin', draft)).toEqual([grant('a'), grant('b'), grant('c')]);
+    const draft = addCompanyRole(initialCompanyRoles(row), 'c', 'super_admin');
+    expect(companyRolesPayload(draft)).toEqual(['a', 'b', 'c'].map((id) => ({ ...grant(id), role: 'super_admin' })));
   });
 
   it('A masterkey on a standard user row: names the companies and edits the access (Phase 3, item 02)', () => {
@@ -262,10 +261,8 @@ describe('The access picker shows and changes the whole selection', () => {
   });
 
   it('A carried-over account with two companies: both held with their categories, each withdrawable or editable, none addable', () => {
-    const row = member({ id: 'co', role: 'standard_user', access: [grant('a', ['Fuel', 'Electricity']), grant('c', ['Waste'])] });
-    const initial = initialDraft(row);
+    const initial = [grant('a', ['Electricity', 'Fuel']), grant('c', ['Waste'])];
     expect(isCarriedOver('standard_user', initial)).toBe(true);
-    expect(initial).toEqual([grant('a', ['Electricity', 'Fuel']), grant('c', ['Waste'])]);
     const edited = toggleCategory(initial, 'c', 'Water', true);
     expect(edited).toEqual([grant('a', ['Electricity', 'Fuel']), grant('c', ['Waste', 'Water'])]);
     const withdrawn = withdrawCompany(edited, 'a');
@@ -405,7 +402,7 @@ describe('A role change to a granted role leads to the access choice', () => {
   it('An auditor becomes a super_admin: the access editor opens with no company ticked and the warning', () => {
     const after = member({ id: 'x', role: 'super_admin', access: [] });
     expect(roleChangeFollowUp(masterkey, 'auditor', after)).toBe('openAccessEditor');
-    const draft = initialDraft(after);
+    const draft = initialCompanyRoles(after);
     expect(draft).toEqual([]);
     expect(accessWarnings('super_admin', draft, companies('a')).noCompany).toBe(true);
   });
@@ -435,8 +432,8 @@ describe('A standard user is assigned one company', () => {
 
   it('A second company for an assigned user: choosing B replaces A, never adds to it', () => {
     const row = member({ id: 'su', role: 'standard_user', access: [grant('a', ['Electricity'])] });
-    expect(isCarriedOver('standard_user', initialDraft(row))).toBe(false);
-    expect(accessPayload('standard_user', chooseCompany(initialDraft(row), 'b'))).toEqual([grant('b')]);
+    expect(isCarriedOver('standard_user', row.access)).toBe(false);
+    expect(accessPayload('standard_user', chooseCompany(row.access, 'b'))).toEqual([grant('b')]);
   });
 
   it('Moving a user to another company: A unticked, B ticked, sent as B alone', () => {
@@ -445,7 +442,7 @@ describe('A standard user is assigned one company', () => {
   });
 
   it('A carried-over account keeps its companies: a category change on A sends A and C', () => {
-    const initial = initialDraft(member({ role: 'standard_user', access: [grant('a', [...CATEGORIES]), grant('c', [...CATEGORIES])] }));
+    const initial = [grant('a', [...CATEGORIES]), grant('c', [...CATEGORIES])];
     const edited = toggleCategory(initial, 'a', 'Waste', false);
     expect(accessPayload('standard_user', edited).map((g) => g.subsidiaryId)).toEqual(['a', 'c']);
     expect(edited[0].categories).not.toContain('Waste');
@@ -468,8 +465,8 @@ describe('A standard user\'s grant names categories', () => {
   });
 
   it('An unknown category: the checklist offers only the product\'s categories, and a stray name is never sent', () => {
-    const stray = initialDraft(member({ access: [grant('a', ['Steam' as Category, 'Fuel'])] }));
-    expect(stray).toEqual([grant('a', ['Fuel'])]);
+    const stray = initialCompanyRoles(member({ access: [grant('a', ['Steam' as Category, 'Fuel'])] }));
+    expect(companyRolesPayload(stray)).toEqual([{ ...grant('a', ['Fuel']), role: 'standard_user' }]);
     expect(CATEGORIES).not.toContain('Steam');
   });
 
@@ -479,7 +476,7 @@ describe('A standard user\'s grant names categories', () => {
 
   it('Categories sent for a super_admin: the request carries none (never access_role_mismatch)', () => {
     const row = member({ role: 'super_admin', access: [grant('a', ['Fuel'])] });
-    expect(initialDraft(row)).toEqual([grant('a')]);
+    expect(initialCompanyRoles(row)).toEqual([{ ...grant('a'), role: 'super_admin' }]);
     expect(accessPayload('super_admin', [grant('a', ['Fuel']), grant('a')])).toEqual([grant('a')]);
   });
 });
@@ -527,7 +524,7 @@ describe('A super_admin assigns standard users in their own companies', () => {
   it('Editing leaves other companies\' grants alone: only the grants the reader sees are sent', () => {
     // The API answers a super_admin granted A with the user's grant for A alone.
     const row = member({ role: 'standard_user', access: [grant('a', ['Fuel'])] });
-    expect(accessPayload('standard_user', withdrawCompany(initialDraft(row), 'a'))).toEqual([]);
+    expect(accessPayload('standard_user', withdrawCompany(row.access, 'a'))).toEqual([]);
   });
 
   it('A super_admin changes a role: not offered, nor disabling or enabling', () => {

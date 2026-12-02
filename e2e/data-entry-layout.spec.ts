@@ -92,7 +92,6 @@ test('the sections read in QA order, and the secondary ones start collapsed', as
   expect(new Set([scope, activity, evidence, context, submit, table]).size).toBe(6);
   // The template import panel is gone from Data Entry (phase3 task 10.2): bulk
   // upload is the Mobile Combustion box of `bulk-upload.spec.ts`.
-  await expect(page.getByTestId('bulk-upload-section')).toHaveCount(0);
   await expect(page.getByText('Recent imports', { exact: true })).toHaveCount(0);
 
   // The vault is there before any save, held mode.

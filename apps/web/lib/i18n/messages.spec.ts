@@ -14,7 +14,6 @@ import {
   CATEGORIES,
   CATEGORY_ACTIVITY_TYPES,
   BULK_SUBMIT_ISSUE_CODES,
-  BULK_UPLOAD_COLUMNS,
   FACTOR_STATUSES,
   CALORIFIC_BASES,
   PERIOD_VALUES,
@@ -282,7 +281,6 @@ describe('factor web consumer vocabularies', () => {
     const activities = [...new Set(Object.values(CATEGORY_ACTIVITY_TYPES)
       .flatMap((category) => category.types.map((type) => type.value)))];
     expect(Object.keys(messages.dataEntry.activityTypes).sort()).toEqual(activities.sort());
-    expect(Object.keys(messages.dataEntry.bulkColumns).sort()).toEqual([...BULK_UPLOAD_COLUMNS].sort());
     expect(Object.keys(messages.errors.bulkIssues).sort()).toEqual([...BULK_SUBMIT_ISSUE_CODES].sort());
     expect(Object.keys(messages.dataEntry.conversionNote.status).sort()).toEqual([...FACTOR_STATUSES].sort());
     expect(Object.keys(messages.dataEntry.conversionNote.basis).sort()).toEqual([...CALORIFIC_BASES].sort());

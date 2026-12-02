@@ -3,11 +3,9 @@ import { EVIDENCE_ASSISTANT_UNREAD_REASONS, EVIDENCE_SPLIT_NOT_ATTACHED_REASONS,
 import { copyFor } from "@/lib/i18n/testing";
 import {
   fileText,
-  invoiceLevelText,
   latestOnly,
   lineChip,
   lineText,
-  panelShown,
   periodLabel,
   shortInvoiceNo,
   splitSummary,
@@ -48,11 +46,6 @@ describe("the comparison line (INC-2.9 §5's shape)", () => {
     expect(lineText({ fuel: "petrol", invoiceLitres: "10.00", packageLitres: null }, invoice, en)).toBe(
       "Invoice: 10 L petrol (DAU…244, 01–15.02) | Package: no petrol",
     );
-  });
-
-  it("labels the invoice-level figure as the invoice's rows in all packages", () => {
-    expect(invoiceLevelText({ fuel: "petrol", invoiceLevelLitres: "456.21" }, tr)).toBe("Bu faturanın tüm paketlerdeki satırları: 456,21 L benzin");
-    expect(invoiceLevelText({ fuel: "petrol", invoiceLevelLitres: null }, en)).toBeNull();
   });
 
   it("prints a period across months, a code as written, and the number short", () => {
@@ -120,12 +113,6 @@ describe("a split upload's summary (D10)", () => {
 });
 
 describe("the panel's request", () => {
-  it("is hidden only when the assistant is off", () => {
-    expect(panelShown({ enabled: false })).toBe(false);
-    expect(panelShown(null)).toBe(true);
-    expect(panelShown({ enabled: true, tolerancePercent: 1, unread: { reason: "no_evidence" } })).toBe(true);
-  });
-
   it("drops a late answer to an earlier request", () => {
     const guard = latestOnly();
     const first = guard.next();
