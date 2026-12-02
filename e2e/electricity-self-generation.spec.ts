@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { test, expect, type APIRequestContext, type Page, type Route } from '@playwright/test';
+import { expect, type APIRequestContext, type Page, type Route } from '@playwright/test';
+import { test } from './electricity-fixture';
 import enCategories from '../apps/web/messages/en/categories.json';
 import enDataEntry from '../apps/web/messages/en/dataEntry.json';
 import enPeriods from '../apps/web/messages/en/periods.json';
@@ -22,7 +23,6 @@ import {
   createCommittedRecord,
   deleteRecordsAsService,
   getAccessToken,
-  login,
   pickByFieldLabel,
 } from './helpers';
 
@@ -72,6 +72,9 @@ const BLOCK = {
 } as const;
 
 const created: string[] = [];
+// A trace of a credential-bearing browser context can retain cookies.
+test.use({ trace: 'off', video: 'off' });
+
 test.afterEach(async ({ request }) => {
   if (created.length > 0) await deleteRecordsAsService(request, created.splice(0));
 });
@@ -126,7 +129,6 @@ async function read(request: APIRequestContext, token: string, id: string) {
 
 /** Opens the lane's Electricity draft in Edit mode. */
 async function openDraft(page: Page) {
-  await login(page, ADMIN_EMAIL);
   await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_YEAR));
@@ -340,7 +342,6 @@ test('a Natural Gas draft another client turned into Electricity with a block is
   created.push(id);
 
   // The form opens the Natural Gas draft.
-  await login(page, ADMIN_EMAIL);
   await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_YEAR));
@@ -391,7 +392,6 @@ test('a voided record copied to a new draft keeps its block', async ({ page, req
   });
   expect(voided.ok(), await voided.text()).toBe(true);
 
-  await login(page, ADMIN_EMAIL);
   await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_YEAR));
@@ -412,7 +412,6 @@ test('a voided record copied to a new draft keeps its block', async ({ page, req
 });
 
 test('a plain grid record is saved with no parameters, as before', async ({ page, request }) => {
-  await login(page, ADMIN_EMAIL);
   await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.category, enCategories.Electricity);
@@ -442,7 +441,6 @@ test('a plain grid record is saved with no parameters, as before', async ({ page
 
 /** A new whole-company Electricity record on the form, in the lane's period, not saved. */
 async function newGridRecord(page: Page, periodValue = PERIOD, value = '5000') {
-  await login(page, ADMIN_EMAIL);
   await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.category, enCategories.Electricity);
@@ -724,7 +722,6 @@ test('the review sheet shows a CHP block, notes a missing gas record and a balan
 
   // The admin entered it, and a masterkey's record is decided by its author
   // (`recordApprover`): the admin reviews it, as a self-approval.
-  await login(page, ADMIN_EMAIL);
   await openSheet();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByTestId('review-self-generation-generated')).toHaveText('4,000 kWh');
@@ -766,7 +763,6 @@ test('the section reads decimals in the user\'s language', async ({ page, reques
     request.patch(`${API_BASE}/me/preferences`, { headers: bearer(token), data: { language: value } });
   expect((await language('tr')).status()).toBe(200);
   try {
-    await login(page, ADMIN_EMAIL);
     await page.goto('/data-entry');
     await pickByFieldLabel(page, trDataEntry.subsidiary, SUBSIDIARY_OPTION);
     await pickByFieldLabel(page, trDataEntry.category, trCategories.Electricity);
@@ -954,7 +950,6 @@ test('the review sheet holds its decisions until it has read the record, and dro
   const dialog = page.getByRole('dialog');
   const approve = dialog.getByRole('button', { name: enReview.sheet.approve, exact: true });
 
-  await login(page, ADMIN_EMAIL);
   await page.goto('/review');
 
   // A read that fails: the decisions wait, and Retry reads it again.
@@ -1010,7 +1005,6 @@ const siteRow = (page: Page) =>
 test('the start of review an opening sends names the submission it saw; refused, the sheet reads again once and never starts again', async ({ page, request }) => {
   const token = await getAccessToken(request, ADMIN_EMAIL);
   const id = await submittedAtSite(request, token);
-  await login(page, ADMIN_EMAIL);
   await page.goto('/review');
   // The open's start of review is held until the author has sent a newer submission.
   let release!: () => void;
@@ -1057,7 +1051,6 @@ test('the start of review an opening sends names the submission it saw; refused,
 test('a review step answered after the sheet was closed and opened again leaves the new opening alone', async ({ page, request }) => {
   const token = await getAccessToken(request, ADMIN_EMAIL);
   const id = await submittedAtSite(request, token);
-  await login(page, ADMIN_EMAIL);
   await page.goto('/review');
   const dialog = page.getByRole('dialog');
 
@@ -1127,7 +1120,6 @@ test('a page of files answered after the list started again is not added to it',
     return route.continue();
   });
 
-  await login(page, ADMIN_EMAIL);
   await page.goto('/review');
   const dialog = page.getByRole('dialog');
   await siteRow(page).click();
@@ -1149,7 +1141,6 @@ test('a page of files answered after the list started again is not added to it',
 test('a record gone since the queue was read leaves it, with no Retry', async ({ page, request }) => {
   const token = await getAccessToken(request, ADMIN_EMAIL);
   const id = await submittedAtSite(request, token);
-  await login(page, ADMIN_EMAIL);
   await page.goto('/review');
   const RECORD = `**/api/v1/activity-records/${id}`;
   await page.route(RECORD, (route) =>

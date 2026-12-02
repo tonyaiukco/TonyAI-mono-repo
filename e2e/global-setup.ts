@@ -3,6 +3,7 @@ import {
   cleanupFuelData,
   cleanupFuelFactorFixture,
   cleanupQuarterly,
+  cleanupBulkPrincipals,
   cleanupE2ELocations,
   cleanupE2ESubsidiaries,
   cleanupE2EFactors,
@@ -27,6 +28,7 @@ export default async function globalSetup(): Promise<void> {
     await cleanupFuelData(ctx);
     await cleanupFuelFactorFixture();
     await cleanupQuarterly(ctx);
+    await cleanupBulkPrincipals();
     await cleanupE2ETargets(ctx);
     await cleanupE2ESubsidiaries(ctx);
     await cleanupE2ELocations(ctx);

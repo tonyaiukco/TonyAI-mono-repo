@@ -1,4 +1,5 @@
-import { test, expect, type APIRequestContext } from '@playwright/test';
+import { expect, type APIRequestContext } from '@playwright/test';
+import { test } from './bulk-fixtures';
 import ExcelJS from 'exceljs';
 import type { BulkUploadAcceptedRow, BulkUploadRowIssue } from '@tonyai/shared-types';
 // The API's own hand-built workbook fixtures: the files below are ones no
@@ -13,9 +14,7 @@ import {
   E2E_YEAR,
   ENTRY_EMAIL,
   SUB,
-  getAccessToken,
   postBulkImport,
-  waitOutImportThrottle,
 } from './helpers';
 
 /**
@@ -32,8 +31,7 @@ import {
  * a subsidiary and category no other spec writes together. Every import is a
  * dry run, so nothing is written and nothing needs cleaning up.
  *
- * Budget: four imports, all as `entry@`, inside the fresh window `beforeAll`
- * buys. The route allows five per minute per user.
+ * Each case uses a fresh entry identity with the Logistics grant.
  */
 const HEADER = [
   'subsidiaryId',
@@ -80,16 +78,13 @@ function dryRun(request: APIRequestContext, token: string, buffer: Buffer, fileN
   });
 }
 
+// Playwright traces include Auth admin headers even for a separate request context.
+test.use({ trace: 'off' });
 test.describe.configure({ mode: 'serial' });
-test.beforeAll(async () => {
-  // The hook's own timeout defaults to the test timeout, which is 60s — one
-  // second less than the wait it has to make.
-  test.setTimeout(90_000);
-  await waitOutImportThrottle();
-});
 
-test('a workbook saved by a spreadsheet writer dry-runs row for row', async ({ request }) => {
-  const token = await getAccessToken(request, ENTRY_EMAIL);
+
+test('a workbook saved by a spreadsheet writer dry-runs row for row', async ({ request, principal }) => {
+  const token = (await principal(ENTRY_EMAIL)).token;
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Records');
   sheet.addRow(HEADER);
@@ -110,13 +105,11 @@ test('a workbook saved by a spreadsheet writer dry-runs row for row', async ({ r
   expect(report.accepted.map((accepted) => accepted.row)).toEqual([2, 3]);
 });
 
-test('a workbook that killed the old loader is answered, and the API keeps serving', async ({
-  request,
-}) => {
+test('a workbook that killed the old loader is answered, and the API keeps serving', async ({ request, principal }) => {
   // A dropdown over the whole sheet, a merge to its last cell, a name over all
   // of it and a column span far past XFD. Under exceljs's loader, each of these
   // alone aborted the process under a 256 MB heap (measured).
-  const token = await getAccessToken(request, ENTRY_EMAIL);
+  const token = (await principal(ENTRY_EMAIL)).token;
   const buffer = xlsx({
     sheetData: row(1, HEADER) + row(2, values('Q1', 12)) + row(3, values('Q2', 14)),
     beforeSheetData: '<cols><col min="1" max="200000000" width="12" customWidth="1"/></cols>',
@@ -137,10 +130,8 @@ test('a workbook that killed the old loader is answered, and the API keeps servi
   expect((await request.get(`${API_BASE}/health`)).ok()).toBe(true);
 });
 
-test('a merged cell over an imported column, and an archive that unpacks too far, are refused in words', async ({
-  request,
-}) => {
-  const token = await getAccessToken(request, ENTRY_EMAIL);
+test('a merged cell over an imported column, and an archive that unpacks too far, are refused in words', async ({ request, principal }) => {
+  const token = (await principal(ENTRY_EMAIL)).token;
 
   const merged = await dryRun(
     request,

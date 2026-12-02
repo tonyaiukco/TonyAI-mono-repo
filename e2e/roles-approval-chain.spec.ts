@@ -2,6 +2,7 @@ import { test, expect, request as playwrightRequest, type APIRequestContext, typ
 import { holdsRecords, type SubsidiaryDTO, type UserSummaryDTO } from '@tonyai/shared-types';
 import enCategories from '../apps/web/messages/en/categories.json';
 import enDataEntry from '../apps/web/messages/en/dataEntry.json';
+import enAudit from '../apps/web/messages/en/audit.json';
 import enRecordTrail from '../apps/web/messages/en/recordTrail.json';
 import enReview from '../apps/web/messages/en/review.json';
 import enUsers from '../apps/web/messages/en/users.json';
@@ -408,7 +409,9 @@ test('a masterkey approving its own record makes a self-approval the auditor rea
     await login(page, AUDITOR_EMAIL);
     await page.goto('/audit');
     await expect(page.getByRole('heading', { name: 'Audit Trail' })).toBeVisible();
-    await page.locator('table tbody tr').first().click();
+    const newest = page.locator('table tbody tr').first();
+    await expect(newest.getByRole('cell', { name: enAudit.actions.self_approve, exact: true })).toBeVisible();
+    await newest.click();
     const trail = page.getByTestId('record-trail');
     const event = trail.locator('[data-testid="record-trail-event"][data-kind="self_approved"]');
     await expect(event).toContainText(enRecordTrail.kinds.self_approved);

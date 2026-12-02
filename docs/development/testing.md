@@ -50,3 +50,113 @@ and the proxy redirect when Auth rejects a saved session.
 Run it with `node --test infra/tests/docs_knowledge.test.mjs`. CI runs it in the `build` job's existing `node --test infra/tests/*.test.mjs` step, so it gates every pull request.
 
 **A new edition of a signed source.** A correction to a reviewer-signed source is a new file, a new edition, never an edit of the signed one. Add the new file's path to `FROZEN_PATHS` when something cites it, and when it is signed, its SHA-256 to `SIGNED_DIGESTS`. The old file and its digest never change.
+
+## Test feedback measurements
+
+### Baseline
+
+On 2026-12-02, before the baseline measurement, the orchestrator aligned the eight local seed user passwords with the CI seed default. The measurement uses the default with `TONYAI_TEST_PASSWORD` unset.
+
+At `14eb987d`, Playwright discovery under Node 22.23.5 listed 360 cases in 64 files for the serial Chromium project. Vitest listed 181 API, 84 web, 9 database and 18 shared-types unit test files. The API integration configuration is a separate gate.
+
+On the owner's macOS machine, after a frozen install in a fresh worktree, `pnpm --filter @tonyai/web exec vitest run lib/report-coverage-view.spec.ts` passed all 11 tests in 2.41 s wall time on the first invocation and 0.69 s on the immediate repeat. Vitest attributed 4 ms and 3 ms respectively to test execution.
+
+### Hosted reference runs
+
+Wall time spans the first job start through the last job completion. Runner minutes sum elapsed time across jobs before billing adjustments. The runs cover different revisions.
+
+| Run | SHA | Workflow | Job wall time | Runner minutes |
+| --- | --- | --- | ---: | ---: |
+| 45012482422 | 26db565b | E2E | 14m52s | 14.87 |
+| 46419648625 | eb20a2b6 | E2E | 21m41s | 21.68 |
+| 46758345186 | b8adacbf | E2E | 27m29s | 27.48 |
+| 46772450977 | df2432b0 | CI | 8m06s | 16.38 |
+| 46772451157 | df2432b0 | Integration | 7m54s | 7.90 |
+| 46854270447 | 14eb987d | CI | 4m34s | 14.60 |
+
+In E2E run 46758345186 the Supabase step took 1m53s, Chromium installation took 23s, the E2E step took 24m26s and post-write RLS probes took 9s. The E2E step includes server preparation, hooks, test execution and teardown.
+
+### Full local baseline
+
+On the prepared local Supabase stack, the full command used a single worker, fresh API and production web processes, zero retries, a timing-only reporter and tracing disabled. Build caches were present. All 360 listed IDs appeared exactly once. Of those, 359 passed and one was skipped because the evidence assistant was disabled. The independent RLS probe passed after teardown.
+
+| Measured interval | Elapsed |
+| --- | ---: |
+| Command start to first case start (build, server readiness and global setup) | 29.1 s |
+| Before hooks, summed across cases | 259.4 s |
+| After hooks, summed across cases | 26.1 s |
+| Playwright reported test durations, summed across cases | 650.1 s |
+| Last case start plus its reported duration to reporter end | 0.4 s |
+| Full command wall time | 15m31s |
+| Hosted runner minutes for this local run | 0 |
+
+Playwright's test durations include some fixture and hook time and exclude the four file-level quota waits. The four before-hook intervals containing those waits measured 61.0 s each. The rows are overlapping observations. The last interval also depends on Playwright's duration accounting and is not an isolated measurement of global teardown.
+
+The selected reporting flow ran both files in one invocation at the same SHA. All 13 reporting-context cases and all three report cases passed. This reporter also recorded hook start times, isolating time in the test bodies.
+
+| Selected run | Startup and global setup | Before hooks | Test bodies between hooks | After hooks | Last hook end to reporter end | Wall time | Hosted runner minutes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reporting context and reports | 25.273 s | 0.910 s | 21.306 s | 0.699 s | 0.221 s | 48 s | 0 |
+
+## Choosing a local check
+
+Use Node 22 and the repository's pinned pnpm. On a fresh checkout, install with `pnpm install --frozen-lockfile` and prepare workspace dependencies with `pnpm exec turbo run build --filter=@tonyai/db...`. Run the examples from the repository root.
+
+| Change | First relevant check | What this exercises |
+| --- | --- | --- |
+| Web report coverage presentation | `pnpm --filter @tonyai/web exec vitest run lib/report-coverage-view.spec.ts` | Coverage labels and values |
+| API report vocabulary | `pnpm --filter @tonyai/api exec vitest run src/reports/report-vocabulary.spec.ts` | API report terminology |
+| Shared reporting context | `pnpm --filter @tonyai/shared-types exec vitest run src/reporting-context.spec.ts` | Parsing and normalization of the shared context |
+
+For repeat local lint runs, `pnpm lint:cached` stores results by file content under `node_modules/.cache/eslint/`. CI runs the full `pnpm lint`.
+
+For early type feedback, run `pnpm --filter @tonyai/web typecheck`, `pnpm --filter @tonyai/api typecheck` or `pnpm --filter @tonyai/shared-types typecheck` for the edited package. To check a changed source against the root lint rules, pass its path, for example `pnpm exec eslint apps/web/lib/report-coverage-view.ts`.
+
+For a reporting change that crosses the API and UI, run `pnpm exec playwright test e2e/reporting-context.spec.ts e2e/reports.spec.ts` on the local migrated and seeded stack. The two files share a single server startup, worker and cleanup cycle. Close other local E2E and integration runs before starting.
+
+For shared contracts, auth, calculations, locking or approval, migrations, and changes whose consumers are uncertain, run the root checks `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test`, then `pnpm e2e` on the prepared stack. The root typecheck includes E2E and API spec types. For the API data path, also run `pnpm --filter @tonyai/api test:int` and `pnpm rls:probe` using the local API environment. Keep integration and E2E serial. The full hosted workflows provide the production image and exact-commit release checks.
+
+
+### Managed API startup
+
+Both `pnpm e2e` and `pnpm exec playwright test` build the API at managed server startup. Stop any existing API listener on port 3001 before running either command. A health response alone cannot identify which checkout built a running API, so both entry points require a free API port. Select several spec files in one command to share the verified process for the duration of that run. The local web server retains its existing reuse setting.
+
+### Bulk fixtures and API build cost
+
+The four import-quota files ran 24 cases in both the original and reversed order. At the baseline their combined first-to-last case interval was 249.867 s. With disposable principals the same interval was 8.310 s, including fixture costs. The real 429 and the second user's independent file validation both passed. A separate source-edit control counted one API compilation for both E2E entry points, and zero compilations when either refused an occupied API port.
+
+### Electricity authentication pilot
+
+The self-generation browser cases prepare the seed masterkey's whole-organisation membership once per worker. Each test restores the signed-in cookies, original activity timestamp and tab selection into a fresh context and validates both the API profile and the Auth session. The state stays in memory; the pilot disables traces and video. Login, switching, language, idle-session and tab-isolation specs continue to perform their own sign-ins.
+
+At 29 cases, the original pilot file took 82.0 s from reporter start to end; with prepared authentication it took 70.9 s on the same machine. All 290 assertions issued from the spec file ran in both. Total Playwright expect steps changed from 519 to 384 because form sign-in and membership selection were no longer repeated.
+
+### HTTP-only API coverage
+
+With the loopback Supabase stack migrated and seeded, run `pnpm e2e:http`. The HTTP profile builds and starts the runtime-role API, runs the shared setup and cleanup once, and requires neither Next.js nor Chromium. List its cases with `pnpm e2e:http --list`. Eight files supply 37 cases:
+
+| Spec | Cases |
+| --- | ---: |
+| bulk-submit-refusals | 3 |
+| bulk-upload-api | 10 |
+| bulk-upload-isolation | 8 |
+| bulk-upload-xlsx | 3 |
+| evidence-retention | 3 |
+| malformed-id | 2 |
+| period-value-canonical | 3 |
+| subsidiary-contact | 5 |
+
+The regular `pnpm e2e` command includes these cases alongside the 323 cases in the remaining files. Use the full command when the change crosses authentication, calculations, record lifecycle or unclear dependencies. The HTTP profile exercises actual multipart/XLSX ingestion, database-backed audit and isolation, including the independent principal quota.
+
+### Browser matrix review
+
+The electricity, gas and Turkish input review retained all 56 cases in their existing files. No case was moved, so the placement change accounts for zero tests and zero seconds of savings.
+
+| File | Cases | Coverage that requires the existing path |
+| --- | ---: | --- |
+| electricity-self-generation | 29 | Form state through edit, copy, undo, partial uploads, delayed responses, preview and review. The version-refusal case already uses HTTP directly. |
+| natural-gas-energy-bill | 12 | Displayed units, net/gross selection and persisted quantity across imported drafts, copies, corrections and period changes. |
+| data-entry-tr-inputs | 14 | Equipment refill defaults versus explicit choices, language and unit labels, preview-to-save agreement, fuel switches and evidence refusals on author and reviewer screens. |
+| data-entry-turkish | 1 | Locale-specific text entry, language switching and the value actually saved. |
+
+A calculation assertion alone cannot observe a stale selection, a discarded raw input, a mislabeled option or a response applied to the wrong form. No equivalent replacement covering those observations was demonstrated.

@@ -1,4 +1,5 @@
-import { test, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test } from './bulk-fixtures';
 import { randomUUID } from 'node:crypto';
 import {
   ADMIN_EMAIL,
@@ -12,13 +13,11 @@ import {
   E2E_BULK_CATEGORY,
   E2E_PERIOD,
   ENTRY_EMAIL,
-  getAccessToken,
   lockPeriod,
   membershipFor,
   postBulkImport,
   readAuditSince,
   serviceReadRecords,
-  waitOutImportThrottle,
   SUB,
   tokenOwner,
 } from './helpers';
@@ -33,7 +32,7 @@ import {
  * record in its tuple is pending review, and the API refuses to delete a
  * submitted record, so the `finally` here must go through the service role.
  *
- * Lane: `SUB.logistics` / quarterly `E2E_YEAR` / Q2, Q3 and Q4 — the least
+ * Lane: `SUB.logistics` / quarterly `E2E_YEAR` / Q1 through Q4 — the least
  * contended of the two subsidiaries `entry@` can reach, which it enters under
  * its central reporter membership (phase3 design D3; `bearerFor`). Q2 is the one this file
  * also LOCKS, and unlocks again in its `finally`. `SUB.trading` Q1 is never
@@ -41,20 +40,10 @@ import {
  */
 const SUBSIDIARY = SUB.logistics;
 
+// Playwright traces include Auth admin headers even for a separate request context.
+test.use({ trace: 'off' });
 test.describe.configure({ mode: 'serial' });
-/**
- * This file spends four imports, and it used to rely on nothing that sorts
- * before `bulk-s…` touching the import route — an invariant written down
- * nowhere, which the first spec to break it would turn into a 429 inside a test
- * asserting something else. It buys its own window instead, like the other
- * three bulk files.
- */
-test.beforeAll(async () => {
-  // The hook's own timeout defaults to the test timeout, which is 60s — one
-  // second less than the wait it has to make.
-  test.setTimeout(90_000);
-  await waitOutImportThrottle();
-});
+
 
 /** Import one row and return its id — the arrange step for most cases here. */
 async function importOne(
@@ -94,9 +83,7 @@ function submitMany(
   });
 }
 
-test('each refusal a seeded database can reach names its own record, code and sentence', async ({
-  request,
-}) => {
+test('each refusal a seeded database can reach names its own record, code and sentence', async ({ request, principal }) => {
   // Five of the seven `BULK_SUBMIT_ISSUE_CODES`. `unexpected` is unreachable by
   // design — it is the catch-all for an exception nobody classified — and
   // `variance_reason_required` needs an anomaly baseline (a committed earlier
@@ -104,8 +91,8 @@ test('each refusal a seeded database can reach names its own record, code and se
   // import already warns `would_block_submit` for it, the bulk path's mapping
   // has unit coverage, and `anomaly-short-history.spec.ts` proves the gate.
   // `not_submittable` is the second test below.
-  const adminToken = await getAccessToken(request, ADMIN_EMAIL);
-  const entryToken = await getAccessToken(request, ENTRY_EMAIL);
+  const adminToken = (await principal(ADMIN_EMAIL)).token;
+  const entryToken = (await principal(ENTRY_EMAIL)).token;
   const created: string[] = [];
   let lockId: string | null = null;
 
@@ -115,7 +102,8 @@ test('each refusal a seeded database can reach names its own record, code and se
     // (`Waste`) exists precisely because it needs no evidence, so importing
     // there and calling the variable `needsEvidence` produced a record that
     // submitted cleanly and a test that asserted a code the server never sent.
-    const needsEvidence = await importOne(request, entryToken, 'Q3', {
+    // review-queue keeps its rejected Logistics electricity record in Q3.
+    const needsEvidence = await importOne(request, entryToken, 'Q1', {
       category: 'Electricity',
       activityUnit: 'kWh',
       activityValue: 120000,
@@ -171,7 +159,7 @@ test('each refusal a seeded database can reach names its own record, code and se
     expect(lockedBody.failed[0].message).toMatch(/is locked/);
   } finally {
     if (lockId) {
-      const adminToken = await getAccessToken(request, ADMIN_EMAIL);
+      const adminToken = (await principal(ADMIN_EMAIL)).token;
       await request.delete(`${API_BASE}/period-locks/${lockId}`, {
         headers: bearer(adminToken),
       });
@@ -180,14 +168,14 @@ test('each refusal a seeded database can reach names its own record, code and se
   }
 });
 
-test('a draft with evidence really does move, and only once', async ({ request }) => {
+test('a draft with evidence really does move, and only once', async ({ request, principal }) => {
   // The (d) path's shape: import, attach evidence per record through the
   // ordinary single-record endpoint, then bulk-submit. But the import is
   // `Waste`, the fixture category, and it needs no file, so the evidence
   // here is incidental: this test would pass without it. The
   // evidence-required path, with the file attached through the vault, is
   // `drafts-bulk-submit-evidence.spec.ts`.
-  const entryToken = await getAccessToken(request, ENTRY_EMAIL);
+  const entryToken = (await principal(ENTRY_EMAIL)).token;
   const since = new Date().toISOString();
   const created: string[] = [];
 
@@ -237,12 +225,12 @@ test('a draft with evidence really does move, and only once', async ({ request }
   }
 });
 
-test('a role that may not author gets one 403, and it is recorded', async ({ request }) => {
+test('a role that may not author gets one 403, and it is recorded', async ({ request, principal }) => {
   // Not a per-record report: a role cannot change mid-batch. And the refusal
   // is audited, because a seat probing the write surface is the interaction
   // most worth keeping on an append-only trail.
   // An auditor: reads everything, authors nothing.
-  const auditorToken = await getAccessToken(request, AUDITOR_EMAIL);
+  const auditorToken = (await principal(AUDITOR_EMAIL)).token;
   const since = new Date().toISOString();
 
   const res = await submitMany(request, auditorToken, [randomUUID()]);
