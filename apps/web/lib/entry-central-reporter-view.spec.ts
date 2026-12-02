@@ -2,15 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '@/lib/api';
 import { describeFor } from '@/lib/i18n/testing';
 import { MESSAGES } from '@/messages';
-import type { BulkUploadRowIssue, UserAccessRowDTO } from '@/lib/types';
-import { issueSentence } from './bulk-upload-view';
+import type { UserAccessRowDTO } from '@/lib/types';
 import { categoryGate, grantCompaniesInView, grantEntryBoxes, isCentralReporterSession, offeredCategories } from './entry-categories-view';
 
 /**
  * Data Entry for a central reporter (inc26-central-reporter-onboarding, task
  * 5.4): the main company and the grant's companies, each with its own
- * categories; and the period refusal in the reader's language, on save and
- * in the bulk panel's row results.
+ * categories; and the period refusal in the reader's language on save.
  */
 
 const reporter = {
@@ -52,12 +50,6 @@ describe('the period refusal in the reader\'s language', () => {
     expect(tr).not.toContain('{');
     const other = describeFor('en')(new ApiError('English', 409, 'single_entry_period_conflict', { ...params, side: 'central_reporter' })).title;
     expect(other).toBe('A central reporter already entered Mobile Combustion for March 2026, or a period overlapping it, for this company, so its own users cannot enter it in that period.');
-  });
-
-  it("in the bulk panel's row results: the same sentence from the row's params; any other row keeps the server's", () => {
-    const row: BulkUploadRowIssue = { row: 4, column: null, code: 'single_entry_period_conflict', message: 'English', params };
-    expect(issueSentence(row, describeFor('tr'))).toBe(describeFor('tr')(refusal).title);
-    expect(issueSentence({ ...row, code: 'duplicate_existing', params: undefined }, describeFor('tr'))).toBe('English');
   });
 });
 

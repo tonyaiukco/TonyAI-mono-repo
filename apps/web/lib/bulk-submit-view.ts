@@ -24,9 +24,9 @@ import type { RecordWords } from '@/lib/vocabulary';
  * The client half of bulk submit: which imported rows can even be sent, what
  * the outcome means, and what the screen says about it.
  *
- * Here rather than in the panel for the reason `bulk-upload-view.ts` gives:
- * `vitest.config.ts` collects only `lib/**`, so a sentence decided in a
- * component has no coverage in either direction.
+ * Here rather than in the panel: a sentence decided in a view module is
+ * covered by a Node spec in both languages, which one decided inside a
+ * component is not.
  */
 
 export { BULK_SUBMIT_MAX_IDS, needsEvidenceBeforeSubmit } from '@/lib/types';

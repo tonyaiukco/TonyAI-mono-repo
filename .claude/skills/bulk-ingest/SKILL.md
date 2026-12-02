@@ -54,8 +54,8 @@ below ("Variant: the generic bulk upload").
   A refusal the user can act on gets its own row code, not `invalid`: a comma
   figure is `wrong_decimal_separator` (`isCommaFigure`), and a DTO constraint
   declared with `codedConstraint` keeps its code on the row (`rowCodeOf` —
-  `activity_value_too_large`). Add a new code's TR/EN label under
-  `errors.bulkUploadIssues`.
+  `activity_value_too_large`). A screen that shows the code gets its TR/EN
+  label in that screen's catalogue (`localise-ui`).
 - **Show what was read (D15).** The preview's accepted row carries the number
   and unit the write will store (`activityValue`, `storedUnit(activityUnit)`),
   taken from the validated DTO, never the cell's text — a dot-decimal file's

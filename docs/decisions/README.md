@@ -10,6 +10,8 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261202-05](log/2026-12.md#d-20261202-05) | 2026-12-02 | No slot is needed to start contract or migration work; concurrent writes stay coordinated, migration order is reviewed and no parallel migration generation on one database; a contract or migration change still merges alone and first (owner) |  |
+| [D-20261202-04](log/2026-12.md#d-20261202-04) | 2026-12-02 | The repository cleanup ships as one PR, an exception to "contract changes merge alone and first" for that change only; the template import's web layer is retired, its API kept (owner) |  |
 | [D-20261202-03](log/2026-12.md#d-20261202-03) | 2026-12-02 | LP2-05 handed to Codex in three PRs; task 5.1 evaluated on one full main run (22m32s, over the 20-minute tuning target); serial E2E CI kept and the shard pilot waived (owner) |  |
 | [D-20261202-02](log/2026-12.md#d-20261202-02) | 2026-12-02 | The rest of group B of the phase3 follow-ups: 7, 10 and 17 closed; 1, 2, 3, 8, 9, 16 and 23 tied to their work; 4, 12, 13 and 15 external; item 27 left open until the owner has talked with the team (owner) |  |
 | [D-20261202-01](log/2026-12.md#d-20261202-01) | 2026-12-02 | Group B of the phase3 follow-ups: only a manager of saved choices saves an answer that hides rows; a central reporter is not listed a saved answer outside its grant; Reports names an unavailable selection so and disables its export (owner; items 14, 19, 28) |  |

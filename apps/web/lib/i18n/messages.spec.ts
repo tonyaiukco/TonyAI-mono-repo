@@ -11,7 +11,6 @@ import {
   VARIANCE_BASES,
   PARAMETERS_REQUIRED_INPUTS,
   RECORD_APPROVERS,
-  BULK_UPLOAD_ISSUE_CODES,
   CATEGORIES,
   CATEGORY_ACTIVITY_TYPES,
   BULK_SUBMIT_ISSUE_CODES,
@@ -133,9 +132,6 @@ describe("the catalogues", () => {
       'users.roles.masterkey',
       // The root's type name, alike in both languages (INC-2.6 §2: "Holding").
       'subsidiaries.tree.types.holding',
-      'bulkUpload.groupHeading',
-      'bulkUpload.sizeCap',
-      'bulkUpload.tonnes.figure',
       'completeness.panel.slotLabel',
       'dataEntry.preview.sourceValue',
       // A unit with no words (BUG-R2-05's records table).
@@ -306,18 +302,6 @@ describe("the value bound (LP4-04)", () => {
     const sentence = MESSAGES[locale].errors.codes.volume_correction_out_of_range;
     expect(sentence).toContain(format.format(VOLUME_CORRECTION_FACTOR_MIN));
     expect(sentence).toContain(format.format(VOLUME_CORRECTION_FACTOR_MAX));
-  });
-});
-
-describe("the bulk import's issue labels (LP4-04)", () => {
-  // The template import's codes; the provider upload's row codes went with the Fuel files page (phase3 task 10.5).
-  const ISSUE_CODES = [...BULK_UPLOAD_ISSUE_CODES];
-
-  it.each(SUPPORTED_LOCALES)("%s: one non-empty, distinct label per BULK_UPLOAD_ISSUE_CODES entry, and no stray", (locale) => {
-    const labels = MESSAGES[locale].errors.bulkUploadIssues as Record<string, string>;
-    expect(Object.keys(labels).sort()).toEqual([...ISSUE_CODES].sort());
-    expect(Object.values(labels).every((v) => v.trim() !== "")).toBe(true);
-    expect(new Set(Object.values(labels)).size).toBe(ISSUE_CODES.length);
   });
 });
 

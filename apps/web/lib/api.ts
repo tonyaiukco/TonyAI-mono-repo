@@ -110,7 +110,6 @@ import type {
   UpdateLocationInput,
   UpdateSubsidiaryInput,
   UpdateTargetInput,
-  BulkUploadReportDTO,
   BulkSubmitReportDTO,
   UpdatePreferencesRequest,
   InviteUserRequest,
@@ -944,31 +943,7 @@ export const api = {
       method: "DELETE",
     }),
 
-  // --- Bulk upload (WP8) ---
-
-  /**
-   * Import activity records from a CSV/XLSX.
-   *
-   * `dryRun` is REQUIRED by the server and sent as the literal `"true"` or
-   * `"false"`: the DTO accepts only those two spellings, and `"yes"`, `"1"` or
-   * an omitted field is a 400 — deliberately, because this flag decides
-   * whether up to a thousand irreversible audited records are written.
-   */
-  bulkUploadActivityRecords: async (
-    file: File,
-    dryRun: boolean,
-  ): Promise<BulkUploadReportDTO> => {
-    const form = new FormData();
-    form.append("file", file);
-    form.append("dryRun", dryRun ? "true" : "false");
-    const res = await fetch(`${BASE_URL}/bulk-upload/activity-records`, {
-      method: "POST",
-      headers: await authHeaders(),
-      body: form,
-    });
-    if (!res.ok) throw await apiError(res);
-    return (await res.json()) as BulkUploadReportDTO;
-  },
+  // --- Bulk submit (WP8) ---
 
   /**
    * Send many imported drafts for review at once.
@@ -1104,25 +1079,6 @@ export const api = {
       `/fuel-batches/${encodeURIComponent(batchId)}/evidence/${encodeURIComponent(evidenceId)}`,
       { method: "DELETE" },
     ),
-
-  /** Download the import template (XLSX), pre-filled with reachable entities. */
-  downloadBulkUploadTemplate: async (): Promise<void> => {
-    const res = await fetch(`${BASE_URL}/bulk-upload/template`, {
-      headers: await authHeaders(),
-    });
-    if (!res.ok) throw await apiError(res);
-    const blob = await res.blob();
-    const disposition = res.headers.get("Content-Disposition") ?? "";
-    const filename =
-      /filename="([^"]+)"/.exec(disposition)?.[1] ??
-      "tonyai-bulk-upload-template.xlsx";
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
-  },
 
   // --- Emissions analytics ---
   emissionsSummary: (params: EmissionsSummaryParams = {}) => {
