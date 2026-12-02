@@ -90,6 +90,19 @@ function runtimeApi(): { command: string; env?: Record<string, string> } {
 }
 const api = runtimeApi();
 
+export const apiServer = {
+  command: api.command,
+  ...(api.env ? { env: api.env } : {}),
+  cwd: apiDir,
+  url: 'http://localhost:3001/api/v1/health',
+  reuseExistingServer: false,
+  // 180s rather than 120s: tuned on a laptop, but a 2-vCPU CI runner has to
+  // cold-build Nest and build Next before the health check can pass.
+  timeout: 180_000,
+  stdout: 'pipe',
+  stderr: 'pipe',
+} as const;
+
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: false,
@@ -126,18 +139,7 @@ export default defineConfig({
   ],
 
   webServer: [
-    {
-      command: api.command,
-      ...(api.env ? { env: api.env } : {}),
-      cwd: apiDir,
-      url: 'http://localhost:3001/api/v1/health',
-      reuseExistingServer: false,
-      // 180s rather than 120s: tuned on a laptop, but a 2-vCPU CI runner has to
-      // cold-build Nest and build Next before the health check can pass.
-      timeout: 180_000,
-      stdout: 'pipe',
-      stderr: 'pipe',
-    },
+    apiServer,
     {
       /**
        * Production build under CI, dev server locally.

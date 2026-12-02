@@ -130,3 +130,20 @@ The four import-quota files ran 24 cases in both the original and reversed order
 The self-generation browser cases prepare the seed masterkey's whole-organisation membership once per worker. Each test restores the signed-in cookies, original activity timestamp and tab selection into a fresh context and validates both the API profile and the Auth session. The state stays in memory; the pilot disables traces and video. Login, switching, language, idle-session and tab-isolation specs continue to perform their own sign-ins.
 
 At 29 cases, the original pilot file took 82.0 s from reporter start to end; with prepared authentication it took 70.9 s on the same machine. All 290 assertions issued from the spec file ran in both. Total Playwright expect steps changed from 519 to 384 because form sign-in and membership selection were no longer repeated.
+
+### HTTP-only API coverage
+
+With the loopback Supabase stack migrated and seeded, run `pnpm e2e:http`. The HTTP profile builds and starts the runtime-role API, runs the shared setup and cleanup once, and requires neither Next.js nor Chromium. List its cases with `pnpm e2e:http --list`. Eight files supply 37 cases:
+
+| Spec | Cases |
+| --- | ---: |
+| bulk-submit-refusals | 3 |
+| bulk-upload-api | 10 |
+| bulk-upload-isolation | 8 |
+| bulk-upload-xlsx | 3 |
+| evidence-retention | 3 |
+| malformed-id | 2 |
+| period-value-canonical | 3 |
+| subsidiary-contact | 5 |
+
+The regular `pnpm e2e` command includes these cases alongside the 323 cases in the remaining files. Use the full command when the change crosses authentication, calculations, record lifecycle or unclear dependencies. The HTTP profile exercises actual multipart/XLSX ingestion, database-backed audit and isolation, including the independent principal quota.
