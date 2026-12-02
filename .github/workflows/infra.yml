@@ -36,9 +36,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/infra-tests"
           "$RUNNER_TEMP/infra-tests/bin/python" -m pip install --only-binary=:all: --require-hashes -r infra/tests/requirements.txt
           echo "$RUNNER_TEMP/infra-tests/bin" >> "$GITHUB_PATH"
-      - name: Infrastructure unit and failure-path tests
-        run: python3 -m unittest discover -s infra/tests -v
-      - name: Regression mutation checks
+      - name: Infrastructure baseline and regression mutation checks
         run: python3 infra/tests/check_mutations.py
       - name: State security and writer policy
         run: python3 infra/scripts/check_terraform_policy.py
