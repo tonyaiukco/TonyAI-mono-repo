@@ -33,10 +33,6 @@ const STATUS_TEXT: Readonly<Record<number, string>> = {
   504: 'Gateway Timeout',
 };
 
-export function statusText(status: number): string | undefined {
-  return STATUS_TEXT[status];
-}
-
 /**
  * The body of a coded refusal, for `new XxxException(errorBody(…))`. The
  * status comes from the registry, so a code cannot answer with another one.

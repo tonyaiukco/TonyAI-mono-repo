@@ -41,16 +41,6 @@ describe('LP4-05 paged client contracts', () => {
       .rejects.toMatchObject({ status: 400, code: 'validation_failed' });
     expect(fetchMock).not.toHaveBeenCalled();
   });
-
-  it.each([undefined, 4800, 10000])('accepts legacy or server-configured report budgets: %s', async (recordLimit) => {
-    respond({ recordLimit });
-    expect((await api.reportMeta({ year: 2026 })).recordLimit).toBe(recordLimit);
-  });
-
-  it.each([null, 0, -1, 1.5, '5000', Number.MAX_SAFE_INTEGER + 1])('rejects invalid advertised report budgets: %s', async (recordLimit) => {
-    respond({ recordLimit });
-    await expect(api.reportMeta({ year: 2026 })).rejects.toMatchObject({ status: 502, code: 'internal_error' });
-  });
   it('preserves all activity filters and opaque cursor bytes without draining pages', async () => {
     respond({ items: [{ id: 'record' }], limit: 25, nextCursor: 'next-page' });
     await api.listActivityRecordPage({

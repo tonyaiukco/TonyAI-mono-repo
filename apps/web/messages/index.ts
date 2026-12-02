@@ -19,7 +19,6 @@ import enGeography from "./en/geography.json";
 import enBulkSubmit from "./en/bulkSubmit.json";
 import enImports from "./en/imports.json";
 import enEvidence from "./en/evidence.json";
-import enBulkUpload from "./en/bulkUpload.json";
 import enCompleteness from "./en/completeness.json";
 import enEmissions from "./en/emissions.json";
 import enTargets from "./en/targets.json";
@@ -57,7 +56,6 @@ import trGeography from "./tr/geography.json";
 import trBulkSubmit from "./tr/bulkSubmit.json";
 import trImports from "./tr/imports.json";
 import trEvidence from "./tr/evidence.json";
-import trBulkUpload from "./tr/bulkUpload.json";
 import trCompleteness from "./tr/completeness.json";
 import trEmissions from "./tr/emissions.json";
 import trTargets from "./tr/targets.json";
@@ -107,7 +105,6 @@ import trBulkFlow from "./tr/bulkFlow.json";
  *   bulkSubmit  sending several drafts for review at once — Previous submissions, Recent imports and the bulk upload (LP4-04)
  *   imports     Data Entry's Recent imports panel (LP4-04)
  *   evidence    evidence files — the record's vault, attaching one file to several records, the review sheet's shared note (LP4-04)
- *   bulkUpload  Data Entry's bulk upload panel and its verdicts (LP4-04)
  *   completeness  invoice coverage — Data Entry's coverage panel and the dashboard's cells and grid (LP4-04)
  *   targets     the Emissions screen's Targets tab (LP4-04)
  *   intensity   the Emissions screen's intensity view (LP4-04)
@@ -150,7 +147,6 @@ const en = {
   bulkSubmit: enBulkSubmit,
   imports: enImports,
   evidence: enEvidence,
-  bulkUpload: enBulkUpload,
   completeness: enCompleteness,
   emissions: enEmissions,
   targets: enTargets,
@@ -193,7 +189,6 @@ const tr: Messages = {
   bulkSubmit: trBulkSubmit,
   imports: trImports,
   evidence: trEvidence,
-  bulkUpload: trBulkUpload,
   completeness: trCompleteness,
   emissions: trEmissions,
   targets: trTargets,

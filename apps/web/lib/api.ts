@@ -86,7 +86,6 @@ import type {
   EvidenceUrlDTO,
   ImportBatchDetailDTO,
   ImportBatchDTO,
-  IntensityResponseDTO,
   LocationDTO,
   PeriodLockDTO,
   EmissionsSummary,
@@ -97,7 +96,6 @@ import type {
   ReportingIntensityData,
   ReportExportType,
   ReportMetaDTO,
-  ReportParams,
   TargetDTO,
   TargetProgressDTO,
   SubsidiaryCompletenessDTO,
@@ -112,7 +110,6 @@ import type {
   UpdateLocationInput,
   UpdateSubsidiaryInput,
   UpdateTargetInput,
-  BulkUploadReportDTO,
   BulkSubmitReportDTO,
   UpdatePreferencesRequest,
   InviteUserRequest,
@@ -259,7 +256,7 @@ function errorParams(raw: unknown): ApiErrorParams | undefined {
  * Turn a failed response into an `ApiError` carrying the server's own sentence.
  *
  * Extracted because there were three byte-identical copies — in `apiFetch`, in
- * `uploadEvidence` and in `downloadReport` — and the two multipart/blob calls
+ * `uploadEvidence` and in the report download — and the two multipart/blob calls
  * this file gains next would have made five. The duplication exists at all
  * because `apiFetch` sets `Content-Type: application/json` unconditionally,
  * which suppresses the browser's multipart boundary, so a file upload cannot
@@ -945,80 +942,8 @@ export const api = {
     apiFetch<{ id: string; deleted: true }>(`/denominators/${id}`, {
       method: "DELETE",
     }),
-  /** @deprecated LP3-02 N1: annual screens use `reportingIntensity`; no screen calls this. */
-  intensity: (params: { year?: number; subsidiaryId?: string } = {}) => {
-    const search = new URLSearchParams();
-    if (params.year !== undefined) search.set("year", String(params.year));
-    if (params.subsidiaryId) search.set("subsidiaryId", params.subsidiaryId);
-    const qs = search.toString();
-    return apiFetch<IntensityResponseDTO>(`/intensity${qs ? `?${qs}` : ""}`);
-  },
 
-  // --- Reports (WP6, FR §5) ---
-  /** @deprecated LP3-02 N1: Reports uses `reportingMeta`; no screen calls this. */
-  reportMeta: async (params: { year: number; subsidiaryId?: string }) => {
-    const search = new URLSearchParams({ year: String(params.year) });
-    if (params.subsidiaryId) search.set("subsidiaryId", params.subsidiaryId);
-    const result = await apiFetch<ReportMetaDTO>(`/reports/meta?${search.toString()}`);
-    if (result.recordLimit !== undefined && (!Number.isSafeInteger(result.recordLimit) || result.recordLimit < 1)) {
-      throw new ApiError("The server returned an incompatible report limit.", 502, "internal_error");
-    }
-    return result;
-  },
-  /** Download a generated report artifact and hand it to the browser.
-   * @deprecated LP3-02 N1: Reports uses `downloadReportingReport`; no screen calls this. */
-  downloadReport: async (kind: ReportExportType, params: ReportParams): Promise<void> => {
-    const search = new URLSearchParams({
-      template: params.template,
-      year: String(params.year),
-    });
-    if (params.subsidiaryId) search.set("subsidiaryId", params.subsidiaryId);
-    if (params.includeMethodologyNotes !== undefined)
-      search.set("includeMethodologyNotes", String(params.includeMethodologyNotes));
-    if (params.includeEvidenceSummary !== undefined)
-      search.set("includeEvidenceSummary", String(params.includeEvidenceSummary));
-    const res = await fetch(`${BASE_URL}/reports/${kind}?${search.toString()}`, {
-      headers: await authHeaders(),
-    });
-    if (!res.ok) throw await apiError(res);
-    const blob = await res.blob();
-    const disposition = res.headers.get("Content-Disposition") ?? "";
-    const filename =
-      /filename="([^"]+)"/.exec(disposition)?.[1] ??
-      `tonyai-report.${kind === "excel" ? "xlsx" : kind}`;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
-  },
-
-  // --- Bulk upload (WP8) ---
-
-  /**
-   * Import activity records from a CSV/XLSX.
-   *
-   * `dryRun` is REQUIRED by the server and sent as the literal `"true"` or
-   * `"false"`: the DTO accepts only those two spellings, and `"yes"`, `"1"` or
-   * an omitted field is a 400 — deliberately, because this flag decides
-   * whether up to a thousand irreversible audited records are written.
-   */
-  bulkUploadActivityRecords: async (
-    file: File,
-    dryRun: boolean,
-  ): Promise<BulkUploadReportDTO> => {
-    const form = new FormData();
-    form.append("file", file);
-    form.append("dryRun", dryRun ? "true" : "false");
-    const res = await fetch(`${BASE_URL}/bulk-upload/activity-records`, {
-      method: "POST",
-      headers: await authHeaders(),
-      body: form,
-    });
-    if (!res.ok) throw await apiError(res);
-    return (await res.json()) as BulkUploadReportDTO;
-  },
+  // --- Bulk submit (WP8) ---
 
   /**
    * Send many imported drafts for review at once.
@@ -1155,25 +1080,6 @@ export const api = {
       { method: "DELETE" },
     ),
 
-  /** Download the import template (XLSX), pre-filled with reachable entities. */
-  downloadBulkUploadTemplate: async (): Promise<void> => {
-    const res = await fetch(`${BASE_URL}/bulk-upload/template`, {
-      headers: await authHeaders(),
-    });
-    if (!res.ok) throw await apiError(res);
-    const blob = await res.blob();
-    const disposition = res.headers.get("Content-Disposition") ?? "";
-    const filename =
-      /filename="([^"]+)"/.exec(disposition)?.[1] ??
-      "tonyai-bulk-upload-template.xlsx";
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
-  },
-
   // --- Emissions analytics ---
   emissionsSummary: (params: EmissionsSummaryParams = {}) => {
     const search = new URLSearchParams();
@@ -1186,20 +1092,6 @@ export const api = {
       `/emissions/summary${qs ? `?${qs}` : ""}`,
     );
   },
-  /** @deprecated LP3-02 N1: the dashboard uses `reportingMatrix`; no screen calls this. */
-  trackingMatrix: (params: { year?: number; subsidiaryId?: string } = {}) => {
-    const search = new URLSearchParams();
-    if (params.year !== undefined) search.set("year", String(params.year));
-    // The server DTO has accepted this since WP17 PR 2; the client simply did
-    // not pass it, so a caller wanting one subsidiary had to download the
-    // whole matrix.
-    if (params.subsidiaryId) search.set("subsidiaryId", params.subsidiaryId);
-    const qs = search.toString();
-    return apiFetch<TrackingMatrixDTO>(
-      `/emissions/tracking-matrix${qs ? `?${qs}` : ""}`,
-    );
-  },
-
   /**
    * Which invoice slots are open for one subsidiary and year (WP17 / DASH-3).
    *

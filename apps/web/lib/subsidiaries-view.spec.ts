@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '@/lib/api';
 import { copyFor, describeFor } from '@/lib/i18n/testing';
 import { SUBSIDIARY_BLOCKER_KINDS, type SubsidiaryBlockerCount } from '@/lib/types';
-import { treeFigure, treeRows, parseNaceCode, parseSharePercent, blockerLines, deletableNote, locationCountLine, subsidiaryError } from './subsidiaries-view';
+import { treeFigure, treeRows, parseNaceCode, parseSharePercent, blockerLines, deletableNote, subsidiaryError } from './subsidiaries-view';
 
 const en = copyFor('subsidiaries');
 const tr = copyFor('subsidiaries', 'tr');
@@ -62,15 +62,6 @@ describe('deletableNote', () => {
   it('says nothing goes with the company: a facility now blocks the delete (inc26-group-tree, RD9)', () => {
     expect(deletableNote(en)).toBe('Nothing depends on this subsidiary, so it can be deleted from the register.');
     expect(deletableNote(tr)).toBe(tr.t('dependents.deletableNothing'));
-  });
-});
-
-
-describe('locationCountLine', () => {
-  it('counts the locations beside the name', () => {
-    expect(locationCountLine('Acme', 1, en)).toBe('Acme · 1 location');
-    expect(locationCountLine('Acme', 2, en)).toBe('Acme · 2 locations');
-    expect(locationCountLine('Acme', 1500, tr)).toBe('Acme · 1.500 konum');
   });
 });
 

@@ -23,10 +23,8 @@ import { ImportBatchesService } from './import-batches.service';
  * even on total failure, and the per-user throttle.
  *
  * (An earlier version of this comment also claimed `import-x/no-cycle` forbade
- * the reverse edge. It does not: a bulk-submit service in `activity-records`
- * would need nothing from here but `UserThrottlerGuard`, which imports only
- * `@nestjs/throttler` and the auth types. Cohesion is the whole reason, and it
- * is enough.)
+ * the reverse edge. It does not. Cohesion is the whole reason, and it is
+ * enough.)
  *
  * Its ROUTE is a separate decision and goes the other way — `BulkSubmitController`
  * serves `/activity-records/bulk-submit`, because the resource is a record,

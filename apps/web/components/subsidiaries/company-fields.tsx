@@ -8,9 +8,6 @@ import { geographyLabel } from "@/lib/vocabulary";
 import { LOGO_ACCEPT } from "@/lib/company-logo-view";
 import type { CompanyFormValues, SectorChoice } from "@/lib/company-form";
 
-export { EMPTY_COMPANY_FORM } from "@/lib/company-form";
-export type CompanyForm = CompanyFormValues;
-
 export function Field({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
   return (
     <div className="space-y-2">

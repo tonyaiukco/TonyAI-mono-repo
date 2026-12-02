@@ -71,12 +71,10 @@ import {
   ACTIVITY_RECORD_STATUSES,
   CATEGORIES,
   isSubmittable,
-  recordActivityTypesFor,
   unitSymbol,
   tonnesDisplayOptions,
 } from "@/lib/types";
 import type {
-  ActivityRecordDTO,
   ActivityRecordPageItemDTO,
   ActivityRecordStatus,
   AuthUser,
@@ -87,8 +85,7 @@ import { RecordTrail } from "@/components/record-trail";
 import { mayReadRecordTrail } from "@/lib/types";
 import { useDescribeError, useRecordWords, showErrorToast } from "@/lib/i18n/hooks";
 import { formatNumber } from "@/lib/i18n/number";
-import type { RecordWords } from "@/lib/vocabulary";
-import type { Messages } from "@/messages";
+import { categoryWithActivity } from "@/lib/vocabulary";
 
 /**
  * The records table under the Data Entry form (BUG-R2-05; before it, the
@@ -202,24 +199,6 @@ export interface AttachRequest {
   preselect: readonly string[];
 }
 
-
-/**
- * The category as a row names it, with its activity type when it has one
- * (LP3-03): diesel and petrol of one site and month are two records, and
- * without the type their rows — and their checkboxes' accessible names — would
- * be identical.
- */
-function categoryWithActivity(
-  r: Pick<ActivityRecordDTO, "category" | "activityType">,
-  words: RecordWords,
-  activity: (key: `activityTypes.${keyof Messages["dataEntry"]["activityTypes"]}`) => string,
-): string {
-  const category = words.category(r.category);
-  if (!r.activityType) return category;
-  const known = recordActivityTypesFor(r.category).some((type) => type.value === r.activityType);
-  const label = known ? activity(`activityTypes.${r.activityType as keyof Messages["dataEntry"]["activityTypes"]}`) : r.activityType;
-  return `${category} (${label})`;
-}
 
 /**
  * Edit, Recall and Copy to new draft for one row (BUG-R2-03): siblings of the
@@ -793,7 +772,7 @@ export function RecordsTable({
               const checked = attachMode ? liveAttach.includes(r.id) : live.includes(r.id);
               const onToggle = attachMode ? toggleAttachRow : toggle;
               const reason = attachMode ? attach.reasonById[r.id] : reasonById[r.id];
-              const category = categoryWithActivity(r, words, t);
+              const category = categoryWithActivity(words, r);
               // `locationName` is optional on the contract, so a bare `??`
               // would label a site row as the whole company if the include
               // were ever dropped — a false claim on the one screen built to

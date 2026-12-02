@@ -14,24 +14,6 @@
     "unexpected": "İncelemeye gönderilemedi",
     "category_not_granted": "Kategori artık size atanmış değil"
   },
-  "bulkUploadIssues": {
-    "invalid": "Geçersiz değer",
-    "wrong_decimal_separator": "Sayıda virgül var",
-    "activity_value_too_large": "Değer çok büyük",
-    "duplicate_in_file": "Bu dosyada yineleniyor",
-    "duplicate_existing": "Zaten kayıtlı",
-    "not_found": "Bilinmeyen raporlama birimi",
-    "no_factor": "Emisyon faktörü yok",
-    "period_locked": "Dönem kapalı",
-    "unexpected": "İçe aktarılamadı",
-    "not_processed_deadline": "Süre sınırı dolduğu için işlenmedi",
-    "formula_lead": "Formül olarak okunuyor",
-    "would_block_submit": "Henüz incelemeye gönderilemez",
-    "evidence_required": "Kanıt dosyası gerekiyor",
-    "category_not_granted": "Kategori size atanmamış",
-    "entity_closed_to_data_entry": "Veri girişine kapalı",
-    "single_entry_period_conflict": "Dönem diğer tarafça girilmiş"
-  },
   "codes": {
     "query_too_broad": "Bu istek işleme sınırını aşıyor. Filtreleri daraltın veya daha küçük bir rapor isteyin.",
     "bad_request": "İstek işlenemedi.",

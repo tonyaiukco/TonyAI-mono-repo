@@ -1,6 +1,6 @@
 # TonyAI: AI-assisted development workflow
 
-> Moved from [`README.md`](../../README.md) on 2026-11-05 (OpenSpec change `refactor-readme`); the text is unchanged.
+> Moved from [`README.md`](../../README.md) on 2026-11-05 (OpenSpec change `refactor-readme`) and kept current since.
 
 ## The AI subagent team
 
@@ -37,7 +37,7 @@ Recurring procedures are packaged as **skills** in [`.claude/skills/`](../../.cl
 | **transactional-email** | Send one of the product's emails from the API — TR/EN server catalogue (`intl-messageformat`), escaped HTML + text, a link built on `APP_URL`, the outcome recorded rather than thrown, an in-memory transport in tests (LP4-01) |
 | **factor-release-import** | Load, correct or withdraw an emission-factor release: a file in the import contract's shape, checked by `validateFactorReleaseImport`, loaded whole and sealed by the loader CLI as `tonyai_factor_loader`, an erratum as a new edition that withdraws what it corrects, a dry run before every `--apply` (LP4-02) |
 
-The relevant subagents (`backend-integrator`, `architect`, `security-rls`) have `Skill` access and invoke these automatically.
+The relevant subagents (`backend-integrator`, `frontend-engineer`, `architect`, `security-rls`) have `Skill` access and invoke these automatically.
 
 ## OpenSpec planning stays local
 

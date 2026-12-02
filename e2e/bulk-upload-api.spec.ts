@@ -366,10 +366,9 @@ test('a file over the size cap is refused by the server, not just the browser', 
   // the interceptor's metadata and asserts the NUMBER is wired, never that a
   // request carrying more than it is refused.
   //
-  // Nor can the browser reach it: `preflightFile` in `bulk-upload-view.ts`
-  // refuses >2 MiB before anything is sent, and `bulk-upload-view.spec.ts`
-  // pins that. So the server's own cap — the one that matters, because a
-  // script is not a browser — had no test at any layer.
+  // No screen posts to this route since its web panel was retired
+  // (D-20261202-04), so a client is a script, and the server's own cap is the
+  // only one: this test is that cap's.
   const token = (await principal(ADMIN_EMAIL)).token;
 
   const tooBig = await postBulkImport(request, token, {

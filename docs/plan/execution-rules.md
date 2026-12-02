@@ -7,8 +7,8 @@ How a task card is assigned, worked, handed off and called done: the start-here 
 1. Read [`CLAUDE.md`](../../CLAUDE.md), [`docs/status/STATUS.md`](../status/STATUS.md), your task card in [`docs/plan/backlog.md`](backlog.md), this file's sections B1–B4 and B8–B9, the assessment findings your card cites in [`docs/plan/architecture-assessment-2026-09-27.md`](architecture-assessment-2026-09-27.md) (section C5, F01–F18), and the gates and the order of the milestones in [`docs/plan/launch-plan.md`](launch-plan.md). Then inspect the code. `CLAUDE.md` holds the repository conventions whatever your platform is called; your platform's own system and user instructions still govern how you execute.
 2. Read further only what your card points to. A decision cited by identifier (`D-YYYYMMDD-NN`) or by date: find its row in [`docs/decisions/README.md`](../decisions/README.md) and open that one entry. Earlier review follow-ups of your package: open its one file from [`docs/plan/open-questions/README.md`](open-questions/README.md); when the index lists none, run `grep -l <card ID> docs/plan/open-questions/*.md` and open only the files it names (a card can be mentioned in another package's group). Read a large group file with `grep` and `offset`/`limit`, not whole. Never read a whole decision log or the whole open-questions directory, and do not treat a dated document as a substitute for checking the code at your base commit.
 3. Receive **one task ID** from the orchestrator, with a base commit, a branch and an isolated checkout, an allowed file list and a test environment. Do not choose work another worker may already own.
-4. Check that your dependencies are merged, their contracts are identified and your file reservations do not conflict. If you cannot start, prepare a bounded design or test proposal and name the blocker; never invent a missing API or factor value.
-5. Work within the assigned task and preserve existing changes. Ask the orchestrator before editing a file outside your reservation.
+4. Check that your dependencies are merged, their contracts are identified and no other open branch writes the shared files you need (§ B3.3; no slot is needed to start, [D-20261202-05](../decisions/log/2026-12.md#d-20261202-05)). If you cannot start, prepare a bounded design or test proposal and name the blocker; never invent a missing API or factor value.
+5. Work within the assigned task and preserve existing changes. Ask the orchestrator before editing a file outside your allowed files.
 6. Deliver code or a reviewable patch, tests, limitations and the handoff of section B9 in your pull-request description. A chat message saying "done" is not release evidence. A design-only task returns its design in the handoff; a durable artefact (a test plan, a runbook) goes in the living document of its subject, never in a new status or handoff file.
 7. Commit and push only when the owner has authorised it. The owner merges pull requests; never self-merge. Do not resolve another worker's merge or change a shared checkout on its behalf.
 8. Planning state has one writer, the orchestrator ([§ B3](#b3-working-agreement)). Unless you are the orchestrator, do not edit `docs/status/`, `docs/plan/backlog.md`, `docs/decisions/` or `docs/plan/open-questions/`; your status goes in your pull-request description.
@@ -74,13 +74,15 @@ These are roles, not a statement that one model is more capable. One platform ma
 6. **Recheck after integration.** Individually green branches can break when combined. Merge one change at a time, update the next branch and rerun the affected checks on the combined commit.
 7. **No automatic takeover.** A stalled owner hands off, or the orchestrator reassigns the task. Inactivity does not permit a second implementation.
 
-### B3.3 Shared resources requiring an explicit reservation
+### B3.3 Shared resources that need coordination
+
+No slot is needed to start work on the contract surface (`packages/shared-types/src/index.ts`, `apps/web/lib/api.ts`, the error-code registry) or on a migration ([D-20261202-05](../decisions/log/2026-12.md#d-20261202-05)). Such a change still merges alone and first, before its consumers, unless the owner decides otherwise for one named change. Concurrent writes to any shared file in this table are coordinated through the orchestrator (§ B3.2, rule 3). A shared test stack is still reserved, and its data-changing tests serialised (§ B3.2, rule 4). The other rows keep their own rule.
 
 | Resource | Why it conflicts | Coordination rule |
 |---|---|---|
-| Prisma schema, migration directory and seed | Several tasks reshape related data and raw SQL constraints | One schema and migration integrator; reserve a slot, review the order and test the full chain. Never run concurrent schema generation on a shared database. |
-| `packages/shared-types/src/index.ts` | Roles, factors, reports, pagination and errors share one contract surface | Publish a small contract change first; one writer at a time; give consumers its commit. |
-| `apps/web/lib/api.ts`, the auth store, the shared shell | Most UI tasks need them | Reserve changes; integrate foundation changes before consumers. |
+| Prisma schema, migration directory and seed | Several tasks reshape related data and raw SQL constraints | One writer at a time through the orchestrator; review the migration order against `main` before merging and test the full chain. Never run concurrent schema generation on a shared database. A migration merges alone and first. |
+| `packages/shared-types/src/index.ts` | Roles, factors, reports, pagination and errors share one contract surface | Publish a small contract change alone and first; one writer at a time; give consumers its commit. |
+| `apps/web/lib/api.ts`, the auth store, the shared shell | Most UI tasks need them | Coordinate concurrent writes through the orchestrator; an `api.ts` contract change merges alone and first, and foundation changes integrate before consumers. |
 | Record, evidence and period services | Their checks, locks and transactions share one protocol | No independent competing lifecycle refactor. |
 | Report and emissions services and pages | Coverage, dataset, year and localisation touch the same paths | Land context and contracts first; localise a feature's final copy with its owner. |
 | Root package manifests and lockfile | Tool and dependency additions conflict | Batch dependency decisions through one owner; never resolve by deleting lockfile sections. |
@@ -189,7 +191,7 @@ Mode: <IMPLEMENTATION | READ_ONLY_REVIEW | DESIGN_ONLY>
 Base commit: <EXACT_SHA>
 Branch and isolated checkout: <BRANCH / PATH>
 Allowed files: <EXACT FILES OR NARROW DIRECTORIES>
-Reserved shared resources: <FILES / SCHEMA SLOT>
+Shared files this task writes: <FILES; a contract or migration change merges alone and first>
 Test environment: <LOCAL ISOLATED STACK / RESERVED STACK; NO SECRETS IN PROMPT>
 Dependencies and contract commits: <TASK IDS / SHAS>
 Relevant decision IDs: <D-YYYYMMDD-NN, ...>
@@ -197,7 +199,7 @@ Acceptance criteria: <COPY THE CARD'S CRITERIA + ANY APPROVED REFINEMENTS>
 Git and external action authorisation: <WHAT THE OWNER HAS ACTUALLY AUTHORISED>
 
 Implement only this task, or perform only the assigned read-only or design work.
-Before writing outside your reservation, ask the orchestrator.
+Before writing outside your allowed files, ask the orchestrator.
 Do not duplicate a task already fixed or owned by someone else.
 Do not edit docs/status/, docs/plan/backlog.md, docs/decisions/ or
 docs/plan/open-questions/; your status goes in your pull-request description.

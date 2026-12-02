@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { copyFor, describeFor, recordWordsFor } from './testing';
-import { preflightFile, rowCount, summarise, tonnesLabel, uploadErrorMessage } from '@/lib/bulk-upload-view';
 import { submitBlockReason, submitConfirmation, submitErrorMessage, summariseSubmit } from '@/lib/bulk-submit-view';
 import { attachBlockReason, attachConfirmation, attachErrorMessage, attachSuccessMessage, detachSuccessMessage, sharedWithNote } from '@/lib/evidence-view';
 import { anomalyStatement } from '@/lib/anomaly-view';
@@ -8,31 +7,19 @@ import { formatDecimalText, overlapNotes } from '@/lib/bulk-flow-view';
 import { reviewBadge, shortfallReasons } from '@/lib/completeness-view';
 import { batchSubmitLabel, submitFailureDetail } from '@/lib/import-batches-view';
 import { ApiError } from '@/lib/api';
-import type { BulkUploadAcceptedRow, BulkUploadReportDTO, Locale } from '@/lib/types';
+import type { Locale } from '@/lib/types';
 
 /**
  * The view modules in Turkish (LP4-04 slice 2): every sentence comes from the
  * Turkish catalogue, counts and figures carry Turkish separators, and the
  * number behind a sentence is the same in both languages.
  */
-const up = (locale: Locale) => copyFor('bulkUpload', locale);
 const sub = (locale: Locale) => copyFor('bulkSubmit', locale);
 const ev = (locale: Locale) => ({ ...copyFor('evidence', locale), words: recordWordsFor(locale) });
 const cc = (locale: Locale) => ({ ...copyFor('completeness', locale), words: recordWordsFor(locale) });
 
-const row = (tCo2e: number | null): BulkUploadAcceptedRow =>
-  ({ row: 2, tCo2e, recordId: null, category: 'Electricity', activityType: null, activityValue: 1, activityUnit: 'kWh' }) as unknown as BulkUploadAcceptedRow;
-
 describe('the same quantity in both languages', () => {
-  it('a bulk total keeps its four decimals and its value; only the separators move', () => {
-    const rows = [row(1000), row(234.5)];
-    expect(tonnesLabel(rows, up('en'))).toBe('1,234.5000 tCO₂e');
-    expect(tonnesLabel(rows, up('tr'))).toBe('1.234,5000 tCO₂e');
-  });
-
   it('counts are grouped the Turkish way', () => {
-    expect(rowCount(1200, up('en'))).toBe('1,200 rows');
-    expect(rowCount(1200, up('tr'))).toBe('1.200 satır');
     expect(submitConfirmation(1200, sub('tr'))).toContain('1.200 kaydı');
     expect(batchSubmitLabel(1200, copyFor('imports', 'tr'))).toBe('1.200 taslağı incelemeye gönder');
   });
@@ -63,11 +50,6 @@ describe('every sentence is Turkish', () => {
     expect(reviewBadge({ awaitingReviewSlots: 3, awaitingReviewRecords: 0 }, cc('tr'))).toBe('3 fatura inceleme bekliyor');
   });
 
-  it('a bulk verdict', () => {
-    const report = { dryRun: true, accepted: [row(1)], errors: [], warnings: [], totalRows: 1, fileName: 'f.csv' } as unknown as BulkUploadReportDTO;
-    expect(summarise(report, copyFor('errors', 'tr').t as never, up('tr')).headline).toBe('1 satır içe aktarılacak.');
-  });
-
   it('an API refusal with a code is the Turkish catalogue’s, never the server’s English', () => {
     const refusal = new ApiError('Too Many Requests', 429);
     expect(describeFor('tr')(refusal).title).not.toBe('Too Many Requests');
@@ -94,10 +76,6 @@ describe('one and many are worded apart (each pair, both languages)', () => {
     expect(one.detail).toMatch(/the only earlier period .* limited history \(1 period\)\.$/);
     expect(two.detail).toMatch(/the average of the 2 earlier periods .* limited history \(2 periods\)\.$/);
   });
-  it('bulk upload rows', () => {
-    expect(rowCount(1, up('en'))).toBe('1 row');
-    expect(rowCount(2, up('en'))).toBe('2 rows');
-  });
 });
 
 describe('Turkish-only paths (English reads the same either way, so these pin the Turkish words)', () => {
@@ -106,18 +84,6 @@ describe('Turkish-only paths (English reads the same either way, so these pin th
 
   it('an attach refusal names the locked month in Turkish', () => {
     expect(attachBlockReason(draft, user, ev('tr'))).toBe('Mart 2026 kilitli.');
-  });
-
-  it('a many-row verdict says "satır" once', () => {
-    const report = { dryRun: true, accepted: [row(1), row(2)], errors: [], warnings: [], totalRows: 2, fileName: 'f.csv' } as unknown as BulkUploadReportDTO;
-    const headline = summarise(report, copyFor('errors', 'tr').t as never, up('tr')).headline;
-    expect(headline).toBe('Satırların tümü (2 satır) içe aktarılacak.');
-    expect(headline.match(/satır/gi)?.length).toBe(2);
-    expect(tonnesLabel([row(1), row(null)], up('tr'))).toBe('1,0000 tCO₂e; 2 satır içinden 1 satır için. 1 satırın hesaplanmış değeri yok');
-  });
-
-  it('a file of the wrong kind lists the accepted kinds with the Turkish "or"', () => {
-    expect(preflightFile({ name: 'a.pdf', size: 10 }, up('tr'))).toContain(' veya ');
   });
 
   it('a batch submit failure groups its counts the Turkish way', () => {
@@ -145,7 +111,6 @@ describe('error words', () => {
     const words = attachErrorMessage(refusal, ev('tr'), describeFor('tr'));
     expect(words.title).not.toBe('Records Q1 2026 are locked.');
     expect(words.description).toBe('Records Q1 2026 are locked.');
-    expect(uploadErrorMessage(refusal, () => 'x', up('tr'), describeFor('tr')).description).toBe('Records Q1 2026 are locked.');
     expect(submitErrorMessage(refusal, sub('tr'), describeFor('tr')).description).toBe('Records Q1 2026 are locked.');
   });
 });
