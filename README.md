@@ -50,8 +50,8 @@ executives in multi-entity groups across the UK, Türkiye and the EU.
 | --- | --- |
 | Group tree | Companies as one tree of any depth — holding, sub-holdings, sector groups, companies, child companies — with controlled companies and associates, one consolidation approach and a roll-up per node |
 | Data entry | Monthly activity records per subsidiary or site; bulk CSV/XLSX import with a dry run; each record names its owning company and the company that reported it |
-| Central reporting | A masterkey gives a standard user a central reporter grant — one category list over several companies beside its main company — and a category and period are entered by one party only |
-| Review and approval | Submit, review, approve; nobody approves a record they created |
+| Central reporting | A masterkey grants a separate reporter membership for a set of companies and categories. It can be a person's only membership. Each company's data for a category and period is entered by one party only. |
+| Review and approval | Records follow an approval chain based on who entered them. Only a masterkey may approve their own record. The audit trail identifies that decision as `self_approve`. |
 | Evidence | Files attached to records, stored privately and served through short-lived signed URLs |
 | Calculation | Factor resolution and unit normalisation; each result keeps the factor and version used |
 | Period locking | A closed period refuses record changes |
@@ -96,11 +96,15 @@ How a request travels from sign-in to the database:
 - **Tenant isolation in three layers:** the API scopes every query to the caller's
   subsidiaries, composite foreign keys keep every grant inside its own organisation,
   and Row Level Security confines direct database clients.
-- **Four roles:** `masterkey` (the whole organisation), `super_admin` (its assigned
-  companies), `standard_user` (one main company, its assigned categories, and optionally a central reporter grant) and `auditor`
-  (reads everything, changes nothing). Only a `masterkey` changes organisation
-  structure, except that a `super_admin` creates a child company under a company it is granted, and a record is approved along an approval chain set by who entered it.
-- **Append-only audit log:** every change writes one row; nothing updates or deletes it.
+- **Roles and memberships.** A `masterkey` administers the organisation and an
+  `auditor` has read-only access across it. A person can be a `super_admin` in
+  one company and a `standard_user` in another. The selected membership determines
+  the active role and scope. Under a central reporter membership, the person acts
+  as a standard user for the companies and categories in that grant. A masterkey
+  manages the group structure. A super_admin may create a child company under a
+  company they are granted.
+- **Append-only audit log.** Each change leaves its own entry. Disabling an account
+  with central reporter grants records the disable and each company grant withdrawn.
 - **Immutable calculations:** emission factors are versioned and cite their source;
   a historic result never changes.
 - **EU data residency:** QA and the pilot run the database in Stockholm (`eu-north-1`)
@@ -113,7 +117,7 @@ Full model: [`docs/architecture/security.md`](docs/architecture/security.md).
 | Environment | Database, Auth, Storage | Web and API | Deploys |
 | --- | --- | --- | --- |
 | Local | Supabase CLI stack (Docker) | `pnpm dev` | — |
-| QA | Supabase Cloud Pro, `eu-north-1` | Azure Container Apps, `swedencentral` | On merge to `main` ([runbook](infra/runbooks/11-qa-hosted.md#automatic-deploy-on-merge)) |
+| QA | Supabase Cloud Pro, `eu-north-1` | Azure Container Apps, `swedencentral` | Automatically when changes since the deployed revision affect an image and CI passes for the current `main` commit ([runbook](infra/runbooks/11-qa-hosted.md#automatic-deploy-on-merge)) |
 | Production | Planned | Planned | — |
 
 Infrastructure and runbooks: [`infra/README.md`](infra/README.md).
@@ -151,15 +155,16 @@ Manual step-by-step setup and containers:
 
 #### Seed users
 
-All seed users share the password `TonyAI-CI!2026`, the seed's `TONYAI_TEST_PASSWORD` (Auth requires at least 12 characters).
+Local seed users share the password set by `TONYAI_TEST_PASSWORD` (default `TonyAI-CI!2026`, at least 12 characters).
 
-| Email | Role | Sees |
+| Email | Role or membership | What to try |
 | --- | --- | --- |
-| `admin@tonyai.local` | `masterkey` | The whole group tree: the root, 5 companies, a sector group, a child company and an associate |
-| `approver@tonyai.local` | `super_admin` | 4 companies — all but TonyAI Trading — and the child company it created under TonyAI Energy; approves the standard user's records there |
-| `entry@tonyai.local` | `standard_user` | main company TonyAI Energy plus a central reporter grant for TonyAI Logistics, every category on both (isolation demo) |
-| `review@tonyai.local` | `auditor` | Organisation-wide, read only |
-| `viewer@tonyai.local` | `auditor` | Organisation-wide, read only |
+| `admin@tonyai.local`, `admin2@tonyai.local` | `masterkey` | Explore the whole group tree, approve another masterkey's record or see how self-approval appears in the audit trail. |
+| `approver@tonyai.local` | `super_admin` | Review standard users' records in four of the five companies and in the child company under TonyAI Energy. TonyAI Trading exercises the masterkey fallback. |
+| `entry@tonyai.local` | `standard_user` and central reporter | Switch between company entry for TonyAI Energy and central reporting for TonyAI Logistics, with every category on both. |
+| `dual@tonyai.local` | Two company roles | Switch from super_admin in TonyAI Gas to standard_user with Electricity in TonyAI Mfg. |
+| `reporter@tonyai.local` | Central reporter only | Enter Mobile Combustion for TonyAI Gas and TonyAI Mfg through one reporter membership. |
+| `review@tonyai.local`, `viewer@tonyai.local` | `auditor` | Inspect records across the organisation with read-only access. |
 
 > [!WARNING]
 > The seeded emission factors are **placeholders, not authoritative values**. The API
@@ -222,10 +227,12 @@ and on demand. Details:
 | --- | --- |
 | `Docker daemon is not running` | Start Docker Desktop, then re-run `pnpm setup` |
 | `401 Invalid or expired token` after restarting Supabase | Keys rotated: re-run `pnpm setup` |
-| Login works but no data shows | `pnpm db:reset` |
+| Login works but no data shows | Check the selected membership and its company and category access. On a local demo stack, check that the seed ran and use `pnpm db:seed` if the demo data is missing. |
 | `placeholder_refused` on save | Re-run `pnpm setup` (see the warning above) |
 
-More: [`docs/development/troubleshooting.md`](docs/development/troubleshooting.md).
+Use `pnpm db:reset` only on a disposable local stack. It drops and reseeds the
+database, then removes orphaned Storage objects of any age.
+See the [troubleshooting guide](docs/development/troubleshooting.md).
 
 ### Repository layout
 
@@ -245,8 +252,8 @@ Module by module: [`docs/development/repository-layout.md`](docs/development/rep
 
 - Branch from `main` as `feat/`, `fix/` or `chore/`, open a pull request and keep CI
   green. The owner merges; never push to `main` or merge your own pull request.
-- Conventional-commit messages. Everything in the repository is English, except the
-  Turkish UI catalogue and the signed Turkish factor source.
+- Use conventional commit messages and write in English. The
+  [language policy](CLAUDE.md#language-strict) lists the exceptions.
 - Types live in `@tonyai/shared-types`; pages reach the API only through
   `apps/web/lib/api.ts`.
 - Changing an API contract? Update its file in `docs/api/` in the same pull request.
