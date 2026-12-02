@@ -24,7 +24,7 @@ The page reads in a fixed order (UAT round 2, BUG-R2-05):
   3. `Evidence` (§6), shown for every record, saved or not;
   4. `Additional context`, collapsed until opened; it opens by itself for a record that holds a context value, and when a save is refused for one of its fields;
   5. the anomaly note, the Edit-mode band and the action bar (§8);
-  6. `Bulk upload` (§9), collapsed until opened, with `Recent imports` inside it.
+  6. on a category that offers it (Mobile Combustion in this phase), the choice between `Manual entry` and `Bulk upload`; `Bulk upload` takes the form's place with the four-step upload (§9.1).
 - **Side column**: the calculation preview, `Data collection status` and the inventory boundary. On wide screens it stays in view while the form scrolls.
 - **Bottom, full width**: `Entered records` (§9.2), every record of the selected subsidiary as one table.
 
@@ -246,7 +246,7 @@ Sticky action bar at the bottom of the page.
 - `Save Draft`
 - `Submit for Review`
 
-Bulk upload is not an action-bar action — it has its own panel on the page (§9).
+Bulk upload is not an action-bar action: it is an entry mode of its own (§9.1).
 
 ### Behaviour
 #### Save Draft
@@ -293,72 +293,22 @@ What happens to the record's evidence files in Edit mode:
 
 ## 9. Bulk Upload and Bulk Submit
 
-This page can import many records at once and send many drafts for review at once. The importer is a `Bulk upload` panel on the page itself, not a modal workflow — the only dialogs are the confirmations before importing and before submitting. Bulk submit is offered in two places: by the panel, for the rows it has just imported, and by a checkbox list on `Entered records`, for drafts already on the list.
+This page can import many records at once and send many drafts for review at once. On a category that offers it, `Bulk upload` takes the form's place with the four-step upload of §9.1. Bulk submit is offered by a checkbox list on `Entered records`, for drafts already on the list.
 
 The server-side rules behind this section, and the reasons for them, are in [`docs/api/endpoints.md`](../api/endpoints.md) (the WP8 bulk upload and bulk submit paragraphs).
 
-### 9.1 Bulk Upload Panel
+### 9.1 Bulk Upload
 
-#### Placement and Access
-- sits below the form's action bar, in the collapsed `Bulk upload` section with `Recent imports`, outside the "editing a record" (`editingId`) gate: it is the alternative to entering records one at a time, and an importer has no open record (it sat between `Reporting scope` and `Activity data` until BUG-R2-05)
-- rendered for every role that authors records (masterkey, super_admin, standard_user); an auditor sees no panel
-
-#### Template
-- `Download template` in the panel header downloads an XLSX
-- rows name reporting entities by **id**, and the template is what makes that typeable
-- sheet 1 holds only the nine import columns: a header row, dropdowns for the reporting period, period value and category, and no pre-filled entity rows
-- sheet 2 lists the reporting entities the user can reach (id, name, geography), the vocabularies, the unit list for each category and a worked example; the importer reads only the first worksheet, so sheet 2 is never imported
-
-#### Picking a File
-- `Choose a file`, or drop a file on the upload area: CSV or XLSX, up to 1,000 rows, max 2 MB
-- **the file must be UTF-8 text.** A CSV saved as anything else — and on a Turkish Windows, Excel's plain `CSV` export writes cp1254, not UTF-8 — is refused whole, with `The file is not UTF-8 text. In Excel, save it as "CSV UTF-8 (Comma delimited)" and upload it again.` The same rule covers a workbook's XML, under its own sentence. Nothing is transcoded and nothing is guessed: the decode a non-UTF-8 file would get is lossy and silent, so the Turkish characters in a free-text cell such as `varianceReason` would be stored as `\uFFFD` on a record that can never be edited. Save the file again as **CSV UTF-8** and it imports unchanged
-- a workbook is read from its **first** sheet only — the sheet at the front of the tab order, hidden sheets included, whatever it is named (the template calls it `Records`). It is refused whole when merged cells cover a cell the import reads (the merged value shows in every cell on screen but is stored only in the first one — unmerge the cells and fill in each row), when a cell holds a date that is out of range, or when it unpacks to more than 16 MB
-- the browser first checks the extension, the size and that the file is not empty; a file that fails is refused with a toast and no request is sent
-- otherwise **picking or dropping the file starts the dry run** — there is no separate check step. While it runs, the upload area reads `Checking <file name>… nothing is being written.`
-- the dry run validates, prices and dedupes every row (against the rest of the file and against stored records that are not voided) and creates no records; the only row it writes is the batch's own audit entry (`action: bulk_import`, `dryRun: true`)
-- a refusal of the whole file is shown inside the panel, followed by `Nothing was imported.`
-
-#### Dry-Run Report
-- a verdict (how many rows would be imported), the tonnage of the accepted rows and the file name
-- an `Accepted rows` table: file row, year, period, category, activity type and the **amount read** — the number and unit the server read and will store, written in the user's language with every digit (`1,234 kWh` in Turkish for a file's `1.234`), under the note that a file's numbers are read with a point as the decimal separator (D15). A language change re-writes the amounts, never changes them
-- a value with a comma (`1,5`, `1.234,5`, `1,200`) is refused on its row as `Comma in a number` (`wrong_decimal_separator`), never reinterpreted; a value above 1,000,000,000,000 (`ACTIVITY_VALUE_MAX`) as `Value too large` (`activity_value_too_large`) — the same refusal the entry form shows on the field (`Enter at most 1,000,000,000,000.`). Issue-group labels follow the user's language
-- problems are grouped by what is wrong rather than listed row by row. Errors keep a row out of the import. Warnings do not: they note that a row cannot be submitted as it stands (e.g. it needs an evidence file), or that its variance reason starts with a character a spreadsheet reads as a formula
-- a problem quotes at most 40 characters of the value it is about, followed by `…` when the value is longer. Each quoted value is wrapped in double quotes, and characters that disguise text (control characters, bidi embeddings, overrides and isolates such as U+202E, and invisible ones such as U+200B, U+2060 and U+FEFF) are **named** in the quote rather than shown or dropped — `category<U+200B>`, a run as `<U+2063 x40>` — so a value that looks right but is refused says which character made it wrong. A literal `"`, `<` or `…` in the value is named the same way, so a cell cannot forge the sentence's own syntax. In the file name those characters are dropped rather than named, and it is shown up to 255 characters, with nothing marking a cut
-- actions: `Import N rows` (only when at least one row is accepted) and `Choose a different file`
-
-#### Confirm and Import
-- `Import N rows` opens an `Import these rows?` confirmation; no record is created until it is confirmed
-- the confirmation names the row count and the tonnage, says each row becomes its own record and the import cannot be undone in bulk, and says the rows **arrive as drafts**
-- rows are created one at a time through the ordinary create path, never a bulk upsert, so each gets its own immutable factor snapshot, the same lifecycle gates as a typed record and its own `create` audit row, beside one `bulk_import` row for the batch. A file refused before any row is read is recorded only when the refusal is about the caller — a role that may not author, or a row naming an entity outside the caller's tenant — not when the file itself is malformed
-- imported rows land as `draft`: they count towards no total and appear in no review queue, so the `Data collection status` panel on the same screen does not move until they are submitted. The verdict repeats this, and the toast reads `N records imported as drafts. Send them for review below to count them towards your inventory.`
-- no transaction spans the import, so a failure part-way through (e.g. a period lock landing mid-import) can leave part of the file written. The report is **not** cleared afterwards — the error list is the user's work list — and after a partial import the verdict advises uploading only the rows that failed, because re-sending the whole file would report the imported rows as duplicates
-- after every attempted import, successful or not, `Entered records` and the `Data collection status` panel refresh for the selected subsidiary
-- `Upload another file` resets the panel
-- every applied import is kept as an **import batch**: its file, its outcome and the drafts it created. The panel's `Recent imports` card lists the last ten imports the user can see, newest first, and survives a page refresh — the panel's own report does not
-- a whole file is refused when a row names a reporting entity the user cannot reach — a subsidiary, or a location belonging to one — with `Row(s) N name a reporting entity that does not exist or is not yours.`
-- limits: 1,000 rows, 2 MB (16 MB once a workbook is unpacked) and 5 imports per minute per user; a dry run and an import each count
+`Bulk upload` is the generic `/bulk-uploads` flow (`BulkUploadBox`, phase3 design D9–D12): a four-step upload that turns a file of the user's own layout into a package of drafts. Its rules are in [`docs/api/endpoints.md`](../api/endpoints.md) (the "Bulk upload (phase3 design D9–D11)" paragraph). The template import's panel — `Download template`, the dry-run report, `Confirm and import` and `Recent imports` — has left this page ([D-20261202-04](../decisions/log/2026-12.md#d-20261202-04); #394, #395). Its API stays until a separate change retires it after QA's real-file round ([D-20261202-02](../decisions/log/2026-12.md#d-20261202-02)).
 
 ### 9.2 Bulk Submit
 
-Both entry points use the same bulk-submit endpoint. It submits the records one at a time through the same `submit` the form uses — so the status gate, the author gate (every submit, decision D02), the period lock, the evidence requirement and the **recomputed** anomaly verdict all still run — in chronological order, whatever order they were selected in. On top of the single-record path:
+`Entered records` sends drafts through the bulk-submit endpoint. It submits the records one at a time through the same `submit` the form uses — so the status gate, the author gate (every submit, decision D02), the period lock, the evidence requirement and the **recomputed** anomaly verdict all still run — in chronological order, whatever order they were selected in. On top of the single-record path:
 - **drafts only**: a `rejected` record is resubmitted on its own, so the reviewer's note gets read
 - **only records the user entered** — a `super_admin` included (decision D02, 2026-09-29: only the author submits)
 - at most 1,000 records per submission, and 10 submissions per minute per user
 - **no dry run, but always a confirmation**: `Send these for review?` states the count and that the author can recall a record only until a reviewer opens it; after that only the reviewer can send it back (§8)
 - the result is a verdict plus a per-record failure list in the server's own words. The anomaly verdict is recomputed at submit time, so the screen never tries to predict it
-
-#### From the Bulk Upload Panel
-- after a real import (not a dry run), `Send N records for review` sends the rows just imported
-- rows in an evidence-required category are held back, because an import cannot attach an evidence file; when that holds back every row, the panel says so instead of offering the button, and points to Entered records, where one file can be attached to several of the drafts
-- after a submission, `Entered records` and the `Data collection status` panel refresh, even when the request fails
-- **on the seeded demo data this path submits nothing, by construction**: every category that can be imported there requires evidence — Electricity, Natural Gas and Fuel, the only categories the seeded factor library covers, and Water, which is recorded without a calculated figure. With the TR releases loaded the same holds for Mobile Combustion, Refrigerants, Fire Suppression and Fugitive Gas (K3): only the other Scope 3 categories go straight from an import to review
-
-#### From Recent Imports
-- each applied import shows its file name, date and time, who imported it, and its outcome (`2 imported · 1 refused`); a batch whose outcome was never recorded (the import was interrupted) says so rather than showing zero
-- `Download file` opens the original file the rows came from, through a short-lived link
-- `Send N drafts for review` sends the drafts of that import the user entered that are not waiting for an evidence file; drafts that are waiting are counted in a note under the batch — `2 drafts need an evidence file first — under Entered records, attach each invoice to the drafts it evidences; one file can cover several.` — and the button is absent when none can go
-- the same confirmation as the other entry points; the toast gives the verdict and, when records were not moved, the reasons (`Needs an evidence file · 2`)
-- a super_admin or standard user sees only the imports they made, and only while they can still reach every company the file names (the original file holds every row); a masterkey and an auditor see every import in their organisation (`import_batch.read_all`)
 
 #### The Entered Records Table (BUG-R2-05)
 - one row per record of the selected subsidiary: period and year (the open control, named `Q1 2026 Electricity, Whole subsidiary`), category with activity type, location or `Whole subsidiary`, value and unit, tCO₂e or `Not calculated`, evidence (`N files`, or `Missing` where the category requires a file and a live record has none), status, and the row's `Edit`, `Recall` and `Copy to new draft`
