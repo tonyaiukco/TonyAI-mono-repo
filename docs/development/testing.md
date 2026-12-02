@@ -115,3 +115,8 @@ For early type feedback, run `pnpm --filter @tonyai/web typecheck`, `pnpm --filt
 For a reporting change that crosses the API and UI, run `pnpm exec playwright test e2e/reporting-context.spec.ts e2e/reports.spec.ts` on the local migrated and seeded stack. The two files share a single server startup, worker and cleanup cycle. Close other local E2E and integration runs before starting.
 
 For shared contracts, auth, calculations, locking or approval, migrations, and changes whose consumers are uncertain, run the root checks `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test`, then `pnpm e2e` on the prepared stack. The root typecheck includes E2E and API spec types. For the API data path, also run `pnpm --filter @tonyai/api test:int` and `pnpm rls:probe` using the local API environment. Keep integration and E2E serial. The full hosted workflows provide the production image and exact-commit release checks.
+
+
+### Managed API startup
+
+Both `pnpm e2e` and `pnpm exec playwright test` build the API at managed server startup. Stop any existing API listener on port 3001 before running either command. A health response alone cannot identify which checkout built a running API, so both entry points require a free API port. Select several spec files in one command to share the verified process for the duration of that run. The local web server retains its existing reuse setting.

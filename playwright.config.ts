@@ -46,15 +46,8 @@ loadE2EEnv();
 
 const apiDir = resolve(__dirname, 'apps/api');
 
-// ALWAYS build before starting, never "build only if dist is missing".
-//
-// `pnpm e2e` rebuilds up front, but `pnpm exec playwright test` does not — and
-// with a dist present the old conditional started it unchanged, so the suite
-// reported on the PREVIOUS build of the API. That is the worst kind of green:
-// it bit this repo during WP15, where six specs failed against stale code and
-// then passed untouched after a rebuild. The safeguard must not depend on which
-// command someone types.
-const apiStartCmd = 'pnpm --filter @tonyai/api build && node dist/main.js';
+// Both entry points compile the current sources when the managed API starts.
+const apiStartCmd = 'node --env-file-if-exists=.env ../../e2e/check-runtime.mjs && pnpm --filter @tonyai/api build && node dist/main.js';
 
 /**
  * The API under test logs in as the least-privileged runtime role (LP1-03), as
@@ -138,7 +131,7 @@ export default defineConfig({
       ...(api.env ? { env: api.env } : {}),
       cwd: apiDir,
       url: 'http://localhost:3001/api/v1/health',
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
       // 180s rather than 120s: tuned on a laptop, but a 2-vCPU CI runner has to
       // cold-build Nest and build Next before the health check can pass.
       timeout: 180_000,
