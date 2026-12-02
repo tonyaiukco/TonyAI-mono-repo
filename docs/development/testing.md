@@ -124,3 +124,9 @@ Both `pnpm e2e` and `pnpm exec playwright test` build the API at managed server 
 ### Bulk fixtures and API build cost
 
 The four import-quota files ran 24 cases in both the original and reversed order. At the baseline their combined first-to-last case interval was 249.867 s. With disposable principals the same interval was 8.310 s, including fixture costs. The real 429 and the second user's independent file validation both passed. A separate source-edit control counted one API compilation for both E2E entry points, and zero compilations when either refused an occupied API port.
+
+### Electricity authentication pilot
+
+The self-generation browser cases prepare the seed masterkey's whole-organisation membership once per worker. Each test restores the signed-in cookies, original activity timestamp and tab selection into a fresh context and validates both the API profile and the Auth session. The state stays in memory; the pilot disables traces and video. Login, switching, language, idle-session and tab-isolation specs continue to perform their own sign-ins.
+
+At 29 cases, the original pilot file took 82.0 s from reporter start to end; with prepared authentication it took 70.9 s on the same machine. All 290 assertions issued from the spec file ran in both. Total Playwright expect steps changed from 519 to 384 because form sign-in and membership selection were no longer repeated.
