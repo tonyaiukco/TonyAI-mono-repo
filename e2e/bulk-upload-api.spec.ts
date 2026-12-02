@@ -1,4 +1,5 @@
-import { test, expect } from '@playwright/test';
+import { expect, type APIRequestContext } from '@playwright/test';
+import { test } from './bulk-fixtures';
 import ExcelJS from 'exceljs';
 import {
   BULK_UPLOAD_COLUMNS,
@@ -20,11 +21,9 @@ import {
   E2E_BULK_UNIT,
   E2E_PERIOD,
   E2E_YEAR,
-  getAccessToken,
   postBulkImport,
   readAuditSince,
   serviceReadRecords,
-  waitOutImportThrottle,
   SUB,
 } from './helpers';
 
@@ -42,18 +41,7 @@ import {
  * Q1 is free despite `data-entry-happy` writing there because the category is
  * part of the uniqueness key.
  *
- * Budget: the import route allows five requests per minute per user. This file
- * makes SEVEN imports — one per test — split `admin@` x4, `entry@` x3 and
- * `review@` (an auditor) x1, which the lane allows because `SUB.energy` is inside the
- * entry user's access set. The extra one is the 413 at the END of this file;
- * it joins `admin@`, whose three were the smallest group, because a refused
- * request still spends a unit (the throttle is a GUARD, so it runs before the
- * interceptor that raises the 413) — 4 of 5, one unit of slack. The
- * header used to claim "four as admin@"; it was six from the first commit, and
- * the sixth came back 429 in the first run where the five before it all
- * reached the server. It failed as `TypeError: … reading 'map'` in a test
- * asserting row-level codes — the throttle blaming the wrong code, which is
- * precisely what the `beforeAll` below exists to prevent.
+ * Each case imports under its own identities, with the seed roles and grants.
  */
 const LANE = { subsidiaryId: SUB.energy, periodValue: 'Q3' };
 
@@ -83,30 +71,16 @@ async function laneRows(request: Parameters<typeof serviceReadRecords>[0]) {
   );
 }
 
+// Playwright traces include Auth admin headers even for a separate request context.
+test.use({ trace: 'off' });
 test.describe.configure({ mode: 'serial' });
-/**
- * The import route allows five requests per minute per user, and the bulk group
- * makes far more than two users can spend in one window — so each of these
- * files opens with a fresh one. Counted rather than hoped for: a 429 inside a
- * test that was asserting something else is a failure that blames the wrong
- * code.
- */
-test.beforeAll(async () => {
-  // The hook's own timeout defaults to the test timeout, which is 60s — one
-  // second less than the wait it has to make.
-  test.setTimeout(90_000);
-  await waitOutImportThrottle();
-});
 
-
-test('the multipart field name is `file`, and nothing else is accepted', async ({
-  request,
-}) => {
+test('the multipart field name is `file`, and nothing else is accepted', async ({ request, principal }) => {
   // `FileInterceptor('file', …)` closes the name over inside a class generated
   // at decoration time: reflection cannot read it, and the browser can only
   // ever send `file`. Renaming it passes every unit test and breaks every
   // upload.
-  const token = await getAccessToken(request, ADMIN_EMAIL);
+  const token = (await principal(ADMIN_EMAIL)).token;
 
   const wrong = await postBulkImport(request, token, {
     buffer: rows(),
@@ -122,14 +96,12 @@ test('the multipart field name is `file`, and nothing else is accepted', async (
   expect((await wrong.json()).message).toBe('Unexpected field - upload');
 });
 
-test('a Turkish filename survives multipart, into the report AND the audit row', async ({
-  request,
-}) => {
+test('a Turkish filename survives multipart, into the report AND the audit row', async ({ request, principal }) => {
   // multer decodes filename bytes as latin1 unless told otherwise, so the name
   // arrives mangled before any of our code sees it — and this one is echoed in
   // the report and written to an append-only audit row. Deleting
   // `defParamCharset` passes the whole unit suite.
-  const token = await getAccessToken(request, ADMIN_EMAIL);
+  const token = (await principal(ADMIN_EMAIL)).token;
   const since = new Date().toISOString();
   const NAME = 'Şubat-İçe-Aktarım-ığüöçĞÜÖÇ.csv';
 
@@ -153,10 +125,8 @@ test('a Turkish filename survives multipart, into the report AND the audit row',
   expect(batch!.diff.fileName).toBe(NAME);
 });
 
-test('a dry run writes nothing — asserted against the database, not the report', async ({
-  request,
-}) => {
-  const token = await getAccessToken(request, ADMIN_EMAIL);
+test('a dry run writes nothing — asserted against the database, not the report', async ({ request, principal }) => {
+  const token = (await principal(ADMIN_EMAIL)).token;
   const since = new Date().toISOString();
   const before = (await laneRows(request)).length;
 
@@ -202,13 +172,11 @@ test('a dry run writes nothing — asserted against the database, not the report
   expect(batch.filter((r) => r.diff?.dryRun === true)).toHaveLength(1);
 });
 
-test('an apply writes one audit row per record, plus one for the batch', async ({
-  request,
-}) => {
+test('an apply writes one audit row per record, plus one for the batch', async ({ request, principal }) => {
   // CLAUDE.md calls audit-on-every-mutation non-negotiable, and the unit suite
   // structurally cannot see the per-record rows: the bulk service mocks the
   // record service wholesale.
-  const token = await getAccessToken(request, ENTRY_EMAIL);
+  const token = (await principal(ENTRY_EMAIL)).token;
   const since = new Date().toISOString();
   let created: string[] = [];
 
@@ -272,16 +240,14 @@ test('an apply writes one audit row per record, plus one for the batch', async (
   }
 });
 
-test('a file refused for its format leaves no audit row — only a refusal about the caller does', async ({
-  request,
-}) => {
+test('a file refused for its format leaves no audit row — only a refusal about the caller does', async ({ request, principal }) => {
   // A malformed file says something about the file, not about the caller, so
   // it is refused and NOT recorded: auditing every 400 filled the append-only
   // trail with caller-controlled text at five rows a minute per user. The two
   // refusals that ARE recorded — a role that may not author, a file naming an
   // entity outside the caller's tenant — are asserted below (the role) and in
   // `bulk-upload-isolation.spec.ts` ("refused WHOLE", the tenant).
-  const token = await getAccessToken(request, ENTRY_EMAIL);
+  const token = (await principal(ENTRY_EMAIL)).token;
   const since = new Date().toISOString();
 
   const res = await postBulkImport(request, token, {
@@ -299,11 +265,9 @@ test('a file refused for its format leaves no audit row — only a refusal about
   expect(audit.filter((r) => r.diff?.refused === true)).toHaveLength(0);
 });
 
-test('the row-level refusals arrive with the codes the contract names', async ({
-  request,
-}) => {
+test('the row-level refusals arrive with the codes the contract names', async ({ request, principal }) => {
   // A dry run, so the whole table costs one request and writes nothing.
-  const token = await getAccessToken(request, ENTRY_EMAIL);
+  const token = (await principal(ENTRY_EMAIL)).token;
   const csv = buildBulkCsv([
     { ...LANE, activityValue: 12 },
     // The same slot twice in one file — a conflict Postgres would only raise
@@ -346,9 +310,7 @@ test('the row-level refusals arrive with the codes the contract names', async ({
   expect(report.accepted).toHaveLength(1);
 });
 
-test('a role that may not author records is refused before its file is parsed — and audited', async ({
-  request,
-}) => {
+test('a role that may not author records is refused before its file is parsed — and audited', async ({ request, principal }) => {
   // The claim the unit suite can only make against a mocked audit writer. An
   // auditor's (then a consultant's) import used to be refused from inside the row loop, past the
   // audited pre-flight, so it left no row on the trail — and a file whose every
@@ -357,7 +319,7 @@ test('a role that may not author records is refused before its file is parsed �
   //
   // Budget: the throttle is keyed per user, so the auditor spends none of
   // the six imports the header counts.
-  const token = await getAccessToken(request, AUDITOR_EMAIL);
+  const token = (await principal(AUDITOR_EMAIL)).token;
   // A margin and a name only this test writes: the database clock (a Docker VM
   // on a laptop) can lag the runner's, and a bare `since` would then miss the
   // very row this test exists to find.
@@ -395,9 +357,7 @@ test('a role that may not author records is refused before its file is parsed �
 // development session, because it needs the real multipart path through
 // multer. If it is wrong, it should cost its own result and nothing else's.
 
-test('a file over the size cap is refused by the server, not just the browser', async ({
-  request,
-}) => {
+test('a file over the size cap is refused by the server, not just the browser', async ({ request, principal }) => {
   // The cap is enforced TWICE and only one of them is reachable over HTTP.
   // `bulk-upload.service.ts` checks `file.size` and raises a 400; multer's
   // `limits.fileSize` fires first and Nest turns it into a 413, so the service
@@ -410,7 +370,7 @@ test('a file over the size cap is refused by the server, not just the browser', 
   // refuses >2 MiB before anything is sent, and `bulk-upload-view.spec.ts`
   // pins that. So the server's own cap — the one that matters, because a
   // script is not a browser — had no test at any layer.
-  const token = await getAccessToken(request, ADMIN_EMAIL);
+  const token = (await principal(ADMIN_EMAIL)).token;
 
   const tooBig = await postBulkImport(request, token, {
     buffer: Buffer.alloc(BULK_UPLOAD_MAX_SIZE_BYTES + 1, 'a'),
@@ -433,7 +393,7 @@ test('a file over the size cap is refused by the server, not just the browser', 
  * under the central reporter membership the other way round. Read quota, not
  * the import budget.
  */
-async function templateReferenceIds(request: Parameters<typeof getAccessToken>[0], headers: Record<string, string>): Promise<string[]> {
+async function templateReferenceIds(request: APIRequestContext, headers: Record<string, string>): Promise<string[]> {
   const res = await request.get(`${API_BASE}/bulk-upload/template`, { headers });
   expect(res.ok(), await res.text()).toBe(true);
   const buffer = await res.body();
@@ -449,8 +409,8 @@ async function templateReferenceIds(request: Parameters<typeof getAccessToken>[0
   return ids;
 }
 
-test('the template names only the entities of the selected membership', async ({ request }) => {
-  const token = await getAccessToken(request, ENTRY_EMAIL);
+test('the template names only the entities of the selected membership', async ({ request, principal }) => {
+  const token = (await principal(ENTRY_EMAIL)).token;
   const asCompany = await templateReferenceIds(request, bearer(token, SUB.energy));
   expect(asCompany).toContain(SUB.energy);
   expect(asCompany, 'the central reporter grant is another membership').not.toContain(SUB.logistics);
@@ -467,11 +427,11 @@ test('the template names only the entities of the selected membership', async ({
   expect(((await unselected.json()) as { code: string }).code).toBe('company_selection_required');
 });
 
-test('the template response is never cached', async ({ request }) => {
+test('the template response is never cached', async ({ request, principal }) => {
   // The body is the caller's own entity register and the response carries no
   // `Vary: Authorization`. Behind a caching intermediary an ETag match could
   // otherwise serve one tenant's register to another. Nothing else tests it.
-  const token = await getAccessToken(request, ENTRY_EMAIL);
+  const token = (await principal(ENTRY_EMAIL)).token;
   const res = await request.get(`${API_BASE}/bulk-upload/template`, { headers: bearer(token) });
   expect(res.ok()).toBe(true);
   expect(res.headers()['cache-control']).toBe('no-store');

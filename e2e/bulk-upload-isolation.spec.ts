@@ -1,13 +1,12 @@
-import { test, expect } from '@playwright/test';
-import type { BulkUploadReportDTO, UserSummaryDTO } from '@tonyai/shared-types';
+import { expect } from '@playwright/test';
+import { test } from './bulk-fixtures';
+import type { BulkUploadReportDTO } from '@tonyai/shared-types';
 import { randomUUID } from 'node:crypto';
 import {
   ADMIN_EMAIL,
   API_BASE,
   APPROVER_EMAIL,
   SEED_ENTRY_CATEGORIES,
-  listAllPages,
-  resetSeedAccess,
   bearer,
   buildBulkCsv,
   deleteRecordsAsService,
@@ -16,11 +15,9 @@ import {
   E2E_PERIOD,
   E2E_YEAR,
   ENTRY_EMAIL,
-  getAccessToken,
   OUT_OF_SCOPE_SUB,
   postBulkImport,
   serviceReadRecords,
-  waitOutImportThrottle,
   SUB,
   readAuditSince,
 } from './helpers';
@@ -38,21 +35,9 @@ import {
  * a spelling the app itself never writes, is not. Only the second writes, in a
  * lane of its own (`SUB.gas` · `Waste`) that it sweeps in its own `finally`.
  */
+// Playwright traces include Auth admin headers even for a separate request context.
+test.use({ trace: 'off' });
 test.describe.configure({ mode: 'serial' });
-/**
- * The import route allows five requests per minute per user, and the bulk group
- * makes far more than two users can spend in one window — so each of these
- * files opens with a fresh one. Counted rather than hoped for: a 429 inside a
- * test that was asserting something else is a failure that blames the wrong
- * code.
- */
-test.beforeAll(async () => {
-  // The hook's own timeout defaults to the test timeout, which is 60s — one
-  // second less than the wait it has to make.
-  test.setTimeout(90_000);
-  await waitOutImportThrottle();
-});
-
 
 async function createDraftOn(
   request: Parameters<typeof serviceReadRecords>[0],
@@ -76,14 +61,12 @@ async function createDraftOn(
   return (await res.json()).id as string;
 }
 
-test('a record outside your access set is refused, and the ROW does not move', async ({
-  request,
-}) => {
+test('a record outside your access set is refused, and the ROW does not move', async ({ request, principal }) => {
   // The response alone cannot prove this. A write that succeeded and then
   // reported `not_found` would look identical from the outside — which is why
   // `updated_at` is compared, not just `status`.
-  const adminToken = await getAccessToken(request, ADMIN_EMAIL);
-  const entryToken = await getAccessToken(request, ENTRY_EMAIL);
+  const adminToken = (await principal(ADMIN_EMAIL)).token;
+  const entryToken = (await principal(ENTRY_EMAIL)).token;
   let foreignId = '';
 
   try {
@@ -115,12 +98,10 @@ test('a record outside your access set is refused, and the ROW does not move', a
   }
 });
 
-test('an unreachable id is indistinguishable from one that does not exist', async ({
-  request,
-}) => {
+test('an unreachable id is indistinguishable from one that does not exist', async ({ request, principal }) => {
   // Otherwise the endpoint is an existence oracle for another tenant's ids.
-  const adminToken = await getAccessToken(request, ADMIN_EMAIL);
-  const entryToken = await getAccessToken(request, ENTRY_EMAIL);
+  const adminToken = (await principal(ADMIN_EMAIL)).token;
+  const entryToken = (await principal(ENTRY_EMAIL)).token;
   let foreignId = '';
 
   try {
@@ -144,10 +125,10 @@ test('an unreachable id is indistinguishable from one that does not exist', asyn
   }
 });
 
-test('a file naming an entity you cannot reach is refused WHOLE', async ({ request }) => {
+test('a file naming an entity you cannot reach is refused WHOLE', async ({ request, principal }) => {
   // Not row by row: a foreign id means the wrong file, and importing the rows
   // that happen to match would be a worse outcome than refusing all of them.
-  const entryToken = await getAccessToken(request, ENTRY_EMAIL);
+  const entryToken = (await principal(ENTRY_EMAIL)).token;
   const before = (
     await serviceReadRecords(request, `subsidiary_id=eq.${OUT_OF_SCOPE_SUB}&reporting_period=eq.${E2E_PERIOD}`)
   ).length;
@@ -204,10 +185,8 @@ test('a file naming an entity you cannot reach is refused WHOLE', async ({ reque
  * specs, not here: every seeded id is decimal digits, so `toUpperCase()` on
  * one is the same string and an "uppercase" row proves nothing about folding.
  */
-test('an id in a spelling the system never shows is a row error, and the well-spelt row still lands', async ({
-  request,
-}) => {
-  const token = await getAccessToken(request, ADMIN_EMAIL);
+test('an id in a spelling the system never shows is a row error, and the well-spelt row still lands', async ({ request, principal }) => {
+  const token = (await principal(ADMIN_EMAIL)).token;
   // Scoped by YEAR as well as by tuple: these ids are handed to a service-role
   // delete, which goes past the period locks, the status gates and RLS alike.
   const lane =
@@ -258,14 +237,14 @@ test('an id in a spelling the system never shows is a row error, and the well-sp
   }
 });
 
-test('the bulk-submit body is validated by its DTO', async ({ request }) => {
+test('the bulk-submit body is validated by its DTO', async ({ request, principal }) => {
   // Dropping `@Body()` or retyping the parameter survives every unit test —
   // direct invocation ignores decorators, and vitest/esbuild emits no
   // `design:paramtypes`, so a Nest testing module cannot resolve the
   // controller either. Without the binding the cap and the UUID shape are both
   // unenforced: a caller posts thousands of ids, or non-UUIDs that reach
   // Prisma as P2023 and surface as a 500.
-  const token = await getAccessToken(request, ADMIN_EMAIL);
+  const token = (await principal(ADMIN_EMAIL)).token;
   const post = (data: unknown) =>
     request.post(`${API_BASE}/activity-records/bulk-submit`, {
       headers: bearer(token),
@@ -288,10 +267,10 @@ test('the bulk-submit body is validated by its DTO', async ({ request }) => {
   expect((await post({ recordIds: [randomUUID()], force: true })).status()).toBe(400);
 });
 
-test('a super admin\'s file naming a company outside its grants is refused WHOLE', async ({ request }) => {
+test('a super admin\'s file naming a company outside its grants is refused WHOLE', async ({ request, principal }) => {
   // The scoped super_admin of the four roles: every seed company but Trading.
   // Its own budget (one import in this file).
-  const token = await getAccessToken(request, APPROVER_EMAIL);
+  const token = (await principal(APPROVER_EMAIL)).token;
   const before = (await serviceReadRecords(request, `subsidiary_id=eq.${SUB.trading}&reporting_period=eq.${E2E_PERIOD}`)).length;
   const res = await postBulkImport(request, token, {
     buffer: buildBulkCsv([
@@ -311,45 +290,41 @@ test('a super admin\'s file naming a company outside its grants is refused WHOLE
   expect((await serviceReadRecords(request, `subsidiary_id=eq.${SUB.trading}&reporting_period=eq.${E2E_PERIOD}`)).length).toBe(before);
 });
 
-test('a standard user\'s row in a category not ticked for its company is refused on its row (category_not_granted)', async ({ request }) => {
+test('a standard user\'s row in a category not ticked for its company is refused on its row (category_not_granted)', async ({ request, principal }) => {
   // The categories bound what a standard user enters (INC-2.6 §1, §7.3): its
   // super admin (acting under its TonyAI Energy role) unticks this file's
   // category for Energy; the row of another category in the same file still
   // lands — refused on its row, not the file. Under its TonyAI Energy
   // membership `entry@` reaches Energy alone (phase3 design D3); its
   // Logistics grant is another membership, never touched here.
-  const approver = await getAccessToken(request, APPROVER_EMAIL);
-  const users = await listAllPages<UserSummaryDTO>(request, approver, '/users');
-  const entry = users.find((u) => u.email === ENTRY_EMAIL)!;
-  try {
-    const narrowed = await request.put(`${API_BASE}/users/${entry.id}/access`, {
-      headers: bearer(approver, SUB.energy),
-      data: {
-        access: [
-          { subsidiaryId: SUB.energy, categories: SEED_ENTRY_CATEGORIES.filter((c) => c !== E2E_BULK_CATEGORY) },
-        ],
-      },
-    });
-    expect(narrowed.status(), await narrowed.text()).toBe(200);
+  const approver = (await principal(APPROVER_EMAIL)).token;
+  const entry = await principal(ENTRY_EMAIL);
+  const narrowed = await request.put(`${API_BASE}/users/${entry.id}/access`, {
+    headers: bearer(approver, SUB.energy),
+    data: {
+      access: [
+        { subsidiaryId: SUB.energy, categories: SEED_ENTRY_CATEGORIES.filter((c) => c !== E2E_BULK_CATEGORY) },
+      ],
+    },
+  });
+  expect(narrowed.status(), await narrowed.text()).toBe(200);
 
-    const res = await postBulkImport(request, await getAccessToken(request, ENTRY_EMAIL), {
-      buffer: buildBulkCsv([
-        { subsidiaryId: SUB.energy, periodValue: 'Q3', activityValue: 5 },
-        { subsidiaryId: SUB.energy, periodValue: 'Q4', category: 'Water', activityValue: 5, activityUnit: 'cubic_metres' },
-      ]),
-      dryRun: 'true',
-      membership: SUB.energy,
-    });
-    expect(res.ok(), await res.text()).toBe(true);
-    const report = (await res.json()) as BulkUploadReportDTO;
-    expect(report.errors).toEqual([expect.objectContaining({ row: 2, column: 'category', code: 'category_not_granted' })]);
-    expect(report.accepted.map((r) => r.row)).toEqual([3]);
-  } finally {
-    await resetSeedAccess(request);
-  }
+  const res = await postBulkImport(request, (await principal(ENTRY_EMAIL)).token, {
+    buffer: buildBulkCsv([
+      { subsidiaryId: SUB.energy, periodValue: 'Q3', activityValue: 5 },
+      { subsidiaryId: SUB.energy, periodValue: 'Q4', category: 'Water', activityValue: 5, activityUnit: 'cubic_metres' },
+    ]),
+    dryRun: 'true',
+    membership: SUB.energy,
+  });
+  expect(res.ok(), await res.text()).toBe(true);
+  const report = (await res.json()) as BulkUploadReportDTO;
+  expect(report.errors).toEqual([expect.objectContaining({ row: 2, column: 'category', code: 'category_not_granted' })]);
+  expect(report.accepted.map((r) => r.row)).toEqual([3]);
+
 });
 
-test('the import throttle fires, and each user has their own budget', async ({ request }) => {
+test('the import throttle fires, and each user has their own budget', async ({ request, principal }) => {
   // Last in the file, because it deliberately exhausts a budget.
   //
   // The bug this exists for: `ThrottlerGuard`'s default tracker is `req.ip`,
@@ -357,21 +332,20 @@ test('the import throttle fires, and each user has their own budget', async ({ r
   // presents the same address and "five a minute" becomes five a minute for
   // the whole product. It looks correct locally, where the browser connects
   // straight to the process, which is exactly why only this layer can see it.
-  const adminToken = await getAccessToken(request, ADMIN_EMAIL);
-  const entryToken = await getAccessToken(request, ENTRY_EMAIL);
+  const adminToken = (await principal(ADMIN_EMAIL)).token;
+  const entryToken = (await principal(ENTRY_EMAIL)).token;
   // A refused file costs the same as a real one — the guard runs before the
   // handler — so the budget is spent without writing anything.
   const cheap = { buffer: Buffer.from('x'), fileName: 'x.txt', dryRun: 'true' as const };
 
-  let sawThrottle = false;
-  for (let i = 0; i < 8 && !sawThrottle; i += 1) {
+  for (let i = 0; i < 5; i += 1) {
     const res = await postBulkImport(request, adminToken, cheap);
-    if (res.status() === 429) sawThrottle = true;
+    expect(res.status(), 'each request within the budget reaches file validation').toBe(400);
   }
-  expect(sawThrottle, 'the import route must rate-limit').toBe(true);
+  expect((await postBulkImport(request, adminToken, cheap)).status()).toBe(429);
 
   // The whole assertion: a DIFFERENT user, immediately after, must not be
   // caught by the first one's bucket.
   const other = await postBulkImport(request, entryToken, cheap);
-  expect(other.status(), 'a second user must have their own budget').not.toBe(429);
+  expect(other.status(), 'the second user reaches file validation').toBe(400);
 });

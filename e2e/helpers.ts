@@ -158,6 +158,7 @@ export const DEFAULT_MEMBERSHIP: Readonly<Record<string, string>> = {
  * its default. Organisation-wide roles need none (undefined).
  */
 export function membershipFor(email: string | undefined, subsidiaryId: string): string | undefined {
+  if (email) email = bulkMembershipModels.get(email) ?? email;
   if (!email || ORGANISATION_WIDE.has(email)) return undefined;
   const seed = SEED_MEMBERSHIPS[email];
   if (seed?.companies[subsidiaryId]) return subsidiaryId;
@@ -465,7 +466,8 @@ export function tokenOwner(token: string): string | undefined {
  *    several memberships is answered `409 company_selection_required` for.
  */
 export function bearer(token: string, membership?: string | null): Record<string, string> {
-  const chosen = membership === undefined ? DEFAULT_MEMBERSHIP[tokenOwners.get(token) ?? ''] : membership;
+  const email = tokenOwners.get(token) ?? '';
+  const chosen = membership === undefined ? DEFAULT_MEMBERSHIP[bulkMembershipModels.get(email) ?? email] : membership;
   return chosen && chosen !== ROOT_MEMBERSHIP
     ? { Authorization: `Bearer ${token}`, [MEMBERSHIP_HEADER]: chosen }
     : { Authorization: `Bearer ${token}` };
@@ -1956,23 +1958,78 @@ export async function submitAsOwnerPastEvidenceGate(recordId: string): Promise<v
   if (moved !== 1) throw new Error(`submitAsOwnerPastEvidenceGate: expected one draft ${recordId}, moved ${moved}`);
 }
 
-/**
- * Wait out the import route's rate-limit window.
- *
- * The route allows five requests per minute PER USER, the whole bulk group runs
- * in well under a minute, and the group needs far more than the ten requests
- * two authoring users can make in one window. So the waiting is not incidental
- * — it is the price of testing a rate-limited endpoint at all, and spending it
- * explicitly at file boundaries is better than discovering it as a 429 in a
- * test that was asserting something else entirely.
- *
- * The window is a minute plus a second's slack; call it from `beforeAll` and
- * raise that hook's timeout.
- */
-export async function waitOutImportThrottle(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 61_000));
+// Disposable import identities have the same membership choices as their seed model.
+const bulkMembershipModels = new Map<string, string>();
+
+function bulkAuthAdmin() {
+  const { url } = supabaseEnv();
+  assertLocalTarget(url);
+  const service = process.env.E2E_SUPABASE_SERVICE_KEY;
+  if (!service) throw new Error('Local Auth admin credentials are required for bulk fixtures.');
+  return { url, headers: { apikey: service, Authorization: `Bearer ${service}` } };
 }
 
+async function deleteBulkAuth(id: string) {
+  const { url, headers } = bulkAuthAdmin();
+  const removed = await fetch(`${url}/auth/v1/admin/users/${id}`, { method: 'DELETE', headers, redirect: 'error' });
+  if (!removed.ok && removed.status !== 404) throw new Error(`Bulk fixture Auth cleanup failed (${removed.status}).`);
+}
+
+// Recover even an Auth user created immediately before a worker was interrupted.
+export async function cleanupBulkPrincipals() {
+  const pattern = '^e2e-bulk-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}@tonyai[.]local$';
+  await withOwner(async (db) => {
+    const users = await db.$queryRawUnsafe<{ id: string }[]>('SELECT id::text FROM auth.users WHERE email ~ $1', pattern);
+    try {
+      for (const { id } of users) await deleteBulkAuth(id);
+    } finally {
+      await db.$executeRawUnsafe('DELETE FROM profiles WHERE email ~ $1', pattern);
+    }
+  });
+}
+
+export async function createBulkPrincipal(request: APIRequestContext, model: string) {
+  const { url, headers } = bulkAuthAdmin();
+  const email = `e2e-bulk-${randomUUID()}@tonyai.local`;
+  const password = randomUUID();
+  const created = await fetch(`${url}/auth/v1/admin/users`, {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, redirect: 'error',
+    body: JSON.stringify({ email, password, email_confirm: true }),
+  });
+  if (!created.ok) throw new Error(`Bulk fixture Auth creation failed (${created.status}).`);
+  const { id } = await created.json() as { id: string };
+  let token: string | undefined;
+  async function cleanup() {
+    bulkMembershipModels.delete(email);
+    if (token) tokenOwners.delete(token);
+    try {
+      await deleteBulkAuth(id);
+    } finally {
+      await withOwner((db) => db.$executeRawUnsafe('DELETE FROM profiles WHERE id = $1::uuid AND email = $2', id, email));
+    }
+  }
+  try {
+    await withOwner((db) => db.$transaction(async (tx) => {
+      const count = await tx.$executeRawUnsafe(
+        `INSERT INTO profiles (id, email, full_name, role, organisation_id, updated_at)
+         SELECT $1::uuid, $2, full_name, role, organisation_id, now() FROM profiles WHERE email = $3`,
+        id, email, model,
+      );
+      if (count !== 1) throw new Error(`Missing seed profile for bulk fixture: ${model}`);
+      await tx.$executeRawUnsafe(
+        `INSERT INTO user_subsidiary_access (user_id, subsidiary_id, organisation_id, categories, kind, role)
+         SELECT $1::uuid, a.subsidiary_id, a.organisation_id, a.categories, a.kind, a.role
+         FROM user_subsidiary_access a JOIN profiles p ON a.user_id = p.id WHERE p.email = $2`, id, model,
+      );
+    }));
+    bulkMembershipModels.set(email, model);
+    token = await getAccessToken(request, email, password);
+    return { token, id, cleanup };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}
 
 /**
  * Delete a test company and its facilities (inc26-group-tree, RD9): a company
