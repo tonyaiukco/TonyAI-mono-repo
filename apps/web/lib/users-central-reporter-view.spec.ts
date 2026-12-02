@@ -3,10 +3,10 @@ import { MESSAGES } from '@/messages';
 import { copyFor } from '@/lib/i18n/testing';
 import type { Category, InventoryBoundarySnapshot, UserAccessRowDTO, UserSummaryDTO } from '@/lib/types';
 import {
-  accessPayload,
+  companyRolesPayload,
   accessSummary,
   grantRowsOf,
-  initialDraft,
+  initialCompanyRoles,
   rowActions,
 } from './users-view';
 import {
@@ -70,12 +70,12 @@ describe('the access editor leaves the grant out of what it saves (task 5.2)', (
   it("a super_admin of an owning company: the grant row shown read-only, the draft and the payload without it", () => {
     const seen = member('standard_user', [row('a', 'central_reporter', ['Mobile Combustion'])]);
     expect(grantRowsOf(seen)).toEqual([row('a', 'central_reporter', ['Mobile Combustion'])]);
-    expect(initialDraft(seen)).toEqual([]);
-    expect(accessPayload('standard_user', initialDraft(seen))).toEqual([]);
+    expect(initialCompanyRoles(seen)).toEqual([]);
+    expect(companyRolesPayload(initialCompanyRoles(seen))).toEqual([]);
   });
 
   it('an unchanged save sends the main company alone, exactly as held', () => {
-    expect(accessPayload('standard_user', initialDraft(reporter))).toEqual([{ subsidiaryId: 't', categories: ['Water'] }]);
+    expect(companyRolesPayload(initialCompanyRoles(reporter))).toEqual([{ subsidiaryId: 't', role: 'standard_user', categories: ['Water'] }]);
   });
 });
 

@@ -1,7 +1,6 @@
 {
   "title": "Evidence assistant",
   "notADecision": "A comparison to help you, not a decision: it blocks nothing, and you decide.",
-  "loading": "Reading the invoice…",
   "tolerance": "Tolerance ±{percent}%",
   "states": {
     "consistent": "looks consistent",
@@ -14,7 +13,6 @@
   "line": "Invoice: {invoice} L {fuel} ({number}, {period}) | Package: {package} L",
   "lineNoInvoice": "Invoice: no {fuel} line ({number}, {period}) | Package: {package} L",
   "lineNoPackage": "Invoice: {invoice} L {fuel} ({number}, {period}) | Package: no {fuel}",
-  "invoiceLevel": "This invoice's rows in all packages: {litres} L {fuel}",
   "fuels": {
     "diesel": "diesel",
     "petrol": "petrol",

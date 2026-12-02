@@ -282,19 +282,8 @@ export default tseslint.config(
   {
     // The seed and the operational scripts are CLI programs — their terminal
     // output IS their interface, not a stray debug statement.
-    files: ['packages/db/prisma/**/*.ts', 'packages/db/scripts/**/*.ts'],
+    files: ['packages/db/prisma/**/*.ts'],
     rules: { 'no-console': 'off' },
-  },
-
-  {
-    // shadcn generates these two alongside `components/ui`. Same vendored
-    // status, same relaxed bar.
-    files: ['apps/web/hooks/**/*.ts'],
-    rules: {
-      '@typescript-eslint/no-explicit-any': 'off',
-      '@typescript-eslint/no-unused-vars': 'off',
-      'react-hooks/exhaustive-deps': 'off',
-    },
   },
 
   {

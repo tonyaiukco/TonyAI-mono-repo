@@ -363,7 +363,6 @@ test('T9 and item 11: Electricity and the other categories show no upload box; M
   await pickByFieldLabel(page, enDataEntry.category, enCategories.Electricity);
   await expect(page.getByTestId('entry-mode')).toHaveCount(0);
   await expect(page.getByTestId('bulk-upload-box')).toHaveCount(0);
-  await expect(page.getByTestId('bulk-upload-section')).toHaveCount(0);
   // Mobile Combustion: Manual entry and Bulk upload, side by side.
   await pickByFieldLabel(page, enDataEntry.category, enCategories['Mobile Combustion']);
   await expect(page.getByTestId('entry-mode-manual')).toContainText(enDataEntry.entryMode.manual);

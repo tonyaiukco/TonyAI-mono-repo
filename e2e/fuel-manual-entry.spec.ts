@@ -245,13 +245,11 @@ test('after "Add another fuel" both controls are cleared: on-road petrol follows
 test('no card-fuel note on Mobile Combustion or Fuel (phase3 task 10.5); a company off the TR set keeps the old entry', async ({ page }) => {
   await openMobileCombustion(page);
   await expect(fuelSelect(page)).toBeVisible();
-  await expect(page.getByTestId('card-fuel-note')).toHaveCount(0);
   // Fuel chosen by hand is the Fuel entry as before (inc28-fuel-bulk D6: the
   // pair shows on Fuel only for a record a stationary pair made).
   await pickByFieldLabel(page, en.category, enCategories.Fuel);
   await expect(page.getByText(en.fuelOrGas, { exact: true })).toBeVisible();
   await expect(fuelSelect(page)).toHaveCount(0);
-  await expect(page.getByTestId('card-fuel-note')).toHaveCount(0);
 
   // A company on another factor set: no fuel-and-usage pair; Mobile Combustion asks its type as before.
   await pickByFieldLabel(page, en.subsidiary, 'TonyAI Gas (UK)');

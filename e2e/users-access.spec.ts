@@ -225,7 +225,6 @@ test('the masterkey invites a super admin or an auditor; the picker counts, sele
   ]);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('option')).toHaveCount(0);
-  await expect(dialog.getByTestId('invite-standard-user-note')).toHaveCount(0);
 
   const count = dialog.getByTestId('subsidiary-picker-count');
   await expect(dialog.getByText(enUsers.picker.heading)).toBeVisible();

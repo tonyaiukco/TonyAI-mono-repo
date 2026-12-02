@@ -1,4 +1,4 @@
-import { can, holdsRecords, type AuthUser, type ConsolidationApproach, type ControlKind, type NodeType } from '@/lib/types';
+import { can, type AuthUser, type ConsolidationApproach, type ControlKind, type NodeType } from '@/lib/types';
 
 /**
  * The masterkey's setup wizard (inc26-central-reporter-onboarding, INC-2.6
@@ -130,11 +130,6 @@ export function organisationAction(
   return Object.keys(changes).length === 0 ? { kind: 'none', id: root.id } : { kind: 'update', id: root.id, changes };
 }
 
-/** Step 1 is passed with a root that carries both names. */
-export function organisationPassed(root: Pick<WizardNode, 'legalName' | 'tradingName'> | null): boolean {
-  return !!root && root.legalName.trim().length >= 2 && !!root.tradingName?.trim();
-}
-
 /**
  * The answer to "Do you have affiliated companies?" (design D4): never stored.
  * Yes whenever a company other than the root exists — and No is then not
@@ -174,36 +169,10 @@ export function unusedSuggestions(
   return SECTOR_GROUP_SUGGESTIONS.filter((key) => !taken.has(label(key).toLocaleLowerCase(locale)));
 }
 
-/** Step 4's parents: the holding or a sector group (§7.1). */
-export function companyParents<N extends Pick<WizardNode, 'nodeType'>>(nodes: readonly N[]): N[] {
-  return nodes.filter((n) => n.nodeType === 'holding' || n.nodeType === 'sector_group');
-}
-
 /** Step 3's and 4's lists, read from the API: the sector groups, and the companies. */
 export function sectorGroupsOf<N extends Pick<WizardNode, 'nodeType'>>(nodes: readonly N[]): N[] {
   return nodes.filter((n) => n.nodeType === 'sector_group');
 }
 export function companiesOf<N extends Pick<WizardNode, 'nodeType'>>(nodes: readonly N[]): N[] {
   return nodes.filter((n) => n.nodeType === 'company' || n.nodeType === 'child_company' || n.nodeType === 'sub_holding');
-}
-
-/** Step 5's companies: those that hold records — no sector group, no associate (§2.1). */
-export function boundaryCompanies<N extends Pick<WizardNode, 'nodeType' | 'control'>>(nodes: readonly N[]): N[] {
-  return nodes.filter((n) => holdsRecords(n));
-}
-
-/**
- * Step 5's version as shown (owner's second review of WP8, P1): nothing until
- * the selected year's read has landed, and never another year's version — so
- * Declare, Edit and Confirm act on the year the bar names, or on nothing.
- * `loadedFor`: the year whose read landed last (null while one is in flight or
- * after it failed).
- */
-export function boundaryStepView<V extends { reportingYear: number }>(
-  year: number,
-  loadedFor: number | null,
-  detail: V | null,
-): { ready: boolean; version: V | null } {
-  const ready = loadedFor === year && (detail === null || detail.reportingYear === year);
-  return { ready, version: ready ? detail : null };
 }

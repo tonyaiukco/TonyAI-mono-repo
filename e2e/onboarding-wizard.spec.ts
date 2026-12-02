@@ -183,8 +183,6 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   // boundary step ticked, for the one company it is ticked for.
   await expect(step(page)).toHaveText(enOnboarding.steps.centralReporter);
   await expect(page.getByTestId('onboarding-reporter-list')).toContainText(enUsers.grantDialog.assignedNone);
-  await expect(page.getByTestId('onboarding-no-reporter')).toHaveCount(0);
-  await expect(page.getByTestId('onboarding-fuel-accounts')).toHaveCount(0);
   await page.getByTestId('onboarding-assign-reporter').click();
   const grant = page.getByTestId('central-reporter-dialog');
   await expect(grant.getByTestId('grant-person-existing')).toBeVisible();

@@ -217,7 +217,7 @@ describe.each(DTOS)('%s — bounded free text', (_name, Dto) => {
     // The DTO must not lowercase or resolve the alias: the service prices the
     // spelling that was entered and the snapshot keeps it as `inputUnit`.
     // Resolving to the vocabulary's value happens once, at the write —
-    // `storedUnit`, covered in `calculations/stored-unit.spec.ts`.
+    // `storedUnit`, covered in `calculations/storable-unit.spec.ts`.
     for (const value of ['kWh', 'm³', 'Sm³', 'kW h', 'standard cubic metres']) {
       expect(parse(Dto, { activityUnit: value }).dto.activityUnit).toBe(value);
     }

@@ -27,5 +27,5 @@
   // `playwright.config.ts` is in here too: it is the file that wires the web
   // servers and the env loader, and it was equally unchecked.
   "include": ["e2e/**/*.ts", "playwright.config.ts"],
-  "exclude": ["node_modules", "e2e/test-results", "playwright-report"]
+  "exclude": ["node_modules", "playwright-report"]
 }

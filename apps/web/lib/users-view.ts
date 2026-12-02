@@ -534,19 +534,6 @@ export function assignableHere<S extends { id: string; nodeType: NodeType; contr
 /** A selection being edited: the grants the request will send. */
 export type AccessDraft = UserAccessGrantDTO[];
 
-/**
- * The dialog's starting selection: the account's ASSIGNED companies as the
- * reader sees them, a super_admin's with no category list. A central reporter
- * grant's rows are never part of it: the editor draws them read-only and its
- * save leaves them as they are (inc26-central-reporter-onboarding D6).
- */
-export function initialDraft(member: Pick<UserSummaryDTO, "role" | "access">): AccessDraft {
-  const categories = can(member.role, "scope.categories");
-  return member.access
-    .filter((g) => g.kind !== "central_reporter")
-    .map((g) => ({ subsidiaryId: g.subsidiaryId, categories: categories ? canonicalCategories(g.categories) : [] }));
-}
-
 /** The grant's rows the access editor shows read-only, as the reader sees them. */
 export function grantRowsOf(member: Pick<UserSummaryDTO, "access">): UserAccessRowDTO[] {
   return member.access.filter((g) => g.kind === "central_reporter");

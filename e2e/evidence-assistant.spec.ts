@@ -82,7 +82,7 @@ test.afterAll(async ({ request }) => {
 const queueRows = (page: import('@playwright/test').Page) =>
   page.locator('table tbody tr', { hasText: 'TonyAI Logistics' }).filter({ hasText: `Q2 ${E2E_YEAR}` });
 
-test('off by default: the review sheet shows no assistant and never asks for one', async ({ page, request }) => {
+test('off by default: the review sheet keeps the assistant hidden after the disabled response', async ({ page, request }) => {
   test.skip(assistantOn, 'the API runs with EVIDENCE_ASSISTANT=on; this case needs it off (the default)');
   // The API answers off for a manual record too, not an error.
   const approver = await getAccessToken(request, APPROVER_EMAIL);
@@ -90,21 +90,16 @@ test('off by default: the review sheet shows no assistant and never asks for one
   expect(await read.json()).toEqual({ enabled: false });
 
   await login(page, APPROVER_EMAIL, { membership: SUB.logistics });
-  let asked = 0;
-  await page.route('**/activity-records/*/evidence-assistant', async (route) => {
-    asked += 1;
-    await route.continue();
-  });
   await page.goto('/review');
   await expect(page.getByTestId('review-queue-total')).not.toContainText('—');
-  await queueRows(page).filter({ hasText: 'Mobile Combustion' }).click();
+  const [response] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith(`/activity-records/${ids.diesel}/evidence-assistant`)),
+    queueRows(page).filter({ hasText: 'Mobile Combustion' }).click(),
+  ]);
+  expect(await response.json()).toEqual({ enabled: false });
   // The decision is offered at once; no panel, no "reading" note, no manual-check pointer.
   await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
   await expect(page.getByTestId('evidence-assistant')).toHaveCount(0);
-  await expect(page.getByText(enAssistant.loading)).toHaveCount(0);
-  // The sheet may ask once and be told "off"; it shows nothing either way.
-  expect(asked).toBeLessThanOrEqual(1);
-  await page.unroute('**/activity-records/*/evidence-assistant');
 });
 
 /**
@@ -121,18 +116,21 @@ test('when switched on: a manual diesel record shows the panel without holding t
   const held = new Promise<void>((r) => { release = r; });
   await page.route('**/activity-records/*/evidence-assistant', async (route) => {
     asked += 1;
-    await held;
+    if (route.request().url().endsWith(`/${ids.diesel}/evidence-assistant`)) await held;
     await route.continue();
   });
-  await page.goto('/review');
-  await queueRows(page).filter({ hasText: 'Mobile Combustion' }).click();
-  // Approve and return render while the panel is still waiting, which points to the manual check.
-  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Return', exact: true })).toBeVisible();
   const panel = page.getByTestId('evidence-assistant');
-  await expect(panel).toContainText(enAssistant.loading);
-  await expect(panel).toContainText(enAssistant.manualCheck);
-  release();
+  try {
+    await page.goto('/review');
+    await queueRows(page).filter({ hasText: 'Mobile Combustion' }).click();
+    // The actions are available while the comparison request is pending.
+    await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Return', exact: true })).toBeVisible();
+    await expect.poll(() => asked).toBe(1);
+    await expect(panel).toHaveCount(0);
+  } finally {
+    release();
+  }
   const line = panel.getByTestId('evidence-assistant-line-diesel');
   await expect(line).toContainText('Invoice: 1,168 L diesel (OZK…002');
   await expect(line).toContainText('Package: 1,168 L');

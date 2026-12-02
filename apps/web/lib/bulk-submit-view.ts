@@ -11,7 +11,6 @@ import type {
   BulkSubmitIssue,
   BulkSubmitIssueCode,
   BulkSubmitReportDTO,
-  BulkUploadAcceptedRow,
   Locale,
 } from '@/lib/types';
 import { ApiError } from '@/lib/api';
@@ -21,7 +20,7 @@ import type { ErrorDescription } from '@/lib/i18n/errors';
 import type { RecordWords } from '@/lib/vocabulary';
 
 /**
- * The client half of bulk submit: which imported rows can even be sent, what
+ * The client half of bulk submit: which drafts can be sent, what
  * the outcome means, and what the screen says about it.
  *
  * Here rather than in the panel: a sentence decided in a view module is
@@ -33,8 +32,6 @@ export { BULK_SUBMIT_MAX_IDS, needsEvidenceBeforeSubmit } from '@/lib/types';
 
 /** The `bulkSubmit` catalogue keys this module words its sentences with. */
 export type BulkSubmitKey =
-  | 'blockedOne'
-  | 'blockedMany'
   | 'confirmOne'
   | 'confirmMany'
   | 'refusedHeadline'
@@ -83,87 +80,8 @@ export function submitIssueMessage(issue: BulkSubmitIssue, translate: SubmitIssu
   return issue.code === 'calculation_stale' ? translate('codes.calculation_stale') : issue.message;
 }
 
-export interface SubmitEligibility {
-  /** Record ids worth sending. */
-  recordIds: string[];
-  /** How many were held back because their category needs an evidence file. */
-  needingEvidence: number;
-  /**
-   * How many eligible records did NOT fit in one request.
-   *
-   * Unreachable while the import's row cap and the submit's id cap are the
-   * same number — but they are deliberately not aliases and may be raised
-   * independently, and the day the import's goes first, silently dropping the
-   * overflow would show "Send 1,000 records for review" after a 1,010-row
-   * import and leave ten as drafts with nothing said.
-   */
-  overCap: number;
-  /** Why the button is not offered, when it is not. `null` when it is. */
-  blockedReason: string | null;
-}
-
 /**
- * Which of the rows just imported can be sent for review.
- *
- * Evidence-required categories are held back rather than sent and refused: the
- * server would reject every one of them, and a report that is entirely
- * `evidence_required` teaches a user nothing they were not already warned
- * about during the import. **On pilot data this holds back almost
- * everything** — every Scope 1 and Scope 2 category requires evidence (K3,
- * 2026-11-10), and so does Water, so only the other Scope 3 rows can go
- * straight from an import to review. That is a property of the evidence rule,
- * not of this code, and the copy says so rather than presenting an empty
- * result as a failure.
- *
- * The anomaly cases are NOT pre-excluded: the row type carries `anomalous` but
- * not `varianceReason`, so a row flagged at import may well have an
- * explanation. Those go to the server and come back per record — which is what
- * the failure report is for.
- */
-export function eligibleForSubmit(
-  rows: BulkUploadAcceptedRow[],
-  { t, locale }: BulkSubmitCopy,
-): SubmitEligibility {
-  const withIds = rows.filter(
-    (r): r is BulkUploadAcceptedRow & { recordId: string } => r.recordId !== null,
-  );
-  // `evidenceCount: 0` is not an assumption — an import cannot attach a file,
-  // so a row this function has just been handed provably has none. Stated as a
-  // literal rather than left implicit in a category-only check, because the
-  // rule now has a second caller whose rows may carry files.
-  const needsEvidence = (r: BulkUploadAcceptedRow) =>
-    needsEvidenceBeforeSubmit({ category: r.category, evidenceCount: 0 });
-  const needingEvidence = withIds.filter(needsEvidence).length;
-  const submittable = withIds
-    .filter((r) => !needsEvidence(r))
-    .map((r) => r.recordId);
-  // From the FRONT: the caller's order is the import's order, and a tail slice
-  // would silently prefer the end of the file.
-  const recordIds = submittable.slice(0, BULK_SUBMIT_MAX_IDS);
-  const overCap = submittable.length - recordIds.length;
-
-  let blockedReason: string | null = null;
-  if (withIds.length === 0) {
-    blockedReason = null;
-  } else if (recordIds.length === 0) {
-    // Never "All 1 imported record needs … Open each record below", which is
-    // what a one-row import used to read. Both sentences are pinned verbatim
-    // in this module's spec, which is now the only place they are: the e2e
-    // that repeated them through a browser asserts the gate they name.
-    blockedReason =
-      needingEvidence === 1
-        ? t('blockedOne')
-        : t('blockedMany', { count: formatNumber(needingEvidence, locale) });
-  }
-
-  return { recordIds, needingEvidence, overCap, blockedReason };
-}
-
-/**
- * How many of the failures the panel shows before folding the rest away.
- *
- * The same number the import's issue groups use, and for the same reason: a
- * list of several hundred is not something a user scrolls.
+ * How many failures the panel shows before folding the rest away.
  */
 export const MAX_FAILURES_SHOWN = 50;
 
@@ -193,18 +111,17 @@ export interface SubmitSummary {
 }
 
 /** The verdict after a bulk submit. */
-export type DeadlineTranslator = (key: 'bulkDeadline.title' | 'bulkDeadline.detail' | 'bulkDeadline.previewDetail',
+type DeadlineTranslator = (key: 'bulkDeadline.title' | 'bulkDeadline.detail',
   values?: { accepted: string; refused: string; unstarted: string }) => string;
 
-export function deadlineSummary(accepted: number, issues: readonly { code: string }[], translate: DeadlineTranslator, locale: Locale, dryRun = false) {
+function deadlineSummary(accepted: number, issues: readonly { code: string }[], translate: DeadlineTranslator, locale: Locale) {
   const unstarted = issues.filter((i) => i.code === 'not_processed_deadline').length;
   if (!unstarted) return null;
   // Counts written in the user's language before they are passed (a simple
   // argument prints a number ungrouped).
   const count = (n: number) => formatNumber(n, locale);
   const values = { accepted: count(accepted), refused: count(issues.length - unstarted), unstarted: count(unstarted) };
-  const detailKey = dryRun ? 'previewDetail' : 'detail';
-  const detail = translate(`bulkDeadline.${detailKey}`, values);
+  const detail = translate('bulkDeadline.detail', values);
   return { tone: 'partial' as const, headline: translate('bulkDeadline.title'), detail };
 }
 
@@ -405,9 +322,7 @@ export function toggleSelected(
 /**
  * "Select all" — the first `BULK_SUBMIT_MAX_IDS`, and how many were left.
  *
- * From the FRONT, and the leftover is reported rather than dropped, for the
- * same reason the import surface reports `overCap`: a screen that says
- * "Send 1,000 records" after ticking 1,010 has silently abandoned ten.
+ * Keep the displayed order and report how many selected drafts exceed the cap.
  */
 export function selectAllEligible(selectableIds: string[]): {
   selected: string[];

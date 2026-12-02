@@ -5,7 +5,6 @@ import { attachBlockReason, attachConfirmation, attachErrorMessage, attachSucces
 import { anomalyStatement } from '@/lib/anomaly-view';
 import { formatDecimalText, overlapNotes } from '@/lib/bulk-flow-view';
 import { reviewBadge, shortfallReasons } from '@/lib/completeness-view';
-import { batchSubmitLabel, submitFailureDetail } from '@/lib/import-batches-view';
 import { ApiError } from '@/lib/api';
 import type { Locale } from '@/lib/types';
 
@@ -21,7 +20,6 @@ const cc = (locale: Locale) => ({ ...copyFor('completeness', locale), words: rec
 describe('the same quantity in both languages', () => {
   it('counts are grouped the Turkish way', () => {
     expect(submitConfirmation(1200, sub('tr'))).toContain('1.200 kaydı');
-    expect(batchSubmitLabel(1200, copyFor('imports', 'tr'))).toBe('1.200 taslağı incelemeye gönder');
   });
 });
 
@@ -84,13 +82,6 @@ describe('Turkish-only paths (English reads the same either way, so these pin th
 
   it('an attach refusal names the locked month in Turkish', () => {
     expect(attachBlockReason(draft, user, ev('tr'))).toBe('Mart 2026 kilitli.');
-  });
-
-  it('a batch submit failure groups its counts the Turkish way', () => {
-    const failed = Array.from({ length: 1200 }, (_, i) => ({ recordId: String(i), code: 'evidence_required', message: 'x' }));
-    const t = copyFor('errors', 'tr').t;
-    const detail = submitFailureDetail({ requested: 1200, submitted: [], failed } as never, t as never, t as never, 'tr');
-    expect(detail).toContain('1.200');
   });
 });
 
