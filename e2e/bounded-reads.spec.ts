@@ -65,6 +65,7 @@ test('refusals: a limit past the bound, a malformed cursor and a cursor of anoth
     expect((await res.json()).code, path).toBe('validation_failed');
   }
   const first = await page(request, token, '/activity-records?limit=1');
+  expect(first.status).toBe(200);
   expect(first.body.nextCursor, 'the seeded ledger has a second record').toEqual(expect.any(String));
   const moved = await request.get(
     `${API_BASE}/activity-records?limit=1&subsidiaryId=${SUB.gas}&cursor=${encodeURIComponent(first.body.nextCursor!)}`,
@@ -77,7 +78,9 @@ test('target progress answers the ids it was given, in their order, and never ev
   const token = await getAccessToken(request, ADMIN_EMAIL);
   const missing = await request.get(`${API_BASE}/targets/progress`, { headers: bearer(token) });
   expect(missing.status(), 'no ids is refused, not every target').toBe(400);
-  const targets = (await page<{ id: string }>(request, token, '/targets?limit=2')).body.items;
+  const targetPage = await page<{ id: string }>(request, token, '/targets?limit=2');
+  expect(targetPage.status).toBe(200);
+  const targets = targetPage.body.items;
   expect(targets, 'the seeded organisation has at least two targets').toHaveLength(2);
   const ids = [targets[1].id, targets[0].id];
   const res = await request.get(`${API_BASE}/targets/progress?targetIds=${ids.join(',')}`, { headers: bearer(token) });
@@ -121,7 +124,9 @@ test('the review queue counts the whole queue, not the rows on screen', async ({
 test('the records table says which records a selection covers', async ({ page: browser, request }) => {
   const token = await getAccessToken(request, ADMIN_EMAIL);
   // The table's year filter starts at the form's year, 2026 by default (BUG-R2-05).
-  const meta = await (await request.get(`${API_BASE}/activity-records/metadata?subsidiaryId=${SUB.energy}&year=2026`, { headers: bearer(token) })).json();
+  const metadata = await request.get(`${API_BASE}/activity-records/metadata?subsidiaryId=${SUB.energy}&year=2026`, { headers: bearer(token) });
+  expect(metadata.status()).toBe(200);
+  const meta = await metadata.json();
   expect(meta.total, 'the seed includes TonyAI Energy records for 2026').toBeGreaterThan(0);
   await login(browser, ADMIN_EMAIL);
   await browser.goto(`/data-entry?subsidiaryId=${SUB.energy}`);
