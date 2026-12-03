@@ -125,7 +125,7 @@ const ACCESSIBLE_QUERY = {
   subsidiaries: `select=id&id=in.${ACC}`,
   activity_records: `select=id&subsidiary_id=in.${ACC}`,
   locations: `select=id&subsidiary_id=in.${ACC}`,
-  evidence: `select=id&subsidiary_id=in.${ACC}`,
+
   activity_record_evidence: `select=evidence_id&subsidiary_id=in.${ACC}`,
   period_locks: `select=id&subsidiary_id=in.${ACC}`,
   targets: `select=id&subsidiary_id=in.${ACC}`,
@@ -1930,7 +1930,13 @@ async function main() {
       // service_role must be presented as the Bearer JWT too — PostgREST derives
       // the DB role from Authorization, not from apikey (which only opens the gate).
       // Count exactly the rows of entry's accessible tenants.
-      const accessible = await count(table, { token: SERVICE, key: SERVICE, query: ACCESSIBLE_QUERY[table] });
+      // Both seeded company memberships cover all categories here. A colleague's
+      // unlinked upload is still private, including after a test removes its record.
+      const accessible = table === 'evidence' ? { total: await (await ownerDb()).evidence.count({
+        where: { subsidiaryId: { in: [ENERGY, LOGISTICS] }, OR: [
+          { uploadedBy: subjectOf(token) }, { links: { some: {} } },
+        ] },
+      }) } : await count(table, { token: SERVICE, key: SERVICE, query: ACCESSIBLE_QUERY[table] });
 
       if (anon.error) check(`${table}: anon read`, false, `unexpected status ${anon.error}`);
       else check(`${table}: anon sees nothing`, anon.total === 0, `count=${anon.total}`);
