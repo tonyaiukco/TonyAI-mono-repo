@@ -33,7 +33,7 @@ import { api, ApiError } from "@/lib/api";
 import { useAuthStore } from "@/lib/store";
 import { LocationsPanel } from "@/components/subsidiaries/locations-panel";
 import { PeriodLocksDrawer } from "@/components/subsidiaries/period-locks-drawer";
-import { can, WRITABLE_SUBSIDIARY_STATUSES, type WritableSubsidiaryStatus } from "@/lib/types";
+import { can } from "@/lib/types";
 import { usePricedGeographies } from "@/lib/use-priced-geographies";
 import type {
   LocationDTO,
@@ -63,7 +63,6 @@ type Form = {
   geographyCode: string;
   sector: string;
   businessArea: string;
-  reportingStatus: WritableSubsidiaryStatus;
   designatedPerson: string;
   contactEmail: string;
   contactPhone: string;
@@ -77,8 +76,6 @@ function toForm(s: SubsidiaryDTO): Form {
     geographyCode: s.geographyCode,
     sector: s.sector ?? "",
     businessArea: s.businessArea ?? "",
-    // `pending` is no longer stored (Phase 3, item 08); read as active.
-    reportingStatus: s.reportingStatus === "inactive" ? "inactive" : "active",
     designatedPerson: s.designatedPerson ?? "",
     contactEmail: s.contactEmail ?? "",
     contactPhone: s.contactPhone ?? "",
@@ -184,6 +181,10 @@ export default function SubsidiaryDetailPage() {
       toast.error(t("fields.legalNameMissing"));
       return;
     }
+    if (subsidiary.nodeType !== "sector_group") {
+      if (!form.tradingName.trim()) return toast.error(t("form.tradingNameMissing"));
+      if (!form.sector.trim()) return toast.error(t("form.sectorMissing"));
+    }
     // Same reason as the register dialog: the geography decides which factor set
     // FUTURE records here resolve against, so it is confirmed rather than saved
     // silently (`functional_requirements.md` §3.3).
@@ -200,12 +201,11 @@ export default function SubsidiaryDetailPage() {
     try {
       await api.updateSubsidiary(id, {
         legalName: form.legalName.trim(),
-        tradingName: orNull(form.tradingName),
+        tradingName: form.tradingName.trim() || undefined,
         location: orNull(form.location),
         geographyCode: form.geographyCode,
-        sector: orNull(form.sector),
+        sector: form.sector.trim() || undefined,
         businessArea: orNull(form.businessArea),
-        reportingStatus: form.reportingStatus,
         designatedPerson: orNull(form.designatedPerson),
         contactEmail: orNull(form.contactEmail),
         contactPhone: orNull(form.contactPhone),
@@ -380,26 +380,6 @@ export default function SubsidiaryDetailPage() {
                       disabled={!canManage}
                       onChange={(e) => setForm({ ...form, businessArea: e.target.value })}
                     />
-                  </Field>
-                  <Field label={t("fields.reportingStatus")}>
-                    <Select
-                      value={form.reportingStatus}
-                      disabled={!canManage}
-                      onValueChange={(v) =>
-                        setForm({ ...form, reportingStatus: v as Form["reportingStatus"] })
-                      }
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {WRITABLE_SUBSIDIARY_STATUSES.map((s) => (
-                          <SelectItem key={s} value={s}>
-                            {tStatus(s)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
                   </Field>
                   <Field label={t("fields.scopes")}>
                     <p className="pt-2 text-sm text-muted-foreground">
