@@ -49,6 +49,7 @@ export async function findSingleEntryOverlaps(db: Db): Promise<SingleEntryOverla
      WHERE own.entry_party = 'company_user'
        AND own.status::text <> 'voided'
        AND rep.status::text <> 'voided'
+       AND NOT public.central_record_transferred(rep.id, rep.subsidiary_id, rep.category)
        AND ${periodsOverlap(
          { period: Prisma.sql`own.reporting_period`, value: Prisma.sql`own.period_value` },
          { period: Prisma.sql`rep.reporting_period`, value: Prisma.sql`rep.period_value` },

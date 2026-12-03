@@ -98,6 +98,7 @@ export interface SingleEntryYear {
  * trigger computes it.
  */
 export async function lockSingleEntryYears(db: Db, years: readonly SingleEntryYear[]): Promise<void> {
+  await lockReportedCategories(db, years, 'shared');
   const distinct = new Map<string, SingleEntryYear>();
   for (const y of years) distinct.set(`${y.subsidiaryId}|${y.category}|${y.reportingYear}`, y);
   for (const [, y] of [...distinct.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
@@ -185,6 +186,9 @@ export async function assertSingleEntryPeriod(
        -- The other party, as stored on each record (TA025, TA026).
        AND r.entry_party IS NOT NULL
        AND r.entry_party <> ${party}::text
+       AND NOT public.central_record_transferred(
+         CASE WHEN ${party}::text = 'central_reporter' THEN ${excludeId}::uuid ELSE r.id END,
+         r.subsidiary_id, r.category)
      LIMIT 1`;
   if (rows.length > 0) {
     throw new SingleEntryPeriodConflictError(otherSideOf(party), {

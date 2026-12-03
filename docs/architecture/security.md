@@ -187,3 +187,13 @@ Decisions 2026-10-10 (second) ([D-20261010-02](../decisions/log/2026-10.md#d-202
     - `WEB_ORIGIN` (CORS) and the Auth redirect allow-list keep the generated `*.azurecontainerapps.io` web origin as a second entry, because that host still serves.
     - Cookies stay host-only, so users sign in again on the new host.
     - HSTS stays without `includeSubDomains`, so the Google-hosted root is unaffected.
+
+### Central reporter work transfers
+
+Transfer events identify the company, category and generation of entry authority.
+Coverage names the central records present at transfer. PostgreSQL and the API
+consult the latest generation when comparing opposite parties in an overlapping
+period. The original creator and entry party stay on every record. Transfer
+tables are private to the API. Company and operator references include their
+organisation, and direct client roles have no read or write privileges on these
+tables.
