@@ -19,6 +19,7 @@ import type { RuntimeLimits } from '../../src/common/runtime-limits';
 import { cursorBinding, encodeCursor, type KeysetSort, type KeyValue } from '../../src/common/keyset-cursor';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import {
+  addMember,
   apiTokenIssuer,
   attachEvidence,
   connectOwner,
@@ -403,6 +404,9 @@ async function snapshotB(): Promise<string> {
     owner.importBatch.findMany({ where: { organisationId: B.organisationId } }),
     owner.userSubsidiaryAccess.findMany({ where: { organisationId: B.organisationId } }),
     owner.profile.findMany({ where: { organisationId: B.organisationId }, orderBy: { id: 'asc' } }),
+    owner.workHandoverItem.findMany({ where: { organisationId: B.organisationId }, orderBy: { id: 'asc' } }),
+    owner.workTransferEvent.findMany({ where: { organisationId: B.organisationId }, orderBy: { id: 'asc' } }),
+    owner.workTransferCoverage.findMany({ where: { organisationId: B.organisationId }, orderBy: [{ transferId: 'asc' }, { recordId: 'asc' }] }),
     owner.auditLog.count({ where: { organisationId: B.organisationId } }),
     owner.storageIntent.count({ where: { OR: [{ subsidiaryId: B.subsidiaryId }, { organisationId: B.organisationId }] } }),
     // LP3-04: B's boundary versions and every declaration row under them.
@@ -736,6 +740,87 @@ const ID_ROUTES: Route[] = [
 ];
 
 describe("B's ids, through the API, as each of A's roles: the same refusal as an id that does not exist", () => {
+  it('scopes handover item, recipient and preview IDs and restricts masterkey reads', async () => {
+    const itemFor = (t: Tenant, recordId: string) => owner.workHandoverItem.create({
+      data: { organisationId: t.organisationId, subsidiaryId: t.subsidiaryId, recordId },
+    });
+    const local = await itemFor(A, dataA.recordId);
+    const foreign = await itemFor(B, dataB.recordId);
+    try {
+      const before = await snapshotB();
+      for (const role of ROLES) {
+        const reads = await call(role, 'GET', '/work-handovers/pending');
+        expect(reads.status).toBe(role === 'masterkey' ? 200 : 403);
+        const eligible = await call(role, 'GET', '/work-handovers/'+local.id+'/recipients');
+        expect(eligible.status).toBe(role === 'masterkey' ? 200 : 403);
+        if (role !== 'masterkey') {
+          expect(JSON.parse(reads.text).code).toBe('forbidden');
+          expect(JSON.parse(eligible.text).code).toBe('forbidden');
+        }
+        const routes = [
+          { other: B.users.standardUser.id, send: (id: string) => call(role, 'POST', '/users/'+id+'/handover-impact', { action: 'disable' }) },
+          { other: foreign.id, send: (id: string) => call(role, 'GET', '/work-handovers/'+id+'/recipients') },
+          { other: foreign.id, send: (id: string) => call(role, 'PUT', '/work-handovers/'+id+'/assignment', { recipientId: A.users.standardUser.id, revision: 1 }) },
+          { other: B.users.standardUser.id, send: (id: string) => call(role, 'PUT', '/work-handovers/'+local.id+'/assignment', { recipientId: id, revision: 1 }) },
+        ];
+        for (const { send, other } of routes) {
+          const actual = await send(other);
+          const missing = await send(randomUUID());
+          expect(actual.status).toBe(missing.status);
+          expect(actual.status).toBeGreaterThanOrEqual(400);
+          expect(actual.status).toBeLessThan(500);
+          expect(JSON.parse(actual.text)).toEqual(JSON.parse(missing.text));
+          expect(isApiErrorCode(JSON.parse(actual.text).code)).toBe(true);
+        }
+      }
+      for (const person of [A.users.auditor, A.users.superAdmin, await addMember(owner, A, 'standard_user', { grants: [A.subsidiaryId], categories: ['Water'] })]) {
+        const response = await call('masterkey', 'PUT', '/work-handovers/'+local.id+'/assignment', { recipientId: person.id, revision: 1 });
+        expect(response.status).toBe(409);
+        expect(JSON.parse(response.text).code).toBe('handover_recipient_ineligible');
+      }
+      expect(await owner.workHandoverItem.findUniqueOrThrow({ where: { id: local.id } })).toMatchObject({ assigneeId: null, revision: 1 });
+      const invalid = await call('masterkey', 'POST', '/users/'+A.users.standardUser.id+'/handover-impact', {
+        action: 'replace_grant', grant: { role: 'standard_user', categories: [], subsidiaryIds: [], assignments: [] },
+      });
+      expect(invalid.status).toBe(400);
+      expect(JSON.parse(invalid.text).code).toBe('validation_failed');
+      expect(await snapshotB()).toBe(before);
+    } finally { await owner.workHandoverItem.delete({ where: { id: foreign.id } }); }
+  });
+
+  it.each(['disable', 'central-reporter-grant'] as const)('isolates both optional assignment IDs on %s', async endpoint => {
+    const before = await snapshotB();
+    // Fresh reporter per request. An accepted disable or withdrawal consumes the grant.
+    async function send(role: Role, field: 'target' | 'recipient', supplied: string) {
+      const reporter = await addMember(owner, A, 'standard_user');
+      await owner.userSubsidiaryAccess.create({ data: { organisationId: A.organisationId, subsidiaryId: A.subsidiaryId,
+        userId: reporter.id, role: 'standard_user', kind: 'central_reporter', categories: ['Water'] } });
+      const draft = await createRecord(owner, A, { createdBy: reporter.id, category: 'Water', activityUnit: 'm3',
+        locationId: (await owner.location.create({ data: { name: 'Fixture site', geographyCode: 'UK', subsidiaryId: A.subsidiaryId } })).id });
+      const assignments = [{ target: { kind: 'record', id: field === 'target' ? supplied : draft.id },
+        recipientId: field === 'recipient' ? supplied : A.users.standardUser.id }];
+      const res = await call(role, endpoint === 'disable' ? 'POST' : 'PUT', '/users/'+reporter.id+'/'+endpoint,
+        { assignments, ...(endpoint === 'disable' ? {} : { role: 'standard_user', categories: [], subsidiaryIds: [] }) });
+      const body = JSON.parse(res.text);
+      const item = await owner.workHandoverItem.findUnique({ where: { recordId: draft.id } });
+      expect(item?.assigneeId ?? null).toBeNull();
+      await owner.userSubsidiaryAccess.deleteMany({ where: { userId: reporter.id, kind: 'central_reporter' } });
+      return { status: res.status, code: body.code, outcomes: body.handover?.assignments?.map((a: { outcome: string }) => a.outcome) };
+    }
+    for (const role of ROLES) {
+      for (const field of ['target', 'recipient'] as const) {
+        const result = await send(role, field, field === 'target' ? dataB.recordId : B.users.standardUser.id);
+        expect(result).toEqual(await send(role, field, randomUUID()));
+        if (role === 'masterkey') expect(result).toMatchObject({ status: 200, outcomes: field === 'target' ? [] : ['awaiting_assignment'] });
+        else {
+          expect(result.status).toBeGreaterThanOrEqual(400);
+          expect(isApiErrorCode(result.code)).toBe(true);
+        }
+      }
+    }
+    expect(await snapshotB()).toBe(before);
+  });
+
   it.each(ID_ROUTES.map((r) => [r.name, r] as const))('%s', async (_name, route) => {
     const foreignIds: Ids = { ...dataB, subsidiaryId: B.subsidiaryId, organisationId: B.organisationId };
     const missingIds: Ids = Object.fromEntries(Object.keys(foreignIds).map((k) => [k, randomUUID()])) as unknown as Ids;

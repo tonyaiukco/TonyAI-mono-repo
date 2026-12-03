@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addMember, attachEvidence, connect, connectOwner, createRecord, createTenant, type Tenant } from '../../test/int/db';
 
+import { approversFor, assertRecordApprover, awaitingDecisionWhere } from '../activity-records/record-approver';
+import { assertSingleEntryPeriod } from './record-entities';
 import { BulkSubmitService } from '../bulk-upload/bulk-submit.service';
 import { BulkPackageFormationService } from '../bulk-uploads/package-formation.service';
 import { FuelBatchesService } from '../fuel-batches/fuel-batches.service';
@@ -10,6 +12,8 @@ import { AccessAdminService } from '../auth/access-admin.service';
 import { reconcileHandovers } from './reconcile-handovers';
 import { WorkHandoverController } from './handover.controller';
 import { lifecycleServices, pdfFile } from '../../test/int/services';
+
+const refusal = (status: number, code: string) => ({ status, response: { code } });
 
 describe('central work transfer period guard', () => {
   const db = connectOwner();
@@ -55,7 +59,75 @@ describe('central work transfer period guard', () => {
       ...scope, entryParty: 'central_reporter', generation: 2, reason: 'regrant',
     } });
     await expect(companyEntry((await site('Adana')).id, status === 'draft' ? 'April' : 'March')).rejects.toThrow(/TA026|single_entry_period_conflict/);
+
   });
+  it.each(['old replica withdrawal', 'new generation alone'])('ends prior coverage on a new authority generation: %s', async scenario => {
+    const { organisationId, subsidiaryId } = tenant;
+    const reporter = await addMember(db, tenant, 'standard_user');
+    const grant = { userId: reporter.id, organisationId, subsidiaryId, kind: 'central_reporter',
+      role: 'standard_user' as const, categories: ['Electricity'] };
+    await db.userSubsidiaryAccess.create({ data: grant });
+    const record = await createRecord(db, tenant, { createdBy: reporter.id });
+    await db.userSubsidiaryAccess.deleteMany({ where: { userId: reporter.id } });
+    const scope = { organisationId, subsidiaryId, category: 'Electricity' };
+    const event = await db.workTransferEvent.create({ data: { ...scope, entryParty: 'company_user', generation: 1, reason: 'withdrawal' } });
+    await db.workTransferCoverage.create({ data: { organisationId, subsidiaryId, recordId: record.id, transferId: event.id } });
+    const authority = () => runtime.$queryRaw<{ transferred: boolean }[]>`SELECT public.central_record_transferred(
+      ${record.id}::uuid, ${subsidiaryId}::uuid, 'Electricity') AS transferred`;
+    expect(await authority()).toEqual([{ transferred: true }]);
+    if (scenario === 'old replica withdrawal') await db.userSubsidiaryAccess.create({ data: grant });
+    await db.workTransferEvent.create({ data: { ...scope, entryParty: 'central_reporter', generation: 2, reason: 'regrant' } });
+    if (scenario === 'old replica withdrawal') await db.userSubsidiaryAccess.deleteMany({ where: { userId: reporter.id } });
+    expect(await authority()).toEqual([{ transferred: false }]);
+  });
+
+  it.each([true, false])('rejects overlapping granularity and activity type at the covered site (named site: %s)', async named => {
+    const { organisationId, subsidiaryId } = tenant;
+    const central = await addMember(db, tenant, 'standard_user');
+    const site = async (name: string) => (await db.location.create({ data: { subsidiaryId, name, geographyCode: 'UK' } })).id;
+    const locationId = named ? await site('Ankara') : null;
+    const other = await site('Izmir');
+    const category = 'Fuel';
+    await db.userSubsidiaryAccess.create({ data: { userId: central.id, organisationId, subsidiaryId,
+      kind: 'central_reporter', role: 'standard_user', categories: [category] } });
+    await createRecord(db, tenant, { locationId, createdBy: central.id, category, activityType: 'diesel', activityUnit: 'litres' });
+    const audit = new AuditService(runtime);
+    await new AccessAdminService(runtime, audit).setCentralReporterGrant(tenant.users.masterkey, central.id,
+      { subsidiaryIds: [], categories: [], role: 'standard_user' });
+    for (const [reportingPeriod, periodValue] of [['quarterly', 'Q1'], ['annual', 'Annual'], ['monthly', 'January']] as const) {
+      const data = { subsidiaryId, category, locationId, reportingYear: 2026, reportingPeriod, periodValue,
+        activityType: 'petrol', activityValue: 100, activityUnit: 'litres' } as const;
+      await expect(createRecord(db, tenant, data)).rejects.toThrow(/TA026/);
+      await expect(assertSingleEntryPeriod(runtime, 'company_user', data)).rejects.toMatchObject(refusal(409, 'single_entry_period_conflict'));
+      await expect(lifecycleServices(runtime).records.create(tenant.users.standardUser, data)).rejects.toMatchObject(refusal(409, 'single_entry_period_conflict'));
+      await expect(createRecord(db, tenant, { ...data, locationId: other })).resolves.toMatchObject({ locationId: other });
+    }
+  });
+
+  it('routes a delegated submission by its sender and excludes both participants from independent decisions', async () => {
+    const { subsidiaryId, users } = tenant;
+    const { standardUser, superAdmin, masterkey } = users;
+    const queue = async (user: typeof masterkey, id: string) =>
+      db.activityRecord.count({ where: { id, AND: [(await awaitingDecisionWhere(runtime, user))!] } });
+    const independent = await addMember(db, tenant, 'super_admin', { grants: [subsidiaryId] });
+    const bySupervisor = await createRecord(db, tenant, { createdBy: standardUser.id, submittedBy: superAdmin.id, status: 'submitted' });
+    expect((await approversFor(runtime, [bySupervisor])).get(bySupervisor.id)).toBe('masterkey');
+    await expect(assertRecordApprover(runtime, superAdmin, bySupervisor, 'approve')).rejects.toMatchObject(refusal(403, 'self_approval_forbidden'));
+    await expect(assertRecordApprover(runtime, independent, bySupervisor, 'reject')).rejects.toMatchObject(refusal(403, 'not_record_approver'));
+    expect(await queue(independent, bySupervisor.id)).toBe(0);
+    const byOperator = await createRecord(db, tenant, { createdBy: superAdmin.id, submittedBy: standardUser.id, periodValue: 'April', status: 'submitted' });
+    expect(await assertRecordApprover(runtime, independent, byOperator, 'reject')).toBe('super_admin');
+    await expect(assertRecordApprover(runtime, superAdmin, byOperator, 'review')).rejects.toMatchObject(refusal(403, 'self_review_forbidden'));
+    expect(await queue(superAdmin, byOperator.id)).toBe(0);
+    expect(await queue(independent, byOperator.id)).toBe(1);
+    await db.userSubsidiaryAccess.deleteMany({ where: { userId: independent.id, subsidiaryId } });
+    expect((await approversFor(runtime, [byOperator])).get(byOperator.id)).toBe('masterkey');
+    await expect(assertRecordApprover(runtime, superAdmin, byOperator, 'reject')).rejects.toMatchObject(refusal(403, 'not_record_approver'));
+    expect(await queue(superAdmin, byOperator.id)).toBe(0);
+    expect(await queue(masterkey, byOperator.id)).toBe(1);
+    expect(await assertRecordApprover(runtime, masterkey, byOperator, 'approve')).toBe('masterkey');
+  });
+
   it.each(['online', 'historical'])('returns an in-flight March Mobile Combustion package to one eligible operator (%s withdrawal)', async mode => {
     const category = 'Mobile Combustion';
     const { organisationId, subsidiaryId } = tenant;
@@ -117,7 +189,7 @@ describe('central work transfer period guard', () => {
     expect(await children()).toEqual(before);
     const closed = await db.periodLock.create({ data: { subsidiaryId, reportingYear: record.reportingYear,
       reportingPeriod: record.reportingPeriod, periodValue: record.periodValue, lockedBy: admin.id } });
-    await expect(packages.submit(operator, batch.id)).rejects.toBeDefined();
+    await expect(packages.submit(operator, batch.id)).rejects.toMatchObject(refusal(409, 'period_locked'));
     expect(await children()).toEqual(before);
     await db.periodLock.delete({ where: { id: closed.id } });
     await evidence.uploadForFuelBatch(operator, batch.id, pdfFile());
@@ -180,6 +252,17 @@ describe('central work transfer period guard', () => {
       const items = [...first.items, ...second.items];
       expect(items.map(i => i.target.id).sort()).toEqual([draft.id, nextDraft.id].sort());
       const item = items.find(i => i.target.id === draft.id)!;
+      const limited = await addMember(db, tenant, 'standard_user', { grants: [subsidiaryId], categories: ['Water'] });
+      for (const person of [tenant.users.auditor, tenant.users.superAdmin, limited]) {
+        await expect(controller.assign(admin, item.id, { revision: item.revision, recipientId: person.id }))
+          .rejects.toMatchObject(refusal(409, 'handover_recipient_ineligible'));
+      }
+      expect(await db.workHandoverItem.findUniqueOrThrow({ where: { id: item.id } })).toMatchObject({ revision: item.revision, assigneeId: null });
+      const closed = await db.periodLock.create({ data: { subsidiaryId, reportingYear: draft.reportingYear,
+        reportingPeriod: draft.reportingPeriod, periodValue: draft.periodValue, lockedBy: admin.id } });
+      await expect(controller.assign(admin, item.id, { recipientId: colleague.id, revision: item.revision }))
+        .rejects.toMatchObject(refusal(404, 'record_not_found'));
+      await db.periodLock.delete({ where: { id: closed.id } });
       const page = await controller.eligible(admin, item.id, { limit: 1 });
       expect(page.nextCursor).toBeTruthy();
       const following = await controller.eligible(admin, item.id, { limit: 1, cursor: page.nextCursor! });
@@ -244,7 +327,7 @@ describe('central work transfer period guard', () => {
       [{ subsidiaryId, role: 'standard_user', categories: ['Water'] }]);
     await locked;
     const attempted = lifecycleServices(runtime).records.update(operator, draft.id, { activityValue: 4321 });
-    const refused = expect(attempted).rejects.toBeDefined();
+    const refused = expect(attempted).rejects.toMatchObject(refusal(409, 'record_changed'));
     try {
       await vi.waitFor(async () => {
         const [wait] = await db.$queryRaw<{ waiting: boolean }[]>`
@@ -288,6 +371,8 @@ describe('central work transfer period guard', () => {
     await expect(records.update(formerAuthor, central.id, { activityValue: 500 })).rejects.toMatchObject({ status: 403 });
     await expect(records.remove(formerAuthor, central.id)).rejects.toMatchObject({ status: 403 });
     await expect(records.update(operator, central.id, { activityValue: 101 })).rejects.toMatchObject({ status: 403 });
+    const colleague = await addMember(db, tenant, 'standard_user', { grants: [subsidiaryId] });
+
     const company = await records.create(operator, {
       subsidiaryId, locationId: izmir.id, category: 'Electricity', activityValue: 100, activityUnit: 'kWh',
       reportingYear: 2026, reportingPeriod: 'monthly', periodValue: 'March',
@@ -300,6 +385,21 @@ describe('central work transfer period guard', () => {
     const audits = await db.auditLog.count({ where: { organisationId } });
     await controller.assign(admin, item.id, { recipientId: operator.id, revision: item.revision });
     expect(await db.auditLog.count({ where: { organisationId } })).toBe(audits);
+    for (const viewer of [colleague, formerAuthor]) {
+      expect((await records.get(viewer, central.id)).canCompleteHandover).toBe(false);
+      await expect(records.update(viewer, central.id, { activityValue: 110 })).rejects.toMatchObject(refusal(403, 'record_author_forbidden'));
+      const link = await db.activityRecordEvidence.findFirstOrThrow({ where: { activityRecordId: central.id } });
+      await expect(evidence.remove(viewer, link.evidenceId)).rejects.toMatchObject(refusal(403, 'record_author_forbidden'));
+      await expect(evidence.upload(viewer, central.id, pdfFile())).rejects.toMatchObject(refusal(403, 'record_author_forbidden'));
+    }
+    expect((await records.get(operator, central.id)).canCompleteHandover).toBe(true);
+    const temporaryFile = await evidence.upload(operator, central.id, pdfFile());
+    await evidence.remove(operator, temporaryFile.id);
+    const own = await createRecord(db, tenant, { createdBy: colleague.id, periodValue: 'December', category: 'Water', activityUnit: 'm3' });
+    await expect(evidence.uploadForRecords(colleague, [own.id, central.id], pdfFile())).rejects.toMatchObject(refusal(400, 'evidence_records_refused'));
+    const shared = await attachEvidence(db, tenant, [own.id, central.id]);
+    await expect(evidence.remove(colleague, shared.id)).rejects.toMatchObject(refusal(409, 'evidence_backs_locked_records'));
+    await db.activityRecordEvidence.deleteMany({ where: { evidenceId: shared.id } });
     const otherSite = await db.location.create({ data: { name: 'Bursa', subsidiaryId, geographyCode: 'UK' } });
     const closedPeriod = await db.periodLock.create({ data: { subsidiaryId, reportingYear: 2026,
       reportingPeriod: 'monthly', periodValue: 'May', lockedBy: admin.id } });
@@ -308,7 +408,7 @@ describe('central work transfer period guard', () => {
     await records.update(operator, central.id, { locationId: otherSite.id, periodValue: 'April' });
     const edited = await records.update(operator, central.id, { locationId: ankara.id, periodValue: 'March', activityValue: 101 });
     expect(edited).toMatchObject({ id: central.id, createdBy: original.id, status: 'draft' });
-    await expect(records.update(operator, central.id, { category: 'Water' })).rejects.toBeDefined();
+    await expect(records.update(operator, central.id, { category: 'Water', activityUnit: 'm3' })).rejects.toMatchObject(refusal(403, 'record_author_forbidden'));
     await evidence.upload(operator, central.id, pdfFile());
     expect(await db.activityRecordEvidence.count({ where: { activityRecordId: central.id } })).toBe(2);
     const bulk = await new BulkSubmitService(runtime, records, audit).submitIds(operator, [central.id]);
@@ -324,6 +424,35 @@ describe('central work transfer period guard', () => {
     await access.replaceSubsidiaryAccess(admin, original.id, []);
     await access.setCentralReporterGrant(admin, original.id, regrant);
     await expect(createRecord(db, tenant, { createdBy: original.id, locationId: otherSite.id, periodValue: 'March' })).rejects.toThrow(/TA026|single_entry_period_conflict/);
+  });
+
+  it('returns assigned work to the queue on regrant and follows current categories on reads', async () => {
+    const { organisationId, subsidiaryId, users } = tenant;
+    const reporter = await addMember(db, tenant, 'standard_user');
+    const audit = new AuditService(runtime);
+    const controller = new WorkHandoverController(runtime, audit);
+    const access = new AccessAdminService(runtime, audit);
+    const grant = { subsidiaryIds: [subsidiaryId], categories: ['Electricity' as const], role: 'standard_user' as const };
+    await access.setCentralReporterGrant(users.masterkey, reporter.id, grant);
+    const draft = await createRecord(db, tenant, { createdBy: reporter.id }, { priced: true });
+    await access.setCentralReporterGrant(users.masterkey, reporter.id, { ...grant, subsidiaryIds: [], categories: [] });
+    const [item] = (await controller.pending(users.masterkey, {})).items;
+    const operator = users.standardUser;
+    await controller.assign(users.masterkey, item.id, { recipientId: operator.id, revision: item.revision });
+    const where = { organisationId, subsidiaryId, userId: operator.id, kind: 'assigned' };
+    expect((await controller.assigned(operator, {})).items.map(i => i.id)).toContain(item.id);
+    // Old writers may have narrowed a membership without clearing the assignment.
+    await db.userSubsidiaryAccess.updateMany({ where, data: { categories: ['Water'] } });
+    expect((await controller.assigned(operator, {})).items).toEqual([]);
+    await db.userSubsidiaryAccess.updateMany({ where, data: { categories: ['Electricity'] } });
+    const records = lifecycleServices(runtime).records;
+    const closed = { ...operator, closedCategories: { [subsidiaryId]: ['Electricity' as const] } };
+    expect((await records.get(closed, draft.id)).canCompleteHandover).toBe(false);
+    await access.setCentralReporterGrant(users.masterkey, reporter.id, grant);
+    expect((await controller.pending(users.masterkey, {})).items).toEqual([expect.objectContaining({ id: item.id, assigneeId: null })]);
+    await expect(records.update(operator, draft.id, { activityValue: 110 })).rejects.toMatchObject(refusal(403, 'record_author_forbidden'));
+    await expect(records.submit(operator, draft.id)).rejects.toMatchObject(refusal(403, 'record_author_forbidden'));
+    await expect(createRecord(db, tenant, { createdBy: reporter.id, periodValue: 'April' })).resolves.toMatchObject({ entryParty: 'central_reporter' });
   });
 
 });
