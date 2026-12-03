@@ -13,7 +13,6 @@ import {
   nextStep,
   onboardingRedirect,
   previousStep,
-  rootOf,
   unusedSuggestions,
   type OnboardingStep,
   type WizardNode,
@@ -77,25 +76,31 @@ describe('the steps, one per screen, in a fixed order (Phase 3, Bug Report v5 it
 });
 
 describe('step 1: the organisation (Phase 3, Bug Report v5 item 06)', () => {
-  it('is not passed without the legal name and the short name', () => {
-    expect(organisationAction(null, ' ', 'Metal')).toEqual({ kind: 'invalid', missing: 'legalName' });
-    expect(organisationAction(null, 'Ahlatcı Metal Rafineri A.Ş.', '  ')).toEqual({ kind: 'invalid', missing: 'shortName' });
+  const form = { legalName: 'Holding', tradingName: 'Hold', sector: 'Energy', geographyCode: 'TR', naceCode: '' };
+  const root = { ...form, naceCode: null, id: 'root' };
+
+  it.each([
+    ['legalName', ' ', 'legalNameMissing'], ['tradingName', '', 'tradingNameMissing'],
+    ['sector', '', 'sectorMissing'], ['geographyCode', 'UK', 'geographyMissing'],
+    ['naceCode', '!@', 'naceInvalid'],
+  ])('refuses invalid %s', (key, value, missing) => {
+    expect(organisationAction(null, { ...form, [key]: value }, ['TR'])).toEqual({ kind: 'invalid', missing });
   });
 
-  it('creates the root with both names when the organisation has none', () => {
-    expect(organisationAction(null, ' Ahlatcı Metal Rafineri A.Ş. ', ' Metal ')).toEqual({
-      kind: 'create', legalName: 'Ahlatcı Metal Rafineri A.Ş.', tradingName: 'Metal',
-    });
+  it('requires coverage and creates a root with optional NACE', () => {
+    expect(organisationAction(null, form, []).kind).toBe('invalid');
+    expect(organisationAction(null, form, ['TR'])).toEqual({ kind: 'create', fields: { ...form, naceCode: null } });
   });
 
-  it('writes to the registered root only the names that changed, keeping its id (C8)', () => {
-    const root = node('root', 'holding', { legalName: 'Ahlatcı Metal Rafineri A.Ş.', tradingName: null });
-    expect(organisationAction(root, 'Ahlatcı Metal Rafineri A.Ş.', 'Metal')).toEqual({ kind: 'update', id: 'root', changes: { tradingName: 'Metal' } });
-    expect(organisationAction({ ...root, tradingName: 'Metal' }, 'Ahlatcı Metal Rafineri A.Ş.', 'Metal')).toEqual({ kind: 'none', id: 'root' });
-    expect(organisationAction({ ...root, tradingName: 'Metal' }, 'Ahlatcı Metal A.Ş.', 'Metal')).toEqual({
-      kind: 'update', id: 'root', changes: { legalName: 'Ahlatcı Metal A.Ş.' },
+  it('preserves an unchanged root and patches only edited fields on the same company', () => {
+    expect(organisationAction(root, form, ['TR'])).toEqual({ kind: 'none' });
+    const legacy = { ...root, sector: ' Energy ', legalName: ' Holding ' };
+    expect(organisationAction(legacy, { ...legacy, naceCode: '12.34' }, ['TR'])).toEqual({
+      kind: 'update', id: root.id, changes: { naceCode: '12.34' },
     });
-    expect(rootOf([node('a', 'company'), root])).toBe(root);
+    expect(organisationAction({ ...root, sector: null, naceCode: '12.34' }, form, ['TR'])).toEqual({
+      kind: 'update', id: 'root', changes: { sector: 'Energy', naceCode: null },
+    });
   });
 
   it('derives "Do you have affiliated companies?": Yes once a company other than the root exists, else asked again', () => {

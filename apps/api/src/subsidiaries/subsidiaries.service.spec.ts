@@ -618,6 +618,18 @@ describe('SubsidiariesService', () => {
       expect(prisma.location.count).not.toHaveBeenCalled();
     });
 
+    it('completes a legacy holding and clears its optional NACE on the same row', async () => {
+      const before = makeSubsidiary({ id: 'sub-1', nodeType: 'holding', parentId: null, sector: null, naceCode: '12.34' });
+      const changes = { sector: 'Energy', naceCode: null };
+      prisma.subsidiary.findUnique.mockResolvedValue(before);
+      prisma.txClient.subsidiary.update.mockResolvedValue({ ...before, ...changes });
+
+      const result = await service.update(makeMasterkey(), before.id, changes);
+
+      expect(prisma.txClient.subsidiary.update.mock.calls[0][0].data).toEqual(changes);
+      expect(result).toMatchObject({ id: before.id, parentId: null, geographyCode: before.geographyCode, ...changes });
+    });
+
     it('a geography change touches ONLY the subsidiary — no record is recalculated', async () => {
       // The UI warns before this change, and the warning tells the user that
       // committed figures do not move. That promise rests entirely on this:

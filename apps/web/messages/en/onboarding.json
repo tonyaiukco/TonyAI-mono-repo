@@ -106,7 +106,7 @@
     "signOut": "Sign out"
   },
   "organisation": {
-    "description": "Enter your organisation's legal name and short name. They are saved on its own company, the one every record and report starts from.",
+    "description": "Enter your organisation’s legal name, short name, sector and geography. You can also add its NACE code and logo.",
     "legalName": "Legal name",
     "shortName": "Short name",
     "logo": "Logo (optional)",

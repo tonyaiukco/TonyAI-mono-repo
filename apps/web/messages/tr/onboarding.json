@@ -106,7 +106,7 @@
     "signOut": "Oturumu kapat"
   },
   "organisation": {
-    "description": "Kuruluşunuzun ticari unvanını ve kısa adını girin. Bunlar, her kaydın ve raporun başladığı kendi şirketine kaydedilir.",
+    "description": "Kuruluşunuzun ticari unvanını, kısa adını, sektörünü ve coğrafyasını girin. İsterseniz NACE kodunu ve logosunu da ekleyebilirsiniz.",
     "legalName": "Ticari unvan",
     "shortName": "Kısa ad",
     "logo": "Logo (isteğe bağlı)",

@@ -116,7 +116,10 @@ export function OnboardingGate({ path, children }: { path: string; children: Rea
   // The wizard first; then the company picker (phase3 design D4): several
   // memberships and none selected open the picker from any address, and one
   // membership is selected without asking.
-  const target = user ? (onboardingRedirect(user, path, finishedInThisTab) ?? companySelectionRedirect(user, path)) : null;
+  const wizardTarget = user && onboardingRedirect(user, path, finishedInThisTab);
+  const target = wizardTarget === "/subsidiaries" && companySelectionRedirect(user, wizardTarget)
+    ? "/select-company?after=onboarding"
+    : wizardTarget ?? companySelectionRedirect(user, path);
   useEffect(() => {
     if (target) router.replace(target);
   }, [target, router]);

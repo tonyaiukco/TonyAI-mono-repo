@@ -26,6 +26,7 @@ import {
   approachWrite,
   companiesOf,
   organisationAction,
+  type RootRefusal,
   derivedAffiliated,
   rootOf,
   sectorGroupsOf,
@@ -82,21 +83,29 @@ export function OrganisationStep({ nodes, reload, onNext, footer, affiliated, se
   // Yes once a company other than the root exists, and No is then not offered (design D4).
   const derived = derivedAffiliated(nodes);
   const answer = derived ?? affiliated;
-  const [legal, setLegal] = useState(root?.legalName ?? "");
-  const [short, setShort] = useState(root?.tradingName ?? "");
-  const [missing, setMissing] = useState<"legalName" | "shortName" | "affiliated" | null>(null);
+  const [edits, setEdits] = useState<Partial<CompanyFormValues>>({});
+  const options = sectorChoices(nodes, (key) => t(`sectorGroups.suggestions.${key}`));
+  const labels = new Set(options.map((option) => option.label));
+  if (root?.sector) labels.add(root.sector);
+  const sectors = Array.from(labels, (label) => ({ label, value: label, groupId: null }));
+  const geographies = pricedGeos.choices(root?.geographyCode);
+  const form = {
+    ...EMPTY_COMPANY_FORM,
+    legalName: root?.legalName ?? "",
+    tradingName: root?.tradingName ?? "",
+    sector: root?.sector ?? "",
+    geographyCode: root?.geographyCode || (geographies.length === 1 ? geographies[0]! : ""),
+    naceCode: root?.naceCode ?? "",
+    ...edits,
+  };
+  const [missing, setMissing] = useState<RootRefusal | "affiliated" | null>(null);
   const [busy, setBusy] = useState(false);
   // Chosen with the names when the organisation has no company yet; set on
   // the company it creates (review P3).
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const tSubsidiaries = useTranslations("subsidiaries");
-  useEffect(() => {
-    setLegal(root?.legalName ?? "");
-    setShort(root?.tradingName ?? "");
-  }, [root?.id, root?.legalName, root?.tradingName]);
-
   async function next() {
-    const action = organisationAction(root, legal, short);
+    const action = organisationAction(root, form, geographies);
     if (action.kind === "invalid") return setMissing(action.missing);
     if (!answer) return setMissing("affiliated");
     setBusy(true);
@@ -104,10 +113,8 @@ export function OrganisationStep({ nodes, reload, onNext, footer, affiliated, se
       if (action.kind === "create") {
         // C11: the organisation's own company, its root, with both names.
         const body: CreateSubsidiaryInput = {
-          legalName: action.legalName,
-          tradingName: action.tradingName,
+          ...action.fields,
           nodeType: "holding",
-          geographyCode: pricedGeos.defaultFor(),
           locations: [],
         };
         const created = await api.createSubsidiary(body);
@@ -129,32 +136,21 @@ export function OrganisationStep({ nodes, reload, onNext, footer, affiliated, se
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">{t("organisation.description")}</p>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-2">
-          <Label htmlFor="onboarding-legal-name">{t("organisation.legalName")}</Label>
-          <Input
-            id="onboarding-legal-name"
-            value={legal}
-            onChange={(e) => {
-              setLegal(e.target.value);
-              setMissing(null);
-            }}
-            data-testid="onboarding-legal-name"
-          />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="onboarding-short-name">{t("organisation.shortName")}</Label>
-          <Input
-            id="onboarding-short-name"
-            value={short}
-            onChange={(e) => {
-              setShort(e.target.value);
-              setMissing(null);
-            }}
-            data-testid="onboarding-short-name"
-          />
-        </div>
-      </div>
+      <CompanyFields
+        rootCompany
+        form={form}
+        sectors={sectors}
+        parents={[]}
+        geographyChoices={() => geographies}
+        geographyFailed={pricedGeos.failed}
+        idPrefix="onboarding"
+        onChange={(nextForm) => {
+          // Keep only user edits so delayed coverage can still supply the default.
+          const changed = (Object.keys(nextForm) as (keyof CompanyFormValues)[]).find((key) => nextForm[key] !== form[key]);
+          if (changed) setEdits((previous) => ({ ...previous, [changed]: nextForm[changed] }));
+          setMissing(null);
+        }}
+      />
       <div className="space-y-2">
         <Label>{t("organisation.logo")}</Label>
         {root ? (
@@ -196,7 +192,7 @@ export function OrganisationStep({ nodes, reload, onNext, footer, affiliated, se
       </div>
       {missing && (
         <p className="text-xs text-destructive" data-testid="onboarding-organisation-missing">
-          {t(`organisation.${missing}Missing`)}
+          {missing === "affiliated" ? t("organisation.affiliatedMissing") : tSubsidiaries(`form.${missing}`)}
         </p>
       )}
       {footer({ onClick: next, busy })}

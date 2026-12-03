@@ -50,7 +50,8 @@ export default function SelectCompanyPage() {
       // The role and the scope are the selected company's: read them before
       // any screen opens, so no screen shows the previous company's.
       setUser(await api.me());
-      router.replace("/");
+      const afterOnboarding = new URLSearchParams(window.location.search).get("after") === "onboarding";
+      router.replace(afterOnboarding ? "/subsidiaries" : "/");
     } catch (e) {
       store.forgetMembership();
       showError(e);

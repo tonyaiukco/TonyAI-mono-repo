@@ -14,7 +14,7 @@ import {
   E2E_REGISTRATION_PREFIX,
   ROOT_MEMBERSHIP,
   bearer,
-  chooseMembership,
+  membershipTile,
   cleanupE2ERegistrations,
   cleanupFuelFactorFixture,
   getAccessToken,
@@ -94,6 +94,29 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   await tab.goto('/data-entry');
   await tab.waitForURL((url) => url.pathname === '/onboarding');
   await expect(tab.getByTestId('onboarding-title')).toHaveText(enOnboarding.title);
+  // Before any company exists, coverage supplies the only selectable geography.
+  await tab.route('**/api/v1/subsidiaries', (route) => route.fulfill({ json: [] }));
+  let releaseCoverage!: () => void;
+  const delayedCoverage = new Promise<void>((resolve) => { releaseCoverage = resolve; });
+  await tab.route('**/api/v1/factors/coverage', async (route) => {
+    await delayedCoverage;
+    await route.fulfill({ json: { entries: [{ geographyCode: 'TR' }] } });
+  });
+  await tab.reload({ waitUntil: 'domcontentloaded' });
+  await tab.getByTestId('onboarding-legal-name').fill(company);
+  releaseCoverage();
+  const geography = tab.getByRole('combobox', { name: enSubsidiaries.form.geography });
+  await expect(geography).toContainText('(TR)');
+  await expect(tab.getByTestId('onboarding-legal-name')).toHaveValue(company);
+  await tab.route('**/api/v1/factors/coverage', (route) => route.fulfill({ status: 503, json: {} }));
+  await tab.reload();
+  await expect(tab.getByText(enSubsidiaries.fields.geographyUnavailable)).toBeVisible();
+  await tab.getByTestId('onboarding-legal-name').fill(company);
+  await tab.getByTestId('onboarding-short-name').fill('E2E Wiz');
+  await tab.getByRole('combobox', { name: enSubsidiaries.form.sector }).click();
+  await tab.getByRole('option').first().click();
+  await next(tab);
+  await expect(tab.getByTestId('onboarding-organisation-missing')).toHaveText(enSubsidiaries.form.geographyMissing);
   await tab.close();
   // The old title is gone (Phase 3, item 07).
   await expect(page.getByText('Set up your organisation')).toHaveCount(0);
@@ -102,8 +125,13 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   await expect(step(page)).toHaveText(enOnboarding.steps.organisation);
   await expect(page.getByTestId('onboarding-legal-name')).toHaveValue(company);
   await next(page);
-  await expect(page.getByTestId('onboarding-organisation-missing')).toHaveText(enOnboarding.organisation.shortNameMissing);
+  await expect(page.getByTestId('onboarding-organisation-missing')).toHaveText(enSubsidiaries.form.tradingNameMissing);
   await page.getByTestId('onboarding-short-name').fill('E2E Wiz');
+  await next(page);
+  await expect(page.getByTestId('onboarding-organisation-missing')).toHaveText(enSubsidiaries.form.sectorMissing);
+  await page.getByRole('combobox', { name: enSubsidiaries.form.sector, exact: true }).click();
+  await page.getByRole('option').first().click();
+  await page.locator('#onboarding-nace').fill('12.34');
   await next(page);
   await expect(page.getByTestId('onboarding-organisation-missing')).toHaveText(enOnboarding.organisation.affiliatedMissing);
   await page.getByRole('radio', { name: enOnboarding.organisation.no }).click();
@@ -222,6 +250,7 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   await signIn(page);
   await expect(step(page)).toHaveText(enOnboarding.steps.organisation);
   await expect(page.getByTestId('onboarding-short-name')).toHaveValue('E2E Wiz');
+  await expect(page.locator('#onboarding-nace')).toHaveValue('12.34');
   // With affiliated companies stored, the answer is Yes and No is not offered.
   await expect(page.getByRole('radio', { name: enOnboarding.organisation.no })).toHaveCount(0);
   await next(page);
@@ -248,7 +277,17 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   await page.getByRole('button', { name: enOnboarding.finish.submit }).click();
   await page.waitForURL((url) => url.pathname === '/select-company');
   await expect(page.getByTestId('select-company-tiles').getByRole('button')).toHaveCount(3);
-  await chooseMembership(page, ROOT_MEMBERSHIP);
+  await membershipTile(page, ROOT_MEMBERSHIP).click();
+  await expect(page).toHaveURL(/\/subsidiaries$/);
+  await page.reload();
+  await expect(page.locator('[data-testid^="register-row-"]')).toHaveCount(3);
+  await expect(page.locator('[data-testid^="register-row-"]').filter({ has: page.getByRole('cell', { name: 'E2E Wiz', exact: true }) }).getByTestId('register-sector')).toHaveText(enOnboarding.sectorGroups.suggestions.naturalGas);
+  await page.locator('[data-testid^="register-row-"]').filter({ has: page.getByText('E2E Wizard Company', { exact: true }) }).click();
+  const locations = page.getByTestId('location-row');
+  await expect(locations).toHaveCount(3);
+  for (const name of ['E2E Ofis', 'E2E Mağaza', 'E2E Tesis']) {
+    await expect(locations.filter({ hasText: name })).toBeVisible();
+  }
   await page.goto('/users');
   await expect(page).toHaveURL(/\/users$/);
   // A later visit to the wizard's address goes to the dashboard (spec).
@@ -311,6 +350,8 @@ test('ten companies by four categories: the boundary step saves them with no war
   await page.reload();
   await expect(step(page)).toHaveText(enOnboarding.steps.organisation);
   await page.getByTestId('onboarding-short-name').fill('E2E Ten');
+  await page.getByRole('combobox', { name: enSubsidiaries.form.sector, exact: true }).click();
+  await page.getByRole('option').first().click();
   await next(page);
   await expect(step(page)).toHaveText(enOnboarding.steps.sectorGroups);
   await page.getByTestId('onboarding-sector-name').fill('E2E Ten Sector');
@@ -413,6 +454,8 @@ test("a boundary save answered after its year was left never lands in the year s
   await page.getByRole('button', { name: 'Save the password', exact: true }).click();
   await page.waitForURL((url) => url.pathname === '/onboarding');
   await page.getByTestId('onboarding-short-name').fill('E2E Year');
+  await page.getByRole('combobox', { name: enSubsidiaries.form.sector, exact: true }).click();
+  await page.getByRole('option').first().click();
   await page.getByRole('radio', { name: enOnboarding.organisation.no }).click();
   await next(page);
   await page.getByTestId('onboarding-sector-name').fill('E2E Year Sector');
@@ -468,6 +511,17 @@ test("a boundary save answered after its year was left never lands in the year s
   expect(firstYear).toHaveLength(1);
   expect(otherYear).toHaveLength(1);
   expect(otherYear[0]).not.toBe(firstYear[0]);
+
+  // Completing setup with one company opens its one-row register directly.
+  await next(page);
+  for (const expected of ['approach', 'users', 'centralReporter'] as const) {
+    await expect(step(page)).toHaveText(enOnboarding.steps[expected]);
+    await next(page);
+  }
+  await page.getByRole('button', { name: enOnboarding.finish.submit }).click();
+  await expect(page).toHaveURL(/\/subsidiaries$/);
+  await expect(page.locator('[data-testid^="register-row-"]')).toHaveCount(1);
+  await expect(page.getByTestId('register-sector')).toHaveText(enOnboarding.sectorGroups.suggestions.naturalGas);
 });
 
 /** The company form of step 3: legal name, short name, the sector group; parent and geography as preset. */
