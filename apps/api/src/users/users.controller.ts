@@ -3,7 +3,7 @@ import type { CursorPage, UserSummaryDTO } from '@tonyai/shared-types';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/auth.types';
 import { CanonicalIdPipe } from './canonical-id.pipe';
-import { CentralReporterGrantDto, InviteUserDto, ListUsersQueryDto, ReplaceUserAccessDto, UpdateUserRoleDto } from './dto/users.dto';
+import { HandoverOptionsDto, CentralReporterGrantDto, InviteUserDto, ListUsersQueryDto, ReplaceUserAccessDto, UpdateUserRoleDto } from './dto/users.dto';
 import { UserLifecycleService } from './user-lifecycle.service';
 import { UsersQueryService } from './users-query.service';
 
@@ -77,13 +77,13 @@ export class UsersController {
     @Param('id', CanonicalIdPipe) id: string,
     @Body() dto: CentralReporterGrantDto,
   ): Promise<UserSummaryDTO> {
-    return this.lifecycle.setCentralReporterGrant(user, id, { role: dto.role, subsidiaryIds: dto.subsidiaryIds, categories: dto.categories });
+    return this.lifecycle.setCentralReporterGrant(user, id, dto);
   }
 
   @Post(':id/disable')
   @HttpCode(200)
-  disable(@CurrentUser() user: RequestUser, @Param('id', CanonicalIdPipe) id: string): Promise<UserSummaryDTO> {
-    return this.lifecycle.disable(user, id);
+  disable(@CurrentUser() user: RequestUser, @Param('id', CanonicalIdPipe) id: string, @Body() options?: HandoverOptionsDto): Promise<UserSummaryDTO> {
+    return this.lifecycle.disable(user, id, options);
   }
 
   @Post(':id/enable')

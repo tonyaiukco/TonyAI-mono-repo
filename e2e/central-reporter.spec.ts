@@ -306,7 +306,7 @@ test('the same grant can be given to a super admin, invited by email on the same
   }
 });
 
-test('disabling a central reporter withdraws the grant: the company\'s standard user finds nothing closed, and enabling does not restore it', async ({ request }) => {
+test('disabling a central reporter withdraws the grant: the company\'s standard user finds nothing closed, and enabling does not restore it', async ({ request, page }) => {
   // phase3-follow-ups-group-a, design D8 (task 8.5). A reporter this test
   // invites (no password ever set: disabling a seed person would rotate its
   // password away, and enabling does not give it back) is granted Natural Gas
@@ -353,7 +353,23 @@ test('disabling a central reporter withdraws the grant: the company\'s standard 
     for (const c of reportedCategories) expect(before.open).not.toContain(c);
 
     // The masterkey disables the reporter: the grant goes in the same step.
-    const disabled = await request.post(`${API_BASE}/users/${reporterId}/disable`, { headers: bearer(admin) });
+    await login(page, ADMIN_EMAIL);
+    await page.goto('/users');
+    const actions = page.locator('tbody tr', { hasText: reporterEmail }).getByRole('button', { name: /actions/i });
+    await page.route('**/handover-impact', route => route.fulfill({ status: 503, json: { message: 'unavailable' } }));
+    const openDisable = async () => {
+      await actions.click();
+      await page.getByRole('menuitem', { name: enUsers.actions.disable, exact: true }).click();
+      const dialog = page.getByRole('alertdialog');
+      await expect(dialog).toContainText(enUsers.handover.previewFailed);
+      return dialog;
+    };
+    await (await openDisable()).getByRole('button', { name: enUsers.disableDialog.cancel }).click();
+    expect(grantRows((await reporterRow())!)).toHaveLength(1);
+    const dialog = await openDisable();
+    const response = page.waitForResponse(r => r.url().endsWith('/users/' + reporterId + '/disable') && r.request().method() === 'POST');
+    await dialog.getByRole('button', { name: enUsers.disableDialog.confirm }).click();
+    const disabled = await response;
     expect(disabled.status(), await disabled.text()).toBe(200);
     expect(((await disabled.json()) as UserSummaryDTO).status).toBe('disabled');
     expect(grantRows((await reporterRow())!)).toEqual([]);

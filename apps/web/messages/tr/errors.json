@@ -33,6 +33,8 @@
     "variance_reason_required": "Bu değer geçmiş ortalamadan belirgin biçimde sapıyor — göndermeden önce bir sapma açıklaması ekleyin.",
     "record_create_forbidden": "Rolünüz faaliyet kaydı oluşturamaz.",
     "record_submit_forbidden": "Rolünüz faaliyet kaydı gönderemez.",
+    "handover_revision_conflict": "Atama değişti. Listeyi yenileyip tekrar deneyin.",
+    "handover_recipient_ineligible": "Seçilen kişinin bu iş için erişimi kalmadı. Başka bir kişi seçin.",
     "record_author_forbidden": "Bu kaydı yalnızca oluşturan kişi gönderebilir, düzenleyebilir veya geri alabilir.",
     "self_approval_forbidden": "Kendi oluşturduğunuz bir kaydı onaylayamazsınız. Bu kayda bir Masterkey karar verir.",
     "self_review_forbidden": "Kendi oluşturduğunuz bir kaydı incelemeye alamazsınız. Bu kayda bir Masterkey karar verir.",

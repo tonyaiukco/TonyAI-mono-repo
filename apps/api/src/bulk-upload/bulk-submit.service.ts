@@ -1,3 +1,4 @@
+import { mayCompleteHandover } from '../central-reporting/work-operator';
 import { WorkDeadline } from '../common/work-deadline';
 import { readRuntimeConfig } from '../common/runtime-config';
 import {
@@ -47,6 +48,9 @@ type Candidate = {
   id: string;
   status: ActivityRecordStatus;
   createdBy: string;
+  subsidiaryId: string;
+  category: string;
+  handoverItems?: { assigneeId: string | null }[];
   reportingYear: number;
   reportingPeriod: string;
   periodValue: string;
@@ -253,6 +257,9 @@ export class BulkSubmitService {
         id: true,
         status: true,
         createdBy: true,
+        subsidiaryId: true,
+        category: true,
+        handoverItems: { select: { assigneeId: true } },
         reportingYear: true,
         reportingPeriod: true,
         periodValue: true,
@@ -285,11 +292,12 @@ export class BulkSubmitService {
       }
       // No `masterkey` exemption: only the author submits (decision D02),
       // the same rule `submit` itself enforces.
-      if (row.createdBy !== user.id) {
+      const item = row.handoverItems?.[0];
+      if (item ? !mayCompleteHandover(user, row.subsidiaryId, row.category, item.assigneeId) : row.createdBy !== user.id) {
         rejected.push({
           recordId: id,
           code: 'not_author',
-          message: 'Someone else created this record.',
+          message: item ? 'You are not the operator for this record.' : 'Someone else created this record.',
         });
         continue;
       }

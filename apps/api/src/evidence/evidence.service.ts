@@ -1,3 +1,5 @@
+import { lockHandoverWriter } from '../auth/tenant-admin-lock';
+import { workOperator } from '../central-reporting/work-operator';
 import {
   BadRequestException,
   ConflictException,
@@ -173,16 +175,6 @@ class PartAlreadyAttached extends Error {
   }
 }
 
-/** A batch's files change by its author while it is a draft or returned (D11). */
-function assertOpenBatchAuthor(user: RequestUser, batch: { status: string; createdBy: string }): void {
-  if (batch.createdBy !== user.id) {
-    throw new ForbiddenException(errorBody('record_author_forbidden', 'Only the batch’s author changes its files.'));
-  }
-  if (batch.status !== 'draft' && batch.status !== 'rejected') {
-    throw new ConflictException(errorBody('fuel_batch_not_open', 'This batch is no longer a draft or returned, so it cannot be changed.'));
-  }
-}
-
 @Injectable()
 export class EvidenceService {
   private readonly logger = new Logger(EvidenceService.name);
@@ -195,6 +187,23 @@ export class EvidenceService {
     // inc29-evidence-assistant: reads and splits a batch's PDF; absent, files are stored unread.
     @Optional() private readonly uploadReading?: UploadReadingService,
   ) {}
+
+  private async assertOpenBatchOperator(
+    db: Prisma.TransactionClient, user: RequestUser, batch: { id: string; status: string; createdBy: string },
+    records: ActivityRecord[], lock = false,
+  ): Promise<void> {
+    if (batch.createdBy !== user.id && !records.some(r => r.entryParty === 'central_reporter')) {
+      throw new ForbiddenException(errorBody('record_author_forbidden', 'Only the package creator can change its files.'));
+    }
+    for (const record of records) {
+      if (!inRecordScope(user, record) || !(await workOperator(db, user, record, lock)).authorised) {
+        throw new ForbiddenException(errorBody('record_author_forbidden', 'Only the authorised package operator can change its files.'));
+      }
+    }
+    if (batch.status !== 'draft' && batch.status !== 'rejected') {
+      throw new ConflictException(errorBody('fuel_batch_not_open', 'This package is no longer editable.'));
+    }
+  }
 
   private readonly limits = readRuntimeConfig();
 
@@ -298,18 +307,22 @@ export class EvidenceService {
    * The period lock is new here (WP8 PR7): until then a rejected record inside
    * a locked period could still gain or lose a file.
    */
-  private refusalFor(
+  private async refusalFor(
     user: RequestUser,
     record: ActivityRecord,
     locked: boolean,
     /** The batch whose own step this is: its records are not refused as a batch's. */
     batchStep: string | null = null,
-  ): HttpException | null {
+    tx?: Prisma.TransactionClient,
+  ): Promise<HttpException | null> {
     // A fuel batch's record takes and loses files through its batch (inc28-fuel-bulk D11).
     if (record.fuelBatchId && record.fuelBatchId !== batchStep) return new RecordInBatchError();
-    if (record.createdBy !== user.id) {
+    const operator = await workOperator(tx ?? this.prisma, user, record, !!tx);
+    if (!operator.authorised) {
       return new ForbiddenException(
-        'You may only modify evidence on records you created',
+        errorBody('record_author_forbidden', operator.revision === null
+          ? 'You may only modify evidence on records you created'
+          : 'Only the assigned operator may modify this evidence.'),
       );
     }
     if (!EDITABLE_STATUSES.has(record.status)) {
@@ -337,7 +350,7 @@ export class EvidenceService {
   ): Promise<void> {
     this.assertRole(user);
     const locked = await this.lockedRecordIds([record]);
-    const refusal = this.refusalFor(user, record, locked.has(record.id));
+    const refusal = await this.refusalFor(user, record, locked.has(record.id));
     if (refusal) throw refusal;
   }
 
@@ -430,7 +443,7 @@ export class EvidenceService {
     for (const id of ids) {
       const record = byId.get(id);
       if (!record) continue;
-      const refusal = this.refusalFor(user, record, locked.has(id));
+      const refusal = await this.refusalFor(user, record, locked.has(id));
       if (!refusal) continue;
       refused.push({ recordId: id, reason: refusal.message });
       labels.push(`${recordLabel(record)} — ${refusal.message}`);
@@ -459,8 +472,8 @@ export class EvidenceService {
     this.assertRole(user);
     const batch = await this.prisma.fuelBatch.findFirst({ where: { AND: [{ id: fuelBatchId }, fuelBatchScopeWhere(user)] } });
     if (!batch) throw new ResourceNotFoundError('fuel_batch_not_found');
-    assertOpenBatchAuthor(user, batch);
     const records = await this.liveBatchRecords(batch.id);
+    await this.assertOpenBatchOperator(this.prisma, user, batch, records);
     if (records.length === 0) throw new ResourceNotFoundError('fuel_batch_not_found');
     const checked = checkEvidenceFile(file);
     // inc29 (D4, D5): read before anything is stored, with no lock or
@@ -546,8 +559,8 @@ export class EvidenceService {
     if (batches.length !== ids.length) throw new ResourceNotFoundError('fuel_batch_not_found');
     const records = new Map<string, ActivityRecord[]>();
     for (const batch of batches) {
-      assertOpenBatchAuthor(user, batch);
       const live = await this.liveBatchRecords(batch.id);
+      await this.assertOpenBatchOperator(this.prisma, user, batch, live);
       if (live.length === 0) throw new ResourceNotFoundError('fuel_batch_not_found');
       records.set(batch.id, live);
     }
@@ -603,10 +616,11 @@ export class EvidenceService {
     this.assertRole(user);
     const batch = await this.prisma.fuelBatch.findFirst({ where: { AND: [{ id: fuelBatchId }, fuelBatchScopeWhere(user)] } });
     if (!batch) throw new ResourceNotFoundError('fuel_batch_not_found');
-    assertOpenBatchAuthor(user, batch);
     const records = await this.prisma.activityRecord.findMany({ where: { fuelBatchId: batch.id, status: { not: 'voided' } } });
+    await this.assertOpenBatchOperator(this.prisma, user, batch, records);
     const ids = records.map((r) => r.id).sort();
     const gone = await this.prisma.$transaction(async (tx) => {
+      if (records.some(r => r.entryParty === 'central_reporter')) await lockHandoverWriter(tx, user.organisationId);
       const openBatch = await this.lockOpenBatch(tx, user, batch.id, ids);
       await lockPeriodsShared(tx, records.map(periodOf));
       await this.lockBatchAuthorAccess(tx, user, openBatch);
@@ -617,7 +631,7 @@ export class EvidenceService {
       const locked = await this.lockedRecordIds(current, tx);
       const seen = new Map(records.map((r) => [r.id, r]));
       for (const record of current) {
-        const refusal = this.refusalFor(user, record, locked.has(record.id), batch.id);
+        const refusal = await this.refusalFor(user, record, locked.has(record.id), batch.id, tx);
         if (refusal) throw lockedRefusal(refusal, seen.get(record.id), record);
       }
       await lockEvidenceRows(tx, [evidenceId]);
@@ -647,8 +661,8 @@ export class EvidenceService {
     const [row] = await tx.$queryRaw<Array<{ status: string; created_by: string; subsidiary_id: string; category: string }>>`
       SELECT status, created_by::text, subsidiary_id::text, category FROM fuel_batches WHERE id = ${fuelBatchId}::uuid FOR UPDATE`;
     if (!row) throw new ResourceNotFoundError('fuel_batch_not_found');
-    assertOpenBatchAuthor(user, { status: row.status, createdBy: row.created_by });
-    const now = await tx.activityRecord.findMany({ where: { fuelBatchId, status: { not: 'voided' } }, select: { id: true }, orderBy: { id: 'asc' } });
+    const now = await tx.activityRecord.findMany({ where: { fuelBatchId, status: { not: 'voided' } }, orderBy: { id: 'asc' } });
+    await this.assertOpenBatchOperator(tx, user, { id: fuelBatchId, status: row.status, createdBy: row.created_by }, now);
     if (now.map((r) => r.id).join() !== [...recordIds].sort().join()) throw new RecordChangedError();
     return { subsidiaryId: row.subsidiary_id, category: row.category };
   }
@@ -761,6 +775,7 @@ export class EvidenceService {
         // late bytes are never left unnamed (`qa-auditor`, measured).
         await this.intents.adoptUpload(tx, intentId);
         // A batch's file: the batch row first, then periods and records (D9's lock order).
+        if (records.some(r => r.entryParty === 'central_reporter')) await lockHandoverWriter(tx, user.organisationId);
         const batchLocked = fuelBatchId !== null ? await this.lockOpenBatch(tx, user, fuelBatchId, ids) : null;
         await lockPeriodsShared(tx, records.map(periodOf));
         if (batchLocked) await this.lockBatchAuthorAccess(tx, user, batchLocked);
@@ -772,7 +787,7 @@ export class EvidenceService {
           // The period locks above are the ones the records were in when read;
           // a record moved since is guarded by a lock this upload never took.
           if (!sameRead(record, seen.get(record.id), subsidiaryId)) throw new RecordChangedError();
-          const refusal = this.refusalFor(user, record, locked.has(record.id), fuelBatchId);
+          const refusal = await this.refusalFor(user, record, locked.has(record.id), fuelBatchId, tx);
           if (refusal) throw lockedRefusal(refusal, seen.get(record.id), record);
         }
         // Under the batch lock: a concurrent attach of the same part has committed or not.
@@ -920,6 +935,7 @@ export class EvidenceService {
     let gone: { id: string; storagePath: string }[];
     try {
       gone = await this.prisma.$transaction(async (tx) => {
+        if (record.entryParty === 'central_reporter') await lockHandoverWriter(tx, user.organisationId);
         await lockPeriodsShared(tx, [periodOf(record)]);
         if ((await lockActivityRecordRows(tx, [record.id])).size === 0) {
           throw new ResourceNotFoundError('record_not_found');
@@ -927,7 +943,7 @@ export class EvidenceService {
         const current = await tx.activityRecord.findUniqueOrThrow({ where: { id: record.id } });
         if (lockKey(current) !== lockKey(record)) throw new RecordChangedError();
         const locked = await this.lockedRecordIds([current], tx);
-        const refusal = this.refusalFor(user, current, locked.has(current.id));
+        const refusal = await this.refusalFor(user, current, locked.has(current.id), null, tx);
         if (refusal) throw lockedRefusal(refusal, record, current);
         return this.detachLinksInTx(tx, user, current.id, [evidence.id]);
       }, LIFECYCLE_TX);
@@ -957,8 +973,10 @@ export class EvidenceService {
       where: { evidenceLinks: { some: { evidenceId: evidence.id } } },
     });
     const locked = await this.lockedRecordIds(records);
-    const refusals = records
-      .map((r) => ({ record: r, refusal: this.refusalFor(user, r, locked.has(r.id)) }))
+    const checked = await Promise.all(records.map(async (r) => ({
+      record: r, refusal: await this.refusalFor(user, r, locked.has(r.id)),
+    })));
+    const refusals = checked
       .filter((x): x is { record: ActivityRecord; refusal: HttpException } => x.refusal !== null);
     if (refusals.length > 0) {
       if (records.length === 1) throw refusals[0].refusal;
@@ -995,6 +1013,7 @@ export class EvidenceService {
     let file: EvidenceWithLinks;
     try {
       file = await this.prisma.$transaction(async (tx) => {
+        if (records.some(r => r.entryParty === 'central_reporter')) await lockHandoverWriter(tx, user.organisationId);
         await lockPeriodsShared(tx, records.map(periodOf));
         await lockActivityRecordRows(tx, [...seen.keys()]);
         // Deleted meanwhile by another request, which audited it.
@@ -1011,7 +1030,7 @@ export class EvidenceService {
         }
         const locked = await this.lockedRecordIds(current, tx);
         for (const record of current) {
-          const refusal = this.refusalFor(user, record, locked.has(record.id));
+          const refusal = await this.refusalFor(user, record, locked.has(record.id), null, tx);
           if (refusal) throw lockedRefusal(refusal, seen.get(record.id), record);
         }
         const before = await tx.evidence.findUniqueOrThrow({

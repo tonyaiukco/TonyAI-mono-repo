@@ -199,6 +199,7 @@ export type SubmittableRow = Pick<
   | 'category'
   | 'evidenceCount'
   | 'createdBy'
+  | 'canCompleteHandover'
   | 'subsidiaryId'
   | 'reportingYear'
   | 'reportingPeriod'
@@ -214,7 +215,7 @@ export type SubmittingUser = Pick<AuthUser, 'id' | 'role'>;
 
 /** Only the author may submit, including when the caller is a masterkey. */
 export function authoredBy(row: SubmittableRow, user: SubmittingUser): boolean {
-  return row.createdBy === user.id;
+  return row.canCompleteHandover ?? (row.createdBy === user.id);
 }
 
 /**

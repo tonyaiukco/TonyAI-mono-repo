@@ -160,6 +160,16 @@ POST /api/v1/users/invitations
 
 **Central reporter grant (`inc26-central-reporter-onboarding`; phase3 design D7, D8).** The read shape of an access row is `UserAccessRowDTO`, `{ subsidiaryId, categories, kind, role }`: `kind` is `assigned` (a company role) or `central_reporter` (a company of a central reporter grant, whose `role` is the role the grant names). A person may hold a company role and a grant row for the same company. The invitation and `PUT /users/:id/access` write company roles only; a grant row is never counted, removed, widened or re-labelled by them. A `super_admin` reader sees of a person only the rows inside its own companies.
 
+A delegated submission records the current operator in `submittedBy`. Evidence operations verify the operator of each affected record in their write transaction. A handed-over provider package keeps its existing declarations, since changing those declarations can replace its child records. A bulk preview and send classify opposite-party rows in an untransferred overlapping period as `single_entry_period_conflict`.
+
+The grant replacement and disable requests accept optional `assignments`.
+Each choice names a target (record or package ID) and a recipient ID. Omitting
+choices defers assignment, including for a disable request with no body.
+The user response may include `handover` with scope outcomes and the results
+of immediate choices. A recipient becoming ineligible leaves that target
+awaiting assignment. Record and package responses may include `submittedBy`.
+An absent or null value indicates unknown attribution in historical data.
+
 ```json
 PUT /api/v1/users/{id}/central-reporter-grant
 { "role": "standard_user", "subsidiaryIds": ["22222222-2222-2222-2222-222222220004"], "categories": ["Mobile Combustion"] }
@@ -245,3 +255,20 @@ The count was added in WP21 because `anomalyFlag: false` said "clean against thr
 The baseline key deviates from VAR §4.1 as originally written — it includes `locationId` and the granularity — because comparing a site meter against a whole-company roll-up flags a change of *scope* as a change of consumption; the deviation and its cost are documented in `validation_anomaly_rules.md` §4.1, which is the normative statement of the rule.
 
 Period locking (FR §4.2): a `masterkey` closes one subsidiary's reporting period (e.g. `2026/Q1`) from the subsidiaries page. The lock is looked up by exact string equality on `periodValue`, which is only sound because every write canonicalises it — the gate was porous until then, since a lock stored under one spelling neither blocked, counted nor flipped records stored under another. While locked, **no record in that period can be created, edited, deleted, submitted, approved or rejected** (409). Locking requires every record in the period to be reviewed first (no `submitted`/`under_review` left) and no `rejected` record waiting for its author (decision D03 — locking over one would strand it), flips `approved` records to `locked`, and unlocking reverts them — both bulk flips are audited inside the same transaction (`entity: 'period_lock'`). Lock and unlock hold the period exclusively while they count and flip, so a create, submit or approval in flight either commits first (and is counted) or waits and is refused. The pilot's correction procedure for a locked figure is an audited unlock → void → re-entry (decision D04).
+
+### Central reporter work handover
+
+A masterkey can preview a grant replacement or disable with `POST /users/:id/handover-impact`. Send `{action:"replace_grant",grant:{role,subsidiaryIds,categories}}` or `{action:"disable"}`. Each scope identifies its company, category, resulting entry party and counts of editable manual records and whole packages. Regrant previews also count existing company records in open periods. Each editable target lists its eligible operators. Preview performs no mutation. The access write recalculates eligibility.
+
+The existing grant and disable endpoints accept optional `assignments` of the form `[{target:{kind:"record"|"package",id},recipientId}]`. Omitting the list defers assignment. A recipient who loses eligibility between preview and confirmation leaves the target pending. Read the optional `handover.assignments[].outcome` in the returned user summary. An identical retry makes no new audit entry.
+
+| Route | Reader or writer | Result |
+| --- | --- | --- |
+| `GET /work-handovers/pending` | Organisation masterkey | Editable, unassigned items in open periods |
+| `GET /work-handovers/:id/recipients` | Organisation masterkey | Active candidates with the required company role and every live category |
+| `PUT /work-handovers/:id/assignment` | Organisation masterkey | Accepts `{recipientId,revision}` and returns the assignment and its current revision |
+| `GET /work-handovers/assigned` | Current standard-user membership | Editable items assigned to the caller inside the selected membership |
+
+The lists use the existing `limit`, `cursor`, `items` and `nextCursor` contract. The assigned list accepts an optional `subsidiaryId` within the selected membership. Refresh the item after `handover_revision_conflict` and refresh recipients after `handover_recipient_ineligible`. Assignment never changes the stored creator, status, value, evidence links or submission count. A returned package has one operator for the entire package. Its operator can attach evidence and resubmit the existing records. Provider declarations that could replace its member records remain unavailable. The evidence service checks every record linked by a shared file.
+
+A submission records `submittedBy`. Review uses the actual sender and the company's independent approvers. Historical submissions can have null attribution and keep their original route. Regranting central authority restores the ordinary company-to-central period conflict for new central entry. A covered central record permits company entry at a distinct site. At the same site, including when both records have no site, overlapping months, quarters and years conflict even for different activity types. The exact-slot unique index continues to apply.

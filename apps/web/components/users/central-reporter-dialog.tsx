@@ -54,6 +54,9 @@ import {
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+import { HandoverImpact } from "./work-handovers";
+import type { ImmediateHandoverAssignment } from "@/lib/types";
+
 type Company = { id: string; nodeType: NodeType; control: ControlKind };
 
 /**
@@ -97,6 +100,7 @@ export function CentralReporterDialog({
   const [loadFailed, setLoadFailed] = useState(false);
   const [draft, setDraft] = useState<AssignmentDraft>(() => emptyDraft(locale));
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [choices, setChoices] = useState<ImmediateHandoverAssignment[]>([]);
   const [saving, setSaving] = useState(false);
   // Each opening is numbered: an answer read for an earlier one is dropped.
   const openSeq = useRef(0);
@@ -108,6 +112,7 @@ export function CentralReporterDialog({
     setOffer(null);
     setLoadFailed(false);
     setRefusal(null);
+    setChoices([]);
     setDraft(emptyDraft(locale));
     (async () => {
       const [all, boundary] = await Promise.all([
@@ -146,6 +151,7 @@ export function CentralReporterDialog({
   const nameOf = (id: string) => names.get(id) ?? "—";
   const update = (change: (d: AssignmentDraft) => AssignmentDraft) => {
     setRefusal(null);
+    setChoices([]);
     setDraft(change);
   };
 
@@ -179,8 +185,9 @@ export function CentralReporterDialog({
         }
       }
       if (personId === null) return;
-      const updated = await api.setCentralReporterGrant(personId, assignmentPayload(draft, shownOffer, companies));
+      const updated = await api.setCentralReporterGrant(personId, { ...assignmentPayload(draft, shownOffer, companies), ...(choices.length ? { assignments: choices } : {}) });
       toast.success(withdraws ? t("grantDialog.withdrawnToast") : t("grantDialog.saved"));
+      if (updated.handover?.assignments.some(a => a.outcome === "awaiting_assignment")) toast.info(t("handover.deferred"));
       onSaved(updated);
       onOpenChange(false);
     } catch (e) {
@@ -376,6 +383,7 @@ export function CentralReporterDialog({
               </section>
             )}
 
+            {open && draft.mode === "existing" && draft.personId && !block && <HandoverImpact id={draft.personId} names={names} request={{ action: "replace_grant", grant: assignmentPayload(draft, shownOffer, companies) }} onChange={setChoices} />}
             {withdraws && (
               <p className="flex items-start gap-2 text-xs text-amber-700" role="status" data-testid="grant-withdraw-note">
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />

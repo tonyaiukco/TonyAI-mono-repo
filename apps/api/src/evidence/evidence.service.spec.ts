@@ -1621,7 +1621,7 @@ describe('EvidenceService', () => {
  * afterwards named without undoing the others.
  */
 describe('EvidenceService — one document for several packages (phase3 task 9.7)', () => {
-  const author = standardUser({ id: 'user-entry', accessibleSubsidiaryIds: ['sub-1', 'sub-2'] });
+  const author = standardUser({ id: 'user-entry', accessibleSubsidiaryIds: ['sub-1', 'sub-2', 'sub-3'] });
   const pkg = (id: string, subsidiaryId: string, over: Record<string, unknown> = {}) => ({
     id, subsidiaryId, status: 'draft', createdBy: 'user-entry', source: 'bulk', importBatchId: 'upload-1', ...over,
   });

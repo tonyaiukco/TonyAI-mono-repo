@@ -110,6 +110,9 @@ const MATRIX: Record<Capability, string> = {
   'users.set_role': 'M...',
   'users.disable': 'M...',
   'central_reporter.grant': 'M...',
+  'handover.read': 'M...',
+  'handover.assign': 'M...',
+  'handover.complete': '..U.',
   'onboarding.run': 'M...',
   // inc28-fuel-bulk D7, D14 (C5, C8).
   'fuel_rows.take_over': 'M...',

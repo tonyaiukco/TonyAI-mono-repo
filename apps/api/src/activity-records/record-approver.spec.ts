@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import * as capabilities from '@tonyai/shared-types';
 import { ForbiddenException } from '@nestjs/common';
 import { AccountDisabledError } from '../auth/access-errors';
 import { errorCodeOf, ResourceNotFoundError } from '../common/api-error';
@@ -342,6 +343,15 @@ describe('approversFor — who decides each record of a page', () => {
 
 describe('assertRecordApprover — the decision\'s own re-read and its refusals, in order', () => {
   const KINDS: DecisionKind[] = ['review', 'reject', 'approve'];
+
+  it('enforces the service’s rejection guard independently of the shared decision helper', async () => {
+    const sharedGate = vi.spyOn(capabilities, 'mayDecideRecord').mockReturnValue(true);
+    try {
+      const delegated = { createdBy: SA, submittedBy: STD, subsidiaryId: 'sub-a' };
+      await expect(assertRecordApprover(asTx(dbOf(org())), sa(), delegated, 'reject'))
+        .rejects.toMatchObject({ status: 403, response: { code: 'not_record_approver' } });
+    } finally { sharedGate.mockRestore(); }
+  });
 
   it.each(KINDS)('lets the record\'s approver %s: a super_admin, a standard user\'s record in its company', async (kind) => {
     const db = dbOf(org());

@@ -187,3 +187,19 @@ Decisions 2026-10-10 (second) ([D-20261010-02](../decisions/log/2026-10.md#d-202
     - `WEB_ORIGIN` (CORS) and the Auth redirect allow-list keep the generated `*.azurecontainerapps.io` web origin as a second entry, because that host still serves.
     - Cookies stay host-only, so users sign in again on the new host.
     - HSTS stays without `includeSubDomains`, so the Google-hosted root is unaffected.
+
+### Central reporter work transfers
+
+Transfer events identify the company, category and generation of entry authority.
+Coverage names the central records present at transfer. PostgreSQL and the API
+consult the latest generation when comparing opposite parties in an overlapping
+period. The original creator and entry party stay on every record. Transfer
+tables are private to the API. Company and operator references include their
+organisation, and direct client roles have no read or write privileges on these
+tables.
+
+### Completion after a central grant ends
+
+The access transaction takes the organisation's administration lock, then the affected company/category locks in a stable order. Writers that can touch an existing central record, its package or its evidence share the administration lock before taking record or package locks. This orders grant removal and its coverage foreign keys against an in-flight edit. Concurrent work on different records can hold shared locks together. A company/category grant present in the database also disables the transfer exception, including a grant written by a compatible older replica.
+
+Every delegated mutation checks the selected membership and the current assignment within its transaction. The package check covers all live children. An old creator retaining another company membership has no edit or deletion authority over the handed-over draft through original authorship. The standard-user operator can complete the item, attach in-scope evidence and submit. Existing independent reviewer and masterkey rules govern decisions. The immutable activity and package trails resolve responsibility changes inside the reader's organisation.

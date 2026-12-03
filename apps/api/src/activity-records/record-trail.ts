@@ -212,6 +212,20 @@ function repriceChanges(diff: Json): RecordTrailChangeDTO[] {
   return before === null && after === null ? [] : [{ field: 'figure', before, after }];
 }
 
+/** Resolve only the responsibility fields written by handover operations. */
+export function handoverActors(value: unknown): (string | null)[] {
+  if (!isObject(value) || (value.operation !== 'handover_opened' && value.operation !== 'handover_assignment')) return [];
+  const operator = (state: unknown) => isObject(state) ? text(state.assigneeId) : null;
+  return [text(value.createdBy), operator(value.before), operator(value.after)];
+}
+
+export function handoverChanges(diff: unknown, names: ReadonlyMap<string, string>): RecordTrailChangeDTO[] {
+  const actors = handoverActors(diff);
+  if (!actors.length) return [];
+  const [creator, before, after] = actors.map(id => id ? names.get(id) ?? null : null);
+  return [{ field: 'originalCreator', before: creator, after: creator }, { field: 'operator', before, after }];
+}
+
 export function buildRecordTrail(
   rows: readonly TrailAuditRow[],
   lookups: TrailLookups,
@@ -224,7 +238,7 @@ export function buildRecordTrail(
   return rows.map((row) => {
     const diff = isObject(row.diff) ? row.diff : {};
     const saved = isObject(diff.after) ? diff.after : null;
-    if (saved && (row.action === 'create' || row.action === 'update')) {
+    if (saved && !diff.operation && (row.action === 'create' || row.action === 'update')) {
       savedVarianceReason = text(saved.varianceReason);
     }
     const transition = isObject(diff.transition) ? diff.transition : null;
@@ -237,6 +251,7 @@ export function buildRecordTrail(
           ? (own(KIND_BY_TARGET, target) ?? 'edited')
           : (own(KIND_BY_ACTION, row.action) ?? 'other');
 
+    if (row.action === 'update' && (diff.operation === 'handover_opened' || diff.operation === 'handover_assignment')) kind = diff.operation;
     let submission: number | null = null;
     if (kind === 'submit') {
       // Never lower than the order says: a row that names a number already
@@ -260,7 +275,9 @@ export function buildRecordTrail(
             : null;
 
     const changes =
-      kind === 'edited' && isObject(diff.before) && isObject(diff.after)
+      kind === 'handover_opened' || kind === 'handover_assignment'
+        ? handoverChanges(diff, lookups.names)
+        : kind === 'edited' && isObject(diff.before) && isObject(diff.after)
         ? editChanges(diff.before, diff.after, lookups)
         : row.action === 'reprice'
           ? repriceChanges(diff)
@@ -275,7 +292,7 @@ export function buildRecordTrail(
         ? { name: lookups.names.get(row.userId) ?? null, role: displayRole(row.role, row.createdAt, lookups.cutOver) }
         : null,
       submission,
-      reason,
+      reason: kind === 'handover_opened' || kind === 'handover_assignment' ? text(diff.reason) : reason,
       changes,
     };
   });

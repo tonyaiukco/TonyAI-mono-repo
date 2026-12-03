@@ -163,7 +163,7 @@ function humanise(value: string): string {
  */
 function summarise(
   row: AuditLogDTO,
-  copy: ViewCopy<AuditBatchKey | "transition">,
+  copy: ViewCopy<AuditBatchKey | "transition" | "handover_opened" | "handover_assignment" | "handover_authority" | "unassigned" | "central_reporter" | "company_user">,
   words: RecordWords,
 ): string | null {
   const diff = row.diff;
@@ -171,6 +171,16 @@ function summarise(
   const transition = diff.transition as { from?: string; to?: string } | undefined;
   if (transition?.from && transition?.to) {
     return copy.t("transition", { from: words.status(transition.from), to: words.status(transition.to) });
+  }
+  if (diff.operation === "handover_opened") return copy.t("handover_opened");
+  if (diff.operation === "handover_assignment" || diff.operation === "handover_authority") {
+    const field = diff.operation === "handover_authority" ? "entryParty" : "assigneeId";
+    const state = (snapshot: unknown) => {
+      const value = (snapshot as Record<string, unknown> | null)?.[field];
+      if (value === "central_reporter" || value === "company_user") return copy.t(value);
+      return typeof value === "string" ? value : copy.t("unassigned");
+    };
+    return copy.t(diff.operation, { before: state(diff.before), after: state(diff.after) });
   }
   if (row.entity === "report") {
     const parts = [diff.template, diff.exportType, diff.year].filter(Boolean);

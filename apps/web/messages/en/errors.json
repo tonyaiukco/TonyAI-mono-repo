@@ -32,6 +32,8 @@
     "variance_reason_required": "This value deviates significantly from the historical average — add a variance comment before submitting.",
     "record_create_forbidden": "Your role may not create activity records.",
     "record_submit_forbidden": "Your role may not submit activity records.",
+    "handover_revision_conflict": "The assignment changed. Refresh the list and try again.",
+    "handover_recipient_ineligible": "The selected person no longer has access to this work. Choose another person.",
     "record_author_forbidden": "Only the person who created this record can submit, edit or recall it.",
     "self_approval_forbidden": "You cannot approve a record you created. A Masterkey decides it.",
     "self_review_forbidden": "You cannot take a record you created into review. A Masterkey decides it.",

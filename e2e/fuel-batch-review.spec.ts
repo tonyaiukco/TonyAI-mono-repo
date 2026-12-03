@@ -1,5 +1,7 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { handoverPeople } from './handover-fixture';
+import { DUAL_EMAIL, resetSeedAccess } from './helpers';
 import enFuel from '../apps/web/messages/en/fuel.json';
 import enTrail from '../apps/web/messages/en/recordTrail.json';
 import {
@@ -335,4 +337,49 @@ test("a central reporter's package awaits the owning company's super_admin, and 
   expect(approved.records!.every((r) => r.status === 'approved')).toBe(true);
   expect(await counted(request, approver)).toBeCloseTo(T0 + X, 6);
   await expect(page.getByTestId('review-tab-batches')).toHaveText(enFuel.review.packagesTab.replace('{count}', '0'));
+});
+
+
+test("a returned March package keeps its records and evidence when assigned", async ({ request, page, browser }) => {
+  test.setTimeout(180000);
+  await cleanupFuelData(request);
+  const people = await handoverPeople(request);
+  const reviewer = as(await getAccessToken(request, APPROVER_EMAIL), SUB.logistics);
+  try {
+    const id = await uploadAsCentralReporter(request, people.author);
+    await attachEvidence(request, people.author, id, 'first.pdf');
+    const sent = await request.post(API_BASE + '/fuel-batches/' + id + '/submit', { headers: people.author, data: {} });
+    expect(sent.ok(), await sent.text()).toBe(true);
+    const submitted = await readPackage(request, reviewer, id);
+    await people.withdraw();
+    const returned = await request.post(API_BASE + '/fuel-batches/' + id + '/reject', { headers: reviewer,
+      data: { seenSubmittedAt: submitted.submittedAt, varianceReason: REASON } });
+    expect(returned.ok(), await returned.text()).toBe(true);
+    const initial = await readPackage(request, reviewer, id);
+    const total = await counted(request, reviewer);
+    const item = await people.assign(page, id);
+    const operatorContext = await browser.newContext({ baseURL: 'http://localhost:3000' });
+    try {
+      const editor = await operatorContext.newPage();
+      await login(editor, DUAL_EMAIL, { membership: SUB.logistics });
+      await editor.goto('/data-entry');
+      await editor.getByRole('button', { name: 'Assigned to me', exact: true }).click();
+      await editor.getByTestId('handover-' + item.id).getByRole('button', { name: 'Open', exact: true }).click();
+      await expect(editor.getByTestId('package-sheet')).toBeVisible();
+    } finally { await operatorContext.close(); }
+    expect(await counted(request, reviewer)).toBeCloseTo(total, 6);
+    const assigned = await readPackage(request, people.company, id);
+    expect(assigned.records).toEqual(initial.records);
+    expect(assigned.evidence).toEqual(initial.evidence);
+    await attachEvidence(request, people.company, id, 'second.pdf', 'second file');
+    const resubmit = await request.post(API_BASE + '/fuel-batches/' + id + '/submit', { headers: people.company, data: {} });
+    expect(resubmit.ok(), await resubmit.text()).toBe(true);
+    const next = await readPackage(request, reviewer, id);
+    expect(next.submissionCount).toBe(2);
+    const approval = await request.post(API_BASE + '/fuel-batches/' + id + '/approve', { headers: reviewer, data: { seenSubmittedAt: next.submittedAt } });
+    expect(approval.ok(), await approval.text()).toBe(true);
+    expect(await counted(request, reviewer)).toBeCloseTo(total + next.tCo2e!, 6);
+  } finally {
+    await resetSeedAccess(request);
+  }
 });

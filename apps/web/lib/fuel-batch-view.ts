@@ -37,17 +37,18 @@ export interface BatchActions {
   decide: boolean;
 }
 
-export function batchActions(batch: Pick<FuelBatchDTO, "status" | "createdBy" | "approver">, viewer: Viewer | null | undefined): BatchActions {
+export function batchActions(batch: Pick<FuelBatchDTO, "status" | "createdBy" | "approver" | "submittedBy" | "canCompleteHandover">, viewer: Viewer | null | undefined): BatchActions {
   if (!viewer) return { submit: false, recall: false, files: false, withdraw: false, decide: false };
   const author = batch.createdBy === viewer.id;
+  const operator = batch.canCompleteHandover ?? author;
   const open = isOpen(batch.status);
   return {
-    submit: author && open,
+    submit: operator && open,
     // Only a submitted batch nobody has opened; review closes recall (D9).
-    recall: author && batch.status === "submitted",
-    files: author && open,
+    recall: operator && (batch.submittedBy ?? batch.createdBy) === viewer.id && batch.status === "submitted",
+    files: operator && open,
     // The author, or a masterkey (C14): the batch and its records leave the inventory; its rows stay readable.
-    withdraw: open && (author || can(viewer.role, "fuel_rows.take_over")),
+    withdraw: open && ((author && batch.canCompleteHandover === undefined) || can(viewer.role, "fuel_rows.take_over")),
     decide:
       (batch.status === "submitted" || batch.status === "under_review") &&
       can(viewer.role, "record.decide") &&

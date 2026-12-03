@@ -1,3 +1,5 @@
+import { assertSingleEntryPeriod, entryPartyOf } from '../central-reporting/record-entities';
+import { SingleEntryPeriodConflictError } from '../central-reporting/central-reporting-errors';
 import { createHash, randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
 import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
@@ -6,6 +8,7 @@ import {
   BULK_FILE_MAX_SIZE_BYTES,
   MOBILE_COMBUSTION_BULK_FUELS,
   MOBILE_COMBUSTION_BULK_USAGES,
+  PERIOD_VALUES,
   bulkDefinitionFor,
   bulkFilePeriod,
   can,
@@ -395,11 +398,14 @@ export class BulkUploadsService {
     const upload = await this.draftOf(user, id);
     const { read, columns } = await this.readWithColumns(upload, body.columns);
     const answers = this.answersOf(body);
-    const context = await this.context(this.prisma, user, upload);
+    const reader = await currentReader(this.prisma, user);
+    assertMayUpload(reader, upload.category!);
+    const context = await this.context(this.prisma, reader, upload);
     const plan = planRows({ ...context, rows: read.rows, date1904: read.date1904, columns, fileValues: this.fileValuesOf(body), answers });
     // An organisation with no key has stored no keyed row: nothing to repeat.
     const key = await readDedupeKey(this.prisma, upload.organisationId);
     if (key) await this.markRepeats(this.prisma, upload, plan, key);
+    await this.markConflictingPeriods(this.prisma, reader, upload.category!, plan.rows);
     const summary = summarise(plan, answers);
     const labels = context.register.byKey;
     const definition = this.definitionOf(upload.category!);
@@ -510,6 +516,7 @@ export class BulkUploadsService {
 
       const key = await dedupeKeyInTransaction(tx, this.audit, reader);
       await this.markRepeats(tx, upload, plan, key);
+      await this.markConflictingPeriods(tx, reader, definition.category, plan.rows);
       // The same file sent before that adds no new row: refused, and the
       // transaction rolls back (nothing stored, the draft stays a draft).
       if (sentBefore && plan.rows.every((row) => row.outcome !== 'send')) throw bulkErrors.uploadedBefore();
@@ -729,6 +736,35 @@ export class BulkUploadsService {
     const authorised = authorisedCompanies(user, upload.category!, register);
     const saved = await loadSavedChoices(client, upload.organisationId, upload.category!);
     return { register, index: nameIndex(register), authorised, saved };
+  }
+
+  private async markConflictingPeriods(db: Prisma.TransactionClient, user: RequestUser, category: string, rows: PlannedRow[]) {
+    const conflicts = new Map<string, boolean>();
+    for (const row of rows) {
+      if (row.outcome !== 'send' || !row.period || !row.subsidiaryId) continue;
+      const party = entryPartyOf(user, row.subsidiaryId);
+      if (!party) continue;
+      const period = row.period;
+      const periodValue = period.kind === 'monthly' ? PERIOD_VALUES.monthly[period.month - 1]! : 'Annual';
+      const key = [row.subsidiaryId, row.locationId, period.year, periodValue].join('|');
+      if (!conflicts.has(key)) {
+        try {
+          await assertSingleEntryPeriod(db, party, {
+            locationId: row.locationId,
+            subsidiaryId: row.subsidiaryId, category, reportingYear: period.year, reportingPeriod: period.kind, periodValue,
+          });
+          conflicts.set(key, false);
+        } catch (error) {
+          if (!(error instanceof SingleEntryPeriodConflictError)) throw error;
+          conflicts.set(key, true);
+        }
+      }
+      if (conflicts.get(key)) {
+        row.outcome = 'skipped';
+        row.reason = 'single_entry_period_conflict';
+        row.repeatKey = null;
+      }
+    }
   }
 
   /** Rows to send whose keyed digest a counted row of the organisation and category already holds. */

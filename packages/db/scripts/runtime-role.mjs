@@ -235,6 +235,9 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   // phase3 (D9, D11): an upload's rows, inserted when it is sent and never
   // deleted (a draft holds none) — packaged, skipped at formation or withdrawn
   // with their package: UPDATE on those columns only (RUNTIME_COLUMN_UPDATES).
+  work_transfer_events: ['SELECT', 'INSERT'],
+  work_transfer_coverage: ['SELECT', 'INSERT'],
+  work_handover_items: ['SELECT', 'INSERT'],
   bulk_rows: ['SELECT', 'INSERT'],
   // phase3 (D9, D10): saved choices, inserted on send, corrected (UPDATE on
   // the answer and who corrected it, RUNTIME_COLUMN_UPDATES) or deleted on
@@ -285,6 +288,7 @@ export const RUNTIME_COLUMN_UPDATES = Object.freeze({
   // id, subsidiary_id, created_by, import_batch_id, reported_by_subsidiary_id,
   // entry_party, fuel_batch_id or created_at.
   activity_records: [
+    'submitted_by',
     'reporting_year', 'category', 'scope', 'activity_value', 'activity_unit', 'anomaly_flag', 'anomaly_baseline_prior_count',
     'anomaly_baseline_tco2e', 'calculation', 'location_id', 'reporting_period', 'activity_type', 'period_value', 'input',
     'parameters', 'variance_reason', 'status', 'review_note', 'reviewed_by', 'reviewed_at', 'submitted_at', 'submission_count',
@@ -306,6 +310,7 @@ export const RUNTIME_COLUMN_UPDATES = Object.freeze({
   // An account's name is display only: the one a later file gives replaces it.
   fuel_accounts: ['name', 'subsidiary_id', 'state', 'confirmed_by', 'confirmed_at', 'updated_at'],
   fuel_batches: [
+    'submitted_by',
     'usage',
     'category',
     'status',
@@ -341,6 +346,7 @@ export const RUNTIME_COLUMN_UPDATES = Object.freeze({
   // phase3 (D9): a row put in its package, skipped when the authority check
   // at formation refuses it, or withdrawn with its package; never its
   // upload, company, period, quantity, fields or digest.
+  work_handover_items: ['assignee_id', 'revision'],
   bulk_rows: ['state', 'skip_reason', 'fuel_batch_id', 'updated_at'],
   // phase3 (D10): a saved answer corrected; never its organisation, category,
   // kind, field or key.
@@ -1025,7 +1031,10 @@ export async function checkFunctionExecutors(query, clientCallable = CLIENT_CALL
     ),
     ...executors
       .filter((e) => !(Object.hasOwn(clientCallable, e.signature) && clientCallable[e.signature].includes(e.grantee)))
-      .filter((e) => !(e.grantee === RUNTIME_ROLE && !e.trigger && RUNTIME_CATALOGUE_READERS.includes(e.signature)))
+      .filter((e) => !(e.grantee === RUNTIME_ROLE && !e.trigger && (
+        RUNTIME_CATALOGUE_READERS.includes(e.signature) ||
+        e.signature === 'central_record_transferred(uuid, uuid, text)'
+      )))
       .map(
         (e) =>
           `${e.grantee} may EXECUTE public.${e.fn}(${e.args ?? ''}) — ${e.trigger ? 'attach it to a table of its own' : 'call it, through /rpc too'}; only its owner may`,

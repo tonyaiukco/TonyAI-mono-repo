@@ -207,3 +207,24 @@ describe('a disabled account (D19) — the one place the session ends', () => {
     expect(assign).toHaveBeenCalledWith(ACCOUNT_DISABLED_PATH);
   });
 });
+
+describe('work handover client', () => {
+  it('preserves the item revision and cursor for a pending package', async () => {
+    const item = { id: 'item', revision: 3, target: { kind: 'package', id: 'batch' }, assigneeId: null };
+    respond({ items: [item], limit: 1, nextCursor: 'next' });
+    expect(await api.pendingHandovers({ limit: 1 })).toEqual({ items: [item], limit: 1, nextCursor: 'next' });
+    expect(call().url.pathname).toBe('/api/v1/work-handovers/pending');
+  });
+
+  it.each([{}, { handover: { scopes: [], assignments: [] } }])('reads both user response shapes', async extra => {
+    const user = { id: 'user', ...extra };
+    respond(user);
+    expect(await api.disableUser('user')).toEqual(user);
+  });
+
+  it.each(['handover_revision_conflict', 'handover_recipient_ineligible'])('preserves %s', async (code) => {
+    respond({ code, message: 'Assignment refused' }, 409);
+    await expect(api.assignHandover('item', { revision: 2, recipientId: 'recipient' }))
+      .rejects.toMatchObject({ code, status: 409 });
+  });
+});

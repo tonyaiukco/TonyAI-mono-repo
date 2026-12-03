@@ -264,6 +264,7 @@ async function populateTenant(
         await prisma.auditLog.deleteMany({
           where: { OR: [{ organisationId: organisation.id }, { userId: { in: profileIds } }] },
         });
+        await deleteHandoverData(prisma, [organisation.id]);
         await prisma.profile.deleteMany({ where: { id: { in: profileIds } } });
         await deleteFuelData(prisma, [organisation.id]);
         await prisma.activityRecord.deleteMany({ where: { subsidiary: { organisationId: organisation.id } } });
@@ -273,6 +274,17 @@ async function populateTenant(
       }
     },
   };
+}
+
+/** Release synthetic transfer references before deleting a fixture's users and companies. */
+export async function deleteHandoverData(
+  db: Pick<PrismaService, 'workHandoverItem' | 'workTransferCoverage' | 'workTransferEvent'>,
+  organisationIds: string[],
+) {
+  const where = { organisationId: { in: organisationIds } };
+  await db.workHandoverItem.deleteMany({ where });
+  await db.workTransferCoverage.deleteMany({ where });
+  await db.workTransferEvent.deleteMany({ where });
 }
 
 /**

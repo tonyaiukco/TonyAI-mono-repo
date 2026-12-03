@@ -1409,14 +1409,18 @@ export async function cleanupE2ESubsidiaries(request: APIRequestContext): Promis
  * re-seeds, shifting the location count the UAT testers see, and invisible to
  * every spec, since nothing asserts an absolute location total.
  */
-export async function cleanupE2ELocations(_request: APIRequestContext): Promise<void> {
+export async function cleanupE2ELocations(request: APIRequestContext): Promise<void> {
   const { url } = supabaseEnv();
   assertLocalTarget(url);
+  const handoverFiles = await evidenceFilesFor(request,
+    'select=id,storage_path,activity_record_evidence!inner(activity_records!inner(locations!inner(name)))' +
+    '&activity_record_evidence.activity_records.locations.name=like.E2E%20Handover%20*');
   const e2e = { name: { startsWith: 'E2E ' } };
   reportCleanup([
     // A site's key is RESTRICT (LP4-01): its records go first — before, the
     // delete silently re-filed them at company level.
     await deleteRecordsAsOwner({ location: e2e }),
+    ...(await removeUnlinkedEvidence(request, handoverFiles)),
     await asOwner('locations', (prisma) => prisma.location.deleteMany({ where: e2e })),
   ]);
 }

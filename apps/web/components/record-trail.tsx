@@ -18,6 +18,8 @@ import {
   Undo2,
   Unlink,
   UserCheck,
+  Inbox,
+  UserRoundPlus,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -37,6 +39,8 @@ import { LOCALE_FORMAT_TAGS, type FuelBatchTrailEventDTO, type Locale, type Reco
 
 const MARKS: Record<string, LucideIcon> = {
   plus: Plus,
+  inbox: Inbox,
+  "user-round-plus": UserRoundPlus,
   pencil: Pencil,
   send: Send,
   repeat: Repeat,
@@ -293,7 +297,8 @@ function TrailDialog({
                     {marked && <p className="text-xs font-medium text-primary">{t("marked")}</p>}
                     {event.reason && (
                       <p className="mt-1 text-sm" data-testid="record-trail-reason">
-                        {t("reason", { reason: event.reason })}
+                        {t("reason", { reason: (event.kind === "handover_opened" || event.kind === "handover_assignment") &&
+                          tt.has(`handoverReasons.${event.reason.replaceAll(" ", "_")}`) ? tt(`handoverReasons.${event.reason.replaceAll(" ", "_")}`) : event.reason })}
                       </p>
                     )}
                     {event.kind === "edited" && event.changes.length === 0 && (

@@ -49,5 +49,11 @@
     "imported": "{count} içe aktarıldı",
     "refusedCount": "{count} reddedildi",
     "submittedOf": "{requested} kaydın {submitted} tanesi gönderildi"
-  }
+  },
+  "handover_opened": "Atama bekliyor",
+  "handover_assignment": "Atama: {before} → {after}",
+  "handover_authority": "Veri girişi yetkisi: {before} → {after}",
+  "unassigned": "Atanmamış",
+  "central_reporter": "Merkezi raportör",
+  "company_user": "Şirket kullanıcısı"
 }

@@ -189,3 +189,9 @@ The electricity, gas and Turkish input review retained all 56 cases in their exi
 | data-entry-turkish | 1 | Locale-specific text entry, language switching and the value actually saved. |
 
 A calculation assertion alone cannot observe a stale selection, a discarded raw input, a mislabeled option or a response applied to the wrong form. No equivalent replacement covering those observations was demonstrated.
+
+### Central reporter handover
+
+Run `pnpm --filter @tonyai/api test:int src/central-reporting/work-transfer-period.int.spec.ts` against the reserved local Supabase stack. The suite exercises the PostgreSQL period trigger in both directions, an exact duplicate, approved records, concurrent masterkeys, foreign tenants, deferred and immediate assignment, membership loss, historical reconciliation and the record and returned package workflows. Reconciliation compares activity rows and evidence links before and after, then asserts a second pass creates no audit row.
+
+Run `pnpm e2e e2e/central-work-handover.spec.ts e2e/fuel-batch-review.spec.ts e2e/central-reporter.spec.ts` against that stack. The March cases use the Logistics membership, two sites and a Mobile Combustion upload. The masterkey assigns work in Users and the recipient opens the existing editor or package sheet in Data Entry. For a mixed-version rehearsal, start the base revision's built API separately against the same local runtime database, with its own port. Set `HANDOVER_OLD_API_PORT` to that port for the March record spec. It checks an old replica's refusal to edit as an assignee and its refusal of a duplicate company record. Both APIs must use the same local Auth issuer.

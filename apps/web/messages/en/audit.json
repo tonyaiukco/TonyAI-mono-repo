@@ -49,5 +49,11 @@
     "imported": "{count} imported",
     "refusedCount": "{count} refused",
     "submittedOf": "{submitted} of {requested} submitted"
-  }
+  },
+  "handover_opened": "Awaiting assignment",
+  "handover_assignment": "Assignment: {before} → {after}",
+  "handover_authority": "Entry authority: {before} → {after}",
+  "unassigned": "Unassigned",
+  "central_reporter": "Central reporter",
+  "company_user": "Company user"
 }

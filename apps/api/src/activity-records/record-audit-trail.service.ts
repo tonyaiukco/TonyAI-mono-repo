@@ -7,7 +7,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import type { RequestUser } from '../auth/auth.types';
 import { ActivityRecordsService } from './activity-records.service';
-import { buildRecordTrail } from './record-trail';
+import { buildRecordTrail, handoverActors } from './record-trail';
 
 export const RECORD_TRAIL_REFUSAL = "You can read the history only of records you created.";
 
@@ -49,11 +49,11 @@ export class RecordAuditTrailService {
     // left out; on the existing (entity, entity_id) index.
     const newest = await this.prisma.auditLog.findMany({
       where: {
-        entity: 'activity_record',
-        // Any spelling of the id: before ids were canonicalised at the
-        // boundary (2026-10-08) an edit's row kept the request's spelling,
-        // upper case included. Still keyed by the organisation.
-        entityId: { equals: record.id, mode: 'insensitive' },
+        ...(record.fuelBatchId ? { OR: [
+          { entity: 'activity_record', entityId: { equals: record.id, mode: 'insensitive' as const } },
+          ...['handover_opened', 'handover_assignment'].map(operation => ({ entity: 'fuel_batch',
+            entityId: record.fuelBatchId, diff: { path: ['operation'], equals: operation } })),
+        ] } : { entity: 'activity_record', entityId: { equals: record.id, mode: 'insensitive' as const } }),
         organisationId: user.organisationId,
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -63,7 +63,7 @@ export class RecordAuditTrailService {
     const truncated = newest.length > RECORD_TRAIL_MAX_EVENTS;
     const rows = newest.slice(0, RECORD_TRAIL_MAX_EVENTS).reverse();
 
-    const userIds = [...new Set(rows.map((r) => r.userId).filter((u): u is string => !!u))];
+    const userIds = [...new Set(rows.flatMap((r) => [r.userId, ...handoverActors(r.diff)]).filter((u): u is string => !!u))];
     const locationIds = new Set<string>();
     for (const r of rows) {
       const diff = r.diff as { before?: { locationId?: unknown }; after?: { locationId?: unknown } } | null;

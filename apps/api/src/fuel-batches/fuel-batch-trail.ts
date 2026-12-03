@@ -1,3 +1,4 @@
+import { handoverChanges } from '../activity-records/record-trail';
 import {
   displayRole,
   type FuelBatchTrailEventDTO,
@@ -140,7 +141,11 @@ export function buildFuelBatchTrail(
     let submission: number | null = null;
     let reason: string | null = null;
 
-    if (row.action === 'create' && isObject(diff.fuelBatch)) {
+    if (row.action === 'update' && (diff.operation === 'handover_opened' || diff.operation === 'handover_assignment')) {
+      kind = diff.operation;
+      changes = handoverChanges(diff, lookups.names);
+      reason = text(diff.reason);
+    } else if (row.action === 'create' && isObject(diff.fuelBatch)) {
       kind = 'created';
       changes = addedChanges(diff.fuelBatch);
     } else if (row.action === 'create' && isObject(diff.fuelPackage)) {

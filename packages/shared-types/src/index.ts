@@ -686,6 +686,9 @@ export const ROLE_CAPABILITIES = Object.freeze({
   /** Give, change or withdraw a standard user's central reporter grant
    *  (INC-2.6 §1, §4.1, §6: only the masterkey gives it). */
   'central_reporter.grant': ['masterkey'],
+  'handover.read': ['masterkey'],
+  'handover.assign': ['masterkey'],
+  'handover.complete': ['standard_user'],
   /** Run the setup wizard of a new organisation and finish it (INC-2.6 §7.1:
    *  the masterkey's onboarding flow). */
   'onboarding.run': ['masterkey'],
@@ -846,12 +849,12 @@ export function recordApprover(facts: RecordApproverFacts): RecordApprover {
  */
 export function mayDecideRecord(
   user: { id: string; role: string } | null | undefined,
-  record: { createdBy: string | null } | null | undefined,
+  record: { createdBy: string | null; submittedBy?: string | null } | null | undefined,
   approver: RecordApprover | null | undefined,
 ): boolean {
   if (!user || !record || !approver) return false;
   if (approver === 'masterkey') return user.role === 'masterkey';
-  return user.role === approver && record.createdBy !== user.id;
+  return user.role === approver && record.createdBy !== user.id && record.submittedBy !== user.id;
 }
 
 /** One company grant of an account: the company and, for a standard user,
@@ -1842,6 +1845,7 @@ export type UserAccountStatus = 'active' | 'invited' | 'disabled';
 
 /** One member of the caller's organisation, as GET /api/v1/users lists it. */
 export interface UserSummaryDTO {
+  handover?: import('./central-reporting').HandoverResultDTO;
   id: string;
   email: string;
   fullName: string;
@@ -3304,8 +3308,9 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   variance_reason_required: 400,
   record_create_forbidden: 403,
   record_submit_forbidden: 403,
-  /** Only a record's author submits, resubmits (D02), edits or recalls it
-   *  (BUG-R2-03) — `masterkey` included. No params. */
+  handover_revision_conflict: 409,
+  handover_recipient_ineligible: 409,
+  /** The action requires the creator or eligible handover operator; recall requires the actual sender. */
   record_author_forbidden: 403,
   /** Segregation of duties (D01): nobody but a masterkey approves a record
    *  they created (INC-2.6 §1.1). */
@@ -5382,6 +5387,11 @@ export interface ActivityRecordDTO {
    *  invoice-tracked category with no seeded factor stores the explicit
    *  "not calculated" shape instead. */
   calculation: ActivityCalculationSnapshot;
+  /** Actual sender when recorded. Historical responses may omit this field. */
+  submittedBy?: string | null;
+  submittedByName?: string | null;
+  canCompleteHandover?: boolean;
+  periodLocked?: boolean;
   createdBy: string;
   /**
    * Who entered the record, resolved at read time. `null` means the profile is
@@ -7622,6 +7632,8 @@ export interface AuditLogDTO {
  */
 export const RECORD_TRAIL_EVENT_KINDS = [
   'created',
+  'handover_opened',
+  'handover_assignment',
   'edited',
   'submitted',
   'resubmitted',
@@ -7700,6 +7712,8 @@ export const RECORD_TRAIL_MAX_EVENTS = 500;
  */
 export const FUEL_BATCH_TRAIL_EVENT_KINDS = [
   'created',
+  'handover_opened',
+  'handover_assignment',
   'rows_added',
   'edited',
   'evidence_attached',
@@ -8302,6 +8316,8 @@ export function isRecallable(
 
 /** The part of a record the author-only rules below read. */
 export interface RecordAuthorship {
+  canCompleteHandover?: boolean;
+  submittedBy?: string | null;
   status: string;
   createdBy: string | null;
 }
@@ -8321,7 +8337,7 @@ export function mayEditRecord(
   return (
     !!user &&
     mayAuthorRecords(user) &&
-    record.createdBy === user.id &&
+    (record.canCompleteHandover ?? (record.createdBy === user.id)) &&
     (EDITABLE_RECORD_STATUSES as readonly string[]).includes(record.status)
   );
 }
@@ -8334,7 +8350,8 @@ export function mayRecallRecord(
   return (
     !!user &&
     mayAuthorRecords(user) &&
-    record.createdBy === user.id &&
+    (record.canCompleteHandover ?? (record.createdBy === user.id)) &&
+    (record.submittedBy ?? record.createdBy) === user.id &&
     isRecallable(record.status)
   );
 }

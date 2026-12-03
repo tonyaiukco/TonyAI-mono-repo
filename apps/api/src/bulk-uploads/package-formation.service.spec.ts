@@ -73,7 +73,7 @@ const row = (subsidiaryId: string, locationId: string | null, fuel: string, usag
 const sqlOf = (strings: TemplateStringsArray | unknown) => (Array.isArray(strings) ? (strings as string[]).join('?') : String(strings));
 const codeOf = (p: Promise<unknown>) => p.then(() => 'ok', (e: unknown) => errorCodeOf(e) ?? (e as { getStatus?: () => number }).getStatus?.());
 
-function harness(staged: StagedRow[], options: { refuse?: (dto: Record<string, unknown>) => Error | undefined; upload?: Record<string, unknown> | null } = {}) {
+function harness(staged: StagedRow[], options: { actor?: RequestUser; refuse?: (dto: Record<string, unknown>) => Error | undefined; upload?: Record<string, unknown> | null } = {}) {
   const rows = staged.map((r) => ({ ...r, state: 'staged' as string, fuelBatchId: null as string | null, skipReason: null as string | null }));
   const batches: Array<Record<string, unknown>> = [];
   const records: Array<Record<string, unknown>> = [];
@@ -83,6 +83,14 @@ function harness(staged: StagedRow[], options: { refuse?: (dto: Record<string, u
   const tx = {
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = sqlOf(strings);
+      if (sql.includes('FROM profiles p') && sql.includes('FOR SHARE')) return [{ role: (options.actor ?? uploader).role, organisationId: ORG, disabled: false }];
+      if (sql.includes('FROM subsidiaries s') && sql.includes('FOR KEY SHARE')) return [...authorised].map(id => ({ id, organisationId: ORG }));
+      if (sql.includes('FROM user_subsidiary_access') && sql.includes('ORDER BY subsidiary_id, kind')) {
+        const actor = options.actor ?? uploader;
+        return actor.accessibleSubsidiaryIds.map(subsidiaryId => ({ subsidiaryId, role: actor.role,
+          kind: actor.membership?.kind === 'central_reporter' ? 'central_reporter' : 'assigned',
+          categories: actor.categoryGrants?.[subsidiaryId] ?? [] }));
+      }
       if (sql.includes('FROM bulk_rows') && sql.includes('FOR UPDATE')) {
         const [, subsidiaryId, locationId] = values;
         return live()
@@ -362,9 +370,9 @@ describe('the upload\'s membership (security review 11.3, F2)', () => {
   });
 
   it('forms under the membership the upload was made under, and an upload from before the key was kept under any', async () => {
-    const h = harness([row(A, null, 'diesel', 'on_road', '10', { year: 2025, month: 3 })], { upload: { membershipKey: 'central_reporter' } });
+    const h = harness([row(A, null, 'diesel', 'on_road', '10', { year: 2025, month: 3 })], { actor: asReporter, upload: { membershipKey: 'central_reporter' } });
     expect((await h.service.formPackages(asReporter, UPLOAD)).formed).toBe(1);
-    const legacy = harness([row(A, null, 'diesel', 'on_road', '10', { year: 2025, month: 3 })], { upload: { membershipKey: null } });
+    const legacy = harness([row(A, null, 'diesel', 'on_road', '10', { year: 2025, month: 3 })], { actor: asCompany, upload: { membershipKey: null } });
     expect((await legacy.service.formPackages(asCompany, UPLOAD)).formed).toBe(1);
   });
 });

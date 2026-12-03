@@ -83,6 +83,7 @@ const record = (id: string) => ({
 function harness(seen: FuelBatch, options: { locked?: FuelBatch; recordsNow?: string[]; recordRefusal?: Error; live?: string[] } = {}) {
   const seenRecords = (options.live ?? ['r1', 'r2']).map(record);
   const tx = {
+    workHandoverItem: { findFirst: vi.fn().mockResolvedValue(null) },
     $queryRaw: vi.fn(async () => [{ id: BATCH }]),
     $executeRaw: vi.fn(async () => 1),
     fuelBatch: {
@@ -325,6 +326,13 @@ describe('a declarations rebuild takes single entry’s year locks first (review
 });
 
 describe('a tanker declaration change is audited whole (WP9 PR B review, P2)', () => {
+  it('refuses a provider declaration after handover even for the original author', async () => {
+    const h = harness(batchOf({ source: 'tanker', usage: 'stationary' } as Partial<FuelBatch>));
+    h.tx.workHandoverItem.findFirst.mockResolvedValue({ id: BATCH });
+    await expect(h.service.changeDeclarations(user('standard_user'), BATCH, { usage: 'stationary', month: 4 }))
+      .rejects.toMatchObject({ status: 403, response: { code: 'record_author_forbidden' } });
+    expect(h.tx.fuelBatch.update).not.toHaveBeenCalled();
+  });
   it('names the fuel, usage, year and month before and after, the unchanged ones included', async () => {
     const h = harness(batchOf({ source: 'tanker', usage: 'stationary' } as Partial<FuelBatch>));
     (h.tx as Record<string, unknown>).$queryRaw = vi.fn(async (strings: unknown) => {
@@ -513,6 +521,7 @@ const sqlText = (strings: unknown) => (Array.isArray(strings) ? (strings as stri
 function readHarness(batch: FuelBatch) {
   const queries: Array<{ sql: string; values: unknown[] }> = [];
   const prisma = {
+    workHandoverItem: { findMany: vi.fn(async () => []) },
     fuelBatch: { findFirst: vi.fn(async () => batch), findMany: vi.fn(async () => [batch]) },
     subsidiary: { findMany: vi.fn(async () => [{ id: COMPANY, legalName: 'Alpha Lojistik A.Ş.', tradingName: 'Alpha' }]) },
     fuelAccount: { findMany: vi.fn(async () => []) },

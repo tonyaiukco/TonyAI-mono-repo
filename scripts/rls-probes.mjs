@@ -125,7 +125,7 @@ const ACCESSIBLE_QUERY = {
   subsidiaries: `select=id&id=in.${ACC}`,
   activity_records: `select=id&subsidiary_id=in.${ACC}`,
   locations: `select=id&subsidiary_id=in.${ACC}`,
-  evidence: `select=id&subsidiary_id=in.${ACC}`,
+
   activity_record_evidence: `select=evidence_id&subsidiary_id=in.${ACC}`,
   period_locks: `select=id&subsidiary_id=in.${ACC}`,
   targets: `select=id&subsidiary_id=in.${ACC}`,
@@ -1930,7 +1930,13 @@ async function main() {
       // service_role must be presented as the Bearer JWT too — PostgREST derives
       // the DB role from Authorization, not from apikey (which only opens the gate).
       // Count exactly the rows of entry's accessible tenants.
-      const accessible = await count(table, { token: SERVICE, key: SERVICE, query: ACCESSIBLE_QUERY[table] });
+      // Both seeded company memberships cover all categories here. A colleague's
+      // unlinked upload is still private, including after a test removes its record.
+      const accessible = table === 'evidence' ? { total: await (await ownerDb()).evidence.count({
+        where: { subsidiaryId: { in: [ENERGY, LOGISTICS] }, OR: [
+          { uploadedBy: subjectOf(token) }, { links: { some: {} } },
+        ] },
+      }) } : await count(table, { token: SERVICE, key: SERVICE, query: ACCESSIBLE_QUERY[table] });
 
       if (anon.error) check(`${table}: anon read`, false, `unexpected status ${anon.error}`);
       else check(`${table}: anon sees nothing`, anon.total === 0, `count=${anon.total}`);
@@ -2452,17 +2458,21 @@ async function main() {
   // guard keeps a row until its organisation goes — so each role is shown
   // refused by PRIVILEGE (42501), which an empty table cannot fake as "0 rows".
   for (const [table, forgedRow] of [
+    ['work_transfer_events', { id: randomUUID() }],
+    ['work_transfer_coverage', { record_id: randomUUID() }],
+    ['work_handover_items', { id: randomUUID() }],
     ['report_datasets', { id: randomUUID(), content: '{}' }],
     ['report_issuances', { id: randomUUID(), status: 'final', gaps: [] }],
   ]) {
     console.log(`▸ ${table} (no client access, the service role included)`);
     const denied = (r) => Boolean(r.error) && /42501|permission denied/i.test(r.error);
     const adminToken = await getToken(ADMIN_EMAIL);
+    const query = 'select=*';
     const reads = {
-      anon: await count(table),
-      entry: await count(table, { token }),
-      admin: await count(table, { token: adminToken }),
-      service: await count(table, { key: SERVICE, token: SERVICE }),
+      anon: await count(table, { query }),
+      entry: await count(table, { token, query }),
+      admin: await count(table, { token: adminToken, query }),
+      service: await count(table, { key: SERVICE, token: SERVICE, query }),
     };
     check(
       `${table}: no client role reads it, not even the service role (refused by privilege)`,
