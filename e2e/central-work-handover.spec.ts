@@ -2,8 +2,12 @@ import { DEFAULT_PAGE_LIMIT } from '@tonyai/shared-types';
 import { test, expect } from '@playwright/test';
 import tr from '../apps/web/messages/tr/users.json';
 import en from '../apps/web/messages/en/users.json';
+import enReview from '../apps/web/messages/en/review.json';
+import trReview from '../apps/web/messages/tr/review.json';
+import enTrail from '../apps/web/messages/en/recordTrail.json';
+import trTrail from '../apps/web/messages/tr/recordTrail.json';
 import { readFileSync } from 'node:fs';
-import { API_BASE, ADMIN_EMAIL, bearer, getAccessToken, DUAL_EMAIL, login, SUB, CENTRAL_REPORTER_MEMBERSHIP, EVIDENCE_FIXTURE, attachEvidence, approveRecord, cleanupE2ELocations, resetSeedLanguages, resetSeedAccess } from './helpers';
+import { API_BASE, ADMIN_EMAIL, bearer, getAccessToken, DUAL_EMAIL, login, SUB, CENTRAL_REPORTER_MEMBERSHIP, EVIDENCE_FIXTURE, attachEvidence, approveRecord, recordDeciderEmail, membershipFor, cleanupE2ELocations, resetSeedLanguages, resetSeedAccess } from './helpers';
 import { handoverPeople } from './handover-fixture';
 
 test.afterEach(async ({ request }) => {
@@ -69,6 +73,12 @@ for (const language of ['en', 'tr'] as const) test(`a March site can submit whil
   expect(afterIzmir).toBeCloseTo(baseline + submitted.calculation.tCo2e, 6);
   expect(await queue()).toBe(initialQueue + 1);
   const item = await people.assign(page, ankara, language);
+  await page.goto('/audit');
+  const assignedEvent = page.locator('table tbody tr').first();
+  await assignedEvent.click();
+  const trailWords = language === 'en' ? enTrail : trTrail;
+  const marked = page.getByTestId('record-trail').locator('[data-kind="handover_assignment"][data-marked="true"]');
+  await expect(marked).toContainText(trailWords.kinds.handover_assignment);
   expect(await total()).toBeCloseTo(afterIzmir, 6);
   expect(await queue()).toBe(initialQueue + 1);
   const operatorContext = await browser.newContext({ baseURL: 'http://localhost:3000' });
@@ -97,6 +107,24 @@ for (const language of ['en', 'tr'] as const) test(`a March site can submit whil
   expect(upload.ok(), await upload.text()).toBe(true);
   expect(await send(ankara)).toMatchObject({ id: ankara, createdBy: people.reporter.id, submittedBy: people.operator.id, evidenceCount: 2 });
   expect((await evidence()).map(f => f.id)).toEqual(expect.arrayContaining(firstEvidence));
+  const decider = await recordDeciderEmail(request, ankara);
+  const membership = membershipFor(decider, SUB.logistics);
+  const reviewerToken = await getAccessToken(request, decider);
+  const preference = await request.patch(API_BASE + '/me/preferences', {
+    headers: bearer(reviewerToken, membership), data: { language },
+  });
+  expect(preference.ok()).toBe(true);
+  const reviewContext = await browser.newContext({ baseURL: 'http://localhost:3000' });
+  try {
+    const review = await reviewContext.newPage();
+    await login(review, decider, { membership });
+    await review.goto('/review');
+    await review.locator('table tbody tr').filter({ hasText: 'E2E Handover Ankara' }).click();
+    const sheet = review.getByRole('dialog');
+    const labels = (language === 'en' ? enReview : trReview).sheet;
+    await expect(sheet.getByText(labels.enteredBy, { exact: true }).locator('+ span')).toContainText(people.reporter.fullName);
+    await expect(sheet.getByText(labels.submittedBy, { exact: true }).locator('+ span')).toContainText(people.operator.fullName);
+  } finally { await reviewContext.close(); }
   await approveRecord(request, ankara);
 });
 
