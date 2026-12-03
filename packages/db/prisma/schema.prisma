@@ -121,6 +121,8 @@ enum ActivityRecordStatus {
 }
 
 model Profile {
+  transferEvents WorkTransferEvent[]
+  handoverAssignments WorkHandoverItem[]
   id                   String                 @id @db.Uuid // = auth.users.id
   /// Trimmed and lower-case (CHECK `profiles_email_normalised`, LP4-01): looked
   /// up by exact equality; the unique index is then case-insensitive in effect.
@@ -280,6 +282,8 @@ enum InvitationStatus {
 }
 
 model Subsidiary {
+  transferEvents WorkTransferEvent[]
+  handoverItems WorkHandoverItem[]
   id                     String                        @id @default(uuid()) @db.Uuid
   organisationId         String                        @map("organisation_id") @db.Uuid
   organisation           Organisation                  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
@@ -399,6 +403,9 @@ model Location {
 // subsidiary: the site key is (location_id, subsidiary_id), so the database
 // also holds a record's site to its own subsidiary.
 model ActivityRecord {
+  transferCoverage WorkTransferCoverage[]
+  handoverItems WorkHandoverItem[]
+  submittedBy String? @map("submitted_by") @db.Uuid
   id                        String                   @id @default(uuid()) @db.Uuid
   subsidiaryId              String                   @map("subsidiary_id") @db.Uuid
   subsidiary                Subsidiary               @relation(fields: [subsidiaryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -1443,6 +1450,8 @@ model FuelAccount {
 // and a package to none of them and to its upload; partial unique indexes in
 // the migration hold one package per upload and entity.
 model FuelBatch {
+  handoverItems WorkHandoverItem[]
+  submittedBy String? @map("submitted_by") @db.Uuid
   id                     String           @id @default(uuid()) @db.Uuid
   organisationId         String           @map("organisation_id") @db.Uuid
   organisation           Organisation     @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -1691,4 +1700,55 @@ model MembershipNotice {
 
   @@index([profileId])
   @@map("membership_notices")
+}
+
+// Generations preserve successive transfers and regrants for a company/category.
+model WorkTransferEvent {
+  id String @id @default(uuid()) @db.Uuid
+  organisationId String @map("organisation_id") @db.Uuid
+  subsidiaryId String @map("subsidiary_id") @db.Uuid
+  category String
+  generation Int
+  entryParty String @map("entry_party")
+  reason String
+  actorId String? @map("actor_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  subsidiary Subsidiary @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  actor Profile? @relation(fields: [actorId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  coverage WorkTransferCoverage[]
+
+  @@unique([subsidiaryId, category, generation])
+  @@unique([id, subsidiaryId, organisationId])
+  @@map("work_transfer_events")
+}
+
+model WorkTransferCoverage {
+  transferId String @map("transfer_id") @db.Uuid
+  organisationId String @map("organisation_id") @db.Uuid
+  subsidiaryId String @map("subsidiary_id") @db.Uuid
+  recordId String @map("record_id") @db.Uuid
+  transfer WorkTransferEvent @relation(fields: [transferId, subsidiaryId, organisationId], references: [id, subsidiaryId, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  record ActivityRecord @relation(fields: [recordId, subsidiaryId], references: [id, subsidiaryId], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([transferId, recordId])
+  @@index([recordId])
+  @@map("work_transfer_coverage")
+}
+
+// The migration enforces exactly one target per work item.
+model WorkHandoverItem {
+  id String @id @default(uuid()) @db.Uuid
+  organisationId String @map("organisation_id") @db.Uuid
+  subsidiaryId String @map("subsidiary_id") @db.Uuid
+  recordId String? @unique @map("record_id") @db.Uuid
+  packageId String? @unique @map("package_id") @db.Uuid
+  assigneeId String? @map("assignee_id") @db.Uuid
+  revision Int @default(1)
+  subsidiary Subsidiary @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  record ActivityRecord? @relation(fields: [recordId, subsidiaryId], references: [id, subsidiaryId], onDelete: Cascade, onUpdate: Restrict)
+  package FuelBatch? @relation(fields: [packageId, subsidiaryId], references: [id, subsidiaryId], onDelete: Cascade, onUpdate: Restrict)
+  assignee Profile? @relation(fields: [assigneeId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([organisationId, assigneeId, id])
+  @@map("work_handover_items")
 }

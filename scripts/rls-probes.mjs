@@ -2452,17 +2452,21 @@ async function main() {
   // guard keeps a row until its organisation goes — so each role is shown
   // refused by PRIVILEGE (42501), which an empty table cannot fake as "0 rows".
   for (const [table, forgedRow] of [
+    ['work_transfer_events', { id: randomUUID() }],
+    ['work_transfer_coverage', { record_id: randomUUID() }],
+    ['work_handover_items', { id: randomUUID() }],
     ['report_datasets', { id: randomUUID(), content: '{}' }],
     ['report_issuances', { id: randomUUID(), status: 'final', gaps: [] }],
   ]) {
     console.log(`▸ ${table} (no client access, the service role included)`);
     const denied = (r) => Boolean(r.error) && /42501|permission denied/i.test(r.error);
     const adminToken = await getToken(ADMIN_EMAIL);
+    const query = 'select=*';
     const reads = {
-      anon: await count(table),
-      entry: await count(table, { token }),
-      admin: await count(table, { token: adminToken }),
-      service: await count(table, { key: SERVICE, token: SERVICE }),
+      anon: await count(table, { query }),
+      entry: await count(table, { token, query }),
+      admin: await count(table, { token: adminToken, query }),
+      service: await count(table, { key: SERVICE, token: SERVICE, query }),
     };
     check(
       `${table}: no client role reads it, not even the service role (refused by privilege)`,
