@@ -3,6 +3,7 @@ import { addMember, attachEvidence, connect, connectOwner, createRecord, createT
 
 import { AuditService } from '../audit/audit.service';
 import { AccessAdminService } from '../auth/access-admin.service';
+import { reconcileHandovers } from './reconcile-handovers';
 import { WorkHandoverController } from './handover.controller';
 import { lifecycleServices, pdfFile } from '../../test/int/services';
 
@@ -48,6 +49,32 @@ describe('central work transfer period guard', () => {
     } });
     await expect(companyEntry((await site('Adana')).id, status === 'draft' ? 'April' : 'March')).rejects.toThrow(/TA026|single_entry_period_conflict/);
   });
+  it('reconciles a documented historical withdrawal once and reports an unsupported one', async () => {
+    const { organisationId, subsidiaryId } = tenant;
+    const reporter = await addMember(db, tenant, 'standard_user');
+    await db.userSubsidiaryAccess.create({ data: {
+      userId: reporter.id, organisationId, subsidiaryId, kind: 'central_reporter',
+      role: 'standard_user', categories: ['Electricity', 'Water'],
+    } });
+    const known = await createRecord(db, tenant, { createdBy: reporter.id });
+    const unknown = await createRecord(db, tenant, { createdBy: reporter.id, category: 'Water', activityUnit: 'm3' });
+    await attachEvidence(db, tenant, [known.id]);
+    const snapshot = async () => db.activityRecord.findMany({ where: { subsidiaryId }, include: { evidenceLinks: true }, orderBy: { id: 'asc' } });
+    const before = await snapshot();
+    const audit = new AuditService(runtime);
+    await db.userSubsidiaryAccess.deleteMany({ where: { userId: reporter.id, kind: 'central_reporter' } });
+    await audit.record(tenant.users.masterkey, { action: 'delete', entity: 'subsidiary_access', entityId: reporter.id,
+      diff: { subsidiaryId, kind: 'central_reporter', categories: ['Electricity'] } });
+    const reconcile = (apply: boolean) => runtime.$transaction(tx => reconcileHandovers(tx, audit, organisationId, apply));
+    const expected = { covered: 1, items: 1, events: 1, ambiguous: [unknown.id] };
+    expect(await reconcile(false)).toEqual(expected);
+    expect(await reconcile(true)).toEqual(expected);
+    const audits = await db.auditLog.count({ where: { organisationId } });
+    expect(await reconcile(true)).toEqual({ covered: 0, items: 0, events: 0, ambiguous: [unknown.id] });
+    expect(await db.auditLog.count({ where: { organisationId } })).toBe(audits);
+    expect(await snapshot()).toEqual(before);
+  });
+
   it('serialises competing assignments, scopes recipients to the tenant', async () => {
     const { organisationId, subsidiaryId } = tenant;
     const reporter = await addMember(db, tenant, 'standard_user');
