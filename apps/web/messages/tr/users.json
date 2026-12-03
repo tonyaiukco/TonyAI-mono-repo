@@ -189,5 +189,30 @@
     "keep": "Değiştirme",
     "heldMasterkeyChanges": "Bu kişinin bu şirkette zaten {role} rolü var. Bu rolü yalnızca bir Masterkey değiştirir.",
     "exists": "Bu kişi bu şirkette zaten {role}."
+  },
+  "handover": {
+    "allEntries": "Girilen tüm kayıtlar",
+    "origin": "Merkezi raportör tarafından girildi",
+    "existingCompanyRecords": "Açık dönemlerdeki mevcut şirket kayıtları: {count}",
+    "impact": "Devrin etkisi",
+    "company_user": "Şirket girişi",
+    "central_reporter": "Merkezi giriş",
+    "counts": "{records} kayıt · {packages} paket",
+    "record": "Kayıt",
+    "package": "Paket",
+    "defer": "Daha sonra ata",
+    "noRecipients": "Uygun kullanıcı yok",
+    "loading": "Yükleniyor…",
+    "previewFailed": "Önizleme alınamadı. Devam edip işleri daha sonra atayabilirsiniz.",
+    "retry": "Tekrar dene",
+    "choose": "Kullanıcı seç",
+    "more": "Daha fazla yükle",
+    "assign": "Ata",
+    "refresh": "Yenile",
+    "mine": "Bana atananlar",
+    "pending": "Atama bekleyenler",
+    "open": "Aç",
+    "empty": "Listelenecek iş yok.",
+    "deferred": "Bazı işler atama bekliyor."
   }
 }

@@ -1117,6 +1117,7 @@ export default function ReviewPage() {
                 {(
                   [
                     [t("sheet.enteredBy"), selected.createdBy, selected.createdByName, true],
+                    [t("sheet.submittedBy"), selected.submittedBy ?? null, selected.submittedByName ?? null, false],
                     [t("sheet.reviewedBy"), selected.reviewedBy, selected.reviewedByName, false],
                   ] as const
                 ).map(([label, id, name, author]) => {

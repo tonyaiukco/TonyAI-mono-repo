@@ -157,6 +157,7 @@ import { BulkUploadBox } from "@/components/bulk-upload/bulk-upload-box";
 import { effectiveEntryMode, entryModesFor, type EntryMode } from "@/lib/bulk-flow-view";
 import { EntriesJump } from "@/components/data-entry/entries-jump";
 import { RecordsTable, type AttachRequest } from "@/components/data-entry/records-table";
+import { WorkHandovers } from "@/components/users/work-handovers";
 import { PackageSheet } from "@/components/fuel-packages/package-sheet";
 import { attachableRecords, recordLabel, refrigerantShortcut } from "@/lib/evidence-view";
 import { factorReleaseId, formatSealDate, sealDateFor, type SealDates } from "@/lib/release-seal-view";
@@ -533,6 +534,7 @@ function DataEntryPageInner() {
   // The submitted record whose recall waits for the user's confirmation.
   const [recallTarget, setRecallTarget] = useState<ActivityRecordPageItemDTO | null>(null);
   /** The fuel package whose sheet is open: its records are changed with it (fuel-batch-review). */
+  const [showAssigned, setShowAssigned] = useState(false);
   const [openPackage, setOpenPackage] = useState<string | null>(null);
   const [recalling, setRecalling] = useState(false);
   // Which action the form currently belongs to (owner review P2): a Cancel or
@@ -1427,7 +1429,7 @@ function DataEntryPageInner() {
     // only then 403. On a deep link this happens with no click at all — the
     // user would be looking at someone else's figures believing they were
     // their own.
-    if (user && !mayEditRecord(user, rec)) {
+    if (user && !(rec.canCompleteHandover ?? mayEditRecord(user, rec))) {
       toast.info(t("notYourRecord"));
       return;
     }
@@ -1459,7 +1461,7 @@ function DataEntryPageInner() {
     setCopying(false);
     setEditingId(rec.id);
     setEditingVersion(rec.updatedAt);
-    setEditingCreatedBy(rec.createdBy);
+    setEditingCreatedBy(rec.canCompleteHandover ? user?.id ?? null : rec.createdBy);
     setSubsidiaryId(rec.subsidiaryId);
     setLocationId(rec.locationId ?? "");
     setReportingYear(rec.reportingYear);
@@ -1825,7 +1827,7 @@ function DataEntryPageInner() {
       afterEditSaved();
       setEditingId(rec.id);
       setEditingVersion(rec.updatedAt);
-      setEditingCreatedBy(rec.createdBy);
+      setEditingCreatedBy(rec.id === editingId ? editingCreatedBy : rec.createdBy);
       setEditingTuple(tupleOf(rec));
       // The saved record is the open one again: its own unit is the one saved.
       setOwnUnit(rec.activityUnit);
@@ -1921,7 +1923,7 @@ function DataEntryPageInner() {
       // or anomaly gate), the vault + variance field stay visible to fix + retry.
       setEditingId(rec.id);
       setEditingVersion(rec.updatedAt);
-      setEditingCreatedBy(rec.createdBy);
+      setEditingCreatedBy(rec.id === editingId ? editingCreatedBy : rec.createdBy);
       setEditingTuple(tupleOf(rec));
       // The saved record is the open one again: its own unit is the one saved.
       setOwnUnit(rec.activityUnit);
@@ -3225,10 +3227,22 @@ function DataEntryPageInner() {
             )}
           </div>
 
+          {user?.role === "standard_user" && <div className="flex gap-2">
+            <Button variant={showAssigned ? "outline" : "default"} aria-pressed={!showAssigned} onClick={() => setShowAssigned(false)}>{tRoles("handover.allEntries")}</Button>
+            <Button variant={showAssigned ? "default" : "outline"} aria-pressed={showAssigned} onClick={() => setShowAssigned(true)}>{tRoles("handover.mine")}</Button>
+          </div>}
+          {showAssigned && user?.role === "standard_user" && <WorkHandovers subsidiaryId={subsidiaryId || undefined} names={new Map(subsidiaries.map(s => [s.id, s.legalName]))}
+            refreshKey={JSON.stringify([user.id, user.selectedMembership, subsidiaryId, coverageKey])} onOpen={async item => {
+              if (item.target.kind === "package") { setOpenPackage(item.target.id); return; }
+              try {
+                const record = await api.getActivityRecord(item.target.id);
+                loadRecord({ ...record, periodLocked: record.periodLocked ?? true }, "edit");
+              } catch (e) { errorToast(e); }
+            }} />}
           {/* Everything entered for this subsidiary, as one table under the
               form (BUG-R2-05): full width, so each row can show its value,
               unit, files and status, not just a label. */}
-          <RecordsTable
+          {(!showAssigned || user?.role !== "standard_user") && <RecordsTable
             // Remounted per subsidiary, so a selection cannot survive a
             // switch. Without it, A -> B -> A resurrects ticks the user
             // made minutes ago, and a failed refetch leaves A's rows —
@@ -3257,7 +3271,7 @@ function DataEntryPageInner() {
             narrowed={isNarrowed(recordsFilter)}
             attachRequest={attachRequest}
             fetchedQueryKey={recordsFetchedQuery}
-          />
+          />}
         </div>
       </main>
 

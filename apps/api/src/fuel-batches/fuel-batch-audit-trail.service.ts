@@ -1,3 +1,4 @@
+import { handoverActors } from '../activity-records/record-trail';
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import {
   mayReadFuelBatchTrail,
@@ -76,7 +77,7 @@ export class FuelBatchAuditTrailService {
           })
         : 0;
 
-    const userIds = [...new Set(rows.map((r) => r.userId).filter((u): u is string => !!u))];
+    const userIds = [...new Set(rows.flatMap((r) => [r.userId, ...handoverActors(r.diff)]).filter((u): u is string => !!u))];
     const evidenceIds = new Set<string>();
     for (const r of rows) {
       const diff = r.diff as { evidenceId?: unknown } | null;

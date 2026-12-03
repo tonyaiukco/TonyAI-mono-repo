@@ -189,5 +189,30 @@
     "keep": "Keep it",
     "heldMasterkeyChanges": "This person already holds the role {role} in this company. Only a Masterkey changes it.",
     "exists": "This person is already {role} in this company."
+  },
+  "handover": {
+    "allEntries": "All entered records",
+    "origin": "Entered by central reporter",
+    "existingCompanyRecords": "Existing company records in open periods: {count}",
+    "impact": "Handover impact",
+    "company_user": "Company entry",
+    "central_reporter": "Central entry",
+    "counts": "{records} records · {packages} packages",
+    "record": "Record",
+    "package": "Package",
+    "defer": "Assign later",
+    "noRecipients": "No eligible operator",
+    "loading": "Loading…",
+    "previewFailed": "Preview unavailable. You can continue and assign the work later.",
+    "retry": "Retry",
+    "choose": "Choose operator",
+    "more": "Load more",
+    "assign": "Assign",
+    "refresh": "Refresh",
+    "mine": "Assigned to me",
+    "pending": "Awaiting assignment",
+    "open": "Open",
+    "empty": "No work to assign.",
+    "deferred": "Some work is awaiting assignment."
   }
 }

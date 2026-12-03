@@ -90,7 +90,8 @@
       "masterkey": "A Masterkey decides this record. You can read it, but not take it into review, return or approve it."
     },
     "reportedBy": "Reported by company",
-    "centralReporter": "A central reporter entered this record"
+    "centralReporter": "A central reporter entered this record",
+    "submittedBy": "Submitted by"
   },
   "toast": {
     "reviewed": "Taken into review",

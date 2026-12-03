@@ -90,7 +90,8 @@
       "masterkey": "Bu kayda bir Masterkey karar verir. Kaydı okuyabilirsiniz, ancak incelemeye alamaz, iade edemez veya onaylayamazsınız."
     },
     "reportedBy": "Raporlayan şirket",
-    "centralReporter": "Bu kaydı merkezi raportör girdi"
+    "centralReporter": "Bu kaydı merkezi raportör girdi",
+    "submittedBy": "Gönderen"
   },
   "toast": {
     "reviewed": "İncelemeye alındı",

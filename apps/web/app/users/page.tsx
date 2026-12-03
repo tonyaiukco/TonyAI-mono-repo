@@ -87,6 +87,8 @@ import {
   reloadAfterAccessSave,
 } from "@/lib/users-view";
 import { cn } from "@/lib/utils";
+import { HandoverImpact, WorkHandovers } from "@/components/users/work-handovers";
+import type { ImmediateHandoverAssignment } from "@/lib/types";
 import { CentralReporterDialog } from "@/components/users/central-reporter-dialog";
 import { InviteDialog, WarningLine, useUsersErrorToast } from "@/components/users/invite-dialog";
 import { useSignOut } from "@/lib/use-sign-out";
@@ -130,6 +132,7 @@ export default function UsersPage() {
   const [grantTarget, setGrantTarget] = useState<UserSummaryDTO | null>(null);
   const remembered = useReportingContextStore((s) => s.remembered);
   const grantYear = rememberedContextFor(remembered, user?.id)?.year ?? DEFAULT_REPORTING_YEAR;
+  const [choices, setChoices] = useState<ImmediateHandoverAssignment[]>([]);
   const [disableTarget, setDisableTarget] = useState<UserSummaryDTO | null>(null);
 
   const formatDate = useMemo(
@@ -468,7 +471,7 @@ export default function UsersPage() {
                                             {t("actions.enable")}
                                           </DropdownMenuItem>
                                         ) : (
-                                          <DropdownMenuItem className="text-destructive" onSelect={() => setDisableTarget(member)}>
+                                          <DropdownMenuItem className="text-destructive" onSelect={() => { setChoices([]); setDisableTarget(member); }}>
                                             {t("actions.disable")}
                                           </DropdownMenuItem>
                                         )}
@@ -488,6 +491,7 @@ export default function UsersPage() {
             </Card>
           )}
 
+          {mayAssignReporter && <WorkHandovers names={subsidiaryNames} refreshKey={JSON.stringify([user?.id, grantOpen, disableTarget?.id, busyId])} />}
           {nextCursor && !forbidden && (
             <div className="flex justify-center">
               <Button variant="outline" onClick={loadMore} disabled={loadingMore}>
@@ -572,6 +576,7 @@ export default function UsersPage() {
               <AlertDialogDescription data-testid="disable-grant-withdrawn">{t("disableDialog.grantWithdrawn")}</AlertDialogDescription>
             )}
           </AlertDialogHeader>
+          {disableTarget && disableWithdrawsGrant(disableTarget) && <HandoverImpact id={disableTarget.id} request={{ action: "disable" }} names={subsidiaryNames} onChange={setChoices} />}
           <AlertDialogFooter>
             <AlertDialogCancel>{t("disableDialog.cancel")}</AlertDialogCancel>
             <AlertDialogAction
@@ -579,7 +584,7 @@ export default function UsersPage() {
               onClick={() => {
                 const target = disableTarget;
                 setDisableTarget(null);
-                if (target) void act(target, () => api.disableUser(target.id), (u) => afterEnabledChange(u, "disabledToast"));
+                if (target) void act(target, () => api.disableUser(target.id, choices.length ? { assignments: choices } : undefined), (u) => { afterEnabledChange(u, "disabledToast"); if (u.handover?.assignments.some(a => a.outcome === "awaiting_assignment")) toast.info(t("handover.deferred")); });
               }}
             >
               {t("disableDialog.confirm")}
