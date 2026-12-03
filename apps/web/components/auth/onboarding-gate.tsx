@@ -4,8 +4,8 @@ import { useTranslations } from "use-intl";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { isWizardPath, onboardingRedirect, retriesOnAuthEvent } from "@/lib/onboarding-view";
-import { automaticMembership, companySelectionRedirect } from "@/lib/select-company-view";
+import { isWizardPath, retriesOnAuthEvent } from "@/lib/onboarding-view";
+import { automaticMembership, setupOrCompanyRedirect } from "@/lib/select-company-view";
 import { membershipKeyFor, useAuthStore, useReportingContextStore } from "@/lib/store";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import { useSignOut } from "@/lib/use-sign-out";
@@ -116,10 +116,7 @@ export function OnboardingGate({ path, children }: { path: string; children: Rea
   // The wizard first; then the company picker (phase3 design D4): several
   // memberships and none selected open the picker from any address, and one
   // membership is selected without asking.
-  const wizardTarget = user && onboardingRedirect(user, path, finishedInThisTab);
-  const target = wizardTarget === "/subsidiaries" && companySelectionRedirect(user, wizardTarget)
-    ? "/select-company?after=onboarding"
-    : wizardTarget ?? companySelectionRedirect(user, path);
+  const target = setupOrCompanyRedirect(user, path, finishedInThisTab);
   useEffect(() => {
     if (target) router.replace(target);
   }, [target, router]);
