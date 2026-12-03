@@ -263,6 +263,7 @@ export class SubsidiariesService {
     if (dto.trackingGranularity === 'location') {
       this.assertHasLocations(dto.locations?.length ?? 0);
     }
+    requireCompanyField('legalName', dto.legalName);
     const placement = await this.resolvePlacement(tx, user, dto);
     if (placement.nodeType !== 'sector_group') {
       requireCompanyField('tradingName', dto.tradingName);

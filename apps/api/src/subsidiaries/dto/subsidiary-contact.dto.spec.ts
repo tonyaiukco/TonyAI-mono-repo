@@ -372,8 +372,11 @@ describe('the group tree fields (inc26-group-tree)', () => {
     expect(createErrors({ nodeType: 'sector_group', tradingName: undefined, sector: undefined })).toHaveLength(0);
     expect(updateErrors({})).toHaveLength(0);
     for (const field of ['sector', 'tradingName']) {
-      for (const value of [null, '', '  ']) expect(updateErrors({ [field]: value })).not.toHaveLength(0);
+      expect(updateErrors({ nodeType: 'holding', [field]: null })).not.toHaveLength(0);
+      for (const value of ['', '  ', 42]) expect(updateErrors({ [field]: value })).not.toHaveLength(0);
+      expect(updateErrors({ [field]: null })).toHaveLength(0); // Checked against the stored type by the service.
     }
+    expect(createErrors({ legalName: '  ' })).not.toHaveLength(0);
     expect(updateErrors({ legalName: null })).not.toHaveLength(0);
   });
 

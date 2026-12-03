@@ -40,6 +40,7 @@ export class CreateSubsidiaryDto {
   // PDF, an Excel sheet and a CSV cell verbatim. #81 decided what such a cell
   // may start with; this decides how long it may be.
   @IsString()
+  @Matches(/\S/)
   @MinLength(2)
   @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
   legalName!: string;

@@ -201,10 +201,10 @@ export default function SubsidiaryDetailPage() {
     try {
       await api.updateSubsidiary(id, {
         legalName: form.legalName.trim(),
-        tradingName: form.tradingName.trim() || undefined,
+        tradingName: orNull(form.tradingName),
         location: orNull(form.location),
         geographyCode: form.geographyCode,
-        sector: form.sector.trim() || undefined,
+        sector: orNull(form.sector),
         businessArea: orNull(form.businessArea),
         designatedPerson: orNull(form.designatedPerson),
         contactEmail: orNull(form.contactEmail),

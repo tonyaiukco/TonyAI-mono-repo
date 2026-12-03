@@ -638,6 +638,14 @@ describe('SubsidiariesService', () => {
       expect(prisma.txClient.subsidiary.update).not.toHaveBeenCalled();
     });
 
+    it('allows a sector group to clear its optional fields without restating its type', async () => {
+      const group = makeSubsidiary({ id: 'sub-1', nodeType: 'sector_group' });
+      prisma.subsidiary.findUnique.mockResolvedValue(group);
+      prisma.txClient.subsidiary.update.mockResolvedValue(group);
+      await service.update(makeMasterkey(), group.id, { tradingName: null, sector: null } as never);
+      expect(prisma.txClient.subsidiary.update.mock.calls[0][0].data).toMatchObject({ tradingName: null, sector: null });
+    });
+
     it('completes a legacy holding and clears its optional NACE on the same row', async () => {
       const before = makeSubsidiary({ id: 'sub-1', nodeType: 'holding', parentId: null, sector: null, naceCode: '12.34' });
       const changes = { sector: 'Energy', naceCode: null };
