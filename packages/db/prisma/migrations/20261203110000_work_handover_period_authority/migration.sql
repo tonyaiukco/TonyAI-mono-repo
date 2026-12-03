@@ -49,7 +49,9 @@ BEGIN
   END IF;
   IF TG_OP = 'UPDATE'
      AND NEW."subsidiary_id" IS NOT DISTINCT FROM OLD."subsidiary_id"
-     AND NEW.location_id IS NOT DISTINCT FROM OLD.location_id
+     -- TA001 freezes the site of every committed record. Let that guard
+     -- return its established refusal before TA026 reads transfer coverage.
+     AND (NEW.location_id IS NOT DISTINCT FROM OLD.location_id OR OLD.status NOT IN ('draft', 'rejected'))
      AND NEW."category" IS NOT DISTINCT FROM OLD."category"
      AND NEW."reporting_year" IS NOT DISTINCT FROM OLD."reporting_year"
      AND NEW."reporting_period" IS NOT DISTINCT FROM OLD."reporting_period"
