@@ -360,13 +360,21 @@ describe('the group tree fields (inc26-group-tree)', () => {
     }
   });
 
-  it('requires a short name of every node but a sector group, and a sector of a company and a child company', () => {
-    expect(createErrors({ tradingName: undefined })).not.toHaveLength(0);
-    expect(createErrors({ tradingName: '' })).not.toHaveLength(0);
-    expect(createErrors({ sector: undefined })).not.toHaveLength(0);
-    expect(createErrors({ nodeType: 'child_company', sector: undefined })).not.toHaveLength(0);
-    expect(createErrors({ nodeType: 'holding', sector: undefined })).toHaveLength(0);
+  it.each(['holding', 'sub_holding', 'company', 'child_company', undefined])('requires nonblank company fields on create (%s)', (nodeType) => {
+    for (const field of ['tradingName', 'sector']) {
+      for (const value of [undefined, null, '', '  ']) {
+        expect(createErrors({ nodeType, [field]: value })).not.toHaveLength(0);
+      }
+    }
+  });
+
+  it('permits omitted fields of a sector group and rejects invalid partial updates', () => {
     expect(createErrors({ nodeType: 'sector_group', tradingName: undefined, sector: undefined })).toHaveLength(0);
+    expect(updateErrors({})).toHaveLength(0);
+    for (const field of ['sector', 'tradingName']) {
+      for (const value of [null, '', '  ']) expect(updateErrors({ [field]: value })).not.toHaveLength(0);
+    }
+    expect(updateErrors({ legalName: null })).not.toHaveLength(0);
   });
 
   it("requires a geography of every node but a sector group, which takes its parent's (owner review of WP7, P2)", () => {

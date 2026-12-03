@@ -246,7 +246,7 @@ describe('SubsidiariesService', () => {
   });
 
   describe('create — RBAC + audit', () => {
-    const dto = { legalName: 'New Co', geographyCode: 'UK' as const };
+    const dto = { legalName: 'New Co', tradingName: 'New', sector: 'Energy', geographyCode: 'UK' as const };
 
     it('throws Forbidden for a non-masterkey and writes no data', async () => {
       const user = makeStandardUser();
@@ -309,6 +309,7 @@ describe('SubsidiariesService', () => {
 
       await service.create(user, {
         legalName: 'New Co',
+        tradingName: 'New', sector: 'Energy',
         geographyCode: 'UK',
         locations: [
           { name: 'Istanbul HQ', geographyCode: 'TR', locationType: 'office' },
@@ -354,6 +355,7 @@ describe('SubsidiariesService', () => {
       await expect(
         service.create(user, {
           legalName: 'New Co',
+          tradingName: 'New', sector: 'Energy',
           geographyCode: 'UK',
           locations: [{ name: 'Istanbul HQ', geographyCode: 'TR', locationType: 'office' }],
         }),
@@ -367,7 +369,7 @@ describe('SubsidiariesService', () => {
       const user = makeMasterkey();
       prisma.txClient.subsidiary.create.mockResolvedValue(makeSubsidiary({ id: 'sub-new' }));
 
-      await service.create(user, { legalName: 'New Co', geographyCode: 'UK' });
+      await service.create(user, { legalName: 'New Co', tradingName: 'New', sector: 'Energy', geographyCode: 'UK' });
 
       expect(locations.writeLocationForTrustedParent).not.toHaveBeenCalled();
       expect(audit.record).toHaveBeenCalledTimes(1);
@@ -396,7 +398,7 @@ describe('SubsidiariesService', () => {
 
     it('refuses the legal name of another company, in its long form, naming the stored company — after the lock, nothing created', async () => {
       prisma.txClient.subsidiary.findMany.mockResolvedValue(stored);
-      const e = await service.create(makeMasterkey(), { legalName: 'AHLATCI METAL RAFİNERİ ANONİM ŞİRKETİ', geographyCode: 'TR' as const })
+      const e = await service.create(makeMasterkey(), { sector: 'Energy', legalName: 'AHLATCI METAL RAFİNERİ ANONİM ŞİRKETİ', tradingName: 'Example', geographyCode: 'TR' as const })
         .catch((err: unknown) => err);
       expect(e).toBeInstanceOf(ConflictException);
       expect((e as ConflictException).getResponse()).toMatchObject({
@@ -412,7 +414,7 @@ describe('SubsidiariesService', () => {
 
     it('refuses a short name equal to another company\'s short name in another case', async () => {
       prisma.txClient.subsidiary.findMany.mockResolvedValue(stored);
-      const e = await service.create(makeMasterkey(), { legalName: 'Başka Şirket A.Ş.', tradingName: 'METAL', geographyCode: 'TR' as const })
+      const e = await service.create(makeMasterkey(), { sector: 'Energy', legalName: 'Başka Şirket A.Ş.', tradingName: 'METAL', geographyCode: 'TR' as const })
         .catch((err: unknown) => err);
       expect((e as ConflictException).getResponse()).toMatchObject({ code: 'company_already_registered' });
       expect(prisma.txClient.subsidiary.create).not.toHaveBeenCalled();
@@ -421,7 +423,7 @@ describe('SubsidiariesService', () => {
     it('creates a company whose name only contains another\'s, and one holding a legal and a short name', async () => {
       prisma.txClient.subsidiary.findMany.mockResolvedValue(stored);
       prisma.txClient.subsidiary.create.mockResolvedValue(makeSubsidiary({ id: 'sub-new' }));
-      await service.create(makeMasterkey(), { legalName: 'Ahlatcı Metal A.Ş.', tradingName: 'Metal Kimya', geographyCode: 'TR' as const });
+      await service.create(makeMasterkey(), { sector: 'Energy', legalName: 'Ahlatcı Metal A.Ş.', tradingName: 'Metal Kimya', geographyCode: 'TR' as const });
       expect(prisma.txClient.subsidiary.create).toHaveBeenCalledTimes(1);
     });
 
@@ -429,7 +431,7 @@ describe('SubsidiariesService', () => {
       prisma.txClient.subsidiary.findMany.mockResolvedValue(stored);
       prisma.txClient.subsidiary.findFirst.mockResolvedValue({ id: 'sub-1', nodeType: 'company', control: 'controlled', geographyCode: 'TR' });
       const user = makeSuperAdmin({ accessibleSubsidiaryIds: ['sub-1'] });
-      const e = await service.create(user, { legalName: 'gizli holding AŞ', nodeType: 'child_company', parentId: 'sub-1', geographyCode: 'TR' as const })
+      const e = await service.create(user, { tradingName: 'Example', sector: 'Energy', legalName: 'gizli holding AŞ', nodeType: 'child_company', parentId: 'sub-1', geographyCode: 'TR' as const })
         .catch((err: unknown) => err);
       expect((e as ConflictException).getResponse()).toMatchObject({ code: 'company_already_registered', params: { name: 'gizli holding AŞ' } });
       expect(JSON.stringify((e as ConflictException).getResponse())).not.toContain('Gizli Holding');
@@ -578,6 +580,7 @@ describe('SubsidiariesService', () => {
       await expect(
         service.create(user, {
           legalName: 'No Sites Ltd.',
+          tradingName: 'New', sector: 'Energy',
           geographyCode: 'UK',
           trackingGranularity: 'location',
         } as never),
@@ -593,6 +596,7 @@ describe('SubsidiariesService', () => {
 
       const created = await service.create(user, {
         legalName: 'Two Sites Ltd.',
+        tradingName: 'New', sector: 'Energy',
         geographyCode: 'UK',
         trackingGranularity: 'location',
         locations: [{ name: 'Site A', geographyCode: 'UK', locationType: 'office' }],
@@ -616,6 +620,22 @@ describe('SubsidiariesService', () => {
       // taken back off the invoice rule, including one whose locations were
       // since removed. Gating that too would strand it.
       expect(prisma.location.count).not.toHaveBeenCalled();
+    });
+
+    it.each(['sector', 'tradingName'])('rejects a missing or blank %s on root creation', async (field) => {
+      for (const value of [undefined, null, '', '  ']) {
+        const input = { legalName: 'Holding', tradingName: 'Hold', sector: 'Energy', geographyCode: 'TR', [field]: value };
+        await expect(service.create(makeMasterkey(), input)).rejects.toBeInstanceOf(BadRequestException);
+      }
+      expect(prisma.txClient.subsidiary.create).not.toHaveBeenCalled();
+    });
+
+    it.each(['sector', 'tradingName', 'legalName'])('rejects invalid %s edits before writing', async (field) => {
+      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1', nodeType: 'holding' }));
+      for (const value of [null, '', '  ']) {
+        await expect(service.update(makeMasterkey(), 'sub-1', { [field]: value })).rejects.toBeInstanceOf(BadRequestException);
+      }
+      expect(prisma.txClient.subsidiary.update).not.toHaveBeenCalled();
     });
 
     it('completes a legacy holding and clears its optional NACE on the same row', async () => {
@@ -708,6 +728,7 @@ describe('SubsidiariesService', () => {
 
       const dto = await service.create(user, {
         legalName: 'New Co',
+        tradingName: 'New', sector: 'Energy',
         geographyCode: 'UK',
         contactEmail: 'aylin.demir@example.com',
         contactPhone: '+90 555 000 0001',
@@ -733,7 +754,7 @@ describe('SubsidiariesService', () => {
       const user = makeMasterkey();
       prisma.txClient.subsidiary.create.mockResolvedValue(makeSubsidiary({ id: 'sub-new' }));
 
-      const dto = await service.create(user, { legalName: 'New Co', geographyCode: 'UK' });
+      const dto = await service.create(user, { legalName: 'New Co', tradingName: 'New', sector: 'Energy', geographyCode: 'UK' });
 
       expect(prisma.txClient.subsidiary.create.mock.calls[0][0].data).toMatchObject({
         contactEmail: null,

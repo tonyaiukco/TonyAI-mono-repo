@@ -118,7 +118,7 @@ describe('SubsidiariesService — the group tree', () => {
           tree(prisma, [ROOT, { id: 'sub-p', nodeType: parentType }]);
           echoCreate(prisma);
           const call = service.create(masterkey(), {
-            legalName: 'Node', geographyCode: 'TR', parentId: 'sub-p', nodeType: childType,
+            legalName: 'Node', tradingName: 'Node', sector: 'Energy', geographyCode: 'TR', parentId: 'sub-p', nodeType: childType,
           });
           if (admitted) {
             const dto = await call;
@@ -135,7 +135,7 @@ describe('SubsidiariesService — the group tree', () => {
     it('refuses a child under an associate', async () => {
       tree(prisma, [ROOT, { id: 'sub-p', nodeType: 'company', control: 'associate' }]);
       await expect(
-        service.create(masterkey(), { legalName: 'B', geographyCode: 'TR', parentId: 'sub-p', nodeType: 'child_company' }),
+        service.create(masterkey(), { legalName: 'B', tradingName: 'B', sector: 'Energy', geographyCode: 'TR', parentId: 'sub-p', nodeType: 'child_company' }),
       ).rejects.toMatchObject({ response: { code: 'node_placement_invalid' } });
       expect(prisma.txClient.subsidiary.create).not.toHaveBeenCalled();
     });
@@ -145,7 +145,7 @@ describe('SubsidiariesService — the group tree', () => {
     it('stores a company with no parent named under the root', async () => {
       tree(prisma, [ROOT]);
       echoCreate(prisma);
-      const dto = await service.create(masterkey(), { legalName: 'Plain', geographyCode: 'TR' });
+      const dto = await service.create(masterkey(), { legalName: 'Plain', tradingName: 'Plain', sector: 'Energy', geographyCode: 'TR' });
       expect(prisma.txClient.subsidiary.create.mock.calls[0][0].data).toMatchObject({
         parentId: 'sub-root', nodeType: 'company', control: 'controlled', createdByRole: 'masterkey',
         naceCode: null, reportingStatus: 'active',
@@ -156,14 +156,14 @@ describe('SubsidiariesService — the group tree', () => {
     it("stores an organisation's first company as its root, a holding", async () => {
       tree(prisma, []);
       echoCreate(prisma);
-      await service.create(masterkey(), { legalName: 'First', geographyCode: 'TR' });
+      await service.create(masterkey(), { legalName: 'First', tradingName: 'First', sector: 'Energy', geographyCode: 'TR' });
       expect(prisma.txClient.subsidiary.create.mock.calls[0][0].data).toMatchObject({ parentId: null, nodeType: 'holding' });
     });
 
     it('refuses a second holding, and creates nothing', async () => {
       tree(prisma, [ROOT]);
       await expect(
-        service.create(masterkey(), { legalName: 'Second', geographyCode: 'TR', nodeType: 'holding' }),
+        service.create(masterkey(), { legalName: 'Second', tradingName: 'Second', sector: 'Energy', geographyCode: 'TR', nodeType: 'holding' }),
       ).rejects.toMatchObject({ response: { code: 'node_placement_invalid' } });
       expect(prisma.txClient.subsidiary.create).not.toHaveBeenCalled();
     });
@@ -171,17 +171,17 @@ describe('SubsidiariesService — the group tree', () => {
     it('refuses a child company with no parent named (it would sit under the holding)', async () => {
       tree(prisma, [ROOT]);
       await expect(
-        service.create(masterkey(), { legalName: 'B', geographyCode: 'TR', nodeType: 'child_company' }),
+        service.create(masterkey(), { legalName: 'B', tradingName: 'B', sector: 'Energy', geographyCode: 'TR', nodeType: 'child_company' }),
       ).rejects.toMatchObject({ response: { code: 'node_placement_invalid' } });
     });
 
     it('answers a parent of another organisation exactly as an unknown company', async () => {
       tree(prisma, [ROOT, { id: 'sub-p', nodeType: 'company', organisationId: 'org-2' }]);
       const foreign = await service
-        .create(masterkey(), { legalName: 'B', geographyCode: 'TR', parentId: 'sub-p', nodeType: 'child_company' })
+        .create(masterkey(), { legalName: 'B', tradingName: 'B', sector: 'Energy', geographyCode: 'TR', parentId: 'sub-p', nodeType: 'child_company' })
         .catch((e: NotFoundException) => e.getResponse());
       const unknown = await service
-        .create(masterkey(), { legalName: 'B', geographyCode: 'TR', parentId: 'sub-zz', nodeType: 'child_company' })
+        .create(masterkey(), { legalName: 'B', tradingName: 'B', sector: 'Energy', geographyCode: 'TR', parentId: 'sub-zz', nodeType: 'child_company' })
         .catch((e: NotFoundException) => e.getResponse());
       expect(foreign).toMatchObject({ code: 'subsidiary_not_found' });
       expect(foreign).toEqual(unknown);
@@ -193,7 +193,7 @@ describe('SubsidiariesService — the group tree', () => {
       prisma.txClient.subsidiary.create.mockRejectedValue(
         triggerError('TA018', 'node_placement_invalid: organisation x already has its holding'),
       );
-      await expect(service.create(masterkey(), { legalName: 'A', geographyCode: 'TR' })).rejects.toMatchObject({
+      await expect(service.create(masterkey(), { legalName: 'A', tradingName: 'A', sector: 'Energy', geographyCode: 'TR' })).rejects.toMatchObject({
         response: { code: 'node_placement_invalid' },
       });
     });
@@ -203,7 +203,7 @@ describe('SubsidiariesService — the group tree', () => {
     it('creates every company controlled and active, with no share percent written (Phase 3, item 08)', async () => {
       tree(prisma, [ROOT]);
       echoCreate(prisma);
-      await service.create(masterkey(), { legalName: 'Dünya Katılım', geographyCode: 'TR' });
+      await service.create(masterkey(), { legalName: 'Dünya Katılım', tradingName: 'Dünya Katılım', sector: 'Energy', geographyCode: 'TR' });
       const data = prisma.txClient.subsidiary.create.mock.calls[0][0].data;
       expect(data).toMatchObject({ control: 'controlled', reportingStatus: 'active' });
       expect(data).not.toHaveProperty('sharePercent');
@@ -212,7 +212,7 @@ describe('SubsidiariesService — the group tree', () => {
     it('creates a company with no NACE code and no share percent', async () => {
       tree(prisma, [ROOT]);
       echoCreate(prisma);
-      const dto = await service.create(masterkey(), { legalName: 'Bare', geographyCode: 'TR' });
+      const dto = await service.create(masterkey(), { legalName: 'Bare', tradingName: 'Bare', sector: 'Energy', geographyCode: 'TR' });
       expect(dto).toMatchObject({ naceCode: null, sharePercent: null });
     });
   });
@@ -230,13 +230,13 @@ describe('SubsidiariesService — the group tree', () => {
     it('creates a company in a priced geography', async () => {
       tree(prisma, [ROOT]);
       echoCreate(prisma);
-      await service.create(masterkey(), { legalName: 'TR Co', geographyCode: 'TR' });
+      await service.create(masterkey(), { legalName: 'TR Co', tradingName: 'TR Co', sector: 'Energy', geographyCode: 'TR' });
       expect(calculations.coverage).toHaveBeenCalledTimes(1);
     });
 
     it('refuses a geography with no factor set with 422 naming it, and creates nothing', async () => {
       tree(prisma, [ROOT]);
-      await expect(service.create(masterkey(), { legalName: 'EU Co', geographyCode: 'EU' })).rejects.toMatchObject({
+      await expect(service.create(masterkey(), { legalName: 'EU Co', tradingName: 'EU Co', sector: 'Energy', geographyCode: 'EU' })).rejects.toMatchObject({
         status: 422,
         response: { code: 'geography_without_factors', params: { geography: 'EU' } },
       });
@@ -265,7 +265,7 @@ describe('SubsidiariesService — the group tree', () => {
       tree(prisma, [ROOT, { id: 'sub-1', nodeType: 'company' }]);
       echoCreate(prisma);
       const dto = await service.create(superAdmin(), {
-        legalName: 'B', geographyCode: 'TR', parentId: 'sub-1', nodeType: 'child_company',
+        legalName: 'B', tradingName: 'B', sector: 'Energy', geographyCode: 'TR', parentId: 'sub-1', nodeType: 'child_company',
       });
       expect(accessAdmin.lockChildCompanyCreator).toHaveBeenCalledWith(prisma.txClient, expect.objectContaining({ role: 'super_admin' }), 'sub-1');
       expect(prisma.txClient.subsidiary.create.mock.calls[0][0].data).toMatchObject({
@@ -283,7 +283,7 @@ describe('SubsidiariesService — the group tree', () => {
     it('answers a parent outside its scope as an unknown company, and creates nothing', async () => {
       tree(prisma, [ROOT, { id: 'sub-1', nodeType: 'company' }, { id: 'sub-3', nodeType: 'company' }]);
       await expect(
-        service.create(superAdmin(), { legalName: 'B', geographyCode: 'TR', parentId: 'sub-3', nodeType: 'child_company' }),
+        service.create(superAdmin(), { legalName: 'B', tradingName: 'B', sector: 'Energy', geographyCode: 'TR', parentId: 'sub-3', nodeType: 'child_company' }),
       ).rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
       expect(prisma.txClient.subsidiary.create).not.toHaveBeenCalled();
       expect(accessAdmin.grantChildCompanyCreator).not.toHaveBeenCalled();
@@ -291,7 +291,7 @@ describe('SubsidiariesService — the group tree', () => {
 
     it.each(['company', 'sub_holding', 'sector_group', 'holding'] as const)('refuses a %s as forbidden, before reading anything', async (nodeType) => {
       await expect(
-        service.create(superAdmin(), { legalName: 'X', geographyCode: 'TR', parentId: 'sub-1', nodeType }),
+        service.create(superAdmin(), { legalName: 'X', tradingName: 'X', sector: 'Energy', geographyCode: 'TR', parentId: 'sub-1', nodeType }),
       ).rejects.toBeInstanceOf(ForbiddenException);
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
@@ -302,7 +302,7 @@ describe('SubsidiariesService — the group tree', () => {
       echoCreate(prisma);
       accessAdmin.grantChildCompanyCreator.mockRejectedValue(new Error('grant refused'));
       await expect(
-        service.create(superAdmin(), { legalName: 'B', geographyCode: 'TR', parentId: 'sub-1', nodeType: 'child_company' }),
+        service.create(superAdmin(), { legalName: 'B', tradingName: 'B', sector: 'Energy', geographyCode: 'TR', parentId: 'sub-1', nodeType: 'child_company' }),
       ).rejects.toThrow('grant refused');
       // Both writes ran on the one transaction client, so the rollback takes both.
       expect(prisma.txClient.subsidiary.create).toHaveBeenCalledTimes(1);
@@ -314,7 +314,7 @@ describe('SubsidiariesService — the group tree', () => {
       tree(prisma, [ROOT, { id: 'sub-1', nodeType: 'company' }]);
       accessAdmin.lockChildCompanyCreator.mockRejectedValue(new NotFoundException());
       await expect(
-        service.create(superAdmin(), { legalName: 'B', geographyCode: 'TR', parentId: 'sub-1', nodeType: 'child_company' }),
+        service.create(superAdmin(), { legalName: 'B', tradingName: 'B', sector: 'Energy', geographyCode: 'TR', parentId: 'sub-1', nodeType: 'child_company' }),
       ).rejects.toBeInstanceOf(NotFoundException);
       expect(prisma.txClient.subsidiary.create).not.toHaveBeenCalled();
     });
@@ -322,7 +322,7 @@ describe('SubsidiariesService — the group tree', () => {
     it('does not let a masterkey path grant anyone', async () => {
       tree(prisma, [ROOT, { id: 'sub-1', nodeType: 'company' }]);
       echoCreate(prisma);
-      await service.create(masterkey(), { legalName: 'B', geographyCode: 'TR', parentId: 'sub-1', nodeType: 'child_company' });
+      await service.create(masterkey(), { legalName: 'B', tradingName: 'B', sector: 'Energy', geographyCode: 'TR', parentId: 'sub-1', nodeType: 'child_company' });
       expect(accessAdmin.lockChildCompanyCreator).not.toHaveBeenCalled();
       expect(accessAdmin.grantChildCompanyCreator).not.toHaveBeenCalled();
     });

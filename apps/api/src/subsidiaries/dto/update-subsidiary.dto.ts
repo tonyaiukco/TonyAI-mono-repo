@@ -32,14 +32,15 @@ export class UpdateSubsidiaryDto {
   // of field, every one unbounded `text` in Postgres, every one reaching a
   // PDF, an Excel sheet and a CSV cell verbatim. #81 decided what such a cell
   // may start with; this decides how long it may be.
-  @IsOptional()
+  @ValidateIf((_dto, value) => value !== undefined)
   @IsString()
   @MinLength(2)
   @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
   legalName?: string;
 
-  @IsOptional()
+  @ValidateIf((_dto, value) => value !== undefined)
   @IsString()
+  @Matches(/\S/)
   @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
   tradingName?: string;
 
@@ -58,8 +59,9 @@ export class UpdateSubsidiaryDto {
   @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
   businessArea?: string;
 
-  @IsOptional()
+  @ValidateIf((_dto, value) => value !== undefined)
   @IsString()
+  @Matches(/\S/)
   @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
   sector?: string;
 

@@ -44,6 +44,10 @@ import { EDITABLE_STATUSES } from '../activity-records/activity-records.service'
 import { CreateSubsidiaryDto } from './dto/create-subsidiary.dto';
 import { UpdateSubsidiaryDto } from './dto/update-subsidiary.dto';
 
+function requireCompanyField(field: string, value: unknown): void {
+  if (typeof value !== 'string' || !value.trim()) throw new BadRequestException(`${field} must be a nonblank string`);
+}
+
 /**
  * The counts, on their own. Named as its own type rather than derived from the
  * summary DTO so that adding an INFORMATIONAL field to the DTO later cannot
@@ -260,6 +264,10 @@ export class SubsidiariesService {
       this.assertHasLocations(dto.locations?.length ?? 0);
     }
     const placement = await this.resolvePlacement(tx, user, dto);
+    if (placement.nodeType !== 'sector_group') {
+      requireCompanyField('tradingName', dto.tradingName);
+      requireCompanyField('sector', dto.sector);
+    }
     // Every company created from now on is controlled (Phase 3, item 08): the
     // DTO accepts `controlled` alone.
     const control: ControlKind = 'controlled';
@@ -419,6 +427,11 @@ export class SubsidiariesService {
     // A node's type is fixed at creation; the same type sent back is no change.
     if (dto.nodeType !== undefined && dto.nodeType !== existing.nodeType) throw nodeTypeFixed();
 
+    if (dto.legalName !== undefined) requireCompanyField('legalName', dto.legalName);
+    if (existing.nodeType !== 'sector_group') {
+      if (dto.tradingName !== undefined) requireCompanyField('tradingName', dto.tradingName);
+      if (dto.sector !== undefined) requireCompanyField('sector', dto.sector);
+    }
     const data: Prisma.SubsidiaryUncheckedUpdateInput = {};
     if (dto.legalName !== undefined) data.legalName = dto.legalName;
     if (dto.tradingName !== undefined) data.tradingName = dto.tradingName;
