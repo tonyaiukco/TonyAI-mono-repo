@@ -160,6 +160,14 @@ POST /api/v1/users/invitations
 
 **Central reporter grant (`inc26-central-reporter-onboarding`; phase3 design D7, D8).** The read shape of an access row is `UserAccessRowDTO`, `{ subsidiaryId, categories, kind, role }`: `kind` is `assigned` (a company role) or `central_reporter` (a company of a central reporter grant, whose `role` is the role the grant names). A person may hold a company role and a grant row for the same company. The invitation and `PUT /users/:id/access` write company roles only; a grant row is never counted, removed, widened or re-labelled by them. A `super_admin` reader sees of a person only the rows inside its own companies.
 
+The grant replacement and disable requests accept optional `assignments`.
+Each choice names a target (record or package ID) and a recipient ID. Omitting
+choices defers assignment, including for a disable request with no body.
+The user response may include `handover` with scope outcomes and the results
+of immediate choices. A recipient becoming ineligible leaves that target
+awaiting assignment. Record and package responses may include `submittedBy`.
+An absent or null value indicates unknown attribution in historical data.
+
 ```json
 PUT /api/v1/users/{id}/central-reporter-grant
 { "role": "standard_user", "subsidiaryIds": ["22222222-2222-2222-2222-222222220004"], "categories": ["Mobile Combustion"] }

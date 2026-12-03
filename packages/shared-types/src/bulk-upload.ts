@@ -45,6 +45,7 @@ export const BULK_SKIP_REASONS = [
   'out_of_scope',
   'not_valid_for_category',
   'outside_access',
+  'single_entry_period_conflict',
   'not_fuel',
   'skipped_by_user',
 ] as const;

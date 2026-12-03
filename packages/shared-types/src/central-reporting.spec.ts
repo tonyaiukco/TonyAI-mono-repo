@@ -50,3 +50,18 @@ describe('centralReporterGrantOf', () => {
 
 
 
+
+describe('handover compatibility', () => {
+  it('accepts a legacy grant replacement and disable request', () => {
+    expectTypeOf<{ role: 'standard_user'; subsidiaryIds: string[]; categories: [] }>()
+      .toExtend<import('./index').CentralReporterGrantInput>();
+    expectTypeOf<Record<never, never>>().toExtend<import('./index').HandoverOptions>();
+  });
+
+  it('accepts historical responses with unknown or absent submission attribution', () => {
+    type Attribution = Pick<import('./index').ActivityRecordDTO, 'submittedBy'>;
+    type BatchAttribution = Pick<import('./index').FuelBatchDTO, 'submittedBy'>;
+    expectTypeOf<Attribution>().toEqualTypeOf<BatchAttribution>();
+    expectTypeOf<Attribution>().toEqualTypeOf<{ submittedBy?: string | null }>();
+  });
+});

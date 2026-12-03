@@ -121,6 +121,13 @@ import type {
   UpdateUserRoleRequest,
   UserSummaryDTO,
   CentralReporterGrantInput,
+  AssignedHandoverListParams,
+  HandoverImpactRequest,
+  HandoverImpactDTO,
+  HandoverOptions,
+  HandoverItemDTO,
+  HandoverRecipientDTO,
+  AssignHandoverRequest,
 } from "@tonyai/shared-types";
 import {
   BULK_OPEN_UPLOADS_FIRST_PAGE, DEFAULT_PAGE_LIMIT, MEMBERSHIP_HEADER, TARGET_PROGRESS_MAX_IDS, isApiErrorCode, isCursorPage,
@@ -584,7 +591,18 @@ export const api = {
   /** A standard user's central reporter grant, the whole of it — a masterkey's (inc26-central-reporter-onboarding). */
   setCentralReporterGrant: (id: string, body: CentralReporterGrantInput) =>
     apiFetch<UserSummaryDTO>(`/users/${id}/central-reporter-grant`, { method: "PUT", body: JSON.stringify(body) }),
-  disableUser: (id: string) => apiFetch<UserSummaryDTO>(`/users/${id}/disable`, { method: "POST" }),
+  disableUser: (id: string, options?: HandoverOptions) =>
+    apiFetch<UserSummaryDTO>(`/users/${id}/disable`, { method: "POST", body: JSON.stringify(options) }),
+  handoverImpact: (id: string, body: HandoverImpactRequest) =>
+    apiFetch<HandoverImpactDTO>(`/users/${id}/handover-impact`, { method: "POST", body: JSON.stringify(body) }),
+  pendingHandovers: (params: CursorPageParams = {}) =>
+    apiCursorPage<HandoverItemDTO>("/work-handovers/pending", params),
+  assignedHandovers: (params: AssignedHandoverListParams = {}) =>
+    apiCursorPage<HandoverItemDTO>("/work-handovers/assigned", params, [...PAGE_KEYS, "subsidiaryId"]),
+  handoverRecipients: (id: string, params: CursorPageParams = {}) =>
+    apiCursorPage<HandoverRecipientDTO>(`/work-handovers/${id}/recipients`, params),
+  assignHandover: (id: string, body: AssignHandoverRequest) =>
+    apiFetch<HandoverItemDTO>(`/work-handovers/${id}/assignment`, { method: "PUT", body: JSON.stringify(body) }),
   enableUser: (id: string) => apiFetch<UserSummaryDTO>(`/users/${id}/enable`, { method: "POST" }),
   /**
    * `POST /me/password-set`: Auth accepted a new password from an email link
