@@ -76,7 +76,7 @@ for (const language of ['en', 'tr'] as const) test(`a March site can submit whil
     const editor = await operatorContext.newPage();
     await login(editor, DUAL_EMAIL, { membership: SUB.logistics });
     await editor.goto('/data-entry');
-      await editor.getByRole('button', { name: copy.mine, exact: true }).click();
+    await editor.getByRole('button', { name: copy.mine, exact: true }).click();
     await editor.getByTestId('handover-' + item.id).getByRole('button', { name: copy.open, exact: true }).click();
     await expect(editor.getByTestId('edit-mode-band')).toBeVisible();
   } finally { await operatorContext.close(); }
@@ -112,7 +112,7 @@ for (const language of ['en','tr'] as const) test(`pending work handles paging, 
     assigneeId: null, status: 'draft', target: { kind: 'record', id }, label: id === first ? 'Ankara' : 'Izmir' });
   let fail = true;
   await page.route('**/work-handovers/pending*', async route => {
-    if (fail) { fail = false; await route.fulfill({ status: 503, json: { code: 'internal_error' } }); return; }
+    if (fail) { await route.fulfill({ status: 503, json: { code: 'internal_error' } }); return; }
     const next = new URL(route.request().url()).searchParams.has('cursor');
     await route.fulfill({ json: { limit: DEFAULT_PAGE_LIMIT, items: [item(next ? second : first)], nextCursor: next ? null : 'next' } });
   });
@@ -126,6 +126,7 @@ for (const language of ['en','tr'] as const) test(`pending work handles paging, 
   await page.goto('/users');
   const panel = page.getByRole('region', { name: copy.pending });
   await expect(panel.getByRole('alert')).toBeVisible();
+  fail = false;
   await panel.getByRole('button', { name: copy.refresh }).click();
   const a = page.getByTestId('handover-' + first);
   await a.getByRole('button', { name: copy.choose }).click();
