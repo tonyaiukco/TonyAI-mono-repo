@@ -935,8 +935,8 @@ export class AccessAdminService {
       );
       // phase3-follow-ups-group-a (D8, item 11a): the person's central reporter
       // grant goes with the disabling, so each category it named opens again
-      // for the company's own users; enabling gives nothing back. A removal
-      // needs no category lock (only an addition closes a category). Records
+      // for the company's own users; enabling gives nothing back. Removals and
+      // additions lock the affected categories against concurrent writers. Records
       // the reporter entered keep their entry party.
       const grantRows = await tx.userSubsidiaryAccess.findMany({
         where: { userId: profileId, organisationId, kind: 'central_reporter' },

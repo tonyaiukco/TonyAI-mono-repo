@@ -348,11 +348,11 @@ export interface FuelBatchDTO {
   usage: FuelUsage | null;
   category: Extract<Category, 'Mobile Combustion' | 'Fuel'>;
   status: FuelBatchStatus;
-  /** The holder who formed it: its records' author (C8). */
   /** Actual sender when recorded. Historical responses may omit this field. */
   submittedBy?: string | null;
   submittedByName?: string | null;
   canCompleteHandover?: boolean;
+  /** The holder who formed it: its records' author (C8). */
   createdBy: string;
   createdByName: string | null;
   /** The uploaders of the imports its rows came from (C8), read apart from the author. */

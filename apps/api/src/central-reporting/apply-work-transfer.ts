@@ -1,3 +1,4 @@
+import { can } from '@tonyai/shared-types';
 import { Prisma } from '@tonyai/db';
 import type { Category, HandoverOptions, HandoverResultDTO, RecordParty } from '@tonyai/shared-types';
 import type { AuditService } from '../audit/audit.service';
@@ -114,7 +115,7 @@ export async function applyWorkTransfer(
         if (!row.editable) continue;
         const description = describeItem(item);
         const choice = options.assignments?.find(a => a.target.kind === description.target.kind && a.target.id === row.id);
-        if (choice && actor.role === 'masterkey' && await lockEditableTarget(tx, item)) {
+        if (choice && can(actor.role, 'handover.assign') && await lockEditableTarget(tx, item)) {
           const eligible = await recipientFilter(tx, organisationId, subsidiaryId, description.categories);
           if (await tx.profile.count({ where: { AND: [eligible, { id: choice.recipientId }] } })) {
             await setOperator(tx, audit, actor, item, choice.recipientId, reason);

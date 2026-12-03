@@ -1,3 +1,4 @@
+import { can } from '@tonyai/shared-types';
 import { closedRecordIds } from '../activity-records/closed-periods';
 import { lockActivityRecordRows, lockPeriodsShared } from '../activity-records/lifecycle-lock';
 import { ForbiddenException } from '@nestjs/common';
@@ -102,7 +103,7 @@ export async function lockEditableTarget(tx: Prisma.TransactionClient, target: {
 export async function assignWork(
   tx: Prisma.TransactionClient, audit: AuditService, actor: RequestUser, id: string, recipientId: string, revision: number,
 ) {
-  if (actor.role !== 'masterkey' || !actor.organisationId) throw new ForbiddenException(errorBody('forbidden', 'Only a masterkey assigns work.'));
+  if (!can(actor.role, 'handover.assign') || !actor.organisationId) throw new ForbiddenException(errorBody('forbidden', 'Only a masterkey assigns work.'));
   const whereItem = { id, organisationId: actor.organisationId, ...editableItems };
   const target = await tx.workHandoverItem.findFirst({ where: whereItem, select: { recordId: true, packageId: true } });
   if (!target) throw new ResourceNotFoundError('record_not_found');

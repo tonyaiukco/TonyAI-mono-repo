@@ -1,3 +1,4 @@
+import { can } from '@tonyai/shared-types';
 import type { ActivityRecord, Prisma } from '@tonyai/db';
 import type { RequestUser } from '../auth/auth.types';
 import { lockAuthorAccess } from './record-entities';
@@ -6,7 +7,7 @@ type Target = Pick<ActivityRecord, 'id' | 'fuelBatchId' | 'entryParty' | 'subsid
 
 /** The assignment is effective only under the selected entry membership. */
 export function mayCompleteHandover(user: RequestUser, subsidiaryId: string, category: string, assigneeId: string | null) {
-  return assigneeId === user.id && user.role === 'standard_user' && user.accessibleSubsidiaryIds.includes(subsidiaryId) &&
+  return assigneeId === user.id && can(user.role, 'handover.complete') && user.accessibleSubsidiaryIds.includes(subsidiaryId) &&
     user.categoryGrants?.[subsidiaryId]?.some(c => c === category) === true &&
     !user.closedCategories?.[subsidiaryId]?.some(c => c === category);
 }

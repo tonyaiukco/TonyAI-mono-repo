@@ -14,6 +14,7 @@ import {
   MinLength,
   Validate,
   ValidateNested,
+  ValidateBy,
   ValidateIf,
   ValidatorConstraint,
   type ValidationArguments,
@@ -33,6 +34,10 @@ import {
   type ReplaceUserAccessRequest,
   type Category,
   type CentralReporterGrantInput,
+  type HandoverTarget,
+  type ImmediateHandoverAssignment,
+  type HandoverOptions,
+  type HandoverImpactRequest,
   type CompanyRole,
   type UpdateUserRoleRequest,
   type UserAccessGrantDTO,
@@ -139,7 +144,7 @@ class GrantNamesCategories implements ValidatorConstraintInterface {
  * the companies and the one category list. No company withdraws it; companies
  * with no category are invalid input.
  */
-export class HandoverTargetDto {
+export class HandoverTargetDto implements HandoverTarget {
   @IsIn(['record', 'package'])
   kind!: 'record' | 'package';
 
@@ -147,7 +152,7 @@ export class HandoverTargetDto {
   id!: string;
 }
 
-class ImmediateAssignmentDto {
+class ImmediateAssignmentDto implements ImmediateHandoverAssignment {
   @ValidateNested()
   @Type(() => HandoverTargetDto)
   @IsDefined()
@@ -157,7 +162,7 @@ class ImmediateAssignmentDto {
   recipientId!: string;
 }
 
-export class HandoverOptionsDto {
+export class HandoverOptionsDto implements HandoverOptions {
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(MAX_GRANTS)
@@ -166,7 +171,7 @@ export class HandoverOptionsDto {
   assignments?: ImmediateAssignmentDto[];
 }
 
-export class CentralReporterGrantDto extends HandoverOptionsDto implements CentralReporterGrantInput {
+class PreviewGrantDto implements Omit<CentralReporterGrantInput, 'assignments'> {
   @IsIn(COMPANY_ROLES)
   role!: CompanyRole;
 
@@ -183,15 +188,30 @@ export class CentralReporterGrantDto extends HandoverOptionsDto implements Centr
   categories!: Category[];
 }
 
-export class HandoverImpactDto {
+export class CentralReporterGrantDto extends PreviewGrantDto implements CentralReporterGrantInput {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_GRANTS)
+  @ValidateNested({ each: true })
+  @Type(() => ImmediateAssignmentDto)
+  assignments?: ImmediateAssignmentDto[];
+}
+
+// A single Nest DTO validates both branches of the shared discriminated union.
+type ImpactFields = Pick<HandoverImpactRequest, 'action'> & {
+  grant?: Extract<HandoverImpactRequest, { action: 'replace_grant' }>['grant'];
+};
+
+export class HandoverImpactDto implements ImpactFields {
   @IsIn(['disable', 'replace_grant'])
   action!: 'disable' | 'replace_grant';
 
-  @ValidateIf(o => o.action === 'replace_grant')
+  @ValidateIf(o => o.action === 'replace_grant' || o.grant !== undefined)
+  @ValidateBy({ name: 'grantOnlyForReplacement', validator: { validate: (_, args) => (args?.object as HandoverImpactDto).action === 'replace_grant' } })
   @IsDefined()
   @ValidateNested()
-  @Type(() => CentralReporterGrantDto)
-  grant?: CentralReporterGrantDto;
+  @Type(() => PreviewGrantDto)
+  grant?: PreviewGrantDto;
 }
 
 /** GET /api/v1/users — `CursorPage` bounds (LP4-05's contract). */

@@ -1,3 +1,4 @@
+import { can } from '@tonyai/shared-types';
 import type { HandoverOptions } from '@tonyai/shared-types';
 import { Injectable } from '@nestjs/common';
 import { InvitationStatus } from '@tonyai/db';
@@ -68,7 +69,7 @@ export class UserLifecycleService {
     const outcome = await this.access.disableMember(actor, profileId, options);
     // Also when nothing changed: a flag left by an earlier failed call retries.
     await this.authSync.apply(this.prisma, profileId);
-    return { ...await this.query.summary(actor, profileId), ...(outcome.handover && actor.role === 'masterkey' ? { handover: outcome.handover } : {}) };
+    return { ...await this.query.summary(actor, profileId), ...(outcome.handover && can(actor.role, 'handover.read') ? { handover: outcome.handover } : {}) };
   }
 
   async enable(actor: RequestUser, profileId: string): Promise<UserSummaryDTO> {

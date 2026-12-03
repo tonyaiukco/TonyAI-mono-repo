@@ -1,3 +1,4 @@
+import { can } from '@tonyai/shared-types';
 import type { Prisma } from '@tonyai/db';
 import type { Category, CentralReporterGrantInput, HandoverImpactDTO, HandoverRecipientDTO } from '@tonyai/shared-types';
 import type { RequestUser } from '../auth/auth.types';
@@ -55,7 +56,7 @@ export async function readHandoverImpact(
       subsidiaryId, category, entryParty, editableRecords: editable.filter(r => !r.package_id).length,
       editablePackages: editable.filter(r => r.package_id).length,
     });
-    if (actor.role !== 'masterkey') continue;
+    if (!can(actor.role, 'handover.read')) continue;
     for (const row of editable) {
       if (seen.has(row.id)) continue;
       seen.add(row.id);

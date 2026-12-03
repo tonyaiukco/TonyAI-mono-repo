@@ -686,6 +686,9 @@ export const ROLE_CAPABILITIES = Object.freeze({
   /** Give, change or withdraw a standard user's central reporter grant
    *  (INC-2.6 §1, §4.1, §6: only the masterkey gives it). */
   'central_reporter.grant': ['masterkey'],
+  'handover.read': ['masterkey'],
+  'handover.assign': ['masterkey'],
+  'handover.complete': ['standard_user'],
   /** Run the setup wizard of a new organisation and finish it (INC-2.6 §7.1:
    *  the masterkey's onboarding flow). */
   'onboarding.run': ['masterkey'],
@@ -3305,10 +3308,9 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   variance_reason_required: 400,
   record_create_forbidden: 403,
   record_submit_forbidden: 403,
-  /** Only a record's author submits, resubmits (D02), edits or recalls it
-   *  (BUG-R2-03) — `masterkey` included. No params. */
   handover_revision_conflict: 409,
   handover_recipient_ineligible: 409,
+  /** The action requires the creator or eligible handover operator; recall requires the actual sender. */
   record_author_forbidden: 403,
   /** Segregation of duties (D01): nobody but a masterkey approves a record
    *  they created (INC-2.6 §1.1). */

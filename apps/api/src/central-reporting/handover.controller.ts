@@ -1,9 +1,10 @@
+import { can } from '@tonyai/shared-types';
 import { HandoverImpactDto } from '../users/dto/users.dto';
 import { readHandoverImpact } from './handover-impact';
 import { closedRecordIds } from '../activity-records/closed-periods';
 import { Body, Controller, ForbiddenException, Get, HttpCode, Param, Post, Put, Query } from '@nestjs/common';
 import { IsInt, IsOptional, Matches, Min } from 'class-validator';
-import type { AssignHandoverRequest, CursorPageParams } from '@tonyai/shared-types';
+import type { AssignedHandoverListParams, AssignHandoverRequest, CursorPageParams } from '@tonyai/shared-types';
 import type { Prisma } from '@tonyai/db';
 import { AuditService } from '../audit/audit.service';
 import { lockAndReadActor } from '../auth/access-admin.service';
@@ -18,7 +19,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CanonicalIdPipe } from '../users/canonical-id.pipe';
 import { assignWork, describeItem, editableItems, itemDetails, recipients, type StoredItem } from './handover-items';
 
-class AssignedQuery extends CursorPageQueryDto {
+class AssignedQuery extends CursorPageQueryDto implements AssignedHandoverListParams {
   @IsOptional()
   @Matches(UUID_SHAPE)
   subsidiaryId?: string;
@@ -62,7 +63,7 @@ export class WorkHandoverController {
   }
 
   private async list(user: RequestUser, query: AssignedQuery, mine: boolean) {
-    if (!user.organisationId || (mine ? user.role !== 'standard_user' : user.role !== 'masterkey')) throw new ForbiddenException();
+    if (!user.organisationId || !can(user.role, mine ? 'handover.complete' : 'handover.read')) throw new ForbiddenException();
     const actor = await currentReader(this.db, user);
     const p = pagination(mine ? 'assigned' : 'pending', 'work_handover_items', query, {
       organisation: actor.organisationId, user: actor.id, membership: actor.membership, subsidiaryId: query.subsidiaryId,
@@ -102,7 +103,7 @@ export class WorkHandoverController {
 
   @Get('work-handovers/:id/recipients')
   async eligible(@CurrentUser() user: RequestUser, @Param('id', CanonicalIdPipe) id: string, @Query() query: CursorPageQueryDto) {
-    if (user.role !== 'masterkey' || !user.organisationId) throw new ForbiddenException();
+    if (!can(user.role, 'handover.read') || !user.organisationId) throw new ForbiddenException();
     const item = await this.db.workHandoverItem.findFirst({ where: { id, organisationId: user.organisationId, ...editableItems }, include: itemDetails });
     if (!item) throw new ResourceNotFoundError('record_not_found');
     const p = pagination('handover-recipients', 'profiles', query, { id, revision: item.revision, organisation: user.organisationId });
@@ -112,7 +113,7 @@ export class WorkHandoverController {
 
   @Put('work-handovers/:id/assignment')
   async assign(@CurrentUser() user: RequestUser, @Param('id', CanonicalIdPipe) id: string, @Body() body: AssignmentDto) {
-    if (!user.organisationId || user.role !== 'masterkey') throw new ForbiddenException();
+    if (!user.organisationId || !can(user.role, 'handover.assign')) throw new ForbiddenException();
     return this.db.$transaction(async tx => {
       const actor = await lockAndReadActor(tx, user, user.organisationId!, 'central_reporter.grant');
       return assignWork(tx, this.audit, actor, id, body.recipientId.toLowerCase(), body.revision);
