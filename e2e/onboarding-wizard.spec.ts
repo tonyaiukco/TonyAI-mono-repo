@@ -279,7 +279,6 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   await expect(page.getByTestId('select-company-tiles').getByRole('button')).toHaveCount(3);
   await membershipTile(page, ROOT_MEMBERSHIP).click();
   await expect(page).toHaveURL(/\/subsidiaries$/);
-  await page.reload();
   await expect(page.locator('[data-testid^="register-row-"]')).toHaveCount(3);
   await expect(page.locator('[data-testid^="register-row-"]').filter({ has: page.getByRole('cell', { name: 'E2E Wiz', exact: true }) }).getByTestId('register-sector')).toHaveText(enOnboarding.sectorGroups.suggestions.naturalGas);
   await page.locator('[data-testid^="register-row-"]').filter({ has: page.getByText('E2E Wizard Company', { exact: true }) }).click();
