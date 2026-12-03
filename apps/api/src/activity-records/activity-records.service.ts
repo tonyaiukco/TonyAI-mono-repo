@@ -1124,6 +1124,7 @@ export class ActivityRecordsService {
         fuelBatchId: options.fuelBatchId ?? null,
       });
       await assertSingleEntryPeriod(this.prisma, entryParty, {
+        locationId: dto.locationId ?? null,
         subsidiaryId: dto.subsidiaryId,
         category: dto.category,
         reportingYear: dto.reportingYear,
@@ -1241,6 +1242,7 @@ export class ActivityRecordsService {
       reportingPeriod: dto.reportingPeriod, periodValue, activityType, fuelBatchId,
     });
     await assertSingleEntryPeriod(tx, entryParty, {
+      locationId,
       subsidiaryId,
       category: dto.category,
       reportingYear: dto.reportingYear,
@@ -1553,11 +1555,12 @@ export class ActivityRecordsService {
           // An edit that moves a draft to another category or period meets
           // the period half of single entry (D5): the record's own party — by
           // its stored reporting entity and its author, who is the editor.
-          if (moves || changesCategory) {
+          if (moves || changesCategory || locationId !== current.locationId) {
             await assertNotExactDuplicate(tx, {
               subsidiaryId: current.subsidiaryId, locationId, category, reportingYear, reportingPeriod, periodValue, activityType,
             }, current.id);
             await assertSingleEntryPeriod(tx, storedParty(current.entryParty), {
+              locationId,
               subsidiaryId: current.subsidiaryId, category, reportingYear, reportingPeriod, periodValue,
             }, current.id);
           }

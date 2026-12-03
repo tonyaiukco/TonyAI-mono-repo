@@ -746,10 +746,11 @@ export class BulkUploadsService {
       if (!party) continue;
       const period = row.period;
       const periodValue = period.kind === 'monthly' ? PERIOD_VALUES.monthly[period.month - 1]! : 'Annual';
-      const key = [row.subsidiaryId, period.year, periodValue].join('|');
+      const key = [row.subsidiaryId, row.locationId, period.year, periodValue].join('|');
       if (!conflicts.has(key)) {
         try {
           await assertSingleEntryPeriod(db, party, {
+            locationId: row.locationId,
             subsidiaryId: row.subsidiaryId, category, reportingYear: period.year, reportingPeriod: period.kind, periodValue,
           });
           conflicts.set(key, false);

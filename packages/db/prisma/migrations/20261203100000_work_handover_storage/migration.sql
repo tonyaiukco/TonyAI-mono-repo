@@ -1,4 +1,5 @@
 BEGIN;
+SET LOCAL lock_timeout = '5s';
 
 -- AlterTable
 ALTER TABLE "activity_records" ADD COLUMN     "submitted_by" UUID;

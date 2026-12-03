@@ -1,5 +1,6 @@
 -- tonyai:forward-only
 BEGIN;
+SET LOCAL lock_timeout = '5s';
 
 -- TA025 preserves the origin. The latest authority generation determines
 -- whether a covered central record can share its period with company work.
@@ -48,6 +49,7 @@ BEGIN
   END IF;
   IF TG_OP = 'UPDATE'
      AND NEW."subsidiary_id" IS NOT DISTINCT FROM OLD."subsidiary_id"
+     AND NEW.location_id IS NOT DISTINCT FROM OLD.location_id
      AND NEW."category" IS NOT DISTINCT FROM OLD."category"
      AND NEW."reporting_year" IS NOT DISTINCT FROM OLD."reporting_year"
      AND NEW."reporting_period" IS NOT DISTINCT FROM OLD."reporting_period"
@@ -106,11 +108,23 @@ BEGIN
      AND r."status"::text <> 'voided'
      AND r."entry_party" IS NOT NULL
      AND r."entry_party" <> NEW."entry_party"
-     AND NOT public.central_record_transferred(
+     AND NOT (r.location_id IS DISTINCT FROM NEW.location_id AND public.central_record_transferred(
        CASE WHEN NEW.entry_party = 'central_reporter' THEN NEW.id ELSE r.id END,
-       NEW.subsidiary_id, NEW.category)
+       NEW.subsidiary_id, NEW.category))
    LIMIT 1;
   IF other_id IS NOT NULL THEN
+    -- Preserve the unique-index refusal for an exact repeat of a covered slot.
+    -- The query above has already matched the company, category and year.
+    IF EXISTS (
+      SELECT FROM public.activity_records r WHERE r.id = other_id
+        AND (r.location_id, r.reporting_period, r.period_value, r.activity_type, r.fuel_batch_id)
+          IS NOT DISTINCT FROM (NEW.location_id, NEW.reporting_period, NEW.period_value, NEW.activity_type, NEW.fuel_batch_id)
+        AND public.central_record_transferred(
+          CASE WHEN NEW.entry_party = 'central_reporter' THEN NEW.id ELSE r.id END,
+          NEW.subsidiary_id, NEW.category)
+    ) THEN
+      RETURN NEW;
+    END IF;
     RAISE EXCEPTION USING
       ERRCODE = 'TA026',
       MESSAGE = format('single_entry_period_conflict: side=%s; subsidiary %s already holds record %s of %s for %s %s %s %s',

@@ -51,6 +51,7 @@ export function storedParty(entryParty: string | null): RecordParty | null {
 const otherSideOf = (party: RecordParty): SingleEntrySide => (party === 'central_reporter' ? 'company_users' : 'central_reporter');
 
 export interface PeriodSlot {
+  locationId?: string | null;
   subsidiaryId: string;
   category: string;
   reportingYear: number;
@@ -186,9 +187,9 @@ export async function assertSingleEntryPeriod(
        -- The other party, as stored on each record (TA025, TA026).
        AND r.entry_party IS NOT NULL
        AND r.entry_party <> ${party}::text
-       AND NOT public.central_record_transferred(
+       AND NOT (r.location_id IS DISTINCT FROM ${slot.locationId ?? null}::uuid AND public.central_record_transferred(
          CASE WHEN ${party}::text = 'central_reporter' THEN ${excludeId}::uuid ELSE r.id END,
-         r.subsidiary_id, r.category)
+         r.subsidiary_id, r.category))
      LIMIT 1`;
   if (rows.length > 0) {
     throw new SingleEntryPeriodConflictError(otherSideOf(party), {
