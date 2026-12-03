@@ -3,8 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { toast } from "sonner";
 import { api } from "@/lib/api";
-import { useDescribeError, useRecordWords } from "@/lib/i18n/hooks";
+import { showErrorToast, useDescribeError, useRecordWords, useStableErrorToast } from "@/lib/i18n/hooks";
 import type { HandoverImpactDTO, HandoverImpactRequest, HandoverItemDTO, HandoverRecipientDTO, ImmediateHandoverAssignment } from "@/lib/types";
 
 export function HandoverImpact({ id, request, names, onChange }: {
@@ -17,6 +19,7 @@ export function HandoverImpact({ id, request, names, onChange }: {
   const category = useTranslations("categories");
   const words = useRecordWords();
   const [impact, setImpact] = useState<HandoverImpactDTO | null>(null);
+  const showError = useStableErrorToast();
   const [failed, setFailed] = useState(false);
   const [choices, setChoices] = useState<ImmediateHandoverAssignment[]>([]);
   const [attempt, setAttempt] = useState(0);
@@ -30,10 +33,12 @@ export function HandoverImpact({ id, request, names, onChange }: {
     const timer = window.setTimeout(() => {
       api.handoverImpact(id, JSON.parse(key) as HandoverImpactRequest).then(data => {
         if (current) setImpact(data);
-      }).catch(() => { if (current) setFailed(true); });
+      }).catch(error => {
+        if (current) { setFailed(true); showError(error); }
+      });
     }, 250);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [id, key, attempt, onChange]);
+  }, [id, key, attempt, onChange, showError]);
   if (failed) return <div role="alert">{t("previewFailed")} <Button type="button" variant="outline" onClick={() => setAttempt(v => v + 1)}>{t("retry")}</Button></div>;
   if (!impact) return <p role="status">{t("loading")}</p>;
   if (!impact.scopes.length) return null;
@@ -42,15 +47,18 @@ export function HandoverImpact({ id, request, names, onChange }: {
     {impact.scopes.map(s => <p key={s.subsidiaryId + s.category}>{names.get(s.subsidiaryId)} · {category(s.category)} · {t(s.entryParty)} · {t("counts", { records: s.editableRecords, packages: s.editablePackages })}{s.existingCompanyRecords ? " · " + t("existingCompanyRecords", { count: s.existingCompanyRecords }) : ""}</p>)}
     {impact.items.map(item => <label key={item.target.id} className="grid gap-1">
       <span>{t(item.target.kind)} · {category(item.category)} · {item.label ?? item.target.id}{item.period && ` · ${words.period(item.period.value)} ${item.period.year}`}</span>
-      <select className="rounded border p-2" value={choices.find(c => c.target.id === item.target.id)?.recipientId ?? ""} onChange={e => {
+      <Select value={choices.find(c => c.target.id === item.target.id)?.recipientId ?? "defer"} onValueChange={value => {
         const next = choices.filter(c => c.target.id !== item.target.id);
-        if (e.target.value) next.push({ target: item.target, recipientId: e.target.value });
+        if (value !== "defer") next.push({ target: item.target, recipientId: value });
         setChoices(next);
         onChange(next);
       }}>
-        <option value="">{t(item.recipients.length ? "defer" : "noRecipients")}</option>
-        {item.recipients.map(r => <option key={r.id} value={r.id}>{r.displayName}</option>)}
-      </select>
+        <SelectTrigger aria-label={t("choose")}><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="defer">{t(item.recipients.length ? "defer" : "noRecipients")}</SelectItem>
+          {item.recipients.map(r => <SelectItem key={r.id} value={r.id}>{r.displayName}</SelectItem>)}
+        </SelectContent>
+      </Select>
     </label>)}
   </section>;
 }
@@ -70,22 +78,31 @@ function Assignment({ item, changed }: { item: HandoverItemDTO; changed: () => v
       const page = await api.handoverRecipients(item.id, { cursor: cursor ?? undefined });
       setPeople(previous => [...(previous ?? []), ...page.items]);
       setCursor(page.nextCursor);
-    } catch (e) { setError(describe(e).title); } finally { setBusy(false); }
+    } catch (e) {
+      const error = describe(e);
+      setError(error.title);
+      showErrorToast(error);
+    } finally { setBusy(false); }
   }
   async function assign() {
     setBusy(true);
     setError("");
     try {
       await api.assignHandover(item.id, { recipientId: chosen, revision: item.revision });
+      toast.success(t("assignedToast"));
       changed();
-    } catch (e) { setError(describe(e).title); } finally { setBusy(false); }
+    } catch (e) {
+      const error = describe(e);
+      setError(error.title);
+      showErrorToast(error);
+    } finally { setBusy(false); }
   }
   return <div className="flex flex-wrap items-center gap-2">
     {people === null ? <Button type="button" variant="outline" disabled={busy} onClick={read}>{t("choose")}</Button> : <>
-      <select aria-label={t("choose")} className="rounded border p-2" value={chosen} onChange={e => setChosen(e.target.value)}>
-        <option value="">{t(people.length ? "choose" : "noRecipients")}</option>
-        {people.map(p => <option key={p.id} value={p.id}>{p.displayName}</option>)}
-      </select>
+      <Select value={chosen} onValueChange={setChosen} disabled={busy || !people.length}>
+        <SelectTrigger aria-label={t("choose")}><SelectValue placeholder={t(people.length ? "choose" : "noRecipients")} /></SelectTrigger>
+        <SelectContent>{people.map(p => <SelectItem key={p.id} value={p.id}>{p.displayName}</SelectItem>)}</SelectContent>
+      </Select>
       {cursor && <Button disabled={busy} variant="outline" onClick={read}>{t("more")}</Button>}
       <Button disabled={!chosen || busy} onClick={assign}>{t("assign")}</Button>
     </>}
@@ -120,7 +137,13 @@ export function WorkHandovers({ names, onOpen, refreshKey, subsidiaryId }: {
       if (seq.current !== token) return;
       setItems(previous => after ? [...previous, ...page.items] : page.items);
       setCursor(page.nextCursor);
-    } catch (e) { if (seq.current === token) setError(describe(e).title); }
+    } catch (e) {
+      if (seq.current === token) {
+        const error = describe(e);
+        setError(error.title);
+        showErrorToast(error);
+      }
+    }
     finally { if (seq.current === token) setBusy(false); }
   }
   useEffect(() => {

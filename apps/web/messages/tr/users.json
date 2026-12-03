@@ -191,6 +191,7 @@
     "exists": "Bu kişi bu şirkette zaten {role}."
   },
   "handover": {
+    "assignedToast": "İş atandı.",
     "allEntries": "Girilen tüm kayıtlar",
     "origin": "Merkezi raportör tarafından girildi",
     "existingCompanyRecords": "Açık dönemlerdeki mevcut şirket kayıtları: {count}",

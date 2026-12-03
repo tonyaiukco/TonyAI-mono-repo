@@ -191,6 +191,7 @@
     "exists": "This person is already {role} in this company."
   },
   "handover": {
+    "assignedToast": "Work assigned.",
     "allEntries": "All entered records",
     "origin": "Entered by central reporter",
     "existingCompanyRecords": "Existing company records in open periods: {count}",

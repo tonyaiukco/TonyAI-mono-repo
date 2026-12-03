@@ -154,6 +154,7 @@ for (const language of ['en','tr'] as const) test(`pending work handles paging, 
   await page.goto('/users');
   const panel = page.getByRole('region', { name: copy.pending });
   await expect(panel.getByRole('alert')).toBeVisible();
+  await expect(page.locator('[data-sonner-toast][data-type="error"]').first()).toBeVisible();
   fail = false;
   await panel.getByRole('button', { name: copy.refresh }).click();
   const a = page.getByTestId('handover-' + first);
@@ -162,9 +163,13 @@ for (const language of ['en','tr'] as const) test(`pending work handles paging, 
   await panel.getByRole('button', { name: copy.more }).click();
   const b = page.getByTestId('handover-' + second);
   await b.getByRole('button', { name: copy.choose }).click();
-  await b.getByRole('combobox').selectOption(choice);
+  await b.getByRole('combobox').click();
+  await page.getByRole('option', { name: 'Test operator', exact: true }).click();
   await b.getByRole('button', { name: copy.assign, exact: true }).click();
   await expect(b.getByRole('alert')).toBeVisible();
+  const error = await b.getByRole('alert').evaluate(el => el.firstChild?.textContent);
+  expect(error).toBeTruthy();
+  await expect(page.locator('[data-sonner-toast]').filter({ hasText: error! })).toBeVisible();
   await b.getByRole('button', { name: copy.refresh }).click();
   await expect(b).toHaveCount(0);
 });

@@ -38,8 +38,10 @@ export async function handoverPeople(request: APIRequestContext) {
       await page.goto('/users');
       const row = page.getByTestId('handover-' + item.id);
       await row.getByRole('button', { name: copy.choose }).click();
-      await row.getByRole('combobox').selectOption(operator.id);
+      await row.getByRole('combobox').click();
+      await page.getByRole('option', { name: operator.fullName, exact: true }).click();
       await row.getByRole('button', { name: copy.assign, exact: true }).click();
+      await expect(page.locator("[data-sonner-toast]").filter({ hasText: copy.assignedToast })).toBeVisible();
       await expect(row).toHaveCount(0);
       const assigned = await request.get(API_BASE + '/work-handovers/assigned', { headers: bearer(operatorToken, SUB.logistics) });
       expect(assigned.ok(), await assigned.text()).toBe(true);
