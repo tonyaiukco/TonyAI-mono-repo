@@ -1,3 +1,4 @@
+import type { HandoverOptions } from '@tonyai/shared-types';
 import { Injectable } from '@nestjs/common';
 import { InvitationStatus } from '@tonyai/db';
 import type { CentralReporterGrantInput, UserRole, UserSummaryDTO, UserAccessGrantDTO } from '@tonyai/shared-types';
@@ -59,15 +60,15 @@ export class UserLifecycleService {
   }
 
   async setCentralReporterGrant(actor: RequestUser, profileId: string, grant: CentralReporterGrantInput): Promise<UserSummaryDTO> {
-    await this.access.setCentralReporterGrant(actor, profileId, grant);
-    return this.query.summary(actor, profileId);
+    const handover = await this.access.setCentralReporterGrant(actor, profileId, grant);
+    return { ...await this.query.summary(actor, profileId), handover };
   }
 
-  async disable(actor: RequestUser, profileId: string): Promise<UserSummaryDTO> {
-    await this.access.disableMember(actor, profileId);
+  async disable(actor: RequestUser, profileId: string, options?: HandoverOptions): Promise<UserSummaryDTO> {
+    const outcome = await this.access.disableMember(actor, profileId, options);
     // Also when nothing changed: a flag left by an earlier failed call retries.
     await this.authSync.apply(this.prisma, profileId);
-    return this.query.summary(actor, profileId);
+    return { ...await this.query.summary(actor, profileId), ...(outcome.handover && actor.role === 'masterkey' ? { handover: outcome.handover } : {}) };
   }
 
   async enable(actor: RequestUser, profileId: string): Promise<UserSummaryDTO> {

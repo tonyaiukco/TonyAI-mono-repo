@@ -1,4 +1,8 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { lockTenantAdmin } from './tenant-admin-lock';
+export { lockTenantAdmin, tenantAdminLockKey } from './tenant-admin-lock';
+import { applyWorkTransfer, changedScopes, clearIneligibleOperators } from '../central-reporting/apply-work-transfer';
+import type { HandoverOptions, HandoverResultDTO } from '@tonyai/shared-types';
+import { randomUUID } from 'node:crypto';
 import { ResourceNotFoundError } from '../common/api-error';
 import {
   BadRequestException,
@@ -90,6 +94,7 @@ const REGISTRATION_SOURCE = 'auth:registration';
 
 /** The outcome of a disable or enable: whether anything changed. */
 export interface EnabledChange {
+  handover?: HandoverResultDTO;
   changed: boolean;
 }
 
@@ -216,6 +221,11 @@ export class AccessAdminService {
           tx,
         );
       }
+      const changes = grants.filter(g => g.kind === 'central_reporter')
+        .map(g => ({ subsidiaryId: g.subsidiaryId, before: g, after: null }));
+      await lockReportedCategoriesForGrant(tx, changedScopes(changes));
+      await applyWorkTransfer(tx, this.audit, admin, profileId, changes, 'account role changed');
+      await clearIneligibleOperators(tx, this.audit, admin, { assigneeId: profileId });
     });
   }
 
@@ -338,7 +348,10 @@ export class AccessAdminService {
           tx,
         );
       }
-      if (removed.length || added.length || changed.length) await syncDerivedRole(tx, this.audit, admin, profileId, organisationId);
+      if (removed.length || added.length || changed.length) {
+        await syncDerivedRole(tx, this.audit, admin, profileId, organisationId);
+        await clearIneligibleOperators(tx, this.audit, admin, { assigneeId: profileId });
+      }
     }));
   }
 
@@ -354,11 +367,11 @@ export class AccessAdminService {
    * is refused for it here. One audit row per company changed, with the role
    * and categories before and after; nothing changed writes nothing.
    */
-  async setCentralReporterGrant(actor: RequestUser, rawProfileId: string, input: CentralReporterGrantInput): Promise<void> {
+  async setCentralReporterGrant(actor: RequestUser, rawProfileId: string, input: CentralReporterGrantInput): Promise<HandoverResultDTO> {
     const organisationId = assertActorMay(actor, 'central_reporter.grant');
     const profileId = canonicalId(rawProfileId);
     const grant = normaliseGrant(input);
-    await mapAccessRefusals(this.prisma.$transaction(async (tx) => {
+    return mapAccessRefusals(this.prisma.$transaction(async (tx) => {
       const admin = await lockAndReadActor(tx, actor, organisationId, 'central_reporter.grant');
       const target = await findMember(tx, organisationId, profileId);
       if (can(target.role, 'scope.organisation')) throw new AccessRoleMismatchError();
@@ -385,16 +398,13 @@ export class AccessAdminService {
       for (const [subsidiaryId, before] of held) {
         if (!named.has(subsidiaryId)) changes.push({ subsidiaryId, before, after: null });
       }
-      if (changes.length === 0) return;
+      if (changes.length === 0) return { scopes: [], assignments: [] };
       changes.sort((x, y) => x.subsidiaryId.localeCompare(y.subsidiaryId));
       // Each (company, category) the grant adds closes it for the company's
       // standard users (design D7): locked before any row is written, so a
       // record write judging it either committed before or reads this grant
       // (owner review of phase3, P1).
-      await lockReportedCategoriesForGrant(tx, changes.flatMap((c) =>
-        (c.after?.categories ?? [])
-          .filter((category) => !(c.before?.categories ?? []).includes(category))
-          .map((category) => ({ subsidiaryId: c.subsidiaryId, category }))));
+      await lockReportedCategoriesForGrant(tx, changedScopes(changes));
       const withdrawn = changes.filter((c) => c.after === null).map((c) => c.subsidiaryId);
       if (withdrawn.length) {
         await tx.userSubsidiaryAccess.deleteMany({
@@ -427,6 +437,7 @@ export class AccessAdminService {
         await this.audit.record(admin, grantChangeRow(profileId, c.subsidiaryId, c.before, c.after), tx);
       }
       await syncDerivedRole(tx, this.audit, admin, profileId, organisationId);
+      return applyWorkTransfer(tx, this.audit, admin, profileId, changes, 'central grant changed', input);
     }));
   }
 
@@ -648,6 +659,7 @@ export class AccessAdminService {
       );
     }
     await syncDerivedRole(tx, this.audit, admin, profileId, organisationId);
+    if (conflicting.length) await clearIneligibleOperators(tx, this.audit, admin, { assigneeId: profileId });
     // The email owed for each company added or changed, written with the role
     // (transactional-email: the database first); the send follows the commit.
     const subsidiaryIds = [...added, ...conflicting].map((g) => g.subsidiaryId).sort();
@@ -686,11 +698,16 @@ export class AccessAdminService {
           action: 'delete',
           entity: 'subsidiary_access',
           entityId: target.id,
-          diff: { subsidiaryId: row.subsidiaryId, kind: row.kind, role: row.role, reason: `role changed from ${target.role} to ${role}` },
+          diff: { subsidiaryId: row.subsidiaryId, kind: row.kind, role: row.role, ...(row.kind === 'central_reporter' ? { categories: sortedCategories(row.categories) } : {}), reason: `role changed from ${target.role} to ${role}` },
         },
         tx,
       );
     }
+    const changes = rows.filter(row => row.kind === 'central_reporter')
+      .map(row => ({ subsidiaryId: row.subsidiaryId, before: row, after: null }));
+    await lockReportedCategoriesForGrant(tx, changedScopes(changes));
+    await applyWorkTransfer(tx, this.audit, admin, target.id, changes, 'account role changed');
+    await clearIneligibleOperators(tx, this.audit, admin, { assigneeId: target.id });
     if (target.role === role) return;
     await tx.profile.update({ where: { id: target.id }, data: { role } });
     await this.audit.record(
@@ -891,7 +908,7 @@ export class AccessAdminService {
    * accepted. Flags Supabase Auth's ban as pending in the same transaction
    * (K4); the caller then applies it. Idempotent.
    */
-  async disableMember(actor: RequestUser, rawProfileId: string): Promise<EnabledChange> {
+  async disableMember(actor: RequestUser, rawProfileId: string, options?: HandoverOptions): Promise<EnabledChange> {
     const organisationId = assertActorMay(actor, 'users.disable');
     const profileId = canonicalId(rawProfileId);
     return this.prisma.$transaction(async (tx) => {
@@ -925,6 +942,8 @@ export class AccessAdminService {
         where: { userId: profileId, organisationId, kind: 'central_reporter' },
         select: { subsidiaryId: true, categories: true, role: true },
       });
+      const changes = grantRows.map(row => ({ subsidiaryId: row.subsidiaryId, before: row, after: null }));
+      await lockReportedCategoriesForGrant(tx, changedScopes(changes));
       if (grantRows.length > 0) {
         grantRows.sort((x, y) => x.subsidiaryId.localeCompare(y.subsidiaryId));
         await tx.userSubsidiaryAccess.deleteMany({
@@ -936,7 +955,9 @@ export class AccessAdminService {
         }
         await syncDerivedRole(tx, this.audit, admin, profileId, organisationId);
       }
-      return { changed: true };
+      const handover = await applyWorkTransfer(tx, this.audit, admin, profileId, changes, 'account disabled', options);
+      await clearIneligibleOperators(tx, this.audit, admin, { assigneeId: profileId });
+      return handover.scopes.length ? { changed: true, handover } : { changed: true };
     });
   }
 
@@ -1136,17 +1157,6 @@ async function mapAccessRefusals<T>(write: Promise<T>): Promise<T> {
   }
 }
 
-// The first key of the two-int advisory-lock form, so these locks share no key
-// with the lifecycle protocol's period locks ("TPLK") — "TADM".
-const TENANT_ADMIN_LOCK_NAMESPACE = 0x5441444d;
-
-/** An organisation's advisory-lock key: 32 bits of a SHA-256 of its id. */
-export function tenantAdminLockKey(organisationId: string): number {
-  // Lowercased here too: every caller must reach the same key for one
-  // organisation, whatever spelling of its id it holds (`architect` re-review).
-  return createHash('sha256').update(organisationId.toLowerCase()).digest().readInt32BE(0);
-}
-
 /** The actor's organisation, when the actor's role holds `capability` at all. */
 function assertActorMay(actor: RequestUser, capability: Capability): string {
   if (!actor.organisationId || !can(actor.role, capability)) {
@@ -1219,16 +1229,6 @@ const ACTIVE_MASTERKEY_PROFILE: Prisma.ProfileWhereInput = {
   OR: [{ invitation: null }, { invitation: { status: InvitationStatus.accepted } }],
 };
 
-
-/**
- * The organisation's administrative lock, held until the transaction ends.
- * Every change through this service takes it, and so does the operator's
- * offboarding (LP4-01), so an invitation or an enable cannot slip past an
- * offboarding that is disabling everyone.
- */
-export async function lockTenantAdmin(tx: Prisma.TransactionClient, organisationId: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${TENANT_ADMIN_LOCK_NAMESPACE}::int4, ${tenantAdminLockKey(organisationId)}::int4)`;
-}
 
 /** Refusals an organisation may meet within an hour before every invitation is refused (`account-access`). */
 export const INVITE_REFUSALS_PER_HOUR = 5;

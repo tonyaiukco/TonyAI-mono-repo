@@ -1,3 +1,4 @@
+import { WorkHandoverController } from '../central-reporting/handover.controller';
 import { MembershipNoticeService } from './membership-notice.service';
 import { Module } from '@nestjs/common';
 import { AuditModule } from '../audit/audit.module';
@@ -24,7 +25,7 @@ import { RuntimeLimitsModule } from '../common/runtime-limits.module';
  */
 @Module({
   imports: [AuthModule, AuditModule, MailModule, RuntimeLimitsModule],
-  controllers: [UsersController, InvitationsController, PasswordResetController, RegistrationController],
+  controllers: [WorkHandoverController, UsersController, InvitationsController, PasswordResetController, RegistrationController],
   providers: [
     MembershipNoticeService,
     AuthAdminService,

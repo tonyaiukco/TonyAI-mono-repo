@@ -1,7 +1,10 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { addMember, attachEvidence, connect, connectOwner, createRecord, createTenant, type Tenant } from '../../test/int/db';
 
-import { lifecycleServices } from '../../test/int/services';
+import { AuditService } from '../audit/audit.service';
+import { AccessAdminService } from '../auth/access-admin.service';
+import { WorkHandoverController } from './handover.controller';
+import { lifecycleServices, pdfFile } from '../../test/int/services';
 
 describe('central work transfer period guard', () => {
   const db = connectOwner();
@@ -45,6 +48,41 @@ describe('central work transfer period guard', () => {
     } });
     await expect(companyEntry((await site('Adana')).id, status === 'draft' ? 'April' : 'March')).rejects.toThrow(/TA026|single_entry_period_conflict/);
   });
+  it('serialises competing assignments, scopes recipients to the tenant', async () => {
+    const { organisationId, subsidiaryId } = tenant;
+    const reporter = await addMember(db, tenant, 'standard_user');
+    await db.userSubsidiaryAccess.create({ data: {
+      userId: reporter.id, organisationId, subsidiaryId, kind: 'central_reporter',
+      role: 'standard_user', categories: ['Electricity'],
+    } });
+    const draft = await createRecord(db, tenant, { createdBy: reporter.id, periodValue: 'March' });
+    const audit = new AuditService(runtime);
+    const controller = new WorkHandoverController(runtime, audit);
+    const admin = tenant.users.masterkey;
+    const secondAdmin = await addMember(db, tenant, 'masterkey');
+    const colleague = await addMember(db, tenant, 'standard_user', { grants: [subsidiaryId] });
+    const foreign = await createTenant();
+    try {
+      await new AccessAdminService(runtime, audit).setCentralReporterGrant(admin, reporter.id, {
+        role: 'standard_user', categories: [], subsidiaryIds: [],
+        assignments: [{ target: { kind: 'record', id: draft.id }, recipientId: foreign.users.standardUser.id }],
+      });
+      const [item] = (await controller.pending(admin, {})).items;
+      expect((await controller.pending(foreign.users.masterkey, {})).items).toEqual([]);
+      const input = { recipientId: colleague.id, revision: item.revision };
+      await expect(controller.assign(foreign.users.masterkey, item.id, input)).rejects.toMatchObject({ status: 404 });
+      await expect(controller.assign(colleague, item.id, input)).rejects.toMatchObject({ status: 403 });
+      const results = await Promise.allSettled([
+        controller.assign(admin, item.id, input),
+        controller.assign(secondAdmin, item.id, { ...input, recipientId: tenant.users.standardUser.id }),
+      ]);
+      expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+      expect(results.find(r => r.status === 'rejected')).toMatchObject({ reason: { status: 409 } });
+    } finally {
+      await foreign.cleanup();
+    }
+  });
+
   it('lets the assigned company operator edit and submit the original record', async () => {
     const { organisationId, subsidiaryId } = tenant;
     const original = await addMember(db, tenant, 'standard_user');
@@ -52,17 +90,39 @@ describe('central work transfer period guard', () => {
       userId: original.id, organisationId, subsidiaryId, kind: 'central_reporter',
       role: 'standard_user', categories: ['Electricity'],
     } });
-    const central = await createRecord(db, tenant, { createdBy: original.id, periodValue: 'March' }, { priced: true });
+    const ankara = await db.location.create({ data: { name: 'Ankara', subsidiaryId, geographyCode: 'UK' } });
+    const izmir = await db.location.create({ data: { name: 'Izmir', subsidiaryId, geographyCode: 'UK' } });
+    const central = await createRecord(db, tenant, { createdBy: original.id, locationId: ankara.id, periodValue: 'March' }, { priced: true });
     await attachEvidence(db, tenant, [central.id]);
-    await db.userSubsidiaryAccess.deleteMany({ where: { userId: original.id, kind: 'central_reporter' } });
-    const item = await db.workHandoverItem.create({ data: { organisationId, subsidiaryId, recordId: central.id } });
-    const { records } = lifecycleServices(runtime);
+    const audit = new AuditService(runtime);
+    const controller = new WorkHandoverController(runtime, audit);
+    const access = new AccessAdminService(runtime, audit);
+    const admin = tenant.users.masterkey;
+    const result = await access.setCentralReporterGrant(admin, original.id, { role: 'standard_user', categories: [], subsidiaryIds: [] });
+    expect(result.scopes).toMatchObject([{ entryParty: 'company_user', editableRecords: 1 }]);
+    const pending = await controller.pending(admin, {});
+    const item = pending.items.find(i => i.target.id === central.id)!;
+    expect(item.assigneeId).toBeNull();
+    const { records, evidence } = lifecycleServices(runtime);
     const operator = tenant.users.standardUser;
     await expect(records.update(operator, central.id, { activityValue: 101 })).rejects.toMatchObject({ status: 403 });
-    await db.workHandoverItem.update({ where: { id: item.id }, data: { assigneeId: operator.id, revision: { increment: 1 } } });
+    const company = await records.create(operator, {
+      subsidiaryId, locationId: izmir.id, category: 'Electricity', activityValue: 100, activityUnit: 'kWh',
+      reportingYear: 2026, reportingPeriod: 'monthly', periodValue: 'March',
+    });
+    await attachEvidence(db, tenant, [company.id]);
+    await records.submit(operator, company.id);
+    const before = await db.activityRecord.findMany({ where: { subsidiaryId }, orderBy: { id: 'asc' } });
+    await controller.assign(admin, item.id, { recipientId: operator.id, revision: item.revision });
+    expect(await db.activityRecord.findMany({ where: { subsidiaryId }, orderBy: { id: 'asc' } })).toEqual(before);
+    const audits = await db.auditLog.count({ where: { organisationId } });
+    await controller.assign(admin, item.id, { recipientId: operator.id, revision: item.revision });
+    expect(await db.auditLog.count({ where: { organisationId } })).toBe(audits);
     const edited = await records.update(operator, central.id, { activityValue: 101 });
     expect(edited).toMatchObject({ id: central.id, createdBy: original.id, status: 'draft' });
     await expect(records.update(operator, central.id, { category: 'Water' })).rejects.toBeDefined();
+    await evidence.upload(operator, central.id, pdfFile());
+    expect(await db.activityRecordEvidence.count({ where: { activityRecordId: central.id } })).toBe(2);
     const sent = await records.submit(operator, central.id);
     expect(sent).toMatchObject({ id: central.id, createdBy: original.id, submittedBy: operator.id, status: 'submitted' });
     const reviewed = await records.approve(tenant.users.superAdmin, central.id, sent.submittedAt);

@@ -206,9 +206,15 @@ function world(seed: Seed[]) {
   const transactions = { begun: 0, committed: 0 };
 
   const tx = {
+    workHandoverItem: { findMany: vi.fn(async () => []) },
+    workTransferEvent: {
+      findFirst: vi.fn(async () => null),
+      create: vi.fn(async () => ({ id: 'transfer', generation: 1 })),
+    },
     $executeRaw: vi.fn(async () => 1),
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('?');
+      if (sql.includes('COALESCE(r.fuel_batch_id,r.id)')) return [];
       if (sql.includes('SELECT now()')) return [{ now: new Date('2026-11-25T10:00:00.000Z') }];
       if (sql.includes('DELETE FROM user_subsidiary_access')) {
         const [userId, organisationId] = values as string[];
@@ -661,7 +667,8 @@ describe('phase3 D5 — inviting an address registered in the organisation adds 
     expect(w.rowsOf(T)).toEqual({});
     expect(w.audits().map((r) => [r.action, r.entity, r.diff])).toEqual([
       ['delete', 'subsidiary_access', { subsidiaryId: A, kind: 'assigned', role: 'super_admin', reason: 'role changed from super_admin to auditor' }],
-      ['delete', 'subsidiary_access', { subsidiaryId: B, kind: 'central_reporter', role: 'standard_user', reason: 'role changed from super_admin to auditor' }],
+      ['delete', 'subsidiary_access', { subsidiaryId: B, kind: 'central_reporter', role: 'standard_user', categories: ['Fuel'], reason: 'role changed from super_admin to auditor' }],
+      ['update', 'subsidiary', expect.objectContaining({ operation: 'handover_authority', category: 'Fuel' })],
       ['update', 'profile', { before: { role: 'super_admin' }, after: { role: 'auditor' } }],
     ]);
   });
@@ -844,7 +851,8 @@ describe('Decision 9 — set role', () => {
     expect(w.roleOf(T)).toBe('auditor');
     expect(w.rowsOf(T)).toEqual({});
     const reason = 'role changed from super_admin to auditor';
-    expect(w.audits().map((r) => [r.action, r.entity, r.entityId, r.diff])).toEqual([
+    expect(w.audits().filter(a => a.entity === 'subsidiary')).toHaveLength(1);
+    expect(w.audits().filter(a => a.entity !== 'subsidiary').map((r) => [r.action, r.entity, r.entityId, r.diff])).toEqual([
       ['update', 'profile', T, { before: { role: 'super_admin' }, after: { role: 'auditor' } }],
       ['delete', 'subsidiary_access', T, { subsidiaryId: A, reason, role: 'super_admin' }],
       ['delete', 'subsidiary_access', T, { subsidiaryId: B, reason, role: 'standard_user' }],
@@ -1771,7 +1779,7 @@ describe('central reporting — the masterkey gives, changes and withdraws the g
     expect(JSON.stringify(w.audits())).not.toMatch(/@tonyai\.test/);
   });
 
-  it('locks each (company, category) it adds, exclusive, in one order, before any row is written; a withdrawal or an unchanged category locks nothing (owner review P1)', async () => {
+  it('locks each added or withdrawn company/category in order before writing, and skips unchanged categories', async () => {
     const w = base();
     const rawCalls = () => w.tx.$executeRaw.mock.calls as unknown as [string[], ...unknown[]][];
     const isReported = (strings: string[]) => strings.join('?').includes("'tonyai.reported_category'");
@@ -1789,7 +1797,7 @@ describe('central reporting — the masterkey gives, changes and withdraws the g
     w.tx.$executeRaw.mockClear();
     // Natural Gas withdrawn, Electricity added, Mobile Combustion kept; B withdrawn.
     await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [A], categories: ['Electricity', 'Mobile Combustion'] as Category[] });
-    expect(reportedLocks()).toEqual([['exclusive', A, 'Electricity']]);
+    expect(reportedLocks()).toEqual([['exclusive', A, 'Electricity'], ['exclusive', A, 'Natural Gas'], ['exclusive', B, 'Mobile Combustion'], ['exclusive', B, 'Natural Gas']]);
   });
 
   it('narrows (a company withdrawn, audited with what it held), re-categorises, and withdraws the whole grant with no company', async () => {
@@ -1799,7 +1807,8 @@ describe('central reporting — the masterkey gives, changes and withdraws the g
     await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [A], categories: ['Electricity'] as Category[] });
     expect(w.rowsOf(R)).toEqual({ [`${A}/central_reporter`]: 'standard_user:Electricity', [`${C}/assigned`]: 'standard_user:Water' });
     const state = (categories: Category[]) => ({ kind: 'central_reporter', role: 'standard_user', categories });
-    expect(w.audits().slice(auditsBefore).map((a) => [a.action, a.diff])).toEqual([
+    expect(w.audits().filter(a => a.entity === 'subsidiary')).toHaveLength(2);
+    expect(w.audits().slice(auditsBefore).filter(a => a.entity !== 'subsidiary').map((a) => [a.action, a.diff])).toEqual([
       ['update', { subsidiaryId: A, before: state(MC), after: state(['Electricity'] as Category[]) }],
       ['delete', { subsidiaryId: B, ...state(MC) }],
     ]);
@@ -1883,7 +1892,8 @@ describe('central reporting — the masterkey gives, changes and withdraws the g
     await w.service.setCentralReporterGrant(w.as(MK), 'both', { role: 'standard_user', subsidiaryIds: [], categories: [] });
     expect(w.rowsOf('both')).toEqual({ [`${A}/assigned`]: 'super_admin:' });
     expect(w.roleOf('both')).toBe('super_admin');
-    expect(w.audits().map((a) => [a.action, a.diff])).toEqual([
+    expect(w.audits().filter(a => a.entity === 'subsidiary')).toHaveLength(2);
+    expect(w.audits().filter(a => a.entity !== 'subsidiary').map((a) => [a.action, a.diff])).toEqual([
       ['delete', { subsidiaryId: A, kind: 'central_reporter', role: 'standard_user', categories: ['Fuel'] }],
       ['delete', { subsidiaryId: B, kind: 'central_reporter', role: 'standard_user', categories: ['Fuel'] }],
     ]);
@@ -1971,9 +1981,10 @@ describe('central reporting — disabling a person withdraws the grant', () => {
 
   it('the grant rows go with the disabling, one audit row per company beside the disable row; the company roles stay', async () => {
     const w = world([{ id: MK, role: 'masterkey' }, reporter()]);
-    expect(await w.service.disableMember(w.as(MK), 'reporter')).toEqual({ changed: true });
+    expect(await w.service.disableMember(w.as(MK), 'reporter')).toMatchObject({ changed: true, handover: { scopes: expect.any(Array) } });
     expect(w.rowsOf('reporter')).toEqual({ [`${C}/assigned`]: 'standard_user:Water' });
-    expect(w.audits().map((r) => [r.actorId, r.action, r.entity, r.entityId, r.diff])).toEqual([
+    expect(w.audits().filter(a => a.entity === 'subsidiary')).toHaveLength(2);
+    expect(w.audits().filter(a => a.entity !== 'subsidiary').map((r) => [r.actorId, r.action, r.entity, r.entityId, r.diff])).toEqual([
       [MK, 'disable', 'profile', 'reporter', { invitationRevoked: false }],
       [MK, 'delete', 'subsidiary_access', 'reporter', { subsidiaryId: A, kind: 'central_reporter', role: 'standard_user', categories: ['Electricity'], reason: 'account disabled' }],
       [MK, 'delete', 'subsidiary_access', 'reporter', { subsidiaryId: B, kind: 'central_reporter', role: 'standard_user', categories: ['Electricity'], reason: 'account disabled' }],

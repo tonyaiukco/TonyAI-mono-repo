@@ -4,6 +4,7 @@ import {
   Equals,
   IsArray,
   IsEmail,
+  IsDefined,
   IsIn,
   IsBoolean,
   IsOptional,
@@ -13,6 +14,7 @@ import {
   MinLength,
   Validate,
   ValidateNested,
+  ValidateIf,
   ValidatorConstraint,
   type ValidationArguments,
   type ValidatorConstraintInterface,
@@ -137,7 +139,34 @@ class GrantNamesCategories implements ValidatorConstraintInterface {
  * the companies and the one category list. No company withdraws it; companies
  * with no category are invalid input.
  */
-export class CentralReporterGrantDto implements CentralReporterGrantInput {
+export class HandoverTargetDto {
+  @IsIn(['record', 'package'])
+  kind!: 'record' | 'package';
+
+  @Matches(UUID_SHAPE)
+  id!: string;
+}
+
+class ImmediateAssignmentDto {
+  @ValidateNested()
+  @Type(() => HandoverTargetDto)
+  @IsDefined()
+  target!: HandoverTargetDto;
+
+  @Matches(UUID_SHAPE)
+  recipientId!: string;
+}
+
+export class HandoverOptionsDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_GRANTS)
+  @ValidateNested({ each: true })
+  @Type(() => ImmediateAssignmentDto)
+  assignments?: ImmediateAssignmentDto[];
+}
+
+export class CentralReporterGrantDto extends HandoverOptionsDto implements CentralReporterGrantInput {
   @IsIn(COMPANY_ROLES)
   role!: CompanyRole;
 
@@ -152,6 +181,17 @@ export class CentralReporterGrantDto implements CentralReporterGrantInput {
   @IsIn(CATEGORIES, { each: true })
   @Validate(GrantNamesCategories)
   categories!: Category[];
+}
+
+export class HandoverImpactDto {
+  @IsIn(['disable', 'replace_grant'])
+  action!: 'disable' | 'replace_grant';
+
+  @ValidateIf(o => o.action === 'replace_grant')
+  @IsDefined()
+  @ValidateNested()
+  @Type(() => CentralReporterGrantDto)
+  grant?: CentralReporterGrantDto;
 }
 
 /** GET /api/v1/users — `CursorPage` bounds (LP4-05's contract). */

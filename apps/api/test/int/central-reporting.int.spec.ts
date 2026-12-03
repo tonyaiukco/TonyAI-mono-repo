@@ -355,10 +355,12 @@ describe('TA025: the entry party, worked out when the record is stored and froze
     await accessAdmin(runtime).setCentralReporterGrant(tenant.users.masterkey, reporter, { role: 'standard_user', subsidiaryIds: [], categories: [] });
     expect(await owner.userSubsidiaryAccess.count({ where: { userId: reporter, kind: 'central_reporter' } })).toBe(0);
     expect(await partyOf(reported.id)).toBe('central_reporter');
-    // A later write to the record keeps it, and it still closes March to the company's own users.
+    // The handover opens distinct sites and preserves the original reporting party.
     await runtime.activityRecord.update({ where: { id: reported.id }, data: { activityValue: 102 } });
+    const companyRecord = await createRecord(runtime, tenant, { periodValue: 'March' });
+    expect(companyRecord.locationId).not.toBe(second);
+    expect(await partyOf(companyRecord.id)).toBe('company_user');
     expect(await partyOf(reported.id)).toBe('central_reporter');
-    expect((await refused(createRecord(runtime, tenant, { periodValue: 'March' }))).state).toBe('TA026');
   });
 
   it("refuses moving a new record's company or naming another reporting company, and passes its own company spelt out", async () => {
