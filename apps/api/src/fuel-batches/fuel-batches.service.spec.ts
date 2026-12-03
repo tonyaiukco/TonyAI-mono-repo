@@ -83,6 +83,7 @@ const record = (id: string) => ({
 function harness(seen: FuelBatch, options: { locked?: FuelBatch; recordsNow?: string[]; recordRefusal?: Error; live?: string[] } = {}) {
   const seenRecords = (options.live ?? ['r1', 'r2']).map(record);
   const tx = {
+    workHandoverItem: { findFirst: vi.fn().mockResolvedValue(null) },
     $queryRaw: vi.fn(async () => [{ id: BATCH }]),
     $executeRaw: vi.fn(async () => 1),
     fuelBatch: {
@@ -513,6 +514,7 @@ const sqlText = (strings: unknown) => (Array.isArray(strings) ? (strings as stri
 function readHarness(batch: FuelBatch) {
   const queries: Array<{ sql: string; values: unknown[] }> = [];
   const prisma = {
+    workHandoverItem: { findMany: vi.fn(async () => []) },
     fuelBatch: { findFirst: vi.fn(async () => batch), findMany: vi.fn(async () => [batch]) },
     subsidiary: { findMany: vi.fn(async () => [{ id: COMPANY, legalName: 'Alpha Lojistik A.Ş.', tradingName: 'Alpha' }]) },
     fuelAccount: { findMany: vi.fn(async () => []) },

@@ -1,3 +1,4 @@
+import { lockHandoverWriter } from '../auth/tenant-admin-lock';
 import { randomUUID } from 'node:crypto';
 import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@tonyai/db';
@@ -28,7 +29,7 @@ import { ActivityRecordsService } from '../activity-records/activity-records.ser
 import { CreateActivityRecordDto } from '../activity-records/dto/create-activity-record.dto';
 import { declareFuelBatchStep, lockPeriodsShared, type PeriodKey } from '../activity-records/lifecycle-lock';
 import { CategoryNotGrantedError } from '../activity-records/record-scope';
-import { lockSingleEntryYears } from '../central-reporting/record-entities';
+import { lockAuthorAccess, lockSingleEntryYears } from '../central-reporting/record-entities';
 import { currentReader } from './current-reader';
 import { sumDecimals } from '../common/decimal';
 import { settleUpload } from '../fuel-batches/settle-upload';
@@ -305,6 +306,7 @@ export class BulkPackageFormationService {
   ): Promise<boolean> {
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await lockHandoverWriter(tx, user.organisationId);
         const rows = await tx.$queryRaw<LockedRow[]>`
           SELECT id::text, fields->>'fuel' AS fuel, fields->>'usage' AS usage, period_kind, year, month, quantity::text AS quantity
             FROM bulk_rows
@@ -334,6 +336,7 @@ export class BulkPackageFormationService {
         // BEFORE any record row (lifecycle-lock.ts); then single entry's year
         // locks (TA026), once each in one order, before the first insert.
         await lockPeriodsShared(tx, sums.map((s) => periodKeyOf(group.subsidiaryId, s)));
+        await lockAuthorAccess(tx, user, group.subsidiaryId, category, 'create');
         await lockSingleEntryYears(tx, sums.map((s) => ({ subsidiaryId: group.subsidiaryId, category, reportingYear: s.year })));
 
         for (const sum of sums) {

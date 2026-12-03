@@ -160,6 +160,8 @@ POST /api/v1/users/invitations
 
 **Central reporter grant (`inc26-central-reporter-onboarding`; phase3 design D7, D8).** The read shape of an access row is `UserAccessRowDTO`, `{ subsidiaryId, categories, kind, role }`: `kind` is `assigned` (a company role) or `central_reporter` (a company of a central reporter grant, whose `role` is the role the grant names). A person may hold a company role and a grant row for the same company. The invitation and `PUT /users/:id/access` write company roles only; a grant row is never counted, removed, widened or re-labelled by them. A `super_admin` reader sees of a person only the rows inside its own companies.
 
+A delegated submission records the current operator in `submittedBy`. Evidence operations verify the operator of each affected record in their write transaction. A handed-over provider package keeps its existing declarations, since changing those declarations can replace its child records. A bulk preview and send classify opposite-party rows in an untransferred overlapping period as `single_entry_period_conflict`.
+
 The grant replacement and disable requests accept optional `assignments`.
 Each choice names a target (record or package ID) and a recipient ID. Omitting
 choices defers assignment, including for a disable request with no body.

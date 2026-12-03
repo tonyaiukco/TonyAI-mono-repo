@@ -1,16 +1,15 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { addMember, connectOwner, createRecord, createTenant, type Tenant } from '../../test/int/db';
+import { addMember, attachEvidence, connect, connectOwner, createRecord, createTenant, type Tenant } from '../../test/int/db';
+
+import { lifecycleServices } from '../../test/int/services';
 
 describe('central work transfer period guard', () => {
   const db = connectOwner();
+  const runtime = connect();
   let tenant: Tenant;
   beforeEach(async () => { tenant = await createTenant(); });
-  afterEach(async () => {
-    await db.workTransferCoverage.deleteMany({ where: { organisationId: tenant.organisationId } });
-    await db.workTransferEvent.deleteMany({ where: { organisationId: tenant.organisationId } });
-    await tenant.cleanup();
-  });
-  afterAll(() => db.$disconnect());
+  afterEach(() => tenant.cleanup());
+  afterAll(async () => { await Promise.all([db.$disconnect(), runtime.$disconnect()]); });
 
   it.each(['draft', 'approved'] as const)('opens distinct March slots alongside a covered %s', async status => {
     const { organisationId, subsidiaryId } = tenant;
@@ -46,4 +45,28 @@ describe('central work transfer period guard', () => {
     } });
     await expect(companyEntry((await site('Adana')).id, status === 'draft' ? 'April' : 'March')).rejects.toThrow(/TA026|single_entry_period_conflict/);
   });
+  it('lets the assigned company operator edit and submit the original record', async () => {
+    const { organisationId, subsidiaryId } = tenant;
+    const original = await addMember(db, tenant, 'standard_user');
+    await db.userSubsidiaryAccess.create({ data: {
+      userId: original.id, organisationId, subsidiaryId, kind: 'central_reporter',
+      role: 'standard_user', categories: ['Electricity'],
+    } });
+    const central = await createRecord(db, tenant, { createdBy: original.id, periodValue: 'March' }, { priced: true });
+    await attachEvidence(db, tenant, [central.id]);
+    await db.userSubsidiaryAccess.deleteMany({ where: { userId: original.id, kind: 'central_reporter' } });
+    const item = await db.workHandoverItem.create({ data: { organisationId, subsidiaryId, recordId: central.id } });
+    const { records } = lifecycleServices(runtime);
+    const operator = tenant.users.standardUser;
+    await expect(records.update(operator, central.id, { activityValue: 101 })).rejects.toMatchObject({ status: 403 });
+    await db.workHandoverItem.update({ where: { id: item.id }, data: { assigneeId: operator.id, revision: { increment: 1 } } });
+    const edited = await records.update(operator, central.id, { activityValue: 101 });
+    expect(edited).toMatchObject({ id: central.id, createdBy: original.id, status: 'draft' });
+    await expect(records.update(operator, central.id, { category: 'Water' })).rejects.toBeDefined();
+    const sent = await records.submit(operator, central.id);
+    expect(sent).toMatchObject({ id: central.id, createdBy: original.id, submittedBy: operator.id, status: 'submitted' });
+    const reviewed = await records.approve(tenant.users.superAdmin, central.id, sent.submittedAt);
+    expect(reviewed.status).toBe('approved');
+  });
+
 });

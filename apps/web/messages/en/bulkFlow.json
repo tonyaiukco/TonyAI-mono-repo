@@ -141,6 +141,7 @@
     "not_valid_for_category": "Not valid for the category",
     "outside_access": "Outside your access",
     "not_fuel": "Not fuel",
+    "single_entry_period_conflict": "The other entry party already holds this period.",
     "skipped_by_user": "Skipped by you"
   },
   "overlap": {

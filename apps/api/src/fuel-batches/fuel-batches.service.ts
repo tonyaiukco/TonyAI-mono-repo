@@ -1,3 +1,5 @@
+import { mayCompleteHandover } from '../central-reporting/work-operator';
+import { lockHandoverWriter } from '../auth/tenant-admin-lock';
 import { readsMasterkeyQueue } from '../common/page-filters';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma, type ActivityRecord, type FuelBatch } from '@tonyai/db';
@@ -122,7 +124,10 @@ export class FuelBatchesService {
     if (user.viewSubsidiaryId && !readsMasterkeyQueue(user, filters.queue)) and.push({ subsidiaryId: user.viewSubsidiaryId });
     if (filters.status) and.push({ status: filters.status });
     if (filters.subsidiaryId) and.push({ subsidiaryId: filters.subsidiaryId });
-    if (filters.mine) and.push({ createdBy: user.id });
+    if (filters.mine) and.push({ OR: [
+      { createdBy: user.id, handoverItems: { none: {} } },
+      { handoverItems: { some: { assigneeId: user.id, organisationId: user.organisationId! } } },
+    ] });
     if (filters.inReview) and.push({ status: { in: ['submitted', 'under_review'] } });
     if (filters.awaitingMyDecision) {
       // The record rule's own filter: a batch carries the fields it reads.
@@ -303,7 +308,7 @@ export class FuelBatchesService {
         WHERE fuel_batch_id = ANY(${ids}::uuid[]) ORDER BY 1, 2, 3`,
       this.prisma.activityRecord.findMany({
         where: { fuelBatchId: { in: ids }, status: { not: 'voided' } },
-        select: { fuelBatchId: true, calculation: true, reportedBySubsidiaryId: true, createdBy: true, subsidiaryId: true, status: true, id: true, entryParty: true },
+        select: { fuelBatchId: true, calculation: true, category: true, reportedBySubsidiaryId: true, createdBy: true, subsidiaryId: true, status: true, id: true, entryParty: true },
       }),
       this.prisma.$queryRaw<Array<{ id: string; others: number }>>`
         SELECT b.id::text, count(o.id)::int AS others FROM fuel_batches b
@@ -318,9 +323,14 @@ export class FuelBatchesService {
         SELECT a.fuel_batch_id::text AS id, count(DISTINCT l.evidence_id)::int AS files
         FROM activity_records a JOIN activity_record_evidence l ON l.activity_record_id = a.id
         WHERE a.fuel_batch_id = ANY(${ids}::uuid[]) GROUP BY a.fuel_batch_id`,
-      approversFor(this.prisma, batches.map((b) => ({ id: b.id, status: b.status, createdBy: b.createdBy, subsidiaryId: b.subsidiaryId }))),
+      approversFor(this.prisma, batches.map((b) => ({ id: b.id, status: b.status, createdBy: b.createdBy, submittedBy: b.submittedBy, subsidiaryId: b.subsidiaryId }))),
       this.packageFacts(packages),
     ]);
+    const centralIds = [...new Set(recordSums.filter(r => r.entryParty === 'central_reporter').map(r => r.fuelBatchId!))];
+    const handovers = centralIds.length ? await this.prisma.workHandoverItem.findMany({
+      where: { organisationId: user.organisationId!, packageId: { in: centralIds } }, select: { packageId: true, assigneeId: true },
+    }) : [];
+    const operators = new Map(handovers.map(i => [i.packageId, i.assigneeId]));
     const reporting = [
       ...new Set([...recordSums.map((r) => r.reportedBySubsidiaryId), ...batches.map((b) => b.reportedBySubsidiaryId)].filter((id): id is string => !!id)),
     ];
@@ -328,7 +338,7 @@ export class FuelBatchesService {
       ? await this.prisma.subsidiary.findMany({ where: { id: { in: reporting }, organisationId: user.organisationId! }, select: { id: true, legalName: true, tradingName: true } })
       : [];
     const people = await resolveProfiles(this.prisma, [
-      ...batches.flatMap((b) => [b.createdBy, b.reviewedBy, b.withdrawnBy]),
+      ...batches.flatMap((b) => [b.createdBy, b.submittedBy, b.reviewedBy, b.withdrawnBy]),
       ...uploaders.map((u) => u.uploader),
       ...[...packageFacts.values()].map((f) => f.uploadedBy),
     ]);
@@ -360,6 +370,9 @@ export class FuelBatchesService {
         category: b.category as FuelBatchDTO['category'],
         status: b.status as FuelBatchStatus,
         createdBy: b.createdBy,
+        submittedBy: b.submittedBy,
+        submittedByName: actorDisplayName(b.submittedBy, people),
+        ...(operators.has(b.id) ? { canCompleteHandover: records.length > 0 && records.every(r => mayCompleteHandover(user, b.subsidiaryId, r.category, operators.get(b.id)!)) } : {}),
         createdByName: actorDisplayName(b.createdBy, people),
         uploaders: facts
           ? [{ id: facts.uploadedBy, name: actorDisplayName(facts.uploadedBy, people) }]
@@ -480,7 +493,7 @@ export class FuelBatchesService {
     user: RequestUser,
     id: string,
     action: 'submit' | 'recall' | 'review' | 'approve' | 'reject',
-    gate: (batch: FuelBatch) => void,
+    gate: (batch: FuelBatch, operatorId: string | null) => void,
     perRecord: (tx: Prisma.TransactionClient, seen: ActivityRecord, current: LiveRecord, batch: FuelBatch) => Promise<unknown>,
     after: (batch: FuelBatch) => Prisma.FuelBatchUpdateInput,
     prepare?: (records: ActivityRecord[]) => Promise<void>,
@@ -490,6 +503,7 @@ export class FuelBatchesService {
     if (prepare) await prepare(seenRecords);
     try {
       await this.prisma.$transaction(async (tx) => {
+        if (seenRecords.some(r => r.entryParty === 'central_reporter')) await lockHandoverWriter(tx, user.organisationId);
         const [locked] = await tx.$queryRaw<Array<{ id: string }>>`SELECT id::text FROM fuel_batches WHERE id = ${id}::uuid FOR UPDATE`;
         if (!locked) throw new ResourceNotFoundError('fuel_batch_not_found');
         const batch = await tx.fuelBatch.findUniqueOrThrow({ where: { id } });
@@ -497,7 +511,14 @@ export class FuelBatchesService {
         // A batch is never moved past its records: with none live (each voided)
         // no record's own status or approver gate would run (QA review of PR B).
         if (seenRecords.length === 0) throw new FuelBatchNotOpenError();
-        gate(batch);
+        let operatorId: string | null = batch.createdBy;
+        if ((action === 'submit' || action === 'recall') && seenRecords.some(record => record.entryParty === 'central_reporter')) {
+          const assignment = await tx.workHandoverItem.findFirst({
+            where: { organisationId: batch.organisationId, packageId: id }, select: { assigneeId: true },
+          });
+          if (assignment) operatorId = assignment.assigneeId;
+        }
+        gate(batch, operatorId);
         await declareFuelBatchStep(tx, id);
         await lockPeriodsShared(tx, seenRecords.map(periodOf));
         // The author's own steps: its role and its access to the batch's
@@ -530,7 +551,7 @@ export class FuelBatchesService {
         // authorised the step (second review of the branch, P2).
         const actor =
           action === 'review' || action === 'approve' || action === 'reject'
-            ? await deciderFor(tx, user, { createdBy: batch.createdBy, subsidiaryId: batch.subsidiaryId }, action)
+            ? await deciderFor(tx, user, { createdBy: batch.createdBy, submittedBy: batch.submittedBy, subsidiaryId: batch.subsidiaryId }, action)
             : user;
         await this.audit.record(
           actor,
@@ -581,9 +602,9 @@ export class FuelBatchesService {
     const recomputed = new Map<string, Awaited<ReturnType<ActivityRecordsService['recomputeFor']>>>();
     await this.step(
       user, id, 'submit',
-      (batch) => {
+      (batch, operatorId) => {
         if (batch.status !== 'draft' && batch.status !== 'rejected') throw new FuelBatchNotOpenError();
-        if (batch.createdBy !== user.id) throw new ForbiddenException(errorBody('record_submit_forbidden', 'Only the batch’s author submits it.'));
+        if (operatorId !== user.id) throw new ForbiddenException(errorBody('record_submit_forbidden', 'Only the batch’s author submits it.'));
       },
       // Each record is judged by the record-level anomaly check a manual
       // record has (phase3 design D9: the check keyed by account and invoice
@@ -595,7 +616,7 @@ export class FuelBatchesService {
         });
       },
       (batch) => ({
-        status: 'submitted', submittedAt: new Date(), submissionCount: batch.submissionCount + 1,
+        status: 'submitted', submittedAt: new Date(), submittedBy: user.id, submissionCount: batch.submissionCount + 1,
         varianceReason: varianceReason?.trim() || null,
       }),
       async (records) => {
@@ -608,10 +629,10 @@ export class FuelBatchesService {
     if (!mayAuthorRecords(user)) throw new ForbiddenException(ROLE_REFUSAL);
     await this.step(
       user, id, 'recall',
-      (batch) => {
+      (batch, operatorId) => {
         if (batch.status !== 'submitted') throw new ConflictException(errorBody('record_changed', 'Only a submitted batch nobody has opened can be recalled.'));
         // The author's own step, at the batch as for each record (security review of PR B).
-        if (batch.createdBy !== user.id) throw new AuthorOnlyRefusedError('recall');
+        if ((batch.submittedBy ?? batch.createdBy) !== user.id || operatorId !== user.id) throw new AuthorOnlyRefusedError('recall');
       },
       (tx, seen, current) => this.records.recallLocked(tx, user, seen, current),
       () => ({ status: 'draft', submittedAt: null }),
@@ -720,7 +741,12 @@ export class FuelBatchesService {
     const removed: Array<{ id: string; storagePath: string }> = [];
     try {
       await this.prisma.$transaction(async (tx) => {
+        await lockHandoverWriter(tx, user.organisationId);
         const batch = await this.lockOpen(tx, user, id, false);
+        const handedOver = await tx.workHandoverItem.findFirst({
+          where: { packageId: id, organisationId: batch.organisationId }, select: { id: true },
+        });
+        if (handedOver) throw new ForbiddenException(errorBody('record_author_forbidden', 'A handed-over package keeps its declarations.'));
         // A batch written for another reporting company is not rewritten for this one (sixth review, P2).
         if (batch.reportedBySubsidiaryId !== reportingHeaderFor(user, batch.subsidiaryId)) throw new FuelBatchReportingChangedError();
         await declareFuelBatchStep(tx, id);
@@ -778,11 +804,16 @@ export class FuelBatchesService {
     const removed: Array<{ id: string; storagePath: string }> = [];
     try {
       await this.prisma.$transaction(async (tx) => {
+        await lockHandoverWriter(tx, user.organisationId);
         const batch = await this.lockOpen(tx, user, id, can(user.role, 'fuel_rows.take_over'));
         await declareFuelBatchStep(tx, id);
         const records = await tx.activityRecord.findMany({ where: { fuelBatchId: id, status: { not: 'voided' } }, orderBy: { id: 'asc' } });
         await lockPeriodsShared(tx, records.map(periodOf));
         await lockAuthorAccess(tx, user, batch.subsidiaryId, batch.category, 'edit');
+        if (!can(user.role, 'fuel_rows.take_over') && records.some(r => r.entryParty === 'central_reporter') &&
+            await tx.workHandoverItem.count({ where: { packageId: id, organisationId: user.organisationId! } })) {
+          throw new ForbiddenException(errorBody('record_author_forbidden', 'A handed-over package cannot be withdrawn by its former author.'));
+        }
         for (const record of records) {
           const current = await this.records.lockSeenRecord(tx, record, user.organisationId);
           removed.push(...(await this.records.removeLocked(tx, user, current)));

@@ -211,6 +211,7 @@ function createPrismaMock() {
       return [{ id: 'locked' }];
     }),
     $executeRaw: vi.fn().mockResolvedValue(1),
+    workHandoverItem: { findFirst: vi.fn().mockResolvedValue(null) },
     activityRecord: {
       // Default [] so the anomaly baseline query finds no priors (no anomaly)
       // unless a test overrides it.
@@ -351,7 +352,7 @@ const PERSISTED_KEYS = [
   'periodValue', 'category', 'activityType', 'scope', 'status', 'activityValue',
   'activityUnit', 'input', 'parameters', 'calculation', 'createdBy', 'anomalyFlag',
   'anomalyBaselinePriorCount', 'anomalyBaselineTCo2e', 'varianceReason',
-  'reviewedBy', 'reviewedAt', 'reviewNote', 'submittedAt', 'submissionCount', 'voidReason', 'voidedBy',
+  'reviewedBy', 'reviewedAt', 'reviewNote', 'submittedAt', 'submittedBy', 'submissionCount', 'voidReason', 'voidedBy',
   'voidedAt', 'importBatchId', 'evidenceCount', 'createdAt', 'updatedAt',
   // inc26-central-reporter-onboarding D1: the stored reporting entity, read as
   // it means (empty is the record's own company). Its NAME is resolved, never audited.
@@ -7017,13 +7018,16 @@ describe('ActivityRecordsService — the approver chain (inc26-roles-approval-ch
           {
             NOT: {
               OR: [
-                { createdBy: { in: ['user-admin', 'user-admin-2'] } },
-                { createdBy: 'user-super-admin', subsidiaryId: 'sub-1' },
-                { createdBy: 'user-super-admin', subsidiaryId: 'sub-2' },
+                { subsidiaryId: 'sub-1', createdBy: 'user-super-admin', submittedBy: { not: null } },
+                { subsidiaryId: 'sub-2', createdBy: 'user-super-admin', submittedBy: { not: null } },
+                { OR: [{ submittedBy: { not: null, in: ['user-admin', 'user-admin-2'] } }, { submittedBy: null, createdBy: { in: ['user-admin', 'user-admin-2'] } }] },
+                { subsidiaryId: 'sub-1', OR: [{ submittedBy: { not: null, in: ['user-super-admin'] } }, { submittedBy: null, createdBy: { in: ['user-super-admin'] } }] },
+                { subsidiaryId: 'sub-2', OR: [{ submittedBy: { not: null, in: ['user-super-admin'] } }, { submittedBy: null, createdBy: { in: ['user-super-admin'] } }] },
                 { subsidiaryId: { notIn: ['sub-1', 'sub-2'] } },
               ],
             },
           },
+          { OR: [{ submittedBy: null }, { createdBy: { not: superAdmin().id } }] },
         ],
       });
     });
@@ -7035,9 +7039,11 @@ describe('ActivityRecordsService — the approver chain (inc26-roles-approval-ch
       expect(mine).toEqual({
         status: { in: ['submitted', 'under_review'] },
         OR: [
-          { createdBy: { in: ['user-admin', 'user-admin-2'] } },
-          { createdBy: 'user-super-admin', subsidiaryId: 'sub-1' },
-          { createdBy: 'user-super-admin', subsidiaryId: 'sub-2' },
+          { subsidiaryId: 'sub-1', createdBy: 'user-super-admin', submittedBy: { not: null } },
+          { subsidiaryId: 'sub-2', createdBy: 'user-super-admin', submittedBy: { not: null } },
+          { OR: [{ submittedBy: { not: null, in: ['user-admin', 'user-admin-2'] } }, { submittedBy: null, createdBy: { in: ['user-admin', 'user-admin-2'] } }] },
+          { subsidiaryId: 'sub-1', OR: [{ submittedBy: { not: null, in: ['user-super-admin'] } }, { submittedBy: null, createdBy: { in: ['user-super-admin'] } }] },
+          { subsidiaryId: 'sub-2', OR: [{ submittedBy: { not: null, in: ['user-super-admin'] } }, { submittedBy: null, createdBy: { in: ['user-super-admin'] } }] },
           { subsidiaryId: { notIn: ['sub-1', 'sub-2'] } },
         ],
       });

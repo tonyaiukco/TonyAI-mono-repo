@@ -1,3 +1,4 @@
+import { lockHandoverWriter } from '../auth/tenant-admin-lock';
 import {
   BadRequestException,
   ForbiddenException,
@@ -108,6 +109,7 @@ import { closedRecordIds } from './closed-periods';
 import { normaliseRecordFilters, RECORD_SORTS, recordFilterWhere, type RecordFilters } from './record-page';
 import { approversFor, awaitingDecisionWhere, deciderFor } from './record-approver';
 import { assertCategoryGranted, inRecordScope } from './record-scope';
+import { mayCompleteHandover, workOperator } from '../central-reporting/work-operator';
 import { recordCentralReportingRefusal } from '../central-reporting/central-reporting-errors';
 import {
   assertNotExactDuplicate,
@@ -497,6 +499,7 @@ export class ActivityRecordsService {
       parameters: (r.parameters as RecordParameters | null) ?? null,
       calculation: r.calculation as unknown as ActivityCalculationSnapshot,
       createdBy: r.createdBy,
+      submittedBy: r.submittedBy,
       anomalyFlag: r.anomalyFlag,
       anomalyBaselinePriorCount: r.anomalyBaselinePriorCount,
       anomalyBaselineTCo2e: r.anomalyBaselineTCo2e,
@@ -553,6 +556,7 @@ export class ActivityRecordsService {
       // vanished from the row the instant a reviewer took the record into
       // review. Requiring the map means there is no shape to forget to pass.
       createdByName: actorDisplayName(r.createdBy, actors),
+      submittedByName: actorDisplayName(r.submittedBy, actors),
       reviewedByName: actorDisplayName(r.reviewedBy, actors),
       voidedByName: actorDisplayName(r.voidedBy, actors),
       // Required for the same reason as the names: the review sheet replaces
@@ -595,13 +599,13 @@ export class ActivityRecordsService {
    */
   private async actorsFor(
     user: RequestUser,
-    records: readonly Pick<ActivityRecord, 'createdBy' | 'reviewedBy' | 'voidedBy'>[],
+    records: readonly Pick<ActivityRecord, 'createdBy' | 'reviewedBy' | 'voidedBy' | 'submittedBy'>[],
   ): Promise<Map<string, ResolvedProfile>> {
     const known = new Map<string, ResolvedProfile>([
       [user.id, { email: user.email, fullName: user.fullName }],
     ]);
     const unknown = records
-      .flatMap((r) => [r.createdBy, r.reviewedBy, r.voidedBy])
+      .flatMap((r) => [r.createdBy, r.submittedBy, r.reviewedBy, r.voidedBy])
       .filter((id): id is string => !!id && !known.has(id));
     if (unknown.length === 0) return known;
     for (const [id, profile] of await resolveProfiles(this.prisma, unknown)) {
@@ -664,6 +668,7 @@ export class ActivityRecordsService {
   ): Promise<T> {
     try {
       return await this.prisma.$transaction(async (tx) => {
+        if (seen.entryParty === 'central_reporter') await lockHandoverWriter(tx, organisationId);
         await lockPeriodsShared(tx, [periodOf(seen), ...alsoPeriods]);
         return fn(tx, await this.lockSeenRecord(tx, seen, organisationId));
       }, LIFECYCLE_TX);
@@ -714,13 +719,13 @@ export class ActivityRecordsService {
    * and approve it once submitted, which D01 (creator ≠ approver) could not
    * see. `mayEditRecord` in the contract is the same rule for the screens.
    */
-  private assertCanEdit(user: RequestUser, record: ActivityRecord): void {
+  private assertCanEdit(user: RequestUser, record: ActivityRecord, authorised: boolean): void {
     if (!mayAuthorRecords(user)) {
       throw new ForbiddenException(
         'Your role may not modify activity records',
       );
     }
-    if (record.createdBy !== user.id) {
+    if (!authorised) {
       throw new AuthorOnlyRefusedError('edit');
     }
     this.assertEditableStatus(record);
@@ -872,6 +877,7 @@ export class ActivityRecordsService {
       orderBy: keysetOrderBy(sort) as Prisma.ActivityRecordOrderByWithRelationInput[],
       take: limit + 1,
       include: {
+        handoverItems: { select: { assigneeId: true } },
         _count: { select: { evidenceLinks: true } },
         location: { select: { name: true } },
       },
@@ -891,7 +897,8 @@ export class ActivityRecordsService {
       sort,
       binding,
       (r) => sort.keys.map((k) => r[k.field as 'createdAt' | 'submittedAt' | 'id']),
-      (r) => ({ ...this.toDTO(r, r._count.evidenceLinks, actors, fuelRecords, approvers, reportingNames), periodLocked: locked.has(r.id) }),
+      (r) => ({ ...this.toDTO(r, r._count.evidenceLinks, actors, fuelRecords, approvers, reportingNames), periodLocked: locked.has(r.id),
+        ...(r.handoverItems?.[0] ? { canCompleteHandover: mayCompleteHandover(user, r.subsidiaryId, r.category, r.handoverItems[0].assigneeId) } : {}) }),
     );
   }
 
@@ -926,7 +933,13 @@ export class ActivityRecordsService {
       approversFor(this.prisma, [record]),
       reportingNamesFor(this.prisma, user.organisationId, [record]),
     ]);
-    return this.toDTO(record, evidenceCount, actors, fuelRecords, approvers, reportingNames);
+    const dto = this.toDTO(record, evidenceCount, actors, fuelRecords, approvers, reportingNames);
+    const operator = await workOperator(this.prisma, user, record, false);
+    if (operator.revision !== null) {
+      dto.canCompleteHandover = operator.authorised;
+      dto.periodLocked = (await closedRecordIds(this.prisma, [record])).has(record.id);
+    }
+    return dto;
   }
 
   /** `scoped` narrowed to the pending records the caller decides, when the
@@ -1353,7 +1366,12 @@ export class ActivityRecordsService {
   ): Promise<ActivityRecordDTO> {
     const existing = await this.loadScoped(user, id);
     assertNotInFuelBatch(existing);
-    this.assertCanEdit(user, existing);
+    const operator = await workOperator(this.prisma, user, existing, false);
+    if (!operator.authorised && existing.createdBy === user.id && existing.entryParty === 'central_reporter') {
+      // Report a revoked membership with the same scoped refusal a create receives.
+      await this.prisma.$transaction(tx => lockAuthorAccess(tx, user, existing.subsidiaryId, existing.category, 'edit'));
+    }
+    this.assertCanEdit(user, existing, operator.authorised);
     assertSameVersion(existing, dto.seenUpdatedAt);
 
     // Resolve the effective values (dto overrides existing) so we can recompute.
@@ -1525,6 +1543,10 @@ export class ActivityRecordsService {
           // of WP8, P1): a role, company or category changed after the request
           // was authorised is not written to — the same judgement a create
           // makes, and before the period reads. Only the author edits.
+          const currentOperator = await workOperator(tx, user, current, true);
+          if (operator.revision !== currentOperator.revision) throw new RecordChangedError();
+          this.assertCanEdit(user, current, currentOperator.authorised);
+          if (currentOperator.revision !== null && changesCategory) throw new AuthorOnlyRefusedError('edit');
           await lockAuthorAccess(tx, user, current.subsidiaryId, category, 'edit');
           await this.assertPeriodNotLocked(periodOf(current), tx);
           if (moves) await this.assertPeriodNotLocked(target, tx);
@@ -1640,6 +1662,10 @@ export class ActivityRecordsService {
     // names them commits with them. Only their blobs wait for the commit.
     const deleted = await this.withLockedRecord(existing, user.organisationId, async (tx, current) => {
       regate(existing, current, () => this.assertCanDelete(user, current));
+      if (current.entryParty === 'central_reporter' && !can(user.role, 'record.delete_any_draft')) {
+        await lockAuthorAccess(tx, user, current.subsidiaryId, current.category, 'edit');
+        if ((await workOperator(tx, user, current, false)).revision !== null) throw new AuthorOnlyRefusedError('delete');
+      }
       return this.removeLocked(tx, user, current);
     });
     await this.evidence.removeBlobs(deleted.map((f) => f.storagePath));
@@ -1768,6 +1794,7 @@ export class ActivityRecordsService {
     recomputed: Awaited<ReturnType<ActivityRecordCalculation['recompute']>>,
     batch?: FuelBatchSubmission,
   ): Promise<WrittenRecord & FuelResolved> {
+    const operator = await workOperator(tx, user, record, true);
     regate(seen, record, () => {
       if (!SUBMITTABLE_STATUSES.has(record.status)) {
         throw new BadRequestException(
@@ -1784,7 +1811,7 @@ export class ActivityRecordsService {
       // colleague's half-finished figure out of their hands into review. It
       // is also what makes the submitter always the creator, which the
       // approval gate (D01) relies on.
-      if (record.createdBy !== user.id) {
+      if (!operator.authorised) {
         throw new SubmitAuthorRefusedError(
           record.status === ActivityRecordStatus.rejected,
         );
@@ -1912,11 +1939,12 @@ export class ActivityRecordsService {
     seen: ActivityRecord,
     record: ActivityRecord & { location: { name: string } | null },
   ): Promise<WrittenRecord & FuelResolved> {
+    const operator = await workOperator(tx, user, record, true);
     regate(seen, record, () => {
       if (!isRecallable(record.status)) {
         throw new RecordNotRecallableError(record.status);
       }
-      if (record.createdBy !== user.id) {
+      if (!operator.authorised || (record.submittedBy ?? record.createdBy) !== user.id) {
         throw new AuthorOnlyRefusedError('recall');
       }
     });
@@ -2309,7 +2337,7 @@ export class ActivityRecordsService {
         // WP5: the count of submissions, set in this same compare-and-set
         // update, so a lost race writes nothing and a bulk submit counts each
         // record through the submit it calls per id. Nothing else changes it.
-        ...(submission !== null ? { submittedAt: new Date(), submissionCount: submission } : {}),
+        ...(submission !== null ? { submittedAt: new Date(), submissionCount: submission, submittedBy: user.id } : {}),
         // A recalled record is a draft again: it is not in the review queue,
         // and the queue's clock starts afresh at its next submit (BUG-R2-03).
         ...(status === ActivityRecordStatus.draft ? { submittedAt: null } : {}),

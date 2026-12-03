@@ -68,10 +68,33 @@ export async function companiesWithActiveSuperAdmin(db: Db, subsidiaryIds: reado
   return new Set(rows.map((r) => r.subsidiaryId));
 }
 
+/** A handed-over submission cannot be decided by its creator if they now supervise the company. */
+async function staffedForDelegation(db: Db, refs: readonly Pick<PendingRef, 'createdBy' | 'submittedBy' | 'subsidiaryId'>[]) {
+  const companies = [...new Set(refs.filter(r => r.submittedBy && r.submittedBy !== r.createdBy).map(r => r.subsidiaryId))];
+  if (!companies.length) return new Map<string, Set<string>>();
+  const rows = await db.userSubsidiaryAccess.findMany({
+    where: { subsidiaryId: { in: companies }, ...SUPER_ADMIN_ROW, profile: ACTIVE_ACCOUNT },
+    select: { subsidiaryId: true, userId: true },
+  });
+  const result = new Map(companies.map(id => [id, new Set<string>()]));
+  for (const row of rows) result.get(row.subsidiaryId)?.add(row.userId);
+  return result;
+}
+
+function independentlyStaffed(
+  supervisors: Map<string, Set<string>>, ref: Pick<PendingRef, 'subsidiaryId' | 'createdBy' | 'submittedBy'>,
+  staffed: Set<string>,
+): boolean {
+  const people = supervisors.get(ref.subsidiaryId);
+  if (!ref.submittedBy || ref.submittedBy === ref.createdBy || !people) return staffed.has(ref.subsidiaryId);
+  return [...people].some(id => id !== ref.createdBy && id !== ref.submittedBy);
+}
+
 interface PendingRef {
   id: string;
   status: string;
   createdBy: string | null;
+  submittedBy?: string | null;
   subsidiaryId: string;
 }
 
@@ -123,17 +146,19 @@ export async function approversFor(db: Db, records: readonly PendingRef[]): Prom
   const pending = records.filter((r) => isPending(r.status));
   for (const r of records) if (!isPending(r.status)) out.set(r.id, null);
   if (!pending.length) return out;
-  const [authors, staffed] = await Promise.all([
-    authorRolesIn(db, pending),
+  const routing = pending.map(r => ({ ...r, createdBy: r.submittedBy ?? r.createdBy }));
+  const [authors, staffed, supervisors] = await Promise.all([
+    authorRolesIn(db, routing),
     companiesWithActiveSuperAdmin(db, pending.map((r) => r.subsidiaryId)),
+    staffedForDelegation(db, pending),
   ]);
-  for (const r of pending) {
+  for (const [index, r] of routing.entries()) {
     out.set(
       r.id,
       recordApprover({
         authorRole: authors.roleOf(r),
         authorDisabled: authors.disabled(r.createdBy),
-        companyHasActiveSuperAdmin: staffed.has(r.subsidiaryId),
+        companyHasActiveSuperAdmin: independentlyStaffed(supervisors, pending[index]!, staffed),
       }),
     );
   }
@@ -164,7 +189,7 @@ export type DecisionKind = 'review' | 'reject' | 'approve';
 export async function assertRecordApprover(
   tx: Db,
   user: RequestUser,
-  record: { createdBy: string | null; subsidiaryId: string },
+  record: Pick<PendingRef, 'createdBy' | 'submittedBy' | 'subsidiaryId'>,
   kind: DecisionKind,
 ): Promise<RecordApprover> {
   return (await checkRecordApprover(tx, user, record, kind)).approver;
@@ -179,7 +204,7 @@ export async function assertRecordApprover(
 export async function deciderFor(
   tx: Db,
   user: RequestUser,
-  record: { createdBy: string | null; subsidiaryId: string },
+  record: Pick<PendingRef, 'createdBy' | 'submittedBy' | 'subsidiaryId'>,
   kind: DecisionKind,
 ): Promise<RequestUser> {
   const { deciderRole } = await checkRecordApprover(tx, user, record, kind);
@@ -189,10 +214,11 @@ export async function deciderFor(
 async function checkRecordApprover(
   tx: Db,
   user: RequestUser,
-  record: { createdBy: string | null; subsidiaryId: string },
+  record: Pick<PendingRef, 'createdBy' | 'submittedBy' | 'subsidiaryId'>,
   kind: DecisionKind,
 ): Promise<{ approver: RecordApprover; deciderRole: RequestUser['role'] }> {
-  const [decider, authors, staffed] = await Promise.all([
+  const sender = { ...record, createdBy: record.submittedBy ?? record.createdBy };
+  const [decider, authors, staffed, supervisors] = await Promise.all([
     tx.profile.findUnique({
       where: { id: user.id },
       select: {
@@ -201,8 +227,9 @@ async function checkRecordApprover(
         subsidiaryAccess: { where: { subsidiaryId: record.subsidiaryId, kind: 'assigned' }, select: { role: true } },
       },
     }),
-    authorRolesIn(tx, [record]),
+    authorRolesIn(tx, [sender]),
     companiesWithActiveSuperAdmin(tx, [record.subsidiaryId]),
+    staffedForDelegation(tx, [record]),
   ]);
   if (!decider || decider.disabledAt) throw new AccountDisabledError();
   let deciderRole: RequestUser['role'];
@@ -222,17 +249,17 @@ async function checkRecordApprover(
   if (!can(deciderRole, 'record.decide')) {
     throw new ForbiddenException('Only a masterkey or a super_admin may decide records');
   }
-  const isAuthor = record.createdBy === user.id;
+  const isAuthor = record.createdBy === user.id || record.submittedBy === user.id;
   if (isAuthor && deciderRole !== 'masterkey') {
     if (kind === 'review') throw new SelfReviewRefusedError();
     if (kind === 'approve') throw new SelfApprovalRefusedError();
   }
   const approver = recordApprover({
-    authorRole: authors.roleOf(record),
-    authorDisabled: authors.disabled(record.createdBy),
-    companyHasActiveSuperAdmin: staffed.has(record.subsidiaryId),
+    authorRole: authors.roleOf(sender),
+    authorDisabled: authors.disabled(sender.createdBy),
+    companyHasActiveSuperAdmin: independentlyStaffed(supervisors, record, staffed),
   });
-  if (!mayDecideRecord({ id: user.id, role: deciderRole }, record, approver)) {
+  if ((isAuthor && deciderRole !== 'masterkey') || !mayDecideRecord({ id: user.id, role: deciderRole }, record, approver)) {
     throw new NotRecordApproverError(approver);
   }
   return { approver, deciderRole };
@@ -265,19 +292,36 @@ export async function awaitingDecisionWhere(db: Db, user: RequestUser): Promise<
   const masterkeyIds = masterkeys.map((m) => m.id);
   // Authors who are super_admins of the record's company (their records go to
   // the masterkeys while they are not disabled, whether or not they accepted).
-  const bySuperAdmin: Prisma.ActivityRecordWhereInput[] = superAdminRows.map((r) => ({ createdBy: r.userId, subsidiaryId: r.subsidiaryId }));
+  const senderIs = (ids: string[]): Prisma.ActivityRecordWhereInput => ({
+    OR: [{ submittedBy: { not: null, in: ids } }, { submittedBy: null, createdBy: { in: ids } }],
+  });
+  const bySuperAdmin: Prisma.ActivityRecordWhereInput[] = superAdminRows.map((r) => ({
+    ...senderIs([r.userId]), subsidiaryId: r.subsidiaryId,
+  }));
   // Companies staffed by an ACTIVE super_admin (an accepted invitation or none).
   const staffed = [...new Set(superAdminRows
     .filter((r) => r.profile.invitation === null || r.profile.invitation.status === InvitationStatus.accepted)
     .map((r) => r.subsidiaryId))];
   const pending: Prisma.ActivityRecordWhereInput = { status: { in: [...PENDING_STATUSES] } };
+  const activeByCompany = new Map<string, string[]>();
+  for (const r of superAdminRows) {
+    if (r.profile.invitation && r.profile.invitation.status !== InvitationStatus.accepted) continue;
+    const ids = activeByCompany.get(r.subsidiaryId) ?? [];
+    ids.push(r.userId);
+    activeByCompany.set(r.subsidiaryId, ids);
+  }
+  const onlyCreator = [...activeByCompany].flatMap(([subsidiaryId, ids]) =>
+    ids.length === 1 ? [{ subsidiaryId, createdBy: ids[0], submittedBy: { not: null } }] : [],
+  );
   const toMasterkeys: Prisma.ActivityRecordWhereInput[] = [
-    ...(masterkeyIds.length ? [{ createdBy: { in: masterkeyIds } }] : []),
+    ...onlyCreator,
+    ...(masterkeyIds.length ? [senderIs(masterkeyIds)] : []),
     ...bySuperAdmin,
     { subsidiaryId: { notIn: staffed } },
   ];
   if (user.role === 'masterkey') return { ...pending, OR: toMasterkeys };
   // A super_admin: the records of its companies routed to their super_admin.
   const mine = user.accessibleSubsidiaryIds.filter((id) => staffed.includes(id));
-  return { ...pending, AND: [{ subsidiaryId: { in: mine } }, { NOT: { OR: toMasterkeys } }] };
+  return { ...pending, AND: [{ subsidiaryId: { in: mine } }, { NOT: { OR: toMasterkeys } },
+    { OR: [{ submittedBy: null }, { createdBy: { not: user.id } }] }] };
 }

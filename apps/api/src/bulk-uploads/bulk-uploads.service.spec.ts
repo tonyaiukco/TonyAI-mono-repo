@@ -182,6 +182,7 @@ function fakePrisma(db: Db) {
         const r = db.importBatches.find((x) => x.id === values[0] && x.organisationId === values[1]);
         return r ? [{ state: r.state }] : [];
       }
+      if (sql.includes('central_record_transferred')) return [];
       if (sql.includes('FROM profiles') && sql.includes('FOR SHARE')) return [];
       // A saved choice's lock before its correction or deletion (bulk-mappings.service).
       if (sql.includes('FROM bulk_mappings') && sql.includes('FOR UPDATE')) return db.bulkMappings.some((m) => m.id === values[0]) ? [{ found: 1 }] : [];
@@ -560,6 +561,9 @@ describe("the upload's membership (security review 11.3, F2)", () => {
   it('lets a draft stored before the membership was kept go on under any membership of its uploader', async () => {
     const draft = await service.create(reporter, csv([JAN]), { category: MC });
     db.importBatches[0]!.membershipKey = null;
+    const profile = db.profiles.find(p => p.id === REPORTER)!;
+    profile.subsidiaryAccess = profile.subsidiaryAccess.filter(row => row.subsidiaryId !== A);
+    profile.subsidiaryAccess.push({ subsidiaryId: A, kind: 'assigned', role: 'standard_user', categories: [MC] });
     await expect(service.preview(reporterInA, draft.id, choices())).resolves.toMatchObject({ uploadId: draft.id });
   });
 });
