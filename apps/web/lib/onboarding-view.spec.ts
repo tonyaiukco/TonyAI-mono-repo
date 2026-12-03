@@ -8,6 +8,7 @@ import {
   ONBOARDING_STEPS,
   approachWrite,
   organisationAction,
+  rootOf,
   derivedAffiliated,
   maySeeStep,
   nextStep,
@@ -94,13 +95,30 @@ describe('step 1: the organisation (Phase 3, Bug Report v5 item 06)', () => {
 
   it('preserves an unchanged root and patches only edited fields on the same company', () => {
     expect(organisationAction(root, form, ['TR'])).toEqual({ kind: 'none' });
-    const legacy = { ...root, sector: ' Energy ', legalName: ' Holding ' };
+    expect(organisationAction(root, { ...form, tradingName: ' Hold ' }, ['TR'])).toEqual({ kind: 'none' });
+    const legacy = { ...root, sector: ' Energy ', legalName: ' Holding ', tradingName: ' Hold ' };
     expect(organisationAction(legacy, { ...legacy, naceCode: '12.34' }, ['TR'])).toEqual({
       kind: 'update', id: root.id, changes: { naceCode: '12.34' },
     });
     expect(organisationAction({ ...root, sector: null, naceCode: '12.34' }, form, ['TR'])).toEqual({
       kind: 'update', id: 'root', changes: { sector: 'Energy', naceCode: null },
     });
+  });
+
+  it('updates the geography of the existing root when coverage permits the new value', () => {
+    expect(organisationAction(root, { ...form, geographyCode: 'UK' }, ['TR', 'UK'])).toEqual({
+      kind: 'update', id: root.id, changes: { geographyCode: 'UK' },
+    });
+  });
+
+  it('finds the holding after a company in the node list', () => {
+    const holding = node('root', 'holding');
+    expect(rootOf([node('a', 'company'), holding])).toBe(holding);
+  });
+
+  it('names wizard steps three and four in both catalogues', () => {
+    expect(MESSAGES.tr.onboarding.steps).toMatchObject({ companies: 'Ana şirketler ve konumlar', boundaries: 'Üst envanter sınırları' });
+    expect(MESSAGES.en.onboarding.steps).toMatchObject({ companies: 'Main companies and locations', boundaries: 'Top-level inventory boundaries' });
   });
 
   it('derives "Do you have affiliated companies?": Yes once a company other than the root exists, else asked again', () => {

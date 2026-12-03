@@ -8,8 +8,8 @@
   "steps": {
     "organisation": "Introduce your organisation / business",
     "sectorGroups": "Sector groups",
-    "companies": "Companies and locations",
-    "boundaries": "Inventory boundaries",
+    "companies": "Main companies and locations",
+    "boundaries": "Top-level inventory boundaries",
     "approach": "Consolidation approach",
     "users": "Roles and users",
     "centralReporter": "Central reporter (optional)",

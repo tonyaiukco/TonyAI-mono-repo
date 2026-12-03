@@ -8,8 +8,8 @@
   "steps": {
     "organisation": "Kuruluşunuzu / İşletmenizi tanıtın",
     "sectorGroups": "Sektör grupları",
-    "companies": "Şirketler ve konumlar",
-    "boundaries": "Envanter sınırları",
+    "companies": "Ana şirketler ve konumlar",
+    "boundaries": "Üst envanter sınırları",
     "approach": "Konsolidasyon yaklaşımı",
     "users": "Roller ve kullanıcılar",
     "centralReporter": "Merkezi raportör (isteğe bağlı)",
