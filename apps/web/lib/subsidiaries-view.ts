@@ -17,7 +17,7 @@ export type BlockerKey = `blockers.${SubsidiaryBlockerKind}`;
 /**
  * Why the subsidiary cannot be deleted, one line per dependent, in the user's
  * language — the same facts and order as the API's own sentences
- * (`SubsidiarySummaryDTO.blockerCounts`; English word for word the server's,
+ * (`SubsidiarySummaryDTO.blockerCounts`; worded for the company page,
  * its counts grouped). An API that sent no facts (an older build) is shown by
  * its English sentences, never by nothing.
  */

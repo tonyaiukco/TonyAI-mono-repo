@@ -122,8 +122,8 @@
     "deletableNothing": "Nothing depends on this subsidiary, so it can be deleted from the register."
   },
   "blockers": {
-    "terminalRecords": "{count} approved, locked or voided activity record(s) belong to this subsidiary, and deleting it would permanently destroy them along with their evidence. Those records cannot be deleted at any point, so a subsidiary that has reported data stays. Set its status to \"inactive\" to retire it instead.",
-    "frozenBoundaryVersions": "This subsidiary is declared in {count} confirmed or captured inventory boundary version(s), which record the inventory a report was issued from and never change, so a subsidiary declared in one stays. Set its status to \"inactive\" to retire it instead.",
+    "terminalRecords": "{count} approved, locked or voided activity record(s) belong to this subsidiary, and deleting it would permanently destroy them along with their evidence. Those records cannot be deleted at any point, so a subsidiary that has reported data stays.",
+    "frozenBoundaryVersions": "This subsidiary is declared in {count} confirmed or captured inventory boundary version(s), which record the inventory a report was issued from and never change, so a subsidiary declared in one stays.",
     "children": "{count} company(ies) beneath it",
     "locations": "{count} location(s)",
     "reviewRecords": "{count} record(s) awaiting review",
@@ -135,7 +135,7 @@
     "openBoundaryVersions": "{count} open inventory boundary version(s) declaring it",
     "reportedRecords": "{count} record(s) of other companies naming it as their reporting company",
     "centralReporters": "{count} central reporter(s) whose main company it is",
-    "fuelRows": "{count} row(s) of uploaded fuel files belong to this subsidiary. Fuel rows are never deleted, so a subsidiary that holds them stays. Set its status to \"inactive\" to retire it instead.",
+    "fuelRows": "{count} row(s) of uploaded fuel files belong to this subsidiary. Fuel rows are never deleted, so a subsidiary that holds them stays.",
     "fuelAccounts": "{count} fuel account(s) mapped or proposed to it"
   },
   "locations": {

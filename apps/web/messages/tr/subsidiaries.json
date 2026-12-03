@@ -122,8 +122,8 @@
     "deletableNothing": "Bu bağlı şirkete bağlı bir şey yok, bu yüzden sicilden silinebilir."
   },
   "blockers": {
-    "terminalRecords": "Bu bağlı şirkete ait {count} onaylanmış, kilitli veya geçersiz kılınmış faaliyet kaydı var ve şirketi silmek bunları kanıtlarıyla birlikte kalıcı olarak yok eder. Bu kayıtlar hiçbir aşamada silinemez, bu yüzden veri raporlamış bir bağlı şirket kalır. Bunun yerine durumunu \"pasif\" yaparak kullanımdan kaldırın.",
-    "frozenBoundaryVersions": "Bu bağlı şirket, bir raporun dayandığı envanteri kaydeden ve hiç değişmeyen {count} onaylanmış veya rapora alınmış envanter sınırı sürümünde beyan edilmiş; bu yüzden böyle bir sürümde beyan edilen şirket kalır. Bunun yerine durumunu \"pasif\" yaparak kullanımdan kaldırın.",
+    "terminalRecords": "Bu bağlı şirkete ait {count} onaylanmış, kilitli veya geçersiz kılınmış faaliyet kaydı var ve şirketi silmek bunları kanıtlarıyla birlikte kalıcı olarak yok eder. Bu kayıtlar hiçbir aşamada silinemez, bu yüzden veri raporlamış bir bağlı şirket kalır.",
+    "frozenBoundaryVersions": "Bu bağlı şirket, bir raporun dayandığı envanteri kaydeden ve hiç değişmeyen {count} onaylanmış veya rapora alınmış envanter sınırı sürümünde beyan edilmiş; bu yüzden böyle bir sürümde beyan edilen şirket kalır.",
     "children": "altında {count} şirket",
     "locations": "{count} konum",
     "reviewRecords": "İnceleme bekleyen {count} kayıt",
@@ -135,7 +135,7 @@
     "openBoundaryVersions": "Onu beyan eden {count} açık envanter sınırı sürümü",
     "reportedRecords": "Onu raporlayan şirket olarak gösteren, başka şirketlere ait {count} kayıt",
     "centralReporters": "Ana şirketi bu şirket olan {count} merkezi raportör",
-    "fuelRows": "Bu bağlı şirkete ait, yüklenmiş yakıt dosyalarından {count} satır var. Yakıt satırları hiç silinmez, bu yüzden onları tutan bir bağlı şirket kalır. Bunun yerine durumunu \"pasif\" yaparak kullanımdan kaldırın.",
+    "fuelRows": "Bu bağlı şirkete ait, yüklenmiş yakıt dosyalarından {count} satır var. Yakıt satırları hiç silinmez, bu yüzden onları tutan bir bağlı şirket kalır.",
     "fuelAccounts": "Ona eşlenmiş veya önerilmiş {count} yakıt hesabı"
   },
   "locations": {
