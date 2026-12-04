@@ -4,7 +4,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Release
 
-- Hosted QA serves `main` at #395 as revision `ci131-1`. There is no production environment yet (LP2-04's production part).
+- Hosted QA serves `main` at #405 as revision `ci141-1`: #407's deploy stopped at the migrate step with nothing to apply and skipped its rollout. There is no production environment yet (LP2-04's production part).
 - Factor library on QA: the TR erratum (IPCC ordinal 4) and the fire-suppression erratum (IPCC ordinal 5) are live and sealed beside ETKB ordinal 1 and IPCC ordinal 2 (MGO); IPCC ordinals 1 and 3 are withdrawn. Loaded on `ci110-1` (#374).
 - Twelve records in review (ten submitted, two under review) are `calculation_stale` after the errata: each is refused at approval, and its approver returns it so the author saves it again.
 
@@ -13,16 +13,18 @@ Where the project stands, read at the start of every session. The orchestrator r
 - The QA team's round on specification v2.1 (#374). The owner's own retest passed; the team's result is recorded when it comes.
 - QA's real-file acceptance: A1–A15 with the real fuel files and the reader's gate on the 27 golden invoices plus a shared one; no result recorded yet. Checklist: [`docs/uat/v4_qa_handover.md`](../uat/v4_qa_handover.md).
 - Bug Report v5 (Phase 3), LP4-09: `phase3-organisation-and-review-fixes` (items 02, 04, 06–10, 17) merged (#379).
-- LP4-09's second change, `phase3-memberships-and-bulk-upload` (items 01, 03, 05, 11–16): merged (#381) and live on QA; QA's T1–T9 round with the real files is running ([follow-ups](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)).
+- LP4-09's second change, `phase3-memberships-and-bulk-upload` (items 01, 03, 05, 11–16): merged (#381) and live on QA; QA's T1–T9 round with the real files is owed (Owed; [follow-ups](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)).
 - Group A of those follow-ups (`phase3-follow-ups-group-a`; items 5, 6, 11a–c, 18, 24–26 and an intensity 502): merged (#383) and live on QA as `ci119-3`.
 - Group B (`phase3-follow-ups-group-b`; items 14, 19, 28; [D-20261202-01](../decisions/log/2026-12.md#d-20261202-01)): merged (#388) and live on QA as `ci124-1`, with one read-policy migration.
+- Phase 3 Fixes v3, the QA team's 17 items ([D-20261204-01](../decisions/log/2026-12.md#d-20261204-01)): merged as #400–#407; open notes in its [follow-ups](../plan/open-questions/2026-12-04-phase3-fixes-v3.md).
 - The rest of group B is closed, tied to its work or external ([D-20261202-02](../decisions/log/2026-12.md#d-20261202-02)); item 27 waits for the owner (Owed).
 - The three carried-over standard-user accounts on hosted QA need no conversion: a role is now held per company ([D-20261201-05](../decisions/log/2026-12.md#d-20261201-05)).
 - Cards in progress: LP4-09 (Bug Report v5), LP4-08 (the v4 sprint: every package's pull request merged, QA acceptance open), LP2-04 (QA part done; production deferred), LP3-04, LP4-05, LP0-02. Rows: [backlog](../plan/backlog.md).
 
 ## Owed
 
-- **QA:** the T1–T9 round with the real 2025 fuel files (held outside the repository) on `ci117-1`; its result is recorded when it comes.
+- **QA:** the T1–T9 round with the real 2025 fuel files (held outside the repository) on a revision carrying #407; its result is recorded when it comes.
+- **Owner:** rerun #407's QA deploy (run 47390272529), read-only diagnosis first.
 - **Owner:** phase3 follow-up 27 (a disabled central reporter's records), after talking with the team: who receives a draft, which records move, whether a grant withdrawal counts ([open question](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)).
 - **Owner:** when LP5-02 (the external penetration test and the lawyer) is planned ([D-20261130-04](../decisions/log/2026-11.md#d-20261130-04)).
 - **Owner:** LP2-04's production part, which G5 requires: the production domain name, a separate Supabase Cloud project, verified-domain email, zero demo rows.

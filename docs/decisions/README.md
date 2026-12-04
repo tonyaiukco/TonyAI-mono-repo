@@ -10,6 +10,9 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261204-03](log/2026-12.md#d-20261204-03) | 2026-12-04 | A bulk row with a record number is a repeat when the mapped record-number column's header and its full number match, within the organisation and category; the company is not in the key; number-only digests stored earlier still match (owner; Phase 3 Fixes v3 item 15, option C, PR #407) |  |
+| [D-20261204-02](log/2026-12.md#d-20261204-02) | 2026-12-04 | A unique exact register match keeps its precedence over a saved answer, a saved "out of scope" answer included; no code change, the risk filed (owner; Phase 3 Fixes v3 item 13, PR #405) |  |
+| [D-20261204-01](log/2026-12.md#d-20261204-01) | 2026-12-04 | Phase 3 Fixes v3: Codex implements four sequential pull requests, Claude Code only reviews them, and one records pull request follows; PR #399 waits until the four finish (owner) |  |
 | [D-20261202-05](log/2026-12.md#d-20261202-05) | 2026-12-02 | No slot is needed to start contract or migration work; concurrent writes stay coordinated, migration order is reviewed and no parallel migration generation on one database; a contract or migration change still merges alone and first (owner) |  |
 | [D-20261202-04](log/2026-12.md#d-20261202-04) | 2026-12-02 | The repository cleanup ships as one PR, an exception to "contract changes merge alone and first" for that change only; the template import's web layer is retired, its API kept (owner) |  |
 | [D-20261202-03](log/2026-12.md#d-20261202-03) | 2026-12-02 | LP2-05 handed to Codex in three PRs; task 5.1 evaluated on one full main run (22m32s, over the 20-minute tuning target); serial E2E CI kept and the shard pilot waived (owner) |  |
