@@ -492,6 +492,7 @@ test('changing fuel usage selects the company granted the new category and clear
   const created = await request.post(`${API_BASE}/inventory-boundaries`, { headers, data: { reportingYear } });
   expect(created.ok(), await created.text()).toBe(true);
   const { id } = await created.json();
+  openedBoundary = id;
   try {
     const rows = [
       { subsidiaryId: SUB.energy, categories: ['Mobile Combustion'] },
@@ -520,12 +521,13 @@ test('changing fuel usage selects the company granted the new category and clear
     await page.getByTestId('fuel-pair-fuel').click();
     await page.getByRole('option', { name: enFuel.fuels.diesel, exact: true }).click();
     await page.getByTestId('fuel-pair-usage').click();
-    await page.getByRole('option', { name: enFuel.usages.stationary, exact: true }).click();
+    const stationary = page.getByRole('option', { name: enFuel.usages.stationary, exact: true });
+    await expect(stationary).toBeVisible();
+    await stationary.click();
     await expect(field(enDataEntry.subsidiary)).toHaveText('TonyAI Logistics (TR)');
     await expect(field(enDataEntry.location)).toHaveText(enDataEntry.wholeCompany);
     await expect(page.getByTestId('fuel-pair-usage')).toHaveText(enFuel.usages.stationary);
   } finally {
-    const removed = await request.delete(`${API_BASE}/inventory-boundaries/${id}`, { headers });
-    expect(removed.ok(), await removed.text()).toBe(true);
+    await dropBoundary(request);
   }
 });
