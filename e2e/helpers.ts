@@ -2225,11 +2225,13 @@ export async function deleteBulkMappingsSince(
   headers: Record<string, string>,
   since: number,
   category = BULK_UPLOAD_CATEGORY,
+  savedBy?: string,
 ): Promise<void> {
   const res = await request.get(`${API_BASE}/bulk-mappings?${new URLSearchParams({ category })}`, { headers });
   if (!res.ok()) throw new Error(`list bulk mappings: ${res.status()} ${await res.text()}`);
-  const mappings = (await res.json()) as Array<{ id: string; savedAt: string; updatedAt: string | null }>;
+  const mappings = (await res.json()) as Array<{ id: string; savedAt: string; updatedAt: string | null; savedBy: string }>;
   for (const m of mappings) {
+    if (savedBy && m.savedBy !== savedBy) continue;
     if (Date.parse(m.savedAt) < since && (m.updatedAt === null || Date.parse(m.updatedAt) < since)) continue;
     const del = await request.delete(`${API_BASE}/bulk-mappings/${m.id}`, { headers });
     if (!del.ok()) throw new Error(`delete bulk mapping ${m.id}: ${del.status()} ${await del.text()}`);
