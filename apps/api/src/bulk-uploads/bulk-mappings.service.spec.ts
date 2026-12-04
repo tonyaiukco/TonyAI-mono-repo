@@ -37,6 +37,7 @@ function fakePrisma() {
   });
   const client: Row = {
     bulkMapping: {
+      findMany: vi.fn(async ({ where }: { where: Row }) => mappings.filter(m => matches(m, where))),
       findFirst: vi.fn(async ({ where }: { where: Row }) => {
         const hit = mappings.find((m) => matches(m, where));
         return hit ? { ...hit } : null;
@@ -111,10 +112,25 @@ describe("a saved choice's change judges the acting manager as it stands (second
     expect(audit.record).toHaveBeenCalledTimes(2);
   });
 
+  it('uses the category on the target company for company and location mappings', async () => {
+    const mixed: RequestUser = { ...reporter, accessibleSubsidiaryIds: [A, B], categoryGrants: { [A]: [MC], [B]: ['Electricity'] } };
+    const outside = { ...mappings[0], id: 'other', subsidiaryId: B, locationId: 'site-b' };
+    mappings.push(outside);
+    expect((await service.list(mixed, MC)).map(m => m.id)).toEqual([CHOICE]);
+    await expect(service.update(mixed, CHOICE, { entityKey: B })).rejects.toMatchObject({ status: 422, response: { code: 'bulk_mapping_target_invalid' } });
+    await expect(service.update(mixed, outside.id, { entityKey: A })).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.remove(mixed, outside.id)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['its grant withdrawn whole', () => { reporterGrant().subsidiaryAccess = []; }],
     ['the bulk category taken off its grant', () => { reporterGrant().subsidiaryAccess[0]!.categories = ['Electricity']; }],
     ["the answer's company taken off its grant", () => { reporterGrant().subsidiaryAccess[0]!.subsidiaryId = B; }],
+    ['the target category moved to a different grant company', () => {
+      reporterGrant().subsidiaryAccess[0]!.categories = ['Electricity'];
+      reporterGrant().subsidiaryAccess.push({ subsidiaryId: B, kind: 'central_reporter', role: 'standard_user', categories: [MC] });
+    }],
     ['its account disabled', () => { reporterGrant().disabledAt = new Date(); }],
   ])('a central reporter with %s since authentication changes nothing: refused 403, no audit row', async (_label, withdraw) => {
     withdraw();

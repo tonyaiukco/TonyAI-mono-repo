@@ -98,8 +98,8 @@ export function SavedMappings({
   }, [open, load]);
 
   const options = useMemo(
-    () => mappingEntityOptions(grantCompaniesInView(entities.companies, user), entities.locations),
-    [entities.companies, entities.locations, user],
+    () => mappingEntityOptions(grantCompaniesInView(entities.companies, user, category), entities.locations),
+    [entities.companies, entities.locations, user, category],
   );
   const definition = bulkDefinitionFor(category);
   const columnFields = (definition?.fields ?? []).filter((f) => f.kind !== "automatic").map((f) => f.key);

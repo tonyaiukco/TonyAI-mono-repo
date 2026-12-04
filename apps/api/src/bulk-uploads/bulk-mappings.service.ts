@@ -33,14 +33,15 @@ import { FUEL_FIELD_KEY, columnSetOf } from './saved-choices';
  */
 interface ManageScope {
   categories: string[];
-  /** null: any entity of the organisation. */
-  companies: ReadonlySet<string> | null;
+  mayTarget: (company: string, category: string) => boolean;
 }
 
 export function manageScope(user: RequestUser): ManageScope {
   const categories = managedCategories(user);
   if (categories.length === 0) throw new ForbiddenException();
-  return { categories, companies: can(user.role, 'bulk_mapping.manage') ? null : new Set(user.accessibleSubsidiaryIds) };
+  if (can(user.role, 'bulk_mapping.manage')) return { categories, mayTarget: () => true };
+  const grants = new Map(user.accessibleSubsidiaryIds.map(id => [id, new Set<string>(grantedCategories(user, id))]));
+  return { categories, mayTarget: (id, category) => grants.get(id)?.has(category) === true };
 }
 
 /**
@@ -197,7 +198,7 @@ export class BulkMappingsService {
         }
         if (dto.entityKey === undefined || dto.outOfScope === true) throw bulkErrors.mappingTargetInvalid();
         const entity = register.byKey.get(dto.entityKey);
-        if (!entity || (scope.companies !== null && !scope.companies.has(entity.subsidiaryId))) throw bulkErrors.mappingTargetInvalid();
+        if (!entity || !scope.mayTarget(entity.subsidiaryId, mapping.category)) throw bulkErrors.mappingTargetInvalid();
         return { subsidiaryId: entity.subsidiaryId, locationId: entity.locationId, value: Prisma.DbNull };
       }
       case 'value': {
@@ -231,9 +232,9 @@ export class BulkMappingsService {
  * masterkey; for a central reporter, an entity answer only while it points
  * into the grant (a location answer carries its company) or out of scope.
  */
-function mayTouch(scope: ManageScope, mapping: Pick<BulkMapping, 'kind' | 'subsidiaryId'>): boolean {
-  if (scope.companies === null || mapping.kind !== 'entity' || mapping.subsidiaryId === null) return true;
-  return scope.companies.has(mapping.subsidiaryId);
+function mayTouch(scope: ManageScope, mapping: Pick<BulkMapping, 'kind' | 'subsidiaryId' | 'category'>): boolean {
+  if (mapping.kind !== 'entity' || mapping.subsidiaryId === null) return true;
+  return scope.mayTarget(mapping.subsidiaryId, mapping.category);
 }
 
 /** Whether a saved choice still holds the answer it held when it was read. */
