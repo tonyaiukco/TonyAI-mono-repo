@@ -9,7 +9,7 @@ import {
   canonicalDecimal,
   markStoredRepeats,
   planRows,
-  repeatKey,
+  fillRepeatKey,
   summarise,
   type Answers,
   type ColumnChoice,
@@ -50,6 +50,7 @@ function rows(table: (string | null)[][]): BulkFileRow[] {
 function plan(table: (string | null)[][], overrides: Partial<PlanInput> = {}) {
   const input: PlanInput = {
     rows: rows(table),
+    headers: [{ index: 6, header: 'Satış ID' }],
     date1904: false,
     columns: COLUMNS,
     fileValues: {},
@@ -209,14 +210,28 @@ describe('planRows — reasons per skipped row', () => {
 });
 
 describe('repeats — the record number, else entity, vehicle, time and quantity', () => {
-  it('keys by the record number when its column is mapped, else by every field of the fill-up', () => {
+  it('uses canonical decimal quantities in the fill key', () => {
     const base = { subsidiaryId: A, locationId: null, quantity: '10.50', period: { kind: 'monthly' as const, year: 2025, month: 1 } };
-    expect(repeatKey({ ...base, fields: { recordNo: '77', plate: '34ABC1' } }, '2025-01-01T08:00:00')).toBe(JSON.stringify(['record', '77']));
-    expect(repeatKey({ ...base, fields: { plate: '34ABC1' } }, '2025-01-01T08:00:00')).toBe(
-      repeatKey({ ...base, quantity: '10.5', fields: { plate: '34ABC1' } }, '2025-01-01T08:00:00'),
+    expect(fillRepeatKey({ ...base, fields: { plate: '34ABC1' } }, '2025-01-01T08:00:00')).toBe(
+      fillRepeatKey({ ...base, quantity: '10.5', fields: { plate: '34ABC1' } }, '2025-01-01T08:00:00'),
     );
     expect(canonicalDecimal('10.500')).toBe('10.5');
     expect(canonicalDecimal('10.0')).toBe('10');
+  });
+
+  it('keys numbered rows by the folded mapped header across companies', () => {
+    const rows = [
+      ['Alpha', '34 ABC 11', 'Motorin', '10', '01.01.2025', '77'],
+      ['Beta', '35 XYZ 12', 'Motorin', '20', '02.01.2025', '77'],
+    ];
+    const first = plan(rows).plan;
+    expect(reasons(first)).toEqual(['send', 'repeat']);
+    const stored = first.rows[0]!.repeatKey;
+    for (const [header, expected] of [['  SATIŞ ID  ', 'repeat'], ['EVRAK NO', 'send']] as const) {
+      const next = plan([rows[1]!], { headers: [{ index: 6, header }] }).plan;
+      markStoredRepeats(next.rows, row => row.repeatKey === stored);
+      expect(reasons(next)).toEqual([expected]);
+    }
   });
 
   it('marks a row already stored as a repeat, so overlapping files add only their new rows', () => {

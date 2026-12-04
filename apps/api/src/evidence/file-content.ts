@@ -5,6 +5,7 @@ import { errorBody } from '../common/api-error';
 import {
   EVIDENCE_ALLOWED_MIME_TYPES,
   EVIDENCE_MAX_SIZE_BYTES,
+  PACKAGE_EVIDENCE_MIME_TYPES,
 } from '@tonyai/shared-types';
 import { UnpackBudget, ZipArchive } from '../bulk-upload/zip-reader';
 import { sanitiseCallerText } from '../common/caller-text';
@@ -179,9 +180,12 @@ function contentMatches(declared: EvidenceMimeType, bytes: Buffer): boolean | 'm
  * claims to be; otherwise return what to store about it. Every refusal is a
  * 400 the uploader can act on.
  */
-export function checkEvidenceFile(file: Express.Multer.File | undefined): CheckedEvidenceFile {
+export function checkEvidenceFile(file: Express.Multer.File | undefined, target: 'record' | 'package' = 'record'): CheckedEvidenceFile {
   if (!file) throw new BadRequestException(errorBody('evidence_file_missing', 'No file provided'));
   const declared = file.mimetype;
+  if (target === 'package' && !(PACKAGE_EVIDENCE_MIME_TYPES as readonly string[]).includes(declared)) {
+    throw new BadRequestException(errorBody('evidence_file_type', 'Package evidence must be PDF, JPG, PNG or XLSX.'));
+  }
   if (!isEvidenceMimeType(declared)) {
     // The declared type is caller text: the English sentence keeps it, the
     // code's params never do.

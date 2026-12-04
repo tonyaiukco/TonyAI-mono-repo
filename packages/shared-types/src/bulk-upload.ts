@@ -8,6 +8,13 @@
 import type { CursorPage, CursorPageParams } from './bounded-access';
 import type { FuelBatchStatus, FuelUsage, ManualFuel } from './fuel';
 
+export const PACKAGE_EVIDENCE_MIME_TYPES = [
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+] as const;
+
 /**
  * An upload's state (`import_batches.state`): stored once as a `draft`
  * holding its file and no row, then `sent` (its rows applied) or `discarded`

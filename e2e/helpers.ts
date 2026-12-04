@@ -2040,7 +2040,11 @@ export async function cleanupBulkPrincipals() {
   });
 }
 
-export async function createBulkPrincipal(request: APIRequestContext, model: string) {
+export async function createBulkPrincipal(
+  request: APIRequestContext,
+  model: string,
+  memberships?: ReadonlyArray<{ from: string; to: string }>,
+) {
   const { url, headers } = bulkAuthAdmin();
   const email = `e2e-bulk-${randomUUID()}@tonyai.local`;
   const password = randomUUID();
@@ -2070,13 +2074,16 @@ export async function createBulkPrincipal(request: APIRequestContext, model: str
       if (count !== 1) throw new Error(`Missing seed profile for bulk fixture: ${model}`);
       await tx.$executeRawUnsafe(
         `INSERT INTO user_subsidiary_access (user_id, subsidiary_id, organisation_id, categories, kind, role)
-         SELECT $1::uuid, a.subsidiary_id, a.organisation_id, a.categories, a.kind, a.role
-         FROM user_subsidiary_access a JOIN profiles p ON a.user_id = p.id WHERE p.email = $2`, id, model,
+         SELECT $1::uuid, COALESCE(m.target, a.subsidiary_id), a.organisation_id, a.categories, a.kind, a.role
+         FROM user_subsidiary_access a JOIN profiles p ON a.user_id = p.id
+         LEFT JOIN unnest($3::uuid[], $4::uuid[]) m(source, target) ON m.source = a.subsidiary_id
+         WHERE p.email = $2 AND ($3::uuid[] IS NULL OR m.target IS NOT NULL)`,
+        id, model, memberships?.map(row => row.from) ?? null, memberships?.map(row => row.to) ?? null,
       );
     }));
     bulkMembershipModels.set(email, model);
     token = await getAccessToken(request, email, password);
-    return { token, id, cleanup };
+    return { token, id, email, password, cleanup };
   } catch (error) {
     await cleanup();
     throw error;
@@ -2218,11 +2225,13 @@ export async function deleteBulkMappingsSince(
   headers: Record<string, string>,
   since: number,
   category = BULK_UPLOAD_CATEGORY,
+  savedBy?: string,
 ): Promise<void> {
   const res = await request.get(`${API_BASE}/bulk-mappings?${new URLSearchParams({ category })}`, { headers });
   if (!res.ok()) throw new Error(`list bulk mappings: ${res.status()} ${await res.text()}`);
-  const mappings = (await res.json()) as Array<{ id: string; savedAt: string; updatedAt: string | null }>;
+  const mappings = (await res.json()) as Array<{ id: string; savedAt: string; updatedAt: string | null; savedBy: string }>;
   for (const m of mappings) {
+    if (savedBy && m.savedBy !== savedBy) continue;
     if (Date.parse(m.savedAt) < since && (m.updatedAt === null || Date.parse(m.updatedAt) < since)) continue;
     const del = await request.delete(`${API_BASE}/bulk-mappings/${m.id}`, { headers });
     if (!del.ok()) throw new Error(`delete bulk mapping ${m.id}: ${del.status()} ${await del.text()}`);

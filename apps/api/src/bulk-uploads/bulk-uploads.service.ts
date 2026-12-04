@@ -372,7 +372,7 @@ export class BulkUploadsService {
     const upload = await this.draftOf(user, id);
     const { read, columns } = await this.readWithColumns(upload, body.columns);
     const context = await this.context(this.prisma, user, upload);
-    const plan = planRows({ ...context, rows: read.rows, date1904: read.date1904, columns, fileValues: this.fileValuesOf(body), answers: NO_ANSWERS });
+    const plan = planRows({ ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues: this.fileValuesOf(body), answers: NO_ANSWERS });
     const mine = authorisedEntities(context.register, context.authorised);
     return {
       uploadId: upload.id,
@@ -406,7 +406,7 @@ export class BulkUploadsService {
     const { read, columns } = await this.readWithColumns(upload, body.columns);
     const answers = this.answersOf(body);
     const context = await this.context(this.prisma, user, upload);
-    const plan = planRows({ ...context, rows: read.rows, date1904: read.date1904, columns, fileValues: this.fileValuesOf(body), answers });
+    const plan = planRows({ ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues: this.fileValuesOf(body), answers });
     // An organisation with no key has stored no keyed row: nothing to repeat.
     const key = await readDedupeKey(this.prisma, upload.organisationId);
     if (key) await this.markRepeats(this.prisma, upload, plan, key);
@@ -515,7 +515,7 @@ export class BulkUploadsService {
       assertMayUpload(reader, definition.category);
 
       const context = await this.context(tx, reader, upload);
-      const plan = planRows({ ...context, rows: read.rows, date1904: read.date1904, columns, fileValues, answers });
+      const plan = planRows({ ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues, answers });
       const before = summarise(plan, answers);
       const asked = before.unanswered.entities + before.unanswered.fuels + before.unanswered.usages;
       if (before.rowsUnanswered > 0 && !body.previewToken) throw bulkErrors.valuesUnanswered(Math.max(asked, 1));
@@ -747,9 +747,14 @@ export class BulkUploadsService {
 
   /** Rows to send whose keyed digest a counted row of the organisation and category already holds. */
   private async markRepeats(client: Pick<Prisma.TransactionClient, '$queryRaw'>, upload: ImportBatch, plan: Plan, key: Buffer): Promise<void> {
-    const digestOf = new Map<number, string>();
-    for (const row of plan.rows) if (row.outcome === 'send') digestOf.set(row.row, bulkDigest(key, upload.category!, row.repeatKey!));
-    const digests = [...new Set(digestOf.values())];
+    const candidates = new Map<number, string[]>();
+    for (const row of plan.rows) {
+      if (row.outcome !== 'send') continue;
+      const digests = [bulkDigest(key, upload.category!, row.repeatKey!)];
+      if (row.legacyRecordKey) digests.push(bulkDigest(key, upload.category!, row.legacyRecordKey));
+      candidates.set(row.row, digests);
+    }
+    const digests = [...new Set([...candidates.values()].flat())];
     const stored = new Set<string>();
     for (let i = 0; i < digests.length; i += CHUNK) {
       const chunk = digests.slice(i, i + CHUNK);
@@ -759,7 +764,7 @@ export class BulkUploadsService {
           AND state IN ('staged', 'packaged') AND dedupe_digest = ANY(${chunk}::text[])`;
       for (const r of rows) stored.add(r.dedupe_digest);
     }
-    markStoredRepeats(plan.rows, (row) => stored.has(digestOf.get(row.row)!));
+    markStoredRepeats(plan.rows, (row) => candidates.get(row.row)!.some(digest => stored.has(digest)));
   }
 
   /**

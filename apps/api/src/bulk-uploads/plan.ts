@@ -12,6 +12,7 @@ import {
   bulkProductKey,
   decideBulkNumberFormat,
   findBulkTotalRows,
+  foldBulkHeader,
   foldCompanyName,
   isBlankBulkCell,
   isRoadPlate,
@@ -22,6 +23,7 @@ import {
   recogniseBulkFuel,
   sumBulkDecimals,
   type BulkCell,
+  type BulkHeaderColumn,
   type BulkDateTime,
   type BulkEntityTarget,
   type BulkNumberFormatDecision,
@@ -85,6 +87,7 @@ export const NO_ANSWERS: Answers = { entities: new Map(), fuels: new Map(), usag
 
 export interface PlanInput {
   rows: readonly BulkFileRow[];
+  headers: readonly BulkHeaderColumn[];
   date1904: boolean;
   columns: ColumnChoice;
   fileValues: FileValues;
@@ -122,6 +125,8 @@ export interface PlannedRow {
   fields: RowFields;
   /** A row to send's repeat key (unkeyed; the send keys it with the organisation's key). */
   repeatKey: string | null;
+  /** Lookup only: live numbered rows written before the header became part of the key. */
+  legacyRecordKey?: string;
   /** The keys of the row's asked values (`boundedBulkKey`), as the values step names them; null where none. */
   valueKeys: { entity: string | null; fuel: string | null; usage: string | null };
 }
@@ -230,7 +235,7 @@ const hasColumn = (columns: ColumnChoice, field: ColumnField) => typeof columns[
  * date (or no period); a value the category refuses; not fuel or a skipped
  * fuel; a vehicle whose usage is unanswered; a fuel and usage the category
  * does not take; a repeat inside the file (only a row with a record number or
- * a time-bearing date can repeat another row of its file: `repeatKey`). A
+ * a time-bearing date can repeat another row of its file). A
  * value still to be answered
  * leaves the row `unanswered` — neither sent nor skipped. Repeats of stored
  * rows are marked afterwards by `markStoredRepeats`, which needs the
@@ -238,6 +243,10 @@ const hasColumn = (columns: ColumnChoice, field: ColumnField) => typeof columns[
  */
 export function planRows(input: PlanInput): Plan {
   const { rows, columns, fileValues, saved, answers } = input;
+  // Saved column mappings use foldBulkHeader on the file's actual headers (headerSequenceHash).
+  // Hash it once so even a long source header adds a fixed amount of text to each row key.
+  const recordHeader = input.headers.find(header => header.index === columns.recordNo);
+  const headerDigest = createHash('sha256').update(foldBulkHeader(recordHeader?.header ?? '')).digest('hex');
   const cells = rows.map((r) => cellsOf(r, columns));
 
   // The quantity column's number format, decided once from its text cells.
@@ -444,19 +453,25 @@ export function planRows(input: PlanInput): Plan {
     if (out.outcome === 'unanswered') return;
     if (mobileCombustionBulkTarget(fuel!, usage!) === null) return skip('not_valid_for_category');
 
-    // A repeat inside the file: the record number when its column is mapped
+    // A repeat inside the file: the header and record number when its column is mapped
     // and filled, else the entity, the vehicle, the time and the quantity.
     // A row with neither a record number nor a time is never a repeat of
     // another row of its file (owner decision 2026-12-01, option A): two equal
     // deliveries on one day are two deliveries. Its key carries its occurrence
     // in the file instead, so each stays distinct.
-    let occurrence = 1;
-    if (!recordNo && !timed) {
-      const base = repeatKey(out, at);
-      occurrence = (occurrences.get(base) ?? 0) + 1;
-      occurrences.set(base, occurrence);
+    let key: string;
+    if (recordNo) {
+      // Use the full source number for both digests. The display field can be truncated.
+      key = JSON.stringify(['record', headerDigest, recordNo]);
+      out.legacyRecordKey = JSON.stringify(['record', recordNo]);
+    } else {
+      key = fillRepeatKey(out, at);
+      if (!timed) {
+        const occurrence = (occurrences.get(key) ?? 0) + 1;
+        occurrences.set(key, occurrence);
+        if (occurrence > 1) key = fillRepeatKey(out, at, occurrence);
+      }
     }
-    const key = repeatKey(out, at, occurrence, recordNo || undefined);
     if (seen.has(key)) return skip('repeat');
     seen.add(key);
     out.repeatKey = key;
@@ -468,9 +483,8 @@ export function planRows(input: PlanInput): Plan {
 }
 
 /**
- * The repeat key of a row to send (mobile combustion, bulk-upload-mobile-combustion
- * spec): its record number when it has one, else the entity, the vehicle, the
- * time (or the period with no date column) and the quantity.
+ * A fill without a record number is identified by entity, vehicle, time
+ * (or the period with no date column) and quantity.
  *
  * `occurrence` (owner decision 2026-12-01, option A) numbers the rows of ONE
  * file that have neither a record number nor a time-bearing date and share
@@ -483,17 +497,14 @@ export function planRows(input: PlanInput): Plan {
  * The first occurrence keeps the key's earlier form (no ordinal), so rows
  * stored by uploads sent before this rule — whose keys keep their old form;
  * there is no data migration — still match the first equal row of a new file.
- * A row with a record number or a time is always occurrence 1: equal rows of
+ * A row with a time is always occurrence 1: equal rows of
  * one file share its key and the second is a repeat.
  */
-export function repeatKey(
+export function fillRepeatKey(
   row: Pick<PlannedRow, 'fields' | 'subsidiaryId' | 'locationId' | 'quantity' | 'period'>,
   at: string | null,
   occurrence = 1,
-  /** The record number's whole text, when the stored one (`fields.recordNo`) was cut. */
-  recordNo: string | undefined = row.fields.recordNo,
 ): string {
-  if (recordNo) return JSON.stringify(['record', recordNo]);
   const key: (string | number | null)[] = [
     'row',
     row.subsidiaryId,

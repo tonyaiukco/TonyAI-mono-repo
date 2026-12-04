@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EVIDENCE_MAX_SIZE_BYTES } from '@/lib/types';
+import { PACKAGE_EVIDENCE_MIME_TYPES, EVIDENCE_MAX_SIZE_BYTES } from '@/lib/types';
 import { addHeldFiles, uploadHeldFiles, validateHeldFile, type HeldFileLike } from './held-evidence';
 
 /**
@@ -37,6 +37,13 @@ describe('validateHeldFile', () => {
 });
 
 describe('addHeldFiles', () => {
+  it('accepts CSV on a record and refuses it on a package', () => {
+    const csv = file('statement.csv', { type: 'text/csv' });
+    expect(addHeldFiles([], [csv]).held).toEqual([csv]);
+    expect(addHeldFiles([], [csv], PACKAGE_EVIDENCE_MIME_TYPES)).toEqual({
+      held: [], refused: [{ file: csv, reason: 'unsupported_type' }],
+    });
+  });
   it('keeps the order chosen and reports each refusal with its reason', () => {
     const a = file('a.pdf');
     const bad = file('b.txt', { type: 'text/plain' });

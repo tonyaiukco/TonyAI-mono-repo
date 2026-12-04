@@ -119,7 +119,7 @@
     "target_not_reduction": "Hedef emisyon, baz yıl emisyonunun altında olmalıdır (hedef kesin bir azaltımdır).",
     "denominator_duplicate": "Bu bağlı şirket, yıl ve metrik için zaten bir payda var.",
     "evidence_file_missing": "Dosya seçilmedi.",
-    "evidence_file_type": "Desteklenmeyen dosya türü. İzin verilenler: PDF, JPG, PNG, XLSX, CSV.",
+    "evidence_file_type": "PDF, JPG, PNG veya XLSX dosyası seçin. Tekil kayıtlar için CSV de yükleyebilirsiniz.",
     "evidence_file_too_large": "Dosya {limitMb} MB sınırını aşıyor.",
     "evidence_file_empty": "Dosya boş.",
     "evidence_file_macro": "Makro içeren çalışma kitapları kanıt olamaz. Makrosuz bir .xlsx kopyası kaydedip onu yükleyin.",

@@ -27,7 +27,7 @@ describe('BulkChoicesDto', () => {
       [long('Fleet'), `UNIT${'9'.repeat(900)}`, long('X'), '10', '01.01.2025'],
     ].map((values, i) => ({ row: i + 2, cells: values.map((value, c) => ({ column: c + 1, value, kind: 'text' as const })) }));
     const plan = planRows({
-      rows, date1904: false, columns: COLUMNS, fileValues: {}, register, index: nameIndex(register),
+      rows, headers: [], date1904: false, columns: COLUMNS, fileValues: {}, register, index: nameIndex(register),
       authorised: new Set([B]), saved: { entities: new Map(), fuels: new Map(), usages: new Map() }, answers: NO_ANSWERS,
     });
     const body = {

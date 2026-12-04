@@ -50,11 +50,11 @@ export const at = (y: number, m: number, d: number, h = 0, min = 0): Date => new
  * given) in the quantity column. `extra` varies a column the upload never
  * maps, to make a file of the same rows with other bytes.
  */
-export async function cardWorkbook(rows: CardRow[], options: { total?: string; extra?: string } = {}): Promise<Buffer> {
+export async function cardWorkbook(rows: CardRow[], options: { total?: string; extra?: string; recordHeader?: string } = {}): Promise<Buffer> {
   const grid: CardCell[][] = [
     ['Kart Hareketleri Raporu (sentetik test verisi)'],
     [`Dönem: 01.01.2025 - 31.12.2025${options.extra ? ` ${options.extra}` : ''}`],
-    [...CARD_HEADERS],
+    CARD_HEADERS.map(header => header === 'Satış ID' ? options.recordHeader ?? header : header),
     ...rows.map((r, i): CardCell[] => [
       i + 1,
       r.company,

@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import * as SheetJS from 'xlsx';
 import { UserRole } from '@tonyai/db';
 import type { RequestUser } from '../../src/auth/auth.types';
+import { bulkDigest, readDedupeKey } from '../../src/bulk-uploads/digest';
 import { BulkPackageFormationService } from '../../src/bulk-uploads/package-formation.service';
 import type { PrismaService } from '../../src/prisma/prisma.service';
 import type { StorageService } from '../../src/storage/storage.service';
@@ -372,6 +373,55 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
     // The audit trail holds plates nowhere, though the rows kept them (the regex is no vacuous pass).
     expect(JSON.stringify((await bulkRows(upload.id)).map((r) => r.fields))).toMatch(PLATES);
   }, 120_000);
+
+  it('counts the same number once per mapped header, including both quantities', async () => {
+    const first = await sendFile(entry(), await cardWorkbook([row(LOJISTIK, '34 ABC 101', 'Motorin', at(2025, 2, 1), '12', '77')]));
+    const second = await sendFile(entry(), await cardWorkbook(
+      [row(LOJISTIK, '34 ABC 101', 'Motorin', at(2025, 2, 1), '18', '77')], { recordHeader: 'EVRAK NO' },
+    ));
+    expect(first.preview.rowsToSend).toBe(1);
+    expect(second.preview.rowsToSend).toBe(1);
+    const counted = await owner.bulkRow.aggregate({
+      where: { organisationId: tenant.organisationId, category: MC, state: 'packaged' },
+      _count: true, _sum: { quantity: true },
+    });
+    expect(counted._count).toBe(2);
+    expect(counted._sum.quantity?.toString()).toBe('30');
+  });
+
+  it('a corrected company answer does not count a numbered sale twice', async () => {
+    const user = tenant.users.masterkey;
+    const alias = 'Fleet West';
+    const rows = [row(alias, '34 ABC 101', 'Motorin', at(2025, 2, 1), '12', '77')];
+    const first = await sendFile(user, await cardWorkbook(rows), { entities: { [alias]: S } });
+    const mapping = await owner.bulkMapping.findFirstOrThrow({ where: { organisationId: tenant.organisationId, kind: 'entity', subsidiaryId: S } });
+    const corrected = ok(await http.call(user.id, 'PATCH', `/bulk-mappings/${mapping.id}`, { entityKey: T }));
+    expect(corrected.target.subsidiaryId).toBe(T);
+    const overlap = await sendFile(user, await cardWorkbook(rows, { extra: 'overlap' }));
+    expect(overlap.preview.rowsToSend).toBe(0);
+    expect((await bulkRows(overlap.id))[0]).toMatchObject({ state: 'skipped', skipReason: 'repeat' });
+    expect((await bulkRows(first.id))[0]).toMatchObject({ state: 'packaged', subsidiaryId: S });
+  });
+
+  it('an existing number-only digest blocks both identical and overlapping files', async () => {
+    const number = '7'.repeat(260);
+    const rows = [row(LOJISTIK, '34 ABC 101', 'Motorin', at(2025, 2, 1), '12', number)];
+    const bytes = await cardWorkbook(rows);
+    const first = await sendFile(entry(), bytes);
+    // Recreate the live digest written by the previous release, using the full source number.
+    const key = await readDedupeKey(owner, tenant.organisationId);
+    const original = await owner.bulkRow.findFirstOrThrow({ where: { importBatchId: first.id } });
+    await owner.bulkRow.update({ where: { id: original.id }, data: {
+      dedupeDigest: bulkDigest(key!, MC, JSON.stringify(['record', number])),
+    } });
+    const identical = await trySend(entry(), bytes);
+    expect(identical.preview).toMatchObject({ uploadedBefore: true, rowsToSend: 0 });
+    expect((await identical.send()).json).toMatchObject({ code: 'bulk_file_uploaded_before' });
+    const overlap = await sendFile(entry(), await cardWorkbook(rows, { recordHeader: 'EVRAK NO' }));
+    expect(overlap.preview.rowsToSend).toBe(0);
+    expect((await bulkRows(overlap.id))[0]).toMatchObject({ state: 'skipped', skipReason: 'repeat' });
+    expect(await owner.bulkRow.count({ where: { organisationId: tenant.organisationId, state: 'packaged' } })).toBe(1);
+  });
 
   it('an overlapping file stores only its new rows; the earlier rows are repeats, and the saved choices answer for it', async () => {
     const february = [
