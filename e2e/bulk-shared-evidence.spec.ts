@@ -56,6 +56,7 @@ test('each routed super admin opens the reporter’s PDF from their own package'
     const { items } = await recent.json() as BulkRecentUploadsDTO;
     const uploaded = items.find(item => item.fileName === file.name);
     expect(uploaded?.packages).toHaveLength(2);
+    const evidenceIds = new Map<string, string>();
     const pdf = await readFile(EVIDENCE_FIXTURE);
     for (const { company, reviewer } of reviewers) {
       const batch = uploaded!.packages.find(p => p.subsidiaryId === company);
@@ -66,17 +67,33 @@ test('each routed super admin opens the reporter’s PDF from their own package'
         await reviewerPage.goto('/review');
         await reviewerPage.getByTestId('review-tab-batches').click();
         const card = reviewerPage.locator(`[data-testid="review-package-card"][data-package-id="${batch!.fuelBatchId}"]`);
-        const [opened] = await Promise.all([
+        await expect(card).toBeVisible();
+        await expect(card.getByText(enFuel.review.notYours, { exact: true })).toHaveCount(0);
+        await expect(card).toContainText(`${enFuel.card.decidedBy}: ${enFuel.card.approver.super_admin}`);
+        const [signed, opened] = await Promise.all([
+          reviewerPage.waitForResponse(res => /\/evidence\/[0-9a-f-]+\/url$/.test(new URL(res.url()).pathname)),
           reviewerPage.context().waitForEvent('request', req => new URL(req.url()).pathname.includes('/object/sign/evidence/')),
           card.getByRole('button', { name: enFuel.card.openFile.replace('{name}', 'sample-invoice.pdf') }).click(),
         ]);
+        expect(signed.status()).toBe(200);
+        const id = new URL(signed.url()).pathname.split('/').at(-2)!;
+        evidenceIds.set(company, id);
         const document = await reviewerPage.request.get(opened.url());
         expect(document.status()).toBe(200);
         expect(await document.body()).toEqual(pdf);
+        await card.getByTestId('review-package-open').click();
+        await expect(reviewerPage.getByRole('button', { name: enFuel.sheet.approve, exact: true })).toBeVisible();
       } finally {
         await reviewerPage.close();
       }
     }
+    const logisticsEvidence = evidenceIds.get(SUB.logistics)!;
+    expect(evidenceIds.get(SUB.energy)).not.toBe(logisticsEvidence);
+    const energy = reviewers.find(({ company }) => company === SUB.energy)!;
+    const denied = await request.get(`${API_BASE}/evidence/${logisticsEvidence}/url`, {
+      headers: bearer(energy.reviewer.token, SUB.energy),
+    });
+    expect(denied.status()).toBe(404);
   } finally {
     try {
       await cleanupFuelData(request);

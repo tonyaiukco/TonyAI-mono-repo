@@ -462,7 +462,7 @@ export class EvidenceService {
     assertOpenBatchAuthor(user, batch);
     const records = await this.liveBatchRecords(batch.id);
     if (records.length === 0) throw new ResourceNotFoundError('fuel_batch_not_found');
-    const checked = checkEvidenceFile(file);
+    const checked = checkEvidenceFile(file, batch.source === 'bulk' ? 'package' : 'record');
     // inc29 (D4, D5): read before anything is stored, with no lock or
     // transaction open; whatever the reader answers, the upload goes on.
     // An upload's package has no invoice to split a file by: stored whole.
@@ -551,7 +551,7 @@ export class EvidenceService {
       if (live.length === 0) throw new ResourceNotFoundError('fuel_batch_not_found');
       records.set(batch.id, live);
     }
-    const checked = checkEvidenceFile(file);
+    const checked = checkEvidenceFile(file, 'package');
     const out: FuelPackagesEvidenceUploadDTO = { attached: [], failed: [] };
     // Copies this request wrote: a package that already held the file is none.
     let written = 0;

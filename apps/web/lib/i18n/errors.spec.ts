@@ -205,7 +205,7 @@ describe("LP4-04 slice 2 PR C's codes (M3)", () => {
 
   it("drops a caller's text the server's sentence quoted — the catalogue never echoes it", () => {
     const e = new ApiError('Unsupported file type "text/html<script>". Allowed: …', 400, "evidence_file_type");
-    expect(describe_(e, "en").title).toBe("Unsupported file type. Allowed: PDF, JPG, PNG, XLSX, CSV.");
+    expect(describe_(e, "en").title).toBe("Choose a PDF, JPG, PNG or XLSX file. Individual records also accept CSV.");
     expect(describe_(e, "tr").description).toBeUndefined();
   });
 });

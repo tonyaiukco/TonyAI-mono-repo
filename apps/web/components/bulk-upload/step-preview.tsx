@@ -20,7 +20,7 @@ import {
 } from "@/lib/bulk-flow-view";
 import { addHeldFiles } from "@/lib/held-evidence";
 import { formatNumber } from "@/lib/i18n/number";
-import { BULK_SKIP_REASONS, type BulkPreviewDTO, type BulkSkippedRowDTO, type BulkValuesDTO, type Locale } from "@/lib/types";
+import { PACKAGE_EVIDENCE_MIME_TYPES, BULK_SKIP_REASONS, type BulkPreviewDTO, type BulkSkippedRowDTO, type BulkValuesDTO, type Locale } from "@/lib/types";
 
 /** The evidence a package takes (spec `fuel-batch-review`: PDF, JPG, PNG and XLSX, more than one). */
 export const PACKAGE_EVIDENCE_ACCEPT = ".pdf,.jpg,.jpeg,.png,.xlsx";
@@ -59,7 +59,7 @@ export function EvidencePicker({
         data-testid={testId}
         onChange={(e) => {
           const chosen = Array.from(e.target.files ?? []);
-          const { held, refused } = addHeldFiles(files, chosen);
+          const { held, refused } = addHeldFiles(files, chosen, PACKAGE_EVIDENCE_MIME_TYPES);
           for (const r of refused) toast.error(t("preview.fileRefused", { name: r.file.name }));
           onChange(held);
           e.target.value = "";

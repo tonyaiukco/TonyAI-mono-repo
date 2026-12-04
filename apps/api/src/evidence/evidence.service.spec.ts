@@ -1663,6 +1663,16 @@ describe('EvidenceService — one document for several packages (phase3 task 9.7
     expect(out).toEqual({ attached: [{ fuelBatchId: P1, evidenceId: 'ev-1' }, { fuelBatchId: P2, evidenceId: 'ev-2' }], failed: [] });
   });
 
+  it('rejects valid CSV before storing evidence through either package route', async () => {
+    const h = setup([pkg(P1, 'sub-1')], { [P1]: [makeRecord({ subsidiaryId: 'sub-1' })] });
+    const buffer = Buffer.from('item,quantity\ndiesel,12\n');
+    const csv = makeFile({ originalname: 'fuel.csv', mimetype: 'text/csv', buffer, size: buffer.length });
+    const refusal = { response: { code: 'evidence_file_type' }, status: 400 };
+    await expect(h.service.uploadForFuelBatches(author, [P1], csv)).rejects.toMatchObject(refusal);
+    await expect(h.service.uploadForFuelBatch(author, P1, csv)).rejects.toMatchObject(refusal);
+    expect(h.storeFile).not.toHaveBeenCalled();
+  });
+
   it('stores nothing when one package cannot take the file: unreadable, closed, another author’s, or holding no live record', async () => {
     const r1 = makeRecord({ subsidiaryId: 'sub-1', fuelBatchId: P1 } as Partial<ActivityRecord>);
     const cases: Array<[string, Array<Record<string, unknown>>, Record<string, ActivityRecord[]>, string | number]> = [

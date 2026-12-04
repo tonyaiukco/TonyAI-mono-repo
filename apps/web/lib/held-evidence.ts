@@ -22,8 +22,8 @@ export interface HeldFileLike {
 
 export type HeldFileVerdict = "ok" | "unsupported_type" | "too_large";
 
-export function validateHeldFile(file: HeldFileLike): HeldFileVerdict {
-  if (!(EVIDENCE_ALLOWED_MIME_TYPES as readonly string[]).includes(file.type)) return "unsupported_type";
+export function validateHeldFile(file: HeldFileLike, allowedTypes: readonly string[] = EVIDENCE_ALLOWED_MIME_TYPES): HeldFileVerdict {
+  if (!allowedTypes.includes(file.type)) return "unsupported_type";
   if (file.size > EVIDENCE_MAX_SIZE_BYTES) return "too_large";
   return "ok";
 }
@@ -41,11 +41,11 @@ export interface HeldAddition<F extends HeldFileLike> {
 }
 
 /** Add newly chosen files to the held list: refuse the invalid, keep each file once. */
-export function addHeldFiles<F extends HeldFileLike>(held: readonly F[], chosen: readonly F[]): HeldAddition<F> {
+export function addHeldFiles<F extends HeldFileLike>(held: readonly F[], chosen: readonly F[], allowedTypes: readonly string[] = EVIDENCE_ALLOWED_MIME_TYPES): HeldAddition<F> {
   const next = [...held];
   const refused: HeldAddition<F>["refused"] = [];
   for (const file of chosen) {
-    const verdict = validateHeldFile(file);
+    const verdict = validateHeldFile(file, allowedTypes);
     if (verdict !== "ok") {
       refused.push({ file, reason: verdict });
       continue;
