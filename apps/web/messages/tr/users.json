@@ -139,7 +139,7 @@
       "companyUsers": "{company}: şirketin kendi kullanıcıları {categories} kategorilerini zaten tutuyor. Hiçbir şey değiştirilmedi.",
       "centralReporter": "{company}: bir merkezi raportör {categories} kategorilerini zaten tutuyor. Hiçbir şey değiştirilmedi.",
       "companyUsersGeneral": "Bu kategoriler zaten şirketin kendi veri giricilerine açık, bu yüzden bir merkezi raportöre de açılamaz. Hiçbir şey değiştirilmedi.",
-      "centralReporterGeneral": "Bu kategoriler bu şirkette zaten bir merkezi raportöre açık, bu yüzden şirketin kendi veri giricilerine da açılamaz. Hiçbir şey değiştirilmedi."
+      "centralReporterGeneral": "Bu kategoriler bu şirkette zaten bir merkezi raportöre açık, bu yüzden şirketin kendi veri giricilerine de açılamaz. Hiçbir şey değiştirilmedi."
     }
   },
   "grantSummary": "Merkezi raportör: {companies}",
