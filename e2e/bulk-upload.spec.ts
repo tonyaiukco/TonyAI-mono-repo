@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import ExcelJS from 'exceljs';
 import trErrors from '../apps/web/messages/tr/errors.json';
 import enBulk from '../apps/web/messages/en/bulkFlow.json';
@@ -11,6 +12,10 @@ import enFuel from '../apps/web/messages/en/fuel.json';
 import {
   ADMIN_EMAIL,
   ADMIN2_EMAIL,
+  APPROVER_EMAIL,
+  REPORTER_EMAIL,
+  CENTRAL_REPORTER_MEMBERSHIP,
+  createBulkPrincipal,
   API_BASE,
   BULK_UPLOAD_CATEGORY,
   ENTRY_EMAIL,
@@ -146,9 +151,9 @@ async function openBulkBox(page: Page, entry: typeof enDataEntry = enDataEntry, 
 }
 
 /** The upload of `fileName` as "Son yüklemeler" lists it, with its packages. */
-async function recentUpload(request: APIRequestContext, fileName: string) {
+async function recentUpload(request: APIRequestContext, fileName: string, headers?: Record<string, string>) {
   const res = await request.get(`${API_BASE}/bulk-uploads?${new URLSearchParams({ category: BULK_UPLOAD_CATEGORY })}`, {
-    headers: bearer(await getAccessToken(request, ADMIN_EMAIL)),
+    headers: headers ?? bearer(await getAccessToken(request, ADMIN_EMAIL)),
   });
   expect(res.status(), await res.text()).toBe(200);
   const upload = ((await res.json()) as { items: Array<{ id: string; fileName: string; status: string; packages: Array<{ fuelBatchId: string; subsidiaryId: string; status: string }> }> }).items.find(
@@ -390,4 +395,73 @@ test('T9 and item 11: Electricity and the other categories show no upload box; M
   await expect(page.locator('a[href="/fuel-files"]')).toHaveCount(0);
   const gone = await page.goto('/fuel-files');
   expect(gone?.status()).toBe(404);
+});
+
+test.describe('shared statement for two company reviewers', () => {
+  test.use({ trace: 'off' });
+
+  test('each routed super admin opens the reporter’s PDF from their own package', async ({ page, browser, request }) => {
+    test.setTimeout(150_000);
+    const accounts: Awaited<ReturnType<typeof createBulkPrincipal>>[] = [];
+    try {
+      const reporter = await createBulkPrincipal(request, REPORTER_EMAIL, [
+        { from: SUB.gas, to: SUB.energy }, { from: SUB.mfg, to: SUB.logistics },
+      ]);
+      accounts.push(reporter);
+      const reviewers = [];
+      for (const company of [SUB.energy, SUB.logistics]) {
+        const reviewer = await createBulkPrincipal(request, APPROVER_EMAIL, [{ from: company, to: company }]);
+        accounts.push(reviewer);
+        reviewers.push({ company, reviewer });
+      }
+      await login(page, reporter.email, { password: reporter.password, membership: CENTRAL_REPORTER_MEMBERSHIP });
+      trackBulkUploads(page);
+      await page.goto('/data-entry');
+      await page.getByTestId('central-reporter-bulk').click();
+      const file = csvFile(`shared-${RUN}.csv`, [
+        ['Filo', 'Plaka', 'Tip', 'Miktar', 'Tarih', 'Satış ID', `Not ${RUN}`],
+        [ENERGY, '34 ABC 101', 'MOTORİN', 12, '2025-07-01', `T8-E-${RUN}`, ''],
+        [LOGISTICS, '35 KLM 202', 'MOTORİN', 18, '2025-07-02', `T8-L-${RUN}`, ''],
+      ]);
+      await page.getByTestId('bulk-file-input').setInputFiles(file);
+      for (const step of ['columns', 'values', 'preview']) {
+        await page.getByTestId('bulk-next').click();
+        await expect(page.getByTestId(`bulk-step-${step}`)).toBeVisible();
+      }
+      await expect(page.getByTestId('bulk-package')).toHaveCount(2);
+      await page.getByTestId('bulk-evidence-all').setInputFiles(EVIDENCE_FIXTURE);
+      await page.getByTestId('bulk-send').click();
+      await expect(page.getByTestId('bulk-result-package')).toContainText([enBulk.result.submitted, enBulk.result.submitted]);
+      const uploaded = await recentUpload(request, file.name, bearer(reporter.token, CENTRAL_REPORTER_MEMBERSHIP));
+      const pdf = await readFile(EVIDENCE_FIXTURE);
+      for (const { company, reviewer } of reviewers) {
+        const batch = uploaded.packages.find(p => p.subsidiaryId === company);
+        expect(batch?.status).toBe('submitted');
+        const reviewerPage = await browser.newPage();
+        try {
+          await login(reviewerPage, reviewer.email, { password: reviewer.password, membership: company });
+          await reviewerPage.goto('/review');
+          await reviewerPage.getByTestId('review-tab-batches').click();
+          const card = reviewerPage.locator(`[data-testid="review-package-card"][data-package-id="${batch!.fuelBatchId}"]`);
+          const [opened] = await Promise.all([
+            reviewerPage.context().waitForEvent('request', req => new URL(req.url()).pathname.includes('/object/sign/evidence/')),
+            card.getByRole('button', { name: enFuel.card.openFile.replace('{name}', 'sample-invoice.pdf') }).click(),
+          ]);
+          const document = await reviewerPage.request.get(opened.url());
+          expect(document.status()).toBe(200);
+          expect(await document.body()).toEqual(pdf);
+        } finally {
+          await reviewerPage.close();
+        }
+      }
+    } finally {
+      try {
+        await cleanupFuelData(request);
+      } finally {
+        const removed = await Promise.allSettled(accounts.map(account => account.cleanup()));
+        const failed = removed.filter(result => result.status === 'rejected');
+        if (failed.length) throw new AggregateError(failed.map(result => result.reason), 'Reviewer fixture cleanup failed.');
+      }
+    }
+  });
 });
