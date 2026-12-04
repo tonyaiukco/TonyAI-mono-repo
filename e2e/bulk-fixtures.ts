@@ -3,8 +3,8 @@ import { createBulkPrincipal } from './helpers';
 
 type Principal = Awaited<ReturnType<typeof createBulkPrincipal>>;
 
-async function removePrincipals(accounts: Map<string, Principal>) {
-  const results = await Promise.allSettled([...accounts.values()].map((account) => account.cleanup()));
+export async function removePrincipals(accounts: Iterable<Principal>) {
+  const results = await Promise.allSettled([...accounts].map((account) => account.cleanup()));
   const failures = results.filter((result) => result.status === 'rejected');
   if (failures.length) throw new AggregateError(failures.map((result) => result.reason), 'Bulk fixture cleanup failed.');
 }
@@ -24,7 +24,7 @@ export const test = base.extend<{ principal: (model: string) => Promise<Principa
       });
     } finally {
       try {
-        await removePrincipals(accounts);
+        await removePrincipals(accounts.values());
       } finally {
         await admin.dispose();
       }

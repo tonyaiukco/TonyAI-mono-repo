@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { removePrincipals } from './bulk-fixtures';
 import ExcelJS from 'exceljs';
 import trErrors from '../apps/web/messages/tr/errors.json';
 import enBulk from '../apps/web/messages/en/bulkFlow.json';
@@ -458,9 +459,7 @@ test.describe('shared statement for two company reviewers', () => {
       try {
         await cleanupFuelData(request);
       } finally {
-        const removed = await Promise.allSettled(accounts.map(account => account.cleanup()));
-        const failed = removed.filter(result => result.status === 'rejected');
-        if (failed.length) throw new AggregateError(failed.map(result => result.reason), 'Reviewer fixture cleanup failed.');
+        await removePrincipals(accounts);
       }
     }
   });
