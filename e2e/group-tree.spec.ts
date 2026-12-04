@@ -325,6 +325,14 @@ test("a location states a type and a city; in Turkish the register names the ass
     await expect(page.getByText(enSubsidiaries.locations.updated)).toBeVisible();
     expect((await api<{ city: string | null; locationType: string | null }>(request, admin, 'get', `/locations/${site.id}`)).json).toMatchObject({ city: 'Ankara', locationType: 'station' });
 
+    // The site created in this session is immediately selectable for manual entry.
+    await page.goto(`/data-entry?subsidiaryId=${company.id}&category=Electricity&year=2026`);
+    const locationPicker = page.locator('div.space-y-2').filter({ has: page.getByText('Location', { exact: true }) }).last().getByRole('combobox');
+    await locationPicker.click();
+    await page.getByRole('option', { name: /E2E Tree Station/ }).click();
+    await expect(locationPicker).toContainText('E2E Tree Station');
+    await expect(page.getByText(/Factor geography:/)).toContainText('(location)');
+
     // The register in Turkish: no sector group row, the associate label, the approach.
     expect((await api(request, admin, 'patch', '/me/preferences', { language: 'tr' })).status).toBe(200);
     await page.goto('/subsidiaries');

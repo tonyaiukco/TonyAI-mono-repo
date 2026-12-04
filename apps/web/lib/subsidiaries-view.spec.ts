@@ -7,13 +7,12 @@ import { parseNaceCode, blockerLines, deletableNote, subsidiaryError } from './s
 const en = copyFor('subsidiaries');
 const tr = copyFor('subsidiaries', 'tr');
 
-/** The API's own phrases (SubsidiariesService.describeBlockers), copied here
- *  so the screen's English is held to them word for word. */
-const SERVER: Record<string, (n: number) => string> = {
+/** The company page explains each blocker using the actions available there. */
+const EXPECTED: Record<string, (n: number) => string> = {
   terminalRecords: (n) =>
-    `${n} approved, locked or voided activity record(s) belong to this subsidiary, and deleting it would permanently destroy them along with their evidence. Those records cannot be deleted at any point, so a subsidiary that has reported data stays. Set its status to "inactive" to retire it instead.`,
+    `${n} approved, locked or voided activity record(s) belong to this subsidiary, and deleting it would permanently destroy them along with their evidence. Those records cannot be deleted at any point, so a subsidiary that has reported data stays.`,
   frozenBoundaryVersions: (n) =>
-    `This subsidiary is declared in ${n} confirmed or captured inventory boundary version(s), which record the inventory a report was issued from and never change, so a subsidiary declared in one stays. Set its status to "inactive" to retire it instead.`,
+    `This subsidiary is declared in ${n} confirmed or captured inventory boundary version(s), which record the inventory a report was issued from and never change, so a subsidiary declared in one stays.`,
   reviewRecords: (n) => `${n} record(s) awaiting review`,
   openRecords: (n) => `${n} draft or returned record(s)`,
   locationsHoldingForeignRecords: (n) => `${n} location(s) holding a record that belongs to another subsidiary`,
@@ -29,14 +28,14 @@ const SERVER: Record<string, (n: number) => string> = {
   centralReporters: (n) => `${n} central reporter(s) whose main company it is`,
   // inc28-fuel-bulk: rows of uploaded fuel files keep the company; a mapped or proposed account blocks.
   fuelRows: (n) =>
-    `${n} row(s) of uploaded fuel files belong to this subsidiary. Fuel rows are never deleted, so a subsidiary that holds them stays. Set its status to "inactive" to retire it instead.`,
+    `${n} row(s) of uploaded fuel files belong to this subsidiary. Fuel rows are never deleted, so a subsidiary that holds them stays.`,
   fuelAccounts: (n) => `${n} fuel account(s) mapped or proposed to it`,
 };
 
 describe('blockerLines', () => {
-  it.each(SUBSIDIARY_BLOCKER_KINDS)('%s: English is the server sentence, word for word', (kind) => {
+  it.each(SUBSIDIARY_BLOCKER_KINDS)('%s: explains the blocker in English', (kind) => {
     const counts: SubsidiaryBlockerCount[] = [{ kind, count: 3 }];
-    expect(blockerLines({ blockers: ['ignored'], blockerCounts: counts }, en)).toEqual([SERVER[kind](3)]);
+    expect(blockerLines({ blockers: ['ignored'], blockerCounts: counts }, en)).toEqual([EXPECTED[kind](3)]);
   });
 
   it('keeps the order the facts came in, and words them in Turkish', () => {

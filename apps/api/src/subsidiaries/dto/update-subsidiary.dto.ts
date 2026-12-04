@@ -27,19 +27,28 @@ import {
 import { blankToNull } from '../../common/blank-to-null';
 import { ID_SHAPE_MESSAGE, lowercaseUuid, UUID_SHAPE } from '../../common/parse-uuid-param.pipe';
 
+// With no node type in the PATCH, the service resolves whether a null is
+// allowed from the stored node after checking the caller's scope.
+function validateCompanyField(dto: UpdateSubsidiaryDto, value: unknown): boolean {
+  if (value === undefined) return false;
+  return value !== null || (dto.nodeType !== undefined && dto.nodeType !== 'sector_group');
+}
+
 export class UpdateSubsidiaryDto {
   // All six free-text descriptors are bounded, not just the names: one class
   // of field, every one unbounded `text` in Postgres, every one reaching a
   // PDF, an Excel sheet and a CSV cell verbatim. #81 decided what such a cell
   // may start with; this decides how long it may be.
-  @IsOptional()
+  @ValidateIf((_dto, value) => value !== undefined)
   @IsString()
+  @Matches(/\S/)
   @MinLength(2)
   @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
   legalName?: string;
 
-  @IsOptional()
+  @ValidateIf(validateCompanyField)
   @IsString()
+  @Matches(/\S/)
   @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
   tradingName?: string;
 
@@ -58,8 +67,9 @@ export class UpdateSubsidiaryDto {
   @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
   businessArea?: string;
 
-  @IsOptional()
+  @ValidateIf(validateCompanyField)
   @IsString()
+  @Matches(/\S/)
   @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
   sector?: string;
 

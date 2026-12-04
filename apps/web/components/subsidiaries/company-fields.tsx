@@ -35,6 +35,7 @@ export function CompanyFields({
   logoFile,
   onLogoFile,
   idPrefix = "company",
+  rootCompany = false,
 }: {
   form: CompanyFormValues;
   onChange: (form: CompanyFormValues) => void;
@@ -47,6 +48,7 @@ export function CompanyFields({
   logoFile?: File | null;
   onLogoFile?: (file: File | null) => void;
   idPrefix?: string;
+  rootCompany?: boolean;
 }) {
   const t = useTranslations("subsidiaries");
   const tGeography = useTranslations("geography");
@@ -56,6 +58,7 @@ export function CompanyFields({
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label={t("form.legalName")} htmlFor={`${idPrefix}-legal-name`}>
           <Input
+            data-testid={`${idPrefix}-legal-name`}
             id={`${idPrefix}-legal-name`}
             value={form.legalName}
             onChange={(e) => onChange({ ...form, legalName: e.target.value })}
@@ -64,6 +67,7 @@ export function CompanyFields({
         </Field>
         <Field label={t("form.tradingName")} htmlFor={`${idPrefix}-short-name`}>
           <Input
+            data-testid={`${idPrefix}-short-name`}
             id={`${idPrefix}-short-name`}
             value={form.tradingName}
             onChange={(e) => onChange({ ...form, tradingName: e.target.value })}
@@ -85,7 +89,7 @@ export function CompanyFields({
             </SelectContent>
           </Select>
         </Field>
-        <Field label={t("form.parent")}>
+        {!rootCompany && <Field label={t("form.parent")}>
           <Select value={form.parentId} onValueChange={(v) => onChange({ ...form, parentId: v })}>
             <SelectTrigger aria-label={t("form.parent")}>
               <SelectValue />
@@ -98,7 +102,7 @@ export function CompanyFields({
               ))}
             </SelectContent>
           </Select>
-        </Field>
+        </Field>}
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label={t("form.geography")}>

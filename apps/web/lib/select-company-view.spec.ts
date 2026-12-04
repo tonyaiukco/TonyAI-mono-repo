@@ -4,6 +4,8 @@ import { copyFor } from '@/lib/i18n/testing';
 import type { Locale, MembershipDTO, UserRole } from '@/lib/types';
 import {
   SELECT_COMPANY_PATH,
+  afterCompanySelection,
+  setupOrCompanyRedirect,
   automaticMembership,
   childNeedsOwnMembership,
   companiesInView,
@@ -33,6 +35,15 @@ const tiles = (user: ReturnType<typeof account>, locale: Locale = 'en') =>
   membershipTiles(user, roleLabel(locale), copyFor('companySelection', locale));
 
 describe('who meets the picker', () => {
+  it('finishes on the register, selecting a membership first when needed', () => {
+    const finished = { ...two, role: 'masterkey' as const, onboardingPending: false };
+    expect(setupOrCompanyRedirect({ ...finished, memberships: two.memberships.slice(0, 1) }, '/onboarding', true)).toBe('/subsidiaries');
+    expect(setupOrCompanyRedirect(finished, '/onboarding', true)).toBe('/select-company?after=onboarding');
+    expect(setupOrCompanyRedirect({ ...finished, selectedMembership: 'a' }, '/onboarding', true)).toBe('/subsidiaries');
+    expect(afterCompanySelection('onboarding')).toBe('/subsidiaries');
+    expect(afterCompanySelection(null)).toBe('/');
+  });
+
   it('one membership goes straight through: no picker, and it is selected without asking', () => {
     const one = account([company('a', 'Alpha', 'standard_user')], 'a');
     expect(companySelectionRedirect(one, '/')).toBeNull();

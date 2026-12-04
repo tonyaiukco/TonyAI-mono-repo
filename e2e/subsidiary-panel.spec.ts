@@ -48,6 +48,18 @@ test('the register opens the panel, and the panel edits — including a declined
   // "retype everything", and any field left alone would be wiped.
   const legalName = page.getByLabel('Legal name');
   await expect(legalName).toHaveValue(name);
+  await expect(page.getByText(enSubsidiaries.fields.reportingStatus, { exact: true })).toHaveCount(0);
+  for (const [label, message] of [
+    [enSubsidiaries.fields.tradingName, enSubsidiaries.form.tradingNameMissing],
+    [enSubsidiaries.fields.sector, enSubsidiaries.form.sectorMissing],
+  ]) {
+    const input = page.getByLabel(label, { exact: true });
+    const original = await input.inputValue();
+    await input.fill('  ');
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText(message, { exact: true })).toBeVisible();
+    await input.fill(original);
+  }
   await legalName.fill(renamed);
 
   // Changing the geography must be confirmed, not saved silently. The field is
@@ -81,7 +93,9 @@ test('the register opens the panel, and the panel edits — including a declined
   await page.getByLabel('Legal name').fill(renamed);
   await pickByFieldLabel(page, 'Reporting geography', 'United Kingdom (UK)');
   await page.getByRole('button', { name: 'Save changes' }).click();
+  const patch = page.waitForRequest((req) => req.method() === 'PATCH' && req.url().endsWith(`/subsidiaries/${sub.id}`));
   await page.getByRole('alertdialog').getByRole('button', { name: 'Continue' }).click();
+  expect((await patch).postDataJSON()).not.toHaveProperty('reportingStatus');
   await expect(page.getByText('Subsidiary settings updated successfully.')).toBeVisible();
 
   const saved = await (await request.get(`${API_BASE}/subsidiaries/${sub.id}`, {

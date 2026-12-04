@@ -10,7 +10,7 @@ import { LanguageSwitcher } from "@/components/i18n/language-switcher";
 import { Badge } from "@/components/ui/badge";
 import { api } from "@/lib/api";
 import { useErrorToast } from "@/lib/i18n/hooks";
-import { membershipTiles, type MembershipTile } from "@/lib/select-company-view";
+import { afterCompanySelection, membershipTiles, type MembershipTile } from "@/lib/select-company-view";
 import { useAuthStore, useReportingContextStore } from "@/lib/store";
 import { useSignOut } from "@/lib/use-sign-out";
 import { cn } from "@/lib/utils";
@@ -50,7 +50,7 @@ export default function SelectCompanyPage() {
       // The role and the scope are the selected company's: read them before
       // any screen opens, so no screen shows the previous company's.
       setUser(await api.me());
-      router.replace("/");
+      router.replace(afterCompanySelection(new URLSearchParams(window.location.search).get("after")));
     } catch (e) {
       store.forgetMembership();
       showError(e);

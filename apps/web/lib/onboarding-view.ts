@@ -1,4 +1,5 @@
-import { can, type AuthUser, type ConsolidationApproach, type ControlKind, type NodeType } from '@/lib/types';
+import { parseNaceCode } from '@/lib/subsidiaries-view';
+import { can, type SubsidiaryDTO, type UpdateSubsidiaryInput, type AuthUser, type ConsolidationApproach, type ControlKind, type NodeType } from '@/lib/types';
 
 /**
  * The masterkey's setup wizard (inc26-central-reporter-onboarding, INC-2.6
@@ -101,33 +102,32 @@ export function rootOf<N extends Pick<WizardNode, 'parentId' | 'nodeType'>>(node
   return nodes.find((n) => n.parentId === null && n.nodeType === 'holding') ?? nodes.find((n) => n.parentId === null) ?? null;
 }
 
-/**
- * Step 1's write (Phase 3, Bug Report v5 item 06; design D4): the root is the
- * organisation's own company, named by its legal name and its short name. It
- * is created with both when the organisation has none (C11); otherwise each
- * name that changed is written to it, and nothing when neither did (C8). The
- * step is not passed without both names.
- */
-export type OrganisationAction =
-  | { kind: 'invalid'; missing: 'legalName' | 'shortName' }
-  | { kind: 'create'; legalName: string; tradingName: string }
-  | { kind: 'update'; id: string; changes: { legalName?: string; tradingName?: string } }
-  | { kind: 'none'; id: string };
+type RootFields = Pick<SubsidiaryDTO, 'legalName' | 'tradingName' | 'sector' | 'geographyCode' | 'naceCode'>;
+export type RootRefusal = 'legalNameMissing' | 'tradingNameMissing' | 'sectorMissing' | 'geographyMissing' | 'naceInvalid';
 
 export function organisationAction(
-  root: Pick<WizardNode, 'id' | 'legalName' | 'tradingName'> | null,
-  legal: string,
-  short: string,
-): OrganisationAction {
-  const legalName = legal.trim();
-  const tradingName = short.trim();
-  if (legalName.length < 2) return { kind: 'invalid', missing: 'legalName' };
-  if (!tradingName) return { kind: 'invalid', missing: 'shortName' };
-  if (!root) return { kind: 'create', legalName, tradingName };
-  const changes: { legalName?: string; tradingName?: string } = {};
-  if (root.legalName !== legalName) changes.legalName = legalName;
-  if ((root.tradingName ?? '') !== tradingName) changes.tradingName = tradingName;
-  return Object.keys(changes).length === 0 ? { kind: 'none', id: root.id } : { kind: 'update', id: root.id, changes };
+  root: (RootFields & { id: string }) | null,
+  form: { legalName: string; tradingName: string; sector: string; geographyCode: string; naceCode: string },
+  geographies: readonly string[],
+) {
+  const legalName = form.legalName.trim();
+  const tradingName = form.tradingName.trim();
+  const sector = form.sector.trim();
+  const geographyCode = form.geographyCode;
+  const naceCode = parseNaceCode(form.naceCode);
+  if (legalName.length < 2) return { kind: 'invalid', missing: 'legalNameMissing' } as const;
+  if (!tradingName) return { kind: 'invalid', missing: 'tradingNameMissing' } as const;
+  if (!sector) return { kind: 'invalid', missing: 'sectorMissing' } as const;
+  if (!geographyCode || !geographies.includes(geographyCode)) return { kind: 'invalid', missing: 'geographyMissing' } as const;
+  if (naceCode === 'invalid') return { kind: 'invalid', missing: 'naceInvalid' } as const;
+  if (!root) return { kind: 'create', fields: { legalName, tradingName, sector, geographyCode, naceCode } } as const;
+  const changes: UpdateSubsidiaryInput = {};
+  if (form.legalName !== root.legalName && legalName !== root.legalName) changes.legalName = legalName;
+  if (form.tradingName !== root.tradingName && tradingName !== root.tradingName) changes.tradingName = tradingName;
+  if (form.sector !== root.sector && sector !== root.sector) changes.sector = sector;
+  if (root.geographyCode !== geographyCode) changes.geographyCode = geographyCode;
+  if (form.naceCode !== (root.naceCode ?? '') && naceCode !== root.naceCode) changes.naceCode = naceCode;
+  return Object.keys(changes).length === 0 ? { kind: 'none' } as const : { kind: 'update', id: root.id, changes } as const;
 }
 
 /**

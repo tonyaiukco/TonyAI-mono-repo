@@ -1,7 +1,7 @@
 import { can, type AuthUser, type MembershipDTO, type UserRole } from '@/lib/types';
 import type { ViewCopy } from '@/lib/i18n/view-translator';
 import { companyInitials } from './company-logo-view';
-import { isWizardPath } from './onboarding-view';
+import { isWizardPath, onboardingRedirect } from './onboarding-view';
 
 /**
  * The company picker and the company a session works in (phase3 design D3,
@@ -32,6 +32,22 @@ export function companySelectionRedirect(user: MembershipAccount | null, pathnam
   const several = user.memberships.length > 1;
   if (isSelectCompanyPath(pathname)) return several ? null : '/';
   return several && !user.selectedMembership ? SELECT_COMPANY_PATH : null;
+}
+
+export function setupOrCompanyRedirect(
+  user: (MembershipAccount & Pick<AuthUser, 'role' | 'onboardingPending'>) | null,
+  pathname: string,
+  justFinished: boolean,
+): string | null {
+  const wizardTarget = onboardingRedirect(user, pathname, justFinished);
+  if (wizardTarget === '/subsidiaries' && companySelectionRedirect(user, wizardTarget)) {
+    return `${SELECT_COMPANY_PATH}?after=onboarding`;
+  }
+  return wizardTarget ?? companySelectionRedirect(user, pathname);
+}
+
+export function afterCompanySelection(after: string | null): string {
+  return after === 'onboarding' ? '/subsidiaries' : '/';
 }
 
 /**

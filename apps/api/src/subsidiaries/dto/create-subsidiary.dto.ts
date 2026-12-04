@@ -40,6 +40,7 @@ export class CreateSubsidiaryDto {
   // PDF, an Excel sheet and a CSV cell verbatim. #81 decided what such a cell
   // may start with; this decides how long it may be.
   @IsString()
+  @Matches(/\S/)
   @MinLength(2)
   @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
   legalName!: string;
@@ -48,7 +49,7 @@ export class CreateSubsidiaryDto {
    *  Bug Report v5 items 06 and 08). */
   @ValidateIf((o: CreateSubsidiaryDto) => o.nodeType !== 'sector_group' || o.tradingName !== undefined)
   @IsString()
-  @MinLength(1)
+  @Matches(/\S/)
   @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
   tradingName?: string;
 
@@ -69,11 +70,10 @@ export class CreateSubsidiaryDto {
   @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
   businessArea?: string;
 
-  /** Required of a company and a child company (Phase 3, item 08: the form's
-   *  sector); optional for the root, a sub-holding and a sector group. */
-  @ValidateIf((o: CreateSubsidiaryDto) => o.nodeType === undefined || o.nodeType === 'company' || o.nodeType === 'child_company' || o.sector !== undefined)
+  /** Every company, including the holding, states its sector. */
+  @ValidateIf((o: CreateSubsidiaryDto) => o.nodeType !== 'sector_group' || o.sector !== undefined)
   @IsString()
-  @MinLength(1)
+  @Matches(/\S/)
   @MaxLength(SUBSIDIARY_TEXT_MAX_LENGTH)
   sector?: string;
 
