@@ -86,8 +86,7 @@ describe('the central reporter membership\'s Data Entry (phase3 task 6.4, design
     ] satisfies UserAccessRowDTO[] };
     const targets = companies.map(c => ({ ...c, legalName: c.id, tradingName: null }));
     const sites = companies.map(c => ({ id: c.id + '-site', subsidiaryId: c.id, name: c.id + ' depot' }));
-    const available = grantCompaniesInView(targets, mixed, 'Mobile Combustion');
-    expect(mappingEntityOptions(available, sites).map(option => option.key)).toEqual(['A', 'A-site']);
+    expect(mappingEntityOptions(targets, sites, mixed, 'Mobile Combustion').map(option => option.key)).toEqual(['A', 'A-site']);
   });
 
   it('a company membership shows no grant boxes and keeps its company list', () => {

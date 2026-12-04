@@ -30,7 +30,6 @@ import {
   mappingUpdateFor,
 } from "@/lib/bulk-mappings-view";
 import type { BulkColumnChoice } from "@/lib/bulk-requests";
-import { grantCompaniesInView } from "@/lib/entry-categories-view";
 import { useErrorToast, useStableErrorToast } from "@/lib/i18n/hooks";
 import {
   BULK_NOT_FUEL,
@@ -98,7 +97,7 @@ export function SavedMappings({
   }, [open, load]);
 
   const options = useMemo(
-    () => mappingEntityOptions(grantCompaniesInView(entities.companies, user, category), entities.locations),
+    () => mappingEntityOptions(entities.companies, entities.locations, user, category),
     [entities.companies, entities.locations, user, category],
   );
   const definition = bulkDefinitionFor(category);
