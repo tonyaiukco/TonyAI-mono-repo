@@ -1382,9 +1382,14 @@ describe('RLS on bulk_rows and bulk_mappings: a direct client reads its scope on
     for (const reader of [tenant.users.masterkey.id, tenant.users.auditor.id]) {
       expect(await keysAs(reader)).toEqual(['FORKLIFT07', 'a company', 'a location', 'b company', 'b location', 'out', 'v power']);
     }
-    // A grant row for the other company — for another category — opens its answers, as in the API.
+    // The target company must grant the category of the saved mapping.
     await owner.userSubsidiaryAccess.create({
       data: { userId: reporter.id, subsidiaryId: tenant.otherSubsidiaryId, organisationId: tenant.organisationId, kind: 'central_reporter', role: UserRole.standard_user, categories: ['Electricity'] },
+    });
+    expect(await keysAs(reporter.id)).toEqual(['FORKLIFT07', 'a company', 'a location', 'out', 'v power']);
+    await owner.userSubsidiaryAccess.updateMany({
+      where: { userId: reporter.id, subsidiaryId: tenant.otherSubsidiaryId, kind: 'central_reporter' },
+      data: { categories: [MC] },
     });
     expect(await keysAs(reporter.id)).toEqual(['FORKLIFT07', 'a company', 'a location', 'b company', 'b location', 'out', 'v power']);
   });
