@@ -104,6 +104,8 @@ describe('the entities a saved name may point to', () => {
         { id: A, legalName: 'Enerya Konya Gaz Dağıtım A.Ş.', tradingName: 'Enerya Konya' },
       ],
       [{ id: LOC, subsidiaryId: A, name: 'Merkez Ofis' }],
+      null,
+      'Mobile Combustion',
     );
     expect(options.map((o) => [o.key, o.label])).toEqual([
       [A, 'Enerya Konya'],

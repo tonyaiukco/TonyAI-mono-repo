@@ -27,20 +27,21 @@ import { FUEL_FIELD_KEY, columnSetOf } from './saved-choices';
  * entity of the organisation. Under the central reporter membership the
  * guard's effective role is `standard_user`, which holds no capability, so
  * the membership is asked directly: a central reporter manages the bulk
- * categories its grant ticks, and an entity answer only while both its
- * current and its new target are a company of the grant (or out of scope).
+ * categories its grant ticks. For an entity answer, the grant must cover the mapping
+ * category at both the current and proposed target companies. Out of scope has no target.
  * Anyone else — a company role, an auditor — is refused.
  */
 interface ManageScope {
   categories: string[];
-  /** null: any entity of the organisation. */
-  companies: ReadonlySet<string> | null;
+  mayTarget: (company: string, category: string) => boolean;
 }
 
 export function manageScope(user: RequestUser): ManageScope {
   const categories = managedCategories(user);
   if (categories.length === 0) throw new ForbiddenException();
-  return { categories, companies: can(user.role, 'bulk_mapping.manage') ? null : new Set(user.accessibleSubsidiaryIds) };
+  if (can(user.role, 'bulk_mapping.manage')) return { categories, mayTarget: () => true };
+  const grants = new Map(user.accessibleSubsidiaryIds.map(id => [id, new Set<string>(grantedCategories(user, id))]));
+  return { categories, mayTarget: (id, category) => grants.get(id)?.has(category) === true };
 }
 
 /**
@@ -72,10 +73,8 @@ export class BulkMappingsService {
 
   /**
    * The organisation's saved choices of the categories the caller manages (or
-   * of one of them). A central reporter is not listed an answer it may not
-   * touch — one that points at a company outside the grant, or at one of its
-   * locations (group B of the phase3 follow-ups, item 19): the same test as
-   * `assertMayTouch`, so what is hidden is exactly what is refused.
+   * of one of them). For a company or location answer, the reporter's grant must
+   * cover the mapping category at the target company, as in `assertMayTouch`.
    */
   async list(user: RequestUser, category?: string): Promise<BulkMappingDTO[]> {
     const scope = manageScope(user);
@@ -184,7 +183,7 @@ export class BulkMappingsService {
     return mapping;
   }
 
-  /** A central reporter touches an entity answer only while it points into the grant (or out of scope). */
+  /** For a targeted entity answer, the reporter’s grant must cover the mapping category at the target company. */
   private assertMayTouch(scope: ManageScope, mapping: BulkMapping): void {
     if (!mayTouch(scope, mapping)) throw new ForbiddenException();
   }
@@ -197,7 +196,7 @@ export class BulkMappingsService {
         }
         if (dto.entityKey === undefined || dto.outOfScope === true) throw bulkErrors.mappingTargetInvalid();
         const entity = register.byKey.get(dto.entityKey);
-        if (!entity || (scope.companies !== null && !scope.companies.has(entity.subsidiaryId))) throw bulkErrors.mappingTargetInvalid();
+        if (!entity || !scope.mayTarget(entity.subsidiaryId, mapping.category)) throw bulkErrors.mappingTargetInvalid();
         return { subsidiaryId: entity.subsidiaryId, locationId: entity.locationId, value: Prisma.DbNull };
       }
       case 'value': {
@@ -228,12 +227,12 @@ export class BulkMappingsService {
 
 /**
  * Whether the manager may see and touch a saved choice: anything for a
- * masterkey; for a central reporter, an entity answer only while it points
- * into the grant (a location answer carries its company) or out of scope.
+ * masterkey. For a company or location answer, a central reporter’s grant
+ * must cover the mapping category at the target company.
  */
-function mayTouch(scope: ManageScope, mapping: Pick<BulkMapping, 'kind' | 'subsidiaryId'>): boolean {
-  if (scope.companies === null || mapping.kind !== 'entity' || mapping.subsidiaryId === null) return true;
-  return scope.companies.has(mapping.subsidiaryId);
+function mayTouch(scope: ManageScope, mapping: Pick<BulkMapping, 'kind' | 'subsidiaryId' | 'category'>): boolean {
+  if (mapping.kind !== 'entity' || mapping.subsidiaryId === null) return true;
+  return scope.mayTarget(mapping.subsidiaryId, mapping.category);
 }
 
 /** Whether a saved choice still holds the answer it held when it was read. */

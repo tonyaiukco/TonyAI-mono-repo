@@ -11,11 +11,13 @@ import {
   BULK_SKIP_ANSWER,
   MOBILE_COMBUSTION_BULK_FUELS,
   MOBILE_COMBUSTION_BULK_USAGES,
+  type AuthUser,
   type BulkMappingDTO,
   type BulkMappingKind,
   type LocationDTO,
   type SubsidiaryDTO,
 } from "@/lib/types";
+import { grantCompaniesInView } from "@/lib/entry-categories-view";
 import type { BulkColumnChoice, BulkMappingUpdate } from "@/lib/bulk-requests";
 
 /** The screen's order: names first, the column sets last. */
@@ -44,10 +46,12 @@ export interface MappingEntityOption {
 export function mappingEntityOptions(
   companies: readonly Pick<SubsidiaryDTO, "id" | "legalName" | "tradingName">[],
   locations: readonly Pick<LocationDTO, "id" | "subsidiaryId" | "name">[],
+  user: Pick<AuthUser, "access" | "selectedMembership"> | null | undefined,
+  category: string,
 ): MappingEntityOption[] {
   const out: MappingEntityOption[] = [];
   const name = (c: Pick<SubsidiaryDTO, "legalName" | "tradingName">) => c.tradingName ?? c.legalName;
-  const sorted = [...companies].sort((a, b) => name(a).localeCompare(name(b)));
+  const sorted = grantCompaniesInView(companies, user, category).sort((a, b) => name(a).localeCompare(name(b)));
   for (const c of sorted) {
     out.push({ key: c.id, subsidiaryId: c.id, locationId: null, label: name(c) });
     for (const l of locations.filter((x) => x.subsidiaryId === c.id).sort((a, b) => a.name.localeCompare(b.name))) {

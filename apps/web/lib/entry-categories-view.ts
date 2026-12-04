@@ -137,8 +137,11 @@ export function grantEntryBoxes(user: (Pick<AuthUser, 'access' | 'selectedMember
 export function grantCompaniesInView<S extends { id: string }>(
   companies: readonly S[],
   user: Pick<AuthUser, 'access' | 'selectedMembership'> | null | undefined,
+  category?: string,
 ): S[] {
   if (!user || !isCentralReporterSession(user)) return [...companies];
-  const grant = new Set(centralReporterGrantOf(user.access ?? [])?.subsidiaryIds ?? []);
+  const grant = new Set((user.access ?? []).filter(row =>
+    row.kind === 'central_reporter' && (category === undefined || row.categories.some(c => c === category)),
+  ).map(row => row.subsidiaryId));
   return companies.filter((c) => grant.has(c.id));
 }
