@@ -744,6 +744,52 @@ describe('preview and send (9.4)', () => {
     expect(db.bulkRows.filter((r) => r.state === 'staged')).toHaveLength(3);
   });
 
+  it('refuses a reviewed send when one of its two rows has since become a stored repeat', async () => {
+    db.dedupeKeys.push({ organisationId: ORG, secret: Buffer.alloc(32) });
+    const draft = await service.create(masterkey, csv([JAN, FEB_A]), { category: MC });
+    const preview = await service.preview(masterkey, draft.id, choices());
+    expect(preview).toMatchObject({ rowsToSend: 2, rowsSkipped: 0 });
+    const query = prisma.$queryRaw.getMockImplementation()!;
+    prisma.$queryRaw.mockImplementation(async (sql: TemplateStringsArray, ...args: unknown[]) => {
+      if (sqlOf(sql).includes('SELECT dedupe_digest FROM bulk_rows')) {
+        const digests = args[2] as string[];
+        expect(digests).toHaveLength(2);
+        return [{ dedupe_digest: digests[0] }];
+      }
+      return query(sql, ...args);
+    });
+    audit.record.mockClear();
+    expect(await codeOf(service.send(masterkey, draft.id, { ...choices(), previewToken: preview.previewToken })))
+      .toEqual({ status: 409, code: 'bulk_preview_required' });
+    expect(prisma.importBatch.update).not.toHaveBeenCalled();
+    expect(db.bulkRows).toHaveLength(0);
+    expect(db.bulkMappings).toHaveLength(0);
+    expect(audit.record).not.toHaveBeenCalled();
+    expect(formation.formPackages).not.toHaveBeenCalled();
+  });
+
+  it.each([{ sheetName: 'Another sheet' }, { headerRow: 2 }])(
+    'refuses a reviewed send when the locked draft has changed: %o', async change => {
+      const draft = await service.create(masterkey, csv([JAN]), { category: MC });
+      const preview = await service.preview(masterkey, draft.id, choices());
+      expect(preview.rowsToSend).toBe(1);
+      const query = prisma.$queryRaw.getMockImplementation()!;
+      prisma.$queryRaw.mockImplementation(async (sql: TemplateStringsArray, ...args: unknown[]) => {
+        const rows = await query(sql, ...args);
+        if (sqlOf(sql).includes('FROM import_batches') && sqlOf(sql).includes('FOR UPDATE')) {
+          return [{ ...rows[0], ...change }];
+        }
+        return rows;
+      });
+      audit.record.mockClear();
+      expect(await codeOf(service.send(masterkey, draft.id, { ...choices(), previewToken: preview.previewToken })))
+        .toEqual({ status: 409, code: 'bulk_preview_required' });
+      expect(prisma.importBatch.update).not.toHaveBeenCalled();
+      expect(db.bulkRows).toHaveLength(0);
+      expect(audit.record).not.toHaveBeenCalled();
+    },
+  );
+
   it('requires a new preview when another upload inserts a row between the check and the insert', async () => {
     const draft = await service.create(masterkey, csv([JAN, FEB_A]), { category: MC });
     // The stored-key check sees nothing; the insert then meets the live-row index.

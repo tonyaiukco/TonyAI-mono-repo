@@ -442,6 +442,29 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
     expect((await third.send()).json).toMatchObject({ code: 'bulk_file_uploaded_before' });
   }, 120_000);
 
+  it('refuses a reviewed send when a different file has since stored just one of its rows', async () => {
+    const shared = row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 5, 3, 8, 0), '100,00', 'S-300001');
+    const remaining = row(LOJISTIK, '34 ABC 102', 'MOTORİN', at(2025, 5, 4, 8, 0), '40,00', 'S-300002');
+    const user = entry();
+    const reviewed = await trySend(user, await cardWorkbook([shared, remaining]));
+    expect(reviewed.preview).toMatchObject({ rowsToSend: 2, rowsSkipped: 0 });
+    const other = await sendFile(user, await cardWorkbook([shared]));
+    expect(other.send.rowsStaged).toBe(1);
+
+    const refused = await reviewed.send();
+    expect([refused.status, refused.json?.code]).toEqual([409, 'bulk_preview_required']);
+    expect(await bulkRows(reviewed.id)).toEqual([]);
+    expect(await owner.importBatch.findUniqueOrThrow({ where: { id: reviewed.id } })).toMatchObject({ state: 'draft' });
+    expect(await owner.fuelBatch.count({ where: { importBatchId: reviewed.id } })).toBe(0);
+
+    const path = `/bulk-uploads/${reviewed.id}`;
+    const fresh = ok(await http.call(user.id, 'POST', `${path}/preview`, reviewed.body));
+    expect(fresh).toMatchObject({ uploadedBefore: false, rowsToSend: 1, rowsSkipped: 1, byReason: { repeat: { rows: 1, quantity: '100.00' } } });
+    const sent = ok(await http.call(user.id, 'POST', `${path}/send`, { ...reviewed.body, previewToken: fresh.previewToken }));
+    expect(sent).toMatchObject({ rowsStaged: 1, rowsSkipped: 1, formation: { formed: 1 } });
+    expect((await bulkRows(reviewed.id)).map(r => [r.state, r.skipReason])).toEqual([['skipped', 'repeat'], ['packaged', null]]);
+  });
+
   it('two concurrent sends of the same file by two people store its rows once: the other is refused, storing nothing', async () => {
     const bytes = await cardWorkbook([
       row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 5, 3, 8, 0), '100,00'),

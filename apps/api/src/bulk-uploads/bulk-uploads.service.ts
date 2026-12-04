@@ -74,10 +74,6 @@ const FILE_NAME_MAX = 255;
 const SIGNED_URL_TTL_SECONDS = 60;
 /** Rows per INSERT and per stored-key query (the fuel upload's chunk). */
 const CHUNK = 1_000;
-/**
- * The send's transaction: the rows of a file of the documented scale (44,902)
- * applied in one go, as the fuel upload's apply (`APPLY_TX`).
- */
 /** Compare individual source rows, including equal-quantity rows exchanged between packages. */
 function allocationToken(uploadId: string, read: BulkFileRead, plan: Plan): string {
   const hash = createHash('sha256').update(JSON.stringify([uploadId, read.sheet.index, read.headerRow]));
@@ -88,6 +84,10 @@ function allocationToken(uploadId: string, read: BulkFileRead, plan: Plan): stri
   return hash.digest('hex');
 }
 
+/**
+ * The send's transaction: the rows of a file of the documented scale (44,902)
+ * applied in one go, as the fuel upload's apply (`APPLY_TX`).
+ */
 const SEND_TX = { timeout: 120_000, maxWait: 10_000 } as const;
 
 const MIME: Readonly<Record<BulkFileType, string>> = {
