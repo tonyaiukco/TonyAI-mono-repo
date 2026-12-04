@@ -67,7 +67,16 @@ describe('decideEntityName — equality within the authority', () => {
     expect(decide('Merkez Ofis', new Set([A]))).toEqual({ mark: 'unknown', reason: 'ambiguous' });
   });
 
-  it('applies a saved answer first: an entity, out of scope, or outside the authority', () => {
+  it('prefers a unique authorised exact match over a saved target or exclusion', () => {
+    const exact = { mark: 'recognised', target: { subsidiaryId: A, locationId: null } };
+    expect(decide('Konya Gaz', all, { entityKey: B_OFFICE })).toEqual(exact);
+    expect(decide('Konya Gaz', all, BULK_OUT_OF_SCOPE)).toEqual(exact);
+  });
+
+  it('uses a saved answer when an exact match cannot settle the name', () => {
+    expect(decide('Merkez Ofis', new Set([A]), { entityKey: A_OFFICE })).toEqual({
+      mark: 'saved', target: { subsidiaryId: A, locationId: A_OFFICE },
+    });
     expect(decide('V Fleet', all, { entityKey: B_OFFICE })).toEqual({ mark: 'saved', target: { subsidiaryId: B, locationId: B_OFFICE } });
     expect(decide('V Fleet', all, BULK_OUT_OF_SCOPE)).toEqual({ mark: 'saved', target: BULK_OUT_OF_SCOPE });
     expect(decide('V Fleet', new Set([A]), { entityKey: B })).toEqual({ mark: 'outside_access' });

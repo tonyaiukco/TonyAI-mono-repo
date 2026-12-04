@@ -153,10 +153,10 @@ export type SavedEntityAnswer = { entityKey: string } | typeof BULK_OUT_OF_SCOPE
 /**
  * How a name is settled, before any answer the current upload gives:
  *
- * 1. an answer saved for the name: out of scope; an entity the uploader may
- *    write; or, saved for an entity outside that authority, `outside_access`;
- * 2. the name equal (under `foldCompanyName`) to exactly one entity the
+ * 1. the name equal (under `foldCompanyName`) to exactly one entity the
  *    uploader may write and to no other entity of the register: `recognised`;
+ * 2. an answer saved for the name: out of scope; an entity the uploader may
+ *    write; or, saved for an entity outside that authority, `outside_access`;
  * 3. equal only to entities outside the authority: `outside_access`;
  * 4. equal to several entities, at least one of which the uploader may write
  *    — two authorised entities, or one beside an entity outside the
@@ -175,15 +175,15 @@ export function decideEntityName(
   saved: SavedEntityAnswer | undefined,
   register: EntityRegister,
 ): EntityDecision {
+  const matches = index.get(folded) ?? [];
+  const mine = matches.filter((e) => authorised.has(e.subsidiaryId));
+  if (mine.length === 1 && matches.length === 1) return { mark: 'recognised', target: targetOf(mine[0]!) };
   if (saved !== undefined) {
     if (saved === BULK_OUT_OF_SCOPE) return { mark: 'saved', target: BULK_OUT_OF_SCOPE };
     const entity = register.byKey.get(saved.entityKey);
     if (entity && authorised.has(entity.subsidiaryId)) return { mark: 'saved', target: targetOf(entity) };
     return { mark: 'outside_access' };
   }
-  const matches = index.get(folded) ?? [];
-  const mine = matches.filter((e) => authorised.has(e.subsidiaryId));
-  if (mine.length === 1 && matches.length === 1) return { mark: 'recognised', target: targetOf(mine[0]!) };
   if (mine.length === 0 && matches.length > 0) return { mark: 'outside_access' };
   if (mine.length > 0) return { mark: 'unknown', reason: 'ambiguous' };
   return { mark: 'unknown', reason: 'no_match' };

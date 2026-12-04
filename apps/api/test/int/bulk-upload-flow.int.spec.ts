@@ -480,6 +480,29 @@ describe('an answer that leaves rows out is saved by a manager of the saved choi
   }
   const mark = (values: any, kind: 'entityValues' | 'fuelValues', name: string) => (values[kind] as any[]).find((v) => v.name === name);
 
+  it('uses a newly registered location on an open upload even after its name was saved as out of scope', async () => {
+    const name = 'Yeni Depo';
+    const first = await sendFile(tenant.users.masterkey, await cardWorkbook([
+      row(LOJISTIK, '34 ABC 201', 'MOTORİN', at(2025, 5, 2, 8, 0), '10,00'),
+      row(name, '34 ABC 202', 'MOTORİN', at(2025, 5, 3, 8, 0), '11,00'),
+    ]), { entities: { [name]: 'out_of_scope' } });
+    expect(first.send.savedChoices.entities).toBe(1);
+    const upload = await draft(entry(), await cardWorkbook([
+      row(name, '34 ABC 203', 'MOTORİN', at(2025, 6, 4, 8, 0), '12,00'),
+    ]));
+    const step = async (name: string) => ok(await http.call(entry().id, 'POST', `/bulk-uploads/${upload.id}/${name}`, { columns: COLUMNS }));
+    expect(mark(await step('values'), 'entityValues', name)).toMatchObject({ mark: 'saved', target: 'out_of_scope' });
+
+    const site = await owner.location.create({ data: { subsidiaryId: S, name, geographyCode: 'TR' } });
+    const target = { subsidiaryId: S, locationId: site.id };
+    const values = await step('values');
+    expect(values.entities).toContainEqual(expect.objectContaining({ key: site.id, ...target }));
+    expect(mark(values, 'entityValues', name)).toMatchObject({ mark: 'recognised', target });
+    expect((await step('preview')).packages).toEqual([expect.objectContaining(target)]);
+    expect(await step('send')).toMatchObject({ rowsStaged: 1, formation: { formed: 1 } });
+    expect(await bulkRows(upload.id)).toEqual([expect.objectContaining({ ...target, state: 'packaged' })]);
+  });
+
   it("a standard user's skip and out of scope apply to its upload only and are asked again of a masterkey; a masterkey's not fuel is saved and settles a standard user's next upload", async () => {
     const masterkey = tenant.users.masterkey;
     const SUBCONTRACTOR = 'Bilinmeyen Taşeron Ltd';
