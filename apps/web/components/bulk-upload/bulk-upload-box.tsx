@@ -7,7 +7,7 @@ import { BookMarked, Check, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import {
   BULK_STEPS,
   INITIAL_BULK_FLOW,
@@ -124,7 +124,8 @@ export function BulkUploadBox({
     const planNames = new Map(state.preview.packages.map((p) => [packageKey(p), p.name]));
     setSending(true);
     try {
-      const outcome = await sendBulkUpload(BULK_SEND_DEPS, state.uploadId, choicesRequest(state), held);
+      const request = { ...choicesRequest(state), previewToken: state.preview.previewToken };
+      const outcome = await sendBulkUpload(BULK_SEND_DEPS, state.uploadId, request, held);
       toast.success(t("result.sent"));
       setPackagesView({ uploadId: state.uploadId, initial: outcome, planNames });
       dispatch({ type: "reset" });
@@ -133,6 +134,11 @@ export function BulkUploadBox({
       onSent?.();
     } catch (error) {
       showError(error);
+      if (error instanceof ApiError && error.code === "bulk_preview_required") {
+        dispatch({ type: "previewExpired" });
+        setHeld(emptyHeldEvidence());
+        await toValues({ ...state, values: null, preview: null });
+      }
     } finally {
       setSending(false);
     }

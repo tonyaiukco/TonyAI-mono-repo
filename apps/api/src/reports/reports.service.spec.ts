@@ -2858,8 +2858,8 @@ describe('ReportsService — the methodology text states the stored approach (in
 describe('ReportsService — the card-fuel attribution (inc28-fuel-bulk D17)', () => {
   let prisma: PrismaMock;
   let service: ReportsService;
-  const EN = "Fuel bought with the group's fuel cards (Shell, Petrol Ofisi) is attributed to the company that holds the card account";
-  const TR = 'Grubun taşıt kartlarıyla (Shell, Petrol Ofisi) alınan yakıt, kart hesabını tutan şirkete atanır';
+  const EN = 'For statements imported under the previous method, fuel consumption is attributed to the company that held the card. This allocation does not change total group emissions. New uploads use the company invoiced on the statement.';
+  const TR = 'Eski yöntemle yüklenen ekstrelerde yakıt tüketimi kartın bağlı olduğu şirkete yazılır. Bu dağılım grubun toplam emisyonunu değiştirmez. Yeni yüklemelerde ekstrede faturanın kesildiği şirket esas alınır.';
 
   beforeEach(() => {
     prisma = createPrismaMock();

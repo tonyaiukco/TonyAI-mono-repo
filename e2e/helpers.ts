@@ -2191,7 +2191,10 @@ export async function sendBulkUploadAndForm(
   id: string,
   choices: Record<string, unknown>,
 ): Promise<Array<{ fuelBatchId: string; subsidiaryId: string; locationId: string | null; status: string }>> {
-  const sendRes = await request.post(`${API_BASE}/bulk-uploads/${id}/send`, { headers, data: choices });
+  const preview = await request.post(`${API_BASE}/bulk-uploads/${id}/preview`, { headers, data: choices });
+  expect(preview.ok(), await preview.text()).toBe(true);
+  const { previewToken } = await preview.json();
+  const sendRes = await request.post(`${API_BASE}/bulk-uploads/${id}/send`, { headers, data: { ...choices, previewToken } });
   expect(sendRes.status(), await sendRes.text()).toBe(200);
   type Formation = { packages: Array<{ fuelBatchId: string; subsidiaryId: string; locationId: string | null; status: string }>; stagedRows: number };
   let formation = ((await sendRes.json()) as { formation: Formation | null }).formation;

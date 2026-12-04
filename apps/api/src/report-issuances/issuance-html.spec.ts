@@ -289,7 +289,7 @@ describe('an Electricity self-generation block in the issued document (self-gen-
   });
 
   it('keeps the renderer version', () => {
-    expect(ISSUANCE_RENDERER).toBe('tonyai-issuance-pdf-v9');
+    expect(ISSUANCE_RENDERER).toBe('tonyai-issuance-pdf-v10');
   });
 });
 
