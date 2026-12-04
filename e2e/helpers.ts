@@ -345,13 +345,14 @@ function accessKey(rows: ReadonlyArray<{ subsidiaryId: string; categories: reado
  * mid-test skips that spec's hooks; globalSetup repairs it before any spec
  * that relies on the seed's access runs. Changes only what differs.
  *
- * Everything goes through the API as the masterkey (phase3 design D1, D5): it
+ * The masterkey API (phase3 design D1, D5)
  * sets account roles (a change to or from an organisation-wide role withdraws
  * the company roles, so those come after), every company role with its
  * categories (`PUT /users/:id/access`, the complete set — the
  * one-company rule R6 and its owner-written fallback are gone), and the
- * central reporter grant on its own route, which ordinary access writes never
- * touch.
+ * withdrawal of central reporter grants. The local seed's standing grants predate
+ * year-specific previews and include categories outside the boundary vocabulary.
+ * Restore those fixture rows on the guarded local owner connection, as the seed does.
  */
 export async function resetSeedAccess(request: APIRequestContext): Promise<void> {
   const admin = await getAccessToken(request, ADMIN_EMAIL);
@@ -389,10 +390,25 @@ export async function resetSeedAccess(request: APIRequestContext): Promise<void>
     const wanted = seed.grant
       ? seed.grant.subsidiaryIds.map((subsidiaryId) => ({ subsidiaryId, kind: 'central_reporter', role: seed.grant!.role, categories: seed.grant!.categories }))
       : [];
-    if (accessKey(grantRows) !== accessKey(wanted)) {
+    if (accessKey(grantRows) === accessKey(wanted)) continue;
+    if (seed.grant) {
+      await withOwner(prisma => prisma.$transaction(async tx => {
+        await tx.$executeRawUnsafe(
+          `DELETE FROM user_subsidiary_access WHERE user_id = $1::uuid AND kind = 'central_reporter'`, user.id,
+        );
+        for (const row of wanted) {
+          const inserted = await tx.$executeRawUnsafe(
+            `INSERT INTO user_subsidiary_access (user_id, organisation_id, subsidiary_id, categories, kind, role)
+             SELECT id, organisation_id, $3::uuid, $4::text[], 'central_reporter', $5::"UserRole"
+             FROM profiles WHERE id = $1::uuid AND email = $2`,
+            user.id, seed.email, row.subsidiaryId, row.categories, row.role,
+          );
+          if (inserted !== 1) throw new Error(`Missing local seed profile for ${seed.email}`);
+        }
+      }));
+    } else {
       const res = await request.put(`${API_BASE}/users/${user.id}/central-reporter-grant`, {
-        headers: bearer(admin),
-        data: seed.grant ?? { role: 'standard_user', subsidiaryIds: [], categories: [] },
+        headers: bearer(admin), data: { role: 'standard_user', subsidiaryIds: [], categories: [] },
       });
       if (res.status() !== 200) throw new Error(`reset the central reporter grant of ${seed.email}: ${res.status()} ${await res.text()}`);
     }

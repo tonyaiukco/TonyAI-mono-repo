@@ -134,7 +134,7 @@ export function CentralReporterDialog({
       setLoadFailed(true);
       showError(e);
     });
-    return () => { openSeq.current++; };
+    return () => { openSeq.current = seq + 1; };
     // The opening, the person, the year and the company list decide the read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, person?.id, year, companies]);
