@@ -2105,8 +2105,7 @@ function DataEntryPageInner() {
 
   const isBusy = saving !== null;
 
-  /** The picker's choice: the form's category and everything read by category. */
-  function chooseCategory(next: Category) {
+  function alignReporterCompany(next: Category) {
     if (user?.selectedMembership === "central_reporter" && !editingId && !copying) {
       const companies = grantCompaniesInView(subsidiaries, user, next);
       if (!companies.some(company => company.id === subsidiaryId)) {
@@ -2115,6 +2114,11 @@ function DataEntryPageInner() {
         setLocationId("");
       }
     }
+  }
+
+  /** The picker's choice: the form's category and everything read by category. */
+  function chooseCategory(next: Category) {
+    alignReporterCompany(next);
     setLinkedCategory(null);
     setFuelPair(EMPTY_FUEL_PAIR);
     setPairOrigin(false);
@@ -2160,6 +2164,7 @@ function DataEntryPageInner() {
       return;
     }
     if (target.category !== category) {
+      alignReporterCompany(target.category);
       setCategory(target.category);
       setUnitCategory(target.category);
       resetInputs(null, null, target.category);

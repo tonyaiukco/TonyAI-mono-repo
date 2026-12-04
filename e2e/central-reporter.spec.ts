@@ -1,5 +1,7 @@
 import { test, expect, request as playwrightRequest, type APIRequestContext, type Page } from '@playwright/test';
 import type { SubsidiaryDTO, UserSummaryDTO } from '@tonyai/shared-types';
+import { tickDeclaration } from '@tonyai/shared-types';
+import enFuel from '../apps/web/messages/en/fuel.json';
 import enCategories from '../apps/web/messages/en/categories.json';
 import enCompanySelection from '../apps/web/messages/en/companySelection.json';
 import enDataEntry from '../apps/web/messages/en/dataEntry.json';
@@ -482,4 +484,48 @@ test('only a masterkey assigns: a super admin is not offered the dialog and is r
     data: { role: 'standard_user', subsidiaryIds: [SUB.gas], categories: ['Mobile Combustion'] },
   });
   expect(refused.status()).toBe(403);
+});
+
+test('changing fuel usage selects the company granted the new category and clears the previous site', async ({ page, request }) => {
+  const headers = await adminHeaders(request);
+  const reportingYear = E2E_YEAR + 1;
+  const created = await request.post(`${API_BASE}/inventory-boundaries`, { headers, data: { reportingYear } });
+  expect(created.ok(), await created.text()).toBe(true);
+  const { id } = await created.json();
+  try {
+    const rows = [
+      { subsidiaryId: SUB.energy, categories: ['Mobile Combustion'] },
+      { subsidiaryId: SUB.logistics, categories: ['Fuel'] },
+    ] as const;
+    for (const row of rows) {
+      const declared = await request.put(`${API_BASE}/inventory-boundaries/${id}/subsidiaries/${row.subsidiaryId}`, {
+        headers, data: tickDeclaration(row.categories),
+      });
+      expect(declared.ok(), await declared.text()).toBe(true);
+    }
+    const dual = (await users(request)).find(user => user.email === DUAL_EMAIL)!;
+    const granted = await request.put(`${API_BASE}/users/${dual.id}/central-reporter-grant`, {
+      headers, data: { role: 'standard_user', subsidiaryIds: [SUB.energy, SUB.logistics], categories: ['Mobile Combustion', 'Fuel'],
+        preview: { reportingYear, eligibleRows: rows, selectedRows: rows } },
+    });
+    expect(granted.ok(), await granted.text()).toBe(true);
+    await login(page, DUAL_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
+    await page.goto('/data-entry');
+    await page.getByTestId('central-reporter-category').filter({ hasText: enCategories['Mobile Combustion'] })
+      .getByTestId('central-reporter-manual').click();
+    const field = (label: string) => page.locator('div.space-y-2', { has: page.getByText(label, { exact: true }) }).getByRole('combobox');
+    await expect(field(enDataEntry.subsidiary)).toHaveText('TonyAI Energy (TR)');
+    await field(enDataEntry.location).click();
+    await page.getByRole('option', { name: 'Istanbul HQ (TR)', exact: true }).click();
+    await page.getByTestId('fuel-pair-fuel').click();
+    await page.getByRole('option', { name: enFuel.fuels.diesel, exact: true }).click();
+    await page.getByTestId('fuel-pair-usage').click();
+    await page.getByRole('option', { name: enFuel.usages.stationary, exact: true }).click();
+    await expect(field(enDataEntry.subsidiary)).toHaveText('TonyAI Logistics (TR)');
+    await expect(field(enDataEntry.location)).toHaveText(enDataEntry.wholeCompany);
+    await expect(page.getByTestId('fuel-pair-usage')).toHaveText(enFuel.usages.stationary);
+  } finally {
+    const removed = await request.delete(`${API_BASE}/inventory-boundaries/${id}`, { headers });
+    expect(removed.ok(), await removed.text()).toBe(true);
+  }
 });
