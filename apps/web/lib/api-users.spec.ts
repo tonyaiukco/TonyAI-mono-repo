@@ -119,7 +119,11 @@ describe('LP4-01 user management calls', () => {
     ];
     const grant = {
       role: 'standard_user' as const, subsidiaryIds: ['a', 'b'], categories: [...categories],
-      preview: { reportingYear: 2026, rows },
+      preview: {
+        reportingYear: 2026,
+        eligibleRows: rows.map(row => ({ ...row, categories: [...categories] })),
+        selectedRows: rows,
+      },
     };
     await api.setCentralReporterGrant('u', grant);
     expect(JSON.parse(call().init.body as string)).toEqual(grant);
@@ -132,7 +136,7 @@ describe('LP4-01 user management calls', () => {
     expect(JSON.parse(call().init.body as string)).toEqual(grant);
   });
 
-  it.each([undefined, { reportingYear: 2026, rows: [{ subsidiaryId: 'a', categories: ['Electricity' as const] }] }])(
+  it.each([undefined, { reportingYear: 2026, eligibleRows: [{ subsidiaryId: 'a', categories: ['Electricity' as const] }], selectedRows: [] }])(
     'preserves the review refusal for missing context or a changed declaration',
     async (preview) => {
       respond({ statusCode: 409, code: 'reporter_grant_review_required', message: 'Review assignment' }, 409);

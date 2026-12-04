@@ -174,14 +174,20 @@ For example, when A declares electricity and mobile combustion and B declares on
 ```json
 {
   "reportingYear": 2026,
-  "rows": [
+  "eligibleRows": [
+    { "subsidiaryId": "22222222-2222-2222-2222-222222220004", "categories": ["Electricity", "Mobile Combustion"] },
+    { "subsidiaryId": "22222222-2222-2222-2222-222222220005", "categories": ["Mobile Combustion"] }
+  ],
+  "selectedRows": [
     { "subsidiaryId": "22222222-2222-2222-2222-222222220004", "categories": ["Electricity", "Mobile Combustion"] },
     { "subsidiaryId": "22222222-2222-2222-2222-222222220005", "categories": ["Mobile Combustion"] }
   ]
 }
 ```
 
-The enforcing writer compares company/category pairs as sets inside the grant transaction. A changed pair or unavailable boundary returns 409 `reporter_grant_review_required` with no grant or audit writes. A caller omitting the preview can save a nonempty selection only when exactly one reporting year has an eligible boundary and every selected company declares every selected category. Otherwise the same 409 asks the administrator to review the assignment. An empty company list withdraws the grant without year context. An identical retry adds no audit rows.
+The enforcing writer compares the authoritative eligible pairs with `eligibleRows` as sets inside the grant transaction. A changed pair or unavailable boundary returns 409 `reporter_grant_review_required` with no grant or audit writes. It persists only the explicitly selected subset (`selectedRows`). Reopening starts with the stored pairs that remain eligible. Newly eligible pairs require an explicit selection. For example, if B later declares electricity, a reopened preview includes electricity in B’s eligible row and still selects only mobile combustion for B.
+
+An empty company list withdraws the grant without year context. A legacy request that exactly reproduces the stored role and pairs succeeds without writing. For a new or changed legacy grant, the server must be able to establish the year reviewed by that caller and verify the requested pairs. Without that context it returns 409 `reporter_grant_review_required`. A single available year alone does not establish the caller’s context.
 
 **Single entry, what is entered (§4.2, §5.3).** Access writes are no longer refused for opening a category to both parties (`single_entry_conflict` and `central_reporter_needs_main_entity` are retired). For one company, category and overlapping period, records still come from one party, compared on the stored `entryParty`: **409 `single_entry_period_conflict`**. A super_admin's or a masterkey's record is no party.
 

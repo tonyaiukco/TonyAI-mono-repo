@@ -84,7 +84,9 @@ export interface CentralReporterGrantInput {
    * The writer independently derives the rows and compares them as sets. */
   preview?: {
     reportingYear: ReportingYear;
-    rows: Pick<UserAccessGrantDTO, 'subsidiaryId' | 'categories'>[];
+    eligibleRows: Pick<UserAccessGrantDTO, 'subsidiaryId' | 'categories'>[];
+    /** Explicit selections within eligibleRows. An expanded declaration alone grants nothing. */
+    selectedRows: Pick<UserAccessGrantDTO, 'subsidiaryId' | 'categories'>[];
   };
   subsidiaryIds: string[];
   categories: Category[];

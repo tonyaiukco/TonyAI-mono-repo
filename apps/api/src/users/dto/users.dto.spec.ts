@@ -17,7 +17,7 @@ describe('the users DTOs refuse what would otherwise reach Prisma or a mailbox',
     const grant = { role: 'standard_user', subsidiaryIds: [SEED_SUB], categories: ['Electricity'] };
     expect(await errorsOf(CentralReporterGrantDto, grant)).toEqual([]);
     expect(await errorsOf(CentralReporterGrantDto, {
-      ...grant, preview: { reportingYear: 2026, rows: [{ subsidiaryId: SEED_SUB, categories: ['Electricity'] }] },
+      ...grant, preview: { reportingYear: 2026, eligibleRows: [], selectedRows: [] },
     })).toEqual(['preview']);
   });
 
@@ -93,7 +93,7 @@ describe('the registration DTO (self-service registration)', () => {
     const grant = { role: 'standard_user', subsidiaryIds: [SEED_SUB], categories: ['Electricity'] };
     expect(await errorsOf(CentralReporterGrantDto, grant)).toEqual([]);
     expect(await errorsOf(CentralReporterGrantDto, {
-      ...grant, preview: { reportingYear: 2026, rows: [{ subsidiaryId: SEED_SUB, categories: ['Electricity'] }] },
+      ...grant, preview: { reportingYear: 2026, eligibleRows: [], selectedRows: [] },
     })).toEqual(['preview']);
   });
 
