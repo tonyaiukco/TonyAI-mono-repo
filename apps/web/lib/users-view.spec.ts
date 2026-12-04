@@ -717,7 +717,7 @@ describe("the invitation's answers for a registered address (phase3 design D5)",
     expect(found).toEqual({ kind: 'confirmReplace', held: 'standard_user', wanted: 'super_admin' });
     const role = (t: typeof en, r: UserRole) => t(`roles.${r}`);
     expect(tr('inviteConflict.confirmReplace', { role: role(tr, 'standard_user'), newRole: role(tr, 'super_admin') })).toBe(
-      'Bu kişinin bu şirkette Veri girici rolü var. Süper Yönetici olarak değiştirilsin mi?',
+      'Bu kişinin bu şirkette Veri girici rolü var. Süper yönetici olarak değiştirilsin mi?',
     );
     expect(en('inviteConflict.confirmReplace', { role: role(en, 'standard_user'), newRole: role(en, 'super_admin') })).toBe(
       'This person holds the role Standard User in this company. Change it to Super Admin?',

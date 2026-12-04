@@ -45,7 +45,7 @@ describe("a code the catalogue knows", () => {
   it("names a role held in the company by its label (phase3: membership_role_conflict, membership_exists)", () => {
     const held = new ApiError("x", 409, "membership_role_conflict", { role: "super_admin" });
     expect(describe_(held, "en").title).toBe("This person already holds the role Super Admin here. Nothing was changed.");
-    expect(describe_(held, "tr").title).toBe("Bu kişi burada zaten Süper Yönetici rolüne sahip. Hiçbir şey değiştirilmedi.");
+    expect(describe_(held, "tr").title).toBe("Bu kişi burada zaten Süper yönetici rolüne sahip. Hiçbir şey değiştirilmedi.");
     const exists = new ApiError("x", 409, "membership_exists", { role: "standard_user" });
     expect(describe_(exists, "en").title).toContain("Standard User");
     const selection = new ApiError("x", 409, "company_selection_required");

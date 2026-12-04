@@ -86,7 +86,7 @@ describe('who meets the picker', () => {
 describe('the tiles', () => {
   it('one per membership with its short name and role', () => {
     expect(tiles(two).map((t) => [t.name, t.role])).toEqual([['Alpha', 'Super Admin'], ['Metal', 'Standard User']]);
-    expect(tiles(two, 'tr').map((t) => t.role)).toEqual(['Süper Yönetici', 'Veri girici']);
+    expect(tiles(two, 'tr').map((t) => t.role)).toEqual(['Süper yönetici', 'Veri girici']);
   });
 
   it('a company with no logo shows the initial of its short name ("Metal" → "M")', () => {

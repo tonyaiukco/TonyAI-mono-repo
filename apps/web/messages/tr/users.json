@@ -17,7 +17,7 @@
   },
   "roles": {
     "masterkey": "Masterkey",
-    "super_admin": "Süper Yönetici",
+    "super_admin": "Süper yönetici",
     "standard_user": "Veri girici",
     "auditor": "Denetçi",
     "legacy_super_admin": "Super Admin (önceki rol modeli)",
@@ -63,7 +63,7 @@
     "submit": "Daveti gönder",
     "submitting": "Gönderiliyor…",
     "superAdminHelp": "Süper yönetici yalnızca burada işaretlenen bağlı şirketlerde, tüm kategorilerde çalışır.",
-    "standardUserHelp": "Standart kullanıcı tek bir bağlı şirkette, yalnızca o şirket için işaretlenen kategorilerde çalışır."
+    "standardUserHelp": "Veri girici, bu davetle seçilen bağlı şirkette yalnızca işaretlenen kategorilerde veri girebilir."
   },
   "picker": {
     "heading": "Bu kullanıcının çalıştığı bağlı şirketler",
@@ -112,9 +112,9 @@
     "standardUserDescription": "Yalnızca burada işaretlenen bağlı şirket ve kategorilerde veri girip görebilir.",
     "grantHeading": "Merkezi raportör olarak tutulanlar",
     "grantNote": "Merkezi raportör yetkisini yalnızca bir Masterkey değiştirir. Burada kaydetmek onu olduğu gibi bırakır.",
-    "description": "Bu kişinin her şirketteki rolü ve standart kullanıcı olduğu şirketlerdeki kategorileri. Burada listelenmeyen şirketlerdeki rolleri olduğu gibi kalır.",
+    "description": "Bu kişinin her şirketteki rolü ve veri girici olduğu şirketlerdeki kategorileri. Burada listelenmeyen şirketlerdeki rolleri olduğu gibi kalır.",
     "companyRole": "{name} şirketindeki rol",
-    "readOnlyRole": "Süper Yönetici rolünü yalnızca bir Masterkey değiştirir.",
+    "readOnlyRole": "Süper yönetici rolünü yalnızca bir Masterkey değiştirir.",
     "addCompany": "Şirket ekle",
     "addCompanyPlaceholder": "Bir şirket seçin",
     "noCompanies": "Bu kişinin henüz bir şirket rolü yok.",
@@ -134,13 +134,12 @@
   "enabledToast": "{name} etkinleştirildi. Yeniden giriş yapmak için “Şifrenizi mi unuttunuz?” ile yeni bir şifre belirlemesi gerekir.",
   "authSyncWarning": "Kaydedildi. Giriş engeli kısa süre içinde uygulanacak; uygulama hesabı her durumda reddediyor.",
   "errors": {
-    "standardUserSingleCompany": "Standart kullanıcı yalnızca bir bağlı şirkette çalışır ve bu değişiklik ona bir bağlı şirket daha verirdi. Hiçbir şey değiştirilmedi.",
     "centralReporterNeedsMainEntity": "Merkezi raportör, yetkinin dışında tam olarak bir ana şirket tutar; bu değişiklik ona hiç ana şirket ya da birden fazla ana şirket bırakırdı. Hiçbir şey değiştirilmedi.",
     "singleEntry": {
       "companyUsers": "{company}: şirketin kendi kullanıcıları {categories} kategorilerini zaten tutuyor. Hiçbir şey değiştirilmedi.",
       "centralReporter": "{company}: bir merkezi raportör {categories} kategorilerini zaten tutuyor. Hiçbir şey değiştirilmedi.",
-      "companyUsersGeneral": "Bu kategoriler zaten şirketin kendi standart kullanıcılarına açık, bu yüzden bir merkezi raportöre de açılamaz. Hiçbir şey değiştirilmedi.",
-      "centralReporterGeneral": "Bu kategoriler bu şirkette zaten bir merkezi raportöre açık, bu yüzden şirketin kendi standart kullanıcılarına da açılamaz. Hiçbir şey değiştirilmedi."
+      "companyUsersGeneral": "Bu kategoriler zaten şirketin kendi veri giricilerine açık, bu yüzden bir merkezi raportöre de açılamaz. Hiçbir şey değiştirilmedi.",
+      "centralReporterGeneral": "Bu kategoriler bu şirkette zaten bir merkezi raportöre açık, bu yüzden şirketin kendi veri giricilerine da açılamaz. Hiçbir şey değiştirilmedi."
     }
   },
   "grantSummary": "Merkezi raportör: {companies}",
@@ -161,7 +160,7 @@
     "companiesHeading": "Şirketler",
     "companiesHelp": "Seçilen bir kategorinin işaretli olduğu şirketler. Hepsi seçilidir; dışarıda bırakmak istediklerinizin işaretini kaldırın.",
     "pairsRemoved": "Kaydettiğinizde şu şirket ve kategori atamaları kaldırılacak.",
-    "reviewExisting": "Bu kişinin merkezi raporlama yetkisi var. Kaydetmeden önce mevcut seçimleri gözden geçirin.",
+    "reviewExisting": "Bu kişinin merkezi raportör yetkisi var. Kaydetmeden önce mevcut seçimleri gözden geçirin.",
     "companiesNone": "Hangi şirketlerde işaretli olduğunu görmek için bir kategori seçin.",
     "withdrawNote": "Hiçbir şirket seçmeden kaydetmek bu kişinin merkezi raportör yetkisini geri alır. Şirket rolleri olduğu gibi kalır.",
     "loadFailed": "Kullanıcılar ya da envanter sınırı okunamadı. Pencereyi kapatıp yeniden deneyin.",
