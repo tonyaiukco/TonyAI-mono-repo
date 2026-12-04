@@ -4,6 +4,13 @@ One line per release that reached a hosted environment, newest first: the date o
 
 | Date | Env | Revision | Pull request | Retest / read-back |
 |---|---|---|---|---|
+| 2026-12-04 | QA | `ci141-1` | #405 | QA deploy run 47366359604 green, serving `1b052bba`: no migration; Phase 3 Fixes v3 items 11–14. #407's run 47390272529 stopped at the migrate step (no migration in its merge) and skipped the rollout, so this revision still serves |
+| 2026-12-04 | QA | `ci140-1` | #406 | QA deploy run 47363339669 green, serving `74ed1035`: no migration; the bulk preview allocation contract |
+| 2026-12-04 | QA | `ci139-1` | #404 | QA deploy run 47353911521 green, serving `01cc3d0e`: no migration; Phase 3 Fixes v3 items 01–05 |
+| 2026-12-04 | QA | `ci138-1` | #403 | QA deploy run 47331436617 green, serving `2025415c`: no migration; saved mapping management by company and category |
+| 2026-12-04 | QA | `ci137-1` | #402 | QA deploy run 47255800224 green, serving `4a108298`: the one migration (`20261204090000_reporter_mapping_company_category`) applied |
+| 2026-12-04 | QA | `ci136-1` | #401 | QA deploy run 47246836064 green, serving `da7d6eda`: no migration; the year-specific central reporter grant preview contract |
+| 2026-12-04 | QA | `ci135-1` | #400 | QA deploy run 47237324424 green, serving `9231b3a5`: no migration; Phase 3 Fixes v3 items 06–10 and 17. #396–#398 changed no image and were skipped |
 | 2026-12-02 | QA | `ci131-1` | #395 | QA deploy run 46977578156 green, serving `36e96a49`: no migration, the image smoke passed; obsolete web tests and the retired Recent imports module pruned |
 | 2026-12-02 | QA | `ci130-2` | #394 | QA deploy run 46968700053 green on attempt 2: attempt 1 stopped on a transient migrate failure with nothing pending (no migration in the merge) and never reached the rollout; attempt 2 passed the owner privilege check and the image smoke, serving `c7679b11`. It also carries #389–#393 (`ci125-1` to `ci129-1`: planning records and LP2-05's test tooling, no migration) |
 | 2026-12-02 | QA | `ci124-1` | #388 | QA deploy run 46772451132 green, serving `df2432b0`: the one migration (`20261202120000_phase3_reporter_saved_mappings_read`) applied, the image smoke passed; it also carries #384–#387 (e2e specs, the QA deploy script's retries and planning state; no application change); no retest recorded |
