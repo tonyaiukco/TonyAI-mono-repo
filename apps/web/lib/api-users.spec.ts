@@ -110,6 +110,42 @@ describe('LP4-01 user management calls', () => {
     expect(JSON.parse(call(1).init.body as string)).toEqual({ role: 'super_admin', subsidiaryIds: ['a'], categories: ['Mobile Combustion'] });
   });
 
+  it('sends the reviewed year and exact eligible rows', async () => {
+    respond({ id: 'u' });
+    const categories = ['Electricity', 'Mobile Combustion'] as const;
+    const rows = [
+      { subsidiaryId: 'a', categories: [...categories] },
+      { subsidiaryId: 'b', categories: [categories[1]] },
+    ];
+    const grant = {
+      role: 'standard_user' as const, subsidiaryIds: ['a', 'b'], categories: [...categories],
+      preview: {
+        reportingYear: 2026,
+        eligibleRows: rows.map(row => ({ ...row, categories: [...categories] })),
+        selectedRows: rows,
+      },
+    };
+    await api.setCentralReporterGrant('u', grant);
+    expect(JSON.parse(call().init.body as string)).toEqual(grant);
+  });
+
+  it('withdraws the entire grant without a boundary', async () => {
+    respond({ id: 'u' });
+    const grant = { role: 'standard_user' as const, subsidiaryIds: [], categories: [] };
+    await api.setCentralReporterGrant('u', grant);
+    expect(JSON.parse(call().init.body as string)).toEqual(grant);
+  });
+
+  it.each([undefined, { reportingYear: 2026, eligibleRows: [{ subsidiaryId: 'a', categories: ['Electricity' as const] }], selectedRows: [] }])(
+    'preserves the review refusal for missing context or a changed declaration',
+    async (preview) => {
+      respond({ statusCode: 409, code: 'reporter_grant_review_required', message: 'Review assignment' }, 409);
+      await expect(api.setCentralReporterGrant('u', {
+        role: 'standard_user', subsidiaryIds: ['a'], categories: ['Electricity'], preview,
+      })).rejects.toMatchObject({ status: 409, code: 'reporter_grant_review_required' });
+    },
+  );
+
   it('asks the fuel batches of the masterkey queue with queue=masterkey; the company queue sends no queue', async () => {
     fetchMock.mockImplementation(async () => new Response(JSON.stringify([]), { status: 200 }));
     await api.listFuelBatches({ queue: 'masterkey', awaitingMyDecision: true });

@@ -77,6 +77,7 @@
     "registration_code_invalid": "Kayıt kodu geçerli değil. Size verilen kodu kontrol edin.",
     "account_disabled": "Hesabınız devre dışı bırakıldı. Bunun bir hata olduğunu düşünüyorsanız yöneticinize başvurun.",
     "own_account_forbidden": "Kendi rolünüzü değiştiremez veya kendi hesabınızı devre dışı bırakamazsınız; başka bir Masterkey'den isteyin.",
+    "reporter_grant_review_required": "Atamayı yenileyip raporlama yılı için uygun şirketleri ve kategorileri gözden geçirin.",
     "last_masterkey": "Ana şirketin en az bir Masterkey hesabı olmalı. Önce başka bir Masterkey ekleyin, ardından bu hesabı değiştirin veya devre dışı bırakın.",
     "access_role_mismatch": "Şirket erişimi yalnızca Süper Yönetici ve Standart Kullanıcı hesaplarına, kategori ise yalnızca Standart Kullanıcı erişimine verilir; Masterkey ve Denetçi kuruluşun tamamını görür.",
     "email_unavailable": "Bu e-posta adresinin zaten bir hesabı var.",
