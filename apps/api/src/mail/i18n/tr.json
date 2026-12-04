@@ -32,8 +32,8 @@
     "ignore": "Bunu beklemiyorsanız TonyAI yöneticinize bildirin.",
     "roles": {
       "masterkey": "Masterkey",
-      "super_admin": "Süper Yönetici",
-      "standard_user": "Standart Kullanıcı",
+      "super_admin": "Süper yönetici",
+      "standard_user": "Veri girici",
       "auditor": "Denetçi"
     }
   },

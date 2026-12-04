@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import type { AuthUser, SubsidiaryDTO } from '@tonyai/shared-types';
 import enCompanySelection from '../apps/web/messages/en/companySelection.json';
+import enReview from '../apps/web/messages/en/review.json';
 import enNav from '../apps/web/messages/en/nav.json';
 import enUsers from '../apps/web/messages/en/users.json';
 import {
@@ -9,6 +10,7 @@ import {
   bearer,
   getAccessToken,
   storedMembership,
+  resetSeedAccess,
   ENTRY_EMAIL,
   ADMIN_EMAIL,
   APPROVER_EMAIL,
@@ -363,6 +365,48 @@ test('a person with two company roles chooses one on the picker, works in it wit
   await expect(subsidiaryRows(page).filter({ hasText: 'TonyAI Mfg' })).toHaveCount(1);
   await page.goto('/data-entry');
   await expect(page.getByText(`(${enUsers.roles.standard_user})`)).toBeVisible();
+});
+
+test('switching company replaces dashboard figures and action items and applies the new role across screens', async ({ page, request }) => {
+  const token = await getAccessToken(request, DUAL_EMAIL);
+  const me = await request.get(`${API_BASE}/me`, { headers: bearer(token, SUB.gas) });
+  expect(me.ok()).toBe(true);
+  const { id } = await me.json() as AuthUser;
+  const admin = bearer(await getAccessToken(request, ADMIN_EMAIL));
+  // Logistics has the seed's flagged Fuel record. Manufacturing has Electricity only.
+  try {
+    const set = await request.put(`${API_BASE}/users/${id}/access`, { headers: admin, data: { access: [
+      { subsidiaryId: SUB.logistics, role: 'super_admin', categories: [] },
+      { subsidiaryId: SUB.mfg, role: 'standard_user', categories: ['Electricity'] },
+    ] } });
+    expect(set.ok(), await set.text()).toBe(true);
+    await login(page, DUAL_EMAIL, { membership: SUB.logistics });
+    const alerts = page.locator('[data-slot="card"]').filter({ has: page.getByText(/^Action Items/) }).last();
+    const pending = page.locator('[data-slot="card"]').filter({ has: page.getByText('Pending', { exact: true }) }).first();
+    await expect(alerts).toContainText('TonyAI Logistics');
+    await expect(pending.locator('[data-slot="card-content"]')).toContainText('1');
+    await page.goto('/review');
+    await expect(page.getByTestId('review-show-all')).toBeVisible();
+    await page.goto('/reports');
+    await expect(page.getByRole('cell', { name: 'Fuel', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Download PDF' })).toBeVisible();
+    await page.goto('/users');
+    await expect(page.getByRole('button', { name: enUsers.invite })).toBeVisible();
+    await page.getByTestId('switch-company').click();
+    await page.getByTestId(`membership-tile-${SUB.mfg}`).click();
+    await expect(alerts).toContainText('No action items');
+    await expect(alerts).not.toContainText('TonyAI Logistics');
+    await expect(pending.locator('[data-slot="card-content"]')).toContainText('0');
+    await page.goto('/review');
+    await expect(page.getByText(enReview.gate.title, { exact: true })).toBeVisible();
+    await expect(page.getByTestId('review-show-all')).toHaveCount(0);
+    await page.goto('/reports');
+    await expect(page.getByText(/cannot generate or export reports/i)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Download PDF' })).toHaveCount(0);
+    await page.goto('/users');
+    await expect(page.getByText(enUsers.forbiddenTitle)).toBeVisible();
+    await expect(page.getByRole('button', { name: enUsers.invite })).toHaveCount(0);
+  } finally { await resetSeedAccess(request); }
 });
 
 test('a person with one membership never sees the picker', async ({ page }) => {

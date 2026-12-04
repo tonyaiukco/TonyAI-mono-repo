@@ -77,7 +77,7 @@ export class UsersController {
     @Param('id', CanonicalIdPipe) id: string,
     @Body() dto: CentralReporterGrantDto,
   ): Promise<UserSummaryDTO> {
-    return this.lifecycle.setCentralReporterGrant(user, id, { role: dto.role, subsidiaryIds: dto.subsidiaryIds, categories: dto.categories });
+    return this.lifecycle.setCentralReporterGrant(user, id, dto);
   }
 
   @Post(':id/disable')

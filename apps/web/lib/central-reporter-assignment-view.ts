@@ -137,12 +137,13 @@ export interface AssignmentDraft {
   role: CompanyRole;
   categories: Category[];
   excluded: string[];
+  excludedPairs: Record<string, Category[]>;
   /** The grant the chosen person holds now; null for none. */
-  standing: { categories: Category[]; subsidiaryIds: string[] } | null;
+  standing: { categories: Category[]; subsidiaryIds: string[]; rows: NonNullable<CentralReporterGrantInput['preview']>['selectedRows'] } | null;
 }
 
 export function emptyDraft(language: Locale): AssignmentDraft {
-  return { mode: 'existing', personId: null, email: '', fullName: '', language, role: 'standard_user', categories: [], excluded: [], standing: null };
+  return { mode: 'existing', personId: null, email: '', fullName: '', language, role: 'standard_user', categories: [], excluded: [], excludedPairs: {}, standing: null };
 }
 
 /**
@@ -159,15 +160,20 @@ export function choosePerson(
 ): AssignmentDraft {
   const grant = centralReporterGrantOf(person.access);
   const base = { ...draft, mode: 'existing' as const, personId: person.id };
-  if (!grant) return { ...base, categories: [], excluded: [], standing: null };
+  if (!grant) return { ...base, categories: [], excluded: [], excludedPairs: {}, standing: null };
   const ticked = new Set(grant.categories);
-  const standing = { categories: CATEGORIES.filter((c) => ticked.has(c)), subsidiaryIds: [...grant.subsidiaryIds] };
+  const standing = { categories: CATEGORIES.filter((c) => ticked.has(c)), subsidiaryIds: [...grant.subsidiaryIds],
+    rows: person.access.filter(row => row.kind === 'central_reporter'),
+  };
   const held = new Set(standing.subsidiaryIds);
   const offered = offeredCompanies({ ...base, categories: standing.categories, standing }, offer, companies);
   return {
     ...base,
     role: grantRole(person),
     categories: standing.categories,
+    excludedPairs: Object.fromEntries(person.access.filter(row => row.kind === 'central_reporter').map(row => [
+      row.subsidiaryId, standing.categories.filter(category => !row.categories.includes(category)),
+    ])),
     excluded: offered.filter((id) => !held.has(id)),
     standing,
   };
@@ -208,6 +214,16 @@ export function toggleAssignmentCategory(draft: AssignmentDraft, category: Categ
   return { ...draft, categories: CATEGORIES.filter((c) => next.has(c)) };
 }
 
+export function toggleAssignmentPair(draft: AssignmentDraft, id: string, category: Category, checked: boolean): AssignmentDraft {
+  const excluded = (draft.excludedPairs[id] ?? []).filter(c => c !== category);
+  if (!checked) excluded.push(category);
+  return { ...draft, excludedPairs: { ...draft.excludedPairs, [id]: excluded } };
+}
+
+export function eligibleCategories(draft: AssignmentDraft, offer: BoundaryOffer, id: string): Category[] {
+  return draft.categories.filter(c => offer.companiesFor.get(c)?.includes(id));
+}
+
 export function toggleAssignmentCompany(draft: AssignmentDraft, subsidiaryId: string, checked: boolean): AssignmentDraft {
   const excluded = draft.excluded.filter((id) => id !== subsidiaryId);
   return { ...draft, excluded: checked ? excluded : [...excluded, subsidiaryId] };
@@ -225,22 +241,26 @@ export type AssignmentBlock = 'person' | 'name' | 'categories' | 'companies' | n
 export function assignmentBlock(draft: AssignmentDraft, offer: BoundaryOffer, companies: readonly Pick<Company, 'id'>[]): AssignmentBlock {
   if (draft.mode === 'existing' ? draft.personId === null : !/^\S+@\S+\.\S+$/.test(draft.email.trim())) return 'person';
   if (draft.mode === 'invite' && draft.fullName.trim() === '') return 'name';
-  const companiesNamed = selectedCompanies(draft, offer, companies).length;
-  if (companiesNamed === 0 && draft.standing !== null && draft.mode === 'existing') return null;
+  if (draft.standing !== null && draft.mode === 'existing') return null;
   if (draft.categories.length === 0) return 'categories';
-  if (companiesNamed === 0) return 'companies';
+  if (!selectedCompanies(draft, offer, companies).some(id =>
+    eligibleCategories(draft, offer, id).some(c => !draft.excludedPairs[id]?.includes(c)))) return 'companies';
   return null;
 }
 
-/** Whether the save withdraws the person's grant: a standing grant saved with no company. */
-export function assignmentWithdraws(draft: AssignmentDraft, offer: BoundaryOffer, companies: readonly Pick<Company, 'id'>[]): boolean {
-  return draft.mode === 'existing' && draft.standing !== null && selectedCompanies(draft, offer, companies).length === 0;
-}
-
-/** `PUT /users/:id/central-reporter-grant`: the role, the companies, and their one category list (none when it withdraws). */
-export function assignmentPayload(draft: AssignmentDraft, offer: BoundaryOffer, companies: readonly Pick<Company, 'id'>[]): CentralReporterGrantInput {
+export function assignmentPayload(
+  draft: AssignmentDraft, offer: BoundaryOffer, companies: readonly Pick<Company, 'id'>[], reportingYear: number,
+): CentralReporterGrantInput {
   const subsidiaryIds = selectedCompanies(draft, offer, companies);
-  return { role: draft.role, subsidiaryIds, categories: subsidiaryIds.length > 0 ? [...draft.categories] : [] };
+  if (!subsidiaryIds.length) return { role: draft.role, subsidiaryIds: [], categories: [] };
+  const eligibleRows = subsidiaryIds.map(subsidiaryId => ({
+    subsidiaryId, categories: eligibleCategories(draft, offer, subsidiaryId),
+  })).filter(row => row.categories.length > 0);
+  const selectedRows = eligibleRows.map(row => ({
+    ...row, categories: row.categories.filter(c => !draft.excludedPairs[row.subsidiaryId]?.includes(c)),
+  })).filter(row => row.categories.length > 0);
+  if (selectedRows.length === 0) return { role: draft.role, subsidiaryIds: [], categories: [] };
+  return { role: draft.role, subsidiaryIds, categories: [...draft.categories], preview: { reportingYear, eligibleRows, selectedRows } };
 }
 
 /**

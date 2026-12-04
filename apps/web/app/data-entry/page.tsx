@@ -592,7 +592,11 @@ function DataEntryPageInner() {
     (copying && copyKeepsOwnUnit(copyTuple, category, activityType, effectiveGeography));
   const trRules = effectiveGeography !== null && usesTrCalculationRules(effectiveGeography);
   const pairUi = showsFuelPair({ category, trRules, pairOrigin, pairLegacy });
-  const pairCategories = offeredCategories(user, subsidiaryId);
+  const grantBoxes = grantEntryBoxes(user);
+  const canSwitchReporterCompany = user?.selectedMembership === "central_reporter" && !editingId && !copying;
+  const pairCategories = canSwitchReporterCompany
+    ? grantBoxes.map(box => box.category).filter(next => grantCompaniesInView(subsidiaries, user, next).length > 0)
+    : offeredCategories(user, subsidiaryId);
   const chosenTarget = pairUi ? pairTarget(fuelPair) : null;
   // A TR mobile record's units follow its type: litres for a vehicle mode,
   // kg or tonnes for marine gas oil (UAT2 BUG-R2-11).
@@ -2105,8 +2109,20 @@ function DataEntryPageInner() {
 
   const isBusy = saving !== null;
 
+  function alignReporterCompany(next: Category) {
+    if (canSwitchReporterCompany) {
+      const companies = grantCompaniesInView(subsidiaries, user, next);
+      if (!companies.some(company => company.id === subsidiaryId)) {
+        beginFormSession();
+        setSubsidiaryId(companies[0]?.id ?? "");
+        setLocationId("");
+      }
+    }
+  }
+
   /** The picker's choice: the form's category and everything read by category. */
   function chooseCategory(next: Category) {
+    alignReporterCompany(next);
     setLinkedCategory(null);
     setFuelPair(EMPTY_FUEL_PAIR);
     setPairOrigin(false);
@@ -2152,6 +2168,7 @@ function DataEntryPageInner() {
       return;
     }
     if (target.category !== category) {
+      alignReporterCompany(target.category);
       setCategory(target.category);
       setUnitCategory(target.category);
       resetInputs(null, null, target.category);
@@ -2182,7 +2199,7 @@ function DataEntryPageInner() {
   // own standard user (phase3 design D7): the notice in place of the form.
   const categoryChoice = categoryGate(user, subsidiaryId, linkedCategory, category);
   const closedHere = closedCategories(user, subsidiaryId);
-  const grantBoxes = grantEntryBoxes(user);
+  const selectableCompanies = grantCompaniesInView(subsidiaries, user ?? gateAccount, category);
   const categoryGateText = categoryGateMessage(
     categoryChoice,
     {
@@ -2343,7 +2360,7 @@ function DataEntryPageInner() {
                           <SelectValue placeholder={t("selectSubsidiary")} />
                         </SelectTrigger>
                         <SelectContent>
-                          {subsidiaries.map((s) => (
+                          {selectableCompanies.map((s) => (
                             <SelectItem key={s.id} value={s.id}>
                               {s.tradingName ?? s.legalName} ({s.geographyCode})
                             </SelectItem>

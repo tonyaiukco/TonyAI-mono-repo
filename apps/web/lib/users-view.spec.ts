@@ -717,7 +717,7 @@ describe("the invitation's answers for a registered address (phase3 design D5)",
     expect(found).toEqual({ kind: 'confirmReplace', held: 'standard_user', wanted: 'super_admin' });
     const role = (t: typeof en, r: UserRole) => t(`roles.${r}`);
     expect(tr('inviteConflict.confirmReplace', { role: role(tr, 'standard_user'), newRole: role(tr, 'super_admin') })).toBe(
-      'Bu kişinin bu şirkette Standart Kullanıcı rolü var. Süper Yönetici olarak değiştirilsin mi?',
+      'Bu kişinin bu şirkette Veri girici rolü var. Süper yönetici olarak değiştirilsin mi?',
     );
     expect(en('inviteConflict.confirmReplace', { role: role(en, 'standard_user'), newRole: role(en, 'super_admin') })).toBe(
       'This person holds the role Standard User in this company. Change it to Super Admin?',
@@ -739,7 +739,7 @@ describe("the invitation's answers for a registered address (phase3 design D5)",
 
   it('the same role: "already" — nothing to confirm', () => {
     expect(inviteConflict(masterkey, exists, 'standard_user')).toEqual({ kind: 'exists', role: 'standard_user' });
-    expect(tr('inviteConflict.exists', { role: tr('roles.standard_user') })).toBe('Bu kişi bu şirkette zaten Standart Kullanıcı.');
+    expect(tr('inviteConflict.exists', { role: tr('roles.standard_user') })).toBe('Bu kişi bu şirkette zaten Veri girici.');
   });
 
   it('any other error is not a conflict', () => {

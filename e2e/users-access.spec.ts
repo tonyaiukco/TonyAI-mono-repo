@@ -264,18 +264,38 @@ test('the masterkey invites a super admin or an auditor; the picker counts, sele
 
 // --- Item 01: an invitation to an address already in the organisation ----------
 
-test('item 01: a registered address invited to another company as a standard user gets the role added — no error, no new account, two tiles at sign-in', async ({ page }) => {
+for (const existing of ['ordinary', 'reporter'] as const) {
+test(`item 01: an existing ${existing} member adds an ordinary membership and signs in with the original credentials`, async ({ page, request }) => {
+  const address = existing === 'ordinary' ? DUAL_EMAIL : REPORTER_EMAIL;
+  if (existing === 'ordinary') {
+    const target = await seedUser(address);
+    const res = await request.put(`${API_BASE}/users/${target.id}/access`, {
+      headers: bearer(await getAccessToken(request, ADMIN_EMAIL)),
+      data: { access: [{ subsidiaryId: SUB.gas, role: 'super_admin', categories: [] }] },
+    });
+    expect(res.status()).toBe(200);
+    await page.goto('/login');
+    await page.locator('#email').fill(address);
+    await page.locator('#password').fill(PASSWORD);
+    await page.locator('#password').press('Enter');
+    await page.waitForURL(url => url.pathname === '/');
+    await expect(page.getByTestId('dashboard-title')).toBeVisible();
+    await expect(page.getByTestId('switch-company')).toHaveCount(0);
+    await page.getByTestId('sign-out').click();
+    await page.waitForURL('**/login');
+  }
   const before = await everyone();
-  const reporter = before.find((u) => u.email === REPORTER_EMAIL)!;
+  const reporter = before.find((u) => u.email === address)!;
   const subs = await subsidiaries();
   const energy = subs.find((s) => s.id === SUB.energy)!.legalName;
-  expect(companyRows(reporter)).toEqual([]);
+  const original = companyRows(reporter);
+  expect(original).toHaveLength(existing === 'ordinary' ? 1 : 0);
 
   await login(page, ADMIN_EMAIL);
   await openUsers(page, enUsers);
   await page.getByRole('button', { name: enUsers.invite }).click();
   const dialog = page.getByRole('dialog', { name: enUsers.inviteDialog.title });
-  await dialog.getByLabel(enUsers.inviteDialog.email, { exact: true }).fill(REPORTER_EMAIL);
+  await dialog.getByLabel(enUsers.inviteDialog.email, { exact: true }).fill(address);
   await dialog.getByLabel(enUsers.inviteDialog.name, { exact: true }).fill(reporter.fullName);
   await pickByFieldLabel(page, enUsers.inviteDialog.role, enUsers.roles.standard_user);
   await dialog.getByRole('radio', { name: energy }).click();
@@ -284,32 +304,39 @@ test('item 01: a registered address invited to another company as a standard use
 
   // No refusal: the role was added and no invitation went out.
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByText(fill(enUsers.added, { email: REPORTER_EMAIL, role: enUsers.roles.standard_user }))).toBeVisible();
+  await expect(page.getByText(fill(enUsers.added, { email: address, role: enUsers.roles.standard_user }))).toBeVisible();
   await expect(page.getByTestId('invite-conflict')).toHaveCount(0);
-  const reporterRow = rowOf(page, REPORTER_EMAIL);
+  const reporterRow = rowOf(page, address);
   await expect(reporterRow).toHaveCount(1);
-  await expect(reporterRow.getByTestId('user-company-role')).toContainText(energy);
-  await expect(reporterRow.getByTestId('user-company-role')).toContainText(enUsers.roles.standard_user);
-  await expect(reporterRow.getByTestId('user-access-grant')).toBeVisible();
+  const energyRow = reporterRow.getByTestId('user-company-role').filter({ hasText: energy });
+  await expect(energyRow).toBeVisible();
+  await expect(energyRow).toContainText(enUsers.roles.standard_user);
+  await expect(reporterRow.getByTestId('user-access-grant')).toHaveCount(existing === 'reporter' ? 1 : 0);
 
   // One account still: the same person, the role added beside the grant.
   const after = await everyone();
   expect(after.length).toBe(before.length);
-  const same = after.find((u) => u.email === REPORTER_EMAIL)!;
+  const same = after.find((u) => u.email === address)!;
   expect(same.id).toBe(reporter.id);
-  expect(companyRows(same)).toEqual([{ subsidiaryId: SUB.energy, role: 'standard_user', categories: ['Electricity'] }]);
+  expect(companyRows(same)).toHaveLength(original.length + 1);
+  expect(companyRows(same)).toEqual(expect.arrayContaining([...original, { subsidiaryId: SUB.energy, role: 'standard_user', categories: ['Electricity'] }]));
 
   // At the next sign-in, two tiles: TonyAI Energy as a standard user, and the central reporter.
   await page.getByTestId('sign-out').click();
   await page.waitForURL('**/login');
-  await page.locator('#email').fill(REPORTER_EMAIL);
+  await page.locator('#email').fill(address);
   await page.locator('#password').fill(PASSWORD);
   await page.locator('#password').press('Enter');
   await page.waitForURL((url) => url.pathname === '/select-company');
   await expect(page.getByTestId('select-company-tiles').getByRole('button')).toHaveCount(2);
   await expect(page.getByTestId(`membership-tile-${SUB.energy}`).getByTestId('membership-tile-role')).toHaveText(enUsers.roles.standard_user);
-  await expect(page.getByTestId(`membership-tile-${CENTRAL_REPORTER_MEMBERSHIP}`)).toBeVisible();
+  if (existing === 'ordinary') {
+    await expect(page.getByTestId(`membership-tile-${SUB.gas}`).getByTestId('membership-tile-role')).toHaveText(enUsers.roles.super_admin);
+  } else {
+    await expect(page.getByTestId(`membership-tile-${CENTRAL_REPORTER_MEMBERSHIP}`)).toBeVisible();
+  }
 });
+}
 
 test('item 01: the same company with another role asks to replace the role held there; kept, nothing changes; confirmed, one role remains', async ({ page, request }) => {
   const dual = await seedUser(DUAL_EMAIL);

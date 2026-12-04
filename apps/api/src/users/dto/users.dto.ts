@@ -3,6 +3,11 @@ import {
   ArrayMaxSize,
   Equals,
   IsArray,
+  IsInt,
+  IsObject,
+  Min,
+  Max,
+  ValidateIf,
   IsEmail,
   IsIn,
   IsBoolean,
@@ -20,6 +25,8 @@ import {
 import {
   CATEGORIES,
   COMPANY_ROLES,
+  REPORTING_YEAR_MIN,
+  REPORTING_YEAR_MAX,
   REGISTRATION_CONSENT_VERSION,
   REGISTRATION_COMPANY_NAME_MIN, REGISTRATION_FIELD_MAX,
   SUPPORTED_LOCALES,
@@ -131,6 +138,38 @@ class GrantNamesCategories implements ValidatorConstraintInterface {
   }
 }
 
+class ReporterSelectionRowDto {
+  @Transform(({ value }: { value: unknown }) => canonicalUuid(value) ?? value)
+  @Matches(UUID_SHAPE)
+  subsidiaryId!: string;
+
+  @IsArray()
+  @ArrayMaxSize(CATEGORIES.length)
+  @IsIn(CATEGORIES, { each: true })
+  categories!: Category[];
+}
+
+class ReporterGrantPreviewDto {
+  @IsInt()
+  @Min(REPORTING_YEAR_MIN)
+  @Max(REPORTING_YEAR_MAX)
+  reportingYear!: number;
+
+  @IsArray()
+  @ArrayMaxSize(MAX_GRANTS)
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => ReporterSelectionRowDto)
+  eligibleRows!: ReporterSelectionRowDto[];
+
+  @IsArray()
+  @ArrayMaxSize(MAX_GRANTS)
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => ReporterSelectionRowDto)
+  selectedRows!: ReporterSelectionRowDto[];
+}
+
 /**
  * PUT /api/v1/users/:id/central-reporter-grant — the whole grant
  * (inc26-central-reporter-onboarding D6; phase3 design D8): the role it names,
@@ -138,6 +177,12 @@ class GrantNamesCategories implements ValidatorConstraintInterface {
  * with no category are invalid input.
  */
 export class CentralReporterGrantDto implements CentralReporterGrantInput {
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsObject()
+  @ValidateNested()
+  @Type(() => ReporterGrantPreviewDto)
+  preview?: ReporterGrantPreviewDto;
+
   @IsIn(COMPANY_ROLES)
   role!: CompanyRole;
 

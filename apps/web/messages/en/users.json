@@ -63,7 +63,7 @@
     "submit": "Send invitation",
     "submitting": "Sending…",
     "superAdminHelp": "A super admin works only in the subsidiaries ticked here, in every category.",
-    "standardUserHelp": "A standard user works in one subsidiary, only in the categories ticked for it."
+    "standardUserHelp": "This invitation gives the standard user access to the selected categories in this subsidiary."
   },
   "picker": {
     "heading": "Subsidiaries this user works in",
@@ -134,7 +134,6 @@
   "enabledToast": "{name} is enabled. They sign in again by choosing a new password with “Forgot your password?”.",
   "authSyncWarning": "Saved. The sign-in block will be applied shortly; the account is refused by the app either way.",
   "errors": {
-    "standardUserSingleCompany": "A standard user works in one subsidiary only, and this change would give them another. Nothing was changed.",
     "centralReporterNeedsMainEntity": "A central reporter keeps exactly one main company outside the grant, and this change would leave them with none or several. Nothing was changed.",
     "singleEntry": {
       "companyUsers": "{company}: the company's own users already hold {categories}. Nothing was changed.",
@@ -160,6 +159,8 @@
     "noBoundary": "No category is ticked in the {year} inventory boundary yet. Declare the inventory boundary first, then assign a central reporter.",
     "companiesHeading": "Companies",
     "companiesHelp": "Companies where a chosen category is ticked. All are selected; untick any to leave it out.",
+    "pairsRemoved": "Saving removes these company and category assignments.",
+    "reviewExisting": "This person already has a central reporter grant. Review their current selections before saving.",
     "companiesNone": "Tick a category to see the companies it is ticked for.",
     "withdrawNote": "Saving with no company withdraws this person's central reporter grant. Their company roles stay.",
     "loadFailed": "The users or the inventory boundary could not be read. Close the dialog and try again.",
