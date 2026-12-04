@@ -1,3 +1,4 @@
+import { invalidReporterGrant, invalidReviews, reporterBoundaryRows } from '../../test/fixtures/invalid-reporter-review';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Prisma, UserRole } from '@tonyai/db';
 import { INVENTORY_CATEGORIES, type CentralReporterGrantInput, type Category, type UserAccessGrantDTO } from '@tonyai/shared-types';
@@ -1774,6 +1775,18 @@ describe('central reporting — the masterkey gives, changes and withdraws the g
     { id: R, role: 'standard_user', grants: { [C]: ['Water'] } },
     ...extra,
   ]);
+
+  it.each(invalidReviews)('refuses a reviewed grant without writing when %s', async reason => {
+    const w = base();
+    vi.spyOn(w.tx.inventoryApplicabilityCell, 'findMany').mockResolvedValue(
+      reporterBoundaryRows(A, B).flatMap(({ subsidiaryId, categories }) =>
+        categories.map(category => ({ subsidiaryId, category, locationId: null, applicability: 'included' }))),
+    );
+    await expect(w.service.setCentralReporterGrant(w.as(MK), R, invalidReporterGrant(A, B, reason)))
+      .rejects.toMatchObject({ status: 409, response: { code: 'reporter_grant_review_required' } });
+    expect(w.rowsOf(R)).toEqual({ [`${C}/assigned`]: 'standard_user:Water' });
+    expect(w.audits()).toEqual([]);
+  });
 
   it('gives a grant for two companies beside a company role; one audit row each, kind, role and categories, no address or name', async () => {
     const w = base();

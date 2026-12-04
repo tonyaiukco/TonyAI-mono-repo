@@ -1,3 +1,4 @@
+import { invalidReporterGrant, invalidReviews, reporterBoundaryRows } from '../fixtures/invalid-reporter-review';
 import { declareReporterBoundary, reviewedGrant } from './reporter-grant-fixture';
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -1418,6 +1419,18 @@ describe('owner review of phase3 (P1): a first central reporter grant and a comp
 
 
 describe('reviewed reporter assignments', () => {
+  it.each(invalidReviews)('refuses a reviewed grant without writing when %s', async reason => {
+    const admin = tenant.users.masterkey;
+    const target = tenant.users.standardUser.id;
+    await declareReporterBoundary(runtime, admin, reporterBoundaryRows(S(), T()));
+    const audits = () => owner.auditLog.count({ where: { entityId: target } });
+    const before = await audits();
+    await expect(accessAdmin(runtime).setCentralReporterGrant(admin, target, invalidReporterGrant(S(), T(), reason)))
+      .rejects.toMatchObject({ status: 409, response: { code: 'reporter_grant_review_required' } });
+    expect(await owner.userSubsidiaryAccess.count({ where: { userId: target, kind: 'central_reporter' } })).toBe(0);
+    expect(await audits()).toBe(before);
+  });
+
   it('persists the selected eligible pairs, preserves ordinary access and audits only changes', async () => {
     const admin = tenant.users.masterkey;
     const target = tenant.users.standardUser.id;
