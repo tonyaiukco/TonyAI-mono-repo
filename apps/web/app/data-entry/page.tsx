@@ -2107,6 +2107,14 @@ function DataEntryPageInner() {
 
   /** The picker's choice: the form's category and everything read by category. */
   function chooseCategory(next: Category) {
+    if (user?.selectedMembership === "central_reporter" && !editingId && !copying) {
+      const companies = grantCompaniesInView(subsidiaries, user, next);
+      if (!companies.some(company => company.id === subsidiaryId)) {
+        beginFormSession();
+        setSubsidiaryId(companies[0]?.id ?? "");
+        setLocationId("");
+      }
+    }
     setLinkedCategory(null);
     setFuelPair(EMPTY_FUEL_PAIR);
     setPairOrigin(false);
@@ -2183,6 +2191,7 @@ function DataEntryPageInner() {
   const categoryChoice = categoryGate(user, subsidiaryId, linkedCategory, category);
   const closedHere = closedCategories(user, subsidiaryId);
   const grantBoxes = grantEntryBoxes(user);
+  const selectableCompanies = grantCompaniesInView(subsidiaries, user ?? gateAccount, category);
   const categoryGateText = categoryGateMessage(
     categoryChoice,
     {
@@ -2343,7 +2352,7 @@ function DataEntryPageInner() {
                           <SelectValue placeholder={t("selectSubsidiary")} />
                         </SelectTrigger>
                         <SelectContent>
-                          {subsidiaries.map((s) => (
+                          {selectableCompanies.map((s) => (
                             <SelectItem key={s.id} value={s.id}>
                               {s.tradingName ?? s.legalName} ({s.geographyCode})
                             </SelectItem>

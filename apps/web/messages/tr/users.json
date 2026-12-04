@@ -18,7 +18,7 @@
   "roles": {
     "masterkey": "Masterkey",
     "super_admin": "Süper Yönetici",
-    "standard_user": "Standart Kullanıcı",
+    "standard_user": "Veri girici",
     "auditor": "Denetçi",
     "legacy_super_admin": "Super Admin (önceki rol modeli)",
     "consultant": "Danışman",
@@ -160,6 +160,8 @@
     "noBoundary": "{year} envanter sınırında henüz işaretlenmiş bir kategori yok. Önce envanter sınırını beyan edin, ardından merkezi raportör atayın.",
     "companiesHeading": "Şirketler",
     "companiesHelp": "Seçilen bir kategorinin işaretli olduğu şirketler. Hepsi seçilidir; dışarıda bırakmak istediklerinizin işaretini kaldırın.",
+    "pairsRemoved": "Kaydettiğinizde şu şirket ve kategori atamaları kaldırılacak.",
+    "reviewExisting": "Bu kişinin merkezi raporlama yetkisi var. Kaydetmeden önce mevcut seçimleri gözden geçirin.",
     "companiesNone": "Hangi şirketlerde işaretli olduğunu görmek için bir kategori seçin.",
     "withdrawNote": "Hiçbir şirket seçmeden kaydetmek bu kişinin merkezi raportör yetkisini geri alır. Şirket rolleri olduğu gibi kalır.",
     "loadFailed": "Kullanıcılar ya da envanter sınırı okunamadı. Pencereyi kapatıp yeniden deneyin.",

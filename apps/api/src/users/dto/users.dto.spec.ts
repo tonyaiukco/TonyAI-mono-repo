@@ -13,11 +13,14 @@ const INVITE = { email: 'a@b.test', fullName: 'A', role: 'standard_user', langua
 const SEED_SUB = '22222222-2222-2222-2222-222222220001';
 
 describe('the users DTOs refuse what would otherwise reach Prisma or a mailbox', () => {
-  it('keeps the legacy grant wire format and rejects a preview until the writer can enforce it', async () => {
+  it('accepts legacy grants and validates the year and nested preview rows', async () => {
     const grant = { role: 'standard_user', subsidiaryIds: [SEED_SUB], categories: ['Electricity'] };
     expect(await errorsOf(CentralReporterGrantDto, grant)).toEqual([]);
     expect(await errorsOf(CentralReporterGrantDto, {
       ...grant, preview: { reportingYear: 2026, eligibleRows: [], selectedRows: [] },
+    })).toEqual([]);
+    expect(await errorsOf(CentralReporterGrantDto, {
+      ...grant, preview: { reportingYear: '2026', eligibleRows: [], selectedRows: [{ subsidiaryId: SEED_SUB, categories: ['bogus'] }] },
     })).toEqual(['preview']);
   });
 

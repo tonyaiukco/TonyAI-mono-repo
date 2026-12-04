@@ -33,7 +33,7 @@
     "roles": {
       "masterkey": "Masterkey",
       "super_admin": "Süper Yönetici",
-      "standard_user": "Standart Kullanıcı",
+      "standard_user": "Veri girici",
       "auditor": "Denetçi"
     }
   },

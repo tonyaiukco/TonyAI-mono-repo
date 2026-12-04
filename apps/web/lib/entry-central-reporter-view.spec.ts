@@ -61,7 +61,7 @@ describe('the central reporter membership\'s Data Entry (phase3 task 6.4, design
     selectedMembership: 'central_reporter',
     access: [
       { subsidiaryId: 'A', categories: ['Mobile Combustion', 'Electricity'], kind: 'central_reporter' },
-      { subsidiaryId: 'B', categories: ['Mobile Combustion', 'Electricity'], kind: 'central_reporter' },
+      { subsidiaryId: 'B', categories: ['Mobile Combustion'], kind: 'central_reporter' },
     ] satisfies UserAccessRowDTO[],
   };
   const companies = ['A', 'B', 'C'].map((id) => ({ id }));
@@ -75,6 +75,8 @@ describe('the central reporter membership\'s Data Entry (phase3 task 6.4, design
 
   it("the entities offered are the grant's companies alone", () => {
     expect(grantCompaniesInView(companies, session).map((c) => c.id)).toEqual(['A', 'B']);
+    expect(grantCompaniesInView(companies, session, 'Electricity').map(c => c.id)).toEqual(['A']);
+    expect(grantCompaniesInView(companies, session, 'Mobile Combustion').map(c => c.id)).toEqual(['A', 'B']);
     expect(offeredCategories(session, 'A')).toEqual(['Electricity', 'Mobile Combustion']);
     expect(categoryGate(session, 'C', null)).toEqual({ kind: 'none' });
   });

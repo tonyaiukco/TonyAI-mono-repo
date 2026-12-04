@@ -12,6 +12,7 @@
  *    audit's "before" — on the row as it stands under its lock, not on a read
  *    another manager's change has overtaken.
  */
+import { declareReporterBoundary, reviewedGrant } from './reporter-grant-fixture';
 import { randomUUID } from 'node:crypto';
 import { Prisma, UserRole } from '@tonyai/db';
 import type { UserSummaryDTO } from '@tonyai/shared-types';
@@ -252,10 +253,12 @@ describe('P2: a saved choice is corrected or deleted on the row as it stands', (
       await accessAdmin(runtime).setCentralReporterGrant(tenant.users.masterkey, user.id, { subsidiaryIds: [], categories: [], role: 'standard_user' });
     }],
     ['the bulk category taken off its grant', async (user) => {
-      await accessAdmin(runtime).setCentralReporterGrant(tenant.users.masterkey, user.id, { subsidiaryIds: [tenant.subsidiaryId], categories: ['Electricity'], role: 'standard_user' });
+      await declareReporterBoundary(runtime, tenant.users.masterkey, [{ subsidiaryId: tenant.subsidiaryId, categories: ['Electricity'] }]);
+      await accessAdmin(runtime).setCentralReporterGrant(tenant.users.masterkey, user.id, reviewedGrant(tenant.subsidiaryId, ['Electricity']));
     }],
     ["the answer's company taken off its grant", async (user) => {
-      await accessAdmin(runtime).setCentralReporterGrant(tenant.users.masterkey, user.id, { subsidiaryIds: [tenant.otherSubsidiaryId], categories: [MC], role: 'standard_user' });
+      await declareReporterBoundary(runtime, tenant.users.masterkey, [{ subsidiaryId: tenant.otherSubsidiaryId, categories: [MC] }]);
+      await accessAdmin(runtime).setCentralReporterGrant(tenant.users.masterkey, user.id, reviewedGrant(tenant.otherSubsidiaryId, [MC]));
     }],
   ];
   for (const action of ['delete', 'correct'] as const) {

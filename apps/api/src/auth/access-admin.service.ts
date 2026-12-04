@@ -13,6 +13,7 @@ import {
   can,
   holdsRecords,
   isCategory,
+  tickedCategories,
   isCompanyRole,
   isLocale,
   isUserRole,
@@ -25,6 +26,9 @@ import {
   type UserAccessGrantDTO,
   type UserRole,
 } from '@tonyai/shared-types';
+import { lockBoundaryHeader } from '../inventory-boundary/boundary-lock';
+import { loadBoundaryVersion } from '../inventory-boundary/boundary-version';
+import { buildBoundarySnapshot } from '../inventory-boundary/boundary-snapshot';
 import { AuditService } from '../audit/audit.service';
 import { lockReportedCategoriesForGrant } from '../central-reporting/record-entities';
 import { createDefaultSubsidiary } from '../subsidiaries/default-subsidiary';
@@ -40,6 +44,7 @@ import {
   InvitationClosedError,
   InviteRefusalsExhaustedError,
   LastMasterkeyError,
+  ReporterGrantReviewRequiredError,
   MembershipExistsError,
   MembershipRoleConflictError,
   OwnAccountError,
@@ -373,19 +378,22 @@ export class AccessAdminService {
         select: { subsidiaryId: true, categories: true, role: true },
       });
       const held = new Map(heldRows.map((g) => [g.subsidiaryId, { role: g.role as CompanyRole, categories: sortedCategories(g.categories) }]));
-      const named = new Set(grant.subsidiaryIds);
+      const desired = input.preview && grant.subsidiaryIds.length
+        ? await reviewedGrantRows(tx, organisationId, grant, input.preview)
+        : new Map(grant.subsidiaryIds.map(id => [id, grant.categories]));
 
       const changes: { subsidiaryId: string; before: GrantRowState | null; after: GrantRowState | null }[] = [];
-      for (const subsidiaryId of grant.subsidiaryIds) {
+      for (const [subsidiaryId, categories] of desired) {
         const before = held.get(subsidiaryId) ?? null;
-        const after: GrantRowState = { role: grant.role, categories: grant.categories };
+        const after: GrantRowState = { role: grant.role, categories };
         if (before && before.role === after.role && sameList(before.categories, after.categories)) continue;
         changes.push({ subsidiaryId, before, after });
       }
       for (const [subsidiaryId, before] of held) {
-        if (!named.has(subsidiaryId)) changes.push({ subsidiaryId, before, after: null });
+        if (!desired.has(subsidiaryId)) changes.push({ subsidiaryId, before, after: null });
       }
       if (changes.length === 0) return;
+      if (grant.subsidiaryIds.length && !input.preview) throw new ReporterGrantReviewRequiredError();
       changes.sort((x, y) => x.subsidiaryId.localeCompare(y.subsidiaryId));
       // Each (company, category) the grant adds closes it for the company's
       // standard users (design D7): locked before any row is written, so a
@@ -408,13 +416,13 @@ export class AccessAdminService {
           data: { role: c.after.role, categories: c.after.categories },
         });
       }
-      const created = changes.filter((c) => c.before === null && c.after !== null);
+      const created = changes.flatMap(c => c.before === null && c.after
+        ? [{ userId: profileId, subsidiaryId: c.subsidiaryId, organisationId, kind: 'central_reporter' as const, ...c.after }]
+        : []);
       if (created.length) {
         try {
           await tx.userSubsidiaryAccess.createMany({
-            data: created.map((c) => ({
-              userId: profileId, subsidiaryId: c.subsidiaryId, organisationId, kind: 'central_reporter', role: grant.role, categories: grant.categories,
-            })),
+            data: created,
           });
         } catch (err) {
           if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003') {
@@ -593,8 +601,8 @@ export class AccessAdminService {
     if (companyRole === null) {
       if (target.role === input.role) throw new MembershipExistsError(input.role);
       confirm(target.role);
-      if (profileId === admin.id) throw new OwnAccountError('role');
       await assertKeepsAMasterkey(tx, organisationId, target);
+      if (profileId === admin.id) throw new OwnAccountError('role');
       await this.withdrawAllAccess(tx, admin, organisationId, target, input.role);
       return { kind: 'membership_added', profileId, subsidiaryIds: [], noticeIds: [] };
     }
@@ -609,8 +617,8 @@ export class AccessAdminService {
         return 'refused';
       }
       confirm(target.role);
-      if (profileId === admin.id) throw new OwnAccountError('role');
       await assertKeepsAMasterkey(tx, organisationId, target);
+      if (profileId === admin.id) throw new OwnAccountError('role');
       await this.withdrawAllAccess(tx, admin, organisationId, target, companyRole);
     }
     const held = await tx.userSubsidiaryAccess.findMany({
@@ -1107,6 +1115,52 @@ function normaliseGrant(input: CentralReporterGrantInput): { subsidiaryIds: stri
   const categories = sortedCategories(raw);
   if (ids.length > 0 && categories.length === 0) throw new BadRequestException('A central reporter grant names at least one category');
   return { subsidiaryIds: [...ids].sort(), categories: ids.length > 0 ? categories : [], role: input.role };
+}
+
+async function reviewedGrantRows(
+  tx: Prisma.TransactionClient,
+  organisationId: string,
+  grant: ReturnType<typeof normaliseGrant>,
+  preview: NonNullable<CentralReporterGrantInput['preview']>,
+): Promise<Map<string, Category[]>> {
+  // Boundary version creation takes the same organisation admin lock as this write.
+  // The header lock also coordinates edits to declarations of the chosen version.
+  const versions = await tx.inventoryBoundary.findMany({
+    where: { organisationId, reportingYear: preview.reportingYear },
+    orderBy: { version: 'desc' }, select: { id: true, decision: true, frozenAt: true },
+  });
+  const header = versions.find(v => v.decision === 'unconfirmed' && !v.frozenAt)
+    ?? versions.find(v => v.decision === 'confirmed');
+  if (!header || !await lockBoundaryHeader(tx, header.id, organisationId, 'share')) throw new ReporterGrantReviewRequiredError();
+  const loaded = await loadBoundaryVersion(tx, header.id, organisationId);
+  // A report capture can freeze an unconfirmed version while this writer waits for its header.
+  if (!loaded || (loaded.header.decision !== 'confirmed' && loaded.header.frozenAt !== null)) {
+    throw new ReporterGrantReviewRequiredError();
+  }
+  const boundary = buildBoundarySnapshot(loaded.rows);
+  const eligible = new Map<string, Category[]>();
+  for (const id of grant.subsidiaryIds) {
+    const declared: readonly Category[] = tickedCategories(boundary, id) ?? [];
+    const categories = grant.categories.filter(category => declared.includes(category));
+    if (categories.length) eligible.set(id, categories);
+  }
+  const checkedRows = (rows: typeof preview.eligibleRows) => {
+    const result = new Map<string, Category[]>();
+    for (const row of rows) {
+      const id = canonicalId(row.subsidiaryId);
+      const categories = sortedCategories(row.categories);
+      if (result.has(id) || !categories.length || categories.some(c => !eligible.get(id)?.includes(c))) {
+        throw new ReporterGrantReviewRequiredError();
+      }
+      result.set(id, categories);
+    }
+    return result;
+  };
+  const seen = checkedRows(preview.eligibleRows);
+  if (seen.size !== eligible.size || [...eligible].some(([id, categories]) => !sameList(categories, seen.get(id) ?? []))) {
+    throw new ReporterGrantReviewRequiredError();
+  }
+  return checkedRows(preview.selectedRows);
 }
 
 /** The audit row of one company of a grant changed: its kind, role and categories before and after, never an address or a name. */

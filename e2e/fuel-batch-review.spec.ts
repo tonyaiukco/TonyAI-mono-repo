@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import enErrors from '../apps/web/messages/en/errors.json';
 import enFuel from '../apps/web/messages/en/fuel.json';
 import enTrail from '../apps/web/messages/en/recordTrail.json';
 import {
@@ -167,7 +168,7 @@ async function openQueue(page: Page): Promise<void> {
   await expect(page.getByTestId('review-tab-batches')).not.toContainText('—');
 }
 
-test("a central reporter's package awaits the owning company's super_admin, and the counted total follows its steps", async ({ page, request }) => {
+test("a central reporter's package awaits the owning company's super_admin, and the counted total follows its steps", async ({ page, request, browser }) => {
   test.setTimeout(180_000);
   const author = as(await getAccessToken(request, ENTRY_EMAIL), CENTRAL_REPORTER_MEMBERSHIP);
   const approver = as(await getAccessToken(request, APPROVER_EMAIL), SUB.logistics);
@@ -328,8 +329,19 @@ test("a central reporter's package awaits the owning company's super_admin, and 
   await expect(history).toBeHidden();
   await expect(sheet.getByRole('heading').first()).toContainText(enFuel.status.under_review);
 
-  await sheet.getByRole('button', { name: enFuel.sheet.approve, exact: true }).click();
-  await expect(page.getByText(enFuel.sheet.approved)).toBeVisible();
+  const second = await browser.newPage();
+  try {
+    await signInTo(second, APPROVER_EMAIL, SUB.logistics);
+    await openQueue(second);
+    await second.getByTestId('review-tab-batches').click();
+    await second.getByTestId('review-package-open').click();
+    const stale = second.getByRole('dialog');
+    await expect(stale.getByRole('button', { name: enFuel.sheet.approve, exact: true })).toBeVisible();
+    await sheet.getByRole('button', { name: enFuel.sheet.approve, exact: true }).click();
+    await expect(page.getByText(enFuel.sheet.approved)).toBeVisible();
+    await stale.getByRole('button', { name: enFuel.sheet.approve, exact: true }).click();
+    await expect(second.getByText(enErrors.codes.record_changed, { exact: true })).toBeVisible();
+  } finally { await second.close(); }
   const approved = await readPackage(request, approver, packageId);
   expect(approved.status).toBe('approved');
   expect(approved.records!.every((r) => r.status === 'approved')).toBe(true);

@@ -22,6 +22,7 @@ import {
   login,
   pickByFieldLabel,
   removeE2EInvitedAccounts,
+  registrationInvitePath,
   resetSeedAccess,
   selectSubsidiary,
 } from './helpers';
@@ -289,7 +290,7 @@ test('the same grant can be given to a super admin, invited by email on the same
     await expect(dialog.getByText(enUsers.grantDialog.inviteHelp)).toBeVisible();
     await dialog.getByTestId('grant-role').click();
     await page.getByRole('option', { name: enUsers.roles.super_admin, exact: true }).click();
-    await tick(dialog.getByTestId('grant-categories'), enCategories['Mobile Combustion']);
+    for (const category of GRANT_CATEGORIES) await tick(dialog.getByTestId('grant-categories'), enCategories[category]);
     await expect(dialog.getByTestId('grant-companies-count')).toHaveText(enUsers.picker.selectedCount.replace('{count}', '5').replace('{total}', '5'));
     await dialog.getByRole('button', { name: enUsers.grantDialog.submitInvite }).click();
     await expect(page.getByText(enUsers.grantDialog.saved)).toBeVisible();
@@ -301,9 +302,103 @@ test('the same grant can be given to a super admin, invited by email on the same
   const rows = grantRows(invited!);
   expect(rows.map((g) => g.subsidiaryId).sort()).toEqual([...COMPANIES].sort());
   for (const g of rows) {
-    expect(g.categories).toEqual(['Mobile Combustion']);
+    expect([...g.categories].sort()).toEqual([...GRANT_CATEGORIES].sort());
     expect(g.role).toBe('super_admin');
   }
+  await page.getByTestId('sign-out').click();
+  await page.waitForURL('**/login');
+  await page.goto((await registrationInvitePath(request, INVITED_SA)).path);
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await page.locator('#new-password').fill(PASSWORD);
+  await page.locator('#repeat-password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Save the password', exact: true }).click();
+  await page.waitForURL(url => url.pathname === '/');
+  await page.goto('/data-entry');
+  const workspace = page.getByTestId('central-reporter-entry');
+  await expect(workspace.getByTestId('central-reporter-manual')).toHaveCount(2);
+  await expect(workspace.getByTestId('central-reporter-bulk')).toHaveCount(1);
+  await expect(workspace.getByText(/fuel card account/i)).toHaveCount(0);
+  const session = await getAccessToken(request, INVITED_SA);
+  const me = await request.get(`${API_BASE}/me`, { headers: bearer(session, CENTRAL_REPORTER_MEMBERSHIP) });
+  expect(await me.json()).toMatchObject({ role: 'standard_user', selectedMembership: CENTRAL_REPORTER_MEMBERSHIP });
+
+});
+
+test('an existing grant is reviewed after a declaration changes and can be withdrawn without a boundary', async ({ page, request, browser }) => {
+  const target = (await users(request)).find(u => u.email === DUAL_EMAIL)!;
+  const ordinary = target.access.filter(row => row.kind === 'assigned');
+  const dialog = page.getByTestId('central-reporter-dialog');
+  async function reopen() {
+    await page.getByTestId('assign-central-reporter').click();
+    await dialog.getByTestId('grant-person-select').click();
+    await page.getByRole('option', { name: `${target.fullName} · ${DUAL_EMAIL}` }).click();
+  }
+  await openBoundary(request);
+  try {
+    await login(page, ADMIN_EMAIL);
+    await page.goto('/users');
+    await reopen();
+    await dialog.getByTestId('grant-person-invite').click();
+    await expect(dialog.getByTestId('grant-withdraw-note')).toHaveCount(0);
+    await expect(dialog.getByTestId('grant-categories').getByRole('checkbox', { checked: true })).toHaveCount(0);
+    await dialog.getByRole('button', { name: enUsers.grantDialog.cancel }).click();
+    expect(grantRows((await users(request)).find(u => u.id === target.id)!)).toEqual(grantRows(target));
+    await reopen();
+    const headers = await adminHeaders(request);
+    const versions = await (await request.get(`${API_BASE}/inventory-boundaries?reportingYear=${E2E_YEAR}`, { headers })).json();
+    const open = versions.find((v: { frozenAt: string | null }) => v.frozenAt === null);
+    const change = await request.put(`${API_BASE}/inventory-boundaries/${open.id}/subsidiaries/${SUB.gas}`, {
+      headers, data: { firstMonth: 1, lastMonth: 12, sites: [], sources: [],
+        attribution: [{ category: 'Mobile Combustion', level: 'company', reportingPeriod: 'annual' }],
+        applicability: [{ locationId: null, category: 'Mobile Combustion', applicability: 'included' }] },
+    });
+    expect(change.ok()).toBe(true);
+    const grantUrl = `**/users/${target.id}/central-reporter-grant`;
+    let release!: () => void;
+    const delay = new Promise<void>(resolve => { release = resolve; });
+    await page.route(grantUrl, async route => { await delay; await route.continue(); });
+    await dialog.getByRole('button', { name: enUsers.grantDialog.submit, exact: true }).click();
+    try {
+      await expect(dialog.getByTestId('grant-person-invite')).toBeDisabled();
+      await expect(dialog.getByRole('button', { name: enUsers.grantDialog.cancel })).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeVisible();
+    } finally { release(); }
+    await expect(dialog.getByTestId('grant-refusal')).toBeVisible();
+    await page.unroute(grantUrl);
+    expect(grantRows((await users(request)).find(u => u.id === target.id)!)).toEqual(grantRows(target));
+    await dialog.getByRole('button', { name: enUsers.grantDialog.submit, exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(grantRows((await users(request)).find(u => u.id === target.id)!).find(row => row.subsidiaryId === SUB.gas)?.categories).toEqual(['Mobile Combustion']);
+    const reporterPage = await browser.newPage();
+    try {
+      await login(reporterPage, DUAL_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
+      await reporterPage.goto('/data-entry');
+      const box = reporterPage.getByTestId('central-reporter-category');
+      await box.filter({ hasText: enCategories.Electricity }).getByTestId('central-reporter-manual').click();
+      const company = reporterPage.locator('div.space-y-2', { has: reporterPage.getByText(enDataEntry.subsidiary, { exact: true }) }).getByRole('combobox');
+      await company.click();
+      await expect(reporterPage.getByRole('option', { name: 'TonyAI Gas (UK)' })).toHaveCount(0);
+      await reporterPage.getByRole('option', { name: 'TonyAI Mfg (EU)' }).click();
+      const location = reporterPage.locator('div.space-y-2', { has: reporterPage.getByText(enDataEntry.location, { exact: true }) }).getByRole('combobox');
+      await location.click();
+      await expect(reporterPage.getByRole('option', { name: /London Distribution/ })).toHaveCount(0);
+      await reporterPage.getByRole('option', { name: /Munich Factory/ }).click();
+      await expect(location).toContainText('Munich Factory');
+      await box.filter({ hasText: enCategories['Mobile Combustion'] }).getByTestId('central-reporter-manual').click();
+      await selectSubsidiary(reporterPage, 'TonyAI Gas (UK)');
+      await location.click();
+      await reporterPage.getByRole('option', { name: /London Distribution/ }).click();
+      await expect(location).toContainText('London Distribution');
+    } finally { await reporterPage.close(); }
+    await page.route('**/inventory-boundaries?reportingYear=*', route => route.fulfill({ json: [] }));
+    await reopen();
+    await dialog.getByRole('button', { name: enUsers.grantDialog.withdraw, exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    const withdrawn = (await users(request)).find(u => u.id === target.id)!;
+    expect(grantRows(withdrawn)).toEqual([]);
+    expect(withdrawn.access.filter(row => row.kind === 'assigned')).toEqual(ordinary);
+  } finally { await dropBoundary(request); }
 });
 
 test('disabling a central reporter withdraws the grant: the company\'s standard user finds nothing closed, and enabling does not restore it', async ({ request }) => {
@@ -314,7 +409,7 @@ test('disabling a central reporter withdraws the grant: the company\'s standard 
   // company's standard user. The invited account is removed in `finally`, and
   // by the file's `afterAll`.
   const reporterEmail = `${E2E_INVITED_PREFIX}central-reporter-disabled@tonyai.local`;
-  const reportedCategories = ['Natural Gas', 'Water'];
+  const reportedCategories = [...GRANT_CATEGORIES];
   /** `entry@`'s /me under TonyAI Energy: what is closed for it there, and what it may enter. */
   const entryAtEnergy = async () => {
     const res = await request.get(`${API_BASE}/me`, { headers: bearer(entry, SUB.energy) });
@@ -342,9 +437,12 @@ test('disabling a central reporter withdraws the grant: the company\'s standard 
     });
     expect(invited.status(), await invited.text()).toBe(201);
     const reporterId = ((await invited.json()) as UserSummaryDTO).id;
+    await openBoundary(request);
+    const rows = [{ subsidiaryId: SUB.energy, categories: reportedCategories }];
     const granted = await request.put(`${API_BASE}/users/${reporterId}/central-reporter-grant`, {
       headers: bearer(admin),
-      data: { role: 'standard_user', subsidiaryIds: [SUB.energy], categories: reportedCategories },
+      data: { role: 'standard_user', subsidiaryIds: [SUB.energy], categories: reportedCategories,
+        preview: { reportingYear: E2E_YEAR, eligibleRows: rows, selectedRows: rows } },
     });
     expect(granted.status(), await granted.text()).toBe(200);
     // The grant closes both for Energy's own standard user.

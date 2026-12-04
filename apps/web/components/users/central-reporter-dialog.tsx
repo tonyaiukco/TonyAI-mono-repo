@@ -18,12 +18,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import {
   assignmentBlock,
   assignmentInvitation,
   assignmentPayload,
-  assignmentWithdraws,
+  eligibleCategories,
+  toggleAssignmentPair,
   boundaryOffer,
   choosePerson,
   emptyDraft,
@@ -47,7 +48,6 @@ import {
   SUPPORTED_LOCALES,
   type CompanyRole,
   type ControlKind,
-  type InventoryBoundarySnapshot,
   type Locale,
   type NodeType,
   type UserSummaryDTO,
@@ -66,6 +66,12 @@ type Company = { id: string; nodeType: NodeType; control: ControlKind };
  * stays in the dialog, in the reader's language. Every decision is
  * `lib/central-reporter-assignment-view.ts`'s.
  */
+async function readGrantOffer(year: number, companies: readonly Company[]): Promise<BoundaryOffer> {
+  const version = grantBoundaryVersion(await api.listInventoryBoundaries(year));
+  const boundary = version ? (await api.getInventoryBoundary(version.id)).boundary : null;
+  return boundaryOffer(boundary, companies);
+}
+
 export function CentralReporterDialog({
   open,
   onOpenChange,
@@ -103,6 +109,7 @@ export function CentralReporterDialog({
 
   useEffect(() => {
     if (!open) return;
+    setSaving(false);
     const seq = ++openSeq.current;
     setPeople(null);
     setOffer(null);
@@ -110,15 +117,11 @@ export function CentralReporterDialog({
     setRefusal(null);
     setDraft(emptyDraft(locale));
     (async () => {
-      const [all, boundary] = await Promise.all([
+      const [all, read] = await Promise.all([
         everyUser(),
-        api.listInventoryBoundaries(year).then(async (versions): Promise<InventoryBoundarySnapshot | null> => {
-          const version = grantBoundaryVersion(versions);
-          return version ? (await api.getInventoryBoundary(version.id)).boundary : null;
-        }),
+        readGrantOffer(year, companies),
       ]);
       if (seq !== openSeq.current) return;
-      const read = boundaryOffer(boundary, companies);
       setPeople(all);
       setOffer(read);
       const start = emptyDraft(locale);
@@ -131,6 +134,7 @@ export function CentralReporterDialog({
       setLoadFailed(true);
       showError(e);
     });
+    return () => { openSeq.current++; };
     // The opening, the person, the year and the company list decide the read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, person?.id, year, companies]);
@@ -141,10 +145,16 @@ export function CentralReporterDialog({
   const categories = offeredCategories(draft, shownOffer);
   const offered = offeredCompanies(draft, shownOffer, companies);
   const selected = new Set(selectedCompanies(draft, shownOffer, companies));
-  const block = ready ? assignmentBlock(draft, shownOffer, companies) : "person";
-  const withdraws = ready && assignmentWithdraws(draft, shownOffer, companies);
+  const payload = assignmentPayload(draft, shownOffer, companies, year);
+  const withdraws = ready && draft.mode === "existing" && draft.standing !== null && (payload.preview?.selectedRows.length ?? 0) === 0;
+  const block = !ready ? "person" : assignmentBlock(draft, shownOffer, companies);
+  const removedRows = (draft.standing?.rows ?? []).map(row => ({
+    ...row, categories: row.categories.filter(category => !payload.preview?.selectedRows.some(
+      selectedRow => selectedRow.subsidiaryId === row.subsidiaryId && selectedRow.categories.includes(category))),
+  })).filter(row => row.categories.length);
   const nameOf = (id: string) => names.get(id) ?? "—";
   const update = (change: (d: AssignmentDraft) => AssignmentDraft) => {
+    if (saving) return;
     setRefusal(null);
     setDraft(change);
   };
@@ -153,22 +163,21 @@ export function CentralReporterDialog({
     if (!ready || block !== null) return;
     setSaving(true);
     setRefusal(null);
+    const seq = openSeq.current;
     let personId = draft.personId;
     try {
       if (draft.mode === "invite") {
         const known = userByEmail(people ?? [], draft.email);
         if (known) {
-          personId = known.id;
-        } else {
-          let created: UserSummaryDTO;
-          try {
-            created = await api.inviteUser(assignmentInvitation(draft));
-          } catch (e) {
-            // A registered address the list does not hold (`membership_exists`)
-            // or any other refusal: nothing was written, the dialog stays.
-            setRefusal(describe(e).title);
+          if (known.access.some(row => row.kind === "central_reporter")) {
+            setDraft(choosePerson(draft, known, shownOffer, companies));
+            setRefusal(t("grantDialog.reviewExisting"));
             return;
           }
+          personId = known.id;
+        } else {
+          const created = await api.inviteUser(assignmentInvitation(draft));
+          if (seq !== openSeq.current) return;
           if (created.invitation?.status === "sent") toast.success(t("invited", { email: created.email }));
           else toast.warning(t("invitedNotDelivered", { email: created.email }));
           // The account exists now: a grant refused after this is retried on
@@ -179,19 +188,37 @@ export function CentralReporterDialog({
         }
       }
       if (personId === null) return;
-      const updated = await api.setCentralReporterGrant(personId, assignmentPayload(draft, shownOffer, companies));
+      const updated = await api.setCentralReporterGrant(personId, payload);
+      if (seq !== openSeq.current) return;
       toast.success(withdraws ? t("grantDialog.withdrawnToast") : t("grantDialog.saved"));
       onSaved(updated);
       onOpenChange(false);
     } catch (e) {
+      if (seq !== openSeq.current) return;
       setRefusal(describe(e).title);
+      if (e instanceof ApiError && e.code === "reporter_grant_review_required") {
+        try {
+          const fresh = await readGrantOffer(year, companies);
+          if (seq !== openSeq.current) return;
+          const excludedPairs = Object.fromEntries(companies.map(({ id }) => [
+            id, draft.categories.filter(c => !payload.preview?.selectedRows.some(row => row.subsidiaryId === id && row.categories.includes(c))),
+          ]));
+          setOffer(fresh);
+          setDraft(current => ({ ...current, excludedPairs }));
+        } catch (refreshError) {
+          if (seq !== openSeq.current) return;
+          setOffer(null);
+          setLoadFailed(true);
+          showError(refreshError);
+        }
+      }
     } finally {
-      setSaving(false);
+      if (seq === openSeq.current) setSaving(false);
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={next => { if (!saving) onOpenChange(next); }}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg" data-testid="central-reporter-dialog">
         <DialogHeader>
           <DialogTitle>{person ? t("grantDialog.titleFor", { name: person.fullName }) : t("grantDialog.title")}</DialogTitle>
@@ -208,7 +235,7 @@ export function CentralReporterDialog({
             <Skeleton className="h-24 w-full" />
           </div>
         ) : (
-          <div className="space-y-5">
+          <fieldset disabled={saving} className="space-y-5">
             {/* 1. The person */}
             <section className="space-y-2" data-testid="grant-person">
               <div className="flex items-center justify-between gap-2">
@@ -225,7 +252,7 @@ export function CentralReporterDialog({
                         variant={draft.mode === mode ? "default" : "ghost"}
                         className="h-7 px-2 text-xs"
                         data-testid={`grant-person-${mode}`}
-                        onClick={() => update((d) => ({ ...d, mode }))}
+                        onClick={() => update(d => d.mode === mode ? d : { ...emptyDraft(d.language), mode })}
                       >
                         {mode === "existing" ? t("grantDialog.existingPerson") : t("grantDialog.invitePerson")}
                       </Button>
@@ -362,13 +389,24 @@ export function CentralReporterDialog({
                     <p className="text-xs text-muted-foreground">{t("grantDialog.companiesHelp")}</p>
                     <div className="max-h-48 space-y-1.5 overflow-y-auto rounded-md border p-3" data-testid="grant-companies">
                       {offered.map((id) => (
-                        <label key={id} className="flex items-center gap-2 text-sm">
-                          <Checkbox
-                            checked={selected.has(id)}
-                            onCheckedChange={(checked) => update((d) => toggleAssignmentCompany(d, id, checked === true))}
-                          />
-                          {nameOf(id)}
-                        </label>
+                        <div key={id}>
+                          <label className="flex items-center gap-2 text-sm">
+                            <Checkbox checked={selected.has(id)} onCheckedChange={checked =>
+                              update(d => toggleAssignmentCompany(d, id, checked === true))} />
+                            {nameOf(id)}
+                          </label>
+                          {selected.has(id) && (
+                            <div className="ms-6 space-y-1" role="group" aria-label={nameOf(id)}>
+                              {eligibleCategories(draft, shownOffer, id).map(category => (
+                                <label key={category} className="flex items-center gap-2 text-xs">
+                                  <Checkbox checked={!draft.excludedPairs[id]?.includes(category)} onCheckedChange={checked =>
+                                    update(d => toggleAssignmentPair(d, id, category, checked === true))} />
+                                  {tCategory(category)}
+                                </label>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       ))}
                     </div>
                   </>
@@ -376,6 +414,14 @@ export function CentralReporterDialog({
               </section>
             )}
 
+            {removedRows.length > 0 && (
+              <div className="text-xs text-amber-700">
+                <p>{t("grantDialog.pairsRemoved")}</p>
+                <ul>{removedRows.map(row => <li key={row.subsidiaryId}>
+                  {nameOf(row.subsidiaryId)} · {row.categories.map(category => tCategory(category)).join(", ")}
+                </li>)}</ul>
+              </div>
+            )}
             {withdraws && (
               <p className="flex items-start gap-2 text-xs text-amber-700" role="status" data-testid="grant-withdraw-note">
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -387,7 +433,7 @@ export function CentralReporterDialog({
                 {t(`grantDialog.block.${block}`)}
               </p>
             )}
-          </div>
+          </fieldset>
         )}
 
         {refusal && (
@@ -397,7 +443,7 @@ export function CentralReporterDialog({
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>
             {t("grantDialog.cancel")}
           </Button>
           <Button disabled={saving || !ready || block !== null} onClick={() => void save()} className={cn(withdraws && "bg-destructive text-white hover:bg-destructive/90")}>

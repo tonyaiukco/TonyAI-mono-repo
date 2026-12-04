@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Prisma, UserRole } from '@tonyai/db';
-import type { Category, UserAccessGrantDTO } from '@tonyai/shared-types';
+import { INVENTORY_CATEGORIES, type CentralReporterGrantInput, type Category, type UserAccessGrantDTO } from '@tonyai/shared-types';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuditService } from '../audit/audit.service';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -182,6 +182,11 @@ type Seed = {
   disabled?: boolean;
 };
 
+function reviewed(input: CentralReporterGrantInput): CentralReporterGrantInput {
+  const rows = input.subsidiaryIds.map(subsidiaryId => ({ subsidiaryId, categories: input.categories }));
+  return { ...input, preview: { reportingYear: 2026, eligibleRows: rows, selectedRows: rows } };
+}
+
 /** The people of the in-memory organisation; each test seeds those it needs. */
 function world(seed: Seed[]) {
   let state: State = {
@@ -205,10 +210,21 @@ function world(seed: Seed[]) {
   let draft: State = state;
   const transactions = { begun: 0, committed: 0 };
 
+  const header = { id: 'boundary', organisationId: ORG, reportingYear: 2026, version: 1, decision: 'unconfirmed', frozenAt: null };
   const tx = {
+    inventoryBoundary: { findMany: async () => [header], findFirst: async () => header },
+    inventoryBoundarySubsidiary: { findMany: async () => [A, B, C].map(subsidiaryId => ({
+      subsidiaryId, firstMonth: 1, lastMonth: 12, subsidiary: { legalName: subsidiaryId, geographyCode: 'UK' },
+    })) },
+    inventoryBoundarySite: { findMany: async () => [] },
+    inventoryAttributionPolicy: { findMany: async () => [] },
+    inventorySource: { findMany: async () => [] },
+    inventoryApplicabilityCell: { findMany: async () => [A, B, C].flatMap(subsidiaryId =>
+      INVENTORY_CATEGORIES.map(category => ({ subsidiaryId, locationId: null, category, applicability: 'included' }))) },
     $executeRaw: vi.fn(async () => 1),
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('?');
+      if (sql.includes('FROM "inventory_boundaries"')) return [{ id: header.id }];
       if (sql.includes('SELECT now()')) return [{ now: new Date('2026-11-25T10:00:00.000Z') }];
       if (sql.includes('DELETE FROM user_subsidiary_access')) {
         const [userId, organisationId] = values as string[];
@@ -684,13 +700,16 @@ describe('phase3 D5 — inviting an address registered in the organisation adds 
     expect(two.rowsOf(MK2)).toEqual({ [`${A}/assigned`]: 'standard_user:' });
   });
 
-  it('a masterkey inviting its own address to another role is refused own_account_forbidden, nothing written', async () => {
-    const w = world([{ id: MK, role: 'masterkey' }, { id: MK2, role: 'masterkey' }]);
+  it.each([
+    [false, 'last_masterkey'],
+    [true, 'own_account_forbidden'],
+  ] as const)('refuses own role replacement with another active masterkey=%s as %s before any write', async (another, code) => {
+    const w = world([{ id: MK, role: 'masterkey' }, ...(another ? [{ id: MK2, role: 'masterkey' as const }] : [])]);
     const before = snapshot(w);
     await expect(w.service.inviteMember(w.as(MK), invitePerson(MK, 'auditor', [], true)))
-      .rejects.toMatchObject({ response: { code: 'own_account_forbidden' } });
+      .rejects.toMatchObject({ response: { code } });
     await expect(w.service.inviteMember(w.as(MK), invitePerson(MK, 'standard_user', [{ subsidiaryId: A, categories: [] }], true)))
-      .rejects.toMatchObject({ response: { code: 'own_account_forbidden' } });
+      .rejects.toMatchObject({ response: { code } });
     expect(w.state()).toEqual(before);
   });
 
@@ -1758,7 +1777,7 @@ describe('central reporting — the masterkey gives, changes and withdraws the g
 
   it('gives a grant for two companies beside a company role; one audit row each, kind, role and categories, no address or name', async () => {
     const w = base();
-    await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [B, A], categories: ['Natural Gas', 'Mobile Combustion'] as Category[] });
+    await w.service.setCentralReporterGrant(w.as(MK), R, reviewed({ role: 'standard_user', subsidiaryIds: [B, A], categories: ['Natural Gas', 'Mobile Combustion'] as Category[] }));
     expect(w.rowsOf(R)).toEqual({
       [`${A}/central_reporter`]: 'standard_user:Mobile Combustion,Natural Gas',
       [`${B}/central_reporter`]: 'standard_user:Mobile Combustion,Natural Gas',
@@ -1780,7 +1799,7 @@ describe('central reporting — the masterkey gives, changes and withdraws the g
       .map(([strings, ...values]) => [strings.join('?').includes('lock_shared') ? 'shared' : 'exclusive', ...values]);
     const firstWrite = () => Math.min(...['createMany', 'update', 'deleteMany'].flatMap((op) =>
       (w.tx.userSubsidiaryAccess as unknown as Record<string, { mock: { invocationCallOrder: number[] } }>)[op]?.mock.invocationCallOrder ?? []));
-    await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [B, A], categories: ['Natural Gas', 'Mobile Combustion'] as Category[] });
+    await w.service.setCentralReporterGrant(w.as(MK), R, reviewed({ role: 'standard_user', subsidiaryIds: [B, A], categories: ['Natural Gas', 'Mobile Combustion'] as Category[] }));
     expect(reportedLocks()).toEqual([
       ['exclusive', A, 'Mobile Combustion'], ['exclusive', A, 'Natural Gas'], ['exclusive', B, 'Mobile Combustion'], ['exclusive', B, 'Natural Gas'],
     ]);
@@ -1788,15 +1807,15 @@ describe('central reporting — the masterkey gives, changes and withdraws the g
     expect(Math.max(...lockOrder)).toBeLessThan(firstWrite());
     w.tx.$executeRaw.mockClear();
     // Natural Gas withdrawn, Electricity added, Mobile Combustion kept; B withdrawn.
-    await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [A], categories: ['Electricity', 'Mobile Combustion'] as Category[] });
+    await w.service.setCentralReporterGrant(w.as(MK), R, reviewed({ role: 'standard_user', subsidiaryIds: [A], categories: ['Electricity', 'Mobile Combustion'] as Category[] }));
     expect(reportedLocks()).toEqual([['exclusive', A, 'Electricity']]);
   });
 
   it('narrows (a company withdrawn, audited with what it held), re-categorises, and withdraws the whole grant with no company', async () => {
     const w = base();
-    await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [A, B], categories: MC });
+    await w.service.setCentralReporterGrant(w.as(MK), R, reviewed({ role: 'standard_user', subsidiaryIds: [A, B], categories: MC }));
     const auditsBefore = w.audits().length;
-    await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [A], categories: ['Electricity'] as Category[] });
+    await w.service.setCentralReporterGrant(w.as(MK), R, reviewed({ role: 'standard_user', subsidiaryIds: [A], categories: ['Electricity'] as Category[] }));
     expect(w.rowsOf(R)).toEqual({ [`${A}/central_reporter`]: 'standard_user:Electricity', [`${C}/assigned`]: 'standard_user:Water' });
     const state = (categories: Category[]) => ({ kind: 'central_reporter', role: 'standard_user', categories });
     expect(w.audits().slice(auditsBefore).map((a) => [a.action, a.diff])).toEqual([
@@ -1813,7 +1832,7 @@ describe('central reporting — the masterkey gives, changes and withdraws the g
 
   it('changes the role a grant names: one update row per company, the role before and after', async () => {
     const w = base([{ id: 'none', role: 'standard_user', reports: { [A]: ['Fuel'] } }]);
-    await w.service.setCentralReporterGrant(w.as(MK), 'none', { role: 'super_admin', subsidiaryIds: [A], categories: ['Fuel'] as Category[] });
+    await w.service.setCentralReporterGrant(w.as(MK), 'none', reviewed({ role: 'super_admin', subsidiaryIds: [A], categories: ['Fuel'] as Category[] }));
     expect(w.rowsOf('none')).toEqual({ [`${A}/central_reporter`]: 'super_admin:Fuel' });
     expect(w.audits().map((a) => [a.action, a.entity, a.diff])).toEqual([
       ['update', 'subsidiary_access', {
@@ -1850,7 +1869,7 @@ describe('central reporting — the masterkey gives, changes and withdraws the g
 
   it('a grant to a super_admin of T is saved: T\'s company row kept, the grant rows added beside it (one in T too), the role named', async () => {
     const w = base([{ id: 'sa-t', role: 'super_admin', grants: { [C]: [] } }]);
-    await w.service.setCentralReporterGrant(w.as(MK), 'sa-t', { role: 'standard_user', subsidiaryIds: [A, B, C], categories: MC });
+    await w.service.setCentralReporterGrant(w.as(MK), 'sa-t', reviewed({ role: 'standard_user', subsidiaryIds: [A, B, C], categories: MC }));
     expect(w.rowsOf('sa-t')).toEqual({
       [`${A}/central_reporter`]: 'standard_user:Mobile Combustion',
       [`${B}/central_reporter`]: 'standard_user:Mobile Combustion',
@@ -1865,7 +1884,7 @@ describe('central reporting — the masterkey gives, changes and withdraws the g
 
   it('a grant naming super_admin to a person with no company role: the grant is their only membership, the account role derived from it', async () => {
     const w = base([{ id: 'none', role: 'standard_user' }]);
-    await w.service.setCentralReporterGrant(w.as(MK), 'none', { role: 'super_admin', subsidiaryIds: [A, B], categories: MC });
+    await w.service.setCentralReporterGrant(w.as(MK), 'none', reviewed({ role: 'super_admin', subsidiaryIds: [A, B], categories: MC }));
     expect(w.rowsOf('none')).toEqual({
       [`${A}/central_reporter`]: 'super_admin:Mobile Combustion',
       [`${B}/central_reporter`]: 'super_admin:Mobile Combustion',
@@ -1925,7 +1944,7 @@ describe('central reporting — the masterkey gives, changes and withdraws the g
       { id: 'own-a', role: 'standard_user', grants: { [A]: ['Mobile Combustion'] } },
       { id: 'own-b', role: 'standard_user', grants: { [B]: ['Electricity', 'Mobile Combustion'] } },
     ]);
-    await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [A, B], categories: ['Electricity', 'Mobile Combustion'] as Category[] });
+    await w.service.setCentralReporterGrant(w.as(MK), R, reviewed({ role: 'standard_user', subsidiaryIds: [A, B], categories: ['Electricity', 'Mobile Combustion'] as Category[] }));
     expect(w.rowsOf(R)[`${A}/central_reporter`]).toBe('standard_user:Electricity,Mobile Combustion');
     expect(w.rowsOf('own-a')).toEqual({ [`${A}/assigned`]: 'standard_user:Mobile Combustion' });
     expect(w.rowsOf('own-b')).toEqual({ [`${B}/assigned`]: 'standard_user:Electricity,Mobile Combustion' });
@@ -1937,7 +1956,7 @@ describe('central reporting — the masterkey gives, changes and withdraws the g
       { id: MK, role: 'masterkey' },
       { id: R, role: 'standard_user', grants: { [A]: ['Electricity'], [B]: ['Electricity'], [C]: ['Mobile Combustion'] } },
     ]);
-    await w.service.setCentralReporterGrant(w.as(MK), R, { role: 'standard_user', subsidiaryIds: [B, C], categories: MC });
+    await w.service.setCentralReporterGrant(w.as(MK), R, reviewed({ role: 'standard_user', subsidiaryIds: [B, C], categories: MC }));
     expect(w.rowsOf(R)).toEqual({
       [`${A}/assigned`]: 'standard_user:Electricity',
       [`${B}/assigned`]: 'standard_user:Electricity',
@@ -2023,7 +2042,7 @@ describe('central reporting — the review passes of 2026-11-26 (qa-auditor A5, 
   it('saving the same grant again writes nothing — no update, no audit row', async () => {
     const w = world([{ id: MK, role: 'masterkey' }, { id: 'rep', role: 'standard_user', grants: { [C]: ['Water'] }, reports: { [A]: ['Fuel'] } }]);
     const before = snapshot(w);
-    await w.service.setCentralReporterGrant(w.as(MK), 'rep', { role: 'standard_user', subsidiaryIds: [A], categories: ['Fuel'] as Category[] });
+    await w.service.setCentralReporterGrant(w.as(MK), 'rep', reviewed({ role: 'standard_user', subsidiaryIds: [A], categories: ['Fuel'] as Category[] }));
     expect(w.state()).toEqual(before);
     expect(w.tx.userSubsidiaryAccess.update).not.toHaveBeenCalled();
   });

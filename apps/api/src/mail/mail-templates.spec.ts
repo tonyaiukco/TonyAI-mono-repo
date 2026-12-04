@@ -37,7 +37,7 @@ describe('the email catalogues (D16)', () => {
       kind: 'membership_added', language: 'tr', name: 'Ayşe <b>', company: 'Enerya Konya', role: 'standard_user',
       link: 'https://app.example.com/login',
     });
-    expect(mail.subject).toBe('Enerya Konya şirketinde Standart Kullanıcı olarak eklendiniz');
+    expect(mail.subject).toBe('Enerya Konya şirketinde Veri girici olarak eklendiniz');
     expect(mail.text).toContain('Merhaba Ayşe <b>,');
     expect(mail.text).toContain('Giriş yap: https://app.example.com/login');
     expect(mail.html).toContain('Ayşe &lt;b&gt;');

@@ -1,10 +1,12 @@
+import { declareReporterBoundary, reviewedGrant } from './reporter-grant-fixture';
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ActivityRecordStatus, Prisma, UserRole } from '@tonyai/db';
-import type { Category } from '@tonyai/shared-types';
-import { BULK_UPLOAD_COLUMNS } from '@tonyai/shared-types';
+import type { Category, CentralReporterGrantInput } from '@tonyai/shared-types';
+import { BULK_UPLOAD_COLUMNS, tickDeclaration } from '@tonyai/shared-types';
 import { AuditService } from '../../src/audit/audit.service';
 import type { RequestUser } from '../../src/auth/auth.types';
+import { InventoryBoundariesService } from '../../src/inventory-boundary/inventory-boundaries.service';
 import { BulkUploadService } from '../../src/bulk-upload/bulk-upload.service';
 import type { StorageService } from '../../src/storage/storage.service';
 import { lifecycleServices, storageStub } from './services';
@@ -909,7 +911,8 @@ describe('a record follows the access committed when it is stored (task 4.2, C10
   it("P1: an edit sent after its category was withdrawn is refused with category_not_granted", async () => {
     const user = await reporter();
     const draft = await lifecycleServices(runtime).records.create(user, { ...dto, subsidiaryId: S(), periodValue: 'April' });
-    await accessAdmin(owner).setCentralReporterGrant(tenant.users.masterkey, user.id, { role: 'standard_user', subsidiaryIds: [S()], categories: ['Fuel'] });
+    await declareReporterBoundary(runtime, tenant.users.masterkey, [{ subsidiaryId: S(), categories: ['Fuel'] }]);
+    await accessAdmin(owner).setCentralReporterGrant(tenant.users.masterkey, user.id, reviewedGrant(S(), ['Fuel']));
     await expect(lifecycleServices(runtime).records.update(user, draft.id, { activityValue: 250 }))
       .rejects.toMatchObject({ response: expect.objectContaining({ code: 'category_not_granted' }) });
     expect((await owner.activityRecord.findUniqueOrThrow({ where: { id: draft.id } })).activityValue).toBe(100);
@@ -925,7 +928,8 @@ describe('a record follows the access committed when it is stored (task 4.2, C10
     // Another category stays open.
     await lifecycleServices(runtime).records.create(user, { ...dto, subsidiaryId: S(), periodValue: 'June', category: 'Water', activityUnit: 'm3' });
     // The grant no longer names Electricity: it opens again, the user's access untouched.
-    await accessAdmin(runtime).setCentralReporterGrant(tenant.users.masterkey, reporterId, { role: 'standard_user', subsidiaryIds: [S()], categories: ['Fuel'] });
+    await declareReporterBoundary(runtime, tenant.users.masterkey, [{ subsidiaryId: S(), categories: ['Fuel'] }]);
+    await accessAdmin(runtime).setCentralReporterGrant(tenant.users.masterkey, reporterId, reviewedGrant(S(), ['Fuel']));
     const reopened = await lifecycleServices(runtime).records.create(user, { ...dto, subsidiaryId: S(), periodValue: 'June' });
     expect(reopened.entryParty).toBe('company_user');
   });
@@ -1244,6 +1248,7 @@ describe("the owner's second review of WP8 (2026-11-26)", () => {
 
   it("P2: a grant change that removes one company and re-ticks another waits for a create, and neither deadlocks", async () => {
     const reporterId = await reporterAt(['Electricity']);
+    await declareReporterBoundary(runtime, tenant.users.masterkey, [{ subsidiaryId: S(), categories: ['Electricity', 'Fuel'] }]);
     // Its id sorts last, so a create that locked rows one by one would hold S's row
     // while it waited on this one's — the deadlock the profile lock prevents.
     const second = (await owner.subsidiary.create({
@@ -1258,9 +1263,7 @@ describe("the owner's second review of WP8 (2026-11-26)", () => {
     try {
       // The grant change, held after it removed one company's row and before it re-ticks the other.
       const hold = holdBefore(a, 'UserSubsidiaryAccess', 'update');
-      const change = accessAdmin(hold.client).setCentralReporterGrant(tenant.users.masterkey, reporterId, {
-        role: 'standard_user', subsidiaryIds: [S()], categories: ['Electricity', 'Fuel'],
-      });
+      const change = accessAdmin(hold.client).setCentralReporterGrant(tenant.users.masterkey, reporterId, reviewedGrant(S(), ['Electricity', 'Fuel']));
       await hold.reached();
       // The create waits on the account's profile, holding none of its rows…
       const pidB = await backendPid(b);
@@ -1360,9 +1363,10 @@ describe('owner review of phase3 (P1): a first central reporter grant and a comp
   /** A standard user of T (Water) with no grant row yet: the grant below is its first. */
   const newReporter = async () => (await addMember(owner, tenant, UserRole.standard_user, { grants: [T()], categories: ['Water'] })).id;
   const firstGrant = (client: PrismaService, id: string) =>
-    accessAdmin(client).setCentralReporterGrant(tenant.users.masterkey, id, { role: 'standard_user', subsidiaryIds: [S()], categories: ['Electricity'] });
+    accessAdmin(client).setCentralReporterGrant(tenant.users.masterkey, id, reviewedGrant(S(), ['Electricity']));
 
   it('a record started while the first grant is open waits for it, then is refused category_entered_by_central_reporter, nothing stored', async () => {
+    await declareReporterBoundary(runtime, tenant.users.masterkey, [{ subsidiaryId: S(), categories: ['Electricity'] }]);
     const reporterId = await newReporter();
     const a = connect();
     const b = connect();
@@ -1387,6 +1391,7 @@ describe('owner review of phase3 (P1): a first central reporter grant and a comp
   });
 
   it('a first grant given while a company user\'s record is being written waits for it: the record commits first, as the company user\'s', async () => {
+    await declareReporterBoundary(runtime, tenant.users.masterkey, [{ subsidiaryId: S(), categories: ['Electricity'] }]);
     const reporterId = await newReporter();
     const a = connect();
     const b = connect();
@@ -1407,6 +1412,107 @@ describe('owner review of phase3 (P1): a first central reporter grant and a comp
     } finally {
       await a.$disconnect();
       await b.$disconnect();
+    }
+  });
+});
+
+
+describe('reviewed reporter assignments', () => {
+  it('persists the selected eligible pairs, preserves ordinary access and audits only changes', async () => {
+    const admin = tenant.users.masterkey;
+    const target = tenant.users.standardUser.id;
+    const other = await createTenant();
+    try {
+      const empty = await owner.subsidiary.create({ data: {
+        organisationId: tenant.organisationId, legalName: 'Undeclared', geographyCode: 'UK',
+      } });
+      const rows = [
+        { subsidiaryId: S(), categories: ['Electricity', 'Mobile Combustion'] as const },
+        { subsidiaryId: T(), categories: ['Mobile Combustion'] as const },
+      ].map(row => ({ ...row, categories: [...row.categories] }));
+      await declareReporterBoundary(runtime, admin, rows);
+      const grant: CentralReporterGrantInput = {
+        role: 'standard_user', subsidiaryIds: [S(), T(), empty.id], categories: ['Electricity', 'Mobile Combustion'],
+        preview: { reportingYear: 2026, eligibleRows: rows, selectedRows: rows },
+      };
+      const writer = accessAdmin(runtime);
+      const send = (input: CentralReporterGrantInput) => writer.setCentralReporterGrant(admin, target, input);
+      const ordinary = () => owner.userSubsidiaryAccess.findMany({ where: { userId: target, kind: 'assigned' } });
+      const held = await ordinary();
+      const audits = () => owner.auditLog.count({ where: { entity: 'subsidiary_access', entityId: target } });
+      const initial = await audits();
+      await expect(send({ ...grant, preview: undefined })).rejects.toMatchObject({ response: { code: 'reporter_grant_review_required' } });
+      await expect(send({ ...grant, subsidiaryIds: [other.subsidiaryId] })).rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
+      await send(grant);
+      await send(grant);
+      expect(await audits()).toBe(initial + 2);
+      const saved = await owner.userSubsidiaryAccess.findMany({ where: { userId: target, kind: 'central_reporter' }, select: { subsidiaryId: true, categories: true } });
+      expect(saved).toHaveLength(2);
+      expect(saved).toEqual(expect.arrayContaining(rows));
+      await send({ ...grant, preview: { reportingYear: 2026, eligibleRows: rows, selectedRows: [rows[0]!] } });
+      expect(await audits()).toBe(initial + 3);
+      expect(await owner.userSubsidiaryAccess.findUnique({ where: accessKey(target, T(), 'central_reporter') })).toBeNull();
+      expect(await ordinary()).toEqual(held);
+    } finally {
+      await other.cleanup();
+    }
+  });
+
+  it('requires review when the chosen open version freezes before the grant acquires its lock', async () => {
+    const admin = tenant.users.masterkey;
+    const target = tenant.users.standardUser.id;
+    const id = await declareReporterBoundary(runtime, admin, [{ subsidiaryId: S(), categories: ['Electricity'] }]);
+    const reader = connect();
+    const frozen = deferred();
+    const commit = deferred();
+    const freeze = owner.$transaction(async tx => {
+      await tx.inventoryBoundary.update({ where: { id }, data: { frozenAt: new Date() } });
+      frozen.resolve();
+      await commit.promise;
+    });
+    try {
+      await frozen.promise;
+      const pid = await backendPid(reader);
+      const send = accessAdmin(reader).setCentralReporterGrant(admin, target, reviewedGrant(S(), ['Electricity']));
+      const refusal = expect(send).rejects.toMatchObject({ status: 409, response: { code: 'reporter_grant_review_required' } });
+      const state = await settledOrBlocked(send, pid, observer);
+      commit.resolve();
+      await freeze;
+      await refusal;
+      expect(state).toBe('blocked');
+      expect(await owner.userSubsidiaryAccess.count({ where: { userId: target, kind: 'central_reporter' } })).toBe(0);
+      expect(await owner.auditLog.count({ where: { entityId: target, entity: 'subsidiary_access' } })).toBe(0);
+    } finally {
+      commit.resolve();
+      await Promise.allSettled([freeze]);
+      await reader.$disconnect();
+    }
+  });
+
+  it('requires review when a concurrent declaration changes an eligible pair', async () => {
+    const admin = tenant.users.masterkey;
+    const id = await declareReporterBoundary(runtime, admin, [{ subsidiaryId: S(), categories: ['Electricity'] }]);
+    const reader = connect();
+    const editor = connect();
+    const hold = holdBefore(editor, 'InventoryBoundarySubsidiary', 'deleteMany');
+    const edit = new InventoryBoundariesService(hold.client, new AuditService(hold.client))
+      .putSubsidiary(admin, id, S(), tickDeclaration(['Mobile Combustion']));
+    try {
+      await hold.reached();
+      const pid = await backendPid(reader);
+      const save = accessAdmin(reader).setCentralReporterGrant(admin, tenant.users.standardUser.id, reviewedGrant(S(), ['Electricity']));
+      const refusal = expect(save).rejects.toMatchObject({ response: { code: 'reporter_grant_review_required' } });
+      const state = await settledOrBlocked(save, pid, observer);
+      hold.release();
+      await edit;
+      await refusal;
+      expect(state).toBe('blocked');
+      expect(await runtime.userSubsidiaryAccess.count({ where: { userId: tenant.users.standardUser.id, kind: 'central_reporter' } })).toBe(0);
+    } finally {
+      hold.release();
+      await Promise.allSettled([edit]);
+      await reader.$disconnect();
+      await editor.$disconnect();
     }
   });
 });

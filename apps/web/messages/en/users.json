@@ -160,6 +160,8 @@
     "noBoundary": "No category is ticked in the {year} inventory boundary yet. Declare the inventory boundary first, then assign a central reporter.",
     "companiesHeading": "Companies",
     "companiesHelp": "Companies where a chosen category is ticked. All are selected; untick any to leave it out.",
+    "pairsRemoved": "Saving removes these company and category assignments.",
+    "reviewExisting": "This person already has a central reporter grant. Review their current selections before saving.",
     "companiesNone": "Tick a category to see the companies it is ticked for.",
     "withdrawNote": "Saving with no company withdraws this person's central reporter grant. Their company roles stay.",
     "loadFailed": "The users or the inventory boundary could not be read. Close the dialog and try again.",

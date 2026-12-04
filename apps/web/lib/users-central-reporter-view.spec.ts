@@ -14,7 +14,6 @@ import {
   assignmentBlock,
   assignmentInvitation,
   assignmentPayload,
-  assignmentWithdraws,
   boundaryOffer,
   choosePerson,
   emptyDraft,
@@ -135,7 +134,7 @@ describe('the categories and companies offered follow the inventory boundary', (
   it('narrowing: two of five unticked, the grant names three', () => {
     let draft = toggleAssignmentCategory(choosePerson(emptyDraft('en'), newPerson, offer, companies), 'Mobile Combustion', true);
     draft = toggleAssignmentCompany(toggleAssignmentCompany(draft, 'c4', false), 'c5', false);
-    expect(assignmentPayload(draft, offer, companies)).toEqual({ role: 'standard_user', subsidiaryIds: ['c1', 'c2', 'c3'], categories: ['Mobile Combustion'] });
+    expect(assignmentPayload(draft, offer, companies, 2026)).toMatchObject({ role: 'standard_user', subsidiaryIds: ['c1', 'c2', 'c3'], categories: ['Mobile Combustion'] });
     // Ticked again: back in.
     expect(selectedCompanies(toggleAssignmentCompany(draft, 'c4', true), offer, companies)).toEqual(['c1', 'c2', 'c3', 'c4']);
   });
@@ -158,7 +157,7 @@ describe('the categories and companies offered follow the inventory boundary', (
 describe('the four fields and what the save sends', () => {
   it('a super_admin as the role: the grant names it', () => {
     const draft: AssignmentDraft = { ...toggleAssignmentCategory(choosePerson(emptyDraft('en'), newPerson, offer, companies), 'Electricity', true), role: 'super_admin' };
-    expect(assignmentPayload(draft, offer, companies)).toEqual({ role: 'super_admin', subsidiaryIds: ['c1', 'c2'], categories: ['Electricity'] });
+    expect(assignmentPayload(draft, offer, companies, 2026)).toMatchObject({ role: 'super_admin', subsidiaryIds: ['c1', 'c2'], categories: ['Electricity'] });
   });
 
   it('waits for a person, a name for an invitation, a category and a company', () => {
@@ -177,7 +176,7 @@ describe('the four fields and what the save sends', () => {
     const draft: AssignmentDraft = { ...emptyDraft('tr'), mode: 'invite', email: '  new@x.test ', fullName: ' New Person ', role: 'standard_user', categories: ['Mobile Combustion'] };
     expect(assignmentBlock(draft, offer, companies)).toBeNull();
     expect(assignmentInvitation(draft)).toEqual({ email: 'new@x.test', fullName: 'New Person', role: 'standard_user', language: 'tr' });
-    expect(assignmentPayload(draft, offer, companies).subsidiaryIds).toEqual(FIVE);
+    expect(assignmentPayload(draft, offer, companies, 2026).subsidiaryIds).toEqual(FIVE);
   });
 
   it('an address the screen already lists is that person, whatever its case', () => {
@@ -199,6 +198,17 @@ describe('a standing grant', () => {
     expect(offeredCompanies(draft, offer, companies)).toEqual(FIVE);
   });
 
+  it('preserves the exact saved pairs when another company becomes eligible for electricity', () => {
+    const person = member('standard_user', [
+      row('c1', 'central_reporter', ['Electricity', 'Mobile Combustion']),
+      row('c2', 'central_reporter', ['Mobile Combustion']),
+    ]);
+    const draft = choosePerson(emptyDraft('en'), person, offer, companies);
+    const preview = assignmentPayload(draft, offer, companies, 2026).preview!;
+    expect(preview.eligibleRows[1]?.categories).toContain('Electricity');
+    expect(preview.selectedRows[1]?.categories).toEqual(['Mobile Combustion']);
+  });
+
   it('keeps a company and a category the boundary no longer ticks', () => {
     const narrowed = boundaryOffer(boundary({ c1: ['Electricity'] }), companies);
     const draft = choosePerson(emptyDraft('en'), standing, narrowed, companies);
@@ -206,16 +216,24 @@ describe('a standing grant', () => {
     expect(selectedCompanies(draft, narrowed, companies)).toEqual(['c1', 'c3']);
   });
 
+  it('withdraws a standing grant even when the year has no declaration', () => {
+    const none = boundaryOffer(null, companies);
+    const draft = choosePerson(emptyDraft('en'), standing, none, companies);
+    expect(assignmentBlock(draft, none, companies)).toBeNull();
+    expect(assignmentPayload(draft, none, companies, 2026)).toEqual({ role: 'super_admin', subsidiaryIds: [], categories: [] });
+  });
+
   it('saved with no company withdraws it, with no category sent', () => {
     let draft = choosePerson(emptyDraft('en'), standing, offer, companies);
     draft = toggleAssignmentCompany(toggleAssignmentCompany(draft, 'c1', false), 'c3', false);
-    expect(assignmentWithdraws(draft, offer, companies)).toBe(true);
     expect(assignmentBlock(draft, offer, companies)).toBeNull();
-    expect(assignmentPayload(draft, offer, companies)).toEqual({ role: 'super_admin', subsidiaryIds: [], categories: [] });
+    expect(assignmentPayload(draft, offer, companies, 2026)).toEqual({ role: 'super_admin', subsidiaryIds: [], categories: [] });
   });
 
-  it('a person with no grant never "withdraws" anything', () => {
-    expect(assignmentWithdraws(choosePerson(emptyDraft('en'), newPerson, offer, companies), offer, companies)).toBe(false);
+  it('clearing the last category withdraws a standing grant', () => {
+    const draft = toggleAssignmentCategory(choosePerson(emptyDraft('en'), standing, offer, companies), 'Mobile Combustion', false);
+    expect(assignmentPayload(draft, offer, companies, 2026).subsidiaryIds).toEqual([]);
+    expect(assignmentBlock(draft, offer, companies)).toBeNull();
   });
 });
 
