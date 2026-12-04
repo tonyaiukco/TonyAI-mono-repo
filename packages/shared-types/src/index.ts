@@ -3605,6 +3605,7 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   bulk_upload_not_found: 404,
   /** A step that needs a draft, on an upload already sent or discarded. */
   bulk_upload_not_draft: 409,
+  bulk_preview_required: 409,
   /** A step of an upload (a draft step, the send, forming its packages,
    *  releasing its rows) under another membership of its uploader than the
    *  one it was made under (security review 11.3, F2). */

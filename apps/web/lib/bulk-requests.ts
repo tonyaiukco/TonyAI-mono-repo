@@ -5,7 +5,7 @@
  * screen until send. Candidates for `@tonyai/shared-types` when a second
  * client needs them.
  */
-import type { BULK_OUT_OF_SCOPE, BULK_SKIP_ANSWER, BulkPeriodKind } from "@/lib/types";
+import type { BULK_OUT_OF_SCOPE, BULK_SKIP_ANSWER, BulkPeriodKind, BulkReviewedAllocation } from "@/lib/types";
 
 /** The file column chosen for each field (1-based), or null for none. */
 export type BulkColumnChoice = Record<string, number | null>;
@@ -60,6 +60,8 @@ export interface BulkValuesRequest {
 export interface BulkChoicesRequest extends BulkValuesRequest {
   answers?: BulkAnswersChoice;
 }
+
+export type BulkSendRequest = BulkChoicesRequest & BulkReviewedAllocation;
 
 /** `PATCH /bulk-uploads/:id`: another sheet or header row. */
 export interface BulkUploadPick {

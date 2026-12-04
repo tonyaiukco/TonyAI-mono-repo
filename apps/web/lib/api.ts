@@ -131,7 +131,7 @@ import { endingSessionHere } from "./session-watch";
 import { SELECT_COMPANY_PATH, isSelectCompanyPath } from "./select-company-view";
 import { membershipKeyFor, useReportingContextStore } from "./store";
 import { getSupabaseBrowserClient } from "./supabase";
-import type { BulkChoicesRequest, BulkMappingUpdate, BulkUploadPick, BulkValuesRequest } from "./bulk-requests";
+import type { BulkChoicesRequest, BulkMappingUpdate, BulkSendRequest, BulkUploadPick, BulkValuesRequest } from "./bulk-requests";
 
 // Preserve the old import path; shared-types is the canonical definition.
 export type { EmissionsSummaryParams } from "@tonyai/shared-types";
@@ -1026,7 +1026,7 @@ export const api = {
     apiFetch<BulkValuesDTO>(`/bulk-uploads/${encodeURIComponent(id)}/values`, { method: "POST", body: JSON.stringify(body) }),
   previewBulkUpload: (id: string, body: BulkChoicesRequest) =>
     apiFetch<BulkPreviewDTO>(`/bulk-uploads/${encodeURIComponent(id)}/preview`, { method: "POST", body: JSON.stringify(body) }),
-  sendBulkUpload: (id: string, body: BulkChoicesRequest) =>
+  sendBulkUpload: (id: string, body: BulkSendRequest) =>
     apiFetch<BulkSendResultDTO>(`/bulk-uploads/${encodeURIComponent(id)}/send`, { method: "POST", body: JSON.stringify(body) }),
   /** Forms a sent upload's remaining packages: the send's second step, and how an interrupted send resumes. */
   formBulkUploadPackages: (uploadId: string) =>

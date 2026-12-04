@@ -347,7 +347,12 @@ export interface BulkPeriodOverlapDTO {
   foundIn: 'records' | 'file';
 }
 
-export interface BulkPreviewDTO {
+/** The preview identifier echoed on send. Optional on the wire during rollout. */
+export interface BulkReviewedAllocation {
+  previewToken?: string;
+}
+
+export interface BulkPreviewDTO extends BulkReviewedAllocation {
   uploadId: string;
   /**
    * The same file (its SHA-256) was already sent for the organisation and

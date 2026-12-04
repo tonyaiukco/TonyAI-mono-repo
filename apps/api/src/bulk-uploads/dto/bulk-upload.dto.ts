@@ -139,6 +139,11 @@ export class BulkChoicesDto extends BulkValuesRequestDto {
   @IsOptional() @ValidateNested() @Type(() => BulkAnswersDto) answers?: BulkAnswersDto;
 }
 
+/** The token returned with the preview that the uploader reviewed. */
+export class BulkSendDto extends BulkChoicesDto {
+  @IsOptional() @Matches(/^[0-9a-f]{64}$/) previewToken?: string;
+}
+
 /** A saved choice corrected on the saved mappings screen; which fields apply depends on its kind. */
 export class UpdateBulkMappingDto {
   /** An entity answer: the entity (location id for a location, else company id). */
