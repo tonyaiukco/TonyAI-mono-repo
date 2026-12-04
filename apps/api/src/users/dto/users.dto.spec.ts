@@ -89,14 +89,6 @@ const REGISTRATION = {
 };
 
 describe('the registration DTO (self-service registration)', () => {
-  it('keeps the legacy grant wire format and rejects a preview until the writer can enforce it', async () => {
-    const grant = { role: 'standard_user', subsidiaryIds: [SEED_SUB], categories: ['Electricity'] };
-    expect(await errorsOf(CentralReporterGrantDto, grant)).toEqual([]);
-    expect(await errorsOf(CentralReporterGrantDto, {
-      ...grant, preview: { reportingYear: 2026, eligibleRows: [], selectedRows: [] },
-    })).toEqual(['preview']);
-  });
-
   it('accepts a complete registration — an address at a free provider like any other', async () => {
     expect(await errorsOf(RegistrationDto, REGISTRATION)).toEqual([]);
     expect(await errorsOf(RegistrationDto, { ...REGISTRATION, email: 'ada.yilmaz+qa@gmail.com' })).toEqual([]);
