@@ -77,6 +77,7 @@
     "registration_code_invalid": "The registration code is not valid. Check the code you were given.",
     "account_disabled": "Your account has been disabled. Ask your administrator if you think this is a mistake.",
     "own_account_forbidden": "You cannot change your own role or disable your own account — ask another Masterkey.",
+    "reporter_grant_review_required": "Refresh the assignment and review the eligible companies and categories for the reporting year.",
     "last_masterkey": "The parent company must keep one masterkey. Add another masterkey first, then change or disable this account.",
     "access_role_mismatch": "Companies are granted only to a Super Admin or a Standard User, and categories only on a Standard User's grant; a Masterkey and an Auditor read their whole organisation.",
     "email_unavailable": "This email address already has an account.",

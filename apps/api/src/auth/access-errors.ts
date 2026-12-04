@@ -24,7 +24,12 @@ export class SessionRevokedError extends UnauthorizedException {
   }
 }
 
-/** An administrator acting on their own account. */
+export class ReporterGrantReviewRequiredError extends ConflictException {
+  constructor() {
+    super(errorBody('reporter_grant_review_required', 'Refresh the assignment and review the eligible companies and categories for the reporting year.'));
+  }
+}
+
 /**
  * 409 `last_masterkey` (Phase 3, Bug Report v5 item 02): the change would leave
  * the organisation with no active masterkey. Given in place of
@@ -36,6 +41,7 @@ export class LastMasterkeyError extends ConflictException {
   }
 }
 
+/** An administrator acting on their own account. */
 export class OwnAccountError extends ForbiddenException {
   constructor(what: 'role' | 'disable') {
     super(

@@ -3,7 +3,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { describe, expect, it } from 'vitest';
 import { REGISTRATION_CONSENT_VERSION } from '@tonyai/shared-types';
-import { InviteUserDto, ListUsersQueryDto, PasswordResetDto, RegistrationDto, ReplaceUserAccessDto } from './users.dto';
+import { CentralReporterGrantDto, InviteUserDto, ListUsersQueryDto, PasswordResetDto, RegistrationDto, ReplaceUserAccessDto } from './users.dto';
 
 const errorsOf = async (cls: new () => object, body: object) =>
   (await validate(plainToInstance(cls, body), { whitelist: true, forbidNonWhitelisted: true })).map((e) => e.property);
@@ -13,6 +13,14 @@ const INVITE = { email: 'a@b.test', fullName: 'A', role: 'standard_user', langua
 const SEED_SUB = '22222222-2222-2222-2222-222222220001';
 
 describe('the users DTOs refuse what would otherwise reach Prisma or a mailbox', () => {
+  it('keeps the legacy grant wire format and rejects a preview until the writer can enforce it', async () => {
+    const grant = { role: 'standard_user', subsidiaryIds: [SEED_SUB], categories: ['Electricity'] };
+    expect(await errorsOf(CentralReporterGrantDto, grant)).toEqual([]);
+    expect(await errorsOf(CentralReporterGrantDto, {
+      ...grant, preview: { reportingYear: 2026, rows: [{ subsidiaryId: SEED_SUB, categories: ['Electricity'] }] },
+    })).toEqual(['preview']);
+  });
+
   it('accepts a complete invitation, the seed’s fixed ids among its grants', async () => {
     expect(await errorsOf(InviteUserDto, { ...INVITE, access: [{ subsidiaryId: SEED_SUB, categories: ['Electricity', 'Fuel'] }] })).toEqual([]);
   });
@@ -81,6 +89,14 @@ const REGISTRATION = {
 };
 
 describe('the registration DTO (self-service registration)', () => {
+  it('keeps the legacy grant wire format and rejects a preview until the writer can enforce it', async () => {
+    const grant = { role: 'standard_user', subsidiaryIds: [SEED_SUB], categories: ['Electricity'] };
+    expect(await errorsOf(CentralReporterGrantDto, grant)).toEqual([]);
+    expect(await errorsOf(CentralReporterGrantDto, {
+      ...grant, preview: { reportingYear: 2026, rows: [{ subsidiaryId: SEED_SUB, categories: ['Electricity'] }] },
+    })).toEqual(['preview']);
+  });
+
   it('accepts a complete registration — an address at a free provider like any other', async () => {
     expect(await errorsOf(RegistrationDto, REGISTRATION)).toEqual([]);
     expect(await errorsOf(RegistrationDto, { ...REGISTRATION, email: 'ada.yilmaz+qa@gmail.com' })).toEqual([]);

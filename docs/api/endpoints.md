@@ -167,6 +167,22 @@ PUT /api/v1/users/{id}/central-reporter-grant
 
 The grant is replaced whole: each named company holds one grant row with the grant's role and one category list, beside any company role the person holds there; each grant row not named is withdrawn; no company withdraws the grant (its rows only — company roles stay). One audit row per company changed, `{ subsidiaryId, kind, role, categories }` (or `before`/`after`). Under the grant's membership (`X-TonyAI-Membership: central_reporter`) the person enters the grant's categories for its companies as a standard user, whatever role it names. A (company, category) a grant names is closed for that company's own standard users: their write answers **403 `category_entered_by_central_reporter`**, `GET /me` lists it in `closedCategories`, and narrowing the grant reopens it. Each record states `entryParty` (`central_reporter`, `company_user` or null), fixed when stored; new records name no other reporting company (`reportedBySubsidiaryId` equals the record's company), older ones keep theirs.
 
+**Year-specific assignment contract (staged rollout).** The shared request adds an optional `preview`. Clients may start sending it once the enforcing API is deployed. Until then the API rejects the additional field. The selection lists identify candidate companies and categories. For each company the writer intersects the selected categories with its declaration in the year’s open boundary, falling back to its latest confirmed boundary. Empty intersections produce no row.
+
+For example, when A declares electricity and mobile combustion and B declares only mobile combustion, the preview contains:
+
+```json
+{
+  "reportingYear": 2026,
+  "rows": [
+    { "subsidiaryId": "22222222-2222-2222-2222-222222220004", "categories": ["Electricity", "Mobile Combustion"] },
+    { "subsidiaryId": "22222222-2222-2222-2222-222222220005", "categories": ["Mobile Combustion"] }
+  ]
+}
+```
+
+The enforcing writer compares company/category pairs as sets inside the grant transaction. A changed pair or unavailable boundary returns 409 `reporter_grant_review_required` with no grant or audit writes. A caller omitting the preview can save a nonempty selection only when exactly one reporting year has an eligible boundary and every selected company declares every selected category. Otherwise the same 409 asks the administrator to review the assignment. An empty company list withdraws the grant without year context. An identical retry adds no audit rows.
+
 **Single entry, what is entered (§4.2, §5.3).** Access writes are no longer refused for opening a category to both parties (`single_entry_conflict` and `central_reporter_needs_main_entity` are retired). For one company, category and overlapping period, records still come from one party, compared on the stored `entryParty`: **409 `single_entry_period_conflict`**. A super_admin's or a masterkey's record is no party.
 
 | Caller | Invites | Sets access of | Changes roles | Disables / enables | Lists |

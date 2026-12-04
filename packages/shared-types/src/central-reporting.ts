@@ -7,7 +7,7 @@
  *
  * No runtime import from `./index`: `index.ts` re-exports this module.
  */
-import type { Category, CompanyRole, UserAccessGrantDTO } from './index';
+import type { Category, CompanyRole, ReportingYear, UserAccessGrantDTO } from './index';
 
 /**
  * What an access row is (design D3): an `assigned` company — a super_admin's
@@ -80,6 +80,12 @@ export type RecordParty = (typeof RECORD_PARTIES)[number];
  *  only (`central_reporter.grant`). No company withdraws the grant; companies
  *  with no category are refused as invalid input. */
 export interface CentralReporterGrantInput {
+  /** The eligible rows the administrator reviewed for this reporting year.
+   * The writer independently derives the rows and compares them as sets. */
+  preview?: {
+    reportingYear: ReportingYear;
+    rows: Pick<UserAccessGrantDTO, 'subsidiaryId' | 'categories'>[];
+  };
   subsidiaryIds: string[];
   categories: Category[];
   /** The role the grant names (phase3 design D8): super_admin or standard

@@ -3366,6 +3366,8 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
    *  `own_account_forbidden`, so the organisation's only masterkey reads why.
    *  No params. */
   last_masterkey: 409,
+  /** The reporting year or the eligible assignment rows need review. */
+  reporter_grant_review_required: 409,
   /** LP3-04 PR D (W4): the dataset qualifies as final, and only a
    *  masterkey issues a final report; a consultant issues partials. */
   report_final_forbidden: 403,
