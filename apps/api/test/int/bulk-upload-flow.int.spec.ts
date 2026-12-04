@@ -488,7 +488,7 @@ describe('an answer that leaves rows out is saved by a manager of the saved choi
     ]), { entities: { [name]: 'out_of_scope' } });
     expect(first.send.savedChoices.entities).toBe(1);
     const upload = await draft(entry(), await cardWorkbook([
-      row(name, '34 ABC 203', 'MOTORİN', at(2025, 6, 4, 8, 0), '12,00'),
+      row(name, '34 ABC 203', 'MOTORİN', at(2025, 6, 4, 8, 0), '12,00', 'S-NEW-LOCATION'),
     ]));
     const step = async (name: string) => ok(await http.call(entry().id, 'POST', `/bulk-uploads/${upload.id}/${name}`, { columns: COLUMNS }));
     expect(mark(await step('values'), 'entityValues', name)).toMatchObject({ mark: 'saved', target: 'out_of_scope' });
