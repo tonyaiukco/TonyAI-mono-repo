@@ -175,6 +175,7 @@
     "bulk_category_closed": "{category} kayıtları tek tek girilir; toplu yükleme sunulmaz.",
     "bulk_file_uploaded_before": "Bu dosya daha önce yüklendi ve yeni bir satır eklemiyor.",
     "bulk_upload_not_found": "Yükleme bulunamadı",
+    "bulk_preview_required": "Göndermeden önce güncel yükleme önizlemesini gözden geçirin.",
     "bulk_upload_not_draft": "Bu yükleme zaten gönderildi ya da silindi.",
     "bulk_upload_other_membership": "Bu yükleme başka bir şirket rolünüzle yapıldı. Devam etmek için o role geçin.",
     "bulk_columns_invalid": "Her alanın sütununu dosyanın sütunlarından seçin; her alana bir sütun.",

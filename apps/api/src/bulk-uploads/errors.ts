@@ -40,6 +40,8 @@ export const bulkErrors = {
       }),
     ),
   uploadedBefore: (): HttpException => new BulkFileUploadedBeforeError(),
+  previewRequired: (): HttpException =>
+    new ConflictException(errorBody('bulk_preview_required', 'Review the current upload preview before sending.')),
   notDraft: (): HttpException =>
     new ConflictException(errorBody('bulk_upload_not_draft', 'This upload was already sent or discarded.')),
   otherMembership: (): HttpException =>

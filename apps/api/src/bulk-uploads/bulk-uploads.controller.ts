@@ -26,6 +26,7 @@ import { errorBody } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   BulkChoicesDto,
+  BulkSendDto,
   BulkMappingsQueryDto,
   BulkRecentUploadsQueryDto,
   BulkReleaseDto,
@@ -134,7 +135,7 @@ export class BulkUploadsController {
   send(
     @CurrentUser() user: RequestUser,
     @Param('id', ParseUuidParamPipe) id: string,
-    @Body() body: BulkChoicesDto,
+    @Body() body: BulkSendDto,
   ): Promise<BulkSendResultDTO> {
     return this.uploads.send(user, id, body);
   }

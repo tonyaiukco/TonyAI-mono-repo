@@ -290,6 +290,7 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   bulk_file_uploaded_before: () => bulkErrors.uploadedBefore(),
   bulk_upload_not_found: () => new BulkUploadNotFoundError(),
   bulk_upload_not_draft: () => bulkErrors.notDraft(),
+  bulk_preview_required: () => bulkErrors.previewRequired(),
   bulk_upload_other_membership: () => bulkErrors.otherMembership(),
   bulk_columns_invalid: () => bulkErrors.columnsInvalid(),
   bulk_values_unanswered: () => bulkErrors.valuesUnanswered(3),

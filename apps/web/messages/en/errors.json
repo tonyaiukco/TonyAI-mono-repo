@@ -175,6 +175,7 @@
     "bulk_category_closed": "{category} is entered one record at a time; it does not offer bulk upload.",
     "bulk_file_uploaded_before": "This file was uploaded before and adds no new row.",
     "bulk_upload_not_found": "Upload not found",
+    "bulk_preview_required": "Review the current upload preview before sending.",
     "bulk_upload_not_draft": "This upload was already sent or discarded.",
     "bulk_upload_other_membership": "This upload was made under another of your company roles. Switch to that role to continue it.",
     "bulk_columns_invalid": "Choose each field's column from the file's columns, one column per field.",
