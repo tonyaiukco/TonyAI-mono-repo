@@ -139,7 +139,7 @@ async function sendFile(
   const values = ok(await http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/values`, request));
   const body = { ...request, answers: answersFor(values, picks) };
   const preview = ok(await http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/preview`, body));
-  const send = ok(await http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/send`, body));
+  const send = ok(await http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/send`, { ...body, previewToken: preview.previewToken }));
   return { id: upload.id, send, preview };
 }
 
@@ -150,7 +150,7 @@ async function trySend(user: RequestUser, bytes: Buffer, picks: Picks = {}, choi
   const values = ok(await http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/values`, request));
   const body = { ...request, answers: answersFor(values, picks) };
   const preview = ok(await http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/preview`, body));
-  return { id: upload.id, preview, body, send: () => http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/send`, body) };
+  return { id: upload.id, preview, body, send: () => http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/send`, { ...body, previewToken: preview.previewToken }) };
 }
 
 const row = (company: string | null, plate: string | null, product: string | null, when: Date | null, quantity: string | null, saleId?: string): CardRow => ({
@@ -263,7 +263,7 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
     expect(JSON.stringify(preview)).not.toMatch(PLATES);
 
     // The send: every row stored once with its state, one package per entity formed right after.
-    const sent = ok(await http.call(entry().id, 'POST', `/bulk-uploads/${upload.id}/send`, body));
+    const sent = ok(await http.call(entry().id, 'POST', `/bulk-uploads/${upload.id}/send`, { ...body, previewToken: preview.previewToken }));
     expect(sent).toMatchObject({ state: 'sent', rowsStaged: 5, rowsSkipped: 8, formation: { formed: 2, stagedRows: 0, refused: [], unfinished: true } });
     // A company user's "out of scope" applies to this upload only (group B item 14): the fuel and the usage are saved.
     expect(sent.savedChoices).toMatchObject({ columnSet: true, entities: 0, values: 1, usages: 1 });
@@ -394,7 +394,7 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
 
     const preview = ok(await http.call(entry().id, 'POST', `/bulk-uploads/${second.id}/preview`, { columns: COLUMNS }));
     expect(preview).toMatchObject({ rowsToSend: 1, totalToSend: '50.00', fileTotal: '380.00', byReason: { repeat: { rows: 3, quantity: '330.00' } } });
-    const sent = ok(await http.call(entry().id, 'POST', `/bulk-uploads/${second.id}/send`, { columns: COLUMNS }));
+    const sent = ok(await http.call(entry().id, 'POST', `/bulk-uploads/${second.id}/send`, { columns: COLUMNS, previewToken: preview.previewToken }));
     expect(sent).toMatchObject({ rowsStaged: 1, byReason: { repeat: { rows: 3 } }, formation: { formed: 1 } });
     const rows = await bulkRows(second.id);
     expect(rows.map((r) => [r.state, r.skipReason])).toEqual([
@@ -475,7 +475,11 @@ describe('an answer that leaves rows out is saved by a manager of the saved choi
   async function valuesOf(user: RequestUser, bytes: Buffer) {
     const upload = await draft(user, bytes);
     const values = ok(await http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/values`, { columns: COLUMNS }));
-    const send = async (picks: Picks) => ok(await http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/send`, { columns: COLUMNS, answers: answersFor(values, picks) }));
+    const send = async (picks: Picks) => {
+      const body = { columns: COLUMNS, answers: answersFor(values, picks) };
+      const preview = ok(await http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/preview`, body));
+      return ok(await http.call(user.id, 'POST', `/bulk-uploads/${upload.id}/send`, { ...body, previewToken: preview.previewToken }));
+    };
     return { upload, values, send };
   }
   const mark = (values: any, kind: 'entityValues' | 'fuelValues', name: string) => (values[kind] as any[]).find((v) => v.name === name);
@@ -493,13 +497,27 @@ describe('an answer that leaves rows out is saved by a manager of the saved choi
     const step = async (name: string) => ok(await http.call(entry().id, 'POST', `/bulk-uploads/${upload.id}/${name}`, { columns: COLUMNS }));
     expect(mark(await step('values'), 'entityValues', name)).toMatchObject({ mark: 'saved', target: 'out_of_scope' });
 
+    const previous = await step('preview');
+    expect(previous).toMatchObject({ rowsToSend: 0, rowsSkipped: 1 });
     const site = await owner.location.create({ data: { subsidiaryId: S, name, geographyCode: 'TR' } });
     const target = { subsidiaryId: S, locationId: site.id };
     const values = await step('values');
     expect(values.entities).toContainEqual(expect.objectContaining({ key: site.id, ...target }));
     expect(mark(values, 'entityValues', name)).toMatchObject({ mark: 'recognised', target });
-    expect((await step('preview')).packages).toEqual([expect.objectContaining(target)]);
-    expect(await step('send')).toMatchObject({ rowsStaged: 1, formation: { formed: 1 } });
+    const send = (previewToken?: string) => http.call(entry().id, 'POST', `/bulk-uploads/${upload.id}/send`, { columns: COLUMNS, previewToken });
+    const sends = () => owner.auditLog.count({ where: { entityId: upload.id, action: 'bulk_import' } });
+    const before = await sends();
+    for (const token of [previous.previewToken, undefined]) {
+      const refused = await send(token);
+      expect([refused.status, refused.json?.code]).toEqual([409, 'bulk_preview_required']);
+      expect(await bulkRows(upload.id)).toEqual([]);
+      expect(await sends()).toBe(before);
+      expect(await owner.fuelBatch.count({ where: { importBatchId: upload.id } })).toBe(0);
+      expect(await owner.importBatch.findUniqueOrThrow({ where: { id: upload.id } })).toMatchObject({ state: 'draft' });
+    }
+    const current = await step('preview');
+    expect(current.packages).toEqual([expect.objectContaining(target)]);
+    expect(ok(await send(current.previewToken))).toMatchObject({ rowsStaged: 1, formation: { formed: 1 } });
     expect(await bulkRows(upload.id)).toEqual([expect.objectContaining({ ...target, state: 'packaged' })]);
   });
 
@@ -713,7 +731,7 @@ describe('the yearly-beside-monthly note, and a central reporter’s rows outsid
     expect((values.entityValues as any[]).find((v) => v.name === ENERJI)).toMatchObject({ mark: 'outside_access', target: null });
     const preview = ok(await http.call(reporter.id, 'POST', `/bulk-uploads/${upload.id}/preview`, { columns: COLUMNS }));
     expect(preview).toMatchObject({ rowsToSend: 2, byReason: { outside_access: { rows: 1, quantity: '70.00' } } });
-    const send = ok(await http.call(reporter.id, 'POST', `/bulk-uploads/${upload.id}/send`, { columns: COLUMNS }));
+    const send = ok(await http.call(reporter.id, 'POST', `/bulk-uploads/${upload.id}/send`, { columns: COLUMNS, previewToken: preview.previewToken }));
     expect(send).toMatchObject({ rowsStaged: 2, formation: { formed: 1, refused: [] } });
     expect((await bulkRows(upload.id)).map((r) => [r.state, r.skipReason, r.subsidiaryId])).toEqual([
       ['packaged', null, S], ['skipped', 'outside_access', null], ['packaged', null, S],
@@ -758,7 +776,8 @@ describe("the upload's membership (security review 11.3, F2)", () => {
     await owner.periodLock.create({
       data: { subsidiaryId: S, reportingYear: 2025, reportingPeriod: 'monthly', periodValue: 'March', lockedBy: tenant.users.masterkey.id },
     });
-    const send = ok(await http.call(person.id, 'POST', `/bulk-uploads/${upload.id}/send`, { columns: COLUMNS }, REPORTER_KEY));
+    const reviewed = ok(await http.call(person.id, 'POST', `/bulk-uploads/${upload.id}/preview`, { columns: COLUMNS }, REPORTER_KEY));
+    const send = ok(await http.call(person.id, 'POST', `/bulk-uploads/${upload.id}/send`, { columns: COLUMNS, previewToken: reviewed.previewToken }, REPORTER_KEY));
     expect(send).toMatchObject({ rowsStaged: 2, formation: { formed: 0 } });
     for (const [path, body] of [
       [`/bulk-uploads/${upload.id}/packages`, undefined],

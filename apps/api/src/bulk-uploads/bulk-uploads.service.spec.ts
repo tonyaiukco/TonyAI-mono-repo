@@ -180,7 +180,7 @@ function fakePrisma(db: Db) {
       const sql = sqlOf(strings);
       if (sql.includes('FROM import_batches') && sql.includes('FOR UPDATE')) {
         const r = db.importBatches.find((x) => x.id === values[0] && x.organisationId === values[1]);
-        return r ? [{ state: r.state }] : [];
+        return r ? [{ state: r.state, sheetName: r.sheetName, headerRow: r.headerRow }] : [];
       }
       if (sql.includes('FROM profiles') && sql.includes('FOR SHARE')) return [];
       // A saved choice's lock before its correction or deletion (bulk-mappings.service).
@@ -320,6 +320,10 @@ let storage: { upload: ReturnType<typeof vi.fn>; download: ReturnType<typeof vi.
 let intents: Record<string, ReturnType<typeof vi.fn>>;
 let audit: { record: ReturnType<typeof vi.fn> };
 let service: BulkUploadsService;
+async function sendReviewed(user: RequestUser, id: string, body: BulkChoicesDto) {
+  const { previewToken } = await service.preview(user, id, body);
+  return service.send(user, id, { ...body, previewToken });
+}
 let mappings: BulkMappingsService;
 let formation: { formPackages: ReturnType<typeof vi.fn> };
 let order: string[];
@@ -645,7 +649,7 @@ describe('preview and send (9.4)', () => {
   it('sends in one transaction: staged rows with keyed digests, the upload sent, the choices saved, one audit row without a plate', async () => {
     // No header row is named: the header is found by the category's known names.
     const draft = await service.create(masterkey, csv([JAN, 'Delta;01006128;V-Power;9;17.01.2025']), { category: MC });
-    const sent = await service.send(
+    const sent = await sendReviewed(
       masterkey,
       draft.id,
       choices({
@@ -673,7 +677,7 @@ describe('preview and send (9.4)', () => {
   it('answers a send whose package formation stopped as sent, with no formation: the rows stay staged for the resume route', async () => {
     formation.formPackages.mockRejectedValueOnce(new Error('connection dropped'));
     const draft = await service.create(masterkey, csv([JAN]), { category: MC });
-    const sent = await service.send(masterkey, draft.id, choices());
+    const sent = await sendReviewed(masterkey, draft.id, choices());
     expect(sent).toMatchObject({ state: 'sent', formation: null });
     expect(db.importBatches[0]!.state).toBe('sent');
     expect(db.bulkRows.length).toBeGreaterThan(0);
@@ -691,7 +695,7 @@ describe('preview and send (9.4)', () => {
     const preview = await service.preview(masterkey, draft.id, choices({ columns: { entity: 1, plate: 2, fuel: 3, quantity: 4 }, fileValues: { period: { kind: 'annual', year: 2025 } } } as Partial<BulkChoicesDto>));
     expect(preview.rowsToSend).toBe(1);
     expect(preview.periodOverlaps).toEqual([{ subsidiaryId: A, fuel: 'diesel', usage: 'on_road', year: 2025, uploaded: 'annual', foundIn: 'records' }]);
-    const sent = await service.send(masterkey, draft.id, choices({ columns: { entity: 1, plate: 2, fuel: 3, quantity: 4 }, fileValues: { period: { kind: 'annual', year: 2025 } } } as Partial<BulkChoicesDto>));
+    const sent = await sendReviewed(masterkey, draft.id, choices({ columns: { entity: 1, plate: 2, fuel: 3, quantity: 4 }, fileValues: { period: { kind: 'annual', year: 2025 } } } as Partial<BulkChoicesDto>));
     expect(sent.rowsStaged).toBe(1);
   });
 
@@ -705,27 +709,45 @@ describe('preview and send (9.4)', () => {
     expect(preview.periodOverlaps).toEqual([]);
   });
 
+  it('refuses exchanged row destinations even when both package totals stay equal', async () => {
+    const draft = await service.create(masterkey, csv([
+      'North;34 ABC 101;Motorin;10;14.01.2025', 'South;34 ABC 102;Motorin;10;14.01.2025',
+    ]), { category: MC });
+    const assign = (north: string, south: string) => choices({ answers: { entities: [
+      { key: foldCompanyName('North'), answer: 'entity', entityKey: north },
+      { key: foldCompanyName('South'), answer: 'entity', entityKey: south },
+    ] } } as Partial<BulkChoicesDto>);
+    const first = await service.preview(masterkey, draft.id, assign(A, B));
+    const swapped = await service.preview(masterkey, draft.id, assign(B, A));
+    expect(first.packages).toHaveLength(2);
+    expect(swapped.packages).toEqual(expect.arrayContaining(first.packages));
+    expect(await codeOf(service.send(masterkey, draft.id, { ...assign(B, A), previewToken: first.previewToken })))
+      .toEqual({ status: 409, code: 'bulk_preview_required' });
+    expect(db.bulkRows).toHaveLength(0);
+  });
+
   it('refuses a send while a value is unanswered', async () => {
     const draft = await service.create(masterkey, csv(['Delta;34 ABC 105;Motorin;7;18.01.2025']), { category: MC });
-    expect(await codeOf(service.send(masterkey, draft.id, choices()))).toEqual({ status: 400, code: 'bulk_values_unanswered' });
+    expect(await codeOf(sendReviewed(masterkey, draft.id, choices()))).toEqual({ status: 400, code: 'bulk_values_unanswered' });
     expect(db.importBatches[0]!.state).toBe('draft');
     expect(db.bulkRows).toHaveLength(0);
   });
 
   it('adds only the new rows of an overlapping file, listing the others as repeats', async () => {
     const first = await service.create(masterkey, csv([JAN, FEB_A]), { category: MC });
-    await service.send(masterkey, first.id, choices());
+    await sendReviewed(masterkey, first.id, choices());
     const second = await service.create(masterkey, csv([FEB_A, MAR]), { category: MC });
     const preview = await service.preview(masterkey, second.id, choices());
     expect(preview).toMatchObject({ rowsToSend: 1, byReason: { repeat: { rows: 1 } } });
-    const sent = await service.send(masterkey, second.id, choices());
+    const sent = await sendReviewed(masterkey, second.id, choices());
     expect(sent).toMatchObject({ rowsStaged: 1, rowsSkipped: 1, byReason: { repeat: { rows: 1, quantity: '60' } } });
     expect(db.bulkRows.filter((r) => r.state === 'staged')).toHaveLength(3);
   });
 
-  it('stores a row another upload stored first, between the check and the insert, as a repeat', async () => {
+  it('requires a new preview when another upload inserts a row between the check and the insert', async () => {
     const draft = await service.create(masterkey, csv([JAN, FEB_A]), { category: MC });
     // The stored-key check sees nothing; the insert then meets the live-row index.
+    const { previewToken } = await service.preview(masterkey, draft.id, choices());
     const real = prisma.$queryRaw.getMockImplementation()!;
     prisma.$queryRaw.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       if (sqlOf(strings).includes('SELECT dedupe_digest FROM bulk_rows')) {
@@ -735,12 +757,8 @@ describe('preview and send (9.4)', () => {
       }
       return real(strings, ...values);
     });
-    const sent = await service.send(masterkey, draft.id, choices());
-    expect(sent).toMatchObject({ rowsStaged: 1, byReason: { repeat: { rows: 1 } } });
-    expect(db.bulkRows.filter((r) => r.importBatchId === draft.id).map((r) => [r.rowNumber, r.state, r.skipReason]).sort()).toEqual([
-      [2, 'skipped', 'repeat'],
-      [3, 'staged', null],
-    ]);
+    expect(await codeOf(service.send(masterkey, draft.id, { ...choices(), previewToken })))
+      .toEqual({ status: 409, code: 'bulk_preview_required' });
   });
 
   it('forms no group for a company whose grant was withdrawn after the preview', async () => {
@@ -749,7 +767,10 @@ describe('preview and send (9.4)', () => {
     expect(preview.packages.map((p) => p.subsidiaryId).sort()).toEqual([A, B].sort());
     // The masterkey withdraws B from the grant before the send.
     db.profiles.find((p) => p.id === REPORTER)!.subsidiaryAccess = [{ subsidiaryId: A, kind: 'central_reporter', role: 'standard_user', categories: [MC] }];
-    const sent = await service.send(reporter, draft.id, choices());
+    expect(await codeOf(service.send(reporter, draft.id, { ...choices(), previewToken: preview.previewToken })))
+      .toEqual({ status: 409, code: 'bulk_preview_required' });
+    const current: RequestUser = { ...reporter, accessibleSubsidiaryIds: [A], categoryGrants: { [A]: [MC] } };
+    const sent = await sendReviewed(current, draft.id, choices());
     expect(sent.groups.map((g) => g.subsidiaryId)).toEqual([A]);
     expect(sent.byReason).toMatchObject({ outside_access: { rows: 1 } });
     expect(db.bulkRows.find((r) => r.rowNumber === 3)).toMatchObject({ state: 'skipped', skipReason: 'outside_access', subsidiaryId: null });
@@ -762,7 +783,7 @@ describe('the same file again (owner decision 2026-12-01, option C)', () => {
     const first = await service.create(masterkey, csv([JAN]), { category: MC });
     const fresh = await service.preview(masterkey, first.id, choices());
     expect(fresh.uploadedBefore).toBe(false);
-    await service.send(masterkey, first.id, choices());
+    await sendReviewed(masterkey, first.id, choices());
 
     const again = await service.create(reporter, csv([JAN]), { category: MC });
     expect(again).toMatchObject({ state: 'draft', existingDraft: false });
@@ -772,7 +793,7 @@ describe('the same file again (owner decision 2026-12-01, option C)', () => {
 
     const rows = db.bulkRows.length;
     audit.record.mockClear();
-    expect(await codeOf(service.send(reporter, again.id, choices()))).toEqual({ status: 409, code: 'bulk_file_uploaded_before' });
+    expect(await codeOf(sendReviewed(reporter, again.id, choices()))).toEqual({ status: 409, code: 'bulk_file_uploaded_before' });
     expect(db.bulkRows).toHaveLength(rows);
     expect(db.importBatches.find((u) => u.id === again.id)!.state).toBe('draft');
     expect(audit.record.mock.calls.some(([, e]) => e.action === 'bulk_import')).toBe(false);
@@ -787,14 +808,14 @@ describe('the same file again (owner decision 2026-12-01, option C)', () => {
 
   it('sends only the rows of the earlier upload that no longer count as stored, after its package was withdrawn', async () => {
     const first = await service.create(masterkey, csv([JAN, FEB_A, FEB_B]), { category: MC });
-    await service.send(masterkey, first.id, choices());
+    await sendReviewed(masterkey, first.id, choices());
     // Alpha's package withdrawn: its rows no longer count (the live-row index frees them).
     for (const r of db.bulkRows.filter((x) => x.subsidiaryId === A)) r.state = 'withdrawn';
 
     const again = await service.create(masterkey, csv([JAN, FEB_A, FEB_B]), { category: MC });
     const preview = await service.preview(masterkey, again.id, choices());
     expect(preview).toMatchObject({ uploadedBefore: true, rowsToSend: 2, byReason: { repeat: { rows: 1, quantity: '33.25' } } });
-    const sent = await service.send(masterkey, again.id, choices());
+    const sent = await sendReviewed(masterkey, again.id, choices());
     expect(sent).toMatchObject({ state: 'sent', rowsStaged: 2, rowsSkipped: 1 });
     expect(db.bulkRows.filter((r) => r.importBatchId === again.id && r.state === 'staged').map((r) => r.subsidiaryId)).toEqual([A, A]);
     // Both copies are sent now: a second sent copy of a file is allowed.
@@ -804,14 +825,15 @@ describe('the same file again (owner decision 2026-12-01, option C)', () => {
   it('refuses a second draft of a file sent meanwhile at its send: it adds no new row', async () => {
     const mine = await service.create(masterkey, csv([JAN]), { category: MC });
     const theirs = await service.create(reporter, csv([JAN]), { category: MC });
-    await service.send(reporter, theirs.id, choices());
-    expect(await codeOf(service.send(masterkey, mine.id, choices()))).toEqual({ status: 409, code: 'bulk_file_uploaded_before' });
+    await sendReviewed(reporter, theirs.id, choices());
+    expect(await codeOf(sendReviewed(masterkey, mine.id, choices()))).toEqual({ status: 409, code: 'bulk_file_uploaded_before' });
   });
 
   it('serialises the sends of one file on an advisory lock keyed by organisation, category and file, taken before the sent-copy check', async () => {
     const file = csv([JAN]);
     const draft = await service.create(masterkey, file, { category: MC });
     const sha256 = createHash('sha256').update(file.buffer).digest('hex');
+    const { previewToken } = await service.preview(masterkey, draft.id, choices());
     const calls: string[] = [];
     prisma.$executeRaw.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = sqlOf(strings);
@@ -828,7 +850,7 @@ describe('the same file again (owner decision 2026-12-01, option C)', () => {
       if (args.where?.state === 'sent') calls.push('sent-check');
       return findFirst(args);
     });
-    await service.send(masterkey, draft.id, choices());
+    await service.send(masterkey, draft.id, { ...choices(), previewToken });
     expect(calls).toEqual(['lock', 'sent-check']);
   });
 });
@@ -842,23 +864,23 @@ describe('repeats with no record number and no time (owner decision 2026-12-01, 
     const draft = await service.create(masterkey, csv(['5000', '5000', '3000'].map(depotLine)), { category: MC });
     const preview = await service.preview(masterkey, draft.id, depot());
     expect(preview).toMatchObject({ rowsToSend: 3, totalToSend: '13000', rowsSkipped: 0 });
-    const sent = await service.send(masterkey, draft.id, depot());
+    const sent = await sendReviewed(masterkey, draft.id, depot());
     expect(sent).toMatchObject({ rowsStaged: 3, rowsSkipped: 0 });
     expect(new Set(db.bulkRows.map((r) => r.dedupeDigest)).size).toBe(3);
   });
 
   it('finds the same depot rows sent again (other bytes) all stored, and adds only the third of three equal rows later', async () => {
     const first = await service.create(masterkey, csv(['5000', '5000', '3000'].map(depotLine)), { category: MC });
-    await service.send(masterkey, first.id, depot());
+    await sendReviewed(masterkey, first.id, depot());
 
     // The same rows with an extra blank column: another file, the same rows.
     const again = await service.create(masterkey, csv(['5000', '5000', '3000'].map((q) => `${depotLine(q)};`), `${HEADER};Not`), { category: MC });
     const preview = await service.preview(masterkey, again.id, depot());
     expect(preview).toMatchObject({ uploadedBefore: false, rowsToSend: 0, byReason: { repeat: { rows: 3, quantity: '13000' } } });
-    await service.send(masterkey, again.id, depot());
+    await sendReviewed(masterkey, again.id, depot());
 
     const later = await service.create(masterkey, csv(['5000', '5000', '5000'].map(depotLine)), { category: MC });
-    const sent = await service.send(masterkey, later.id, depot());
+    const sent = await sendReviewed(masterkey, later.id, depot());
     expect(sent).toMatchObject({ rowsStaged: 1, rowsSkipped: 2, byReason: { repeat: { rows: 2, quantity: '10000' } } });
     expect(db.bulkRows.filter((r) => r.state === 'staged').map((r) => Number(r.quantity)).reduce((a, b) => a + b, 0)).toBe(18000);
   });
@@ -866,14 +888,14 @@ describe('repeats with no record number and no time (owner decision 2026-12-01, 
   it('sends two equal 50 L fills of one plate on a date-only day', async () => {
     const fill = 'Alpha;34 ABC 101;Motorin;50;14.01.2025';
     const draft = await service.create(masterkey, csv([fill, fill]), { category: MC });
-    const sent = await service.send(masterkey, draft.id, choices());
+    const sent = await sendReviewed(masterkey, draft.id, choices());
     expect(sent).toMatchObject({ rowsStaged: 2, rowsSkipped: 0 });
   });
 
   it('still takes the second of two equal rows at the same minute as a repeat', async () => {
     const fill = 'Alpha;34 ABC 101;Motorin;50;14.01.2025 08:41';
     const draft = await service.create(masterkey, csv([fill, fill]), { category: MC });
-    const sent = await service.send(masterkey, draft.id, choices());
+    const sent = await sendReviewed(masterkey, draft.id, choices());
     expect(sent).toMatchObject({ rowsStaged: 1, rowsSkipped: 1, byReason: { repeat: { rows: 1, quantity: '50' } } });
   });
 });
@@ -883,7 +905,7 @@ describe('repeats with no record number and no time (owner decision 2026-12-01, 
 describe('saved choices (9.5)', () => {
   async function sendDelta(user: RequestUser, entityKey: string) {
     const draft = await service.create(user, csv(['Delta Filo;34 ABC 105;Motorin;7;18.01.2025']), { category: MC });
-    return service.send(user, draft.id, choices({ answers: { entities: [{ key: foldCompanyName('Delta Filo'), answer: 'entity', entityKey }] } } as never));
+    return sendReviewed(user, draft.id, choices({ answers: { entities: [{ key: foldCompanyName('Delta Filo'), answer: 'entity', entityKey }] } } as never));
   }
 
   it('refuses a standard user and an auditor, and answers a masterkey and a central reporter', async () => {
@@ -907,7 +929,7 @@ describe('saved choices (9.5)', () => {
     const values = await service.values(masterkey, next.id, { columns: COLUMNS } as never);
     expect(values.entityValues[0]).toMatchObject({ mark: 'saved', target: { subsidiaryId: B, locationId: null } });
     // An answer given on this upload for the saved name changes nothing.
-    await service.send(masterkey, next.id, choices({ answers: { entities: [{ key: foldCompanyName('Delta Filo'), answer: 'entity', entityKey: C }] } } as never));
+    await sendReviewed(masterkey, next.id, choices({ answers: { entities: [{ key: foldCompanyName('Delta Filo'), answer: 'entity', entityKey: C }] } } as never));
     expect(db.bulkRows.find((r) => r.importBatchId === next.id)).toMatchObject({ subsidiaryId: B });
     expect(db.bulkMappings.find((m) => m.id === saved.id)).toMatchObject({ subsidiaryId: B });
 
@@ -957,7 +979,7 @@ describe('an answer that leaves rows out is saved by a manager of the saved choi
     const draft = await service.create(user, csv(FILE), { category: MC });
     const values = await service.values(user, draft.id, choices());
     const fuel = (name: string) => values.fuelValues.find((v) => v.name === name)!.key;
-    const sent = await service.send(
+    const sent = await sendReviewed(
       user,
       draft.id,
       choices({
@@ -1047,7 +1069,7 @@ describe('an answer that leaves rows out is saved by a manager of the saved choi
     );
     const values = await service.values(reporterInC, draft.id, choices());
     const fuel = (name: string) => values.fuelValues.find((v) => v.name === name)!.key;
-    const sent = await service.send(
+    const sent = await sendReviewed(
       reporterInC,
       draft.id,
       choices({
@@ -1070,12 +1092,12 @@ describe('the count of saved choices is what was stored (group B, design D1)', (
       fuels: [{ key: 'vpower', answer: 'diesel' }],
       usages: [{ key: '01006128', usage: 'off_road' }],
     };
-    expect((await service.send(masterkey, first.id, choices({ answers } as never))).savedChoices).toEqual({ columnSet: true, entities: 1, values: 1, usages: 1 });
+    expect((await sendReviewed(masterkey, first.id, choices({ answers } as never))).savedChoices).toEqual({ columnSet: true, entities: 1, values: 1, usages: 1 });
 
     // The same headers again: the column set is applied from the saved one and not stored a second time.
     audit.record.mockClear();
     const second = await service.create(masterkey, csv([MAR]), { category: MC });
-    const sent = await service.send(masterkey, second.id, choices());
+    const sent = await sendReviewed(masterkey, second.id, choices());
     expect(sent.savedChoices).toEqual({ columnSet: false, entities: 0, values: 0, usages: 0 });
     const sendAudit = audit.record.mock.calls.find(([, e]) => e.action === 'bulk_import')!;
     expect(sendAudit[1].diff.bulk.savedChoices).toBe(0);
@@ -1090,7 +1112,7 @@ describe('the count of saved choices is what was stored (group B, design D1)', (
       rows.forEach((d, i) => db.bulkMappings.push({ id: `race-${i}`, ...d }));
       return rows.map((d) => ({ kind: d.kind }));
     });
-    const sent = await service.send(
+    const sent = await sendReviewed(
       masterkey,
       draft.id,
       choices({ answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'entity', entityKey: B }], fuels: [{ key: 'vpower', answer: 'diesel' }], usages: [{ key: '01006128', usage: 'off_road' }] } } as never),

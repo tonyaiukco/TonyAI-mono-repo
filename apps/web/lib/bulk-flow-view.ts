@@ -53,6 +53,7 @@ import type { ViewCopy } from "@/lib/i18n/view-translator";
 import type {
   BulkAnswersChoice,
   BulkChoicesRequest,
+  BulkSendRequest,
   BulkColumnChoice,
   BulkEntityAnswer,
   BulkFileValuesChoice,
@@ -178,6 +179,7 @@ export type BulkFlowAction =
   | { type: "answerEntity"; key: string; answer: Omit<BulkEntityAnswer, "key"> | null }
   | { type: "answerFuel"; key: string; answer: string | null }
   | { type: "answerUsage"; key: string; usage: string | null }
+  | { type: "previewExpired" }
   | { type: "previewLoaded"; preview: BulkPreviewDTO }
   | { type: "goTo"; step: BulkStep }
   | { type: "reset" };
@@ -234,6 +236,8 @@ export function bulkFlowReducer(state: BulkFlowState, action: BulkFlowAction): B
       return { ...state, answers: { ...state.answers, fuels: withAnswer(state.answers.fuels, action.key, action.answer) }, preview: null };
     case "answerUsage":
       return { ...state, answers: { ...state.answers, usages: withAnswer(state.answers.usages, action.key, action.usage) }, preview: null };
+    case "previewExpired":
+      return { ...state, step: "columns", values: null, preview: null };
     case "previewLoaded":
       return { ...state, preview: action.preview };
     case "goTo":
@@ -590,7 +594,7 @@ export interface BulkSendOutcome {
 }
 
 export interface BulkSendDeps<F extends { name: string }> {
-  send(uploadId: string, body: BulkChoicesRequest): Promise<BulkSendResultDTO>;
+  send(uploadId: string, body: BulkSendRequest): Promise<BulkSendResultDTO>;
   formPackages(uploadId: string): Promise<BulkPackagesResultDTO>;
   uploadToPackage(batchId: string, file: F): Promise<unknown>;
   uploadToPackages(batchIds: string[], file: F): Promise<FuelPackagesEvidenceUploadDTO>;
@@ -822,7 +826,7 @@ function unfinishedAfter(formation: BulkPackagesResultDTO, packages: readonly Pa
 export async function sendBulkUpload<F extends { name: string }>(
   deps: BulkSendDeps<F>,
   uploadId: string,
-  body: BulkChoicesRequest,
+  body: BulkSendRequest,
   held: HeldPackageEvidence<F>,
 ): Promise<BulkSendOutcome> {
   const sent = await deps.send(uploadId, body);

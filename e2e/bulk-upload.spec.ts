@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import ExcelJS from 'exceljs';
+import trErrors from '../apps/web/messages/tr/errors.json';
 import enBulk from '../apps/web/messages/en/bulkFlow.json';
 import trBulk from '../apps/web/messages/tr/bulkFlow.json';
 import enCategories from '../apps/web/messages/en/categories.json';
@@ -313,6 +314,19 @@ test('the next file with the same headers: saved columns, nothing asked; a packa
     await expect(needs).toHaveCount(2);
     await expect(needs.first()).toHaveText(trBulk.preview.needsEvidence);
     expect(trBulk.preview.needsEvidence).toBe('Bu paket için kanıt ekleyin.');
+
+    // A stale preview is refused by the server. The operator reviews the refreshed values and confirms again.
+    await page.route('**/bulk-uploads/*/send', async route => {
+      const body = route.request().postDataJSON();
+      expect(body.previewToken).toMatch(/^[0-9a-f]{64}$/);
+      await route.continue({ postData: JSON.stringify({ ...body, previewToken: '0'.repeat(64) }) });
+    }, { times: 1 });
+    await page.getByTestId('bulk-send').click();
+    await expect(page.getByText(trErrors.codes.bulk_preview_required, { exact: true })).toBeVisible();
+    await expect(page.getByTestId('bulk-step-values')).toBeVisible();
+    await expect(page.getByTestId('bulk-send')).toHaveCount(0);
+    await page.getByTestId('bulk-next').click();
+    await expect(page.getByTestId('bulk-rows-send')).toHaveText('2');
 
     // Sent with no evidence: the packages are formed and wait; none is submitted.
     await page.getByTestId('bulk-send').click();

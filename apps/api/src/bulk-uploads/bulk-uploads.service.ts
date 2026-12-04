@@ -66,7 +66,7 @@ import {
 } from './plan';
 import { managesSavedChoices } from './bulk-mappings.service';
 import { choicesToSave, headerSequenceHash, loadSavedChoices } from './saved-choices';
-import type { BulkChoicesDto, BulkValuesRequestDto, CreateBulkUploadFieldsDto, UpdateBulkUploadDto } from './dto/bulk-upload.dto';
+import type { BulkChoicesDto, BulkSendDto, BulkValuesRequestDto, CreateBulkUploadFieldsDto, UpdateBulkUploadDto } from './dto/bulk-upload.dto';
 
 /** The file names an audit row and the upload keep, in code points (the template import's bound). */
 const FILE_NAME_MAX = 255;
@@ -78,6 +78,16 @@ const CHUNK = 1_000;
  * The send's transaction: the rows of a file of the documented scale (44,902)
  * applied in one go, as the fuel upload's apply (`APPLY_TX`).
  */
+/** Compare individual source rows, including equal-quantity rows exchanged between packages. */
+function allocationToken(uploadId: string, read: BulkFileRead, plan: Plan): string {
+  const hash = createHash('sha256').update(JSON.stringify([uploadId, read.sheet.index, read.headerRow]));
+  for (const r of plan.rows) {
+    hash.update(JSON.stringify([r.row, r.outcome, r.reason, r.field, r.quantity,
+      r.subsidiaryId, r.locationId, r.period, r.fields]));
+  }
+  return hash.digest('hex');
+}
+
 const SEND_TX = { timeout: 120_000, maxWait: 10_000 } as const;
 
 const MIME: Readonly<Record<BulkFileType, string>> = {
@@ -405,6 +415,7 @@ export class BulkUploadsService {
     const definition = this.definitionOf(upload.category!);
     return {
       uploadId: upload.id,
+      previewToken: allocationToken(upload.id, read, plan),
       uploadedBefore: (await this.sentBefore(this.prisma, upload)) !== null,
       periodOverlaps: await this.periodOverlapsOf(definition.category, plan.rows),
       unit: definition.unit,
@@ -480,7 +491,7 @@ export class BulkUploadsService {
    * owner decision 2026-12-01, option C). Sends of one file serialise on an
    * advisory lock, so the second of two concurrent sends sees the first's rows.
    */
-  async send(user: RequestUser, id: string, body: BulkChoicesDto): Promise<BulkSendResultDTO> {
+  async send(user: RequestUser, id: string, body: BulkSendDto): Promise<BulkSendResultDTO> {
     const upload = await this.draftOf(user, id);
     const definition = this.definitionOf(upload.category!);
     const { read, columns } = await this.readWithColumns(upload, body.columns);
@@ -488,9 +499,10 @@ export class BulkUploadsService {
     const fileValues = this.fileValuesOf(body);
 
     const result = await this.prisma.$transaction(async (tx) => {
-      const [locked] = await tx.$queryRaw<{ state: string }[]>`
-        SELECT state FROM import_batches WHERE id = ${upload.id}::uuid AND organisation_id = ${upload.organisationId}::uuid FOR UPDATE`;
+      const [locked] = await tx.$queryRaw<Pick<ImportBatch, 'state' | 'sheetName' | 'headerRow'>[]>`
+        SELECT state, sheet_name AS "sheetName", header_row AS "headerRow" FROM import_batches WHERE id = ${upload.id}::uuid AND organisation_id = ${upload.organisationId}::uuid FOR UPDATE`;
       if (locked?.state !== 'draft') throw bulkErrors.notDraft();
+      if (locked.sheetName !== upload.sheetName || locked.headerRow !== upload.headerRow) throw bulkErrors.previewRequired();
       // One send of a file at a time per organisation and category: a send of
       // the same file waits here until the other commits, then plans against
       // the rows it stored (read committed: each statement sees them).
@@ -506,7 +518,7 @@ export class BulkUploadsService {
       const plan = planRows({ ...context, rows: read.rows, date1904: read.date1904, columns, fileValues, answers });
       const before = summarise(plan, answers);
       const asked = before.unanswered.entities + before.unanswered.fuels + before.unanswered.usages;
-      if (before.rowsUnanswered > 0) throw bulkErrors.valuesUnanswered(Math.max(asked, 1));
+      if (before.rowsUnanswered > 0 && !body.previewToken) throw bulkErrors.valuesUnanswered(Math.max(asked, 1));
 
       const key = await dedupeKeyInTransaction(tx, this.audit, reader);
       await this.markRepeats(tx, upload, plan, key);
@@ -514,9 +526,11 @@ export class BulkUploadsService {
       // transaction rolls back (nothing stored, the draft stays a draft).
       if (sentBefore && plan.rows.every((row) => row.outcome !== 'send')) throw bulkErrors.uploadedBefore();
 
+      if (body.previewToken !== allocationToken(upload.id, read, plan)) throw bulkErrors.previewRequired();
+      if (before.rowsUnanswered > 0) throw bulkErrors.valuesUnanswered(Math.max(asked, 1));
+
       await tx.importBatch.update({ where: { id: upload.id }, data: { state: 'sent', headerRow: read.headerRow, sheetName: read.sheet.name, totalRows: read.rows.length } });
-      const lostToConcurrent = await this.insertRows(tx, reader, upload, plan, key);
-      markStoredRepeats(plan.rows, (row) => lostToConcurrent.has(row.row));
+      await this.insertRows(tx, reader, upload, plan, key);
       const summary = summarise(plan, answers);
 
       const toSave = choicesToSave(plan, {
@@ -750,11 +764,10 @@ export class BulkUploadsService {
 
   /**
    * Every row read, in chunks: a row to send `staged` with its digest (one
-   * another writer stored first is skipped by the live-row index and
-   * returned), the others `skipped` with their reason. A row skipped as out
+   * another writer stored first invalidates the allocation), the others `skipped` with their reason. A row skipped as out
    * of scope or outside the uploader's access names no entity.
    */
-  private async insertRows(tx: Prisma.TransactionClient, user: RequestUser, upload: ImportBatch, plan: Plan, key: Buffer): Promise<Set<number>> {
+  private async insertRows(tx: Prisma.TransactionClient, user: RequestUser, upload: ImportBatch, plan: Plan, key: Buffer): Promise<void> {
     const records = plan.rows.map((row) => {
       const send = row.outcome === 'send';
       const named = row.reason !== 'out_of_scope' && row.reason !== 'outside_access';
@@ -772,7 +785,6 @@ export class BulkUploadsService {
         digest: send ? bulkDigest(key, upload.category!, row.repeatKey!) : null,
       };
     });
-    const inserted = new Set<number>();
     for (let i = 0; i < records.length; i += CHUNK) {
       const chunk = records.slice(i, i + CHUNK);
       const back = await tx.$queryRaw<{ row_number: number }[]>`
@@ -785,23 +797,10 @@ export class BulkUploadsService {
           state text, skip_reason text, period_kind text, year int, month int, quantity text, fields jsonb, digest text)
         ON CONFLICT (organisation_id, category, dedupe_digest) WHERE state IN ('staged', 'packaged') DO NOTHING
         RETURNING row_number`;
-      for (const r of back) inserted.add(r.row_number);
+      // A concurrent uploader committed a repeat after the preview comparison.
+      // Refusing here rolls back every chunk as well as the draft state.
+      if (back.length !== chunk.length) throw bulkErrors.previewRequired();
     }
-    // A row to send another upload stored first (between the check and the
-    // insert): stored as a repeat, no digest.
-    const lost = records.filter((r) => !inserted.has(r.row_number));
-    for (let i = 0; i < lost.length; i += CHUNK) {
-      const chunk = lost.slice(i, i + CHUNK).map((r) => ({ ...r, state: 'skipped', skip_reason: 'repeat', digest: null }));
-      await tx.$executeRaw`
-        INSERT INTO bulk_rows (id, organisation_id, import_batch_id, category, uploaded_by, row_number, subsidiary_id, location_id,
-          state, skip_reason, period_kind, year, month, quantity, fields, dedupe_digest, created_at, updated_at)
-        SELECT gen_random_uuid(), ${upload.organisationId}::uuid, ${upload.id}::uuid, ${upload.category}, ${user.id}::uuid,
-          r.row_number, r.subsidiary_id, r.location_id, r.state, r.skip_reason, r.period_kind, r.year, r.month,
-          r.quantity::numeric, r.fields, NULL, now(), now()
-        FROM jsonb_to_recordset(${JSON.stringify(chunk)}::jsonb) AS r(row_number int, subsidiary_id uuid, location_id uuid,
-          state text, skip_reason text, period_kind text, year int, month int, quantity text, fields jsonb)`;
-    }
-    return new Set(lost.map((r) => r.row_number));
   }
 
   private toDTO(user: RequestUser, upload: ImportBatch, read: BulkFileRead | null, existingDraft: boolean): BulkUploadDTO {
