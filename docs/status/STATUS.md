@@ -4,7 +4,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Release
 
-- Hosted QA serves `main` at #405 as revision `ci141-1`: #407's deploy stopped at the migrate step with nothing to apply and skipped its rollout. There is no production environment yet (LP2-04's production part).
+- Hosted QA serves `main` at #407 as revision `ci142-2`. There is no production environment yet (LP2-04's production part).
 - Factor library on QA: the TR erratum (IPCC ordinal 4) and the fire-suppression erratum (IPCC ordinal 5) are live and sealed beside ETKB ordinal 1 and IPCC ordinal 2 (MGO); IPCC ordinals 1 and 3 are withdrawn. Loaded on `ci110-1` (#374).
 - Twelve records in review (ten submitted, two under review) are `calculation_stale` after the errata: each is refused at approval, and its approver returns it so the author saves it again.
 
@@ -23,8 +23,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Owed
 
-- **QA:** the T1–T9 round with the real 2025 fuel files (held outside the repository) on a revision carrying #407; its result is recorded when it comes.
-- **Owner:** rerun #407's QA deploy (run 47390272529), read-only diagnosis first.
+- **QA:** the T1–T9 round with the real 2025 fuel files (held outside the repository) on `ci142-2`; its result is recorded when it comes.
 - **Owner:** phase3 follow-up 27 (a disabled central reporter's records), after talking with the team: who receives a draft, which records move, whether a grant withdrawal counts ([open question](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)).
 - **Owner:** when LP5-02 (the external penetration test and the lawyer) is planned ([D-20261130-04](../decisions/log/2026-11.md#d-20261130-04)).
 - **Owner:** LP2-04's production part, which G5 requires: the production domain name, a separate Supabase Cloud project, verified-domain email, zero demo rows.

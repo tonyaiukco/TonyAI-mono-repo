@@ -4,7 +4,8 @@ One line per release that reached a hosted environment, newest first: the date o
 
 | Date | Env | Revision | Pull request | Retest / read-back |
 |---|---|---|---|---|
-| 2026-12-04 | QA | `ci141-1` | #405 | QA deploy run 47366359604 green, serving `1b052bba`: no migration; Phase 3 Fixes v3 items 11–14. #407's run 47390272529 stopped at the migrate step (no migration in its merge) and skipped the rollout, so this revision still serves |
+| 2026-12-04 | QA | `ci142-2` | #407 | QA deploy run 47390272529 green on attempt 2, serving `06017e2e`: no migration; attempt 1 stopped at the migrate step with nothing to apply and skipped the rollout. #408 changed no image and was skipped |
+| 2026-12-04 | QA | `ci141-1` | #405 | QA deploy run 47366359604 green, serving `1b052bba`: no migration; Phase 3 Fixes v3 items 11–14 |
 | 2026-12-04 | QA | `ci140-1` | #406 | QA deploy run 47363339669 green, serving `74ed1035`: no migration; the bulk preview allocation contract |
 | 2026-12-04 | QA | `ci139-1` | #404 | QA deploy run 47353911521 green, serving `01cc3d0e`: no migration; Phase 3 Fixes v3 items 01–05 |
 | 2026-12-04 | QA | `ci138-1` | #403 | QA deploy run 47331436617 green, serving `2025415c`: no migration; saved mapping management by company and category |
