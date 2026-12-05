@@ -14,6 +14,7 @@
  *     --admin-email=<email> --admin-name=<name> --language=en|tr [--apply]
  *   pnpm onboarding offboard  --operator=<email> --organisation-id=<uuid> [--apply]
  *   pnpm onboarding reconcile --operator=<email> [--organisation-id=<uuid>] [--apply]
+ *   pnpm onboarding reenable  --operator=<email> --profile-id=<uuid> [--apply]
  *
  *   --apply          write; without it every command is a dry run that prints its plan
  *   --allow-remote   required for --apply off a loopback database or Supabase — a guard
@@ -33,6 +34,10 @@
  * retention clock; nothing is deleted), disables every member and bans them
  * in Supabase Auth. `reconcile` retries Auth bans and unbans left pending
  * (K4) and lists invitations not delivered; re-sending is an administrator's.
+ * `reenable` (PR2) re-enables a disabled identity that still holds an accepted
+ * membership of an active organisation — the one identity-wide enable a
+ * tenant administrator may not make for a person shared with another
+ * organisation; nothing withdrawn is restored.
  *
  * Connects with DIRECT_URL — the tables' owner — and refuses any other login
  * (the database's guards admit the owner by `session_user`). Needs
@@ -59,7 +64,7 @@ import { OnboardingOperator, OperatorRefusal, type ProvisionInput } from './onbo
 
 export class UsageError extends Error {}
 
-export type Command = 'provision' | 'offboard' | 'reconcile';
+export type Command = 'provision' | 'offboard' | 'reconcile' | 'reenable';
 
 export interface Options {
   command: Command;
@@ -67,6 +72,7 @@ export interface Options {
   apply: boolean;
   allowRemote: boolean;
   organisationId?: string;
+  profileId?: string;
   provision?: ProvisionInput;
 }
 
@@ -82,14 +88,15 @@ const FLAGS: Record<Command, { valued: string[]; required: string[] }> = {
   },
   offboard: { valued: ['operator', 'organisation-id'], required: ['operator', 'organisation-id'] },
   reconcile: { valued: ['operator', 'organisation-id'], required: ['operator'] },
+  reenable: { valued: ['operator', 'profile-id'], required: ['operator', 'profile-id'] },
 };
 const SWITCHES = ['apply', 'allow-remote'];
 
 export function parseArgs(argv: string[]): Options {
   const args = argv.filter((a) => a !== '--');
   const [command, ...rest] = args;
-  if (command !== 'provision' && command !== 'offboard' && command !== 'reconcile') {
-    throw new UsageError('Name a command: provision, offboard or reconcile');
+  if (command !== 'provision' && command !== 'offboard' && command !== 'reconcile' && command !== 'reenable') {
+    throw new UsageError('Name a command: provision, offboard, reconcile or reenable');
   }
   const spec = FLAGS[command];
   const flags = new Map<string, string | true>();
@@ -118,6 +125,11 @@ export function parseArgs(argv: string[]): Options {
   // The database's spelling, so it compares equal to the ids it reads back.
   const organisationId = rawOrganisationId?.toLowerCase();
   const options: Options = { command, operator, apply: flags.has('apply'), allowRemote: flags.has('allow-remote'), organisationId };
+  const rawProfileId = text('profile-id');
+  if (rawProfileId !== undefined) {
+    if (!UUID_SHAPE.test(rawProfileId)) throw new UsageError('--profile-id must be an id');
+    options.profileId = rawProfileId.toLowerCase();
+  }
 
   if (command === 'provision') {
     const adminEmail = text('admin-email')!;
@@ -212,6 +224,10 @@ export async function run(options: Options): Promise<{ report: unknown; needsAPe
     if (options.command === 'offboard') {
       const report = await operator.offboard(options.organisationId!, options.apply);
       return { report, needsAPerson: options.apply && report.authPending.length > 0 };
+    }
+    if (options.command === 'reenable') {
+      const report = await operator.reenable(options.profileId!, options.apply);
+      return { report, needsAPerson: report.authPending };
     }
     const report = await operator.reconcile(options.organisationId, options.apply);
     return { report, needsAPerson: report.authPending.length > 0 || report.undeliveredInvitations.length > 0 };

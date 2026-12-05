@@ -13,8 +13,9 @@ import { AccountDisabledError, OrganisationSelectionRequiredError } from './acce
  * request acts with is the membership's — never `profiles.role`, which only
  * mirrors the home membership for the previous application revision.
  *
- * An active membership: not removed, its organisation not offboarded, the
- * identity not disabled (that one is refused before anything else).
+ * An active membership: accepted (PR2 — a pending invitation confers no
+ * tenant access), not removed, its organisation not offboarded, the identity
+ * not disabled (that one is refused before anything else).
  */
 export interface ActiveMembership {
   organisationId: string;
@@ -28,7 +29,7 @@ const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 /** The identity's active memberships, in a stable order. */
 export async function activeMemberships(prisma: MembershipReader, profileId: string): Promise<ActiveMembership[]> {
   const rows = await prisma.organisationMembership.findMany({
-    where: { profileId, removedAt: null, organisation: { offboardedAt: null } },
+    where: { profileId, acceptedAt: { not: null }, removedAt: null, organisation: { offboardedAt: null } },
     select: { organisationId: true, role: true },
     orderBy: { organisationId: 'asc' },
   });
@@ -69,15 +70,15 @@ export function resolveOrganisation(
 
 /**
  * The membership of `userId` in `organisationId` as it stands — null when it
- * is missing, removed, or its organisation offboarded.
+ * is missing, not accepted, removed, or its organisation offboarded.
  */
 export async function standingMembership(prisma: MembershipReader, userId: string, organisationId: string | null): Promise<ActiveMembership | null> {
   if (!organisationId) return null;
   const row = await prisma.organisationMembership.findUnique({
     where: { profileId_organisationId: { profileId: userId, organisationId } },
-    select: { organisationId: true, role: true, removedAt: true, organisation: { select: { offboardedAt: true } } },
+    select: { organisationId: true, role: true, acceptedAt: true, removedAt: true, organisation: { select: { offboardedAt: true } } },
   });
-  if (!row || row.removedAt || row.organisation.offboardedAt) return null;
+  if (!row || !row.acceptedAt || row.removedAt || row.organisation.offboardedAt) return null;
   return { organisationId: row.organisationId, role: row.role as UserRole };
 }
 
@@ -95,7 +96,7 @@ export async function lockMembership(
   const [row] = await tx.$queryRaw<{ role: string; disabled: boolean; active: boolean }[]>`
     SELECT m.role::text AS role,
            (p.disabled_at IS NOT NULL) AS disabled,
-           (m.removed_at IS NULL AND o.offboarded_at IS NULL) AS active
+           (m.accepted_at IS NOT NULL AND m.removed_at IS NULL AND o.offboarded_at IS NULL) AS active
       FROM profiles p
       JOIN organisation_memberships m ON m.profile_id = p.id AND m.organisation_id = ${organisationId}::uuid
       JOIN organisations o ON o.id = m.organisation_id

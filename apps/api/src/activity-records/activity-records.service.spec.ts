@@ -126,7 +126,7 @@ function peopleRows(people: Map<string, Person>, args: ProfileQuery) {
     .map(([id, p]) => ({
       id, role: p.role, disabledAt: p.disabledAt ?? null,
       // phase3-round2-foundation: each person's one membership, in their organisation.
-      organisationMemberships: [{ organisationId: p.organisationId ?? 'org-1', role: p.role, removedAt: null }],
+      organisationMemberships: [{ organisationId: p.organisationId ?? 'org-1', role: p.role, removedAt: null, acceptedAt: new Date('2026-01-01') }],
     }));
 }
 /** The organisation's memberships as `awaitingDecisionWhere` asks for its masterkeys. */
@@ -148,7 +148,7 @@ function personRow(people: Map<string, Person>, args: ProfileQuery) {
     role: p.role,
     disabledAt: p.disabledAt ?? null,
     // phase3-round2-foundation: the decider's membership of the request's organisation.
-    organisationMemberships: (p.organisationId ?? 'org-1') === inOrganisation ? [{ role: p.role, removedAt: null }] : [],
+    organisationMemberships: (p.organisationId ?? 'org-1') === inOrganisation ? [{ role: p.role, removedAt: null, acceptedAt: new Date('2026-01-01') }] : [],
     // The decider's company row in the record's company, with its role.
     subsidiaryAccess: companyRows(p).filter((s) => s === only).map(() => ({ role: p.role })),
   };
@@ -174,7 +174,8 @@ function accessRows(people: Map<string, Person>, args: AccessQuery) {
       .flatMap(([userId, p]) => companyRows(p).map((subsidiaryId) => ({
         userId,
         subsidiaryId,
-        profile: { disabledAt: null, invitation: p.invitation ? { status: p.invitation } : null },
+        // PR2: the membership's acceptance (seeded or accepted: accepted).
+        membership: { acceptedAt: !p.invitation || p.invitation === 'accepted' ? new Date('2026-01-01') : null },
       })));
   }
   const ids: string[] = where.subsidiaryId?.in ?? [];

@@ -5,7 +5,7 @@ import {
   ForbiddenException,
   Injectable,
 } from '@nestjs/common';
-import { InvitationStatus, Prisma, UserRole as DbUserRole } from '@tonyai/db';
+import { Prisma, UserRole as DbUserRole } from '@tonyai/db';
 import {
   ACCESS_ASSIGNABLE_ROLES,
   INVITABLE_ROLES,
@@ -52,6 +52,14 @@ import {
   UserDisabledError,
 } from './access-errors';
 import type { RequestUser } from './auth.types';
+import {
+  closeGeneration,
+  latestGeneration,
+  lockOpenGeneration,
+  markNextMembershipPending,
+  openGeneration,
+  reissue,
+} from '../users/invitation-issuances';
 
 /** What an administrator invites (LP4-01) — validated by the DTO, re-checked here. */
 export interface InviteMember {
@@ -69,7 +77,7 @@ export interface InviteMember {
  *  role added to an existing account of the organisation (`subsidiaryIds`:
  *  the companies added or changed, which its email names). */
 export type InviteOutcome =
-  | { kind: 'invited'; profileId: string }
+  | { kind: 'invited'; profileId: string; generationId: string }
   | { kind: 'membership_added'; profileId: string; subsidiaryIds: string[]; noticeIds: string[] };
 
 /** What a self-service registration creates — validated by the DTO, re-checked here. */
@@ -199,7 +207,7 @@ export class AccessAdminService {
         RETURNING subsidiary_id::text AS "subsidiaryId", kind, role::text AS role, categories`;
       // The rows are withdrawn before the profile becomes organisation-wide
       // (TA030 refuses the profile while it still holds one).
-      await tx.profile.update({ where: { id: profileId }, data: { role } });
+      await writeMembershipRole(tx, organisationId, profileId, role);
       await this.audit.record(
         admin,
         { action: 'update', entity: 'profile', entityId: profileId, diff: { before: { role: target.role }, after: { role } } },
@@ -521,14 +529,29 @@ export class AccessAdminService {
         await assertInviteRefusalBound(tx, organisationId);
         // Exact equality on the stored spelling (CHECK `profiles_email_normalised`),
         // never a pattern; the unique index catches the race between tenants.
-        const taken = await tx.profile.findUnique({ where: { email }, select: { id: true, organisationId: true } });
-        if (taken && taken.organisationId !== organisationId) {
-          // D17: one organisation per account. The refusal is audited and
-          // committed — never the address — and only then answered.
-          await this.recordInviteRefusal(tx, admin);
-          return 'refused' as const;
+        const taken = await tx.profile.findUnique({ where: { email }, select: { id: true } });
+        if (taken) {
+          const held = await tx.organisationMembership.findUnique({
+            where: { profileId_organisationId: { profileId: taken.id, organisationId } },
+            select: { removedAt: true },
+          });
+          // A member of this organisation (pending or accepted): the role is
+          // added to that membership (design D5).
+          if (held && !held.removedAt) return this.addMembership(tx, admin, organisationId, taken.id, input, companyRole, access);
+          // A membership this organisation ended stays ended: answered as an
+          // address that cannot be invited, audited and counted.
+          if (held) {
+            await this.recordInviteRefusal(tx, admin);
+            return 'refused' as const;
+          }
+          // PR2 (account-access): an identity whose memberships are all
+          // elsewhere is invited into THIS organisation — a pending membership
+          // and a recipient-bound generation it accepts with its own
+          // credentials. The inviter's answer is the one a new address gets:
+          // nothing about the other memberships.
+          return this.inviteExistingIdentity(tx, admin, organisationId, taken.id, email, input, access);
         }
-        if (taken) return this.addMembership(tx, admin, organisationId, taken.id, input, companyRole, access);
+        await markNextMembershipPending(tx);
         await tx.profile.create({
           data: {
             id: profileId,
@@ -540,21 +563,29 @@ export class AccessAdminService {
           },
         });
         await createGrants(tx, profileId, organisationId, access);
-        await tx.invitation.create({ data: { profileId, language: input.language, invitedBy: admin.id } });
+        const generation = await openGeneration(tx, {
+          profileId,
+          organisationId,
+          recipientEmail: email,
+          issuedBy: admin.id,
+          audience: 'new_account',
+          language: input.language,
+          origin: 'invitation',
+        });
         await this.audit.record(
           admin,
           {
             action: 'invite',
             entity: 'invitation',
             entityId: profileId,
-            diff: { role: input.role, language: input.language, subsidiaryIds },
+            diff: { role: input.role, language: input.language, subsidiaryIds, generationId: generation.id, audience: 'new_account' },
           },
           tx,
         );
         for (const grant of access) {
           await this.audit.record(admin, grantCreatedRow(profileId, grant), tx);
         }
-        return { kind: 'invited' as const, profileId };
+        return { kind: 'invited' as const, profileId, generationId: generation.id };
       });
     } catch (err) {
       const raced = accessTriggerRefusal(err);
@@ -576,6 +607,55 @@ export class AccessAdminService {
     }
     if (outcome === 'refused') throw new EmailUnavailableError();
     return outcome;
+  }
+
+  /**
+   * PR2: the invitation of an identity that holds no membership of
+   * `organisationId` — its own organisations untouched and never named. A
+   * pending membership with the invited role and companies, and one
+   * `existing_identity` generation: accepting it needs the recipient signed in
+   * with their own credentials and the link (no password is reset, no
+   * account created). Until then it confers nothing (the guard reads accepted
+   * memberships only; the approver rule likewise).
+   */
+  private async inviteExistingIdentity(
+    tx: Prisma.TransactionClient,
+    admin: AdminActor,
+    organisationId: string,
+    profileId: string,
+    email: string,
+    input: InviteMember,
+    access: AccessGrant[],
+  ): Promise<InviteOutcome> {
+    await tx.organisationMembership.create({ data: { profileId, organisationId, role: input.role } });
+    await createGrants(tx, profileId, organisationId, access);
+    const generation = await openGeneration(tx, {
+      profileId,
+      organisationId,
+      recipientEmail: email,
+      issuedBy: admin.id,
+      audience: 'existing_identity',
+      language: input.language,
+      origin: 'invitation',
+    });
+    await this.audit.record(
+      admin,
+      {
+        action: 'invite',
+        entity: 'invitation',
+        entityId: profileId,
+        diff: {
+          role: input.role,
+          language: input.language,
+          subsidiaryIds: access.map((g) => g.subsidiaryId),
+          generationId: generation.id,
+          audience: 'existing_identity',
+        },
+      },
+      tx,
+    );
+    for (const grant of access) await this.audit.record(admin, grantCreatedRow(profileId, grant), tx);
+    return { kind: 'invited', profileId, generationId: generation.id };
   }
 
   /**
@@ -701,7 +781,7 @@ export class AccessAdminService {
       );
     }
     if (target.role === role) return;
-    await tx.profile.update({ where: { id: target.id }, data: { role } });
+    await writeMembershipRole(tx, organisationId, target.id, role);
     await this.audit.record(
       admin,
       { action: 'update', entity: 'profile', entityId: target.id, diff: { before: { role: target.role }, after: { role } } },
@@ -733,10 +813,11 @@ export class AccessAdminService {
    * version — never the address, the name, the job title or the company (D20). An address that already has a
    * profile anywhere is refused (D17), the unique index catching a race.
    */
-  async registerOrganisation(input: RegisterOrganisation): Promise<{ organisationId: string; profileId: string }> {
+  async registerOrganisation(input: RegisterOrganisation): Promise<{ organisationId: string; profileId: string; generationId: string }> {
     if (!isLocale(input.language)) throw new BadRequestException('Unsupported language');
     const email = normaliseEmail(input.email);
     const profileId = randomUUID();
+    let generationId = '';
     try {
       const organisationId = await this.prisma.$transaction(async (tx) => {
         const taken = await tx.profile.findUnique({ where: { email }, select: { id: true } });
@@ -761,6 +842,7 @@ export class AccessAdminService {
           geographyCode: REGISTRATION_ORGANISATION_DEFAULTS.geographyCode,
           source: { source: REGISTRATION_SOURCE },
         });
+        await markNextMembershipPending(tx);
         await tx.profile.create({
           data: {
             id: profileId,
@@ -772,14 +854,23 @@ export class AccessAdminService {
             organisationId: organisation.id,
           },
         });
-        await tx.invitation.create({ data: { profileId, language: input.language, invitedBy: null } });
+        const generation = await openGeneration(tx, {
+          profileId,
+          organisationId: organisation.id,
+          recipientEmail: email,
+          issuedBy: null,
+          audience: 'new_account',
+          language: input.language,
+          origin: 'invitation',
+        });
+        generationId = generation.id;
         await this.audit.recordSystem(
           {
             organisationId: organisation.id,
             action: 'invite',
             entity: 'invitation',
             entityId: profileId,
-            diff: { source: REGISTRATION_SOURCE, role: DbUserRole.masterkey, language: input.language, subsidiaryIds: [] },
+            diff: { source: REGISTRATION_SOURCE, role: DbUserRole.masterkey, language: input.language, subsidiaryIds: [], generationId: generation.id },
           },
           tx,
         );
@@ -798,7 +889,7 @@ export class AccessAdminService {
         );
         return organisation.id;
       });
-      return { organisationId, profileId };
+      return { organisationId, profileId, generationId };
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new EmailUnavailableError();
       throw err;
@@ -815,80 +906,112 @@ export class AccessAdminService {
    * One statement claims the cooldown, so two submissions at once re-send
    * once. False when nothing was re-opened; no actor, as above.
    */
-  async reopenRegistration(rawProfileId: string, cooldownSeconds: number, maxAttempts: number): Promise<boolean> {
+  async reopenRegistration(rawProfileId: string, cooldownSeconds: number, maxAttempts: number): Promise<string | null> {
     const profileId = canonicalId(rawProfileId);
     return this.prisma.$transaction(async (tx) => {
-      const claimed = await tx.$queryRaw<{ organisation_id: string; before: string }[]>`
-        WITH target AS (
-          SELECT i.profile_id, i.status::text AS before, p.organisation_id
-          FROM invitations i
-          JOIN profiles p ON p.id = i.profile_id
-          JOIN organisations o ON o.id = p.organisation_id
-          WHERE i.profile_id = ${profileId}::uuid
-            AND i.status IN ('pending', 'sent')
-            AND i.invited_by IS NULL
-            AND p.disabled_at IS NULL
-            AND o.offboarded_at IS NULL
-            AND EXISTS (SELECT 1 FROM consents c WHERE c.profile_id = p.id AND c.kind = ${REGISTRATION_CONSENT_KIND})
-            AND COALESCE(GREATEST(i.sent_at, i.last_attempt_at), i.created_at) <= now() - make_interval(secs => ${cooldownSeconds})
-            AND i.attempts < ${maxAttempts}
-          FOR UPDATE OF i
-        )
-        UPDATE invitations i
-        SET status = 'pending', last_attempt_at = now(), updated_at = now()
-        FROM target
-        WHERE i.profile_id = target.profile_id
-        RETURNING target.organisation_id::text AS organisation_id, target.before`;
-      if (claimed.length !== 1) return false;
+      // PR2: the open generation of the registrant's own (home) membership,
+      // not yet accepted; the delivery bound counts every generation's
+      // attempts, so a resend does not reset it.
+      const [target] = await tx.$queryRaw<{ organisationId: string; email: string; openId: string; language: string | null }[]>`
+        SELECT m.organisation_id::text AS "organisationId", p.email, x.id::text AS "openId", x.language
+          FROM profiles p
+          JOIN organisation_memberships m ON m.profile_id = p.id AND m.organisation_id = p.organisation_id
+          JOIN organisations o ON o.id = m.organisation_id
+          JOIN invitation_issuances x ON x.open_key = p.id::text || ':' || m.organisation_id::text
+         WHERE p.id = ${profileId}::uuid
+           AND m.accepted_at IS NULL
+           AND m.removed_at IS NULL
+           AND x.issued_by IS NULL
+           AND p.disabled_at IS NULL
+           AND o.offboarded_at IS NULL
+           AND EXISTS (SELECT 1 FROM consents c WHERE c.profile_id = p.id AND c.kind = ${REGISTRATION_CONSENT_KIND})
+           AND COALESCE(GREATEST(x.sent_at, x.last_attempt_at), x.issued_at) <= now() - make_interval(secs => ${cooldownSeconds})
+           AND (SELECT COALESCE(sum(y.attempts), 0) FROM invitation_issuances y
+                 WHERE y.profile_id = p.id AND y.organisation_id = m.organisation_id) < ${maxAttempts}
+           FOR UPDATE OF x`;
+      if (!target) return null;
+      const generation = await reissue(tx, {
+        profileId,
+        organisationId: target.organisationId,
+        recipientEmail: target.email,
+        issuedBy: null,
+        audience: 'new_account',
+        language: target.language ?? 'en',
+      });
       await this.audit.recordSystem(
         {
-          organisationId: claimed[0].organisation_id,
+          organisationId: target.organisationId,
           action: 'invite',
           entity: 'invitation',
           entityId: profileId,
-          diff: { source: REGISTRATION_SOURCE, resend: true, before: { status: claimed[0].before } },
+          diff: { source: REGISTRATION_SOURCE, resend: true, generationId: generation.id, supersedes: generation.supersededId },
         },
         tx,
       );
-      return true;
+      return generation.id;
     });
   }
 
   /**
-   * Re-opens an invitation for a re-send: a revoked one (its account since
-   * enabled) becomes pending again. Refused once accepted, or while the
-   * account is disabled.
+   * PR2 (items 19, 22): a new generation for a member of the actor's
+   * organisation whose membership is not accepted — the open one (pending or
+   * past its expiry) superseded, a cancelled one followed. A masterkey may
+   * resend any; a super_admin only its own invitation, to a standard user it
+   * administers (a grant in its companies). Refused once accepted
+   * (`invitation_closed`) or while the identity is disabled. Answers the new
+   * generation, which the caller delivers.
    */
-  async reopenInvitation(actor: RequestUser, rawProfileId: string): Promise<void> {
+  async resendInvitation(actor: RequestUser, rawProfileId: string): Promise<string> {
+    const organisationId = assertActorMay(actor, 'users.invite');
+    const profileId = canonicalId(rawProfileId);
+    return this.prisma.$transaction(async (tx) => {
+      const admin = await lockAndReadActor(tx, actor, organisationId, 'users.invite');
+      const target = await findMember(tx, organisationId, profileId);
+      const latest = await assertMayHandleInvitation(tx, admin, organisationId, target);
+      if (target.acceptedAt) throw new InvitationClosedError();
+      if (target.disabledAt) throw new UserDisabledError();
+      const [{ email, language }] = await tx.$queryRaw<{ email: string; language: string }[]>`
+        SELECT email, language FROM profiles WHERE id = ${profileId}::uuid`;
+      const generation = await reissue(tx, {
+        profileId,
+        organisationId,
+        recipientEmail: email,
+        issuedBy: admin.id,
+        audience: (latest?.audience ?? (target.home ? 'new_account' : 'existing_identity')) as 'new_account' | 'existing_identity',
+        language: latest?.language ?? language,
+      });
+      await this.audit.record(
+        admin,
+        {
+          action: 'invite',
+          entity: 'invitation',
+          entityId: profileId,
+          diff: { resend: true, generationId: generation.id, supersedes: generation.supersededId },
+        },
+        tx,
+      );
+      return generation.id;
+    });
+  }
+
+  /**
+   * PR2: cancels a member's open generation; its link stops working at once
+   * and the membership stays pending, with no access, until a resend. The
+   * resend rule's authority; nothing open is `invitation_closed`.
+   */
+  async cancelInvitation(actor: RequestUser, rawProfileId: string): Promise<void> {
     const organisationId = assertActorMay(actor, 'users.invite');
     const profileId = canonicalId(rawProfileId);
     await this.prisma.$transaction(async (tx) => {
       const admin = await lockAndReadActor(tx, actor, organisationId, 'users.invite');
       const target = await findMember(tx, organisationId, profileId);
-      // Re-sending is inviting again: the actor must be one who may invite
-      // the account's role — and a super_admin only an account it
-      // administers (a grant in its companies, or none), the users list's rule.
-      assertMayInvite(admin.role, target.role);
-      if (admin.scope !== null) {
-        const grants = await tx.userSubsidiaryAccess.findMany({
-          where: { userId: profileId, organisationId },
-          select: { subsidiaryId: true },
-        });
-        if (grants.length > 0 && !grants.some((g) => admin.scope!.has(g.subsidiaryId))) {
-          throw new ResourceNotFoundError('user_not_found');
-        }
-      }
-      const invitation = await tx.invitation.findUnique({ where: { profileId }, select: { status: true } });
-      if (!invitation) throw new ResourceNotFoundError('invitation_not_found');
-      if (invitation.status === InvitationStatus.accepted) throw new InvitationClosedError();
-      if (target.disabledAt) throw new UserDisabledError();
-      await tx.invitation.update({
-        where: { profileId },
-        data: { status: InvitationStatus.pending, revokedAt: null },
-      });
+      await assertMayHandleInvitation(tx, admin, organisationId, target);
+      if (target.acceptedAt) throw new InvitationClosedError();
+      const open = await lockOpenGeneration(tx, profileId, organisationId);
+      if (!open || !(await closeGeneration(tx, open.id, 'cancelled'))) throw new InvitationClosedError();
       await this.audit.record(
         admin,
-        { action: 'invite', entity: 'invitation', entityId: profileId, diff: { resend: true, before: { status: invitation.status } } },
+        { action: 'cancel', entity: 'invitation', entityId: profileId, diff: { generationId: open.id } },
         tx,
       );
     });
@@ -917,13 +1040,13 @@ export class AccessAdminService {
         // to `sessions_revoked_at`), and Auth has a new change to catch up with.
         data: { disabledAt: now, sessionsRevokedAt: now, authSyncPendingSince: now, authSyncGeneration: { increment: 1 } },
       });
-      const { count: revoked } = await tx.invitation.updateMany({
-        where: { profileId, status: { in: [InvitationStatus.pending, InvitationStatus.sent] } },
-        data: { status: InvitationStatus.revoked, revokedAt: now },
-      });
+      // This organisation's open generation is cancelled (PR2: the legacy
+      // row is frozen); a re-enabled account is sent a new one by a resend.
+      const open = await lockOpenGeneration(tx, profileId, organisationId);
+      const revoked = open ? await closeGeneration(tx, open.id, 'cancelled') : false;
       await this.audit.record(
         admin,
-        { action: 'disable', entity: 'profile', entityId: profileId, diff: { invitationRevoked: revoked > 0 } },
+        { action: 'disable', entity: 'profile', entityId: profileId, diff: { invitationRevoked: revoked } },
         tx,
       );
       // phase3-follow-ups-group-a (D8, item 11a): the person's central reporter
@@ -1250,16 +1373,17 @@ function assertMayInvite(actorRole: string, role: string): void {
  * The organisation keeps one active masterkey (Phase 3, item 02): `target`
  * leaving the role or being disabled is refused `last_masterkey` when it is an
  * active masterkey and no OTHER active masterkey remains. "Active" is the
- * approver rule's: not disabled, and an accepted invitation or none. Called
+ * approver rule's: not disabled, and the membership accepted. Called
  * under the tenant-admin lock, which every role write and disabling takes, so
  * two concurrent demotions are serialised and the second sees the first.
  */
 async function assertKeepsAMasterkey(
   tx: Prisma.TransactionClient,
   organisationId: string,
-  target: { id: string; role: string; disabledAt: Date | null },
+  target: { id: string; role: string; disabledAt: Date | null; acceptedAt: Date | null },
 ): Promise<void> {
-  if (target.role !== 'masterkey' || target.disabledAt) return;
+  // A pending masterkey keeps no organisation running: leaving changes nothing.
+  if (target.role !== 'masterkey' || target.disabledAt || !target.acceptedAt) return;
   // phase3-round2-foundation: the organisation's own masterkey memberships —
   // a masterkey of another organisation keeps nobody's organisation running.
   const others = await tx.organisationMembership.count({
@@ -1268,16 +1392,13 @@ async function assertKeepsAMasterkey(
       profileId: { not: target.id },
       role: 'masterkey',
       removedAt: null,
-      profile: ACTIVE_MASTERKEY_PROFILE,
+      // PR2: an accepted membership of THIS organisation, an enabled identity.
+      acceptedAt: { not: null },
+      profile: { disabledAt: null },
     },
   });
   if (others === 0) throw new LastMasterkeyError();
 }
-
-const ACTIVE_MASTERKEY_PROFILE: Prisma.ProfileWhereInput = {
-  disabledAt: null,
-  OR: [{ invitation: null }, { invitation: { status: InvitationStatus.accepted } }],
-};
 
 
 /**
@@ -1356,7 +1477,7 @@ export async function lockAndReadActor(
       subsidiaryAccess: { where: { organisationId }, select: { subsidiaryId: true, kind: true, role: true } },
       organisationMemberships: {
         where: { organisationId },
-        select: { role: true, removedAt: true, organisation: { select: { offboardedAt: true } } },
+        select: { role: true, acceptedAt: true, removedAt: true, organisation: { select: { offboardedAt: true } } },
       },
     },
   });
@@ -1367,7 +1488,7 @@ export async function lockAndReadActor(
   // request (D19, K6): the same answer the guard gives, so the session ends
   // rather than acting once more.
   if (current?.disabledAt || membership?.organisation.offboardedAt) throw new AccountDisabledError();
-  if (!current || !membership || membership.removedAt) {
+  if (!current || !membership || !membership.acceptedAt || membership.removedAt) {
     throw new ForbiddenException(REFUSAL[capability] ?? 'Your role may not manage accounts.');
   }
   const { role, scope } = actingRole({ role: membership.role, subsidiaryAccess: current.subsidiaryAccess }, actor.membership);
@@ -1411,7 +1532,7 @@ function actingRole(
 }
 
 /**
- * The account role kept on the profile for a person with company roles
+ * The membership role kept for a person with company roles
  * (phase3 design D1), written in the same transaction as every access write:
  * super_admin when any company row is one, else standard_user when the person
  * holds any company row, else the role their grant names, else unchanged (an
@@ -1426,15 +1547,19 @@ export async function syncDerivedRole(
   profileId: string,
   organisationId: string,
 ): Promise<void> {
-  const profile = await tx.profile.findFirst({ where: { id: profileId, organisationId }, select: { role: true } });
-  if (!profile || can(profile.role, 'scope.organisation')) return;
+  // PR2: the membership of this organisation, whatever the person's home.
+  const membership = await tx.organisationMembership.findUnique({
+    where: { profileId_organisationId: { profileId, organisationId } },
+    select: { role: true },
+  });
+  if (!membership || can(membership.role, 'scope.organisation')) return;
   const rows = await tx.userSubsidiaryAccess.findMany({ where: { userId: profileId, organisationId }, select: { kind: true, role: true } });
   const derived = derivedAccountRole(rows);
-  if (derived === null || derived === profile.role) return;
-  await tx.profile.update({ where: { id: profileId }, data: { role: derived } });
+  if (derived === null || derived === membership.role) return;
+  await writeMembershipRole(tx, organisationId, profileId, derived);
   await audit.record(
     admin,
-    { action: 'update', entity: 'profile', entityId: profileId, diff: { before: { role: profile.role }, after: { role: derived }, reason: 'derived_from_company_roles' } },
+    { action: 'update', entity: 'profile', entityId: profileId, diff: { before: { role: membership.role }, after: { role: derived }, reason: 'derived_from_company_roles' } },
     tx,
   );
 }
@@ -1452,8 +1577,11 @@ export function derivedAccountRole(rows: readonly { kind: string; role: string }
  * phase3-round2-foundation: disabling or enabling an account is identity-wide
  * (every organisation, and Supabase Auth). One organisation's administrator
  * may do it only to a person who belongs to no other organisation now — an
- * active membership elsewhere answers 409 `account_in_another_organisation`
- * and nothing changes. PR2 offers ending this organisation's access instead.
+ * accepted, standing membership elsewhere answers 409
+ * `account_in_another_organisation` and nothing changes (a pending invitation
+ * elsewhere confers nothing there, so it does not count). PR2 offers ending
+ * this organisation's access instead, and the operator re-enables a shared
+ * identity (`pnpm onboarding reenable`).
  */
 async function assertBelongsNowhereElse(tx: Prisma.TransactionClient, profileId: string, organisationId: string): Promise<void> {
   // Locked FOR SHARE: a membership elsewhere ended or begun meanwhile commits
@@ -1463,24 +1591,92 @@ async function assertBelongsNowhereElse(tx: Prisma.TransactionClient, profileId:
       FROM organisation_memberships m
       JOIN organisations o ON o.id = m.organisation_id
      WHERE m.profile_id = ${profileId}::uuid AND m.organisation_id <> ${organisationId}::uuid
-       AND m.removed_at IS NULL AND o.offboarded_at IS NULL
+       AND m.removed_at IS NULL AND m.accepted_at IS NOT NULL AND o.offboarded_at IS NULL
        FOR SHARE OF m`;
   if (elsewhere.length > 0) throw new AccountInAnotherOrganisationError();
 }
 
-/** A profile of `organisationId`; any other id — another tenant's included — is 404. */
-async function findMember(tx: Prisma.TransactionClient, organisationId: string, profileId: string) {
-  // The account's profile first, before any of its access rows: a record write
-  // takes the author's profile before its rows too (lockAuthorAccess), so an
-  // access change and a record write never hold one row each of the other's
-  // (owner's second review of WP8, P2). NO KEY: the key checks of rows that
-  // reference the profile (an access row, an invitation, a consent) still pass
-  // while it is held.
-  await tx.$executeRaw`SELECT 1 FROM profiles WHERE id = ${profileId}::uuid AND organisation_id = ${organisationId}::uuid FOR NO KEY UPDATE`;
-  const member = await tx.profile.findFirst({
-    where: { id: profileId, organisationId },
-    select: { id: true, role: true, disabledAt: true },
-  });
+/**
+ * Who may resend or cancel a member's invitation (company-memberships: seven-day
+ * invitations): a masterkey any; a super_admin only an invitation it issued,
+ * to a standard user it administers — a grant in its companies, or none. A
+ * member outside that authority answers as unknown. Answers the membership's
+ * latest generation (its audience and language carry over to a resend).
+ */
+async function assertMayHandleInvitation(
+  tx: Prisma.TransactionClient,
+  admin: AdminActor,
+  organisationId: string,
+  target: Member,
+): Promise<Awaited<ReturnType<typeof latestGeneration>>> {
+  assertMayInvite(admin.role, target.role);
+  const latest = await latestGeneration(tx, target.id, organisationId);
+  if (admin.scope !== null) {
+    const grants = await tx.userSubsidiaryAccess.findMany({
+      where: { userId: target.id, organisationId, kind: 'assigned' },
+      select: { subsidiaryId: true },
+    });
+    const administers = grants.length === 0 || grants.some((g) => admin.scope!.has(g.subsidiaryId));
+    if (!administers || latest?.issuedBy !== admin.id) throw new ResourceNotFoundError('user_not_found');
+  }
+  return latest;
+}
+
+/** A member of `organisationId` as administration reads it: the membership's role and state there. */
+export interface Member {
+  id: string;
+  /** The role of this organisation's membership — never the profile's mirror. */
+  role: UserRole;
+  /** Identity-wide. */
+  disabledAt: Date | null;
+  /** Null while this membership's invitation is pending. */
+  acceptedAt: Date | null;
+  /** Whether this organisation is the person's home (the profile mirrors its role). */
+  home: boolean;
+}
+
+/**
+ * A member of `organisationId` — whatever their home organisation (PR2: the
+ * membership is the administrative key); any other id, another tenant's
+ * included, and a membership that ended (an offboarding), is 404.
+ *
+ * The profile first, then the membership: a record write takes the author's
+ * profile before its rows too (lockAuthorAccess), so an access change and a
+ * record write never hold one row each of the other's (owner's second review
+ * of WP8, P2). NO KEY: the key checks of rows that reference them (an access
+ * row, a generation, a consent) still pass while they are held.
+ */
+export async function findMember(tx: Prisma.TransactionClient, organisationId: string, profileId: string): Promise<Member> {
+  await tx.$executeRaw`
+    SELECT 1 FROM profiles p
+     WHERE p.id = ${profileId}::uuid
+       AND EXISTS (SELECT 1 FROM organisation_memberships m
+                    WHERE m.profile_id = p.id AND m.organisation_id = ${organisationId}::uuid AND m.removed_at IS NULL)
+       FOR NO KEY UPDATE OF p`;
+  const [member] = await tx.$queryRaw<{ id: string; role: string; disabledAt: Date | null; acceptedAt: Date | null; home: boolean }[]>`
+    SELECT p.id::text AS id, m.role::text AS role, p.disabled_at AS "disabledAt", m.accepted_at AS "acceptedAt",
+           (p.organisation_id IS NOT DISTINCT FROM m.organisation_id) AS home
+      FROM profiles p
+      JOIN organisation_memberships m ON m.profile_id = p.id AND m.organisation_id = ${organisationId}::uuid
+     WHERE p.id = ${profileId}::uuid AND m.removed_at IS NULL
+       FOR NO KEY UPDATE OF m`;
   if (!member) throw new ResourceNotFoundError('user_not_found');
-  return member;
+  return { ...member, role: member.role as UserRole };
+}
+
+/**
+ * The one application writer of a membership's role (PR2): the membership's
+ * row; the `organisation_memberships_home_mirror` trigger carries a HOME
+ * membership's role to `profiles.role` for its remaining readers.
+ */
+export async function writeMembershipRole(
+  tx: Prisma.TransactionClient,
+  organisationId: string,
+  profileId: string,
+  role: UserRole,
+): Promise<void> {
+  await tx.organisationMembership.update({
+    where: { profileId_organisationId: { profileId, organisationId } },
+    data: { role },
+  });
 }

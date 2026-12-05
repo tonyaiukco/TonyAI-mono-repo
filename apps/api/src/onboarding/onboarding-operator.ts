@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { InvitationStatus, type Prisma, type PrismaClient, UserRole } from '@tonyai/db';
+import { type Prisma, type PrismaClient, UserRole } from '@tonyai/db';
 import type { Locale } from '@tonyai/shared-types';
 import { AuditService } from '../audit/audit.service';
 import { lockTenantAdmin, normaliseEmail } from '../auth/access-admin.service';
@@ -7,6 +7,19 @@ import { createDefaultSubsidiary } from '../subsidiaries/default-subsidiary';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { AuthSyncService } from '../users/auth-sync.service';
 import type { DeliveryOutcome, InvitationDeliveryService } from '../users/invitation-delivery.service';
+import {
+  closeGeneration,
+  lockOpenGeneration,
+  markNextMembershipPending,
+  openGeneration,
+  reissue,
+} from '../users/invitation-issuances';
+
+/** Cancels a membership's open generation; whether one was open. */
+async function cancelOpenGeneration(tx: Prisma.TransactionClient, profileId: string, organisationId: string): Promise<boolean> {
+  const open = await lockOpenGeneration(tx, profileId, organisationId);
+  return open ? closeGeneration(tx, open.id, 'cancelled') : false;
+}
 
 /** What a provisioning reports when it creates no subsidiary. */
 const NO_SUBSIDIARY = Object.freeze({ id: null, created: false });
@@ -45,7 +58,7 @@ export interface ProvisionReport {
    *  existing organisation. */
   subsidiary: { id: string | null; created: boolean };
   /** `invitation` as found before this run. */
-  admin: { id: string | null; created: boolean; invitation: InvitationStatus | 'none' | 'new' };
+  admin: { id: string | null; created: boolean; invitation: 'pending' | 'sent' | 'accepted' | 'revoked' | 'none' | 'new' };
   /** A sent, unaccepted invitation re-opened and sent again with a fresh link
    *  — in a dry run, one that `--apply` would re-send (voiding the link in the
    *  administrator's inbox). */
@@ -71,6 +84,18 @@ export interface ReconcileReport {
   authPending: string[];
   authApplied: string[];
   undeliveredInvitations: { profileId: string; organisationId: string | null; step: string | null; code: string | null; attempts: number }[];
+}
+
+/** PR2 (task 1.5): the operator's re-enable of a disabled shared identity. */
+export interface ReenableReport {
+  applied: boolean;
+  profileId: string;
+  /** Accepted, standing memberships of active organisations the identity returns to. */
+  eligibleMemberships: number;
+  /** Whether this run enabled it (false: already enabled, or a dry run). */
+  changed: boolean;
+  /** Auth's unban still to catch up (`reconcile` retries it). */
+  authPending: boolean;
 }
 
 /**
@@ -132,65 +157,85 @@ export class OnboardingOperator {
     const email = normaliseEmail(input.adminEmail);
     const existing = await this.db.profile.findUnique({
       where: { email },
-      select: {
-        id: true,
-        role: true,
-        organisationId: true,
-        organisation: { select: { id: true, legalName: true, offboardedAt: true } },
-        invitation: { select: { status: true } },
-      },
+      select: { id: true, organisationId: true, organisation: { select: { legalName: true } } },
     });
 
     if (existing) {
-      // A re-run, or an address already in use: never re-point it (D17).
-      const org = existing.organisation;
-      if (!org) throw new OperatorRefusal('That address has a profile with no organisation; it cannot be provisioned.');
-      if (input.organisationId && input.organisationId !== org.id) {
-        throw new OperatorRefusal('That address already belongs to another organisation (D17: one organisation per account).');
+      // A re-run, or an address already in use (PR2: decided on the membership
+      // of the organisation named — the home one when it is named by its
+      // legal name, as before; never another organisation's).
+      const orgId = input.organisationId
+        ?? (input.organisation && existing.organisation?.legalName === input.organisation.legalName ? existing.organisationId : null);
+      const membership = orgId
+        ? await this.db.organisationMembership.findUnique({
+            where: { profileId_organisationId: { profileId: existing.id, organisationId: orgId } },
+            select: {
+              role: true,
+              acceptedAt: true,
+              removedAt: true,
+              organisation: { select: { offboardedAt: true } },
+              invitationIssuances: {
+                orderBy: [{ issuedAt: 'desc' }, { createdAt: 'desc' }],
+                take: 1,
+                select: { id: true, openKey: true, sentAt: true, cancelledAt: true, expiryBasis: true },
+              },
+            },
+          })
+        : null;
+      if (!orgId || !membership || membership.removedAt) {
+        throw new OperatorRefusal('That address already has an account and no membership of that organisation; invite it from the organisation\'s Users screen.');
       }
-      if (!input.organisationId && input.organisation && input.organisation.legalName !== org.legalName) {
-        throw new OperatorRefusal('That address already belongs to another organisation (D17: one organisation per account).');
+      if (membership.organisation.offboardedAt) throw new OperatorRefusal('That organisation is offboarded.');
+      if (membership.role !== UserRole.masterkey) {
+        throw new OperatorRefusal(`That address already holds the role ${membership.role} in the organisation; its masterkey changes roles in the app.`);
       }
-      if (org.offboardedAt) throw new OperatorRefusal('That organisation is offboarded.');
-      if (existing.role !== UserRole.masterkey) {
-        throw new OperatorRefusal(`That address already holds the role ${existing.role} in the organisation; its masterkey changes roles in the app.`);
-      }
-      const invitation = existing.invitation?.status ?? 'none';
+      const latest = membership.invitationIssuances[0];
+      const invitation: ProvisionReport['admin']['invitation'] = membership.acceptedAt
+        ? 'accepted'
+        : !latest ? 'none' : latest.cancelledAt ? 'revoked' : latest.openKey === null ? 'revoked' : latest.sentAt ? 'sent' : 'pending';
       // A sent invitation not yet accepted is sent again — its link may have
       // expired, and the first administrator has nobody else to ask (the
       // email tells them to ask TonyAI). Pending: the last delivery did not
-      // finish. Accepted, revoked or none: nothing to send.
-      const resend = invitation === InvitationStatus.sent;
-      if (!apply || (invitation !== InvitationStatus.pending && !resend)) {
-        // A dry run states its plan: whether --apply would re-send.
-        return { applied: apply, organisation: { id: org.id, created: false }, subsidiary: NO_SUBSIDIARY, admin: { id: existing.id, created: false, invitation }, resent: !apply && resend, delivery: null };
+      // finish (a legacy one is replaced by a generation of its own, which
+      // alone has an application link). Accepted, revoked or none: nothing.
+      const resend = invitation === 'sent' || (invitation === 'pending' && latest?.expiryBasis !== 'issuance');
+      if (!apply || (invitation !== 'pending' && !resend)) {
+        return { applied: apply, organisation: { id: orgId, created: false }, subsidiary: NO_SUBSIDIARY, admin: { id: existing.id, created: false, invitation }, resent: !apply && resend, delivery: null };
       }
+      let generationId = latest!.id;
       if (resend) {
-        const reopened = await this.db.$transaction(async (tx) => {
-          const { count } = await tx.invitation.updateMany({
-            where: { profileId: existing.id, status: InvitationStatus.sent },
-            data: { status: InvitationStatus.pending },
+        const reissued = await this.db.$transaction(async (tx) => {
+          await lockTenantAdmin(tx, orgId);
+          const open = await lockOpenGeneration(tx, existing.id, orgId);
+          if (!open) return null; // accepted or cancelled in the meantime
+          const g = await reissue(tx, {
+            profileId: existing.id,
+            organisationId: orgId,
+            recipientEmail: email,
+            issuedBy: null,
+            audience: 'new_account',
+            language: input.language,
           });
-          if (count === 0) return false; // accepted or revoked in the meantime
           await this.audit.recordSystem(
             {
-              organisationId: org.id,
+              organisationId: orgId,
               action: 'invite',
               entity: 'invitation',
               entityId: existing.id,
-              diff: this.operatorDiff('provision', { resend: true, before: { status: InvitationStatus.sent } }),
+              diff: this.operatorDiff('provision', { resend: true, before: { status: invitation }, generationId: g.id, supersedes: g.supersededId }),
             },
             tx,
           );
-          return true;
+          return g.id;
         });
         // Nothing re-opened: report that, and send nothing.
-        if (!reopened) {
-          return { applied: true, organisation: { id: org.id, created: false }, subsidiary: NO_SUBSIDIARY, admin: { id: existing.id, created: false, invitation }, resent: false, delivery: null };
+        if (!reissued) {
+          return { applied: true, organisation: { id: orgId, created: false }, subsidiary: NO_SUBSIDIARY, admin: { id: existing.id, created: false, invitation }, resent: false, delivery: null };
         }
+        generationId = reissued;
       }
-      const delivery = await this.delivery.deliver(this.db, existing.id);
-      return { applied: true, organisation: { id: org.id, created: false }, subsidiary: NO_SUBSIDIARY, admin: { id: existing.id, created: false, invitation }, resent: resend, delivery };
+      const delivery = await this.delivery.deliver(this.db, generationId);
+      return { applied: true, organisation: { id: orgId, created: false }, subsidiary: NO_SUBSIDIARY, admin: { id: existing.id, created: false, invitation }, resent: resend, delivery };
     }
 
     let organisationId = input.organisationId ?? null;
@@ -215,6 +260,7 @@ export class OnboardingOperator {
     const profileId = randomUUID();
     const createOrganisation = !organisationId;
     let subsidiaryId: string | null = null;
+    let generationId = '';
     organisationId = await this.db.$transaction(async (tx) => {
       let orgId = organisationId;
       if (orgId) {
@@ -261,23 +307,33 @@ export class OnboardingOperator {
           source: this.operatorDiff('provision'),
         }));
       }
+      await markNextMembershipPending(tx);
       await tx.profile.create({
         data: { id: profileId, email, fullName: input.adminName.trim(), role: UserRole.masterkey, language: input.language, organisationId: orgId },
       });
-      await tx.invitation.create({ data: { profileId, language: input.language, invitedBy: null } });
+      const g = await openGeneration(tx, {
+        profileId,
+        organisationId: orgId,
+        recipientEmail: email,
+        issuedBy: null,
+        audience: 'new_account',
+        language: input.language,
+        origin: 'invitation',
+      });
+      generationId = g.id;
       await this.audit.recordSystem(
         {
           organisationId: orgId,
           action: 'invite',
           entity: 'invitation',
           entityId: profileId,
-          diff: this.operatorDiff('provision', { role: UserRole.masterkey, language: input.language, subsidiaryIds: [] }),
+          diff: this.operatorDiff('provision', { role: UserRole.masterkey, language: input.language, subsidiaryIds: [], generationId: g.id }),
         },
         tx,
       );
       return orgId;
     });
-    const delivery = await this.delivery.deliver(this.db, profileId);
+    const delivery = await this.delivery.deliver(this.db, generationId);
     return {
       applied: true,
       organisation: { id: organisationId, created: createOrganisation },
@@ -344,25 +400,16 @@ export class OnboardingOperator {
           data: { removedAt: now },
         });
         if (count === 0) continue;
-        // The account's own invitation belongs to its home organisation: ending
-        // that membership withdraws a link not yet used, as a disable does.
-        const home = await tx.profile.findUnique({ where: { id }, select: { organisationId: true } });
-        let revokedHere = 0;
-        if (home?.organisationId === organisationId) {
-          const r = await tx.invitation.updateMany({
-            where: { profileId: id, status: { in: [InvitationStatus.pending, InvitationStatus.sent] } },
-            data: { status: InvitationStatus.revoked, revokedAt: now },
-          });
-          revokedHere = r.count;
-          invitationsRevoked += r.count;
-        }
+        // PR2: this membership's open generation stops working with it.
+        const revokedHere = await cancelOpenGeneration(tx, id, organisationId);
+        if (revokedHere) invitationsRevoked += 1;
         const withdrawn = await tx.$queryRaw<Array<{ subsidiaryId: string; kind: string; role: string; categories: string[] }>>`
           DELETE FROM user_subsidiary_access
           WHERE user_id = ${id}::uuid AND organisation_id = ${organisationId}::uuid
           RETURNING subsidiary_id::text AS "subsidiaryId", kind, role::text AS role, categories`;
         withdrawn.sort((x, y) => x.subsidiaryId.localeCompare(y.subsidiaryId) || x.kind.localeCompare(y.kind));
         await this.audit.recordSystem(
-          { organisationId, action: 'update', entity: 'profile', entityId: id, diff: this.operatorDiff('offboard', { membershipEnded: true, invitationRevoked: revokedHere > 0 }) },
+          { organisationId, action: 'update', entity: 'profile', entityId: id, diff: this.operatorDiff('offboard', { membershipEnded: true, invitationRevoked: revokedHere }) },
           tx,
         );
         for (const g of withdrawn) {
@@ -384,18 +431,15 @@ export class OnboardingOperator {
           data: { disabledAt: now, sessionsRevokedAt: now, authSyncPendingSince: now, authSyncGeneration: { increment: 1 } },
         });
         if (count === 0) continue;
-        const r = await tx.invitation.updateMany({
-          where: { profileId: id, status: { in: [InvitationStatus.pending, InvitationStatus.sent] } },
-          data: { status: InvitationStatus.revoked, revokedAt: now },
-        });
-        invitationsRevoked += r.count;
+        const revoked = await cancelOpenGeneration(tx, id, organisationId);
+        if (revoked) invitationsRevoked += 1;
         await this.audit.recordSystem(
           {
             organisationId,
             action: 'disable',
             entity: 'profile',
             entityId: id,
-            diff: this.operatorDiff('offboard', { invitationRevoked: r.count > 0 }),
+            diff: this.operatorDiff('offboard', { invitationRevoked: revoked }),
           },
           tx,
         );
@@ -430,7 +474,9 @@ export class OnboardingOperator {
           select: {
             disabledAt: true,
             organisationMemberships: {
-              where: { organisationId: { not: organisationId }, removedAt: null, organisation: { offboardedAt: null } },
+              // PR2: an accepted membership elsewhere — a pending invitation
+              // confers nothing there, so it keeps no account enabled.
+              where: { organisationId: { not: organisationId }, removedAt: null, acceptedAt: { not: null }, organisation: { offboardedAt: null } },
               select: { organisationId: true },
             },
           },
@@ -450,20 +496,15 @@ export class OnboardingOperator {
     if (apply) {
       for (const id of before) if (await this.authSync.apply(this.db, id)) authApplied.push(id);
     }
-    const where: Prisma.InvitationWhereInput = {
-      status: InvitationStatus.pending,
-      ...(organisationId ? { profile: { organisationId } } : {}),
-    };
-    const undelivered = await this.db.invitation.findMany({
-      where,
-      select: {
-        profileId: true,
-        lastErrorStep: true,
-        lastErrorCode: true,
-        attempts: true,
-        profile: { select: { organisationId: true } },
+    // PR2: open generations never delivered, per membership.
+    const undelivered = await this.db.invitationIssuance.findMany({
+      where: {
+        openKey: { not: null },
+        sentAt: null,
+        membership: { acceptedAt: null, removedAt: null, ...(organisationId ? { organisationId } : {}) },
       },
-      orderBy: { profileId: 'asc' },
+      select: { profileId: true, organisationId: true, lastErrorStep: true, lastErrorCode: true, attempts: true },
+      orderBy: [{ organisationId: 'asc' }, { profileId: 'asc' }],
     });
     return {
       applied: apply,
@@ -473,12 +514,63 @@ export class OnboardingOperator {
       // not sent: an operator run must not mail a tenant's people unasked.
       undeliveredInvitations: undelivered.map((i) => ({
         profileId: i.profileId,
-        organisationId: i.profile.organisationId,
+        organisationId: i.organisationId,
         step: i.lastErrorStep,
         code: i.lastErrorCode,
         attempts: i.attempts,
       })),
     };
+  }
+
+  /**
+   * PR2 (design Decision 2, task 1.5): re-enables a disabled identity —
+   * identity-wide, which no organisation's administrator may do for a person
+   * who belongs to another live organisation (`account_in_another_organisation`).
+   * Only into what still stands: at least one accepted membership that was
+   * not ended, of an organisation not offboarded, counted under the profile's
+   * lock (an offboarding takes it per member). Nothing withdrawn comes back —
+   * no membership is reopened and no grant restored; a tenant administrator
+   * restores a grant in their own organisation. One identity event, in no
+   * organisation's trail; a retry after an Auth failure changes nothing and
+   * retries the unban.
+   */
+  async reenable(rawProfileId: string, apply: boolean): Promise<ReenableReport> {
+    await this.assertOwner();
+    const profileId = rawProfileId.toLowerCase();
+    const eligibleOf = (db: Pick<Prisma.TransactionClient, 'organisationMembership'>) => db.organisationMembership.count({
+      where: { profileId, removedAt: null, acceptedAt: { not: null }, organisation: { offboardedAt: null } },
+    });
+    const profile = await this.db.profile.findUnique({ where: { id: profileId }, select: { disabledAt: true } });
+    if (!profile) throw new OperatorRefusal('No account has that id.');
+    const eligible = await eligibleOf(this.db);
+    if (eligible === 0) {
+      throw new OperatorRefusal('That account holds no accepted membership of an active organisation: there is nothing to re-enable it into.');
+    }
+    if (!apply) {
+      return { applied: false, profileId, eligibleMemberships: eligible, changed: false, authPending: false };
+    }
+    const changed = await this.db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM profiles WHERE id = ${profileId}::uuid FOR NO KEY UPDATE`;
+      const memberships = await eligibleOf(tx);
+      if (memberships === 0) throw new OperatorRefusal('That account holds no accepted membership of an active organisation: there is nothing to re-enable it into.');
+      const now = new Date();
+      const { count } = await tx.profile.updateMany({
+        where: { id: profileId, disabledAt: { not: null } },
+        // As a tenant's enable does: every session from before is refused,
+        // and Auth's unban (with its password rotation) is flagged.
+        data: { disabledAt: null, sessionsRevokedAt: now, authSyncPendingSince: now, authSyncGeneration: { increment: 1 } },
+      });
+      if (count === 0) return false;
+      await this.audit.recordSystem(
+        { organisationId: null, action: 'enable', entity: 'profile', entityId: profileId, diff: this.operatorDiff('reenable', { memberships }) },
+        tx,
+      );
+      return true;
+    });
+    // Also when nothing changed: a flag an earlier failed call left retries.
+    await this.authSync.apply(this.db, profileId);
+    const after = await this.db.profile.findUnique({ where: { id: profileId }, select: { authSyncPendingSince: true } });
+    return { applied: true, profileId, eligibleMemberships: eligible, changed, authPending: after?.authSyncPendingSince != null };
   }
 
   private async pendingIn(organisationId: string | undefined): Promise<string[]> {

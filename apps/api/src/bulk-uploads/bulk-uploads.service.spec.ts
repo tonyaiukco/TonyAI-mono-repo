@@ -144,7 +144,7 @@ function fakePrisma(db: Db) {
       findUnique: vi.fn(async ({ where }: Row) => {
         const key = where.profileId_organisationId;
         const p = db.profiles.find((x) => x.id === key.profileId && x.organisationId === key.organisationId);
-        return p ? { organisationId: p.organisationId, role: p.role, removedAt: null, organisation: { offboardedAt: null } } : null;
+        return p ? { organisationId: p.organisationId, role: p.role, acceptedAt: new Date('2026-01-01'), removedAt: null, organisation: { offboardedAt: null } } : null;
       }),
     },
     userSubsidiaryAccess: { findMany: vi.fn(async () => []) },

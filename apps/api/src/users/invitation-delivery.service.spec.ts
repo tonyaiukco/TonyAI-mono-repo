@@ -1,100 +1,146 @@
 /**
- * phase3-round2-foundation (PR #411 review): a delivered invitation generation
- * is dated from the attempt that delivered it. The invitation bridge reads
- * `last_attempt_at` on the move to `sent`; an overlapping attempt that
- * stamped later must not lend it its time. DB-free: an in-memory invitation
- * row applies each update under its status filter, as PostgreSQL would.
+ * phase3-round2-access-tree-and-upload (design Decision 3, task 2.1): one
+ * invitation GENERATION is delivered — its own organisation, audience and
+ * delivery state. DB-free: an in-memory generation applies each update under
+ * its `openKey` filter, as PostgreSQL would.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { InvitationStatus } from '@tonyai/db';
 import { AuthAdminError } from './auth-admin.service';
 import { InvitationDeliveryService } from './invitation-delivery.service';
+import { invitationDigest } from './invitation-issuances';
 
-const PROFILE = '11111111-1111-4111-8111-111111111111';
+const GEN = 'gen-1';
 
-function harness() {
-  const row: Record<string, unknown> = { status: InvitationStatus.pending, lastAttemptAt: null, sentAt: null, attempts: 0 };
-  const sentUpdates: Record<string, unknown>[] = [];
+function harness(over: Partial<{
+  audience: string;
+  expiryBasis: string;
+  expiresAt: Date;
+  open: boolean;
+  acceptedAt: Date | null;
+  removedAt: Date | null;
+  offboardedAt: Date | null;
+  disabledAt: Date | null;
+}> = {}) {
+  const row: Record<string, unknown> = {
+    openKey: over.open === false ? null : 'p:org-b',
+    attempts: 0,
+    lastAttemptAt: null,
+    sentAt: null,
+    verifierDigest: null,
+    lastErrorStep: null,
+    lastErrorCode: null,
+  };
   const db = {
-    invitation: {
+    invitationIssuance: {
       findUnique: vi.fn(async () => ({
-        status: row.status,
-        language: 'en',
-        invitedBy: null,
-        profile: { email: 'a@x.io', fullName: 'A', disabledAt: null, organisation: { legalName: 'Org', tradingName: null, offboardedAt: null } },
+        profileId: 'p',
+        openKey: row.openKey,
+        expiryBasis: over.expiryBasis ?? 'issuance',
+        expiresAt: over.expiresAt ?? new Date(Date.now() + 86_400_000),
+        audience: over.audience ?? 'new_account',
+        language: 'tr',
+        issuedBy: null,
+        recipientEmail: 'a@x.io',
+        membership: {
+          acceptedAt: over.acceptedAt ?? null,
+          removedAt: over.removedAt ?? null,
+          // The generation's own organisation — not the person's home.
+          organisation: { legalName: 'Org B', tradingName: null, offboardedAt: over.offboardedAt ?? null },
+          profile: { fullName: 'A', disabledAt: over.disabledAt ?? null, language: 'en' },
+        },
       })),
-      updateMany: vi.fn(async ({ where, data }: { where: { status: InvitationStatus }; data: Record<string, unknown> }) => {
-        if (row.status !== where.status) return { count: 0 };
-        if (data.status === InvitationStatus.sent) sentUpdates.push(data);
-        for (const [k, v] of Object.entries(data)) {
-          row[k] = k === 'attempts' ? (row.attempts as number) + 1 : v;
-        }
+      updateMany: vi.fn(async ({ where, data }: { where: { id: string; openKey: { not: null } }; data: Record<string, unknown> }) => {
+        if (where.id !== GEN || row.openKey === null) return { count: 0 };
+        for (const [k, v] of Object.entries(data)) row[k] = k === 'attempts' ? (row.attempts as number) + 1 : v;
         return { count: 1 };
       }),
     },
     profile: {
-      findUnique: vi.fn(async () => ({ disabledAt: null, organisation: { offboardedAt: null } })),
+      findUnique: vi.fn(async () => ({ disabledAt: null })),
       updateMany: vi.fn(),
     },
     consent: { count: vi.fn(async () => 0) },
   };
-  return { db, row, sentUpdates };
+  const links: string[] = [];
+  const mail = {
+    config: {},
+    invitationLink: vi.fn((secret: string) => {
+      links.push(secret);
+      return `https://app/invitation#token=${secret}`;
+    }),
+    send: vi.fn(async () => ({ ok: true })),
+  };
+  const authAdmin = { ensureUser: vi.fn(async () => ({ banned: false })) };
+  const service = new InvitationDeliveryService(authAdmin as never, mail as never, { apply: vi.fn(async () => true) } as never);
+  return { db, row, mail, authAdmin, links, service };
 }
 
-describe('InvitationDeliveryService — the delivered generation is dated from its own attempt', () => {
-  it('an overlapping attempt that stamps later and fails before its link never lends the delivery its time', async () => {
-    const { db, row, sentUpdates } = harness();
-    let releaseFirstMail!: () => void;
-    const firstMailHeld = new Promise<void>((resolve) => { releaseFirstMail = resolve; });
-    let inviteCalls = 0;
-    const authAdmin = {
-      ensureUser: vi.fn(async () => ({ banned: false })),
-      inviteToken: vi.fn(async () => {
-        inviteCalls += 1;
-        if (inviteCalls === 2) throw new AuthAdminError('auth_unavailable'); // the second attempt makes no link
-        return 'token-1';
-      }),
-    };
-    let sendCalls = 0;
-    let firstMailReached!: () => void;
-    const reached = new Promise<void>((resolve) => { firstMailReached = resolve; });
-    const mail = {
-      config: {},
-      confirmLink: vi.fn(() => 'https://app/confirm'),
-      send: vi.fn(async () => {
-        sendCalls += 1;
-        if (sendCalls === 1) {
-          firstMailReached();
-          await firstMailHeld; // the provider answers the first attempt late
-        }
-        return { ok: true };
-      }),
-    };
-    const service = new InvitationDeliveryService(authAdmin as never, mail as never, { apply: vi.fn() } as never);
+describe('InvitationDeliveryService — one generation', () => {
+  it("delivers a new account's generation: the Auth user, an application link in its organisation's language, the digest stored once sent", async () => {
+    const { db, row, mail, authAdmin, links, service } = harness();
+    expect(await service.deliver(db as never, GEN)).toEqual({ delivered: true });
+    expect(authAdmin.ensureUser).toHaveBeenCalledWith('p', 'a@x.io');
+    expect(mail.send).toHaveBeenCalledWith('a@x.io', expect.objectContaining({ kind: 'invitation', language: 'tr', organisation: 'Org B' }));
+    expect(row.verifierDigest).toBe(invitationDigest(links[0]!));
+    // Only the digest is stored: the secret is in the email alone.
+    expect(JSON.stringify(row)).not.toContain(links[0]);
+    expect(row).toMatchObject({ attempts: 1, lastErrorStep: null });
+  });
 
+  it("an existing identity's generation has no Auth step: it is accepted with the person's own credentials", async () => {
+    const { db, authAdmin, service } = harness({ audience: 'existing_identity' });
+    expect(await service.deliver(db as never, GEN)).toEqual({ delivered: true });
+    expect(authAdmin.ensureUser).not.toHaveBeenCalled();
+  });
+
+  it('a failed email keeps the link an earlier attempt delivered, and records the step and code', async () => {
+    const { db, row, mail, links, service } = harness();
+    await service.deliver(db as never, GEN);
+    const delivered = row.verifierDigest;
+    mail.send.mockResolvedValueOnce({ ok: false, code: 'smtp_failed' } as never);
+    expect(await service.deliver(db as never, GEN)).toEqual({ delivered: false, step: 'email', code: 'smtp_failed' });
+    expect(row.verifierDigest).toBe(delivered);
+    expect(links).toHaveLength(2);
+    expect(row).toMatchObject({ lastErrorStep: 'email', lastErrorCode: 'smtp_failed', attempts: 2 });
+  });
+
+  it("dates a delivery from its own attempt: an overlapping attempt that stamps later and fails never lends it its time", async () => {
+    const { db, row, mail, authAdmin, service } = harness();
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let reached!: () => void;
+    const atMail = new Promise<void>((r) => { reached = r; });
+    mail.send.mockImplementationOnce(async () => { reached(); await held; return { ok: true }; });
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
-      const t1 = new Date('2026-12-05T10:00:00.000Z');
+      const t1 = new Date('2026-12-06T10:00:00.000Z');
       vi.setSystemTime(t1);
-      const first = service.deliver(db as never, PROFILE);
-      await reached;
-      expect(row.lastAttemptAt).toEqual(t1);
-
-      const t2 = new Date('2026-12-05T10:20:00.000Z');
-      vi.setSystemTime(t2);
-      expect(await service.deliver(db as never, PROFILE)).toEqual({ delivered: false, step: 'auth', code: 'auth_unavailable' });
-      expect(row.lastAttemptAt).toEqual(t2); // the overlapping attempt stamped the shared column
-
-      vi.setSystemTime(new Date('2026-12-05T10:21:00.000Z'));
-      releaseFirstMail();
+      const first = service.deliver(db as never, GEN);
+      await atMail;
+      vi.setSystemTime(new Date('2026-12-06T10:20:00.000Z'));
+      authAdmin.ensureUser.mockRejectedValueOnce(new AuthAdminError('auth_unavailable'));
+      expect(await service.deliver(db as never, GEN)).toEqual({ delivered: false, step: 'auth', code: 'auth_unavailable' });
+      vi.setSystemTime(new Date('2026-12-06T10:21:00.000Z'));
+      release();
       expect(await first).toEqual({ delivered: true });
     } finally {
       vi.useRealTimers();
     }
+    expect(row.lastAttemptAt).toEqual(new Date('2026-12-06T10:00:00.000Z'));
+  });
 
-    // The move to `sent` carries the delivering attempt's own stamp, so the bridge dates the generation from t1.
-    expect(sentUpdates).toHaveLength(1);
-    expect(sentUpdates[0].lastAttemptAt).toEqual(new Date('2026-12-05T10:00:00.000Z'));
-    expect(row).toMatchObject({ status: InvitationStatus.sent, lastAttemptAt: new Date('2026-12-05T10:00:00.000Z') });
+  it.each([
+    ['a closed generation', { open: false }, 'not_pending'],
+    ['a legacy (Auth-link) generation, which never gains an application link', { expiryBasis: 'auth_link' }, 'not_pending'],
+    ['an accepted membership', { acceptedAt: new Date() }, 'not_pending'],
+    ['a generation past its seven days', { expiresAt: new Date(Date.now() - 1000) }, 'not_pending'],
+    ['a disabled identity', { disabledAt: new Date() }, 'disabled'],
+    ["an offboarded organisation (the generation's own)", { offboardedAt: new Date() }, 'disabled'],
+    ['a membership this organisation ended', { removedAt: new Date() }, 'disabled'],
+  ] as const)('sends nothing for %s', async (_label, over, skipped) => {
+    const { db, mail, row, service } = harness(over);
+    expect(await service.deliver(db as never, GEN)).toEqual({ delivered: false, skipped });
+    expect(mail.send).not.toHaveBeenCalled();
+    expect(row.attempts).toBe(0);
   });
 });

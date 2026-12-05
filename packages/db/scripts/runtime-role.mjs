@@ -162,10 +162,10 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   // + INSERT and UPDATE on listed columns only — see RUNTIME_COLUMN_INSERTS
   // and RUNTIME_COLUMN_UPDATES.
   profiles: ['SELECT'],
-  // LP4-01's onboarding state: created with its profile, moved along by
-  // delivery and acceptance, never deleted (a withdrawn one is `revoked`).
-  // + UPDATE on the state columns only — see RUNTIME_COLUMN_UPDATES.
-  invitations: ['SELECT', 'INSERT'],
+  // LP4-01's onboarding state, frozen by phase3-round2-access-tree-and-upload
+  // (`invitations_retired` refuses every write): read for history only. The
+  // generations, their delivery and acceptance are `invitation_issuances`.
+  invitations: ['SELECT'],
   // phase3 (D5): the "you were added" email owed and its outcome: inserted
   // with the role, + UPDATE on the delivery state only (RUNTIME_COLUMN_UPDATES).
   membership_notices: ['SELECT', 'INSERT'],
@@ -174,17 +174,19 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   consents: ['SELECT'],
   // + UPDATE on `categories` only — see RUNTIME_COLUMN_UPDATES.
   user_subsidiary_access: ['SELECT', 'INSERT', 'DELETE'],
-  // phase3-round2-foundation: a person's membership of one organisation. Its
-  // home row is written by the `profiles_home_membership` trigger (a definer);
-  // the runtime role reads it and ends one (+ UPDATE on `removed_at`,
-  // `removed_by` — RUNTIME_COLUMN_UPDATES, which also lets TA030 and the
+  // phase3-round2-foundation: a person's membership of one organisation. A
+  // home row is created with its profile by the `profiles_home_membership`
+  // trigger (a definer). PR2: the API writes the role (mirrored onto the home
+  // profile by `organisation_memberships_home_mirror`), the acceptance, the
+  // end, and a membership of an existing identity (RUNTIME_COLUMN_INSERTS /
+  // RUNTIME_COLUMN_UPDATES; the UPDATE grant also lets TA030 and the
   // in-transaction authority reads lock it FOR SHARE).
   organisation_memberships: ['SELECT'],
   // Withdrawn grants, written by the `user_subsidiary_access_removed` trigger
   // (a definer) and the migration's back-fill: read only.
   membership_access_removals: ['SELECT'],
-  // Invitation generations, written by the `invitations_issuance_bridge`
-  // trigger (a definer) and the migration's back-fill: read only until PR2.
+  // Invitation generations: PR2's API is their one writer (listed columns
+  // only — RUNTIME_COLUMN_INSERTS / RUNTIME_COLUMN_UPDATES); never deleted.
   invitation_issuances: ['SELECT'],
   // A submission attempt's queue, inserted in the submit transaction; never
   // updated or deleted by the runtime role.
@@ -288,6 +290,15 @@ export const RUNTIME_COLUMN_INSERTS = Object.freeze({
   // (their schema defaults) and the two timestamps on every create.
   // + `job_title`, the registrant's (self-service registration).
   profiles: ['id', 'email', 'full_name', 'job_title', 'role', 'language', 'theme', 'auth_sync_generation', 'organisation_id', 'created_at', 'updated_at'],
+  // PR2: a membership of an existing identity (an invitation into another
+  // organisation) or of an organisation's creator — never its end.
+  organisation_memberships: ['profile_id', 'organisation_id', 'role', 'accepted_at', 'acceptance'],
+  // PR2: a generation opened (an invitation, a resend, an acceptance with
+  // none open) — never its delivery state, which starts empty.
+  invitation_issuances: [
+    'id', 'profile_id', 'organisation_id', 'recipient_email', 'issued_by', 'issued_at', 'expiry_basis', 'expires_at',
+    'used_at', 'supersedes_id', 'origin', 'open_key', 'audience', 'verifier_digest', 'language',
+  ],
   // Registration creates the organisation: its name, country, geography and
   // currency — never `offboarded_at`, so an organisation is born active.
   // Prisma fills `id` and the two timestamps, and `consolidation_approach`,
@@ -370,12 +381,12 @@ export const RUNTIME_COLUMN_UPDATES = Object.freeze({
   // phase3 (D10): a saved answer corrected; never its organisation, category,
   // kind, field or key.
   bulk_mappings: ['value', 'subsidiary_id', 'location_id', 'updated_by', 'updated_at'],
-  // The role changes at runtime (AccessAdminService), and so does the UI
-  // language, the user's own (LP3-01, PATCH /me/preferences); the
-  // organisation never does (D17). LP4-01: an account is disabled and enabled
-  // (D19), Auth's catch-up is flagged (K4) and the reset cooldown kept.
+  // The UI language changes at runtime, the user's own (LP3-01, PATCH
+  // /me/preferences); the organisation never does (D17). LP4-01: an account
+  // is disabled and enabled (D19), Auth's catch-up is flagged (K4) and the
+  // reset cooldown kept. PR2: the role is the membership's — the home
+  // profile's copy is written by the mirror trigger only.
   profiles: [
-    'role',
     'language',
     'updated_at',
     'disabled_at',
@@ -383,19 +394,6 @@ export const RUNTIME_COLUMN_UPDATES = Object.freeze({
     'auth_sync_pending_since',
     'auth_sync_generation',
     'recovery_sent_at',
-  ],
-  // The state an invitation moves through; never its profile, inviter,
-  // language or creation time.
-  invitations: [
-    'status',
-    'attempts',
-    'last_error_step',
-    'last_error_code',
-    'last_attempt_at',
-    'sent_at',
-    'accepted_at',
-    'revoked_at',
-    'updated_at',
   ],
   // A standard user's ticked categories change in place (inc26-roles-
   // approval-chain, one UPDATE and one audit row), and so does a row's kind
@@ -406,9 +404,16 @@ export const RUNTIME_COLUMN_UPDATES = Object.freeze({
   // one UPDATE and one audit row.
   user_subsidiary_access: ['categories', 'role'],
   membership_notices: ['status', 'last_error_code', 'sent_at'],
-  // phase3-round2-foundation: one organisation's access ended (offboarding);
-  // never its role (the home row follows `profiles.role` through a trigger).
-  organisation_memberships: ['removed_at', 'removed_by'],
+  // phase3-round2-foundation: one organisation's access ended (offboarding).
+  // PR2: its role (AccessAdminService, the one writer) and its acceptance.
+  organisation_memberships: ['role', 'accepted_at', 'acceptance', 'removed_at', 'removed_by'],
+  // PR2: a generation used, cancelled or superseded, its link's verifier
+  // replaced by a delivery attempt, and that delivery's state; never its
+  // membership, recipient, issuer, issue time, expiry or audience.
+  invitation_issuances: [
+    'used_at', 'cancelled_at', 'superseded_at', 'open_key', 'verifier_digest', 'attempts', 'last_attempt_at',
+    'sent_at', 'last_error_step', 'last_error_code',
+  ],
   // Everything an edit changes; never `id` or `organisation_id`, so not even a
   // bug can move a subsidiary — and every record, file and lock under it — to
   // another tenant. A new column needs its grant here and in a migration.
@@ -1212,15 +1217,18 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
   // (`columns`): no other column of a profile can make it organisation-wide.
   { table: 'profiles', trigger: 'profiles_org_role_holds_no_company', fn: 'profiles_org_role_holds_no_company', type: ROW | BEFORE | ON.insert | ON.update, columns: ['role'] },
   // phase3-round2-foundation: TA030 on the membership itself, in each
-  // organisation; and the bridge that keeps the home membership's role in
-  // step with `profiles.role` for every writer, narrowed to the two columns.
+  // organisation; and the home membership created with its profile, a home
+  // move refused and (PR2) a disagreeing direct role write refused, narrowed
+  // to the two columns.
   { table: 'organisation_memberships', trigger: 'organisation_memberships_role_holder', fn: 'organisation_memberships_role_holder', type: ROW | BEFORE | ON.insert | ON.update, columns: ['role'] },
   { table: 'profiles', trigger: 'profiles_home_membership', fn: 'profiles_home_membership', type: ROW | ON.insert | ON.update, columns: ['organisation_id', 'role'], definer: true },
   // Every access-row delete keeps what it withdrew (a definer: the runtime
   // role holds no write grant on the removals).
   { table: 'user_subsidiary_access', trigger: 'user_subsidiary_access_removed', fn: 'user_subsidiary_access_removed', type: ROW | ON.delete, definer: true },
-  // Every invitation state change is carried to its generations.
-  { table: 'invitations', trigger: 'invitations_issuance_bridge', fn: 'invitations_issuance_bridge', type: ROW | ON.insert | ON.update, columns: ['status'], definer: true },
+  // PR2: the home membership's role mirrored onto its profile.
+  { table: 'organisation_memberships', trigger: 'organisation_memberships_home_mirror', fn: 'organisation_memberships_home_mirror', type: ROW | ON.update, columns: ['role'], definer: true },
+  // PR2: the legacy invitation rows are frozen for every writer.
+  { table: 'invitations', trigger: 'invitations_retired', fn: 'invitations_retired', type: ROW | BEFORE | ON.insert | ON.update },
   // A company's closure excludes that company only; a closure's scope is fixed.
   { table: 'reporting_year_closure_exclusions', trigger: 'reporting_year_closure_exclusions_in_scope', fn: 'reporting_year_closure_exclusions_in_scope', type: ROW | BEFORE | ON.insert | ON.update, definer: true },
   { table: 'reporting_year_closures', trigger: 'reporting_year_closures_scope_fixed', fn: 'reporting_year_closures_scope_fixed', type: ROW | BEFORE | ON.update },
@@ -1613,7 +1621,7 @@ const GUARDED_TABLES = Object.freeze([
   'import_batches',
   // phase3-round2-foundation: a stray trigger could re-point a membership's
   // role after TA030 compared it. (`invitations` carries a registered trigger,
-  // the issuance bridge, and is not watched for others, as `profiles`.)
+  // `invitations_retired`, and is not watched for others, as `profiles`.)
   'organisation_memberships',
   // A stray trigger could let a company's closure exclude another company.
   'reporting_year_closures', 'reporting_year_closure_exclusions',

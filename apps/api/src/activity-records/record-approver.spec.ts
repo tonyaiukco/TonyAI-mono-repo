@@ -4,6 +4,7 @@ import { AccountDisabledError } from '../auth/access-errors';
 import { errorCodeOf, ResourceNotFoundError } from '../common/api-error';
 import { SelfApprovalRefusedError, SelfReviewRefusedError } from './errors';
 import {
+  ACCEPTED_MEMBERSHIP,
   ACTIVE_ACCOUNT,
   approversFor,
   assertRecordApprover,
@@ -101,6 +102,13 @@ interface Account {
 
 const ORG_WIDE = new Set(['masterkey', 'auditor']);
 
+/**
+ * PR2: the membership's acceptance, from the fixture's invitation — accepted
+ * when never invited (seeded) or accepted; pending otherwise.
+ */
+const acceptedOf = (a: Account): Date | null =>
+  a.invitation == null || a.invitation === 'accepted' ? new Date('2026-01-01') : null;
+
 /** A db mock that answers every read from `accounts`, through the where and
  *  select each read builds — so a wrong where is a wrong answer. */
 function dbOf(accounts: Account[]) {
@@ -111,7 +119,7 @@ function dbOf(accounts: Account[]) {
     organisationId: a.organisationId ?? 'org-1',
     invitation: a.invitation == null ? null : { status: a.invitation },
     // phase3-round2-foundation: each account's one membership, in its organisation, with its role.
-    organisationMemberships: [{ organisationId: a.organisationId ?? 'org-1', role: a.memberRole ?? a.role, removedAt: a.membershipRemoved ? new Date('2026-12-01') : null }],
+    organisationMemberships: [{ organisationId: a.organisationId ?? 'org-1', role: a.memberRole ?? a.role, removedAt: a.membershipRemoved ? new Date('2026-12-01') : null, acceptedAt: acceptedOf(a) }],
   });
   const rowsOf = (a: Account): Row[] => {
     const rows: AccessRow[] = [
@@ -126,7 +134,7 @@ function dbOf(accounts: Account[]) {
       organisationId: a.organisationId ?? 'org-1',
       profile: profileRow(a),
       // phase3-round2-foundation: the membership the row belongs to.
-      membership: { removedAt: a.membershipRemoved ? new Date('2026-12-01') : null },
+      membership: { removedAt: a.membershipRemoved ? new Date('2026-12-01') : null, acceptedAt: acceptedOf(a) },
     }));
   };
   const accessRows = accounts.flatMap(rowsOf);
@@ -201,11 +209,9 @@ const FORBIDDEN = 'Only a masterkey or a super_admin may decide records';
 // ---------------------------------------------------------------------------
 
 describe('ACTIVE_ACCOUNT / companiesWithActiveSuperAdmin — "an active super_admin" (ruling R3; phase3 D6)', () => {
-  it('is an account not disabled, with an accepted invitation or none', () => {
-    expect(ACTIVE_ACCOUNT).toEqual({
-      disabledAt: null,
-      OR: [{ invitation: null }, { invitation: { status: 'accepted' } }],
-    });
+  it('is an account not disabled, whose membership stands and was accepted (PR2: the membership\'s acceptance)', () => {
+    expect(ACTIVE_ACCOUNT).toEqual({ disabledAt: null });
+    expect(ACCEPTED_MEMBERSHIP).toEqual({ removedAt: null, acceptedAt: { not: null } });
   });
 
   it.each([
@@ -242,7 +248,7 @@ describe('ACTIVE_ACCOUNT / companiesWithActiveSuperAdmin — "an active super_ad
     expect(await companiesWithActiveSuperAdmin(asTx(db), ['sub-a', 'sub-c', 'sub-a'])).toEqual(new Set(['sub-a']));
     expect(db.userSubsidiaryAccess.findMany).toHaveBeenCalledTimes(1);
     expect(db.userSubsidiaryAccess.findMany).toHaveBeenCalledWith({
-      where: { subsidiaryId: { in: ['sub-a', 'sub-c'] }, kind: 'assigned', role: 'super_admin', profile: ACTIVE_ACCOUNT, membership: { removedAt: null } },
+      where: { subsidiaryId: { in: ['sub-a', 'sub-c'] }, kind: 'assigned', role: 'super_admin', profile: ACTIVE_ACCOUNT, membership: ACCEPTED_MEMBERSHIP },
       select: { subsidiaryId: true },
       distinct: ['subsidiaryId'],
     });
@@ -598,7 +604,7 @@ describe('assertRecordApprover — the decision\'s own re-read and its refusals,
         disabledAt: true,
         subsidiaryAccess: { where: { subsidiaryId: 'sub-a', kind: 'assigned' }, select: { role: true } },
         // phase3-round2-foundation: the decider's membership of the request's organisation.
-        organisationMemberships: { where: { organisationId: 'org-1' }, select: { role: true, removedAt: true } },
+        organisationMemberships: { where: { organisationId: 'org-1' }, select: { role: true, removedAt: true, acceptedAt: true } },
       },
     });
     expect(db.profile.findMany).toHaveBeenCalledTimes(1);
@@ -689,7 +695,7 @@ describe('awaitingDecisionWhere — the review queue\'s default view as a filter
     });
     expect(db.userSubsidiaryAccess.findMany).toHaveBeenCalledWith({
       where: { organisationId: 'org-1', kind: 'assigned', role: 'super_admin', profile: { disabledAt: null }, membership: { removedAt: null } },
-      select: { userId: true, subsidiaryId: true, profile: { select: { disabledAt: true, invitation: { select: { status: true } } } } },
+      select: { userId: true, subsidiaryId: true, membership: { select: { acceptedAt: true } } },
     });
     // Another organisation's super_admin does not staff sub-c here, nor route its records.
     expect(listed(where)).toEqual(['own-sa', 'sa2-a', 'own-mk', 'std-c', 'mk2', 'gone-c']);

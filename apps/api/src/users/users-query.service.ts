@@ -12,6 +12,7 @@ import {
   isLocale,
   type Category,
   type CursorPage,
+  invitationIssuanceState,
   type InvitationStateDTO,
   type UserRole,
   type UserSummaryDTO,
@@ -27,6 +28,7 @@ import {
   type KeysetSort,
 } from '../common/keyset-cursor';
 import { derivedAccountRole } from '../auth/access-admin.service';
+import { AUTH_LINK_TTL_HOURS } from '../mail/mail-templates';
 import type { RequestUser } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -40,16 +42,28 @@ const SUMMARY_SELECT = {
   authSyncPendingSince: true,
   createdAt: true,
   subsidiaryAccess: { select: { subsidiaryId: true, categories: true, kind: true, role: true }, orderBy: [{ subsidiaryId: 'asc' }, { kind: 'asc' }] },
-  invitation: {
+  organisationMemberships: {
     select: {
-      status: true,
-      language: true,
-      attempts: true,
-      lastErrorStep: true,
-      lastErrorCode: true,
-      lastAttemptAt: true,
-      sentAt: true,
+      role: true,
       acceptedAt: true,
+      invitationIssuances: {
+        orderBy: [{ issuedAt: 'desc' }, { createdAt: 'desc' }],
+        take: 1,
+        select: {
+          language: true,
+          attempts: true,
+          lastErrorStep: true,
+          lastErrorCode: true,
+          lastAttemptAt: true,
+          sentAt: true,
+          issuedAt: true,
+          expiryBasis: true,
+          expiresAt: true,
+          usedAt: true,
+          cancelledAt: true,
+          supersededAt: true,
+        },
+      },
     },
   },
 } satisfies Prisma.ProfileSelect;
@@ -60,10 +74,50 @@ type SummaryRow = Prisma.ProfileGetPayload<{ select: typeof SUMMARY_SELECT }>;
  * The summary's select for one organisation (phase3-round2-foundation): a
  * person may hold company rows in several organisations, and a reader sees
  * only its own organisation's — never another's company, role or categories.
+ * PR2: the role, acceptance and invitation are that organisation's membership's.
  */
 function summarySelect(organisationId: string) {
-  return { ...SUMMARY_SELECT, subsidiaryAccess: { ...SUMMARY_SELECT.subsidiaryAccess, where: { organisationId } } };
+  return {
+    ...SUMMARY_SELECT,
+    subsidiaryAccess: { ...SUMMARY_SELECT.subsidiaryAccess, where: { organisationId } },
+    organisationMemberships: { ...SUMMARY_SELECT.organisationMemberships, where: { organisationId } },
+  };
 }
+
+/** The membership's role (PR2), else — a hand-built row — the profile's. */
+function memberRole(row: SummaryRow): UserRole {
+  return (row.organisationMemberships[0]?.role ?? row.role) as UserRole;
+}
+
+/** A membership's invitation as the users screen shows it (PR2: its latest generation). */
+export function invitationState(
+  membership: SummaryRow['organisationMemberships'][number] | undefined,
+  now: Date = new Date(),
+): InvitationStateDTO | null {
+  const g = membership?.invitationIssuances[0];
+  if (!membership || !g) return null;
+  const accepted = membership.acceptedAt !== null;
+  const issuanceState = invitationIssuanceState(
+    { expiryBasis: g.expiryBasis === 'issuance' ? 'issuance' : 'auth_link', issuedAt: g.issuedAt, expiresAt: g.expiresAt, usedAt: g.usedAt, cancelledAt: g.cancelledAt, supersededAt: g.supersededAt },
+    now,
+    AUTH_LINK_TTL_SECONDS,
+  );
+  return {
+    status: accepted ? 'accepted' : g.cancelledAt ? 'revoked' : g.sentAt ? 'sent' : 'pending',
+    language: isLocale(g.language) ? g.language : DEFAULT_LOCALE,
+    attempts: g.attempts,
+    lastErrorStep: g.lastErrorStep === 'auth' || g.lastErrorStep === 'email' ? g.lastErrorStep : null,
+    lastErrorCode: g.lastErrorCode,
+    lastAttemptAt: iso(g.lastAttemptAt),
+    sentAt: iso(g.sentAt),
+    acceptedAt: iso(membership.acceptedAt),
+    expiresAt: g.expiryBasis === 'issuance' ? iso(g.expiresAt) : null,
+    issuanceState,
+  };
+}
+
+/** Supabase Auth's link lifetime (`otp_expiry`), as the emails state it. */
+const AUTH_LINK_TTL_SECONDS = AUTH_LINK_TTL_HOURS * 3600;
 
 const iso = (value: Date | null): string | null => (value ? value.toISOString() : null);
 
@@ -93,10 +147,11 @@ const WHOLE: SummaryScope = { companies: null, scoped: false };
  * elsewhere, and the role it was given of one that holds none.
  */
 function summaryRole(row: SummaryRow, visible: SummaryRow['subsidiaryAccess'], view: SummaryScope): UserRole {
-  if (view.companies === null || can(row.role, 'scope.organisation')) return row.role;
+  const role = memberRole(row);
+  if (view.companies === null || can(role, 'scope.organisation')) return role;
   const derived = derivedAccountRole(visible);
   if (derived !== null) return derived;
-  return view.scoped && row.subsidiaryAccess.length > 0 ? 'standard_user' : row.role;
+  return view.scoped && row.subsidiaryAccess.length > 0 ? 'standard_user' : role;
 }
 
 /**
@@ -112,27 +167,18 @@ export function toUserSummary(row: SummaryRow, scope: SummaryScope | ReadonlySet
   // not name), so a part hidden here would be withdrawn by its editor.
   const visible = row.subsidiaryAccess.filter((g) =>
     view.companies === null || view.companies.has(g.subsidiaryId) || (!view.scoped && g.kind === 'central_reporter'));
-  const invitation: InvitationStateDTO | null = row.invitation
-    ? {
-        status: row.invitation.status,
-        language: isLocale(row.invitation.language) ? row.invitation.language : DEFAULT_LOCALE,
-        attempts: row.invitation.attempts,
-        lastErrorStep: row.invitation.lastErrorStep === 'auth' || row.invitation.lastErrorStep === 'email'
-          ? row.invitation.lastErrorStep
-          : null,
-        lastErrorCode: row.invitation.lastErrorCode,
-        lastAttemptAt: iso(row.invitation.lastAttemptAt),
-        sentAt: iso(row.invitation.sentAt),
-        acceptedAt: iso(row.invitation.acceptedAt),
-      }
-    : null;
+  const membership = row.organisationMemberships[0];
+  const invitation = invitationState(membership);
+  // Pending until this organisation's membership is accepted (PR2); a
+  // hand-built row without one reads as before.
+  const invited = membership ? membership.acceptedAt === null : invitation !== null && invitation.status !== 'accepted';
   return {
     id: row.id,
     email: row.email,
     fullName: row.fullName,
     role: summaryRole(row, visible, view),
     language: isLocale(row.language) ? row.language : DEFAULT_LOCALE,
-    status: row.disabledAt ? 'disabled' : invitation && invitation.status !== 'accepted' ? 'invited' : 'active',
+    status: row.disabledAt ? 'disabled' : invited ? 'invited' : 'active',
     access: visible
       .map((g) => ({
         subsidiaryId: g.subsidiaryId,
@@ -205,13 +251,18 @@ function usersView(actor: RequestUser): UsersView {
 }
 
 /** The accounts a view lists. */
+function memberOf(organisationId: string, roles?: readonly UserRole[]): Prisma.ProfileWhereInput {
+  // PR2: whatever the person's home — a standing membership of this organisation.
+  return { organisationMemberships: { some: { organisationId, removedAt: null, ...(roles ? { role: { in: [...roles] } } : {}) } } };
+}
+
 function listedWhere(view: UsersView): Prisma.ProfileWhereInput {
   if (view.scope === null) {
-    if (view.view === null) return { organisationId: view.organisationId };
+    if (view.view === null) return memberOf(view.organisationId);
     return {
-      organisationId: view.organisationId,
+      ...memberOf(view.organisationId),
       OR: [
-        { role: { in: [...ROLE_CAPABILITIES['scope.organisation']] } },
+        memberOf(view.organisationId, ROLE_CAPABILITIES['scope.organisation']),
         { subsidiaryAccess: { some: { subsidiaryId: view.view, organisationId: view.organisationId } } },
       ],
     };
@@ -220,8 +271,7 @@ function listedWhere(view: UsersView): Prisma.ProfileWhereInput {
   // role held THERE decides what it may change, never the account's derived
   // role (phase3 design D1) — and accounts with company roles but no row yet.
   return {
-    organisationId: view.organisationId,
-    role: { in: [...COMPANY_ROLES] },
+    ...memberOf(view.organisationId, COMPANY_ROLES),
     OR: [
       { subsidiaryAccess: { none: { organisationId: view.organisationId } } },
       { subsidiaryAccess: { some: { subsidiaryId: { in: [...view.scope] }, organisationId: view.organisationId } } },
@@ -259,11 +309,11 @@ export class UsersQueryService {
   async summary(actor: RequestUser, profileId: string): Promise<UserSummaryDTO> {
     const view = usersView(actor);
     const where: Prisma.ProfileWhereInput = view.scope === null
-      ? { id: profileId, organisationId: view.organisationId }
+      ? { id: profileId, ...memberOf(view.organisationId) }
       // Any account with company roles: the account a write has just acted on
       // may since hold no row inside the reader's companies (only the rows
       // inside them are shown).
-      : { id: profileId, organisationId: view.organisationId, role: { in: [...COMPANY_ROLES] } };
+      : { id: profileId, ...memberOf(view.organisationId, COMPANY_ROLES) };
     const row = await this.prisma.profile.findFirst({ where, select: summarySelect(view.organisationId) });
     if (!row) throw new ResourceNotFoundError('user_not_found');
     return toUserSummary(row, summaryScope(view));

@@ -252,8 +252,9 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     // phase3-round2-foundation adds TA030 on the membership, the home
     // membership bridge, the withdrawn-access keeper, the invitation issuance
     // bridge, and the current declaration's three statement triggers on each
-    // of the six version tables.
-    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2);
+    // of the six version tables. PR2 retires the issuance bridge and adds the
+    // home-role mirror and the frozen legacy invitations' guard.
+    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2 + 1);
     // inc28-fuel-bulk (D9): TA028 on update; TA029 on every write event.
     for (const [trigger, type] of [
       ['activity_records_fuel_batch_fixed', 1 | 2 | 16],
@@ -299,7 +300,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
       'report_datasets_guard', 'report_issuances_guard', 'unit_conversions_record_delete', 'unit_conversions_record_insert',
       // phase3-round2-foundation: the writers of the tables the runtime role only reads.
       ...['delete', 'insert', 'update'].flatMap((op) => Array(6).fill(`boundary_declarations_sync_${op}`)),
-      'invitations_issuance_bridge', 'profiles_home_membership', 'reporting_year_closure_exclusions_in_scope', 'user_subsidiary_access_removed', 'user_subsidiary_access_role_holder',
+      'organisation_memberships_home_mirror', 'profiles_home_membership', 'reporting_year_closure_exclusions_in_scope', 'user_subsidiary_access_removed', 'user_subsidiary_access_role_holder',
     ].sort());
     expect(INTEGRITY_TRIGGERS.find((t) => t.trigger === 'inventory_sources_before_truncate')).toMatchObject({
       fn: 'inventory_boundary_before_truncate',

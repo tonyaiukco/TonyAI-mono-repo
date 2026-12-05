@@ -1,3 +1,4 @@
+import { INVITATION_VALIDITY_DAYS } from '@tonyai/shared-types';
 import { describe, expect, it } from 'vitest';
 import { AUTH_LINK_TTL_HOURS, escapeHtml, MAIL_CATALOGUES, renderMail } from './mail-templates';
 
@@ -71,7 +72,9 @@ describe('renderMail', () => {
     expect(mail.subject).toBe("TonyAI'da Örnek Holding için davetiniz var");
     expect(mail.text).toContain('Mehmet, sizi');
     expect(mail.text).toContain(LINK);
-    expect(mail.text).toContain(`${AUTH_LINK_TTL_HOURS} saat`);
+    // PR2: an invitation's application link is valid for its generation's seven days.
+    expect(mail.text).toContain(`${INVITATION_VALIDITY_DAYS} gün`);
+    expect(mail.text).not.toContain('saat');
     expect(mail.text).toContain('yöneticinizden');
     expect(mail.html).toContain('lang="tr"');
     expect(mail.html).toContain(`href="${escapeHtml(LINK)}"`);

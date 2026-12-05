@@ -138,16 +138,18 @@ export class RegistrationService {
     const email = normaliseEmail(job.email);
     // Exact equality on the stored spelling, as everywhere an address is looked up.
     const existing = await this.prisma.profile.findUnique({ where: { email }, select: { id: true } });
-    let profileId: string;
+    let generationId: string;
     if (existing) {
       // Submitted again: the unaccepted invitation of a registered account goes
-      // out once more; an active, disabled, invited or provisioned account gets
-      // nothing — and the typed company and job title are ignored either way.
-      if (!(await this.access.reopenRegistration(existing.id, REGISTRATION_COOLDOWN_SECONDS, REGISTRATION_MAX_DELIVERIES))) return 'skipped';
-      profileId = existing.id;
+      // out once more (a new generation, PR2); an active, disabled, invited or
+      // provisioned account gets nothing — and the typed company and job title
+      // are ignored either way.
+      const reopened = await this.access.reopenRegistration(existing.id, REGISTRATION_COOLDOWN_SECONDS, REGISTRATION_MAX_DELIVERIES);
+      if (!reopened) return 'skipped';
+      generationId = reopened;
     } else {
       try {
-        ({ profileId } = await this.access.registerOrganisation({
+        ({ generationId } = await this.access.registerOrganisation({
           email,
           fullName: `${job.firstName.trim()} ${job.lastName.trim()}`,
           jobTitle: job.jobTitle,
@@ -162,7 +164,7 @@ export class RegistrationService {
         throw error;
       }
     }
-    const outcome = await this.delivery.deliver(this.prisma, profileId);
+    const outcome = await this.delivery.deliver(this.prisma, generationId);
     return outcome.delivered ? 'sent' : 'skipped' in outcome ? 'skipped' : 'failed';
   }
 }

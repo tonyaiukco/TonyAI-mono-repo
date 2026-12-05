@@ -43,6 +43,8 @@ import {
   type UserAccessGrantDTO,
   type UserRole,
   USER_ROLES,
+  type AcceptInvitationRequest,
+  type InvitationOpenRequest,
 } from '@tonyai/shared-types';
 import { CursorPageQueryDto } from '../../common/cursor-page-query.dto';
 import { canonicalUuid, UUID_SHAPE } from '../../common/parse-uuid-param.pipe';
@@ -276,4 +278,19 @@ export class RegistrationDto implements RegistrationRequest {
 
   @IsIn(SUPPORTED_LOCALES)
   language!: Locale;
+}
+
+/** POST /api/v1/invitations/open — public (PR2). The link's secret, opaque. */
+export class InvitationOpenDto implements InvitationOpenRequest {
+  @IsString()
+  @MaxLength(128)
+  token!: string;
+}
+
+/** POST /api/v1/invitations/accept (PR2): the link's secret; absent for a legacy invitation. */
+export class AcceptInvitationDto implements AcceptInvitationRequest {
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  token?: string;
 }

@@ -255,6 +255,43 @@ export function mayAcceptInvitation(state: InvitationIssuanceState): boolean {
   return state === 'open';
 }
 
+/**
+ * PR2: what opening an invitation link answers (`POST /invitations/open`,
+ * public; nothing is consumed). A new account also receives a short-lived
+ * Auth handoff to sign in with (`verifyOtp({ token_hash, type })`), then sets
+ * a password and accepts; an existing identity signs in with its own
+ * credentials and accepts. Every closed, expired or unknown link answers 410
+ * `invitation_no_longer_valid`.
+ */
+export interface InvitationOpenDTO {
+  audience: InvitationAudience;
+  /** The inviting organisation's short name, as the email names it. */
+  organisationName: string;
+  /** The recipient address the link is bound to. */
+  email: string;
+  expiresAt: string;
+  handoff: { tokenHash: string; type: 'invite' | 'email' } | null;
+}
+
+/** `POST /invitations/open` body. */
+export interface InvitationOpenRequest {
+  token: string;
+}
+
+/**
+ * `POST /invitations/accept` body (PR2): the link's secret accepts exactly its
+ * generation's membership for the signed-in recipient. Without a token, only
+ * a legacy (pre-PR2) invitation of the caller is accepted, as before.
+ */
+export interface AcceptInvitationRequest {
+  token?: string;
+}
+
+/** The organisation whose membership was accepted (null: nothing to accept, a legacy no-op). */
+export interface AcceptInvitationResponse {
+  organisationId: string | null;
+}
+
 // ---------------------------------------------------------------------------
 // Versioned notices and their receipts (item 18)
 // ---------------------------------------------------------------------------

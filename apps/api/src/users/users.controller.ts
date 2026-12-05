@@ -40,11 +40,21 @@ export class UsersController {
     });
   }
 
-  /** Re-sends an invitation not yet accepted, with a fresh link (the last one stops working). */
+  /**
+   * Re-sends an invitation not yet accepted: a new seven-day generation (PR2),
+   * the open one superseded — its link stops working.
+   */
   @Post(':id/invitation/resend')
   @HttpCode(200)
   resend(@CurrentUser() user: RequestUser, @Param('id', CanonicalIdPipe) id: string): Promise<UserSummaryDTO> {
     return this.lifecycle.resendInvitation(user, id);
+  }
+
+  /** PR2: cancels the open invitation; 409 `invitation_closed` when none is open. */
+  @Post(':id/invitation/cancel')
+  @HttpCode(200)
+  cancel(@CurrentUser() user: RequestUser, @Param('id', CanonicalIdPipe) id: string): Promise<UserSummaryDTO> {
+    return this.lifecycle.cancelInvitation(user, id);
   }
 
   @Patch(':id/role')

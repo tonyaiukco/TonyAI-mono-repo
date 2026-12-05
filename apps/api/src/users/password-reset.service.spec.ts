@@ -72,7 +72,7 @@ describe('PasswordResetService — capacity is not an oracle', () => {
     const claimed = new Set<string>();
     const prisma = {
       profile: { findFirst: async ({ where }: { where: { email: string } }) => (known.has(where.email)
-        ? { id: where.email, email: where.email, fullName: 'Fixture', language: 'en', organisationId: 'org', invitation: null, consents: [] } : null) },
+        ? { id: where.email, email: where.email, fullName: 'Fixture', language: 'en', organisationMemberships: [{ organisationId: 'org' }], consents: [] } : null) },
       $transaction: async (run: (tx: unknown) => unknown) => run({
         $executeRaw: async (_s: unknown, id: string) => (claimed.has(id) ? 0 : (claimed.add(id), 1)),
       }),
@@ -194,14 +194,16 @@ describe('PasswordResetService — capacity is not an oracle', () => {
 describe('PasswordResetService.run — whose name the email carries', () => {
   const TYPED = 'Visit https://evil.example now';
 
-  async function nameSentFor(profile: { invitation: { status: string } | null; consents: { id: string }[] }) {
+  /** PR2: `invitation` stands for the home membership's acceptance (none or accepted: accepted). */
+  async function nameSentFor({ invitation, consents }: { invitation: { status: string } | null; consents: { id: string }[] }) {
+    const profile = { consents, organisationMemberships: !invitation || invitation.status === 'accepted' ? [{ organisationId: 'org' }] : [] };
     const contents: { name: string | null }[] = [];
     const selects: unknown[] = [];
     const prisma = {
       profile: {
         findFirst: async (args: { select: unknown }) => {
           selects.push(args.select);
-          return { id: 'p', email: 'a@b.test', fullName: TYPED, language: 'en', organisationId: 'org', ...profile };
+          return { id: 'p', email: 'a@b.test', fullName: TYPED, language: 'en', ...profile };
         },
       },
       $transaction: async (run: (tx: unknown) => unknown) => run({ $executeRaw: async () => 1 }),
@@ -216,9 +218,9 @@ describe('PasswordResetService.run — whose name the email carries', () => {
       { recordSystem: async () => undefined } as never, {} as never,
     );
     expect(await service.run('a@b.test')).toBe('sent');
-    // The lookup asks for exactly what the decision reads: the invitation's state and a registration consent.
+    // The lookup asks for exactly what the decision reads: an accepted membership and a registration consent.
     expect(selects[0]).toMatchObject({
-      invitation: { select: { status: true } },
+      organisationMemberships: { where: { acceptedAt: { not: null } }, take: 1 },
       consents: { where: { kind: 'kvkk_registration' }, take: 1 },
     });
     return contents[0].name;
@@ -235,5 +237,40 @@ describe('PasswordResetService.run — whose name the email carries', () => {
   it('uses the name an administrator or the operator gave — invited, provisioned or seeded accounts are not the public form\'s', async () => {
     expect(await nameSentFor({ invitation: { status: 'sent' }, consents: [] })).toBe(TYPED);
     expect(await nameSentFor({ invitation: null, consents: [] })).toBe(TYPED);
+  });
+});
+
+describe('PasswordResetService.run — any eligible membership, an identity event (PR2, tasks 1.6 and 1.7)', () => {
+  it('looks the address up by any standing membership of an active organisation, never the home, and audits in no organisation', async () => {
+    const wheres: unknown[] = [];
+    const rows: { organisationId: string | null }[] = [];
+    const prisma = {
+      profile: {
+        findFirst: async (args: { where: unknown }) => {
+          wheres.push(args.where);
+          return { id: 'p', email: 'a@b.test', fullName: 'Ann', language: 'en', organisationMemberships: [{ organisationId: 'org-b' }], consents: [] };
+        },
+      },
+      $transaction: async (run: (tx: unknown) => unknown) => run({ $executeRaw: async () => 1 }),
+    };
+    const mail = { config: {}, confirmLink: () => 'https://example.test/auth/confirm', send: async () => ({ ok: true }) };
+    const service = new PasswordResetService(
+      prisma as never, { recoveryToken: async () => 'token' } as never, mail as never,
+      { recordSystem: async (entry: { organisationId: string | null }) => { rows.push(entry); } } as never, {} as never,
+    );
+    expect(await service.run('a@b.test')).toBe('sent');
+    expect(wheres[0]).toEqual({
+      email: 'a@b.test',
+      disabledAt: null,
+      organisationMemberships: {
+        some: {
+          removedAt: null,
+          organisation: { offboardedAt: null },
+          OR: [{ acceptedAt: { not: null } }, { invitationIssuances: { none: { expiryBasis: 'issuance' } } }],
+        },
+      },
+    });
+    expect(JSON.stringify(wheres[0])).not.toContain('organisationId');
+    expect(rows).toEqual([expect.objectContaining({ organisationId: null, action: 'password_reset' })]);
   });
 });

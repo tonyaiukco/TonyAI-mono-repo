@@ -30,8 +30,8 @@ function setup(options: { config?: typeof CONFIG; existing?: { id: string } | nu
   const limits = new RuntimeLimits();
   const prisma = { profile: { findUnique: vi.fn(async () => options.existing ?? null) } };
   const access = {
-    registerOrganisation: vi.fn(async () => ({ organisationId: 'org', profileId: 'new-profile' })),
-    reopenRegistration: vi.fn(async () => true),
+    registerOrganisation: vi.fn(async () => ({ organisationId: 'org', profileId: 'new-profile', generationId: 'gen-new' })),
+    reopenRegistration: vi.fn(async (): Promise<string | null> => 'gen-reopened'),
   };
   const delivery = { deliver: vi.fn(async () => ({ delivered: true }) as unknown) };
   const service = new RegistrationService(
@@ -172,7 +172,7 @@ describe('RegistrationService.run — the three kinds of address', () => {
       language: 'tr',
       consentVersion: REGISTRATION_CONSENT_VERSION,
     });
-    expect(delivery.deliver).toHaveBeenCalledWith(prisma, 'new-profile');
+    expect(delivery.deliver).toHaveBeenCalledWith(prisma, 'gen-new');
     expect(access.reopenRegistration).not.toHaveBeenCalled();
     limits.onApplicationShutdown();
   });
@@ -184,13 +184,13 @@ describe('RegistrationService.run — the three kinds of address', () => {
     expect(REGISTRATION_COOLDOWN_SECONDS).toBe(300);
     expect(REGISTRATION_MAX_DELIVERIES).toBe(5);
     expect(access.registerOrganisation).not.toHaveBeenCalled();
-    expect(delivery.deliver).toHaveBeenCalledWith(prisma, 'p');
+    expect(delivery.deliver).toHaveBeenCalledWith(prisma, 'gen-reopened');
     limits.onApplicationShutdown();
   });
 
   it('a known address with nothing to re-open (active, disabled, invited, cooling down): nothing is written or sent', async () => {
     const { service, access, delivery, limits } = setup({ existing: { id: 'p' } });
-    access.reopenRegistration.mockResolvedValue(false);
+    access.reopenRegistration.mockResolvedValue(null);
     await expect(service.run(JOB)).resolves.toBe('skipped');
     expect(access.registerOrganisation).not.toHaveBeenCalled();
     expect(delivery.deliver).not.toHaveBeenCalled();

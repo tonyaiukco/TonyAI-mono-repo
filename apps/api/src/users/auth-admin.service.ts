@@ -85,7 +85,23 @@ export class AuthAdminService {
     return this.token('recovery', profileId, email);
   }
 
-  private async token(type: 'invite' | 'recovery', profileId: string, email: string): Promise<string> {
+  /**
+   * PR2: a short-lived sign-in handoff for an invitation generation's new
+   * account, minted when its application link is opened — an Auth invite
+   * token while the Auth user is unconfirmed, else (the invitee confirmed on
+   * an earlier opening and did not finish) a magic-link token. Either has
+   * Auth's own short lifetime; the invitation's validity extends neither.
+   */
+  async handoffToken(profileId: string, email: string): Promise<{ tokenHash: string; type: 'invite' | 'email' }> {
+    try {
+      return { tokenHash: await this.token('invite', profileId, email), type: 'invite' };
+    } catch (error) {
+      if (!(error instanceof AuthAdminError) || error.code !== 'email_unavailable') throw error;
+      return { tokenHash: await this.token('magiclink', profileId, email), type: 'email' };
+    }
+  }
+
+  private async token(type: 'invite' | 'recovery' | 'magiclink', profileId: string, email: string): Promise<string> {
     const { data, error } = await this.admin().generateLink({ type, email });
     if (error) {
       if (error.code === 'email_exists') throw new AuthAdminError('email_unavailable');

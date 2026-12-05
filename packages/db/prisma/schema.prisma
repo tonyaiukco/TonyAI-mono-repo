@@ -225,8 +225,11 @@ model Organisation {
 /// tenant admin manages it before it is accepted. Delivery bookkeeping
 /// (attempts, the last error) is operational state like `storage_intents`; the
 /// business events (invite, resend, accept, disable) are audited.
+/// Frozen by PR2 (phase3-round2-access-tree-and-upload): kept for history,
+/// refused to every writer (`invitations_retired`). Invitation generations,
+/// their delivery and acceptance are in `InvitationIssuance`.
 model Invitation {
-  /// The invited profile — one invitation per account; a resend reuses it.
+  /// The invited profile — one invitation per account; a resend reused it.
   profileId     String           @id @map("profile_id") @db.Uuid
   profile       Profile          @relation(fields: [profileId], references: [id], onDelete: Cascade)
   /// The email's language, chosen by the inviter (D16).
@@ -1751,6 +1754,12 @@ model OrganisationMembership {
   removedAt           DateTime?                 @map("removed_at") @db.Timestamptz(6)
   removedBy           String?                   @map("removed_by") @db.Uuid
   createdAt           DateTime                  @default(dbgenerated("transaction_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  /// PR2: when the person accepted this membership — null while its
+  /// invitation is pending. Seeded accounts and an organisation's creator are
+  /// accepted at creation. Only an accepted membership staffs a queue.
+  acceptedAt          DateTime?                 @map("accepted_at") @db.Timestamptz(6)
+  /// `direct` | `invitation` | `migration` (CHECK; null exactly while pending).
+  acceptance          String?
   subsidiaryAccess    UserSubsidiaryAccess[]
   membershipNotices   MembershipNotice[]
   accessRemovals      MembershipAccessRemoval[]
@@ -1835,6 +1844,21 @@ model InvitationIssuance {
   /// `<profile>:<organisation>` while open, else null (CHECK).
   openKey        String?                @unique @map("open_key")
   createdAt      DateTime               @default(dbgenerated("transaction_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  /// PR2: `new_account` | `existing_identity` (CHECK); legacy rows are
+  /// `new_account`.
+  audience       String
+  /// SHA-256 (hex) of the one-use application link's secret; only on an
+  /// `issuance` generation (CHECK). The secret itself is only in the email.
+  verifierDigest String?                @unique @map("verifier_digest")
+  /// The email's language, chosen by the inviter.
+  language       String?
+  /// Delivery state of this generation (each attempt counted; the step and
+  /// short code the last one stopped at; `sentAt` the delivering attempt's).
+  attempts       Int                    @default(0)
+  lastAttemptAt  DateTime?              @map("last_attempt_at") @db.Timestamptz(6)
+  sentAt         DateTime?              @map("sent_at") @db.Timestamptz(6)
+  lastErrorStep  String?                @map("last_error_step")
+  lastErrorCode  String?                @map("last_error_code")
 
   // The target of a resend's link to the generation it replaced: always the same membership's.
   @@unique([id, profileId, organisationId])

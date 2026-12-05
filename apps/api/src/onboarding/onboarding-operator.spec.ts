@@ -1,4 +1,4 @@
-import { InvitationStatus, UserRole } from '@tonyai/db';
+import { UserRole } from '@tonyai/db';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuthSyncService } from '../users/auth-sync.service';
 import type { InvitationDeliveryService } from '../users/invitation-delivery.service';
@@ -7,23 +7,38 @@ import { OnboardingOperator } from './onboarding-operator';
 const ORG = '11111111-1111-4111-8111-111111111111';
 const ADMIN = '22222222-2222-4222-8222-222222222222';
 
-/** An owner connection whose every table belongs to the login — the owner check passes. */
-function ownerDb(invitationUpdates: number) {
+/** The owner check: every table belongs to the login. */
+const OWNER_ROWS = [{ relname: 'invitations', owner: 'postgres', login: 'postgres', acting: 'postgres' }];
+
+/**
+ * An owner connection for an address already provisioned (PR2: its masterkey
+ * membership of ORG, not accepted, with a sent generation). `stillOpen`: the
+ * generation is still open when the re-send locks it.
+ */
+function ownerDb(stillOpen: boolean) {
   const tx = {
-    invitation: { updateMany: vi.fn(async () => ({ count: invitationUpdates })) },
+    $executeRaw: vi.fn(async () => 1),
+    $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+      const sql = strings.join('?');
+      if (sql.includes('INSERT INTO invitation_issuances')) return [{ id: 'gen-new', expiresAt: new Date('2026-12-13') }];
+      if (sql.includes('open_key =')) return stillOpen ? [{ id: 'gen-old', audience: 'new_account', language: 'en' }] : [];
+      throw new Error(`unexpected raw query: ${sql}`);
+    }),
+    invitationIssuance: { updateMany: vi.fn(async () => ({ count: 1 })) },
     auditLog: { create: vi.fn() },
   };
   return {
     tx,
     db: {
-      $queryRaw: vi.fn(async () => [{ relname: 'invitations', owner: 'postgres', login: 'postgres', acting: 'postgres' }]),
-      profile: {
+      $queryRaw: vi.fn(async () => OWNER_ROWS),
+      profile: { findUnique: vi.fn(async () => ({ id: ADMIN, organisationId: ORG, organisation: { legalName: 'Org' } })) },
+      organisationMembership: {
         findUnique: vi.fn(async () => ({
-          id: ADMIN,
           role: UserRole.masterkey,
-          organisationId: ORG,
-          organisation: { id: ORG, legalName: 'Org', offboardedAt: null },
-          invitation: { status: InvitationStatus.sent },
+          acceptedAt: null,
+          removedAt: null,
+          organisation: { offboardedAt: null },
+          invitationIssuances: [{ id: 'gen-old', openKey: `${ADMIN}:${ORG}`, sentAt: new Date('2026-12-01'), cancelledAt: null, expiryBasis: 'issuance' }],
         })),
       },
       $transaction: vi.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
@@ -31,41 +46,96 @@ function ownerDb(invitationUpdates: number) {
   };
 }
 
-describe('OnboardingOperator.provision — re-sending an unaccepted invitation (R2)', () => {
+describe('OnboardingOperator.provision — re-sending an unaccepted invitation (R2; PR2: a new generation)', () => {
   const input = { organisationId: ORG, adminEmail: 'admin@org.test', adminName: 'A', language: 'en' as const };
 
-  it('re-opens a sent invitation, audits it with the operator, and delivers', async () => {
-    const { db, tx } = ownerDb(1);
+  it('supersedes the sent generation with a new one, audits it with the operator, and delivers the new one', async () => {
+    const { db, tx } = ownerDb(true);
     const deliver = vi.fn(async () => ({ delivered: true as const }));
     const operator = new OnboardingOperator(db as never, 'ops@x.io', { deliver } as unknown as InvitationDeliveryService, {} as AuthSyncService);
     const report = await operator.provision(input, true);
-    expect(report).toMatchObject({ resent: true, delivery: { delivered: true } });
+    expect(report).toMatchObject({ resent: true, admin: { invitation: 'sent' }, delivery: { delivered: true } });
     expect(tx.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ userId: null, action: 'invite', diff: expect.objectContaining({ resend: true, operator: 'ops@x.io' }) }),
+      data: expect.objectContaining({ userId: null, action: 'invite', diff: expect.objectContaining({ resend: true, operator: 'ops@x.io', generationId: 'gen-new', supersedes: 'gen-old' }) }),
     }));
-    expect(deliver).toHaveBeenCalledOnce();
-    // Only a still-sent invitation is re-opened: one accepted since the read stays accepted.
-    expect(tx.invitation.updateMany).toHaveBeenCalledWith({ where: { profileId: ADMIN, status: InvitationStatus.sent }, data: { status: InvitationStatus.pending } });
+    expect(tx.invitationIssuance.updateMany).toHaveBeenCalledWith({ where: { id: 'gen-old', openKey: { not: null } }, data: expect.objectContaining({ supersededAt: expect.any(Date), openKey: null }) });
+    expect(deliver).toHaveBeenCalledWith(db, 'gen-new');
   });
 
   it('a dry run says whether --apply would re-send, and changes nothing', async () => {
-    const { db, tx } = ownerDb(1);
+    const { db, tx } = ownerDb(true);
     const deliver = vi.fn();
     const operator = new OnboardingOperator(db as never, 'ops@x.io', { deliver } as unknown as InvitationDeliveryService, {} as AuthSyncService);
     expect(await operator.provision(input, false)).toMatchObject({ applied: false, resent: true, delivery: null });
     expect(db.$transaction).not.toHaveBeenCalled();
-    expect(tx.invitation.updateMany).not.toHaveBeenCalled();
+    expect(tx.invitationIssuance.updateMany).not.toHaveBeenCalled();
     expect(deliver).not.toHaveBeenCalled();
   });
 
-  it('says nothing was re-sent, and sends nothing, when the invitation was accepted or revoked meanwhile', async () => {
-    const { db, tx } = ownerDb(0);
+  it('says nothing was re-sent, and sends nothing, when the invitation was accepted or cancelled meanwhile', async () => {
+    const { db, tx } = ownerDb(false);
     const deliver = vi.fn();
     const operator = new OnboardingOperator(db as never, 'ops@x.io', { deliver } as unknown as InvitationDeliveryService, {} as AuthSyncService);
     const report = await operator.provision(input, true);
     expect(report).toMatchObject({ resent: false, delivery: null });
     expect(tx.auditLog.create).not.toHaveBeenCalled();
     expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it('refuses an address with no membership of the named organisation, naming none of its others', async () => {
+    const { db } = ownerDb(true);
+    db.organisationMembership.findUnique.mockResolvedValueOnce(null as never);
+    const operator = new OnboardingOperator(db as never, 'ops@x.io', { deliver: vi.fn() } as unknown as InvitationDeliveryService, {} as AuthSyncService);
+    await expect(operator.provision(input, true)).rejects.toThrow(/no membership of that organisation/);
+  });
+});
+
+describe('OnboardingOperator.reenable — a disabled shared identity (PR2, task 1.5)', () => {
+  function reenableDb(eligible: number, disabled = true) {
+    const tx = {
+      $executeRaw: vi.fn(async () => 1),
+      organisationMembership: { count: vi.fn(async () => eligible) },
+      profile: { updateMany: vi.fn(async () => ({ count: disabled ? 1 : 0 })) },
+      auditLog: { create: vi.fn() },
+    };
+    const db = {
+      $queryRaw: vi.fn(async () => OWNER_ROWS),
+      profile: { findUnique: vi.fn(async () => ({ disabledAt: disabled ? new Date() : null, authSyncPendingSince: null })) },
+      organisationMembership: { count: vi.fn(async () => eligible) },
+      $transaction: vi.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
+    };
+    const authSync = { apply: vi.fn(async () => true) } as unknown as AuthSyncService;
+    return { db, tx, authSync };
+  }
+
+  it('enables the identity once, as one event in no organisation, and applies the unban; a retry changes nothing and retries Auth', async () => {
+    const { db, tx, authSync } = reenableDb(2);
+    const operator = new OnboardingOperator(db as never, 'ops@x.io', {} as InvitationDeliveryService, authSync);
+    expect(await operator.reenable(ADMIN.toUpperCase(), true)).toMatchObject({ applied: true, changed: true, eligibleMemberships: 2 });
+    expect(tx.profile.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: ADMIN, disabledAt: { not: null } } }));
+    expect(tx.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ organisationId: null, action: 'enable', entityId: ADMIN, diff: expect.objectContaining({ memberships: 2, operator: 'ops@x.io' }) }),
+    }));
+    // Only accepted, standing memberships of active organisations count; nothing else is touched (no grant, no membership).
+    expect(db.organisationMembership.count).toHaveBeenCalledWith({
+      where: { profileId: ADMIN, removedAt: null, acceptedAt: { not: null }, organisation: { offboardedAt: null } },
+    });
+    expect(Object.keys(tx)).toEqual(['$executeRaw', 'organisationMembership', 'profile', 'auditLog']);
+    const again = reenableDb(2, false);
+    const op2 = new OnboardingOperator(again.db as never, 'ops@x.io', {} as InvitationDeliveryService, again.authSync);
+    expect(await op2.reenable(ADMIN, true)).toMatchObject({ changed: false });
+    expect(again.tx.auditLog.create).not.toHaveBeenCalled();
+    expect(again.authSync.apply).toHaveBeenCalledWith(again.db, ADMIN);
+  });
+
+  it('refuses an identity with nothing standing to return to, and a dry run writes nothing', async () => {
+    const none = reenableDb(0);
+    await expect(new OnboardingOperator(none.db as never, 'ops@x.io', {} as InvitationDeliveryService, none.authSync).reenable(ADMIN, true))
+      .rejects.toThrow(/nothing to re-enable/);
+    const dry = reenableDb(1);
+    expect(await new OnboardingOperator(dry.db as never, 'ops@x.io', {} as InvitationDeliveryService, dry.authSync).reenable(ADMIN, false))
+      .toMatchObject({ applied: false, changed: false });
+    expect(dry.db.$transaction).not.toHaveBeenCalled();
   });
 });
 
@@ -80,7 +150,8 @@ function newAddressDb() {
     },
     subsidiary: { create: vi.fn(async () => ({ id: SUB })) },
     profile: { create: vi.fn() },
-    invitation: { create: vi.fn() },
+    // PR2: the first generation, written by the operator's own transaction.
+    $queryRaw: vi.fn(async () => [{ id: 'gen-1', expiresAt: new Date('2026-12-13') }]),
     auditLog: { create: vi.fn() },
   };
   return {
@@ -145,7 +216,7 @@ describe('OnboardingOperator.provision — the default subsidiary (UAT round 2, 
   });
 
   it('adds none on a re-run for an address already provisioned', async () => {
-    const { db } = ownerDb(1);
+    const { db } = ownerDb(true);
     const operator = new OnboardingOperator(db as never, 'ops@x.io', delivered(), {} as AuthSyncService);
     const report = await operator.provision({ organisationId: ORG, adminEmail: 'admin@org.test', adminName: 'A', language: 'en' }, true);
     expect(report).toMatchObject({ resent: true, subsidiary: { id: null, created: false } });

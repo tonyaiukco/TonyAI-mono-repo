@@ -1,5 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
-import { InvitationStatus, Prisma } from '@tonyai/db';
+import { Prisma } from '@tonyai/db';
 import {
   can,
   mayDecideRecord,
@@ -48,13 +48,13 @@ export class NotRecordApproverError extends ForbiddenException {
 /**
  * "An active super_admin" of a company (ruling R3; phase3 design D6): an
  * account holding a super_admin's company row there (never a grant row, which
- * gives entry only), not disabled, with an accepted invitation — or none, for
- * an account that was never invited (seeded or provisioned).
+ * gives entry only), not disabled, whose membership of the company's
+ * organisation stands and was accepted (PR2: acceptance is the membership's —
+ * an invitation pending in another organisation, or accepted there, says
+ * nothing here; a seeded or provisioned account is accepted at creation).
  */
-export const ACTIVE_ACCOUNT: Prisma.ProfileWhereInput = {
-  disabledAt: null,
-  OR: [{ invitation: null }, { invitation: { status: InvitationStatus.accepted } }],
-};
+export const ACTIVE_ACCOUNT: Prisma.ProfileWhereInput = { disabledAt: null };
+export const ACCEPTED_MEMBERSHIP: Prisma.OrganisationMembershipWhereInput = { removedAt: null, acceptedAt: { not: null } };
 const SUPER_ADMIN_ROW = { kind: 'assigned', role: 'super_admin' } as const;
 
 /** The companies among `subsidiaryIds` that have an active super_admin — one query. */
@@ -62,8 +62,9 @@ export async function companiesWithActiveSuperAdmin(db: Db, subsidiaryIds: reado
   const ids = [...new Set(subsidiaryIds)];
   if (!ids.length) return new Set();
   const rows = await db.userSubsidiaryAccess.findMany({
-    // phase3-round2-foundation: and a membership of its organisation that stands.
-    where: { subsidiaryId: { in: ids }, ...SUPER_ADMIN_ROW, profile: ACTIVE_ACCOUNT, membership: { removedAt: null } },
+    // phase3-round2-foundation: and a membership of its organisation that
+    // stands; PR2: and was accepted.
+    where: { subsidiaryId: { in: ids }, ...SUPER_ADMIN_ROW, profile: ACTIVE_ACCOUNT, membership: ACCEPTED_MEMBERSHIP },
     select: { subsidiaryId: true },
     distinct: ['subsidiaryId'],
   });
@@ -221,7 +222,7 @@ async function checkRecordApprover(
         subsidiaryAccess: { where: { subsidiaryId: record.subsidiaryId, kind: 'assigned' }, select: { role: true } },
         // phase3-round2-foundation: the decider's membership of the organisation
         // the request acts in — its role there, never the profile's.
-        organisationMemberships: { where: { organisationId: user.organisationId ?? undefined }, select: { role: true, removedAt: true } },
+        organisationMemberships: { where: { organisationId: user.organisationId ?? undefined }, select: { role: true, removedAt: true, acceptedAt: true } },
       },
     }),
     authorRolesIn(tx, user.organisationId, [record]),
@@ -229,7 +230,7 @@ async function checkRecordApprover(
   ]);
   if (!decider || decider.disabledAt) throw new AccountDisabledError();
   const membership = user.organisationId ? decider.organisationMemberships[0] : undefined;
-  if (!membership || membership.removedAt) throw new ForbiddenException('Only a masterkey or a super_admin may decide records');
+  if (!membership || membership.removedAt || !membership.acceptedAt) throw new ForbiddenException('Only a masterkey or a super_admin may decide records');
   let deciderRole: RequestUser['role'];
   if (can(membership.role, 'scope.organisation')) {
     deciderRole = membership.role;
@@ -288,16 +289,16 @@ export async function awaitingDecisionWhere(db: Db, user: RequestUser): Promise<
     }),
     db.userSubsidiaryAccess.findMany({
       where: { organisationId, ...SUPER_ADMIN_ROW, profile: { disabledAt: null }, membership: { removedAt: null } },
-      select: { userId: true, subsidiaryId: true, profile: { select: { disabledAt: true, invitation: { select: { status: true } } } } },
+      select: { userId: true, subsidiaryId: true, membership: { select: { acceptedAt: true } } },
     }),
   ]);
   const masterkeyIds = masterkeys.map((m) => m.profileId);
   // Authors who are super_admins of the record's company (their records go to
   // the masterkeys while they are not disabled, whether or not they accepted).
   const bySuperAdmin: Prisma.ActivityRecordWhereInput[] = superAdminRows.map((r) => ({ createdBy: r.userId, subsidiaryId: r.subsidiaryId }));
-  // Companies staffed by an ACTIVE super_admin (an accepted invitation or none).
+  // Companies staffed by an ACTIVE super_admin (an accepted membership).
   const staffed = [...new Set(superAdminRows
-    .filter((r) => r.profile.invitation === null || r.profile.invitation.status === InvitationStatus.accepted)
+    .filter((r) => r.membership.acceptedAt !== null)
     .map((r) => r.subsidiaryId))];
   const pending: Prisma.ActivityRecordWhereInput = { status: { in: [...PENDING_STATUSES] } };
   const toMasterkeys: Prisma.ActivityRecordWhereInput[] = [

@@ -28,17 +28,44 @@ describe('the users cursor (LP4-05 contract, the shared keyset helper)', () => {
 
 type Row = Parameters<typeof toUserSummary>[0];
 
-const baseRow = (over: Partial<Row> = {}): Row => ({
-  id: 'u', email: 'a@b.test', fullName: 'A', role: 'standard_user', language: 'tr', disabledAt: null,
-  authSyncPendingSince: null, createdAt: new Date('2026-10-10T09:00:00.000Z'),
-  subsidiaryAccess: [{ subsidiaryId: 's', categories: ['Electricity'], kind: 'assigned', role: 'standard_user' }],
-  invitation: null, ...over,
-});
+type LegacyInvitation = { status: 'pending' | 'sent' | 'accepted' | 'revoked' } | null;
+type Membership = Row['organisationMemberships'][number];
+
+/**
+ * PR2: the reader's organisation's membership — its role, acceptance and
+ * latest generation — from a fixture's invitation status: none (seeded) or
+ * accepted reads accepted; any other is pending with an open (or cancelled)
+ * generation.
+ */
+function membershipOf(role: Row['role'], invitation: LegacyInvitation): Membership {
+  const at = new Date('2026-10-01T00:00:00.000Z');
+  return {
+    role,
+    acceptedAt: !invitation || invitation.status === 'accepted' ? at : null,
+    invitationIssuances: invitation ? [{
+      language: 'en', attempts: 1, lastErrorStep: null, lastErrorCode: null, lastAttemptAt: null,
+      sentAt: invitation.status === 'sent' ? at : null,
+      issuedAt: at, expiryBasis: 'issuance', expiresAt: new Date('2026-10-08T00:00:00.000Z'),
+      usedAt: invitation.status === 'accepted' ? at : null,
+      cancelledAt: invitation.status === 'revoked' ? at : null,
+      supersededAt: null,
+    }] : [],
+  };
+}
+
+const baseRow = (over: Partial<Row> & { invitation?: LegacyInvitation } = {}): Row => {
+  const { invitation = null, ...rest } = over;
+  const row = {
+    id: 'u', email: 'a@b.test', fullName: 'A', role: 'standard_user', language: 'tr', disabledAt: null,
+    authSyncPendingSince: null, createdAt: new Date('2026-10-10T09:00:00.000Z'),
+    subsidiaryAccess: [{ subsidiaryId: 's', categories: ['Electricity'], kind: 'assigned', role: 'standard_user' }],
+    ...rest,
+  } as Row;
+  return { ...row, organisationMemberships: rest.organisationMemberships ?? [membershipOf(row.role, invitation)] };
+};
 
 describe('toUserSummary', () => {
-  const invitation = (status: 'pending' | 'sent' | 'accepted' | 'revoked') => ({
-    status, language: 'en', attempts: 1, lastErrorStep: null, lastErrorCode: null, lastAttemptAt: null, sentAt: null, acceptedAt: null,
-  });
+  const invitation = (status: 'pending' | 'sent' | 'accepted' | 'revoked') => ({ status });
 
   it('is disabled first, then invited until accepted, else active', () => {
     expect(toUserSummary(baseRow()).status).toBe('active');
@@ -118,6 +145,13 @@ function matches(row: Row & { organisationId: string }, where: Where): boolean {
   return Object.entries(where).every(([key, cond]) => {
     if (key === 'AND') return (cond as Where[]).every((w) => matches(row, w));
     if (key === 'OR') return (cond as Where[]).some((w) => matches(row, w));
+    // PR2: a standing membership of the reader's organisation, with a role filter.
+    if (key === 'organisationMemberships') {
+      const some = (cond as { some: { organisationId: string; removedAt: null; role?: { in: string[] } } }).some;
+      expect(some.removedAt).toBeNull();
+      const held = memberships(row).find((m) => m.organisationId === some.organisationId);
+      return !!held && (!some.role || some.role.in.includes(held.role));
+    }
     if (key === 'subsidiaryAccess') {
       const c = cond as { none?: Where; some?: { subsidiaryId: string | { in: string[] }; organisationId?: string } };
       // phase3-round2-foundation: the rows of the reader's organisation only.
@@ -189,7 +223,12 @@ type AccessSelect = {
  * holds only the selected fields, in the selected order — so a field the
  * service forgets to select (e.g. the row's `role`) is missing here too.
  */
-function shape(row: ReturnType<typeof member>, select: { subsidiaryAccess: AccessSelect }): Row {
+/** PR2: the account's memberships — its organisation's, plus any `joined` elsewhere. */
+function memberships(row: Row & { organisationId: string; joined?: (Membership & { organisationId: string })[] }) {
+  return [{ ...row.organisationMemberships[0]!, organisationId: row.organisationId }, ...(row.joined ?? [])];
+}
+
+function shape(row: ReturnType<typeof member>, select: { subsidiaryAccess: AccessSelect; organisationMemberships?: { where?: { organisationId?: string } } }): Row {
   const { select: fields, orderBy, where } = select.subsidiaryAccess;
   const kept = row.subsidiaryAccess.filter((g) => where?.organisationId === undefined || ((g as AccessRow).organisationId ?? row.organisationId) === where.organisationId);
   const ordered = [...kept].sort((x, y) => {
@@ -204,7 +243,11 @@ function shape(row: ReturnType<typeof member>, select: { subsidiaryAccess: Acces
   const projected = ordered.map((g) => Object.fromEntries(
     Object.entries(fields).filter(([, on]) => on).map(([f]) => [f, (g as unknown as Record<string, unknown>)[f]]),
   ) as unknown as AccessRow);
-  return { ...row, subsidiaryAccess: projected };
+  const inOrganisation = select.organisationMemberships?.where?.organisationId;
+  const held = memberships(row)
+    .filter((m) => inOrganisation === undefined || m.organisationId === inOrganisation)
+    .map(({ organisationId: _o, ...m }) => m);
+  return { ...row, subsidiaryAccess: projected, organisationMemberships: held };
 }
 
 function directory(rows: ReturnType<typeof member>[]) {
@@ -493,3 +536,35 @@ describe('UsersQueryService — one organisation of several (phase3-round2-found
   });
 });
 
+
+describe('UsersQueryService — the membership is the key (PR2, task 1.1)', () => {
+  /** Home in org-2 (an auditor there), with one standing membership of ORG as a standard user of A. */
+  const visitor = () => {
+    const row = member('sa-c-su-a', 'auditor', { [A]: ['Electricity'] }, 'org-2', { roles: { [A]: 'standard_user' } });
+    // The access row belongs to ORG's membership, not to the home organisation.
+    (row.subsidiaryAccess[0] as AccessRow).organisationId = ORG;
+    return {
+      ...row,
+      joined: [{ organisationId: ORG, role: 'standard_user' as const, acceptedAt: new Date('2026-10-01'), invitationIssuances: [] }],
+    };
+  };
+
+  it("lists a member whose home is another organisation, with this organisation's role and rows only", async () => {
+    const { service } = directory([visitor(), member('mk', 'masterkey')]);
+    const page = await service.list(makeMasterkey({ organisationId: ORG }), {});
+    const found = page.items.find((u) => u.id === ID['sa-c-su-a']);
+    expect(found).toMatchObject({ role: 'standard_user', status: 'active', access: [{ subsidiaryId: A, role: 'standard_user' }] });
+  });
+
+  it("the home organisation does not list or read the person's other organisation, and reads its own role", async () => {
+    const { service } = directory([visitor()]);
+    const home = await service.summary(makeMasterkey({ organisationId: 'org-2' }), ID['sa-c-su-a']);
+    expect(home).toMatchObject({ role: 'auditor', access: [] });
+    await expect(service.summary(makeMasterkey({ organisationId: 'org-3' }), ID['sa-c-su-a'])).rejects.toMatchObject({ response: { code: 'user_not_found' } });
+  });
+
+  it("a pending membership shows invited, with its generation's expiry", async () => {
+    const row = baseRow({ invitation: { status: 'sent' } });
+    expect(toUserSummary(row)).toMatchObject({ status: 'invited', invitation: { status: 'sent', expiresAt: '2026-10-08T00:00:00.000Z' } });
+  });
+});

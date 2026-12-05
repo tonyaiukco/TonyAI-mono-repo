@@ -1,7 +1,7 @@
 import type { CursorPageParams } from './bounded-access';
 import type { ConsolidationApproach, ControlKind, LocationType, NodeType, OfferedLocationType } from './group-tree';
 import type { RecordParty, UserAccessRowDTO } from './central-reporting';
-import type { OrganisationContextDTO } from './organisations';
+import type { InvitationIssuanceState, OrganisationContextDTO } from './organisations';
 
 export type DataStatus = 'complete' | 'incomplete' | 'missing';
 
@@ -1845,6 +1845,14 @@ export interface InvitationStateDTO {
   lastAttemptAt: string | null;
   sentAt: string | null;
   acceptedAt: string | null;
+  /**
+   * PR2: the end of the latest generation's validity (seven days from its
+   * issuance); null for a legacy generation, whose Auth link kept its own
+   * lifetime, and when nothing was issued.
+   */
+  expiresAt?: string | null;
+  /** PR2: the latest generation's state (`expired` once past `expiresAt`). */
+  issuanceState?: InvitationIssuanceState | null;
 }
 
 /** `disabled` wins; then `invited` until the invitation is accepted. */
@@ -7487,6 +7495,19 @@ export const AUDIT_ACTIONS = [
    *  reading's outcome (status, pages, reader version) and the batch — never
    *  the invoice's number, figures or buyer. `entity: 'evidence'`. */
   'read',
+  /** phase3-round2-access-tree-and-upload: an open invitation generation
+   *  cancelled by an administrator (`entity: 'invitation'`, `diff.generationId`). */
+  'cancel',
+  /** PR2: a withdrawn access row given back from its kept removal
+   *  (`entity: 'subsidiary_access'`, `diff.removalId`, the grant restored). */
+  'restore',
+  /** PR2: a company or location placed under another parent (`diff.before`/`after`). */
+  'move',
+  /** PR2: a company or location retired from future entry; history kept. */
+  'retire',
+  /** PR2: a legacy unassigned submission given its proven review queue by the
+   *  operator (`entity: 'review_assignment'`; no actor). */
+  'reconcile',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -7548,6 +7569,10 @@ export const AUDIT_ENTITIES = [
   // Its key and answer before and after are in the diff — never a road plate
   // (only unit numbers are saved). A bulk upload itself is an `import_batch`.
   'bulk_mapping',
+  // phase3-round2-access-tree-and-upload: a submission attempt's queue proven
+  // by the operator's reconciliation (`reconcile`); `entityId` is the record
+  // or package, the diff the attempt and the queue.
+  'review_assignment',
 ] as const;
 export type AuditEntity = (typeof AUDIT_ENTITIES)[number];
 

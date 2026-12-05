@@ -5,6 +5,7 @@ import { AuthModule } from '../auth/auth.module';
 import { MailModule } from '../mail/mail.module';
 import { AuthAdminService } from './auth-admin.service';
 import { AuthSyncService } from './auth-sync.service';
+import { InvitationAcceptanceService } from './invitation-acceptance.service';
 import { InvitationDeliveryService } from './invitation-delivery.service';
 import { InvitationsController } from './invitations.controller';
 import { PasswordResetController } from './password-reset.controller';
@@ -29,6 +30,7 @@ import { RuntimeLimitsModule } from '../common/runtime-limits.module';
     MembershipNoticeService,
     AuthAdminService,
     AuthSyncService,
+    InvitationAcceptanceService,
     InvitationDeliveryService,
     PasswordResetService,
     RegistrationEnabledGuard,

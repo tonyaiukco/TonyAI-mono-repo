@@ -115,6 +115,19 @@ export class MailService {
     return url.toString();
   }
 
+  /**
+   * PR2: `${APP_URL}/invitation#token=…` — an invitation generation's one-use
+   * application link. The secret rides in the fragment, which no browser
+   * sends to a server (no access log, proxy or referrer holds it); opening
+   * the page consumes nothing.
+   */
+  invitationLink(secret: string): string | null {
+    if (!this.config) return null;
+    const url = new URL('/invitation', this.config.appUrl);
+    url.hash = new URLSearchParams({ token: secret }).toString();
+    return url.toString();
+  }
+
   /** `${APP_URL}/login` — the sign-in page, for an email that carries no token. */
   signInLink(): string | null {
     if (!this.config) return null;

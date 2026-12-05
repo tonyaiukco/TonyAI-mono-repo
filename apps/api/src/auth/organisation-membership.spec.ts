@@ -74,10 +74,12 @@ describe('membershipProfile — what readAccess reads inside one organisation', 
 
 describe('the membership reads', () => {
   it('standingMembership answers none for a removed membership or an offboarded organisation, and its role otherwise', async () => {
-    const row = (over: object) => ({ organisationId: A.organisationId, role: 'super_admin', removedAt: null, organisation: { offboardedAt: null }, ...over });
+    const row = (over: object) => ({ organisationId: A.organisationId, role: 'super_admin', acceptedAt: new Date('2026-01-01'), removedAt: null, organisation: { offboardedAt: null }, ...over });
     const db = (r: object | null) => ({ organisationMembership: { findUnique: vi.fn(async () => r), findMany: vi.fn() } }) as never;
     expect(await standingMembership(db(row({})), 'u', A.organisationId)).toEqual({ organisationId: A.organisationId, role: 'super_admin' });
     expect(await standingMembership(db(row({ removedAt: new Date() })), 'u', A.organisationId)).toBeNull();
+    // PR2: a membership whose invitation is pending confers nothing.
+    expect(await standingMembership(db(row({ acceptedAt: null })), 'u', A.organisationId)).toBeNull();
     expect(await standingMembership(db(row({ organisation: { offboardedAt: new Date() } })), 'u', A.organisationId)).toBeNull();
     expect(await standingMembership(db(null), 'u', A.organisationId)).toBeNull();
     expect(await standingMembership(db(row({})), 'u', null)).toBeNull();
@@ -86,7 +88,7 @@ describe('the membership reads', () => {
   it('activeMemberships asks only for memberships not removed, of organisations not offboarded', async () => {
     const findMany = vi.fn(async () => []);
     await activeMemberships({ organisationMembership: { findMany } } as never, 'u');
-    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { profileId: 'u', removedAt: null, organisation: { offboardedAt: null } } }));
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { profileId: 'u', acceptedAt: { not: null }, removedAt: null, organisation: { offboardedAt: null } } }));
   });
 });
 
