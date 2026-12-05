@@ -16,7 +16,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { ActivityRecordStatus, Prisma, UserRole } from '@tonyai/db';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuditService } from '../../src/audit/audit.service';
 import { AccessAdminService } from '../../src/auth/access-admin.service';
 import type { RequestUser } from '../../src/auth/auth.types';
@@ -253,6 +253,26 @@ describe('one identity in two organisations (tasks 2.2–2.4)', () => {
     const audits = await owner.auditLog.count({ where: { organisationId: B.organisationId } });
     expect(await operator.offboard(B.organisationId, true)).toMatchObject({ membershipsEnded: 0, disabled: 0 });
     expect(await owner.auditLog.count({ where: { organisationId: B.organisationId } })).toBe(audits);
+  });
+
+  it("offboarding a person's last active organisation disables them and follows their Auth sync, whatever their home", async () => {
+    const person = await twoOrganisations();
+    // Their home membership (A) already ended: B is their only active organisation.
+    await owner.organisationMembership.update({
+      where: { profileId_organisationId: { profileId: person.id, organisationId: A.organisationId } }, data: { removedAt: new Date() },
+    });
+    const apply = vi.fn(async (_db: unknown, _id: string) => false);
+    const report = await new OnboardingOperator(owner, 'ops@tonyai.test', {} as never, { apply } as never).offboard(B.organisationId, true);
+    expect((await owner.profile.findUniqueOrThrow({ where: { id: person.id } })).disabledAt).not.toBeNull();
+    expect(apply.mock.calls.map((c) => c[1])).toContain(person.id);
+    expect(report.authPending).toContain(person.id);
+  });
+
+  it('two organisations a person shares offboarded at once leave the account disabled, never enabled with no organisation', async () => {
+    const person = await twoOrganisations();
+    const operator = () => new OnboardingOperator(connectOwner(1), 'ops@tonyai.test', {} as never, { apply: async () => false } as never);
+    await Promise.all([operator().offboard(A.organisationId, true), operator().offboard(B.organisationId, true)]);
+    expect((await owner.profile.findUniqueOrThrow({ where: { id: person.id } })).disabledAt).not.toBeNull();
   });
 
   it('a global disable refuses both organisations', async () => {

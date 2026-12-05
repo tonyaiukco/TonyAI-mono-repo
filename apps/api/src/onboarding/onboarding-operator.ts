@@ -310,7 +310,6 @@ export class OnboardingOperator {
       // flight finishes first, and none starts until this commits — so no
       // member is left enabled (and unbanned) in an offboarded organisation.
       await lockTenantAdmin(tx, organisationId);
-      const { disable: enabled, end } = await this.offboardPlan(tx, organisationId);
       const now = new Date();
       let at = (await tx.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { offboardedAt: true } })).offboardedAt;
       if (!at) {
@@ -324,6 +323,16 @@ export class OnboardingOperator {
           );
         }
       }
+      // phase3-round2-foundation: each member decided under its profile's lock,
+      // in id order, after this organisation is marked offboarded — so two
+      // offboardings of two organisations a person shares are serialised on
+      // that person, and the second sees the first's ending (committed) and
+      // disables the account instead of ending a membership again.
+      await tx.$queryRaw`
+        SELECT p.id FROM profiles p
+         WHERE p.id IN (SELECT m.profile_id FROM organisation_memberships m WHERE m.organisation_id = ${organisationId}::uuid)
+         ORDER BY p.id FOR NO KEY UPDATE`;
+      const { disable: enabled, end } = await this.offboardPlan(tx, organisationId);
       // phase3-round2-foundation: a member who also belongs to another
       // organisation keeps their account there — only this membership ends,
       // with its grants here withdrawn (each one audited and kept for a
@@ -471,8 +480,14 @@ export class OnboardingOperator {
   }
 
   private async pendingIn(organisationId: string | undefined): Promise<string[]> {
+    // phase3-round2-foundation: a member is the organisation's whether it is
+    // their home or another membership (an offboarding may disable a person
+    // whose home is elsewhere).
     const rows = await this.db.profile.findMany({
-      where: { authSyncPendingSince: { not: null }, ...(organisationId ? { organisationId } : {}) },
+      where: {
+        authSyncPendingSince: { not: null },
+        ...(organisationId ? { OR: [{ organisationId }, { organisationMemberships: { some: { organisationId } } }] } : {}),
+      },
       select: { id: true },
       orderBy: { id: 'asc' },
     });
