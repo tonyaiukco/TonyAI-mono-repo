@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import enSubsidiaries from '../apps/web/messages/en/subsidiaries.json';
 import {
-  login, bearer, getAccessToken, pickByFieldLabel, cleanupE2ESubsidiaries,
+  login, bearer, getAccessToken, pickByFieldLabel, cleanupE2ESubsidiaries, COMPANY_REGISTER_PATH,
   ADMIN_EMAIL, APPROVER_EMAIL, ENTRY_EMAIL, AUDITOR_EMAIL, API_BASE, SUB, E2E_YEAR, E2E_PERIOD,
 } from './helpers';
 
@@ -40,7 +40,7 @@ test('the register opens the panel, and the panel edits — including a declined
   const renamed = `${name} Renamed`;
 
   await login(page, ADMIN_EMAIL);
-  await page.goto('/subsidiaries');
+  await page.goto(COMPANY_REGISTER_PATH);
   await page.getByTestId(`register-row-${sub.id}`).getByRole('button', { name: `Open ${name}` }).click();
   await expect(page).toHaveURL(new RegExp(`/subsidiaries/${sub.id}$`));
 
@@ -108,7 +108,7 @@ test('the register opens the panel, and the panel edits — including a declined
   // `smoke.spec.ts`: an edit must not be an insert, and the saved geography
   // must move with the save — nothing else asserts either.
   const before = await (await request.get(`${API_BASE}/subsidiaries`, { headers: bearer(token) })).json();
-  await page.goto('/subsidiaries');
+  await page.goto(COMPANY_REGISTER_PATH);
   await expect(page.getByRole('cell', { name: renamed, exact: true })).toBeVisible();
   // The register lists no geography since Phase 3 (design D9): the saved row says it.
   expect((before as { id: string; geographyCode: string }[]).find((s) => s.id === sub.id)?.geographyCode).toBe('UK');

@@ -13,7 +13,6 @@ import {
   IsBoolean,
   IsOptional,
   IsString,
-  IsUUID,
   Matches,
   MaxLength,
   MinLength,
@@ -302,7 +301,8 @@ export class AcceptInvitationDto implements AcceptInvitationRequest {
 
 /** POST /api/v1/users/:id/access/restore (PR2, item 22). */
 export class RestoreAccessDto implements RestoreAccessRequest {
-  @IsUUID()
+  @IsString()
+  @Matches(UUID_SHAPE, { message: 'removalId must be an id' })
   removalId!: string;
 
   @IsOptional()

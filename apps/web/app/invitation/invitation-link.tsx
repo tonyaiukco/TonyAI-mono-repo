@@ -46,6 +46,17 @@ export function InvitationLink() {
     if (fromLink) storeInvitationToken(storage, fromLink);
     const token = fromLink ?? readInvitationToken(storage);
     setState((current) => (current.phase !== "loading" ? current : token ? { phase: "ready" } : { phase: "invalid" }));
+    // Another link opened in this tab is only a hash change (no reload): it
+    // replaces the one kept, and the page asks again (PR2 E2E).
+    const onHashChange = () => {
+      const next = invitationTokenFromHash(window.location.hash);
+      if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
+      if (!next) return;
+      storeInvitationToken(tabStorage(), next);
+      setState((current) => (current.phase === "opening" ? current : { phase: "ready" }));
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
   async function onContinue() {

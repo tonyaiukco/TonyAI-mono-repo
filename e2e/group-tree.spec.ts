@@ -22,6 +22,7 @@ import {
   recordDeciderEmail,
   resetSeedAccess,
   storeAssociate,
+  COMPANY_REGISTER_PATH,
 } from './helpers';
 
 /**
@@ -112,8 +113,9 @@ test('a masterkey builds a branch; the register lists its companies with their s
     made.push(childId);
     await expect(page.getByTestId('group-tree-card')).toContainText(enSubsidiaries.tree.types.child_company);
 
-    // The register: companies only, sector and parent company derived (design D9).
-    await page.goto('/subsidiaries');
+    // The register: companies only, sector and parent company derived (design
+    // D9) — the List view of Companies since PR2 (task 3.3).
+    await page.goto(COMPANY_REGISTER_PATH);
     await expect(page.getByTestId(`register-row-${sectorGroup.id}`)).toHaveCount(0);
     await expect(page.getByTestId(`register-row-${company.id}`).getByTestId('register-sector')).toHaveText('E2E Tree Sector');
     // The nearest company above, passing over the sector group.
@@ -164,7 +166,7 @@ test('a stored associate is kept out of the pickers and the figures, named in th
     expect(share.status).toBe(400);
 
     await login(page, ADMIN_EMAIL);
-    await page.goto('/subsidiaries');
+    await page.goto(COMPANY_REGISTER_PATH);
     await expect(page.getByTestId(`register-row-${associate.id}`)).toContainText(enSubsidiaries.tree.associateLabel);
     const note = page.getByTestId('boundary-exclusions');
     // The whole sentence, share formatted: a bare '20' matched any number.
@@ -335,7 +337,7 @@ test("a location states a type and a city; in Turkish the register names the ass
 
     // The register in Turkish: no sector group row, the associate label, the approach.
     expect((await api(request, admin, 'patch', '/me/preferences', { language: 'tr' })).status).toBe(200);
-    await page.goto('/subsidiaries');
+    await page.goto(COMPANY_REGISTER_PATH);
     await expect(page.getByTestId(`register-row-${SUB.sectorGroup}`)).toHaveCount(0);
     await expect(page.getByTestId(`register-row-${SUB.childCompany}`)).toBeVisible();
     await expect(page.getByTestId(`register-row-${SUB.associate}`)).toContainText('Öz kaynak — Kapsam 1/2 dışı');
@@ -389,7 +391,7 @@ test("a read-only reader opens an associate's page from the register (owner revi
   try {
     const auditor = await context.newPage();
     await login(auditor, AUDITOR_EMAIL);
-    await auditor.goto('/subsidiaries');
+    await auditor.goto(COMPANY_REGISTER_PATH);
     await auditor.getByTestId(`register-row-${SUB.associate}`).getByRole('cell').first().click();
     await expect(auditor).toHaveURL(new RegExp(`/subsidiaries/${SUB.associate}$`));
     await expect(auditor.getByTestId('ghg-basis')).toHaveText(enSubsidiaries.tree.ghgBasisAssociate);
@@ -429,7 +431,7 @@ test("a deleted associate leaves the exclusions note at once, even when the list
   await storeAssociate(associate.id);
   try {
     await login(page, ADMIN_EMAIL);
-    await page.goto('/subsidiaries');
+    await page.goto(COMPANY_REGISTER_PATH);
     const note = page.getByTestId('boundary-exclusions');
     await expect(note).toContainText('E2E Tree Short-lived Associate');
     // The company list's own re-read fails after the delete (its facilities read answers 503).

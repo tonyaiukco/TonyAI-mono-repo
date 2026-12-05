@@ -9,7 +9,7 @@ import trSubsidiaryStatus from '../apps/web/messages/tr/subsidiaryStatus.json';
 import trUsers from '../apps/web/messages/tr/users.json';
 import enSubsidiaries from '../apps/web/messages/en/subsidiaries.json';
 import type { SubsidiarySummaryDTO } from '@tonyai/shared-types';
-import { ADMIN_EMAIL, API_BASE, SUB, bearer, getAccessToken, login } from './helpers';
+import { ADMIN_EMAIL, API_BASE, COMPANY_REGISTER_PATH, SUB, bearer, getAccessToken, login } from './helpers';
 
 /**
  * Subsidiaries, Review and Audit for a Turkish profile (LP4-04 slice 2 PR C,
@@ -41,9 +41,13 @@ test('Subsidiaries, Review and Audit speak Turkish', async ({ page }) => {
   await setLanguage('tr');
   await login(page, ADMIN_EMAIL);
 
-  // The register (Phase 3, item 10): heading, the company columns, a status in Turkish.
+  // Companies opens on the company tree (PR2, task 3.3), in Turkish too.
   await page.goto('/subsidiaries');
   await expect(page.getByRole('heading', { name: trSubsidiaries.list.title })).toBeVisible();
+  await expect(page.getByText(trSubsidiaries.companyTree.title, { exact: true })).toBeVisible();
+  await expect(page.getByTestId('companies-view-list')).toHaveText(trSubsidiaries.view.list);
+  // The register (Phase 3, item 10), its List view: the company columns, a status in Turkish.
+  await page.getByTestId('companies-view-list').click();
   await expect(page.getByText(trSubsidiaries.list.register, { exact: true })).toBeVisible();
   for (const column of [trSubsidiaries.list.columns.legalName, trSubsidiaries.register.shortName, trSubsidiaries.list.columns.sector, trSubsidiaries.register.parentCompany, trSubsidiaries.register.locations]) {
     await expect(page.getByRole('columnheader', { name: column })).toBeVisible();
@@ -104,7 +108,7 @@ test('a coded refusal is worded in Turkish, the English detail beneath it', asyn
 
   await setLanguage('tr');
   await login(page, ADMIN_EMAIL);
-  await page.goto('/subsidiaries');
+  await page.goto(COMPANY_REGISTER_PATH);
   await page.getByTestId(`register-row-${SUB.energy}`).getByRole('button', { name: trSubsidiaries.list.delete }).click();
   await expect(page.getByRole('alertdialog')).toContainText(trSubsidiaries.list.deleteTitle);
   await page.getByRole('alertdialog').getByRole('button', { name: trSubsidiaries.list.deleteConfirm, exact: true }).click();

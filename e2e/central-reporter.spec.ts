@@ -25,6 +25,7 @@ import {
   pickByFieldLabel,
   removeE2EInvitedAccounts,
   registrationInvitePath,
+  acceptInvitationAsNewAccount,
   resetSeedAccess,
   selectSubsidiary,
 } from './helpers';
@@ -206,11 +207,11 @@ test('a masterkey assigns a standard user two categories for five companies in t
   await expect(reporterTile.getByTestId('membership-tile-name')).toHaveText(enCompanySelection.centralReporter);
   await expect(reporterTile.getByTestId('membership-tile-reporter')).toBeVisible();
   await expect(reporterTile.getByTestId('membership-tile-role')).toHaveText(enUsers.roles.standard_user);
+  // The central reporter tile opens data entry itself (PR2, task 4.1).
   await reporterTile.click();
-  await page.waitForURL((url) => url.pathname === '/');
+  await page.waitForURL((url) => url.pathname === '/data-entry');
 
   // Data Entry: one box per category of the grant, each with Manual entry; Mobile Combustion with Bulk upload too.
-  await page.goto('/data-entry');
   const boxes = page.getByTestId('central-reporter-entry').getByTestId('central-reporter-category');
   await expect(boxes).toHaveCount(2);
   for (const c of GRANT_CATEGORIES) {
@@ -309,11 +310,9 @@ test('the same grant can be given to a super admin, invited by email on the same
   }
   await page.getByTestId('sign-out').click();
   await page.waitForURL('**/login');
-  await page.goto((await registrationInvitePath(request, INVITED_SA)).path);
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.locator('#new-password').fill(PASSWORD);
-  await page.locator('#repeat-password').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Save the password', exact: true }).click();
+  // PR2: the email's link is `/invitation#token=…`; Continue signs the new
+  // account in and leads to choosing a password.
+  await acceptInvitationAsNewAccount(page, (await registrationInvitePath(request, INVITED_SA)).path, PASSWORD);
   await page.waitForURL(url => url.pathname === '/');
   await page.goto('/data-entry');
   const workspace = page.getByTestId('central-reporter-entry');
@@ -325,6 +324,14 @@ test('the same grant can be given to a super admin, invited by email on the same
   expect(await me.json()).toMatchObject({ role: 'standard_user', selectedMembership: CENTRAL_REPORTER_MEMBERSHIP });
 
 });
+
+/** A save that takes access away is asked first (PR2, task 2.3): confirm it. */
+async function confirmWithdrawal(page: Page) {
+  const confirm = page.getByTestId('withdraw-confirm');
+  await expect(confirm).toContainText(enUsers.withdrawConfirm.title);
+  await confirm.getByRole('button', { name: enUsers.withdrawConfirm.confirm, exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+}
 
 test('an existing grant is reviewed after a declaration changes and can be withdrawn without a boundary', async ({ page, request, browser }) => {
   const target = (await users(request)).find(u => u.email === DUAL_EMAIL)!;
@@ -370,6 +377,8 @@ test('an existing grant is reviewed after a declaration changes and can be withd
     await page.unroute(grantUrl);
     expect(grantRows((await users(request)).find(u => u.id === target.id)!)).toEqual(grantRows(target));
     await dialog.getByRole('button', { name: enUsers.grantDialog.submit, exact: true }).click();
+    // The reviewed offer drops pairs, so the save is confirmed first (PR2, task 2.3).
+    await confirmWithdrawal(page);
     await expect(dialog).toHaveCount(0);
     expect(grantRows((await users(request)).find(u => u.id === target.id)!).find(row => row.subsidiaryId === SUB.gas)?.categories).toEqual(['Mobile Combustion']);
     const reporterPage = await browser.newPage();
@@ -377,11 +386,16 @@ test('an existing grant is reviewed after a declaration changes and can be withd
       await login(reporterPage, DUAL_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
       await reporterPage.goto('/data-entry');
       const box = reporterPage.getByTestId('central-reporter-category');
+      // PR2 (task 4.1): the company select lists every company of the grant,
+      // and the categories follow the company chosen — TonyAI Gas now grants
+      // Mobile Combustion alone, so it offers no Electricity box.
+      await selectSubsidiary(reporterPage, 'TonyAI Gas (UK)');
+      await expect(box.filter({ hasText: enCategories['Mobile Combustion'] })).toHaveCount(1);
+      await expect(box.filter({ hasText: enCategories.Electricity })).toHaveCount(0);
+      await selectSubsidiary(reporterPage, 'TonyAI Mfg (EU)');
       await box.filter({ hasText: enCategories.Electricity }).getByTestId('central-reporter-manual').click();
       const company = reporterPage.locator('div.space-y-2', { has: reporterPage.getByText(enDataEntry.subsidiary, { exact: true }) }).getByRole('combobox');
-      await company.click();
-      await expect(reporterPage.getByRole('option', { name: 'TonyAI Gas (UK)' })).toHaveCount(0);
-      await reporterPage.getByRole('option', { name: 'TonyAI Mfg (EU)' }).click();
+      await expect(company).toContainText('TonyAI Mfg (EU)');
       const location = reporterPage.locator('div.space-y-2', { has: reporterPage.getByText(enDataEntry.location, { exact: true }) }).getByRole('combobox');
       await location.click();
       await expect(reporterPage.getByRole('option', { name: /London Distribution/ })).toHaveCount(0);
@@ -396,6 +410,7 @@ test('an existing grant is reviewed after a declaration changes and can be withd
     await page.route('**/inventory-boundaries?reportingYear=*', route => route.fulfill({ json: [] }));
     await reopen();
     await dialog.getByRole('button', { name: enUsers.grantDialog.withdraw, exact: true }).click();
+    await confirmWithdrawal(page);
     await expect(dialog).toHaveCount(0);
     const withdrawn = (await users(request)).find(u => u.id === target.id)!;
     expect(grantRows(withdrawn)).toEqual([]);
@@ -486,7 +501,7 @@ test('only a masterkey assigns: a super admin is not offered the dialog and is r
   expect(refused.status()).toBe(403);
 });
 
-test('changing fuel usage selects the company granted the new category and clears the previous site', async ({ page, request }) => {
+test('fuel usages follow the selected company\'s granted categories; switching company clears the previous site', async ({ page, request }) => {
   const headers = await adminHeaders(request);
   const reportingYear = E2E_YEAR + 1;
   const created = await request.post(`${API_BASE}/inventory-boundaries`, { headers, data: { reportingYear } });
@@ -512,6 +527,8 @@ test('changing fuel usage selects the company granted the new category and clear
     expect(granted.ok(), await granted.text()).toBe(true);
     await login(page, DUAL_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
     await page.goto('/data-entry');
+    // PR2 (task 4.1): the boxes follow the selected company; Mobile Combustion is TonyAI Energy's.
+    await selectSubsidiary(page, 'TonyAI Energy (TR)');
     await page.getByTestId('central-reporter-category').filter({ hasText: enCategories['Mobile Combustion'] })
       .getByTestId('central-reporter-manual').click();
     const field = (label: string) => page.locator('div.space-y-2', { has: page.getByText(label, { exact: true }) }).getByRole('combobox');
@@ -520,13 +537,20 @@ test('changing fuel usage selects the company granted the new category and clear
     await page.getByRole('option', { name: 'Istanbul HQ (TR)', exact: true }).click();
     await page.getByTestId('fuel-pair-fuel').click();
     await page.getByRole('option', { name: enFuel.fuels.diesel, exact: true }).click();
+    // PR2 (spec central-reporting "Two categories"): the categories follow the
+    // selected company — TonyAI Energy holds Mobile Combustion only, so no
+    // stationary (Fuel) usage is offered there.
     await page.getByTestId('fuel-pair-usage').click();
-    const stationary = page.getByRole('option', { name: enFuel.usages.stationary, exact: true });
-    await expect(stationary).toBeVisible();
-    await stationary.click();
+    await expect(page.getByRole('option', { name: enFuel.usages.on_road, exact: true })).toBeVisible();
+    await expect(page.getByRole('option', { name: enFuel.usages.stationary, exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    // TonyAI Logistics holds Fuel only: choosing it clears Energy's site, and
+    // its own category's form replaces the mobile-combustion pair.
+    await field(enDataEntry.subsidiary).click();
+    await page.getByRole('option', { name: 'TonyAI Logistics (TR)', exact: true }).click();
     await expect(field(enDataEntry.subsidiary)).toHaveText('TonyAI Logistics (TR)');
     await expect(field(enDataEntry.location)).toHaveText(enDataEntry.wholeCompany);
-    await expect(page.getByTestId('fuel-pair-usage')).toHaveText(enFuel.usages.stationary);
+    await expect(page.getByTestId('fuel-pair-usage')).toHaveCount(0);
   } finally {
     await dropBoundary(request);
   }

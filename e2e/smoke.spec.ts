@@ -2,6 +2,7 @@ import enSubsidiaries from '../apps/web/messages/en/subsidiaries.json';
 import { test, expect } from '@playwright/test';
 import {
   CENTRAL_REPORTER_MEMBERSHIP,
+  COMPANY_REGISTER_PATH,
   DEFAULT_MEMBERSHIP,
   landAfterSignIn,
   login,
@@ -16,6 +17,9 @@ import {
   SEED_REGISTER_COUNT,
   SEED_REPORTING_COUNT,
 } from './helpers';
+
+/** The navigation's entry to Companies (`components/dashboard/sidebar.tsx`). */
+const COMPANIES_NAV = 'aside a[href="/subsidiaries"]';
 
 test.describe('Milestone-1 slice', () => {
   test('the login page offers no credentials', async ({ page }) => {
@@ -81,6 +85,8 @@ test.describe('Milestone-1 slice', () => {
 
   test('admin: login -> dashboard KPI -> subsidiaries CRUD', async ({ page }) => {
     await login(page, ADMIN_EMAIL);
+    // A masterkey holds the company tree: Companies is in the navigation.
+    await expect(page.locator(COMPANIES_NAV)).toHaveCount(1);
 
     // Dashboard KPI: the live "Total Subsidiaries" card shows 5 for the
     // masterkey (sees all org subsidiaries). The value lives in a
@@ -92,9 +98,16 @@ test.describe('Milestone-1 slice', () => {
       .first();
     await expect(totalCard.locator('.font-mono')).toHaveText(String(SEED_REPORTING_COUNT));
 
-    // Navigate to the subsidiaries register.
+    // Companies opens on the company tree for a masterkey (PR2, task 3.3);
+    // the register is its List view.
     await page.goto('/subsidiaries');
     await expect(page.getByRole('heading', { name: 'Subsidiaries' })).toBeVisible();
+    await expect(page.getByTestId('company-tree')).toBeVisible();
+    await expect(page.getByTestId('companies-view-tree')).toHaveAttribute('aria-pressed', 'true');
+    await expect(subsidiaryRows(page)).toHaveCount(0);
+    await page.getByTestId('companies-view-list').click();
+    await expect(page.getByTestId('companies-view-list')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('company-tree')).toHaveCount(0);
     await expect(subsidiaryRows(page)).toHaveCount(SEED_REGISTER_COUNT);
 
     // CREATE: open the dialog, fill the form, add a location, submit.
@@ -122,7 +135,7 @@ test.describe('Milestone-1 slice', () => {
     await expect(page.getByTestId('location-row').filter({ hasText: 'E2E Smoke Site' })).toBeVisible();
 
     // Back on the register the new row is there and the count grows by one.
-    await page.goto('/subsidiaries');
+    await page.goto(COMPANY_REGISTER_PATH);
     await expect(page.getByRole('cell', { name: uniqueName, exact: true })).toBeVisible();
     await expect(subsidiaryRows(page)).toHaveCount(SEED_REGISTER_COUNT + 1);
 
@@ -156,16 +169,26 @@ test.describe('Milestone-1 slice', () => {
     // entry@tonyai.local holds two memberships (phase3 design D3): a standard
     // user in TonyAI Energy and a central reporter grant for TonyAI Logistics.
     // Each shows its own company alone, never the other or any other company.
+    // Neither holds the company tree (PR2, task 3.3): no Companies entry in
+    // the navigation, and a direct visit shows the register alone, no switch.
     await login(page, ENTRY_EMAIL);
+    // The account is read (the sidebar names the company) before an absence is believed.
+    await expect(page.getByTestId('current-company')).toBeVisible();
+    await expect(page.locator(COMPANIES_NAV)).toHaveCount(0);
     await page.goto('/subsidiaries');
     await expect(page.getByRole('heading', { name: 'Subsidiaries' })).toBeVisible();
     await expect(subsidiaryRows(page)).toHaveCount(1);
     await expect(subsidiaryRows(page)).toContainText('TonyAI Energy');
+    await expect(page.getByTestId('companies-view-toggle')).toHaveCount(0);
+    await expect(page.getByTestId('company-tree')).toHaveCount(0);
 
     await switchUser(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
+    await expect(page.getByTestId('current-company')).toBeVisible();
+    await expect(page.locator(COMPANIES_NAV)).toHaveCount(0);
     await page.goto('/subsidiaries');
     await expect(page.getByRole('heading', { name: 'Subsidiaries' })).toBeVisible();
     await expect(subsidiaryRows(page)).toHaveCount(1);
     await expect(subsidiaryRows(page)).toContainText('TonyAI Logistics');
+    await expect(page.getByTestId('companies-view-toggle')).toHaveCount(0);
   });
 });
