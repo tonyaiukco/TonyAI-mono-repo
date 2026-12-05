@@ -1,6 +1,6 @@
 "use client";
 
-import { useReducer, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import { toast } from "sonner";
 import { BookMarked, Check, Loader2 } from "lucide-react";
@@ -27,6 +27,7 @@ import {
   type BulkStep,
   type HeldPackageEvidence,
 } from "@/lib/bulk-flow-view";
+import { VERDICT_DEBOUNCE_MS, eligibilityPanel, valuesNextEnabled, valuesProgress, verdictRequestKey } from "@/lib/bulk-eligibility-view";
 import { useErrorToast } from "@/lib/i18n/hooks";
 import { bulkDefinitionFor, type AuthUser } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -78,8 +79,45 @@ export function BulkUploadBox({
   const top = useRef<HTMLDivElement>(null);
   const entities = useBulkEntities();
   const managesMappings = managedBulkCategories(user).includes(category);
+  // The values step's verdict (phase3-round2 PR2, tasks 5.1/5.2): the request
+  // the values on screen answer; a different request (an answer changed) is
+  // sent again after a pause, and Next waits for its verdict.
+  const [verdictKey, setVerdictKey] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const verdictSeq = useRef(0);
+  const wantedKey = state.step === "values" && state.values && state.uploadId ? verdictRequestKey(choicesRequest(state)) : null;
+
+  useEffect(() => {
+    const uploadId = state.uploadId;
+    if (wantedKey === null || wantedKey === verdictKey || !uploadId) return;
+    const seq = ++verdictSeq.current;
+    const request = JSON.parse(wantedKey) as ReturnType<typeof choicesRequest>;
+    const timer = setTimeout(() => {
+      setChecking(true);
+      api
+        .bulkUploadValues(uploadId, request)
+        .then((values) => {
+          if (seq !== verdictSeq.current) return;
+          dispatch({ type: "valuesLoaded", values });
+          setVerdictKey(wantedKey);
+          // A positive count made the intake a resumable draft: the recent uploads list it now.
+          if (values.eligibility?.state === "eligible" && values.eligibility.rows > 0) setRecentKey((k) => k + 1);
+        })
+        .catch((error: unknown) => {
+          if (seq === verdictSeq.current) showError(error);
+        })
+        .finally(() => {
+          if (seq === verdictSeq.current) setChecking(false);
+        });
+    }, VERDICT_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+    // The request (its key) and the upload decide the read; the reducer state is read through the key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantedKey, verdictKey, state.uploadId]);
 
   if (!definition) return null;
+
+  const verdictFresh = wantedKey !== null && wantedKey === verdictKey && !checking;
 
   /** Applies an action and answers the state it leads to, for a load that must read it now. */
   function apply(action: BulkFlowAction): BulkFlowState {
@@ -108,7 +146,14 @@ export function BulkUploadBox({
   const toValues = (from: BulkFlowState = state) =>
     run(async () => {
       if (!from.uploadId) return;
-      if (from.values === null) dispatch({ type: "valuesLoaded", values: await api.bulkUploadValues(from.uploadId, valuesRequest(from)) });
+      if (from.values === null) {
+        const request = valuesRequest(from);
+        const values = await api.bulkUploadValues(from.uploadId, request);
+        dispatch({ type: "valuesLoaded", values });
+        // The verdict on screen answers this request; answers kept from before are sent next.
+        verdictSeq.current += 1;
+        setVerdictKey(verdictRequestKey(request));
+      }
       dispatch({ type: "goTo", step: "values" });
     });
 
@@ -275,6 +320,13 @@ export function BulkUploadBox({
                 needsFileEntityChoice={(state.columns?.entity ?? null) === null}
                 busy={busy}
                 savesRowHidingAnswers={savesRowHidingAnswers(user, category)}
+                verdict={eligibilityPanel(state.values.eligibility, verdictFresh, state.answers)}
+                canProceed={valuesNextEnabled({
+                  eligibility: state.values.eligibility,
+                  fresh: verdictFresh,
+                  ...valuesProgress(state),
+                  busy: busy || checking,
+                })}
                 onEntity={(key, answer) => dispatch({ type: "answerEntity", key, answer })}
                 onFuel={(key, answer) => dispatch({ type: "answerFuel", key, answer })}
                 onUsage={(key, usage) => dispatch({ type: "answerUsage", key, usage })}

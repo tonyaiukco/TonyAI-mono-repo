@@ -53,6 +53,7 @@ import {
   type UserSummaryDTO,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { WithdrawAccessConfirm } from "@/components/users/membership-rows";
 
 type Company = { id: string; nodeType: NodeType; control: ControlKind };
 
@@ -104,12 +105,15 @@ export function CentralReporterDialog({
   const [draft, setDraft] = useState<AssignmentDraft>(() => emptyDraft(locale));
   const [refusal, setRefusal] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // The withdrawal confirmation (phase3-round2 PR2, task 2.3): open before a save that removes pairs or the grant.
+  const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   // Each opening is numbered: an answer read for an earlier one is dropped.
   const openSeq = useRef(0);
 
   useEffect(() => {
     if (!open) return;
     setSaving(false);
+    setConfirmWithdraw(false);
     const seq = ++openSeq.current;
     setPeople(null);
     setOffer(null);
@@ -446,7 +450,15 @@ export function CentralReporterDialog({
           <Button variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>
             {t("grantDialog.cancel")}
           </Button>
-          <Button disabled={saving || !ready || block !== null} onClick={() => void save()} className={cn(withdraws && "bg-destructive text-white hover:bg-destructive/90")}>
+          <Button
+            disabled={saving || !ready || block !== null}
+            onClick={() => {
+              // A save that takes access away is confirmed first; the dialog lists what goes.
+              if (draft.mode === "existing" && (withdraws || removedRows.length > 0)) setConfirmWithdraw(true);
+              else void save();
+            }}
+            className={cn(withdraws && "bg-destructive text-white hover:bg-destructive/90")}
+          >
             {saving
               ? t("grantDialog.submitting")
               : withdraws
@@ -457,6 +469,17 @@ export function CentralReporterDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      <WithdrawAccessConfirm
+        open={confirmWithdraw}
+        grant
+        name={people?.find((u) => u.id === draft.personId)?.fullName ?? person?.fullName ?? ""}
+        companies={withdraws ? (draft.standing?.rows ?? []).map((row) => nameOf(row.subsidiaryId)) : removedRows.map((row) => nameOf(row.subsidiaryId))}
+        onCancel={() => setConfirmWithdraw(false)}
+        onConfirm={() => {
+          setConfirmWithdraw(false);
+          void save();
+        }}
+      />
     </Dialog>
   );
 }

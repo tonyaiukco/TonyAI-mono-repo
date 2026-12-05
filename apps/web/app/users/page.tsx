@@ -40,6 +40,7 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, ApiError } from "@/lib/api";
 import { isStaleCursor } from "@/lib/cursor-pages";
 import { useErrorToast } from "@/lib/i18n/hooks";
@@ -86,8 +87,11 @@ import {
   type Reader,
   reloadAfterAccessSave,
 } from "@/lib/users-view";
+import { USERS_VIEWS, isUsersView, withdrawnCompanies, type UsersView } from "@/lib/membership-rows-view";
+import { CompanyTree } from "@/components/company-tree";
 import { cn } from "@/lib/utils";
 import { CentralReporterDialog } from "@/components/users/central-reporter-dialog";
+import { MembershipRowsPanel, WithdrawAccessConfirm } from "@/components/users/membership-rows";
 import { InviteDialog, WarningLine, useUsersErrorToast } from "@/components/users/invite-dialog";
 import { useSignOut } from "@/lib/use-sign-out";
 
@@ -131,6 +135,18 @@ export default function UsersPage() {
   const remembered = useReportingContextStore((s) => s.remembered);
   const grantYear = rememberedContextFor(remembered, user?.id)?.year ?? DEFAULT_REPORTING_YEAR;
   const [disableTarget, setDisableTarget] = useState<UserSummaryDTO | null>(null);
+  // The screen's views (phase3-round2 PR2): people, one row each; or access by
+  // company, one row per person and node. The company tree joins USERS_VIEWS.
+  const [view, setView] = useState<UsersView>("people");
+  // `?view=tree&node=<id>`: the Companies tree's "Manage people" opens here.
+  const [treeNode, setTreeNode] = useState<string | null>(null);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const asked = params.get("view");
+    if (asked && isUsersView(asked)) setView(asked);
+    setTreeNode(params.get("node"));
+  }, []);
+  const markForbidden = useCallback(() => setForbidden(true), []);
 
   const formatDate = useMemo(
     () => new Intl.DateTimeFormat(LOCALE_FORMAT_TAGS[locale], { dateStyle: "medium", timeStyle: "short" }),
@@ -265,6 +281,18 @@ export default function UsersPage() {
             </div>
           </div>
 
+          {!forbidden && (
+            <Tabs value={view} onValueChange={(v) => isUsersView(v) && setView(v)}>
+              <TabsList aria-label={t("views.label")}>
+                {USERS_VIEWS.map((v) => (
+                  <TabsTrigger key={v} value={v} data-testid={`users-view-${v}`}>
+                    {t(`views.${v}`)}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+          )}
+
           {forbidden ? (
             <Card>
               <CardContent className="flex items-start gap-3 py-8">
@@ -277,6 +305,10 @@ export default function UsersPage() {
                 </div>
               </CardContent>
             </Card>
+          ) : view === "memberships" ? (
+            <MembershipRowsPanel reader={user} names={subsidiaryNames} onChanged={() => void load()} onForbidden={markForbidden} />
+          ) : view === "tree" ? (
+            <CompanyTree variant="people" initialNodeId={treeNode} onManagePeople={() => setView("memberships")} />
           ) : (
             <Card>
               <CardContent className="p-0">
@@ -488,7 +520,7 @@ export default function UsersPage() {
             </Card>
           )}
 
-          {nextCursor && !forbidden && (
+          {nextCursor && !forbidden && view === "people" && (
             <div className="flex justify-center">
               <Button variant="outline" onClick={loadMore} disabled={loadingMore}>
                 {t("loadMore")}
@@ -682,10 +714,20 @@ function AccessDialog({
   const [draft, setDraft] = useState<CompanyRolesDraft>([]);
   const [adding, setAdding] = useState("");
   const [saving, setSaving] = useState(false);
+  // The companies a save withdraws, while their confirmation is open (task 2.3).
+  const [confirming, setConfirming] = useState<string[] | null>(null);
   useEffect(() => {
     setDraft(initial);
     setAdding("");
+    setConfirming(null);
   }, [initial]);
+
+  async function save() {
+    if (!target) return;
+    setSaving(true);
+    await onSave(target, draft);
+    setSaving(false);
+  }
 
   const newRoles = editableRoles(reader, null);
   const addable = companiesToAdd(reader, assignable, draft);
@@ -815,17 +857,28 @@ function AccessDialog({
           </Button>
           <Button
             disabled={saving || !target || !readable}
-            onClick={async () => {
+            onClick={() => {
               if (!target) return;
-              setSaving(true);
-              await onSave(target, draft);
-              setSaving(false);
+              // A withdrawal is confirmed first: the person loses access there.
+              const withdrawn = withdrawnCompanies(initial, draft);
+              if (withdrawn.length > 0) setConfirming(withdrawn.map(nameOf));
+              else void save();
             }}
           >
             {saving ? t("accessDialog.submitting") : t("accessDialog.submit")}
           </Button>
         </DialogFooter>
       </DialogContent>
+      <WithdrawAccessConfirm
+        open={confirming !== null}
+        name={target?.fullName ?? ""}
+        companies={confirming ?? []}
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => {
+          setConfirming(null);
+          void save();
+        }}
+      />
     </Dialog>
   );
 }

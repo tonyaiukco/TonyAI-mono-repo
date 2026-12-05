@@ -3,7 +3,7 @@
 import type { ActivityTypeKey, ContextFieldKey, UnitBlockedKey, UnitLabelKey } from "@/lib/i18n/message-keys";
 import { conversionNote, grossToNetRatioOf } from "@/lib/conversion-view";
 import { canSubmitEntry, saveErrorDescription } from "@/lib/record-lifecycle-view";
-import { categoryGate, categoryGateMessage, closedCategories, entryCompanies, fallbackCategory, grantCompaniesInView, grantEntryBoxes, offeredCategories } from "@/lib/entry-categories-view";
+import { categoryGate, categoryGateMessage, closedCategories, companyAfterGrantChange, entryCompanies, fallbackCategory, grantCompaniesInView, grantEntryBoxes, offeredCategories, refusalRefreshesGrant } from "@/lib/entry-categories-view";
 import {
   EMPTY_FUEL_PAIR,
   chooseFuel,
@@ -592,11 +592,12 @@ function DataEntryPageInner() {
     (copying && copyKeepsOwnUnit(copyTuple, category, activityType, effectiveGeography));
   const trRules = effectiveGeography !== null && usesTrCalculationRules(effectiveGeography);
   const pairUi = showsFuelPair({ category, trRules, pairOrigin, pairLegacy });
-  const grantBoxes = grantEntryBoxes(user);
+  // Under the central reporter membership the categories follow the SELECTED
+  // owning company (phase3-round2 PR2, task 4.1): its granted categories
+  // alone, Bulk upload only where it grants Mobile Combustion.
+  const grantBoxes = grantEntryBoxes(user, subsidiaryId || undefined);
   const canSwitchReporterCompany = user?.selectedMembership === "central_reporter" && !editingId && !copying;
-  const pairCategories = canSwitchReporterCompany
-    ? grantBoxes.map(box => box.category).filter(next => grantCompaniesInView(subsidiaries, user, next).length > 0)
-    : offeredCategories(user, subsidiaryId);
+  const pairCategories = offeredCategories(user, subsidiaryId);
   const chosenTarget = pairUi ? pairTarget(fuelPair) : null;
   // A TR mobile record's units follow its type: litres for a vehicle mode,
   // kg or tonnes for marine gas oil (UAT2 BUG-R2-11).
@@ -1696,6 +1697,7 @@ function DataEntryPageInner() {
     }
     const { title, description } = saveErrorDescription(e, moving, describeError, t);
     toast.error(title, description ? { description } : undefined);
+    if (refusalRefreshesGrant(user, e)) void refreshGrant();
     // Only while the form is still on the record that was saved: a refusal
     // answered after the user opened another record leaves that one alone.
     if (e instanceof ApiError && e.code === "record_changed" && formSessions.isCurrent(session) && editingId) {
@@ -1991,6 +1993,7 @@ function DataEntryPageInner() {
         errorToast(e);
         if (e instanceof ApiError && e.code === "record_changed") void reloadAfterLostRace(submitting.id);
         else void refreshRecords(subsidiaryId);
+        if (refusalRefreshesGrant(user, e)) void refreshGrant();
       } else {
         // The user is on another record now: the refusal is still told, naming
         // the record that stays a draft, and that form is left alone.
@@ -2107,6 +2110,30 @@ function DataEntryPageInner() {
     await signOut();
   }
 
+  /**
+   * A write refused because the central reporter grant changed while the form
+   * was open (task 4.1, spec "Changed grant"): the grant is read again, so the
+   * companies and categories offered are the ones it names now. A company it
+   * no longer names leaves the form; a grant that ended sends the session to
+   * the picker (`GET /me` drops the stale selection).
+   */
+  async function refreshGrant() {
+    try {
+      const fresh = await api.me();
+      setUser(fresh);
+      toast.info(t("centralReporterEntry.grantChanged"));
+      const next = companyAfterGrantChange(grantCompaniesInView(subsidiaries, fresh), subsidiaryId);
+      if (next !== subsidiaryId) {
+        beginFormSession();
+        setSubsidiaryId(next);
+        setLocationId("");
+        setLinkedCategory(null);
+      }
+    } catch (e) {
+      errorToast(e);
+    }
+  }
+
   const isBusy = saving !== null;
 
   function alignReporterCompany(next: Category) {
@@ -2199,7 +2226,8 @@ function DataEntryPageInner() {
   // own standard user (phase3 design D7): the notice in place of the form.
   const categoryChoice = categoryGate(user, subsidiaryId, linkedCategory, category);
   const closedHere = closedCategories(user, subsidiaryId);
-  const selectableCompanies = grantCompaniesInView(subsidiaries, user ?? gateAccount, category);
+  // The grant's companies, whatever the category: choosing one sets the categories (task 4.1).
+  const selectableCompanies = grantCompaniesInView(subsidiaries, user ?? gateAccount);
   const categoryGateText = categoryGateMessage(
     categoryChoice,
     {

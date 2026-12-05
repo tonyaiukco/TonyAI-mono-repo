@@ -222,6 +222,13 @@ export async function landAfterSignIn(page: Page, membership?: string): Promise<
   await expect(dashboard).toBeVisible();
 }
 
+/**
+ * PR2 (company-selection): where a tile opens — Companies for an
+ * administrative or auditor company choice, the dashboard for data entry,
+ * the entry workspace for the central reporter tile.
+ */
+export const TILE_DESTINATIONS = ['/', '/subsidiaries', '/data-entry'] as const;
+
 /** The root company's tile on the picker: the one that says "Whole organisation" (either language). */
 export function rootMembershipTile(page: Page) {
   const note = new RegExp(`${escapeRegExp(enCompanySelection.wholeOrganisation)}|${escapeRegExp(trCompanySelection.wholeOrganisation)}`);
@@ -245,7 +252,10 @@ export async function chooseMembership(page: Page, membership?: string): Promise
   if (membership !== undefined) tile = membershipTile(page, membership);
   else tile = (await rootMembershipTile(page).count()) > 0 ? rootMembershipTile(page) : tiles.first();
   await tile.click();
-  await page.waitForURL((url) => url.pathname === '/');
+  // PR2: the tile's own destination first; the helpers' callers then start
+  // from the dashboard, as before.
+  await page.waitForURL((url) => (TILE_DESTINATIONS as readonly string[]).includes(url.pathname));
+  if (new URL(page.url()).pathname !== '/') await page.goto('/');
   await expect(page.getByTestId('dashboard-title')).toBeVisible();
 }
 

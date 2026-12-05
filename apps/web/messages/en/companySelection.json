@@ -5,5 +5,30 @@
   "wholeOrganisation": "Whole organisation",
   "current": "Current",
   "logoAlt": "{name} logo",
-  "opening": "Opening…"
+  "opening": "Opening…",
+  "currentOrganisation": "Current organisation",
+  "openOrganisation": "Open this organisation",
+  "empty": {
+    "title": "You have no company to work in yet",
+    "body": "Ask an administrator of your organisation for access. Once it is given, sign in again."
+  },
+  "addCompany": {
+    "action": "Add company",
+    "hint": "Open a new, independent organisation with its own setup",
+    "title": "Add company",
+    "description": "This opens a new, independent organisation. You become its Masterkey and its setup starts at step one. Your current organisation stays as it is.",
+    "legalName": "Legal name",
+    "tradingName": "Short name",
+    "optional": "Optional",
+    "country": "Country",
+    "countryPlaceholder": "GB",
+    "geography": "Reporting geography",
+    "geographyPlaceholder": "Choose a geography",
+    "submit": "Create and start setup",
+    "created": "The new organisation is ready. Its setup starts now.",
+    "legalNameMissing": "Enter the legal name (at least two characters).",
+    "nameTooLong": "A name may be at most 200 characters long.",
+    "countryInvalid": "Enter the country as its two-letter code, for example GB or TR.",
+    "geographyMissing": "Choose the reporting geography."
+  }
 }

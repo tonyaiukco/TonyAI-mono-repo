@@ -190,5 +190,79 @@
     "keep": "Değiştirme",
     "heldMasterkeyChanges": "Bu kişinin bu şirkette zaten {role} rolü var. Bu rolü yalnızca bir Masterkey değiştirir.",
     "exists": "Bu kişi bu şirkette zaten {role}."
+  },
+  "views": {
+    "label": "Kullanıcıların gösterimi",
+    "people": "Kişiler",
+    "memberships": "Şirket bazında erişim",
+    "tree": "Şirket ağacı"
+  },
+  "memberships": {
+    "columns": {
+      "person": "Kişi",
+      "company": "Şirket",
+      "role": "Rol",
+      "state": "Durum",
+      "actions": "İşlemler"
+    },
+    "organisation": "Tüm organizasyon",
+    "centralReporter": "Merkezi raportör yetkisi",
+    "state": {
+      "active": "Etkin",
+      "invitation_pending": "Davet bekliyor",
+      "invitation_expired": "Davetin süresi doldu",
+      "access_removed": "Erişim kaldırıldı"
+    },
+    "expires": "Davet {date} tarihine kadar geçerli",
+    "expired": "Davetin süresi {date} tarihinde doldu",
+    "legacyLink": "Önceki davet: yalnızca giriş bağlantısı geçerli olduğu sürece geçerli",
+    "removedOn": "Erişim {date} tarihinde kaldırıldı",
+    "empty": "Henüz gösterilecek kimse yok.",
+    "actionsFor": "{company} şirketinde {name} için işlemler",
+    "resend": "Daveti yeniden gönder",
+    "cancel": "Daveti iptal et",
+    "restore": "Erişimi geri ver",
+    "restoreWithChoices": "Başka bir rolle geri ver…",
+    "cancelled": "{email} adresine gönderilen davet iptal edildi.",
+    "restored": "{name} için {company} şirketindeki erişim geri verildi.",
+    "cancelDialog": {
+      "title": "{email} adresine gönderilen davet iptal edilsin mi?",
+      "description": "E-postadaki bağlantı artık çalışmaz. Kişiyi daha sonra yeniden davet edebilirsiniz.",
+      "confirm": "Daveti iptal et",
+      "keep": "Vazgeç"
+    }
+  },
+  "restoreDialog": {
+    "title": "{name} için erişimi geri ver",
+    "description": "{company}: erişimi geri verilir. Kayıtları ve geçmişi korunmuştur.",
+    "missing": "Bu kaldırma işlemi, geri verme için gereken her şeyi kaydetmemiş. Eksik değerleri aşağıda seçin.",
+    "kind": "Erişim türü",
+    "kindPlaceholder": "Türü seçin",
+    "kinds": {
+      "assigned": "Şirket rolü",
+      "central_reporter": "Merkezi raportör yetkisi"
+    },
+    "role": "Rol",
+    "rolePlaceholder": "Bir rol seçin",
+    "roleHelp": "Kayıtlı rol seçilidir. Atamaya yetkili olduğunuz başka bir rol verebilirsiniz.",
+    "categories": "Kategoriler",
+    "noCategory": "Kategori yok: şirketi açabilir ama veri giremez",
+    "block": {
+      "kind": "Erişim türünü seçin.",
+      "role": "Bir rol seçin.",
+      "categories": "En az bir kategori işaretleyin ya da “Kategori yok” seçeneğini seçin.",
+      "grantCategories": "Merkezi raportör yetkisi en az bir kategori gerektirir."
+    },
+    "submit": "Erişimi geri ver",
+    "submitting": "Geri veriliyor…",
+    "cancel": "Vazgeç"
+  },
+  "withdrawConfirm": {
+    "title": "Erişim geri alınsın mı?",
+    "companies": "{name}, {companies} erişimini kaybeder.",
+    "body": "Bu şirketleri artık açamaz ve buralarda veri giremez. Kayıtları, kararları ve geçmişi korunur; bir yönetici erişimi Kullanıcılar sayfasından geri verebilir.",
+    "grantBody": "Merkezi raportör yetkisi artık pencerede listelenen şirketleri ve kategorileri kapsamaz. Girilmiş kayıtlar, kararlar ve geçmiş korunur; bir Masterkey yetkiyi Kullanıcılar sayfasından geri verebilir.",
+    "confirm": "Erişimi geri al",
+    "cancel": "Erişimi koru"
   }
 }

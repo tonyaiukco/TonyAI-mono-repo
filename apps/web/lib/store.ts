@@ -11,7 +11,12 @@ interface AuthState {
 export const useAuthStore = create<AuthState>((set) => ({
   user: null,
   loaded: false,
-  setUser: (user) => set({ user, loaded: true }),
+  // A late `/me` read in the previous organisation never replaces the
+  // account of the one selected since (phase3-round2 task 3.1).
+  setUser: (user) => {
+    if (user && !answersSelection(user, useReportingContextStore.getState().membership)) return;
+    set({ user, loaded: true });
+  },
   clear: () => set({ user: null, loaded: true }),
 }));
 
@@ -19,7 +24,10 @@ export const useAuthStore = create<AuthState>((set) => ({
  *  `MembershipDTO.key` sent as `X-TonyAI-Membership`, kept with its user. */
 export interface SelectedMembership {
   userId: string;
-  key: string;
+  /** Null while an organisation is chosen and none of its memberships yet
+   *  (phase3-round2 task 3.1: the picker's first step for a person in several
+   *  organisations); no `X-TonyAI-Membership` is sent then. */
+  key: string | null;
   /** phase3-round2-foundation: the organisation the key belongs to, sent as
    *  `X-TonyAI-Organisation`; left out by a selection made before Round 2,
    *  which the API reads in the person's one organisation. */
@@ -49,9 +57,12 @@ function readStoredMembership(): SelectedMembership | null {
     const parsed: unknown = raw ? JSON.parse(raw) : null;
     if (parsed && typeof parsed === "object") {
       const { userId, key, organisationId } = parsed as Record<string, unknown>;
+      const org = typeof organisationId === "string" && organisationId ? organisationId : null;
       if (typeof userId === "string" && userId && typeof key === "string" && key) {
-        return typeof organisationId === "string" && organisationId ? { userId, key, organisationId } : { userId, key };
+        return org ? { userId, key, organisationId: org } : { userId, key };
       }
+      // An organisation chosen before any of its memberships.
+      if (typeof userId === "string" && userId && key === null && org) return { userId, key: null, organisationId: org };
     }
   } catch {
     /* unreadable: no selection */
@@ -79,33 +90,80 @@ interface ReportingContextState {
   /** The selected membership (phase3 design D3, D4), per user like the
    * context, and cleared with it: at every sign-in, sign-out and idle sign-out. */
   membership: SelectedMembership | null;
+  /**
+   * phase3-round2 (task 3.1): counts every change of the selected organisation
+   * (a switch, a forgotten selection, a sign-out) in this tab. A screen
+   * captures it before a request and drops the answer when it moved on
+   * (`isCurrentOrganisationGeneration`), so a slow response read in the
+   * previous organisation never lands in the next one.
+   */
+  generation: number;
   remember: (userId: string, context: ReportingContext) => void;
   /** Choose a membership (inside an organisation, from Round 2): the previous company's remembered context goes with it. */
   selectMembership: (userId: string, key: string, organisationId?: string) => void;
+  /** Choose an organisation before any of its memberships (phase3-round2 task
+   *  3.1): its companies are read next, under `X-TonyAI-Organisation` alone. */
+  selectOrganisation: (userId: string, organisationId: string) => void;
   /** Drop the selection alone (a `company_selection_required` answer). */
   forgetMembership: () => void;
   /** Drop everything: the context and the selection. */
   clear: () => void;
 }
 
-export const useReportingContextStore = create<ReportingContextState>((set) => ({
+/** The generation after `next` replaces `previous`: moved on when the organisation (or its owner) differs. */
+function nextGeneration(state: Pick<ReportingContextState, "membership" | "generation">, next: SelectedMembership | null): number {
+  const before = state.membership;
+  const same = before !== null && next !== null && before.userId === next.userId && (before.organisationId ?? null) === (next.organisationId ?? null);
+  return same ? state.generation : state.generation + 1;
+}
+
+export const useReportingContextStore = create<ReportingContextState>((set, get) => ({
   remembered: null,
   membership: readStoredMembership(),
+  generation: 0,
   remember: (userId, context) => set({ remembered: { userId, context } }),
   selectMembership: (userId, key, organisationId) => {
     const membership: SelectedMembership = organisationId ? { userId, key, organisationId } : { userId, key };
     writeStoredMembership(membership);
-    set({ membership, remembered: null });
+    set({ membership, remembered: null, generation: nextGeneration(get(), membership) });
+  },
+  selectOrganisation: (userId, organisationId) => {
+    const membership: SelectedMembership = { userId, key: null, organisationId };
+    writeStoredMembership(membership);
+    set({ membership, remembered: null, generation: nextGeneration(get(), membership) });
   },
   forgetMembership: () => {
     writeStoredMembership(null);
-    set({ membership: null });
+    set({ membership: null, generation: nextGeneration(get(), null) });
   },
   clear: () => {
     writeStoredMembership(null);
-    set({ remembered: null, membership: null });
+    set({ remembered: null, membership: null, generation: nextGeneration(get(), null) });
   },
 }));
+
+/** The organisation generation now (`ReportingContextState.generation`). */
+export function organisationGeneration(): number {
+  return useReportingContextStore.getState().generation;
+}
+
+/** Whether an answer requested at `generation` still belongs to the selected organisation. */
+export function isCurrentOrganisationGeneration(generation: number): boolean {
+  return useReportingContextStore.getState().generation === generation;
+}
+
+/**
+ * Whether an account read answers the tab's selection: always, unless the
+ * selection names an organisation for this person and the answer was read in
+ * another one (a response that arrived after a switch).
+ */
+export function answersSelection(
+  user: Pick<AuthUser, "id"> & Partial<Pick<AuthUser, "selectedOrganisationId">>,
+  membership: SelectedMembership | null,
+): boolean {
+  if (!membership?.organisationId || membership.userId !== user.id || user.selectedOrganisationId === undefined) return true;
+  return user.selectedOrganisationId === membership.organisationId;
+}
 
 /** The selected organisation, only for the user it belongs to (phase3-round2-foundation). */
 export function organisationIdFor(membership: SelectedMembership | null, userId: string | undefined): string | null {

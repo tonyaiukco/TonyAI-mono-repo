@@ -329,5 +329,76 @@
     "title": "Erişimi olan hesaplar",
     "empty": "Bu şirkete henüz erişimi olan bir hesap yok.",
     "failed": "Hesaplar okunamadı. Yeniden denemek için sayfayı yenileyin."
+  },
+  "companyTree": {
+    "title": "Şirket ağacı",
+    "loading": "Şirket ağacı yükleniyor…",
+    "failed": "Şirket ağacı yüklenemedi.",
+    "forbidden": "Şirket ağacı yöneticiler ve denetçiler içindir.",
+    "empty": "Şirket ağacında henüz bir şey yok.",
+    "retry": "Tekrar dene",
+    "expand": "{name} altındakileri göster",
+    "collapse": "{name} altındakileri gizle",
+    "kinds": {
+      "organisation": "Kuruluş",
+      "company": "Şirket",
+      "location": "Konum"
+    },
+    "active": "Aktif",
+    "retired": "Kullanımdan kaldırıldı",
+    "inactive": "Aktif değil",
+    "holdsRecords": "Kayıt içeriyor",
+    "under": "Üst birim: {parent}",
+    "readOnlyBadge": "Salt okunur",
+    "readOnly": "Ağacı görüntüleyebilirsiniz. Değişiklikleri bir Masterkey yapar.",
+    "selectPrompt": "Orada neler yapabileceğinizi görmek için kuruluşu, bir şirketi veya bir konumu seçin.",
+    "noActions": "Burada değiştirebileceğiniz bir şey yok.",
+    "people": "Kişiler",
+    "noPeople": "Burada rolü olan kimse yok.",
+    "peopleCount": "Buradaki kişiler: {count}",
+    "locationsTitle": "{name} konumları",
+    "actions": {
+      "add_company": "Şirket ekle",
+      "add_location": "Konum ekle",
+      "rename": "Yeniden adlandır",
+      "move": "Taşı",
+      "retire": "Kullanımdan kaldır",
+      "manage_people": "Kişileri yönet"
+    },
+    "rename": {
+      "title": "{name} adını değiştir",
+      "submit": "Adı kaydet",
+      "saved": "Ad kaydedildi."
+    },
+    "move": {
+      "title": "{name} taşı",
+      "description": "Yalnızca kayıt içermeyen bir şirket veya konum taşınabilir. Kimliği, konumları ve kişileri aynı kalır.",
+      "newParent": "Yeni üst birim",
+      "choose": "Yeni üst birimi seçin",
+      "none": "Bunun altına taşınabileceği bir şirket yok.",
+      "confirm": "{name}, {parent} altına taşınacak. Onunla birlikte taşınan konumlar: {count}.",
+      "holdsRecords": "Bu birim kayıt içerdiği için taşıma reddedilecek. Gelecekteki veri girişinden çıkması gerekiyorsa kullanımdan kaldırın.",
+      "submit": "Taşı",
+      "moved": "{name} artık {parent} altında."
+    },
+    "retire": {
+      "title": "{name} kullanımdan kaldırılsın mı?",
+      "body": "Gelecekteki seçim ve veri girişinden çıkar. Hiçbir şey silinmez: kayıtları, raporları ve geçmişi korunur.",
+      "submit": "Kullanımdan kaldır",
+      "done": "{name} kullanımdan kaldırıldı."
+    },
+    "states": {
+      "active": "Aktif",
+      "invitation_pending": "Davet bekliyor",
+      "invitation_expired": "Davetin süresi doldu",
+      "access_removed": "Erişim kaldırıldı"
+    }
+  },
+  "view": {
+    "label": "Görünüm",
+    "tree": "Ağaç",
+    "list": "Liste",
+    "addCompany": "Şirket ekle",
+    "switchCompany": "Şirket değiştir"
   }
 }

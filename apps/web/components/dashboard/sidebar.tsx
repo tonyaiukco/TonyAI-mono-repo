@@ -11,6 +11,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useGateAccount } from '@/components/auth/onboarding-gate';
 import { maySwitchCompany, selectedMembershipOf, SELECT_COMPANY_PATH } from '@/lib/select-company-view';
+import { mayBrowseTree } from '@/lib/company-tree-view';
 import { useAuthStore } from '@/lib/store';
 
 const navItems = [
@@ -41,8 +42,12 @@ export function Sidebar() {
   const stored = useAuthStore((s) => s.user);
   const gateAccount = useGateAccount();
   const account = stored ?? gateAccount;
-  // "Şirket değiştir" (phase3 design D4): only for a person with more than one membership.
+  // "Şirket değiştir" (phase3 design D4): whenever the picker offers a choice
+  // (several memberships or organisations, or "Add company" for a masterkey).
   const switchable = maySwitchCompany(account);
+  // Companies opens on the company tree (phase3-round2 task 3.3): a standard
+  // user and the central reporter hold no tree, so no entry leads to it.
+  const shown = navItems.filter((item) => item.id !== 'subsidiaries' || !account || mayBrowseTree(account));
   const selected = selectedMembershipOf(account);
   const selectedName = selected
     ? selected.kind === 'central_reporter' ? tCompany('centralReporter') : (selected.shortName ?? '—')
@@ -71,7 +76,7 @@ export function Sidebar() {
 
         {/* Navigation */}
         <nav className="flex-1 space-y-1 px-3 py-5">
-          {navItems.map((item) => {
+          {shown.map((item) => {
             const Icon = item.icon;
             const isActive = pathname === item.href || (item.href !== '/' && pathname.startsWith(item.href));
             

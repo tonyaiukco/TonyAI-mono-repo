@@ -25,6 +25,13 @@ import type {
   WithdrawFuelBatchRequest,
 } from "@/lib/types";
 import type {
+  CompanyTreeDTO,
+  CreateOrganisationRequest,
+  CreateOrganisationResponse,
+  MembershipRowDTO,
+  MoveTreeNodeRequest,
+  RestoreAccessRequest,
+  RetireTreeNodeRequest,
   AcceptInvitationRequest,
   AcceptInvitationResponse,
   InvitationOpenDTO,
@@ -589,6 +596,14 @@ export const api = {
     apiFetch<UserSummaryDTO>("/users/invitations", { method: "POST", body: JSON.stringify(body) }),
   resendInvitation: (id: string) =>
     apiFetch<UserSummaryDTO>(`/users/${id}/invitation/resend`, { method: "POST" }),
+  /** PR2 (item 19): cancels the open invitation; 409 `invitation_closed` when none is open. */
+  cancelInvitation: (id: string) =>
+    apiFetch<UserSummaryDTO>(`/users/${id}/invitation/cancel`, { method: "POST" }),
+  /** PR2 (item 22): the membership rows the caller administers, paged by person like `listUsersPage`. */
+  listMembershipsPage: (params: ListUsersParams = {}) => apiCursorPage<MembershipRowDTO>("/users/memberships", params),
+  /** PR2 (item 22): gives back one kept withdrawal; answers the person's rows. */
+  restoreAccess: (id: string, body: RestoreAccessRequest) =>
+    apiFetch<MembershipRowDTO[]>(`/users/${id}/access/restore`, { method: "POST", body: JSON.stringify(body) }),
   setUserRole: (id: string, body: UpdateUserRoleRequest) =>
     apiFetch<UserSummaryDTO>(`/users/${id}/role`, { method: "PATCH", body: JSON.stringify(body) }),
   /** The complete set of a super_admin's or standard user's grants within the
@@ -739,6 +754,22 @@ export const api = {
 
   // --- The organisation (inc26-group-tree) ---
   getOrganisation: () => apiFetch<OrganisationDTO>("/organisation"),
+  /**
+   * PR2 (item 23): a masterkey opens an independent organisation; the caller
+   * then selects it (`selectMembership` with its id) and its setup wizard
+   * starts. `requestId` (a UUID chosen once per attempt) makes a retry answer
+   * the same organisation.
+   */
+  createOrganisation: (body: CreateOrganisationRequest) =>
+    apiFetch<CreateOrganisationResponse>("/organisations", { method: "POST", body: JSON.stringify(body) }),
+  /** PR2 (items 23, 26): the selected organisation's company tree, as the caller may see it. */
+  getCompanyTree: () => apiFetch<CompanyTreeDTO>("/company-tree"),
+  /** PR2: a masterkey moves a record-free company or a reference-free location; answers the tree. */
+  moveTreeNode: (body: MoveTreeNodeRequest) =>
+    apiFetch<CompanyTreeDTO>("/company-tree/move", { method: "POST", body: JSON.stringify(body) }),
+  /** PR2: a masterkey retires a company or a location from future entry; answers the tree. */
+  retireTreeNode: (body: RetireTreeNodeRequest) =>
+    apiFetch<CompanyTreeDTO>("/company-tree/retire", { method: "POST", body: JSON.stringify(body) }),
   /** The masterkey finishes the setup wizard (inc26-central-reporter-onboarding D8); a second call answers the finished organisation. */
   completeOnboarding: () => apiFetch<OrganisationDTO>("/organisation/onboarding/complete", { method: "POST" }),
   setConsolidationApproach: (body: UpdateConsolidationApproachInput) =>

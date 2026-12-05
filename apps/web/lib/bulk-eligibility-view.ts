@@ -1,0 +1,121 @@
+import { mayProceedToPreview, type BulkEligibilityDTO, type BulkEligibilityMark, type BulkEligibilityReasonDTO } from "@/lib/types";
+import { isAnswered, valueQuestions, type BulkAnswersState, type BulkFlowState } from "@/lib/bulk-flow-view";
+import type { BulkValuesRequest } from "@/lib/bulk-requests";
+
+/**
+ * The values step's verdict (phase3-round2 PR2, tasks 5.1/5.2; spec
+ * `bulk-upload` "Final eligibility determines whether a draft exists"): the
+ * current answers are sent with the values request whenever they change, and
+ * the step shows what the API answers — still to answer, a final zero, or a
+ * positive count. Only a final, positive count opens the preview
+ * (`mayProceedToPreview`). Keys are in the `bulkFlow` namespace. Tested in
+ * `bulk-eligibility-view.spec.ts`.
+ */
+
+/** How long the step waits after the last answer before asking for the verdict. */
+export const VERDICT_DEBOUNCE_MS = 400;
+
+/**
+ * The identity of a values request: the verdict on screen answers the request
+ * with this key; a different key means the answers changed since and the
+ * verdict is asked again.
+ */
+export function verdictRequestKey(request: BulkValuesRequest): string {
+  return JSON.stringify(request);
+}
+
+/** A file value whose rows are not taken: the file's spelling, and a label only where the API discloses one. */
+export interface NotTakenValue {
+  key: string;
+  /** What the screen names it: the disclosed label, else the file's spelling. */
+  shown: string;
+  /** The file's spelling, beside a label that differs from it; null otherwise. */
+  fileSpelling: string | null;
+  rows: number;
+  mark: Extract<BulkEligibilityMark, "outside_access" | "unknown" | "ambiguous">;
+}
+
+export type EligibilityPanel =
+  /** The API sent no verdict (an API from before PR2): the step behaves as before. */
+  | { kind: "none" }
+  /** The answers changed and the verdict is being asked again. */
+  | { kind: "checking" }
+  /** Values still to answer: no count is final. */
+  | { kind: "unresolved"; pendingValues: number; sourceRows: number }
+  /** A final zero: nothing in the file may be entered by this uploader. */
+  | { kind: "zero"; sourceRows: number; reasons: BulkEligibilityReasonDTO[]; values: NotTakenValue[] }
+  /** A positive count: that many rows may be previewed and sent. */
+  | { kind: "positive"; rows: number; sourceRows: number; reasons: BulkEligibilityReasonDTO[]; values: NotTakenValue[] };
+
+/**
+ * The values whose rows are not taken: an entity outside the uploader's
+ * access, and an unknown or ambiguous name the user did not answer with an
+ * entity (out of scope or skipped). Most rows first.
+ */
+export function notTakenValues(eligibility: BulkEligibilityDTO, answers: Pick<BulkAnswersState, "entities">): NotTakenValue[] {
+  const out: NotTakenValue[] = [];
+  for (const v of eligibility.values) {
+    if (v.mark !== "outside_access" && v.mark !== "unknown" && v.mark !== "ambiguous") continue;
+    if (v.mark !== "outside_access" && answers.entities[v.key]?.answer === "entity") continue;
+    const label = v.label?.trim() || null;
+    out.push({
+      key: v.key,
+      shown: label ?? v.name,
+      fileSpelling: label !== null && label !== v.name ? v.name : null,
+      rows: v.rows,
+      mark: v.mark,
+    });
+  }
+  return out.sort((a, b) => b.rows - a.rows || a.shown.localeCompare(b.shown));
+}
+
+/** The reasons rows are not taken, with their counts; most rows first, none with zero rows. */
+export function notTakenReasons(reasons: readonly BulkEligibilityReasonDTO[]): BulkEligibilityReasonDTO[] {
+  return reasons.filter((r) => r.rows > 0).sort((a, b) => b.rows - a.rows || a.reason.localeCompare(b.reason));
+}
+
+/** What the values step shows of the verdict. `fresh`: it answers the answers on screen. */
+export function eligibilityPanel(
+  eligibility: BulkEligibilityDTO | undefined,
+  fresh: boolean,
+  answers: Pick<BulkAnswersState, "entities">,
+): EligibilityPanel {
+  if (!eligibility) return { kind: "none" };
+  if (!fresh) return { kind: "checking" };
+  if (eligibility.state === "unresolved") {
+    return { kind: "unresolved", pendingValues: eligibility.pendingValues, sourceRows: eligibility.sourceRows };
+  }
+  const reasons = notTakenReasons(eligibility.notTaken);
+  const values = notTakenValues(eligibility, answers);
+  if (eligibility.rows === 0) return { kind: "zero", sourceRows: eligibility.sourceRows, reasons, values };
+  return { kind: "positive", rows: eligibility.rows, sourceRows: eligibility.sourceRows, reasons, values };
+}
+
+/**
+ * Whether Next opens the preview: every question answered, nothing busy, and
+ * — with a verdict — a fresh, final, positive count. An API from before PR2
+ * (no verdict) keeps the earlier rule (every question answered).
+ */
+export function valuesNextEnabled(input: {
+  eligibility: BulkEligibilityDTO | undefined;
+  fresh: boolean;
+  answered: number;
+  total: number;
+  busy: boolean;
+}): boolean {
+  if (input.busy || input.answered < input.total) return false;
+  if (!input.eligibility) return true;
+  return input.fresh && mayProceedToPreview(input.eligibility);
+}
+
+/**
+ * The values step's questions answered and asked: each value to answer, and
+ * for a file with no company column the one entity of every row.
+ */
+export function valuesProgress(state: Pick<BulkFlowState, "values" | "answers" | "columns" | "fileValues">): { answered: number; total: number } {
+  if (!state.values) return { answered: 0, total: 0 };
+  const questions = valueQuestions(state.values);
+  const fileEntity = (state.columns?.entity ?? null) === null;
+  const answered = questions.filter((q) => isAnswered(q, state.answers)).length + (fileEntity && state.fileValues.entity?.entityKey ? 1 : 0);
+  return { answered, total: questions.length + (fileEntity ? 1 : 0) };
+}

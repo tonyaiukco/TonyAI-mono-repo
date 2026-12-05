@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MESSAGES } from '@/messages';
 import { copyFor } from '@/lib/i18n/testing';
-import type { Locale, MembershipDTO, UserRole } from '@/lib/types';
+import type { Locale, MembershipDTO, OrganisationContextDTO, UserRole } from '@/lib/types';
 import {
   SELECT_COMPANY_PATH,
   afterCompanySelection,
@@ -10,8 +10,15 @@ import {
   childNeedsOwnMembership,
   companiesInView,
   companySelectionRedirect,
+  crossesOrganisation,
+  mayCreateOrganisation,
   maySwitchCompany,
+  membershipAfterOrganisation,
   membershipTiles,
+  organisationCreateBody,
+  organisationGroups,
+  pickerIsEmpty,
+  tileDestination,
   viewedCompanyId,
 } from './select-company-view';
 import { onboardingRedirect } from './onboarding-view';
@@ -166,5 +173,150 @@ describe('a child company created under the selected company (phase3 D3)', () =>
   it('stays put for a company already in scope, and for an organisation-wide reader', () => {
     expect(childNeedsOwnMembership(user('super_admin', 'gas', ['gas', 'child']), 'child')).toBe(false);
     expect(childNeedsOwnMembership(user('masterkey', 'gas', ['gas']), 'child')).toBe(false);
+  });
+});
+
+/**
+ * phase3-round2 (task 3.1, 3.2; spec `company-selection` "One picker creates
+ * and switches independent organisations"): organisations on the picker, the
+ * screen each tile opens, the masterkey's "Add company" and the empty state.
+ */
+const org = (organisationId: string, legalName: string, role: UserRole, selected = false, tradingName: string | null = null): OrganisationContextDTO => ({
+  organisationId, legalName, tradingName, role, selected,
+});
+const multi = (selectedOrganisationId: string | null, memberships: MembershipDTO[] = [], selectedMembership: string | null = null, role: UserRole = 'standard_user') => ({
+  memberships,
+  selectedMembership,
+  organisations: [org('A', 'Alpha Holding', 'masterkey', selectedOrganisationId === 'A', 'Alpha'), org('B', 'Beta Group', 'standard_user', selectedOrganisationId === 'B')],
+  selectedOrganisationId,
+  role,
+});
+
+describe('several organisations (phase3-round2 task 3.1)', () => {
+  it('none selected: the picker first, from any address — before any tenant data', () => {
+    const user = multi(null);
+    expect(companySelectionRedirect(user, '/')).toBe(SELECT_COMPANY_PATH);
+    expect(companySelectionRedirect(user, '/reports?year=2025')).toBe(SELECT_COMPANY_PATH);
+    expect(companySelectionRedirect(user, SELECT_COMPANY_PATH)).toBeNull();
+    expect(automaticMembership(user, null, '/')).toBeNull();
+  });
+
+  it('one selected with one ordinary membership: straight through, selected without asking', () => {
+    const user = multi('B', [company('m', 'Metal', 'standard_user')]);
+    expect(companySelectionRedirect(user, '/', null)).toBeNull();
+    expect(automaticMembership(user, null, '/')).toBe('m');
+    // The picker stays reachable: another organisation can be chosen there.
+    expect(companySelectionRedirect(user, SELECT_COMPANY_PATH)).toBeNull();
+    expect(maySwitchCompany(user)).toBe(true);
+  });
+
+  it('groups the tiles by organisation: the selected one holds its tiles, another is one tile', () => {
+    const user = multi('A', [company('h', 'Holding', 'masterkey', { root: true }), company('x', 'Xeno', 'masterkey')], 'x', 'masterkey');
+    const groups = organisationGroups(user, roleLabel('en'), copyFor('companySelection', 'en'))!;
+    expect(groups.map((g) => [g.organisationId, g.name, g.role, g.current])).toEqual([
+      ['A', 'Alpha', 'Masterkey', true],
+      ['B', 'Beta Group', 'Standard User', false],
+    ]);
+    expect(groups[0]!.tiles!.map((t) => [t.key, t.current])).toEqual([['h', false], ['x', true]]);
+    expect(groups[1]!.tiles).toBeNull();
+    expect(groups[1]!.initials).toBe('B');
+    expect(organisationGroups(account([company('a', 'Alpha', 'super_admin')]), roleLabel('en'), copyFor('companySelection', 'en'))).toBeNull();
+  });
+
+  it('after choosing an organisation: its only membership opens, unless the person may create there', () => {
+    expect(membershipAfterOrganisation(multi('B', [company('m', 'Metal', 'standard_user')]))?.key).toBe('m');
+    expect(membershipAfterOrganisation(multi('B', [company('m', 'Metal', 'standard_user'), reporter]))).toBeNull();
+    expect(membershipAfterOrganisation(multi('A', [company('h', 'Holding', 'masterkey', { root: true })], null, 'masterkey'))).toBeNull();
+  });
+
+  it('leaving for another organisation crosses it: the screen opens from a clean page', () => {
+    expect(crossesOrganisation('A', 'B')).toBe(true);
+    expect(crossesOrganisation('A', 'A')).toBe(false);
+    expect(crossesOrganisation(null, undefined)).toBe(false);
+    expect(crossesOrganisation(null, 'A')).toBe(true);
+  });
+});
+
+describe('where a chosen tile leads', () => {
+  it('an administrator or auditor opens Companies, a standard user the dashboard, the central reporter data entry', () => {
+    expect(tileDestination(company('a', 'Alpha', 'super_admin'), null)).toBe('/subsidiaries');
+    expect(tileDestination(company('h', 'Holding', 'masterkey', { root: true }), null)).toBe('/subsidiaries');
+    expect(tileDestination(company('h', 'Holding', 'auditor', { root: true }), null)).toBe('/subsidiaries');
+    expect(tileDestination(company('b', 'Metal', 'standard_user'), null)).toBe('/');
+    expect(tileDestination(reporter, null)).toBe('/data-entry');
+    // The wizard's Finish always opens the tree.
+    expect(tileDestination(company('b', 'Metal', 'standard_user'), 'onboarding')).toBe('/subsidiaries');
+  });
+
+  it('the tile carries its role for it', () => {
+    expect(tiles(two).map((t) => t.roleKey)).toEqual(['super_admin', 'standard_user']);
+  });
+});
+
+describe('"Add company" is a masterkey\'s (task 3.2)', () => {
+  const masterkey = { ...account([company('h', 'Holding', 'masterkey', { root: true })], null), role: 'masterkey' as const, organisations: [org('A', 'Alpha', 'masterkey', true)], selectedOrganisationId: 'A' };
+
+  it('only a masterkey may create; super_admin, standard user and auditor never see it', () => {
+    expect(mayCreateOrganisation(masterkey)).toBe(true);
+    for (const role of ['super_admin', 'standard_user', 'auditor'] as const) {
+      expect(mayCreateOrganisation({ ...masterkey, role })).toBe(false);
+    }
+    expect(mayCreateOrganisation(null)).toBe(false);
+  });
+
+  it('a sole masterkey membership meets the picker once per sign-in (its tile and "Add company"), never on the wizard', () => {
+    expect(companySelectionRedirect(masterkey, '/', null)).toBe(SELECT_COMPANY_PATH);
+    expect(companySelectionRedirect(masterkey, '/', 'h')).toBeNull();
+    expect(companySelectionRedirect(masterkey, SELECT_COMPANY_PATH, 'h')).toBeNull();
+    expect(automaticMembership(masterkey, null, '/')).toBeNull();
+    expect(automaticMembership(masterkey, null, '/onboarding')).toBe('h');
+    expect(companySelectionRedirect(masterkey, '/onboarding', null)).toBeNull();
+    expect(maySwitchCompany(masterkey)).toBe(true);
+    // A sole ordinary membership still goes straight through.
+    const ordinary = { ...masterkey, role: 'super_admin' as const, memberships: [company('a', 'Alpha', 'super_admin')] };
+    expect(companySelectionRedirect(ordinary, '/', null)).toBeNull();
+    expect(automaticMembership(ordinary, null, '/')).toBe('a');
+    expect(maySwitchCompany(ordinary)).toBe(false);
+  });
+
+  it('the form sends what the API validates, with the form\'s own request id', () => {
+    const form = { legalName: '  Gamma Energy Ltd ', tradingName: ' ', country: 'gb', geographyCode: 'UK' };
+    expect(organisationCreateBody(form, 'req-1')).toEqual({
+      body: { legalName: 'Gamma Energy Ltd', tradingName: null, country: 'GB', geographyCode: 'UK', requestId: 'req-1' },
+    });
+    expect(organisationCreateBody({ ...form, tradingName: 'Gamma' }, 'req-1').body?.tradingName).toBe('Gamma');
+    expect(organisationCreateBody({ ...form, legalName: 'G' }, 'r').refusal).toBe('legalNameMissing');
+    expect(organisationCreateBody({ ...form, legalName: 'x'.repeat(201) }, 'r').refusal).toBe('nameTooLong');
+    expect(organisationCreateBody({ ...form, country: 'GBR' }, 'r').refusal).toBe('countryInvalid');
+    expect(organisationCreateBody({ ...form, country: 'G1' }, 'r').refusal).toBe('countryInvalid');
+    expect(organisationCreateBody({ ...form, geographyCode: '' }, 'r').refusal).toBe('geographyMissing');
+  });
+
+  it('every refusal has its sentence in both languages', () => {
+    for (const locale of ['en', 'tr'] as const) {
+      const copy = MESSAGES[locale].companySelection.addCompany;
+      for (const key of ['legalNameMissing', 'nameTooLong', 'countryInvalid', 'geographyMissing'] as const) expect(copy[key]).toBeTruthy();
+    }
+    expect(MESSAGES.tr.companySelection.addCompany.action).toBe('Şirket ekle');
+  });
+});
+
+describe('the empty state: ask an administrator', () => {
+  it('no organisation at all: the picker, saying so', () => {
+    const none = { ...account([]), organisations: [], selectedOrganisationId: null };
+    expect(companySelectionRedirect(none, '/')).toBe(SELECT_COMPANY_PATH);
+    expect(companySelectionRedirect(none, SELECT_COMPANY_PATH)).toBeNull();
+    expect(pickerIsEmpty(none)).toBe(true);
+    expect(MESSAGES.en.companySelection.empty.body).toMatch(/administrator/);
+    expect(MESSAGES.tr.companySelection.empty.body).toMatch(/yönetici/);
+  });
+
+  it('an organisation with no company of the person\'s: empty unless they may create one', () => {
+    const bare = { ...account([]), organisations: [org('A', 'Alpha', 'standard_user', true)], selectedOrganisationId: 'A', role: 'standard_user' as const };
+    expect(pickerIsEmpty(bare)).toBe(true);
+    expect(pickerIsEmpty({ ...bare, role: 'masterkey' as const })).toBe(false);
+    expect(pickerIsEmpty(two)).toBe(false);
+    // Several organisations and none chosen yet: there is a choice to make.
+    expect(pickerIsEmpty({ ...multi(null), memberships: [] })).toBe(false);
   });
 });

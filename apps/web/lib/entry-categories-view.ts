@@ -115,18 +115,60 @@ export function isCentralReporterSession(user: Pick<AuthUser, 'selectedMembershi
  * central reporter works from a separate tile"): one box per category of the
  * grant, in the product's order, each with Manual entry, and Mobile
  * Combustion with Bulk upload as well. Empty under any other membership.
+ *
+ * With a company selected (phase3-round2 PR2, task 4.1; design Decision 5)
+ * the boxes are that company's granted categories alone: the categories (and
+ * the locations, which are the company's) follow the selected owning company,
+ * and Bulk upload is offered only where it grants Mobile Combustion.
  */
 export interface GrantEntryBox {
   category: Category;
   bulk: boolean;
 }
 
-export function grantEntryBoxes(user: (Pick<AuthUser, 'access' | 'selectedMembership'>) | null | undefined): GrantEntryBox[] {
+export function grantEntryBoxes(
+  user: (Pick<AuthUser, 'access' | 'selectedMembership'>) | null | undefined,
+  subsidiaryId?: string,
+): GrantEntryBox[] {
   if (!user || !isCentralReporterSession(user)) return [];
-  const grant = centralReporterGrantOf(user.access ?? []);
+  const rows = (user.access ?? []).filter((row) => !subsidiaryId || row.subsidiaryId === subsidiaryId);
+  const grant = centralReporterGrantOf(rows);
   if (!grant) return [];
   const held = new Set(grant.categories);
   return CATEGORIES.filter((c) => held.has(c)).map((category) => ({ category, bulk: opensBulkUpload(category) }));
+}
+
+/**
+ * A write under the central reporter membership refused because the grant
+ * changed while the form was open (task 4.1, spec "Changed grant"): the pair
+ * was withdrawn (`category_not_granted`), the company left the grant or the
+ * grant ended (`subsidiary_not_found`), or the company's own users hold the
+ * category now (`category_entered_by_central_reporter`). The refusal is shown
+ * in the reader's language and the grant is read again (`GET /me`).
+ */
+const GRANT_CHANGED_CODES: ReadonlySet<string> = new Set([
+  'category_not_granted',
+  'subsidiary_not_found',
+  'category_entered_by_central_reporter',
+]);
+
+export function refusalRefreshesGrant(
+  user: Pick<AuthUser, 'selectedMembership'> | null | undefined,
+  error: unknown,
+): boolean {
+  if (!isCentralReporterSession(user)) return false;
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && GRANT_CHANGED_CODES.has(code);
+}
+
+/**
+ * The company the form moves to after the grant was read again: the selected
+ * one while the grant still names it, else the first company the grant names
+ * now, else none.
+ */
+export function companyAfterGrantChange<S extends { id: string }>(selectable: readonly S[], current: string): string {
+  if (selectable.some((c) => c.id === current)) return current;
+  return selectable[0]?.id ?? '';
 }
 
 /**

@@ -40,11 +40,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Building2, CheckCircle2, ChevronRight, Clock, Globe, Plus, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { ArrowLeftRight, Building2, CheckCircle2, ChevronRight, Clock, Globe, List, Network, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { useAuthStore, useReportingContextStore } from "@/lib/store";
-import { childNeedsOwnMembership } from "@/lib/select-company-view";
+import { childNeedsOwnMembership, mayCreateOrganisation, maySwitchCompany, SELECT_COMPANY_PATH } from "@/lib/select-company-view";
+import { mayBrowseTree } from "@/lib/company-tree-view";
+import { CompanyTree } from "@/components/company-tree";
+import { AddOrganisationDialog } from "@/components/company-selection/add-organisation-dialog";
 import { can } from "@/lib/types";
 import type { LocationDTO, SubsidiaryDTO } from "@/lib/types";
 import { ConsolidationCard } from "@/components/subsidiaries/consolidation-card";
@@ -72,7 +76,17 @@ const statusClass: Record<string, string> = {
 /** The filter's "every sector" value (a Select item needs a non-empty one). */
 const ALL_SECTORS = "__all__";
 
+/** Companies opens on the tree (phase3-round2 task 3.3); the register list stays one click away. */
+type CompaniesView = "tree" | "list";
+
 /**
+ * Companies (phase3-round2 tasks 3.1-3.4): for a masterkey, an auditor and a
+ * super_admin it opens on the company tree (`CompanyTree`: organisation,
+ * companies and locations, with a side panel of the actions each node
+ * offers), with a toggle to the register below; a masterkey also finds
+ * "Add company" (a new independent organisation) here, as on the picker.
+ * A standard user is shown the register only.
+ *
  * The company register (Phase 3, Bug Report v5 item 10; design D9): the
  * reader's companies, one per row — never a sector group, whose name is the
  * sector of the companies beneath it — with legal name, short name, sector,
@@ -105,6 +119,12 @@ export default function SubsidiariesPage() {
   // The exclusions note is read again at once after a delete, whatever the
   // list's own re-read answers — a deleted associate must not stay named.
   const [exclusionsVersion, setExclusionsVersion] = useState(0);
+  const [view, setView] = useState<CompaniesView>("tree");
+  const [treeVersion, setTreeVersion] = useState(0);
+  const [addingOrganisation, setAddingOrganisation] = useState(false);
+  // `?add=<company>` (the tree's "Add company" from another screen) opens the
+  // create dialog under that company once the list is read; `?view=list` the register.
+  const [pendingAdd, setPendingAdd] = useState<string | null>(null);
   const pricedGeos = usePricedGeographies();
 
   async function refresh() {
@@ -134,6 +154,9 @@ export default function SubsidiariesPage() {
   useEffect(() => {
     api.me().then(setUser).catch(showError);
     void refresh();
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("view") === "list") setView("list");
+    setPendingAdd(params.get("add"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -152,6 +175,11 @@ export default function SubsidiariesPage() {
   // A super_admin creates child companies under its own (inc26-group-tree, D5).
   const canCreate = canManage || can(user?.role, "company.create_child");
   const parents = parentCompanyChoices(subsidiaries, canManage);
+  // The tree is for a masterkey, an auditor and a super_admin; a standard user
+  // (or the central reporter) keeps the register alone.
+  const showsTree = mayBrowseTree(user);
+  const shownView: CompaniesView = showsTree ? view : "list";
+  const creator = mayCreateOrganisation(user);
   const sectorOptions = sectorChoices(subsidiaries, (key) => tOnboarding(`sectorGroups.suggestions.${key}`));
   const locCount = (subsidiaryId: string) => locations.filter((l) => l.subsidiaryId === subsidiaryId).length;
 
@@ -163,15 +191,24 @@ export default function SubsidiariesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [addOpen, pricedGeos.priced]);
 
-  function openAdd() {
-    // The parent company is preset to the organisation's root (a masterkey),
-    // or the first company a super_admin may place a child company under.
+  function openAdd(parentId?: string | null) {
+    // The parent company is the tree's chosen company, else preset to the
+    // organisation's root (a masterkey), or the first company a super_admin
+    // may place a child company under.
     const root = rootCompanyOf(subsidiaries);
-    const preset = (root && parents.find((p) => p.id === root.id)) ?? parents[0];
+    const chosen = parentId ? parents.find((p) => p.id === parentId) : undefined;
+    const preset = chosen ?? (root && parents.find((p) => p.id === root.id)) ?? parents[0];
     setForm({ ...EMPTY_COMPANY_FORM, parentId: preset?.id ?? "", geographyCode: pricedGeos.defaultFor(preset?.geographyCode) });
     setLogoFile(null);
     setAddOpen(true);
   }
+
+  useEffect(() => {
+    if (pendingAdd === null || loading || !canCreate) return;
+    setPendingAdd(null);
+    openAdd(pendingAdd === "root" ? null : pendingAdd);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingAdd, loading, canCreate]);
 
   async function handleSave() {
     const made = companyCreateBody(form, subsidiaries, sectorOptions);
@@ -189,11 +226,12 @@ export default function SubsidiariesPage() {
       }
       toast.success(t("list.created"));
       setAddOpen(false);
+      setTreeVersion((v) => v + 1);
       // A super_admin's child company is a membership of its own (phase3
       // design D3: the creator is granted it alone): work in it, so its page
       // opens under the role held there rather than as an unknown company.
       if (user && childNeedsOwnMembership(user, created.id)) {
-        useReportingContextStore.getState().selectMembership(user.id, created.id);
+        useReportingContextStore.getState().selectMembership(user.id, created.id, user.selectedOrganisationId ?? undefined);
         setUser(await api.me());
       }
       // Straight to its page: locations, its boundary and its accounts live there.
@@ -213,6 +251,7 @@ export default function SubsidiariesPage() {
       const gone = deletingId;
       setSubsidiaries((list) => list.filter((s) => s.id !== gone));
       setExclusionsVersion((v) => v + 1);
+      setTreeVersion((v) => v + 1);
       await refresh();
     } catch (e) {
       showError(e);
@@ -235,9 +274,23 @@ export default function SubsidiariesPage() {
                   : t("list.subtitle")}
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {maySwitchCompany(user) && (
+                <Button asChild variant="outline" className="gap-2" data-testid="companies-switch-company">
+                  <Link href={SELECT_COMPANY_PATH}>
+                    <ArrowLeftRight className="h-4 w-4" />
+                    {t("view.switchCompany")}
+                  </Link>
+                </Button>
+              )}
+              {creator && (
+                <Button variant="outline" onClick={() => setAddingOrganisation(true)} className="gap-2" data-testid="companies-add-organisation">
+                  <Building2 className="h-4 w-4" />
+                  {t("view.addCompany")}
+                </Button>
+              )}
               {canCreate && (
-                <Button onClick={openAdd} className="gap-2" disabled={parents.length === 0}>
+                <Button onClick={() => openAdd()} className="gap-2" disabled={parents.length === 0}>
                   <Plus className="h-4 w-4" />
                   {t("list.add")}
                 </Button>
@@ -255,6 +308,34 @@ export default function SubsidiariesPage() {
 
           <ConsolidationCard role={user?.role} refreshKey={listVersion + exclusionsVersion} />
 
+          {showsTree && (
+            <div className="inline-flex rounded-lg border bg-muted/40 p-1" role="group" aria-label={t("view.label")} data-testid="companies-view-toggle">
+              {(["tree", "list"] as const).map((v) => {
+                const Icon = v === "tree" ? Network : List;
+                return (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => setView(v)}
+                    aria-pressed={shownView === v}
+                    data-testid={`companies-view-${v}`}
+                    className={
+                      shownView === v
+                        ? "flex items-center gap-1.5 rounded-md bg-background px-3 py-1.5 text-sm font-medium text-foreground shadow-sm"
+                        : "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground"
+                    }
+                  >
+                    <Icon className="h-4 w-4" />
+                    {t(`view.${v}`)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {shownView === "tree" && <CompanyTree onAddCompany={(parentId) => openAdd(parentId)} refreshKey={treeVersion} />}
+
+          {shownView === "list" && (
           <Card>
             <CardHeader className="flex flex-row items-center justify-between gap-4">
               <CardTitle className="text-base">{t("list.register")}</CardTitle>
@@ -342,8 +423,11 @@ export default function SubsidiariesPage() {
               )}
             </CardContent>
           </Card>
+          )}
         </div>
       </main>
+
+      {user && creator && <AddOrganisationDialog open={addingOrganisation} onOpenChange={setAddingOrganisation} userId={user.id} />}
 
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">

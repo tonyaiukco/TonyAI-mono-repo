@@ -238,5 +238,19 @@
     "deleted": "Saved choice deleted.",
     "columnSet": "Header set {hash}",
     "columnInvalid": "Use whole column numbers, at least one, each column once."
+  },
+  "eligibility": {
+    "checking": "Checking which rows you can enter…",
+    "unresolved": "Values still to answer: {count}. The rows you can enter are counted once every value is answered.",
+    "positive": "{rows} of {total} rows can be entered.",
+    "zeroTitle": "There are no rows in this file you can enter",
+    "zeroBody": "None of the {total} rows can be entered by you, so Next stays closed and no draft is kept.",
+    "reasons": "Rows not taken, by reason",
+    "values": "Names in the file you cannot enter",
+    "fileSpelling": "in the file: {name}",
+    "markOutside": "outside your access",
+    "markNotTaken": "not answered with a company",
+    "askMasterkey": "Ask your masterkey for access",
+    "askMasterkeyHint": "A masterkey can give you access to these companies or categories. Then upload the file again."
   }
 }

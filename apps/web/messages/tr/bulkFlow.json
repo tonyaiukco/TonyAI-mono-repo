@@ -238,5 +238,19 @@
     "deleted": "Kayıtlı seçim silindi.",
     "columnSet": "Başlık seti {hash}",
     "columnInvalid": "Tam sayı sütun numaraları kullanın; en az bir tane ve her sütun bir kez."
+  },
+  "eligibility": {
+    "checking": "Girebileceğiniz satırlar denetleniyor…",
+    "unresolved": "Yanıtlanacak değer: {count}. Girebileceğiniz satırlar, tüm değerler yanıtlandığında sayılır.",
+    "positive": "{total} satırdan {rows} tanesi girilebilir.",
+    "zeroTitle": "Bu dosyada girebileceğiniz satır yok",
+    "zeroBody": "{total} satırın hiçbirini siz giremezsiniz; bu nedenle İleri kapalı kalır ve taslak saklanmaz.",
+    "reasons": "Alınmayan satırlar, nedenine göre",
+    "values": "Dosyada giremeyeceğiniz adlar",
+    "fileSpelling": "dosyada: {name}",
+    "markOutside": "erişiminizin dışında",
+    "markNotTaken": "bir şirketle yanıtlanmadı",
+    "askMasterkey": "Erişim için Masterkey’inize başvurun",
+    "askMasterkeyHint": "Bir Masterkey size bu şirketler ya da kategoriler için erişim verebilir. Ardından dosyayı yeniden yükleyin."
   }
 }

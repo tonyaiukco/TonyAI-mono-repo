@@ -128,8 +128,8 @@ export interface RestoreAccessRequest {
  * and `POST /users/:id/invitation/cancel` (PR2): a masterkey for every
  * invitation of the organisation, a super_admin for the ones it issued. A
  * resend supersedes the open generation with one valid for seven days; a
- * cancel ends it. Both answer the member's `MembershipRowDTO`; an accepted
- * invitation is 409 `invitation_closed`.
+ * cancel ends it. Both answer the member's `UserSummaryDTO` (as `GET /users`
+ * shows them); an invitation not open is 409 `invitation_closed`.
  */
 export type InvitationActionRequest = Record<string, never>;
 

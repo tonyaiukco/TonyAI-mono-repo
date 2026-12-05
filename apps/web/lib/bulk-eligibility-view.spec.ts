@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'vitest';
+import type { BulkEligibilityDTO, BulkEligibilityValueDTO } from '@/lib/types';
+import { EMPTY_ANSWERS, choicesRequest, INITIAL_BULK_FLOW } from './bulk-flow-view';
+import { eligibilityPanel, notTakenReasons, notTakenValues, valuesNextEnabled, valuesProgress, verdictRequestKey } from './bulk-eligibility-view';
+
+/**
+ * The values step's verdict (phase3-round2 PR2, tasks 5.1/5.2): unresolved is
+ * shown apart from a final zero, a final zero names the reasons and the
+ * values not taken, and Next opens the preview only on a fresh, final,
+ * positive count.
+ */
+
+const value = (over: Partial<BulkEligibilityValueDTO>): BulkEligibilityValueDTO => ({
+  key: 'k',
+  name: 'Name',
+  rows: 1,
+  mark: 'recognised',
+  target: null,
+  label: null,
+  ...over,
+});
+
+const unresolved: BulkEligibilityDTO = { state: 'unresolved', sourceRows: 1871, pendingValues: 3, values: [] };
+const zero: BulkEligibilityDTO = {
+  state: 'eligible',
+  sourceRows: 1871,
+  rows: 0,
+  notTaken: [
+    { reason: 'outside_access', rows: 1800 },
+    { reason: 'total_row', rows: 71 },
+    { reason: 'repeat', rows: 0 },
+  ],
+  values: [
+    value({ key: 'acme', name: 'ACME LTD', rows: 1200, mark: 'outside_access', label: 'Acme Holding' }),
+    value({ key: 'beta', name: 'beta depot', rows: 600, mark: 'outside_access', label: null }),
+    value({ key: 'gamma', name: 'Gamma', rows: 5, mark: 'unknown' }),
+    value({ key: 'own', name: 'Own Co', rows: 0, mark: 'recognised', target: { subsidiaryId: 'S', locationId: null }, label: 'Own Co' }),
+  ],
+};
+const positive: BulkEligibilityDTO = { state: 'eligible', sourceRows: 10, rows: 8, notTaken: [{ reason: 'total_row', rows: 2 }], values: [] };
+
+describe('the verdict panel', () => {
+  it('no verdict from an earlier API: the step behaves as before', () => {
+    expect(eligibilityPanel(undefined, true, EMPTY_ANSWERS)).toEqual({ kind: 'none' });
+  });
+
+  it('answers changed since the verdict: it is being checked, never shown stale', () => {
+    expect(eligibilityPanel(positive, false, EMPTY_ANSWERS)).toEqual({ kind: 'checking' });
+  });
+
+  it('unresolved says how many values are still to answer, apart from a final zero', () => {
+    expect(eligibilityPanel(unresolved, true, EMPTY_ANSWERS)).toEqual({ kind: 'unresolved', pendingValues: 3, sourceRows: 1871 });
+  });
+
+  it('a final zero: reasons with counts (none of zero rows) and the values not taken', () => {
+    const panel = eligibilityPanel(zero, true, EMPTY_ANSWERS);
+    expect(panel.kind).toBe('zero');
+    if (panel.kind !== 'zero') return;
+    expect(panel.sourceRows).toBe(1871);
+    expect(panel.reasons).toEqual([
+      { reason: 'outside_access', rows: 1800 },
+      { reason: 'total_row', rows: 71 },
+    ]);
+    expect(panel.values.map((v) => [v.shown, v.fileSpelling, v.rows, v.mark])).toEqual([
+      ['Acme Holding', 'ACME LTD', 1200, 'outside_access'],
+      ['beta depot', null, 600, 'outside_access'],
+      ['Gamma', null, 5, 'unknown'],
+    ]);
+  });
+
+  it('a positive count', () => {
+    expect(eligibilityPanel(positive, true, EMPTY_ANSWERS)).toMatchObject({ kind: 'positive', rows: 8, sourceRows: 10 });
+  });
+});
+
+describe('the values not taken', () => {
+  it('an unknown name answered with an entity is taken; one answered out of scope or skipped is not', () => {
+    const answers = { entities: { gamma: { answer: 'entity' as const, entityKey: 'S' } } };
+    expect(notTakenValues(zero, answers).map((v) => v.key)).toEqual(['acme', 'beta']);
+    const skipped = { entities: { gamma: { answer: 'skip' as const } } };
+    expect(notTakenValues(zero, skipped).map((v) => v.key)).toEqual(['acme', 'beta', 'gamma']);
+  });
+
+  it('a label is shown only where the API gives one; an outside value never shows a target', () => {
+    const values = notTakenValues(zero, EMPTY_ANSWERS);
+    expect(values.find((v) => v.key === 'beta')?.shown).toBe('beta depot');
+    expect(values.some((v) => v.key === 'own')).toBe(false);
+  });
+
+  it('reasons: most rows first, zero-row reasons dropped', () => {
+    expect(notTakenReasons([{ reason: 'repeat', rows: 2 }, { reason: 'no_date', rows: 9 }, { reason: 'not_fuel', rows: 0 }])).toEqual([
+      { reason: 'no_date', rows: 9 },
+      { reason: 'repeat', rows: 2 },
+    ]);
+  });
+});
+
+describe('Next', () => {
+  const base = { fresh: true, answered: 2, total: 2, busy: false };
+
+  it('opens the preview only on a fresh, final, positive count', () => {
+    expect(valuesNextEnabled({ ...base, eligibility: positive })).toBe(true);
+    expect(valuesNextEnabled({ ...base, eligibility: zero })).toBe(false);
+    expect(valuesNextEnabled({ ...base, eligibility: unresolved })).toBe(false);
+    expect(valuesNextEnabled({ ...base, eligibility: positive, fresh: false })).toBe(false);
+    expect(valuesNextEnabled({ ...base, eligibility: positive, busy: true })).toBe(false);
+    expect(valuesNextEnabled({ ...base, eligibility: positive, answered: 1 })).toBe(false);
+  });
+
+  it('with no verdict (an earlier API), every question answered is enough', () => {
+    expect(valuesNextEnabled({ ...base, eligibility: undefined })).toBe(true);
+    expect(valuesNextEnabled({ ...base, eligibility: undefined, answered: 1 })).toBe(false);
+  });
+});
+
+describe('the progress Next waits for', () => {
+  const values = {
+    uploadId: 'u',
+    entities: [],
+    entityValues: [{ key: 'gamma', name: 'Gamma', rows: 5, mark: 'unknown' as const, reason: 'no_match' as const, target: null, suggestions: [] }],
+    fuelValues: [],
+    usageValues: [],
+    allowed: { fuels: [], usages: [] },
+  };
+
+  it('counts each value to answer, and the file entity when the file has no company column', () => {
+    expect(valuesProgress({ ...INITIAL_BULK_FLOW, columns: { entity: 1 }, values })).toEqual({ answered: 0, total: 1 });
+    const answered = { ...EMPTY_ANSWERS, entities: { gamma: { answer: 'skip' as const } } };
+    expect(valuesProgress({ ...INITIAL_BULK_FLOW, columns: { entity: 1 }, values, answers: answered })).toEqual({ answered: 1, total: 1 });
+    const noColumn = { ...INITIAL_BULK_FLOW, columns: {}, values: { ...values, entityValues: [] } };
+    expect(valuesProgress(noColumn)).toEqual({ answered: 0, total: 1 });
+    expect(valuesProgress({ ...noColumn, fileValues: { entity: { entityKey: 'S' } } })).toEqual({ answered: 1, total: 1 });
+  });
+});
+
+describe('the verdict request', () => {
+  it('the answers are part of the request, so a changed answer asks for the verdict again', () => {
+    const values = {
+      uploadId: 'u',
+      entities: [],
+      entityValues: [{ key: 'gamma', name: 'Gamma', rows: 5, mark: 'unknown' as const, reason: 'no_match' as const, target: null, suggestions: [] }],
+      fuelValues: [],
+      usageValues: [],
+      allowed: { fuels: [], usages: [] },
+    };
+    const state = { ...INITIAL_BULK_FLOW, columns: { entity: 1 }, values };
+    const before = verdictRequestKey(choicesRequest(state));
+    const after = verdictRequestKey(choicesRequest({ ...state, answers: { ...EMPTY_ANSWERS, entities: { gamma: { answer: 'skip' } } } }));
+    expect(after).not.toBe(before);
+    expect(JSON.parse(after).answers.entities).toEqual([{ key: 'gamma', answer: 'skip' }]);
+  });
+});

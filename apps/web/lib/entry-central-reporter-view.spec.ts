@@ -4,7 +4,7 @@ import { ApiError } from '@/lib/api';
 import { describeFor } from '@/lib/i18n/testing';
 import { MESSAGES } from '@/messages';
 import type { UserAccessRowDTO } from '@/lib/types';
-import { categoryGate, grantCompaniesInView, grantEntryBoxes, isCentralReporterSession, offeredCategories } from './entry-categories-view';
+import { categoryGate, companyAfterGrantChange, fallbackCategory, grantCompaniesInView, grantEntryBoxes, isCentralReporterSession, offeredCategories, refusalRefreshesGrant } from './entry-categories-view';
 
 /**
  * Data Entry for a central reporter (inc26-central-reporter-onboarding, task
@@ -103,5 +103,78 @@ describe('the central reporter membership\'s Data Entry (phase3 task 6.4, design
     expect(MESSAGES.tr.dataEntry.centralReporterEntry.manual).toBe('Manuel giriş');
     expect(MESSAGES.tr.dataEntry.centralReporterEntry.bulk).toBe('Toplu yükleme');
     expect(MESSAGES.en.dataEntry.centralReporterEntry.manual).toBe('Manual entry');
+  });
+});
+
+describe('the reporter form follows the SELECTED company (phase3-round2 PR2, task 4.1)', () => {
+  // Spec "Two categories": A has electricity only; B electricity and mobile combustion.
+  const session = {
+    role: 'standard_user' as const,
+    selectedMembership: 'central_reporter',
+    access: [
+      { subsidiaryId: 'A', categories: ['Electricity'], kind: 'central_reporter' },
+      { subsidiaryId: 'B', categories: ['Electricity', 'Mobile Combustion'], kind: 'central_reporter' },
+    ] satisfies UserAccessRowDTO[],
+  };
+  const companies = ['A', 'B', 'C'].map((id) => ({ id }));
+
+  it("the company select lists every company of the grant, whatever the category", () => {
+    expect(grantCompaniesInView(companies, session).map((c) => c.id)).toEqual(['A', 'B']);
+  });
+
+  it("company A: its categories alone, and no bulk upload", () => {
+    expect(grantEntryBoxes(session, 'A')).toEqual([{ category: 'Electricity', bulk: false }]);
+    expect(offeredCategories(session, 'A')).toEqual(['Electricity']);
+  });
+
+  it('company B: bulk upload for its Mobile Combustion pair only', () => {
+    expect(grantEntryBoxes(session, 'B')).toEqual([
+      { category: 'Electricity', bulk: false },
+      { category: 'Mobile Combustion', bulk: true },
+    ]);
+  });
+
+  it('a form on Mobile Combustion moves to an offered category when A is chosen', () => {
+    const gate = categoryGate(session, 'A', null, 'Mobile Combustion');
+    expect(gate).toEqual({ kind: 'open', categories: ['Electricity'] });
+    expect(fallbackCategory(gate, 'Mobile Combustion')).toBe('Electricity');
+  });
+
+  it('a company outside the grant offers no box', () => {
+    expect(grantEntryBoxes(session, 'C')).toEqual([]);
+  });
+
+  it('an ordinary company membership is unchanged: no boxes, its own categories', () => {
+    const ordinary = { role: 'standard_user' as const, selectedMembership: 'A', access: [{ subsidiaryId: 'A', categories: ['Water'], kind: 'assigned' }] satisfies UserAccessRowDTO[] };
+    expect(grantEntryBoxes(ordinary, 'A')).toEqual([]);
+    expect(offeredCategories(ordinary, 'A')).toEqual(['Water']);
+  });
+});
+
+describe('a write refused because the grant changed (task 4.1, spec "Changed grant")', () => {
+  const reporter = { selectedMembership: 'central_reporter' };
+
+  it('reads the grant again on a withdrawn pair, company or closed category', () => {
+    for (const code of ['category_not_granted', 'subsidiary_not_found', 'category_entered_by_central_reporter']) {
+      expect(refusalRefreshesGrant(reporter, new ApiError('x', code === 'subsidiary_not_found' ? 404 : 403, code as never))).toBe(true);
+    }
+  });
+
+  it('not for another refusal, nor under an ordinary company role', () => {
+    expect(refusalRefreshesGrant(reporter, new ApiError('x', 409, 'record_changed'))).toBe(false);
+    expect(refusalRefreshesGrant({ selectedMembership: 'A' }, new ApiError('x', 403, 'category_not_granted'))).toBe(false);
+    expect(refusalRefreshesGrant(reporter, new Error('network'))).toBe(false);
+  });
+
+  it('the form keeps its company while the grant names it, else moves to the first it names', () => {
+    const now = [{ id: 'B' }];
+    expect(companyAfterGrantChange(now, 'B')).toBe('B');
+    expect(companyAfterGrantChange(now, 'A')).toBe('B');
+    expect(companyAfterGrantChange([], 'A')).toBe('');
+  });
+
+  it('says the grant changed in both languages', () => {
+    expect(MESSAGES.en.dataEntry.centralReporterEntry.grantChanged).toContain('grant changed');
+    expect(MESSAGES.tr.dataEntry.centralReporterEntry.grantChanged).toContain('yetkiniz değişti');
   });
 });
