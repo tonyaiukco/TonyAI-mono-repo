@@ -102,13 +102,18 @@ export class PasswordResetService {
         disabledAt: null,
         // PR2 (task 1.6): any eligible membership, whatever the home's state —
         // a standing membership of an active organisation, accepted or still
-        // on a legacy invitation (whose reset link accepts it, as before). A
-        // pending PR2 invitation is accepted through its own link only.
+        // on an open legacy invitation (whose reset link accepts it, as
+        // before). A pending PR2 invitation is accepted through its own link only.
         organisationMemberships: {
           some: {
             removedAt: null,
             organisation: { offboardedAt: null },
-            OR: [{ acceptedAt: { not: null } }, { invitationIssuances: { none: { expiryBasis: 'issuance' } } }],
+            // Or a pre-PR2 invitation still open (never a cancelled one:
+            // security-rls review P1-2).
+            OR: [
+              { acceptedAt: { not: null } },
+              { AND: [{ invitationIssuances: { none: { expiryBasis: 'issuance' } } }, { invitationIssuances: { some: { expiryBasis: 'auth_link', openKey: { not: null } } } }] },
+            ],
           },
         },
       },

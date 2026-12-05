@@ -1744,9 +1744,11 @@ model MembershipNotice {
 /// resolves before any company or central reporter key. `role` is the
 /// organisation-wide role (`masterkey`, `auditor`) or, for a person with
 /// company roles, the role derived from them, exactly as `profiles.role` held
-/// it. `profiles.role` / `profiles.organisation_id` stay as the HOME
-/// membership's mirror: a trigger carries every write of them here, so the
-/// previous application revision keeps the two in step. Removal ends one
+/// it. PR2: the API writes the role here (`AccessAdminService`, the one
+/// writer); `profiles.role` / `profiles.organisation_id` stay as the HOME
+/// membership's mirror, written by the `organisation_memberships_home_mirror`
+/// trigger, and a direct write that disagrees is refused. Only an accepted
+/// membership counts; acceptance is set once (TA032). Removal ends one
 /// membership; `profiles.disabled_at` stays the identity-wide disable.
 model OrganisationMembership {
   profileId           String                    @map("profile_id") @db.Uuid
@@ -1820,9 +1822,10 @@ model MembershipAccessRemoval {
 /// (`openKey`, unique, set only while neither used, cancelled nor
 /// superseded). `expiryBasis` `auth_link` — every issuance until PR2 — means
 /// the one-time Auth link's own lifetime governs it and `expiresAt` is null;
-/// `issuance` means `expiresAt` (seven days, PR2). Written by the
-/// `invitations_issuance_bridge` trigger from the legacy `invitations` row
-/// (both application revisions) and back-filled once by the migration.
+/// `issuance` means `expiresAt` (seven days, PR2). PR2: written by the API
+/// alone (`users/invitation-issuances.ts`; the bridge from the legacy
+/// `invitations` row is retired and that table frozen); back-filled once by
+/// the foundation migration. A closed generation stays as it ended (TA032).
 model InvitationIssuance {
   id             String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   profileId      String                 @map("profile_id") @db.Uuid
@@ -1855,10 +1858,16 @@ model InvitationIssuance {
   /// SHA-256 (hex) of the one-use application link's secret; only on an
   /// `issuance` generation (CHECK). The secret itself is only in the email.
   verifierDigest String?                @unique @map("verifier_digest")
-  /// The email's language, chosen by the inviter.
+  /// The email's language, chosen by the inviter (`en` | `tr`, CHECK).
   language       String?
+  /// The inviter's own spelling of the invited name: what the inviting
+  /// organisation shows until the membership is accepted (PR2 review).
+  invitedName    String?                @map("invited_name")
   /// Delivery state of this generation (each attempt counted; the step and
   /// short code the last one stopped at; `sentAt` the delivering attempt's).
+  /// The runtime role may not INSERT `attempts` (a generation starts at 0):
+  /// write a generation with raw SQL (`openGeneration`), never a Prisma create,
+  /// which would send this default.
   attempts       Int                    @default(0)
   lastAttemptAt  DateTime?              @map("last_attempt_at") @db.Timestamptz(6)
   sentAt         DateTime?              @map("sent_at") @db.Timestamptz(6)

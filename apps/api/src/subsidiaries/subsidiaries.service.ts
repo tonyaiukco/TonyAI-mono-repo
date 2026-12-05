@@ -390,11 +390,13 @@ export class SubsidiariesService {
     dto: CreateSubsidiaryDto,
   ): Promise<{ parentId: string | null; nodeType: NodeType; parentGeography: string | null }> {
     const organisationId = user.organisationId as string;
-    const select = { id: true, nodeType: true, control: true, geographyCode: true } as const;
+    const select = { id: true, nodeType: true, control: true, geographyCode: true, retiredAt: true } as const;
     if (dto.parentId != null) {
       if (!user.accessibleSubsidiaryIds.includes(dto.parentId)) throw new ResourceNotFoundError('subsidiary_not_found');
       const parent = await tx.subsidiary.findFirst({ where: { id: dto.parentId, organisationId }, select });
       if (!parent) throw new ResourceNotFoundError('subsidiary_not_found');
+      // PR2 (architect review P2-1): a retired company takes no child (also held by `subsidiaries_parent_active`).
+      if (parent.retiredAt) throw nodePlacementInvalid('This company is retired and takes no child company.');
       const nodeType = dto.nodeType ?? 'company';
       if (nodeType === 'holding') throw nodePlacementInvalid('This organisation already has its holding, the root.');
       if (!admitsChild(parent, nodeType)) throw nodePlacementInvalid();
@@ -562,9 +564,10 @@ export class SubsidiariesService {
     if (!user.accessibleSubsidiaryIds.includes(parentId)) throw new ResourceNotFoundError('subsidiary_not_found');
     const parent = await tx.subsidiary.findFirst({
       where: { id: parentId, organisationId: node.organisationId },
-      select: { id: true, nodeType: true, control: true },
+      select: { id: true, nodeType: true, control: true, retiredAt: true },
     });
     if (!parent) throw new ResourceNotFoundError('subsidiary_not_found');
+    if (parent.retiredAt) throw nodePlacementInvalid('This company is retired and takes no child company.');
     if (parent.id === node.id) throw treeCycle();
     const [{ cycle }] = await tx.$queryRaw<{ cycle: boolean }[]>`
       WITH RECURSIVE up (id, parent_id) AS (

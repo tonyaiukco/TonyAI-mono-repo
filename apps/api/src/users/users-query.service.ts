@@ -50,6 +50,7 @@ const SUMMARY_SELECT = {
     select: {
       role: true,
       acceptedAt: true,
+      createdAt: true,
       invitationIssuances: {
         orderBy: [{ issuedAt: 'desc' }, { createdAt: 'desc' }],
         take: 1,
@@ -69,6 +70,7 @@ const SUMMARY_SELECT = {
           id: true,
           issuedBy: true,
           audience: true,
+          invitedName: true,
         },
       },
     },
@@ -92,22 +94,44 @@ function summarySelect(organisationId: string) {
 }
 
 /**
- * PR2 (account-access): until an identity invited from another organisation
- * accepts, this organisation sees only what its inviter gave — the address
- * and the email's language — never the name or language another tenant set.
+ * PR2 (account-access; security-rls review P2): until an identity invited
+ * from another organisation accepts, this organisation sees only what its
+ * inviter gave — the typed name, the email's language — and when the
+ * membership began; never the name, language, creation, disabling or Auth
+ * state another tenant's account holds.
  */
-function shownIdentity(row: SummaryRow): { fullName: string; language: string } {
+function shownIdentity(row: SummaryRow): {
+  fullName: string;
+  language: string;
+  createdAt: Date;
+  disabledAt: Date | null;
+  authSyncPending: boolean;
+} {
   const membership = row.organisationMemberships[0];
-  const g = membership?.invitationIssuances[0] as { audience?: string; language?: string | null } | undefined;
+  const g = membership?.invitationIssuances[0];
   if (membership && membership.acceptedAt === null && g?.audience === 'existing_identity') {
-    return { fullName: row.email, language: g.language ?? row.language };
+    return {
+      fullName: g.invitedName ?? row.email,
+      language: g.language ?? DEFAULT_LOCALE,
+      createdAt: membership.createdAt,
+      disabledAt: null,
+      authSyncPending: false,
+    };
   }
-  return { fullName: row.fullName, language: row.language };
+  return {
+    fullName: row.fullName,
+    language: row.language,
+    createdAt: row.createdAt,
+    disabledAt: row.disabledAt,
+    authSyncPending: row.authSyncPendingSince !== null,
+  };
 }
 
-/** The membership's role (PR2), else — a hand-built row — the profile's. */
+/** The membership's role (PR2) — never the profile's, which mirrors the home one. */
 function memberRole(row: SummaryRow): UserRole {
-  return (row.organisationMemberships[0]?.role ?? row.role) as UserRole;
+  const membership = row.organisationMemberships[0];
+  if (!membership) throw new Error('A listed member has no membership of the reader\'s organisation');
+  return membership.role as UserRole;
 }
 
 /** A membership's invitation as the users screen shows it (PR2: its latest generation). */
@@ -192,7 +216,7 @@ export function toUserSummary(row: SummaryRow, scope: SummaryScope | ReadonlySet
   const invitation = invitationState(membership);
   // Pending until this organisation's membership is accepted (PR2); a
   // hand-built row without one reads as before.
-  const invited = membership ? membership.acceptedAt === null : invitation !== null && invitation.status !== 'accepted';
+  const invited = membership.acceptedAt === null;
   const shown = shownIdentity(row);
   return {
     id: row.id,
@@ -200,7 +224,7 @@ export function toUserSummary(row: SummaryRow, scope: SummaryScope | ReadonlySet
     fullName: shown.fullName,
     role: summaryRole(row, visible, view),
     language: isLocale(shown.language) ? shown.language : DEFAULT_LOCALE,
-    status: row.disabledAt ? 'disabled' : invited ? 'invited' : 'active',
+    status: shown.disabledAt ? 'disabled' : invited ? 'invited' : 'active',
     access: visible
       .map((g) => ({
         subsidiaryId: g.subsidiaryId,
@@ -217,10 +241,10 @@ export function toUserSummary(row: SummaryRow, scope: SummaryScope | ReadonlySet
         // The role held in that company, or the role a grant row names.
         role: isCompanyRole(g.role) ? g.role : undefined,
       })),
-    disabledAt: iso(row.disabledAt),
-    authSyncPending: row.authSyncPendingSince !== null,
+    disabledAt: iso(shown.disabledAt),
+    authSyncPending: shown.authSyncPending,
     invitation,
-    createdAt: row.createdAt.toISOString(),
+    createdAt: shown.createdAt.toISOString(),
   };
 }
 

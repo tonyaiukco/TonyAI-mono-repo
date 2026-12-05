@@ -31,11 +31,11 @@ export const PR2_CHECKS = [
      WHERE m.acceptance = 'migration'
        AND EXISTS (SELECT 1 FROM invitation_issuances x WHERE x.profile_id = m.profile_id AND x.organisation_id = m.organisation_id)
        AND NOT EXISTS (SELECT 1 FROM invitation_issuances x WHERE x.profile_id = m.profile_id AND x.organisation_id = m.organisation_id AND x.used_at IS NOT NULL)`],
-  ['a membership with generations but none used stays pending', `
+  ['a membership from before PR2 with no generation at all reads accepted', `
     SELECT count(*) FROM organisation_memberships m
-     WHERE m.accepted_at IS NOT NULL AND m.acceptance = 'migration'
-       AND EXISTS (SELECT 1 FROM invitation_issuances x WHERE x.profile_id = m.profile_id AND x.organisation_id = m.organisation_id)
-       AND NOT EXISTS (SELECT 1 FROM invitation_issuances x WHERE x.profile_id = m.profile_id AND x.organisation_id = m.organisation_id AND x.used_at IS NOT NULL)`],
+     WHERE m.accepted_at IS NULL
+       AND m.created_at < (SELECT min(finished_at) FROM _prisma_migrations WHERE migration_name LIKE '20261206120000_%')
+       AND NOT EXISTS (SELECT 1 FROM invitation_issuances x WHERE x.profile_id = m.profile_id AND x.organisation_id = m.organisation_id)`],
   // No legacy link gains validity, an audience other than new_account, or a verifier.
   ['legacy generations keep their Auth link lifetime and audience', `
     SELECT count(*) FROM invitation_issuances

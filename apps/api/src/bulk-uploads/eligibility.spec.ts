@@ -33,10 +33,38 @@ describe('eligibilityOf — the values step\'s verdict (PR2, item 29)', () => {
     expect(visible.values[0]).toMatchObject({ target: null, label: 'Beta' });
   });
 
-  it('a saved answer that points outside the access discloses nothing, even to a reader of the company', () => {
-    const plan = planOf([['old name', { name: 'Old Name', rows: 1, decision: { mark: 'outside_access' } }, 'skipped']]);
-    const out = eligibilityOf(plan, NO_ANSWERS, { register, index, saved: { entities: new Map([['old name', { entityKey: B }]]) } }, { role: 'masterkey', accessibleSubsidiaryIds: [A, B] }, 1);
-    expect(out.values[0]).toMatchObject({ mark: 'outside_access', target: null, label: null });
+  it('a saved answer that points outside the access discloses nothing, even when the name is also an exact match the reader can read', () => {
+    // `beta` IS in the index (a unique exact match of B): only the saved answer stops the label.
+    const plan = planOf([['beta', { name: 'Beta', rows: 1, decision: { mark: 'outside_access' } }, 'skipped']]);
+    const reader = { role: 'standard_user' as const, accessibleSubsidiaryIds: [A, B] };
+    const saved = eligibilityOf(plan, NO_ANSWERS, { register, index, saved: { entities: new Map([['beta', { entityKey: B }]]) } }, reader, 1);
+    expect(saved.values[0]).toMatchObject({ mark: 'outside_access', target: null, label: null });
+    const exact = eligibilityOf(plan, NO_ANSWERS, { register, index, saved: { entities: new Map() } }, reader, 1);
+    expect(exact.values[0]).toMatchObject({ label: 'Beta' });
+  });
+
+  it('only a UNIQUE exact match is named: two entities of the name name neither', () => {
+    const twice = new Map([['beta', [entity(B, 'Beta'), entity('cccccccc-0000-4000-8000-000000000003', 'Beta')]]]);
+    const plan = planOf([['beta', { name: 'Beta', rows: 1, decision: { mark: 'outside_access' } }, 'skipped']]);
+    const out = eligibilityOf(plan, NO_ANSWERS, { register, index: twice, saved: { entities: new Map() } }, { role: 'masterkey', accessibleSubsidiaryIds: [] }, 1);
+    expect(out.values[0]).toMatchObject({ label: null, target: null });
+  });
+
+  it('an organisation-wide reader reads every company of the organisation; a scoped one only its own', () => {
+    const plan = planOf([['beta', { name: 'Beta', rows: 1, decision: { mark: 'outside_access' } }, 'skipped']]);
+    const ctx = { register, index, saved: { entities: new Map() } };
+    expect(eligibilityOf(plan, NO_ANSWERS, ctx, { role: 'auditor', accessibleSubsidiaryIds: [] }, 1).values[0]!.label).toBe('Beta');
+    expect(eligibilityOf(plan, NO_ANSWERS, ctx, { role: 'super_admin', accessibleSubsidiaryIds: [A] }, 1).values[0]!.label).toBeNull();
+  });
+
+  it('a name several writable entities share is `ambiguous`, never guessed; a mixed file stays unresolved while any row waits', () => {
+    const plan = planOf([
+      ['alpha', { name: 'Alpha', rows: 1, decision: { mark: 'recognised', target: { subsidiaryId: A, locationId: null } } }, 'send'],
+      ['twin', { name: 'Twin', rows: 2, decision: { mark: 'unknown', reason: 'ambiguous' } }, 'unanswered'],
+    ]);
+    const out = eligibilityOf(plan, NO_ANSWERS, { register, index, saved: { entities: new Map() } }, reporter, 3);
+    expect(out.state).toBe('unresolved');
+    expect(out.values.map((v) => [v.key, v.mark])).toEqual([['alpha', 'recognised'], ['twin', 'ambiguous']]);
   });
 
   it('a name only another organisation holds is unknown here, asked, with nothing of the other tenant; unresolved until answered', () => {

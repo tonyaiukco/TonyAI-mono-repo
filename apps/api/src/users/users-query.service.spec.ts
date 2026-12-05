@@ -41,6 +41,7 @@ function membershipOf(role: Row['role'], invitation: LegacyInvitation): Membersh
   const at = new Date('2026-10-01T00:00:00.000Z');
   return {
     role,
+    createdAt: at,
     acceptedAt: !invitation || invitation.status === 'accepted' ? at : null,
     invitationIssuances: invitation ? [{
       language: 'en', attempts: 1, lastErrorStep: null, lastErrorCode: null, lastAttemptAt: null,
@@ -52,6 +53,7 @@ function membershipOf(role: Row['role'], invitation: LegacyInvitation): Membersh
       id: 'gen-1',
       issuedBy: null,
       audience: 'new_account',
+      invitedName: null,
     }] : [],
   };
 }
@@ -622,11 +624,16 @@ describe('membershipRows — the Users rows of one person (PR2, item 22)', () =>
 });
 
 describe('an identity invited from another organisation (PR2, account-access)', () => {
-  it("shows only what the inviter gave until it accepts: the address and the email's language, never another tenant's name", () => {
-    const pending = baseRow({ invitation: { status: 'sent' }, fullName: 'Name Set Elsewhere', language: 'tr' });
-    pending.organisationMemberships[0]!.invitationIssuances[0] = { ...pending.organisationMemberships[0]!.invitationIssuances[0]!, audience: 'existing_identity', language: 'en' };
-    expect(toUserSummary(pending)).toMatchObject({ fullName: 'a@b.test', language: 'en', status: 'invited' });
-    expect(membershipRows(pending, [], { scope: null, view: null })[0]!.fullName).toBe('a@b.test');
+  it("shows only what the inviter gave until it accepts — its typed name, the email's language, the membership's start — never another tenant's name, date, disabling or Auth state", () => {
+    const pending = baseRow({
+      invitation: { status: 'sent' }, fullName: 'Name Set Elsewhere', language: 'tr',
+      createdAt: new Date('2025-01-01T00:00:00.000Z'), disabledAt: new Date('2026-11-01T00:00:00.000Z'), authSyncPendingSince: new Date(),
+    });
+    pending.organisationMemberships[0]!.invitationIssuances[0] = { ...pending.organisationMemberships[0]!.invitationIssuances[0]!, audience: 'existing_identity', language: 'en', invitedName: 'Typed By Inviter' };
+    expect(toUserSummary(pending)).toMatchObject({
+      fullName: 'Typed By Inviter', language: 'en', status: 'invited', disabledAt: null, authSyncPending: false, createdAt: '2026-10-01T00:00:00.000Z',
+    });
+    expect(membershipRows(pending, [], { scope: null, view: null })[0]!.fullName).toBe('Typed By Inviter');
     const accepted = baseRow({ fullName: 'Name Set Elsewhere' });
     expect(toUserSummary(accepted).fullName).toBe('Name Set Elsewhere');
   });

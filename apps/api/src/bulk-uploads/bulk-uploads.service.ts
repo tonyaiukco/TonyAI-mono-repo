@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
-import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, NotFoundException, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import type { ImportBatch, Prisma } from '@tonyai/db';
 import {
   BULK_FILE_MAX_SIZE_BYTES,
@@ -117,7 +117,10 @@ const hasDataRows = (read: BulkFileRead): boolean => read.headerRow !== null && 
  * it is returned only by this upload's own reads, never audited or logged.
  */
 @Injectable()
-export class BulkUploadsService {
+export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestroy {
+  /** PR2 (item 29; qa-auditor review): the intake expiry's timer. */
+  private intakeSweep?: ReturnType<typeof setInterval>;
+
   private readonly logger = new Logger(BulkUploadsService.name);
 
   constructor(
@@ -730,12 +733,19 @@ export class BulkUploadsService {
    * retries a removal that fails), the rows kept as `discarded`, audited with
    * no actor. Bounded per call; run before a new intake is stored.
    */
-  private async expireIntakes(organisationId: string): Promise<void> {
+  async expireIntakes(organisationId?: string, now: Date = new Date()): Promise<number> {
     const stale = await this.prisma.importBatch.findMany({
-      where: { organisationId, source: 'bulk', state: 'intake', createdAt: { lt: new Date(Date.now() - BULK_INTAKE_TTL_MS) } },
-      select: { id: true, storagePath: true },
+      where: {
+        ...(organisationId ? { organisationId } : {}),
+        source: 'bulk',
+        state: 'intake',
+        createdAt: { lt: new Date(now.getTime() - BULK_INTAKE_TTL_MS) },
+      },
+      select: { id: true, organisationId: true, storagePath: true },
+      orderBy: { createdAt: 'asc' },
       take: 20,
     });
+    let expired = 0;
     for (const s of stale) {
       if (!s.storagePath) continue;
       const ref: ObjectRef = { bucket: IMPORT_SOURCES_BUCKET, path: s.storagePath };
@@ -743,14 +753,35 @@ export class BulkUploadsService {
         const { count } = await tx.importBatch.updateMany({ where: { id: s.id, state: 'intake' }, data: { state: 'discarded', storagePath: null } });
         if (count === 0) return false;
         await this.audit.recordSystem(
-          { organisationId, action: 'delete', entity: 'import_batch', entityId: s.id, diff: { bulk: { state: { before: 'intake', after: 'discarded' }, fileRemoved: true, reason: 'intake_expired' } } },
+          { organisationId: s.organisationId, action: 'delete', entity: 'import_batch', entityId: s.id, diff: { bulk: { state: { before: 'intake', after: 'discarded' }, fileRemoved: true, reason: 'intake_expired' } } },
           tx,
         );
-        await this.intents.enqueueDeletes(tx, [ref], { reason: 'bulk_upload.discard', organisationId });
+        await this.intents.enqueueDeletes(tx, [ref], { reason: 'bulk_upload.discard', organisationId: s.organisationId });
         return true;
       });
-      if (done) await this.intents.runNow([ref]);
+      if (done) {
+        expired += 1;
+        await this.intents.runNow([ref]);
+      }
     }
+    return expired;
+  }
+
+  /**
+   * PR2 (item 29): every organisation's stale intakes are also expired hourly
+   * in-process — a final zero's file is removed within a day even when nobody
+   * uploads again. Off with the storage sweeper (`STORAGE_SWEEP_INTERVAL_SECONDS=0`).
+   */
+  onApplicationBootstrap(): void {
+    if (process.env.STORAGE_SWEEP_INTERVAL_SECONDS?.trim() === '0') return;
+    this.intakeSweep = setInterval(() => {
+      this.expireIntakes().catch((error: unknown) => this.logger.error(`Intake expiry failed: ${(error as Error).name}`));
+    }, 60 * 60 * 1000);
+    this.intakeSweep.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.intakeSweep) clearInterval(this.intakeSweep);
   }
 
   /** A sent upload of the same file for the organisation and category (the plain sha256 index), or null. */

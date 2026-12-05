@@ -295,10 +295,11 @@ export const RUNTIME_COLUMN_INSERTS = Object.freeze({
   // organisation) or of an organisation's creator — never its end.
   organisation_memberships: ['profile_id', 'organisation_id', 'role', 'accepted_at', 'acceptance'],
   // PR2: a generation opened (an invitation, a resend, an acceptance with
-  // none open) — never its delivery state, which starts empty.
+  // none open) — never its delivery state, which starts empty; the
+  // inviter's spelling of the name (PR2 review).
   invitation_issuances: [
     'id', 'profile_id', 'organisation_id', 'recipient_email', 'issued_by', 'issued_at', 'expiry_basis', 'expires_at',
-    'used_at', 'supersedes_id', 'origin', 'open_key', 'audience', 'verifier_digest', 'language',
+    'used_at', 'supersedes_id', 'origin', 'open_key', 'audience', 'verifier_digest', 'language', 'invited_name',
   ],
   // Registration creates the organisation: its name, country, geography and
   // currency — never `offboarded_at`, so an organisation is born active.
@@ -1234,6 +1235,12 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
   { table: 'user_subsidiary_access', trigger: 'user_subsidiary_access_removed', fn: 'user_subsidiary_access_removed', type: ROW | ON.delete, definer: true },
   // PR2: the home membership's role mirrored onto its profile.
   { table: 'organisation_memberships', trigger: 'organisation_memberships_home_mirror', fn: 'organisation_memberships_home_mirror', type: ROW | ON.update, columns: ['role'], definer: true },
+  // PR2 review (TA032): what a generation, an acceptance and a restore record is
+  // final; a retired company takes no child company (TA021's companion).
+  { table: 'invitation_issuances', trigger: 'invitation_issuances_final', fn: 'invitation_issuances_final', type: ROW | BEFORE | ON.update },
+  { table: 'organisation_memberships', trigger: 'organisation_memberships_acceptance_final', fn: 'organisation_memberships_acceptance_final', type: ROW | BEFORE | ON.update, columns: ['accepted_at', 'acceptance'] },
+  { table: 'membership_access_removals', trigger: 'membership_access_removals_restore_final', fn: 'membership_access_removals_restore_final', type: ROW | BEFORE | ON.update, columns: ['restored_at', 'restored_by'] },
+  { table: 'subsidiaries', trigger: 'subsidiaries_parent_active', fn: 'subsidiaries_parent_active', type: ROW | BEFORE | ON.insert | ON.update, columns: ['parent_id'] },
   // PR2: the legacy invitation rows are frozen for every writer.
   { table: 'invitations', trigger: 'invitations_retired', fn: 'invitations_retired', type: ROW | BEFORE | ON.insert | ON.update },
   // A company's closure excludes that company only; a closure's scope is fixed.
@@ -1275,9 +1282,28 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
 export const INTEGRITY_CHECKS = Object.freeze([
   // phase3-round2-foundation (item 26): a retirement names its time before its actor.
   ['locations', 'locations_retired_check', 'af34449b5b951e9c15bcc31d913f66b1'],
+  // PR2 review: `invitation_issuances` and `membership_access_removals` carry
+  // final-state guards (TA032), so every CHECK of theirs is pinned beside them.
+  ['invitation_issuances', 'invitation_issuances_attempts_check', '57637e3c603a1daa1df1cf72d8847a65'],
+  ['invitation_issuances', 'invitation_issuances_audience_check', 'bd05265ae652db8e4e8f87d5d2517144'],
+  ['invitation_issuances', 'invitation_issuances_error_pair_check', 'b2db8da1799c6131405f27f2552fcdaa'],
+  ['invitation_issuances', 'invitation_issuances_error_step_check', '0c5626e78ddf5329e6fa8158a8e4b8b0'],
+  ['invitation_issuances', 'invitation_issuances_expiry_check', '1fe4f87e1b06456c9bcee854ad04a642'],
+  ['invitation_issuances', 'invitation_issuances_invited_name_check', '5ea1cd9a1a94410eb473dfe143343442'],
+  ['invitation_issuances', 'invitation_issuances_language_check', 'c776b55be64241494c82130484fe6e43'],
+  ['invitation_issuances', 'invitation_issuances_open_check', '14a8d4e259bc7b32c44650dab42687dc'],
+  ['invitation_issuances', 'invitation_issuances_origin_check', 'c77a0239efbbdf04ace8d5df83d02c90'],
+  ['invitation_issuances', 'invitation_issuances_supersedes_check', '9d100329c5b597c53eb0b37c3dc32018'],
+  ['invitation_issuances', 'invitation_issuances_terminal_check', 'fdba1f30f4daeded0f01a3ab3e0217b3'],
+  ['invitation_issuances', 'invitation_issuances_verifier_check', '5be1d638a899f2ada987880ad6e1e8e5'],
+  ['membership_access_removals', 'membership_access_removals_categories_check', '757665f8dd34296f7600095e23f0f7ac'],
+  ['membership_access_removals', 'membership_access_removals_kind_check', '8cdae3f33bcf32c660d9f84d4dd9e31d'],
+  ['membership_access_removals', 'membership_access_removals_restored_check', 'd52f06a8a34a276bc4e8c198092b73f2'],
+  ['membership_access_removals', 'membership_access_removals_role_check', '9c17ba3b949c8ad46efa6abde5cfd540'],
+  ['membership_access_removals', 'membership_access_removals_source_check', 'd903750d010447abc035055d38464893'],
   // PR2: a membership's acceptance is null exactly while its invitation is pending.
   ['organisation_memberships', 'organisation_memberships_acceptance_check', '56366c3863ceba07e1524553028aabc1'],
-  // phase3-round2-foundation: `invitations` carries the issuance bridge, so its
+  // phase3-round2-foundation: `invitations` carried the issuance bridge (PR2: frozen by `invitations_retired`), so its
   // CHECKs (LP4-01's state machine) are pinned with it.
   ['invitations', 'invitations_accepted_has_time', 'fac7bc4a4288c592a8fd7d45d5909cad'],
   ['invitations', 'invitations_attempts_non_negative', '57637e3c603a1daa1df1cf72d8847a65'],
@@ -1637,6 +1663,9 @@ const GUARDED_TABLES = Object.freeze([
   'organisation_memberships',
   // A stray trigger could let a company's closure exclude another company.
   'reporting_year_closures', 'reporting_year_closure_exclusions',
+  // PR2 review: a stray trigger could reopen a closed generation or undo a
+  // restore after the final-state guards (TA032) compared them.
+  'invitation_issuances', 'membership_access_removals',
 ]);
 
 /** Every integrity trigger, CHECK and record key, present, in force and unaltered. */

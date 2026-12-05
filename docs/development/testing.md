@@ -50,6 +50,18 @@ and the proxy redirect when Auth rejects a saved session.
 
 `apps/api/test/int/round2-foundation.int.spec.ts` covers the new behaviour on a migrated database: one identity in two organisations through the API and through the read policies, offboarding one of them, the identity-wide disable, withdrawn access, invitation generations and their races, receipts, review assignments (routing, resubmission, rollback, races, packages, legacy items), the declaration's sync and the closure and retirement constraints.
 
+### Upgrade check for Round 2 PR2
+
+`phase3-round2-access-tree-and-upload` adds three migrations on top of the foundation. On an isolated stack (as above):
+
+1. Build the legacy state at the foundation (`91b32a0c`): migrate to `20261205120000_phase3_round2_foundation`, provision the runtime login, seed, run the foundation's upgrade fixture with that commit's code, and add invitations in every legacy status if the fixture lacks them.
+2. Measure with the foundation's `round2-upgrade.mjs measure`; `pnpm db:deploy` with this branch (exactly the three PR2 migrations apply).
+3. `round2-upgrade.mjs compare --before …`: every legacy digest and fact must be unchanged. Its foundation back-fill re-run is valid only directly after the foundation migration — after PR2 it stops at `invitation_issuances.audience` (NOT NULL, no default) and its foundation invariants read rows the PR1 application wrote meanwhile; read its digests and facts, not those checks.
+4. `node packages/db/scripts/round2-pr2-upgrade.checks.mjs` (read-only): the bridge gone and `invitations_retired` in force, acceptance back-filled from facts only, no legacy link extended or given a verifier, the legacy language and open delivery state carried, every profile mirroring its home membership's role, nothing invented (no intake, retirement or restore), the slot index present, and the runtime role's new grants.
+5. As the runtime role, inside a rolled-back transaction: an insert or update of `invitations` and an update of `profiles.role` are refused; as the owner, `invitations_retired` (55000) and `home_role_write_refused` (23514).
+
+**Recovery boundary.** Right after the migrations no PR2-only row exists (no non-home membership, `issuance` generation, verifier, intake, retirement or restore). The previous revision then still reads everything, but its invitation and role writes are refused (they fail closed rather than writing beside the API); serving it again for writes needs a reverse maintenance migration (restore those grants, drop `invitations_retired` and the home mirror, recreate the bridge), and once PR2-only rows exist recovery is a forward fix. Rehearsed on 2026-12-06 for this PR (its description has the evidence).
+
 ### Documentation structure test
 
 `infra/tests/docs_knowledge.test.mjs` guards what [`docs/README.md`](../README.md) and `CLAUDE.md` promise about the planning knowledge. It uses Node built-ins only and reads the file list from `git ls-files`, so a new document counts once it is staged. Its seven checks:

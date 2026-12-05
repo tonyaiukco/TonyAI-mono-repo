@@ -721,13 +721,21 @@ export class OnboardingOperator {
       select: { userId: true },
     });
     if (!submission?.userId) return { queue: null, reason: null, unresolved: 'no_submission_record' };
+    const members = (await tx.organisationMembership.findMany({ where: { organisationId }, select: { profileId: true } })).map((m) => m.profileId);
     const changed = await tx.auditLog.count({
       where: {
-        organisationId,
         createdAt: { gt: item.submittedAt },
         OR: [
-          { entity: { in: ['profile', 'subsidiary_access', 'invitation'] } },
-          { action: { in: ['disable', 'enable', 'offboard', 'restore'] } },
+          {
+            organisationId,
+            OR: [
+              { entity: { in: ['profile', 'subsidiary_access', 'invitation'] } },
+              { action: { in: ['disable', 'enable', 'offboard', 'restore'] } },
+            ],
+          },
+          // An identity event of one of its members (an operator's re-enable,
+          // recorded in no organisation's trail: security-rls review P3-3).
+          { organisationId: null, entity: 'profile', entityId: { in: members } },
         ],
       },
     });

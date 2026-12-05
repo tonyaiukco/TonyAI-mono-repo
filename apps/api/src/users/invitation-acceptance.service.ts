@@ -60,8 +60,15 @@ export class InvitationAcceptanceService {
          AND m.accepted_at IS NULL AND m.removed_at IS NULL
          AND o.offboarded_at IS NULL AND p.disabled_at IS NULL`;
     if (!g) throw new InvitationNoLongerValidError();
+    // An identity that already holds an accepted membership signs in with its
+    // own credentials, whatever the generation's audience said when it was
+    // issued: a link never mints a session for an account in use
+    // (security-rls review P3-1).
+    const [{ inUse }] = await this.prisma.$queryRaw<{ inUse: boolean }[]>`
+      SELECT EXISTS (SELECT 1 FROM organisation_memberships WHERE profile_id = ${g.profileId}::uuid AND accepted_at IS NOT NULL) AS "inUse"`;
+    const audience: InvitationAudience = inUse ? 'existing_identity' : g.audience;
     let handoff: InvitationOpenDTO['handoff'] = null;
-    if (g.audience === 'new_account') {
+    if (audience === 'new_account') {
       try {
         handoff = await this.authAdmin.handoffToken(g.profileId, g.email);
       } catch (error) {
@@ -70,7 +77,7 @@ export class InvitationAcceptanceService {
       }
     }
     return {
-      audience: g.audience,
+      audience,
       organisationName: g.tradingName || g.legalName,
       email: g.email,
       expiresAt: g.expiresAt.toISOString(),
@@ -81,25 +88,17 @@ export class InvitationAcceptanceService {
   async accept(user: RequestUser, secret: unknown): Promise<AcceptInvitationResponse> {
     if (secret === undefined || secret === null || secret === '') return this.acceptLegacy(user);
     if (!isInvitationSecret(secret)) throw new InvitationNoLongerValidError();
+    const digest = invitationDigest(secret);
     return this.prisma.$transaction(async (tx) => {
-      const [g] = await tx.$queryRaw<{
-        id: string;
-        profileId: string;
-        organisationId: string;
-        open: boolean;
-        live: boolean;
-        used: boolean;
-      }[]>`
-        SELECT id::text AS id, profile_id::text AS "profileId", organisation_id::text AS "organisationId",
-               (open_key IS NOT NULL) AS open,
-               (expiry_basis = 'issuance' AND expires_at > now()) AS live,
-               (used_at IS NOT NULL) AS used
-          FROM invitation_issuances
-         WHERE verifier_digest = ${invitationDigest(secret)}
-           FOR UPDATE`;
-      // Another identity's link is answered as no link at all.
-      if (!g || g.profileId !== user.id) throw new InvitationNoLongerValidError();
-      // The profile, then the membership — every access write's order.
+      // Which membership the link names, unlocked: another identity's link is
+      // answered as no link at all.
+      const [named] = await tx.$queryRaw<{ profileId: string; organisationId: string }[]>`
+        SELECT profile_id::text AS "profileId", organisation_id::text AS "organisationId"
+          FROM invitation_issuances WHERE verifier_digest = ${digest}`;
+      if (!named || named.profileId !== user.id) throw new InvitationNoLongerValidError();
+      // Every access write's order — the profile, the membership, then the
+      // generation (as a resend or a cancel takes them) — so the two never
+      // deadlock (security-rls review P3-2).
       await tx.$executeRaw`SELECT 1 FROM profiles WHERE id = ${user.id}::uuid FOR NO KEY UPDATE`;
       const [m] = await tx.$queryRaw<{ role: string; accepted: boolean; standing: boolean; disabled: boolean }[]>`
         SELECT m.role::text AS role, (m.accepted_at IS NOT NULL) AS accepted,
@@ -108,8 +107,17 @@ export class InvitationAcceptanceService {
           FROM organisation_memberships m
           JOIN organisations o ON o.id = m.organisation_id
           JOIN profiles p ON p.id = m.profile_id
-         WHERE m.profile_id = ${user.id}::uuid AND m.organisation_id = ${g.organisationId}::uuid
+         WHERE m.profile_id = ${user.id}::uuid AND m.organisation_id = ${named.organisationId}::uuid
            FOR NO KEY UPDATE OF m`;
+      const [g] = await tx.$queryRaw<{ id: string; profileId: string; organisationId: string; open: boolean; live: boolean; used: boolean }[]>`
+        SELECT id::text AS id, profile_id::text AS "profileId", organisation_id::text AS "organisationId",
+               (open_key IS NOT NULL) AS open,
+               (expiry_basis = 'issuance' AND expires_at > now()) AS live,
+               (used_at IS NOT NULL) AS used
+          FROM invitation_issuances
+         WHERE verifier_digest = ${digest}
+           FOR UPDATE`;
+      if (!g || g.profileId !== user.id || g.organisationId !== named.organisationId) throw new InvitationNoLongerValidError();
       if (!m || m.disabled || !m.standing) throw new InvitationNoLongerValidError();
       // The same link accepted before: the same answer, nothing written.
       if (g.used && m.accepted) return { organisationId: g.organisationId };
@@ -129,9 +137,10 @@ export class InvitationAcceptanceService {
    * The previous revision's acceptance, for invitations issued before PR2
    * only: the caller signed in through a legacy Auth link (an invitation or a
    * reset), and each of their memberships that is not accepted, still
-   * standing, and whose generations are all legacy is accepted — its open
-   * generation used, or an acceptance recorded as a generation of its own
-   * (a revoked one followed by an enable, as the retired bridge did).
+   * standing, whose generations are all legacy AND whose legacy generation is
+   * still open is accepted — that generation used. A cancelled one (an
+   * administrator's cancel, or a disable) is never accepted this way: an
+   * administrator resends instead (security-rls review P1-2).
    */
   private async acceptLegacy(user: RequestUser): Promise<AcceptInvitationResponse> {
     return this.prisma.$transaction(async (tx) => {
@@ -147,6 +156,8 @@ export class InvitationAcceptanceService {
            AND NOT EXISTS (SELECT 1 FROM invitation_issuances x
                             WHERE x.profile_id = m.profile_id AND x.organisation_id = m.organisation_id
                               AND x.expiry_basis = 'issuance')
+           AND EXISTS (SELECT 1 FROM invitation_issuances x
+                        WHERE x.open_key = m.profile_id::text || ':' || m.organisation_id::text AND x.expiry_basis = 'auth_link')
          ORDER BY m.organisation_id
            FOR NO KEY UPDATE OF m`;
       const accepted: string[] = [];
@@ -154,15 +165,7 @@ export class InvitationAcceptanceService {
         if (row.disabled) continue;
         const [open] = await tx.$queryRaw<{ id: string }[]>`
           SELECT id::text AS id FROM invitation_issuances WHERE open_key = ${openKeyOf(user.id, row.organisationId)} FOR UPDATE`;
-        if (open) {
-          await closeGeneration(tx, open.id, 'used');
-        } else {
-          await tx.$executeRaw`
-            INSERT INTO invitation_issuances
-              (profile_id, organisation_id, recipient_email, issued_by, issued_at, expiry_basis, used_at, origin, open_key, audience)
-            VALUES (${user.id}::uuid, ${row.organisationId}::uuid, ${row.email}, NULL, transaction_timestamp(), 'auth_link',
-                    transaction_timestamp(), 'acceptance', NULL, 'new_account')`;
-        }
+        if (!open || !(await closeGeneration(tx, open.id, 'used'))) continue;
         if (!(await markMembershipAccepted(tx, user.id, row.organisationId))) continue;
         await this.audit.record(
           { ...user, organisationId: row.organisationId, role: row.role as UserRole },

@@ -686,6 +686,7 @@ export class AccessAdminService {
           issuedBy: admin.id,
           audience: 'new_account',
           language: input.language,
+          invitedName: input.fullName.trim(),
           origin: 'invitation',
         });
         await this.audit.record(
@@ -752,6 +753,8 @@ export class AccessAdminService {
       issuedBy: admin.id,
       audience: 'existing_identity',
       language: input.language,
+      // What this organisation shows until acceptance: its inviter's spelling.
+      invitedName: input.fullName.trim(),
       origin: 'invitation',
     });
     await this.audit.record(
@@ -1080,11 +1083,15 @@ export class AccessAdminService {
   async resendInvitation(actor: RequestUser, rawProfileId: string): Promise<string> {
     const organisationId = assertActorMay(actor, 'users.invite');
     const profileId = canonicalId(rawProfileId);
-    return this.prisma.$transaction(async (tx) => {
+    const outcome = await this.prisma.$transaction(async (tx) => {
       const admin = await lockAndReadActor(tx, actor, organisationId, 'users.invite');
       const target = await findMember(tx, organisationId, profileId);
       const latest = await assertMayHandleInvitation(tx, admin, organisationId, target);
       if (target.acceptedAt) throw new InvitationClosedError();
+      // An identity invited from another organisation: what it is disabled
+      // elsewhere is not this organisation's to learn unbounded — refused and
+      // counted toward the hourly refusal bound (security-rls review P2).
+      if (target.disabledAt && !target.home) return 'probe' as const;
       if (target.disabledAt) throw new UserDisabledError();
       const [{ email, language }] = await tx.$queryRaw<{ email: string; language: string }[]>`
         SELECT email, language FROM profiles WHERE id = ${profileId}::uuid`;
@@ -1095,6 +1102,7 @@ export class AccessAdminService {
         issuedBy: admin.id,
         audience: (latest?.audience ?? (target.home ? 'new_account' : 'existing_identity')) as 'new_account' | 'existing_identity',
         language: latest?.language ?? language,
+        invitedName: latest?.invitedName ?? null,
       });
       await this.audit.record(
         admin,
@@ -1107,6 +1115,26 @@ export class AccessAdminService {
         tx,
       );
       return generation.id;
+    });
+    if (outcome === 'probe') {
+      await this.refuseProbe(actor, organisationId, 'users.invite');
+      throw new UserDisabledError();
+    }
+    return outcome;
+  }
+
+  /**
+   * PR2 (security-rls review P2): an answer about an identity invited from
+   * another organisation — disabled there, or holding an accepted membership
+   * there — is counted toward the organisation's hourly invite refusal bound
+   * (an `invite_refused` row, no address) before it is given, as the invite
+   * route's own refusal is; past the bound it is 429.
+   */
+  private async refuseProbe(actor: RequestUser, organisationId: string, capability: Capability): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const admin = await lockAndReadActor(tx, actor, organisationId, capability);
+      await assertInviteRefusalBound(tx, organisationId);
+      await this.recordInviteRefusal(tx, admin);
     });
   }
 
@@ -1142,12 +1170,15 @@ export class AccessAdminService {
   async disableMember(actor: RequestUser, rawProfileId: string): Promise<EnabledChange> {
     const organisationId = assertActorMay(actor, 'users.disable');
     const profileId = canonicalId(rawProfileId);
-    return this.prisma.$transaction(async (tx) => {
+    const outcome = await this.prisma.$transaction(async (tx) => {
       const admin = await lockAndReadActor(tx, actor, organisationId, 'users.disable');
       const target = await findMember(tx, organisationId, profileId);
       await assertKeepsAMasterkey(tx, organisationId, target);
       if (profileId === actor.id) throw new OwnAccountError('disable');
       if (target.disabledAt) return { changed: false };
+      // An identity invited from another organisation, not accepted here:
+      // counted like an invite refusal (security-rls review P2).
+      if (!target.acceptedAt && !target.home) return 'probe' as const;
       await assertBelongsNowhereElse(tx, profileId, organisationId);
       const now = new Date();
       await tx.profile.update({
@@ -1187,15 +1218,21 @@ export class AccessAdminService {
       }
       return { changed: true };
     });
+    if (outcome === 'probe') {
+      await this.refuseProbe(actor, organisationId, 'users.disable');
+      throw new AccountInAnotherOrganisationError();
+    }
+    return outcome;
   }
 
   /** Re-enables a disabled member; Auth's unban is flagged pending (K4). Idempotent. */
   async enableMember(actor: RequestUser, rawProfileId: string): Promise<EnabledChange> {
     const organisationId = assertActorMay(actor, 'users.disable');
     const profileId = canonicalId(rawProfileId);
-    return this.prisma.$transaction(async (tx) => {
+    const outcome = await this.prisma.$transaction(async (tx) => {
       const admin = await lockAndReadActor(tx, actor, organisationId, 'users.disable');
       const target = await findMember(tx, organisationId, profileId);
+      if (!target.acceptedAt && !target.home) return 'probe' as const;
       if (!target.disabledAt) return { changed: false };
       await assertBelongsNowhereElse(tx, profileId, organisationId);
       const now = new Date();
@@ -1211,6 +1248,11 @@ export class AccessAdminService {
       await this.audit.record(admin, { action: 'enable', entity: 'profile', entityId: profileId }, tx);
       return { changed: true };
     });
+    if (outcome === 'probe') {
+      await this.refuseProbe(actor, organisationId, 'users.disable');
+      throw new AccountInAnotherOrganisationError();
+    }
+    return outcome;
   }
 }
 

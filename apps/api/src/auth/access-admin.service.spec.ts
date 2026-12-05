@@ -2358,3 +2358,45 @@ describe('PR2 (item 22) — restoring a kept withdrawal', () => {
     await expect(w.service.restoreAccess(w.as(MK), 'aud', { removalId: 'rm-aud' })).rejects.toMatchObject({ response: { code: 'access_role_mismatch' } });
   });
 });
+
+describe('PR2 (security-rls review P2) — probes of an identity invited from another organisation are counted', () => {
+  it('disable, enable and a resend of a disabled one answer as before but each writes an invite_refused row (no address)', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'auditor', organisationId: OTHER_ORG }]);
+    w.meanwhile((s) => {
+      s.joined = [{ profileId: T, organisationId: ORG, role: 'standard_user' }];
+      s.invitations.push({ id: 'gen-t', profileId: T, organisationId: ORG, status: 'sent', language: 'en', invitedBy: MK, audience: 'existing_identity' });
+    });
+    await expect(w.service.disableMember(w.as(MK), T)).rejects.toMatchObject({ status: 409, response: { code: 'account_in_another_organisation' } });
+    await expect(w.service.enableMember(w.as(MK), T)).rejects.toMatchObject({ status: 409, response: { code: 'account_in_another_organisation' } });
+    expect(w.audits().map((r) => [r.action, r.diff])).toEqual([
+      ['invite_refused', { reason: 'email_unavailable' }],
+      ['invite_refused', { reason: 'email_unavailable' }],
+    ]);
+    expect(JSON.stringify(w.audits())).not.toContain('@');
+  });
+});
+
+describe('PR2 (qa-auditor review) — a restore re-checks what a grant may hold now', () => {
+  const removal = (over: Partial<NonNullable<State['removals']>[number]> = {}) => ({
+    id: 'rm-1', profileId: T, organisationId: ORG, subsidiaryId: A, kind: 'central_reporter', role: 'standard_user',
+    categories: ['Mobile Combustion'], categoriesKnown: true, restoredAt: null, ...over,
+  });
+
+  it("a reporter grant row is refused once the company no longer declares its category; nothing written", async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    w.meanwhile((s) => { s.removals = [removal()]; });
+    const cells = w.tx.inventoryApplicabilityCell.findMany;
+    w.tx.inventoryApplicabilityCell.findMany = (async () => (await cells()).filter((c: { category: string }) => c.category !== 'Mobile Combustion')) as typeof cells;
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' })).rejects.toMatchObject({ response: { code: 'reporter_grant_review_required' } });
+    expect(w.state()).toEqual(before);
+  });
+
+  it('a disabled person is given nothing back (user_disabled); nothing written', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', disabled: true }]);
+    w.meanwhile((s) => { s.removals = [removal({ kind: 'assigned', categories: [] })]; });
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' })).rejects.toMatchObject({ status: 409, response: { code: 'user_disabled' } });
+    expect(w.state()).toEqual(before);
+  });
+});

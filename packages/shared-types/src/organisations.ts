@@ -141,7 +141,7 @@ export type InvitationActionRequest = Record<string, never>;
  * A withdrawn company role or grant (`membership_access_removals`). `kind`,
  * `role` and `categories` are null when the legacy audit row the removal was
  * read from did not record them: unknown, never "none". Nothing is granted by
- * a removal; PR2's restore re-creates the grant through the access writer.
+ * a removal; PR2's restore (`POST /users/:id/access/restore`) re-creates the grant through the access writer.
  */
 export interface AccessRemovalDTO {
   id: string;

@@ -31,6 +31,8 @@ export interface OpenGenerationInput {
   issuedBy: string | null;
   audience: InvitationAudience;
   language: string;
+  /** The inviter's own spelling of the invited person's name (shown until acceptance). */
+  invitedName?: string | null;
   origin: GenerationOrigin;
   /** The generation a resend replaces (closed by the caller in the same transaction). */
   supersedesId?: string | null;
@@ -48,6 +50,7 @@ export interface OpenGeneration {
   expiresAt: Date | null;
   audience: InvitationAudience;
   language: string | null;
+  invitedName: string | null;
 }
 
 /** A membership's open key, as the CHECK spells it. */
@@ -76,11 +79,11 @@ export async function openGeneration(tx: Prisma.TransactionClient, input: OpenGe
   const [row] = await tx.$queryRaw<{ id: string; expiresAt: Date }[]>`
     INSERT INTO invitation_issuances
       (profile_id, organisation_id, recipient_email, issued_by, issued_at, expiry_basis, expires_at,
-       origin, supersedes_id, open_key, audience, language)
+       origin, supersedes_id, open_key, audience, language, invited_name)
     VALUES (${input.profileId}::uuid, ${input.organisationId}::uuid, ${input.recipientEmail}, ${input.issuedBy}::uuid,
             transaction_timestamp(), 'issuance', transaction_timestamp() + make_interval(days => ${INVITATION_VALIDITY_DAYS}::int),
             ${input.origin}, ${input.supersedesId ?? null}::uuid, ${openKeyOf(input.profileId, input.organisationId)},
-            ${input.audience}, ${input.language})
+            ${input.audience}, ${input.language}, ${input.invitedName ?? null})
     RETURNING id::text AS id, expires_at AS "expiresAt"`;
   return row!;
 }
@@ -94,7 +97,7 @@ export async function lockOpenGeneration(
   const [row] = await tx.$queryRaw<OpenGeneration[]>`
     SELECT id::text AS id, profile_id::text AS "profileId", organisation_id::text AS "organisationId",
            recipient_email AS "recipientEmail", issued_by::text AS "issuedBy", issued_at AS "issuedAt",
-           expiry_basis AS "expiryBasis", expires_at AS "expiresAt", audience, language
+           expiry_basis AS "expiryBasis", expires_at AS "expiresAt", audience, language, invited_name AS "invitedName"
       FROM invitation_issuances
      WHERE open_key = ${openKeyOf(profileId, organisationId)}
        FOR UPDATE`;
@@ -106,13 +109,15 @@ export async function latestGeneration(
   tx: Prisma.TransactionClient,
   profileId: string,
   organisationId: string,
-): Promise<{ id: string; issuedBy: string | null; audience: string; language: string | null; open: boolean } | null> {
+): Promise<{ id: string; issuedBy: string | null; audience: string; language: string | null; invitedName: string | null; open: boolean } | null> {
   const row = await tx.invitationIssuance.findFirst({
     where: { profileId, organisationId },
     orderBy: [{ issuedAt: 'desc' }, { createdAt: 'desc' }],
-    select: { id: true, issuedBy: true, audience: true, language: true, openKey: true },
+    select: { id: true, issuedBy: true, audience: true, language: true, invitedName: true, openKey: true },
   });
-  return row ? { id: row.id, issuedBy: row.issuedBy, audience: row.audience, language: row.language, open: row.openKey !== null } : null;
+  return row
+    ? { id: row.id, issuedBy: row.issuedBy, audience: row.audience, language: row.language, invitedName: row.invitedName, open: row.openKey !== null }
+    : null;
 }
 
 /** Closes an open generation; false when it was no longer open. */
@@ -137,7 +142,15 @@ export async function closeGeneration(
  */
 export async function reissue(
   tx: Prisma.TransactionClient,
-  input: { profileId: string; organisationId: string; recipientEmail: string; issuedBy: string | null; audience: InvitationAudience; language: string },
+  input: {
+    profileId: string;
+    organisationId: string;
+    recipientEmail: string;
+    issuedBy: string | null;
+    audience: InvitationAudience;
+    language: string;
+    invitedName?: string | null;
+  },
 ): Promise<{ id: string; expiresAt: Date; supersededId: string | null }> {
   const open = await lockOpenGeneration(tx, input.profileId, input.organisationId);
   if (open) await closeGeneration(tx, open.id, 'superseded');
@@ -145,6 +158,7 @@ export async function reissue(
     ...input,
     audience: (open?.audience ?? input.audience) as InvitationAudience,
     language: open?.language ?? input.language,
+    invitedName: open?.invitedName ?? input.invitedName ?? null,
     origin: 'resend',
     supersedesId: open?.id ?? null,
   });

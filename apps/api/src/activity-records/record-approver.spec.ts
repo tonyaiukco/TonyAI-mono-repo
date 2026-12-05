@@ -1020,10 +1020,20 @@ describe('the stored route of the current attempt decides (PR2, task 4.2)', () =
   });
   const pending = { id: 'r1', status: 'submitted', createdBy: STD, subsidiaryId: 'sub-a', submissionCount: 2 };
 
-  it("a reporter's record keeps the company queue it was given, even if the author's role changes later", async () => {
-    // STD is now an auditor (organisation-wide): the live rule would send the record to the masterkeys.
-    const db = dbOf([{ id: SA, role: 'super_admin', grants: ['sub-a'] }, { id: STD, role: 'auditor' }], { assignments: [assignment()] });
-    expect((await approversFor(asTx(db), [pending], 'org-1')).get('r1')).toBe('super_admin');
+  it("a reporter's record keeps the company queue it was given, even after the author became the company's super_admin", async () => {
+    // STD is now a super_admin of sub-a: the live rule sends the record to the masterkeys; the stored route keeps it.
+    const accounts: Account[] = [{ id: SA, role: 'super_admin', grants: ['sub-a'] }, { id: STD, role: 'super_admin', grants: ['sub-a'] }];
+    expect((await approversFor(asTx(dbOf(accounts)), [pending], 'org-1')).get('r1')).toBe('masterkey');
+    expect((await approversFor(asTx(dbOf(accounts, { assignments: [assignment()] })), [pending], 'org-1')).get('r1')).toBe('super_admin');
+  });
+
+  it('an item routed to the masterkeys stays there after a super_admin is appointed to its company', async () => {
+    // At submission sub-c had no super_admin; one is appointed since: the live rule now names super_admin.
+    const accounts: Account[] = [{ id: SA, role: 'super_admin', grants: ['sub-c'] }, { id: STD, role: 'standard_user', grants: ['sub-c'] }];
+    const ref = { ...pending, subsidiaryId: 'sub-c' };
+    expect((await approversFor(asTx(dbOf(accounts)), [ref], 'org-1')).get('r1')).toBe('super_admin');
+    const routed = dbOf(accounts, { assignments: [assignment({ subsidiaryId: 'sub-c', queue: 'organisation_masterkeys', reason: 'no_active_company_super_admin' })] });
+    expect((await approversFor(asTx(routed), [ref], 'org-1')).get('r1')).toBe('masterkey');
   });
 
   it('only the current attempt counts: an earlier attempt\'s route is ignored and the live rule routes an unassigned one', async () => {
@@ -1055,8 +1065,11 @@ describe('the stored route of the current attempt decides (PR2, task 4.2)', () =
     expect(forSa).toMatchObject({ OR: [{ id: { in: ['to-sa'] } }, expect.anything()] });
   });
 
-  it("a decision reads the stored route in its own transaction: the company's super_admin decides an assigned record even after the author became an auditor, and a masterkey is not its approver", async () => {
-    const db = dbOf([{ id: MK, role: 'masterkey' }, { id: SA, role: 'super_admin', grants: ['sub-a'] }, { id: STD, role: 'auditor' }], { assignments: [assignment()] });
+  it("a decision reads the stored route in its own transaction: the company's super_admin decides an assigned record even after the author became the company's super_admin, and a masterkey is not its approver", async () => {
+    const accounts: Account[] = [{ id: MK, role: 'masterkey' }, { id: SA, role: 'super_admin', grants: ['sub-a'] }, { id: STD, role: 'super_admin', grants: ['sub-a'] }];
+    // Without the stored route the live rule makes the masterkeys its approver.
+    await expect(assertRecordApprover(asTx(dbOf(accounts)), mk(), { createdBy: STD, subsidiaryId: 'sub-a', id: 'r1', submissionCount: 2, status: 'submitted' }, 'approve')).resolves.toBe('masterkey');
+    const db = dbOf(accounts, { assignments: [assignment()] });
     const record = { createdBy: STD, subsidiaryId: 'sub-a', id: 'r1', submissionCount: 2, status: 'submitted' };
     await expect(assertRecordApprover(asTx(db), sa({ membership: { kind: 'company', subsidiaryId: 'sub-a' } }), record, 'approve')).resolves.toBe('super_admin');
     await expect(assertRecordApprover(asTx(db), mk(), record, 'approve')).rejects.toBeInstanceOf(NotRecordApproverError);

@@ -206,6 +206,8 @@ function fakePrisma(db: Db) {
           .map((r) => ({ dedupe_digest: r.dedupeDigest }));
       }
       if (sql.includes('INSERT INTO bulk_rows')) return insertRows(values, true);
+      // PR2: whether anything was formed from an upload (a legacy empty draft's retirement).
+      if (sql.includes(') AS held')) return [{ held: db.bulkRows.some((r) => r.importBatchId === values[0]) }];
       throw new Error(`unexpected query: ${sql}`);
     }),
     $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -1255,5 +1257,52 @@ describe('final eligibility determines whether a draft exists (PR2, item 29)', (
     await service.values(masterkey, draft.id, choices(answered));
     const promotions = audit.record.mock.calls.filter((c) => JSON.stringify(c[1]).includes('"after":"draft"'));
     expect(promotions).toHaveLength(1);
+  });
+});
+
+describe('the intake lifecycle in full (PR2, item 29; qa-auditor review)', () => {
+  const unanswered = 'Delta;34 ABC 105;Motorin;7;18.01.2025';
+  const answered = { answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'entity', entityKey: B }], fuels: [{ key: 'motorin', answer: 'diesel' }] } } as never;
+
+  it('a draft (pre-PR2) sent while a value is unanswered is still refused bulk_values_unanswered, nothing stored', async () => {
+    const draft = await service.create(masterkey, csv([unanswered]), { category: MC });
+    db.importBatches[0]!.state = 'draft';
+    expect(await codeOf(service.send(masterkey, draft.id, choices()))).toEqual({ status: 400, code: 'bulk_values_unanswered' });
+    expect(db.bulkRows).toHaveLength(0);
+    expect(db.importBatches[0]!.state).toBe('draft');
+  });
+
+  it('two values steps at once promote the intake once: one audit row', async () => {
+    const draft = await service.create(masterkey, csv([unanswered]), { category: MC });
+    audit.record.mockClear();
+    await Promise.all([service.values(masterkey, draft.id, choices(answered)), service.values(masterkey, draft.id, choices(answered))]);
+    expect(db.importBatches[0]!.state).toBe('draft');
+    expect(audit.record.mock.calls.filter((c) => JSON.stringify(c[1]).includes('"after":"draft"'))).toHaveLength(1);
+  });
+
+  it('a pre-PR2 draft whose verdict is a final zero is retired (file removed, row discarded) — unless something was formed from it', async () => {
+    const out = { answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'out_of_scope' }] } } as never;
+    const first = await service.create(masterkey, csv([unanswered]), { category: MC });
+    db.importBatches[0]!.state = 'draft';
+    await service.values(masterkey, first.id, choices(out));
+    expect(db.importBatches[0]).toMatchObject({ state: 'discarded', storagePath: null });
+    // Held: a package or row formed from it keeps it.
+    const second = await service.create(reporter, csv([unanswered]), { category: MC });
+    const row = db.importBatches.find((r) => r.id === second.id)!;
+    row.state = 'draft';
+    db.bulkRows.push({ ...(db.bulkRows[0] ?? {}), importBatchId: second.id } as never);
+    await service.values(reporter, second.id, choices(out));
+    expect(row.state).toBe('draft');
+  });
+
+  it('expiry takes intakes older than a day, of the organisation asked or of every one, oldest first, bounded', async () => {
+    const now = new Date('2026-12-06T12:00:00.000Z');
+    prisma.importBatch.findMany.mockClear();
+    await service.expireIntakes('org-x', now);
+    await service.expireIntakes(undefined, now);
+    const [[scoped], [global]] = prisma.importBatch.findMany.mock.calls as [{ where: Row; take: number; orderBy: Row }][];
+    expect(scoped).toMatchObject({ where: { organisationId: 'org-x', source: 'bulk', state: 'intake', createdAt: { lt: new Date('2026-12-05T12:00:00.000Z') } }, take: 20, orderBy: { createdAt: 'asc' } });
+    expect(global.where).not.toHaveProperty('organisationId');
+    expect(global.where).toMatchObject({ createdAt: { lt: new Date('2026-12-05T12:00:00.000Z') } });
   });
 });

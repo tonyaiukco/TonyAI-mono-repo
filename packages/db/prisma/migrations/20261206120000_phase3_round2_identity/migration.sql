@@ -30,8 +30,10 @@ SET LOCAL lock_timeout = '5s';
 
 -- No write of the previous revision falls between a back-fill below and the
 -- trigger change that would otherwise have carried it.
-LOCK TABLE "profiles", "invitations", "organisation_memberships", "invitation_issuances"
-  IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE "profiles", "invitations" IN SHARE ROW EXCLUSIVE MODE;
+-- The two tables this migration alters are taken in the mode the ALTERs need,
+-- up front: never a lock upgrade mid-migration (architect review P3).
+LOCK TABLE "organisation_memberships", "invitation_issuances" IN ACCESS EXCLUSIVE MODE;
 
 -- ---------------------------------------------------------------------------
 -- 1. A membership's acceptance

@@ -266,7 +266,10 @@ describe('PasswordResetService.run — any eligible membership, an identity even
         some: {
           removedAt: null,
           organisation: { offboardedAt: null },
-          OR: [{ acceptedAt: { not: null } }, { invitationIssuances: { none: { expiryBasis: 'issuance' } } }],
+          OR: [
+            { acceptedAt: { not: null } },
+            { AND: [{ invitationIssuances: { none: { expiryBasis: 'issuance' } } }, { invitationIssuances: { some: { expiryBasis: 'auth_link', openKey: { not: null } } } }] },
+          ],
         },
       },
     });
