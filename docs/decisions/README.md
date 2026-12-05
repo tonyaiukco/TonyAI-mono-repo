@@ -10,6 +10,8 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261206-02](log/2026-12.md#d-20261206-02) | 2026-12-06 | An upload names an inaccessible company only for a unique exact match the uploader can already read; another organisation's names are unknown; a final zero makes no draft (owner; Round 2 item 29) |  |
+| [D-20261206-01](log/2026-12.md#d-20261206-01) | 2026-12-06 | One central reporter tile per organisation opens the common entry form for the granted pairs; ordinary company roles keep their tiles (owner; Round 2 item 27, K5) |  |
 | [D-20261204-03](log/2026-12.md#d-20261204-03) | 2026-12-04 | A bulk row with a record number is a repeat when the mapped record-number column's header and its full number match, within the organisation and category; the company is not in the key; number-only digests stored earlier still match (owner; Phase 3 Fixes v3 item 15, option C, PR #407) |  |
 | [D-20261204-02](log/2026-12.md#d-20261204-02) | 2026-12-04 | A unique exact register match keeps its precedence over a saved answer, a saved "out of scope" answer included; no code change, the risk filed (owner; Phase 3 Fixes v3 item 13, PR #405) |  |
 | [D-20261204-01](log/2026-12.md#d-20261204-01) | 2026-12-04 | Phase 3 Fixes v3: Codex implements four sequential pull requests, Claude Code only reviews them, and one records pull request follows; PR #399 waits until the four finish (owner) |  |

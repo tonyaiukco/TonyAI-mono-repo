@@ -69,11 +69,14 @@ export class InvitationDeliveryService {
       return { delivered: false, skipped: 'not_pending' };
     }
     if (generation.expiresAt && generation.expiresAt.getTime() <= Date.now()) return { delivered: false, skipped: 'not_pending' };
-    // A disabled identity, a membership this organisation ended, or an
-    // offboarded organisation (K6) — this generation's, never the home one.
-    if (membership.profile.disabledAt || membership.removedAt || membership.organisation.offboardedAt) {
-      return { delivered: false, skipped: 'disabled' };
-    }
+    // A membership this organisation ended, or an offboarded organisation
+    // (K6) — this generation's, never the home one. A disabled identity gets
+    // no new account's email; an existing identity invited from another
+    // organisation is sent its invitation whatever another organisation did
+    // to it — the inviter's view never tells (security-rls review P2) — and
+    // its acceptance is still refused while it is disabled.
+    if (membership.removedAt || membership.organisation.offboardedAt) return { delivered: false, skipped: 'disabled' };
+    if (membership.profile.disabledAt && generation.audience !== 'existing_identity') return { delivered: false, skipped: 'disabled' };
 
     const attemptAt = new Date();
     await db.invitationIssuance.updateMany({

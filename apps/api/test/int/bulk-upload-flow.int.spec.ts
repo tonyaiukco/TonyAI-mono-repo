@@ -569,40 +569,40 @@ describe('an answer that leaves rows out is saved by a manager of the saved choi
       row(name, '34 ABC 202', 'MOTORİN', at(2025, 5, 3, 8, 0), '11,00'),
     ]), { entities: { [name]: 'out_of_scope' } });
     expect(first.send.savedChoices.entities).toBe(1);
+    // A sendable row beside the saved out-of-scope name, so a real preview (and its token) exists before the location does.
     const upload = await draft(entry(), await cardWorkbook([
+      row(LOJISTIK, '34 ABC 204', 'MOTORİN', at(2025, 6, 3, 8, 0), '9,00', 'S-OLD-COMPANY'),
       row(name, '34 ABC 203', 'MOTORİN', at(2025, 6, 4, 8, 0), '12,00', 'S-NEW-LOCATION'),
     ]));
     const step = async (name: string) => ok(await http.call(entry().id, 'POST', `/bulk-uploads/${upload.id}/${name}`, { columns: COLUMNS }));
     const saved = await step('values');
     expect(mark(saved, 'entityValues', name)).toMatchObject({ mark: 'saved', target: 'out_of_scope' });
-    // PR2 (item 29) re-meaning: a final zero opens no preview (it answered rowsToSend 0 before) and makes no draft.
-    expect(saved.eligibility).toMatchObject({ state: 'eligible', rows: 0, sourceRows: 1 });
-    const noPreview = await http.call(entry().id, 'POST', `/bulk-uploads/${upload.id}/preview`, { columns: COLUMNS });
-    expect([noPreview.status, noPreview.json?.code]).toEqual([409, 'bulk_upload_not_eligible']);
-    expect(await owner.importBatch.findUniqueOrThrow({ where: { id: upload.id } })).toMatchObject({ state: 'intake' });
+    expect(saved.eligibility).toMatchObject({ state: 'eligible', rows: 1, sourceRows: 2 });
+    const previous = await step('preview');
+    expect(previous).toMatchObject({ rowsToSend: 1, rowsSkipped: 1 });
     const site = await owner.location.create({ data: { subsidiaryId: S, name, geographyCode: 'TR' } });
     const target = { subsidiaryId: S, locationId: site.id };
     const values = await step('values');
     expect(values.entities).toContainEqual(expect.objectContaining({ key: site.id, ...target }));
     expect(mark(values, 'entityValues', name)).toMatchObject({ mark: 'recognised', target });
-    // Now a positive count: the intake became the draft, once.
-    expect(values.eligibility).toMatchObject({ state: 'eligible', rows: 1 });
-    expect(await owner.importBatch.findUniqueOrThrow({ where: { id: upload.id } })).toMatchObject({ state: 'draft' });
+    expect(values.eligibility).toMatchObject({ state: 'eligible', rows: 2 });
     const send = (previewToken?: string) => http.call(entry().id, 'POST', `/bulk-uploads/${upload.id}/send`, { columns: COLUMNS, previewToken });
     const sends = () => owner.auditLog.count({ where: { entityId: upload.id, action: 'bulk_import' } });
     const before = await sends();
-    for (const token of ['0'.repeat(64), undefined]) {
+    // The earlier preview's REAL token, made stale by the new location, and no token at all: both refused, nothing stored.
+    for (const token of [previous.previewToken as string, undefined]) {
       const refused = await send(token);
-      expect([refused.status, refused.json?.code]).toEqual([409, 'bulk_preview_required']);
+      expect([refused.status, refused.json?.code], String(token)).toEqual([409, 'bulk_preview_required']);
       expect(await bulkRows(upload.id)).toEqual([]);
       expect(await sends()).toBe(before);
       expect(await owner.fuelBatch.count({ where: { importBatchId: upload.id } })).toBe(0);
       expect(await owner.importBatch.findUniqueOrThrow({ where: { id: upload.id } })).toMatchObject({ state: 'draft' });
     }
     const current = await step('preview');
-    expect(current.packages).toEqual([expect.objectContaining(target)]);
-    expect(ok(await send(current.previewToken))).toMatchObject({ rowsStaged: 1, formation: { formed: 1 } });
-    expect(await bulkRows(upload.id)).toEqual([expect.objectContaining({ ...target, state: 'packaged' })]);
+    expect(current.previewToken).not.toBe(previous.previewToken);
+    expect(current.packages).toEqual(expect.arrayContaining([expect.objectContaining(target), expect.objectContaining({ subsidiaryId: S, locationId: null })]));
+    expect(ok(await send(current.previewToken))).toMatchObject({ rowsStaged: 2, formation: { formed: 2 } });
+    expect((await bulkRows(upload.id)).map((r) => [r.locationId, r.state])).toEqual([[null, 'packaged'], [site.id, 'packaged']]);
   });
 
   it("a standard user's skip and out of scope apply to its upload only and are asked again of a masterkey; a masterkey's not fuel is saved and settles a standard user's next upload", async () => {

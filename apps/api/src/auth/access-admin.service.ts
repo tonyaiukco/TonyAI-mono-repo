@@ -1175,10 +1175,11 @@ export class AccessAdminService {
       const target = await findMember(tx, organisationId, profileId);
       await assertKeepsAMasterkey(tx, organisationId, target);
       if (profileId === actor.id) throw new OwnAccountError('disable');
-      if (target.disabledAt) return { changed: false };
       // An identity invited from another organisation, not accepted here:
-      // counted like an invite refusal (security-rls review P2).
+      // counted like an invite refusal (security-rls review P2) — before
+      // anything about its state elsewhere is answered.
       if (!target.acceptedAt && !target.home) return 'probe' as const;
+      if (target.disabledAt) return { changed: false };
       await assertBelongsNowhereElse(tx, profileId, organisationId);
       const now = new Date();
       await tx.profile.update({

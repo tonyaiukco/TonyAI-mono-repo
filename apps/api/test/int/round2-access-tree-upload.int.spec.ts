@@ -343,26 +343,66 @@ describe('3.3/3.4 the company tree', () => {
 
     // (A location's move: the test below.)
 
-    // Records anywhere below: refused; a cycle and a foreign parent: refused; nothing changes.
+    // Records anywhere below: refused; a cycle, a foreign parent and a type the parent does not admit: refused —
+    // each with its own code, and none writes an audit row.
     await createRecord(runtime, A, { subsidiaryId: Y, createdBy: A.users.masterkey.id });
-    const blocked = await move(A.users.masterkey, { kind: 'company', id: O() }, Z);
-    expect([blocked.status, blocked.json?.code]).toEqual([409, 'node_move_blocked']);
-    const cycle = await move(A.users.masterkey, { kind: 'company', id: Z }, Z2);
-    expect(cycle.status, cycle.text).toBeGreaterThanOrEqual(400);
-    expect(cycle.status).toBeLessThan(500);
-    const foreign = await move(A.users.masterkey, { kind: 'company', id: X }, B.subsidiaryId);
-    expect(foreign.status, foreign.text).toBeGreaterThanOrEqual(400);
-    expect(foreign.status).toBeLessThan(500);
-    const foreignSite = await move(A.users.masterkey, { kind: 'location', id: site }, B.subsidiaryId);
-    expect([foreignSite.status, foreignSite.json?.code]).toEqual([404, 'subsidiary_not_found']);
+    const trail = () => owner.auditLog.count({ where: { organisationId: A.organisationId, entity: { in: ['subsidiary', 'location'] } } });
+    const auditsBefore = await trail();
+    const refusedWith = async (target: { kind: 'company' | 'location'; id: string }, parent: string, status: number, code: string) => {
+      const answer = await move(A.users.masterkey, target, parent);
+      expect([answer.status, answer.json?.code], `${target.id} → ${parent}: ${answer.text}`).toEqual([status, code]);
+    };
+    await refusedWith({ kind: 'company', id: O() }, Z, 409, 'node_move_blocked');
+    await refusedWith({ kind: 'company', id: Z }, Z2, 409, 'tree_cycle');
+    await refusedWith({ kind: 'company', id: Z }, Z, 409, 'tree_cycle');
+    await refusedWith({ kind: 'company', id: X }, B.subsidiaryId, 404, 'subsidiary_not_found');
+    await refusedWith({ kind: 'company', id: X }, Y, 400, 'node_placement_invalid');
+    await refusedWith({ kind: 'company', id: H() }, Z, 400, 'node_placement_invalid');
+    await refusedWith({ kind: 'location', id: site }, B.subsidiaryId, 404, 'subsidiary_not_found');
     // A location under records is refused before any write.
     await createRecord(runtime, A, { subsidiaryId: O(), locationId: site, createdBy: A.users.masterkey.id, periodValue: 'May' });
-    const busySite = await move(A.users.masterkey, { kind: 'location', id: site }, X);
-    expect([busySite.status, busySite.json?.code]).toEqual([409, 'node_move_blocked']);
+    await refusedWith({ kind: 'location', id: site }, X, 409, 'node_move_blocked');
+    expect(await trail()).toBe(auditsBefore);
     expect(await owner.subsidiary.findMany({ where: { id: { in: [O(), Z, X] } }, select: { id: true, parentId: true }, orderBy: { id: 'asc' } }))
       .toEqual([{ id: O(), parentId: H() }, { id: Z, parentId: H() }, { id: X, parentId: Z }].sort((a, b) => a.id.localeCompare(b.id)));
-    // Only a masterkey moves.
+    // Only a masterkey moves: an auditor and a super_admin are refused, nothing written.
     expect((await move(A.users.auditor, { kind: 'location', id: site }, O())).status).toBe(403);
+    expect((await move(A.users.superAdmin, { kind: 'company', id: X }, H())).status).toBe(403);
+    expect((await http.call(A.users.superAdmin.id, 'POST', '/company-tree/retire', { target: { kind: 'company', id: X } })).status).toBe(403);
+    expect(await owner.subsidiary.findUniqueOrThrow({ where: { id: X }, select: { parentId: true, retiredAt: true } })).toEqual({ parentId: Z, retiredAt: null });
+    expect(await trail()).toBe(auditsBefore);
+  });
+
+  it('two moves at once: of two nodes under each other one wins and the other is a cycle; the same move twice writes one audit row', async () => {
+    // Two masterkeys: one person holds one mutation permit at a time (a second request of theirs is 429).
+    const second = await addMember(owner, A, UserRole.masterkey);
+    const P = await node('sub_holding', H(), 'P');
+    const Q = await node('sub_holding', H(), 'Q');
+    const [one, two] = await Promise.all([
+      move(A.users.masterkey, { kind: 'company', id: P }, Q),
+      move(second, { kind: 'company', id: Q }, P),
+    ]);
+    const answers = [one, two].map((a) => [a.status, a.json?.code ?? null]).sort((x, y) => Number(x[0]) - Number(y[0]));
+    expect(answers).toEqual([[200, null], [409, 'tree_cycle']]);
+    const parents = await owner.subsidiary.findMany({ where: { id: { in: [P, Q] } }, select: { id: true, parentId: true } });
+    expect(parents.filter((p) => p.parentId === H())).toHaveLength(1);
+    expect(await owner.auditLog.count({ where: { entityId: { in: [P, Q] }, entity: 'subsidiary', action: 'update' } })).toBe(1);
+
+    const R = await node('company', H(), 'R');
+    const S2 = await node('sub_holding', H(), 'S2');
+    const both = await Promise.all([move(A.users.masterkey, { kind: 'company', id: R }, S2), move(second, { kind: 'company', id: R }, S2)]);
+    expect(both.map((a) => a.status)).toEqual([200, 200]);
+    expect((await owner.subsidiary.findUniqueOrThrow({ where: { id: R } })).parentId).toBe(S2);
+    // Exactly one row records the parent change (the other request found R already there: see the skipped test below).
+    const rows = await owner.auditLog.findMany({ where: { entityId: R, entity: 'subsidiary', action: 'update' }, select: { diff: true } });
+    const parentOf = (side: unknown) => (side as { parentId?: string | null } | undefined)?.parentId ?? null;
+    expect(rows.filter((r) => parentOf((r.diff as { before?: unknown }).before) !== parentOf((r.diff as { after?: unknown }).after))).toHaveLength(1);
+  });
+
+  it('a move to the current parent writes no audit row', async () => {
+    const R = await node('company', H(), 'R');
+    ok(await move(A.users.masterkey, { kind: 'company', id: R }, H()));
+    expect(await owner.auditLog.count({ where: { entityId: R, entity: 'subsidiary', action: 'update' } })).toBe(0);
   });
 
   it('moves a reference-free location keeping its id, audited before and after', async () => {
@@ -654,9 +694,12 @@ describe('5.1/5.2 the bulk upload intake', () => {
     expect(await labelOf(reader, 'central_reporter')).toMatchObject({ mark: 'outside_access', label: expect.stringContaining(ENERJI), target: null });
   });
 
-  it('an intake older than a day is discarded on the next upload, its file removal enqueued and run', async () => {
+  it("an intake older than a day is discarded on the next upload, its file removal enqueued and run; a fresh one and another organisation's stale one are not", async () => {
     const user = A.users.standardUser;
     const stale = await upload(user, await cardWorkbook([row(LOJISTIK, '34 ABC 401', at(2025, 7, 2, 8, 0), '10,00')]));
+    const fresh = await upload(user, await cardWorkbook([row(LOJISTIK, '34 ABC 403', at(2025, 7, 4, 8, 0), '12,00')]));
+    const elsewhere = await upload(B.users.masterkey, await cardWorkbook([row('Başka Ltd', '34 ABC 404', at(2025, 7, 5, 8, 0), '13,00')]));
+    await owner.$executeRaw`UPDATE import_batches SET created_at = now() - interval '25 hours' WHERE id = ${elsewhere.id}::uuid`;
     const path = (await owner.importBatch.findUniqueOrThrow({ where: { id: stale.id } })).storagePath!;
     expect(await objectExists(runtime, 'import-sources', path)).toBe(true);
     await owner.$executeRaw`UPDATE import_batches SET created_at = now() - interval '25 hours' WHERE id = ${stale.id}::uuid`;
@@ -665,5 +708,11 @@ describe('5.1/5.2 the bulk upload intake', () => {
     expect(await owner.auditLog.findMany({ where: { entityId: stale.id, action: 'delete' }, select: { userId: true, diff: true } }))
       .toEqual([{ userId: null, diff: { bulk: { state: { before: 'intake', after: 'discarded' }, fileRemoved: true, reason: 'intake_expired' } } }]);
     expect(await objectExists(runtime, 'import-sources', path)).toBe(false);
+    // A's fresh intake and B's stale one are untouched by A's upload.
+    for (const id of [fresh.id, elsewhere.id]) {
+      const kept = await owner.importBatch.findUniqueOrThrow({ where: { id }, select: { state: true, storagePath: true } });
+      expect(kept.state, id).toBe('intake');
+      expect(await objectExists(runtime, 'import-sources', kept.storagePath!)).toBe(true);
+    }
   });
 });

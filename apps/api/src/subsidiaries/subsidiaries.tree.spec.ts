@@ -534,10 +534,12 @@ describe('SubsidiariesService — the group tree', () => {
     const company = () => makeSubsidiary({ id: 'sub-2', parentId: 'sub-root', nodeType: 'company', geographyCode: 'TR' });
 
     it.each([
-      ['a move', { parentId: 'sub-3' }],
-      ['a control change', { control: 'controlled' as const }],
-    ])("%s takes the organisation's tree lock, then the node FOR NO KEY UPDATE, before it reads anything", async (_what, dto) => {
+      ['a move', { parentId: 'sub-3' }, 'controlled'],
+      // A real change — a stored associate corrected (PR2: a save that changes nothing writes nothing).
+      ['a control change', { control: 'controlled' as const }, 'associate'],
+    ] as const)("%s takes the organisation's tree lock, then the node FOR NO KEY UPDATE, before it reads anything", async (_what, dto, stored) => {
       prisma.subsidiary.findUnique.mockResolvedValue(company());
+      prisma.txClient.subsidiary.findUnique.mockResolvedValue({ ...company(), control: stored });
       tree(prisma, [ROOT, { id: 'sub-3', nodeType: 'sector_group' }]);
       await service.update(masterkey(), 'sub-2', dto).catch(() => undefined);
       // The admin lock (the actor re-read), then the tree lock, then the row.
@@ -578,8 +580,11 @@ describe('SubsidiariesService — the group tree', () => {
       // And the move the locked row already holds is no change at all.
       prisma.txClient.subsidiary.update.mockClear();
       prisma.txClient.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-2', parentId: 'sub-3', nodeType: 'company', geographyCode: 'TR' }));
+      audit.record.mockClear();
       await service.update(masterkey(), 'sub-2', { parentId: 'sub-3' });
-      expect(prisma.txClient.subsidiary.update.mock.calls[0][0].data).toEqual({});
+      // PR2: nothing changes, so nothing is written and nothing audited.
+      expect(prisma.txClient.subsidiary.update).not.toHaveBeenCalled();
+      expect(audit.record.mock.calls.filter((c) => c[1].entity === 'subsidiary')).toHaveLength(0);
     });
 
     it('answers a company deleted while the update waited for its lock as unknown', async () => {

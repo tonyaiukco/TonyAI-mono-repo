@@ -523,6 +523,9 @@ export class SubsidiariesService {
         ];
         await assertCompanyNamesUnregistered(tx, organisationId, renamed, (sid) => SubsidiariesService.readable(user).has(sid), id);
       }
+      // Nothing to change (a move to the parent it already has — a repeated or
+      // concurrent identical move): nothing written, no audit row (PR2).
+      if (Object.keys(data).length === 0) return current;
       let row: Subsidiary;
       try {
         row = await tx.subsidiary.update({ where: { id }, data });

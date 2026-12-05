@@ -543,7 +543,9 @@ describe('invitation generations are written by the API alone (task 2.6; PR2 ret
     }
   });
 
-  it('a legacy invitation cancelled and then accepted on the legacy path is recorded beside the cancelled generation, which stays cancelled', async () => {
+  // Re-meant by security-rls review P1-2 (commit 84515994): a cancelled legacy generation is no longer
+  // accepted beside itself on the legacy path; an administrator resends instead.
+  it('a legacy invitation cancelled (a disable) is never accepted on the legacy path: nothing written, still pending', async () => {
     // A legacy (pre-PR2) pending membership: an Auth-link generation, cancelled by a disable.
     const id = randomUUID();
     await owner.$transaction(async (tx) => {
@@ -557,16 +559,13 @@ describe('invitation generations are written by the API alone (task 2.6; PR2 ret
       issuedAt: new Date(Date.now() - 3_600_000), expiryBasis: 'auth_link', origin: 'migration', audience: 'new_account', cancelledAt: new Date(Date.now() - 3_000_000),
     } });
     const user: RequestUser = { id, email: `int-legacy-${id.slice(0, 8)}@tonyai.test`, fullName: 'Legacy', role: UserRole.auditor, organisationId: A.organisationId, accessibleSubsidiaryIds: [] };
-    expect(await acceptance().accept(user, undefined)).toEqual({ organisationId: A.organisationId });
-    const all = await generations(id);
-    expect(all).toHaveLength(2);
-    expect(all[0]).toMatchObject({ openKey: null, cancelledAt: expect.any(Date), usedAt: null });
-    expect(all[1]).toMatchObject({ origin: 'acceptance', expiryBasis: 'auth_link', expiresAt: null, openKey: null, cancelledAt: null, usedAt: expect.any(Date) });
-    expect(await owner.organisationMembership.findUniqueOrThrow({ where: { profileId_organisationId: { profileId: id, organisationId: A.organisationId } } }))
-      .toMatchObject({ acceptedAt: expect.any(Date), acceptance: 'invitation' });
-    // A retry accepts nothing more.
+    const before = await generations(id);
     expect(await acceptance().accept(user, undefined)).toEqual({ organisationId: null });
-    expect(await generations(id)).toHaveLength(2);
+    expect(await generations(id)).toEqual(before);
+    expect(before).toEqual([expect.objectContaining({ openKey: null, cancelledAt: expect.any(Date), usedAt: null })]);
+    expect(await owner.organisationMembership.findUniqueOrThrow({ where: { profileId_organisationId: { profileId: id, organisationId: A.organisationId } } }))
+      .toMatchObject({ acceptedAt: null, acceptance: null });
+    expect(await owner.auditLog.count({ where: { entityId: id, action: 'accept' } })).toBe(0);
   });
 
   it('one identity holds an open generation in each organisation, never two in one', async () => {
