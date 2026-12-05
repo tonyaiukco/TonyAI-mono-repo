@@ -92,7 +92,14 @@ export interface MembershipRowDTO {
   email: string;
   /** Null at the organisation level. */
   subsidiaryId: string | null;
-  role: UserRole;
+  /**
+   * The role held (or, for `access_removed`, the role the kept withdrawal
+   * records). PR2: null only for a legacy withdrawal that named no role —
+   * never a role made up to fill the field; its restore asks for one.
+   */
+  role: UserRole | null;
+  /** PR2: a company row (`assigned`) or a central reporter grant's row; null at the organisation level or when not recorded. */
+  kind: 'assigned' | 'central_reporter' | null;
   state: MembershipState;
   /** For `invitation_pending` / `invitation_expired`: the issuance shown beside it. */
   invitation: Pick<InvitationIssuanceDTO, 'id' | 'state' | 'expiresAt' | 'expiryBasis' | 'issuedBy'> | null;

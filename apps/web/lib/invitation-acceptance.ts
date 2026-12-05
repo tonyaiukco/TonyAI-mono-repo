@@ -1,4 +1,6 @@
-import { api } from "./api";
+import { api, ApiError } from "./api";
+import { tabStorage } from "./email-link-marker";
+import { clearInvitationToken, readInvitationToken } from "./invitation-link";
 import { repeatQuietly } from "./auth-view";
 
 /** How long a caller waits for a bounded call before going on; the call itself goes on. */
@@ -45,5 +47,22 @@ export async function callWithTokenQuietly(
  * `sent`. A no-op on the server for anyone with nothing open.
  */
 export async function acceptOwnInvitation(accessToken: string | undefined, waitAtMost = ACCEPT_WAIT_MS): Promise<boolean> {
-  return callWithTokenQuietly(accessToken, (token) => api.acceptInvitation(token), waitAtMost);
+  // PR2: an invitation link opened in this tab is accepted with its secret
+  // — exactly its membership — then forgotten; a link found no longer valid
+  // is forgotten too, and the call goes on as a legacy acceptance.
+  const storage = tabStorage();
+  const invitationToken = readInvitationToken(storage);
+  return callWithTokenQuietly(accessToken, async (token) => {
+    try {
+      const accepted = await api.acceptInvitation(token, invitationToken);
+      if (invitationToken) clearInvitationToken(storage);
+      return accepted;
+    } catch (error) {
+      if (invitationToken && error instanceof ApiError && error.status === 410) {
+        clearInvitationToken(storage);
+        return api.acceptInvitation(token);
+      }
+      throw error;
+    }
+  }, waitAtMost);
 }

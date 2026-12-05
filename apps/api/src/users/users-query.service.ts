@@ -13,6 +13,10 @@ import {
   type Category,
   type CursorPage,
   invitationIssuanceState,
+  accessRestorePlan,
+  membershipStateOf,
+  type AccessRemovalDTO,
+  type MembershipRowDTO,
   type InvitationStateDTO,
   type UserRole,
   type UserSummaryDTO,
@@ -62,6 +66,8 @@ const SUMMARY_SELECT = {
           usedAt: true,
           cancelledAt: true,
           supersededAt: true,
+          id: true,
+          issuedBy: true,
         },
       },
     },
@@ -202,6 +208,111 @@ export function toUserSummary(row: SummaryRow, scope: SummaryScope | ReadonlySet
   };
 }
 
+type RemovalRow = {
+  id: string;
+  subsidiaryId: string;
+  kind: string | null;
+  role: string | null;
+  categories: string[];
+  categoriesKnown: boolean;
+  source: string;
+  removedAt: Date;
+  removedBy: string | null;
+  restoredAt: Date | null;
+};
+
+/** A kept withdrawal as the Users screen reads it. */
+function removalDTO(r: RemovalRow): AccessRemovalDTO {
+  return {
+    id: r.id,
+    subsidiaryId: r.subsidiaryId,
+    kind: r.kind === 'assigned' || r.kind === 'central_reporter' ? r.kind : null,
+    role: isCompanyRole(r.role) ? r.role : null,
+    categories: r.categoriesKnown ? [...new Set(r.categories.filter(isCategory))].sort() : null,
+    removedAt: r.removedAt.toISOString(),
+    removedBy: r.removedBy,
+    source: r.source === 'audit_backfill' ? 'audit_backfill' : 'removal',
+    restoredAt: iso(r.restoredAt),
+  };
+}
+
+/** One person's rows for the memberships list (PR2, task 2.2). */
+export function membershipRows(
+  row: SummaryRow,
+  removals: readonly RemovalRow[],
+  view: Pick<UsersView, 'scope' | 'view'>,
+  now: Date = new Date(),
+): MembershipRowDTO[] {
+  const membership = row.organisationMemberships[0];
+  const role = memberRole(row);
+  const pending = membership ? membership.acceptedAt === null : false;
+  const g = membership?.invitationIssuances[0];
+  const invitation = invitationState(membership, now);
+  // A pending membership's invitation; a cancelled or superseded one reads as
+  // expired: the person needs a new link either way.
+  const shown = pending && g && invitation
+    ? {
+        id: (g as { id?: string }).id ?? '',
+        state: invitation.issuanceState === 'open' ? 'open' as const : 'expired' as const,
+        expiresAt: invitation.expiresAt ?? null,
+        expiryBasis: g.expiryBasis === 'issuance' ? 'issuance' as const : 'auth_link' as const,
+        issuedBy: (g as { issuedBy?: string | null }).issuedBy ?? null,
+      }
+    : null;
+  const stateNow = membershipStateOf({
+    effective: true,
+    invitation: pending ? { state: shown?.state ?? 'expired' } : null,
+    removed: false,
+    membershipRemoved: false,
+  }) ?? 'active';
+  const base = { profileId: row.id, fullName: row.fullName, email: row.email };
+  const out: MembershipRowDTO[] = [];
+  if (can(role, 'scope.organisation')) {
+    if (view.scope === null) out.push({ ...base, subsidiaryId: null, role, kind: null, state: stateNow, invitation: shown, removal: null });
+    return out;
+  }
+  const inView = (subsidiaryId: string) => view.scope === null ? view.view === null || view.view === subsidiaryId : view.scope.has(subsidiaryId);
+  // A scoped reader (a super_admin) administers standard users' company rows only.
+  const administers = (kind: string | null, rowRole: string | null) =>
+    view.scope === null || (kind === 'assigned' && rowRole === 'standard_user');
+  const held = row.subsidiaryAccess;
+  for (const g2 of held) {
+    if (!inView(g2.subsidiaryId) || !administers(g2.kind, g2.role)) continue;
+    out.push({
+      ...base,
+      subsidiaryId: g2.subsidiaryId,
+      role: isCompanyRole(g2.role) ? g2.role : null,
+      kind: g2.kind === 'central_reporter' ? 'central_reporter' : 'assigned',
+      state: stateNow,
+      invitation: shown,
+      removal: null,
+    });
+  }
+  if (held.length === 0 && (view.scope === null || role === 'standard_user')) {
+    out.push({ ...base, subsidiaryId: null, role, kind: null, state: stateNow, invitation: shown, removal: null });
+  }
+  // The latest kept withdrawal of each company and kind not held again.
+  const seen = new Set<string>();
+  for (const r of removals) {
+    const key = `${r.subsidiaryId}|${r.kind ?? '?'}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (held.some((h) => h.subsidiaryId === r.subsidiaryId && (r.kind === null || h.kind === r.kind))) continue;
+    if (!inView(r.subsidiaryId) || !administers(r.kind, r.role)) continue;
+    const dto = removalDTO(r);
+    out.push({
+      ...base,
+      subsidiaryId: r.subsidiaryId,
+      role: dto.role,
+      kind: dto.kind,
+      state: 'access_removed',
+      invitation: null,
+      removal: { ...dto, plan: accessRestorePlan(dto) },
+    });
+  }
+  return out;
+}
+
 /** Newest first; `(created_at, id)` are both millisecond-exact (`TIMESTAMP(3)`, uuid). */
 export const USERS_SORT: KeysetSort = {
   endpoint: 'users',
@@ -298,6 +409,56 @@ export class UsersQueryService {
       select: summarySelect(view.organisationId),
     });
     return toCursorPage(rows, limit, USERS_SORT, binding, (r) => [r.createdAt, r.id], (r) => toUserSummary(r, summaryScope(view)));
+  }
+
+  /**
+   * PR2 (item 22, task 2.2): `GET /users/memberships` — one row per person
+   * and node the caller administers (the organisation for an
+   * organisation-wide role, each company row or grant otherwise, each kept
+   * withdrawal not held again), with its state, its invitation while the
+   * membership is pending, and a removal's restore plan. Paged by person
+   * like `GET /users` (`limit` people a page, every row of each). A
+   * super_admin sees only its companies' standard users' rows — never a
+   * reporter grant, a super_admin's row, or a withdrawal that does not say it
+   * was a standard user's.
+   */
+  async memberships(actor: RequestUser, params: { limit?: number; cursor?: string }): Promise<CursorPage<MembershipRowDTO>> {
+    const view = usersView(actor);
+    const limit = pageLimit(params.limit);
+    const binding = cursorBinding(USERS_SORT, { view: 'memberships' });
+    const after = params.cursor !== undefined ? decodeCursor(USERS_SORT, binding, params.cursor) : null;
+    const where = listedWhere(view);
+    const people = await this.prisma.profile.findMany({
+      where: after ? { AND: [where, keysetWhere(USERS_SORT, after) as Prisma.ProfileWhereInput] } : where,
+      orderBy: keysetOrderBy(USERS_SORT) as Prisma.ProfileOrderByWithRelationInput[],
+      take: limit + 1,
+      select: summarySelect(view.organisationId),
+    });
+    const ids = people.slice(0, limit).map((p) => p.id);
+    const removals = ids.length
+      ? await this.prisma.membershipAccessRemoval.findMany({
+          where: { profileId: { in: ids }, organisationId: view.organisationId, restoredAt: null },
+          orderBy: [{ removedAt: 'desc' }, { id: 'desc' }],
+        })
+      : [];
+    const page = toCursorPage(people, limit, USERS_SORT, binding, (r) => [r.createdAt, r.id], (r) =>
+      membershipRows(r, removals.filter((x) => x.profileId === r.id), view));
+    return { ...page, items: page.items.flat() };
+  }
+
+  /** One person's rows of `memberships`, as the caller's view shows them; 404 outside it. */
+  async membershipsOf(actor: RequestUser, profileId: string): Promise<MembershipRowDTO[]> {
+    const view = usersView(actor);
+    const row = await this.prisma.profile.findFirst({
+      where: { AND: [listedWhere(view), { id: profileId }] },
+      select: summarySelect(view.organisationId),
+    });
+    if (!row) throw new ResourceNotFoundError('user_not_found');
+    const removals = await this.prisma.membershipAccessRemoval.findMany({
+      where: { profileId, organisationId: view.organisationId, restoredAt: null },
+      orderBy: [{ removedAt: 'desc' }, { id: 'desc' }],
+    });
+    return membershipRows(row, removals, view);
   }
 
   /**

@@ -1,9 +1,9 @@
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
-import type { CursorPage, UserSummaryDTO } from '@tonyai/shared-types';
+import type { CursorPage, MembershipRowDTO, UserSummaryDTO } from '@tonyai/shared-types';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/auth.types';
 import { CanonicalIdPipe } from './canonical-id.pipe';
-import { CentralReporterGrantDto, InviteUserDto, ListUsersQueryDto, ReplaceUserAccessDto, UpdateUserRoleDto } from './dto/users.dto';
+import { CentralReporterGrantDto, InviteUserDto, ListUsersQueryDto, ReplaceUserAccessDto, RestoreAccessDto, UpdateUserRoleDto } from './dto/users.dto';
 import { UserLifecycleService } from './user-lifecycle.service';
 import { UsersQueryService } from './users-query.service';
 
@@ -38,6 +38,31 @@ export class UsersController {
       access: dto.access ?? [],
       replaceRole: dto.replaceRole === true,
     });
+  }
+
+  /**
+   * PR2 (item 22): the membership rows the caller administers — state,
+   * pending invitation, kept withdrawals and their restore plans. Paged by
+   * person like `GET /users`.
+   */
+  @Get('memberships')
+  memberships(@CurrentUser() user: RequestUser, @Query() query: ListUsersQueryDto): Promise<CursorPage<MembershipRowDTO>> {
+    return this.query.memberships(user, query);
+  }
+
+  /**
+   * PR2 (item 22): gives back one kept withdrawal; answers the person's rows.
+   * 404 outside the caller's scope, 409 `access_restore_incomplete` /
+   * `membership_exists` / `access_role_mismatch`.
+   */
+  @Post(':id/access/restore')
+  @HttpCode(200)
+  async restore(
+    @CurrentUser() user: RequestUser,
+    @Param('id', CanonicalIdPipe) id: string,
+    @Body() dto: RestoreAccessDto,
+  ): Promise<MembershipRowDTO[]> {
+    return this.lifecycle.restoreAccess(user, id, dto);
   }
 
   /**

@@ -22,6 +22,7 @@ import {
   type CentralReporterGrantInput,
   type CompanyRole,
   type ConsentKind,
+  type RestoreAccessRequest,
   type Locale,
   type UserAccessGrantDTO,
   type UserRole,
@@ -50,6 +51,7 @@ import {
   MembershipRoleConflictError,
   OwnAccountError,
   UserDisabledError,
+  AccessRestoreIncompleteError,
 } from './access-errors';
 import type { RequestUser } from './auth.types';
 import {
@@ -443,6 +445,120 @@ export class AccessAdminService {
       for (const c of changes) {
         await this.audit.record(admin, grantChangeRow(profileId, c.subsidiaryId, c.before, c.after), tx);
       }
+      await syncDerivedRole(tx, this.audit, admin, profileId, organisationId);
+    }));
+  }
+
+  /**
+   * PR2 (item 22, task 2.2): gives back one kept withdrawal
+   * (`membership_access_removals`) through the access writer — exactly as it
+   * was when it records its kind, role and categories, else with what the
+   * request supplies (an explicit empty category list stays empty; nothing
+   * missing is guessed: 409 `access_restore_incomplete`). The administrator
+   * may name another permitted role. Who restores what follows the access
+   * rules: a masterkey any company row and (`central_reporter.grant`) a
+   * reporter grant row, re-checked against the company's current boundary
+   * declaration; a super_admin only a standard user's row in its own
+   * companies — anything else answers as unknown. Refused when the person
+   * holds an organisation-wide role (`access_role_mismatch`), is disabled
+   * (`user_disabled`), or already holds that company and kind again
+   * (`membership_exists`: a replay creates no second grant). The row, its
+   * `restore` audit row and the removal's `restoredAt` commit together.
+   */
+  async restoreAccess(actor: RequestUser, rawProfileId: string, input: RestoreAccessRequest): Promise<void> {
+    const organisationId = assertActorMay(actor, 'users.set_access');
+    const profileId = canonicalId(rawProfileId);
+    const removalId = canonicalId(input.removalId);
+    if (input.kind !== undefined && input.kind !== 'assigned' && input.kind !== 'central_reporter') throw new BadRequestException('Unknown kind');
+    if (input.role !== undefined && !isCompanyRole(input.role)) throw new BadRequestException('Unknown role');
+    if (input.categories !== undefined && (!Array.isArray(input.categories) || input.categories.some((c) => !isCategory(c)))) {
+      throw new BadRequestException('Unknown category');
+    }
+    await mapAccessRefusals(this.prisma.$transaction(async (tx) => {
+      const admin = await lockAndReadActor(tx, actor, organisationId, 'users.set_access');
+      const target = await findMember(tx, organisationId, profileId);
+      // A scoped actor never learns which accounts are organisation-wide.
+      if (can(target.role, 'scope.organisation')) {
+        if (admin.scope !== null) throw new ResourceNotFoundError('user_not_found');
+        throw new AccessRoleMismatchError();
+      }
+      const [removal] = await tx.$queryRaw<{
+        subsidiaryId: string;
+        kind: 'assigned' | 'central_reporter' | null;
+        role: CompanyRole | null;
+        categories: string[];
+        categoriesKnown: boolean;
+        restoredAt: Date | null;
+      }[]>`
+        SELECT subsidiary_id::text AS "subsidiaryId", kind, role::text AS role, categories,
+               categories_known AS "categoriesKnown", restored_at AS "restoredAt"
+          FROM membership_access_removals
+         WHERE id = ${removalId}::uuid AND profile_id = ${profileId}::uuid AND organisation_id = ${organisationId}::uuid
+           FOR UPDATE`;
+      if (!removal) throw new ResourceNotFoundError('user_not_found');
+      const kind = removal.kind ?? input.kind;
+      const role = input.role ?? removal.role ?? undefined;
+      // A super_admin's company row covers every category: none needed.
+      const needsCategories = !(kind === 'assigned' && role === 'super_admin');
+      const categories = input.categories !== undefined
+        ? sortedCategories(input.categories)
+        : removal.categoriesKnown ? sortedCategories(removal.categories) : undefined;
+      // A scoped actor: a standard user's company row inside its companies, or nothing it may know of.
+      if (admin.scope !== null) {
+        if (!admin.scope.has(removal.subsidiaryId) || removal.kind === 'central_reporter' || input.kind === 'central_reporter') {
+          throw new ResourceNotFoundError('user_not_found');
+        }
+        if (role !== undefined && role !== 'standard_user') {
+          throw new ForbiddenException('A super_admin restores a standard user\'s company role only.');
+        }
+      }
+      if (kind === undefined || role === undefined || (needsCategories && categories === undefined)) {
+        throw new AccessRestoreIncompleteError();
+      }
+      if (kind === 'central_reporter' && !can(admin.role, 'central_reporter.grant')) {
+        throw new ForbiddenException('Only a masterkey gives a central reporter grant.');
+      }
+      if (kind === 'assigned' && role === 'super_admin' && !can(admin.role, 'users.set_role')) {
+        throw new ForbiddenException('Only a masterkey gives a super_admin\'s company role.');
+      }
+      if (target.disabledAt) throw new UserDisabledError();
+      await assertSubsidiaries(tx, organisationId, [removal.subsidiaryId], admin.scope);
+      const held = await tx.userSubsidiaryAccess.findUnique({
+        where: { userId_subsidiaryId_kind: { userId: profileId, subsidiaryId: removal.subsidiaryId, kind } },
+        select: { role: true },
+      });
+      if (held || removal.restoredAt) throw new MembershipExistsError(held?.role ?? role);
+      const granted: Category[] = needsCategories ? categories! : [];
+      if (kind === 'central_reporter') {
+        if (granted.length === 0) throw new AccessRestoreIncompleteError();
+        const declared = await currentDeclaredCategories(tx, organisationId, removal.subsidiaryId);
+        if (granted.some((c) => !declared.includes(c))) throw new ReporterGrantReviewRequiredError();
+        await lockReportedCategoriesForGrant(tx, granted.map((category) => ({ subsidiaryId: removal.subsidiaryId, category })));
+        try {
+          await tx.userSubsidiaryAccess.create({
+            data: { userId: profileId, subsidiaryId: removal.subsidiaryId, organisationId, kind, role, categories: granted },
+          });
+        } catch (err) {
+          if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003') throw new ResourceNotFoundError('subsidiary_not_found');
+          throw treeTriggerRefusal(err) ?? err;
+        }
+      } else {
+        await createGrants(tx, profileId, organisationId, [{ subsidiaryId: removal.subsidiaryId, role, categories: granted }]);
+      }
+      await tx.membershipAccessRemoval.update({
+        where: { id: removalId },
+        data: { restoredAt: new Date(), restoredBy: admin.id },
+      });
+      await this.audit.record(
+        admin,
+        {
+          action: 'restore',
+          entity: 'subsidiary_access',
+          entityId: profileId,
+          diff: { removalId, subsidiaryId: removal.subsidiaryId, kind, role, categories: granted },
+        },
+        tx,
+      );
       await syncDerivedRole(tx, this.audit, admin, profileId, organisationId);
     }));
   }
@@ -1241,6 +1357,35 @@ function normaliseGrant(input: CentralReporterGrantInput): { subsidiaryIds: stri
   const categories = sortedCategories(raw);
   if (ids.length > 0 && categories.length === 0) throw new BadRequestException('A central reporter grant names at least one category');
   return { subsidiaryIds: [...ids].sort(), categories: ids.length > 0 ? categories : [], role: input.role };
+}
+
+/**
+ * PR2: the categories a company declares in its organisation's current
+ * boundary — the latest reporting year's open, else confirmed, version, read
+ * under its header lock as the grant writer reads it. None when no version
+ * exists (a grant then cannot be restored: the masterkey reviews a new one).
+ */
+async function currentDeclaredCategories(
+  tx: Prisma.TransactionClient,
+  organisationId: string,
+  subsidiaryId: string,
+): Promise<readonly Category[]> {
+  const latest = await tx.inventoryBoundary.findFirst({
+    where: { organisationId },
+    orderBy: { reportingYear: 'desc' },
+    select: { reportingYear: true },
+  });
+  if (!latest) return [];
+  const versions = await tx.inventoryBoundary.findMany({
+    where: { organisationId, reportingYear: latest.reportingYear },
+    orderBy: { version: 'desc' },
+    select: { id: true, decision: true, frozenAt: true },
+  });
+  const header = versions.find((v) => v.decision === 'unconfirmed' && !v.frozenAt) ?? versions.find((v) => v.decision === 'confirmed');
+  if (!header || !(await lockBoundaryHeader(tx, header.id, organisationId, 'share'))) return [];
+  const loaded = await loadBoundaryVersion(tx, header.id, organisationId);
+  if (!loaded) return [];
+  return tickedCategories(buildBoundarySnapshot(loaded.rows), subsidiaryId) ?? [];
 }
 
 async function reviewedGrantRows(

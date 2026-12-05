@@ -1,5 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import type { CentralReporterGrantInput, UserRole, UserSummaryDTO, UserAccessGrantDTO } from '@tonyai/shared-types';
+import type {
+  CentralReporterGrantInput,
+  MembershipRowDTO,
+  RestoreAccessRequest,
+  UserRole,
+  UserSummaryDTO,
+  UserAccessGrantDTO,
+} from '@tonyai/shared-types';
 import { AccessAdminService, type InviteMember } from '../auth/access-admin.service';
 import type { RequestUser } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
@@ -43,6 +50,12 @@ export class UserLifecycleService {
     const generationId = await this.access.resendInvitation(actor, profileId);
     await this.delivery.deliver(this.prisma, generationId);
     return this.query.summary(actor, profileId);
+  }
+
+  /** PR2 (item 22): one kept withdrawal given back; answers the person's rows. */
+  async restoreAccess(actor: RequestUser, profileId: string, input: RestoreAccessRequest): Promise<MembershipRowDTO[]> {
+    await this.access.restoreAccess(actor, profileId, input);
+    return this.query.membershipsOf(actor, profileId);
   }
 
   /** PR2: the open generation cancelled; the membership stays pending without access. */

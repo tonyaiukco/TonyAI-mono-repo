@@ -25,6 +25,10 @@ import type {
   WithdrawFuelBatchRequest,
 } from "@/lib/types";
 import type {
+  AcceptInvitationRequest,
+  AcceptInvitationResponse,
+  InvitationOpenDTO,
+  InvitationOpenRequest,
   ReleaseParametersDTO,
   FactorCoverageDTO,
   SealedFactorReleaseDTO,
@@ -612,8 +616,28 @@ export const api = {
    * token of the session read that checked who is signed in, never a second
    * read (`acceptOwnInvitation`).
    */
-  acceptInvitation: (accessToken: string) =>
-    apiFetch<void>("/invitations/accept", { method: "POST", headers: { Authorization: `Bearer ${accessToken}` } }),
+  acceptInvitation: (accessToken: string, invitationToken?: string | null) =>
+    apiFetch<AcceptInvitationResponse>("/invitations/accept", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}` },
+      // PR2: the link's secret accepts exactly its membership; without one,
+      // only a pre-PR2 invitation of the caller is accepted.
+      body: JSON.stringify((invitationToken ? { token: invitationToken } : {}) satisfies AcceptInvitationRequest),
+    }),
+  /**
+   * PR2 (items 19, 22): what an invitation link opens — public, so no session
+   * header; consumes nothing. 410 `invitation_no_longer_valid` for every
+   * closed or unknown link.
+   */
+  openInvitation: async (token: string): Promise<InvitationOpenDTO> => {
+    const res = await fetch(`${BASE_URL}/invitations/open`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token } satisfies InvitationOpenRequest),
+    });
+    if (!res.ok) throw await apiError(res);
+    return (await res.json()) as InvitationOpenDTO;
+  },
   /**
    * "Forgot password" — public, so no session header. The API answers 202 with
    * no body for every address (nothing to parse), or 429 past its quota.

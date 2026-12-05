@@ -87,6 +87,7 @@ import {
   CompanySelectionRequiredError,
   AccountInAnotherOrganisationError,
   InvitationNoLongerValidError,
+  AccessRestoreIncompleteError,
   NonAuthoritativeApprovalRefusedError,
   OrganisationSelectionRequiredError,
 } from '../auth/access-errors';
@@ -283,6 +284,7 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   organisation_not_found: () => new ResourceNotFoundError('organisation_not_found'),
   account_in_another_organisation: () => new AccountInAnotherOrganisationError(),
   invitation_no_longer_valid: () => new InvitationNoLongerValidError(),
+  access_restore_incomplete: () => new AccessRestoreIncompleteError(),
   non_authoritative_approval_refused: () => new NonAuthoritativeApprovalRefusedError(),
   single_entry_period_conflict: () =>
     new SingleEntryPeriodConflictError('central_reporter', { category: 'Electricity', reportingYear: 2026, periodValue: 'March' }),

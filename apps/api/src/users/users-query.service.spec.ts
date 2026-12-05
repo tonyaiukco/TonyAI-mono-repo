@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { makeAuditor, makeMasterkey, makeStandardUser, makeSuperAdmin } from '../../test/helpers';
 import type { PrismaService } from '../prisma/prisma.service';
 import { cursorBinding, decodeCursor, encodeCursor } from '../common/keyset-cursor';
-import { toUserSummary, USERS_SORT, UsersQueryService } from './users-query.service';
+import { membershipRows, toUserSummary, USERS_SORT, UsersQueryService } from './users-query.service';
 
 describe('the users cursor (LP4-05 contract, the shared keyset helper)', () => {
   const binding = cursorBinding(USERS_SORT, {});
@@ -49,6 +49,8 @@ function membershipOf(role: Row['role'], invitation: LegacyInvitation): Membersh
       usedAt: invitation.status === 'accepted' ? at : null,
       cancelledAt: invitation.status === 'revoked' ? at : null,
       supersededAt: null,
+      id: 'gen-1',
+      issuedBy: null,
     }] : [],
   };
 }
@@ -566,5 +568,54 @@ describe('UsersQueryService — the membership is the key (PR2, task 1.1)', () =
   it("a pending membership shows invited, with its generation's expiry", async () => {
     const row = baseRow({ invitation: { status: 'sent' } });
     expect(toUserSummary(row)).toMatchObject({ status: 'invited', invitation: { status: 'sent', expiresAt: '2026-10-08T00:00:00.000Z' } });
+  });
+});
+
+describe('membershipRows — the Users rows of one person (PR2, item 22)', () => {
+  const removal = (over: object = {}) => ({
+    id: 'rm', subsidiaryId: B, kind: 'assigned', role: 'standard_user', categories: ['Fuel'], categoriesKnown: true,
+    source: 'removal', removedAt: new Date('2026-11-01T00:00:00Z'), removedBy: 'mk', restoredAt: null, ...over,
+  });
+  const whole = { scope: null, view: null };
+
+  it('an active row per company, and a withdrawal not held again with its restore plan', () => {
+    const row = baseRow({ subsidiaryAccess: [{ subsidiaryId: A, categories: ['Electricity'], kind: 'assigned', role: 'standard_user' }] });
+    const rows = membershipRows(row, [removal()], whole);
+    expect(rows.map((r) => [r.subsidiaryId, r.state, r.kind])).toEqual([[A, 'active', 'assigned'], [B, 'access_removed', 'assigned']]);
+    expect(rows[1].removal?.plan).toEqual({ ready: true, grant: { subsidiaryId: B, kind: 'assigned', role: 'standard_user', categories: ['Fuel'] } });
+  });
+
+  it('a legacy withdrawal that named no role shows a null role, never one made up, and a plan that asks for it', () => {
+    const rows = membershipRows(baseRow({ subsidiaryAccess: [] }), [removal({ role: null, categoriesKnown: false, categories: [], source: 'audit_backfill' })], whole);
+    const removed = rows.find((r) => r.state === 'access_removed')!;
+    expect(removed.role).toBeNull();
+    expect(removed.removal?.plan).toEqual({ ready: false, missing: ['role', 'categories'] });
+  });
+
+  it('a pending membership shows its invitation; a cancelled one reads as expired', () => {
+    const open = membershipRows(baseRow({ invitation: { status: 'sent' } }), [], whole, new Date('2026-10-02T00:00:00Z'));
+    expect(open[0]).toMatchObject({ state: 'invitation_pending', invitation: { state: 'open', expiresAt: '2026-10-08T00:00:00.000Z' } });
+    const cancelled = membershipRows(baseRow({ invitation: { status: 'revoked' } }), [], whole, new Date('2026-10-02T00:00:00Z'));
+    expect(cancelled[0]).toMatchObject({ state: 'invitation_expired', invitation: { state: 'expired' } });
+    expect(membershipRows(baseRow(), [], whole)[0]).toMatchObject({ state: 'active', invitation: null });
+  });
+
+  it("a super_admin's view: its companies' standard-user rows only — no reporter grant, super_admin row or role-less withdrawal", () => {
+    const row = baseRow({
+      subsidiaryAccess: [
+        { subsidiaryId: A, categories: [], kind: 'assigned', role: 'super_admin' },
+        { subsidiaryId: B, categories: ['Fuel'], kind: 'central_reporter', role: 'standard_user' },
+      ],
+    });
+    const rows = membershipRows(row, [removal({ subsidiaryId: A, id: 'r1' }), removal({ subsidiaryId: A, kind: 'central_reporter', id: 'r2' }), removal({ subsidiaryId: C, role: null, id: 'r3' })], { scope: new Set([A, B, C]), view: null });
+    expect(rows.map((r) => [r.subsidiaryId, r.kind, r.state])).toEqual([]);
+    const su = membershipRows(baseRow({ subsidiaryAccess: [{ subsidiaryId: A, categories: [], kind: 'assigned', role: 'standard_user' }] }), [removal({ subsidiaryId: B })], { scope: new Set([A]), view: null });
+    expect(su.map((r) => r.subsidiaryId)).toEqual([A]);
+  });
+
+  it('an organisation-wide member is one row at the organisation, shown to a masterkey only', () => {
+    const mk = baseRow({ role: 'auditor', subsidiaryAccess: [] });
+    expect(membershipRows(mk, [], whole)).toEqual([expect.objectContaining({ subsidiaryId: null, role: 'auditor', kind: null, state: 'active' })]);
+    expect(membershipRows(mk, [], { scope: new Set([A]), view: null })).toEqual([]);
   });
 });

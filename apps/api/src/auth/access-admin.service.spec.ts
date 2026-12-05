@@ -161,6 +161,8 @@ interface State {
   invitations: { id?: string; profileId: string; organisationId?: string; status: string; language: string; invitedBy: string | null; audience?: string }[];
   /** PR2: memberships of this organisation created for identities whose home is elsewhere. */
   joined?: { profileId: string; organisationId: string; role: string }[];
+  /** PR2: kept withdrawals (`membership_access_removals`). */
+  removals?: { id: string; profileId: string; organisationId: string; subsidiaryId: string; kind: string | null; role: string | null; categories: string[]; categoriesKnown: boolean; restoredAt: Date | null; restoredBy?: string }[];
   audits: AuditRow[];
   /** phase3 (task 4.3): the "you were added" emails owed. */
   notices: { profileId: string; subsidiaryIds: string[]; role: string }[];
@@ -268,6 +270,11 @@ function world(seed: Seed[]) {
         draft.invitations.push({ id, profileId: profileId!, organisationId: organisationId!, status: 'pending', language: language!, invitedBy: issuedBy, audience: audience! });
         return [{ id, expiresAt: new Date('2026-12-08T00:00:00.000Z') }];
       }
+      if (sql.includes('FROM membership_access_removals')) {
+        const [id, profileId, organisationId] = values as string[];
+        const r = (draft.removals ?? []).find((x) => x.id === id && x.profileId === profileId && x.organisationId === organisationId);
+        return r ? [{ subsidiaryId: r.subsidiaryId, kind: r.kind, role: r.role, categories: [...r.categories], categoriesKnown: r.categoriesKnown, restoredAt: r.restoredAt }] : [];
+      }
       if (sql.includes('SELECT email, language FROM profiles')) {
         const p = draft.profiles.find((q) => q.id === values[0]);
         return p ? [{ email: p.email, language: 'en' }] : [];
@@ -341,7 +348,22 @@ function world(seed: Seed[]) {
         SUBSIDIARIES.filter((s) => where.id.in.includes(s.id) && s.organisationId === where.organisationId)
           .map(({ nodeType, control }) => ({ nodeType, control }))),
     },
+    membershipAccessRemoval: {
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: { restoredAt: Date; restoredBy: string } }) => {
+        Object.assign((draft.removals ?? []).find((r) => r.id === where.id)!, data);
+        return {};
+      }),
+    },
     userSubsidiaryAccess: {
+      findUnique: vi.fn(async ({ where }: { where: { userId_subsidiaryId_kind: { userId: string; subsidiaryId: string; kind: string } } }) => {
+        const k = where.userId_subsidiaryId_kind;
+        const g = draft.grants.find((r) => r.userId === k.userId && r.subsidiaryId === k.subsidiaryId && (r.kind ?? 'assigned') === k.kind);
+        return g ? { role: g.role ?? 'standard_user' } : null;
+      }),
+      create: vi.fn(async ({ data }: { data: GrantRow }) => {
+        draft.grants.push({ ...data, categories: [...data.categories] });
+        return {};
+      }),
       findMany: vi.fn(async ({ where }: {
         where: { userId: string; organisationId: string; kind?: string; subsidiaryId?: { in: string[] } };
       }) => draft.grants
@@ -2273,5 +2295,66 @@ describe('central reporting — the review passes of 2026-11-26 (qa-auditor A5, 
     await expect(replaced.service.replaceSubsidiaryAccess(replaced.as(SAB), T, [grantRow(A), grantRow(B)]))
       .rejects.toMatchObject({ response: { code: 'access_role_mismatch' } });
     expect(replaced.state()).toEqual(unchanged);
+  });
+});
+
+describe('PR2 (item 22) — restoring a kept withdrawal', () => {
+  const removal = (over: Partial<NonNullable<State['removals']>[number]> = {}) => ({
+    id: 'rm-1', profileId: T, organisationId: ORG, subsidiaryId: A, kind: 'assigned', role: 'standard_user',
+    categories: [] as string[], categoriesKnown: true, restoredAt: null, ...over,
+  });
+  const keep = (w: ReturnType<typeof world>, ...rows: ReturnType<typeof removal>[]) => w.meanwhile((s) => { s.removals = rows; });
+
+  it('a masterkey restores a known standard user\'s row with its recorded empty category list; a replay creates no second grant', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    keep(w, removal());
+    await w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' });
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:' });
+    expect(w.state().removals![0]).toMatchObject({ restoredAt: expect.any(Date), restoredBy: MK });
+    expect(w.audits().map((r) => [r.action, r.entity, r.diff])).toEqual([
+      ['restore', 'subsidiary_access', { removalId: 'rm-1', subsidiaryId: A, kind: 'assigned', role: 'standard_user', categories: [] }],
+    ]);
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' })).rejects.toMatchObject({ status: 409, response: { code: 'membership_exists' } });
+    expect(w.state()).toEqual(before);
+  });
+
+  it('a legacy withdrawal without its role or categories asks for them (access_restore_incomplete), then restores what was given — an explicit empty list included', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    keep(w, removal({ role: null, categoriesKnown: false }));
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' })).rejects.toMatchObject({ status: 409, response: { code: 'access_restore_incomplete' } });
+    await expect(w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1', role: 'standard_user' })).rejects.toMatchObject({ response: { code: 'access_restore_incomplete' } });
+    expect(w.state()).toEqual(before);
+    await w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1', role: 'standard_user', categories: [] });
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:' });
+  });
+
+  it('the administrator may name another permitted role: a masterkey restores the row as a super_admin\'s', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    keep(w, removal({ categories: ['Electricity'] }));
+    await w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1', role: 'super_admin' });
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'super_admin:' });
+    expect(w.roleOf(T)).toBe('super_admin');
+  });
+
+  it('a super_admin restores its own company\'s standard user; outside its companies, a reporter grant or a super_admin role it is refused, nothing written', async () => {
+    const w = world([{ id: SA, role: 'super_admin', grants: { [A]: [] } }, { id: T, role: 'standard_user' }]);
+    keep(w, removal({ id: 'rm-a', categories: ['Fuel'] }), removal({ id: 'rm-b', subsidiaryId: B }), removal({ id: 'rm-r', subsidiaryId: A, kind: 'central_reporter', categories: ['Fuel'] }));
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(SA), T, { removalId: 'rm-b' })).rejects.toMatchObject({ response: { code: 'user_not_found' } });
+    await expect(w.service.restoreAccess(w.as(SA), T, { removalId: 'rm-r' })).rejects.toMatchObject({ response: { code: 'user_not_found' } });
+    await expect(w.service.restoreAccess(w.as(SA), T, { removalId: 'rm-a', role: 'super_admin' })).rejects.toBeInstanceOf(ForbiddenException);
+    expect(w.state()).toEqual(before);
+    await w.service.restoreAccess(w.as(SA), T, { removalId: 'rm-a' });
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Fuel' });
+  });
+
+  it('a masterkey restores a reporter grant row inside the company\'s declared categories; an organisation-wide target is access_role_mismatch', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }, { id: 'aud', role: 'auditor' }]);
+    keep(w, removal({ kind: 'central_reporter', categories: ['Mobile Combustion'] }), removal({ id: 'rm-aud', profileId: 'aud' }));
+    await w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' });
+    expect(w.rowsOf(T)).toEqual({ [`${A}/central_reporter`]: 'standard_user:Mobile Combustion' });
+    await expect(w.service.restoreAccess(w.as(MK), 'aud', { removalId: 'rm-aud' })).rejects.toMatchObject({ response: { code: 'access_role_mismatch' } });
   });
 });

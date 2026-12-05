@@ -366,6 +366,11 @@ model Subsidiary {
   updatedAt              DateTime                        @updatedAt @map("updated_at")
 
   // The target of `user_subsidiary_access`'s composite foreign key (LP1-03).
+  /// PR2 (tree.restructure): retired from future selection and entry; its
+  /// records, reports and history keep it. `retiredBy` is the masterkey.
+  retiredAt DateTime? @map("retired_at") @db.Timestamptz(6)
+  retiredBy String?   @map("retired_by") @db.Uuid
+
   @@unique([id, organisationId])
   @@index([organisationId])
   @@index([parentId])
@@ -1801,7 +1806,7 @@ model MembershipAccessRemoval {
   /// The acting profile when the writer named one (`tonyai.actor_id`); null
   /// when it is not known.
   removedBy       String?                @map("removed_by") @db.Uuid
-  /// PR2's restore sets these; nothing writes them yet.
+  /// PR2's restore sets these (the access writer, in the restore's transaction).
   restoredAt      DateTime?              @map("restored_at") @db.Timestamptz(6)
   restoredBy      String?                @map("restored_by") @db.Uuid
 

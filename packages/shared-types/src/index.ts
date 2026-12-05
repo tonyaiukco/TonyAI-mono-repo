@@ -3436,7 +3436,8 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   /** LP3-04 (E3): the version declares no subsidiary or still has a gap that
    *  blocks a final report (`boundaryGaps`). No params. */
   boundary_incomplete: 409,
-  /** Re-sending an invitation that was accepted. */
+  /** Re-sending or cancelling an invitation that is not open (accepted, or
+   *  cancelled with nothing open). */
   invitation_closed: 409,
   /** The account is disabled; enable it first (an invitation re-sent, a central reporter grant given). */
   user_disabled: 409,
@@ -3448,6 +3449,10 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   /** phase3-round2-foundation (item 19; PR2): the link is used, cancelled,
    *  superseded by a resend, or expired — one answer for all four. No params. */
   invitation_no_longer_valid: 410,
+  /** phase3-round2-access-tree-and-upload (item 22): a restore of a kept
+   *  withdrawal that does not record its kind, role or categories, and the
+   *  request did not supply them. Nothing changed. No params. */
+  access_restore_incomplete: 409,
   /** phase3-round2-foundation (item 21; PR3): a record or package whose figure
    *  rests on a non-authoritative (placeholder, demo or fixture) factor release
    *  is not approved. No params. */

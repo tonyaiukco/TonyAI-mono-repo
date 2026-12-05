@@ -13,6 +13,7 @@ import {
   IsBoolean,
   IsOptional,
   IsString,
+  IsUUID,
   Matches,
   MaxLength,
   MinLength,
@@ -44,6 +45,7 @@ import {
   type UserRole,
   USER_ROLES,
   type AcceptInvitationRequest,
+  type RestoreAccessRequest,
   type InvitationOpenRequest,
 } from '@tonyai/shared-types';
 import { CursorPageQueryDto } from '../../common/cursor-page-query.dto';
@@ -293,4 +295,25 @@ export class AcceptInvitationDto implements AcceptInvitationRequest {
   @IsString()
   @MaxLength(128)
   token?: string;
+}
+
+/** POST /api/v1/users/:id/access/restore (PR2, item 22). */
+export class RestoreAccessDto implements RestoreAccessRequest {
+  @IsUUID()
+  removalId!: string;
+
+  @IsOptional()
+  @IsIn(['assigned', 'central_reporter'])
+  kind?: 'assigned' | 'central_reporter';
+
+  @IsOptional()
+  @IsIn(COMPANY_ROLES)
+  role?: CompanyRole;
+
+  /** An explicit empty list is kept as given: a standard user with no category ticked. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(CATEGORIES.length)
+  @IsIn(CATEGORIES, { each: true })
+  categories?: Category[];
 }

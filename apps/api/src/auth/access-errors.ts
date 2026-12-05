@@ -100,7 +100,7 @@ export class RegistrationCodeInvalidError extends ForbiddenException {
 
 export class InvitationClosedError extends ConflictException {
   constructor() {
-    super(errorBody('invitation_closed', 'This invitation was already accepted.'));
+    super(errorBody('invitation_closed', 'This invitation is no longer open.'));
   }
 }
 
@@ -171,5 +171,13 @@ export class MembershipRoleConflictError extends ConflictException {
 export class MembershipExistsError extends ConflictException {
   constructor(role: string) {
     super(errorBody('membership_exists', `This person already holds the role ${role} in this company.`, { role }));
+  }
+}
+
+/** 409 `access_restore_incomplete` (PR2, item 22): a kept withdrawal that does
+ *  not record its kind, role or categories, not supplied by the request. */
+export class AccessRestoreIncompleteError extends ConflictException {
+  constructor() {
+    super(errorBody('access_restore_incomplete', 'This removal does not record everything a restore needs. Choose the missing role, kind or categories, then restore.'));
   }
 }

@@ -183,7 +183,8 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   // in-transaction authority reads lock it FOR SHARE).
   organisation_memberships: ['SELECT'],
   // Withdrawn grants, written by the `user_subsidiary_access_removed` trigger
-  // (a definer) and the migration's back-fill: read only.
+  // (a definer) and the migration's back-fill; PR2's restore marks one
+  // restored (RUNTIME_COLUMN_UPDATES).
   membership_access_removals: ['SELECT'],
   // Invitation generations: PR2's API is their one writer (listed columns
   // only — RUNTIME_COLUMN_INSERTS / RUNTIME_COLUMN_UPDATES); never deleted.
@@ -304,7 +305,8 @@ export const RUNTIME_COLUMN_INSERTS = Object.freeze({
   // Prisma fills `id` and the two timestamps, and `consolidation_approach`,
   // its schema default (inc26-group-tree): a new organisation holds
   // operational control.
-  organisations: ['id', 'legal_name', 'country', 'geography_code', 'reporting_currency', 'consolidation_approach', 'created_at', 'updated_at'],
+  // PR2: an independent organisation created by a masterkey names its trading name.
+  organisations: ['id', 'legal_name', 'trading_name', 'country', 'geography_code', 'reporting_currency', 'consolidation_approach', 'created_at', 'updated_at'],
   // Never `accepted_at`: the database's clock stamps a consent.
   consents: ['id', 'profile_id', 'kind', 'text_version', 'language'],
   // A boundary version is born open and undecided (LP3-04's write path):
@@ -407,6 +409,8 @@ export const RUNTIME_COLUMN_UPDATES = Object.freeze({
   // phase3-round2-foundation: one organisation's access ended (offboarding).
   // PR2: its role (AccessAdminService, the one writer) and its acceptance.
   organisation_memberships: ['role', 'accepted_at', 'acceptance', 'removed_at', 'removed_by'],
+  // PR2 (item 22): a kept withdrawal restored; never what it records.
+  membership_access_removals: ['restored_at', 'restored_by'],
   // PR2: a generation used, cancelled or superseded, its link's verifier
   // replaced by a delivery attempt, and that delivery's state; never its
   // membership, recipient, issuer, issue time, expiry or audience.
@@ -438,6 +442,9 @@ export const RUNTIME_COLUMN_UPDATES = Object.freeze({
     'control',
     'share_percent',
     'nace_code',
+    // PR2: retired from future selection and entry (tree.restructure).
+    'retired_at',
+    'retired_by',
   ],
   // The consolidation approach (inc26-group-tree, D8) and the row's version;
   // never the organisation's name, country, geography or offboarding.
@@ -1392,12 +1399,13 @@ export const INTEGRITY_CHECKS = Object.freeze([
   // phase3-follow-ups-group-a (D3): `import_batches` carries a pinned trigger
   // (TA031), so its CHECKs are pinned too — the bulk shape, the hash, the
   // sources and their shape, and the draft/sent/discarded states (a draft and a
-  // sent bulk upload keep their file).
+  // sent bulk upload keep their file). PR2 adds the `intake` state (an upload
+  // whose values are still being answered; it keeps its file).
   ['import_batches', 'import_batches_bulk_check', '2db0fa8af795150922f266ae6336baf1'],
   ['import_batches', 'import_batches_sha256_hex', 'c294edbecbbf522ce8f57ec2f6dfa160'],
   ['import_batches', 'import_batches_source_check', 'e938ccd0089df32061051bb6a07f7d99'],
   ['import_batches', 'import_batches_source_shape_check', 'f18a12e86018ab3f7c69983a87a52966'],
-  ['import_batches', 'import_batches_state_check', '0c4ad45cd4b2ee63b812d0013bb7dff6'],
+  ['import_batches', 'import_batches_state_check', '61e2e0da702900858627862eb7872877'],
 ]);
 
 /**

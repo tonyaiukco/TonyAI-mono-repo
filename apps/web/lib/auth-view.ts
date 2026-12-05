@@ -66,9 +66,11 @@ export function setPasswordFailureKey(code: string | undefined): "setPassword.we
  * Reachable without a session (LP4-01): sign-in, "forgot password",
  * registration, and the landing pages of the emailed links — `/auth/confirm` runs `verifyOtp` with
  * the link's token, and `/auth/set-password` works only with the session that
- * made (it says so when there is none). Exact paths and their sub-paths.
+ * made (it says so when there is none); PR2: `/invitation`, an invitation's
+ * seven-day application link, opened signed in or out. Exact paths and their
+ * sub-paths.
  */
-export const PUBLIC_PATHS = ["/login", "/forgot-password", "/register", "/auth/confirm", "/auth/set-password"] as const;
+export const PUBLIC_PATHS = ["/login", "/forgot-password", "/register", "/auth/confirm", "/auth/set-password", "/invitation"] as const;
 /** A signed-in visitor has nothing to do here and goes to the dashboard. The
  *  email-link pages are not among them: an invitee is signed in by the link. */
 export const SIGNED_OUT_ONLY_PATHS = ["/login", "/forgot-password", "/register"] as const;

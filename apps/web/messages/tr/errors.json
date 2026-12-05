@@ -85,7 +85,7 @@
     "membership_role_conflict": "Bu kişi burada zaten {role} rolüne sahip. Hiçbir şey değiştirilmedi.",
     "membership_exists": "Bu kişi bu şirkette zaten {role} rolüne sahip. Hiçbir şey değiştirilmedi ve e-posta gönderilmedi.",
     "invite_refusals_exhausted": "Hesabı zaten olan adreslere çok fazla davet gönderildi. Bir saat sonra yeniden deneyin.",
-    "invitation_closed": "Bu davet zaten kabul edildi.",
+    "invitation_closed": "Bu davet artık açık değil.",
     "user_disabled": "Bu hesap devre dışı; önce etkinleştirin.",
     "account_in_another_organisation": "Bu kişi başka bir kuruluşa da bağlı; hesabı buradan devre dışı bırakılamaz veya etkinleştirilemez.",
     "invitation_no_longer_valid": "Bu davet artık geçerli değil. Sizi davet eden kişiden yeni davet isteyin.",
@@ -186,7 +186,8 @@
     "bulk_columns_invalid": "Her alanın sütununu dosyanın sütunlarından seçin; her alana bir sütun.",
     "bulk_values_unanswered": "Yükleme gönderilmeden önce {count} değer için yanıt gerekiyor.",
     "bulk_mapping_not_found": "Kayıtlı eşleştirme bulunamadı",
-    "bulk_mapping_target_invalid": "Bu kayıtlı eşleştirme bu yanıtı alamaz."
+    "bulk_mapping_target_invalid": "Bu kayıtlı eşleştirme bu yanıtı alamaz.",
+    "access_restore_incomplete": "Bu kaldırma kaydı geri yükleme için gereken her şeyi içermiyor. Eksik rolü, türü veya kategorileri seçip yeniden deneyin."
   },
   "variants": {
     "variance_reason_required": {
