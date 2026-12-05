@@ -347,11 +347,13 @@ export class OnboardingOperator {
         // The account's own invitation belongs to its home organisation: ending
         // that membership withdraws a link not yet used, as a disable does.
         const home = await tx.profile.findUnique({ where: { id }, select: { organisationId: true } });
+        let revokedHere = 0;
         if (home?.organisationId === organisationId) {
           const r = await tx.invitation.updateMany({
             where: { profileId: id, status: { in: [InvitationStatus.pending, InvitationStatus.sent] } },
             data: { status: InvitationStatus.revoked, revokedAt: now },
           });
+          revokedHere = r.count;
           invitationsRevoked += r.count;
         }
         const withdrawn = await tx.$queryRaw<Array<{ subsidiaryId: string; kind: string; role: string; categories: string[] }>>`
@@ -360,7 +362,7 @@ export class OnboardingOperator {
           RETURNING subsidiary_id::text AS "subsidiaryId", kind, role::text AS role, categories`;
         withdrawn.sort((x, y) => x.subsidiaryId.localeCompare(y.subsidiaryId) || x.kind.localeCompare(y.kind));
         await this.audit.recordSystem(
-          { organisationId, action: 'update', entity: 'profile', entityId: id, diff: this.operatorDiff('offboard', { membershipEnded: true }) },
+          { organisationId, action: 'update', entity: 'profile', entityId: id, diff: this.operatorDiff('offboard', { membershipEnded: true, invitationRevoked: revokedHere > 0 }) },
           tx,
         );
         for (const g of withdrawn) {
@@ -486,7 +488,8 @@ export class OnboardingOperator {
     const rows = await this.db.profile.findMany({
       where: {
         authSyncPendingSince: { not: null },
-        ...(organisationId ? { OR: [{ organisationId }, { organisationMemberships: { some: { organisationId } } }] } : {}),
+        // An ended membership is no longer the organisation's: its later Auth work is another organisation's.
+        ...(organisationId ? { OR: [{ organisationId }, { organisationMemberships: { some: { organisationId, removedAt: null } } }] } : {}),
       },
       select: { id: true },
       orderBy: { id: 'asc' },

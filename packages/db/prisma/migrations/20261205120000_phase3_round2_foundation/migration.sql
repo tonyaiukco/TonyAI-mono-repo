@@ -36,6 +36,14 @@
 
 SET LOCAL lock_timeout = '5s';
 
+-- Every table a back-fill below copies, and whose later writes a trigger below
+-- carries, is closed to writes for the migration's transaction (reads go on):
+-- no write of the previous revision can fall between a back-fill and the
+-- trigger that would have carried it.
+LOCK TABLE "profiles", "invitations", "user_subsidiary_access", "inventory_boundaries", "inventory_boundary_subsidiaries",
+  "inventory_boundary_sites", "inventory_attribution_policies", "inventory_applicability_cells", "inventory_sources"
+  IN SHARE ROW EXCLUSIVE MODE;
+
 -- ---------------------------------------------------------------------------
 -- 1. Organisation memberships
 -- ---------------------------------------------------------------------------
@@ -533,6 +541,34 @@ ALTER POLICY targets_select_scoped ON "public".targets
            FROM public.tenant_principal() p
           WHERE ((p.id = ( SELECT auth.uid() AS uid)) AND (p.role = ANY (ARRAY['masterkey'::"UserRole", 'auditor'::"UserRole"])) AND (p.organisation_id = s.organisation_id))))))));
 
+-- A person's own access rows: those of the one active membership only — two
+-- active memberships, or an ended one, show none through a direct client.
+ALTER POLICY "user_subsidiary_access_select_own" ON "public"."user_subsidiary_access"
+  USING (("user_id" = (SELECT "auth"."uid"())) AND ("organisation_id" = (SELECT p."organisation_id" FROM "public"."tenant_principal"() p)));
+
+-- The closed-category mask answers only a caller whose one active membership
+-- is the company's organisation (a row kept from an ended membership answers
+-- nothing).
+CREATE OR REPLACE FUNCTION "public"."category_entered_by_central_reporter"(subsidiary uuid, category text)
+  RETURNS boolean
+  LANGUAGE sql STABLE STRICT SECURITY DEFINER
+  SET search_path = pg_catalog, pg_temp
+AS $fn$
+  SELECT EXISTS (
+           SELECT 1 FROM "public"."user_subsidiary_access" own
+            WHERE own."user_id" = (SELECT "auth"."uid"())
+              AND own."subsidiary_id" = subsidiary
+              AND own."kind" = 'assigned'
+              AND own."organisation_id" = (SELECT p."organisation_id" FROM "public"."tenant_principal"() p)
+         )
+     AND EXISTS (
+           SELECT 1 FROM "public"."user_subsidiary_access" g
+            WHERE g."subsidiary_id" = subsidiary
+              AND g."kind" = 'central_reporter'
+              AND category = ANY (g."categories")
+         )
+$fn$;
+
 -- ---------------------------------------------------------------------------
 -- 5. Withdrawn access, kept apart from the effective grants
 -- ---------------------------------------------------------------------------
@@ -662,7 +698,7 @@ CREATE UNIQUE INDEX "invitation_issuances_supersedes_id_profile_id_organisation_
 ALTER TABLE "invitation_issuances" ADD CONSTRAINT "invitation_issuances_profile_id_organisation_id_fkey" FOREIGN KEY ("profile_id", "organisation_id") REFERENCES "organisation_memberships"("profile_id", "organisation_id") ON DELETE CASCADE ON UPDATE NO ACTION;
 ALTER TABLE "invitation_issuances" ADD CONSTRAINT "invitation_issuances_supersedes_id_profile_id_organisation_fkey" FOREIGN KEY ("supersedes_id", "profile_id", "organisation_id") REFERENCES "invitation_issuances"("id", "profile_id", "organisation_id") ON DELETE NO ACTION ON UPDATE NO ACTION;
 ALTER TABLE "invitation_issuances"
-  ADD CONSTRAINT "invitation_issuances_origin_check" CHECK ("origin" IN ('migration', 'invitation', 'resend')),
+  ADD CONSTRAINT "invitation_issuances_origin_check" CHECK ("origin" IN ('migration', 'invitation', 'resend', 'acceptance')),
   ADD CONSTRAINT "invitation_issuances_expiry_check" CHECK (
     ("expiry_basis" = 'auth_link' AND "expires_at" IS NULL)
     OR ("expiry_basis" = 'issuance' AND "expires_at" IS NOT NULL AND "expires_at" > "issued_at")),
@@ -735,23 +771,26 @@ BEGIN
          SET "used_at" = COALESCE(NEW."accepted_at", pg_catalog.transaction_timestamp()), "open_key" = NULL
        WHERE "id" = open_id;
     ELSE
-      -- Accepted after a revocation (a disable, then an enable): the legacy row
-      -- clears its revocation, and so does the last generation, now used.
-      UPDATE "public"."invitation_issuances"
-         SET "cancelled_at" = NULL, "used_at" = COALESCE(NEW."accepted_at", pg_catalog.transaction_timestamp())
-       WHERE "id" = (SELECT x."id" FROM "public"."invitation_issuances" x
-                      WHERE x."profile_id" = NEW."profile_id" AND x."organisation_id" = org AND x."cancelled_at" IS NOT NULL
-                      ORDER BY x."issued_at" DESC, x."created_at" DESC LIMIT 1);
+      -- Accepted with no open generation (after a revocation, a disable then
+      -- an enable — the account accepted, by a reset link, say): the
+      -- acceptance is recorded as a generation of its own, used at once; a
+      -- cancelled generation keeps its cancellation.
+      INSERT INTO "public"."invitation_issuances"
+        ("profile_id", "organisation_id", "recipient_email", "issued_by", "issued_at", "expiry_basis", "used_at", "origin", "open_key")
+      VALUES (NEW."profile_id", org, address, NEW."invited_by", COALESCE(NEW."accepted_at", pg_catalog.transaction_timestamp()), 'auth_link',
+              COALESCE(NEW."accepted_at", pg_catalog.transaction_timestamp()), 'acceptance', NULL);
     END IF;
   ELSIF NEW."status" = 'revoked' THEN
     UPDATE "public"."invitation_issuances"
        SET "cancelled_at" = COALESCE(NEW."revoked_at", pg_catalog.transaction_timestamp()), "open_key" = NULL
      WHERE "id" = open_id;
   ELSIF NEW."status" = 'sent' AND OLD."status" = 'pending' THEN
-    -- Delivered: the link this generation's lifetime runs from was made now
-    -- (a delivery retried later makes a fresh one), not at its first attempt.
+    -- Delivered: the link this generation's lifetime runs from was made by the
+    -- attempt that delivered it (a delivery retried later makes a fresh one).
+    -- The attempt is stamped before its link is generated, so its time never
+    -- runs later than the link's: an estimate errs early, never open past it.
     UPDATE "public"."invitation_issuances"
-       SET "issued_at" = COALESCE(NEW."sent_at", pg_catalog.transaction_timestamp())
+       SET "issued_at" = COALESCE(NEW."last_attempt_at", NEW."sent_at", pg_catalog.transaction_timestamp())
      WHERE "id" = open_id;
   ELSIF NEW."status" = 'pending' THEN
     UPDATE "public"."invitation_issuances"

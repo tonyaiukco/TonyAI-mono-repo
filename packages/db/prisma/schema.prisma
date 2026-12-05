@@ -1829,7 +1829,8 @@ model InvitationIssuance {
   supersedesId   String?                @map("supersedes_id") @db.Uuid
   supersedes     InvitationIssuance?    @relation("InvitationSuccession", fields: [supersedesId, profileId, organisationId], references: [id, profileId, organisationId], onDelete: NoAction, onUpdate: NoAction)
   successor      InvitationIssuance?    @relation("InvitationSuccession")
-  /// `migration` | `invitation` | `resend` (CHECK).
+  /// `migration` | `invitation` | `resend` | `acceptance` (an acceptance with
+  /// no open generation, recorded as a used one; CHECK).
   origin         String
   /// `<profile>:<organisation>` while open, else null (CHECK).
   openKey        String?                @unique @map("open_key")

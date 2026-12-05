@@ -850,9 +850,11 @@ export async function checkTenantInvariants(query) {
     `SELECT count(*)::int AS n
        FROM user_subsidiary_access usa
        LEFT JOIN profiles p ON p.id = usa.user_id
+       -- phase3-round2-foundation: a row belongs to a membership of its own
+       -- organisation (the composite key), not to the profile's home.
+       LEFT JOIN organisation_memberships m ON m.profile_id = usa.user_id AND m.organisation_id = usa.organisation_id
        LEFT JOIN subsidiaries s ON s.id = usa.subsidiary_id
-      WHERE p.id IS NULL OR s.id IS NULL
-         OR p.organisation_id IS DISTINCT FROM usa.organisation_id
+      WHERE p.id IS NULL OR m.profile_id IS NULL OR s.id IS NULL
          OR s.organisation_id IS DISTINCT FROM usa.organisation_id`,
   );
   // The slot rule (`activity_records_slot_kind`) steps aside for a restore's

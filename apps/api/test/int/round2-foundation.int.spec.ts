@@ -31,6 +31,7 @@ import { failingAuditClient, lifecycleServices } from './services';
 import { loadTrReleases } from './tr-releases';
 import { currentReader } from '../../src/bulk-uploads/current-reader';
 import { backfillStatements } from '../../../../packages/db/scripts/round2-upgrade.checks.mjs';
+import { checkTenantInvariants } from '../../../../packages/db/scripts/runtime-role.mjs';
 
 let runtime: PrismaService;
 let owner: PrismaService;
@@ -72,12 +73,16 @@ async function join(user: RequestUser, tenant: Tenant, role: UserRole, companies
 
 /** Ids the caller reads directly, as `authenticated` through the policies (PostgREST's role). */
 async function directlyVisible(userId: string, table: 'subsidiaries' | 'organisations' | 'activity_records') {
+  return asClient(userId, async (tx) => (await tx.$queryRawUnsafe<{ id: string }[]>(`SELECT id::text FROM "${table}" ORDER BY id`)).map((r) => r.id));
+}
+
+/** `fn` run as `authenticated` for `userId` (PostgREST's role), always rolled back. */
+async function asClient<T>(userId: string, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   return withRollback(owner, async (tx) => {
     await tx.$executeRawUnsafe('SET LOCAL ROLE authenticated');
     await tx.$executeRaw`SELECT set_config('request.jwt.claim.sub', ${userId}, true),
                                 set_config('request.jwt.claims', ${JSON.stringify({ sub: userId, role: 'authenticated' })}, true)`;
-    const rows = await tx.$queryRawUnsafe<{ id: string }[]>(`SELECT id::text FROM "${table}" ORDER BY id`);
-    return rows.map((r) => r.id);
+    return fn(tx);
   });
 }
 
@@ -246,6 +251,8 @@ describe('one identity in two organisations (tasks 2.2–2.4)', () => {
     expect(await owner.userSubsidiaryAccess.count({ where: { userId: person.id, organisationId: B.organisationId } })).toBe(0);
     expect(await owner.membershipAccessRemoval.findMany({ where: { profileId: person.id, organisationId: B.organisationId }, select: { kind: true, role: true, categories: true, categoriesKnown: true, source: true } }))
       .toEqual([{ kind: 'assigned', role: 'standard_user', categories: ['Electricity'], categoriesKnown: true, source: 'removal' }]);
+    const ended = await owner.auditLog.findFirstOrThrow({ where: { organisationId: B.organisationId, entity: 'profile', entityId: person.id } });
+    expect(ended.diff).toMatchObject({ membershipEnded: true, invitationRevoked: false });
     // B's own members (no other organisation) are disabled as before; A works without selecting.
     expect((await owner.profile.findUniqueOrThrow({ where: { id: B.users.masterkey.id } })).disabledAt).not.toBeNull();
     expect((await http.call(person.id, 'GET', '/subsidiaries')).status).toBe(200);
@@ -273,6 +280,15 @@ describe('one identity in two organisations (tasks 2.2–2.4)', () => {
     const operator = () => new OnboardingOperator(connectOwner(1), 'ops@tonyai.test', {} as never, { apply: async () => false } as never);
     await Promise.all([operator().offboard(A.organisationId, true), operator().offboard(B.organisationId, true)]);
     expect((await owner.profile.findUniqueOrThrow({ where: { id: person.id } })).disabledAt).not.toBeNull();
+  });
+
+  it("an ended membership leaves the organisation's Auth reconciliation: its later work is the other organisation's", async () => {
+    const person = await twoOrganisations();
+    await owner.organisationMembership.update({ where: { profileId_organisationId: { profileId: person.id, organisationId: B.organisationId } }, data: { removedAt: new Date() } });
+    await owner.profile.update({ where: { id: person.id }, data: { authSyncPendingSince: new Date() } });
+    const operator = new OnboardingOperator(owner, 'ops@tonyai.test', {} as never, { apply: async () => false } as never);
+    expect((await operator.reconcile(B.organisationId, false)).authPending).not.toContain(person.id);
+    expect((await operator.reconcile(A.organisationId, false)).authPending).toContain(person.id);
   });
 
   it('a global disable refuses both organisations', async () => {
@@ -306,6 +322,43 @@ describe('one identity in two organisations (tasks 2.2–2.4)', () => {
     const admin = new AccessAdminService(runtime, new AuditService(runtime));
     const answer = await admin.setRole(B.users.masterkey, B.users.masterkey.id, UserRole.auditor).catch((e: unknown) => e);
     expect(errorCodeOf(answer)).toBe('last_masterkey');
+  });
+
+  it("a direct client's own access rows and the closed-category mask answer the one active membership only", async () => {
+    const person = A.users.standardUser;
+    // A central reporter's grant closes Electricity at A's company for its own standard users.
+    const reporter = await addMember(owner, A, UserRole.standard_user);
+    await owner.userSubsidiaryAccess.create({ data: {
+      userId: reporter.id, subsidiaryId: A.subsidiaryId, organisationId: A.organisationId, role: UserRole.standard_user, kind: 'central_reporter', categories: ['Electricity'],
+    } });
+    const own = (userId: string) => asClient(userId, async (tx) => (await tx.$queryRawUnsafe<{ organisation_id: string }[]>('SELECT organisation_id::text FROM user_subsidiary_access ORDER BY 1')).map((r) => r.organisation_id));
+    const masked = (userId: string) => asClient(userId, async (tx) => (await tx.$queryRaw<{ m: boolean }[]>`SELECT public.category_entered_by_central_reporter(${A.subsidiaryId}::uuid, 'Electricity') AS m`)[0].m);
+    expect(new Set(await own(person.id))).toEqual(new Set([A.organisationId]));
+    expect(await masked(person.id)).toBe(true);
+    // A second active membership with a row in B: a direct client sees no row of either, and no mask.
+    await join(person, B, UserRole.standard_user, [{ subsidiaryId: B.subsidiaryId, role: UserRole.standard_user, categories: ['Fuel'] }]);
+    expect(await own(person.id)).toEqual([]);
+    expect(await masked(person.id)).toBe(false);
+    // B ended (its row left behind): A's rows again, never B's.
+    await owner.organisationMembership.update({ where: { profileId_organisationId: { profileId: person.id, organisationId: B.organisationId } }, data: { removedAt: new Date() } });
+    expect(new Set(await own(person.id))).toEqual(new Set([A.organisationId]));
+    // A ended instead (the row in A kept): the mask answers nothing for A's company.
+    await owner.organisationMembership.update({ where: { profileId_organisationId: { profileId: person.id, organisationId: B.organisationId } }, data: { removedAt: null } });
+    await owner.organisationMembership.update({ where: { profileId_organisationId: { profileId: person.id, organisationId: A.organisationId } }, data: { removedAt: new Date() } });
+    expect(await masked(person.id)).toBe(false);
+    expect(new Set(await own(person.id))).toEqual(new Set([B.organisationId]));
+  });
+
+  it("the tenant invariant check passes a valid second organisation's grant and still finds one that crosses", async () => {
+    const query = (sql: string) => owner.$queryRawUnsafe<Record<string, number>[]>(sql);
+    await join(A.users.standardUser, B, UserRole.standard_user, [{ subsidiaryId: B.subsidiaryId, role: UserRole.standard_user, categories: ['Fuel'] }]);
+    expect(await checkTenantInvariants(query)).toEqual([]);
+    const crossing = await withRollback(owner, async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+      await tx.$executeRaw`INSERT INTO user_subsidiary_access (user_id, subsidiary_id, organisation_id, role, kind) VALUES (${A.users.auditor.id}::uuid, ${B.otherSubsidiaryId}::uuid, ${B.organisationId}::uuid, 'standard_user', 'assigned')`;
+      return checkTenantInvariants((sql: string) => tx.$queryRawUnsafe<Record<string, number>[]>(sql));
+    });
+    expect(crossing.join()).toMatch(/cross an organisation/);
   });
 
   it('direct clients read their one organisation, and nothing at all with two active memberships, a removed one or a disabled account (fail closed)', async () => {
@@ -377,23 +430,27 @@ describe('invitation issuances follow the legacy row (task 2.6)', () => {
   it("a delivery that succeeds later dates its generation from the link it sent, not from the first attempt", async () => {
     const user = await invited();
     const [before] = await owner.invitationIssuance.findMany({ where: { profileId: user.id } });
-    const sentAt = new Date(before.issuedAt.getTime() + 3 * 3_600_000); // delivered three hours later, after failed attempts
-    await owner.invitation.update({ where: { profileId: user.id }, data: { attempts: 3 } });
-    await owner.invitation.update({ where: { profileId: user.id }, data: { status: 'sent', sentAt } });
+    // Three hours later the attempt that delivers is stamped, makes its link, and the provider answers a minute after.
+    const attemptAt = new Date(before.issuedAt.getTime() + 3 * 3_600_000);
+    await owner.invitation.update({ where: { profileId: user.id }, data: { attempts: 3, lastAttemptAt: attemptAt } });
+    await owner.invitation.update({ where: { profileId: user.id }, data: { status: 'sent', sentAt: new Date(attemptAt.getTime() + 60_000) } });
     const [after] = await owner.invitationIssuance.findMany({ where: { profileId: user.id } });
     expect(after.id).toBe(before.id);
-    expect(after.issuedAt.toISOString()).toBe(sentAt.toISOString());
+    // Dated from the delivering attempt, before its link: never later than the link itself.
+    expect(after.issuedAt.toISOString()).toBe(attemptAt.toISOString());
   });
 
-  it('an acceptance after a revocation (a disable, then an enable) is the used generation, as the legacy row says', async () => {
+  it('an acceptance after a revocation (a disable, then an enable) is recorded beside the cancelled generation, which stays cancelled', async () => {
     const user = await invited();
     await owner.invitation.update({ where: { profileId: user.id }, data: { status: 'sent', sentAt: new Date() } });
     await owner.invitation.update({ where: { profileId: user.id }, data: { status: 'revoked', revokedAt: new Date() } });
     // The accept path (`UserLifecycleService.accept`): any status but accepted, the revocation cleared.
     await owner.invitation.update({ where: { profileId: user.id }, data: { status: 'accepted', acceptedAt: new Date(), revokedAt: null } });
     const all = await generations(user.id);
-    expect(all).toHaveLength(1);
-    expect(all[0]).toMatchObject({ openKey: null, cancelledAt: null, usedAt: expect.any(Date) });
+    expect(all).toHaveLength(2);
+    // The cancelled generation keeps its cancellation; the acceptance is a generation of its own, used.
+    expect(all[0]).toMatchObject({ openKey: null, cancelledAt: expect.any(Date), usedAt: null });
+    expect(all[1]).toMatchObject({ origin: 'acceptance', openKey: null, cancelledAt: null, usedAt: expect.any(Date) });
   });
 
   it('two resends at once leave exactly one open generation', async () => {
