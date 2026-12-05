@@ -119,13 +119,15 @@ function matches(row: Row & { organisationId: string }, where: Where): boolean {
     if (key === 'AND') return (cond as Where[]).every((w) => matches(row, w));
     if (key === 'OR') return (cond as Where[]).some((w) => matches(row, w));
     if (key === 'subsidiaryAccess') {
-      const c = cond as { none?: Where; some?: { subsidiaryId: string | { in: string[] } } };
+      const c = cond as { none?: Where; some?: { subsidiaryId: string | { in: string[] }; organisationId?: string } };
+      // phase3-round2-foundation: the rows of the reader's organisation only.
+      const inOrg = (g: AccessRow, organisationId: unknown) => organisationId === undefined || (g.organisationId ?? row.organisationId) === organisationId;
       if (c.none) {
-        expect(c.none).toEqual({});
-        return row.subsidiaryAccess.length === 0;
+        expect(Object.keys(c.none)).toEqual(['organisationId']);
+        return !row.subsidiaryAccess.some((g) => inOrg(g, c.none!.organisationId));
       }
       const wanted = c.some!.subsidiaryId;
-      return row.subsidiaryAccess.some((g) => (typeof wanted === 'string' ? wanted === g.subsidiaryId : wanted.in.includes(g.subsidiaryId)));
+      return row.subsidiaryAccess.some((g) => inOrg(g, c.some!.organisationId) && (typeof wanted === 'string' ? wanted === g.subsidiaryId : wanted.in.includes(g.subsidiaryId)));
     }
     const value = (row as unknown as Record<string, unknown>)[key];
     if (cond !== null && typeof cond === 'object' && !(cond instanceof Date)) {
@@ -138,7 +140,7 @@ function matches(row: Row & { organisationId: string }, where: Where): boolean {
   });
 }
 
-type AccessRow = Row['subsidiaryAccess'][number];
+type AccessRow = Row['subsidiaryAccess'][number] & { organisationId?: string };
 
 let seq = 0;
 /**
@@ -179,6 +181,7 @@ function member(
 type AccessSelect = {
   select: Record<string, boolean>;
   orderBy: Record<string, 'asc' | 'desc'>[];
+  where?: { organisationId?: string };
 };
 
 /**
@@ -187,8 +190,9 @@ type AccessSelect = {
  * service forgets to select (e.g. the row's `role`) is missing here too.
  */
 function shape(row: ReturnType<typeof member>, select: { subsidiaryAccess: AccessSelect }): Row {
-  const { select: fields, orderBy } = select.subsidiaryAccess;
-  const ordered = [...row.subsidiaryAccess].sort((x, y) => {
+  const { select: fields, orderBy, where } = select.subsidiaryAccess;
+  const kept = row.subsidiaryAccess.filter((g) => where?.organisationId === undefined || ((g as AccessRow).organisationId ?? row.organisationId) === where.organisationId);
+  const ordered = [...kept].sort((x, y) => {
     for (const key of orderBy) {
       const [field, direction] = Object.entries(key)[0]!;
       const a = String((x as unknown as Record<string, unknown>)[field]);
@@ -476,3 +480,16 @@ describe("UsersQueryService — a masterkey's selected company (phase3 design D3
     expect(page.items.map((u) => name(u.id))).toEqual(['su-ac', 'su-none', 'sa-other']);
   });
 });
+
+describe('UsersQueryService — one organisation of several (phase3-round2-foundation)', () => {
+  it("never shows a person's company rows of another organisation: not in the list, not by id", async () => {
+    const person = member('su-ac', 'standard_user', { [A]: ['Electricity'] });
+    (person.subsidiaryAccess as AccessRow[]).push({ subsidiaryId: 'b-company', categories: ['Fuel'], kind: 'assigned', role: 'super_admin', organisationId: 'org-2' });
+    const { service } = directory([person]);
+    const masterkey = makeMasterkey();
+    const listed = (await service.list(masterkey, {})).items.find((u) => u.id === person.id)!;
+    expect(JSON.stringify(listed)).not.toContain('b-company');
+    expect(JSON.stringify(await service.summary(masterkey, person.id))).not.toContain('b-company');
+  });
+});
+
