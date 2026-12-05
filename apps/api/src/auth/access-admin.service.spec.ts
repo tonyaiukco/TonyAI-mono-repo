@@ -157,6 +157,10 @@ interface State {
   audits: AuditRow[];
   /** phase3 (task 4.3): the "you were added" emails owed. */
   notices: { profileId: string; subsidiaryIds: string[]; role: string }[];
+  /** phase3-round2-foundation: active memberships of other organisations (none unless a case adds one). */
+  elsewhere?: { profileId: string; organisationId: string }[];
+  /** phase3-round2-foundation: people whose membership of their organisation ended. */
+  removed?: string[];
 }
 
 const SUBSIDIARIES = [
@@ -227,6 +231,14 @@ function world(seed: Seed[]) {
       const sql = strings.join('?');
       if (sql.includes('FROM "inventory_boundaries"')) return [{ id: header.id }];
       if (sql.includes('SELECT now()')) return [{ now: new Date('2026-11-25T10:00:00.000Z') }];
+      // phase3-round2-foundation: the person's active memberships elsewhere, locked.
+      if (sql.includes('FROM organisation_memberships m')) {
+        const [profileId, organisationId] = values as string[];
+        return [
+          ...draft.profiles.filter((q) => q.id === profileId && q.organisationId !== organisationId).map((q) => ({ organisationId: q.organisationId })),
+          ...(draft.elsewhere ?? []).filter((m) => m.profileId === profileId && m.organisationId !== organisationId),
+        ];
+      }
       if (sql.includes('DELETE FROM user_subsidiary_access')) {
         const [userId, organisationId] = values as string[];
         const gone = draft.grants.filter((g) => g.userId === userId && g.organisationId === organisationId);
@@ -237,18 +249,24 @@ function world(seed: Seed[]) {
     }),
     auditLog: { aggregate: vi.fn(async () => ({ _count: 0, _min: { createdAt: null } })) },
     profile: {
-      findUnique: vi.fn(async ({ where }: { where: { id?: string; email?: string } }) => {
+      findUnique: vi.fn(async ({ where, select }: { where: { id?: string; email?: string }; select?: any }) => {
         if (where.email !== undefined) {
           const p = draft.profiles.find((q) => q.email === where.email);
           return p ? { id: p.id, organisationId: p.organisationId } : null;
         }
         const p = draft.profiles.find((q) => q.id === where.id);
         if (!p) return null;
+        // phase3-round2-foundation: the person's one membership (its home), with its role,
+        // as the actor re-read asks for it in its organisation.
+        const inOrganisation = select?.organisationMemberships?.where?.organisationId;
         return {
           role: p.role,
           organisationId: p.organisationId,
           disabledAt: p.disabledAt,
           organisation: { offboardedAt: null },
+          organisationMemberships: inOrganisation === undefined || inOrganisation === p.organisationId
+            ? [{ role: p.role, removedAt: draft.removed?.includes(p.id) ? new Date('2026-12-01') : null, organisation: { offboardedAt: null } }]
+            : [],
           subsidiaryAccess: draft.grants
             .filter((g) => g.userId === p.id && g.organisationId === p.organisationId)
             .map((g) => ({ subsidiaryId: g.subsidiaryId, kind: g.kind ?? 'assigned', role: g.role ?? 'standard_user' })),
@@ -313,6 +331,21 @@ function world(seed: Seed[]) {
         if (data.categories !== undefined) g.categories = [...data.categories];
         if (data.role !== undefined) g.role = data.role;
         return {};
+      }),
+    },
+    // phase3-round2-foundation: memberships are the profiles' home memberships here.
+    // Two counts: the other active masterkeys of an organisation (the last-masterkey
+    // rule) and a person's active memberships elsewhere (an identity-wide disable).
+    organisationMembership: {
+      count: vi.fn(async ({ where }: { where: any }) => {
+        if (where.role === 'masterkey') {
+          return draft.profiles.filter((q) => {
+            if (q.organisationId !== where.organisationId || q.id === where.profileId.not || q.role !== 'masterkey' || q.disabledAt) return false;
+            const invitation = draft.invitations.find((i) => i.profileId === q.id);
+            return !invitation || invitation.status === 'accepted';
+          }).length;
+        }
+        throw new Error(`unexpected membership count: ${JSON.stringify(where)}`);
       }),
     },
     membershipNotice: {
@@ -977,6 +1010,26 @@ describe('Decision 9 — disable and enable', () => {
   });
 });
 
+describe('phase3-round2-foundation — one organisation of several', () => {
+  it("refuses to disable or enable a person who belongs to another organisation too: account_in_another_organisation, nothing written", async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }, { id: MK2, role: 'standard_user', disabled: true }]);
+    w.meanwhile((s) => { s.elsewhere = [{ profileId: T, organisationId: 'org-other' }, { profileId: MK2, organisationId: 'org-other' }]; });
+    const before = snapshot(w);
+    await expect(w.service.disableMember(w.as(MK), T)).rejects.toMatchObject({ response: { code: 'account_in_another_organisation' } });
+    await expect(w.service.enableMember(w.as(MK), MK2)).rejects.toMatchObject({ response: { code: 'account_in_another_organisation' } });
+    expect(w.state()).toEqual(before);
+  });
+
+  it("an actor whose membership of the organisation ended since the guard acts with nothing", async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    const actor = w.as(MK);
+    w.meanwhile((s) => { s.removed = [MK]; });
+    const before = snapshot(w);
+    await expect(w.service.disableMember(actor, T)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(w.state()).toEqual(before);
+  });
+});
+
 describe('Decision 9 — re-sending an invitation is inviting again', () => {
   function pending(w: ReturnType<typeof world>, profileId: string) {
     w.meanwhile((s) => { s.invitations.push({ profileId, status: 'revoked', language: 'en', invitedBy: null }); });
@@ -1482,7 +1535,11 @@ describe('inviteMember — refusals audited and bounded (pre-g5-security-hardeni
       profile: {
         findUnique: vi.fn(async (args: { where: { id?: string; email?: string } }) =>
           args.where.id === 'actor'
-            ? { role: UserRole.masterkey, organisationId: ORG, disabledAt: null, organisation: { offboardedAt: null } }
+            ? {
+                role: UserRole.masterkey, organisationId: ORG, disabledAt: null, organisation: { offboardedAt: null }, subsidiaryAccess: [],
+                // phase3-round2-foundation: the actor's membership of ORG.
+                organisationMemberships: [{ role: UserRole.masterkey, removedAt: null, organisation: { offboardedAt: null } }],
+              }
             : options.taken ? { id: 'someone' } : null),
         create: vi.fn(async () => {
           if (options.insertRace) {

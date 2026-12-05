@@ -39,6 +39,17 @@ The per-PR web unit suite exercises the same idle watcher with a controlled
 clock, cookie jar and session lock. It also checks the first protected render
 and the proxy redirect when Auth rejects a saved session.
 
+### Upgrade check for the Round 2 foundation
+
+`phase3-round2-foundation` proves its migration against legacy data, not only on an empty database. On an **isolated** stack (a Supabase project of its own, never the one other worktrees share):
+
+1. Migrate to the last migration before the foundation (`20261204090000_reporter_mapping_company_category`), provision the runtime login and seed.
+2. With that commit's application code, build the legacy state: `pnpm --filter @tonyai/api exec vitest run --config vitest.upgrade.config.ts` (`apps/api/test/upgrade/round2-legacy.fixture.ts`: two organisations; enabled, disabled, invited, revoked, company-less and central reporter accounts; a removal through the access writer; pending records and a package; two years of boundary versions with an issued dataset on the older one; an exact annual lock). Its tenants are named `Upgrade fixture org …`, so the integration suite's sweep leaves them.
+3. `DIRECT_URL=… node packages/db/scripts/round2-upgrade.mjs measure --out before.json` records every legacy table's digest over its current columns and the facts read back (roles, grants, pending items, calculations, datasets, issuances, invitations, locks).
+4. `pnpm db:deploy`, then `node packages/db/scripts/round2-upgrade.mjs compare --before before.json`: every legacy digest and fact unchanged, every foundation invariant held (memberships equal the profiles, removals only from legacy rows with nothing guessed, one issuance per invitation and none extended, each declaration equal to its year's highest version, no closure, no assignment invented), the back-fill re-run inside a rolled-back transaction changing nothing, and the count of legacy pending items left on today's review path. Read-only.
+
+`apps/api/test/int/round2-foundation.int.spec.ts` covers the new behaviour on a migrated database: one identity in two organisations through the API and through the read policies, offboarding one of them, the identity-wide disable, withdrawn access, invitation generations and their races, receipts, review assignments (routing, resubmission, rollback, races, packages, legacy items), the declaration's sync and the closure and retirement constraints.
+
 ### Documentation structure test
 
 `infra/tests/docs_knowledge.test.mjs` guards what [`docs/README.md`](../README.md) and `CLAUDE.md` promise about the planning knowledge. It uses Node built-ins only and reads the file list from `git ls-files`, so a new document counts once it is staged. Its seven checks:

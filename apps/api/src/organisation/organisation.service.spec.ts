@@ -6,7 +6,7 @@ import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import type { AuditService } from '../audit/audit.service';
 import type { PrismaService } from '../prisma/prisma.service';
-import { makeMasterkey } from '../../test/helpers';
+import { makeMasterkey, actorStub } from '../../test/helpers';
 import { UpdateConsolidationApproachDto } from './dto/update-consolidation-approach.dto';
 import { OrganisationService } from './organisation.service';
 
@@ -22,7 +22,7 @@ function build() {
     // The masterkey re-read under the administrative lock (owner's third review of WP7).
     $executeRaw: vi.fn(async () => 1),
     profile: {
-      findUnique: vi.fn(async () => ({
+      findUnique: vi.fn(actorStub({
         role: 'masterkey', organisationId: 'org-1', disabledAt: null as Date | null, organisation: { offboardedAt: null }, subsidiaryAccess: [],
       })),
     },
@@ -76,9 +76,9 @@ describe('OrganisationService', () => {
     ['demoted', { role: 'auditor' }],
     ['disabled', { disabledAt: new Date() }],
   ])('a masterkey %s while the request waited changes nothing (owner review, P2)', async (_what, over) => {
-    w.tx.profile.findUnique.mockResolvedValue({
+    w.tx.profile.findUnique.mockImplementation(actorStub({
       role: 'masterkey', organisationId: 'org-1', disabledAt: null, organisation: { offboardedAt: null }, subsidiaryAccess: [], ...over,
-    } as never);
+    } as never));
     await expect(w.service.setConsolidationApproach(as('masterkey'), { consolidationApproach: 'financial_control' } as never)).rejects.toBeDefined();
     expect(w.tx.organisation.update).not.toHaveBeenCalled();
     expect(w.audit.record).not.toHaveBeenCalled();
@@ -143,9 +143,9 @@ describe('OrganisationService.completeOnboarding (inc26-central-reporter-onboard
   });
 
   it('a masterkey disabled while the request waited finishes nothing', async () => {
-    w.tx.profile.findUnique.mockResolvedValue({
+    w.tx.profile.findUnique.mockImplementation(actorStub({
       role: 'masterkey', organisationId: 'org-1', disabledAt: new Date(), organisation: { offboardedAt: null }, subsidiaryAccess: [],
-    } as never);
+    } as never));
     await expect(w.service.completeOnboarding(as('masterkey'))).rejects.toBeDefined();
     expect(w.tx.organisation.update).not.toHaveBeenCalled();
   });

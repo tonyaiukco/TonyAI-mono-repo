@@ -20,6 +20,10 @@ export const useAuthStore = create<AuthState>((set) => ({
 export interface SelectedMembership {
   userId: string;
   key: string;
+  /** phase3-round2-foundation: the organisation the key belongs to, sent as
+   *  `X-TonyAI-Organisation`; left out by a selection made before Round 2,
+   *  which the API reads in the person's one organisation. */
+  organisationId?: string;
 }
 
 /**
@@ -44,8 +48,10 @@ function readStoredMembership(): SelectedMembership | null {
     const raw = tabStorage()?.getItem(MEMBERSHIP_STORAGE_KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : null;
     if (parsed && typeof parsed === "object") {
-      const { userId, key } = parsed as Record<string, unknown>;
-      if (typeof userId === "string" && userId && typeof key === "string" && key) return { userId, key };
+      const { userId, key, organisationId } = parsed as Record<string, unknown>;
+      if (typeof userId === "string" && userId && typeof key === "string" && key) {
+        return typeof organisationId === "string" && organisationId ? { userId, key, organisationId } : { userId, key };
+      }
     }
   } catch {
     /* unreadable: no selection */
@@ -74,8 +80,8 @@ interface ReportingContextState {
    * context, and cleared with it: at every sign-in, sign-out and idle sign-out. */
   membership: SelectedMembership | null;
   remember: (userId: string, context: ReportingContext) => void;
-  /** Choose a membership: the previous company's remembered context goes with it. */
-  selectMembership: (userId: string, key: string) => void;
+  /** Choose a membership (inside an organisation, from Round 2): the previous company's remembered context goes with it. */
+  selectMembership: (userId: string, key: string, organisationId?: string) => void;
   /** Drop the selection alone (a `company_selection_required` answer). */
   forgetMembership: () => void;
   /** Drop everything: the context and the selection. */
@@ -86,8 +92,8 @@ export const useReportingContextStore = create<ReportingContextState>((set) => (
   remembered: null,
   membership: readStoredMembership(),
   remember: (userId, context) => set({ remembered: { userId, context } }),
-  selectMembership: (userId, key) => {
-    const membership = { userId, key };
+  selectMembership: (userId, key, organisationId) => {
+    const membership: SelectedMembership = organisationId ? { userId, key, organisationId } : { userId, key };
     writeStoredMembership(membership);
     set({ membership, remembered: null });
   },
@@ -100,6 +106,11 @@ export const useReportingContextStore = create<ReportingContextState>((set) => (
     set({ remembered: null, membership: null });
   },
 }));
+
+/** The selected organisation, only for the user it belongs to (phase3-round2-foundation). */
+export function organisationIdFor(membership: SelectedMembership | null, userId: string | undefined): string | null {
+  return membership?.organisationId && userId !== undefined && membership.userId === userId ? membership.organisationId : null;
+}
 
 /** The selected membership's key, only for the user it belongs to. */
 export function membershipKeyFor(membership: SelectedMembership | null, userId: string | undefined): string | null {

@@ -415,6 +415,9 @@ describe('TA025: the entry party, worked out when the record is stored and froze
       await grantRow(later.id, ['Electricity'], third);
       await createRecord(runtime, tenant, { subsidiaryId: third, createdBy: later.id });
       await owner.userSubsidiaryAccess.deleteMany({ where: { subsidiaryId: home } });
+      // The withdrawals just kept (phase3-round2-foundation) belong to the company's
+      // organisation and hold its move as its access rows did.
+      await owner.membershipAccessRemoval.deleteMany({ where: { subsidiaryId: home } });
       await owner.subsidiary.update({ where: { id: home }, data: { organisationId: foreign.organisationId, parentId: foreign.subsidiaryId } });
       expect((await owner.subsidiary.findUniqueOrThrow({ where: { id: home } })).organisationId).toBe(foreign.organisationId);
     } finally {

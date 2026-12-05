@@ -123,13 +123,13 @@ import type {
   CentralReporterGrantInput,
 } from "@tonyai/shared-types";
 import {
-  BULK_OPEN_UPLOADS_FIRST_PAGE, DEFAULT_PAGE_LIMIT, MEMBERSHIP_HEADER, TARGET_PROGRESS_MAX_IDS, isApiErrorCode, isCursorPage,
+  BULK_OPEN_UPLOADS_FIRST_PAGE, DEFAULT_PAGE_LIMIT, MEMBERSHIP_HEADER, ORGANISATION_HEADER, TARGET_PROGRESS_MAX_IDS, isApiErrorCode, isCursorPage,
   REPORTING_CONTEXT_API_PATHS, REPORTING_CONTEXT_KEYS, GROUP_INTENSITY_METRICS,
   isReportingContext, matchesReportingContext,
 } from "@tonyai/shared-types";
 import { endingSessionHere } from "./session-watch";
 import { SELECT_COMPANY_PATH, isSelectCompanyPath } from "./select-company-view";
-import { membershipKeyFor, useReportingContextStore } from "./store";
+import { membershipKeyFor, organisationIdFor, useReportingContextStore } from "./store";
 import { getSupabaseBrowserClient } from "./supabase";
 import type { BulkChoicesRequest, BulkMappingUpdate, BulkSendRequest, BulkUploadPick, BulkValuesRequest } from "./bulk-requests";
 
@@ -149,8 +149,15 @@ async function authHeaders(): Promise<Record<string, string>> {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   if (!token) return {};
-  const key = membershipKeyFor(useReportingContextStore.getState().membership, data.session?.user?.id);
-  return key ? { Authorization: `Bearer ${token}`, [MEMBERSHIP_HEADER]: key } : { Authorization: `Bearer ${token}` };
+  const selected = useReportingContextStore.getState().membership;
+  const key = membershipKeyFor(selected, data.session?.user?.id);
+  // phase3-round2-foundation: the organisation first, when the selection names one.
+  const organisationId = organisationIdFor(selected, data.session?.user?.id);
+  return {
+    Authorization: `Bearer ${token}`,
+    ...(organisationId ? { [ORGANISATION_HEADER]: organisationId } : {}),
+    ...(key ? { [MEMBERSHIP_HEADER]: key } : {}),
+  };
 }
 
 /**
@@ -280,7 +287,9 @@ export async function apiError(res: Response): Promise<ApiError> {
     /* a 413 from the proxy, or any non-JSON body — keep the status sentence */
   }
   if (res.status === 401 && (code === "account_disabled" || code === "session_revoked")) endSession(code);
-  if (code === "company_selection_required") toCompanyPicker();
+  // A person in several organisations whose request named none, like one with
+  // several companies: the picker (phase3-round2-foundation).
+  if (code === "company_selection_required" || code === "organisation_selection_required") toCompanyPicker();
   return new ApiError(
     Array.isArray(message) ? message.join(", ") : String(message),
     res.status,
@@ -555,7 +564,8 @@ export const api = {
       return await apiFetch<AuthUser>("/me");
     } catch (error) {
       const store = useReportingContextStore.getState();
-      if (!(error instanceof ApiError) || error.code !== "subsidiary_not_found" || !store.membership) throw error;
+      const stale = error instanceof ApiError && (error.code === "subsidiary_not_found" || error.code === "organisation_not_found");
+      if (!stale || !store.membership) throw error;
       store.forgetMembership();
       return apiFetch<AuthUser>("/me");
     }

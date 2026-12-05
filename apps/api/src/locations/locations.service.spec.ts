@@ -10,8 +10,7 @@ import {
   makeMasterkey,
   makeStandardUser,
   makeSuperAdmin,
-  type PrismaMock,
-} from '../../test/helpers';
+  type PrismaMock, actorStub } from '../../test/helpers';
 
 import { AuditService } from '../audit/audit.service';
 import type { CalculationsService } from '../calculations/calculations.service';
@@ -312,10 +311,10 @@ describe('LocationsService', () => {
     const superAdmin = makeSuperAdmin();
     /** The account as the write re-reads it under the admin lock. */
     const standing = (over: Record<string, unknown> = {}) =>
-      prisma.txClient.profile.findUnique.mockResolvedValue({
+      prisma.txClient.profile.findUnique.mockImplementation(actorStub({
         role: 'super_admin', organisationId: 'org-1', disabledAt: null, organisation: { offboardedAt: null },
         subsidiaryAccess: [{ subsidiaryId: 'sub-1' }, { subsidiaryId: 'sub-2' }], ...over,
-      });
+      }));
     beforeEach(() => standing());
 
     it("writes nothing once its grant on the company was withdrawn, or the company moved to another organisation, while the request waited (owner's fifth review, P2)", async () => {
@@ -353,8 +352,8 @@ describe('LocationsService', () => {
         subsidiaryAccess: [{ subsidiaryId: 'sub-1' }, { subsidiaryId: 'sub-2' }],
       };
       prisma.txClient.profile.findUnique
-        .mockResolvedValueOnce(granted)
-        .mockResolvedValueOnce({ ...granted, subsidiaryAccess: [{ subsidiaryId: 'sub-1' }] });
+        .mockImplementationOnce(actorStub(granted))
+        .mockImplementationOnce(actorStub({ ...granted, subsidiaryAccess: [{ subsidiaryId: 'sub-1' }] }));
       prisma.activityRecord.count.mockResolvedValueOnce(0).mockResolvedValue(4);
       const answer = (await service.remove(superAdmin, 'loc-r').catch((e: unknown) => e)) as { response?: { code?: string; params?: unknown } };
       expect(answer.response?.code).toBe('subsidiary_not_found');
@@ -617,9 +616,9 @@ describe('LocationsService', () => {
       prisma.location.findUnique.mockResolvedValue(existing);
       prisma.activityRecord.count.mockResolvedValue(3);
       prisma.inventoryBoundarySite.count.mockResolvedValue(2);
-      prisma.txClient.profile.findUnique.mockResolvedValue({
+      prisma.txClient.profile.findUnique.mockImplementation(actorStub({
         role: 'super_admin', organisationId: 'org-1', disabledAt: null, organisation: { offboardedAt: null }, subsidiaryAccess: [{ subsidiaryId: 'sub-1' }],
-      });
+      }));
       await expect(service.remove(makeSuperAdmin(), existing.id)).rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
       expect(prisma.txClient.activityRecord.count).not.toHaveBeenCalled();
       expect(prisma.txClient.inventoryBoundarySite.count).not.toHaveBeenCalled();

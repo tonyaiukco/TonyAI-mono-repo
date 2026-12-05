@@ -135,7 +135,16 @@ function fakePrisma(db: Db) {
     profile: {
       findUnique: vi.fn(async ({ where }: Row) => {
         const p = db.profiles.find((x) => x.id === where.id);
-        return p ? { ...p, subsidiaryAccess: [...p.subsidiaryAccess] } : null;
+        // Each access row carries its organisation, as the table does.
+        return p ? { ...p, subsidiaryAccess: p.subsidiaryAccess.map((a: Row) => ({ organisationId: p.organisationId, ...a })) } : null;
+      }),
+    },
+    // phase3-round2-foundation: each profile's one membership, in its organisation.
+    organisationMembership: {
+      findUnique: vi.fn(async ({ where }: Row) => {
+        const key = where.profileId_organisationId;
+        const p = db.profiles.find((x) => x.id === key.profileId && x.organisationId === key.organisationId);
+        return p ? { organisationId: p.organisationId, role: p.role, removedAt: null, organisation: { offboardedAt: null } } : null;
       }),
     },
     userSubsidiaryAccess: { findMany: vi.fn(async () => []) },
@@ -183,6 +192,7 @@ function fakePrisma(db: Db) {
         return r ? [{ state: r.state, sheetName: r.sheetName, headerRow: r.headerRow }] : [];
       }
       if (sql.includes('FROM profiles') && sql.includes('FOR SHARE')) return [];
+      if (sql.includes('FROM organisation_memberships') && sql.includes('FOR SHARE')) return [];
       // A saved choice's lock before its correction or deletion (bulk-mappings.service).
       if (sql.includes('FROM bulk_mappings') && sql.includes('FOR UPDATE')) return db.bulkMappings.some((m) => m.id === values[0]) ? [{ found: 1 }] : [];
       if (sql.startsWith(' SELECT dedupe_digest FROM bulk_rows') || sql.includes('SELECT dedupe_digest FROM bulk_rows')) {

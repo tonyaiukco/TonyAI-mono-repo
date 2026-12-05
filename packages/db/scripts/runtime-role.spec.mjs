@@ -249,7 +249,11 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     // (6 triggers: 4 BEFORE + 2 AFTER). inc28-fuel-bulk adds TA028 and TA029.
     // phase3 review F6: TA030's profile half, `profiles_org_role_holds_no_company`.
     // phase3-follow-ups-group-a adds TA031 (an upload's file location).
-    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1);
+    // phase3-round2-foundation adds TA030 on the membership, the home
+    // membership bridge, the withdrawn-access keeper, the invitation issuance
+    // bridge, and the current declaration's three statement triggers on each
+    // of the six version tables.
+    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6);
     // inc28-fuel-bulk (D9): TA028 on update; TA029 on every write event.
     for (const [trigger, type] of [
       ['activity_records_fuel_batch_fixed', 1 | 2 | 16],
@@ -259,8 +263,11 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     }
     // inc26-central-reporter-onboarding's TA025–TA027 and phase3's TA030 (TA024
     // retired), none narrowed.
+    // phase3-round2-foundation: TA030's row half is a definer, reading the API-only memberships.
+    expect(INTEGRITY_TRIGGERS.find((t) => t.trigger === 'user_subsidiary_access_role_holder')).toEqual({
+      table: 'user_subsidiary_access', trigger: 'user_subsidiary_access_role_holder', fn: 'user_subsidiary_access_role_holder', type: 1 | 2 | 4 | 16, definer: true,
+    });
     for (const [table, trigger, type] of [
-      ['user_subsidiary_access', 'user_subsidiary_access_role_holder', 1 | 2 | 4 | 16],
       ['activity_records', 'activity_records_reporting_entity', 1 | 2 | 4 | 16],
       ['activity_records', 'activity_records_single_entry', 1 | 2 | 4 | 16],
       ['subsidiaries', 'subsidiaries_reporting_entity_stays', 1 | 2 | 16],
@@ -290,7 +297,10 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
       'inventory_applicability_cells_frozen', 'inventory_attribution_policies_frozen', 'inventory_boundaries_frozen',
       'inventory_boundary_sites_frozen', 'inventory_boundary_subsidiaries_frozen', 'inventory_sources_frozen',
       'report_datasets_guard', 'report_issuances_guard', 'unit_conversions_record_delete', 'unit_conversions_record_insert',
-    ]);
+      // phase3-round2-foundation: the writers of the tables the runtime role only reads.
+      ...['delete', 'insert', 'update'].flatMap((op) => Array(6).fill(`boundary_declarations_sync_${op}`)),
+      'invitations_issuance_bridge', 'profiles_home_membership', 'user_subsidiary_access_removed', 'user_subsidiary_access_role_holder',
+    ].sort());
     expect(INTEGRITY_TRIGGERS.find((t) => t.trigger === 'inventory_sources_before_truncate')).toMatchObject({
       fn: 'inventory_boundary_before_truncate',
       type: 2 | 32,
@@ -430,12 +440,13 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     // access-removal trigger lives there too (Open questions, "LP3-03 PR B" (20)).
     // Nor is `profiles`, whose one registered trigger is TA030's profile half
     // (phase3 review F6): it is pinned, the table is not watched for others.
-    const guarded = [...new Set(INTEGRITY_TRIGGERS.map((t) => t.table))].filter((t) => t !== 'organisations' && t !== 'profiles').sort();
+    // Nor `invitations`, whose one registered trigger is the issuance bridge (phase3-round2-foundation).
+    const guarded = [...new Set(INTEGRITY_TRIGGERS.map((t) => t.table))].filter((t) => t !== 'organisations' && t !== 'profiles' && t !== 'invitations').sort();
     expect(guarded).toEqual([
       'activity_records', 'emission_factors', 'factor_parameters', 'factor_release_events', 'factor_releases', 'import_batches',
       'inventory_applicability_cells', 'inventory_attribution_policies', 'inventory_boundaries', 'inventory_boundary_sites',
-      'inventory_boundary_subsidiaries', 'inventory_sources', 'locations', 'report_datasets', 'report_issuances',
-      'subsidiaries', 'unit_conversions', 'user_subsidiary_access',
+      'inventory_boundary_subsidiaries', 'inventory_sources', 'locations', 'organisation_memberships',
+      'report_datasets', 'report_issuances', 'subsidiaries', 'unit_conversions', 'user_subsidiary_access',
     ]);
     for (const table of guarded) {
       expect(await check(allTriggers, allChecks, [{ table, rule: 'r' }])).toEqual([`unexpected rule r on ${table}`]);
@@ -737,7 +748,11 @@ describe('checkFunctionExecutors — only the owner may EXECUTE a function in pu
 
   it('lets a client-callable function through for its listed roles alone, by signature — not an overload', async () => {
     // phase3 review F3: the closed-category mask the SELECT policies call, for authenticated alone.
-    expect(CLIENT_CALLABLE_FUNCTIONS).toEqual({ 'category_entered_by_central_reporter(uuid, text)': ['authenticated'] });
+    // phase3-round2-foundation: the caller's one active membership, which every client read policy reads.
+    expect(CLIENT_CALLABLE_FUNCTIONS).toEqual({
+      'category_entered_by_central_reporter(uuid, text)': ['authenticated'],
+      'tenant_principal()': ['authenticated'],
+    });
     expect(Object.isFrozen(CLIENT_CALLABLE_FUNCTIONS)).toBe(true);
     const rpc = (signature, args, grantee) => ({ fn: 'some_rpc', args, signature, trigger: false, grantee });
     const executors = [

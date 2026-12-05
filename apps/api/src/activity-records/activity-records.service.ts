@@ -106,7 +106,7 @@ import {
 } from './dto/activity-record-page-query.dto';
 import { closedRecordIds } from './closed-periods';
 import { normaliseRecordFilters, RECORD_SORTS, recordFilterWhere, type RecordFilters } from './record-page';
-import { approversFor, awaitingDecisionWhere, deciderFor } from './record-approver';
+import { approversFor, awaitingDecisionWhere, deciderFor, recordReviewAssignment } from './record-approver';
 import { assertCategoryGranted, inRecordScope } from './record-scope';
 import { recordCentralReportingRefusal } from '../central-reporting/central-reporting-errors';
 import {
@@ -418,6 +418,8 @@ export function submitRowsOf(recordId: string, organisationId: string | null): P
  */
 export interface FuelBatchSubmission {
   varianceReason: string | null;
+  /** The package attempt's review assignment, which each record's own points at (phase3-round2-foundation). */
+  packageAssignmentId?: string | null;
 }
 
 /** A record as the create wrote it, with its fuel records resolved. */
@@ -882,7 +884,7 @@ export class ActivityRecordsService {
     const actors = await this.actorsFor(user, page);
     const fuelRecords = await this.fuelRecordsFor(user, page);
     // Two queries for the whole page (its authors, its companies), never one per row.
-    const approvers = await approversFor(this.prisma, page);
+    const approvers = await approversFor(this.prisma, page, user.organisationId);
     // One query for the page's reporting entities, never one per row.
     const reportingNames = await reportingNamesFor(this.prisma, user.organisationId, page);
     return toCursorPage(
@@ -923,7 +925,7 @@ export class ActivityRecordsService {
       this.prisma.activityRecordEvidence.count({ where: { activityRecordId: id } }),
       this.actorsFor(user, [record]),
       this.fuelRecordsFor(user, [record]),
-      approversFor(this.prisma, [record]),
+      approversFor(this.prisma, [record], user.organisationId),
       reportingNamesFor(this.prisma, user.organisationId, [record]),
     ]);
     return this.toDTO(record, evidenceCount, actors, fuelRecords, approvers, reportingNames);
@@ -1858,6 +1860,7 @@ export class ActivityRecordsService {
       return this.transition(tx, user, record, ActivityRecordStatus.submitted, {
         verdict,
         ...(verdict.anomalous ? { varianceReason: batch.varianceReason!.trim() } : {}),
+        packageAssignmentId: batch.packageAssignmentId ?? null,
       });
     }
     if (verdict.anomalous && !record.varianceReason?.trim()) {
@@ -2226,7 +2229,7 @@ export class ActivityRecordsService {
   private async writtenDTO(user: RequestUser, row: WrittenRecord & FuelResolved): Promise<ActivityRecordDTO> {
     const [actors, approvers, reportingNames] = await Promise.all([
       this.actorsFor(user, [row]),
-      approversFor(this.prisma, [row]),
+      approversFor(this.prisma, [row], user.organisationId),
       reportingNamesFor(this.prisma, user.organisationId, [row]),
     ]);
     return this.toDTO(row, row._count.evidenceLinks, actors, row.fuelRecords, approvers, reportingNames);
@@ -2249,6 +2252,8 @@ export class ActivityRecordsService {
       verdict?: AnomalyVerdict;
       reviewNote?: string | null;
       voidReason?: string;
+      /** A submit inside a package attempt: the package's review assignment. */
+      packageAssignmentId?: string | null;
     } = {},
   ): Promise<WrittenRecord & FuelResolved> {
     // A review outcome records WHO decided and WHEN, so the reviewer screen
@@ -2323,6 +2328,19 @@ export class ActivityRecordsService {
       },
       include: WRITTEN_RECORD_INCLUDE,
     });
+    if (submission !== null) {
+      // phase3-round2-foundation: this attempt's queue, in this transaction.
+      await recordReviewAssignment(tx, {
+        subject: 'record',
+        id: updated.id,
+        subsidiaryId: updated.subsidiaryId,
+        createdBy: updated.createdBy,
+        submissionCount: submission,
+        submittedAt: updated.submittedAt!,
+        submittedBy: user.id,
+        packageAssignmentId: extra.packageAssignmentId ?? null,
+      });
+    }
     await this.audit.record(
       user,
       {

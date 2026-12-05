@@ -17,6 +17,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 - Group A of those follow-ups (`phase3-follow-ups-group-a`; items 5, 6, 11a–c, 18, 24–26 and an intensity 502): merged (#383) and live on QA as `ci119-3`.
 - Group B (`phase3-follow-ups-group-b`; items 14, 19, 28; [D-20261202-01](../decisions/log/2026-12.md#d-20261202-01)): merged (#388) and live on QA as `ci124-1`, with one read-policy migration.
 - Phase 3 Fixes v3, the QA team's 17 items ([D-20261204-01](../decisions/log/2026-12.md#d-20261204-01)): merged as #400–#407; open notes in its [follow-ups](../plan/open-questions/2026-12-04-phase3-fixes-v3.md).
+- Phase 3 Round 2 (the QA team's items 18–29; item 24 deferred): PR1 `phase3-round2-foundation` — organisation memberships, per-attempt review assignments, the current boundary declaration and the contracts PR2 and PR3 use — in review; PR2 and PR3 follow its merge.
 - The rest of group B is closed, tied to its work or external ([D-20261202-02](../decisions/log/2026-12.md#d-20261202-02)); item 27 waits for the owner (Owed).
 - The three carried-over standard-user accounts on hosted QA need no conversion: a role is now held per company ([D-20261201-05](../decisions/log/2026-12.md#d-20261201-05)).
 - Cards in progress: LP4-09 (Bug Report v5), LP4-08 (the v4 sprint: every package's pull request merged, QA acceptance open), LP2-04 (QA part done; production deferred), LP3-04, LP4-05, LP0-02. Rows: [backlog](../plan/backlog.md).

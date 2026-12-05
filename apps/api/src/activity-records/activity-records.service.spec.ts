@@ -114,7 +114,7 @@ const companyRows = (p: Person) => (isOrganisationWide(p.role) ? [] : p.grants ?
 function peopleRows(people: Map<string, Person>, args: ProfileQuery) {
   // The actor-name lookup: nothing resolves unless a case stubs it. The
   // approver rule's readers select `role`, or ask for the masterkeys by role.
-  if (!args?.select?.role && !args?.where?.role) return [];
+  if (!args?.select?.role && !args?.where?.role && !args?.select?.organisationMemberships) return [];
   const where = args.where ?? {};
   return [...people.entries()]
     .filter(([id, p]) =>
@@ -123,15 +123,32 @@ function peopleRows(people: Map<string, Person>, args: ProfileQuery) {
       (where.disabledAt === null ? !p.disabledAt : true) &&
       (typeof where.role === 'string' ? p.role === where.role : true) &&
       (where.role?.in ? where.role.in.includes(p.role) : true))
-    .map(([id, p]) => ({ id, role: p.role, disabledAt: p.disabledAt ?? null }));
+    .map(([id, p]) => ({
+      id, role: p.role, disabledAt: p.disabledAt ?? null,
+      // phase3-round2-foundation: each person's one membership, in their organisation.
+      organisationMemberships: [{ organisationId: p.organisationId ?? 'org-1', role: p.role, removedAt: null }],
+    }));
+}
+/** The organisation's memberships as `awaitingDecisionWhere` asks for its masterkeys. */
+function membershipRows(people: Map<string, Person>, args: { where?: any } | undefined) {
+  const where = args?.where ?? {};
+  return [...people.entries()]
+    .filter(([, p]) =>
+      (where.organisationId ? (p.organisationId ?? 'org-1') === where.organisationId : true) &&
+      (typeof where.role === 'string' ? p.role === where.role : true) &&
+      (where.profile?.disabledAt === null ? !p.disabledAt : true))
+    .map(([profileId, p]) => ({ profileId, organisationId: p.organisationId ?? 'org-1', role: p.role, removedAt: null }));
 }
 function personRow(people: Map<string, Person>, args: ProfileQuery) {
   const p = people.get(args?.where?.id);
   if (!p) return null;
   const only = args?.select?.subsidiaryAccess?.where?.subsidiaryId;
+  const inOrganisation = args?.select?.organisationMemberships?.where?.organisationId;
   return {
     role: p.role,
     disabledAt: p.disabledAt ?? null,
+    // phase3-round2-foundation: the decider's membership of the request's organisation.
+    organisationMemberships: (p.organisationId ?? 'org-1') === inOrganisation ? [{ role: p.role, removedAt: null }] : [],
     // The decider's company row in the record's company, with its role.
     subsidiaryAccess: companyRows(p).filter((s) => s === only).map(() => ({ role: p.role })),
   };
@@ -169,13 +186,15 @@ function accessRows(people: Map<string, Person>, args: AccessQuery) {
   return ids.filter((id) => staffed.has(id)).map((subsidiaryId) => ({ subsidiaryId }));
 }
 /**
- * The author's profile as `lockAuthorAccess` reads it FOR SHARE (phase3 D3):
- * its role, organisation and disabled state, as `people` holds them. An
- * account the directory does not hold reads as gone.
+ * The author's membership as `lockAuthorAccess` reads it FOR SHARE
+ * (`lockMembership`, phase3-round2-foundation): its role there, its disabled
+ * state, and whether the membership stands, as `people` holds them. An
+ * account the directory does not hold — or that belongs to another
+ * organisation — reads as no membership.
  */
-function authorProfileRows(people: Map<string, Person>, userId: unknown) {
+function authorMembershipRows(people: Map<string, Person>, organisationId: unknown, userId: unknown) {
   const p = people.get(userId as string);
-  return p ? [{ role: p.role, organisationId: p.organisationId ?? 'org-1', disabled: !!p.disabledAt }] : [];
+  return p && (p.organisationId ?? 'org-1') === organisationId ? [{ role: p.role, disabled: !!p.disabledAt, active: true }] : [];
 }
 /** The author's committed company rows by default: sub-1 and sub-2, every category, under its profile's role. */
 function lockedAccessRows(people: Map<string, Person>, userId: unknown) {
@@ -206,8 +225,8 @@ function createPrismaMock() {
       if (sql.includes('r.entry_party <>')) return [];
       // The exact-duplicate look: none by default.
       if (sql.includes('r.activity_type IS NOT DISTINCT FROM')) return [];
-      // The author's profile as committed: as `people` holds it.
-      if (sql.includes('FROM profiles p')) return authorProfileRows(people, values[0]);
+      // The author's membership as committed: as `people` holds it.
+      if (sql.includes('FROM profiles p') && sql.includes('organisation_memberships m')) return authorMembershipRows(people, values[0], values[1]);
       return [{ id: 'locked' }];
     }),
     $executeRaw: vi.fn().mockResolvedValue(1),
@@ -227,6 +246,8 @@ function createPrismaMock() {
     // subsidiary stub `null`.
     subsidiary: {
       findUnique: vi.fn(async () => makeSubsidiary()),
+      // A submit's review assignment reads its company's organisation.
+      findUniqueOrThrow: vi.fn(async () => makeSubsidiary()),
       // The reporting entities' names (C4): none resolves by default.
       findMany: vi.fn().mockResolvedValue([]),
     },
@@ -257,6 +278,15 @@ function createPrismaMock() {
       // Loosely typed on purpose: cases stub the name lookup's own row shape.
       findMany: vi.fn((args: any): any => Promise.resolve(peopleRows(people, args))),
       findUnique: vi.fn((args: any): any => Promise.resolve(personRow(people, args))),
+    },
+    // phase3-round2-foundation: the organisation's masterkeys, from `people`.
+    organisationMembership: {
+      findMany: vi.fn((args: any): any => Promise.resolve(membershipRows(people, args))),
+    },
+    // A submit's review assignment: none before it, one written.
+    reviewAssignment: {
+      findFirst: vi.fn().mockResolvedValue(null),
+      create: vi.fn(async () => ({ id: 'assignment-1' })),
     },
     // "Which of these companies has an active super_admin" — the one query of
     // `companiesWithActiveSuperAdmin` — answered from `people` too.
@@ -4478,7 +4508,10 @@ describe('ActivityRecordsService — actor names are resolved', () => {
 
   it('carries the names on update and on a review transition', async () => {
     const { prisma, service } = build();
-    prisma.profile.findMany.mockResolvedValue(PROFILES);
+    // The name lookup answers PROFILES; the approver rule's author read (its
+    // memberships, phase3-round2-foundation) still answers from `people`.
+    const authors = prisma.profile.findMany.getMockImplementation()!;
+    prisma.profile.findMany.mockImplementation((args: any) => (args?.select?.organisationMemberships ? authors(args) : Promise.resolve(PROFILES)));
     // `update` re-runs the calc, which needs the subsidiary's geography.
     prisma.subsidiary.findUnique.mockResolvedValue(
       makeSubsidiary({ id: 'sub-1', geographyCode: 'TR' }),
@@ -6980,7 +7013,7 @@ describe('ActivityRecordsService — the approver chain (inc26-roles-approval-ch
       // The authors' profiles, their company rows in the page's companies
       // (phase3 D6), and the companies with an active super_admin.
       const approverQueries = (prisma: PrismaMock) => ({
-        authors: prisma.profile.findMany.mock.calls.filter(([args]: any) => args?.select?.role).length,
+        authors: prisma.profile.findMany.mock.calls.filter(([args]: any) => args?.select?.organisationMemberships).length,
         authorRows: prisma.userSubsidiaryAccess.findMany.mock.calls.filter(([args]: any) => args?.where?.userId).length,
         companies: prisma.userSubsidiaryAccess.findMany.mock.calls.filter(([args]: any) => !args?.where?.userId).length,
       });
@@ -7374,7 +7407,7 @@ type AccessRow = { subsidiaryId: string; kind: string; categories: string[]; rol
  * masterkey), another organisation, or disabled. An access row that names no
  * `role` holds the author's role as `people` holds it.
  */
-function routeRaw(prisma: PrismaMock, opts: { access?: AccessRow[]; otherParty?: boolean; categoryReported?: boolean; duplicate?: boolean | 'slot_kind'; duplicateReads?: { exact: boolean }[][]; authorChanged?: boolean | 'role' | 'organisation' | 'disabled'; companyMoved?: boolean; accessReads?: AccessRow[][] }) {
+function routeRaw(prisma: PrismaMock, opts: { access?: AccessRow[]; otherParty?: boolean; categoryReported?: boolean; duplicate?: boolean | 'slot_kind'; duplicateReads?: { exact: boolean }[][]; authorChanged?: boolean | 'role' | 'organisation' | 'disabled' | 'removed'; companyMoved?: boolean; accessReads?: AccessRow[][] }) {
   let read = 0;
   const withRole = (rows: AccessRow[], userId: unknown) =>
     rows.map((r) => ({ role: prisma.people.get(userId as string)?.role ?? 'standard_user', ...r }));
@@ -7382,11 +7415,13 @@ function routeRaw(prisma: PrismaMock, opts: { access?: AccessRow[]; otherParty?:
     const sql = strings.join('?');
     // The record's company as locked: in the tests' organisation unless moved.
     if (sql.includes('FOR KEY SHARE')) return [{ id: values[0], organisationId: opts.companyMoved ? 'org-elsewhere' : 'org-1' }];
-    if (sql.includes('FROM profiles p')) {
-      const [row] = authorProfileRows(prisma.people, values[0]);
+    if (sql.includes('FROM profiles p') && sql.includes('organisation_memberships m')) {
+      const [row] = authorMembershipRows(prisma.people, values[0], values[1]);
       if (!row || !opts.authorChanged) return row ? [row] : [];
-      if (opts.authorChanged === 'organisation') return [{ ...row, organisationId: 'org-elsewhere' }];
+      // No membership of the request's organisation any more.
+      if (opts.authorChanged === 'organisation') return [];
       if (opts.authorChanged === 'disabled') return [{ ...row, disabled: true }];
+      if (opts.authorChanged === 'removed') return [{ ...row, active: false }];
       return [{ ...row, role: isOrganisationWide(row.role) ? 'super_admin' : 'masterkey' }];
     }
     if (sql.includes('r.activity_type IS NOT DISTINCT FROM')) return opts.duplicate ? [{ exact: opts.duplicate !== 'slot_kind' }] : opts.duplicateReads ? opts.duplicateReads.shift() ?? [] : [];
@@ -7809,14 +7844,18 @@ describe("the owner's review of WP8 (2026-11-26)", () => {
     routeRaw(prisma, { access: REPORTER_ACCESS });
     prisma.activityRecord.create.mockImplementation(({ data }: any) => makeRecord({ ...data, id: 'rec-new' }));
     await service.create(centralReporter(), CREATE_DTO);
+    // phase3-round2-foundation: the author's membership of the request's
+    // organisation — its role there and whether it stands — with the profile's
+    // disabled state, both locked.
     const read = rawSql(prisma).find((q) => q.includes('FROM profiles p'))!;
-    expect(read).toMatch(/p\.role::text AS role/);
-    expect(read).toMatch(/p\.organisation_id::text AS "organisationId"/);
+    expect(read).toMatch(/m\.role::text AS role/);
+    expect(read).toMatch(/JOIN organisation_memberships m ON m\.profile_id = p\.id AND m\.organisation_id = \?::uuid/);
+    expect(read).toMatch(/m\.removed_at IS NULL AND o\.offboarded_at IS NULL/);
     expect(read).toMatch(/p\.disabled_at IS NOT NULL/);
-    expect(read).toMatch(/FOR SHARE/);
+    expect(read).toMatch(/FOR SHARE OF p, m/);
     // Each of the three, changed alone, refuses the write — for an
     // organisation-wide author and for a company-role one.
-    for (const changed of ['role', 'organisation', 'disabled'] as const) {
+    for (const changed of ['role', 'organisation', 'disabled', 'removed'] as const) {
       for (const user of [masterkey(), superAdmin(), centralReporter()]) {
         const other = build();
         routeRaw(other.prisma, { access: REPORTER_ACCESS, authorChanged: changed });

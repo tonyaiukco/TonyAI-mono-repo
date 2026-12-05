@@ -19,8 +19,7 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'auth/auth.guard.ts': 'resolves the selected membership: organisation-wide role, else the row of the selected company',
   'auth/access-admin.service.ts': 'the one writer of roles: changes, invitations, the derived role, the actor re-read',
   'auth/auth.controller.ts': "the account read: whether the account's role is organisation-wide, to list its memberships",
-  'activity-records/record-approver.ts': "the approver rule: an author's or decider's organisation-wide role, else its company row",
-  'central-reporting/record-entities.ts': "the author's lock at a write: whether the account is (still) organisation-wide",
+  'activity-records/record-approver.ts': "the approver rule: an author's or decider's organisation-wide role (its membership's, phase3-round2-foundation), else its company row",
   'users/users-query.service.ts': 'the users list: organisation-wide accounts apart from accounts with company roles',
   'onboarding/onboarding-operator.ts': "the operator's provisioning CLI: whether an address already has an account, and its role",
 };

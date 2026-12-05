@@ -316,7 +316,12 @@ describe("the API's guard on a real database: a grant counts only inside the use
   it('a standard user whose organisation is gone reaches nothing, whatever it was granted', async () => {
     const user = await withRollback(owner, async (tx) => {
       for (const sql of DROP_GRANT_KEYS) await tx.$executeRawUnsafe(sql);
+      // phase3-round2-foundation: authority is the organisation membership's,
+      // so "gone" is the membership gone with the profile's organisation — the
+      // stray grants stay behind (the home bridge is a key of its own here).
+      await tx.$executeRawUnsafe('ALTER TABLE profiles DISABLE TRIGGER profiles_home_membership');
       await tx.profile.update({ where: { id: a.users.standardUser.id }, data: { organisationId: null } });
+      await tx.organisationMembership.deleteMany({ where: { profileId: a.users.standardUser.id } });
       return guardUser(tx, a.users.standardUser.id);
     });
     expect(user.accessibleSubsidiaryIds).toEqual([]);

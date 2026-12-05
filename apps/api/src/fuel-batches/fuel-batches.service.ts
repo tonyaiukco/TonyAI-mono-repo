@@ -40,7 +40,7 @@ import { ActivityRecordsService } from '../activity-records/activity-records.ser
 import { declareFuelBatchStep, lockPeriodsShared, periodOf } from '../activity-records/lifecycle-lock';
 import { AuthorOnlyRefusedError, RecordChangedError, SubmitRoleRefusedError } from '../activity-records/errors';
 import { lockAuthorAccess, lockSingleEntryYears, storedParty } from '../central-reporting/record-entities';
-import { approversFor, awaitingDecisionWhere, deciderFor } from '../activity-records/record-approver';
+import { approversFor, awaitingDecisionWhere, deciderFor, recordReviewAssignment } from '../activity-records/record-approver';
 import { sumDecimals } from '../common/decimal';
 import { keepReportingCompany, reportingHeaderFor } from './batch-reporting';
 import { EvidenceService } from '../evidence/evidence.service';
@@ -104,6 +104,12 @@ export class FuelBatchReportingChangedError extends ConflictException {
 
 /** As a record's own edit refuses a role that may not author records. */
 const ROLE_REFUSAL = 'Your role may not modify activity records';
+
+/** One step's attempt: its time and, for a submit, the package's review assignment. */
+interface StepAttempt {
+  at: Date;
+  packageAssignmentId: string | null;
+}
 
 @Injectable()
 export class FuelBatchesService {
@@ -318,7 +324,7 @@ export class FuelBatchesService {
         SELECT a.fuel_batch_id::text AS id, count(DISTINCT l.evidence_id)::int AS files
         FROM activity_records a JOIN activity_record_evidence l ON l.activity_record_id = a.id
         WHERE a.fuel_batch_id = ANY(${ids}::uuid[]) GROUP BY a.fuel_batch_id`,
-      approversFor(this.prisma, batches.map((b) => ({ id: b.id, status: b.status, createdBy: b.createdBy, subsidiaryId: b.subsidiaryId }))),
+      approversFor(this.prisma, batches.map((b) => ({ id: b.id, status: b.status, createdBy: b.createdBy, subsidiaryId: b.subsidiaryId })), user.organisationId),
       this.packageFacts(packages),
     ]);
     const reporting = [
@@ -481,8 +487,8 @@ export class FuelBatchesService {
     id: string,
     action: 'submit' | 'recall' | 'review' | 'approve' | 'reject',
     gate: (batch: FuelBatch) => void,
-    perRecord: (tx: Prisma.TransactionClient, seen: ActivityRecord, current: LiveRecord, batch: FuelBatch) => Promise<unknown>,
-    after: (batch: FuelBatch) => Prisma.FuelBatchUpdateInput,
+    perRecord: (tx: Prisma.TransactionClient, seen: ActivityRecord, current: LiveRecord, batch: FuelBatch, attempt: StepAttempt) => Promise<unknown>,
+    after: (batch: FuelBatch, attempt: StepAttempt) => Prisma.FuelBatchUpdateInput,
     prepare?: (records: ActivityRecord[]) => Promise<void>,
   ): Promise<void> {
     const seenBatch = await this.visible(user, id);
@@ -515,11 +521,21 @@ export class FuelBatchesService {
         const now = await tx.activityRecord.findMany({ where: { fuelBatchId: id, status: { not: 'voided' } }, select: { id: true }, orderBy: { id: 'asc' } });
         // A record added or removed since the read: the caller acts on a batch it did not see.
         if (now.map((r) => r.id).join() !== seenRecords.map((r) => r.id).join()) throw new RecordChangedError();
+        // phase3-round2-foundation: a submit is one attempt of the package —
+        // its review assignment first, in this transaction, so each record's
+        // own points at it and a rollback leaves none.
+        const attempt: StepAttempt = { at: new Date(), packageAssignmentId: null };
+        if (action === 'submit') {
+          attempt.packageAssignmentId = await recordReviewAssignment(tx, {
+            subject: 'package', id, subsidiaryId: batch.subsidiaryId, createdBy: batch.createdBy,
+            submissionCount: batch.submissionCount + 1, submittedAt: attempt.at, submittedBy: user.id,
+          });
+        }
         for (const seen of seenRecords) {
           const current = await this.records.lockSeenRecord(tx, seen, user.organisationId);
-          await perRecord(tx, seen, current, batch);
+          await perRecord(tx, seen, current, batch, attempt);
         }
-        const updated = await tx.fuelBatch.update({ where: { id }, data: after(batch) });
+        const updated = await tx.fuelBatch.update({ where: { id }, data: after(batch, attempt) });
         // The last package of an upload submitted, with no row left staged,
         // finishes its send (phase3 D9: `processing` until then — the recent
         // uploads' "unfinished"). Under this batch's row lock; idempotent.
@@ -589,13 +605,14 @@ export class FuelBatchesService {
       // record has (phase3 design D9: the check keyed by account and invoice
       // is retired); the batch's one variance reason answers for every
       // flagged record.
-      async (tx, seen, current) => {
+      async (tx, seen, current, _batch, attempt) => {
         await this.records.submitLocked(tx, user, seen, current, recomputed.get(seen.id)!, {
           varianceReason: varianceReason?.trim() || null,
+          packageAssignmentId: attempt.packageAssignmentId,
         });
       },
-      (batch) => ({
-        status: 'submitted', submittedAt: new Date(), submissionCount: batch.submissionCount + 1,
+      (batch, attempt) => ({
+        status: 'submitted', submittedAt: attempt.at, submissionCount: batch.submissionCount + 1,
         varianceReason: varianceReason?.trim() || null,
       }),
       async (records) => {

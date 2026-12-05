@@ -92,6 +92,10 @@ interface Account {
   /** null: never invited; otherwise the invitation's status. */
   invitation?: null | 'pending' | 'sent' | 'accepted' | 'revoked';
   organisationId?: string;
+  /** phase3-round2-foundation: the membership's role there when it differs from `profiles.role` (another organisation's mirror). */
+  memberRole?: string;
+  /** phase3-round2-foundation: the membership of its organisation ended. */
+  membershipRemoved?: boolean;
 }
 
 const ORG_WIDE = new Set(['masterkey', 'auditor']);
@@ -105,6 +109,8 @@ function dbOf(accounts: Account[]) {
     disabledAt: a.disabledAt ?? null,
     organisationId: a.organisationId ?? 'org-1',
     invitation: a.invitation == null ? null : { status: a.invitation },
+    // phase3-round2-foundation: each account's one membership, in its organisation, with its role.
+    organisationMemberships: [{ organisationId: a.organisationId ?? 'org-1', role: a.memberRole ?? a.role, removedAt: a.membershipRemoved ? new Date('2026-12-01') : null }],
   });
   const rowsOf = (a: Account): Row[] => {
     const rows: AccessRow[] = [
@@ -132,6 +138,17 @@ function dbOf(accounts: Account[]) {
           .map(profileRow)
           .filter((p) => matches(p, where))
           .map((p) => pick(p, select)),
+      ),
+    },
+    organisationMembership: {
+      findMany: vi.fn(async ({ where, select }: any) =>
+        accounts
+          .map((a) => ({
+            profileId: a.id, organisationId: a.organisationId ?? 'org-1', role: a.memberRole ?? a.role,
+            removedAt: a.membershipRemoved ? new Date('2026-12-01') : null, profile: profileRow(a),
+          }))
+          .filter((m) => matches(m, where))
+          .map((m) => pick(m, select)),
       ),
     },
     userSubsidiaryAccess: {
@@ -244,7 +261,7 @@ describe('approversFor — who decides each record of a page', () => {
       { ...pending('rejected', STD), status: 'rejected' },
       { ...pending('voided', STD), status: 'voided' },
       { ...pending('locked', STD), status: 'locked' },
-    ]);
+    ], 'org-1');
     expect(Object.fromEntries(map)).toEqual({
       'std-a': 'super_admin',
       'std-c': 'masterkey',
@@ -263,7 +280,7 @@ describe('approversFor — who decides each record of a page', () => {
       { id: 'u-promoted', role: 'super_admin', grants: ['sub-a'] },
       { id: 'u-auditor-now', role: 'auditor' },
     ]));
-    const map = await approversFor(asTx(db), [pending('p', 'u-promoted'), pending('q', 'u-auditor-now')]);
+    const map = await approversFor(asTx(db), [pending('p', 'u-promoted'), pending('q', 'u-auditor-now')], 'org-1');
     expect(map.get('p')).toBe('masterkey');
     expect(map.get('q')).toBe('super_admin');
   });
@@ -279,7 +296,7 @@ describe('approversFor — who decides each record of a page', () => {
       pending('sa-off-c', 'u-sa-off', 'sub-c'),
       pending('gone-a', 'u-gone', 'sub-a'),
       pending('gone-c', 'u-gone', 'sub-c'),
-    ]);
+    ], 'org-1');
     expect(Object.fromEntries(map)).toEqual({
       'mk-off-a': 'super_admin',
       'sa-off-a': 'super_admin',
@@ -295,16 +312,16 @@ describe('approversFor — who decides each record of a page', () => {
       { id: 'u-only', role: 'super_admin', grants: ['sub-x'], disabledAt: new Date() },
     ]) {
       const db = dbOf([...org(), only]);
-      expect((await approversFor(asTx(db), [pending('r', STD, 'sub-x')])).get('r')).toBe('masterkey');
+      expect((await approversFor(asTx(db), [pending('r', STD, 'sub-x')], 'org-1')).get('r')).toBe('masterkey');
     }
     // Accepted: the company is staffed, and the record is the super_admin's.
     const db = dbOf([...org(), { id: 'u-only', role: 'super_admin', grants: ['sub-x'], invitation: 'accepted' }]);
-    expect((await approversFor(asTx(db), [pending('r', STD, 'sub-x')])).get('r')).toBe('super_admin');
+    expect((await approversFor(asTx(db), [pending('r', STD, 'sub-x')], 'org-1')).get('r')).toBe('super_admin');
   });
 
   it('a super_admin who has not accepted yet still sends their own record to the masterkey (not disabled, a super_admin there)', async () => {
     const db = dbOf([...org(), { id: 'u-new', role: 'super_admin', grants: ['sub-a'], invitation: 'sent' }]);
-    expect((await approversFor(asTx(db), [pending('r', 'u-new', 'sub-a')])).get('r')).toBe('masterkey');
+    expect((await approversFor(asTx(db), [pending('r', 'u-new', 'sub-a')], 'org-1')).get('r')).toBe('masterkey');
   });
 
   it('batches: one author query, one company-row query and one staffing query for a page of 50, whatever its mix', async () => {
@@ -313,13 +330,17 @@ describe('approversFor — who decides each record of a page', () => {
     const page = Array.from({ length: 50 }, (_, i) =>
       pending(`r-${i}`, authors[i % authors.length], i % 2 ? 'sub-a' : 'sub-c', i % 3 ? 'submitted' : 'under_review'),
     );
-    const map = await approversFor(asTx(db), page);
+    const map = await approversFor(asTx(db), page, 'org-1');
     expect(map.size).toBe(50);
     expect(db.profile.findMany).toHaveBeenCalledTimes(1);
     expect(db.userSubsidiaryAccess.findMany).toHaveBeenCalledTimes(2);
     const authorQuery = db.profile.findMany.mock.calls[0][0];
     expect([...authorQuery.where.id.in].sort()).toEqual([...authors].sort());
-    expect(authorQuery.select).toEqual({ id: true, role: true, disabledAt: true });
+    // phase3-round2-foundation: the authors' memberships of the page's organisation, not their profiles' roles.
+    expect(authorQuery.select).toEqual({
+      id: true, disabledAt: true,
+      organisationMemberships: { where: { organisationId: 'org-1' }, select: { organisationId: true, role: true, removedAt: true } },
+    });
     const calls = db.userSubsidiaryAccess.findMany.mock.calls.map((c) => c[0]);
     const rowQuery = calls.find((c) => c.where.userId)!;
     const staffQuery = calls.find((c) => !c.where.userId)!;
@@ -333,7 +354,7 @@ describe('approversFor — who decides each record of a page', () => {
 
   it('asks nothing for a page with no pending record', async () => {
     const db = dbOf(org());
-    const map = await approversFor(asTx(db), [{ ...pending('d', STD), status: 'draft' }]);
+    const map = await approversFor(asTx(db), [{ ...pending('d', STD), status: 'draft' }], 'org-1');
     expect(map.get('d')).toBeNull();
     expect(db.profile.findMany).not.toHaveBeenCalled();
     expect(db.userSubsidiaryAccess.findMany).not.toHaveBeenCalled();
@@ -571,9 +592,10 @@ describe('assertRecordApprover — the decision\'s own re-read and its refusals,
     expect(db.profile.findUnique).toHaveBeenCalledWith({
       where: { id: SA },
       select: {
-        role: true,
         disabledAt: true,
         subsidiaryAccess: { where: { subsidiaryId: 'sub-a', kind: 'assigned' }, select: { role: true } },
+        // phase3-round2-foundation: the decider's membership of the request's organisation.
+        organisationMemberships: { where: { organisationId: 'org-1' }, select: { role: true, removedAt: true } },
       },
     });
     expect(db.profile.findMany).toHaveBeenCalledTimes(1);
@@ -632,7 +654,7 @@ describe('awaitingDecisionWhere — the review queue\'s default view as a filter
 
   it('agrees with approversFor on every pending row, for both deciders', async () => {
     const db = dbOf(org());
-    const approvers = await approversFor(asTx(db), rows);
+    const approvers = await approversFor(asTx(db), rows, 'org-1');
     const mkWhere = (await awaitingDecisionWhere(asTx(db), mk()))!;
     const saWhere = (await awaitingDecisionWhere(asTx(db), sa()))!;
     for (const r of rows.filter((x) => x.status === 'submitted' || x.status === 'under_review')) {
@@ -657,9 +679,10 @@ describe('awaitingDecisionWhere — the review queue\'s default view as a filter
       { id: 'u-other-org-sa', role: 'super_admin', organisationId: 'org-2', grants: ['sub-c'] },
     ]));
     const where = (await awaitingDecisionWhere(asTx(db), mk()))!;
-    expect(db.profile.findMany).toHaveBeenCalledWith({
-      where: { organisationId: 'org-1', role: 'masterkey', disabledAt: null },
-      select: { id: true },
+    // phase3-round2-foundation: the organisation's masterkey memberships.
+    expect(db.organisationMembership.findMany).toHaveBeenCalledWith({
+      where: { organisationId: 'org-1', role: 'masterkey', removedAt: null, profile: { disabledAt: null } },
+      select: { profileId: true },
     });
     expect(db.userSubsidiaryAccess.findMany).toHaveBeenCalledWith({
       where: { organisationId: 'org-1', kind: 'assigned', role: 'super_admin', profile: { disabledAt: null } },
@@ -699,7 +722,7 @@ describe('the approver follows the author\'s role in the record\'s company (phas
     'a super_admin in B and standard user in A (profiles.role %s): their record for A is decided by A\'s super_admin, for B by a masterkey',
     async (profileRole) => {
       const db = dbOf(dualOrg(profileRole));
-      const map = await approversFor(asTx(db), [pending('dual-a', DUAL, 'sub-a'), pending('dual-b', DUAL, 'sub-b')]);
+      const map = await approversFor(asTx(db), [pending('dual-a', DUAL, 'sub-a'), pending('dual-b', DUAL, 'sub-b')], 'org-1');
       expect(Object.fromEntries(map)).toEqual({ 'dual-a': 'super_admin', 'dual-b': 'masterkey' });
       await expect(assertRecordApprover(asTx(db), sa(), { createdBy: DUAL, subsidiaryId: 'sub-a' }, 'approve')).resolves.toBe('super_admin');
       const refusal = await assertRecordApprover(asTx(db), mk(), { createdBy: DUAL, subsidiaryId: 'sub-a' }, 'approve').catch((e) => e);
@@ -711,7 +734,7 @@ describe('the approver follows the author\'s role in the record\'s company (phas
 
   it('the author\'s role in A changed to super_admin after submitting → a masterkey decides', async () => {
     const db = dbOf(org().map((a) => (a.id === STD ? { ...a, grants: ['sub-c'], rows: [{ subsidiaryId: 'sub-a', role: 'super_admin' as const }] } : a)));
-    expect((await approversFor(asTx(db), [pending('p', STD, 'sub-a')])).get('p')).toBe('masterkey');
+    expect((await approversFor(asTx(db), [pending('p', STD, 'sub-a')], 'org-1')).get('p')).toBe('masterkey');
     await expect(assertRecordApprover(asTx(db), mk(), { createdBy: STD, subsidiaryId: 'sub-a' }, 'approve')).resolves.toBe('masterkey');
     const refusal = await assertRecordApprover(asTx(db), sa(), { createdBy: STD, subsidiaryId: 'sub-a' }, 'approve').catch((e) => e);
     expect(refusal).toBeInstanceOf(NotRecordApproverError);
@@ -720,7 +743,7 @@ describe('the approver follows the author\'s role in the record\'s company (phas
 
   it('the author\'s row in A withdrawn → A\'s super_admin decides (even if they are a super_admin elsewhere)', async () => {
     const db = dbOf(org().map((a) => (a.id === STD ? { ...a, grants: ['sub-c'], rows: [{ subsidiaryId: 'sub-b', role: 'super_admin' as const }] } : a)));
-    expect((await approversFor(asTx(db), [pending('p', STD, 'sub-a')])).get('p')).toBe('super_admin');
+    expect((await approversFor(asTx(db), [pending('p', STD, 'sub-a')], 'org-1')).get('p')).toBe('super_admin');
     await expect(assertRecordApprover(asTx(db), sa(), { createdBy: STD, subsidiaryId: 'sub-a' }, 'approve')).resolves.toBe('super_admin');
     await expect(assertRecordApprover(asTx(db), mk(), { createdBy: STD, subsidiaryId: 'sub-a' }, 'approve')).rejects.toBeInstanceOf(NotRecordApproverError);
   });
@@ -747,7 +770,7 @@ describe('the approver follows the author\'s role in the record\'s company (phas
     const records = ['sub-a', 'sub-b', 'sub-c', 'sub-d'].flatMap((s) =>
       [MK, SA, STD, AUD, DUAL, 'u-sa-new', 'u-rep', 'u-dual-off', 'u-gone'].map((u) => pending(`${u}@${s}`, u, s)),
     );
-    const approvers = await approversFor(asTx(db), records);
+    const approvers = await approversFor(asTx(db), records, 'org-1');
     const deciders: RequestUser[] = [
       mk({ accessibleSubsidiaryIds: ['sub-a', 'sub-b', 'sub-c', 'sub-d'] }),
       sa(),
@@ -793,7 +816,7 @@ describe("a central reporter's record is decided by its company's super_admin, e
   const reported = (id: string, subsidiaryId: string, status = 'submitted') => ({ ...pending(id, REP, subsidiaryId, status), reportedBySubsidiaryId: 'sub-t' });
 
   it("routes to the company's super_admin, else the masterkey — never to the reporter's other company", async () => {
-    const map = await approversFor(asTx(dbOf(reporterOrg())), [reported('owned-a', 'sub-a'), reported('owned-c', 'sub-c')]);
+    const map = await approversFor(asTx(dbOf(reporterOrg())), [reported('owned-a', 'sub-a'), reported('owned-c', 'sub-c')], 'org-1');
     expect(Object.fromEntries(map)).toEqual({ 'owned-a': 'super_admin', 'owned-c': 'masterkey' });
     const db = dbOf(reporterOrg());
     await expect(assertRecordApprover(asTx(db), sa(), { createdBy: REP, subsidiaryId: 'sub-a' }, 'approve')).resolves.toBe('super_admin');
@@ -808,14 +831,14 @@ describe("a central reporter's record is decided by its company's super_admin, e
       [{ id: 'u-sa-off', role: 'super_admin', grants: ['sub-a'], disabledAt: new Date() } as Account],
     ]) {
       const db = dbOf(reporterOrg(extra, noSa));
-      expect((await approversFor(asTx(db), [reported('p', 'sub-a')])).get('p')).toBe('masterkey');
+      expect((await approversFor(asTx(db), [reported('p', 'sub-a')], 'org-1')).get('p')).toBe('masterkey');
       await expect(assertRecordApprover(asTx(db), mk(), { createdBy: REP, subsidiaryId: 'sub-a' }, 'approve')).resolves.toBe('masterkey');
     }
   });
 
   it('a grant row naming super_admin gives the reporter no super_admin\'s routing', async () => {
     const db = dbOf(org([{ id: REP, role: 'standard_user', rows: [{ subsidiaryId: 'sub-a', kind: 'central_reporter', role: 'super_admin' }] }]));
-    expect((await approversFor(asTx(db), [reported('p', 'sub-a')])).get('p')).toBe('super_admin');
+    expect((await approversFor(asTx(db), [reported('p', 'sub-a')], 'org-1')).get('p')).toBe('super_admin');
     await expect(assertRecordApprover(asTx(db), sa(), { createdBy: REP, subsidiaryId: 'sub-a' }, 'approve')).resolves.toBe('super_admin');
   });
 
@@ -823,7 +846,7 @@ describe("a central reporter's record is decided by its company's super_admin, e
     const db = dbOf(reporterOrg().map((a) =>
       a.id === REP ? { ...a, rows: [{ subsidiaryId: 'sub-t', role: 'super_admin' as const }, ...a.rows!.slice(1)] } : a,
     ));
-    expect((await approversFor(asTx(db), [reported('p', 'sub-a')])).get('p')).toBe('super_admin');
+    expect((await approversFor(asTx(db), [reported('p', 'sub-a')], 'org-1')).get('p')).toBe('super_admin');
     await expect(assertRecordApprover(asTx(db), sa(), { createdBy: REP, subsidiaryId: 'sub-a' }, 'approve')).resolves.toBe('super_admin');
   });
 
@@ -836,7 +859,7 @@ describe("a central reporter's record is decided by its company's super_admin, e
 
     it('the record states masterkey, and a masterkey approves it', async () => {
       const db = dbOf(selfOrg());
-      expect((await approversFor(asTx(db), [reported('p', 'sub-a')])).get('p')).toBe('masterkey');
+      expect((await approversFor(asTx(db), [reported('p', 'sub-a')], 'org-1')).get('p')).toBe('masterkey');
       await expect(assertRecordApprover(asTx(db), mk(), { createdBy: REP, subsidiaryId: 'sub-a' }, 'approve')).resolves.toBe('masterkey');
       // A fellow super_admin of A is not the approver.
       const refusal = await assertRecordApprover(asTx(db), sa(), { createdBy: REP, subsidiaryId: 'sub-a' }, 'approve').catch((e) => e);
@@ -893,7 +916,7 @@ describe("a central reporter's record is decided by its company's super_admin, e
 
   it("a disabled reporter's record is taken into review and returned by the company's super_admin", async () => {
     const db = dbOf(reporterOrg().map((a) => (a.id === REP ? { ...a, disabledAt: new Date() } : a)));
-    expect((await approversFor(asTx(db), [reported('p', 'sub-a')])).get('p')).toBe('super_admin');
+    expect((await approversFor(asTx(db), [reported('p', 'sub-a')], 'org-1')).get('p')).toBe('super_admin');
     for (const kind of ['review', 'reject'] as const) {
       await expect(assertRecordApprover(asTx(db), sa(), { createdBy: REP, subsidiaryId: 'sub-a' }, kind)).resolves.toBe('super_admin');
     }
@@ -901,8 +924,33 @@ describe("a central reporter's record is decided by its company's super_admin, e
 
   it('the reporting entity changes nothing: the same record with and without one is routed alike', async () => {
     const db = dbOf(reporterOrg());
-    const withEntity = await approversFor(asTx(db), [reported('x', 'sub-a')]);
-    const without = await approversFor(asTx(db), [pending('x', REP, 'sub-a')]);
+    const withEntity = await approversFor(asTx(db), [reported('x', 'sub-a')], 'org-1');
+    const without = await approversFor(asTx(db), [pending('x', REP, 'sub-a')], 'org-1');
     expect(withEntity.get('x')).toBe(without.get('x'));
   });
 });
+
+describe('the membership decides, never the profile (phase3-round2-foundation)', () => {
+  it("routes an author by its role in the record's organisation, not by the profile's (another organisation's mirror)", async () => {
+    // Profile says masterkey (its home elsewhere); in org-1 it is a standard user of sub-a, which has two active super_admins.
+    const db = dbOf(org([{ id: 'u-guest', role: 'masterkey', memberRole: 'standard_user', rows: [{ subsidiaryId: 'sub-a', role: 'standard_user' }] }]));
+    expect((await approversFor(asTx(db), [pending('g', 'u-guest', 'sub-a')], 'org-1')).get('g')).toBe('super_admin');
+  });
+
+  it('routes an author whose membership ended like a disabled one: by its company', async () => {
+    const db = dbOf(org([{ id: 'u-left', role: 'super_admin', membershipRemoved: true, grants: ['sub-a'] }]));
+    // An active super_admin's own record goes to the masterkeys; one whose membership ended goes to sub-a's other super_admins.
+    expect((await approversFor(asTx(db), [pending('l', 'u-left', 'sub-a')], 'org-1')).get('l')).toBe('super_admin');
+  });
+
+  it('refuses a decider whose membership ended, and never decides as the profile role says', async () => {
+    const removed = dbOf(org().map((a) => (a.id === MK ? { ...a, membershipRemoved: true } : a)));
+    await expect(assertRecordApprover(asTx(removed), mk(), { createdBy: STD, subsidiaryId: 'sub-c' }, 'approve')).rejects.toBeInstanceOf(ForbiddenException);
+    // Profile masterkey, member of org-1 only as sub-a's super_admin: decides as that super_admin, not as a masterkey.
+    const guest = dbOf(org([{ id: 'u-guest-mk', role: 'masterkey', memberRole: 'super_admin', rows: [{ subsidiaryId: 'sub-c', role: 'super_admin' }] }]));
+    const refusal = await assertRecordApprover(asTx(guest), mk({ id: 'u-guest-mk', membership: { kind: 'company', subsidiaryId: 'sub-c' } }), { createdBy: MK2, subsidiaryId: 'sub-c' }, 'approve')
+      .catch((e: unknown) => e);
+    expect(refusal).toBeInstanceOf(NotRecordApproverError);
+  });
+});
+

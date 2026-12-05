@@ -4,6 +4,7 @@ import {
   can,
   mayDecideRecord,
   recordApprover,
+  reviewAssignmentRoute,
   type RecordApprover,
 } from '@tonyai/shared-types';
 import { AccountDisabledError } from '../auth/access-errors';
@@ -79,17 +80,30 @@ interface PendingRef {
  * Each author's role as the approver rule reads it (design D6): an
  * organisation-wide role, else the role of the author's company row in the
  * record's company — a role held in another company, or a central reporter's
- * grant row, counts for nothing. Keyed `author|company`.
+ * grant row, counts for nothing. phase3-round2-foundation: the
+ * organisation-wide role is the author's membership role in `organisationId`,
+ * the organisation the records belong to (every caller reads records of its
+ * one selected organisation) — never the profile's, which mirrors the home
+ * membership — and an author whose membership there ended routes like a
+ * disabled one.
+ * Keyed `author|company`.
  */
 async function authorRolesIn(
   db: Db,
+  organisationId: string | null,
   refs: readonly { createdBy: string | null; subsidiaryId: string }[],
-): Promise<{ roleOf: (ref: { createdBy: string | null; subsidiaryId: string }) => string | null; disabled: (id: string | null) => boolean }> {
+): Promise<{
+  roleOf: (ref: { createdBy: string | null; subsidiaryId: string }) => string | null;
+  disabled: (ref: { createdBy: string | null; subsidiaryId: string }) => boolean;
+}> {
   const authorIds = [...new Set(refs.map((r) => r.createdBy).filter((id): id is string => !!id))];
   const companies = [...new Set(refs.map((r) => r.subsidiaryId))];
-  const [profiles, rows] = authorIds.length
+  const [profiles, rows] = authorIds.length && organisationId
     ? await Promise.all([
-        db.profile.findMany({ where: { id: { in: authorIds } }, select: { id: true, role: true, disabledAt: true } }),
+        db.profile.findMany({
+          where: { id: { in: authorIds } },
+          select: { id: true, disabledAt: true, organisationMemberships: { where: { organisationId }, select: { organisationId: true, role: true, removedAt: true } } },
+        }),
         db.userSubsidiaryAccess.findMany({
           where: { userId: { in: authorIds }, subsidiaryId: { in: companies }, kind: 'assigned' },
           select: { userId: true, subsidiaryId: true, role: true },
@@ -98,17 +112,23 @@ async function authorRolesIn(
     : [[], []];
   const byId = new Map(profiles.map((p) => [p.id, p]));
   const rowRole = new Map(rows.map((r) => [`${r.userId}|${r.subsidiaryId}`, r.role as string]));
+  const membershipOf = (ref: { createdBy: string | null; subsidiaryId: string }) => {
+    const author = ref.createdBy ? byId.get(ref.createdBy) : undefined;
+    return author?.organisationMemberships.find((m) => m.organisationId === organisationId);
+  };
   return {
     roleOf: (ref) => {
-      const author = ref.createdBy ? byId.get(ref.createdBy) : undefined;
-      if (!author) return null;
-      if (can(author.role, 'scope.organisation')) return author.role;
+      const membership = membershipOf(ref);
+      if (!membership) return null;
+      if (can(membership.role, 'scope.organisation')) return membership.role;
       return rowRole.get(`${ref.createdBy}|${ref.subsidiaryId}`) ?? null;
     },
-    // A profile that is gone cannot sign in: it routes like a disabled one.
-    disabled: (id) => {
-      const author = id ? byId.get(id) : undefined;
-      return author ? author.disabledAt !== null : true;
+    // A profile that is gone cannot sign in: it routes like a disabled one, as
+    // does an author whose membership of the record's organisation ended.
+    disabled: (ref) => {
+      const author = ref.createdBy ? byId.get(ref.createdBy) : undefined;
+      const membership = membershipOf(ref);
+      return !author || author.disabledAt !== null || !membership || membership.removedAt !== null;
     },
   };
 }
@@ -118,13 +138,13 @@ async function authorRolesIn(
  * the page's authors, their company rows and its companies, never one per row.
  * A record in any other status maps to null.
  */
-export async function approversFor(db: Db, records: readonly PendingRef[]): Promise<Map<string, RecordApprover | null>> {
+export async function approversFor(db: Db, records: readonly PendingRef[], organisationId: string | null): Promise<Map<string, RecordApprover | null>> {
   const out = new Map<string, RecordApprover | null>();
   const pending = records.filter((r) => isPending(r.status));
   for (const r of records) if (!isPending(r.status)) out.set(r.id, null);
   if (!pending.length) return out;
   const [authors, staffed] = await Promise.all([
-    authorRolesIn(db, pending),
+    authorRolesIn(db, organisationId, pending),
     companiesWithActiveSuperAdmin(db, pending.map((r) => r.subsidiaryId)),
   ]);
   for (const r of pending) {
@@ -132,7 +152,7 @@ export async function approversFor(db: Db, records: readonly PendingRef[]): Prom
       r.id,
       recordApprover({
         authorRole: authors.roleOf(r),
-        authorDisabled: authors.disabled(r.createdBy),
+        authorDisabled: authors.disabled(r),
         companyHasActiveSuperAdmin: staffed.has(r.subsidiaryId),
       }),
     );
@@ -196,18 +216,22 @@ async function checkRecordApprover(
     tx.profile.findUnique({
       where: { id: user.id },
       select: {
-        role: true,
         disabledAt: true,
         subsidiaryAccess: { where: { subsidiaryId: record.subsidiaryId, kind: 'assigned' }, select: { role: true } },
+        // phase3-round2-foundation: the decider's membership of the organisation
+        // the request acts in — its role there, never the profile's.
+        organisationMemberships: { where: { organisationId: user.organisationId ?? undefined }, select: { role: true, removedAt: true } },
       },
     }),
-    authorRolesIn(tx, [record]),
+    authorRolesIn(tx, user.organisationId, [record]),
     companiesWithActiveSuperAdmin(tx, [record.subsidiaryId]),
   ]);
   if (!decider || decider.disabledAt) throw new AccountDisabledError();
+  const membership = user.organisationId ? decider.organisationMemberships[0] : undefined;
+  if (!membership || membership.removedAt) throw new ForbiddenException('Only a masterkey or a super_admin may decide records');
   let deciderRole: RequestUser['role'];
-  if (can(decider.role, 'scope.organisation')) {
-    deciderRole = decider.role;
+  if (can(membership.role, 'scope.organisation')) {
+    deciderRole = membership.role;
   } else {
     // Under the central reporter membership a person decides nothing, whatever
     // role the grant names (design D3); under a company membership, with the
@@ -229,7 +253,7 @@ async function checkRecordApprover(
   }
   const approver = recordApprover({
     authorRole: authors.roleOf(record),
-    authorDisabled: authors.disabled(record.createdBy),
+    authorDisabled: authors.disabled(record),
     companyHasActiveSuperAdmin: staffed.has(record.subsidiaryId),
   });
   if (!mayDecideRecord({ id: user.id, role: deciderRole }, record, approver)) {
@@ -256,13 +280,17 @@ export async function awaitingDecisionWhere(db: Db, user: RequestUser): Promise<
   if (!can(user.role, 'record.decide') || !user.organisationId) return null;
   const organisationId = user.organisationId;
   const [masterkeys, superAdminRows] = await Promise.all([
-    db.profile.findMany({ where: { organisationId, role: 'masterkey', disabledAt: null }, select: { id: true } }),
+    // phase3-round2-foundation: the organisation's masterkey memberships.
+    db.organisationMembership.findMany({
+      where: { organisationId, role: 'masterkey', removedAt: null, profile: { disabledAt: null } },
+      select: { profileId: true },
+    }),
     db.userSubsidiaryAccess.findMany({
       where: { organisationId, ...SUPER_ADMIN_ROW, profile: { disabledAt: null } },
       select: { userId: true, subsidiaryId: true, profile: { select: { disabledAt: true, invitation: { select: { status: true } } } } },
     }),
   ]);
-  const masterkeyIds = masterkeys.map((m) => m.id);
+  const masterkeyIds = masterkeys.map((m) => m.profileId);
   // Authors who are super_admins of the record's company (their records go to
   // the masterkeys while they are not disabled, whether or not they accepted).
   const bySuperAdmin: Prisma.ActivityRecordWhereInput[] = superAdminRows.map((r) => ({ createdBy: r.userId, subsidiaryId: r.subsidiaryId }));
@@ -280,4 +308,58 @@ export async function awaitingDecisionWhere(db: Db, user: RequestUser): Promise<
   // A super_admin: the records of its companies routed to their super_admin.
   const mine = user.accessibleSubsidiaryIds.filter((id) => staffed.includes(id));
   return { ...pending, AND: [{ subsidiaryId: { in: mine } }, { NOT: { OR: toMasterkeys } }] };
+}
+
+/**
+ * phase3-round2-foundation (items 26, 27): the queue of one submission
+ * attempt, stored in the submit's own transaction — a rollback leaves none,
+ * and a retry of the same attempt (`submissionCount`) finds the row already
+ * there and adds nothing (the unique key). The route is the one the approver
+ * rule gives at this moment, from the same facts (`reviewAssignmentRoute`),
+ * so a later role change leaves the attempt's queue as it was. It grants
+ * nothing: every decision still checks the decider's current authority. A
+ * package's records carry the package's assignment.
+ */
+export async function recordReviewAssignment(
+  tx: Db,
+  attempt: {
+    subject: 'record' | 'package';
+    id: string;
+    subsidiaryId: string;
+    createdBy: string | null;
+    submissionCount: number;
+    submittedAt: Date;
+    submittedBy: string;
+    packageAssignmentId?: string | null;
+  },
+): Promise<string> {
+  const company = await tx.subsidiary.findUniqueOrThrow({ where: { id: attempt.subsidiaryId }, select: { organisationId: true } });
+  const [authors, staffed] = await Promise.all([
+    authorRolesIn(tx, company.organisationId, [attempt]),
+    companiesWithActiveSuperAdmin(tx, [attempt.subsidiaryId]),
+  ]);
+  const route = reviewAssignmentRoute({
+    authorRole: authors.roleOf(attempt),
+    authorDisabled: authors.disabled(attempt),
+    companyHasActiveSuperAdmin: staffed.has(attempt.subsidiaryId),
+  });
+  const key = attempt.subject === 'record' ? { activityRecordId: attempt.id } : { fuelBatchId: attempt.id };
+  const existing = await tx.reviewAssignment.findFirst({ where: { ...key, submissionCount: attempt.submissionCount }, select: { id: true } });
+  if (existing) return existing.id;
+  const created = await tx.reviewAssignment.create({
+    data: {
+      organisationId: company.organisationId,
+      subsidiaryId: attempt.subsidiaryId,
+      subject: attempt.subject,
+      ...key,
+      packageAssignmentId: attempt.subject === 'record' ? (attempt.packageAssignmentId ?? null) : null,
+      submissionCount: attempt.submissionCount,
+      submittedAt: attempt.submittedAt,
+      submittedBy: attempt.submittedBy,
+      queue: route.queue,
+      reason: route.reason,
+    },
+    select: { id: true },
+  });
+  return created.id;
 }

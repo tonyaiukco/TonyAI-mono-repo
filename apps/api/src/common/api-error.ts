@@ -56,6 +56,7 @@ export function errorBody(
 /** The sentence of every coded 404 — the messages these routes always used. */
 const NOT_FOUND_MESSAGES = {
   subsidiary_not_found: 'Subsidiary not found',
+  organisation_not_found: 'Organisation not found',
   location_not_found: 'Location not found',
   record_not_found: 'Activity record not found',
   evidence_not_found: 'Evidence not found',

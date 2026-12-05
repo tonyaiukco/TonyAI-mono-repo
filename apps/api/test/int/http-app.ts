@@ -14,8 +14,9 @@ import { apiTokenIssuer } from './db';
 export interface HttpApp {
   app: INestApplication;
   base: string;
-  /** A request as `userId`, JSON in and out; `membership` names the selected company membership. */
-  call(userId: string, method: string, path: string, body?: unknown, membership?: string): Promise<Answer>;
+  /** A request as `userId`, JSON in and out; `membership` names the selected company membership,
+   *  `organisation` the organisation (`X-TonyAI-Organisation`, phase3-round2-foundation). */
+  call(userId: string, method: string, path: string, body?: unknown, membership?: string, organisation?: string): Promise<Answer>;
   /** A multipart request as `userId`: `fields` beside one file; `membership` as for `call`. */
   upload(userId: string, path: string, file: { bytes: Buffer; name: string; type: string }, fields?: Record<string, string>, membership?: string): Promise<Answer>;
   close(): Promise<void>;
@@ -75,9 +76,10 @@ export async function startHttpApp(env: Record<string, string> = {}): Promise<Ht
   return {
     app,
     base,
-    async call(userId, method, path, body, membership) {
+    async call(userId, method, path, body, membership, organisation) {
       const headers: Record<string, string> = { authorization: `Bearer ${await token(userId)}` };
       if (membership) headers['x-tonyai-membership'] = membership;
+      if (organisation) headers['x-tonyai-organisation'] = organisation;
       if (body !== undefined) headers['content-type'] = 'application/json';
       return answer(await fetch(`${base}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }));
     },

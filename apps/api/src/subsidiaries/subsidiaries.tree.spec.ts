@@ -16,8 +16,7 @@ import {
   makeSubsidiary,
   makeSuperAdmin,
   stubRead,
-  type PrismaMock,
-} from '../../test/helpers';
+  type PrismaMock, actorStub } from '../../test/helpers';
 
 /**
  * The group tree on the company service (inc26-group-tree, tasks 3.1–3.5,
@@ -641,9 +640,9 @@ describe('SubsidiariesService — the group tree', () => {
   describe('the actor as it stands, and the row as deleted (owner review of WP7, P2)', () => {
     it('a masterkey demoted while the request waited creates nothing (third review, P2)', async () => {
       tree(prisma, [ROOT]);
-      prisma.txClient.profile.findUnique.mockResolvedValue({
+      prisma.txClient.profile.findUnique.mockImplementation(actorStub({
         role: 'auditor', organisationId: 'org-1', disabledAt: null, organisation: { offboardedAt: null }, subsidiaryAccess: [],
-      });
+      }));
       await expect(service.create(masterkey(), { legalName: 'New', geographyCode: 'TR', parentId: 'sub-root' } as never)).rejects.toBeDefined();
       expect(prisma.txClient.subsidiary.create).not.toHaveBeenCalled();
       expect(audit.record).not.toHaveBeenCalled();
@@ -656,9 +655,9 @@ describe('SubsidiariesService — the group tree', () => {
       ['disabled', { disabledAt: new Date() }],
     ])('a masterkey %s while the request waited updates and deletes nothing', async (_what, over) => {
       prisma.subsidiary.findUnique.mockResolvedValue(company());
-      prisma.txClient.profile.findUnique.mockResolvedValue({
+      prisma.txClient.profile.findUnique.mockImplementation(actorStub({
         role: 'masterkey', organisationId: 'org-1', disabledAt: null, organisation: { offboardedAt: null }, subsidiaryAccess: [], ...over,
-      });
+      }));
       await expect(service.update(masterkey(), 'sub-2', { legalName: 'x' })).rejects.toBeDefined();
       await expect(service.remove(masterkey(), 'sub-2')).rejects.toBeDefined();
       expect(prisma.txClient.subsidiary.update).not.toHaveBeenCalled();

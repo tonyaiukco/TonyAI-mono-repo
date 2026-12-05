@@ -23,6 +23,16 @@ function prismaFor(
     },
     subsidiary: { findMany: vi.fn(async () => data.companies ?? []) },
     userSubsidiaryAccess: { findMany: vi.fn(async () => data.rows ?? []) },
+    // phase3-round2-foundation: the caller's one membership — the organisation
+    // the request was read in, with the account's role there.
+    organisationMembership: {
+      findMany: vi.fn(async () => (caller.organisationId
+        ? [{
+            organisationId: caller.organisationId, role: data.accountRole ?? caller.role,
+            organisation: { legalName: 'Org One', tradingName: null, onboardingCompletedAt },
+          }]
+        : [])),
+    },
   };
 }
 
@@ -215,3 +225,17 @@ describe('GET /me — memberships (phase3 design D4)', () => {
     expect(body.onboardingPending).toBe(true);
   });
 });
+
+describe('GET /me — the selectable organisations (phase3-round2-foundation)', () => {
+  it('lists only active memberships of organisations not offboarded, and the one read in', async () => {
+    const caller = makeMasterkey();
+    const prisma = prismaFor(caller);
+    const body = await new AuthController(prisma as never, {} as PreferencesService).me(caller);
+    expect(prisma.organisationMembership.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { profileId: caller.id, removedAt: null, organisation: { offboardedAt: null } },
+    }));
+    expect(body.organisations).toEqual([{ organisationId: caller.organisationId, legalName: 'Org One', tradingName: null, role: 'masterkey', selected: true }]);
+    expect(body.selectedOrganisationId).toBe(caller.organisationId);
+  });
+});
+

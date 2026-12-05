@@ -4,6 +4,8 @@
 
 ## Inventory coverage and report datasets (LP3-04 contract)
 
+> **Round 2 lineage (phase3-round2-foundation).** A dataset is captured from, and keeps naming, one boundary **version** (`boundaryId`); its content, fingerprint and issuances never change. Beside the versions the foundation keeps one current declaration per organisation and year (`boundary_declarations`, docs/architecture/data-model.md), a copy of that year's highest version kept in step with it. Capture and issuance still read the version they name; PR3 publishes how a capture names the current declaration, alongside the version format retained here.
+
 `ReportDataset`, `InventoryBoundarySnapshot` and `ReportIssuance` are additive
 contracts exported by `@tonyai/shared-types`. LP4-03 changed the live side
 ("Live reports and issued reports", below): `ReportMetaDTO` carries the

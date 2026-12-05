@@ -140,6 +140,27 @@ A company's own gas density and methane share for one reporting year (specificat
 
 **Read at calculation time, never stored on a record but in its snapshot.** The engine reads the row of the record's company and year (`CalculationInput.subsidiaryId`) and scales the priced volume by `(density × share) ÷ (default density × default share)`; the snapshot lists both values as inputs with origin `company_profile` or `default`, cites the release's two parameter rows, and records the ratio as `conversionFactor`. Changing or withdrawing a row rewrites no record: an open record priced with the earlier values is stale (`calculation_stale`) until saved again or re-priced.
 
+### Round 2 foundation (`phase3-round2-foundation`)
+
+Migration `20261205120000_phase3_round2_foundation`, additive: no existing column, key or row changes meaning, and every legacy table reads byte-identical after it (`packages/db/scripts/round2-upgrade.mjs`).
+
+| Table | Holds | Written by |
+| --- | --- | --- |
+| `organisation_memberships` | person × organisation: `role` there, `removed_at`/`removed_by` when that organisation's access ended | the `profiles_home_membership` trigger (home membership, back-filled from every profile with an organisation); the operator's offboarding ends one |
+| `membership_access_removals` | a withdrawn company row or grant: role, kind, categories (or unknown), when, by whom, `restored_at` (PR2) | the `user_subsidiary_access_removed` trigger on every delete; the back-fill from legacy audit rows |
+| `invitation_issuances` | one invitation link: organisation, recipient address, issuer, issued time, expiry basis (`auth_link` until PR2's seven-day `issuance`), used / cancelled / superseded, the generation it replaced; `open_key` unique while open | the `invitations_issuance_bridge` trigger from the legacy `invitations` row; the back-fill |
+| `review_assignments` | one submission attempt of a record or a package: organisation, owning company, `submission_count`, queue and reason; a package's records point at its row of the same company (composite key) | the API, in the submit transaction (`recordReviewAssignment`) |
+| `boundary_declarations` (+ `_entities`, `_policies`, `_cells`, `_sources`) | the current declaration of an organisation's reporting year: a copy of that year's highest version, with the version it came from | the `boundary_declarations_sync` statement triggers on the six version tables (both revisions) and the back-fill, through `boundary_declaration_refresh` |
+| `reporting_year_closures` (+ `_exclusions`) | a closed year: scope (organisation or one company), who and when, reopen reason, `open_key` (one in force per year and scope); each excluded company × category with its reason | nothing yet (PR3, K2) |
+
+Also new: `locations.retired_at` / `retired_by` (a retired location keeps its id, company and records; PR2 sets it) and a unique receipt per person, kind and notice version on `consents`. Every new table is API-only (RLS on, no client policy, no client privilege); the runtime role reads them all, inserts review assignments and may end a membership (`removed_at`, `removed_by`); nothing else.
+
+**Boundary lineage.** A captured dataset and its issuances keep pointing at the version they were captured from (`report_datasets.boundary_id`); nothing in the foundation rewrites a version, a dataset, a fingerprint or an issued file. The current declaration is a copy beside them, kept identical to its year's highest version while the versioned writer is live — an unconfirmed version included, a removed open version handing back to the one below. PR3 moves editing to the declaration and stops the copy. An exact period lock (`period_locks`, a company's `Annual` included) is never a year closure: the migration created none.
+
+**The declaration's id.** It is rebuilt with a new id when its source version is deleted (an open version removed): harmless while it is a copy. PR3, which edits the declaration, drops the sync triggers in the same release that switches the writer, so neither a deleted version nor the previous revision's writes overwrite an edit.
+
+**Legacy pending items.** A record or package without a review assignment — submitted before the release, or by the previous application revision during the rollout window — keeps today's routing (`recordApprover` on current roles); `round2-upgrade.mjs compare` reports how many. They are assigned only by a later audited reconciliation, never by guessing a historical route.
+
 ## Roles (RBAC)
 
 The four roles of INC-2.6 §1 and §6 (OpenSpec `inc26-roles-approval-chain`). Every account holds exactly one; the canonical list is `USER_ROLES` in `@tonyai/shared-types`, the same four as Prisma's `UserRole` and the `"UserRole"` enum.

@@ -28,10 +28,16 @@ export class AuthController {
   @Get('me')
   @AllowUnselected()
   async me(@CurrentUser() user: RequestUser): Promise<AuthUser> {
-    const profile = await this.prisma.profile.findUnique({
-      where: { id: user.id },
-      include: { organisation: { select: { onboardingCompletedAt: true } } },
+    const profile = await this.prisma.profile.findUnique({ where: { id: user.id } });
+    // phase3-round2-foundation: the person's selectable organisations (their
+    // active memberships) and the one this answer was read in. Its role there,
+    // not the profile's, decides the company picker and the setup wizard.
+    const contexts = await this.prisma.organisationMembership.findMany({
+      where: { profileId: user.id, removedAt: null, organisation: { offboardedAt: null } },
+      select: { organisationId: true, role: true, organisation: { select: { legalName: true, tradingName: true, onboardingCompletedAt: true } } },
+      orderBy: [{ organisation: { legalName: 'asc' } }, { organisationId: 'asc' }],
     });
+    const current = contexts.find((c) => c.organisationId === user.organisationId);
     return {
       id: user.id,
       email: user.email,
@@ -50,7 +56,7 @@ export class AuthController {
             kind: user.grantKinds?.[subsidiaryId] ?? 'assigned',
           }))
         : [],
-      memberships: profile ? await this.memberships(user, profile.role) : [],
+      memberships: profile && current ? await this.memberships(user, current.role) : [],
       selectedMembership: membershipKey(user.membership) ?? null,
       closedCategories: Object.entries(user.closedCategories ?? {}).map(([subsidiaryId, categories]) => ({ subsidiaryId, categories: [...categories] })),
       // The column's CHECK admits only supported locales; a row from before it
@@ -59,9 +65,17 @@ export class AuthController {
       language: isLocale(profile?.language) ? profile.language : DEFAULT_LOCALE,
       theme: profile?.theme ?? 'light',
       // A masterkey of an organisation whose setup is not finished (D8): the
-      // web holds them on the wizard. Read from the account's own role, so the
-      // wizard comes before the company picker.
-      onboardingPending: can(profile?.role, 'onboarding.run') && !!profile?.organisation && profile.organisation.onboardingCompletedAt === null,
+      // web holds them on the wizard. Read from the membership's own role in
+      // the organisation read, so the wizard comes before the company picker.
+      onboardingPending: !!current && can(current.role, 'onboarding.run') && current.organisation.onboardingCompletedAt === null,
+      organisations: contexts.map((c) => ({
+        organisationId: c.organisationId,
+        legalName: c.organisation.legalName,
+        tradingName: c.organisation.tradingName,
+        role: c.role,
+        selected: c.organisationId === user.organisationId,
+      })),
+      selectedOrganisationId: user.organisationId,
     };
   }
 

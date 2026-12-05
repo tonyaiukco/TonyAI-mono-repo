@@ -8,12 +8,14 @@ import {
 import { Reflector } from '@nestjs/core';
 import { PrismaService } from '../prisma/prisma.service';
 import { ALLOW_UNSELECTED_KEY, IS_PUBLIC_KEY } from './public.decorator';
+import { activeMemberships, resolveOrganisation, type ActiveMembership } from './organisation-membership';
 import { tokenVerifier, TokenVerificationError } from './token-verifier';
 import { AccountDisabledError, CompanySelectionRequiredError, SessionRevokedError } from './access-errors';
 import { ResourceNotFoundError } from '../common/api-error';
 import {
   CENTRAL_REPORTER_MEMBERSHIP,
   MEMBERSHIP_HEADER,
+  ORGANISATION_HEADER,
   can,
   holdsRecords,
   isCategory,
@@ -113,10 +115,13 @@ export class SupabaseAuthGuard implements CanActivate {
     }
     // D19: a disabled account is refused on its next request — not when its
     // token expires, which is what a Supabase Auth ban alone would give (the
-    // token verifier checks a signature and an expiry, never the session). An
-    // offboarded organisation's members are refused the same way (K6), even
-    // one an incomplete offboarding missed.
-    if (profile.disabledAt || profile.organisation?.offboardedAt) {
+    // token verifier checks a signature and an expiry, never the session).
+    // The disable is identity-wide: every organisation of the person. A member
+    // whose only organisation was offboarded is refused the same way (K6), even
+    // one an incomplete offboarding missed; a member of another organisation
+    // too keeps that one (phase3-round2-foundation).
+    const memberships = await activeMemberships(this.prisma, profile.id);
+    if (profile.disabledAt || (profile.organisation?.offboardedAt && memberships.length === 0)) {
       throw new AccountDisabledError();
     }
     // A session that began before the account's sessions were revoked (a
@@ -131,14 +136,27 @@ export class SupabaseAuthGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
+    // phase3-round2-foundation: the organisation first (`X-TonyAI-Organisation`,
+    // else the one active membership), then the company or central reporter
+    // key inside it, with that membership's role and that organisation's rows
+    // only. An offboarded organisation's members are refused as before (K6)
+    // when it was their only one.
+    const orgHeader = request.headers[ORGANISATION_HEADER.toLowerCase()] as string | string[] | undefined;
+    const organisation = resolveOrganisation(
+      memberships,
+      typeof orgHeader === 'string' ? orgHeader : undefined,
+      { allowUnselected: !!allowUnselected, homeOffboarded: !!profile.organisation?.offboardedAt },
+    );
     const header = request.headers[MEMBERSHIP_HEADER.toLowerCase()] as string | string[] | undefined;
-    const access = await readAccess(this.prisma, profile, typeof header === 'string' ? header : undefined, { allowUnselected: !!allowUnselected });
+    const access = await readAccess(this.prisma, membershipProfile(profile, organisation), typeof header === 'string' ? header : undefined, {
+      allowUnselected: !!allowUnselected,
+    });
 
     const user: RequestUser = {
       id: profile.id,
       email: profile.email,
       fullName: profile.fullName,
-      organisationId: profile.organisationId,
+      organisationId: organisation?.organisationId ?? null,
       ...access,
     };
     request.user = user;
@@ -152,6 +170,25 @@ interface AccessRow {
   kind: string;
   role: string;
   categories: string[] | null;
+}
+
+/**
+ * The profile `readAccess` reads, inside one organisation membership: its
+ * organisation, its role there, and that organisation's access rows alone. No
+ * membership: no organisation, so no company and no power (`readAccess`
+ * default-denies) and the least role — the role left on the profile is never used.
+ */
+export function membershipProfile(
+  profile: { role: RequestUser['role']; subsidiaryAccess: Array<AccessRow & { organisationId: string }> },
+  membership: ActiveMembership | null,
+): { organisationId: string | null; role: RequestUser['role']; subsidiaryAccess: AccessRow[] } {
+  // The least role: an organisation-wide role held elsewhere acts nowhere here.
+  if (!membership) return { organisationId: null, role: 'standard_user', subsidiaryAccess: [] };
+  return {
+    organisationId: membership.organisationId,
+    role: membership.role,
+    subsidiaryAccess: profile.subsidiaryAccess.filter((a) => a.organisationId === membership.organisationId),
+  };
 }
 
 /** What the guard resolves from a profile and a selection (phase3 design D3). */

@@ -17,18 +17,34 @@ vi.mock('./token-verifier', async (importOriginal) => ({
 }));
 
 function createPrismaMock() {
+  const profile = { findUnique: vi.fn() };
   return {
-    profile: { findUnique: vi.fn() },
+    profile,
     subsidiary: { findMany: vi.fn().mockResolvedValue([]) },
     // The grant rows at a company a standard user's categories are masked by (design D7).
     userSubsidiaryAccess: { findMany: vi.fn().mockResolvedValue([]) },
+    // phase3-round2-foundation: the person's active memberships — by default the
+    // home membership the profile just read mirrors (its organisation and role),
+    // none when it has no organisation or that organisation was offboarded.
+    // A case about several organisations stubs its own.
+    organisationMembership: {
+      findMany: vi.fn(async () => {
+        const read = await profile.findUnique.mock.results.at(-1)?.value;
+        if (!read?.organisationId || read.organisation?.offboardedAt) return [];
+        return [{ organisationId: read.organisationId, role: read.role }];
+      }),
+    },
   };
 }
 type PrismaMock = ReturnType<typeof createPrismaMock>;
 
-function makeContext(membership?: string): { context: ExecutionContext; request: { user?: RequestUser } } {
+function makeContext(membership?: string, organisation?: string): { context: ExecutionContext; request: { user?: RequestUser } } {
   const request: { headers: Record<string, string>; user?: RequestUser } = {
-    headers: { authorization: 'Bearer tok', ...(membership === undefined ? {} : { 'x-tonyai-membership': membership }) },
+    headers: {
+      authorization: 'Bearer tok',
+      ...(membership === undefined ? {} : { 'x-tonyai-membership': membership }),
+      ...(organisation === undefined ? {} : { 'x-tonyai-organisation': organisation }),
+    },
   };
   const context = {
     switchToHttp: () => ({ getRequest: () => request }),
@@ -58,7 +74,7 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
     email: 'u@x',
     role,
     organisationId,
-    subsidiaryAccess: rows.map((r) => ({ categories: [], kind: 'assigned', role: 'standard_user', ...r })),
+    subsidiaryAccess: rows.map((r) => ({ categories: [], kind: 'assigned', role: 'standard_user', organisationId: organisationId ?? 'org-1', ...r })),
   });
   // The guard's same-organisation read answers the ids it is asked for that are in `inOrg`.
   const organisation = (inOrg: string[], nodes: { id: string; parentId: string | null; nodeType?: string; control?: string }[] = []) =>
@@ -72,6 +88,37 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
     await guard.canActivate(context);
     return request.user!;
   };
+
+  // phase3-round2-foundation: one identity in two organisations.
+  const ORG_B = '22222222-2222-4222-8222-222222222222';
+  const twoOrganisations = () => {
+    prisma.profile.findUnique.mockResolvedValue({
+      ...profileOf('masterkey', []),
+      subsidiaryAccess: [{ subsidiaryId: B, categories: ['Electricity'], kind: 'assigned', role: 'standard_user', organisationId: ORG_B }],
+    });
+    prisma.organisationMembership.findMany.mockResolvedValue([
+      { organisationId: 'org-1', role: 'masterkey' },
+      { organisationId: ORG_B, role: 'standard_user' },
+    ]);
+  };
+
+  it("names the organisation first: in B, B's role and B's rows alone — never A's masterkey", async () => {
+    twoOrganisations();
+    organisation([B]);
+    const { context, request } = makeContext(undefined, ORG_B.toUpperCase());
+    await guard.canActivate(context);
+    expect(request.user).toMatchObject({
+      organisationId: ORG_B, role: 'standard_user', accessibleSubsidiaryIds: [B], membership: { kind: 'company', subsidiaryId: B },
+    });
+  });
+
+  it('with two organisations and none named: organisation_selection_required; one it does not hold: organisation_not_found', async () => {
+    twoOrganisations();
+    organisation([B]);
+    await expect(run()).rejects.toMatchObject({ response: { code: 'organisation_selection_required' } });
+    const { context } = makeContext(undefined, FOREIGN);
+    await expect(guard.canActivate(context)).rejects.toMatchObject({ response: { code: 'organisation_not_found' } });
+  });
 
   it('a person with one company role needs no selection: that company, its role and its categories', async () => {
     prisma.profile.findUnique.mockResolvedValue(profileOf('standard_user', [{ subsidiaryId: A, categories: ['Electricity', 'Natural Gas'] }]));
