@@ -172,9 +172,9 @@ export function createPrismaMock() {
     client.subsidiary.findFirst.mockResolvedValue(null);
     client.inventoryBoundarySubsidiary.findMany.mockResolvedValue([]);
     client.userSubsidiaryAccess.findMany.mockResolvedValue([]);
-    client.profile.findUnique.mockResolvedValue({
+    client.profile.findUnique.mockImplementation(actorStub({
       role: 'masterkey', organisationId: 'org-1', disabledAt: null, organisation: { offboardedAt: null }, subsidiaryAccess: [],
-    });
+    }));
     client.inventoryBoundary.findFirst.mockResolvedValue(null);
     // A subsidiary update reads its row again inside the transaction, after
     // locking it (owner review of WP7): the same row a spec stubs on the root
@@ -326,5 +326,27 @@ export function makeAuditor(overrides: Partial<RequestUser> = {}): RequestUser {
     accessibleSubsidiaryIds: ['sub-1', 'sub-2', 'sub-3', 'sub-4', 'sub-5'],
     categoryGrants: {},
     ...overrides,
+  };
+}
+
+/**
+ * phase3-round2-foundation: an actor's profile as the in-transaction re-read
+ * (`lockAndReadActor`) asks for it — the profile itself and its membership of
+ * the organisation the select names, which a single-organisation fixture
+ * holds exactly when that is the profile's own organisation (the home
+ * membership mirrors `profiles.role`). A profile of another organisation
+ * answers no membership, as the database does.
+ */
+export function actorStub<T extends { role?: unknown; organisationId?: unknown; organisation?: { offboardedAt?: Date | null } | null } | null>(profile: T) {
+  return async (args?: { select?: { organisationMemberships?: { where?: { organisationId?: string } } } }) => {
+    if (!profile) return profile;
+    const asked = args?.select?.organisationMemberships?.where?.organisationId;
+    const held = profile.organisationId === undefined || asked === undefined || asked === profile.organisationId;
+    return {
+      ...profile,
+      organisationMemberships: held
+        ? [{ role: profile.role, removedAt: null, organisation: { offboardedAt: profile.organisation?.offboardedAt ?? null } }]
+        : [],
+    };
   };
 }

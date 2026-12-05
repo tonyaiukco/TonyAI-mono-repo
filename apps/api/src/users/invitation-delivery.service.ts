@@ -57,9 +57,13 @@ export class InvitationDeliveryService {
     }
     const { email, fullName, organisation } = invitation.profile;
 
+    // This attempt's own time, stamped before its link is made: the delivered
+    // generation is dated from it (below), never from a later attempt that
+    // overlapped this one.
+    const attemptAt = new Date();
     await db.invitation.updateMany({
       where: { profileId, status: InvitationStatus.pending },
-      data: { attempts: { increment: 1 }, lastAttemptAt: new Date() },
+      data: { attempts: { increment: 1 }, lastAttemptAt: attemptAt },
     });
 
     let token: string | null = null;
@@ -124,7 +128,7 @@ export class InvitationDeliveryService {
     // Still pending: a disable in the meantime revoked it, and that stands.
     await db.invitation.updateMany({
       where: { profileId, status: InvitationStatus.pending },
-      data: { status: InvitationStatus.sent, sentAt: new Date(), lastErrorStep: null, lastErrorCode: null },
+      data: { status: InvitationStatus.sent, sentAt: new Date(), lastAttemptAt: attemptAt, lastErrorStep: null, lastErrorCode: null },
     });
     return { delivered: true };
   }

@@ -66,7 +66,15 @@ function fakePrisma() {
     profile: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
         const p = profiles.find((q) => q.id === where.id);
-        return p ? { ...p, subsidiaryAccess: p.subsidiaryAccess.map((a) => ({ ...a })) } : null;
+        return p ? { ...p, subsidiaryAccess: p.subsidiaryAccess.map((a) => ({ organisationId: p.organisationId, ...a })) } : null;
+      }),
+    },
+    // phase3-round2-foundation: each profile's one membership, in its organisation.
+    organisationMembership: {
+      findUnique: vi.fn(async ({ where }: { where: { profileId_organisationId: { profileId: string; organisationId: string } } }) => {
+        const key = where.profileId_organisationId;
+        const p = profiles.find((q) => q.id === key.profileId && q.organisationId === key.organisationId);
+        return p ? { organisationId: p.organisationId, role: p.role, removedAt: null, organisation: { offboardedAt: null } } : null;
       }),
     },
     userSubsidiaryAccess: { findMany: vi.fn(async () => []) },

@@ -56,6 +56,15 @@ const SUMMARY_SELECT = {
 
 type SummaryRow = Prisma.ProfileGetPayload<{ select: typeof SUMMARY_SELECT }>;
 
+/**
+ * The summary's select for one organisation (phase3-round2-foundation): a
+ * person may hold company rows in several organisations, and a reader sees
+ * only its own organisation's — never another's company, role or categories.
+ */
+function summarySelect(organisationId: string) {
+  return { ...SUMMARY_SELECT, subsidiaryAccess: { ...SUMMARY_SELECT.subsidiaryAccess, where: { organisationId } } };
+}
+
 const iso = (value: Date | null): string | null => (value ? value.toISOString() : null);
 
 /**
@@ -203,7 +212,7 @@ function listedWhere(view: UsersView): Prisma.ProfileWhereInput {
       organisationId: view.organisationId,
       OR: [
         { role: { in: [...ROLE_CAPABILITIES['scope.organisation']] } },
-        { subsidiaryAccess: { some: { subsidiaryId: view.view } } },
+        { subsidiaryAccess: { some: { subsidiaryId: view.view, organisationId: view.organisationId } } },
       ],
     };
   }
@@ -214,8 +223,8 @@ function listedWhere(view: UsersView): Prisma.ProfileWhereInput {
     organisationId: view.organisationId,
     role: { in: [...COMPANY_ROLES] },
     OR: [
-      { subsidiaryAccess: { none: {} } },
-      { subsidiaryAccess: { some: { subsidiaryId: { in: [...view.scope] } } } },
+      { subsidiaryAccess: { none: { organisationId: view.organisationId } } },
+      { subsidiaryAccess: { some: { subsidiaryId: { in: [...view.scope] }, organisationId: view.organisationId } } },
     ],
   };
 }
@@ -236,7 +245,7 @@ export class UsersQueryService {
       where: after ? { AND: [where, keysetWhere(USERS_SORT, after) as Prisma.ProfileWhereInput] } : where,
       orderBy: keysetOrderBy(USERS_SORT) as Prisma.ProfileOrderByWithRelationInput[],
       take: limit + 1,
-      select: SUMMARY_SELECT,
+      select: summarySelect(view.organisationId),
     });
     return toCursorPage(rows, limit, USERS_SORT, binding, (r) => [r.createdAt, r.id], (r) => toUserSummary(r, summaryScope(view)));
   }
@@ -255,7 +264,7 @@ export class UsersQueryService {
       // may since hold no row inside the reader's companies (only the rows
       // inside them are shown).
       : { id: profileId, organisationId: view.organisationId, role: { in: [...COMPANY_ROLES] } };
-    const row = await this.prisma.profile.findFirst({ where, select: SUMMARY_SELECT });
+    const row = await this.prisma.profile.findFirst({ where, select: summarySelect(view.organisationId) });
     if (!row) throw new ResourceNotFoundError('user_not_found');
     return toUserSummary(row, summaryScope(view));
   }

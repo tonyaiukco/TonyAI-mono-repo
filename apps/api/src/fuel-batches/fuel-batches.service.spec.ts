@@ -92,6 +92,16 @@ function harness(seen: FuelBatch, options: { locked?: FuelBatch; recordsNow?: st
     activityRecord: {
       findMany: vi.fn(async () => (options.recordsNow ?? seenRecords.map((r) => r.id)).map((id) => ({ id }))),
     },
+    // phase3-round2-foundation: a submit's package review assignment — the
+    // approver rule's facts (no author or super_admin known here: the fallback
+    // queue) and the row it writes.
+    subsidiary: { findUniqueOrThrow: vi.fn(async () => ({ organisationId: 'org-1' })) },
+    profile: { findMany: vi.fn(async () => []) },
+    userSubsidiaryAccess: { findMany: vi.fn(async () => []) },
+    reviewAssignment: {
+      findFirst: vi.fn(async () => null),
+      create: vi.fn(async () => ({ id: 'package-assignment' })),
+    },
   };
   const prisma = {
     fuelBatch: { findFirst: vi.fn(async () => seen) },

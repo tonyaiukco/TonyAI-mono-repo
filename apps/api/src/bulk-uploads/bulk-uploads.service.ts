@@ -508,9 +508,13 @@ export class BulkUploadsService {
       // the rows it stored (read committed: each statement sees them).
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('tonyai.bulk_upload_file'), hashtext(${`${upload.organisationId}|${definition.category}|${upload.sha256}`}))`;
       const sentBefore = await this.sentBefore(tx, upload);
-      // The caller as it stands, under its profile's share lock: an access
-      // change committed before this point is the one the rows are judged by.
+      // The caller as it stands, under its profile's and its organisation
+      // membership's share locks (the profile first, as every access write
+      // takes them): an access change or an end of this organisation's
+      // membership committed before this point is the one the rows are
+      // judged by (phase3-round2-foundation).
       await tx.$queryRaw`SELECT 1 FROM profiles WHERE id = ${user.id}::uuid FOR SHARE`;
+      await tx.$queryRaw`SELECT 1 FROM organisation_memberships WHERE profile_id = ${user.id}::uuid AND organisation_id = ${upload.organisationId}::uuid FOR SHARE`;
       const reader = await currentReader(tx, user);
       assertMayUpload(reader, definition.category);
 

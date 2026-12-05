@@ -8,7 +8,7 @@ import type { RequestUser } from '../auth/auth.types';
 import type { CalculationsService } from '../calculations/calculations.service';
 import { ResourceNotFoundError } from '../common/api-error';
 import type { PrismaService } from '../prisma/prisma.service';
-import { makeAuditor, makeMasterkey, makeStandardUser, makeSuperAdmin } from '../../test/helpers';
+import { makeAuditor, makeMasterkey, makeStandardUser, makeSuperAdmin, actorStub } from '../../test/helpers';
 import { PutNetworkGasCompositionDto } from './dto/put-network-gas-composition.dto';
 import { NetworkGasCompositionsService } from './network-gas-compositions.service';
 
@@ -64,7 +64,7 @@ function build() {
     $executeRaw: vi.fn(async (..._args: unknown[]) => 1),
     // lockAndReadActor's re-read of the actor: the super_admin as it stands now.
     profile: {
-      findUnique: vi.fn(async () => ({
+      findUnique: vi.fn(actorStub({
         role: 'super_admin', organisationId: 'org-1', disabledAt: null, organisation: { offboardedAt: null },
         subsidiaryAccess: [{ subsidiaryId: 'sub-1' }, { subsidiaryId: 'sub-2' }],
       })),
@@ -240,9 +240,9 @@ describe('NetworkGasCompositionsService — the actor as it stands at the write'
     ['the company\'s grant withdrawn', { role: 'super_admin', subsidiaryAccess: [{ subsidiaryId: 'sub-2' }] }, ResourceNotFoundError],
   ] as const)('refuses a write after %s, and writes nothing', async (_case, now, refusal) => {
     const { service, prisma, store, audit } = build();
-    prisma.profile.findUnique.mockResolvedValue({
+    prisma.profile.findUnique.mockImplementation(actorStub({
       organisationId: 'org-1', disabledAt: null, organisation: { offboardedAt: null }, ...now,
-    } as never);
+    } as never));
     await expect(service.put(makeSuperAdmin(), 'sub-1', 2025, VALUES)).rejects.toBeInstanceOf(refusal);
     store.set('sub-1|2025', ROW());
     await expect(service.remove(makeSuperAdmin(), 'sub-1', 2025)).rejects.toBeInstanceOf(refusal);

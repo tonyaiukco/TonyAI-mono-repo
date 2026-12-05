@@ -40,6 +40,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   AccessRoleMismatchError,
   AccountDisabledError,
+  AccountInAnotherOrganisationError,
   EmailUnavailableError,
   InvitationClosedError,
   InviteRefusalsExhaustedError,
@@ -908,6 +909,7 @@ export class AccessAdminService {
       await assertKeepsAMasterkey(tx, organisationId, target);
       if (profileId === actor.id) throw new OwnAccountError('disable');
       if (target.disabledAt) return { changed: false };
+      await assertBelongsNowhereElse(tx, profileId, organisationId);
       const now = new Date();
       await tx.profile.update({
         where: { id: profileId },
@@ -956,6 +958,7 @@ export class AccessAdminService {
       const admin = await lockAndReadActor(tx, actor, organisationId, 'users.disable');
       const target = await findMember(tx, organisationId, profileId);
       if (!target.disabledAt) return { changed: false };
+      await assertBelongsNowhereElse(tx, profileId, organisationId);
       const now = new Date();
       await tx.profile.update({
         where: { id: profileId },
@@ -1257,18 +1260,21 @@ async function assertKeepsAMasterkey(
   target: { id: string; role: string; disabledAt: Date | null },
 ): Promise<void> {
   if (target.role !== 'masterkey' || target.disabledAt) return;
-  const others = await tx.profile.count({
+  // phase3-round2-foundation: the organisation's own masterkey memberships —
+  // a masterkey of another organisation keeps nobody's organisation running.
+  const others = await tx.organisationMembership.count({
     where: {
       organisationId,
-      id: { not: target.id },
-      ...ACTIVE_MASTERKEY_PROFILE,
+      profileId: { not: target.id },
+      role: 'masterkey',
+      removedAt: null,
+      profile: ACTIVE_MASTERKEY_PROFILE,
     },
   });
   if (others === 0) throw new LastMasterkeyError();
 }
 
 const ACTIVE_MASTERKEY_PROFILE: Prisma.ProfileWhereInput = {
-  role: 'masterkey',
   disabledAt: null,
   OR: [{ invitation: null }, { invitation: { status: InvitationStatus.accepted } }],
 };
@@ -1280,8 +1286,15 @@ const ACTIVE_MASTERKEY_PROFILE: Prisma.ProfileWhereInput = {
  * offboarding (LP4-01), so an invitation or an enable cannot slip past an
  * offboarding that is disabling everyone.
  */
-export async function lockTenantAdmin(tx: Prisma.TransactionClient, organisationId: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${TENANT_ADMIN_LOCK_NAMESPACE}::int4, ${tenantAdminLockKey(organisationId)}::int4)`;
+export async function lockTenantAdmin(tx: Prisma.TransactionClient, organisationId: string, actorId?: string): Promise<void> {
+  if (actorId === undefined) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${TENANT_ADMIN_LOCK_NAMESPACE}::int4, ${tenantAdminLockKey(organisationId)}::int4)`;
+    return;
+  }
+  // phase3-round2-foundation: the same statement names the acting profile for
+  // this transaction, which the trigger keeping a withdrawn access row
+  // (`user_subsidiary_access_removed`) records as its remover.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${TENANT_ADMIN_LOCK_NAMESPACE}::int4, ${tenantAdminLockKey(organisationId)}::int4), set_config('tonyai.actor_id', ${actorId}, true)`;
 }
 
 /** Refusals an organisation may meet within an hour before every invitation is refused (`account-access`). */
@@ -1335,25 +1348,29 @@ export async function lockAndReadActor(
   organisationId: string,
   capability: Capability,
 ): Promise<AdminActor> {
-  await lockTenantAdmin(tx, organisationId);
+  await lockTenantAdmin(tx, organisationId, actor.id);
   const current = await tx.profile.findUnique({
     where: { id: actor.id },
     select: {
-      role: true,
-      organisationId: true,
       disabledAt: true,
-      organisation: { select: { offboardedAt: true } },
       subsidiaryAccess: { where: { organisationId }, select: { subsidiaryId: true, kind: true, role: true } },
+      organisationMemberships: {
+        where: { organisationId },
+        select: { role: true, removedAt: true, organisation: { select: { offboardedAt: true } } },
+      },
     },
   });
+  // phase3-round2-foundation: the actor's membership of THIS organisation —
+  // its role there, never the profile's (the home membership's mirror).
+  const membership = current?.organisationMemberships[0];
   // Disabled — or the organisation offboarded — since the guard admitted the
   // request (D19, K6): the same answer the guard gives, so the session ends
   // rather than acting once more.
-  if (current?.disabledAt || current?.organisation?.offboardedAt) throw new AccountDisabledError();
-  if (!current || current.organisationId !== organisationId) {
+  if (current?.disabledAt || membership?.organisation.offboardedAt) throw new AccountDisabledError();
+  if (!current || !membership || membership.removedAt) {
     throw new ForbiddenException(REFUSAL[capability] ?? 'Your role may not manage accounts.');
   }
-  const { role, scope } = actingRole(current, actor.membership);
+  const { role, scope } = actingRole({ role: membership.role, subsidiaryAccess: current.subsidiaryAccess }, actor.membership);
   if (!role || !can(role, capability)) {
     throw new ForbiddenException(REFUSAL[capability] ?? 'Your role may not manage accounts.');
   }
@@ -1429,6 +1446,26 @@ export function derivedAccountRole(rows: readonly { kind: string; role: string }
   if (company.length > 0) return 'standard_user';
   const grant = rows.find((r) => r.kind === 'central_reporter');
   return grant && isCompanyRole(grant.role) ? grant.role : null;
+}
+
+/**
+ * phase3-round2-foundation: disabling or enabling an account is identity-wide
+ * (every organisation, and Supabase Auth). One organisation's administrator
+ * may do it only to a person who belongs to no other organisation now — an
+ * active membership elsewhere answers 409 `account_in_another_organisation`
+ * and nothing changes. PR2 offers ending this organisation's access instead.
+ */
+async function assertBelongsNowhereElse(tx: Prisma.TransactionClient, profileId: string, organisationId: string): Promise<void> {
+  // Locked FOR SHARE: a membership elsewhere ended or begun meanwhile commits
+  // first and is seen, or waits for this transaction.
+  const elsewhere = await tx.$queryRaw<{ organisationId: string }[]>`
+    SELECT m.organisation_id::text AS "organisationId"
+      FROM organisation_memberships m
+      JOIN organisations o ON o.id = m.organisation_id
+     WHERE m.profile_id = ${profileId}::uuid AND m.organisation_id <> ${organisationId}::uuid
+       AND m.removed_at IS NULL AND o.offboarded_at IS NULL
+       FOR SHARE OF m`;
+  if (elsewhere.length > 0) throw new AccountInAnotherOrganisationError();
 }
 
 /** A profile of `organisationId`; any other id — another tenant's included — is 404. */

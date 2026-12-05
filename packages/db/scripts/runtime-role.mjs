@@ -174,6 +174,31 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   consents: ['SELECT'],
   // + UPDATE on `categories` only — see RUNTIME_COLUMN_UPDATES.
   user_subsidiary_access: ['SELECT', 'INSERT', 'DELETE'],
+  // phase3-round2-foundation: a person's membership of one organisation. Its
+  // home row is written by the `profiles_home_membership` trigger (a definer);
+  // the runtime role reads it and ends one (+ UPDATE on `removed_at`,
+  // `removed_by` — RUNTIME_COLUMN_UPDATES, which also lets TA030 and the
+  // in-transaction authority reads lock it FOR SHARE).
+  organisation_memberships: ['SELECT'],
+  // Withdrawn grants, written by the `user_subsidiary_access_removed` trigger
+  // (a definer) and the migration's back-fill: read only.
+  membership_access_removals: ['SELECT'],
+  // Invitation generations, written by the `invitations_issuance_bridge`
+  // trigger (a definer) and the migration's back-fill: read only until PR2.
+  invitation_issuances: ['SELECT'],
+  // A submission attempt's queue, inserted in the submit transaction; never
+  // updated or deleted by the runtime role.
+  review_assignments: ['SELECT', 'INSERT'],
+  // The current boundary declaration, kept by the `boundary_declarations_sync`
+  // triggers (definers) while the versioned writer is live: read only.
+  boundary_declarations: ['SELECT'],
+  boundary_declaration_entities: ['SELECT'],
+  boundary_declaration_policies: ['SELECT'],
+  boundary_declaration_cells: ['SELECT'],
+  boundary_declaration_sources: ['SELECT'],
+  // A closed reporting year and its exclusions: no writer until PR3 (K2).
+  reporting_year_closures: ['SELECT'],
+  reporting_year_closure_exclusions: ['SELECT'],
   // + UPDATE on every column but its identity and organisation — see
   // RUNTIME_COLUMN_UPDATES.
   subsidiaries: ['SELECT', 'INSERT', 'DELETE'],
@@ -381,6 +406,9 @@ export const RUNTIME_COLUMN_UPDATES = Object.freeze({
   // one UPDATE and one audit row.
   user_subsidiary_access: ['categories', 'role'],
   membership_notices: ['status', 'last_error_code', 'sent_at'],
+  // phase3-round2-foundation: one organisation's access ended (offboarding);
+  // never its role (the home row follows `profiles.role` through a trigger).
+  organisation_memberships: ['removed_at', 'removed_by'],
   // Everything an edit changes; never `id` or `organisation_id`, so not even a
   // bug can move a subsidiary — and every record, file and lock under it — to
   // another tenant. A new column needs its grant here and in a migration.
@@ -822,9 +850,11 @@ export async function checkTenantInvariants(query) {
     `SELECT count(*)::int AS n
        FROM user_subsidiary_access usa
        LEFT JOIN profiles p ON p.id = usa.user_id
+       -- phase3-round2-foundation: a row belongs to a membership of its own
+       -- organisation (the composite key), not to the profile's home.
+       LEFT JOIN organisation_memberships m ON m.profile_id = usa.user_id AND m.organisation_id = usa.organisation_id
        LEFT JOIN subsidiaries s ON s.id = usa.subsidiary_id
-      WHERE p.id IS NULL OR s.id IS NULL
-         OR p.organisation_id IS DISTINCT FROM usa.organisation_id
+      WHERE p.id IS NULL OR m.profile_id IS NULL OR s.id IS NULL
          OR s.organisation_id IS DISTINCT FROM usa.organisation_id`,
   );
   // The slot rule (`activity_records_slot_kind`) steps aside for a restore's
@@ -935,6 +965,11 @@ export const CLIENT_CALLABLE_FUNCTIONS = Object.freeze({
   // holding a company row in the company named, which `GET /me`
   // (`closedCategories`) already tells it.
   'category_entered_by_central_reporter(uuid, text)': Object.freeze(['authenticated']),
+  // phase3-round2-foundation: the caller's one active membership, which every
+  // client read policy reads in place of `profiles`. It answers only the
+  // caller's own id, organisation and role there — what `GET /me` tells it —
+  // and nothing for an identity with several active memberships.
+  'tenant_principal()': Object.freeze(['authenticated']),
 });
 
 /**
@@ -1170,11 +1205,35 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
   // columns did not change.
   // phase3 (D1): an access row belongs to an account with company roles, and
   // a super_admin row presupposes the organisation's masterkey (TA030).
-  { table: 'user_subsidiary_access', trigger: 'user_subsidiary_access_role_holder', fn: 'user_subsidiary_access_role_holder', type: ROW | BEFORE | ON.insert | ON.update },
+  // phase3-round2-foundation: a definer, reading the API-only memberships for every writer.
+  { table: 'user_subsidiary_access', trigger: 'user_subsidiary_access_role_holder', fn: 'user_subsidiary_access_role_holder', type: ROW | BEFORE | ON.insert | ON.update, definer: true },
   // Its profile half: an account holding access rows is not made a masterkey
   // or an auditor. Narrowed by design to UPDATE OF its one column, `role`
   // (`columns`): no other column of a profile can make it organisation-wide.
   { table: 'profiles', trigger: 'profiles_org_role_holds_no_company', fn: 'profiles_org_role_holds_no_company', type: ROW | BEFORE | ON.insert | ON.update, columns: ['role'] },
+  // phase3-round2-foundation: TA030 on the membership itself, in each
+  // organisation; and the bridge that keeps the home membership's role in
+  // step with `profiles.role` for every writer, narrowed to the two columns.
+  { table: 'organisation_memberships', trigger: 'organisation_memberships_role_holder', fn: 'organisation_memberships_role_holder', type: ROW | BEFORE | ON.insert | ON.update, columns: ['role'] },
+  { table: 'profiles', trigger: 'profiles_home_membership', fn: 'profiles_home_membership', type: ROW | ON.insert | ON.update, columns: ['organisation_id', 'role'], definer: true },
+  // Every access-row delete keeps what it withdrew (a definer: the runtime
+  // role holds no write grant on the removals).
+  { table: 'user_subsidiary_access', trigger: 'user_subsidiary_access_removed', fn: 'user_subsidiary_access_removed', type: ROW | ON.delete, definer: true },
+  // Every invitation state change is carried to its generations.
+  { table: 'invitations', trigger: 'invitations_issuance_bridge', fn: 'invitations_issuance_bridge', type: ROW | ON.insert | ON.update, columns: ['status'], definer: true },
+  // A company's closure excludes that company only; a closure's scope is fixed.
+  { table: 'reporting_year_closure_exclusions', trigger: 'reporting_year_closure_exclusions_in_scope', fn: 'reporting_year_closure_exclusions_in_scope', type: ROW | BEFORE | ON.insert | ON.update, definer: true },
+  { table: 'reporting_year_closures', trigger: 'reporting_year_closures_scope_fixed', fn: 'reporting_year_closures_scope_fixed', type: ROW | BEFORE | ON.update },
+  // The current declaration follows every statement on a version's tables.
+  ...['inventory_boundaries', 'inventory_boundary_subsidiaries', 'inventory_boundary_sites', 'inventory_attribution_policies',
+    'inventory_applicability_cells', 'inventory_sources'].flatMap((table) => {
+    const fn = table === 'inventory_boundaries' ? 'boundary_declarations_sync_versions' : 'boundary_declarations_sync_rows';
+    return [
+      { table, trigger: 'boundary_declarations_sync_insert', fn, type: ON.insert, definer: true },
+      { table, trigger: 'boundary_declarations_sync_update', fn, type: ON.update, definer: true },
+      { table, trigger: 'boundary_declarations_sync_delete', fn, type: ON.delete, definer: true },
+    ];
+  }),
   { table: 'activity_records', trigger: 'activity_records_reporting_entity', fn: 'activity_records_reporting_entity', type: ROW | BEFORE | ON.insert | ON.update },
   { table: 'activity_records', trigger: 'activity_records_single_entry', fn: 'activity_records_single_entry', type: ROW | BEFORE | ON.insert | ON.update },
   { table: 'subsidiaries', trigger: 'subsidiaries_reporting_entity_stays', fn: 'subsidiaries_reporting_entity_stays', type: ROW | BEFORE | ON.update },
@@ -1199,6 +1258,23 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
  * fails until it does).
  */
 export const INTEGRITY_CHECKS = Object.freeze([
+  // phase3-round2-foundation (item 26): a retirement names its time before its actor.
+  ['locations', 'locations_retired_check', 'af34449b5b951e9c15bcc31d913f66b1'],
+  // phase3-round2-foundation: `invitations` carries the issuance bridge, so its
+  // CHECKs (LP4-01's state machine) are pinned with it.
+  ['invitations', 'invitations_accepted_has_time', 'fac7bc4a4288c592a8fd7d45d5909cad'],
+  ['invitations', 'invitations_attempts_non_negative', '57637e3c603a1daa1df1cf72d8847a65'],
+  ['invitations', 'invitations_error_paired', 'b2db8da1799c6131405f27f2552fcdaa'],
+  ['invitations', 'invitations_error_step_known', '0d4475bbeb919f972e81b8c2d6ac2654'],
+  ['invitations', 'invitations_language_supported', 'cad0ea57e601bd22bed0d4192c91b579'],
+  ['invitations', 'invitations_revoked_has_time', '94233cc78b714ae551246c7fd7d9769a'],
+  ['invitations', 'invitations_sent_has_time', '71a84936dd990602604e315e3a741b07'],
+  // phase3-round2-foundation: a closure's scope, its one open key, its reopening; an exclusion's category and reason.
+  ['reporting_year_closure_exclusions', 'reporting_year_closure_exclusions_category_check', '2ad4b48a45ee3fb2bbe8c2167ffc30e0'],
+  ['reporting_year_closure_exclusions', 'reporting_year_closure_exclusions_reason_check', '6c7d7c64100a9f2d316b71bf6d1b5639'],
+  ['reporting_year_closures', 'reporting_year_closures_open_check', 'f3d04a907f930a576075a05ee760b783'],
+  ['reporting_year_closures', 'reporting_year_closures_reopen_check', '067e5c586cce16138289d57fb1bec3e6'],
+  ['reporting_year_closures', 'reporting_year_closures_scope_check', '2c97cb4a3ac43d0b68f545fe9a7a2086'],
   ['activity_records', 'activity_records_activity_type_check', '209bc4e708c65029678d21cb1c434ea6'],
   // inc28-fuel-bulk (D2, D6): a batch's record is typed, of a fuel category,
   // so the widened slot key holds one untyped record per slot as before.
@@ -1535,6 +1611,12 @@ const GUARDED_TABLES = Object.freeze([
   // phase3-follow-ups-group-a (D3): a later BEFORE trigger could re-point an
   // upload's file after TA031 compared it.
   'import_batches',
+  // phase3-round2-foundation: a stray trigger could re-point a membership's
+  // role after TA030 compared it. (`invitations` carries a registered trigger,
+  // the issuance bridge, and is not watched for others, as `profiles`.)
+  'organisation_memberships',
+  // A stray trigger could let a company's closure exclude another company.
+  'reporting_year_closures', 'reporting_year_closure_exclusions',
 ]);
 
 /** Every integrity trigger, CHECK and record key, present, in force and unaltered. */

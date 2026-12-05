@@ -85,6 +85,10 @@ import {
   MembershipRoleConflictError,
   UserDisabledError,
   CompanySelectionRequiredError,
+  AccountInAnotherOrganisationError,
+  InvitationNoLongerValidError,
+  NonAuthoritativeApprovalRefusedError,
+  OrganisationSelectionRequiredError,
 } from '../auth/access-errors';
 import { NotRecordApproverError } from '../activity-records/record-approver';
 import { CategoryEnteredByCentralReporterError, CategoryNotGrantedError } from '../activity-records/record-scope';
@@ -275,6 +279,11 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   boundary_subsidiary_not_reportable: () => boundarySubsidiaryNotReportable(),
   geography_without_factors: () => geographyWithoutFactors('UK'),
   company_selection_required: () => new CompanySelectionRequiredError(),
+  organisation_selection_required: () => new OrganisationSelectionRequiredError(),
+  organisation_not_found: () => new ResourceNotFoundError('organisation_not_found'),
+  account_in_another_organisation: () => new AccountInAnotherOrganisationError(),
+  invitation_no_longer_valid: () => new InvitationNoLongerValidError(),
+  non_authoritative_approval_refused: () => new NonAuthoritativeApprovalRefusedError(),
   single_entry_period_conflict: () =>
     new SingleEntryPeriodConflictError('central_reporter', { category: 'Electricity', reportingYear: 2026, periodValue: 'March' }),
   fuel_file_sheet_missing: () => new BadRequestException(errorBody('fuel_file_sheet_missing', 'x')),

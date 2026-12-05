@@ -1,6 +1,7 @@
 import type { CursorPageParams } from './bounded-access';
 import type { ConsolidationApproach, ControlKind, LocationType, NodeType, OfferedLocationType } from './group-tree';
 import type { RecordParty, UserAccessRowDTO } from './central-reporting';
+import type { OrganisationContextDTO } from './organisations';
 
 export type DataStatus = 'complete' | 'incomplete' | 'missing';
 
@@ -651,6 +652,12 @@ export const ROLE_CAPABILITIES = Object.freeze({
   'company.create_child': ['masterkey', 'super_admin'],
   /** The organisation's consolidation approach (§3). */
   'consolidation.write': ['masterkey'],
+  /** phase3-round2-foundation (Round 2 item 23): open a new, independent
+   *  organisation with its own root company; its opener is its masterkey. */
+  'organisation.create': ['masterkey'],
+  /** phase3-round2-foundation (item 26): move or retire a company or a
+   *  location in the live tree (a move only where nothing holds a record). */
+  'tree.restructure': ['masterkey'],
   /** Facilities — a super_admin in granted companies only (by scope). */
   'location.write': ['masterkey', 'super_admin'],
   'period_lock.write': ['masterkey'],
@@ -829,10 +836,13 @@ export interface RecordApproverFacts {
   companyHasActiveSuperAdmin: boolean;
 }
 
+/** The approver rule's first predicate: an active masterkey or super_admin author goes to the masterkeys. */
+export function authorIsOrganisationReviewer(facts: Pick<RecordApproverFacts, 'authorRole' | 'authorDisabled'>): boolean {
+  return !facts.authorDisabled && (facts.authorRole === 'masterkey' || facts.authorRole === 'super_admin');
+}
+
 export function recordApprover(facts: RecordApproverFacts): RecordApprover {
-  if (!facts.authorDisabled && (facts.authorRole === 'masterkey' || facts.authorRole === 'super_admin')) {
-    return 'masterkey';
-  }
+  if (authorIsOrganisationReviewer(facts)) return 'masterkey';
   return facts.companyHasActiveSuperAdmin ? 'super_admin' : 'masterkey';
 }
 
@@ -2052,6 +2062,15 @@ export interface AuthUser {
   /** The UI language the user chose — `en` until they choose. */
   language: Locale;
   theme: string;
+  /**
+   * phase3-round2-foundation: every organisation the person may select
+   * (`ORGANISATION_HEADER`) — empty for an identity with no active membership,
+   * which reads no tenant data. Always sent from this release; optional so a
+   * client stays compatible with an API from before it.
+   */
+  organisations?: OrganisationContextDTO[];
+  /** The organisation this answer was read in; null with none or several and none named. */
+  selectedOrganisationId?: string | null;
   /** A masterkey of an organisation whose setup is not finished: the web holds
    *  them on the setup wizard (INC-2.6 §7.1; inc26-central-reporter-onboarding
    *  D8, D9). False for every other role and every finished organisation. */
@@ -3326,6 +3345,10 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
    *  `data_entry` author still gets the plain role refusal. No params. */
   self_review_forbidden: 403,
   subsidiary_not_found: 404,
+  /** phase3-round2-foundation: `X-TonyAI-Organisation` names an organisation the
+   *  caller holds no active membership of — removed, offboarded or unrelated
+   *  alike. No params. */
+  organisation_not_found: 404,
   location_not_found: 404,
   record_not_found: 404,
   evidence_not_found: 404,
@@ -3409,6 +3432,18 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   invitation_closed: 409,
   /** The account is disabled; enable it first (an invitation re-sent, a central reporter grant given). */
   user_disabled: 409,
+  /** phase3-round2-foundation: an account-wide disable of a person who also
+   *  holds an active membership of another organisation — one organisation's
+   *  administrator may not lock them out of another. Nothing changed. No
+   *  params. (PR2 offers removing this organisation's access instead.) */
+  account_in_another_organisation: 409,
+  /** phase3-round2-foundation (item 19; PR2): the link is used, cancelled,
+   *  superseded by a resend, or expired — one answer for all four. No params. */
+  invitation_no_longer_valid: 410,
+  /** phase3-round2-foundation (item 21; PR3): a record or package whose figure
+   *  rests on a non-authoritative (placeholder, demo or fixture) factor release
+   *  is not approved. No params. */
+  non_authoritative_approval_refused: 409,
   /** One record per reporting entity, period, category and activity type. */
   record_duplicate: 409,
   /** params: `period` (canonical, from `PERIOD_VALUES`) and `year`. */
@@ -3568,6 +3603,10 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   /** phase3 (design D3): a person with several memberships sent a request
    *  that names none in `X-TonyAI-Membership`. Nothing was read or written. */
   company_selection_required: 409,
+  /** phase3-round2-foundation: a person with several active organisation
+   *  memberships sent a tenant request that names none in
+   *  `X-TonyAI-Organisation`. Nothing was read or written. No params. */
+  organisation_selection_required: 409,
   /** The other party already entered this category for this company and
    *  period (§4.2, §5.3). params: `side` (`SingleEntrySide`, a SENTENCE
    *  SELECTOR), `category`, `year`, `period` (the `PERIOD_VALUES` entry). */
@@ -8578,3 +8617,9 @@ export * from './bulk-fields';
 export * from './mobile-combustion-bulk';
 
 export * from './bulk-upload';
+// phase3-round2-foundation: organisation memberships, review assignments, the
+// current boundary declaration and year closure, the company tree.
+export * from './organisations';
+export * from './review-assignment';
+export * from './boundary-declaration';
+export * from './company-tree';

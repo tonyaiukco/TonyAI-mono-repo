@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MEMBERSHIP_HEADER } from '@tonyai/shared-types';
+import { MEMBERSHIP_HEADER, ORGANISATION_HEADER } from '@tonyai/shared-types';
 
 /**
  * The selected membership on the wire (phase3 task 5.1, design D3): every
@@ -97,3 +97,37 @@ describe('GET /me with a selection the API no longer recognises', () => {
     expect(store().membership?.key).toBe('company-a');
   });
 });
+
+describe('the selected organisation (phase3-round2-foundation)', () => {
+  it('names it before the membership, for this session\'s user only, and not at all for a selection made before Round 2', async () => {
+    fetchMock.mockImplementation(async () => answer({ id: 'me' }));
+    store().selectMembership('user-a', 'company-a', 'org-b');
+    await api.me();
+    expect(sent(0)).toMatchObject({ [ORGANISATION_HEADER]: 'org-b', [MEMBERSHIP_HEADER]: 'company-a' });
+    store().selectMembership('user-a', 'company-a');
+    await api.me();
+    expect(sent(1)[ORGANISATION_HEADER]).toBeUndefined();
+    store().selectMembership('user-b', 'company-b', 'org-b');
+    await api.me();
+    expect(sent(2)[ORGANISATION_HEADER]).toBeUndefined();
+  });
+
+  it('a 409 organisation_selection_required drops the selection and opens the picker', async () => {
+    store().selectMembership('user-a', 'company-a', 'org-b');
+    fetchMock.mockImplementation(async () => answer({ statusCode: 409, code: 'organisation_selection_required', message: 'Choose.' }, 409));
+    await expect(api.listSubsidiaries()).rejects.toBeInstanceOf(ApiError);
+    // Dropped as a company_selection_required drops it (the picker opens once per page load, as tested above).
+    expect(store().membership).toBeNull();
+  });
+
+  it('a 404 organisation_not_found on GET /me drops the selection and reads the account again', async () => {
+    store().selectMembership('user-a', 'company-a', 'org-gone');
+    fetchMock
+      .mockImplementationOnce(async () => answer({ statusCode: 404, code: 'organisation_not_found', message: 'Organisation not found' }, 404))
+      .mockImplementationOnce(async () => answer({ id: 'me' }));
+    await expect(api.me()).resolves.toEqual({ id: 'me' });
+    expect(store().membership).toBeNull();
+    expect(sent(1)[ORGANISATION_HEADER]).toBeUndefined();
+  });
+});
+

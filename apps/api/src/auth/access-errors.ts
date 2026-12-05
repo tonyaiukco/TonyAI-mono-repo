@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, HttpException, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, GoneException, HttpException, UnauthorizedException } from '@nestjs/common';
 import { errorBody } from '../common/api-error';
 
 /**
@@ -117,6 +117,43 @@ export class UserDisabledError extends ConflictException {
 export class CompanySelectionRequiredError extends ConflictException {
   constructor() {
     super(errorBody('company_selection_required', 'Choose the company to work with first.'));
+  }
+}
+
+/** 409 `organisation_selection_required` (phase3-round2-foundation): a person
+ *  with several active organisation memberships sent a tenant request that
+ *  names none in `X-TonyAI-Organisation`. Nothing was read or written. */
+export class OrganisationSelectionRequiredError extends ConflictException {
+  constructor() {
+    super(errorBody('organisation_selection_required', 'Choose the organisation to work in first.'));
+  }
+}
+
+/** 409 `account_in_another_organisation` (phase3-round2-foundation): the
+ *  account-wide disable of a person who holds an active membership of another
+ *  organisation is refused — one organisation's administrator may not lock
+ *  them out of another. Nothing changed. */
+export class AccountInAnotherOrganisationError extends ConflictException {
+  constructor() {
+    super(errorBody('account_in_another_organisation', 'This person also belongs to another organisation; their account cannot be disabled from here.'));
+  }
+}
+
+/** 410 `invitation_no_longer_valid` (phase3-round2-foundation, item 19): one
+ *  answer for a used, cancelled, superseded or expired link. Thrown by PR2's
+ *  acceptance once issuances decide it. */
+export class InvitationNoLongerValidError extends GoneException {
+  constructor() {
+    super(errorBody('invitation_no_longer_valid', 'This invitation is no longer valid. Ask the person who invited you for a new one.'));
+  }
+}
+
+/** 409 `non_authoritative_approval_refused` (phase3-round2-foundation, item 21):
+ *  a figure resting on a non-authoritative factor release is not approved.
+ *  Thrown by PR3's approval gate for a record and a package alike. */
+export class NonAuthoritativeApprovalRefusedError extends ConflictException {
+  constructor() {
+    super(errorBody('non_authoritative_approval_refused', 'This figure was calculated with a non-authoritative emission factor and cannot be approved.'));
   }
 }
 

@@ -157,6 +157,11 @@ export class BulkMappingsService {
    */
   private async currentScope(tx: Prisma.TransactionClient, user: RequestUser): Promise<ManageScope> {
     await tx.$queryRaw`SELECT 1 FROM profiles WHERE id = ${user.id}::uuid FOR SHARE`;
+    // phase3-round2-foundation: and its membership of the organisation acted in,
+    // so an end of that membership (the operator's offboarding) is waited for too.
+    if (user.organisationId) {
+      await tx.$queryRaw`SELECT 1 FROM organisation_memberships WHERE profile_id = ${user.id}::uuid AND organisation_id = ${user.organisationId}::uuid FOR SHARE`;
+    }
     return manageScope(await currentReader(tx, user));
   }
 

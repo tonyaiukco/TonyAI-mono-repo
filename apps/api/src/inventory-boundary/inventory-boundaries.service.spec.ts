@@ -6,7 +6,7 @@ import type { RequestUser } from '../auth/auth.types';
 import { AuditService } from '../audit/audit.service';
 import { errorCodeOf, toErrorBody } from '../common/api-error';
 import type { PrismaService } from '../prisma/prisma.service';
-import { makeAuditor, makeMasterkey, makeStandardUser, makeSuperAdmin } from '../../test/helpers';
+import { makeAuditor, makeMasterkey, makeStandardUser, makeSuperAdmin, actorStub } from '../../test/helpers';
 import { InventoryBoundariesService } from './inventory-boundaries.service';
 
 /**
@@ -53,10 +53,10 @@ function mockDb() {
   const ROLES: Record<string, string> = {
     'user-admin': 'masterkey', 'user-super-admin': 'super_admin', 'user-entry': 'standard_user', 'user-auditor': 'auditor',
   };
-  tx.profile.findUnique.mockImplementation((async ({ where }: { where: { id: string } }) => ({
-    role: ROLES[where.id] ?? 'masterkey', organisationId: 'org-1', disabledAt: null, organisation: { offboardedAt: null },
-    subsidiaryAccess: ROLES[where.id] === 'super_admin' ? [{ subsidiaryId: SUB_ID }] : [],
-  })) as never);
+  tx.profile.findUnique.mockImplementation((async (args: { where: { id: string } }) => actorStub({
+    role: ROLES[args.where.id] ?? 'masterkey', organisationId: 'org-1', disabledAt: null, organisation: { offboardedAt: null },
+    subsidiaryAccess: ROLES[args.where.id] === 'super_admin' ? [{ subsidiaryId: SUB_ID }] : [],
+  })(args as never)) as never);
   // A header lock reads back the header; a company read FOR SHARE
   // (`lockCompanies`, inc26-group-tree) answers through `subsidiary.findFirst`,
   // this spec's knob for "the company as stored" (organisation org-1, a
@@ -241,9 +241,9 @@ describe('InventoryBoundariesService', () => {
       const own = makeSuperAdmin({ accessibleSubsidiaryIds: [SUB_ID] });
       db.tx.subsidiary.findFirst.mockResolvedValue({ id: SUB_ID });
       db.tx.inventoryBoundarySubsidiary.findUnique.mockResolvedValue(null);
-      const now = (over: Record<string, unknown>) => db.tx.profile.findUnique.mockResolvedValue({
+      const now = (over: Record<string, unknown>) => db.tx.profile.findUnique.mockImplementation(actorStub({
         role: 'super_admin', organisationId: 'org-1', disabledAt: null, organisation: { offboardedAt: null }, subsidiaryAccess: [], ...over,
-      });
+      }));
       now({ subsidiaryAccess: [] });
       for (const write of [() => service.putSubsidiary(own, ID, SUB_ID, BODY), () => service.deleteSubsidiary(own, ID, SUB_ID)]) {
         await expect(write()).rejects.toSatisfy((e) => errorCodeOf(e) === 'subsidiary_not_found');
@@ -284,9 +284,9 @@ describe('InventoryBoundariesService', () => {
 
     it('a masterkey disabled or demoted while the request waited opens, confirms and deletes no version (owner\'s fourth review, P2)', async () => {
       for (const over of [{ role: 'super_admin' }, { disabledAt: new Date() }]) {
-        db.tx.profile.findUnique.mockResolvedValue({
+        db.tx.profile.findUnique.mockImplementation(actorStub({
           role: 'masterkey', organisationId: 'org-1', disabledAt: null, organisation: { offboardedAt: null }, subsidiaryAccess: [], ...over,
-        });
+        }));
         db.tx.$queryRaw.mockClear();
         for (const write of [
           () => service.create(admin, { reportingYear: 2026 }),
@@ -306,9 +306,9 @@ describe('InventoryBoundariesService', () => {
 
     it('audits a declaration as the role that authorised it under the lock (owner\'s third review, P2)', async () => {
       // A masterkey made a super_admin of this company while the write waited.
-      db.tx.profile.findUnique.mockResolvedValue({
+      db.tx.profile.findUnique.mockImplementation(actorStub({
         role: 'super_admin', organisationId: 'org-1', disabledAt: null, organisation: { offboardedAt: null }, subsidiaryAccess: [{ subsidiaryId: SUB_ID }],
-      });
+      }));
       db.tx.subsidiary.findFirst.mockResolvedValue({ id: SUB_ID });
       db.tx.inventoryBoundarySubsidiary.findUnique.mockResolvedValue(null);
       await service.putSubsidiary(admin, ID, SUB_ID, BODY).catch(() => undefined);

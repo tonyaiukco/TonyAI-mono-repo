@@ -312,6 +312,8 @@ export interface BulkValuesDTO {
   fuelValues: BulkFieldValueDTO[];
   usageValues: BulkUsageValueDTO[];
   allowed: { fuels: string[]; usages: string[] };
+  /** phase3-round2-foundation: the file's verdict (`BulkEligibilityDTO`), sent by PR2's values step; absent before it. */
+  eligibility?: BulkEligibilityDTO;
 }
 
 export interface BulkSkippedRowDTO {
@@ -561,3 +563,130 @@ export interface BulkMappingDTO {
   updatedBy: string | null;
   updatedAt: string | null;
 }
+
+// ---------------------------------------------------------------------------
+// phase3-round2-foundation: eligibility of an upload's rows (Round 2 item 29)
+// and the package summary (item 25). Contracts only: PR2 produces the
+// eligibility on the values step, PR3 the summary, its rows and its XLSX.
+// docs/api/endpoints.md "Bulk eligibility and package summary".
+// ---------------------------------------------------------------------------
+
+/**
+ * How an entity name of the file was settled for the CURRENT upload,
+ * membership and organisation. The match only ever looks inside the open
+ * organisation (item 29.1): a name that exists only in another organisation is
+ * `unknown` here — asked once, never matched, never shown.
+ *  - `recognised`: an exact name of an entity the uploader may write;
+ *  - `saved`: an earlier answer of this organisation for an entity the uploader may write;
+ *  - `ambiguous`: several entities the uploader may write share the name;
+ *  - `outside_access`: an exact name (or a saved answer) of this
+ *    organisation's entity the uploader may NOT write — rows not taken;
+ *  - `unknown`: no entity of the open organisation has the name.
+ */
+export const BULK_ELIGIBILITY_MARKS = ['recognised', 'saved', 'ambiguous', 'outside_access', 'unknown'] as const;
+export type BulkEligibilityMark = (typeof BULK_ELIGIBILITY_MARKS)[number];
+
+export interface BulkEligibilityValueDTO {
+  /** The folded name: what an answer names. */
+  key: string;
+  /** As the file first wrote it. */
+  name: string;
+  rows: number;
+  mark: BulkEligibilityMark;
+  /**
+   * The entity it settled on, for `recognised` and `saved` only. For
+   * `outside_access` it is withheld by default (an inaccessible identity is
+   * not disclosed); `label` may name it once a visibility decision allows.
+   */
+  target: { subsidiaryId: string; locationId: string | null } | null;
+  /** A display label, only where disclosure is allowed (null by default for `outside_access`). */
+  label: string | null;
+}
+
+/** Rows not taken, by reason, as the values step counts them. */
+export interface BulkEligibilityReasonDTO {
+  reason: 'outside_access' | 'out_of_scope' | 'skipped_by_user';
+  rows: number;
+}
+
+/**
+ * The values step's verdict on the whole file. `unresolved`: a value is still
+ * to be answered — no count is final; `eligible` with `rows > 0`: that many
+ * rows may be sent; `eligible` with `rows === 0`: a FINAL zero — nothing in
+ * the file may be entered by this uploader (item 29.4's sentence instead of
+ * "every value recognised"): the next step closes and no draft is made (the
+ * producer's duty, PR2).
+ */
+export type BulkEligibilityDTO =
+  | { state: 'unresolved'; sourceRows: number; pendingValues: number }
+  | { state: 'eligible'; sourceRows: number; rows: number; notTaken: BulkEligibilityReasonDTO[] };
+
+/** Whether the uploader may go on to the preview: only on a final, positive count. */
+export function mayProceedToPreview(eligibility: BulkEligibilityDTO): boolean {
+  return eligibility.state === 'eligible' && eligibility.rows > 0;
+}
+
+/** A quantity in a unit; `null` quantity = not available (a legacy package), never a measured zero. */
+export interface BulkQuantityDTO {
+  /** Plain decimal text, or null when unavailable. */
+  quantity: string | null;
+  unit: string;
+}
+
+/** tCO₂e as stored on the package's records, or null when a historical figure is unavailable. */
+export type StoredEmissionsTCo2e = number | null;
+
+/** One line of a package summary: a period × fuel cell, a usage, a location, the unit-number rows. */
+export interface FuelPackageSummaryLineDTO {
+  rows: number;
+  litres: BulkQuantityDTO;
+  tCo2e: StoredEmissionsTCo2e;
+}
+
+/**
+ * `GET /fuel-batches/:id/summary` (PR3): what a reviewer reads first (item
+ * 25), with no source-row array — a 6,000-row package is a few dozen lines.
+ * Every figure is within the package (its company and its rows); emissions
+ * come from the stored record figures, never recomputed. Annual-only rows stay
+ * in their own bucket (`month` null). `sourceVersusSent` sets the file's total
+ * beside what the package sent.
+ */
+export interface FuelPackageSummaryDTO {
+  fuelBatchId: string;
+  unit: string;
+  byPeriodAndFuel: Array<FuelPackageSummaryLineDTO & { year: number; month: number | null; fuel: ManualFuel }>;
+  byUsage: Array<FuelPackageSummaryLineDTO & { usage: FuelUsage }>;
+  /** Empty when the entity has no locations. */
+  byLocation: Array<FuelPackageSummaryLineDTO & { locationId: string; locationName: string }>;
+  /** Rows identified by a unit number rather than a road plate. */
+  unitNumberRows: FuelPackageSummaryLineDTO;
+  /** Rows not taken, by reason, within this package's company. */
+  notTaken: Array<{ reason: BulkSkipReason; rows: number }>;
+  sourceVersusSent: { source: BulkQuantityDTO; sent: BulkQuantityDTO };
+  total: FuelPackageSummaryLineDTO;
+}
+
+/**
+ * `GET /bulk-uploads/:id/summary` (PR3): the upload's packages, each
+ * company's total, and its excluded rows once — upload-wide figures only for
+ * a caller who may read every company of the upload; a restricted reviewer
+ * gets only its companies (`withheld` counts the others, no names).
+ */
+export interface BulkUploadSummaryDTO {
+  uploadId: string;
+  unit: string;
+  companies: Array<{ subsidiaryId: string; packages: number; total: FuelPackageSummaryLineDTO }>;
+  /** Rows excluded for the whole upload (a total row, a repeat…), counted once. */
+  excluded: Array<{ reason: BulkSkipReason; rows: number }>;
+  /** Null for a restricted caller: the upload-wide total is not theirs to see. */
+  uploadTotal: FuelPackageSummaryLineDTO | null;
+  /** Companies of the upload outside the caller's scope. */
+  withheld: number;
+}
+
+/**
+ * `GET /fuel-batches/:id/package-rows` keeps its filters and paging
+ * (`FuelPackageRowFilters`); `GET /fuel-batches/:id/package-rows.xlsx` (PR3)
+ * exports every row the same filters keep, in the same package scope.
+ */
+export type FuelPackageRowsExportQuery = Omit<FuelPackageRowFilters, 'offset' | 'limit'>;

@@ -121,47 +121,48 @@ enum ActivityRecordStatus {
 }
 
 model Profile {
-  id                   String                 @id @db.Uuid // = auth.users.id
+  id                      String                   @id @db.Uuid // = auth.users.id
   /// Trimmed and lower-case (CHECK `profiles_email_normalised`, LP4-01): looked
   /// up by exact equality; the unique index is then case-insensitive in effect.
-  email                String                 @unique
-  fullName             String                 @map("full_name")
+  email                   String                   @unique
+  fullName                String                   @map("full_name")
   /// The person's job title, as they typed it at registration; null for an
   /// account that was invited or provisioned (nothing else asks for it yet).
-  jobTitle             String?                @map("job_title")
-  role                 UserRole               @default(standard_user)
+  jobTitle                String?                  @map("job_title")
+  role                    UserRole                 @default(standard_user)
   /// A `SUPPORTED_LOCALES` entry (CHECK `profiles_language_supported`, LP3-01);
   /// the user sets their own through PATCH /me/preferences.
-  language             String                 @default("en")
-  theme                String                 @default("light")
-  organisationId       String?                @map("organisation_id") @db.Uuid
-  organisation         Organisation?          @relation(fields: [organisationId], references: [id])
-  membershipNotices MembershipNotice[]
-  subsidiaryAccess     UserSubsidiaryAccess[]
-  invitation           Invitation?
-  consents             Consent[]
+  language                String                   @default("en")
+  theme                   String                   @default("light")
+  organisationId          String?                  @map("organisation_id") @db.Uuid
+  organisation            Organisation?            @relation(fields: [organisationId], references: [id])
+  membershipNotices       MembershipNotice[]
+  subsidiaryAccess        UserSubsidiaryAccess[]
+  invitation              Invitation?
+  consents                Consent[]
+  organisationMemberships OrganisationMembership[]
   /// Set while the account is disabled (D19, LP4-01): the API's guard refuses
   /// it on the next request (401 `account_disabled`) and Supabase Auth bans it.
-  disabledAt           DateTime?              @map("disabled_at") @db.Timestamptz(6)
+  disabledAt              DateTime?                @map("disabled_at") @db.Timestamptz(6)
   /// Set in the same transaction as `disabled_at` changes, cleared once Supabase
   /// Auth's ban matches it (K4): non-null means Auth still has to catch up, and
   /// `pnpm onboarding reconcile` retries it.
-  authSyncPendingSince DateTime?              @map("auth_sync_pending_since") @db.Timestamptz(6)
+  authSyncPendingSince    DateTime?                @map("auth_sync_pending_since") @db.Timestamptz(6)
   /// Incremented by every change Auth must catch up with (disable, enable,
   /// offboarding, a delivery's corrective ban); a sync clears the pending flag
   /// only while it is still the generation it read — never a newer change's.
-  authSyncGeneration   Int                    @default(0) @map("auth_sync_generation")
+  authSyncGeneration      Int                      @default(0) @map("auth_sync_generation")
   /// Set by a disable, an enable and an offboarding: the guard refuses any
   /// access token whose session began at or before it (the earliest `amr`
   /// timestamp, else `iat`), so no session from before an enable — begun
   /// before the disable or while disabled — survives it (Codex review,
   /// finding 1; security re-review P2).
-  sessionsRevokedAt    DateTime?              @map("sessions_revoked_at") @db.Timestamptz(6)
+  sessionsRevokedAt       DateTime?                @map("sessions_revoked_at") @db.Timestamptz(6)
   /// When the last password-reset link went out: the durable per-address
   /// cooldown of the public reset endpoint, compared with now() in SQL.
-  recoverySentAt       DateTime?              @map("recovery_sent_at") @db.Timestamptz(6)
-  createdAt            DateTime               @default(now()) @map("created_at")
-  updatedAt            DateTime               @updatedAt @map("updated_at")
+  recoverySentAt          DateTime?                @map("recovery_sent_at") @db.Timestamptz(6)
+  createdAt               DateTime                 @default(now()) @map("created_at")
+  updatedAt               DateTime                 @updatedAt @map("updated_at")
 
   // The target of `user_subsidiary_access`'s composite foreign key (LP1-03):
   // `id` alone is already unique; the pair is what lets the database refuse a
@@ -171,13 +172,13 @@ model Profile {
 }
 
 model Organisation {
-  id                    String                @id @default(uuid()) @db.Uuid
-  legalName             String                @map("legal_name")
-  tradingName           String?               @map("trading_name")
+  id                    String                   @id @default(uuid()) @db.Uuid
+  legalName             String                   @map("legal_name")
+  tradingName           String?                  @map("trading_name")
   country               String
-  geographyCode         String                @map("geography_code")
+  geographyCode         String                   @map("geography_code")
   sector                String?
-  reportingCurrency     String                @default("EUR") @map("reporting_currency")
+  reportingCurrency     String                   @default("EUR") @map("reporting_currency")
   subsidiaries          Subsidiary[]
   profiles              Profile[]
   importBatches         ImportBatch[]
@@ -190,25 +191,29 @@ model Organisation {
   inventoryBoundaries   InventoryBoundary[]
   reportDatasets        ReportDataset[]
   reportIssuances       ReportIssuance[]
+  memberships           OrganisationMembership[]
+  boundaryDeclarations  BoundaryDeclaration[]
+  yearClosures          ReportingYearClosure[]
+  reviewAssignments     ReviewAssignment[]
   /// Set by the operator CLI's `offboard` (K6, D21): every user is disabled and
   /// the guard refuses the organisation's members; the start of D21's 90-day
   /// retention clock. The deletion itself is not built (it waits for D24).
-  offboardedAt          DateTime?             @map("offboarded_at") @db.Timestamptz(6)
+  offboardedAt          DateTime?                @map("offboarded_at") @db.Timestamptz(6)
   /// When this organisation's accounts were carried to the role model of
   /// INC-2.6 (inc26-roles-approval-chain); null for one created after it. A
   /// `super_admin` stored on an audit row before it was the earlier,
   /// organisation-wide administrator (`displayRole`).
-  roleModelChangedAt    DateTime?             @map("role_model_changed_at") @db.Timestamptz(6)
+  roleModelChangedAt    DateTime?                @map("role_model_changed_at") @db.Timestamptz(6)
   /// One approach for the group (INC-2.6 §3, RD4), set by the masterkey;
   /// `equity_share` is announced, not stored.
-  consolidationApproach ConsolidationApproach @default(operational_control) @map("consolidation_approach")
+  consolidationApproach ConsolidationApproach    @default(operational_control) @map("consolidation_approach")
   /// When the masterkey finished the setup wizard (inc26-central-reporter-
   /// onboarding D8); null while it is open. The runtime role may set it, never
   /// insert it, so every organisation is born unfinished; those that existed
   /// when the wizard shipped were stamped finished by its migration (C1).
-  onboardingCompletedAt DateTime?             @map("onboarding_completed_at") @db.Timestamptz(6)
-  createdAt             DateTime              @default(now()) @map("created_at")
-  updatedAt             DateTime              @updatedAt @map("updated_at")
+  onboardingCompletedAt DateTime?                @map("onboarding_completed_at") @db.Timestamptz(6)
+  createdAt             DateTime                 @default(now()) @map("created_at")
+  updatedAt             DateTime                 @updatedAt @map("updated_at")
 
   @@map("organisations")
 }
@@ -264,6 +269,9 @@ model Consent {
   // Database time, stamped by the default: the runtime role may not write it.
   acceptedAt  DateTime @default(dbgenerated("transaction_timestamp()")) @map("accepted_at") @db.Timestamptz(6)
 
+  /// One receipt per person, kind and notice version (phase3-round2-foundation):
+  /// a repeated acceptance of the same version is the same receipt.
+  @@unique([profileId, kind, textVersion])
   @@index([profileId])
   @@map("consents")
 }
@@ -280,71 +288,79 @@ enum InvitationStatus {
 }
 
 model Subsidiary {
-  id                     String                        @id @default(uuid()) @db.Uuid
-  organisationId         String                        @map("organisation_id") @db.Uuid
-  organisation           Organisation                  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  legalName              String                        @map("legal_name")
-  tradingName            String?                       @map("trading_name")
+  id                     String                          @id @default(uuid()) @db.Uuid
+  organisationId         String                          @map("organisation_id") @db.Uuid
+  organisation           Organisation                    @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  legalName              String                          @map("legal_name")
+  tradingName            String?                         @map("trading_name")
   location               String?
-  geographyCode          String                        @map("geography_code")
-  businessArea           String?                       @map("business_area")
+  geographyCode          String                          @map("geography_code")
+  businessArea           String?                         @map("business_area")
   sector                 String?
   // Who to contact about this entity's reporting (round-1 UAT SUB-2). Nullable:
   // every existing row predates them, and a subsidiary is legally identifiable
   // without them. `designatedPerson` is the NAME and already existed — it is
   // rendered read-only as "responsible" in the tracking matrix — but until WP16
   // nothing could write it, so all five seeded rows say "Seed Admin".
-  designatedPerson       String?                       @map("designated_person")
-  contactEmail           String?                       @map("contact_email")
-  contactPhone           String?                       @map("contact_phone")
+  designatedPerson       String?                         @map("designated_person")
+  contactEmail           String?                         @map("contact_email")
+  contactPhone           String?                         @map("contact_phone")
   // Phase 3 (item 08): a new company is active; no write sets `pending`.
-  reportingStatus        SubsidiaryStatus              @default(active) @map("reporting_status")
-  includedScopes         Int[]                         @default([1, 2]) @map("included_scopes")
+  reportingStatus        SubsidiaryStatus                @default(active) @map("reporting_status")
+  includedScopes         Int[]                           @default([1, 2]) @map("included_scopes")
   // Defaults to `subsidiary` so no existing row changes meaning. Both write
   // paths refuse `location` without at least one location: the denominator
   // would be `0 × 12 = 0`, every slot is then vacuously covered, and a
   // subsidiary holding one stray record would read as complete.
-  trackingGranularity    TrackingGranularity           @default(subsidiary) @map("tracking_granularity")
+  trackingGranularity    TrackingGranularity             @default(subsidiary) @map("tracking_granularity")
   // The group tree (inc26-group-tree, INC-2.6 §2). Null only at the root, the
   // organisation's one `holding`. The key is composite with the organisation,
   // so a parent of another organisation cannot be stored; RESTRICT, so a node
   // with a child is not deleted. Placement, cycles, moves and closed nodes are
   // held by the `subsidiaries_tree_shape` trigger (TA018) for every writer.
-  parentId               String?                       @map("parent_id") @db.Uuid
-  parent                 Subsidiary?                   @relation("SubsidiaryTree", fields: [parentId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
-  children               Subsidiary[]                  @relation("SubsidiaryTree")
+  parentId               String?                         @map("parent_id") @db.Uuid
+  parent                 Subsidiary?                     @relation("SubsidiaryTree", fields: [parentId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  children               Subsidiary[]                    @relation("SubsidiaryTree")
   // Fixed at creation: the runtime role holds no UPDATE grant on it.
-  nodeType               SubsidiaryNodeType            @default(company) @map("node_type")
-  control                SubsidiaryControl             @default(controlled)
+  nodeType               SubsidiaryNodeType              @default(company) @map("node_type")
+  control                SubsidiaryControl               @default(controlled)
   // 0–100, optional, inert: no figure, total, roll-up or rule reads it.
-  sharePercent           Decimal?                      @map("share_percent") @db.Decimal(5, 2)
-  naceCode               String?                       @map("nace_code")
+  sharePercent           Decimal?                        @map("share_percent") @db.Decimal(5, 2)
+  naceCode               String?                         @map("nace_code")
   // The role that created the node through the product; null for a node
   // carried over from before the tree. Never updated by the runtime role.
-  createdByRole          UserRole?                     @map("created_by_role")
+  createdByRole          UserRole?                       @map("created_by_role")
   locations              Location[]
   inventoryBoundaries    InventoryBoundarySubsidiary[]
   access                 UserSubsidiaryAccess[]
   activityRecords        ActivityRecord[]
   /// Records of other companies this company entered as a central reporter's
   /// main company (`activity_records.reported_by_subsidiary_id`).
-  reportedRecords        ActivityRecord[]              @relation("ActivityRecordReportedBy")
+  reportedRecords        ActivityRecord[]                @relation("ActivityRecordReportedBy")
   fuelAccounts           FuelAccount[]
-  fuelBatches            FuelBatch[]                   @relation("FuelBatchSubsidiary")
+  fuelBatches            FuelBatch[]                     @relation("FuelBatchSubsidiary")
   /// Fuel batches whose records this company entered as a central reporter's main company.
-  fuelBatchesReportedBy  FuelBatch[]                   @relation("FuelBatchReportedBy")
+  fuelBatchesReportedBy  FuelBatch[]                     @relation("FuelBatchReportedBy")
   fuelRows               FuelRow[]
   bulkRows               BulkRow[]
   bulkMappings           BulkMapping[]
   periodLocks            PeriodLock[]
+  accessRemovals         MembershipAccessRemoval[]
+  reviewAssignments      ReviewAssignment[]
+  declarationEntities    BoundaryDeclarationEntity[]
+  declarationPolicies    BoundaryDeclarationPolicy[]
+  declarationCells       BoundaryDeclarationCell[]
+  declarationSources     BoundaryDeclarationSource[]
+  yearClosures           ReportingYearClosure[]
+  yearClosureExclusions  ReportingYearClosureExclusion[]
   targets                Target[]
   denominators           SubsidiaryDenominator[]
   // calc-engine-v2-1-conformance: its own network gas composition per year (specification v2.1 §2.4).
   networkGasCompositions NetworkGasComposition[]
   evidence               Evidence[]
   logo                   SubsidiaryLogo?
-  createdAt              DateTime                      @default(now()) @map("created_at")
-  updatedAt              DateTime                      @updatedAt @map("updated_at")
+  createdAt              DateTime                        @default(now()) @map("created_at")
+  updatedAt              DateTime                        @updatedAt @map("updated_at")
 
   // The target of `user_subsidiary_access`'s composite foreign key (LP1-03).
   @@unique([id, organisationId])
@@ -354,24 +370,31 @@ model Subsidiary {
 }
 
 model Location {
-  id                  String                  @id @default(uuid()) @db.Uuid
-  subsidiaryId        String                  @map("subsidiary_id") @db.Uuid
-  subsidiary          Subsidiary              @relation(fields: [subsidiaryId], references: [id], onDelete: Cascade)
+  id                  String                      @id @default(uuid()) @db.Uuid
+  subsidiaryId        String                      @map("subsidiary_id") @db.Uuid
+  subsidiary          Subsidiary                  @relation(fields: [subsidiaryId], references: [id], onDelete: Cascade)
   name                String
-  geographyCode       String                  @map("geography_code") // drives factor selection for records at this location
+  geographyCode       String                      @map("geography_code") // drives factor selection for records at this location
   address             String?
-  authorizedPerson    String?                 @map("authorized_person")
+  authorizedPerson    String?                     @map("authorized_person")
   // Optional (inc26-group-tree, RD12): a facility from before the tree has none.
-  locationType        LocationType?           @map("location_type")
+  locationType        LocationType?               @map("location_type")
   // Optional (Phase 3, item 09): a facility from before the release has none.
   city                String?
+  /// phase3-round2-foundation (item 26): when the location was retired, and
+  /// by whom (an opaque actor id, like `createdBy` elsewhere). Null while it
+  /// is active — every location before the release. A retired location keeps
+  /// its id, company and records; PR2's tree workflow sets it.
+  retiredAt           DateTime?                   @map("retired_at") @db.Timestamptz(6)
+  retiredBy           String?                     @map("retired_by") @db.Uuid
   activityRecords     ActivityRecord[]
+  declarationEntities BoundaryDeclarationEntity[]
   inventoryBoundaries InventoryBoundarySite[]
   fuelBatches         FuelBatch[]
   bulkRows            BulkRow[]
   bulkMappings        BulkMapping[]
-  createdAt           DateTime                @default(now()) @map("created_at")
-  updatedAt           DateTime                @updatedAt @map("updated_at")
+  createdAt           DateTime                    @default(now()) @map("created_at")
+  updatedAt           DateTime                    @updatedAt @map("updated_at")
 
   // The target of activity_records' site key (LP4-01): a record's site
   // belongs to the record's own subsidiary.
@@ -526,6 +549,7 @@ model ActivityRecord {
   fuelBatchId               String?                  @map("fuel_batch_id") @db.Uuid
   fuelBatch                 FuelBatch?               @relation(fields: [fuelBatchId, subsidiaryId], references: [id, subsidiaryId], onDelete: Restrict, onUpdate: Restrict)
   evidenceLinks             ActivityRecordEvidence[]
+  reviewAssignments         ReviewAssignment[]
   createdAt                 DateTime                 @default(now()) @map("created_at")
   updatedAt                 DateTime                 @updatedAt @map("updated_at")
 
@@ -853,27 +877,30 @@ model NetworkGasComposition {
 // a profile with no organisation can hold none. ON UPDATE NO ACTION: a profile or subsidiary
 // cannot change organisation while a grant still ties it to the old one.
 model UserSubsidiaryAccess {
-  userId         String     @map("user_id") @db.Uuid
-  subsidiaryId   String     @map("subsidiary_id") @db.Uuid
-  organisationId String     @map("organisation_id") @db.Uuid
-  profile        Profile    @relation(fields: [userId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
-  subsidiary     Subsidiary @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  userId         String                 @map("user_id") @db.Uuid
+  subsidiaryId   String                 @map("subsidiary_id") @db.Uuid
+  organisationId String                 @map("organisation_id") @db.Uuid
+  profile        Profile                @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  /// The membership the row belongs to (phase3-round2-foundation): a company
+  /// role or a grant exists only inside one organisation membership.
+  membership     OrganisationMembership @relation(fields: [userId, organisationId], references: [profileId, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  subsidiary     Subsidiary             @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
   /// A standard user's ticked categories for this company (INC-2.6 §1, §7.3),
   /// sorted and unique, each one of `CATEGORIES` (checked by the API, as for
   /// `activity_records.category`). A super_admin's grant keeps `{}` and covers
   /// every category; it is never read for one.
-  categories     String[]   @default([])
+  categories     String[]               @default([])
   /// `assigned` (a company role) or `central_reporter` (a company of a central
   /// reporter grant, INC-2.6 §4.1; written only by the grant's own request).
   /// CHECKs hold the two values and a grant row's non-empty categories.
-  kind           String     @default("assigned")
+  kind           String                 @default("assigned")
   /// The role held in this company (phase3 design D1): `super_admin` or
   /// `standard_user` (a CHECK). On a grant row, the role the grant names; it
   /// gives entry and nothing more. A masterkey or an auditor holds no row
   /// (TA030). One row per person, company and kind, so a person may hold a
   /// company role and a grant row for the same company.
   role           UserRole
-  createdAt      DateTime   @default(now()) @map("created_at")
+  createdAt      DateTime               @default(now()) @map("created_at")
 
   @@id([userId, subsidiaryId, kind])
   @@index([subsidiaryId])
@@ -1151,6 +1178,7 @@ model InventoryBoundary {
   createdAt      DateTime                      @default(dbgenerated("transaction_timestamp()")) @map("created_at") @db.Timestamptz(6)
   subsidiaries   InventoryBoundarySubsidiary[]
   datasets       ReportDataset[]
+  declarations   BoundaryDeclaration[]
 
   @@unique([organisationId, reportingYear, version])
   // The target of the subsidiaries' composite key: a boundary names its own
@@ -1443,51 +1471,52 @@ model FuelAccount {
 // and a package to none of them and to its upload; partial unique indexes in
 // the migration hold one package per upload and entity.
 model FuelBatch {
-  id                     String           @id @default(uuid()) @db.Uuid
-  organisationId         String           @map("organisation_id") @db.Uuid
-  organisation           Organisation     @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  subsidiaryId           String           @map("subsidiary_id") @db.Uuid
-  subsidiary             Subsidiary       @relation("FuelBatchSubsidiary", fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  id                     String             @id @default(uuid()) @db.Uuid
+  organisationId         String             @map("organisation_id") @db.Uuid
+  organisation           Organisation       @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  subsidiaryId           String             @map("subsidiary_id") @db.Uuid
+  subsidiary             Subsidiary         @relation("FuelBatchSubsidiary", fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
   // The reporting company its records were written for (TA025), kept on the
   // batch so a withdrawn batch, whose records are gone, or one whose every
   // record was voided still names it (fourth review of WP9 PR B). Null while
   // the batch is its own company's; set with its first records, never cleared.
-  reportedBySubsidiaryId String?          @map("reported_by_subsidiary_id") @db.Uuid
-  reportedBySubsidiary   Subsidiary?      @relation("FuelBatchReportedBy", fields: [reportedBySubsidiaryId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
-  fuelAccountId          String?          @map("fuel_account_id") @db.Uuid
-  fuelAccount            FuelAccount?     @relation("FuelBatchAccount", fields: [fuelAccountId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  reportedBySubsidiaryId String?            @map("reported_by_subsidiary_id") @db.Uuid
+  reportedBySubsidiary   Subsidiary?        @relation("FuelBatchReportedBy", fields: [reportedBySubsidiaryId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  fuelAccountId          String?            @map("fuel_account_id") @db.Uuid
+  fuelAccount            FuelAccount?       @relation("FuelBatchAccount", fields: [fuelAccountId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
   source                 String
   // The batch's source is its account's.
-  accountSource          FuelAccount?     @relation("FuelBatchAccountSource", fields: [fuelAccountId, source], references: [id, source], onDelete: Restrict, onUpdate: Restrict)
-  invoiceRef             String?          @map("invoice_ref")
+  accountSource          FuelAccount?       @relation("FuelBatchAccountSource", fields: [fuelAccountId, source], references: [id, source], onDelete: Restrict, onUpdate: Restrict)
+  invoiceRef             String?            @map("invoice_ref")
   sequence               Int?
   usage                  String?
   category               String
   // A package's upload and, for a location's package, the location (of the
   // package's company: composite key).
-  importBatchId          String?          @map("import_batch_id") @db.Uuid
-  importBatch            ImportBatch?     @relation(fields: [importBatchId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
-  locationId             String?          @map("location_id") @db.Uuid
-  location               Location?        @relation(fields: [locationId, subsidiaryId], references: [id, subsidiaryId], onDelete: Restrict, onUpdate: Restrict)
+  importBatchId          String?            @map("import_batch_id") @db.Uuid
+  importBatch            ImportBatch?       @relation(fields: [importBatchId, organisationId], references: [id, organisationId], onDelete: Restrict, onUpdate: Restrict)
+  locationId             String?            @map("location_id") @db.Uuid
+  location               Location?          @relation(fields: [locationId, subsidiaryId], references: [id, subsidiaryId], onDelete: Restrict, onUpdate: Restrict)
   // The holder who formed it: its records' author (C8). No FK, like `createdBy`.
-  createdBy              String           @map("created_by") @db.Uuid
-  status                 String           @default("draft")
-  submittedAt            DateTime?        @map("submitted_at") @db.Timestamptz(6)
-  submissionCount        Int              @default(0) @map("submission_count")
-  reviewedBy             String?          @map("reviewed_by") @db.Uuid
-  reviewedAt             DateTime?        @map("reviewed_at") @db.Timestamptz(6)
-  reviewNote             String?          @map("review_note")
-  varianceReason         String?          @map("variance_reason")
-  withdrawnBy            String?          @map("withdrawn_by") @db.Uuid
-  withdrawnAt            DateTime?        @map("withdrawn_at") @db.Timestamptz(6)
-  withdrawnReason        String?          @map("withdrawn_reason")
+  createdBy              String             @map("created_by") @db.Uuid
+  status                 String             @default("draft")
+  submittedAt            DateTime?          @map("submitted_at") @db.Timestamptz(6)
+  submissionCount        Int                @default(0) @map("submission_count")
+  reviewedBy             String?            @map("reviewed_by") @db.Uuid
+  reviewedAt             DateTime?          @map("reviewed_at") @db.Timestamptz(6)
+  reviewNote             String?            @map("review_note")
+  varianceReason         String?            @map("variance_reason")
+  withdrawnBy            String?            @map("withdrawn_by") @db.Uuid
+  withdrawnAt            DateTime?          @map("withdrawn_at") @db.Timestamptz(6)
+  withdrawnReason        String?            @map("withdrawn_reason")
   records                ActivityRecord[]
-  rowsByAccount          FuelRow[]        @relation("FuelRowBatchAccount")
-  rowsBySubsidiary       FuelRow[]        @relation("FuelRowBatchSubsidiary")
-  rowsByInvoice          FuelRow[]        @relation("FuelRowBatchInvoice")
+  reviewAssignments      ReviewAssignment[]
+  rowsByAccount          FuelRow[]          @relation("FuelRowBatchAccount")
+  rowsBySubsidiary       FuelRow[]          @relation("FuelRowBatchSubsidiary")
+  rowsByInvoice          FuelRow[]          @relation("FuelRowBatchInvoice")
   bulkRows               BulkRow[]
-  createdAt              DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt              DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt              DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@unique([fuelAccountId, invoiceRef, sequence])
   // Targets of the records' and rows' composite foreign keys.
@@ -1677,18 +1706,340 @@ model BulkMapping {
 /// and its outcome. Written in the role's transaction; the send follows.
 /// RLS on with no policy: no direct client reads it.
 model MembershipNotice {
-  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  organisationId String    @map("organisation_id") @db.Uuid
-  profileId      String    @map("profile_id") @db.Uuid
-  profile        Profile   @relation(fields: [profileId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
-  subsidiaryIds  String[]  @map("subsidiary_ids") @db.Uuid
+  id             String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organisationId String                 @map("organisation_id") @db.Uuid
+  profileId      String                 @map("profile_id") @db.Uuid
+  profile        Profile                @relation(fields: [profileId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  membership     OrganisationMembership @relation(fields: [profileId, organisationId], references: [profileId, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  subsidiaryIds  String[]               @map("subsidiary_ids") @db.Uuid
   role           UserRole
   /// `pending` · `sent` · `failed` (a CHECK).
-  status         String    @default("pending")
-  lastErrorCode  String?   @map("last_error_code")
-  createdAt      DateTime  @default(now()) @map("created_at")
-  sentAt         DateTime? @map("sent_at")
+  status         String                 @default("pending")
+  lastErrorCode  String?                @map("last_error_code")
+  createdAt      DateTime               @default(now()) @map("created_at")
+  sentAt         DateTime?              @map("sent_at")
 
   @@index([profileId])
   @@map("membership_notices")
+}
+
+// ── Round 2 foundation (phase3-round2-foundation) ──────────────────────────
+//
+// Durable facts the Round 2 workflows build on (items 19, 20, 22, 23, 25–27).
+// Every table here is API-only — RLS on with no client policy — except that
+// `organisation_memberships` is read by the SECURITY DEFINER
+// `tenant_principal()`, through which every client read policy resolves the
+// caller's organisation. The migration's header lists the order and the
+// writers; docs/architecture/data-model.md the meaning.
+
+/// A person's membership of one organisation: the authority a request
+/// resolves before any company or central reporter key. `role` is the
+/// organisation-wide role (`masterkey`, `auditor`) or, for a person with
+/// company roles, the role derived from them, exactly as `profiles.role` held
+/// it. `profiles.role` / `profiles.organisation_id` stay as the HOME
+/// membership's mirror: a trigger carries every write of them here, so the
+/// previous application revision keeps the two in step. Removal ends one
+/// membership; `profiles.disabled_at` stays the identity-wide disable.
+model OrganisationMembership {
+  profileId           String                    @map("profile_id") @db.Uuid
+  profile             Profile                   @relation(fields: [profileId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  organisationId      String                    @map("organisation_id") @db.Uuid
+  organisation        Organisation              @relation(fields: [organisationId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  role                UserRole
+  /// Set when this organisation's access ends (an offboarding, PR2's removal);
+  /// the person's other memberships are untouched. `removedBy` is opaque.
+  removedAt           DateTime?                 @map("removed_at") @db.Timestamptz(6)
+  removedBy           String?                   @map("removed_by") @db.Uuid
+  createdAt           DateTime                  @default(dbgenerated("transaction_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  subsidiaryAccess    UserSubsidiaryAccess[]
+  membershipNotices   MembershipNotice[]
+  accessRemovals      MembershipAccessRemoval[]
+  invitationIssuances InvitationIssuance[]
+
+  @@id([profileId, organisationId])
+  @@index([organisationId])
+  @@map("organisation_memberships")
+}
+
+/// A company role or grant that was withdrawn, kept apart from the effective
+/// grants (item 22): what PR2's "restore access" offers. Written by the
+/// `user_subsidiary_access_removed` trigger in the deleting transaction —
+/// every writer, both application revisions — with the row's own role, kind
+/// and categories; back-filled from legacy audit rows, where the categories
+/// are unknown (`categoriesKnown` false) unless the row named them. Never
+/// grants anything by itself.
+model MembershipAccessRemoval {
+  id              String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  profileId       String                 @map("profile_id") @db.Uuid
+  organisationId  String                 @map("organisation_id") @db.Uuid
+  membership      OrganisationMembership @relation(fields: [profileId, organisationId], references: [profileId, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  subsidiaryId    String                 @map("subsidiary_id") @db.Uuid
+  subsidiary      Subsidiary             @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  /// `assigned` or `central_reporter` (CHECK), as on the access row; null
+  /// only for a legacy audit row that did not name it.
+  kind            String?
+  /// Null only for a legacy audit row that named no role.
+  role            UserRole?
+  /// Sorted and unique when known; `{}` with `categoriesKnown` false means
+  /// "not recorded", never "none" (CHECK).
+  categories      String[]               @default([])
+  categoriesKnown Boolean                @map("categories_known")
+  /// `removal` (the trigger) or `audit_backfill` (the migration).
+  source          String
+  /// The legacy audit row a back-filled removal stems from.
+  auditLogId      String?                @unique @map("audit_log_id") @db.Uuid
+  removedAt       DateTime               @map("removed_at") @db.Timestamptz(6)
+  /// The acting profile when the writer named one (`tonyai.actor_id`); null
+  /// when it is not known.
+  removedBy       String?                @map("removed_by") @db.Uuid
+  /// PR2's restore sets these; nothing writes them yet.
+  restoredAt      DateTime?              @map("restored_at") @db.Timestamptz(6)
+  restoredBy      String?                @map("restored_by") @db.Uuid
+
+  @@index([profileId, organisationId, subsidiaryId])
+  @@index([subsidiaryId, organisationId])
+  @@map("membership_access_removals")
+}
+
+/// One issued invitation link (item 19): bound to its organisation, recipient
+/// address, issuer and target membership. At most one is open per membership
+/// (`openKey`, unique, set only while neither used, cancelled nor
+/// superseded). `expiryBasis` `auth_link` — every issuance until PR2 — means
+/// the one-time Auth link's own lifetime governs it and `expiresAt` is null;
+/// `issuance` means `expiresAt` (seven days, PR2). Written by the
+/// `invitations_issuance_bridge` trigger from the legacy `invitations` row
+/// (both application revisions) and back-filled once by the migration.
+model InvitationIssuance {
+  id             String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  profileId      String                 @map("profile_id") @db.Uuid
+  organisationId String                 @map("organisation_id") @db.Uuid
+  membership     OrganisationMembership @relation(fields: [profileId, organisationId], references: [profileId, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  recipientEmail String                 @map("recipient_email")
+  /// Null when the operator provisioned (D18), as `invitations.invited_by`.
+  issuedBy       String?                @map("issued_by") @db.Uuid
+  issuedAt       DateTime               @map("issued_at") @db.Timestamptz(6)
+  /// `auth_link` | `issuance` (CHECK, with `expiresAt` set exactly for `issuance`).
+  expiryBasis    String                 @map("expiry_basis")
+  expiresAt      DateTime?              @map("expires_at") @db.Timestamptz(6)
+  usedAt         DateTime?              @map("used_at") @db.Timestamptz(6)
+  cancelledAt    DateTime?              @map("cancelled_at") @db.Timestamptz(6)
+  supersededAt   DateTime?              @map("superseded_at") @db.Timestamptz(6)
+  /// The generation this one replaced (a resend); the replaced one carries
+  /// `supersededAt`.
+  supersedesId   String?                @map("supersedes_id") @db.Uuid
+  supersedes     InvitationIssuance?    @relation("InvitationSuccession", fields: [supersedesId, profileId, organisationId], references: [id, profileId, organisationId], onDelete: NoAction, onUpdate: NoAction)
+  successor      InvitationIssuance?    @relation("InvitationSuccession")
+  /// `migration` | `invitation` | `resend` | `acceptance` (an acceptance with
+  /// no open generation, recorded as a used one; CHECK).
+  origin         String
+  /// `<profile>:<organisation>` while open, else null (CHECK).
+  openKey        String?                @unique @map("open_key")
+  createdAt      DateTime               @default(dbgenerated("transaction_timestamp()")) @map("created_at") @db.Timestamptz(6)
+
+  // The target of a resend's link to the generation it replaced: always the same membership's.
+  @@unique([id, profileId, organisationId])
+  // One successor per generation (the 1:1 link's key).
+  @@unique([supersedesId, profileId, organisationId])
+  @@index([profileId, organisationId, issuedAt])
+  @@map("invitation_issuances")
+}
+
+/// The review queue of one submission attempt (items 26, 27): the owning
+/// organisation and company, the attempt (`submissionCount`, the identity the
+/// decisions already compare) and the queue the routing rule gave at that
+/// moment — written in the submit transaction, so a rollback leaves none and
+/// a retry of the same attempt cannot add a second (unique keys). A package's
+/// records carry their own rows pointing at the package's. Confers nothing:
+/// who may decide is still checked against current authority. Legacy pending
+/// items have no row (an audited reconciliation assigns them).
+model ReviewAssignment {
+  id                  String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organisationId      String             @map("organisation_id") @db.Uuid
+  organisation        Organisation       @relation(fields: [organisationId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  subsidiaryId        String             @map("subsidiary_id") @db.Uuid
+  subsidiary          Subsidiary         @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  /// `record` | `package` (CHECK, with exactly the matching id set).
+  subject             String
+  activityRecordId    String?            @map("activity_record_id") @db.Uuid
+  activityRecord      ActivityRecord?    @relation(fields: [activityRecordId, subsidiaryId], references: [id, subsidiaryId], onDelete: Cascade, onUpdate: NoAction)
+  fuelBatchId         String?            @map("fuel_batch_id") @db.Uuid
+  fuelBatch           FuelBatch?         @relation(fields: [fuelBatchId, subsidiaryId], references: [id, subsidiaryId], onDelete: Cascade, onUpdate: NoAction)
+  /// A record's row inside a package attempt: the package's row.
+  packageAssignmentId String?            @map("package_assignment_id") @db.Uuid
+  /// The package's row of the same company (a composite key: never another company's).
+  packageAssignment   ReviewAssignment?  @relation("PackageAssignment", fields: [packageAssignmentId, subsidiaryId], references: [id, subsidiaryId], onDelete: Cascade, onUpdate: NoAction)
+  recordAssignments   ReviewAssignment[] @relation("PackageAssignment")
+  submissionCount     Int                @map("submission_count")
+  submittedAt         DateTime           @map("submitted_at") @db.Timestamptz(6)
+  submittedBy         String             @map("submitted_by") @db.Uuid
+  /// `company_super_admins` | `organisation_masterkeys` (CHECK).
+  queue               String
+  /// Why: `author_is_organisation_reviewer` | `no_active_company_super_admin` |
+  /// `company_super_admin` (CHECK; `recordApprover` in @tonyai/shared-types).
+  reason              String
+  createdAt           DateTime           @default(dbgenerated("transaction_timestamp()")) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([activityRecordId, submissionCount])
+  @@unique([fuelBatchId, submissionCount])
+  // The target of a record row's package key.
+  @@unique([id, subsidiaryId])
+  @@index([organisationId, queue])
+  @@index([subsidiaryId, organisationId])
+  @@index([packageAssignmentId])
+  @@map("review_assignments")
+}
+
+/// The current boundary declaration of an organisation's reporting year
+/// (item 20): one per organisation and year, initialised from that year's
+/// highest version — confirmed or not — and, while the versioned writer is
+/// live, kept identical to it by the `boundary_declarations_sync` triggers on
+/// the six version tables (both application revisions). The versions, their
+/// datasets and issuances stay untouched: a captured report keeps reading its
+/// own version. PR3 moves editing here.
+model BoundaryDeclaration {
+  id               String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organisationId   String                      @map("organisation_id") @db.Uuid
+  organisation     Organisation                @relation(fields: [organisationId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  reportingYear    Int                         @map("reporting_year")
+  /// The version it was last synchronised from (the deterministic marker).
+  sourceBoundaryId String                      @map("source_boundary_id") @db.Uuid
+  sourceBoundary   InventoryBoundary           @relation(fields: [sourceBoundaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  sourceVersion    Int                         @map("source_version")
+  sourceDecision   String                      @map("source_decision")
+  syncedAt         DateTime                    @default(dbgenerated("transaction_timestamp()")) @map("synced_at") @db.Timestamptz(6)
+  entities         BoundaryDeclarationEntity[]
+  policies         BoundaryDeclarationPolicy[]
+  cells            BoundaryDeclarationCell[]
+  sources          BoundaryDeclarationSource[]
+
+  @@unique([organisationId, reportingYear])
+  @@unique([id, organisationId])
+  @@index([sourceBoundaryId, organisationId])
+  @@map("boundary_declarations")
+}
+
+/// A declared company (`locationKey` the nil uuid) or site, with its months.
+model BoundaryDeclarationEntity {
+  declarationId  String              @map("declaration_id") @db.Uuid
+  organisationId String              @map("organisation_id") @db.Uuid
+  declaration    BoundaryDeclaration @relation(fields: [declarationId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  subsidiaryId   String              @map("subsidiary_id") @db.Uuid
+  subsidiary     Subsidiary          @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  locationId     String?             @map("location_id") @db.Uuid
+  location       Location?           @relation(fields: [locationId, subsidiaryId], references: [id, subsidiaryId], onDelete: Cascade, onUpdate: NoAction)
+  locationKey    String              @map("location_key") @db.Uuid
+  firstMonth     Int                 @map("first_month")
+  lastMonth      Int                 @map("last_month")
+
+  @@id([declarationId, subsidiaryId, locationKey])
+  @@index([subsidiaryId, organisationId])
+  @@index([locationId, subsidiaryId])
+  @@map("boundary_declaration_entities")
+}
+
+/// A company × category attribution (level and cadence), as in the version.
+model BoundaryDeclarationPolicy {
+  declarationId   String              @map("declaration_id") @db.Uuid
+  organisationId  String              @map("organisation_id") @db.Uuid
+  declaration     BoundaryDeclaration @relation(fields: [declarationId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  subsidiaryId    String              @map("subsidiary_id") @db.Uuid
+  subsidiary      Subsidiary          @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  category        String
+  level           String
+  reportingPeriod String              @map("reporting_period")
+
+  @@id([declarationId, subsidiaryId, category])
+  @@index([subsidiaryId, organisationId])
+  @@map("boundary_declaration_policies")
+}
+
+/// An entity × category decision: included, excluded or undetermined, with
+/// the reason a non-inclusion carries.
+model BoundaryDeclarationCell {
+  declarationId  String              @map("declaration_id") @db.Uuid
+  organisationId String              @map("organisation_id") @db.Uuid
+  declaration    BoundaryDeclaration @relation(fields: [declarationId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  subsidiaryId   String              @map("subsidiary_id") @db.Uuid
+  subsidiary     Subsidiary          @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  locationKey    String              @map("location_key") @db.Uuid
+  locationId     String?             @map("location_id") @db.Uuid
+  category       String
+  applicability  String
+  reason         String?
+
+  @@id([declarationId, subsidiaryId, locationKey, category])
+  @@index([subsidiaryId, organisationId])
+  @@map("boundary_declaration_cells")
+}
+
+/// A named source with its mapping, inclusion and reason; `sourceKey` is the
+/// version's source id it was copied from.
+model BoundaryDeclarationSource {
+  declarationId           String              @map("declaration_id") @db.Uuid
+  organisationId          String              @map("organisation_id") @db.Uuid
+  declaration             BoundaryDeclaration @relation(fields: [declarationId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  sourceKey               String              @map("source_key") @db.Uuid
+  subsidiaryId            String              @map("subsidiary_id") @db.Uuid
+  subsidiary              Subsidiary          @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  locationId              String?             @map("location_id") @db.Uuid
+  locationKey             String              @map("location_key") @db.Uuid
+  name                    String
+  scope                   Int
+  mapping                 String
+  category                String?
+  activityType            String?             @map("activity_type")
+  unsupportedReason       String?             @map("unsupported_reason")
+  applicability           String
+  reason                  String?
+  reportingPeriod         String?             @map("reporting_period")
+  evidenceReportingPeriod String?             @map("evidence_reporting_period")
+
+  @@id([declarationId, sourceKey])
+  @@index([subsidiaryId, organisationId])
+  @@map("boundary_declaration_sources")
+}
+
+/// A reporting year closed for an explicit scope (item 20, K2): the whole
+/// organisation (`subsidiaryId` null) or one company. Distinct from an exact
+/// period lock (`period_locks`), which the migration never turns into one.
+/// Reopening keeps the row and records who, when and why. No writer yet: PR3
+/// enforces and writes it once K2 is decided.
+model ReportingYearClosure {
+  id             String                          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organisationId String                          @map("organisation_id") @db.Uuid
+  organisation   Organisation                    @relation(fields: [organisationId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  reportingYear  Int                             @map("reporting_year")
+  /// `organisation` | `company` (CHECK, with `subsidiaryId` set exactly for `company`).
+  scope          String
+  subsidiaryId   String?                         @map("subsidiary_id") @db.Uuid
+  subsidiary     Subsidiary?                     @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  closedBy       String                          @map("closed_by") @db.Uuid
+  closedAt       DateTime                        @default(dbgenerated("transaction_timestamp()")) @map("closed_at") @db.Timestamptz(6)
+  reopenedBy     String?                         @map("reopened_by") @db.Uuid
+  reopenedAt     DateTime?                       @map("reopened_at") @db.Timestamptz(6)
+  reopenReason   String?                         @map("reopen_reason")
+  /// `<organisation>:<year>:<company or 'organisation'>` while not reopened,
+  /// else null (CHECK): one closure in force per year and scope.
+  openKey        String?                         @unique @map("open_key")
+  exclusions     ReportingYearClosureExclusion[]
+
+  @@unique([id, organisationId])
+  @@index([organisationId, reportingYear])
+  @@map("reporting_year_closures")
+}
+
+/// A company × category left out of a closed year, with its one-line reason
+/// (one reason may be shared by several pairs: each pair holds its copy).
+model ReportingYearClosureExclusion {
+  closureId      String               @map("closure_id") @db.Uuid
+  organisationId String               @map("organisation_id") @db.Uuid
+  closure        ReportingYearClosure @relation(fields: [closureId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  subsidiaryId   String               @map("subsidiary_id") @db.Uuid
+  subsidiary     Subsidiary           @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  category       String
+  reason         String
+
+  @@id([closureId, subsidiaryId, category])
+  @@index([subsidiaryId, organisationId])
+  @@map("reporting_year_closure_exclusions")
 }

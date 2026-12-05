@@ -32,7 +32,12 @@ const isSummary = (request: Request) => request.url().includes('/emissions/conte
 
 async function pick(page: Page, testId: string, option: string | RegExp) {
   await page.getByTestId(testId).click();
-  await page.getByRole('option', { name: option }).click();
+  // A long list (every company the reader may see, those earlier specs added
+  // included) can hold the option below the list's own scroll area, which no
+  // pointer reaches: choose it by keyboard, as a person scrolling would.
+  const choice = page.getByRole('option', { name: option });
+  await choice.focus();
+  await page.keyboard.press('Enter');
   await expect(page.getByRole('listbox')).toHaveCount(0);
 }
 

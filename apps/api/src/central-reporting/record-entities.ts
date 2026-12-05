@@ -10,6 +10,7 @@ import {
   type UserAccessRowDTO,
 } from '@tonyai/shared-types';
 import type { RequestUser } from '../auth/auth.types';
+import { lockMembership } from '../auth/organisation-membership';
 import { ResourceNotFoundError } from '../common/api-error';
 import { CategoryEnteredByCentralReporterError, CategoryNotGrantedError } from '../activity-records/record-scope';
 import { ActivityTypeSlotConflictError, CreateRoleRefusedError, DuplicateActivityRecordError } from '../activity-records/errors';
@@ -236,14 +237,14 @@ export async function lockAuthorAccess(
   // the request, so no path that reaches a record core through another entry
   // — a fuel batch's step or formation — writes as a read-only role.
   if (!user.organisationId || !mayAuthorRecords(user)) throw authorRefusal(action);
-  const [author] = await tx.$queryRaw<{ role: string; organisationId: string | null; disabled: boolean }[]>`
-    SELECT p.role::text AS role, p.organisation_id::text AS "organisationId", (p.disabled_at IS NOT NULL) AS disabled
-      FROM profiles p
-     WHERE p.id = ${user.id}::uuid
-       FOR SHARE`;
+  // phase3-round2-foundation: the author's membership of the organisation the
+  // request acts in, with the profile, both FOR SHARE (the profile first) —
+  // its role there, never the profile's, which mirrors another organisation
+  // for a person who belongs to several.
+  const author = await lockMembership(tx, user.id, user.organisationId);
   const organisationWide = can(user.role, 'scope.organisation');
   if (
-    !author || author.disabled || author.organisationId !== user.organisationId ||
+    !author || author.disabled || !author.active ||
     (organisationWide ? author.role !== user.role : can(author.role, 'scope.organisation'))
   ) {
     throw authorRefusal(action);

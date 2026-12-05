@@ -58,6 +58,10 @@ export interface OffboardReport {
   organisationId: string;
   offboardedAt: string | null;
   disabled: number;
+  /** phase3-round2-foundation: members who also belong to another organisation —
+   *  their membership here ends and their grants here are withdrawn; their
+   *  account stays enabled for the other organisations. */
+  membershipsEnded: number;
   invitationsRevoked: number;
   authPending: string[];
 }
@@ -288,31 +292,24 @@ export class OnboardingOperator {
     await this.assertOwner();
     const org = await this.db.organisation.findUnique({ where: { id: organisationId }, select: { offboardedAt: true } });
     if (!org) throw new OperatorRefusal('No organisation has that id.');
-    const members = await this.db.profile.findMany({
-      where: { organisationId },
-      select: { id: true, disabledAt: true },
-      orderBy: { id: 'asc' },
-    });
-    const toDisable = members.filter((m) => !m.disabledAt).map((m) => m.id);
+    const plan = await this.offboardPlan(this.db, organisationId);
     if (!apply) {
       const pending = await this.pendingIn(organisationId);
       return {
         applied: false,
         organisationId,
         offboardedAt: org.offboardedAt?.toISOString() ?? null,
-        disabled: toDisable.length,
+        disabled: plan.disable.length,
+        membershipsEnded: plan.end.length,
         invitationsRevoked: 0,
         authPending: pending,
       };
     }
-    const { offboardedAt, revoked, disabled } = await this.db.$transaction(async (tx) => {
+    const { offboardedAt, revoked, disabled, ended } = await this.db.$transaction(async (tx) => {
       // The tenant administrators' lock: an invitation or an enable that is in
       // flight finishes first, and none starts until this commits — so no
       // member is left enabled (and unbanned) in an offboarded organisation.
       await lockTenantAdmin(tx, organisationId);
-      const enabled = (
-        await tx.profile.findMany({ where: { organisationId, disabledAt: null }, select: { id: true }, orderBy: { id: 'asc' } })
-      ).map((m) => m.id);
       const now = new Date();
       let at = (await tx.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { offboardedAt: true } })).offboardedAt;
       if (!at) {
@@ -326,10 +323,64 @@ export class OnboardingOperator {
           );
         }
       }
+      // phase3-round2-foundation: each member decided under its profile's lock,
+      // in id order, after this organisation is marked offboarded — so two
+      // offboardings of two organisations a person shares are serialised on
+      // that person, and the second sees the first's ending (committed) and
+      // disables the account instead of ending a membership again.
+      await tx.$queryRaw`
+        SELECT p.id FROM profiles p
+         WHERE p.id IN (SELECT m.profile_id FROM organisation_memberships m WHERE m.organisation_id = ${organisationId}::uuid)
+         ORDER BY p.id FOR NO KEY UPDATE`;
+      const { disable: enabled, end } = await this.offboardPlan(tx, organisationId);
+      // phase3-round2-foundation: a member who also belongs to another
+      // organisation keeps their account there — only this membership ends,
+      // with its grants here withdrawn (each one audited and kept for a
+      // restore); a repeat finds it ended and does nothing.
       let invitationsRevoked = 0;
+      for (const id of end) {
+        const { count } = await tx.organisationMembership.updateMany({
+          where: { profileId: id, organisationId, removedAt: null },
+          data: { removedAt: now },
+        });
+        if (count === 0) continue;
+        // The account's own invitation belongs to its home organisation: ending
+        // that membership withdraws a link not yet used, as a disable does.
+        const home = await tx.profile.findUnique({ where: { id }, select: { organisationId: true } });
+        let revokedHere = 0;
+        if (home?.organisationId === organisationId) {
+          const r = await tx.invitation.updateMany({
+            where: { profileId: id, status: { in: [InvitationStatus.pending, InvitationStatus.sent] } },
+            data: { status: InvitationStatus.revoked, revokedAt: now },
+          });
+          revokedHere = r.count;
+          invitationsRevoked += r.count;
+        }
+        const withdrawn = await tx.$queryRaw<Array<{ subsidiaryId: string; kind: string; role: string; categories: string[] }>>`
+          DELETE FROM user_subsidiary_access
+          WHERE user_id = ${id}::uuid AND organisation_id = ${organisationId}::uuid
+          RETURNING subsidiary_id::text AS "subsidiaryId", kind, role::text AS role, categories`;
+        withdrawn.sort((x, y) => x.subsidiaryId.localeCompare(y.subsidiaryId) || x.kind.localeCompare(y.kind));
+        await this.audit.recordSystem(
+          { organisationId, action: 'update', entity: 'profile', entityId: id, diff: this.operatorDiff('offboard', { membershipEnded: true, invitationRevoked: revokedHere > 0 }) },
+          tx,
+        );
+        for (const g of withdrawn) {
+          await this.audit.recordSystem(
+            {
+              organisationId,
+              action: 'delete',
+              entity: 'subsidiary_access',
+              entityId: id,
+              diff: this.operatorDiff('offboard', { subsidiaryId: g.subsidiaryId, kind: g.kind, role: g.role, categories: [...g.categories].sort() }),
+            },
+            tx,
+          );
+        }
+      }
       for (const id of enabled) {
         const { count } = await tx.profile.updateMany({
-          where: { id, organisationId, disabledAt: null },
+          where: { id, disabledAt: null },
           data: { disabledAt: now, sessionsRevokedAt: now, authSyncPendingSince: now, authSyncGeneration: { increment: 1 } },
         });
         if (count === 0) continue;
@@ -349,7 +400,7 @@ export class OnboardingOperator {
           tx,
         );
       }
-      return { offboardedAt: at, revoked: invitationsRevoked, disabled: enabled.length };
+      return { offboardedAt: at, revoked: invitationsRevoked, disabled: enabled.length, ended: end.length };
     });
     for (const id of await this.pendingIn(organisationId)) await this.authSync.apply(this.db, id);
     return {
@@ -357,9 +408,39 @@ export class OnboardingOperator {
       organisationId,
       offboardedAt: offboardedAt?.toISOString() ?? null,
       disabled,
+      membershipsEnded: ended,
       invitationsRevoked: revoked,
       authPending: await this.pendingIn(organisationId),
     };
+  }
+
+  /**
+   * Who an offboarding disables and whose membership it only ends
+   * (phase3-round2-foundation): every enabled member of the organisation —
+   * by membership, so one whose home is elsewhere is found too — is disabled
+   * unless they hold an active membership of another organisation, which is
+   * then the only thing that ends here.
+   */
+  private async offboardPlan(db: Pick<Prisma.TransactionClient, 'organisationMembership'>, organisationId: string): Promise<{ disable: string[]; end: string[] }> {
+    const members = await db.organisationMembership.findMany({
+      where: { organisationId, removedAt: null },
+      select: {
+        profileId: true,
+        profile: {
+          select: {
+            disabledAt: true,
+            organisationMemberships: {
+              where: { organisationId: { not: organisationId }, removedAt: null, organisation: { offboardedAt: null } },
+              select: { organisationId: true },
+            },
+          },
+        },
+      },
+      orderBy: { profileId: 'asc' },
+    });
+    const end = members.filter((m) => m.profile.organisationMemberships.length > 0).map((m) => m.profileId);
+    const disable = members.filter((m) => m.profile.organisationMemberships.length === 0 && !m.profile.disabledAt).map((m) => m.profileId);
+    return { disable, end };
   }
 
   async reconcile(organisationId: string | undefined, apply: boolean): Promise<ReconcileReport> {
@@ -401,8 +482,16 @@ export class OnboardingOperator {
   }
 
   private async pendingIn(organisationId: string | undefined): Promise<string[]> {
+    // phase3-round2-foundation: the organisation's members are its memberships
+    // not ended — the home one included (every home has its membership), and
+    // never the home field alone: a person whose home membership ended is no
+    // longer the home organisation's, and their later Auth work is the other
+    // organisation's. A member disabled by an offboarding keeps the membership.
     const rows = await this.db.profile.findMany({
-      where: { authSyncPendingSince: { not: null }, ...(organisationId ? { organisationId } : {}) },
+      where: {
+        authSyncPendingSince: { not: null },
+        ...(organisationId ? { organisationMemberships: { some: { organisationId, removedAt: null } } } : {}),
+      },
       select: { id: true },
       orderBy: { id: 'asc' },
     });
