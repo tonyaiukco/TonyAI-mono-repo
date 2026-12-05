@@ -8,10 +8,13 @@ import {
   ADMIN_EMAIL,
   API_BASE,
   E2E_YEAR,
+  E2E_PERIOD,
   EVIDENCE_FIXTURE,
   bearer,
   getAccessToken,
   createCommittedRecord,
+  deleteRecordsAsService,
+  serviceReadRecords,
   lockPeriod,
   SUB,
 } from './helpers';
@@ -81,55 +84,56 @@ test('gate: anomalous value shows the banner and blocks submit without a varianc
   // One or two priors raise a flag too (BUG-R2-07, 2026-11-11), with the
   // limited-history sentence; `anomaly-short-history.spec.ts` covers that.
   const token = await getAccessToken(request, ADMIN_EMAIL);
-  await createCommittedRecord(request, token, {
-    subsidiaryId: SUB.mfg,
-    category: 'Electricity',
-    periodValue: 'Q1',
-    activityValue: 10_000,
-  });
-  await createCommittedRecord(request, token, {
-    subsidiaryId: SUB.mfg,
-    category: 'Electricity',
-    periodValue: 'Q2',
-    activityValue: 10_000,
-  });
-  await createCommittedRecord(request, token, {
-    subsidiaryId: SUB.mfg,
-    category: 'Electricity',
-    periodValue: 'Q3',
-    activityValue: 10_000,
-  });
+  const lane =
+    `select=id&subsidiary_id=eq.${SUB.mfg}&reporting_year=eq.${E2E_YEAR}` +
+    `&reporting_period=eq.${E2E_PERIOD}&period_value=in.(Q1,Q2,Q3,Q4)` +
+    '&category=eq.Electricity&location_id=is.null';
+  expect(await serviceReadRecords(request, lane)).toEqual([]);
+  try {
+    for (const periodValue of ['Q1', 'Q2', 'Q3']) {
+      await createCommittedRecord(request, token, {
+        subsidiaryId: SUB.mfg,
+        category: 'Electricity',
+        periodValue,
+        activityValue: 10_000,
+      });
+    }
 
-  await login(page, ADMIN_EMAIL);
-  await page.goto('/data-entry');
+    await login(page, ADMIN_EMAIL);
+    await page.goto('/data-entry');
 
-  // Mfg (EU) · Electricity · Q4 with a value ~50× the baseline → anomalous.
-  // The subject moved from Q3 to Q4 so all three priors fit inside one year;
-  // the alternative was seeding Q4 of the previous year through the UI.
-  await selectScope(page, 'TonyAI Mfg (EU)', 'Q4');
-  await page.getByPlaceholder('e.g. 45000').fill('500000');
-  await page.getByRole('button', { name: 'Save draft' }).click();
+    // Mfg (EU) · Electricity · Q4 with a value ~50× the baseline → anomalous.
+    // The subject moved from Q3 to Q4 so all three priors fit inside one year;
+    // the alternative was seeding Q4 of the previous year through the UI.
+    await selectScope(page, 'TonyAI Mfg (EU)', 'Q4');
+    await page.getByPlaceholder('e.g. 45000').fill('500000');
+    await page.getByRole('button', { name: 'Save draft' }).click();
 
-  // Anomaly banner + mandatory variance field appear.
-  await expect(page.getByText(/deviates significantly from the historical average/i)).toBeVisible();
-  const variance = page.getByLabel('Reason for variance *');
-  await expect(variance).toBeVisible();
+    // Anomaly banner + mandatory variance field appear.
+    await expect(page.getByText(/deviates significantly from the historical average/i)).toBeVisible();
+    const variance = page.getByLabel('Reason for variance *');
+    await expect(variance).toBeVisible();
 
-  // Attach evidence (Electricity is evidence-required) so only the anomaly gate remains.
-  // Scoped to the vault — see the note in data-entry-happy.spec.ts.
-  await page
-    .locator('[data-testid="evidence-vault-input"]')
-    .setInputFiles(EVIDENCE_FIXTURE);
-  await expect(page.getByText('Evidence uploaded')).toBeVisible();
+    // Attach evidence (Electricity is evidence-required) so only the anomaly gate remains.
+    // Scoped to the vault — see the note in data-entry-happy.spec.ts.
+    await page
+      .locator('[data-testid="evidence-vault-input"]')
+      .setInputFiles(EVIDENCE_FIXTURE);
+    await expect(page.getByText('Evidence uploaded')).toBeVisible();
 
-  // Submit with an empty variance → blocked by the client anomaly guard.
-  await page.getByRole('button', { name: 'Submit for review' }).click();
-  await expect(page.getByText(/looks anomalous — add a variance comment/i)).toBeVisible();
+    // Submit with an empty variance → blocked by the client anomaly guard.
+    await page.getByRole('button', { name: 'Submit for review' }).click();
+    await expect(page.getByText(/looks anomalous — add a variance comment/i)).toBeVisible();
 
-  // Provide the variance, resubmit → succeeds.
-  await variance.fill('New production line commissioned this quarter.');
-  await page.getByRole('button', { name: 'Submit for review' }).click();
-  await expect(page.getByText('Submitted for review')).toBeVisible();
+    // Provide the variance, resubmit → succeeds.
+    await variance.fill('New production line commissioned this quarter.');
+    await page.getByRole('button', { name: 'Submit for review' }).click();
+    await expect(page.getByText('Submitted for review')).toBeVisible();
+  } finally {
+    // A failed upload or submit can leave a draft before the caller gets its id.
+    const records = await serviceReadRecords(request, lane);
+    await deleteRecordsAsService(request, records.map((record) => String(record.id)));
+  }
 });
 
 test('gate: a locked reporting period rejects new records', async ({ page, request }) => {

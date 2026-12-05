@@ -31,14 +31,10 @@ export default async function globalSetup(): Promise<void> {
     await cleanupE2ESubsidiaries(ctx);
     await cleanupE2ELocations(ctx);
     await cleanupE2EFactors(ctx);
-    // A killed run can leave a seed user in Turkish (the Turkish specs restore
-    // the language in `afterAll`, which a SIGINT skips); every spec but those
-    // expects English.
-    await resetSeedLanguages(ctx);
-    // Likewise a seed user's role or a granted seed user's grants
-    // (`users-access.spec.ts` and `roles-approval-chain.spec.ts` change both
-    // and restore them in their hooks).
+    // Preference requests use each user's default seed membership. Restore it
+    // first if a company-switch or role test stopped before its cleanup.
     await resetSeedAccess(ctx);
+    await resetSeedLanguages(ctx);
     // Seeded LAST, after the sweep that would otherwise remove it. Without a
     // factor for a non-evidence category there is nothing a bulk submit can
     // submit: every category the seed covers requires an evidence file, and an

@@ -382,9 +382,19 @@ test('switching company replaces dashboard figures and action items and applies 
     expect(set.ok(), await set.text()).toBe(true);
     await login(page, DUAL_EMAIL, { membership: SUB.logistics });
     const alerts = page.locator('[data-slot="card"]').filter({ has: page.getByText(/^Action Items/) }).last();
-    const pending = page.locator('[data-slot="card"]').filter({ has: page.getByText('Pending', { exact: true }) }).first();
+    // Reseeding preserves a company's edited reporting status. Use its register
+    // entry for the pending count and its geography to distinguish the two views.
+    const pending = page.locator('[data-slot="card"]').filter({ has: page.getByText('Pending', { exact: true }) });
+    const geographies = page.locator('[data-slot="card"]').filter({ has: page.getByText('Geographies', { exact: true }) });
+    const expectCompanyKpis = async (companyId: string) => {
+      const response = await request.get(`${API_BASE}/subsidiaries/${companyId}`, { headers: admin });
+      expect(response.ok()).toBe(true);
+      const company: SubsidiaryDTO = await response.json();
+      await expect(geographies.locator('[data-slot="badge"]')).toHaveText([`${company.geographyCode}1`]);
+      await expect(pending.getByText(company.reportingStatus === 'pending' ? '1' : '0', { exact: true })).toBeVisible();
+    };
     await expect(alerts).toContainText('TonyAI Logistics');
-    await expect(pending.locator('[data-slot="card-content"]')).toContainText('1');
+    await expectCompanyKpis(SUB.logistics);
     await page.goto('/review');
     await expect(page.getByTestId('review-show-all')).toBeVisible();
     await page.goto('/reports');
@@ -396,7 +406,7 @@ test('switching company replaces dashboard figures and action items and applies 
     await page.getByTestId(`membership-tile-${SUB.mfg}`).click();
     await expect(alerts).toContainText('No action items');
     await expect(alerts).not.toContainText('TonyAI Logistics');
-    await expect(pending.locator('[data-slot="card-content"]')).toContainText('0');
+    await expectCompanyKpis(SUB.mfg);
     await page.goto('/review');
     await expect(page.getByText(enReview.gate.title, { exact: true })).toBeVisible();
     await expect(page.getByTestId('review-show-all')).toHaveCount(0);
