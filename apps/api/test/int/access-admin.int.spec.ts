@@ -507,8 +507,11 @@ describe('setRole', () => {
       });
       expect(active).toBe(1);
     } finally {
-      await owner.profile.update({ where: { id: A.users.masterkey.id }, data: { role: UserRole.masterkey } });
-      await owner.profile.update({ where: { id: second.id }, data: { role: UserRole.auditor, disabledAt: new Date() } });
+      // PR2: the membership owns the role; the profile mirrors the home one.
+      for (const [id, role] of [[A.users.masterkey.id, UserRole.masterkey], [second.id, UserRole.auditor]] as const) {
+        await owner.organisationMembership.update({ where: { profileId_organisationId: { profileId: id, organisationId: A.organisationId } }, data: { role } });
+      }
+      await owner.profile.update({ where: { id: second.id }, data: { disabledAt: new Date() } });
     }
   });
 

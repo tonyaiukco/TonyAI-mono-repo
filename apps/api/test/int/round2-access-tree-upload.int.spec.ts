@@ -73,7 +73,6 @@ afterEach(async () => {
   await Promise.all([A?.cleanup(), B?.cleanup()]);
 }, 60_000);
 
-const audit = () => new AuditService(runtime);
 const access = (db: PrismaService = runtime) => new AccessAdminService(db, new AuditService(db));
 const query = () => new UsersQueryService(runtime);
 const ok = (answer: Answer, status = 200): any => {

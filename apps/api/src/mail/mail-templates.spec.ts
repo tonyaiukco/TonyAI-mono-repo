@@ -1,6 +1,6 @@
 import { INVITATION_VALIDITY_DAYS } from '@tonyai/shared-types';
 import { describe, expect, it } from 'vitest';
-import { AUTH_LINK_TTL_HOURS, escapeHtml, MAIL_CATALOGUES, renderMail } from './mail-templates';
+import { escapeHtml, MAIL_CATALOGUES, renderMail } from './mail-templates';
 
 const LINK = 'http://localhost:3000/auth/confirm?token_hash=abc&type=invite';
 
