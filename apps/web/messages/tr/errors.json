@@ -187,7 +187,8 @@
     "bulk_values_unanswered": "Yükleme gönderilmeden önce {count} değer için yanıt gerekiyor.",
     "bulk_mapping_not_found": "Kayıtlı eşleştirme bulunamadı",
     "bulk_mapping_target_invalid": "Bu kayıtlı eşleştirme bu yanıtı alamaz.",
-    "access_restore_incomplete": "Bu kaldırma kaydı geri yükleme için gereken her şeyi içermiyor. Eksik rolü, türü veya kategorileri seçip yeniden deneyin."
+    "access_restore_incomplete": "Bu kaldırma kaydı geri yükleme için gereken her şeyi içermiyor. Eksik rolü, türü veya kategorileri seçip yeniden deneyin.",
+    "bulk_upload_not_eligible": "Bu dosyada henüz girebileceğiniz satır yok. Kalan değerleri yanıtlayın veya erişim için masterkey kullanıcınıza başvurun."
   },
   "variants": {
     "variance_reason_required": {

@@ -1,11 +1,13 @@
 import { ForbiddenException } from '@nestjs/common';
-import { Prisma } from '@tonyai/db';
+import { Prisma, type ReviewAssignment } from '@tonyai/db';
 import {
   can,
   mayDecideRecord,
   recordApprover,
   reviewAssignmentRoute,
+  type PendingRouting,
   type RecordApprover,
+  type ReviewAssignmentDTO,
 } from '@tonyai/shared-types';
 import { AccountDisabledError } from '../auth/access-errors';
 import type { RequestUser } from '../auth/auth.types';
@@ -76,6 +78,80 @@ interface PendingRef {
   status: string;
   createdBy: string | null;
   subsidiaryId: string;
+  /** PR2: the attempt whose stored route applies (absent: the live rule). */
+  submissionCount?: number;
+}
+
+/** What is reviewed: a record, or a fuel package (its records carry its route). */
+export type ReviewSubject = 'record' | 'package';
+
+/** A stored route as the queues read it (PR2, task 4.2). */
+export type CurrentAssignment = Pick<
+  ReviewAssignment,
+  'id' | 'organisationId' | 'subsidiaryId' | 'subject' | 'activityRecordId' | 'fuelBatchId' | 'packageAssignmentId' | 'submissionCount' | 'submittedAt' | 'submittedBy' | 'queue' | 'reason'
+>;
+
+/**
+ * phase3-round2-access-tree-and-upload (item 27, task 4.2): the stored route
+ * of each pending item's CURRENT attempt (`submissionCount`) — one query. An
+ * item with none is a legacy attempt (submitted before the foundation): the
+ * live rule still routes it until an audited reconciliation gives it one.
+ */
+export async function currentAssignments(
+  db: Db,
+  subject: ReviewSubject,
+  refs: readonly { id: string; status: string; submissionCount?: number }[],
+): Promise<Map<string, CurrentAssignment>> {
+  const pending = refs.filter((r) => isPending(r.status) && r.submissionCount !== undefined);
+  const out = new Map<string, CurrentAssignment>();
+  if (!pending.length) return out;
+  const ids = pending.map((r) => r.id);
+  const rows = await db.reviewAssignment.findMany({
+    where: subject === 'record' ? { activityRecordId: { in: ids } } : { fuelBatchId: { in: ids }, subject: 'package' },
+    select: {
+      id: true, organisationId: true, subsidiaryId: true, subject: true, activityRecordId: true, fuelBatchId: true,
+      packageAssignmentId: true, submissionCount: true, submittedAt: true, submittedBy: true, queue: true, reason: true,
+    },
+  });
+  const attempt = new Map(pending.map((r) => [r.id, r.submissionCount]));
+  for (const row of rows) {
+    const itemId = subject === 'record' ? row.activityRecordId : row.fuelBatchId;
+    if (itemId && attempt.get(itemId) === row.submissionCount) out.set(itemId, row);
+  }
+  return out;
+}
+
+/**
+ * The approver of an attempt with a stored route: its queue's — the
+ * masterkeys, or the owning company's super_admins. When the company has no
+ * active super_admin any more (one withdrawn since the submission), the
+ * masterkeys decide it, the fallback the rule has always had; the route
+ * itself never moves.
+ */
+export function routedApprover(queue: string, companyStaffedNow: boolean): RecordApprover {
+  return queue === 'company_super_admins' && companyStaffedNow ? 'super_admin' : 'masterkey';
+}
+
+/** A pending item's routing for its DTO (PR2): its stored route, or none (legacy). */
+export function routingOf(assignment: CurrentAssignment | undefined): PendingRouting {
+  if (!assignment) return { kind: 'unassigned' };
+  return {
+    kind: 'assigned',
+    assignment: {
+      id: assignment.id,
+      organisationId: assignment.organisationId,
+      subsidiaryId: assignment.subsidiaryId,
+      subject: assignment.subject === 'package' ? 'package' : 'record',
+      activityRecordId: assignment.activityRecordId,
+      fuelBatchId: assignment.fuelBatchId,
+      packageAssignmentId: assignment.packageAssignmentId,
+      submissionCount: assignment.submissionCount,
+      submittedAt: assignment.submittedAt.toISOString(),
+      submittedBy: assignment.submittedBy,
+      queue: assignment.queue === 'company_super_admins' ? 'company_super_admins' : 'organisation_masterkeys',
+      reason: assignment.reason as ReviewAssignmentDTO['reason'],
+    },
+  };
 }
 
 /**
@@ -140,16 +216,29 @@ async function authorRolesIn(
  * the page's authors, their company rows and its companies, never one per row.
  * A record in any other status maps to null.
  */
-export async function approversFor(db: Db, records: readonly PendingRef[], organisationId: string | null): Promise<Map<string, RecordApprover | null>> {
+export async function approversFor(
+  db: Db,
+  records: readonly PendingRef[],
+  organisationId: string | null,
+  subject: ReviewSubject = 'record',
+  assignments?: Map<string, CurrentAssignment>,
+): Promise<Map<string, RecordApprover | null>> {
   const out = new Map<string, RecordApprover | null>();
   const pending = records.filter((r) => isPending(r.status));
   for (const r of records) if (!isPending(r.status)) out.set(r.id, null);
   if (!pending.length) return out;
-  const [authors, staffed] = await Promise.all([
+  const [authors, staffed, routed] = await Promise.all([
     authorRolesIn(db, organisationId, pending),
     companiesWithActiveSuperAdmin(db, pending.map((r) => r.subsidiaryId)),
+    assignments ? Promise.resolve(assignments) : currentAssignments(db, subject, pending),
   ]);
   for (const r of pending) {
+    // PR2: the current attempt's stored route; the live rule for a legacy one.
+    const assignment = routed.get(r.id);
+    if (assignment) {
+      out.set(r.id, routedApprover(assignment.queue, staffed.has(r.subsidiaryId)));
+      continue;
+    }
     out.set(
       r.id,
       recordApprover({
@@ -186,7 +275,7 @@ export type DecisionKind = 'review' | 'reject' | 'approve';
 export async function assertRecordApprover(
   tx: Db,
   user: RequestUser,
-  record: { createdBy: string | null; subsidiaryId: string },
+  record: DecidedItem,
   kind: DecisionKind,
 ): Promise<RecordApprover> {
   return (await checkRecordApprover(tx, user, record, kind)).approver;
@@ -198,10 +287,24 @@ export async function assertRecordApprover(
  * row names the role that authorised it, not the one the request was
  * authenticated with.
  */
+/**
+ * What a decision reads of the item decided: its author and company and, for
+ * PR2's stored route, its id and current attempt (`subject` 'package' for a
+ * fuel package). Without an attempt the live rule decides (a legacy caller).
+ */
+export interface DecidedItem {
+  createdBy: string | null;
+  subsidiaryId: string;
+  id?: string;
+  submissionCount?: number;
+  status?: string;
+  subject?: ReviewSubject;
+}
+
 export async function deciderFor(
   tx: Db,
   user: RequestUser,
-  record: { createdBy: string | null; subsidiaryId: string },
+  record: DecidedItem,
   kind: DecisionKind,
 ): Promise<RequestUser> {
   const { deciderRole } = await checkRecordApprover(tx, user, record, kind);
@@ -211,10 +314,10 @@ export async function deciderFor(
 async function checkRecordApprover(
   tx: Db,
   user: RequestUser,
-  record: { createdBy: string | null; subsidiaryId: string },
+  record: DecidedItem,
   kind: DecisionKind,
 ): Promise<{ approver: RecordApprover; deciderRole: RequestUser['role'] }> {
-  const [decider, authors, staffed] = await Promise.all([
+  const [decider, authors, staffed, routed] = await Promise.all([
     tx.profile.findUnique({
       where: { id: user.id },
       select: {
@@ -227,6 +330,9 @@ async function checkRecordApprover(
     }),
     authorRolesIn(tx, user.organisationId, [record]),
     companiesWithActiveSuperAdmin(tx, [record.subsidiaryId]),
+    record.id && record.submissionCount !== undefined
+      ? currentAssignments(tx, record.subject ?? 'record', [{ id: record.id, status: record.status ?? 'submitted', submissionCount: record.submissionCount }])
+      : Promise.resolve(new Map<string, CurrentAssignment>()),
   ]);
   if (!decider || decider.disabledAt) throw new AccountDisabledError();
   const membership = user.organisationId ? decider.organisationMemberships[0] : undefined;
@@ -253,11 +359,17 @@ async function checkRecordApprover(
     if (kind === 'review') throw new SelfReviewRefusedError();
     if (kind === 'approve') throw new SelfApprovalRefusedError();
   }
-  const approver = recordApprover({
-    authorRole: authors.roleOf(record),
-    authorDisabled: authors.disabled(record),
-    companyHasActiveSuperAdmin: staffed.has(record.subsidiaryId),
-  });
+  // PR2: the current attempt's stored route, re-read in the decision's own
+  // transaction; the live rule for a legacy attempt. The decider's current
+  // authority is checked either way (above and `mayDecideRecord`).
+  const assignment = record.id ? routed.get(record.id) : undefined;
+  const approver = assignment
+    ? routedApprover(assignment.queue, staffed.has(record.subsidiaryId))
+    : recordApprover({
+        authorRole: authors.roleOf(record),
+        authorDisabled: authors.disabled(record),
+        companyHasActiveSuperAdmin: staffed.has(record.subsidiaryId),
+      });
   if (!mayDecideRecord({ id: user.id, role: deciderRole }, record, approver)) {
     throw new NotRecordApproverError(approver);
   }
@@ -278,7 +390,11 @@ async function checkRecordApprover(
  * active super_admin. The pairs (author, company) of active super_admin rows
  * are read once; an organisation holds few.
  */
-export async function awaitingDecisionWhere(db: Db, user: RequestUser): Promise<Prisma.ActivityRecordWhereInput | null> {
+export async function awaitingDecisionWhere(
+  db: Db,
+  user: RequestUser,
+  subject: ReviewSubject = 'record',
+): Promise<Prisma.ActivityRecordWhereInput | null> {
   if (!can(user.role, 'record.decide') || !user.organisationId) return null;
   const organisationId = user.organisationId;
   const [masterkeys, superAdminRows] = await Promise.all([
@@ -306,10 +422,66 @@ export async function awaitingDecisionWhere(db: Db, user: RequestUser): Promise<
     ...bySuperAdmin,
     { subsidiaryId: { notIn: staffed } },
   ];
-  if (user.role === 'masterkey') return { ...pending, OR: toMasterkeys };
-  // A super_admin: the records of its companies routed to their super_admin.
-  const mine = user.accessibleSubsidiaryIds.filter((id) => staffed.includes(id));
-  return { ...pending, AND: [{ subsidiaryId: { in: mine } }, { NOT: { OR: toMasterkeys } }] };
+  // The live rule: legacy attempts, which have no stored route.
+  let legacy: Prisma.ActivityRecordWhereInput;
+  if (user.role === 'masterkey') {
+    legacy = { ...pending, OR: toMasterkeys };
+  } else {
+    // A super_admin: the records of its companies routed to their super_admin.
+    const mine = user.accessibleSubsidiaryIds.filter((id) => staffed.includes(id));
+    legacy = { ...pending, AND: [{ subsidiaryId: { in: mine } }, { NOT: { OR: toMasterkeys } }] };
+  }
+  // PR2 (item 27, task 4.2): every pending item of the organisation whose
+  // CURRENT attempt has a stored route, read once; the queue is the route's.
+  const routed = subject === 'record'
+    ? await db.$queryRaw<{ id: string; subsidiaryId: string; createdBy: string | null; queue: string }[]>`
+        SELECT r.id::text AS id, r.subsidiary_id::text AS "subsidiaryId", r.created_by::text AS "createdBy", a.queue
+          FROM activity_records r
+          JOIN subsidiaries s ON s.id = r.subsidiary_id
+          JOIN review_assignments a ON a.activity_record_id = r.id AND a.submission_count = r.submission_count
+         WHERE s.organisation_id = ${organisationId}::uuid AND r.status IN ('submitted', 'under_review')`
+    : await db.$queryRaw<{ id: string; subsidiaryId: string; createdBy: string | null; queue: string }[]>`
+        SELECT b.id::text AS id, b.subsidiary_id::text AS "subsidiaryId", b.created_by::text AS "createdBy", a.queue
+          FROM fuel_batches b
+          JOIN review_assignments a ON a.fuel_batch_id = b.id AND a.submission_count = b.submission_count AND a.subject = 'package'
+         WHERE b.organisation_id = ${organisationId}::uuid AND b.status IN ('submitted', 'under_review')`;
+  const scope = new Set(user.accessibleSubsidiaryIds);
+  const awaiting = routed.filter((r) => {
+    const approver = routedApprover(r.queue, staffed.includes(r.subsidiaryId));
+    if (user.role === 'masterkey') return approver === 'masterkey';
+    // A super_admin of the company, who is not its author (never a self-decision).
+    return approver === 'super_admin' && scope.has(r.subsidiaryId) && r.createdBy !== user.id;
+  }).map((r) => r.id);
+  const assigned = routed.map((r) => r.id);
+  if (!assigned.length) return legacy;
+  return {
+    OR: [
+      ...(awaiting.length ? [{ id: { in: awaiting } }] : []),
+      assigned.length ? { AND: [legacy, { id: { notIn: assigned } }] } : legacy,
+    ],
+  };
+}
+
+/**
+ * PR2 (task 4.3): the route the live rule gives an item NOW, from the same
+ * facts `recordReviewAssignment` reads — for the operator's reconciliation,
+ * which writes it only when nothing that decides it has changed since the
+ * submission (`OnboardingOperator.routing`).
+ */
+export async function liveRouteOf(
+  db: Db,
+  organisationId: string,
+  item: { createdBy: string | null; subsidiaryId: string },
+): Promise<{ queue: string; reason: string }> {
+  const [authors, staffed] = await Promise.all([
+    authorRolesIn(db, organisationId, [item]),
+    companiesWithActiveSuperAdmin(db, [item.subsidiaryId]),
+  ]);
+  return reviewAssignmentRoute({
+    authorRole: authors.roleOf(item),
+    authorDisabled: authors.disabled(item),
+    companyHasActiveSuperAdmin: staffed.has(item.subsidiaryId),
+  });
 }
 
 /**

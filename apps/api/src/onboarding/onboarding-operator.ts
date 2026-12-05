@@ -3,6 +3,7 @@ import { type Prisma, type PrismaClient, UserRole } from '@tonyai/db';
 import type { Locale } from '@tonyai/shared-types';
 import { AuditService } from '../audit/audit.service';
 import { lockTenantAdmin, normaliseEmail } from '../auth/access-admin.service';
+import { liveRouteOf } from '../activity-records/record-approver';
 import { createDefaultSubsidiary } from '../subsidiaries/default-subsidiary';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { AuthSyncService } from '../users/auth-sync.service';
@@ -84,6 +85,33 @@ export interface ReconcileReport {
   authPending: string[];
   authApplied: string[];
   undeliveredInvitations: { profileId: string; organisationId: string | null; step: string | null; code: string | null; attempts: number }[];
+}
+
+/** PR2 (task 4.3): one legacy pending item of the reconciliation. */
+export interface RoutingItem {
+  subject: 'record' | 'package';
+  id: string;
+  subsidiaryId: string;
+  submissionCount: number;
+  /** The queue proven for it; null while unresolved. */
+  queue: string | null;
+  reason: string | null;
+  /** Why it stays unassigned: `no_submission_record`, `staffing_changed`, `changed_meanwhile`. */
+  unresolved: string | null;
+}
+
+/** PR2 (task 4.3): the routing reconciliation's report — tenant-scoped, counts apart. */
+export interface RoutingReport {
+  applied: boolean;
+  organisationId: string;
+  /** Pending items whose current attempt has no stored route (legacy). */
+  legacy: number;
+  /** Of those, the ones whose route is proven (written with --apply). */
+  resolved: number;
+  unresolved: number;
+  /** Written by this run (0 on a dry run, and on a repeat). */
+  written: number;
+  items: RoutingItem[];
 }
 
 /** PR2 (task 1.5): the operator's re-enable of a disabled shared identity. */
@@ -571,6 +599,144 @@ export class OnboardingOperator {
     await this.authSync.apply(this.db, profileId);
     const after = await this.db.profile.findUnique({ where: { id: profileId }, select: { authSyncPendingSince: true } });
     return { applied: true, profileId, eligibleMemberships: eligible, changed, authPending: after?.authSyncPendingSince != null };
+  }
+
+  /**
+   * PR2 (item 27, task 4.3): legacy pending submissions — records and fuel
+   * packages submitted before the foundation, whose current attempt has no
+   * stored route — previewed, and with --apply given the route the live rule
+   * gives now ONLY where nothing that decides it has changed since the
+   * submission: the submission's own audit row names who submitted and when,
+   * and no row of the organisation's trail about a role, an access row, an
+   * invitation or a disabling (and no kept withdrawal of the company) is later
+   * than it. Anything else stays unassigned on its existing review path and
+   * is reported as unresolved. A package's pending records take the package's
+   * route. Decided items are never touched; a repeat writes nothing again.
+   * Each assignment written is audited (`reconcile`, no actor, the operator).
+   */
+  async routing(organisationId: string, apply: boolean): Promise<RoutingReport> {
+    await this.assertOwner();
+    const org = await this.db.organisation.findUnique({ where: { id: organisationId }, select: { id: true } });
+    if (!org) throw new OperatorRefusal('No organisation has that id.');
+    const legacy = await this.legacyPending(this.db, organisationId);
+    const items: RoutingItem[] = [];
+    for (const item of legacy) items.push({ ...item, ...(await this.routeProof(this.db, organisationId, item)) });
+    let written = 0;
+    if (apply) {
+      for (const item of items) {
+        if (!item.queue) continue;
+        const wrote = await this.db.$transaction(async (tx) => {
+          await lockTenantAdmin(tx, organisationId);
+          // Re-read under the item's lock: still pending, the same attempt, still unassigned, still proven.
+          const [now] = item.subject === 'record'
+            ? await tx.$queryRaw<{ status: string; submissionCount: number; createdBy: string | null; submittedAt: Date | null }[]>`
+                SELECT status::text AS status, submission_count AS "submissionCount", created_by::text AS "createdBy", submitted_at AS "submittedAt"
+                  FROM activity_records WHERE id = ${item.id}::uuid FOR UPDATE`
+            : await tx.$queryRaw<{ status: string; submissionCount: number; createdBy: string | null; submittedAt: Date | null }[]>`
+                SELECT status::text AS status, submission_count AS "submissionCount", created_by::text AS "createdBy", submitted_at AS "submittedAt"
+                  FROM fuel_batches WHERE id = ${item.id}::uuid FOR UPDATE`;
+          if (!now || !['submitted', 'under_review'].includes(now.status) || now.submissionCount !== item.submissionCount || !now.submittedAt) return false;
+          const key = item.subject === 'record' ? { activityRecordId: item.id } : { fuelBatchId: item.id };
+          if (await tx.reviewAssignment.findFirst({ where: { ...key, submissionCount: item.submissionCount }, select: { id: true } })) return false;
+          const proof = await this.routeProof(tx, organisationId, { ...item, createdBy: now.createdBy, submittedAt: now.submittedAt });
+          if (!proof.queue || !proof.submittedBy) return false;
+          const created = await tx.reviewAssignment.create({
+            data: {
+              organisationId, subsidiaryId: item.subsidiaryId, subject: item.subject, ...key,
+              submissionCount: item.submissionCount, submittedAt: now.submittedAt, submittedBy: proof.submittedBy,
+              queue: proof.queue, reason: proof.reason!,
+            },
+            select: { id: true },
+          });
+          if (item.subject === 'package') {
+            const records = await tx.activityRecord.findMany({
+              where: { fuelBatchId: item.id, status: { in: ['submitted', 'under_review'] } },
+              select: { id: true, subsidiaryId: true, submissionCount: true, submittedAt: true },
+            });
+            for (const r of records) {
+              const held = await tx.reviewAssignment.findFirst({ where: { activityRecordId: r.id, submissionCount: r.submissionCount }, select: { id: true } });
+              if (held) continue;
+              await tx.reviewAssignment.create({
+                data: {
+                  organisationId, subsidiaryId: r.subsidiaryId, subject: 'record', activityRecordId: r.id, packageAssignmentId: created.id,
+                  submissionCount: r.submissionCount, submittedAt: r.submittedAt ?? now.submittedAt, submittedBy: proof.submittedBy,
+                  queue: proof.queue, reason: proof.reason!,
+                },
+              });
+            }
+          }
+          await this.audit.recordSystem(
+            {
+              organisationId,
+              action: 'reconcile',
+              entity: 'review_assignment',
+              entityId: item.id,
+              diff: this.operatorDiff('routing', { subject: item.subject, submissionCount: item.submissionCount, queue: proof.queue, reason: proof.reason, assignmentId: created.id }),
+            },
+            tx,
+          );
+          return true;
+        });
+        if (wrote) written += 1;
+      }
+    }
+    const resolved = items.filter((i) => i.queue).length;
+    return { applied: apply, organisationId, legacy: items.length, resolved, unresolved: items.length - resolved, written, items };
+  }
+
+  /** The organisation's pending items whose current attempt has no stored route (a package's own records excluded: they follow it). */
+  private async legacyPending(db: Pick<Prisma.TransactionClient, '$queryRaw'>, organisationId: string) {
+    const rows = await db.$queryRaw<{ subject: 'record' | 'package'; id: string; subsidiaryId: string; submissionCount: number; createdBy: string | null; submittedAt: Date | null }[]>`
+      SELECT 'record' AS subject, r.id::text AS id, r.subsidiary_id::text AS "subsidiaryId", r.submission_count AS "submissionCount",
+             r.created_by::text AS "createdBy", r.submitted_at AS "submittedAt"
+        FROM activity_records r JOIN subsidiaries s ON s.id = r.subsidiary_id
+       WHERE s.organisation_id = ${organisationId}::uuid AND r.status IN ('submitted', 'under_review') AND r.fuel_batch_id IS NULL
+         AND NOT EXISTS (SELECT 1 FROM review_assignments a WHERE a.activity_record_id = r.id AND a.submission_count = r.submission_count)
+      UNION ALL
+      SELECT 'package', b.id::text, b.subsidiary_id::text, b.submission_count, b.created_by::text, b.submitted_at
+        FROM fuel_batches b
+       WHERE b.organisation_id = ${organisationId}::uuid AND b.status IN ('submitted', 'under_review')
+         AND NOT EXISTS (SELECT 1 FROM review_assignments a WHERE a.fuel_batch_id = b.id AND a.submission_count = b.submission_count)
+       ORDER BY 1, 2`;
+    return rows;
+  }
+
+  /** Whether an item's route is proven: who submitted it, and that nothing deciding the route changed since. */
+  private async routeProof(
+    db: Prisma.TransactionClient | PrismaClient,
+    organisationId: string,
+    item: { subject: 'record' | 'package'; id: string; subsidiaryId: string; createdBy: string | null; submittedAt: Date | null },
+  ): Promise<Pick<RoutingItem, 'queue' | 'reason' | 'unresolved'> & { submittedBy?: string }> {
+    if (!item.submittedAt) return { queue: null, reason: null, unresolved: 'no_submission_record' };
+    const tx = db as Prisma.TransactionClient;
+    const submission = await tx.auditLog.findFirst({
+      where: {
+        organisationId,
+        entity: item.subject === 'record' ? 'activity_record' : 'fuel_batch',
+        entityId: item.id,
+        action: { in: ['submit', 'bulk_submit'] },
+        createdAt: { lte: new Date(item.submittedAt.getTime() + 60_000) },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { userId: true },
+    });
+    if (!submission?.userId) return { queue: null, reason: null, unresolved: 'no_submission_record' };
+    const changed = await tx.auditLog.count({
+      where: {
+        organisationId,
+        createdAt: { gt: item.submittedAt },
+        OR: [
+          { entity: { in: ['profile', 'subsidiary_access', 'invitation'] } },
+          { action: { in: ['disable', 'enable', 'offboard', 'restore'] } },
+        ],
+      },
+    });
+    const withdrawn = await tx.membershipAccessRemoval.count({
+      where: { organisationId, removedAt: { gt: item.submittedAt }, OR: [{ subsidiaryId: item.subsidiaryId }, ...(item.createdBy ? [{ profileId: item.createdBy }] : [])] },
+    });
+    if (changed > 0 || withdrawn > 0) return { queue: null, reason: null, unresolved: 'staffing_changed' };
+    const route = await liveRouteOf(tx, organisationId, item);
+    return { ...route, unresolved: null, submittedBy: submission.userId };
   }
 
   private async pendingIn(organisationId: string | undefined): Promise<string[]> {

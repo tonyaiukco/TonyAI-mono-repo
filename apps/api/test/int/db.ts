@@ -354,15 +354,30 @@ export async function addMember(
     });
   }
   if (options.invitation) {
-    await prisma.invitation.create({
+    // PR2: an invitation is a generation of the membership; pending, the
+    // membership is not accepted (the legacy `invitations` table is frozen).
+    const at = new Date();
+    await prisma.invitationIssuance.create({
       data: {
         profileId: profile.id,
+        organisationId: tenant.organisationId,
+        recipientEmail: profile.email,
+        issuedBy: tenant.users.masterkey.id,
+        issuedAt: at,
+        expiryBasis: 'issuance',
+        expiresAt: new Date(at.getTime() + 7 * 86_400_000),
+        origin: 'invitation',
+        audience: 'new_account',
         language: 'en',
-        status: options.invitation,
-        invitedBy: tenant.users.masterkey.id,
-        ...(options.invitation === 'accepted' ? { acceptedAt: new Date() } : {}),
+        ...(options.invitation === 'accepted' ? { usedAt: at } : { openKey: `${profile.id}:${tenant.organisationId}` }),
       },
     });
+    if (options.invitation === 'pending') {
+      await prisma.organisationMembership.update({
+        where: { profileId_organisationId: { profileId: profile.id, organisationId: tenant.organisationId } },
+        data: { acceptedAt: null, acceptance: null },
+      });
+    }
   }
   const organisationWide = role === UserRole.masterkey || role === UserRole.auditor;
   const companies = organisationWide

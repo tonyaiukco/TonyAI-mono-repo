@@ -15,6 +15,7 @@
  *   pnpm onboarding offboard  --operator=<email> --organisation-id=<uuid> [--apply]
  *   pnpm onboarding reconcile --operator=<email> [--organisation-id=<uuid>] [--apply]
  *   pnpm onboarding reenable  --operator=<email> --profile-id=<uuid> [--apply]
+ *   pnpm onboarding routing   --operator=<email> --organisation-id=<uuid> [--apply]
  *
  *   --apply          write; without it every command is a dry run that prints its plan
  *   --allow-remote   required for --apply off a loopback database or Supabase — a guard
@@ -37,7 +38,11 @@
  * `reenable` (PR2) re-enables a disabled identity that still holds an accepted
  * membership of an active organisation — the one identity-wide enable a
  * tenant administrator may not make for a person shared with another
- * organisation; nothing withdrawn is restored.
+ * organisation; nothing withdrawn is restored. `routing` (PR2) previews the
+ * organisation's legacy pending submissions (no stored review route) and,
+ * with --apply, gives each the route the rule gives now only where the audit
+ * trail proves nothing that decides it changed since the submission; the
+ * rest stay on their existing review path and are counted as unresolved.
  *
  * Connects with DIRECT_URL — the tables' owner — and refuses any other login
  * (the database's guards admit the owner by `session_user`). Needs
@@ -64,7 +69,7 @@ import { OnboardingOperator, OperatorRefusal, type ProvisionInput } from './onbo
 
 export class UsageError extends Error {}
 
-export type Command = 'provision' | 'offboard' | 'reconcile' | 'reenable';
+export type Command = 'provision' | 'offboard' | 'reconcile' | 'reenable' | 'routing';
 
 export interface Options {
   command: Command;
@@ -89,14 +94,15 @@ const FLAGS: Record<Command, { valued: string[]; required: string[] }> = {
   offboard: { valued: ['operator', 'organisation-id'], required: ['operator', 'organisation-id'] },
   reconcile: { valued: ['operator', 'organisation-id'], required: ['operator'] },
   reenable: { valued: ['operator', 'profile-id'], required: ['operator', 'profile-id'] },
+  routing: { valued: ['operator', 'organisation-id'], required: ['operator', 'organisation-id'] },
 };
 const SWITCHES = ['apply', 'allow-remote'];
 
 export function parseArgs(argv: string[]): Options {
   const args = argv.filter((a) => a !== '--');
   const [command, ...rest] = args;
-  if (command !== 'provision' && command !== 'offboard' && command !== 'reconcile' && command !== 'reenable') {
-    throw new UsageError('Name a command: provision, offboard, reconcile or reenable');
+  if (command !== 'provision' && command !== 'offboard' && command !== 'reconcile' && command !== 'reenable' && command !== 'routing') {
+    throw new UsageError('Name a command: provision, offboard, reconcile, reenable or routing');
   }
   const spec = FLAGS[command];
   const flags = new Map<string, string | true>();
@@ -224,6 +230,10 @@ export async function run(options: Options): Promise<{ report: unknown; needsAPe
     if (options.command === 'offboard') {
       const report = await operator.offboard(options.organisationId!, options.apply);
       return { report, needsAPerson: options.apply && report.authPending.length > 0 };
+    }
+    if (options.command === 'routing') {
+      const report = await operator.routing(options.organisationId!, options.apply);
+      return { report, needsAPerson: report.unresolved > 0 };
     }
     if (options.command === 'reenable') {
       const report = await operator.reenable(options.profileId!, options.apply);

@@ -61,6 +61,8 @@ function matches(row: Row, where: Row = {}): boolean {
       if ('not' in v) return row[k] !== v.not;
       if ('notIn' in v) return !(v.notIn as unknown[]).includes(row[k]);
     }
+    // A column the fixture leaves out reads as SQL NULL (PR2: `retiredAt`).
+    if (v === null) return row[k] === null || row[k] === undefined;
     return row[k] === v;
   });
 }
@@ -74,6 +76,8 @@ function fakePrisma(db: Db) {
   const now = () => new Date(Date.UTC(2026, 0, 1, 0, 0, seq++));
   const client: Row = {
     importBatch: {
+      // PR2: stale intakes to expire — none by default.
+      findMany: vi.fn(async () => []),
       findFirst: vi.fn(async ({ where }: Row) => db.importBatches.filter((r) => matches(r, where)).at(-1) ?? null),
       findUniqueOrThrow: vi.fn(async ({ where }: Row) => {
         const r = db.importBatches.find((x) => x.id === where.id);
@@ -403,11 +407,12 @@ describe('the draft upload (9.2)', () => {
   it('stores the file and its draft row together, through an intent adopted first in the row\'s transaction', async () => {
     const draft = await service.create(masterkey, csv([JAN, FEB_A]), { category: MC });
     expect(order).toEqual(['begin', 'upload', 'adopt']);
-    expect(draft).toMatchObject({ state: 'draft', fileType: 'csv', mine: true, existingDraft: false });
+    // PR2 (item 29): an intake until its values give a positive count.
+    expect(draft).toMatchObject({ state: 'intake', fileType: 'csv', mine: true, existingDraft: false });
     expect(draft.file).toMatchObject({ headerRow: 1, dataRows: 2, sheets: [{ index: 0 }] });
     expect(draft.file!.columns.map((c) => c.header)).toEqual(['Filo', 'Plaka', 'Tip', 'Miktar', 'Tarih']);
     expect(db.importBatches).toHaveLength(1);
-    expect(db.importBatches[0]).toMatchObject({ source: 'bulk', state: 'draft', category: MC, sheetName: 'fuel-card', headerRow: 1 });
+    expect(db.importBatches[0]).toMatchObject({ source: 'bulk', state: 'intake', category: MC, sheetName: 'fuel-card', headerRow: 1 });
     expect(objects.size).toBe(1);
     expect(db.bulkRows).toHaveLength(0);
     // Its audit row names no file name and no cell.
@@ -454,7 +459,7 @@ describe('the draft upload (9.2)', () => {
     expect(draft.file).toMatchObject({ sheet: { name: 'Data', index: 2 }, headerRow: 1, dataRows: 2 });
     // Every tab is offered, so the screen's sheet picker can move to another.
     expect(draft.file!.sheets.map((s) => s.name)).toEqual(['Cover', 'Blank', 'Data', 'Later']);
-    expect(db.importBatches[0]).toMatchObject({ state: 'draft', sheetName: 'Data', totalRows: 2 });
+    expect(db.importBatches[0]).toMatchObject({ state: 'intake', sheetName: 'Data', totalRows: 2 });
     // Every later step re-reads the stored sheet.
     expect((await service.get(masterkey, draft.id)).file).toMatchObject({ sheet: { name: 'Data' }, dataRows: 2 });
     // The sheet picker still moves the draft to a sheet with data, and refuses one without.
@@ -556,7 +561,7 @@ describe("the upload's membership (security review 11.3, F2)", () => {
       expect(await codeOf(step())).toEqual({ status: 409, code: 'bulk_upload_other_membership' });
     }
     expect(db.bulkRows).toHaveLength(0);
-    expect(db.importBatches[0]).toMatchObject({ state: 'draft' });
+    expect(db.importBatches[0]).toMatchObject({ state: 'intake' });
     expect(formation.formPackages).not.toHaveBeenCalled();
     // Read and given up under any membership of its uploader.
     await expect(service.get(reporterInA, draft.id)).resolves.toMatchObject({ id: draft.id, mine: true });
@@ -635,6 +640,9 @@ describe('preview and send (9.4)', () => {
       intents.beginUpload,
       audit.record,
     ];
+    // PR2: the values step with a positive count makes the intake the draft;
+    // the preview after it stores nothing.
+    await service.values(masterkey, draft.id, choices({ answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'out_of_scope' }] } as never }));
     for (const spy of writes) spy.mockClear();
     const preview = await service.preview(masterkey, draft.id, choices({ answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'out_of_scope' }] } as never }));
     for (const spy of writes) expect(spy).not.toHaveBeenCalled();
@@ -670,7 +678,7 @@ describe('preview and send (9.4)', () => {
         },
       } as never),
     );
-    expect(prisma.$transaction).toHaveBeenCalledTimes(2); // the draft's, then the send's
+    expect(prisma.$transaction).toHaveBeenCalledTimes(3); // the intake's, its promotion at the preview, then the send's
     expect(sent).toMatchObject({ state: 'sent', rowsRead: 2, rowsStaged: 2, rowsSkipped: 0, savedChoices: { columnSet: true, entities: 1, values: 1, usages: 1 } });
     expect(sent.groups.map((g) => g.subsidiaryId).sort()).toEqual([A, B].sort());
     expect(db.importBatches[0]!.state).toBe('sent');
@@ -738,8 +746,9 @@ describe('preview and send (9.4)', () => {
 
   it('refuses a send while a value is unanswered', async () => {
     const draft = await service.create(masterkey, csv(['Delta;34 ABC 105;Motorin;7;18.01.2025']), { category: MC });
-    expect(await codeOf(sendReviewed(masterkey, draft.id, choices()))).toEqual({ status: 400, code: 'bulk_values_unanswered' });
-    expect(db.importBatches[0]!.state).toBe('draft');
+    // PR2 (item 29): the preview before it is refused — no final count yet.
+    expect(await codeOf(sendReviewed(masterkey, draft.id, choices()))).toEqual({ status: 409, code: 'bulk_upload_not_eligible' });
+    expect(db.importBatches[0]!.state).toBe('intake');
     expect(db.bulkRows).toHaveLength(0);
   });
 
@@ -842,7 +851,7 @@ describe('the same file again (owner decision 2026-12-01, option C)', () => {
     await sendReviewed(masterkey, first.id, choices());
 
     const again = await service.create(reporter, csv([JAN]), { category: MC });
-    expect(again).toMatchObject({ state: 'draft', existingDraft: false });
+    expect(again).toMatchObject({ state: 'intake', existingDraft: false });
     expect(db.importBatches).toHaveLength(2);
     const preview = await service.preview(reporter, again.id, choices());
     expect(preview).toMatchObject({ uploadedBefore: true, rowsToSend: 0, byReason: { repeat: { rows: 1 } } });
@@ -1217,5 +1226,34 @@ describe("a central reporter's saved mappings list (item 19)", () => {
     expect(db.bulkMappings.find((m) => m.id === 'm-c')).toMatchObject({ subsidiaryId: C, value: null });
     expect(db.bulkMappings.some((m) => m.id === 'm-loc-c')).toBe(true);
     expect(audit.record).not.toHaveBeenCalled();
+  });
+});
+
+// ── PR2 (item 29): the values step's verdict and the intake ──────────────────
+
+describe('final eligibility determines whether a draft exists (PR2, item 29)', () => {
+  it('a file whose rows are all outside the uploader\'s access is a final zero: preview refused, no draft, the intake unlisted', async () => {
+    const draft = await service.create(masterkey, csv(['Delta;34 ABC 105;Motorin;7;18.01.2025']), { category: MC });
+    const values = await service.values(masterkey, draft.id, choices({ answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'out_of_scope' }] } as never }));
+    expect(values.eligibility).toMatchObject({ state: 'eligible', rows: 0, sourceRows: 1, notTaken: [{ reason: 'out_of_scope', rows: 1 }] });
+    expect(db.importBatches[0]!.state).toBe('intake');
+    expect(await codeOf(service.preview(masterkey, draft.id, choices({ answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'out_of_scope' }] } as never }))))
+      .toEqual({ status: 409, code: 'bulk_upload_not_eligible' });
+  });
+
+  it('unresolved is separate from zero; a positive count makes the intake the draft once, with one audit row', async () => {
+    const draft = await service.create(masterkey, csv(['Delta;34 ABC 105;Motorin;7;18.01.2025']), { category: MC });
+    const pending = await service.values(masterkey, draft.id, choices());
+    expect(pending.eligibility).toMatchObject({ state: 'unresolved', sourceRows: 1 });
+    expect(pending.eligibility!.state === 'unresolved' && pending.eligibility!.pendingValues).toBeGreaterThan(0);
+    expect(db.importBatches[0]!.state).toBe('intake');
+    const answered = { answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'entity', entityKey: B }], fuels: [{ key: 'motorin', answer: 'diesel' }] } } as never;
+    audit.record.mockClear();
+    const positive = await service.values(masterkey, draft.id, choices(answered));
+    expect(positive.eligibility).toMatchObject({ state: 'eligible', rows: 1 });
+    expect(db.importBatches[0]!.state).toBe('draft');
+    await service.values(masterkey, draft.id, choices(answered));
+    const promotions = audit.record.mock.calls.filter((c) => JSON.stringify(c[1]).includes('"after":"draft"'));
+    expect(promotions).toHaveLength(1);
   });
 });

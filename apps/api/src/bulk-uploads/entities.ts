@@ -50,7 +50,8 @@ type RegisterClient = Pick<PrismaService, 'subsidiary' | 'location'>;
 export async function loadRegister(prisma: RegisterClient, organisationId: string): Promise<EntityRegister> {
   const companies = (
     await prisma.subsidiary.findMany({
-      where: { organisationId },
+      // PR2: a retired company takes no new entry (TA019): not an entity.
+      where: { organisationId, retiredAt: null },
       select: { id: true, legalName: true, tradingName: true, nodeType: true, control: true },
       orderBy: { id: 'asc' },
     })
@@ -58,7 +59,7 @@ export async function loadRegister(prisma: RegisterClient, organisationId: strin
   const ids = companies.map((c) => c.id);
   const locations = ids.length
     ? await prisma.location.findMany({
-        where: { subsidiaryId: { in: ids } },
+        where: { subsidiaryId: { in: ids }, retiredAt: null },
         select: { id: true, name: true, subsidiaryId: true },
         orderBy: { id: 'asc' },
       })

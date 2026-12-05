@@ -101,6 +101,7 @@ function harness(seen: FuelBatch, options: { locked?: FuelBatch; recordsNow?: st
     reviewAssignment: {
       findFirst: vi.fn(async () => null),
       create: vi.fn(async () => ({ id: 'package-assignment' })),
+      findMany: vi.fn(async () => []),
     },
   };
   const prisma = {
@@ -369,7 +370,10 @@ describe('a batch decision’s audit row names the verified decider (second revi
     const requested = user('masterkey', 'r');
     vi.mocked(deciderFor).mockImplementationOnce(async (_tx, u) => ({ ...u, role: 'super_admin' }));
     await h.service.approve(requested, BATCH, SUBMITTED_AT.toISOString());
-    expect(deciderFor).toHaveBeenCalledWith(h.tx, requested, { createdBy: 'someone-else', subsidiaryId: COMPANY }, 'approve');
+    // PR2: with the package's current attempt, so its stored route decides.
+    expect(deciderFor).toHaveBeenCalledWith(h.tx, requested, expect.objectContaining({
+      createdBy: 'someone-else', subsidiaryId: COMPANY, submissionCount: 1, status: 'submitted', subject: 'package',
+    }), 'approve');
     expect(h.audit.record).toHaveBeenCalledWith(expect.objectContaining({ role: 'super_admin' }), expect.objectContaining({ action: 'approve' }), h.tx);
   });
 });

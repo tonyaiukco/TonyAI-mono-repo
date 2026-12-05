@@ -1,20 +1,21 @@
 import { MembershipNoticeService } from '../../src/users/membership-notice.service';
 import 'reflect-metadata';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { createClient } from '@supabase/supabase-js';
-import { InvitationStatus, UserRole } from '@tonyai/db';
+import { UserRole } from '@tonyai/db';
 import { SignJWT } from 'jose';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AuditService } from '../../src/audit/audit.service';
-import { AccessAdminService, lockTenantAdmin } from '../../src/auth/access-admin.service';
-import { AccountDisabledError } from '../../src/auth/access-errors';
+import { AccessAdminService, lockTenantAdmin, type InviteMember, type InviteOutcome } from '../../src/auth/access-admin.service';
+import { InvitationNoLongerValidError } from '../../src/auth/access-errors';
 import type { RequestUser } from '../../src/auth/auth.types';
 import { MailService, type MailConfig, type MailTransport } from '../../src/mail/mail.service';
 import { OnboardingOperator, OperatorRefusal } from '../../src/onboarding/onboarding-operator';
 import type { PrismaService } from '../../src/prisma/prisma.service';
 import { AuthAdminError, AuthAdminService } from '../../src/users/auth-admin.service';
 import { AuthSyncService } from '../../src/users/auth-sync.service';
+import { InvitationAcceptanceService } from '../../src/users/invitation-acceptance.service';
 import { InvitationDeliveryService } from '../../src/users/invitation-delivery.service';
 import { PasswordResetService } from '../../src/users/password-reset.service';
 import { UserLifecycleService } from '../../src/users/user-lifecycle.service';
@@ -51,9 +52,17 @@ function inbox() {
   return { sent, transport };
 }
 const failingTransport: MailTransport = { sendMail: vi.fn(async () => { throw Object.assign(new Error('boom'), { responseCode: 554 }); }) as never };
-const tokenIn = (mail: Sent, type: 'invite' | 'recovery'): string => {
+/** A password reset's Auth link (`/auth/confirm`), which still carries an Auth token. */
+const tokenIn = (mail: Sent, type: 'recovery'): string => {
   const link = /http:\/\/localhost:3000\/auth\/confirm\?token_hash=([A-Za-z0-9_-]+)&type=(\w+)/.exec(mail.text);
   expect(link?.[2]).toBe(type);
+  return link![1];
+};
+/** PR2: an invitation's application link (`/invitation#token=…`) — its one-use secret. */
+const secretIn = (mail: Sent): string => {
+  const link = /http:\/\/localhost:3000\/invitation#token=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/.exec(mail.text);
+  expect(link, mail.text).not.toBeNull();
+  expect(mail.text).not.toContain('/auth/confirm');
   return link![1];
 };
 
@@ -79,8 +88,39 @@ function services(transport: MailTransport | null, overrides: { authAdmin?: Auth
   const delivery = new InvitationDeliveryService(authAdmin, mail, authSync);
   const query = new UsersQueryService(db);
   const notices = new MembershipNoticeService(mail);
-  const lifecycle = new UserLifecycleService(db, access, delivery, notices, authSync, query, audit);
-  return { audit, access, delivery, authSync, query, lifecycle, mail, authAdmin, notices };
+  const lifecycle = new UserLifecycleService(db, access, delivery, notices, authSync, query);
+  const acceptance = new InvitationAcceptanceService(db, authAdmin, audit);
+  return { audit, access, delivery, authSync, query, lifecycle, mail, authAdmin, notices, acceptance };
+}
+
+/** An invitation through the access service alone (no delivery): the new account's ids. */
+function invited(outcome: InviteOutcome): { profileId: string; generationId: string } {
+  if (outcome.kind !== 'invited') throw new Error(`expected an invitation, got ${outcome.kind}`);
+  return outcome;
+}
+async function inviteMember(s: ReturnType<typeof services>, input: InviteMember, actor = A.users.masterkey) {
+  const outcome = invited(await s.access.inviteMember(actor, input));
+  invitedIds.push(outcome.profileId);
+  return outcome;
+}
+
+/** The membership's generations in `organisationId`, oldest first. */
+const generationsOf = (profileId: string, organisationId = A.organisationId) =>
+  owner.invitationIssuance.findMany({ where: { profileId, organisationId }, orderBy: [{ issuedAt: 'asc' }, { createdAt: 'asc' }] });
+/** The membership's open generation (null when none is open). */
+const openGenerationOf = (profileId: string, organisationId = A.organisationId) =>
+  owner.invitationIssuance.findFirst({ where: { profileId, organisationId, openKey: { not: null } } });
+const membershipOf = (profileId: string, organisationId = A.organisationId) =>
+  owner.organisationMembership.findUniqueOrThrow({ where: { profileId_organisationId: { profileId, organisationId } } });
+
+/**
+ * The invitee's side of an emailed link (PR2): open it (nothing consumed), sign
+ * in through its Auth handoff — what `/invitation` does in the browser.
+ */
+async function signInThrough(secret: string) {
+  const opened = await services(null).acceptance.open(secret);
+  expect(opened.handoff).not.toBeNull();
+  return browser().auth.verifyOtp({ token_hash: opened.handoff!.tokenHash, type: opened.handoff!.type });
 }
 
 /** The member as the guard would build them — for calls an invitee makes. */
@@ -101,6 +141,15 @@ async function invite(transport: MailTransport | null, over: Partial<Parameters<
   });
   invitedIds.push(created.id);
   return created;
+}
+
+/** An invitation delivered and accepted through its own link (PR2): an active member of A. */
+async function inviteAccepted(over: Partial<Parameters<AccessAdminService['inviteMember']>[1]> = {}) {
+  const { sent, transport } = inbox();
+  const created = await invite(transport, over);
+  const secret = secretIn(sent[0]);
+  await services(null).acceptance.accept(await asRequestUser(created.id), secret);
+  return { ...created, secret };
 }
 
 async function bannedInAuth(id: string): Promise<boolean> {
@@ -174,8 +223,17 @@ describe('an invitation — the database first, then Auth, then the email (K4, K
     });
     const profile = await owner.profile.findUniqueOrThrow({ where: { id: created.id } });
     expect(profile).toMatchObject({ organisationId: A.organisationId, disabledAt: null, theme: 'light' });
-    const invitation = await owner.invitation.findUniqueOrThrow({ where: { profileId: created.id } });
-    expect(invitation).toMatchObject({ status: InvitationStatus.sent, invitedBy: A.users.masterkey.id, language: 'tr' });
+    // PR2: one generation, written by the API — dated by its issuance for seven days, its link's digest kept.
+    const [generation, ...more] = await generationsOf(created.id);
+    expect(more).toEqual([]);
+    expect(generation).toMatchObject({
+      issuedBy: A.users.masterkey.id, language: 'tr', audience: 'new_account', origin: 'invitation', expiryBasis: 'issuance',
+      openKey: `${created.id}:${A.organisationId}`, attempts: 1, sentAt: expect.any(Date), verifierDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    expect(generation.expiresAt!.getTime() - generation.issuedAt.getTime()).toBe(7 * 86_400_000);
+    expect(await membershipOf(created.id)).toMatchObject({ role: 'super_admin', acceptedAt: null, acceptance: null });
+    // The email carries the application link, whose digest alone is stored.
+    expect(createHash('sha256').update(secretIn(sent[0])).digest('hex')).toBe(generation.verifierDigest);
 
     // The Auth user carries the profile's own id (created after it, K4).
     const { data } = await admin.getUserById(created.id);
@@ -199,15 +257,19 @@ describe('an invitation — the database first, then Auth, then the email (K4, K
   it('the emailed link signs the invitee in, and the acceptance is theirs', async () => {
     const { sent, transport } = inbox();
     const created = await invite(transport, { language: 'en' });
-    const session = await browser().auth.verifyOtp({ type: 'invite', token_hash: tokenIn(sent[0], 'invite') });
+    const secret = secretIn(sent[0]);
+    const session = await signInThrough(secret);
     expect(session.error).toBeNull();
     expect(session.data.user?.id).toBe(created.id);
 
     const invitee = await asRequestUser(created.id);
-    await services(null).lifecycle.accept(invitee);
-    await services(null).lifecycle.accept(invitee); // a second call changes nothing
-    const invitation = await owner.invitation.findUniqueOrThrow({ where: { profileId: created.id } });
-    expect(invitation.status).toBe(InvitationStatus.accepted);
+    expect(await services(null).acceptance.accept(invitee, secret)).toEqual({ organisationId: A.organisationId });
+    // The same link again: the same answer, nothing written.
+    expect(await services(null).acceptance.accept(invitee, secret)).toEqual({ organisationId: A.organisationId });
+    expect(await membershipOf(created.id)).toMatchObject({ acceptedAt: expect.any(Date), acceptance: 'invitation' });
+    expect(await generationsOf(created.id)).toEqual([expect.objectContaining({ openKey: null, usedAt: expect.any(Date) })]);
+    // Used: the link opens no more.
+    await expect(services(null).acceptance.open(secret)).rejects.toBeInstanceOf(InvitationNoLongerValidError);
     const accepts = await owner.auditLog.findMany({ where: { entityId: created.id, action: 'accept' } });
     expect(accepts.map((r) => [r.userId, r.role])).toEqual([[created.id, 'super_admin']]);
     // Accepted: a re-send is refused, and the list says active.
@@ -232,9 +294,50 @@ describe('an invitation — the database first, then Auth, then the email (K4, K
     expect(await owner.profile.count({ where: { email } })).toBe(0);
   });
 
-  it('refuses an address that has an account here or in another organisation (D17), in any case', async () => {
-    // Another organisation's address, in any case: email_unavailable (D17).
-    await expect(invite(inbox().transport, { email: B.users.auditor.email.toUpperCase() })).rejects.toMatchObject({ response: { code: 'email_unavailable' } });
+  // PR2 (account-access) re-means D17: an identity whose memberships are all
+  // elsewhere is invited into this organisation, answered as a new address is.
+  it("another organisation's address, in any case, is invited as an existing identity — the answer a new address gets, nothing refused or disclosed", async () => {
+    // A tenant of its own: the pending member must not join A's list.
+    const C = await createTenant();
+    let freshId: string | null = null;
+    try {
+      const { sent, transport } = inbox();
+      const target = B.users.auditor;
+      const answer = await services(transport).lifecycle.invite(C.users.masterkey, {
+        email: target.email.toUpperCase(), fullName: 'Ignored', role: UserRole.super_admin, language: 'en', access: [grant(C.subsidiaryId)],
+      });
+      const fresh = await services(inbox().transport).lifecycle.invite(C.users.masterkey, {
+        email: address(), fullName: 'Fresh', role: UserRole.super_admin, language: 'en', access: [grant(C.subsidiaryId)],
+      });
+      freshId = fresh.id;
+      const shape = (u: typeof answer) => ({ status: u.status, role: u.role, access: u.access, invitation: { status: u.invitation?.status, attempts: u.invitation?.attempts } });
+      expect(answer.id).toBe(target.id);
+      expect(shape(answer)).toEqual(shape(fresh));
+      // A pending membership of C beside the accepted one of B; B's untouched.
+      expect(await membershipOf(target.id, C.organisationId)).toMatchObject({ role: 'super_admin', acceptedAt: null });
+      expect(await membershipOf(target.id, B.organisationId)).toMatchObject({ role: 'auditor', acceptedAt: expect.any(Date), removedAt: null });
+      expect((await owner.profile.findUniqueOrThrow({ where: { id: target.id } })).organisationId).toBe(B.organisationId);
+      const [generation] = await generationsOf(target.id, C.organisationId);
+      expect(generation).toMatchObject({ audience: 'existing_identity', issuedBy: C.users.masterkey.id, sentAt: expect.any(Date) });
+      // No Auth step for an existing identity; its email carries the link, naming no other organisation.
+      expect(sent).toHaveLength(1);
+      expect(secretIn(sent[0])).toEqual(expect.any(String));
+      expect(`${sent[0].subject}${sent[0].text}`).not.toContain(B.organisationId);
+      expect(await owner.auditLog.count({ where: { organisationId: C.organisationId, action: 'invite_refused' } })).toBe(0);
+      // Nothing of B's is shown to C: the member's B role and B grants stay out of C's answer.
+      expect(JSON.stringify(answer)).not.toContain(B.organisationId);
+    } finally {
+      if (freshId) {
+        await admin.deleteUser(freshId).catch(() => undefined);
+        await owner.auditLog.deleteMany({ where: { OR: [{ entityId: freshId }, { userId: freshId }] } });
+        await owner.profile.deleteMany({ where: { id: freshId } });
+      }
+      await owner.auditLog.deleteMany({ where: { organisationId: C.organisationId } });
+      await C.cleanup();
+    }
+  });
+
+  it("this organisation's own member, in any case, answers the role held (D5), nothing written", async () => {
     // This organisation's (phase3 design D5): not refused for the address — an
     // auditor asked for another role answers the role held, nothing written.
     await expect(invite(inbox().transport, { email: A.users.auditor.email })).rejects.toMatchObject({
@@ -298,6 +401,12 @@ describe('an invitation — the database first, then Auth, then the email (K4, K
     // A tenant of its own: the bound would refuse the other tests' invitations in A.
     const C = await createTenant();
     try {
+      // PR2: an address of another organisation is invited (an existing
+      // identity); one whose membership of C ended is still refused.
+      await owner.organisationMembership.create({
+        data: { profileId: A.users.auditor.id, organisationId: C.organisationId, role: UserRole.auditor, removedAt: new Date() },
+      });
+      const ended = A.users.auditor.email;
       const inviteAs = (email: string) => services(inbox().transport).lifecycle.invite(C.users.masterkey, {
         email, fullName: 'Int Invitee', role: UserRole.super_admin, language: 'en', access: [],
       });
@@ -309,7 +418,7 @@ describe('an invitation — the database first, then Auth, then the email (K4, K
         } });
       }
       for (let i = 0; i < 5; i += 1) {
-        await expect(inviteAs(A.users.auditor.email)).rejects.toMatchObject({ response: { code: 'email_unavailable' } });
+        await expect(inviteAs(ended)).rejects.toMatchObject({ response: { code: 'email_unavailable' } });
       }
       const rows = await owner.auditLog.findMany({ where: { organisationId: C.organisationId, action: 'invite_refused', createdAt: { gt: new Date(Date.now() - 3_600_000) } } });
       expect(rows).toHaveLength(5);
@@ -318,7 +427,7 @@ describe('an invitation — the database first, then Auth, then the email (K4, K
 
       // The sixth, for a taken address and for a new one alike: 429, nothing written.
       const fresh = address();
-      for (const email of [A.users.auditor.email, fresh]) {
+      for (const email of [ended, fresh]) {
         await expect(inviteAs(email)).rejects.toMatchObject({ status: 429, response: { code: 'invite_refusals_exhausted' } });
       }
       expect(await owner.profile.count({ where: { email: fresh } })).toBe(0);
@@ -378,26 +487,36 @@ describe('an invitation — the database first, then Auth, then the email (K4, K
 
     const { sent, transport } = inbox();
     const resent = await services(transport).lifecycle.resendInvitation(A.users.masterkey, created.id);
-    expect(resent.invitation).toMatchObject({ status: 'sent', attempts: 2, lastErrorStep: null, lastErrorCode: null });
+    // PR2: a resend is a generation of its own, counted on its own; the failed one is superseded with its record.
+    expect(resent.invitation).toMatchObject({ status: 'sent', attempts: 1, lastErrorStep: null, lastErrorCode: null });
+    expect(await generationsOf(created.id)).toEqual([
+      expect.objectContaining({ openKey: null, supersededAt: expect.any(Date), attempts: 1, lastErrorStep: 'email', verifierDigest: null }),
+      expect.objectContaining({ origin: 'resend', openKey: expect.any(String), attempts: 1, sentAt: expect.any(Date), verifierDigest: expect.any(String) }),
+    ]);
     expect(sent).toHaveLength(1);
     const resends = await owner.auditLog.findMany({ where: { entityId: created.id, action: 'invite' } });
     expect(resends.map((r) => (r.diff as { resend?: boolean } | null)?.resend ?? false)).toEqual(expect.arrayContaining([false, true]));
   });
 
-  it('a re-send voids the link already in the inbox; only the new one signs in', async () => {
+  it('a re-send voids the link already in the inbox; only the new one opens, signs in and accepts', async () => {
     const first = inbox();
     const created = await invite(first.transport);
     const second = inbox();
     await services(second.transport).lifecycle.resendInvitation(A.users.masterkey, created.id);
-    const stale = await browser().auth.verifyOtp({ type: 'invite', token_hash: tokenIn(first.sent[0], 'invite') });
-    expect(stale.error).not.toBeNull();
-    const fresh = await browser().auth.verifyOtp({ type: 'invite', token_hash: tokenIn(second.sent[0], 'invite') });
-    expect(fresh.error).toBeNull();
+    const stale = secretIn(first.sent[0]);
+    await expect(services(null).acceptance.open(stale)).rejects.toBeInstanceOf(InvitationNoLongerValidError);
+    const invitee = await asRequestUser(created.id);
+    await expect(services(null).acceptance.accept(invitee, stale)).rejects.toBeInstanceOf(InvitationNoLongerValidError);
+    const fresh = secretIn(second.sent[0]);
+    expect((await signInThrough(fresh)).error).toBeNull();
+    expect(await services(null).acceptance.accept(invitee, fresh)).toEqual({ organisationId: A.organisationId });
   });
 
   it('without mail settings the email step records mail_not_configured and mints no link', async () => {
     const created = await invite(null);
     expect(created.invitation).toMatchObject({ status: 'pending', lastErrorStep: 'email', lastErrorCode: 'mail_not_configured' });
+    // No application link either: the generation holds no verifier.
+    expect(await openGenerationOf(created.id)).toMatchObject({ verifierDigest: null, sentAt: null });
     // The Auth user exists (that step succeeded) but holds no invitation token yet.
     const [{ token }] = await owner.$queryRaw<{ token: string | null }[]>`
       SELECT confirmation_token AS token FROM auth.users WHERE id = ${created.id}::uuid`;
@@ -438,15 +557,17 @@ describe('an invitation — the database first, then Auth, then the email (K4, K
   it('a re-send to an invitee Auth already confirmed leaves their password and session alone (security re-review of be2b8d9, P2)', async () => {
     const { sent, transport } = inbox();
     const created = await invite(transport, { language: 'en' });
-    const session = await browser().auth.verifyOtp({ type: 'invite', token_hash: tokenIn(sent[0], 'invite') });
+    const session = await signInThrough(secretIn(sent[0]));
     expect(session.error).toBeNull();
     const holder = browser();
     await holder.auth.setSession(session.data.session!);
     expect((await holder.auth.updateUser({ password: 'their-own-pass-123' })).error).toBeNull();
-    // …and their acceptance never reached the API: the invitation is still `sent`.
+    // …and their acceptance never reached the API: the membership is still pending.
     const again = inbox();
     await services(again.transport).lifecycle.resendInvitation(A.users.masterkey, created.id);
-    expect(again.sent).toHaveLength(0);
+    // PR2: the resend mails a new application link (no Auth link to mint); Auth is left alone.
+    expect(again.sent).toHaveLength(1);
+    secretIn(again.sent[0]);
     expect(await bannedInAuth(created.id)).toBe(false);
     expect((await browser().auth.signInWithPassword({ email: created.email, password: 'their-own-pass-123' })).error).toBeNull();
     expect((await holder.auth.refreshSession()).error).toBeNull();
@@ -468,7 +589,7 @@ describe('an invitation — the database first, then Auth, then the email (K4, K
     expect(resent.invitation?.status).toBe('sent');
     expect(sent).toHaveLength(1);
     expect(await bannedInAuth(created.id)).toBe(false);
-    const session = await browser().auth.verifyOtp({ type: 'invite', token_hash: tokenIn(sent[0], 'invite') });
+    const session = await signInThrough(secretIn(sent[0]));
     expect(session.error).toBeNull();
   });
 });
@@ -523,14 +644,15 @@ describe('disabling (D19, K4) — the database first, then the Auth ban', () => 
       }) as never,
     };
     const authAdmin = new AuthAdminService();
-    const created = await services(transport, { authAdmin }).access.inviteMember(A.users.masterkey, {
+    const created = await inviteMember(services(transport, { authAdmin }), {
       email: address(), fullName: 'X', role: UserRole.auditor, language: 'en', access: [],
     });
-    invitedIds.push(created.profileId);
     target = created.profileId;
-    await new InvitationDeliveryService(authAdmin, new MailService(transport, MAIL), new AuthSyncService(authAdmin)).deliver(runtime, created.profileId);
-    const invitation = await owner.invitation.findUniqueOrThrow({ where: { profileId: created.profileId } });
-    expect(invitation).toMatchObject({ status: InvitationStatus.revoked, sentAt: null });
+    await new InvitationDeliveryService(authAdmin, new MailService(transport, MAIL), new AuthSyncService(authAdmin)).deliver(runtime, created.generationId);
+    // The generation stays cancelled, never marked sent, and holds no link.
+    expect(await generationsOf(created.profileId)).toEqual([
+      expect.objectContaining({ openKey: null, cancelledAt: expect.any(Date), sentAt: null, verifierDigest: null }),
+    ]);
   });
 
   it('an enable that commits while the ban is applied keeps the flag for its own run', async () => {
@@ -600,10 +722,9 @@ describe('disabling (D19, K4) — the database first, then the Auth ban', () => 
 
   it('a corrective ban that loses to an enable leaves the account enabled and unbanned (Codex finding 2, schedule A)', async () => {
     const s = services(null);
-    const { profileId } = await s.access.inviteMember(A.users.masterkey, {
+    const { profileId, generationId } = await inviteMember(s, {
       email: address(), fullName: 'X', role: UserRole.auditor, language: 'en', access: [],
     });
-    invitedIds.push(profileId);
     const real = new AuthAdminService();
     const authAdmin = new AuthAdminService();
     // Disabled while the Auth user is being made (its own sync bans the new user).
@@ -614,7 +735,7 @@ describe('disabling (D19, K4) — the database first, then the Auth ban', () => 
     });
     const hold = holdBefore(runtime, 'Profile', 'updateMany'); // delivery's re-arm, after it saw "disabled"
     const delivering = new InvitationDeliveryService(authAdmin, new MailService(inbox().transport, MAIL), new AuthSyncService(authAdmin))
-      .deliver(hold.client, profileId);
+      .deliver(hold.client, generationId);
     await hold.reached();
     await s.lifecycle.enable(A.users.masterkey, profileId); // the enable commits and its sync completes first
     hold.release();
@@ -625,10 +746,9 @@ describe('disabling (D19, K4) — the database first, then the Auth ban', () => 
 
   it('a disable whose own sync ran before the Auth user existed is banned by delivery at once (Codex finding 2)', async () => {
     const s = services(null);
-    const { profileId } = await s.access.inviteMember(A.users.masterkey, {
+    const { profileId, generationId } = await inviteMember(s, {
       email: address(), fullName: 'X', role: UserRole.auditor, language: 'en', access: [],
     });
-    invitedIds.push(profileId);
     const real = new AuthAdminService();
     const authAdmin = new AuthAdminService();
     vi.spyOn(authAdmin, 'ensureUser').mockImplementation(async (id, email) => {
@@ -636,7 +756,7 @@ describe('disabling (D19, K4) — the database first, then the Auth ban', () => 
       return real.ensureUser(id, email);
     });
     const outcome = await new InvitationDeliveryService(authAdmin, new MailService(inbox().transport, MAIL), new AuthSyncService(authAdmin))
-      .deliver(runtime, profileId);
+      .deliver(runtime, generationId);
     expect(outcome).toEqual({ delivered: false, skipped: 'disabled' });
     expect(await bannedInAuth(profileId)).toBe(true);
     expect((await owner.profile.findUniqueOrThrow({ where: { id: profileId } })).authSyncPendingSince).toBeNull();
@@ -644,10 +764,9 @@ describe('disabling (D19, K4) — the database first, then the Auth ban', () => 
 
   it('an Auth user whose creation response is lost stays banned for a disabled account (Codex re-review, finding 2)', async () => {
     const s = services(null);
-    const { profileId } = await s.access.inviteMember(A.users.masterkey, {
+    const { profileId, generationId } = await inviteMember(s, {
       email: address(), fullName: 'X', role: UserRole.auditor, language: 'en', access: [],
     });
-    invitedIds.push(profileId);
     const real = new AuthAdminService();
     const authAdmin = new AuthAdminService();
     vi.spyOn(authAdmin, 'ensureUser').mockImplementation(async (id, email) => {
@@ -656,7 +775,7 @@ describe('disabling (D19, K4) — the database first, then the Auth ban', () => 
       throw new AuthAdminError('auth_unavailable'); // …and the response is lost
     });
     const outcome = await new InvitationDeliveryService(authAdmin, new MailService(inbox().transport, MAIL), new AuthSyncService(authAdmin))
-      .deliver(runtime, profileId);
+      .deliver(runtime, generationId);
     expect(outcome).toMatchObject({ delivered: false });
     expect(await bannedInAuth(profileId)).toBe(true);
   });
@@ -672,10 +791,9 @@ describe('disabling (D19, K4) — the database first, then the Auth ban', () => 
 
   it('an enable whose sync is still in flight cannot clear the flag delivery armed for the user it just made (qa re-review of be2b8d9)', async () => {
     const s = services(null);
-    const { profileId } = await s.access.inviteMember(A.users.masterkey, {
+    const { profileId } = await inviteMember(s, {
       email: address(), fullName: 'X', role: UserRole.auditor, language: 'en', access: [],
     });
-    invitedIds.push(profileId);
     await s.access.disableMember(A.users.masterkey, profileId); // no Auth user yet
     await s.access.enableMember(A.users.masterkey, profileId);
     const real = new AuthAdminService();
@@ -692,16 +810,16 @@ describe('disabling (D19, K4) — the database first, then the Auth ban', () => 
     });
     const enabling = new AuthSyncService(gated).apply(runtime, profileId);
     await unbanReached;
-    await s.access.reopenInvitation(A.users.masterkey, profileId); // the re-send…
+    const resent = await s.access.resendInvitation(A.users.masterkey, profileId); // the re-send…
     const { sent, transport } = inbox();
-    const delivering = new InvitationDeliveryService(real, new MailService(transport, MAIL), new AuthSyncService(real)).deliver(runtime, profileId);
+    const delivering = new InvitationDeliveryService(real, new MailService(transport, MAIL), new AuthSyncService(real)).deliver(runtime, resent);
     await queuedOnAdvisoryLock(); // …made the user, banned, armed the flag and waits for the enable's sync
     openGate();
     expect(await enabling).toBe(false); // the armed flag is newer: not its to clear
     expect(await delivering).toEqual({ delivered: true });
     expect(await bannedInAuth(profileId)).toBe(false);
     expect((await owner.profile.findUniqueOrThrow({ where: { id: profileId } })).authSyncPendingSince).toBeNull();
-    const session = await browser().auth.verifyOtp({ type: 'invite', token_hash: tokenIn(sent[0], 'invite') });
+    const session = await signInThrough(secretIn(sent[0]));
     expect(session.error).toBeNull();
   });
 
@@ -709,10 +827,9 @@ describe('disabling (D19, K4) — the database first, then the Auth ban', () => 
     const real = new AuthAdminService();
     const gated = new AuthAdminService(); // the disable's own sync
     const s = services(null, { authAdmin: gated });
-    const { profileId } = await s.access.inviteMember(A.users.masterkey, {
+    const { profileId, generationId } = await inviteMember(s, {
       email: address(), fullName: 'X', role: UserRole.auditor, language: 'en', access: [],
     });
-    invitedIds.push(profileId);
     let reachedBan!: () => void;
     const banReached = new Promise<void>((r) => (reachedBan = r));
     let openGate!: () => void;
@@ -731,7 +848,7 @@ describe('disabling (D19, K4) — the database first, then the Auth ban', () => 
       return real.ensureUser(id, email); // the Auth user appears after that ban
     });
     const delivering = new InvitationDeliveryService(deliveryAuth, new MailService(inbox().transport, MAIL), new AuthSyncService(deliveryAuth))
-      .deliver(runtime, profileId);
+      .deliver(runtime, generationId);
     await queuedOnAdvisoryLock(); // delivery re-armed the flag and waits for the disable's sync
     openGate();
     expect(await delivering).toEqual({ delivered: false, skipped: 'disabled' });
@@ -742,10 +859,9 @@ describe('disabling (D19, K4) — the database first, then the Auth ban', () => 
 
   it('a corrective ban that fails stays flagged, and reconcile applies it (Codex finding 2, schedule B)', async () => {
     const s = services(null);
-    const { profileId } = await s.access.inviteMember(A.users.masterkey, {
+    const { profileId, generationId } = await inviteMember(s, {
       email: address(), fullName: 'X', role: UserRole.auditor, language: 'en', access: [],
     });
-    invitedIds.push(profileId);
     const real = new AuthAdminService();
     const authAdmin = new AuthAdminService();
     // The disable's own sync runs before the Auth user exists — nothing to ban, flag cleared — then the user is made.
@@ -755,7 +871,7 @@ describe('disabling (D19, K4) — the database first, then the Auth ban', () => 
     });
     vi.spyOn(authAdmin, 'setBanned').mockRejectedValueOnce(new AuthAdminError('auth_unavailable')); // the corrective ban fails
     const outcome = await new InvitationDeliveryService(authAdmin, new MailService(inbox().transport, MAIL), new AuthSyncService(authAdmin))
-      .deliver(runtime, profileId);
+      .deliver(runtime, generationId);
     expect(outcome).toEqual({ delivered: false, skipped: 'disabled' });
     expect(await bannedInAuth(profileId)).toBe(true); // born banned: the failed sync leaves nothing to sign in with
     expect((await owner.profile.findUniqueOrThrow({ where: { id: profileId } })).authSyncPendingSince).not.toBeNull();
@@ -948,7 +1064,8 @@ describe('the users list (CursorPage)', () => {
 
 describe('password reset (K5) — one link per cooldown, in the account’s language', () => {
   it('sends an enabled account a working recovery link, audited with no person as actor; the cooldown holds', async () => {
-    const created = await invite(inbox().transport, { language: 'tr' });
+    // PR2: an accepted membership is what makes the account eligible.
+    const created = await inviteAccepted({ language: 'tr' });
     const { sent, transport } = inbox();
     const resets = new PasswordResetService(runtime, new AuthAdminService(), new MailService(transport, MAIL), new AuditService(runtime), {} as never);
     expect(await resets.run(created.email.toUpperCase())).toBe('sent');
@@ -959,17 +1076,18 @@ describe('password reset (K5) — one link per cooldown, in the account’s lang
     expect(await resets.run(created.email)).toBe('skipped'); // inside the cooldown
     expect(sent).toHaveLength(1);
     const rows = await owner.auditLog.findMany({ where: { entityId: created.id, action: 'password_reset' } });
-    expect(rows.map((r) => [r.userId, r.role, r.organisationId])).toEqual([[null, null, A.organisationId]]);
+    // PR2 (task 1.7): an identity event, in no organisation's trail.
+    expect(rows.map((r) => [r.userId, r.role, r.organisationId])).toEqual([[null, null, null]]);
   });
 
   it('someone who stopped before choosing a password gets back through a reset', async () => {
     const invited = inbox();
     const created = await invite(invited.transport);
-    const link = tokenIn(invited.sent[0], 'invite');
-    expect((await browser().auth.verifyOtp({ type: 'invite', token_hash: link })).error).toBeNull();
-    await services(null).lifecycle.accept(await asRequestUser(created.id));
-    // What `/auth/confirm` tells them about: a spent link, and no re-send to wait for.
-    expect((await browser().auth.verifyOtp({ type: 'invite', token_hash: link })).error).not.toBeNull();
+    const link = secretIn(invited.sent[0]);
+    expect((await signInThrough(link)).error).toBeNull();
+    await services(null).acceptance.accept(await asRequestUser(created.id), link);
+    // What `/invitation` tells them about: a spent link, and no re-send to wait for.
+    await expect(services(null).acceptance.open(link)).rejects.toBeInstanceOf(InvitationNoLongerValidError);
     await expect(services(inbox().transport).lifecycle.resendInvitation(A.users.masterkey, created.id)).rejects.toMatchObject({
       response: { code: 'invitation_closed' },
     });
@@ -991,39 +1109,54 @@ describe('password reset (K5) — one link per cooldown, in the account’s lang
     // acceptance's own lock and recheck, the acceptance ran straight through,
     // the revoke then found nothing open, and a disabled account was left with
     // an accepted invitation and an audited acceptance.
-    const created = await invite(inbox().transport);
+    // PR2: the acceptance locks the generation first, which the disable holds
+    // until it has cancelled it; re-read under the lock, the link is closed.
+    const { sent, transport } = inbox();
+    const created = await invite(transport);
+    const secret = secretIn(sent[0]);
     const invitee = await asRequestUser(created.id);
-    const hold = holdBefore(runtime, 'Invitation', 'updateMany');
+    const hold = holdBefore(runtime, 'InvitationIssuance', 'updateMany');
     const disabling = new AccessAdminService(hold.client, new AuditService(hold.client)).disableMember(A.users.masterkey, created.id);
     await hold.reached();
-    const accepting = services(null).lifecycle.accept(invitee).then(() => 'accepted' as const, (e: unknown) => e);
+    const accepting = services(null).acceptance.accept(invitee, secret).then(() => 'accepted' as const, (e: unknown) => e);
     await Promise.race([queuedOnRowLock(), accepting]);
     hold.release();
     await disabling;
-    expect(await accepting).toBeInstanceOf(AccountDisabledError);
-    const invitation = await owner.invitation.findUniqueOrThrow({ where: { profileId: created.id } });
-    expect(invitation.status).toBe(InvitationStatus.revoked);
+    expect(await accepting).toBeInstanceOf(InvitationNoLongerValidError);
+    expect(await generationsOf(created.id)).toEqual([expect.objectContaining({ openKey: null, cancelledAt: expect.any(Date), usedAt: null })]);
+    expect(await membershipOf(created.id)).toMatchObject({ acceptedAt: null });
     expect(await owner.auditLog.count({ where: { entityId: created.id, action: 'accept' } })).toBe(0);
   });
 
-  it('a disabled account accepts nothing; once re-enabled, its invitation is accepted', async () => {
-    const created = await invite(inbox().transport);
+  // PR2 re-meaning: the disable cancels the generation, so the old link stays
+  // dead after an enable; a resend's new link is accepted.
+  it('a disabled account accepts nothing; once re-enabled, the old link stays cancelled and a resent one is accepted', async () => {
+    const first = inbox();
+    const created = await invite(first.transport);
+    const stale = secretIn(first.sent[0]);
     const invitee = await asRequestUser(created.id);
     await services(null).lifecycle.disable(A.users.masterkey, created.id);
-    await expect(services(null).lifecycle.accept(invitee)).rejects.toBeInstanceOf(AccountDisabledError);
-    expect((await owner.invitation.findUniqueOrThrow({ where: { profileId: created.id } })).status).toBe(InvitationStatus.revoked);
+    await expect(services(null).acceptance.accept(invitee, stale)).rejects.toBeInstanceOf(InvitationNoLongerValidError);
+    await expect(services(null).acceptance.open(stale)).rejects.toBeInstanceOf(InvitationNoLongerValidError);
+    expect(await generationsOf(created.id)).toEqual([expect.objectContaining({ cancelledAt: expect.any(Date) })]);
 
     await services(null).lifecycle.enable(A.users.masterkey, created.id);
-    await services(null).lifecycle.accept(invitee);
-    const invitation = await owner.invitation.findUniqueOrThrow({ where: { profileId: created.id } });
-    expect(invitation).toMatchObject({ status: InvitationStatus.accepted, revokedAt: null });
+    await expect(services(null).acceptance.accept(invitee, stale)).rejects.toBeInstanceOf(InvitationNoLongerValidError);
+    // The legacy path (no token) accepts nothing of a PR2 invitation.
+    expect(await services(null).acceptance.accept(invitee, undefined)).toEqual({ organisationId: null });
+    expect(await membershipOf(created.id)).toMatchObject({ acceptedAt: null });
+
+    const second = inbox();
+    await services(second.transport).lifecycle.resendInvitation(A.users.masterkey, created.id);
+    expect(await services(null).acceptance.accept(invitee, secretIn(second.sent[0]))).toEqual({ organisationId: A.organisationId });
+    expect(await membershipOf(created.id)).toMatchObject({ acceptedAt: expect.any(Date), acceptance: 'invitation' });
     expect(await owner.auditLog.count({ where: { entityId: created.id, action: 'accept' } })).toBe(1);
   });
 
   it('Auth asks an older session for reauthentication before a password change, never the email-link session (pre-g5-security-hardening)', async () => {
     const invited = inbox();
     const created = await invite(invited.transport);
-    const session = await browser().auth.verifyOtp({ type: 'invite', token_hash: tokenIn(invited.sent[0], 'invite') });
+    const session = await signInThrough(secretIn(invited.sent[0]));
     expect(session.error).toBeNull();
     const holder = browser();
     await holder.auth.setSession(session.data.session!);
@@ -1045,23 +1178,22 @@ describe('password reset (K5) — one link per cooldown, in the account’s lang
     expect((await browser().auth.signInWithPassword({ email: created.email, password: 'stolen-session-pass-2' })).error).not.toBeNull();
   });
 
-  it('a reset link accepts an invitation its owner never opened, and closes it', async () => {
+  // PR2 re-meaning: a PR2 invitation is accepted through its own link only —
+  // no reset is sent for it, and the legacy (no-token) path leaves it pending.
+  it('a pending PR2 invitation gets no reset link, and the legacy acceptance leaves it pending', async () => {
     const created = await invite(inbox().transport);
     const { sent, transport } = inbox();
     const resets = new PasswordResetService(runtime, new AuthAdminService(), new MailService(transport, MAIL), new AuditService(runtime), {} as never);
-    expect(await resets.run(created.email)).toBe('sent');
-    const session = await browser().auth.verifyOtp({ type: 'recovery', token_hash: tokenIn(sent[0], 'recovery') });
-    expect(session.error).toBeNull();
-    await services(null).lifecycle.accept(await asRequestUser(created.id));
-    const invitation = await owner.invitation.findUniqueOrThrow({ where: { profileId: created.id } });
-    expect(invitation.status).toBe(InvitationStatus.accepted);
-    await expect(services(inbox().transport).lifecycle.resendInvitation(A.users.masterkey, created.id)).rejects.toMatchObject({
-      response: { code: 'invitation_closed' },
-    });
+    expect(await resets.run(created.email)).toBe('skipped');
+    expect(sent).toHaveLength(0);
+    expect(await owner.auditLog.count({ where: { entityId: created.id, action: 'password_reset' } })).toBe(0);
+    expect(await services(null).acceptance.accept(await asRequestUser(created.id), undefined)).toEqual({ organisationId: null });
+    expect(await membershipOf(created.id)).toMatchObject({ acceptedAt: null });
+    expect(await openGenerationOf(created.id)).not.toBeNull();
   });
 
   it('a member of an offboarded organisation gets nothing', async () => {
-    const created = await invite(inbox().transport);
+    const created = await inviteAccepted();
     const { sent, transport } = inbox();
     const resets = new PasswordResetService(runtime, new AuthAdminService(), new MailService(transport, MAIL), new AuditService(runtime), {} as never);
     await owner.organisation.update({ where: { id: A.organisationId }, data: { offboardedAt: new Date() } });
@@ -1074,7 +1206,7 @@ describe('password reset (K5) — one link per cooldown, in the account’s lang
   });
 
   it('an unknown or disabled address gets nothing, and nothing is written', async () => {
-    const created = await invite(inbox().transport);
+    const created = await inviteAccepted();
     await services(null).lifecycle.disable(A.users.masterkey, created.id);
     const { sent, transport } = inbox();
     const resets = new PasswordResetService(runtime, new AuthAdminService(), new MailService(transport, MAIL), new AuditService(runtime), {} as never);
@@ -1351,7 +1483,8 @@ describe('offboarding and the tenant administrators (architect P2-1)', () => {
       });
       const authAdmin = new AuthAdminService();
       const ensureUser = vi.spyOn(authAdmin, 'ensureUser');
-      const outcome = await new InvitationDeliveryService(authAdmin, new MailService(transport, MAIL), new AuthSyncService(authAdmin)).deliver(runtime, pending.id);
+      const generation = (await openGenerationOf(pending.id))!;
+      const outcome = await new InvitationDeliveryService(authAdmin, new MailService(transport, MAIL), new AuthSyncService(authAdmin)).deliver(runtime, generation.id);
       expect(outcome).toEqual({ delivered: false, skipped: 'disabled' });
       expect(ensureUser).not.toHaveBeenCalled(); // refused before any Auth step
       expect(sent).toHaveLength(0);
@@ -1406,7 +1539,7 @@ describe('through the HTTP API (guard, routes, public reset)', () => {
   });
 
   it('a disabled account is refused on its next request — 401 account_disabled — and an offboarded organisation’s too', async () => {
-    const created = await invite(inbox().transport, { role: UserRole.auditor });
+    const created = await inviteAccepted({ role: UserRole.auditor });
     expect((await call('GET', '/me', created.id)).status).toBe(200);
     await services(null).lifecycle.disable(A.users.masterkey, created.id);
     const refused = await call('GET', '/me', created.id);
@@ -1425,7 +1558,7 @@ describe('through the HTTP API (guard, routes, public reset)', () => {
     const withToken = async (bearer: string) =>
       (await fetch(`${base}/me`, { headers: { Authorization: `Bearer ${bearer}` } })).json().then((b) => b as { code?: string; id?: string });
     for (const authFails of [false, true]) {
-      const created = await invite(inbox().transport, { role: UserRole.auditor });
+      const created = await inviteAccepted({ role: UserRole.auditor });
       const before = await token(created.id);
       expect(await withToken(before)).toMatchObject({ id: created.id });
       const authAdmin = new AuthAdminService();
@@ -1448,7 +1581,7 @@ describe('through the HTTP API (guard, routes, public reset)', () => {
       const bearer = await new SignJWT(claims).setProtectedHeader({ alg: 'HS256' }).sign(new TextEncoder().encode(JWT_SECRET));
       return (await fetch(`${base}/me`, { headers: { Authorization: `Bearer ${bearer}` } })).json().then((b) => b as { code?: string; id?: string });
     };
-    const created = await invite(inbox().transport, { role: UserRole.auditor });
+    const created = await inviteAccepted({ role: UserRole.auditor });
     await admin.updateUserById(created.id, { password: 'a-long-enough-pass-1', email_confirm: true });
     const signedIn = await browser().auth.signInWithPassword({ email: created.email, password: 'a-long-enough-pass-1' });
     expect(signedIn.error).toBeNull();
@@ -1478,7 +1611,7 @@ describe('through the HTTP API (guard, routes, public reset)', () => {
       const bearer = await new SignJWT(claims).setProtectedHeader({ alg: 'HS256' }).sign(new TextEncoder().encode(JWT_SECRET));
       return (await fetch(`${base}/me`, { headers: { Authorization: `Bearer ${bearer}` } })).json().then((b) => b as { code?: string; id?: string });
     };
-    const created = await invite(inbox().transport, { role: UserRole.auditor });
+    const created = await inviteAccepted({ role: UserRole.auditor });
     await admin.updateUserById(created.id, { password: 'a-long-enough-pass-1', email_confirm: true });
     const failing = new AuthAdminService();
     vi.spyOn(failing, 'setBanned').mockRejectedValueOnce(new AuthAdminError('auth_unavailable'));
@@ -1504,7 +1637,7 @@ describe('through the HTTP API (guard, routes, public reset)', () => {
       const bearer = await new SignJWT(claims).setProtectedHeader({ alg: 'HS256' }).sign(new TextEncoder().encode(JWT_SECRET));
       return (await fetch(`${base}/me`, { headers: { Authorization: `Bearer ${bearer}` } })).json().then((b) => b as { code?: string; id?: string });
     };
-    const created = await invite(inbox().transport, { role: UserRole.auditor });
+    const created = await inviteAccepted({ role: UserRole.auditor });
     await admin.updateUserById(created.id, { password: 'a-long-enough-pass-1', email_confirm: true });
     const stolen = await browser().auth.signInWithPassword({ email: created.email, password: 'a-long-enough-pass-1' });
     expect(stolen.error).toBeNull();
@@ -1539,7 +1672,7 @@ describe('through the HTTP API (guard, routes, public reset)', () => {
     });
     expect(await owner.profile.findUniqueOrThrow({ where: { id: A.users.masterkey.id } })).toMatchObject({ role: 'masterkey', disabledAt: null });
 
-    const created = await invite(inbox().transport, { role: UserRole.auditor });
+    const created = await inviteAccepted({ role: UserRole.auditor });
     const disabled = await call('POST', `/users/${created.id.toUpperCase()}/disable`, A.users.masterkey.id);
     expect(disabled).toMatchObject({ status: 200, body: { id: created.id, status: 'disabled', authSyncPending: false } });
     expect(await bannedInAuth(created.id)).toBe(true);
@@ -1593,7 +1726,7 @@ describe('a role added to a registered address is told by email (phase3 design D
     const s = services(transport);
     const target = await addMember(owner, A, UserRole.standard_user, { grants: [A.subsidiaryId], categories: ['Electricity'] });
     const email = (await owner.profile.findUniqueOrThrow({ where: { id: target.id }, select: { email: true } })).email;
-    const invitationsBefore = await owner.invitation.count({ where: { profileId: target.id } });
+    const invitationsBefore = await owner.invitationIssuance.count({ where: { profileId: target.id } });
     await s.lifecycle.invite(A.users.masterkey, {
       email, fullName: 'Ignored For A Registered Address', role: UserRole.standard_user, language: 'en',
       access: [{ subsidiaryId: company.id, categories: ['Mobile Combustion'] }],
@@ -1608,7 +1741,7 @@ describe('a role added to a registered address is told by email (phase3 design D
     expect(sent[0]!.to).toBe(email);
     expect(sent[0]!.subject).toBe(`You were added to ${company.tradingName} as Standard User`);
     expect(sent[0]!.text).toContain('Sign in: http://localhost:3000/login');
-    expect(await owner.invitation.count({ where: { profileId: target.id } })).toBe(invitationsBefore);
+    expect(await owner.invitationIssuance.count({ where: { profileId: target.id } })).toBe(invitationsBefore);
     const rows = await owner.userSubsidiaryAccess.findMany({ where: { userId: target.id }, select: { subsidiaryId: true, role: true } });
     expect(rows.map((r) => r.subsidiaryId).sort()).toEqual([A.subsidiaryId, company.id].sort());
     const notices = await owner.membershipNotice.findMany({ where: { profileId: target.id } });

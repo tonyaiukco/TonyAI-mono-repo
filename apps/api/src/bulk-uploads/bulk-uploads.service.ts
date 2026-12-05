@@ -23,6 +23,7 @@ import {
   type EvidenceUrlDTO,
   type FuelUsage,
   type ManualFuel,
+  mayProceedToPreview,
 } from '@tonyai/shared-types';
 import type { RequestUser } from '../auth/auth.types';
 import { AuditService } from '../audit/audit.service';
@@ -47,6 +48,7 @@ import {
   suggestEntities,
 } from './entities';
 import { BulkUploadNotFoundError, bulkErrors } from './errors';
+import { BULK_INTAKE_TTL_MS, eligibilityOf } from './eligibility';
 import { assertUploadMembership, uploadMembershipKey } from './upload-membership';
 import { stagedEntityGroups } from './package-seam';
 import { BulkPackageFormationService } from './package-formation.service';
@@ -155,14 +157,18 @@ export class BulkUploadsService {
     // The caller's own draft of this file under the same membership (F2): the
     // same file under another membership is another upload.
     const membershipKey = uploadMembershipKey(user);
+    // PR2 (item 29): an intake of this file counts too — the retry of an
+    // upload whose values are still being answered resumes it, storing no
+    // second copy.
     const existing = await this.prisma.importBatch.findFirst({
-      where: { organisationId, source: 'bulk', category: definition.category, uploadedBy: user.id, sha256, state: 'draft', membershipKey },
+      where: { organisationId, source: 'bulk', category: definition.category, uploadedBy: user.id, sha256, state: { in: ['intake', 'draft'] }, membershipKey },
       orderBy: { createdAt: 'desc' },
     });
     if (existing) return this.toDTO(user, existing, await this.readStored(existing), true);
 
     const read = await this.readNewFile(file, fields, definition);
     if (!hasDataRows(read)) throw bulkErrors.noRows();
+    await this.expireIntakes(organisationId);
 
     const id = randomUUID();
     const storagePath = `${organisationId}/${id}/source.${read.type}`;
@@ -193,7 +199,8 @@ export class BulkUploadsService {
             storagePath,
             totalRows: read.rows.length,
             source: 'bulk',
-            state: 'draft',
+            // PR2 (item 29): an intake until its values give a positive count.
+            state: 'intake',
             category: definition.category,
             sheetName: read.sheet.name,
             headerRow: read.headerRow,
@@ -207,7 +214,7 @@ export class BulkUploadsService {
             action: 'create',
             entity: 'import_batch',
             entityId: id,
-            diff: { bulk: { state: 'draft', category: definition.category, fileFormat: read.type, sizeBytes: file.buffer.length, rows: read.rows.length } },
+            diff: { bulk: { state: 'intake', category: definition.category, fileFormat: read.type, sizeBytes: file.buffer.length, rows: read.rows.length } },
           },
           tx,
         );
@@ -252,7 +259,7 @@ export class BulkUploadsService {
   /** An upload, to its uploader or a reader of every import (`import_batch.read_all`); the file step re-read for a draft. */
   async get(user: RequestUser, id: string): Promise<BulkUploadDTO> {
     const upload = await this.visible(user, id);
-    const read = upload.state === 'draft' && upload.uploadedBy === user.id ? await this.readStored(upload) : null;
+    const read = (upload.state === 'draft' || upload.state === 'intake') && upload.uploadedBy === user.id ? await this.readStored(upload) : null;
     return this.toDTO(user, upload, read, false);
   }
 
@@ -268,7 +275,7 @@ export class BulkUploadsService {
     if (!hasDataRows(read)) throw bulkErrors.noRows();
     const updated = await this.prisma.$transaction(async (tx) => {
       const changed = await tx.importBatch.updateMany({
-        where: { id: upload.id, state: 'draft' },
+        where: { id: upload.id, state: { in: ['intake', 'draft'] } },
         data: { sheetName: read.sheet.name, headerRow: read.headerRow, totalRows: read.rows.length },
       });
       if (changed.count === 0) throw bulkErrors.notDraft();
@@ -291,17 +298,17 @@ export class BulkUploadsService {
   async discard(user: RequestUser, id: string): Promise<BulkUploadDTO> {
     const upload = await this.visible(user, id);
     if (upload.uploadedBy !== user.id) throw new ForbiddenException();
-    if (upload.state !== 'draft' || !upload.storagePath) throw bulkErrors.notDraft();
+    if ((upload.state !== 'draft' && upload.state !== 'intake') || !upload.storagePath) throw bulkErrors.notDraft();
     const ref: ObjectRef = { bucket: IMPORT_SOURCES_BUCKET, path: upload.storagePath };
     const discarded = await this.prisma.$transaction(async (tx) => {
       const changed = await tx.importBatch.updateMany({
-        where: { id: upload.id, state: 'draft' },
+        where: { id: upload.id, state: upload.state },
         data: { state: 'discarded', storagePath: null },
       });
       if (changed.count === 0) throw bulkErrors.notDraft();
       await this.audit.record(
         user,
-        { action: 'delete', entity: 'import_batch', entityId: upload.id, diff: { bulk: { state: { before: 'draft', after: 'discarded' }, fileRemoved: true } } },
+        { action: 'delete', entity: 'import_batch', entityId: upload.id, diff: { bulk: { state: { before: upload.state, after: 'discarded' }, fileRemoved: true } } },
         tx,
       );
       await this.intents.enqueueDeletes(tx, [ref], { reason: 'bulk_upload.discard', organisationId: upload.organisationId });
@@ -369,12 +376,26 @@ export class BulkUploadsService {
    * or unit number's usage.
    */
   async values(user: RequestUser, id: string, body: BulkValuesRequestDto): Promise<BulkValuesDTO> {
-    const upload = await this.draftOf(user, id);
+    let upload = await this.draftOf(user, id);
     const { read, columns } = await this.readWithColumns(upload, body.columns);
     const context = await this.context(this.prisma, user, upload);
-    const plan = planRows({ ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues: this.fileValuesOf(body), answers: NO_ANSWERS });
+    const fileValues = this.fileValuesOf(body);
+    const plan = planRows({ ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues, answers: NO_ANSWERS });
     const mine = authorisedEntities(context.register, context.authorised);
+    // PR2 (item 29): the verdict with the answers given so far. A final,
+    // positive count makes an intake a resumable draft (once); a final zero
+    // leaves none — an intake stays unlisted until it expires, and a draft
+    // stored before PR2 that holds nothing (no package, no record: it was
+    // never sent) is discarded.
+    const answers = this.answersOf(body);
+    const answered = answers.entities.size + answers.fuels.size + answers.usages.size > 0
+      ? planRows({ ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues, answers })
+      : plan;
+    const eligibility = eligibilityOf(answered, answers, context, user, read.rows.length);
+    if (mayProceedToPreview(eligibility) && upload.state === 'intake') upload = await this.promote(user, upload);
+    else if (eligibility.state === 'eligible' && eligibility.rows === 0 && upload.state === 'draft') await this.retireEmptyDraft(user, upload);
     return {
+      eligibility,
       uploadId: upload.id,
       entities: mine.map(entityOption),
       entityValues: [...plan.entityValues].map(([key, v]) => ({
@@ -402,11 +423,16 @@ export class BulkUploadsService {
    * category — a note, never a refusal: only the rows not stored are sent.
    */
   async preview(user: RequestUser, id: string, body: BulkChoicesDto): Promise<BulkPreviewDTO> {
-    const upload = await this.draftOf(user, id);
+    let upload = await this.draftOf(user, id);
     const { read, columns } = await this.readWithColumns(upload, body.columns);
     const answers = this.answersOf(body);
     const context = await this.context(this.prisma, user, upload);
     const plan = planRows({ ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues: this.fileValuesOf(body), answers });
+    // PR2 (item 29): only a final, positive count opens the preview, whatever
+    // the client shows; an intake becomes the draft here if the values step
+    // did not already make it one.
+    if (!mayProceedToPreview(eligibilityOf(plan, answers, context, user, read.rows.length))) throw bulkErrors.notEligible();
+    if (upload.state === 'intake') upload = await this.promote(user, upload);
     // An organisation with no key has stored no keyed row: nothing to repeat.
     const key = await readDedupeKey(this.prisma, upload.organisationId);
     if (key) await this.markRepeats(this.prisma, upload, plan, key);
@@ -644,9 +670,85 @@ export class BulkUploadsService {
     const upload = await this.visible(user, id);
     if (upload.uploadedBy !== user.id) throw new ForbiddenException();
     assertUploadMembership(user, upload);
-    if (upload.state !== 'draft') throw bulkErrors.notDraft();
+    // PR2: an intake is worked on like a draft until it is one or expires.
+    if (upload.state !== 'draft' && upload.state !== 'intake') throw bulkErrors.notDraft();
     assertMayUpload(user, this.definitionOf(upload.category!).category);
     return upload;
+  }
+
+  /**
+   * PR2 (item 29): an intake becomes a resumable draft — once (a conditional
+   * update; a concurrent promotion leaves one), audited. The same id: the
+   * screen's handle never changes.
+   */
+  private async promote(user: RequestUser, upload: ImportBatch): Promise<ImportBatch> {
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.importBatch.updateMany({ where: { id: upload.id, state: 'intake' }, data: { state: 'draft' } });
+      if (count === 1) {
+        await this.audit.record(
+          user,
+          { action: 'update', entity: 'import_batch', entityId: upload.id, diff: { bulk: { state: { before: 'intake', after: 'draft' } } } },
+          tx,
+        );
+      }
+      return tx.importBatch.findUniqueOrThrow({ where: { id: upload.id } });
+    });
+  }
+
+  /**
+   * PR2 (item 29): a draft stored before PR2 whose verdict is a final zero is
+   * retired — its file removed, the row kept as `discarded` — only while it
+   * holds no package, record or upload row (a draft never sent holds none).
+   */
+  private async retireEmptyDraft(user: RequestUser, upload: ImportBatch): Promise<void> {
+    if (!upload.storagePath) return;
+    const ref: ObjectRef = { bucket: IMPORT_SOURCES_BUCKET, path: upload.storagePath };
+    const retired = await this.prisma.$transaction(async (tx) => {
+      const [held] = await tx.$queryRaw<{ held: boolean }[]>`
+        SELECT (EXISTS (SELECT 1 FROM fuel_batches WHERE import_batch_id = ${upload.id}::uuid)
+             OR EXISTS (SELECT 1 FROM activity_records WHERE import_batch_id = ${upload.id}::uuid)
+             OR EXISTS (SELECT 1 FROM bulk_rows WHERE import_batch_id = ${upload.id}::uuid)) AS held`;
+      if (held?.held) return false;
+      const { count } = await tx.importBatch.updateMany({ where: { id: upload.id, state: 'draft' }, data: { state: 'discarded', storagePath: null } });
+      if (count === 0) return false;
+      await this.audit.record(
+        user,
+        { action: 'delete', entity: 'import_batch', entityId: upload.id, diff: { bulk: { state: { before: 'draft', after: 'discarded' }, fileRemoved: true, reason: 'final_zero' } } },
+        tx,
+      );
+      await this.intents.enqueueDeletes(tx, [ref], { reason: 'bulk_upload.discard', organisationId: upload.organisationId });
+      return true;
+    });
+    if (retired) await this.intents.runNow([ref]);
+  }
+
+  /**
+   * PR2 (item 29): intakes of the organisation older than `BULK_INTAKE_TTL_MS`
+   * are discarded — their files removed through storage intents (the sweeper
+   * retries a removal that fails), the rows kept as `discarded`, audited with
+   * no actor. Bounded per call; run before a new intake is stored.
+   */
+  private async expireIntakes(organisationId: string): Promise<void> {
+    const stale = await this.prisma.importBatch.findMany({
+      where: { organisationId, source: 'bulk', state: 'intake', createdAt: { lt: new Date(Date.now() - BULK_INTAKE_TTL_MS) } },
+      select: { id: true, storagePath: true },
+      take: 20,
+    });
+    for (const s of stale) {
+      if (!s.storagePath) continue;
+      const ref: ObjectRef = { bucket: IMPORT_SOURCES_BUCKET, path: s.storagePath };
+      const done = await this.prisma.$transaction(async (tx) => {
+        const { count } = await tx.importBatch.updateMany({ where: { id: s.id, state: 'intake' }, data: { state: 'discarded', storagePath: null } });
+        if (count === 0) return false;
+        await this.audit.recordSystem(
+          { organisationId, action: 'delete', entity: 'import_batch', entityId: s.id, diff: { bulk: { state: { before: 'intake', after: 'discarded' }, fileRemoved: true, reason: 'intake_expired' } } },
+          tx,
+        );
+        await this.intents.enqueueDeletes(tx, [ref], { reason: 'bulk_upload.discard', organisationId });
+        return true;
+      });
+      if (done) await this.intents.runNow([ref]);
+    }
   }
 
   /** A sent upload of the same file for the organisation and category (the plain sha256 index), or null. */
@@ -722,7 +824,7 @@ export class BulkUploadsService {
     return out;
   }
 
-  private answersOf(body: BulkChoicesDto): Answers {
+  private answersOf(body: BulkValuesRequestDto): Answers {
     const entities = new Map<string, EntityAnswer>();
     for (const a of body.answers?.entities ?? []) {
       if (a.answer === 'entity') {

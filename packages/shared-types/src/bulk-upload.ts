@@ -21,7 +21,10 @@ export const PACKAGE_EVIDENCE_MIME_TYPES = [
  * by its uploader, which removes the file. Every import that is not a bulk
  * upload is `sent`.
  */
-export const IMPORT_UPLOAD_STATES = ['draft', 'sent', 'discarded'] as const;
+// PR2 (item 29): `intake` — an upload whose values are still being answered:
+// it holds its file, is never listed, resumed, matched as a repeat or formed
+// into packages, and becomes a `draft` on a final, positive count.
+export const IMPORT_UPLOAD_STATES = ['intake', 'draft', 'sent', 'discarded'] as const;
 export type ImportUploadState = (typeof IMPORT_UPLOAD_STATES)[number];
 
 /**
@@ -603,9 +606,9 @@ export interface BulkEligibilityValueDTO {
   label: string | null;
 }
 
-/** Rows not taken, by reason, as the values step counts them. */
+/** Rows not taken, by reason, as the values step counts them (PR2: every skip reason). */
 export interface BulkEligibilityReasonDTO {
-  reason: 'outside_access' | 'out_of_scope' | 'skipped_by_user';
+  reason: BulkSkipReason;
   rows: number;
 }
 
@@ -618,8 +621,8 @@ export interface BulkEligibilityReasonDTO {
  * producer's duty, PR2).
  */
 export type BulkEligibilityDTO =
-  | { state: 'unresolved'; sourceRows: number; pendingValues: number }
-  | { state: 'eligible'; sourceRows: number; rows: number; notTaken: BulkEligibilityReasonDTO[] };
+  | { state: 'unresolved'; sourceRows: number; pendingValues: number; values: BulkEligibilityValueDTO[] }
+  | { state: 'eligible'; sourceRows: number; rows: number; notTaken: BulkEligibilityReasonDTO[]; values: BulkEligibilityValueDTO[] };
 
 /** Whether the uploader may go on to the preview: only on a final, positive count. */
 export function mayProceedToPreview(eligibility: BulkEligibilityDTO): boolean {

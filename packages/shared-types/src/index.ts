@@ -2,6 +2,7 @@ import type { CursorPageParams } from './bounded-access';
 import type { ConsolidationApproach, ControlKind, LocationType, NodeType, OfferedLocationType } from './group-tree';
 import type { RecordParty, UserAccessRowDTO } from './central-reporting';
 import type { InvitationIssuanceState, OrganisationContextDTO } from './organisations';
+import type { PendingRouting } from './review-assignment';
 
 export type DataStatus = 'complete' | 'incomplete' | 'missing';
 
@@ -3453,6 +3454,10 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
    *  withdrawal that does not record its kind, role or categories, and the
    *  request did not supply them. Nothing changed. No params. */
   access_restore_incomplete: 409,
+  /** PR2 (item 29): a preview or send of an upload whose values step has no
+   *  final, positive count of rows the uploader may enter (a value still to be
+   *  answered, or a final zero). Nothing stored. No params. */
+  bulk_upload_not_eligible: 409,
   /** phase3-round2-foundation (item 21; PR3): a record or package whose figure
    *  rests on a non-authoritative (placeholder, demo or fixture) factor release
    *  is not approved. No params. */
@@ -5554,6 +5559,13 @@ export interface ActivityRecordDTO {
    * the role model changed still compile; the API sets it on every read.
    */
   approver?: RecordApprover | null;
+  /**
+   * PR2 (item 27): a pending record's routing — its current attempt's stored
+   * queue (`assigned`), or none for an attempt submitted before the
+   * foundation (`unassigned`, the live rule routes it). Absent on every other
+   * status.
+   */
+  routing?: PendingRouting;
   /**
    * When this record was last SUBMITTED for review, or null if it never was.
    *

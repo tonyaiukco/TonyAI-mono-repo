@@ -226,6 +226,8 @@ function createPrismaMock() {
       if (sql.includes('r.entry_party <>')) return [];
       // The exact-duplicate look: none by default.
       if (sql.includes('r.activity_type IS NOT DISTINCT FROM')) return [];
+      // PR2: the organisation's pending items with a stored route — none by default (legacy).
+      if (sql.includes('JOIN review_assignments a')) return [];
       // The author's membership as committed: as `people` holds it.
       if (sql.includes('FROM profiles p') && sql.includes('organisation_memberships m')) return authorMembershipRows(people, values[0], values[1]);
       return [{ id: 'locked' }];
@@ -288,6 +290,8 @@ function createPrismaMock() {
     reviewAssignment: {
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn(async () => ({ id: 'assignment-1' })),
+      // PR2: the current attempts' stored routes — none by default (legacy attempts).
+      findMany: vi.fn().mockResolvedValue([]),
     },
     // "Which of these companies has an active super_admin" — the one query of
     // `companiesWithActiveSuperAdmin` — answered from `people` too.

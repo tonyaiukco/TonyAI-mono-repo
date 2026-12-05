@@ -51,6 +51,7 @@ function membershipOf(role: Row['role'], invitation: LegacyInvitation): Membersh
       supersededAt: null,
       id: 'gen-1',
       issuedBy: null,
+      audience: 'new_account',
     }] : [],
   };
 }
@@ -617,5 +618,16 @@ describe('membershipRows — the Users rows of one person (PR2, item 22)', () =>
     const mk = baseRow({ role: 'auditor', subsidiaryAccess: [] });
     expect(membershipRows(mk, [], whole)).toEqual([expect.objectContaining({ subsidiaryId: null, role: 'auditor', kind: null, state: 'active' })]);
     expect(membershipRows(mk, [], { scope: new Set([A]), view: null })).toEqual([]);
+  });
+});
+
+describe('an identity invited from another organisation (PR2, account-access)', () => {
+  it("shows only what the inviter gave until it accepts: the address and the email's language, never another tenant's name", () => {
+    const pending = baseRow({ invitation: { status: 'sent' }, fullName: 'Name Set Elsewhere', language: 'tr' });
+    pending.organisationMemberships[0]!.invitationIssuances[0] = { ...pending.organisationMemberships[0]!.invitationIssuances[0]!, audience: 'existing_identity', language: 'en' };
+    expect(toUserSummary(pending)).toMatchObject({ fullName: 'a@b.test', language: 'en', status: 'invited' });
+    expect(membershipRows(pending, [], { scope: null, view: null })[0]!.fullName).toBe('a@b.test');
+    const accepted = baseRow({ fullName: 'Name Set Elsewhere' });
+    expect(toUserSummary(accepted).fullName).toBe('Name Set Elsewhere');
   });
 });

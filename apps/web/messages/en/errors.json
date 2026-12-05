@@ -187,7 +187,8 @@
     "bulk_values_unanswered": "{count} values still need an answer before the upload can be sent.",
     "bulk_mapping_not_found": "Saved choice not found",
     "bulk_mapping_target_invalid": "This saved choice cannot take that answer.",
-    "access_restore_incomplete": "This removal does not record everything a restore needs. Choose the missing role, kind or categories, then restore."
+    "access_restore_incomplete": "This removal does not record everything a restore needs. Choose the missing role, kind or categories, then restore.",
+    "bulk_upload_not_eligible": "There are no rows in this file you can enter yet. Answer the remaining values, or ask your masterkey for access."
   },
   "variants": {
     "variance_reason_required": {

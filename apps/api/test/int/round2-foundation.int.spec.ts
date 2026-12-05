@@ -6,7 +6,7 @@
  *    organisation's role; none of A's authority reaches B, through the API or
  *    PostgREST's policies (tasks 2.1–2.4);
  *  - withdrawn access is kept apart from the effective grants (2.5);
- *  - invitation generations follow the legacy row atomically (2.6);
+ *  - invitation generations are written by the API alone (2.6; PR2 retired the bridge from the legacy row);
  *  - one receipt per person, kind and notice version (2.7);
  *  - each submission attempt stores its queue in its own transaction (3.1, 3.2);
  *  - the current boundary declaration follows its year's highest version (4.1);
@@ -22,14 +22,17 @@ import { AccessAdminService } from '../../src/auth/access-admin.service';
 import type { RequestUser } from '../../src/auth/auth.types';
 import { errorCodeOf } from '../../src/common/api-error';
 import { InventoryBoundariesService } from '../../src/inventory-boundary/inventory-boundaries.service';
+import { MailService, type MailConfig, type MailTransport } from '../../src/mail/mail.service';
 import { OnboardingOperator } from '../../src/onboarding/onboarding-operator';
 import type { PrismaService } from '../../src/prisma/prisma.service';
-import { addMember, attachEvidence, connect, connectOwner, createBoundary, createRecord, createTenant, withRollback, type Tenant } from './db';
+import { addMember, attachEvidence, connect, connectOwner, createBoundary, createRecord, createTenant, deferred, withRollback, type Tenant } from './db';
 import { formedBatchRecord } from './fuel-batch-fixture';
 import { startHttpApp, type HttpApp } from './http-app';
 import { failingAuditClient, lifecycleServices } from './services';
 import { loadTrReleases } from './tr-releases';
 import { currentReader } from '../../src/bulk-uploads/current-reader';
+import { InvitationAcceptanceService } from '../../src/users/invitation-acceptance.service';
+import { InvitationDeliveryService } from '../../src/users/invitation-delivery.service';
 import { backfillStatements } from '../../../../packages/db/scripts/round2-upgrade.checks.mjs';
 import { checkTenantInvariants } from '../../../../packages/db/scripts/runtime-role.mjs';
 
@@ -61,9 +64,9 @@ afterEach(async () => {
   await Promise.all([A?.cleanup(), B?.cleanup()]);
 });
 
-/** `user` joins `tenant`'s organisation (no public flow yet: PR2), with company rows there. */
+/** `user` joins `tenant`'s organisation, accepted (PR2: as a seeded membership is), with company rows there. */
 async function join(user: RequestUser, tenant: Tenant, role: UserRole, companies: Array<{ subsidiaryId: string; role: UserRole; categories?: string[] }> = []) {
-  await owner.organisationMembership.create({ data: { profileId: user.id, organisationId: tenant.organisationId, role } });
+  await owner.organisationMembership.create({ data: { profileId: user.id, organisationId: tenant.organisationId, role, acceptedAt: new Date(), acceptance: 'direct' } });
   if (companies.length) {
     await owner.userSubsidiaryAccess.createMany({
       data: companies.map((c) => ({ userId: user.id, subsidiaryId: c.subsidiaryId, organisationId: tenant.organisationId, role: c.role, categories: c.categories ?? [] })),
@@ -96,10 +99,11 @@ describe('memberships: the bridge and the back-fill invariant (task 2.1)', () =>
       const m = await owner.organisationMembership.findUniqueOrThrow({ where: { profileId_organisationId: { profileId: user.id, organisationId: A.organisationId } } });
       expect(m).toMatchObject({ role: user.role, removedAt: null });
     }
-    await owner.profile.update({ where: { id: A.users.auditor.id }, data: { role: UserRole.masterkey } });
-    expect((await owner.organisationMembership.findUniqueOrThrow({
-      where: { profileId_organisationId: { profileId: A.users.auditor.id, organisationId: A.organisationId } },
-    })).role).toBe(UserRole.masterkey);
+    // PR2: the membership owns the role; the home membership's is mirrored onto the profile.
+    await owner.organisationMembership.update({
+      where: { profileId_organisationId: { profileId: A.users.auditor.id, organisationId: A.organisationId } }, data: { role: UserRole.masterkey },
+    });
+    expect((await owner.profile.findUniqueOrThrow({ where: { id: A.users.auditor.id } })).role).toBe(UserRole.masterkey);
   });
 
   it("a profile's home organisation is fixed: a move is refused, and never hands the target membership the home role", async () => {
@@ -410,91 +414,165 @@ describe('withdrawn access is kept apart from the effective grants (task 2.5)', 
   });
 });
 
-describe('invitation issuances follow the legacy row (task 2.6)', () => {
-  async function invited() {
-    const user = await addMember(owner, A, UserRole.standard_user, { grants: [A.subsidiaryId] });
-    await owner.invitation.create({ data: { profileId: user.id, language: 'en', invitedBy: A.users.masterkey.id } });
-    return user;
+describe('invitation generations are written by the API alone (task 2.6; PR2 retired the bridge)', () => {
+  const MAIL: MailConfig = { host: '127.0.0.1', port: 2525, secure: false, from: 'TonyAI <int@tonyai.test>', appUrl: 'http://localhost:3000' };
+  const access = () => new AccessAdminService(runtime, new AuditService(runtime));
+  const acceptance = () => new InvitationAcceptanceService(runtime, {} as never, new AuditService(runtime));
+  /** A delivery with no Auth step (an existing identity's generation) through `transport`. */
+  const delivery = (transport: MailTransport) => new InvitationDeliveryService({} as never, new MailService(transport, MAIL), {} as never);
+  const generations = (profileId: string, organisationId = A.organisationId) =>
+    owner.invitationIssuance.findMany({ where: { profileId, organisationId }, orderBy: [{ issuedAt: 'asc' }, { createdAt: 'asc' }] });
+
+  /** B's standard user invited into A: an existing identity, so no Auth step and no new profile. */
+  async function invitedFromB(): Promise<{ person: RequestUser; generationId: string }> {
+    const person = B.users.standardUser;
+    const outcome = await access().inviteMember(A.users.masterkey, {
+      email: person.email, fullName: 'X', role: UserRole.standard_user, language: 'en', access: [{ subsidiaryId: A.subsidiaryId, categories: ['Electricity'] as never }],
+    });
+    if (outcome.kind !== 'invited') throw new Error(outcome.kind);
+    return { person, generationId: outcome.generationId };
   }
-  const generations = (profileId: string) =>
-    owner.invitationIssuance.findMany({ where: { profileId }, orderBy: { createdAt: 'asc' }, select: { id: true, origin: true, openKey: true, usedAt: true, cancelledAt: true, supersededAt: true, supersedesId: true, expiryBasis: true, expiresAt: true, issuedBy: true } });
 
-  it('an invitation opens one generation; a resend supersedes it with the next; a retry while pending adds none', async () => {
-    const user = await invited();
-    const [first] = await generations(user.id);
-    expect(first).toMatchObject({ origin: 'invitation', openKey: `${user.id}:${A.organisationId}`, expiryBasis: 'auth_link', expiresAt: null, issuedBy: A.users.masterkey.id });
-    await owner.invitation.update({ where: { profileId: user.id }, data: { status: 'sent', sentAt: new Date() } });
-    await owner.invitation.update({ where: { profileId: user.id }, data: { status: 'pending' } }); // a resend
-    await owner.invitation.update({ where: { profileId: user.id }, data: { attempts: { increment: 1 } } }); // a retry
-    const after = await generations(user.id);
-    expect(after).toHaveLength(2);
-    expect(after[0]).toMatchObject({ openKey: null, supersededAt: expect.any(Date) });
-    expect(after[1]).toMatchObject({ origin: 'resend', supersedesId: first.id, openKey: `${user.id}:${A.organisationId}` });
+  it('an invitation opens one generation; a resend supersedes it with the next; a cancel closes it; a resend after it opens one on its own', async () => {
+    const { person, generationId } = await invitedFromB();
+    const [first] = await generations(person.id);
+    expect(first).toMatchObject({
+      id: generationId, origin: 'invitation', audience: 'existing_identity', openKey: `${person.id}:${A.organisationId}`,
+      expiryBasis: 'issuance', issuedBy: A.users.masterkey.id, attempts: 0, verifierDigest: null,
+    });
+    expect(first.expiresAt!.getTime() - first.issuedAt.getTime()).toBe(7 * 86_400_000);
+    const second = await access().resendInvitation(A.users.masterkey, person.id);
+    await access().cancelInvitation(A.users.masterkey, person.id);
+    const third = await access().resendInvitation(A.users.masterkey, person.id);
+    expect((await generations(person.id)).map((g) => [g.id, g.origin, g.supersedesId, g.openKey !== null, g.supersededAt !== null, g.cancelledAt !== null, g.audience])).toEqual([
+      [generationId, 'invitation', null, false, true, false, 'existing_identity'],
+      [second, 'resend', generationId, false, false, true, 'existing_identity'],
+      [third, 'resend', null, true, false, false, 'existing_identity'],
+    ]);
+    const rows = await owner.auditLog.findMany({ where: { organisationId: A.organisationId, entity: 'invitation', entityId: person.id }, orderBy: { createdAt: 'asc' } });
+    expect(rows.map((r) => r.action).sort()).toEqual(['cancel', 'invite', 'invite', 'invite']);
   });
 
-  it("a delivery that succeeds later dates its generation from the link it sent, not from the first attempt", async () => {
-    const user = await invited();
-    const [before] = await owner.invitationIssuance.findMany({ where: { profileId: user.id } });
-    // Three hours later the attempt that delivers is stamped, makes its link, and the provider answers a minute after.
-    const attemptAt = new Date(before.issuedAt.getTime() + 3 * 3_600_000);
-    await owner.invitation.update({ where: { profileId: user.id }, data: { attempts: 3, lastAttemptAt: attemptAt } });
-    await owner.invitation.update({ where: { profileId: user.id }, data: { status: 'sent', sentAt: new Date(attemptAt.getTime() + 60_000) } });
-    const [after] = await owner.invitationIssuance.findMany({ where: { profileId: user.id } });
-    expect(after.id).toBe(before.id);
-    // Dated from the delivering attempt, before its link: never later than the link itself.
-    expect(after.issuedAt.toISOString()).toBe(attemptAt.toISOString());
-  });
-
-  it('an acceptance after a revocation (a disable, then an enable) is recorded beside the cancelled generation, which stays cancelled', async () => {
-    const user = await invited();
-    await owner.invitation.update({ where: { profileId: user.id }, data: { status: 'sent', sentAt: new Date() } });
-    await owner.invitation.update({ where: { profileId: user.id }, data: { status: 'revoked', revokedAt: new Date() } });
-    // The accept path (`UserLifecycleService.accept`): any status but accepted, the revocation cleared.
-    await owner.invitation.update({ where: { profileId: user.id }, data: { status: 'accepted', acceptedAt: new Date(), revokedAt: null } });
-    const all = await generations(user.id);
-    expect(all).toHaveLength(2);
-    // The cancelled generation keeps its cancellation; the acceptance is a generation of its own, used.
-    expect(all[0]).toMatchObject({ openKey: null, cancelledAt: expect.any(Date), usedAt: null });
-    expect(all[1]).toMatchObject({ origin: 'acceptance', openKey: null, cancelledAt: null, usedAt: expect.any(Date) });
+  it("a delivery's last attempt is the delivering attempt's own time, never an overlapping later one's; the link's digest is kept only once sent", async () => {
+    const { person, generationId } = await invitedFromB();
+    const [issued] = await generations(person.id);
+    const reached = deferred();
+    const release = deferred();
+    const sent: string[] = [];
+    const slow: MailTransport = { sendMail: vi.fn(async (m: { text: string }) => { reached.resolve(); await release.promise; sent.push(m.text); return {} as never; }) as never };
+    const failing: MailTransport = { sendMail: vi.fn(async () => { throw Object.assign(new Error('boom'), { responseCode: 554 }); }) as never };
+    const delivering = delivery(slow).deliver(runtime, generationId);
+    await reached.promise;
+    const [during] = await generations(person.id);
+    // A second attempt overlaps it, later, and fails.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await delivery(failing).deliver(runtime, generationId)).toMatchObject({ delivered: false, step: 'email' });
+    const [afterFailure] = await generations(person.id);
+    expect(afterFailure.lastAttemptAt!.getTime()).toBeGreaterThan(during.lastAttemptAt!.getTime());
+    expect(afterFailure).toMatchObject({ verifierDigest: null, sentAt: null, lastErrorStep: 'email' });
+    release.resolve();
+    expect(await delivering).toEqual({ delivered: true });
+    const [delivered] = await generations(person.id);
+    expect(delivered).toMatchObject({ attempts: 2, lastErrorStep: null, lastErrorCode: null, verifierDigest: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(delivered.lastAttemptAt).toEqual(during.lastAttemptAt);
+    expect(delivered.sentAt!.getTime()).toBeGreaterThanOrEqual(delivered.lastAttemptAt!.getTime());
+    // Issued once, by the invitation, and dated by it.
+    expect(delivered.issuedAt).toEqual(issued.issuedAt);
+    expect(sent).toHaveLength(1);
   });
 
   it('two resends at once leave exactly one open generation', async () => {
-    const user = await invited();
-    await owner.invitation.update({ where: { profileId: user.id }, data: { status: 'sent', sentAt: new Date() } });
-    const resend = () => runtime.invitation.updateMany({ where: { profileId: user.id, status: 'sent' }, data: { status: 'pending' } });
-    await Promise.all([resend(), resend()]);
-    const open = (await generations(user.id)).filter((g) => g.openKey !== null);
-    expect(open).toHaveLength(1);
+    const { person } = await invitedFromB();
+    const results = await Promise.allSettled([
+      access().resendInvitation(A.users.masterkey, person.id),
+      access().resendInvitation(A.users.masterkey, person.id),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+    const all = await generations(person.id);
+    expect(all).toHaveLength(3);
+    expect(all.filter((g) => g.openKey !== null)).toHaveLength(1);
   });
 
-  it('acceptance uses it and revocation cancels it; either is terminal', async () => {
-    const accepted = await invited();
-    await owner.invitation.update({ where: { profileId: accepted.id }, data: { status: 'accepted', acceptedAt: new Date() } });
-    expect((await generations(accepted.id))[0]).toMatchObject({ openKey: null, usedAt: expect.any(Date) });
-    const revoked = await invited();
-    await owner.invitation.update({ where: { profileId: revoked.id }, data: { status: 'revoked', revokedAt: new Date() } });
-    expect((await generations(revoked.id))[0]).toMatchObject({ openKey: null, cancelledAt: expect.any(Date) });
+  it('acceptance uses it and cancellation cancels it; either is terminal', async () => {
+    const { person, generationId } = await invitedFromB();
+    // Accepted through its delivered link: used, the membership accepted.
+    const links: string[] = [];
+    const inbox: MailTransport = { sendMail: vi.fn(async (m: { text: string }) => { links.push(m.text); return {} as never; }) as never };
+    expect(await delivery(inbox).deliver(runtime, generationId)).toEqual({ delivered: true });
+    const secret = /\/invitation#token=([A-Za-z0-9_-]{43})/.exec(links[0]!)![1]!;
+    expect(await acceptance().accept(person, secret)).toEqual({ organisationId: A.organisationId });
+    expect((await generations(person.id))[0]).toMatchObject({ openKey: null, usedAt: expect.any(Date), cancelledAt: null });
+    await expect(access().resendInvitation(A.users.masterkey, person.id)).rejects.toMatchObject({ response: { code: 'invitation_closed' } });
+    await expect(access().cancelInvitation(A.users.masterkey, person.id)).rejects.toMatchObject({ response: { code: 'invitation_closed' } });
+    // A used generation never becomes another state (CHECK).
+    await expect(owner.invitationIssuance.update({ where: { id: generationId }, data: { cancelledAt: new Date() } })).rejects.toThrow(/terminal_check/);
+
+    const other = await invitedFromC();
+    await access().cancelInvitation(A.users.masterkey, other.person.id);
+    expect((await generations(other.person.id))[0]).toMatchObject({ openKey: null, cancelledAt: expect.any(Date), usedAt: null });
+    await expect(access().cancelInvitation(A.users.masterkey, other.person.id)).rejects.toMatchObject({ response: { code: 'invitation_closed' } });
+    await expect(owner.invitationIssuance.update({ where: { id: other.generationId }, data: { usedAt: new Date() } })).rejects.toThrow(/terminal_check/);
   });
 
-  it("a resend in the home organisation supersedes that organisation's generation only", async () => {
-    const person = await addMember(owner, A, UserRole.standard_user, { grants: [A.subsidiaryId] });
-    await owner.invitation.create({ data: { profileId: person.id, language: 'en', invitedBy: A.users.masterkey.id } });
-    await join(person, B, UserRole.standard_user);
-    const inB = await owner.invitationIssuance.create({ data: {
-      profileId: person.id, organisationId: B.organisationId, recipientEmail: person.email, issuedAt: new Date(), expiryBasis: 'issuance',
-      expiresAt: new Date(Date.now() + 7 * 86_400_000), origin: 'invitation', openKey: `${person.id}:${B.organisationId}`,
+  /** A second existing identity (B's auditor), invited into A as a standard user. */
+  async function invitedFromC(): Promise<{ person: RequestUser; generationId: string }> {
+    const person = B.users.auditor;
+    const outcome = await access().inviteMember(A.users.masterkey, {
+      email: person.email, fullName: 'X', role: UserRole.standard_user, language: 'en', access: [{ subsidiaryId: A.subsidiaryId, categories: ['Electricity'] as never }],
+    });
+    if (outcome.kind !== 'invited') throw new Error(outcome.kind);
+    return { person, generationId: outcome.generationId };
+  }
+
+  it("a resend in one organisation supersedes that organisation's generation only", async () => {
+    const { person } = await invitedFromB();
+    // The same identity invited into a third organisation too.
+    const C = await createTenant();
+    try {
+      const inC = await new AccessAdminService(runtime, new AuditService(runtime)).inviteMember(C.users.masterkey, {
+        email: person.email, fullName: 'X', role: UserRole.auditor, language: 'en', access: [],
+      });
+      if (inC.kind !== 'invited') throw new Error(inC.kind);
+      await access().resendInvitation(A.users.masterkey, person.id);
+      expect(await owner.invitationIssuance.findUniqueOrThrow({ where: { id: inC.generationId } })).toMatchObject({ openKey: `${person.id}:${C.organisationId}`, supersededAt: null });
+      expect(await owner.invitationIssuance.count({ where: { profileId: person.id, organisationId: A.organisationId, openKey: { not: null } } })).toBe(1);
+      expect(await owner.invitationIssuance.count({ where: { profileId: person.id, organisationId: A.organisationId } })).toBe(2);
+    } finally {
+      await owner.auditLog.deleteMany({ where: { organisationId: C.organisationId } });
+      await C.cleanup();
+    }
+  });
+
+  it('a legacy invitation cancelled and then accepted on the legacy path is recorded beside the cancelled generation, which stays cancelled', async () => {
+    // A legacy (pre-PR2) pending membership: an Auth-link generation, cancelled by a disable.
+    const id = randomUUID();
+    await owner.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('tonyai.membership_pending', 'on', true)`;
+      await tx.profile.create({ data: { id, email: `int-legacy-${id.slice(0, 8)}@tonyai.test`, fullName: 'Legacy', role: UserRole.auditor, organisationId: A.organisationId } });
+    });
+    A.profileIds.push(id);
+    await owner.invitationIssuance.create({ data: {
+      profileId: id, organisationId: A.organisationId, recipientEmail: `int-legacy-${id.slice(0, 8)}@tonyai.test`, issuedBy: A.users.masterkey.id,
+      issuedAt: new Date(), expiryBasis: 'auth_link', origin: 'migration', audience: 'new_account', cancelledAt: new Date(),
     } });
-    await owner.invitation.update({ where: { profileId: person.id }, data: { status: 'sent', sentAt: new Date() } });
-    await owner.invitation.update({ where: { profileId: person.id }, data: { status: 'pending' } });
-    expect(await owner.invitationIssuance.findUniqueOrThrow({ where: { id: inB.id } })).toMatchObject({ openKey: `${person.id}:${B.organisationId}`, supersededAt: null });
-    expect(await owner.invitationIssuance.count({ where: { profileId: person.id, organisationId: A.organisationId, openKey: { not: null } } })).toBe(1);
+    const user: RequestUser = { id, email: `int-legacy-${id.slice(0, 8)}@tonyai.test`, fullName: 'Legacy', role: UserRole.auditor, organisationId: A.organisationId, accessibleSubsidiaryIds: [] };
+    expect(await acceptance().accept(user, undefined)).toEqual({ organisationId: A.organisationId });
+    const all = await generations(id);
+    expect(all).toHaveLength(2);
+    expect(all[0]).toMatchObject({ openKey: null, cancelledAt: expect.any(Date), usedAt: null });
+    expect(all[1]).toMatchObject({ origin: 'acceptance', expiryBasis: 'auth_link', expiresAt: null, openKey: null, cancelledAt: null, usedAt: expect.any(Date) });
+    expect(await owner.organisationMembership.findUniqueOrThrow({ where: { profileId_organisationId: { profileId: id, organisationId: A.organisationId } } }))
+      .toMatchObject({ acceptedAt: expect.any(Date), acceptance: 'invitation' });
+    // A retry accepts nothing more.
+    expect(await acceptance().accept(user, undefined)).toEqual({ organisationId: null });
+    expect(await generations(id)).toHaveLength(2);
   });
 
   it('one identity holds an open generation in each organisation, never two in one', async () => {
     const person = A.users.standardUser;
     await join(person, B, UserRole.standard_user);
     const open = (organisationId: string) => owner.invitationIssuance.create({ data: {
-      profileId: person.id, organisationId, recipientEmail: person.email, issuedAt: new Date(), expiryBasis: 'issuance',
+      profileId: person.id, organisationId, recipientEmail: person.email, issuedAt: new Date(), expiryBasis: 'issuance', audience: 'existing_identity',
       expiresAt: new Date(Date.now() + 7 * 86_400_000), origin: 'invitation', openKey: `${person.id}:${organisationId}`,
     } });
     await open(A.organisationId);
@@ -516,6 +594,9 @@ describe('the legacy invitation back-fill (task 2.6)', () => {
         VALUES (${person.id}::uuid, 'en', 'sent', 2, ${created}, ${new Date('2026-12-01T09:31:00.000Z')},
                 ${new Date('2026-12-01T09:30:00.000Z')}, ${new Date('2026-12-01T09:31:00.000Z')})`;
       await tx.$executeRawUnsafe('SET LOCAL session_replication_role = origin');
+      // PR1's statement predates PR2's `audience`, which its migration added
+      // with this default for every row PR1 had written (rolled back below).
+      await tx.$executeRawUnsafe(`ALTER TABLE invitation_issuances ALTER COLUMN audience SET DEFAULT 'new_account'`);
       await tx.$executeRawUnsafe(backfillStatements()[2]);
       return tx.invitationIssuance.findMany({ where: { profileId: person.id }, select: { issuedAt: true, openKey: true, origin: true } });
     });

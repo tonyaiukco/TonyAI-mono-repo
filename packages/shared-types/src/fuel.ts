@@ -10,6 +10,7 @@
  */
 import type { ActivityRecordStatus, Category, RecordApprover } from './index';
 import type { FuelPackageDTO } from './bulk-upload';
+import type { PendingRouting } from './review-assignment';
 import { RECORD_INVOICE_NO_MAX_LENGTH } from './record-references';
 
 // ── Sources ─────────────────────────────────────────────────────────────────
@@ -358,6 +359,8 @@ export interface FuelBatchDTO {
   reportingSubsidiaryName: string | null;
   /** Who decides it (D10); null unless submitted or under review. */
   approver: RecordApprover | null;
+  /** PR2 (item 27): a pending package's routing (its current attempt's stored queue, or `unassigned`). */
+  routing?: PendingRouting;
   submittedAt: string | null;
   submissionCount: number;
   reviewedBy: string | null;

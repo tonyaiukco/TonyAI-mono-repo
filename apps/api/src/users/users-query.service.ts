@@ -68,6 +68,7 @@ const SUMMARY_SELECT = {
           supersededAt: true,
           id: true,
           issuedBy: true,
+          audience: true,
         },
       },
     },
@@ -88,6 +89,20 @@ function summarySelect(organisationId: string) {
     subsidiaryAccess: { ...SUMMARY_SELECT.subsidiaryAccess, where: { organisationId } },
     organisationMemberships: { ...SUMMARY_SELECT.organisationMemberships, where: { organisationId } },
   };
+}
+
+/**
+ * PR2 (account-access): until an identity invited from another organisation
+ * accepts, this organisation sees only what its inviter gave — the address
+ * and the email's language — never the name or language another tenant set.
+ */
+function shownIdentity(row: SummaryRow): { fullName: string; language: string } {
+  const membership = row.organisationMemberships[0];
+  const g = membership?.invitationIssuances[0] as { audience?: string; language?: string | null } | undefined;
+  if (membership && membership.acceptedAt === null && g?.audience === 'existing_identity') {
+    return { fullName: row.email, language: g.language ?? row.language };
+  }
+  return { fullName: row.fullName, language: row.language };
 }
 
 /** The membership's role (PR2), else — a hand-built row — the profile's. */
@@ -178,12 +193,13 @@ export function toUserSummary(row: SummaryRow, scope: SummaryScope | ReadonlySet
   // Pending until this organisation's membership is accepted (PR2); a
   // hand-built row without one reads as before.
   const invited = membership ? membership.acceptedAt === null : invitation !== null && invitation.status !== 'accepted';
+  const shown = shownIdentity(row);
   return {
     id: row.id,
     email: row.email,
-    fullName: row.fullName,
+    fullName: shown.fullName,
     role: summaryRole(row, visible, view),
-    language: isLocale(row.language) ? row.language : DEFAULT_LOCALE,
+    language: isLocale(shown.language) ? shown.language : DEFAULT_LOCALE,
     status: row.disabledAt ? 'disabled' : invited ? 'invited' : 'active',
     access: visible
       .map((g) => ({
@@ -265,7 +281,7 @@ export function membershipRows(
     removed: false,
     membershipRemoved: false,
   }) ?? 'active';
-  const base = { profileId: row.id, fullName: row.fullName, email: row.email };
+  const base = { profileId: row.id, fullName: shownIdentity(row).fullName, email: row.email };
   const out: MembershipRowDTO[] = [];
   if (can(role, 'scope.organisation')) {
     if (view.scope === null) out.push({ ...base, subsidiaryId: null, role, kind: null, state: stateNow, invitation: shown, removal: null });

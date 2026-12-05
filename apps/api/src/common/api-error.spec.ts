@@ -299,6 +299,7 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   bulk_sheet_not_found: () => sheetPositionMissing(2),
   bulk_category_closed: () => bulkErrors.categoryClosed('Electricity'),
   bulk_file_uploaded_before: () => bulkErrors.uploadedBefore(),
+  bulk_upload_not_eligible: () => bulkErrors.notEligible(),
   bulk_upload_not_found: () => new BulkUploadNotFoundError(),
   bulk_upload_not_draft: () => bulkErrors.notDraft(),
   bulk_preview_required: () => bulkErrors.previewRequired(),
