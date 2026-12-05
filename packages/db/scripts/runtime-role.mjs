@@ -1219,6 +1219,9 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
   { table: 'user_subsidiary_access', trigger: 'user_subsidiary_access_removed', fn: 'user_subsidiary_access_removed', type: ROW | ON.delete, definer: true },
   // Every invitation state change is carried to its generations.
   { table: 'invitations', trigger: 'invitations_issuance_bridge', fn: 'invitations_issuance_bridge', type: ROW | ON.insert | ON.update, columns: ['status'], definer: true },
+  // A company's closure excludes that company only; a closure's scope is fixed.
+  { table: 'reporting_year_closure_exclusions', trigger: 'reporting_year_closure_exclusions_in_scope', fn: 'reporting_year_closure_exclusions_in_scope', type: ROW | BEFORE | ON.insert | ON.update, definer: true },
+  { table: 'reporting_year_closures', trigger: 'reporting_year_closures_scope_fixed', fn: 'reporting_year_closures_scope_fixed', type: ROW | BEFORE | ON.update },
   // The current declaration follows every statement on a version's tables.
   ...['inventory_boundaries', 'inventory_boundary_subsidiaries', 'inventory_boundary_sites', 'inventory_attribution_policies',
     'inventory_applicability_cells', 'inventory_sources'].flatMap((table) => {
@@ -1264,6 +1267,12 @@ export const INTEGRITY_CHECKS = Object.freeze([
   ['invitations', 'invitations_language_supported', 'cad0ea57e601bd22bed0d4192c91b579'],
   ['invitations', 'invitations_revoked_has_time', '94233cc78b714ae551246c7fd7d9769a'],
   ['invitations', 'invitations_sent_has_time', '71a84936dd990602604e315e3a741b07'],
+  // phase3-round2-foundation: a closure's scope, its one open key, its reopening; an exclusion's category and reason.
+  ['reporting_year_closure_exclusions', 'reporting_year_closure_exclusions_category_check', '2ad4b48a45ee3fb2bbe8c2167ffc30e0'],
+  ['reporting_year_closure_exclusions', 'reporting_year_closure_exclusions_reason_check', '6c7d7c64100a9f2d316b71bf6d1b5639'],
+  ['reporting_year_closures', 'reporting_year_closures_open_check', 'f3d04a907f930a576075a05ee760b783'],
+  ['reporting_year_closures', 'reporting_year_closures_reopen_check', '067e5c586cce16138289d57fb1bec3e6'],
+  ['reporting_year_closures', 'reporting_year_closures_scope_check', '2c97cb4a3ac43d0b68f545fe9a7a2086'],
   ['activity_records', 'activity_records_activity_type_check', '209bc4e708c65029678d21cb1c434ea6'],
   // inc28-fuel-bulk (D2, D6): a batch's record is typed, of a fuel category,
   // so the widened slot key holds one untyped record per slot as before.
@@ -1604,6 +1613,8 @@ const GUARDED_TABLES = Object.freeze([
   // role after TA030 compared it. (`invitations` carries a registered trigger,
   // the issuance bridge, and is not watched for others, as `profiles`.)
   'organisation_memberships',
+  // A stray trigger could let a company's closure exclude another company.
+  'reporting_year_closures', 'reporting_year_closure_exclusions',
 ]);
 
 /** Every integrity trigger, CHECK and record key, present, in force and unaltered. */

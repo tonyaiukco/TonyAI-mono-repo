@@ -110,6 +110,8 @@ export interface MembershipRowDTO {
  */
 export interface RestoreAccessRequest {
   removalId: string;
+  /** Required when the plan misses it: the administrator's explicit choice. */
+  kind?: 'assigned' | 'central_reporter';
   role?: CompanyRole;
   categories?: Category[];
 }
@@ -155,9 +157,10 @@ export type AccessRestorePlan =
 
 /**
  * The restore preconditions: a removal already restored offers nothing; a
- * known kind and role restore as they were; a standard user's or a grant's
- * unknown categories are asked for again (never guessed); a super_admin's
- * company row needs none.
+ * known kind, role and category list restore exactly as they were — a
+ * recorded empty list included (a standard user with no category ticked);
+ * what the legacy row did not record (`null`) is asked for again, never
+ * guessed; a super_admin's company row needs no categories.
  */
 export function accessRestorePlan(removal: Pick<AccessRemovalDTO, 'subsidiaryId' | 'kind' | 'role' | 'categories' | 'restoredAt'>): AccessRestorePlan | null {
   if (removal.restoredAt) return null;
@@ -165,7 +168,7 @@ export function accessRestorePlan(removal: Pick<AccessRemovalDTO, 'subsidiaryId'
   if (removal.kind === null) missing.push('kind');
   if (removal.role === null) missing.push('role');
   const needsCategories = !(removal.kind === 'assigned' && removal.role === 'super_admin');
-  if (needsCategories && (removal.categories === null || removal.categories.length === 0)) missing.push('categories');
+  if (needsCategories && removal.categories === null) missing.push('categories');
   if (missing.length || removal.kind === null || removal.role === null) return { ready: false, missing };
   return { ready: true, grant: { subsidiaryId: removal.subsidiaryId, kind: removal.kind, role: removal.role, categories: removal.categories ?? [] } };
 }

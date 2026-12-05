@@ -374,6 +374,28 @@ describe('invitation issuances follow the legacy row (task 2.6)', () => {
     expect(after[1]).toMatchObject({ origin: 'resend', supersedesId: first.id, openKey: `${user.id}:${A.organisationId}` });
   });
 
+  it("a delivery that succeeds later dates its generation from the link it sent, not from the first attempt", async () => {
+    const user = await invited();
+    const [before] = await owner.invitationIssuance.findMany({ where: { profileId: user.id } });
+    const sentAt = new Date(before.issuedAt.getTime() + 3 * 3_600_000); // delivered three hours later, after failed attempts
+    await owner.invitation.update({ where: { profileId: user.id }, data: { attempts: 3 } });
+    await owner.invitation.update({ where: { profileId: user.id }, data: { status: 'sent', sentAt } });
+    const [after] = await owner.invitationIssuance.findMany({ where: { profileId: user.id } });
+    expect(after.id).toBe(before.id);
+    expect(after.issuedAt.toISOString()).toBe(sentAt.toISOString());
+  });
+
+  it('an acceptance after a revocation (a disable, then an enable) is the used generation, as the legacy row says', async () => {
+    const user = await invited();
+    await owner.invitation.update({ where: { profileId: user.id }, data: { status: 'sent', sentAt: new Date() } });
+    await owner.invitation.update({ where: { profileId: user.id }, data: { status: 'revoked', revokedAt: new Date() } });
+    // The accept path (`UserLifecycleService.accept`): any status but accepted, the revocation cleared.
+    await owner.invitation.update({ where: { profileId: user.id }, data: { status: 'accepted', acceptedAt: new Date(), revokedAt: null } });
+    const all = await generations(user.id);
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ openKey: null, cancelledAt: null, usedAt: expect.any(Date) });
+  });
+
   it('two resends at once leave exactly one open generation', async () => {
     const user = await invited();
     await owner.invitation.update({ where: { profileId: user.id }, data: { status: 'sent', sentAt: new Date() } });
@@ -631,6 +653,21 @@ describe('closure and retirement storage (tasks 4.3, 4.4)', () => {
       .rejects.toThrow(/reporting_year_closures_reopen_check/);
     await owner.reportingYearClosure.update({ where: { id: closure.id }, data: { reopenedAt: new Date(), reopenedBy: A.users.masterkey.id, reopenReason: 'A late invoice', openKey: null } });
     await owner.reportingYearClosure.create({ data: { organisationId: A.organisationId, reportingYear: 2025, scope: 'organisation', closedBy: A.users.masterkey.id, openKey: orgKey } });
+  });
+
+  it("a company's closure excludes that company only, and a closure's scope never changes", async () => {
+    const closure = await owner.reportingYearClosure.create({ data: {
+      organisationId: A.organisationId, reportingYear: 2024, scope: 'company', subsidiaryId: A.subsidiaryId, closedBy: A.users.masterkey.id,
+      openKey: `${A.organisationId}:2024:${A.subsidiaryId}`,
+    } });
+    const exclusion = (subsidiaryId: string) => owner.reportingYearClosureExclusion.create({ data: {
+      closureId: closure.id, organisationId: A.organisationId, subsidiaryId, category: 'Refrigerants', reason: 'No cooling equipment',
+    } });
+    await exclusion(A.subsidiaryId);
+    // Another company of the same organisation: the keys allow it, the scope does not.
+    await expect(exclusion(A.otherSubsidiaryId)).rejects.toThrow(/closure_exclusion_outside_scope/);
+    await expect(owner.reportingYearClosure.update({ where: { id: closure.id }, data: { subsidiaryId: A.otherSubsidiaryId, openKey: `${A.organisationId}:2024:${A.otherSubsidiaryId}` } }))
+      .rejects.toThrow(/closure_scope_fixed/);
   });
 
   it('an exact annual lock is not a closure of its year', async () => {

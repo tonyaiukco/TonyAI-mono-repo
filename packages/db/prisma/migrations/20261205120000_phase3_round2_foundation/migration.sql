@@ -730,12 +730,28 @@ BEGIN
     RETURN NULL;
   END IF;
   IF NEW."status" = 'accepted' THEN
-    UPDATE "public"."invitation_issuances"
-       SET "used_at" = COALESCE(NEW."accepted_at", pg_catalog.transaction_timestamp()), "open_key" = NULL
-     WHERE "id" = open_id;
+    IF open_id IS NOT NULL THEN
+      UPDATE "public"."invitation_issuances"
+         SET "used_at" = COALESCE(NEW."accepted_at", pg_catalog.transaction_timestamp()), "open_key" = NULL
+       WHERE "id" = open_id;
+    ELSE
+      -- Accepted after a revocation (a disable, then an enable): the legacy row
+      -- clears its revocation, and so does the last generation, now used.
+      UPDATE "public"."invitation_issuances"
+         SET "cancelled_at" = NULL, "used_at" = COALESCE(NEW."accepted_at", pg_catalog.transaction_timestamp())
+       WHERE "id" = (SELECT x."id" FROM "public"."invitation_issuances" x
+                      WHERE x."profile_id" = NEW."profile_id" AND x."organisation_id" = org AND x."cancelled_at" IS NOT NULL
+                      ORDER BY x."issued_at" DESC, x."created_at" DESC LIMIT 1);
+    END IF;
   ELSIF NEW."status" = 'revoked' THEN
     UPDATE "public"."invitation_issuances"
        SET "cancelled_at" = COALESCE(NEW."revoked_at", pg_catalog.transaction_timestamp()), "open_key" = NULL
+     WHERE "id" = open_id;
+  ELSIF NEW."status" = 'sent' AND OLD."status" = 'pending' THEN
+    -- Delivered: the link this generation's lifetime runs from was made now
+    -- (a delivery retried later makes a fresh one), not at its first attempt.
+    UPDATE "public"."invitation_issuances"
+       SET "issued_at" = COALESCE(NEW."sent_at", pg_catalog.transaction_timestamp())
      WHERE "id" = open_id;
   ELSIF NEW."status" = 'pending' THEN
     UPDATE "public"."invitation_issuances"
@@ -1153,6 +1169,61 @@ ALTER TABLE "reporting_year_closure_exclusions"
   ADD CONSTRAINT "reporting_year_closure_exclusions_category_check" CHECK ("category" IN ('Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas')),
   ADD CONSTRAINT "reporting_year_closure_exclusions_reason_check" CHECK (btrim("reason") <> '' AND char_length("reason") <= 500);
 
+-- A company's closure excludes that company's categories only (the keys hold
+-- the organisation; this holds the company), and a closure's year and scope
+-- never change once written.
+CREATE FUNCTION "public"."reporting_year_closure_exclusions_in_scope"() RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $fn$
+DECLARE
+  closure record;
+BEGIN
+  IF pg_catalog.current_setting('session_replication_role') = 'replica' THEN
+    RETURN NEW;
+  END IF;
+  SELECT c."scope", c."subsidiary_id" INTO closure
+    FROM "public"."reporting_year_closures" c WHERE c."id" = NEW."closure_id" FOR SHARE;
+  IF closure."scope" = 'company' AND NEW."subsidiary_id" IS DISTINCT FROM closure."subsidiary_id" THEN
+    RAISE EXCEPTION USING
+      ERRCODE = '23514',
+      MESSAGE = format('closure_exclusion_outside_scope: closure %s closes company %s, not %s', NEW."closure_id", closure."subsidiary_id", NEW."subsidiary_id");
+  END IF;
+  RETURN NEW;
+END
+$fn$;
+REVOKE ALL ON FUNCTION "public"."reporting_year_closure_exclusions_in_scope"() FROM PUBLIC;
+
+CREATE TRIGGER "reporting_year_closure_exclusions_in_scope"
+  BEFORE INSERT OR UPDATE ON "reporting_year_closure_exclusions"
+  FOR EACH ROW EXECUTE FUNCTION "public"."reporting_year_closure_exclusions_in_scope"();
+ALTER TABLE "reporting_year_closure_exclusions" ENABLE ALWAYS TRIGGER "reporting_year_closure_exclusions_in_scope";
+
+CREATE FUNCTION "public"."reporting_year_closures_scope_fixed"() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $fn$
+BEGIN
+  IF pg_catalog.current_setting('session_replication_role') = 'replica' THEN
+    RETURN NEW;
+  END IF;
+  IF NEW."organisation_id" IS DISTINCT FROM OLD."organisation_id" OR NEW."reporting_year" IS DISTINCT FROM OLD."reporting_year"
+     OR NEW."scope" IS DISTINCT FROM OLD."scope" OR NEW."subsidiary_id" IS DISTINCT FROM OLD."subsidiary_id" THEN
+    RAISE EXCEPTION USING
+      ERRCODE = '23514',
+      MESSAGE = format('closure_scope_fixed: closure %s keeps its organisation, year and scope', OLD."id");
+  END IF;
+  RETURN NEW;
+END
+$fn$;
+REVOKE ALL ON FUNCTION "public"."reporting_year_closures_scope_fixed"() FROM PUBLIC;
+
+CREATE TRIGGER "reporting_year_closures_scope_fixed"
+  BEFORE UPDATE ON "reporting_year_closures"
+  FOR EACH ROW EXECUTE FUNCTION "public"."reporting_year_closures_scope_fixed"();
+ALTER TABLE "reporting_year_closures" ENABLE ALWAYS TRIGGER "reporting_year_closures_scope_fixed";
+
 -- ---------------------------------------------------------------------------
 -- 11. Retired locations
 -- ---------------------------------------------------------------------------
@@ -1202,6 +1273,8 @@ BEGIN
   REVOKE ALL ON FUNCTION "public"."boundary_declaration_refresh"(uuid, integer) FROM anon, authenticated, service_role;
   REVOKE ALL ON FUNCTION "public"."boundary_declarations_sync_versions"() FROM anon, authenticated, service_role;
   REVOKE ALL ON FUNCTION "public"."boundary_declarations_sync_rows"() FROM anon, authenticated, service_role;
+  REVOKE ALL ON FUNCTION "public"."reporting_year_closure_exclusions_in_scope"() FROM anon, authenticated, service_role;
+  REVOKE ALL ON FUNCTION "public"."reporting_year_closures_scope_fixed"() FROM anon, authenticated, service_role;
 END
 $$;
 

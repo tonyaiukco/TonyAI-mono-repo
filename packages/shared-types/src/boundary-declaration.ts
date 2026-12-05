@@ -104,12 +104,14 @@ export type YearClosureProblem =
   | { code: 'scope_company_missing' | 'scope_company_unexpected' }
   | { code: 'reason_blank' | 'reason_too_long'; group: number }
   | { code: 'category_unknown'; group: number; category: string }
-  | { code: 'pair_repeated'; subsidiaryId: string; category: string };
+  | { code: 'pair_repeated'; subsidiaryId: string; category: string }
+  | { code: 'pair_outside_scope'; subsidiaryId: string; category: string };
 
 /**
  * A closure request as the rows it stores: every named pair with its group's
  * reason, in request order — one reason shared by several pairs is copied to
- * each. Refuses a company scope without its company (or the reverse), a blank
+ * each. Refuses a company scope without its company (or the reverse), a pair of
+ * another company in a company's closure, a blank
  * or over-long reason, a category outside the inventory's, and a pair named
  * twice. Whether each company belongs to the caller's organisation is the
  * database's (composite keys) and the API's to answer.
@@ -129,6 +131,10 @@ export function expandYearClosure(request: CloseYearRequest):
     for (const pair of group.pairs) {
       if (!(INVENTORY_CATEGORIES as readonly string[]).includes(pair.category)) {
         problems.push({ code: 'category_unknown', group: i, category: pair.category });
+        continue;
+      }
+      if (request.scope === 'company' && request.subsidiaryId && pair.subsidiaryId !== request.subsidiaryId) {
+        problems.push({ code: 'pair_outside_scope', subsidiaryId: pair.subsidiaryId, category: pair.category });
         continue;
       }
       const key = `${pair.subsidiaryId}|${pair.category}`;

@@ -79,8 +79,8 @@ export interface TreeActor {
  *  - add a company: `company.write` anywhere, `company.create_child` under a
  *    company in scope;
  *  - add a location: `location.write` at a company in scope;
- *  - rename: a company by `company.write`, a location by `location.write` in
- *    scope (as the location routes already allow);
+ *  - rename a company or a location: `company.write` (item 26: renaming,
+ *    moving and retiring are the masterkey's alone);
  *  - move and retire a company or a location: `tree.restructure`;
  *  - manage people: `users.set_role` at the organisation (its masterkeys and
  *    auditors), `users.set_access` at a company in scope.
@@ -105,7 +105,7 @@ export function treeActionsFor(actor: TreeActor, node: Pick<CompanyTreeNodeDTO, 
     if (can(role, 'users.set_access') && inScope(node.id)) out.push('manage_people');
     return out;
   }
-  if (can(role, 'location.write') && inScope(node.parentId)) out.push('rename');
+  if (can(role, 'company.write')) out.push('rename');
   if (can(role, 'tree.restructure')) out.push('move', 'retire');
   return out;
 }

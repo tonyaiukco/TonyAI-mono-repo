@@ -52,6 +52,11 @@ describe('restoring withdrawn access (item 22, PR2 preconditions)', () => {
       ready: true, grant: { subsidiaryId: 'c-1', kind: 'assigned', role: 'standard_user', categories: ['Electricity'] },
     });
   });
+  it('restores a recorded empty category list as it was: known, not missing', () => {
+    expect(accessRestorePlan({ ...base, kind: 'assigned', role: 'standard_user', categories: [] })).toEqual({
+      ready: true, grant: { subsidiaryId: 'c-1', kind: 'assigned', role: 'standard_user', categories: [] },
+    });
+  });
   it("restores a super_admin's company row, which needs no categories", () => {
     expect(accessRestorePlan({ ...base, kind: 'assigned', role: 'super_admin', categories: [] })).toMatchObject({ ready: true });
   });
@@ -134,6 +139,13 @@ describe('year closure (item 20, K2)', () => {
       { subsidiaryId: 'c-2', category: 'Refrigerants', reason: 'No cooling equipment' },
     ] });
   });
+  it("refuses, for a company's closure, an exclusion of another company", () => {
+    const out = expandYearClosure({
+      reportingYear: 2025, scope: 'company', subsidiaryId: 'c-1',
+      exclusions: [{ pairs: [{ subsidiaryId: 'c-1', category: 'Fuel' }, { subsidiaryId: 'c-2', category: 'Fuel' }], reason: 'No generator' }],
+    });
+    expect(out).toEqual({ ok: false, problems: [{ code: 'pair_outside_scope', subsidiaryId: 'c-2', category: 'Fuel' }] });
+  });
   it('refuses a scope without its company, a blank reason, an unknown category and a pair named twice', () => {
     const out = expandYearClosure({
       reportingYear: 2025, scope: 'company',
@@ -161,10 +173,10 @@ describe('tree actions (item 26), from the capabilities', () => {
     expect(treeActionsFor(mk, company)).toEqual(['add_company', 'add_location', 'rename', 'move', 'retire', 'manage_people']);
     expect(treeActionsFor(mk, location)).toEqual(['rename', 'move', 'retire']);
   });
-  it('gives a super_admin additions, its locations and its people in its own companies, never moves or retirements', () => {
+  it('gives a super_admin additions and its people in its own companies — never a rename, a move or a retirement (item 26)', () => {
     const sa = { role: 'super_admin' as const, companyIds: ['c-1'] };
     expect(treeActionsFor(sa, company)).toEqual(['add_company', 'add_location', 'manage_people']);
-    expect(treeActionsFor(sa, location)).toEqual(['rename']);
+    expect(treeActionsFor(sa, location)).toEqual([]);
     expect(treeActionsFor(sa, organisation)).toEqual([]);
     expect(treeActionsFor({ role: 'super_admin', companyIds: ['c-2'] }, company)).toEqual([]);
     expect(treeActionsFor({ role: 'super_admin', companyIds: ['c-2'] }, location)).toEqual([]);
