@@ -10,6 +10,7 @@ import {
   awaitingDecisionWhere,
   companiesWithActiveSuperAdmin,
   NotRecordApproverError,
+  recordReviewAssignment,
   type DecisionKind,
   deciderFor,
 } from './record-approver';
@@ -964,6 +965,29 @@ describe('a super_admin whose membership ended staffs nothing (phase3-round2-fou
     expect((await approversFor(asTx(db), [pending('c', STD, 'sub-c')], 'org-1')).get('c')).toBe('masterkey');
     const where = (await awaitingDecisionWhere(asTx(db), mk()))!;
     expect(JSON.stringify(where)).toContain('sub-a');
+  });
+});
+
+describe("recordReviewAssignment — a package's records take the package's route (phase3-round2-foundation)", () => {
+  it("copies the package attempt's queue and reason instead of reading the staffing again", async () => {
+    // The facts now would route to the masterkeys (sub-c has no super_admin); the package's row says the company's queue.
+    const db = dbOf(org());
+    const create = vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: 'rec-assignment', ...data }));
+    const tx = {
+      ...db,
+      subsidiary: { findUniqueOrThrow: vi.fn(async () => ({ organisationId: 'org-1' })) },
+      reviewAssignment: {
+        findFirst: vi.fn(async () => null),
+        findUniqueOrThrow: vi.fn(async () => ({ queue: 'company_super_admins', reason: 'company_super_admin' })),
+        create,
+      },
+    };
+    await recordReviewAssignment(tx as never, {
+      subject: 'record', id: 'r', subsidiaryId: 'sub-c', createdBy: STD, submissionCount: 1, submittedAt: new Date(), submittedBy: STD,
+      packageAssignmentId: 'pkg-assignment',
+    });
+    expect(create.mock.calls[0][0].data).toMatchObject({ queue: 'company_super_admins', reason: 'company_super_admin', packageAssignmentId: 'pkg-assignment' });
+    expect(db.userSubsidiaryAccess.findMany).not.toHaveBeenCalled();
   });
 });
 
