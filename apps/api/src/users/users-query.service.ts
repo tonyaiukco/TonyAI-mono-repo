@@ -313,6 +313,9 @@ export function membershipRows(
   return out;
 }
 
+/** The most people the company tree answers with (PR2). */
+export const TREE_PEOPLE_MAX = 5_000;
+
 /** Newest first; `(created_at, id)` are both millisecond-exact (`TIMESTAMP(3)`, uuid). */
 export const USERS_SORT: KeysetSort = {
   endpoint: 'users',
@@ -444,6 +447,28 @@ export class UsersQueryService {
     const page = toCursorPage(people, limit, USERS_SORT, binding, (r) => [r.createdAt, r.id], (r) =>
       membershipRows(r, removals.filter((x) => x.profileId === r.id), view));
     return { ...page, items: page.items.flat() };
+  }
+
+  /**
+   * Every membership row the caller administers, for the company tree's
+   * people (PR2, task 3.3): the `memberships` rows, not paged (an
+   * organisation's people fit one answer; bounded at `TREE_PEOPLE_MAX`).
+   */
+  async treeRows(actor: RequestUser): Promise<MembershipRowDTO[]> {
+    const view = usersView(actor);
+    const people = await this.prisma.profile.findMany({
+      where: listedWhere(view),
+      orderBy: keysetOrderBy(USERS_SORT) as Prisma.ProfileOrderByWithRelationInput[],
+      take: TREE_PEOPLE_MAX,
+      select: summarySelect(view.organisationId),
+    });
+    const removals = people.length
+      ? await this.prisma.membershipAccessRemoval.findMany({
+          where: { profileId: { in: people.map((p) => p.id) }, organisationId: view.organisationId, restoredAt: null },
+          orderBy: [{ removedAt: 'desc' }, { id: 'desc' }],
+        })
+      : [];
+    return people.flatMap((r) => membershipRows(r, removals.filter((x) => x.profileId === r.id), view));
   }
 
   /** One person's rows of `memberships`, as the caller's view shows them; 404 outside it. */

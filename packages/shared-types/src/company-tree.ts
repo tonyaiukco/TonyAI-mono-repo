@@ -117,6 +117,12 @@ export interface CreateOrganisationRequest {
   /** ISO 3166-1 alpha-2, as registration takes it. */
   country: string;
   geographyCode: string;
+  /**
+   * PR2: a client-chosen id for this creation (a UUID), kept as the new
+   * organisation's id — a retry of the same request answers the same
+   * organisation and creates nothing more.
+   */
+  requestId?: string;
 }
 
 /** Its answer: the opener is its masterkey; the client selects it with `ORGANISATION_HEADER` and starts the setup wizard. */

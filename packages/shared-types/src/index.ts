@@ -7506,8 +7506,6 @@ export const AUDIT_ACTIONS = [
   /** PR2: a withdrawn access row given back from its kept removal
    *  (`entity: 'subsidiary_access'`, `diff.removalId`, the grant restored). */
   'restore',
-  /** PR2: a company or location placed under another parent (`diff.before`/`after`). */
-  'move',
   /** PR2: a company or location retired from future entry; history kept. */
   'retire',
   /** PR2: a legacy unassigned submission given its proven review queue by the

@@ -26,6 +26,7 @@ import { BulkUploadModule } from './bulk-upload/bulk-upload.module';
 import { FuelBatchesModule } from './fuel-batches/fuel-batches.module';
 import { BulkUploadsModule } from './bulk-uploads/bulk-uploads.module';
 import { UsersModule } from './users/users.module';
+import { CompanyTreeModule } from './company-tree/company-tree.module';
 import { InventoryBoundaryModule } from './inventory-boundary/inventory-boundary.module';
 import { ReportDatasetsModule } from './report-datasets/report-datasets.module';
 import { ReportIssuancesModule } from './report-issuances/report-issuances.module';
@@ -61,6 +62,7 @@ import { RequestContextMiddleware } from './observability/request-context.middle
     BulkUploadsModule,
     // LP4-01: onboarding and the user lifecycle (its MailModule with it).
     UsersModule,
+    CompanyTreeModule,
     // LP3-04: the inventory boundary's routes (W1, W13).
     InventoryBoundaryModule,
     ReportDatasetsModule,

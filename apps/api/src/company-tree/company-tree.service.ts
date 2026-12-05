@@ -1,0 +1,251 @@
+import { ForbiddenException, Injectable } from '@nestjs/common';
+import { Prisma } from '@tonyai/db';
+import {
+  can,
+  treeActionsFor,
+  type CompanyTreeDTO,
+  type CompanyTreeNodeDTO,
+  type CompanyTreePersonDTO,
+  type MoveTreeNodeRequest,
+  type NodeType,
+  type RetireTreeNodeRequest,
+} from '@tonyai/shared-types';
+import { AuditService } from '../audit/audit.service';
+import { lockAndReadActor } from '../auth/access-admin.service';
+import type { RequestUser } from '../auth/auth.types';
+import { ResourceNotFoundError } from '../common/api-error';
+import { PrismaService } from '../prisma/prisma.service';
+import { SubsidiariesService } from '../subsidiaries/subsidiaries.service';
+import { nodeMoveBlocked, nodePlacementInvalid, treeTriggerRefusal } from '../subsidiaries/tree-errors';
+import { UsersQueryService } from '../users/users-query.service';
+
+/**
+ * phase3-round2-access-tree-and-upload (items 23 and 26; tasks 3.3, 3.4):
+ * the selected organisation's company tree, one view for Companies and Users.
+ *
+ *  - Read by a masterkey and an auditor (the whole organisation) and a
+ *    super_admin (its companies, with the chain above them for context); a
+ *    standard user and a central reporter are refused — they enter data and
+ *    hold no tree. Actions come from `treeActionsFor` (the capability table),
+ *    and every action is authorised again by its own route.
+ *  - People: the membership rows the caller administers (an auditor none).
+ *  - Move: a masterkey's (`tree.restructure`). A company moves through the
+ *    company placement rules (`SubsidiariesService.update`: never the
+ *    holding, no cycle, an admitting parent, no record anywhere in its
+ *    subtree; TA018 again under the organisation's tree lock). A location
+ *    moves to another company of the organisation only while nothing refers
+ *    to it (records, packages, upload rows, saved answers, boundaries), under
+ *    the same tree lock and its own row lock, so a record written meanwhile
+ *    either commits first and blocks the move or is refused by the record's
+ *    composite site key. Ids never change.
+ *  - Retire: a masterkey's. A company or a location leaves future selection
+ *    and entry; its records, reports and history keep it. The holding is not
+ *    retired; a company with an active child company is retired after it.
+ */
+@Injectable()
+export class CompanyTreeService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly subsidiaries: SubsidiariesService,
+    private readonly users: UsersQueryService,
+    private readonly audit: AuditService,
+  ) {}
+
+  async read(user: RequestUser): Promise<CompanyTreeDTO> {
+    const organisationId = assertTreeReader(user);
+    const [organisation, companies, locations, held] = await Promise.all([
+      this.prisma.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { legalName: true, tradingName: true } }),
+      this.prisma.subsidiary.findMany({
+        where: { organisationId },
+        select: { id: true, legalName: true, tradingName: true, parentId: true, nodeType: true, reportingStatus: true, retiredAt: true },
+        orderBy: [{ legalName: 'asc' }, { id: 'asc' }],
+      }),
+      this.prisma.location.findMany({
+        where: { subsidiary: { organisationId } },
+        select: { id: true, name: true, subsidiaryId: true, retiredAt: true },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      }),
+      this.prisma.$queryRaw<{ subsidiaryId: string; locationId: string | null }[]>`
+        SELECT DISTINCT subsidiary_id::text AS "subsidiaryId", location_id::text AS "locationId"
+          FROM activity_records WHERE organisation_id = ${organisationId}::uuid`,
+    ]);
+    const parentOf = new Map(companies.map((c) => [c.id, c.parentId]));
+    // A company holds records when it or any company below it does.
+    const holding = new Set<string>();
+    for (const { subsidiaryId } of held) {
+      for (let id: string | null | undefined = subsidiaryId; id && !holding.has(id); id = parentOf.get(id)) holding.add(id);
+    }
+    const locationsHolding = new Set(held.filter((h) => h.locationId).map((h) => h.locationId!));
+    // A super_admin sees its companies, their locations and the chain above them.
+    let visible: Set<string> | null = null;
+    if (!can(user.role, 'scope.organisation')) {
+      visible = new Set<string>();
+      for (const id of user.accessibleSubsidiaryIds) {
+        for (let c: string | null | undefined = id; c && !visible.has(c); c = parentOf.get(c)) visible.add(c);
+      }
+    }
+    const actor = { role: user.role, companyIds: user.accessibleSubsidiaryIds };
+    const organisationNode: CompanyTreeNodeDTO = {
+      kind: 'organisation',
+      id: organisationId,
+      parentId: null,
+      name: organisation.tradingName || organisation.legalName,
+      nodeType: null,
+      active: true,
+      holdsRecords: held.length > 0,
+      actions: [],
+    };
+    organisationNode.actions = treeActionsFor(actor, organisationNode);
+    const nodes: CompanyTreeNodeDTO[] = [organisationNode];
+    for (const c of companies) {
+      if (visible && !visible.has(c.id)) continue;
+      const active = c.retiredAt === null && c.reportingStatus === 'active';
+      const node: CompanyTreeNodeDTO = {
+        kind: 'company',
+        id: c.id,
+        parentId: c.parentId ?? organisationId,
+        name: c.tradingName || c.legalName,
+        nodeType: c.nodeType as NodeType,
+        active,
+        holdsRecords: holding.has(c.id),
+        actions: [],
+      };
+      // A retired company takes no further action; one outside a scoped
+      // reader's companies is context only.
+      const inScope = !visible || user.accessibleSubsidiaryIds.includes(c.id);
+      node.actions = c.retiredAt === null && inScope ? treeActionsFor(actor, node) : [];
+      nodes.push(node);
+    }
+    const shownCompanies = new Set(nodes.filter((n) => n.kind === 'company').map((n) => n.id));
+    for (const l of locations) {
+      if (!shownCompanies.has(l.subsidiaryId) || (visible && !user.accessibleSubsidiaryIds.includes(l.subsidiaryId))) continue;
+      const node: CompanyTreeNodeDTO = {
+        kind: 'location',
+        id: l.id,
+        parentId: l.subsidiaryId,
+        name: l.name,
+        nodeType: null,
+        active: l.retiredAt === null,
+        holdsRecords: locationsHolding.has(l.id),
+        actions: [],
+      };
+      node.actions = l.retiredAt === null ? treeActionsFor(actor, node) : [];
+      nodes.push(node);
+    }
+    const people: CompanyTreePersonDTO[] = can(user.role, 'users.list')
+      ? (await this.users.treeRows(user))
+          .filter((r) => r.role !== null && r.state !== 'access_removed')
+          .map((r) => ({ profileId: r.profileId, fullName: r.fullName, email: r.email, subsidiaryId: r.subsidiaryId, role: r.role!, state: r.state }))
+      : [];
+    return { organisationId, nodes, people };
+  }
+
+  async move(user: RequestUser, input: MoveTreeNodeRequest): Promise<CompanyTreeDTO> {
+    const organisationId = assertRestructurer(user);
+    const targetId = input.target.id.toLowerCase();
+    const parentId = input.newParentId.toLowerCase();
+    if (input.target.kind === 'company') {
+      await this.subsidiaries.update(user, targetId, { parentId });
+      return this.read(user);
+    }
+    await this.prisma.$transaction(async (tx) => {
+      const admin = await lockAndReadActor(tx, user, organisationId, 'tree.restructure');
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('tonyai.subsidiary_tree'), hashtext(${organisationId}))`;
+      const [location] = await tx.$queryRaw<{ subsidiaryId: string; retiredAt: Date | null }[]>`
+        SELECT l.subsidiary_id::text AS "subsidiaryId", l.retired_at AS "retiredAt"
+          FROM locations l JOIN subsidiaries s ON s.id = l.subsidiary_id
+         WHERE l.id = ${targetId}::uuid AND s.organisation_id = ${organisationId}::uuid
+           FOR UPDATE OF l`;
+      if (!location) throw new ResourceNotFoundError('location_not_found');
+      if (location.retiredAt) throw nodePlacementInvalid('A retired location does not move.');
+      const parent = await tx.subsidiary.findFirst({
+        where: { id: parentId, organisationId },
+        select: { id: true, retiredAt: true, nodeType: true },
+      });
+      if (!parent) throw new ResourceNotFoundError('subsidiary_not_found');
+      if (parent.retiredAt) throw nodePlacementInvalid('A location moves only under an active company.');
+      if (parent.id === location.subsidiaryId) return;
+      const [{ refers }] = await tx.$queryRaw<{ refers: boolean }[]>`
+        SELECT (EXISTS (SELECT 1 FROM activity_records WHERE location_id = ${targetId}::uuid)
+             OR EXISTS (SELECT 1 FROM fuel_batches WHERE location_id = ${targetId}::uuid)
+             OR EXISTS (SELECT 1 FROM bulk_rows WHERE location_id = ${targetId}::uuid)
+             OR EXISTS (SELECT 1 FROM bulk_mappings WHERE location_id = ${targetId}::uuid)
+             OR EXISTS (SELECT 1 FROM inventory_boundary_sites WHERE location_id = ${targetId}::uuid)
+             OR EXISTS (SELECT 1 FROM inventory_applicability_cells WHERE location_id = ${targetId}::uuid)
+             OR EXISTS (SELECT 1 FROM inventory_sources WHERE location_id = ${targetId}::uuid)
+             OR EXISTS (SELECT 1 FROM boundary_declaration_entities WHERE location_id = ${targetId}::uuid)) AS refers`;
+      if (refers) throw nodeMoveBlocked();
+      try {
+        await tx.location.update({ where: { id: targetId }, data: { subsidiaryId: parent.id } });
+      } catch (err) {
+        throw treeTriggerRefusal(err) ?? (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003' ? nodeMoveBlocked() : err);
+      }
+      await this.audit.record(
+        admin,
+        {
+          action: 'update',
+          entity: 'location',
+          entityId: targetId,
+          diff: { before: { subsidiaryId: location.subsidiaryId }, after: { subsidiaryId: parent.id } },
+        },
+        tx,
+      );
+    });
+    return this.read(user);
+  }
+
+  async retire(user: RequestUser, input: RetireTreeNodeRequest): Promise<CompanyTreeDTO> {
+    const organisationId = assertRestructurer(user);
+    const targetId = input.target.id.toLowerCase();
+    await this.prisma.$transaction(async (tx) => {
+      const admin = await lockAndReadActor(tx, user, organisationId, 'tree.restructure');
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('tonyai.subsidiary_tree'), hashtext(${organisationId}))`;
+      const now = new Date();
+      if (input.target.kind === 'company') {
+        const [company] = await tx.$queryRaw<{ nodeType: string; retiredAt: Date | null }[]>`
+          SELECT node_type::text AS "nodeType", retired_at AS "retiredAt" FROM subsidiaries
+           WHERE id = ${targetId}::uuid AND organisation_id = ${organisationId}::uuid FOR NO KEY UPDATE`;
+        if (!company) throw new ResourceNotFoundError('subsidiary_not_found');
+        if (company.retiredAt) return;
+        if (company.nodeType === 'holding') throw nodePlacementInvalid('The holding is the root of the tree and is not retired.');
+        const active = await tx.subsidiary.count({ where: { parentId: targetId, organisationId, retiredAt: null } });
+        if (active > 0) throw nodePlacementInvalid('Retire the companies under it first.');
+        await tx.subsidiary.update({ where: { id: targetId }, data: { retiredAt: now, retiredBy: admin.id } });
+        await this.audit.record(
+          admin,
+          { action: 'retire', entity: 'subsidiary', entityId: targetId, diff: { before: { retiredAt: null }, after: { retiredAt: now.toISOString() } } },
+          tx,
+        );
+        return;
+      }
+      const [location] = await tx.$queryRaw<{ retiredAt: Date | null }[]>`
+        SELECT l.retired_at AS "retiredAt" FROM locations l JOIN subsidiaries s ON s.id = l.subsidiary_id
+         WHERE l.id = ${targetId}::uuid AND s.organisation_id = ${organisationId}::uuid FOR NO KEY UPDATE OF l`;
+      if (!location) throw new ResourceNotFoundError('location_not_found');
+      if (location.retiredAt) return;
+      await tx.location.update({ where: { id: targetId }, data: { retiredAt: now, retiredBy: admin.id } });
+      await this.audit.record(
+        admin,
+        { action: 'retire', entity: 'location', entityId: targetId, diff: { before: { retiredAt: null }, after: { retiredAt: now.toISOString() } } },
+        tx,
+      );
+    });
+    return this.read(user);
+  }
+}
+
+/** Who reads the tree: a masterkey, an auditor, a super_admin — never under a central reporter membership. */
+function assertTreeReader(user: RequestUser): string {
+  const reads = can(user.role, 'scope.organisation') || can(user.role, 'company.create_child');
+  if (!user.organisationId || !reads || user.membership?.kind === 'central_reporter') {
+    throw new ForbiddenException('The company tree is for administrators and auditors.');
+  }
+  return user.organisationId;
+}
+
+function assertRestructurer(user: RequestUser): string {
+  if (!user.organisationId || !can(user.role, 'tree.restructure')) {
+    throw new ForbiddenException('Only a masterkey moves or retires companies and locations.');
+  }
+  return user.organisationId;
+}

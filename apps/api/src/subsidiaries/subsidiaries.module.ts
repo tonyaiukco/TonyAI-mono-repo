@@ -19,5 +19,7 @@ import { CompanyLogosService } from './company-logos.service';
   // calc-engine-v2-1-conformance: a company's network gas composition.
   controllers: [SubsidiariesController, NetworkGasCompositionsController, CompanyLogosController],
   providers: [SubsidiariesService, NetworkGasCompositionsService, CompanyLogosService],
+  // PR2: the company tree moves a company through the same placement rules.
+  exports: [SubsidiariesService],
 })
 export class SubsidiariesModule {}
