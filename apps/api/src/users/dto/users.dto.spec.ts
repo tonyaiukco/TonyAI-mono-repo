@@ -24,6 +24,13 @@ describe('the users DTOs refuse what would otherwise reach Prisma or a mailbox',
     })).toEqual(['preview']);
   });
 
+  it('bounds the name by code points, as the database does (architect re-review)', async () => {
+    const selector = String.fromCharCode(0xfe0f);
+    expect(await errorsOf(InviteUserDto, { ...INVITE, fullName: 'A'.repeat(200) })).toEqual([]);
+    expect(await errorsOf(InviteUserDto, { ...INVITE, fullName: `A${selector}`.repeat(200) })).toEqual(['fullName']);
+    expect(await errorsOf(InviteUserDto, { ...INVITE, fullName: String.fromCodePoint(0x1f600).repeat(201) })).toEqual(['fullName']);
+  });
+
   it('accepts a complete invitation, the seed’s fixed ids among its grants', async () => {
     expect(await errorsOf(InviteUserDto, { ...INVITE, access: [{ subsidiaryId: SEED_SUB, categories: ['Electricity', 'Fuel'] }] })).toEqual([]);
   });

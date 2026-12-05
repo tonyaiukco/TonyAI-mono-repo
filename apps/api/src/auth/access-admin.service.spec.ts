@@ -528,7 +528,7 @@ describe('Decision 9 — invite', () => {
     // PR2: one seven-day generation for the new account, written by the API.
     expect(w.state().invitations).toEqual([expect.objectContaining({ profileId, invitedBy: MK, organisationId: ORG, audience: 'new_account', status: 'pending' })]);
     expect(w.audits().map((r) => [r.action, r.entity, r.entityId, r.diff])).toEqual([
-      ['invite', 'invitation', profileId, { role: 'super_admin', language: 'en', subsidiaryIds: [A, B], generationId: 'gen-1', audience: 'new_account' }],
+      ['invite', 'invitation', profileId, { role: 'super_admin', language: 'en', subsidiaryIds: [A, B], generationId: 'gen-1' }],
       ['create', 'subsidiary_access', profileId, { subsidiaryId: A, role: 'super_admin' }],
       ['create', 'subsidiary_access', profileId, { subsidiaryId: B, role: 'super_admin' }],
     ]);
@@ -575,7 +575,7 @@ describe('Decision 9 — invite', () => {
     expect(w.roleOf(profileId)).toBe('standard_user');
     expect(w.grantsOf(profileId)).toEqual({ [A]: ['Electricity', 'Natural Gas'] });
     expect(w.audits().map((r) => [r.action, r.entity, r.diff])).toEqual([
-      ['invite', 'invitation', { role: 'standard_user', language: 'en', subsidiaryIds: [A], generationId: 'gen-1', audience: 'new_account' }],
+      ['invite', 'invitation', { role: 'standard_user', language: 'en', subsidiaryIds: [A], generationId: 'gen-1' }],
       ['create', 'subsidiary_access', { subsidiaryId: A, role: 'standard_user', categories: ['Electricity', 'Natural Gas'] }],
     ]);
   });

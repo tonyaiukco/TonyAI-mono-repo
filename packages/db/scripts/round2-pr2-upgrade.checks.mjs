@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// phase3-round2-access-tree-and-upload (PR2, task 6.1): what the two PR2
+// phase3-round2-access-tree-and-upload (PR2, task 6.1): what the four PR2
 // migrations must hold on an UPGRADED database — read-only checks, run after
 // `pnpm db:deploy` and after `round2-upgrade.mjs compare` (PR1's measurement:
 // every legacy digest unchanged).
@@ -78,6 +78,20 @@ export const PR2_CHECKS = [
     SELECT (NOT has_column_privilege('${RUNTIME}', 'public.invitation_issuances', 'verifier_digest', 'UPDATE')
          OR has_column_privilege('${RUNTIME}', 'public.invitation_issuances', 'recipient_email', 'UPDATE')
          OR has_column_privilege('${RUNTIME}', 'public.invitation_issuances', 'expires_at', 'UPDATE'))::int`],
+  // Migration 4 (review fixes): final states, retired parents, the principal.
+  ['the final-state and retired-parent triggers fire for every writer', `
+    SELECT 4 - count(*) FROM pg_trigger WHERE tgenabled = 'A' AND tgname IN
+      ('invitation_issuances_final', 'organisation_memberships_acceptance_final',
+       'membership_access_removals_restore_final', 'subsidiaries_parent_active')`],
+  ['tenant_principal reads accepted memberships only', `
+    SELECT (position('accepted_at IS NOT NULL' IN pg_get_functiondef('public.tenant_principal()'::regprocedure)) = 0)::int`],
+  ['the runtime role records the inviter-given name', `
+    SELECT 1 - has_column_privilege('${RUNTIME}', 'public.invitation_issuances', 'invited_name', 'INSERT')::int`],
+  ['every new CHECK is validated', `
+    SELECT count(*) FROM pg_constraint
+     WHERE contype = 'c' AND NOT convalidated
+       AND conrelid IN ('public.invitation_issuances'::regclass, 'public.organisation_memberships'::regclass,
+                        'public.subsidiaries'::regclass, 'public.import_batches'::regclass)`],
 ];
 
 export async function runChecks(db) {

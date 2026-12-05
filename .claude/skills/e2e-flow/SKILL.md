@@ -128,3 +128,10 @@ in `e2e/helpers.ts`.
   fourth import of a minute whose limit is five: `@nestjs/throttler` 6.5.0 had stopped the user's
   earlier hits from expiring when another user's block ended. The fix was in the API's throttler
   storage, not in the spec's budget.
+
+## Invitations and the picker (PR2, phase3-round2-access-tree-and-upload)
+
+- An invitation email links to `/invitation#token=<secret>`; only the secret's SHA-256 is stored (`invitation_issuances.verifier_digest`). Get a link with `registrationInvitePath(request, email)` (mailpit first; with no mail catcher it mints a secret onto the open generation as the owner — a local test seam only) and finish a new account with `acceptInvitationAsNewAccount(page, path, password)`. Read invitation state with `latestInvitation(email)` — never the frozen `invitations` table.
+- A tile opens its own destination (`TILE_DESTINATIONS`: Companies for an administrative or auditor company tile, the dashboard for data entry, `/data-entry` for the central reporter tile); `login()` still ends on the dashboard. A masterkey with one membership meets the picker (its tile and Add company).
+- Companies opens on the company tree; open `COMPANY_REGISTER_PATH` (`/subsidiaries?view=list`) for the register rows.
+

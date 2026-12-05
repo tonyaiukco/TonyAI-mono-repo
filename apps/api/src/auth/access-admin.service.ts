@@ -695,7 +695,9 @@ export class AccessAdminService {
             action: 'invite',
             entity: 'invitation',
             entityId: profileId,
-            diff: { role: input.role, language: input.language, subsidiaryIds, generationId: generation.id, audience: 'new_account' },
+            // No audience: the inviting organisation reads this row, and whether the
+            // address already had an account is not its to learn (security re-review).
+            diff: { role: input.role, language: input.language, subsidiaryIds, generationId: generation.id },
           },
           tx,
         );
@@ -768,7 +770,6 @@ export class AccessAdminService {
           language: input.language,
           subsidiaryIds: access.map((g) => g.subsidiaryId),
           generationId: generation.id,
-          audience: 'existing_identity',
         },
       },
       tx,
@@ -1088,11 +1089,10 @@ export class AccessAdminService {
       const target = await findMember(tx, organisationId, profileId);
       const latest = await assertMayHandleInvitation(tx, admin, organisationId, target);
       if (target.acceptedAt) throw new InvitationClosedError();
-      // An identity invited from another organisation: what it is disabled
-      // elsewhere is not this organisation's to learn unbounded — refused and
-      // counted toward the hourly refusal bound (security-rls review P2).
-      if (target.disabledAt && !target.home) return 'probe' as const;
-      if (target.disabledAt) throw new UserDisabledError();
+      // An identity invited from another organisation is re-sent whatever
+      // another organisation did to it, like its first delivery — its
+      // acceptance is refused while it is disabled (security re-review).
+      if (target.disabledAt && target.home) throw new UserDisabledError();
       const [{ email, language }] = await tx.$queryRaw<{ email: string; language: string }[]>`
         SELECT email, language FROM profiles WHERE id = ${profileId}::uuid`;
       const generation = await reissue(tx, {

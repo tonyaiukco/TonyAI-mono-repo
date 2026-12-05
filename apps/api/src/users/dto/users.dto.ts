@@ -91,6 +91,9 @@ export class InviteUserDto implements InviteUserRequest {
   @IsString()
   @MinLength(1)
   @MaxLength(200)
+  // The database counts code points (invitation_issuances_invited_name_check);
+  // MaxLength does not count every one (surrogate pairs, variation selectors).
+  @Matches(/^[\s\S]{1,200}$/u, { message: 'fullName must be at most 200 characters' })
   @Matches(/\S/, { message: 'fullName must not be blank' })
   fullName!: string;
 

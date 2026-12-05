@@ -20,6 +20,10 @@
 -- "activity_records_reporting_entity_period_category_key" is untouched.
 
 SET LOCAL lock_timeout = '5s';
+-- invitation_issuances gains a column and CHECKs below (ACCESS EXCLUSIVE):
+-- take that lock first, so the trigger's SHARE ROW EXCLUSIVE is never
+-- upgraded mid-migration against a live reader (architect re-review).
+LOCK TABLE "invitation_issuances" IN ACCESS EXCLUSIVE MODE;
 
 -- 1. The direct client's principal: one ACCEPTED, standing membership.
 CREATE OR REPLACE FUNCTION "public"."tenant_principal"() RETURNS TABLE ("id" uuid, "organisation_id" uuid, "role" "public"."UserRole")

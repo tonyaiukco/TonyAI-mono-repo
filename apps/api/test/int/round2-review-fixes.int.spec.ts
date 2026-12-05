@@ -304,7 +304,7 @@ describe('5. an identity invited from another organisation discloses nothing', (
     expect(shape(a)).toEqual(shape(b));
   });
 
-  it('disable, enable and resend of that pending membership are refused and counted toward the hourly bound; past it, 429', async () => {
+  it('disable and enable of that pending membership are refused and counted toward the hourly bound; a resend reads like any other; past the bound, 429', async () => {
     const person = B.users.auditor;
     await inviteInto(A, person, UserRole.auditor);
     const refusals = () => owner.auditLog.findMany({ where: { organisationId: A.organisationId, action: 'invite_refused' }, select: { userId: true, entityId: true, diff: true } });
@@ -312,11 +312,16 @@ describe('5. an identity invited from another organisation discloses nothing', (
     expect((await refusals())).toHaveLength(1);
     expect(await codeOf(access().enableMember(A.users.masterkey, person.id))).toBe('account_in_another_organisation');
     expect((await refusals())).toHaveLength(2);
-    // Disabled elsewhere: a resend is refused and counted too.
+    // Disabled elsewhere: the resend answers a new generation like any other
+    // (security re-review) — nothing refused, nothing counted.
     await owner.profile.update({ where: { id: person.id }, data: { disabledAt: new Date() } });
-    expect(await codeOf(access().resendInvitation(A.users.masterkey, person.id))).toBe('user_disabled');
+    expect(typeof (await access().resendInvitation(A.users.masterkey, person.id))).toBe('string');
     const rows = await refusals();
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(2);
+    // The inviting organisation's audit rows never say whether the address had an account.
+    const invites = await owner.auditLog.findMany({ where: { organisationId: A.organisationId, action: { in: ['invite', 'resend'] }, entityId: person.id }, select: { diff: true } });
+    expect(invites.length).toBeGreaterThan(0);
+    for (const r of invites) expect(JSON.stringify(r.diff)).not.toMatch(/audience|existing_identity|new_account/);
     for (const r of rows) {
       expect(r).toMatchObject({ userId: A.users.masterkey.id, entityId: null });
       expect(JSON.stringify(r.diff)).not.toMatch(/@|tonyai\.test/);
