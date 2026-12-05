@@ -112,7 +112,7 @@ export interface MembershipRowDTO {
  * was, or with what the plan asked for. Refusals: 404 `user_not_found` /
  * `subsidiary_not_found` outside the caller's scope, 409 `access_restore_incomplete` (a code PR2 registers)
  * when a missing kind, role or categories is not supplied, 409 `membership_exists`
- * when the access is held again. Audited as a `create` of `subsidiary_access`
+ * when the access is held again. Audited as a `restore` of `subsidiary_access`
  * naming the removal; the removal's `restoredAt` set in the same transaction.
  */
 export interface RestoreAccessRequest {

@@ -553,7 +553,8 @@ describe('invitation generations are written by the API alone (task 2.6; PR2 ret
     A.profileIds.push(id);
     await owner.invitationIssuance.create({ data: {
       profileId: id, organisationId: A.organisationId, recipientEmail: `int-legacy-${id.slice(0, 8)}@tonyai.test`, issuedBy: A.users.masterkey.id,
-      issuedAt: new Date(), expiryBasis: 'auth_link', origin: 'migration', audience: 'new_account', cancelledAt: new Date(),
+      // An hour back: the acceptance's row is dated on the database's clock, which may differ from this process's.
+      issuedAt: new Date(Date.now() - 3_600_000), expiryBasis: 'auth_link', origin: 'migration', audience: 'new_account', cancelledAt: new Date(Date.now() - 3_000_000),
     } });
     const user: RequestUser = { id, email: `int-legacy-${id.slice(0, 8)}@tonyai.test`, fullName: 'Legacy', role: UserRole.auditor, organisationId: A.organisationId, accessibleSubsidiaryIds: [] };
     expect(await acceptance().accept(user, undefined)).toEqual({ organisationId: A.organisationId });

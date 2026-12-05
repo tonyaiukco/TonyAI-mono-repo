@@ -1275,6 +1275,8 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
 export const INTEGRITY_CHECKS = Object.freeze([
   // phase3-round2-foundation (item 26): a retirement names its time before its actor.
   ['locations', 'locations_retired_check', 'af34449b5b951e9c15bcc31d913f66b1'],
+  // PR2: a membership's acceptance is null exactly while its invitation is pending.
+  ['organisation_memberships', 'organisation_memberships_acceptance_check', '56366c3863ceba07e1524553028aabc1'],
   // phase3-round2-foundation: `invitations` carries the issuance bridge, so its
   // CHECKs (LP4-01's state machine) are pinned with it.
   ['invitations', 'invitations_accepted_has_time', 'fac7bc4a4288c592a8fd7d45d5909cad'],
@@ -1382,6 +1384,8 @@ export const INTEGRITY_CHECKS = Object.freeze([
   // holding; the share percent is a percentage.
   ['subsidiaries', 'subsidiaries_root_check', '09210997478fc6effe8bb45885cca4f8'],
   ['subsidiaries', 'subsidiaries_share_percent_check', '809fd0c8686e3550c74c384a8ad19770'],
+  // PR2: a company's retirement names its time before its actor.
+  ['subsidiaries', 'subsidiaries_retired_check', 'af34449b5b951e9c15bcc31d913f66b1'],
   // inc26-central-reporter-onboarding (D3): an access row's two kinds, and a
   // grant row's non-empty category list.
   ['user_subsidiary_access', 'user_subsidiary_access_grant_categories_check', '02361f259a7b2ebc1388f6b3834ad671'],

@@ -527,6 +527,8 @@ export class BulkUploadsService {
     const result = await this.prisma.$transaction(async (tx) => {
       const [locked] = await tx.$queryRaw<Pick<ImportBatch, 'state' | 'sheetName' | 'headerRow'>[]>`
         SELECT state, sheet_name AS "sheetName", header_row AS "headerRow" FROM import_batches WHERE id = ${upload.id}::uuid AND organisation_id = ${upload.organisationId}::uuid FOR UPDATE`;
+      // PR2: an intake has no final, positive count yet — not "already sent".
+      if (locked?.state === 'intake') throw bulkErrors.notEligible();
       if (locked?.state !== 'draft') throw bulkErrors.notDraft();
       if (locked.sheetName !== upload.sheetName || locked.headerRow !== upload.headerRow) throw bulkErrors.previewRequired();
       // One send of a file at a time per organisation and category: a send of

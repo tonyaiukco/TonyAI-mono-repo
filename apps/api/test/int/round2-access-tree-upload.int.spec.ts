@@ -1,0 +1,670 @@
+/**
+ * phase3-round2-access-tree-and-upload, PR2 groups 2–5 on the real database,
+ * the services on the RUNTIME role and the routes through the real
+ * application:
+ *  - 2.2 restoring a kept withdrawal, and the memberships rows that offer it;
+ *  - 3.2 a masterkey opens an independent organisation (POST /organisations);
+ *  - 3.3/3.4 the company tree: who reads it, moves and retirement;
+ *  - 4.2 stored review routes drive the queues; 4.3 the operator's routing
+ *    reconciliation of legacy pending items;
+ *  - 5.1/5.2 the bulk upload intake and its eligibility verdict.
+ * Synthetic tenants only, removed after each test with their Storage objects.
+ */
+import { randomUUID } from 'node:crypto';
+import { ActivityRecordStatus, UserRole } from '@tonyai/db';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuditService } from '../../src/audit/audit.service';
+import { AccessAdminService } from '../../src/auth/access-admin.service';
+import type { RequestUser } from '../../src/auth/auth.types';
+import { errorCodeOf } from '../../src/common/api-error';
+import { CompanyTreeService } from '../../src/company-tree/company-tree.service';
+import { OnboardingOperator } from '../../src/onboarding/onboarding-operator';
+import type { PrismaService } from '../../src/prisma/prisma.service';
+import type { StorageService } from '../../src/storage/storage.service';
+import { UsersQueryService } from '../../src/users/users-query.service';
+import { at, CARD_COLUMN, cardWorkbook, type CardRow } from '../fixtures/bulk/mobile-combustion';
+import {
+  addMember, attachEvidence, connect, connectOwner, createRecord, createTenant, deferred, holdBefore, recordInput, TENANT_ORG_PREFIX, type Tenant,
+} from './db';
+import { formedBatchRecord } from './fuel-batch-fixture';
+import { startHttpApp, XLSX, type Answer, type HttpApp } from './http-app';
+import { failingAuditClient, lifecycleServices } from './services';
+import { localStorage, objectExists, removeTenantObjects } from './storage';
+import { loadTrReleases } from './tr-releases';
+
+let runtime: PrismaService;
+let owner: PrismaService;
+let http: HttpApp;
+let storage: StorageService;
+let A: Tenant;
+let B: Tenant;
+/** Organisations a test opened through POST /organisations, removed after it. */
+const opened: string[] = [];
+
+beforeAll(async () => {
+  await loadTrReleases();
+  runtime = connect(4);
+  owner = connectOwner(2);
+  storage = localStorage();
+  http = await startHttpApp();
+}, 120_000);
+
+afterAll(async () => {
+  await http?.close();
+  await Promise.all([runtime?.$disconnect(), owner?.$disconnect()]);
+});
+
+beforeEach(async () => {
+  A = await createTenant();
+  B = await createTenant();
+});
+
+afterEach(async () => {
+  for (const id of opened.splice(0)) {
+    await owner.auditLog.deleteMany({ where: { organisationId: id } });
+    await owner.organisation.delete({ where: { id } }).catch(() => undefined);
+  }
+  for (const t of [A, B]) {
+    if (!t) continue;
+    for (const subsidiaryId of [t.subsidiaryId, t.otherSubsidiaryId]) {
+      await removeTenantObjects(runtime, storage, { subsidiaryId, organisationId: t.organisationId });
+    }
+  }
+  await Promise.all([A?.cleanup(), B?.cleanup()]);
+}, 60_000);
+
+const audit = () => new AuditService(runtime);
+const access = (db: PrismaService = runtime) => new AccessAdminService(db, new AuditService(db));
+const query = () => new UsersQueryService(runtime);
+const ok = (answer: Answer, status = 200): any => {
+  if (answer.status !== status) throw new Error(`expected ${status}, got ${answer.status}: ${answer.text}`);
+  return answer.json;
+};
+const codeOf = async (p: Promise<unknown>) => errorCodeOf(await p.then(() => null, (e: unknown) => e));
+const statusOf = async (p: Promise<unknown>) => ((await p.then(() => null, (e: unknown) => e)) as { status?: number } | null)?.status;
+
+// ── 2.2 Restore ──────────────────────────────────────────────────────────────
+
+describe('2.2 restoring a kept withdrawal', () => {
+  /**
+   * A kept withdrawal written by the owner: a complete one as the access
+   * trigger keeps it (`removal`); one missing a fact as the legacy back-fill
+   * keeps it (`audit_backfill`, naming its legacy delete row).
+   */
+  const removal = async (profileId: string, subsidiaryId: string, row: { kind?: string | null; role?: UserRole | null; categories?: string[] | null }) => {
+    const kind = row.kind === undefined ? 'assigned' : row.kind;
+    const role = row.role === undefined ? UserRole.standard_user : row.role;
+    const known = row.categories !== null && row.categories !== undefined;
+    const complete = kind !== null && role !== null && known;
+    const legacyRow = complete ? null : await owner.auditLog.create({ data: {
+      userId: A.users.masterkey.id, role: 'masterkey', organisationId: A.organisationId, action: 'delete', entity: 'subsidiary_access',
+      entityId: profileId, diff: { subsidiaryId }, createdAt: new Date(Date.now() - 120_000),
+    } });
+    return owner.membershipAccessRemoval.create({
+      data: {
+        profileId, organisationId: A.organisationId, subsidiaryId, kind, role, categories: row.categories ?? [], categoriesKnown: known,
+        source: complete ? 'removal' : 'audit_backfill', auditLogId: legacyRow?.id ?? null, removedAt: new Date(Date.now() - 60_000),
+      },
+    });
+  };
+
+  it('restores a known row exactly — a recorded empty category list included — with its audit and restoredAt in one transaction; a replay is membership_exists', async () => {
+    const person = await addMember(owner, A, UserRole.standard_user, { grants: [A.otherSubsidiaryId], categories: [] });
+    await access().replaceSubsidiaryAccess(A.users.masterkey, person.id, []);
+    const [kept] = await owner.membershipAccessRemoval.findMany({ where: { profileId: person.id } });
+    expect(kept).toMatchObject({ subsidiaryId: A.otherSubsidiaryId, kind: 'assigned', role: 'standard_user', categories: [], categoriesKnown: true, restoredAt: null });
+    const row = (await query().membershipsOf(A.users.masterkey, person.id)).find((r) => r.state === 'access_removed');
+    expect(row?.removal?.plan).toEqual({ ready: true, grant: { subsidiaryId: A.otherSubsidiaryId, kind: 'assigned', role: 'standard_user', categories: [] } });
+
+    // An audit that fails takes the restore with it.
+    await expect(access(failingAuditClient(runtime)).restoreAccess(A.users.masterkey, person.id, { removalId: kept!.id })).rejects.toThrow();
+    expect(await owner.membershipAccessRemoval.findUniqueOrThrow({ where: { id: kept!.id } })).toMatchObject({ restoredAt: null, restoredBy: null });
+    expect(await owner.userSubsidiaryAccess.count({ where: { userId: person.id } })).toBe(0);
+
+    await access().restoreAccess(A.users.masterkey, person.id, { removalId: kept!.id });
+    expect(await owner.userSubsidiaryAccess.findMany({ where: { userId: person.id }, select: { subsidiaryId: true, kind: true, role: true, categories: true } }))
+      .toEqual([{ subsidiaryId: A.otherSubsidiaryId, kind: 'assigned', role: 'standard_user', categories: [] }]);
+    expect(await owner.membershipAccessRemoval.findUniqueOrThrow({ where: { id: kept!.id } })).toMatchObject({ restoredAt: expect.any(Date), restoredBy: A.users.masterkey.id });
+    const rows = await owner.auditLog.findMany({ where: { entityId: person.id, action: 'restore' } });
+    expect(rows).toEqual([expect.objectContaining({
+      entity: 'subsidiary_access', userId: A.users.masterkey.id, organisationId: A.organisationId,
+      diff: { removalId: kept!.id, subsidiaryId: A.otherSubsidiaryId, kind: 'assigned', role: 'standard_user', categories: [] },
+    })]);
+    // Restored: no longer offered; a replay is refused and writes nothing.
+    expect((await query().membershipsOf(A.users.masterkey, person.id)).filter((r) => r.state === 'access_removed')).toEqual([]);
+    expect(await codeOf(access().restoreAccess(A.users.masterkey, person.id, { removalId: kept!.id }))).toBe('membership_exists');
+    expect(await owner.auditLog.count({ where: { entityId: person.id, action: 'restore' } })).toBe(1);
+  });
+
+  it('a legacy row with no role asks for one (access_restore_incomplete), then restores with the explicit choice', async () => {
+    const person = await addMember(owner, A, UserRole.standard_user, { grants: [A.subsidiaryId] });
+    const legacy = await removal(person.id, A.otherSubsidiaryId, { role: null, categories: null });
+    const row = (await query().membershipsOf(A.users.masterkey, person.id)).find((r) => r.removal?.id === legacy.id);
+    expect(row).toMatchObject({ state: 'access_removed', role: null, removal: { plan: { ready: false, missing: ['role', 'categories'] } } });
+    expect(await codeOf(access().restoreAccess(A.users.masterkey, person.id, { removalId: legacy.id }))).toBe('access_restore_incomplete');
+    expect(await codeOf(access().restoreAccess(A.users.masterkey, person.id, { removalId: legacy.id, role: 'standard_user' }))).toBe('access_restore_incomplete');
+    expect(await owner.userSubsidiaryAccess.count({ where: { userId: person.id, subsidiaryId: A.otherSubsidiaryId } })).toBe(0);
+    await access().restoreAccess(A.users.masterkey, person.id, { removalId: legacy.id, role: 'standard_user', categories: ['Electricity'] });
+    expect(await owner.userSubsidiaryAccess.findMany({ where: { userId: person.id, subsidiaryId: A.otherSubsidiaryId }, select: { role: true, categories: true } }))
+      .toEqual([{ role: 'standard_user', categories: ['Electricity'] }]);
+  });
+
+  it("a super_admin restores only a standard user's company row inside its companies; never a reporter grant or a super_admin's role", async () => {
+    const person = await addMember(owner, A, UserRole.standard_user, { grants: [A.subsidiaryId] });
+    // Withdrawn by any writer: the access trigger keeps it (a standard user's row of the super_admin's company).
+    await owner.userSubsidiaryAccess.deleteMany({ where: { userId: person.id } });
+    const [kept] = await owner.membershipAccessRemoval.findMany({ where: { profileId: person.id } });
+    const outside = await removal(person.id, A.otherSubsidiaryId, { categories: ['Electricity'] });
+    const reporter = await removal(person.id, A.subsidiaryId, { kind: 'central_reporter', categories: ['Electricity'] });
+    const superRole = await removal(person.id, A.subsidiaryId, { role: UserRole.super_admin, categories: [] });
+    const actor = A.users.superAdmin;
+    expect(await codeOf(access().restoreAccess(actor, person.id, { removalId: outside.id }))).toBe('user_not_found');
+    expect(await codeOf(access().restoreAccess(actor, person.id, { removalId: reporter.id }))).toBe('user_not_found');
+    expect(await statusOf(access().restoreAccess(actor, person.id, { removalId: superRole.id }))).toBe(403);
+    expect(await owner.userSubsidiaryAccess.count({ where: { userId: person.id } })).toBe(0);
+    // Only the standard user's own company row is offered to the super_admin. The masterkey is offered the
+    // latest withdrawal of each company and kind (the kept one is later than the super_admin role's).
+    const mine = (await query().membershipsOf(actor, person.id)).filter((r) => r.state === 'access_removed').map((r) => r.removal!.id);
+    expect(mine).toEqual([kept!.id]);
+    const all = (await query().membershipsOf(A.users.masterkey, person.id)).filter((r) => r.state === 'access_removed').map((r) => r.removal!.id);
+    expect(all.sort()).toEqual([outside.id, kept!.id, reporter.id].sort());
+    // The masterkey restores the super_admin role.
+    await access().restoreAccess(A.users.masterkey, person.id, { removalId: superRole.id });
+    expect(await owner.userSubsidiaryAccess.findMany({ where: { userId: person.id }, select: { role: true, subsidiaryId: true } }))
+      .toEqual([{ role: 'super_admin', subsidiaryId: A.subsidiaryId }]);
+  });
+
+  it('the runtime role may set only restored_at and restored_by on a kept withdrawal', async () => {
+    const attempt = (sql: string) => runtime.$executeRawUnsafe(sql).then(() => null, (e: unknown) => String(e));
+    expect(await attempt('UPDATE membership_access_removals SET restored_at = now(), restored_by = NULL WHERE false')).toBeNull();
+    for (const column of ['role = role', 'kind = kind', 'categories = categories', 'removed_at = removed_at', 'subsidiary_id = subsidiary_id']) {
+      expect(await attempt(`UPDATE membership_access_removals SET ${column} WHERE false`), column).toMatch(/permission denied/);
+    }
+    expect(await attempt('DELETE FROM membership_access_removals WHERE false')).toMatch(/permission denied/);
+  });
+});
+
+describe('2.1/2.2 the memberships rows', () => {
+  it('shows a pending, an expired and a removed membership with its plan; a super_admin sees only its standard users there', async () => {
+    const pendingPerson = B.users.auditor;
+    const invited = await access().inviteMember(A.users.masterkey, {
+      email: pendingPerson.email, fullName: 'X', role: UserRole.standard_user, language: 'en', access: [{ subsidiaryId: A.subsidiaryId, categories: ['Electricity'] as never }],
+    });
+    const expiredPerson = B.users.standardUser;
+    await access().inviteMember(A.users.masterkey, {
+      email: expiredPerson.email, fullName: 'X', role: UserRole.standard_user, language: 'en', access: [{ subsidiaryId: A.otherSubsidiaryId, categories: ['Electricity'] as never }],
+    });
+    await owner.$executeRaw`UPDATE invitation_issuances SET issued_at = now() - interval '8 days', expires_at = now() - interval '1 day'
+                             WHERE profile_id = ${expiredPerson.id}::uuid AND organisation_id = ${A.organisationId}::uuid`;
+    const removed = await addMember(owner, A, UserRole.standard_user, { grants: [A.subsidiaryId], categories: ['Electricity'] });
+    await access().replaceSubsidiaryAccess(A.users.masterkey, removed.id, []);
+
+    const rows = (await query().memberships(A.users.masterkey, { limit: 100 })).items;
+    const of = (id: string) => rows.filter((r) => r.profileId === id);
+    expect(of(pendingPerson.id)).toEqual([expect.objectContaining({
+      subsidiaryId: A.subsidiaryId, role: 'standard_user', kind: 'assigned', state: 'invitation_pending',
+      invitation: expect.objectContaining({ state: 'open', expiryBasis: 'issuance', issuedBy: A.users.masterkey.id }), removal: null,
+    })]);
+    expect(invited.kind).toBe('invited');
+    expect(of(expiredPerson.id)).toEqual([expect.objectContaining({ state: 'invitation_expired', invitation: expect.objectContaining({ state: 'expired' }) })]);
+    expect(of(removed.id)).toEqual([
+      expect.objectContaining({ subsidiaryId: null, state: 'active' }),
+      expect.objectContaining({
+        subsidiaryId: A.subsidiaryId, state: 'access_removed', invitation: null,
+        removal: expect.objectContaining({ plan: { ready: true, grant: { subsidiaryId: A.subsidiaryId, kind: 'assigned', role: 'standard_user', categories: ['Electricity'] } } }),
+      }),
+    ]);
+    expect(of(A.users.masterkey.id)).toEqual([expect.objectContaining({ subsidiaryId: null, role: 'masterkey', state: 'active' })]);
+
+    // The super_admin of A's first company: standard users' rows of that company only.
+    const narrowed = (await query().memberships(A.users.superAdmin, { limit: 100 })).items;
+    expect(narrowed.length).toBeGreaterThan(0);
+    for (const r of narrowed) {
+      expect(r.subsidiaryId === A.subsidiaryId || r.subsidiaryId === null, JSON.stringify(r)).toBe(true);
+      expect(r.role === 'standard_user', JSON.stringify(r)).toBe(true);
+    }
+    const ids = new Set(narrowed.map((r) => r.profileId));
+    for (const hidden of [A.users.masterkey.id, A.users.auditor.id, A.users.superAdmin.id, expiredPerson.id]) expect(ids.has(hidden)).toBe(false);
+    expect(ids.has(pendingPerson.id)).toBe(true);
+    expect(ids.has(removed.id)).toBe(true);
+  });
+});
+
+// ── 3.2 New organisation ─────────────────────────────────────────────────────
+
+describe('3.2 a masterkey opens an independent organisation', () => {
+  it('the creator is its accepted masterkey and its root holding is created; a retry answers the same; others are refused; nothing crosses', async () => {
+    const requestId = randomUUID();
+    const body = { legalName: `${TENANT_ORG_PREFIX}opened ${requestId.slice(0, 8)}`, tradingName: 'Opened Trading', country: 'tr', geographyCode: 'TR', requestId };
+    const companiesBefore = await owner.subsidiary.findMany({ where: { organisationId: A.organisationId }, select: { id: true, parentId: true, nodeType: true }, orderBy: { id: 'asc' } });
+    for (const who of [A.users.auditor, A.users.superAdmin, A.users.standardUser]) {
+      expect((await http.call(who.id, 'POST', '/organisations', body)).status, who.role).toBe(403);
+    }
+    expect(await owner.organisation.count({ where: { id: requestId } })).toBe(0);
+
+    const created = ok(await http.call(A.users.masterkey.id, 'POST', '/organisations', body), 201);
+    opened.push(created.organisationId);
+    expect(created).toEqual({ organisationId: requestId, rootSubsidiaryId: expect.any(String) });
+    expect(await owner.organisation.findUniqueOrThrow({ where: { id: requestId } })).toMatchObject({ tradingName: 'Opened Trading', country: 'TR', reportingCurrency: 'TRY', onboardingCompletedAt: null });
+    expect(await owner.organisationMembership.findMany({ where: { organisationId: requestId } })).toEqual([
+      expect.objectContaining({ profileId: A.users.masterkey.id, role: 'masterkey', acceptedAt: expect.any(Date), acceptance: 'direct', removedAt: null }),
+    ]);
+    expect(await owner.subsidiary.findMany({ where: { organisationId: requestId }, select: { id: true, parentId: true, nodeType: true } }))
+      .toEqual([{ id: created.rootSubsidiaryId, parentId: null, nodeType: 'holding' }]);
+    const audits = await owner.auditLog.count({ where: { organisationId: requestId } });
+    expect(audits).toBeGreaterThan(0);
+
+    // A retry: the same ids, nothing more written.
+    expect(ok(await http.call(A.users.masterkey.id, 'POST', '/organisations', body, undefined, A.organisationId), 201)).toEqual(created);
+    expect(await owner.subsidiary.count({ where: { organisationId: requestId } })).toBe(1);
+    expect(await owner.auditLog.count({ where: { organisationId: requestId } })).toBe(audits);
+    // Another masterkey's retry of that id is not its organisation.
+    const other = await addMember(owner, A, UserRole.masterkey);
+    expect((await http.call(other.id, 'POST', '/organisations', body)).status).toBe(404);
+
+    // The old organisation's tree is untouched; the new one sees none of its people or records.
+    expect(await owner.subsidiary.findMany({ where: { organisationId: A.organisationId }, select: { id: true, parentId: true, nodeType: true }, orderBy: { id: 'asc' } }))
+      .toEqual(companiesBefore);
+    await createRecord(runtime, A, { createdBy: A.users.masterkey.id });
+    const people = ok(await http.call(A.users.masterkey.id, 'GET', '/users?limit=100', undefined, undefined, requestId));
+    expect(people.items.map((u: { id: string }) => u.id)).toEqual([A.users.masterkey.id]);
+    const records = ok(await http.call(A.users.masterkey.id, 'GET', '/activity-records?limit=50', undefined, undefined, requestId));
+    expect(records.items).toEqual([]);
+    // Two active organisations now: a request names one.
+    expect((await http.call(A.users.masterkey.id, 'GET', '/subsidiaries')).json?.code).toBe('organisation_selection_required');
+  });
+});
+
+// ── 3.3/3.4 The company tree ─────────────────────────────────────────────────
+
+describe('3.3/3.4 the company tree', () => {
+  /** A company node of A, written by the owner (A's first company is the holding). */
+  const node = async (nodeType: 'company' | 'sub_holding' | 'child_company', parentId: string, name: string) =>
+    (await owner.subsidiary.create({ data: { organisationId: A.organisationId, legalName: `Int-test ${name}`, geographyCode: 'UK', nodeType, parentId }, select: { id: true } })).id;
+  const H = () => A.subsidiaryId;
+  const O = () => A.otherSubsidiaryId;
+  const tree = async (user: RequestUser, membership?: string) => http.call(user.id, 'GET', '/company-tree', undefined, membership);
+  const move = (user: RequestUser, target: { kind: 'company' | 'location'; id: string }, newParentId: string) =>
+    http.call(user.id, 'POST', '/company-tree/move', { target, newParentId });
+
+  it('only a masterkey, an auditor or a super_admin reads the tree; a standard user and a central reporter are refused', async () => {
+    expect((await tree(A.users.standardUser)).status).toBe(403);
+    const reporter = await addMember(owner, A, UserRole.standard_user);
+    await owner.userSubsidiaryAccess.create({ data: { userId: reporter.id, subsidiaryId: A.otherSubsidiaryId, organisationId: A.organisationId, kind: 'central_reporter', role: UserRole.standard_user, categories: ['Electricity'] } });
+    expect((await tree(reporter, 'central_reporter')).status).toBe(403);
+  });
+
+  it('a super_admin reads its companies with the chain above them; an auditor reads with no actions or people; a retired company shows inactive', async () => {
+    const X = await node('company', H(), 'X');
+    const Y = await node('child_company', O(), 'Y');
+    await owner.userSubsidiaryAccess.create({ data: { userId: A.users.superAdmin.id, subsidiaryId: Y, organisationId: A.organisationId, role: UserRole.super_admin } });
+    const full = ok(await tree(A.users.masterkey));
+    expect(full.nodes.map((n: { id: string }) => n.id)).toEqual(expect.arrayContaining([A.organisationId, H(), O(), X, Y]));
+    expect(full.people.length).toBeGreaterThan(0);
+
+    const scoped = ok(await tree(A.users.superAdmin, Y));
+    const byId = new Map<string, any>(scoped.nodes.map((n: any) => [n.id, n]));
+    expect([...byId.keys()].sort()).toEqual([A.organisationId, H(), O(), Y].sort());
+    expect(byId.get(O()).actions).toEqual([]);
+    expect(byId.get(H()).actions).toEqual([]);
+    expect(byId.has(X)).toBe(false);
+
+    const read = ok(await tree(A.users.auditor));
+    expect(read.nodes.map((n: { id: string }) => n.id)).toEqual(expect.arrayContaining([H(), O(), X, Y]));
+    expect(read.nodes.every((n: { actions: unknown[] }) => n.actions.length === 0)).toBe(true);
+    expect(read.people).toEqual([]);
+    await createRecord(runtime, A, { subsidiaryId: Y, createdBy: A.users.masterkey.id });
+    ok(await http.call(A.users.masterkey.id, 'POST', '/company-tree/retire', { target: { kind: 'company', id: Y } }));
+    expect(ok(await tree(A.users.masterkey)).nodes.find((n: { id: string }) => n.id === Y)).toMatchObject({ active: false, holdsRecords: true, actions: [] });
+  });
+
+  const waitQueued = async () => {
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      const [{ n }] = await owner.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND locktype IN ('transactionid', 'tuple')`;
+      if (n > 0) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error('nothing queued on a row lock');
+  };
+
+
+  it('moves a record-free company and a reference-free location keeping their ids, audited before and after; refuses records below, a cycle and a foreign parent', async () => {
+    const X = await node('company', H(), 'X');
+    const Z = await node('sub_holding', H(), 'Z');
+    const Z2 = await node('sub_holding', Z, 'Z2');
+    const Y = await node('child_company', O(), 'Y');
+    const site = (await owner.location.create({ data: { subsidiaryId: O(), name: 'Int-test site', geographyCode: 'UK' }, select: { id: true } })).id;
+
+    ok(await move(A.users.masterkey, { kind: 'company', id: X }, Z));
+    expect(await owner.subsidiary.findUniqueOrThrow({ where: { id: X }, select: { id: true, parentId: true } })).toEqual({ id: X, parentId: Z });
+    const moved = await owner.auditLog.findMany({ where: { entityId: X, entity: 'subsidiary', action: 'update' } });
+    expect(JSON.stringify(moved.map((r) => r.diff))).toContain(H());
+    expect(JSON.stringify(moved.map((r) => r.diff))).toContain(Z);
+
+    // (A location's move: the test below.)
+
+    // Records anywhere below: refused; a cycle and a foreign parent: refused; nothing changes.
+    await createRecord(runtime, A, { subsidiaryId: Y, createdBy: A.users.masterkey.id });
+    const blocked = await move(A.users.masterkey, { kind: 'company', id: O() }, Z);
+    expect([blocked.status, blocked.json?.code]).toEqual([409, 'node_move_blocked']);
+    const cycle = await move(A.users.masterkey, { kind: 'company', id: Z }, Z2);
+    expect(cycle.status, cycle.text).toBeGreaterThanOrEqual(400);
+    expect(cycle.status).toBeLessThan(500);
+    const foreign = await move(A.users.masterkey, { kind: 'company', id: X }, B.subsidiaryId);
+    expect(foreign.status, foreign.text).toBeGreaterThanOrEqual(400);
+    expect(foreign.status).toBeLessThan(500);
+    const foreignSite = await move(A.users.masterkey, { kind: 'location', id: site }, B.subsidiaryId);
+    expect([foreignSite.status, foreignSite.json?.code]).toEqual([404, 'subsidiary_not_found']);
+    // A location under records is refused before any write.
+    await createRecord(runtime, A, { subsidiaryId: O(), locationId: site, createdBy: A.users.masterkey.id, periodValue: 'May' });
+    const busySite = await move(A.users.masterkey, { kind: 'location', id: site }, X);
+    expect([busySite.status, busySite.json?.code]).toEqual([409, 'node_move_blocked']);
+    expect(await owner.subsidiary.findMany({ where: { id: { in: [O(), Z, X] } }, select: { id: true, parentId: true }, orderBy: { id: 'asc' } }))
+      .toEqual([{ id: O(), parentId: H() }, { id: Z, parentId: H() }, { id: X, parentId: Z }].sort((a, b) => a.id.localeCompare(b.id)));
+    // Only a masterkey moves.
+    expect((await move(A.users.auditor, { kind: 'location', id: site }, O())).status).toBe(403);
+  });
+
+  it('moves a reference-free location keeping its id, audited before and after', async () => {
+    const X = await node('company', H(), 'X');
+    const site = (await owner.location.create({ data: { subsidiaryId: O(), name: 'Int-test site', geographyCode: 'UK' }, select: { id: true } })).id;
+    ok(await move(A.users.masterkey, { kind: 'location', id: site }, X));
+    expect(await owner.location.findUniqueOrThrow({ where: { id: site }, select: { id: true, subsidiaryId: true } })).toEqual({ id: site, subsidiaryId: X });
+    expect((await owner.auditLog.findMany({ where: { entityId: site, entity: 'location', action: 'update' } })).map((r) => r.diff))
+      .toEqual([{ before: { subsidiaryId: O() }, after: { subsidiaryId: X } }]);
+  });
+
+  it('the move first: it holds the location; a record on it waits and meets the moved location', async () => {
+    const X = await node('company', H(), 'X');
+    const second = (await owner.location.create({ data: { subsidiaryId: H(), name: 'Int-test site 2', geographyCode: 'UK' }, select: { id: true } })).id;
+    const hold = holdBefore(runtime, 'Location', 'update');
+    const service = new CompanyTreeService(hold.client, {} as never, new UsersQueryService(runtime), new AuditService(hold.client));
+    vi.spyOn(service, 'read').mockResolvedValue({ organisationId: A.organisationId, nodes: [], people: [] }); // the read defect above
+    const movingFirst = service.move(A.users.masterkey, { target: { kind: 'location', id: second }, newParentId: X });
+    await hold.reached();
+    const inserting = runtime.activityRecord.create({ data: recordInput(A, { locationId: second, createdBy: A.users.masterkey.id, periodValue: 'April' }) })
+      .then(() => 'stored' as const, (e: unknown) => e);
+    await waitQueued();
+    hold.release();
+    await movingFirst;
+    expect(await inserting).not.toBe('stored');
+    expect((await owner.location.findUniqueOrThrow({ where: { id: second } })).subsidiaryId).toBe(X);
+    expect(await owner.activityRecord.count({ where: { locationId: second } })).toBe(0);
+  });
+
+  it('a record first: its transaction holds the location; the move waits, then finds the record and is refused', async () => {
+    const X = await node('company', H(), 'X');
+    const site = async () => (await owner.location.create({ data: { subsidiaryId: H(), name: `Int-test site ${randomUUID().slice(0, 6)}`, geographyCode: 'UK' }, select: { id: true } })).id;
+
+    // The record first: its transaction holds the site's key; the move waits, then finds it.
+    const first = await site();
+    const held = deferred();
+    const release = deferred();
+    const writing = runtime.$transaction(async (tx) => {
+      await tx.activityRecord.create({ data: recordInput(A, { locationId: first, createdBy: A.users.masterkey.id, periodValue: 'March' }) });
+      held.resolve();
+      await release.promise;
+    }, { timeout: 20_000 });
+    await held.promise;
+    const moving = move(A.users.masterkey, { kind: 'location', id: first }, X);
+    await waitQueued();
+    release.resolve();
+    await writing;
+    const refused = await moving;
+    expect([refused.status, refused.json?.code]).toEqual([409, 'node_move_blocked']);
+    expect((await owner.location.findUniqueOrThrow({ where: { id: first } })).subsidiaryId).toBe(H());
+    expect(await owner.activityRecord.count({ where: { locationId: first } })).toBe(1);
+
+  });
+
+  it('retiring a company with records keeps its history and refuses its next record (TA019, runtime role); the holding is not retired', async () => {
+    const Y = await node('child_company', O(), 'Y');
+    const kept = await createRecord(runtime, A, { subsidiaryId: Y, createdBy: A.users.masterkey.id });
+    const retire = (id: string) => http.call(A.users.masterkey.id, 'POST', '/company-tree/retire', { target: { kind: 'company', id } });
+    expect((await http.call(A.users.superAdmin.id, 'POST', '/company-tree/retire', { target: { kind: 'company', id: Y } })).status).toBe(403);
+    ok(await retire(Y));
+    expect(await owner.subsidiary.findUniqueOrThrow({ where: { id: Y } })).toMatchObject({ retiredAt: expect.any(Date), retiredBy: A.users.masterkey.id });
+    expect(await owner.activityRecord.findUniqueOrThrow({ where: { id: kept.id } })).toMatchObject({ subsidiaryId: Y });
+    expect(await owner.auditLog.count({ where: { entityId: Y, action: 'retire' } })).toBe(1);
+    const next = await createRecord(runtime, A, { subsidiaryId: Y, createdBy: A.users.masterkey.id, periodValue: 'February' }).then(() => null, (e: unknown) => String(e));
+    expect(next).toMatch(/TA019|entity_closed_to_data_entry/);
+    // Retired again: nothing more written. The holding: refused.
+    ok(await retire(Y));
+    expect(await owner.auditLog.count({ where: { entityId: Y, action: 'retire' } })).toBe(1);
+    const holding = await retire(H());
+    expect([holding.status, holding.json?.code]).toEqual([400, 'node_placement_invalid']);
+    expect((await owner.subsidiary.findUniqueOrThrow({ where: { id: H() } })).retiredAt).toBeNull();
+  });
+});
+
+// ── 4.2 Stored routes ────────────────────────────────────────────────────────
+
+describe('4.2 stored review routes drive the queues', () => {
+  const s = () => lifecycleServices(runtime);
+  let month = 0;
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  async function submitted(author: RequestUser) {
+    const record = await createRecord(runtime, A, { createdBy: author.id, periodValue: MONTHS[month++ % 12] }, { priced: true });
+    await attachEvidence(runtime, A, [record.id]);
+    const dto = await s().records.submit(author, record.id);
+    return { id: record.id, submittedAt: dto.submittedAt ?? null };
+  }
+  const queueOf = async (id: string) => (await owner.reviewAssignment.findMany({ where: { activityRecordId: id }, orderBy: { submissionCount: 'asc' }, select: { queue: true, submissionCount: true } }));
+  const awaiting = async (user: RequestUser) => {
+    const page = await s().records.listPage(user, { awaitingMyDecision: true, limit: 100 } as never);
+    const meta = await s().records.metadata(user, { awaitingMyDecision: true } as never);
+    expect(meta.total).toBe(page.items.length);
+    return page.items.map((r) => r.id).sort();
+  };
+
+  it("routes by the author at submission; a staffing change later keeps the route, the masterkey falls back; the lists agree with the decision check; a resubmission routes anew", async () => {
+    month = 0;
+    const byReporter = await submitted(A.users.standardUser);
+    const bySuperAdmin = await submitted(A.users.superAdmin);
+    expect(await queueOf(byReporter.id)).toEqual([{ queue: 'company_super_admins', submissionCount: 1 }]);
+    expect(await queueOf(bySuperAdmin.id)).toEqual([{ queue: 'organisation_masterkeys', submissionCount: 1 }]);
+    expect(await awaiting(A.users.superAdmin)).toEqual([byReporter.id]);
+    expect(await awaiting(A.users.masterkey)).toEqual([bySuperAdmin.id]);
+    // The decision check agrees with the lists.
+    expect(await codeOf(s().records.approve(A.users.masterkey, byReporter.id, byReporter.submittedAt))).toBe('not_record_approver');
+    expect(await codeOf(s().records.approve(A.users.superAdmin, bySuperAdmin.id, bySuperAdmin.submittedAt))).toBe('self_approval_forbidden');
+    const colleague = await addMember(owner, A, UserRole.super_admin, { grants: [A.subsidiaryId] });
+    expect(await codeOf(s().records.approve(colleague, bySuperAdmin.id, bySuperAdmin.submittedAt))).toBe('not_record_approver');
+    expect(await awaiting(colleague)).toEqual([byReporter.id]);
+    await owner.userSubsidiaryAccess.deleteMany({ where: { userId: colleague.id } });
+
+    // The company's super_admin is withdrawn: the route stays; the masterkey decides as the fallback.
+    await owner.userSubsidiaryAccess.deleteMany({ where: { userId: A.users.superAdmin.id } });
+    expect(await queueOf(byReporter.id)).toEqual([{ queue: 'company_super_admins', submissionCount: 1 }]);
+    expect(await awaiting(A.users.superAdmin)).toEqual([]);
+    expect(await awaiting(A.users.masterkey)).toEqual([byReporter.id, bySuperAdmin.id].sort());
+    await expect(s().records.approve(A.users.superAdmin, byReporter.id, byReporter.submittedAt)).rejects.toThrow();
+    expect((await s().records.approve(A.users.masterkey, byReporter.id, byReporter.submittedAt)).status).toBe(ActivityRecordStatus.approved);
+
+    // Returned and resubmitted: the new attempt has its own route; the first stays.
+    await s().records.reject(A.users.masterkey, bySuperAdmin.id, 'Please recheck', bySuperAdmin.submittedAt);
+    await s().records.submit(A.users.superAdmin, bySuperAdmin.id);
+    expect((await queueOf(bySuperAdmin.id)).map((a) => a.submissionCount)).toEqual([1, 2]);
+    expect(await awaiting(A.users.masterkey)).toEqual([bySuperAdmin.id]);
+  });
+
+  it("a package and its records share its route: each record's routing names the package's assignment", async () => {
+    await owner.subsidiary.update({ where: { id: A.subsidiaryId }, data: { geographyCode: 'TR' } });
+    const { batchId, recordId } = await formedBatchRecord(owner, A);
+    await attachEvidence(runtime, A, [recordId]);
+    const { FuelBatchesService } = await import('../../src/fuel-batches/fuel-batches.service');
+    const services = lifecycleServices(runtime);
+    const batches = new FuelBatchesService(runtime, new AuditService(runtime), services.records, services.evidence);
+    const author = { ...A.users.masterkey, accessibleSubsidiaryIds: [A.subsidiaryId, A.otherSubsidiaryId] };
+    await batches.submit(author, batchId, undefined);
+    const pkg = await owner.reviewAssignment.findFirstOrThrow({ where: { fuelBatchId: batchId, subject: 'package' } });
+    const [record] = (await services.records.listPage(A.users.masterkey, { limit: 100 } as never)).items.filter((r) => r.id === recordId);
+    expect((record as { routing?: unknown }).routing).toMatchObject({ kind: 'assigned', assignment: { queue: pkg.queue, packageAssignmentId: pkg.id, subject: 'record' } });
+  });
+});
+
+// ── 4.3 Operator routing ─────────────────────────────────────────────────────
+
+describe('4.3 the operator routes legacy pending items', () => {
+  const operator = () => new OnboardingOperator(owner, 'ops@tonyai.test', {} as never, { apply: async () => false } as never);
+  /** A pending record with no stored route, as the previous revision left it, and its submission's audit row. */
+  async function legacy(periodValue: string, submittedAt: Date, status: ActivityRecordStatus = ActivityRecordStatus.submitted) {
+    const record = await createRecord(owner, A, { createdBy: A.users.standardUser.id, status, submittedAt, submissionCount: 1, periodValue }, { priced: true });
+    await owner.auditLog.create({ data: {
+      userId: A.users.standardUser.id, role: 'standard_user', organisationId: A.organisationId,
+      action: 'submit', entity: 'activity_record', entityId: record.id, createdAt: submittedAt,
+    } });
+    return record;
+  }
+
+  it('writes a proven route once, audited; a second run writes nothing; a decided item is never touched', async () => {
+    const submittedAt = new Date(Date.now() - 3_600_000);
+    const pending = await legacy('May', submittedAt);
+    const decided = await legacy('June', submittedAt, ActivityRecordStatus.approved);
+    const dry = await operator().routing(A.organisationId, false);
+    expect(dry).toMatchObject({ applied: false, legacy: 1, resolved: 1, unresolved: 0, written: 0 });
+    expect(dry.items).toEqual([expect.objectContaining({ subject: 'record', id: pending.id, queue: 'company_super_admins', unresolved: null })]);
+    expect(await owner.reviewAssignment.count({ where: { activityRecordId: pending.id } })).toBe(0);
+
+    expect(await operator().routing(A.organisationId, true)).toMatchObject({ applied: true, written: 1 });
+    expect(await owner.reviewAssignment.findMany({ where: { activityRecordId: pending.id }, select: { queue: true, submissionCount: true, submittedBy: true } }))
+      .toEqual([{ queue: 'company_super_admins', submissionCount: 1, submittedBy: A.users.standardUser.id }]);
+    expect(await owner.auditLog.findMany({ where: { entityId: pending.id, action: 'reconcile' }, select: { userId: true, organisationId: true, entity: true } }))
+      .toEqual([{ userId: null, organisationId: A.organisationId, entity: 'review_assignment' }]);
+    expect(await operator().routing(A.organisationId, true)).toMatchObject({ legacy: 0, written: 0 });
+    expect(await owner.auditLog.count({ where: { entityId: pending.id, action: 'reconcile' } })).toBe(1);
+    expect(await owner.reviewAssignment.count({ where: { activityRecordId: decided.id } })).toBe(0);
+    // Another organisation's run sees none of A's.
+    expect(await operator().routing(B.organisationId, true)).toMatchObject({ legacy: 0, written: 0 });
+  });
+
+  it('a staffing change after the submission leaves the item unresolved on its existing path', async () => {
+    const pending = await legacy('July', new Date(Date.now() - 3_600_000));
+    await access().replaceSubsidiaryAccess(A.users.masterkey, A.users.superAdmin.id, [{ subsidiaryId: A.otherSubsidiaryId, categories: [] }]);
+    const report = await operator().routing(A.organisationId, true);
+    expect(report).toMatchObject({ legacy: 1, resolved: 0, unresolved: 1, written: 0 });
+    expect(report.items).toEqual([expect.objectContaining({ id: pending.id, queue: null, unresolved: 'staffing_changed' })]);
+    expect(await owner.reviewAssignment.count({ where: { activityRecordId: pending.id } })).toBe(0);
+  });
+});
+
+// ── 5.1/5.2 The upload intake ────────────────────────────────────────────────
+
+describe('5.1/5.2 the bulk upload intake', () => {
+  const MC = 'Mobile Combustion';
+  const LOJISTIK = 'Örnek Lojistik';
+  const ENERJI = 'Örnek Enerji';
+  const COLUMNS = {
+    entity: CARD_COLUMN['Şirket'], plate: CARD_COLUMN['Plaka'], fuel: CARD_COLUMN['Ürün'],
+    quantity: CARD_COLUMN['Miktar (LT)'], period: CARD_COLUMN['Tarih'], recordNo: CARD_COLUMN['Satış ID'],
+  };
+  const row = (company: string, plate: string, when: Date, quantity: string, saleId?: string): CardRow => ({ company, plate, product: 'MOTORİN', at: when, quantity, ...(saleId ? { saleId } : {}) });
+  const upload = async (user: RequestUser, bytes: Buffer, membership?: string) =>
+    ok(await http.upload(user.id, '/bulk-uploads', { bytes, name: 'kart.xlsx', type: XLSX }, { category: MC }, membership), 201);
+  const values = async (user: RequestUser, id: string, answers?: unknown) =>
+    ok(await http.call(user.id, 'POST', `/bulk-uploads/${id}/values`, { columns: COLUMNS, ...(answers ? { answers } : {}) }));
+  const recent = async (user: RequestUser) =>
+    (ok(await http.call(user.id, 'GET', `/bulk-uploads?category=${encodeURIComponent(MC)}`)).items as { id: string }[]).map((u) => u.id);
+  const promotions = (id: string) => owner.auditLog.count({ where: { entityId: id, entity: 'import_batch', action: 'update' } });
+
+  beforeEach(async () => {
+    await owner.subsidiary.update({ where: { id: A.subsidiaryId }, data: { geographyCode: 'TR', tradingName: LOJISTIK } });
+    await owner.subsidiary.update({ where: { id: A.otherSubsidiaryId }, data: { geographyCode: 'TR', tradingName: ENERJI } });
+  });
+
+  it('an intake is not listed; a final zero (1,871 rows, none enterable) opens no preview and makes no draft or package', async () => {
+    const rows = Array.from({ length: 1871 }, (_, i) => row(ENERJI, `34 ZZ ${1000 + i}`, at(2025, 1 + (i % 12), 1 + (i % 28), 8, 0), '10,00'));
+    const bytes = await cardWorkbook(rows);
+    const user = A.users.standardUser; // granted the first company only
+    const created = await upload(user, bytes);
+    expect(created.state).toBe('intake');
+    expect(await recent(user)).toEqual([]);
+    const answer = await values(user, created.id);
+    expect(answer.eligibility).toMatchObject({ state: 'eligible', sourceRows: 1871, rows: 0, notTaken: [{ reason: 'outside_access', rows: 1871 }] });
+    expect(answer.eligibility.values).toEqual([expect.objectContaining({ name: ENERJI, mark: 'outside_access', target: null, label: null })]);
+    const preview = await http.call(user.id, 'POST', `/bulk-uploads/${created.id}/preview`, { columns: COLUMNS });
+    expect([preview.status, preview.json?.code]).toEqual([409, 'bulk_upload_not_eligible']);
+    expect(await owner.importBatch.findUniqueOrThrow({ where: { id: created.id }, select: { state: true } })).toEqual({ state: 'intake' });
+    expect(await owner.bulkRow.count({ where: { importBatchId: created.id } })).toBe(0);
+    expect(await owner.fuelBatch.count({ where: { importBatchId: created.id } })).toBe(0);
+    expect(await promotions(created.id)).toBe(0);
+    expect(await recent(user)).toEqual([]);
+  }, 120_000);
+
+  it('unresolved, then answered positive: one draft, one promotion; a retry of the same file resumes it', async () => {
+    const bytes = await cardWorkbook([row(LOJISTIK, '34 ABC 101', at(2025, 4, 2, 8, 0), '10,00'), row('Bilinmeyen Ltd', '34 ABC 102', at(2025, 4, 3, 8, 0), '11,00')]);
+    const user = A.users.standardUser;
+    const created = await upload(user, bytes);
+    const first = await values(user, created.id);
+    expect(first.eligibility).toMatchObject({ state: 'unresolved', sourceRows: 2, pendingValues: 1 });
+    expect((await owner.importBatch.findUniqueOrThrow({ where: { id: created.id } })).state).toBe('intake');
+    // The same file again resumes the intake: no second copy.
+    expect(await upload(user, bytes)).toMatchObject({ id: created.id, existingDraft: true, state: 'intake' });
+    expect(await owner.importBatch.count({ where: { organisationId: A.organisationId, source: 'bulk', state: { not: 'discarded' } } })).toBe(1);
+    const unknown = (first.entityValues as { name: string; key: string }[]).find((v) => v.name === 'Bilinmeyen Ltd')!;
+    const answers = { entities: [{ key: unknown.key, answer: 'entity', entityKey: A.subsidiaryId }], fuels: [], usages: [] };
+    const answered = await values(user, created.id, answers);
+    expect(answered.eligibility).toMatchObject({ state: 'eligible', rows: 2 });
+    expect((await owner.importBatch.findUniqueOrThrow({ where: { id: created.id } })).state).toBe('draft');
+    await values(user, created.id, answers);
+    expect(await promotions(created.id)).toBe(1);
+    expect(await recent(user)).toEqual([created.id]);
+    expect(ok(await http.call(user.id, 'POST', `/bulk-uploads/${created.id}/preview`, { columns: COLUMNS, answers }))).toMatchObject({ rowsToSend: 2 });
+  });
+
+  it("another organisation's same file is its own: no uploadedBefore, none of A's saved answers, and A's company names are unknown there", async () => {
+    const bytes = await cardWorkbook([row(LOJISTIK, '34 ABC 201', at(2025, 5, 2, 8, 0), '10,00'), row('Yabancı Ltd', '34 ABC 202', at(2025, 5, 3, 8, 0), '11,00')]);
+    // A's masterkey sends it, saving "out of scope" for the unknown name.
+    const inA = await upload(A.users.masterkey, bytes);
+    const vA = await values(A.users.masterkey, inA.id);
+    const yA = (vA.entityValues as { name: string; key: string }[]).find((v) => v.name === 'Yabancı Ltd')!;
+    const answersA = { entities: [{ key: yA.key, answer: 'out_of_scope' }], fuels: [], usages: [] };
+    const previewA = ok(await http.call(A.users.masterkey.id, 'POST', `/bulk-uploads/${inA.id}/preview`, { columns: COLUMNS, answers: answersA }));
+    ok(await http.call(A.users.masterkey.id, 'POST', `/bulk-uploads/${inA.id}/send`, { columns: COLUMNS, answers: answersA, previewToken: previewA.previewToken }));
+
+    const inB = await upload(B.users.masterkey, bytes);
+    expect(inB.id).not.toBe(inA.id);
+    const vB = await values(B.users.masterkey, inB.id);
+    const marks = Object.fromEntries((vB.eligibility.values as { name: string; mark: string; label: string | null; target: unknown }[]).map((v) => [v.name, v]));
+    expect(marks[LOJISTIK]).toMatchObject({ mark: 'unknown', label: null, target: null });
+    expect(marks['Yabancı Ltd']).toMatchObject({ mark: 'unknown', label: null, target: null });
+    expect(JSON.stringify(vB)).not.toContain(A.subsidiaryId);
+    const keyOf = (name: string) => (vB.entityValues as { name: string; key: string }[]).find((v) => v.name === name)!.key;
+    const answersB = { entities: [{ key: keyOf(LOJISTIK), answer: 'entity', entityKey: B.subsidiaryId }, { key: keyOf('Yabancı Ltd'), answer: 'entity', entityKey: B.subsidiaryId }], fuels: [], usages: [] };
+    const previewB = ok(await http.call(B.users.masterkey.id, 'POST', `/bulk-uploads/${inB.id}/preview`, { columns: COLUMNS, answers: answersB }));
+    expect(previewB).toMatchObject({ uploadedBefore: false, rowsToSend: 2 });
+  });
+
+  it('an inaccessible exact match is labelled only for a reader of that company', async () => {
+    const bytes = await cardWorkbook([row(ENERJI, '34 ABC 301', at(2025, 6, 2, 8, 0), '10,00'), row(LOJISTIK, '34 ABC 302', at(2025, 6, 3, 8, 0), '11,00')]);
+    const stranger = A.users.standardUser; // the first company only
+    const labelOf = async (user: RequestUser, membership?: string) => {
+      const created = await upload(user, bytes, membership);
+      const v = ok(await http.call(user.id, 'POST', `/bulk-uploads/${created.id}/values`, { columns: COLUMNS }, membership));
+      return (v.eligibility.values as { name: string; mark: string; label: string | null; target: unknown }[]).find((x) => x.name === ENERJI);
+    };
+    expect(await labelOf(stranger)).toMatchObject({ mark: 'outside_access', label: null, target: null });
+    // (A reporter grant of Mobile Combustion at the first company closes it to that company's own users, so it comes after.)
+    // A central reporter reading both companies, granted Mobile Combustion at the first only.
+    const reader = await addMember(owner, A, UserRole.standard_user);
+    await owner.userSubsidiaryAccess.createMany({ data: [
+      { userId: reader.id, subsidiaryId: A.subsidiaryId, organisationId: A.organisationId, kind: 'central_reporter', role: UserRole.standard_user, categories: [MC] },
+      { userId: reader.id, subsidiaryId: A.otherSubsidiaryId, organisationId: A.organisationId, kind: 'central_reporter', role: UserRole.standard_user, categories: ['Electricity'] },
+    ] });
+    expect(await labelOf(reader, 'central_reporter')).toMatchObject({ mark: 'outside_access', label: expect.stringContaining(ENERJI), target: null });
+  });
+
+  it('an intake older than a day is discarded on the next upload, its file removal enqueued and run', async () => {
+    const user = A.users.standardUser;
+    const stale = await upload(user, await cardWorkbook([row(LOJISTIK, '34 ABC 401', at(2025, 7, 2, 8, 0), '10,00')]));
+    const path = (await owner.importBatch.findUniqueOrThrow({ where: { id: stale.id } })).storagePath!;
+    expect(await objectExists(runtime, 'import-sources', path)).toBe(true);
+    await owner.$executeRaw`UPDATE import_batches SET created_at = now() - interval '25 hours' WHERE id = ${stale.id}::uuid`;
+    await upload(user, await cardWorkbook([row(LOJISTIK, '34 ABC 402', at(2025, 7, 3, 8, 0), '11,00')]));
+    expect(await owner.importBatch.findUniqueOrThrow({ where: { id: stale.id }, select: { state: true, storagePath: true } })).toEqual({ state: 'discarded', storagePath: null });
+    expect(await owner.auditLog.findMany({ where: { entityId: stale.id, action: 'delete' }, select: { userId: true, diff: true } }))
+      .toEqual([{ userId: null, diff: { bulk: { state: { before: 'intake', after: 'discarded' }, fileRemoved: true, reason: 'intake_expired' } } }]);
+    expect(await objectExists(runtime, 'import-sources', path)).toBe(false);
+  });
+});

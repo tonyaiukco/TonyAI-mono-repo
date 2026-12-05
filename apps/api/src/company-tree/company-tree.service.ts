@@ -66,8 +66,9 @@ export class CompanyTreeService {
         orderBy: [{ name: 'asc' }, { id: 'asc' }],
       }),
       this.prisma.$queryRaw<{ subsidiaryId: string; locationId: string | null }[]>`
-        SELECT DISTINCT subsidiary_id::text AS "subsidiaryId", location_id::text AS "locationId"
-          FROM activity_records WHERE organisation_id = ${organisationId}::uuid`,
+        SELECT DISTINCT r.subsidiary_id::text AS "subsidiaryId", r.location_id::text AS "locationId"
+          FROM activity_records r JOIN subsidiaries s ON s.id = r.subsidiary_id
+         WHERE s.organisation_id = ${organisationId}::uuid`,
     ]);
     const parentOf = new Map(companies.map((c) => [c.id, c.parentId]));
     // A company holds records when it or any company below it does.
@@ -175,6 +176,8 @@ export class CompanyTreeService {
              OR EXISTS (SELECT 1 FROM inventory_sources WHERE location_id = ${targetId}::uuid)
              OR EXISTS (SELECT 1 FROM boundary_declaration_entities WHERE location_id = ${targetId}::uuid)) AS refers`;
       if (refers) throw nodeMoveBlocked();
+      // TA021 admits this one facility's move for this transaction only.
+      await tx.$executeRaw`SELECT set_config('tonyai.location_move', ${targetId}, true)`;
       try {
         await tx.location.update({ where: { id: targetId }, data: { subsidiaryId: parent.id } });
       } catch (err) {
