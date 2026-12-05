@@ -124,6 +124,8 @@ function dbOf(accounts: Account[]) {
       role: r.role,
       organisationId: a.organisationId ?? 'org-1',
       profile: profileRow(a),
+      // phase3-round2-foundation: the membership the row belongs to.
+      membership: { removedAt: a.membershipRemoved ? new Date('2026-12-01') : null },
     }));
   };
   const accessRows = accounts.flatMap(rowsOf);
@@ -239,7 +241,7 @@ describe('ACTIVE_ACCOUNT / companiesWithActiveSuperAdmin — "an active super_ad
     expect(await companiesWithActiveSuperAdmin(asTx(db), ['sub-a', 'sub-c', 'sub-a'])).toEqual(new Set(['sub-a']));
     expect(db.userSubsidiaryAccess.findMany).toHaveBeenCalledTimes(1);
     expect(db.userSubsidiaryAccess.findMany).toHaveBeenCalledWith({
-      where: { subsidiaryId: { in: ['sub-a', 'sub-c'] }, kind: 'assigned', role: 'super_admin', profile: ACTIVE_ACCOUNT },
+      where: { subsidiaryId: { in: ['sub-a', 'sub-c'] }, kind: 'assigned', role: 'super_admin', profile: ACTIVE_ACCOUNT, membership: { removedAt: null } },
       select: { subsidiaryId: true },
       distinct: ['subsidiaryId'],
     });
@@ -685,7 +687,7 @@ describe('awaitingDecisionWhere — the review queue\'s default view as a filter
       select: { profileId: true },
     });
     expect(db.userSubsidiaryAccess.findMany).toHaveBeenCalledWith({
-      where: { organisationId: 'org-1', kind: 'assigned', role: 'super_admin', profile: { disabledAt: null } },
+      where: { organisationId: 'org-1', kind: 'assigned', role: 'super_admin', profile: { disabledAt: null }, membership: { removedAt: null } },
       select: { userId: true, subsidiaryId: true, profile: { select: { disabledAt: true, invitation: { select: { status: true } } } } },
     });
     // Another organisation's super_admin does not staff sub-c here, nor route its records.
@@ -951,6 +953,17 @@ describe('the membership decides, never the profile (phase3-round2-foundation)',
     const refusal = await assertRecordApprover(asTx(guest), mk({ id: 'u-guest-mk', membership: { kind: 'company', subsidiaryId: 'sub-c' } }), { createdBy: MK2, subsidiaryId: 'sub-c' }, 'approve')
       .catch((e: unknown) => e);
     expect(refusal).toBeInstanceOf(NotRecordApproverError);
+  });
+});
+
+describe('a super_admin whose membership ended staffs nothing (phase3-round2-foundation)', () => {
+  it('its company falls back to the masterkeys, in the routing and in the queue alike', async () => {
+    // sub-c's only super_admin, its membership of org-1 ended with its row left behind.
+    const db = dbOf(org([{ id: 'u-sa-c', role: 'super_admin', grants: ['sub-c'], membershipRemoved: true }]));
+    expect([...(await companiesWithActiveSuperAdmin(asTx(db), ['sub-a', 'sub-c']))]).toEqual(['sub-a']);
+    expect((await approversFor(asTx(db), [pending('c', STD, 'sub-c')], 'org-1')).get('c')).toBe('masterkey');
+    const where = (await awaitingDecisionWhere(asTx(db), mk()))!;
+    expect(JSON.stringify(where)).toContain('sub-a');
   });
 });
 

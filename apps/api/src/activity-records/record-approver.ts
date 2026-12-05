@@ -62,7 +62,8 @@ export async function companiesWithActiveSuperAdmin(db: Db, subsidiaryIds: reado
   const ids = [...new Set(subsidiaryIds)];
   if (!ids.length) return new Set();
   const rows = await db.userSubsidiaryAccess.findMany({
-    where: { subsidiaryId: { in: ids }, ...SUPER_ADMIN_ROW, profile: ACTIVE_ACCOUNT },
+    // phase3-round2-foundation: and a membership of its organisation that stands.
+    where: { subsidiaryId: { in: ids }, ...SUPER_ADMIN_ROW, profile: ACTIVE_ACCOUNT, membership: { removedAt: null } },
     select: { subsidiaryId: true },
     distinct: ['subsidiaryId'],
   });
@@ -286,7 +287,7 @@ export async function awaitingDecisionWhere(db: Db, user: RequestUser): Promise<
       select: { profileId: true },
     }),
     db.userSubsidiaryAccess.findMany({
-      where: { organisationId, ...SUPER_ADMIN_ROW, profile: { disabledAt: null } },
+      where: { organisationId, ...SUPER_ADMIN_ROW, profile: { disabledAt: null }, membership: { removedAt: null } },
       select: { userId: true, subsidiaryId: true, profile: { select: { disabledAt: true, invitation: { select: { status: true } } } } },
     }),
   ]);
@@ -334,15 +335,25 @@ export async function recordReviewAssignment(
   },
 ): Promise<string> {
   const company = await tx.subsidiary.findUniqueOrThrow({ where: { id: attempt.subsidiaryId }, select: { organisationId: true } });
-  const [authors, staffed] = await Promise.all([
-    authorRolesIn(tx, company.organisationId, [attempt]),
-    companiesWithActiveSuperAdmin(tx, [attempt.subsidiaryId]),
-  ]);
-  const route = reviewAssignmentRoute({
-    authorRole: authors.roleOf(attempt),
-    authorDisabled: authors.disabled(attempt),
-    companyHasActiveSuperAdmin: staffed.has(attempt.subsidiaryId),
-  });
+  // A record inside a package attempt takes the package's route, decided once
+  // for the attempt: never a second reading of the staffing in between.
+  const packageRoute = attempt.subject === 'record' && attempt.packageAssignmentId
+    ? await tx.reviewAssignment.findUniqueOrThrow({ where: { id: attempt.packageAssignmentId }, select: { queue: true, reason: true } })
+    : null;
+  let route: { queue: string; reason: string };
+  if (packageRoute) {
+    route = packageRoute;
+  } else {
+    const [authors, staffed] = await Promise.all([
+      authorRolesIn(tx, company.organisationId, [attempt]),
+      companiesWithActiveSuperAdmin(tx, [attempt.subsidiaryId]),
+    ]);
+    route = reviewAssignmentRoute({
+      authorRole: authors.roleOf(attempt),
+      authorDisabled: authors.disabled(attempt),
+      companyHasActiveSuperAdmin: staffed.has(attempt.subsidiaryId),
+    });
+  }
   const key = attempt.subject === 'record' ? { activityRecordId: attempt.id } : { fuelBatchId: attempt.id };
   const existing = await tx.reviewAssignment.findFirst({ where: { ...key, submissionCount: attempt.submissionCount }, select: { id: true } });
   if (existing) return existing.id;
