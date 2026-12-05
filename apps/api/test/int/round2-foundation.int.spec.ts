@@ -273,6 +273,11 @@ describe('one identity in two organisations (tasks 2.2–2.4)', () => {
     expect((await owner.profile.findUniqueOrThrow({ where: { id: person.id } })).disabledAt).not.toBeNull();
     expect(apply.mock.calls.map((c) => c[1])).toContain(person.id);
     expect(report.authPending).toContain(person.id);
+    // The Auth work B's offboarding left is B's to reconcile, never A's (whose membership ended; A is still their home).
+    expect((await owner.profile.findUniqueOrThrow({ where: { id: person.id } })).organisationId).toBe(A.organisationId);
+    const operator = new OnboardingOperator(owner, 'ops@tonyai.test', {} as never, { apply: async () => false } as never);
+    expect((await operator.reconcile(B.organisationId, false)).authPending).toContain(person.id);
+    expect((await operator.reconcile(A.organisationId, false)).authPending).not.toContain(person.id);
   });
 
   it('two organisations a person shares offboarded at once leave the account disabled, never enabled with no organisation', async () => {
@@ -495,6 +500,26 @@ describe('invitation issuances follow the legacy row (task 2.6)', () => {
     await open(A.organisationId);
     await open(B.organisationId);
     await expect(open(B.organisationId)).rejects.toMatchObject({ code: 'P2002' });
+  });
+});
+
+describe('the legacy invitation back-fill (task 2.6)', () => {
+  it("dates a legacy generation from the invitation's creation — never from a later attempt or the provider's answer", async () => {
+    const person = A.users.standardUser;
+    const created = new Date('2026-12-01T09:00:00.000Z');
+    const issued = await withRollback(owner, async (tx) => {
+      // A legacy row as the previous revision leaves it: delivered, with an overlapping attempt's later stamp.
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+      await tx.$executeRaw`DELETE FROM invitation_issuances WHERE profile_id = ${person.id}::uuid`;
+      await tx.$executeRaw`DELETE FROM invitations WHERE profile_id = ${person.id}::uuid`;
+      await tx.$executeRaw`INSERT INTO invitations (profile_id, language, status, attempts, created_at, updated_at, last_attempt_at, sent_at)
+        VALUES (${person.id}::uuid, 'en', 'sent', 2, ${created}, ${new Date('2026-12-01T09:31:00.000Z')},
+                ${new Date('2026-12-01T09:30:00.000Z')}, ${new Date('2026-12-01T09:31:00.000Z')})`;
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = origin');
+      await tx.$executeRawUnsafe(backfillStatements()[2]);
+      return tx.invitationIssuance.findMany({ where: { profileId: person.id }, select: { issuedAt: true, openKey: true, origin: true } });
+    });
+    expect(issued).toEqual([{ issuedAt: created, openKey: `${person.id}:${A.organisationId}`, origin: 'migration' }]);
   });
 });
 

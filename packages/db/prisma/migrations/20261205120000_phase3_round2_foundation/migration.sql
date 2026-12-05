@@ -713,10 +713,14 @@ ALTER TABLE "invitation_issuances"
 -- Every invitation row as it stands: pending or sent is the open generation,
 -- accepted is used, revoked is cancelled — each at its own recorded time. A
 -- legacy link keeps its Auth link's lifetime (`auth_link`): nothing extends it.
+-- It is dated from the invitation's creation, the earliest any of its links
+-- can have been made: the legacy row keeps neither the delivering attempt's
+-- time (`last_attempt_at` may be an overlapping later attempt's) nor the
+-- link's, and `sent_at` is the provider's answer, after the link.
 INSERT INTO "invitation_issuances"
   ("profile_id", "organisation_id", "recipient_email", "issued_by", "issued_at", "expiry_basis", "used_at", "cancelled_at", "origin", "open_key")
 SELECT i."profile_id", p."organisation_id", p."email", i."invited_by",
-       COALESCE(i."sent_at", i."created_at"), 'auth_link',
+       i."created_at", 'auth_link',
        CASE WHEN i."status" = 'accepted' THEN COALESCE(i."accepted_at", i."updated_at") END,
        CASE WHEN i."status" = 'revoked' THEN COALESCE(i."revoked_at", i."updated_at") END,
        'migration',
@@ -787,8 +791,9 @@ BEGIN
   ELSIF NEW."status" = 'sent' AND OLD."status" = 'pending' THEN
     -- Delivered: the link this generation's lifetime runs from was made by the
     -- attempt that delivered it (a delivery retried later makes a fresh one).
-    -- The attempt is stamped before its link is generated, so its time never
-    -- runs later than the link's: an estimate errs early, never open past it.
+    -- The delivering attempt writes its own stamp back with `sent` (an
+    -- overlapping attempt may have stamped later meanwhile); a stamp precedes
+    -- its link, so the estimate errs early, never open past the link.
     UPDATE "public"."invitation_issuances"
        SET "issued_at" = COALESCE(NEW."last_attempt_at", NEW."sent_at", pg_catalog.transaction_timestamp())
      WHERE "id" = open_id;

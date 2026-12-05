@@ -1033,7 +1033,9 @@ export async function organisationsNamed(legalName: string): Promise<number> {
 export async function registrationInvitePath(request: APIRequestContext, email: string): Promise<{ path: string; from: 'email' | 'auth-admin' }> {
   const { url } = supabaseEnv();
   assertLocalTarget(url);
-  const mailpit = `${new URL(url).protocol}//${new URL(url).hostname}:54324`;
+  // The local stack's mail catcher; a stack started on other ports (an
+  // isolated `supabase start --workdir`) names its own with E2E_MAILPIT_URL.
+  const mailpit = process.env.E2E_MAILPIT_URL ?? `${new URL(url).protocol}//${new URL(url).hostname}:54324`;
   const deadline = Date.now() + 15_000;
   let catcher = false;
   let seen = 'no email arrived';

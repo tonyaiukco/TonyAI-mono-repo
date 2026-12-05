@@ -482,14 +482,15 @@ export class OnboardingOperator {
   }
 
   private async pendingIn(organisationId: string | undefined): Promise<string[]> {
-    // phase3-round2-foundation: a member is the organisation's whether it is
-    // their home or another membership (an offboarding may disable a person
-    // whose home is elsewhere).
+    // phase3-round2-foundation: the organisation's members are its memberships
+    // not ended — the home one included (every home has its membership), and
+    // never the home field alone: a person whose home membership ended is no
+    // longer the home organisation's, and their later Auth work is the other
+    // organisation's. A member disabled by an offboarding keeps the membership.
     const rows = await this.db.profile.findMany({
       where: {
         authSyncPendingSince: { not: null },
-        // An ended membership is no longer the organisation's: its later Auth work is another organisation's.
-        ...(organisationId ? { OR: [{ organisationId }, { organisationMemberships: { some: { organisationId, removedAt: null } } }] } : {}),
+        ...(organisationId ? { organisationMemberships: { some: { organisationId, removedAt: null } } } : {}),
       },
       select: { id: true },
       orderBy: { id: 'asc' },

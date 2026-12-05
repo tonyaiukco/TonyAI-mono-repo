@@ -1004,13 +1004,21 @@ describe('LP1-02 — reconciliation: both directions', () => {
     const second = await uploaded([record.id]);
     await storage.remove(EVIDENCE_BUCKET, [first.storagePath, second.storagePath]);
     const mine = new Set([first.id, second.id]);
-    const page1 = (await reconcile().missingObjects(EVIDENCE_BUCKET, { limit: 1 })).filter((m) => mine.has(m.rowId));
-    expect(page1).toHaveLength(1);
-    const page2 = (await reconcile().missingObjects(EVIDENCE_BUCKET, { limit: 1, after: page1[0].rowId })).filter((m) =>
-      mine.has(m.rowId),
-    );
-    expect(page2).toHaveLength(1);
-    expect(page2[0].rowId).not.toBe(page1[0].rowId);
+    // Walk the pages from the start: the database may hold other rows missing
+    // their object (a restored copy's rows without their bytes), ordered
+    // before or between these two. Each page is one row after the last; this
+    // test's two arrive on pages of their own, in id order.
+    const walked: string[] = [];
+    let after: string | undefined;
+    while (walked.filter((id) => mine.has(id)).length < mine.size) {
+      const page = await reconcile().missingObjects(EVIDENCE_BUCKET, { limit: 1, after });
+      expect(page, 'the pages ended before both rows').toHaveLength(1);
+      expect(after === undefined || page[0].rowId > after).toBe(true);
+      after = page[0].rowId;
+      walked.push(after);
+      expect(walked.length).toBeLessThan(10_000);
+    }
+    expect(walked.filter((id) => mine.has(id))).toEqual([...mine].sort());
   });
 
   it('pages its checks by id: each page starts after the last', async () => {
