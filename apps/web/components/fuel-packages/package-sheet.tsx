@@ -19,6 +19,7 @@ import { useErrorToast } from "@/lib/i18n/hooks";
 import { formatComputedAmount } from "@/lib/i18n/number";
 import { mayReadFuelBatchTrail, PERIOD_VALUES, type EvidenceSplitDTO, type FuelBatchDetailDTO, type Locale } from "@/lib/types";
 import { EvidenceFiles, useQuantityText } from "./common";
+import { PackageSummary } from "./package-summary";
 import { LegacyBatchRows, PackageRows } from "./package-rows";
 
 /**
@@ -56,6 +57,7 @@ export function PackageSheet({
   const locale = useLocale() as Locale;
   const showError = useErrorToast();
   const quantity = useQuantityText();
+  const [rowsOpen, setRowsOpen] = useState(false);
   const [trailOpen, setTrailOpen] = useState(false);
   /**
    * Every step this sheet has seen land on the package: a file attached or
@@ -81,7 +83,7 @@ export function PackageSheet({
   const isCurrent = (token: number) => opening.current === token;
 
   const load = useCallback(async (id: string, token: number) => {
-    const detail = await api.getFuelBatch(id);
+    const detail = await api.getFuelBatch(id, true);
     if (opening.current !== token) return null;
     setBatch(detail);
     return detail;
@@ -91,6 +93,7 @@ export function PackageSheet({
     const token = ++opening.current;
     setBatch(null);
     setTrailOpen(false);
+    setRowsOpen(false);
     setReason("");
     setVariance("");
     setSplit(null);
@@ -105,7 +108,7 @@ export function PackageSheet({
           const key = reviewKey(detail);
           opened.current.add(key);
           // A failed take is not a taken one: reopening the package tries again.
-          const reviewed = await api.reviewFuelBatch(id, { seenSubmittedAt: detail.submittedAt }).catch((error: unknown) => {
+          const reviewed = await api.reviewFuelBatch(id, { seenSubmittedAt: detail.submittedAt }, true).catch((error: unknown) => {
             opened.current.delete(key);
             throw error;
           });
@@ -217,6 +220,7 @@ export function PackageSheet({
               {batch.withdrawnReason && <div className="col-span-2"><dt className="text-muted-foreground">{t("sheet.withdrawReason")}</dt><dd>{batch.withdrawnReason}</dd></div>}
             </dl>
 
+            {pkg ? <PackageSummary key={batch.id} id={batch.id} /> : (
             <section className="space-y-2">
               <h3 className="text-sm font-medium">{t("sheet.records")}</h3>
               <Table>
@@ -236,7 +240,7 @@ export function PackageSheet({
                         {r.month === null ? t("sheet.yearly", { year: String(r.reportingYear) }) : `${tMonths(PERIOD_VALUES.monthly[r.month - 1]!)} ${r.reportingYear}`}
                       </TableCell>
                       <TableCell>{tTypes.has(r.activityType as never) ? tTypes(r.activityType as never) : r.activityType}</TableCell>
-                      <TableCell className="text-right tabular-nums">{quantity(r.litres, pkg?.unit ?? "litres")}</TableCell>
+                      <TableCell className="text-right tabular-nums">{quantity(r.litres, "litres")}</TableCell>
                       <TableCell className="text-right tabular-nums">{r.tCo2e === null ? "—" : formatComputedAmount(r.tCo2e, locale)}</TableCell>
                       <TableCell>{tStatus(r.status)}</TableCell>
                     </TableRow>
@@ -244,6 +248,7 @@ export function PackageSheet({
                 </TableBody>
               </Table>
             </section>
+            )}
 
             <section className="space-y-2">
               <h3 className="text-sm font-medium">{t("sheet.files")}</h3>
@@ -278,7 +283,10 @@ export function PackageSheet({
               {split && <SplitSummary split={split.split} keptWhole={split.keptWhole} t={tAssistant as unknown as (key: AssistantKey, values?: Record<string, string | number>) => string} locale={locale} />}
             </section>
 
-            {pkg ? <PackageRows key={batch.id} batchId={batch.id} pkg={pkg} /> : <LegacyBatchRows key={batch.id} batchId={batch.id} />}
+            <Button variant="outline" aria-expanded={rowsOpen} onClick={() => setRowsOpen((open) => !open)}>
+              {t(rowsOpen ? "sheet.hideRows" : "sheet.showRows")}
+            </Button>
+            {rowsOpen && (pkg ? <PackageRows key={batch.id} batchId={batch.id} pkg={pkg} /> : <LegacyBatchRows key={batch.id} batchId={batch.id} />)}
 
             {(actions.submit || actions.recall || actions.withdraw || actions.decide) && (
               <section className="space-y-3 rounded-md border p-3">

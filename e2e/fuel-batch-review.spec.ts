@@ -241,6 +241,8 @@ test("a central reporter's package awaits the owning company's super_admin, and 
   await expect(sheet.getByTestId('evidence-assistant')).toHaveCount(0);
 
   // The row table: both rows with their plate, the total of the rows shown, filtered by fuel and by plate.
+  await expect(sheet.getByTestId('package-rows')).toHaveCount(0);
+  await sheet.getByRole('button', { name: enFuel.sheet.showRows }).click();
   const table = sheet.getByTestId('package-rows');
   await expect(table.getByTestId('package-row')).toHaveCount(2);
   await expect(table.getByTestId('package-row-plate').first()).toContainText('34');

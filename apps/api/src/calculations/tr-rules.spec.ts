@@ -132,26 +132,16 @@ describe('leakageComposition', () => {
 
   it('answers null for a release without the defaults: the factor prices alone', () => {
     expect(carriesGasComposition(REFERENCE)).toBe(false);
-    expect(leakageComposition(REFERENCE, { densityKgPerSm3: 0.75, methaneShare: 0.96 })).toBeNull();
+    expect(leakageComposition(REFERENCE)).toBeNull();
   });
 
   it('records the defaults with no ratio for a company with no composition', () => {
-    const result = leakageComposition([...REFERENCE, ...DEFAULTS], null)!;
-    expect(result.ratio).toBeNull();
+    const result = leakageComposition([...REFERENCE, ...DEFAULTS])!;
     expect(result.inputs.map((i) => [i.value, i.origin])).toEqual([[0.7409, 'default'], [0.92, 'default']]);
     expect(result.rowsUsed).toEqual(DEFAULTS);
   });
 
-  it('scales the priced volume by the company\'s density × share over the defaults\'', () => {
-    const result = leakageComposition(DEFAULTS, { densityKgPerSm3: 0.75, methaneShare: 0.96 })!;
-    expect(result.ratio).toBeCloseTo((0.75 * 0.96) / (0.7409 * 0.92), 15);
-    // 100 Sm³ at the default factor × the ratio = 100 × 273/288 × 0.75 × 0.96 × 29.8.
-    const kg = 100 * result.ratio! * ((273 / 288) * 0.7409 * 0.92 * 29.8);
-    expect(kg.toFixed(2)).toBe('2033.85');
-    expect(result.inputs.map((i) => i.origin)).toEqual(['company_profile', 'company_profile']);
-  });
-
   it('refuses one default without the other as a library defect', () => {
-    expect(() => leakageComposition([DEFAULTS[1]], null)).toThrow(FactorLibraryConflictError);
+    expect(() => leakageComposition([DEFAULTS[1]])).toThrow(FactorLibraryConflictError);
   });
 });

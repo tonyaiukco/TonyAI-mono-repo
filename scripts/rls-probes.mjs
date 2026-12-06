@@ -2623,7 +2623,11 @@ async function main() {
   // directly" would rest on the guard alone for a seat no probe had ever
   // touched. (Its approve, since K2, goes through the API's runtime role.)
   const auditorSeatToken = await getToken(AUDITOR_EMAIL);
-  const svcRecords = await count('activity_records', { key: SERVICE, token: SERVICE });
+  const auditorProfile = await profileByEmail(AUDITOR_EMAIL);
+  const svcRecords = await count('activity_records', {
+    key: SERVICE, token: SERVICE,
+    query: `select=id,company:subsidiaries!activity_records_subsidiary_id_fkey!inner(organisation_id)&company.organisation_id=eq.${auditorProfile.organisation_id}`,
+  });
   const auditorRecords = await count('activity_records', {
     token: auditorSeatToken,
   });

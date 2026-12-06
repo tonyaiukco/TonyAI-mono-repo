@@ -47,7 +47,6 @@ import { showErrorToast, useDescribeError } from "@/lib/i18n/hooks";
 import { formatNumber } from "@/lib/i18n/number";
 import { blockerLines, deletableNote, subsidiaryError } from "@/lib/subsidiaries-view";
 import { GroupTreeCard } from "@/components/subsidiaries/group-tree-card";
-import { GasCompositionCard } from "@/components/subsidiaries/gas-composition-card";
 import { geographyLabel } from "@/lib/vocabulary";
 
 const statusClass: Record<string, string> = {
@@ -392,8 +391,6 @@ export default function SubsidiaryDetailPage() {
               {/* Its place in the group tree (inc26-group-tree). */}
               <GroupTreeCard subsidiary={subsidiary} canManage={canManage} onSaved={() => load(true)} />
 
-              {/* Its network gas composition per year (calc-engine-v2-1-conformance). */}
-              <GasCompositionCard subsidiaryId={subsidiary.id} role={user?.role} />
 
               <Card>
                 <CardHeader>

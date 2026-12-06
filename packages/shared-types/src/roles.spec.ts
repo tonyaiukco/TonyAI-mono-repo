@@ -117,7 +117,7 @@ const MATRIX: Record<Capability, string> = {
   // inc28-fuel-bulk D7, D14 (C5, C8).
   'fuel_rows.take_over': 'M...',
   'network_gas_composition.read': 'MS.A',
-  'network_gas_composition.write': '.S..',
+  'network_gas_composition.write': '....',
   // phase3 D9, D10: the saved mappings screen (and the central reporter membership, in the API).
   'bulk_mapping.manage': 'M...',
 };

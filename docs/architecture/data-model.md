@@ -133,13 +133,13 @@ Two `ENABLE ALWAYS` triggers on `activity_records`, pinned in `runtime-role.mjs`
 
 ### Network gas composition (`calc-engine-v2-1-conformance`)
 
-A company's own gas density and methane share for one reporting year (specification v2.1 §1 row 4, §2.4), with which its TR gas-network leakage of that year is priced: `Sm³ × 273/288 × density × share × 29.8`. A year with no row uses the live factor release's default parameters `network_gas_density` (0.7409 kg/Sm³) and `network_gas_methane_share` (0.92), which only the TR package erratum `TONYAI-EF-TR-2026.11-AR6-V2.1` carries; a release without them prices leakage by its factor alone and reads no company value. Migration `20261129145010_calc_v2_1_network_gas_composition`.
+Migration `20261129145010_calc_v2_1_network_gas_composition` introduced annual company settings. Historical snapshots retain the input origin, conversion factor and parameter provenance used when the record was priced. New Türkiye network-leakage calculations use the selected sealed release.
 
 | Table | What it is | Key facts |
 | --- | --- | --- |
 | `network_gas_compositions` | One company's density (kg/Sm³) and methane share (a fraction) for one reporting year | Unique per company and year. The company is a composite key `(subsidiary_id, organisation_id)`, `ON DELETE CASCADE`: the rows go with their company, as its denominators do. A flat CHECK (`network_gas_compositions_values_check`) holds the density above zero and finite and the share above zero and at most 1, so a direct writer cannot store a zero or a share written as 92. `created_by`, `updated_by` and the timestamps say who set the values; no key to `profiles` |
 
-**Read at calculation time, never stored on a record but in its snapshot.** The engine reads the row of the record's company and year (`CalculationInput.subsidiaryId`) and scales the priced volume by `(density × share) ÷ (default density × default share)`; the snapshot lists both values as inputs with origin `company_profile` or `default`, cites the release's two parameter rows, and records the ratio as `conversionFactor`. Changing or withdrawing a row rewrites no record: an open record priced with the earlier values is stale (`calculation_stale`) until saved again or re-priced.
+The retained company rows support scoped history reads. An open record with a different stored calculation requires explicit repricing before approval.
 
 ### Round 2 foundation (`phase3-round2-foundation`)
 
@@ -178,3 +178,9 @@ The four roles of INC-2.6 §1 and §6 (OpenSpec `inc26-roles-approval-chain`). E
 **Report datasets and issuances** (LP3-04, W3/W4): only a `masterkey` captures and issues; a `masterkey` and an `auditor` read them (they cover the organisation); a `super_admin` and a `standard_user` neither capture, issue nor read one.
 
 **The carry-over (2026-11-25, history).** The migration `20261125180000_inc26_roles_approval_chain` renamed the enum's values in place, in one transaction: the earlier organisation-wide `super_admin` became `masterkey`, `consultant` became `auditor`, `data_entry` became `standard_user`, `executive_viewer` accounts were folded into `auditor`, and the emptied `executive_viewer` slot was renamed to the new, company-scoped `super_admin`, which no account held afterwards. Every existing grant was kept, with all thirteen categories ticked. Each carried account got one `role_model_change` audit row (no actor; the role before and after in `diff.role`). Audit rows are never rewritten: the audit list and the record trail show a `super_admin` stored before the organisation's `role_model_changed_at` as `legacy_super_admin` (the earlier organisation-wide role, never today's scoped one), and the three retired names as stored (`displayRole` in shared-types).
+
+### Retained company gas composition
+
+New Türkiye gas-network leakage previews, saves and explicit repricing use the selected sealed factor release. A release carrying the density and methane-share pair supplies both snapshot parameters. A pre-parameter release prices the volume with its sealed factor alone. Historical company settings and previously calculated snapshots keep their original attribution. Natural Gas combustion continues to use the record’s volume and calorific inputs.
+
+Package summaries group source occurrences by package, fuel, usage and period. The formation step creates one activity record at this grain. The summary reads its stored calculation once before aggregating by month, fuel or usage. Annual input retains its annual bucket. A group containing both plates and equipment identifiers has no independently measured equipment emissions. Source quantities exclude total rows. An unavailable quantity or calculation propagates to the corresponding total. Upload-wide exclusions are read directly from source occurrences, including skips that have no company attribution.

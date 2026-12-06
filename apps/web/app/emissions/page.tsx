@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Sidebar } from '@/components/dashboard/sidebar';
@@ -39,7 +39,6 @@ import {
   PieChart,
   Target,
   RefreshCw,
-  Info,
   Lock,
   Copy,
 } from 'lucide-react';
@@ -78,9 +77,8 @@ import { gasCompositionWords } from '@/lib/network-gas-view';
 import type { Category, Locale } from '@/lib/types';
 import { formatNumber, formatReadAmount } from '@/lib/i18n/number';
 import { showErrorToast, useActorWords, useDescribeError, useEntityWords, useRecordWords } from '@/lib/i18n/hooks';
-import { emissionsError, initialEmissionsTab, nonAuthoritativeFigures, trendChangePercent, trendLabel } from '@/lib/emissions-view';
+import { emissionsError, initialEmissionsTab, trendChangePercent, trendLabel } from '@/lib/emissions-view';
 import { selectsScope3Only } from '@/lib/report-coverage-view';
-import { NonAuthoritativeWarning } from '@/components/non-authoritative-warning';
 import {
   VOID_REASON_MAX_LENGTH,
   canOfferVoid,
@@ -721,27 +719,6 @@ function EmissionsAnalysisPageInner() {
               <SignOutButton onClick={handleLogout} />
             </div>
           </div>
-
-          {/* Provenance banner: no standing of its own; the warning beneath counts the non-authoritative figures (QA L10). */}
-          <div className="flex items-start gap-2 rounded-lg border border-[#FEF3C7] bg-[#FFFBEB] px-4 py-3 text-sm text-[#92400E]">
-            <Info className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{t.rich('banner', { strong: (chunks) => <strong>{chunks}</strong> })}</span>
-          </div>
-
-          {(() => {
-            // The totals' figures (the selection) and the trends' (every year), labelled by the data (QA L10).
-            const na = nonAuthoritativeFigures(summary);
-            const trends = nonAuthoritativeFigures(trendSummary);
-            const n = (v: number) => formatNumber(v, locale);
-            const strong = (chunks: ReactNode) => <strong>{chunks}</strong>;
-            return na || trends ? (
-              <NonAuthoritativeWarning>
-                {na && t.rich('nonAuthoritative', { count: n(na.count), of: n(na.of), strong })}
-                {na && trends && ' '}
-                {trends && t.rich('nonAuthoritativeTrends', { count: n(trends.count), of: n(trends.of), strong })}
-              </NonAuthoritativeWarning>
-            ) : null;
-          })()}
 
           {/* The one reporting selection (LP3-02 N1): year, subsidiary, scope, category. */}
           {contextView.status === 'ready' && (

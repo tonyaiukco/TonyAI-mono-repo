@@ -152,7 +152,6 @@ import { companiesInView, viewedCompanyId } from "@/lib/select-company-view";
 import { parseReportingYearParam } from "@/lib/reporting-context-url";
 import { EvidenceVault } from "@/components/data-entry/evidence-vault";
 import { CoveragePanel } from "@/components/data-entry/coverage-panel";
-import { BoundaryCoverage } from "@/components/data-entry/boundary-coverage";
 import { FactorCoverageLegend } from "@/components/data-entry/factor-coverage-legend";
 import { BulkUploadBox } from "@/components/bulk-upload/bulk-upload-box";
 import { effectiveEntryMode, entryModesForSession, type EntryMode } from "@/lib/bulk-flow-view";
@@ -3216,9 +3215,6 @@ function DataEntryPageInner() {
                 movingFrom={movingTo ? (editingTuple?.locationId ?? null) : null}
                 refreshKey={coverageKey}
               />
-
-              {/* What the boundary still expects, beside what is keyed in (LP4-03 K9). */}
-              <BoundaryCoverage subsidiaryId={subsidiaryId} reportingYear={reportingYear} refreshKey={coverageKey} />
             </div>
             )}
           </div>

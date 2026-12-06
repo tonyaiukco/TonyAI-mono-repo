@@ -71,6 +71,11 @@
     "months": "Months"
   },
   "sheet": {
+    "summary": "Package summary",
+    "group": "Group",
+    "unitNumbers": "Unit-number rows",
+    "sourceQuantity": "Source quantity",
+    "sentQuantity": "Sent quantity",
     "records": "Records",
     "period": "Period",
     "quantity": "Quantity",
@@ -82,6 +87,9 @@
     "attached": "File attached to every record of the package.",
     "detach": "Take the file off",
     "detached": "File taken off the package.",
+    "showRows": "Show rows",
+    "hideRows": "Hide rows",
+    "downloadRows": "Download filtered rows (XLSX)",
     "rowsTitle": "Rows",
     "filterFuel": "Fuel",
     "filterUsage": "Usage",

@@ -71,6 +71,11 @@
     "months": "Aylar"
   },
   "sheet": {
+    "summary": "Paket özeti",
+    "group": "Grup",
+    "unitNumbers": "Birim numaralı satırlar",
+    "sourceQuantity": "Dosyadaki miktar",
+    "sentQuantity": "Gönderilen miktar",
     "records": "Kayıtlar",
     "period": "Dönem",
     "quantity": "Miktar",
@@ -82,6 +87,9 @@
     "attached": "Dosya paketin her kaydına eklendi.",
     "detach": "Dosyayı kaldır",
     "detached": "Dosya paketten kaldırıldı.",
+    "showRows": "Satırları göster",
+    "hideRows": "Satırları gizle",
+    "downloadRows": "Filtrelenmiş satırları indir (XLSX)",
     "rowsTitle": "Satırlar",
     "filterFuel": "Yakıt",
     "filterUsage": "Kullanım",

@@ -706,7 +706,7 @@ export const ROLE_CAPABILITIES = Object.freeze({
   'network_gas_composition.read': ['masterkey', 'super_admin', 'auditor'],
   /** Write or withdraw it, for a granted company only (specification v2.1
    *  §2.4 names the super_admin alone, so the masterkey does not). */
-  'network_gas_composition.write': ['super_admin'],
+  'network_gas_composition.write': [],
   /** See, correct and delete the organisation's saved bulk upload choices
    *  (phase3 design D9, D10; the saved mappings screen). Also held under the
    *  central reporter membership for the grant's categories, which the API

@@ -179,21 +179,16 @@ describe('the operator draft reprice service', () => {
   });
 });
 
-// Review of 75f16994: the figure was recalculated before the write's
-// transaction; a composition written since is never written over.
-describe('the operator draft reprice service and a changed gas composition', () => {
-  it('skips a leakage draft whose composition changed after the recalculation', async () => {
-    const company = [
-      { name: 'networkGasDensityKgPerSm3', value: 0.75, origin: 'company_profile' },
-      { name: 'networkGasMethaneShare', value: 0.96, origin: 'company_profile' },
-    ];
-    const recalculated = { ...fresh, category: 'Fugitive Gas', refrigerantTerms: null, parameters: company } as CalculationResultV3;
-    const h = harness([row('leak', 'draft', { ...recalculated, kgCo2e: 1, tCo2e: 0.001 })]);
-    h.engine.compute.mockResolvedValue(recalculated);
-    Object.assign(h.tx, { networkGasComposition: { findUnique: vi.fn().mockResolvedValue({ densityKgPerSm3: 0.74, methaneShare: 0.96 }) } });
-    const report = await h.service.run(true);
-    expect(report.records).toMatchObject([{ id: 'leak', outcome: 'skipped', reason: 'composition_changed' }]);
-    expect(h.tx.activityRecord.update).not.toHaveBeenCalled();
-    expect(h.audit.recordSystem).not.toHaveBeenCalled();
-  });
+it('explicitly reprices an open company-priced snapshot and preserves committed snapshots', async () => {
+  const released = { ...fresh, category: 'Fugitive Gas', refrigerantTerms: null, parameters: [
+    { name: 'networkGasDensityKgPerSm3', value: 0.7409, origin: 'default' },
+  ] } as CalculationResultV3;
+  const historical = { ...released, kgCo2e: 1, tCo2e: 0.001, parameters: [
+    { name: 'networkGasDensityKgPerSm3', value: 0.75, origin: 'company_profile' },
+  ] };
+  const h = harness([row('open', 'draft', historical), row('committed', 'approved', historical)]);
+  h.engine.compute.mockResolvedValue(released);
+  expect((await h.service.run(true)).records).toEqual([expect.objectContaining({ id: 'open', outcome: 'repriced' })]);
+  expect(h.currently.get('committed')?.calculation).toEqual(historical);
+  expect(h.audit.recordSystem).toHaveBeenCalledTimes(1);
 });

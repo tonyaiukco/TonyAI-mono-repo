@@ -105,6 +105,7 @@ export const routeGroup = (method: string, path: string): RouteGroup => {
   if (method === 'POST' && (route === '/api/v1/activity-records/bulk-submit'
     || /^\/api\/v1\/import-batches\/[^/]+\/submit$/.test(route))) return 'SUBMIT';
   if (['GET', 'HEAD'].includes(method) && EXPORT_PATHS.has(route)) return 'EXPORT';
+  if (['GET', 'HEAD'].includes(method) && /^\/api\/v1\/fuel-batches\/[^/]+\/package-rows\.xlsx$/.test(route)) return 'EXPORT';
   if (method === 'POST' && route === REPORT_DATASETS_ROUTE) return 'EXPORT';
   if (['GET', 'HEAD'].includes(method) && REPORT_DATASET_ROUTE.test(route)) return 'EXPORT';
   if (method === 'POST' && route === REPORT_ISSUANCES_ROUTE) return 'EXPORT';

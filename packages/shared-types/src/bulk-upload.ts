@@ -470,7 +470,7 @@ export interface FuelPackagePeriodDTO {
 /**
  * An upload's package as its card reads it (phase3 D9; fuel-batch-review
  * "The package card states what a reviewer needs"): the entity, the range of
- * periods, totals by fuel, the evidence files, the uploader, and the upload's
+ * periods, totals by fuel, the evidence files, the uploader, and the entity's
  * out-of-scope and skipped counts. The row count, the quantity total, tCO₂e
  * and the status are the batch's own fields.
  */
@@ -491,7 +491,7 @@ export interface FuelPackageDTO {
   unit: string;
   totalsByFuel: Array<{ fuel: ManualFuel; rows: number; quantity: string }>;
   evidence: Array<{ id: string; fileName: string }>;
-  /** Rows of its upload, all entities, by count and quantity only. */
+  /** Skipped rows attributed to this package’s company and location within its upload. */
   upload: { outOfScope: BulkReasonTotalDTO; skipped: BulkReasonTotalDTO };
 }
 

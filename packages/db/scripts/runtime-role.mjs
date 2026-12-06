@@ -268,11 +268,8 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   // the answer and who corrected it, RUNTIME_COLUMN_UPDATES) or deleted on
   // the saved mappings screen; a key never changes.
   bulk_mappings: ['SELECT', 'INSERT', 'DELETE'],
-  // calc-engine-v2-1-conformance (design decision 4): a company's network gas
-  // composition, written and withdrawn (DELETE) by a granted super_admin.
-  // UPDATE on the values and who changed them only (RUNTIME_COLUMN_UPDATES):
-  // a row's company, year and creator never change.
-  network_gas_compositions: ['SELECT', 'INSERT', 'DELETE'],
+  // Historical company gas settings are read-only after release-based pricing.
+  network_gas_compositions: ['SELECT'],
   // Phase 3 (item 08): a company's logo. A replace deletes the old row and
   // inserts the new one in one transaction; a row is never updated.
   subsidiary_logos: ['SELECT', 'INSERT', 'DELETE'],
@@ -336,8 +333,6 @@ export const RUNTIME_COLUMN_UPDATES = Object.freeze({
     'status', 'accepted_count', 'rejected_count', 'completed_at', 'sheet_name', 'header_row', 'total_rows', 'state',
     'storage_path', 'updated_at',
   ],
-  // calc-engine-v2-1-conformance: a year's values replaced.
-  network_gas_compositions: ['density_kg_per_sm3', 'methane_share', 'updated_by', 'updated_at'],
   // inc28-fuel-bulk (D7, D8, D9, D13): a mapping confirmed or changed; a
   // batch's declarations, lifecycle and withdrawal; a row re-stated, taken
   // over, declared (a tanker delivery's fuel and period), put in a batch or
@@ -1144,6 +1139,7 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
   }),
   // The library's record: AFTER triggers, SECURITY DEFINER so the table needs
   // no INSERT grant; and the record's own append-only guards.
+  { table: 'factor_releases', trigger: 'lock_factor_release_standing', fn: 'lock_factor_release_standing', type: BEFORE | ON.insert | ON.update | ON.delete, columns: ['status', 'sealed_at'] },
   { table: 'factor_releases', trigger: 'factor_releases_record_event', fn: 'factor_releases_record_event', type: ROW | ON.insert | ON.update | ON.delete, definer: true },
   ...['emission_factors', 'unit_conversions', 'factor_parameters'].flatMap((table) => [
     { table, trigger: `${table}_record_insert`, fn: 'factor_rows_record_event', type: ON.insert, definer: true },

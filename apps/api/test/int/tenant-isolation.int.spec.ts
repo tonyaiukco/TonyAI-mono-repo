@@ -544,12 +544,12 @@ const ID_ROUTES: Route[] = [
   {
     name: 'PUT /subsidiaries/:id/network-gas-compositions/:year', method: 'PUT',
     path: (i) => `/subsidiaries/${i.subsidiaryId}/network-gas-compositions/2025`,
-    body: () => ({ densityKgPerSm3: 0.75, methaneShare: 0.96 }), own: { role: 'superAdmin' },
+    body: () => ({ densityKgPerSm3: 0.75, methaneShare: 0.96 }), own: { role: 'superAdmin', ok: (own, foreign) => own.status === 410 && foreign.status === 410 },
   },
   {
     name: 'DELETE /subsidiaries/:id/network-gas-compositions/:year', method: 'DELETE',
     path: (i) => `/subsidiaries/${i.subsidiaryId}/network-gas-compositions/2025`,
-    own: { role: 'superAdmin', ok: (res) => res.status === 204 },
+    own: { role: 'superAdmin', ok: (own, foreign) => own.status === 410 && foreign.status === 410 },
   },
   // locations
   { name: 'GET /locations/:id', method: 'GET', path: (i) => `/locations/${i.locationId}`, own: { role: 'auditor' } },

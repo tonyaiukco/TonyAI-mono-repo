@@ -19,6 +19,7 @@ import type {
   FuelBatchMetadataDTO,
   FuelBatchRowDTO,
   FuelPackageRowFilters,
+  FuelPackageSummaryDTO,
   FuelPackageRowsDTO,
   FuelPackagesEvidenceUploadDTO,
   SubmitFuelBatchRequest,
@@ -85,9 +86,7 @@ import type {
   CreateTargetInput,
   DashboardKpi,
   BoundaryExclusionDTO,
-  NetworkGasCompositionDTO,
   NetworkGasCompositionsDTO,
-  PutNetworkGasCompositionInput,
   OrganisationDTO,
   RollUpResponse,
   UpdateConsolidationApproachInput,
@@ -448,6 +447,15 @@ async function downloadReportingReport(kind: ReportExportType, params: Reporting
   await saveDownload(res, `tonyai-report-${context.year}.${kind === "excel" ? "xlsx" : kind}`);
 }
 
+function packageRowsPath(id: string, filters: FuelPackageRowFilters, download = false): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    if (download && (key === "offset" || key === "limit")) continue;
+    if (value !== undefined && value !== "" && value !== false) query.set(key, String(value));
+  }
+  return `/fuel-batches/${encodeURIComponent(id)}/package-rows${download ? ".xlsx" : ""}${query.size ? `?${query}` : ""}`;
+}
+
 /** Save a download under the name the server gave it (`Content-Disposition`), else `fallback`. */
 async function saveDownload(res: Response, fallback: string): Promise<void> {
   const blob = await res.blob();
@@ -740,13 +748,6 @@ export const api = {
   // --- A company's network gas composition (calc-engine-v2-1-conformance) ---
   listNetworkGasCompositions: (subsidiaryId: string) =>
     apiFetch<NetworkGasCompositionsDTO>(`/subsidiaries/${encodeURIComponent(subsidiaryId)}/network-gas-compositions`),
-  putNetworkGasComposition: (subsidiaryId: string, year: number, body: PutNetworkGasCompositionInput) =>
-    apiFetch<NetworkGasCompositionDTO>(`/subsidiaries/${encodeURIComponent(subsidiaryId)}/network-gas-compositions/${year}`, {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
-  deleteNetworkGasComposition: (subsidiaryId: string, year: number) =>
-    apiFetch<void>(`/subsidiaries/${encodeURIComponent(subsidiaryId)}/network-gas-compositions/${year}`, { method: "DELETE" }),
   /** inc26-group-tree: the associates the caller can read (the
    *  boundary-exclusions note); empty for anyone holding no associate. */
   listBoundaryExclusions: () => apiFetch<BoundaryExclusionDTO[]>("/subsidiaries/boundary-exclusions"),
@@ -1051,7 +1052,8 @@ export const api = {
     apiFetch<FuelBatchDTO[]>(`/fuel-batches${fuelBatchQuery(filters)}`),
   fuelBatchMetadata: (filters: FuelBatchFilters = {}) =>
     apiFetch<FuelBatchMetadataDTO>(`/fuel-batches/metadata${fuelBatchQuery(filters)}`),
-  getFuelBatch: (id: string) => apiFetch<FuelBatchDetailDTO>(`/fuel-batches/${encodeURIComponent(id)}`),
+  fuelPackageSummary: (id: string) => apiFetch<FuelPackageSummaryDTO>(`/fuel-batches/${encodeURIComponent(id)}/summary`),
+  getFuelBatch: (id: string, compact = false) => apiFetch<FuelBatchDetailDTO>(`/fuel-batches/${encodeURIComponent(id)}${compact ? "?compact=true" : ""}`),
   getFuelBatchAuditTrail: (id: string) =>
     apiFetch<FuelBatchAuditTrailDTO>(`/fuel-batches/${encodeURIComponent(id)}/audit-trail`),
   fuelBatchRows: (id: string, page: { offset?: number; limit?: number } = {}) => {
@@ -1062,13 +1064,12 @@ export const api = {
     return apiFetch<{ rows: FuelBatchRowDTO[]; total: number }>(`/fuel-batches/${encodeURIComponent(id)}/rows${qs ? `?${qs}` : ""}`);
   },
   /** An upload's package's rows, filtered (fuel, usage, period, plate text), with the total of the rows kept. */
-  fuelPackageRows: (id: string, filters: FuelPackageRowFilters = {}) => {
-    const search = new URLSearchParams();
-    for (const [key, value] of Object.entries(filters)) {
-      if (value !== undefined && value !== "" && value !== false) search.set(key, String(value));
-    }
-    const qs = search.toString();
-    return apiFetch<FuelPackageRowsDTO>(`/fuel-batches/${encodeURIComponent(id)}/package-rows${qs ? `?${qs}` : ""}`);
+  fuelPackageRows: (id: string, filters: FuelPackageRowFilters = {}) =>
+    apiFetch<FuelPackageRowsDTO>(packageRowsPath(id, filters)),
+  async downloadPackageRows(id: string, filters: FuelPackageRowFilters) {
+    const res = await fetch(`${BASE_URL}${packageRowsPath(id, filters, true)}`, { headers: await authHeaders() });
+    if (!res.ok) throw await apiError(res);
+    await saveDownload(res, `package-${id}.xlsx`);
   },
   // --- Bulk upload (phase3 D9, D12) ---
   // The file is posted once and kept as a draft; every later step names the
@@ -1121,8 +1122,8 @@ export const api = {
   recallFuelBatch: (id: string) =>
     apiFetch<FuelBatchDetailDTO>(`/fuel-batches/${encodeURIComponent(id)}/recall`, { method: "POST" }),
   /** The batch's review, approval and return name its submission, as a record's do. */
-  reviewFuelBatch: (id: string, body: StartReviewInput = {}) =>
-    apiFetch<FuelBatchDetailDTO>(`/fuel-batches/${encodeURIComponent(id)}/review`, { method: "POST", body: JSON.stringify(body) }),
+  reviewFuelBatch: (id: string, body: StartReviewInput = {}, compact = false) =>
+    apiFetch<FuelBatchDetailDTO>(`/fuel-batches/${encodeURIComponent(id)}/review${compact ? "?compact=true" : ""}`, { method: "POST", body: JSON.stringify(body) }),
   approveFuelBatch: (id: string, body: ApproveInput) =>
     apiFetch<FuelBatchDetailDTO>(`/fuel-batches/${encodeURIComponent(id)}/approve`, { method: "POST", body: JSON.stringify(body) }),
   rejectFuelBatch: (id: string, body: RejectInput) =>
