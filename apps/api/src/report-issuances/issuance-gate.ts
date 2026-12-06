@@ -118,6 +118,18 @@ export function readRetainedDataset(row: RetainedDatasetRow): ReportDataset {
   } else if (Object.prototype.hasOwnProperty.call(dataset, 'yearClosure')) {
     problem('its schemaVersion predates year closures');
   }
+  const releases = dataset.provenance?.releases;
+  if (!Array.isArray(releases)) return problem('its release provenance is missing');
+  for (const release of releases) {
+    if (!release || typeof release !== 'object') return problem('its release provenance is invalid');
+    const seal = release.sealedAt;
+    if (dataset.schemaVersion < 7) {
+      if (Object.hasOwn(release, 'sealedAt')) problem('its schemaVersion predates captured seal timestamps');
+    } else if (seal !== null && (typeof seal !== 'string' || !Number.isFinite(Date.parse(seal))
+        || new Date(seal).toISOString() !== seal)) {
+      problem('its release seal is missing or is not a UTC timestamp');
+    }
+  }
   let fingerprint: ReturnType<typeof reportDatasetFingerprint>;
   try {
     fingerprint = reportDatasetFingerprint(dataset);
@@ -179,6 +191,7 @@ export function boundaryMatchesVersion(
     case 4:
     case 5:
     case 6:
+    case 7:
       return canonicalJson(rebuilt) === canonicalJson(retained);
     default:
       return false;

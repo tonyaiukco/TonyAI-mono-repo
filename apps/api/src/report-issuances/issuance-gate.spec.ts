@@ -236,6 +236,24 @@ describe("deriveIssuance — partial, every gap named (the contract's acceptance
 });
 
 describe('readRetainedDataset — the text held to its row before it is trusted (K2)', () => {
+  it('accepts version 7 timestamps or null and preserves version 6 bytes', () => {
+    for (const version of [6, 7] as const) {
+      const dataset = datasetOf({ schemaVersion: version });
+      const stored = rowOf(dataset);
+      expect(JSON.stringify(readRetainedDataset(stored))).toBe(stored.content);
+      expect(Object.hasOwn(dataset.provenance.releases[0]!, 'sealedAt')).toBe(version === 7);
+    }
+    const unknown = refingerprinted(datasetOf(), (d) => { d.provenance.releases[0]!.sealedAt = null; });
+    expect(readRetainedDataset(rowOf(unknown))).toEqual(unknown);
+  });
+
+  it('refuses a re-fingerprinted release with the wrong seal shape for its schema', () => {
+    const missing = refingerprinted(datasetOf(), (d) => { delete d.provenance.releases[0]!.sealedAt; });
+    const malformed = refingerprinted(datasetOf(), (d) => { d.provenance.releases[0]!.sealedAt = 'yesterday'; });
+    const legacy = refingerprinted(datasetOf({ schemaVersion: 6 }), (d) => { d.provenance.releases[0]!.sealedAt = null; });
+    for (const dataset of [missing, malformed, legacy]) expect(() => readRetainedDataset(rowOf(dataset))).toThrow(/seal/);
+  });
+
   const dataset = datasetOf();
 
   it('parses a dataset whose fingerprint, referenced set and assessments recompute', () => {
@@ -282,8 +300,8 @@ describe('readRetainedDataset — the text held to its row before it is trusted 
     expect(() => readRetainedDataset({ ...rowOf(dataset), schemaVersion: 2 })).toThrow(/schemaVersion/);
     expect(() => readRetainedDataset({ ...rowOf(dataset), schemaVersion: 4 })).toThrow(/schemaVersion/);
     expect(() => readRetainedDataset({ ...rowOf(dataset), schemaVersion: 5 })).toThrow(/schemaVersion/);
-    const future = refingerprinted(dataset, (d) => { (d as { schemaVersion: number }).schemaVersion = 7; });
-    expect(() => readRetainedDataset({ ...rowOf(future), schemaVersion: 7 })).toThrow(/schemaVersion 7 is not one this gate reads/);
+    const future = refingerprinted(dataset, (d) => { (d as { schemaVersion: number }).schemaVersion = 8; });
+    expect(() => readRetainedDataset({ ...rowOf(future), schemaVersion: 8 })).toThrow(/schemaVersion 8 is not one this gate reads/);
     expect(() => readRetainedDataset({ ...rowOf(dataset), content: 'null' })).toThrow(RetainedDatasetError);
   });
 });
@@ -507,7 +525,8 @@ describe('boundaryMatchesVersion — the retained boundary is the frozen version
     expect(boundaryMatchesVersion(4, retained, retained)).toBe(true);
     expect(boundaryMatchesVersion(5, retained, retained)).toBe(true);
     expect(boundaryMatchesVersion(6, retained, retained)).toBe(true);
-    expect(boundaryMatchesVersion(7, retained, retained)).toBe(false);
+    expect(boundaryMatchesVersion(7, retained, retained)).toBe(true);
+    expect(boundaryMatchesVersion(8, retained, retained)).toBe(false);
     expect(boundaryMatchesVersion(0, retained, retained)).toBe(false);
   });
 });

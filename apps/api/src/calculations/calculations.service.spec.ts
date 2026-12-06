@@ -1,3 +1,4 @@
+import type { FactorPolicy } from './factor-policy';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -2484,17 +2485,17 @@ describe('CalculationsService.listSealedReleases (UAT round 2, S2)', () => {
     sealedAt: sealed,
     ...over,
   });
-  const makeService = (rows: unknown[]) => {
+  const makeService = (rows: unknown[], policy: FactorPolicy = ALLOW_PLACEHOLDERS) => {
     const findMany = vi.fn(async () => rows);
     const prisma = { factorRelease: { findMany } };
-    return { findMany, service: new CalculationsService(prisma as unknown as PrismaService, ALLOW_PLACEHOLDERS) };
+    return { findMany, service: new CalculationsService(prisma as unknown as PrismaService, policy) };
   };
 
   it('reads sealed releases only, without reviewer, withdrawer or notes, in a stable order', async () => {
     const { findMany, service } = makeService([]);
     await service.listSealedReleases();
     expect(findMany).toHaveBeenCalledWith({
-      where: { status: 'authoritative', sealedAt: { not: null } },
+      where: { status: { in: ['authoritative', 'placeholder', 'fixture', 'withdrawn'] }, sealedAt: { not: null } },
       select: expect.objectContaining({ id: true, edition: true, status: true, sealedAt: true }),
       orderBy: [{ publisher: 'asc' }, { ordinal: 'asc' }],
     });
@@ -2523,9 +2524,12 @@ describe('CalculationsService.listSealedReleases (UAT round 2, S2)', () => {
     ]);
   });
 
-  it.each(['fixture', 'placeholder', 'withdrawn'])('omits a %s release', async (status) => {
-    const { service } = makeService([releaseRow({ id: 'rel-old', status })]);
-    expect(await service.listSealedReleases()).toEqual([]);
+  it('looks up current reference and withdrawn seal dates on customer deployments', async () => {
+    const { service, findMany } = makeService([releaseRow({ status: 'withdrawn' })], { allowPlaceholders: false });
+    expect(await service.listSealedReleases()).toMatchObject([{ status: 'withdrawn', sealedAt: sealed.toISOString() }]);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { sealedAt: { not: null }, status: { in: ['authoritative', 'withdrawn'] } },
+    }));
   });
 
   it('never lists a row whose seal is missing, even if the query let one through', async () => {

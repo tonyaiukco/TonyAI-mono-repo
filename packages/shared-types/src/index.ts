@@ -2939,7 +2939,7 @@ export interface FactorReleaseSnapshot {
 /**
  * A sealed release as `GET /factors/releases` lists it (UAT round 2, S2): the
  * snapshot's columns plus the seal date, so a screen can say when the package
- * behind a figure was sealed. Only current authoritative releases appear.
+ * behind a figure was sealed. Withdrawn releases remain available because past figures still cite them.
  */
 export interface SealedFactorReleaseDTO extends FactorReleaseSnapshot {
   // `status` here is the release's CURRENT status (it may since have been

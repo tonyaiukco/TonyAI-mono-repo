@@ -705,6 +705,9 @@ describe('membershipRows — the Users rows of one person (PR2, item 22)', () =>
   it('projects a hidden withdrawal like a person with no visible history', () => {
     const person = baseRow({ subsidiaryAccess: [] });
     const view = { scope: new Set([A]), view: null };
+    expect(membershipRows(person, [], view)).toMatchObject([{
+      role: 'standard_user', subsidiaryId: null, kind: null, state: 'active', removal: null,
+    }]);
     expect(membershipRows(person, [removal({ subsidiaryId: B })], view))
       .toEqual(membershipRows(person, [], view));
   });
@@ -712,6 +715,12 @@ describe('membershipRows — the Users rows of one person (PR2, item 22)', () =>
   it('a pending membership shows its invitation; a cancelled one reads as expired', () => {
     const open = membershipRows(baseRow({ invitation: { status: 'sent' } }), [], whole, new Date('2026-10-02T00:00:00Z'));
     expect(open[0]).toMatchObject({ state: 'invitation_pending', invitation: { state: 'open', expiresAt: '2026-10-08T00:00:00.000Z' } });
+    const withdrawn = membershipRows(baseRow({ subsidiaryAccess: [], invitation: { status: 'sent' } }),
+      [removal()], whole, new Date('2026-10-02T00:00:00Z'));
+    expect(withdrawn).toMatchObject([
+      { subsidiaryId: null, state: 'invitation_pending', invitation: { state: 'open' } },
+      { subsidiaryId: B, state: 'access_removed', removal: { id: 'rm' } },
+    ]);
     const cancelled = membershipRows(baseRow({ invitation: { status: 'revoked' } }), [], whole, new Date('2026-10-02T00:00:00Z'));
     expect(cancelled[0]).toMatchObject({ state: 'invitation_expired', invitation: { state: 'expired' } });
     expect(membershipRows(baseRow(), [], whole)[0]).toMatchObject({ state: 'active', invitation: null });
@@ -836,16 +845,19 @@ describe('UsersQueryService — a withdrawal the reader restores keeps the perso
   it('keeps the whole reporter grant editable while reporting access within the selected company', async () => {
     const pending = member('su-none', 'standard_user');
     pending.organisationMemberships[0] = membershipOf('standard_user', { status: 'sent' });
-    const { service } = directory([pending,
+    const disabled = member('su-ac', 'standard_user', { [A]: ['Fuel'] });
+    disabled.disabledAt = new Date();
+    const { service } = directory([pending, disabled,
       member('su-c', 'standard_user', { [B]: ['Fuel'] }, ORG, {
         kinds: { [B]: 'central_reporter' }, removals: [{ subsidiaryId: A }],
       }),
     ]);
     const all = await service.list(makeMasterkey({ organisationId: ORG }), {});
+    expect(all.items.find((u) => u.id === disabled.id)?.accessState).toBe('disabled');
     expect(all.items.find((u) => u.id === pending.id)?.accessState).toBe('invited');
     expect(all.items.find((u) => u.id === ID['su-c'])?.accessState).toBe('active');
     const selected = await service.list(viewingA(), {});
-    expect(selected.items[0]).toMatchObject({ accessState: 'access_removed', access: [{ subsidiaryId: B }] });
+    expect(selected.items.find((u) => u.id === ID['su-c'])).toMatchObject({ accessState: 'access_removed', access: [{ subsidiaryId: B }] });
   });
 
   it('distinguishes the final withdrawal, a fresh account and organisation-wide access on People', async () => {

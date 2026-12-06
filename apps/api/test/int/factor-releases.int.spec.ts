@@ -27,11 +27,13 @@ type SealRow = { id: string; status: string; sealedAt: Date };
 describe('GET /factors/releases on the real library (uat2-team-decisions-copy)', () => {
   it('lists exactly the sealed releases, each with the seal timestamp the database holds', async () => {
     const rows = await runtime.$queryRawUnsafe<SealRow[]>(
-      `SELECT id::text AS id, status, sealed_at AS "sealedAt" FROM factor_releases WHERE sealed_at IS NOT NULL AND status = 'authoritative'`,
+      `SELECT id::text AS id, status, sealed_at AS "sealedAt" FROM factor_releases WHERE sealed_at IS NOT NULL`,
     );
     const listed = await new CalculationsService(runtime, INT_FACTOR_POLICY).listSealedReleases();
 
     expect(listed.map((r) => r.id).sort()).toEqual(rows.map((r) => r.id).sort());
+    const customer = await new CalculationsService(runtime, { allowPlaceholders: false }).listSealedReleases();
+    expect(customer.map((r) => r.id).sort()).toEqual(rows.filter((r) => ['withdrawn', 'authoritative'].includes(r.status)).map((r) => r.id).sort());
     for (const row of rows) {
       const release = listed.find((r) => r.id === row.id);
       expect(release?.sealedAt, row.id).toBe(row.sealedAt.toISOString());

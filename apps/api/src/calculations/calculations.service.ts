@@ -188,19 +188,20 @@ export class CalculationsService {
   /**
    * The library's sealed releases with their seal date (UAT round 2, S2), so a
    * screen can say when the package behind a figure was sealed. Reference data,
-   * not tenant-scoped. Only current reference releases are offered.
+   * not tenant-scoped. Withdrawn releases remain available because past figures still cite them.
    * Only the snapshot's columns and `sealedAt` are selected, so reviewer,
    * withdrawer and notes never leave the database on this path.
    */
   async listSealedReleases(): Promise<SealedFactorReleaseDTO[]> {
+    const statuses = [...pricedStatuses(this.policy), 'withdrawn'];
     const releases = await this.prisma.factorRelease.findMany({
-      where: CUSTOMER_RELEASE,
+      where: { ...SEALED, status: { in: statuses } },
       select: { ...RELEASE_SNAPSHOT_SELECT, sealedAt: true },
       orderBy: [{ publisher: 'asc' }, { ordinal: 'asc' }],
     });
     // `SEALED` filters out a null seal; the guard keeps the wire type honest.
     return releases.flatMap((r) =>
-      r.status === CUSTOMER_RELEASE.status && r.sealedAt ? [{ ...releaseSnapshot(r), sealedAt: r.sealedAt.toISOString() }] : [],
+      r.sealedAt ? [{ ...releaseSnapshot(r), sealedAt: r.sealedAt.toISOString() }] : [],
     );
   }
 

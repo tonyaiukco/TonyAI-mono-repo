@@ -2512,7 +2512,12 @@ describe('ReportsService — activity types and factor standing (LP3-03)', () =>
 
   it('says every figure is authoritative only when every path is', async () => {
     stubRecords(prisma, [makeRecord({ calculation: v2({ factorId: 'f-el', activityType: 'grid_electricity', factorRelease: authoritativeRelease }) })]);
-    expect(buildReportHtml(await service.assemble(admin, q))).toContain('using authoritative emission-factor releases');
+    prisma.factorRelease.findMany.mockResolvedValue([{ id: 'rel-a', status: 'authoritative', sealedAt: new Date('2025-03-01T00:00:00Z'), withdrawnAt: null, withdrawalReason: null }]);
+    const report = await service.assemble(admin, q);
+    expect(report.nonAuthoritativeRecords).toBe(0);
+    expect(report.factors[0].sealedAt).toBe('2025-03-01T00:00:00.000Z');
+    expect(report.records[0].factorStanding?.code).toBe('authoritative');
+    expect(buildReportHtml(report)).toContain('using authoritative emission-factor releases');
   });
 
   it('reports a figure whose release was withdrawn since as withdrawn — never by the status frozen in its snapshot', async () => {
@@ -2550,7 +2555,7 @@ describe('ReportsService — activity types and factor standing (LP3-03)', () =>
   });
 
   it('names the conversion\'s release when only the conversion\'s was withdrawn — not the factor\'s the Release column shows', async () => {
-    const conversionRelease = { ...authoritativeRelease, id: 'rel-c', publisher: 'DESNZ', edition: '2026-gas' };
+    const conversionRelease = { ...authoritativeRelease, id: 'rel-c', publisher: 'Conversion publisher', edition: '2026-gas' };
     stubRecords(prisma, [
       makeRecord({
         category: 'Natural Gas', activityUnit: 'cubic_metres',
@@ -2560,11 +2565,16 @@ describe('ReportsService — activity types and factor standing (LP3-03)', () =>
         }),
       }),
     ]);
-    prisma.factorRelease.findMany.mockResolvedValue([{ id: 'rel-c', status: 'withdrawn', sealedAt: new Date('2025-05-01T00:00:00Z'), withdrawnAt: new Date('2027-05-02T00:00:00Z'), withdrawalReason: 'Wrong reference conditions' }]);
+    prisma.factorRelease.findMany.mockResolvedValue([
+      { id: 'rel-a', status: 'authoritative', sealedAt: new Date('2025-03-01T00:00:00Z'), withdrawnAt: null, withdrawalReason: null },
+      { id: 'rel-c', status: 'withdrawn', sealedAt: new Date('2025-05-01T00:00:00Z'), withdrawnAt: new Date('2027-05-02T00:00:00Z'), withdrawalReason: 'Wrong reference conditions' },
+    ]);
     const data = await service.assemble(admin, q);
     expect(data.factors[0]).toMatchObject({
       release: expect.stringContaining('DESNZ 2026'),
-      standing: 'Conversion release DESNZ 2026-gas withdrawn on 2027-05-02 — not authoritative: Wrong reference conditions',
+      sealedAt: '2025-03-01T00:00:00.000Z',
+      conversionRelease: { publisher: 'Conversion publisher', edition: '2026-gas', sealedAt: '2025-05-01T00:00:00.000Z' },
+      standing: 'Conversion release Conversion publisher 2026-gas withdrawn on 2027-05-02 — not authoritative: Wrong reference conditions',
     });
     expect(data.records[0].factorStanding?.code).toBe('withdrawn');
     expect(data.nonAuthoritativeRecords).toBe(1);

@@ -276,7 +276,7 @@ describe('ReportDatasetsService.capture', () => {
       const data = (db.tx.reportDataset.create.mock.calls[0] as unknown as [{ data: Record<string, unknown> }])[0].data;
       const stored = JSON.parse(data.content as string) as ReportDataset;
       expect(stored).toMatchObject({
-        schemaVersion: 6, yearClosure: null, cardFuelAttribution: false, capturedAt: '2026-10-15T12:00:01.234Z', organisationId: ORG, organisationName: 'Org',
+        schemaVersion: 7, yearClosure: null, cardFuelAttribution: false, capturedAt: '2026-10-15T12:00:01.234Z', organisationId: ORG, organisationName: 'Org',
         context: { year: 2026, scope: 1 }, selection: 'extract', resolvedSubsidiaryIds: ['sub-1', 'sub-2'],
       });
       expect(Object.keys(stored.context)).toEqual(['year', 'scope']);
@@ -297,7 +297,7 @@ describe('ReportDatasetsService.capture', () => {
       vi.mocked(readCaptureFacts).mockResolvedValueOnce({ records: [record('r-1')], evidence: [], periodLocks: [], releases: new Map(), cardFuelAttribution: true });
       await service.capture(admin, { boundaryId: BOUNDARY_ID, scope: 1 });
       const stored = JSON.parse((db.tx.reportDataset.create.mock.calls[0] as unknown as [{ data: { content: string } }])[0].data.content) as ReportDataset;
-      expect(stored).toMatchObject({ schemaVersion: 6, yearClosure: null, cardFuelAttribution: true });
+      expect(stored).toMatchObject({ schemaVersion: 7, yearClosure: null, cardFuelAttribution: true });
       expect(reportDatasetFingerprint(stored)).toEqual(stored.fingerprint);
       expect(reportDatasetFingerprint({ ...stored, cardFuelAttribution: false })).not.toEqual(stored.fingerprint);
     });
