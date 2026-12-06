@@ -5,7 +5,7 @@ import enDataEntry from '../apps/web/messages/en/dataEntry.json';
 import enCompanySelection from '../apps/web/messages/en/companySelection.json';
 import {
   API_BASE,
-  declareTestCategories,
+  declareTestCategories, restoreTestCategories,
   CENTRAL_REPORTER_MEMBERSHIP,
   E2E_PERIOD,
   E2E_YEAR,
@@ -43,6 +43,7 @@ const GRANT: ReadonlyArray<{ subsidiaryId: string; categories: Category[] }> = [
 ];
 
 test.describe.configure({ mode: 'serial' });
+test.afterAll(restoreTestCategories);
 test.beforeAll(async ({ request }) => {
   await declareTestCategories(request, SUB.logistics, E2E_YEAR, ['Electricity']);
   await declareTestCategories(request, SUB.trading, E2E_YEAR, ['Mobile Combustion']);

@@ -246,10 +246,7 @@ export function IssuedReports({ year, role, language }: { year: number; role: Us
                   <div key={d.datasetId} className="rounded-lg border border-border p-3" data-testid="dataset-row" data-dataset-id={d.datasetId}>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium">
-                        {t('datasetLine', {
-                          version: d.boundary.version,
-                          decision: d.boundary.decision === 'confirmed' ? t('decisionConfirmed') : t('decisionUnconfirmed'),
-                        })}
+                        {t('datasetLine', { year })}
                       </span>
                       <Badge variant="outline">{d.selection === 'inventory' ? t('selectionInventory') : t('selectionExtract')}</Badge>
                     </div>

@@ -1024,10 +1024,11 @@ function DataEntryPageInner() {
   }, []);
 
   useEffect(() => {
+    let live = true;
     api
       .me()
-      .then(setUser)
-      .catch((e) => stableErrorToast(e));
+      .then(account => { if (live) setUser(account); })
+      .catch((e) => { if (live) stableErrorToast(e); });
 
     (async () => {
       setSubsLoading(true);
@@ -1038,6 +1039,7 @@ function DataEntryPageInner() {
           // (and its geography); `availableLocations` offers them to no new record.
           api.listLocations(undefined, { includeRetired: true }),
         ]);
+        if (!live) return;
         // Only the nodes that hold records (inc26-group-tree): no associate,
         // no sector group.
         // A deep link, the default and a copy resolve from this list too, so a
@@ -1156,11 +1158,12 @@ function DataEntryPageInner() {
           };
         }
       } catch (e) {
-        stableErrorToast(e);
+        if (live) stableErrorToast(e);
       } finally {
-        setSubsLoading(false);
+        if (live) setSubsLoading(false);
       }
     })();
+    return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

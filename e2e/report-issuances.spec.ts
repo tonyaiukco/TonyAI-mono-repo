@@ -53,7 +53,7 @@ test('issued reports: capture, check, issue an all-excluded inventory as partial
   await expect(rows.first()).toHaveAttribute('data-dataset-id', /.+/);
   expect(await rows.first().getAttribute('data-dataset-id')).not.toBe(newestBefore);
   const dataset = rows.first();
-  await expect(dataset).toContainText(/Boundary version \d+ · confirmed/);
+  await expect(dataset).toContainText(`Inventory declaration for ${YEAR}`);
   await expect(dataset).toContainText('Whole inventory');
 
   // Check: the gate's own derivation, nothing written.

@@ -1,6 +1,5 @@
 import { test, expect, request as playwrightRequest, type APIRequestContext, type Page } from '@playwright/test';
 import type { SubsidiaryDTO, UserSummaryDTO } from '@tonyai/shared-types';
-import { declarationSelection, type BoundaryDeclarationDTO, type InventoryCategory } from '@tonyai/shared-types';
 import enFuel from '../apps/web/messages/en/fuel.json';
 import enCategories from '../apps/web/messages/en/categories.json';
 import enCompanySelection from '../apps/web/messages/en/companySelection.json';
@@ -20,6 +19,8 @@ import {
   SUB,
   bearer,
   getAccessToken,
+  declareTestCategories,
+  restoreTestCategories,
   listAllPages,
   login,
   pickByFieldLabel,
@@ -43,9 +44,9 @@ import {
  * grant is closed for that company's own standard users, whose Data Entry
  * says a central reporter enters it. No fuel card account anywhere.
  *
- * Arranged: an open inventory boundary version for `E2E_YEAR` (the year the
+ * Arranged: a current declaration for `E2E_YEAR` (the year the
  * users screen reads by default) ticking Electricity and Mobile Combustion for
- * the five seed companies, deleted as soon as the dialogs have read it.
+ * the five seed companies, restored after exercising the grant.
  * `dual@` (a super_admin in Gas, a standard user in Mfg) is given the grant;
  * `entry@` (TonyAI Energy's standard user, every category) meets the closed
  * categories. `resetSeedAccess` withdraws the grant and puts every seed
@@ -59,51 +60,18 @@ const GRANT_CATEGORIES = ['Electricity', 'Mobile Combustion'] as const;
 const COMPANIES = [SUB.energy, SUB.gas, SUB.mfg, SUB.logistics, SUB.trading] as const;
 const INVITED_SA = `${E2E_INVITED_PREFIX}central-reporter-sa@tonyai.local`;
 
-const previousCells = new Map<string, { year: number; subsidiaryId: string; category: InventoryCategory; applicability: 'included' | 'excluded' | 'undetermined'; reason?: string | null }>();
-
 async function adminHeaders(request: APIRequestContext) {
   return bearer(await getAccessToken(request, ADMIN_EMAIL));
 }
 
-async function changeCell(request: APIRequestContext, year: number, subsidiaryId: string, category: InventoryCategory, included: boolean) {
-  const headers = await adminHeaders(request);
-  const path = `${API_BASE}/boundary-declarations/${year}`;
-  const declaration: BoundaryDeclarationDTO = await (await request.get(path, { headers })).json();
-  const cell = declaration.cells.find(c => c.locationId === null && c.subsidiaryId === subsidiaryId && c.category === category);
-  const key = [year, subsidiaryId, category].join(':');
-  if (!previousCells.has(key)) previousCells.set(key, { year, subsidiaryId, category,
-    applicability: declarationSelection(declaration, subsidiaryId, category), reason: cell?.reason });
-  await putCell(request, path, headers, { subsidiaryId, category, applicability: included ? 'included' : 'excluded' });
-}
-
-async function putCell(request: APIRequestContext, path: string, headers: Record<string, string>, cell: object) {
-  const data = { ...cell, locationId: null };
-  let response = await request.put(path + '/cells', { headers, data });
-  expect(response.ok(), await response.text()).toBe(true);
-  const result = await response.json();
-  if (!result.applied) response = await request.put(path + '/cells', { headers, data: { ...data, confirmAffectedRecords: result.affectedRecords } });
-  expect((await response.json()).applied).toBe(true);
-}
-
 async function openBoundary(request: APIRequestContext): Promise<void> {
-  for (const subsidiaryId of COMPANIES) {
-    for (const category of GRANT_CATEGORIES) await changeCell(request, E2E_YEAR, subsidiaryId, category, true);
-  }
-}
-
-async function dropBoundary(request: APIRequestContext): Promise<void> {
-  if (!previousCells.size) return;
-  const headers = await adminHeaders(request);
-  for (const [key, { year, ...cell }] of previousCells) {
-    await putCell(request, `${API_BASE}/boundary-declarations/${year}`, headers, cell);
-    previousCells.delete(key);
-  }
+  for (const subsidiaryId of COMPANIES) await declareTestCategories(request, subsidiaryId, E2E_YEAR, GRANT_CATEGORIES);
 }
 
 async function restore() {
   const api = await playwrightRequest.newContext();
   try {
-    await dropBoundary(api);
+    await restoreTestCategories();
     await removeE2EInvitedAccounts(api);
     await resetSeedAccess(api);
   } finally {
@@ -139,49 +107,45 @@ test('a masterkey assigns a standard user two categories for five companies in t
   expect(grantRows(dual)).toEqual([]);
 
   await openBoundary(request);
-  try {
-    await login(page, ADMIN_EMAIL);
-    await page.goto('/users');
-    await page.getByTestId('assign-central-reporter').click();
-    const dialog = page.getByTestId('central-reporter-dialog');
-    await expect(dialog.getByRole('heading', { name: enUsers.grantDialog.title })).toBeVisible();
+  await login(page, ADMIN_EMAIL);
+  await page.goto('/users');
+  await page.getByTestId('assign-central-reporter').click();
+  const dialog = page.getByTestId('central-reporter-dialog');
+  await expect(dialog.getByRole('heading', { name: enUsers.grantDialog.title })).toBeVisible();
 
-    // 1. The person: an existing user (or an invitation, the other tab).
-    await expect(dialog.getByTestId('grant-person-existing')).toHaveAttribute('aria-selected', 'true');
-    await expect(dialog.getByTestId('grant-person-invite')).toBeVisible();
-    await dialog.getByTestId('grant-person-select').click();
-    // Never a masterkey or an auditor: their organisation-wide role takes no grant.
-    await expect(page.getByRole('option', { name: `· ${ADMIN_EMAIL}` })).toHaveCount(0);
-    await page.getByRole('option', { name: `${dual.fullName} · ${DUAL_EMAIL}` }).click();
+  // 1. The person: an existing user (or an invitation, the other tab).
+  await expect(dialog.getByTestId('grant-person-existing')).toHaveAttribute('aria-selected', 'true');
+  await expect(dialog.getByTestId('grant-person-invite')).toBeVisible();
+  await dialog.getByTestId('grant-person-select').click();
+  // Never a masterkey or an auditor: their organisation-wide role takes no grant.
+  await expect(page.getByRole('option', { name: `· ${ADMIN_EMAIL}` })).toHaveCount(0);
+  await page.getByRole('option', { name: `${dual.fullName} · ${DUAL_EMAIL}` }).click();
 
-    // 2. The role.
-    await dialog.getByTestId('grant-role').click();
-    await expect(page.getByRole('option')).toHaveText([enUsers.roles.super_admin, enUsers.roles.standard_user]);
-    await page.getByRole('option', { name: enUsers.roles.standard_user, exact: true }).click();
+  // 2. The role.
+  await dialog.getByTestId('grant-role').click();
+  await expect(page.getByRole('option')).toHaveText([enUsers.roles.super_admin, enUsers.roles.standard_user]);
+  await page.getByRole('option', { name: enUsers.roles.standard_user, exact: true }).click();
 
-    // 3. The categories the boundary ticks: both offered; nothing ticked yet, so no company yet.
-    const categories = dialog.getByTestId('grant-categories');
-    for (const c of GRANT_CATEGORIES) await expect(categories.locator('label', { hasText: enCategories[c] })).toBeVisible();
-    await expect(dialog.getByTestId('grant-block')).toHaveText(enUsers.grantDialog.block.categories);
-    for (const c of GRANT_CATEGORIES) await tick(categories, enCategories[c]);
+  // 3. The categories the boundary ticks: both offered; nothing ticked yet, so no company yet.
+  const categories = dialog.getByTestId('grant-categories');
+  for (const c of GRANT_CATEGORIES) await expect(categories.locator('label', { hasText: enCategories[c] })).toBeVisible();
+  await expect(dialog.getByTestId('grant-block')).toHaveText(enUsers.grantDialog.block.categories);
+  for (const c of GRANT_CATEGORIES) await tick(categories, enCategories[c]);
 
-    // 4. The companies they are ticked for: all five, all selected by default.
-    const offered = dialog.getByTestId('grant-companies');
-    for (const id of COMPANIES) await expect(offered.locator('label', { hasText: legal(id) })).toBeVisible();
-    await expect(dialog.getByTestId('grant-companies-count')).toHaveText(enUsers.picker.selectedCount.replace('{count}', '5').replace('{total}', '5'));
-    // Narrowable: one unticked and ticked again.
-    await tick(offered, legal(SUB.trading));
-    await expect(dialog.getByTestId('grant-companies-count')).toHaveText(enUsers.picker.selectedCount.replace('{count}', '4').replace('{total}', '5'));
-    await tick(offered, legal(SUB.trading));
+  // 4. The companies they are ticked for: all five, all selected by default.
+  const offered = dialog.getByTestId('grant-companies');
+  for (const id of COMPANIES) await expect(offered.locator('label', { hasText: legal(id) })).toBeVisible();
+  await expect(dialog.getByTestId('grant-companies-count')).toHaveText(enUsers.picker.selectedCount.replace('{count}', '5').replace('{total}', '5'));
+  // Narrowable: one unticked and ticked again.
+  await tick(offered, legal(SUB.trading));
+  await expect(dialog.getByTestId('grant-companies-count')).toHaveText(enUsers.picker.selectedCount.replace('{count}', '4').replace('{total}', '5'));
+  await tick(offered, legal(SUB.trading));
 
-    // No fuel card account anywhere (item 05).
-    await expect(dialog.getByText(/fuel card/i)).toHaveCount(0);
-    await dialog.getByRole('button', { name: enUsers.grantDialog.submit }).click();
-    await expect(page.getByText(enUsers.grantDialog.saved)).toBeVisible();
-    await expect(page.locator('tbody tr', { hasText: DUAL_EMAIL }).getByTestId('user-access-grant')).toBeVisible();
-  } finally {
-    await dropBoundary(request);
-  }
+  // No fuel card account anywhere (item 05).
+  await expect(dialog.getByText(/fuel card/i)).toHaveCount(0);
+  await dialog.getByRole('button', { name: enUsers.grantDialog.submit }).click();
+  await expect(page.getByText(enUsers.grantDialog.saved)).toBeVisible();
+  await expect(page.locator('tbody tr', { hasText: DUAL_EMAIL }).getByTestId('user-access-grant')).toBeVisible();
 
   // Stored: one row per company, the two categories, the role named.
   const stored = grantRows((await users(request)).find((u) => u.email === DUAL_EMAIL)!);
@@ -298,7 +262,7 @@ test('the same grant can be given to a super admin, invited by email on the same
     await dialog.getByRole('button', { name: enUsers.grantDialog.submitInvite }).click();
     await expect(page.getByText(enUsers.grantDialog.saved)).toBeVisible();
   } finally {
-    await dropBoundary(request);
+    await restoreTestCategories();
   }
   const invited = (await users(request)).find((u) => u.email === INVITED_SA);
   expect(invited, 'the invitation made the account').toBeDefined();
@@ -367,7 +331,7 @@ test('an existing grant is reviewed after a declaration changes and can be withd
     await dialog.getByRole('button', { name: enUsers.grantDialog.cancel }).click();
     expect(grantRows((await users(request)).find(u => u.id === target.id)!)).toEqual(grantRows(target));
     await reopen();
-    await changeCell(request, E2E_YEAR, SUB.gas, 'Electricity', false);
+    await declareTestCategories(request, SUB.gas, E2E_YEAR, ['Electricity'], 'excluded');
     const grantUrl = `**/users/${target.id}/central-reporter-grant`;
     let release!: () => void;
     const delay = new Promise<void>(resolve => { release = resolve; });
@@ -422,7 +386,7 @@ test('an existing grant is reviewed after a declaration changes and can be withd
     const withdrawn = (await users(request)).find(u => u.id === target.id)!;
     expect(grantRows(withdrawn)).toEqual([]);
     expect(withdrawn.access.filter(row => row.kind === 'assigned')).toEqual(ordinary);
-  } finally { await dropBoundary(request); }
+  } finally { await restoreTestCategories(); }
 });
 
 test('disabling a central reporter withdraws the grant: the company\'s standard user finds nothing closed, and enabling does not restore it', async ({ request }) => {
@@ -517,7 +481,7 @@ test('fuel usages follow the selected company\'s granted categories; switching c
       { subsidiaryId: SUB.logistics, categories: ['Fuel'] },
     ] as const;
     for (const row of rows) {
-      for (const category of row.categories) await changeCell(request, reportingYear, row.subsidiaryId, category, true);
+      await declareTestCategories(request, row.subsidiaryId, reportingYear, row.categories);
     }
     const dual = (await users(request)).find(user => user.email === DUAL_EMAIL)!;
     const granted = await request.put(`${API_BASE}/users/${dual.id}/central-reporter-grant`, {
@@ -551,6 +515,6 @@ test('fuel usages follow the selected company\'s granted categories; switching c
     await expect(field(enDataEntry.location)).toHaveText(enDataEntry.wholeCompany);
     await expect(page.getByTestId('fuel-pair-usage')).toHaveCount(0);
   } finally {
-    await dropBoundary(request);
+    await restoreTestCategories();
   }
 });

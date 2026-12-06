@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import {
+import { E2E_YEAR, declareTestCategories, restoreTestCategories, loadOfficialTrForApproval,
   login,
   selectSubsidiary,
   ADMIN_EMAIL,
@@ -9,6 +9,12 @@ import {
   approveRecord,
   SUB,
 } from './helpers';
+
+test.beforeAll(async ({ request }) => {
+  await loadOfficialTrForApproval();
+  await declareTestCategories(request, SUB.energy, E2E_YEAR, ['Electricity']);
+});
+test.afterAll(restoreTestCategories);
 
 /**
  * The end-to-end demo flow (Phase-1 exit gate rehearsal): a masterkey enters

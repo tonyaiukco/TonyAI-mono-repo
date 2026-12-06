@@ -52,14 +52,9 @@ export function coverageLines(coverage: ReportLiveCoverage, year: number): {
     case "too_broad":
       return { tone: "unknown", lines: [{ key: "coverage.tooBroad" }], gaps: [] };
     case "assessed": {
-      const decision = coverage.boundary.decision === "confirmed"
-        ? "coverage.decisionConfirmed"
-        : coverage.boundary.frozen ? "coverage.decisionFrozen" : "coverage.decisionOpen";
       const head: Line = {
         key: coverage.selection === "extract" ? "coverage.assessedExtract" : "coverage.assessed",
         values: {
-          version: coverage.boundary.version,
-          decision,
           satisfied: coverage.satisfiedObligationCount,
           total: coverage.obligationCount,
           excluded: coverage.excludedSourceCount,

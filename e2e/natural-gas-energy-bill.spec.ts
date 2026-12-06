@@ -13,7 +13,7 @@ import {
   ENTRY_EMAIL,
   SUB,
   approveRecord,
-  declareTestCategories,
+  declareTestCategories, restoreTestCategories,
   loadOfficialTrForApproval,
   attachEvidence,
   auditRowsFor,
@@ -56,6 +56,7 @@ import {
  */
 test.describe.configure({ mode: 'serial' });
 
+test.afterAll(restoreTestCategories);
 test.beforeAll(async ({ request }) => {
   await seedTrInputsFixture();
   for (const year of [E2E_TR_INPUTS_YEAR, 2025, E2E_YEAR]) await declareTestCategories(request, SUB.logistics, year, ['Natural Gas', 'Electricity']);

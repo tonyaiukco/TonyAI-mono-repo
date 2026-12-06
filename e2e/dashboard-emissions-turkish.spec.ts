@@ -7,7 +7,8 @@ import trNav from '../apps/web/messages/tr/nav.json';
 import trTargets from '../apps/web/messages/tr/targets.json';
 import enDashboard from '../apps/web/messages/en/dashboard.json';
 import enEmissions from '../apps/web/messages/en/emissions.json';
-import { ADMIN_EMAIL, API_BASE, E2E_YEAR, SUB, declareTestCategories, bearer, getAccessToken, login } from './helpers';
+import { INVENTORY_CATEGORIES } from '@tonyai/shared-types';
+import { ADMIN_EMAIL, API_BASE, E2E_YEAR, SUB, declareTestCategories, restoreTestCategories, bearer, getAccessToken, login } from './helpers';
 
 /**
  * The dashboard and Emissions for a Turkish profile (LP4-04 slice 2 PR B, M7):
@@ -31,8 +32,11 @@ async function setLanguage(language: 'tr' | 'en') {
 
 // On its own request context, so a timed-out test still leaves the seed user
 // in English for the specs after it.
+test.afterAll(restoreTestCategories);
 test.beforeAll(async ({ request }) => {
-  await declareTestCategories(request, SUB.energy, E2E_YEAR, ['Natural Gas', 'Fuel', 'Electricity']);
+  for (const company of [SUB.energy, SUB.logistics, SUB.trading, SUB.gas, SUB.mfg]) {
+    await declareTestCategories(request, company, E2E_YEAR, INVENTORY_CATEGORIES);
+  }
 });
 test.afterAll(async () => setLanguage('en'));
 

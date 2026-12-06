@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import {
+import { loadOfficialTrForApproval,
   ADMIN_EMAIL,
   API_BASE,
   E2E_PERIOD,
@@ -14,6 +14,10 @@ import {
   listAllPages,
   lockPeriod,
 } from './helpers';
+
+test.beforeAll(async () => {
+  await loadOfficialTrForApproval();
+});
 
 /**
  * API probes, not UI flows: the defect is unreachable through the app.

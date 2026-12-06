@@ -30,7 +30,7 @@ import {
   login,
   pickByFieldLabel,
   seedTrInputsFixture,
-  declareTestCategories,
+  declareTestCategories, restoreTestCategories,
   submitAsOwnerPastEvidenceGate,
 } from './helpers';
 
@@ -49,6 +49,7 @@ import {
  */
 test.describe.configure({ mode: 'serial' });
 
+test.afterAll(restoreTestCategories);
 test.beforeAll(async ({ request }) => {
   await seedTrInputsFixture();
   await declareTestCategories(request, SUB.logistics, E2E_TR_INPUTS_YEAR, ['Natural Gas', 'Refrigerants', 'Mobile Combustion', 'Fugitive Gas', 'Fire Suppression']);
@@ -331,6 +332,7 @@ test('mobile combustion: a Turkish profile reads marine gas oil and its boundary
     await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
     await page.goto('/data-entry');
     await pickByFieldLabel(page, tr.subsidiary, SUBSIDIARY);
+    await pickByFieldLabel(page, tr.reportingYear, String(E2E_TR_INPUTS_YEAR));
     await pickByFieldLabel(page, tr.category, trCategories['Mobile Combustion']);
     await pickFuel(page, trFuel.fuels.marine_gas_oil);
     await expect(page.getByTestId('fuel-pair-marine')).toHaveText(trFuel.usages.marine);
