@@ -257,18 +257,21 @@ export default function UsersPage() {
    * read of an account's access). Null when the list does not hold it.
    */
   async function resolveMember(profileId: string): Promise<UserSummaryDTO | null> {
-    const known = users.find((u) => u.id === profileId);
-    if (known) return known;
-    let cursor = nextCursor;
-    let found: UserSummaryDTO | null = null;
-    while (cursor && !found) {
-      const page = await api.listUsersPage({ cursor });
-      setUsers((list) => appendPage(list, page.items));
-      setNextCursor(page.nextCursor);
-      cursor = page.nextCursor;
-      found = page.items.find((u) => u.id === profileId) ?? null;
-    }
-    return found;
+    // Read afresh from the first page, never from what was loaded earlier:
+    // the access editor saves every company row it was given, so a stale copy
+    // could bring back a grant another administrator withdrew meanwhile
+    // (security re-review S2).
+    let cursor: string | undefined;
+    do {
+      const page = await api.listUsersPage(cursor ? { cursor } : {});
+      const found = page.items.find((u) => u.id === profileId);
+      if (found) {
+        setUsers((list) => list.map((u) => (u.id === profileId ? found : u)));
+        return found;
+      }
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+    return null;
   }
 
   /** Opens a role panel action on the person's listed account. */

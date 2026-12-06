@@ -153,6 +153,7 @@ const ID = {
   'foreign-su': '07070707-0000-4000-8000-000000000007',
   'sa-c-su-a': '08080808-0000-4000-8000-000000000008',
   'sa-c': '09090909-0000-4000-8000-000000000009',
+  'sa-w': '0a0a0a0a-0000-4000-8000-00000000000a',
 } as const;
 const name = (id: string) => (Object.entries(ID).find(([, v]) => v === id) ?? [id])[0];
 
@@ -834,6 +835,15 @@ describe('UsersQueryService — a withdrawal the reader restores keeps the perso
     expect(rows.items[0]!.removal).toMatchObject({ id: 'su-ac-removal-0', plan: { ready: true } });
     expect((await service.treeRows(superAdminOfA())).map((r) => [name(r.profileId), r.subsidiaryId, r.state])).toEqual([['su-ac', A, 'access_removed']]);
     expect((await service.membershipsOf(superAdminOfA(), ID['su-ac'])).map((r) => r.state)).toEqual(['access_removed']);
+  });
+
+  it("a withdrawn super_admin row at A is not A's super_admin's to restore: that person is not listed to it (QA re-review 22c)", async () => {
+    const { service } = directory([
+      member('sa-w', 'standard_user', { [B]: ['Fuel'] }, ORG, { removals: [{ subsidiaryId: A, kind: 'assigned', role: 'super_admin' }] }),
+      member('mk', 'masterkey'),
+    ]);
+    expect((await service.list(superAdminOfA(), {})).items.map((u) => name(u.id))).toEqual([]);
+    await expect(service.membershipsOf(superAdminOfA(), ID['sa-w'])).rejects.toMatchObject({ response: { code: 'user_not_found' } });
   });
 
   it("a reporter grant's or a restored withdrawal is not A's super_admin's: still user_not_found by id", async () => {

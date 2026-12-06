@@ -301,6 +301,22 @@ describe('5. a promoted upload whose answers turn to a final zero (item 29)', ()
     expect(await objectExists(runtime, 'import-sources', draft.storagePath!)).toBe(true);
   });
 
+  it('a draft uploaded days ago and demoted now is kept a day from its demotion: the next upload does not discard it (security re-review S1)', async () => {
+    const user = A.users.standardUser;
+    const file = await unknownFile(user, '34 ABC 505');
+    expect((await values(user, file.id, file.positive)).eligibility).toMatchObject({ state: 'eligible', rows: 1 });
+    await owner.$executeRaw`UPDATE import_batches SET created_at = now() - interval '2 days', updated_at = now() - interval '2 days' WHERE id = ${file.id}::uuid`;
+    const { storagePath } = await stateOf(file.id);
+    expect((await values(user, file.id, file.zero)).eligibility).toMatchObject({ state: 'eligible', rows: 0 });
+    expect(await stateOf(file.id)).toEqual({ state: 'intake', storagePath });
+    // Another upload sweeps stale intakes first: this one was idle for minutes, not a day.
+    await upload(user, await cardWorkbook([row(LOJISTIK, '34 ABC 506', at(2025, 4, 4, 8, 0), '12,00')]));
+    expect(await stateOf(file.id)).toEqual({ state: 'intake', storagePath });
+    expect(await objectExists(runtime, 'import-sources', storagePath!)).toBe(true);
+    expect((await values(user, file.id, file.positive)).eligibility).toMatchObject({ state: 'eligible', rows: 1 });
+    expect((await stateOf(file.id)).state).toBe('draft');
+  });
+
   it('a final zero from the start leaves no draft and no transition', async () => {
     const user = A.users.standardUser;
     const file = await unknownFile(user, '34 ABC 502');

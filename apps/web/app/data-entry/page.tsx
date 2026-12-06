@@ -2313,7 +2313,8 @@ function DataEntryPageInner() {
                   <Field label={t("subsidiary")}>
                     {subsLoading ? (
                       <Skeleton className="h-9 w-full" />
-                    ) : subsidiaries.length === 0 ? (
+                    ) : selectableCompanies.length === 0 ? (
+                      // Every company retired (or none accessible): the empty state, not a blank picker.
                       <p className="text-sm text-muted-foreground">
                         {t("noSubsidiaries")}
                       </p>

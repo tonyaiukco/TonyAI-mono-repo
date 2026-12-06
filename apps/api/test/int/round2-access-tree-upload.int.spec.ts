@@ -699,10 +699,10 @@ describe('5.1/5.2 the bulk upload intake', () => {
     const stale = await upload(user, await cardWorkbook([row(LOJISTIK, '34 ABC 401', at(2025, 7, 2, 8, 0), '10,00')]));
     const fresh = await upload(user, await cardWorkbook([row(LOJISTIK, '34 ABC 403', at(2025, 7, 4, 8, 0), '12,00')]));
     const elsewhere = await upload(B.users.masterkey, await cardWorkbook([row('Başka Ltd', '34 ABC 404', at(2025, 7, 5, 8, 0), '13,00')]));
-    await owner.$executeRaw`UPDATE import_batches SET created_at = now() - interval '25 hours' WHERE id = ${elsewhere.id}::uuid`;
+    await owner.$executeRaw`UPDATE import_batches SET created_at = now() - interval '25 hours', updated_at = now() - interval '25 hours' WHERE id = ${elsewhere.id}::uuid`;
     const path = (await owner.importBatch.findUniqueOrThrow({ where: { id: stale.id } })).storagePath!;
     expect(await objectExists(runtime, 'import-sources', path)).toBe(true);
-    await owner.$executeRaw`UPDATE import_batches SET created_at = now() - interval '25 hours' WHERE id = ${stale.id}::uuid`;
+    await owner.$executeRaw`UPDATE import_batches SET created_at = now() - interval '25 hours', updated_at = now() - interval '25 hours' WHERE id = ${stale.id}::uuid`;
     await upload(user, await cardWorkbook([row(LOJISTIK, '34 ABC 402', at(2025, 7, 3, 8, 0), '11,00')]));
     expect(await owner.importBatch.findUniqueOrThrow({ where: { id: stale.id }, select: { state: true, storagePath: true } })).toEqual({ state: 'discarded', storagePath: null });
     expect(await owner.auditLog.findMany({ where: { entityId: stale.id, action: 'delete' }, select: { userId: true, diff: true } }))

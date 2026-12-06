@@ -132,7 +132,7 @@ export default function SubsidiariesPage() {
     try {
       // Each read stands on its own: a failed locations read leaves the list
       // as read, and each row's location count reads "—" (unknown, not zero).
-      const [list, locs] = await Promise.allSettled([api.listSubsidiaries(), api.listLocations()]);
+      const [list, locs] = await Promise.allSettled([api.listSubsidiaries(), api.listLocations(undefined, { includeRetired: true })]);
       if (list.status === "fulfilled") {
         setSubsidiaries(list.value);
         setListVersion((v) => v + 1);

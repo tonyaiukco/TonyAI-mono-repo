@@ -1353,8 +1353,8 @@ describe('the intake lifecycle in full (PR2, item 29; qa-auditor review)', () =>
     await service.expireIntakes('org-x', now);
     await service.expireIntakes(undefined, now);
     const [[scoped], [global]] = prisma.importBatch.findMany.mock.calls as [{ where: Row; take: number; orderBy: Row }][];
-    expect(scoped).toMatchObject({ where: { organisationId: 'org-x', source: 'bulk', state: 'intake', createdAt: { lt: new Date('2026-12-05T12:00:00.000Z') } }, take: 20, orderBy: { createdAt: 'asc' } });
+    expect(scoped).toMatchObject({ where: { organisationId: 'org-x', source: 'bulk', state: 'intake', createdAt: { lt: new Date('2026-12-05T12:00:00.000Z') }, updatedAt: { lt: new Date('2026-12-05T12:00:00.000Z') } }, take: 20, orderBy: { createdAt: 'asc' } });
     expect(global.where).not.toHaveProperty('organisationId');
-    expect(global.where).toMatchObject({ createdAt: { lt: new Date('2026-12-05T12:00:00.000Z') } });
+    expect(global.where).toMatchObject({ createdAt: { lt: new Date('2026-12-05T12:00:00.000Z') }, updatedAt: { lt: new Date('2026-12-05T12:00:00.000Z') } });
   });
 });

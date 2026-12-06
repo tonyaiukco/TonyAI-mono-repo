@@ -782,7 +782,11 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
         ...(organisationId ? { organisationId } : {}),
         source: 'bulk',
         state: 'intake',
+        // Idle for the whole lifetime: a draft demoted back to an intake (a
+        // changed answer left a final zero) is kept a day from its demotion,
+        // not from its first upload (security-rls re-review S1).
         createdAt: { lt: new Date(now.getTime() - BULK_INTAKE_TTL_MS) },
+        updatedAt: { lt: new Date(now.getTime() - BULK_INTAKE_TTL_MS) },
       },
       select: { id: true, organisationId: true, storagePath: true },
       orderBy: { createdAt: 'asc' },
