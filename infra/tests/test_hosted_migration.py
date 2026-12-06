@@ -179,6 +179,16 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(child.communicate.call_count, 2)
         self.assertEqual(child.communicate.call_args.kwargs['timeout'], 5)
 
+    def test_a_stop_names_its_prisma_code(self):
+        child = Mock(pid=4242, returncode=1)
+        child.poll.return_value = None
+        child.communicate.side_effect = [(json.dumps({'status': 'STOPPED', 'prisma_code': 'P2028', 'retry': False}), ''), ('', '')]
+        with patch.object(runner.subprocess, 'Popen', return_value=child), \
+                patch.object(runner.subprocess, 'run', return_value=Mock(returncode=0)), patch.object(runner.os, 'killpg'):
+            with self.assertRaises(SafeFailure) as error:
+                runner.run('image', '/bundle', '/engine', 'SECRET', 'owner-check', env={'PATH': '/bin'})
+        self.assertIn('Migration operation stopped (P2028)', str(error.exception))
+
     def test_secret_only_enters_stdin_and_errors_are_not_reflected(self):
         child = Mock(pid=4242, returncode=1)
         child.poll.return_value = None

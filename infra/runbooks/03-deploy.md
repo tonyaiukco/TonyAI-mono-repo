@@ -132,7 +132,11 @@ same command with `owner-check` only under its own approval. It reads the same
 journal-bound owner secret, requires both current and session user `postgres`,
 and invokes the selected source's `runtime-role.mjs` checker inside a read-only
 transaction. Problems, PUBLIC exposures, factor-library notices and incomplete
-owner reconciliation fail. The helper prints fixed status/counts only.
+owner reconciliation fail. The helper prints fixed status/counts only. The
+transaction has a 600 s budget, because the checker queries each public table
+separately. A stop that names `(P2028)` is a transaction timeout (that budget, or
+not starting within Prisma's `maxWait`): the check did not complete. It is not a
+pass; find the cause and run the check again.
 
 **Approval units 4 and 5 — runtime activation and checks:** use runbook 05's
 private owner terminal steps to set the **same saved L5 password** and enable only

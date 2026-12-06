@@ -1,3 +1,16 @@
+/**
+ * The read-only check transaction's budget. checkAll asks about every public table
+ * one query at a time (about ten round trips each, over a thousand in all), so it
+ * grows with the schema. At 120 s the QA owner check stopped after the
+ * phase3-round2 PR3 migrations on both attempts (deploy run 47640654315), and
+ * since #411 it had passed only on a second attempt; the step durations put it
+ * at that budget. The runner allows 1000 s.
+ */
+export const CHECK_TRANSACTION_TIMEOUT_MS = 600_000;
+
+/** A Prisma error code (P1xxx-P3xxx) only, never a message: the runner prints it. */
+const prismaCode = (error) => (typeof error?.code === 'string' && /^P[1-3][0-9]{3}$/.test(error.code) ? error.code : null);
+
 /** Invoke the selected-source checker inside one read-only transaction. */
 export const checkRoles = async (client, checkAll, operation) => {
   const identity = operation === 'owner-check' ? 'postgres' : operation === 'runtime-check' ? 'tonyai_runtime' : null;
@@ -9,7 +22,12 @@ export const checkRoles = async (client, checkAll, operation) => {
       throw new Error('Privilege-check identity differs.');
     }
     return checkAll((sql) => tx.$queryRawUnsafe(sql));
-  }, { timeout: 120_000 });
+  }, { timeout: CHECK_TRANSACTION_TIMEOUT_MS }).catch((error) => {
+    // A timeout (P2028) or a failed query then reads as its code, not as a refusal.
+    const code = prismaCode(error);
+    if (code) error.prismaCode = code;
+    throw error;
+  });
   const { problems, exposures, platformDefaults, library } = report;
   if (![problems, exposures, platformDefaults, library?.notices, library?.skipped].every(Array.isArray)
       || problems.length || exposures.length || library.notices.length
