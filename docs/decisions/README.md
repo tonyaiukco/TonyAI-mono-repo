@@ -10,6 +10,8 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261206-04](log/2026-12.md#d-20261206-04) | 2026-12-06 | Item 28's departure from specification v2.1 §2.4 (company gas composition) is accepted, and only the Water case of an uncalculated record is approvable (owner; Round 2 PR3 review S1, S2) |  |
+| [D-20261206-03](log/2026-12.md#d-20261206-03) | 2026-12-06 | One year closure per organisation and reporting year; new leakage pricing reads the sealed release's parameters; a fresh uncalculated Water invoice is approvable (owner; Round 2 PR3, K2, S10) |  |
 | [D-20261206-02](log/2026-12.md#d-20261206-02) | 2026-12-06 | An upload names an inaccessible company only for a unique exact match the uploader can already read; another organisation's names are unknown; a final zero makes no draft (owner; Round 2 item 29) |  |
 | [D-20261206-01](log/2026-12.md#d-20261206-01) | 2026-12-06 | One central reporter tile per organisation opens the common entry form for the granted pairs; ordinary company roles keep their tiles (owner; Round 2 item 27, K5) |  |
 | [D-20261204-03](log/2026-12.md#d-20261204-03) | 2026-12-04 | A bulk row with a record number is a repeat when the mapped record-number column's header and its full number match, within the organisation and category; the company is not in the key; number-only digests stored earlier still match (owner; Phase 3 Fixes v3 item 15, option C, PR #407) |  |
