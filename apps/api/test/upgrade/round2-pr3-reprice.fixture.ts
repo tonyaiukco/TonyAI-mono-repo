@@ -1,3 +1,5 @@
+import type { CalculationResultV3 } from '@tonyai/shared-types';
+import { readTrRelease } from '../int/tr-editions';
 import { expect, it } from 'vitest';
 import { CalculationStaleError } from '../../src/activity-records/errors';
 import { connect, connectOwner } from '../int/db';
@@ -35,4 +37,23 @@ it('explicitly reprices the old writer’s open leakage record and preserves the
   } finally {
     await Promise.all([db.$disconnect(), runtime.$disconnect()]);
   }
+});
+
+it('reconciles the repriced figure and both parameter rows to the sealed IPCC edition', async () => {
+  const db = connectOwner();
+  try {
+    const draft = await db.activityRecord.findFirstOrThrow({ where: { category: 'Fugitive Gas', reportingYear: 2025,
+      periodValue: 'February', status: 'draft', subsidiary: { organisation: { legalName: { startsWith: 'Upgrade fixture org A ' } } } } });
+    const { publisher, edition } = readTrRelease('ipcc-v2-1').release;
+    const release = await db.factorRelease.findFirstOrThrow({ where: { publisher, edition, status: 'authoritative', sealedAt: { not: null } } });
+    const keys = ['network_gas_density', 'network_gas_methane_share'];
+    const rows = await db.factorParameter.findMany({ where: { releaseId: release.id, key: { in: keys } },
+      select: { id: true, key: true, value: true, releaseId: true }, orderBy: { key: 'asc' } });
+    expect(rows.map(row => row.key)).toEqual(keys);
+    const snapshot = draft.calculation as unknown as CalculationResultV3;
+    expect(snapshot.factorRelease.id).toBe(release.id);
+    expect(snapshot.parameterRows).toHaveLength(2);
+    expect(snapshot.parameterRows).toEqual(expect.arrayContaining(rows.map(row => expect.objectContaining(row))));
+    expect(snapshot.kgCo2e).toBeCloseTo(100 * (273 / 288) * 0.7409 * 0.92 * 29.8, 9);
+  } finally { await db.$disconnect(); }
 });
