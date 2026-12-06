@@ -522,7 +522,7 @@ comparison is 3's, and the canonicalization tag is unchanged, so a schema 1 to
 current pins). The gate cannot recompute the flag — a dataset keeps no record's
 batch — so it holds its shape only: a dataset of version 3 or earlier carrying
 the key, or one of 4 whose value is not a boolean, is refused. The database
-CHECK `report_datasets_schema_check` admits 1 to 4. TA016 binds a dataset to its version's header and declared
+CHECK `report_datasets_schema_check` admits versions 1 to 7. TA016 binds a dataset to its version's header and declared
 subsidiaries only; these checks hold a row written past the API to its own
 facts and its version — a self-consistent forgery (statuses, locks or standings
 restated and everything recomputed) by a database-credential holder is beyond
