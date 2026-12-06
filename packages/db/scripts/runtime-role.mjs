@@ -1293,6 +1293,7 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
  * fails until it does).
  */
 export const INTEGRITY_CHECKS = Object.freeze([
+  ['network_gas_compositions', 'network_gas_compositions_values_check', '4f92625a5b16d1df855d89c684eee441'],
   ['bulk_rows', 'bulk_rows_period_check', '40f9aa108188fc23b8bd7a772c200576'],
   ['bulk_rows', 'bulk_rows_skip_reason_check', '708c3b24145280c663f7c33f1ac42af6'],
   ['bulk_rows', 'bulk_rows_state_check', '43b91edad4dd42704542d3bab79ddb27'],
