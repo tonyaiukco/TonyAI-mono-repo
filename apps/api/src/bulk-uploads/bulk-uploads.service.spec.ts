@@ -1367,6 +1367,61 @@ describe('the intake lifecycle in full (PR2, item 29; qa-auditor review)', () =>
     expect(audit.record.mock.calls.map((c) => (c[1] as Row).diff?.bulk?.state)).toEqual([{ before: 'intake', after: 'draft' }]);
   });
 
+  // The changes below replace the stored row with a copy: the mock's findFirst
+  // hands out the stored row itself, and this request's own read must stay as it was.
+  it.each([{ sheetName: 'Another sheet' }, { headerRow: 2 }])(
+    'a final zero computed on a sheet or header row changed before the lock changes nothing: 409 bulk_preview_required (%o)', async (change) => {
+      const out = { answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'out_of_scope' }] } } as never;
+      const draft = await service.create(masterkey, csv([unanswered]), { category: MC });
+      await service.values(masterkey, draft.id, choices(answered));
+      expect(db.importBatches[0]!.state).toBe('draft');
+      audit.record.mockClear();
+      prisma.importBatch.update.mockClear();
+      atLock(() => { db.importBatches[0] = { ...db.importBatches[0]!, ...change }; });
+      expect(await codeOf(service.values(masterkey, draft.id, choices(out)))).toEqual({ status: 409, code: 'bulk_preview_required' });
+      expect(db.importBatches[0]!.state).toBe('draft');
+      expect(prisma.importBatch.update).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([{ sheetName: 'Another sheet' }, { headerRow: 2 }])(
+    'a legacy draft whose zero was computed on a sheet or header row changed before the lock keeps its file (%o)', async (change) => {
+      const out = { answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'out_of_scope' }] } } as never;
+      const draft = await service.create(masterkey, csv([unanswered]), { category: MC });
+      const path = db.importBatches[0]!.storagePath as string;
+      db.importBatches[0]!.state = 'draft';
+      audit.record.mockClear();
+      atLock(() => { db.importBatches[0] = { ...db.importBatches[0]!, ...change }; });
+      expect(await codeOf(service.values(masterkey, draft.id, choices(out)))).toEqual({ status: 409, code: 'bulk_preview_required' });
+      expect(db.importBatches[0]).toMatchObject({ state: 'draft', storagePath: path });
+      expect(objects.has(path)).toBe(true);
+      expect(intents.enqueueDeletes).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+    },
+  );
+
+  it('a positive verdict computed on a sheet changed before the lock leaves the intake unpromoted: 409 bulk_preview_required', async () => {
+    const draft = await service.create(masterkey, csv([unanswered]), { category: MC });
+    audit.record.mockClear();
+    atLock(() => { db.importBatches[0] = { ...db.importBatches[0]!, sheetName: 'Another sheet' }; });
+    expect(await codeOf(service.values(masterkey, draft.id, choices(answered)))).toEqual({ status: 409, code: 'bulk_preview_required' });
+    expect(db.importBatches[0]!.state).toBe('intake');
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('a verdict whose sheet and header row are unchanged at the lock settles as before', async () => {
+    const out = { answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'out_of_scope' }] } } as never;
+    const draft = await service.create(masterkey, csv([unanswered]), { category: MC });
+    const { sheetName, headerRow } = db.importBatches[0]!;
+    atLock(() => { Object.assign(db.importBatches[0]!, { sheetName, headerRow }); });
+    await service.values(masterkey, draft.id, choices(answered));
+    expect(db.importBatches[0]!.state).toBe('draft');
+    atLock(() => { Object.assign(db.importBatches[0]!, { sheetName, headerRow }); });
+    await service.values(masterkey, draft.id, choices(out));
+    expect(db.importBatches[0]!.state).toBe('intake');
+  });
+
   it('a file that is a final zero from the start never becomes a draft', async () => {
     const out = { answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'out_of_scope' }] } } as never;
     const draft = await service.create(masterkey, csv([unanswered]), { category: MC });

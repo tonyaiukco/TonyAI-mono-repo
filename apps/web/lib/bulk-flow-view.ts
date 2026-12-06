@@ -193,7 +193,8 @@ export type BulkFlowAction =
   | { type: "setFileValue"; patch: Partial<BulkFileValuesChoice>; clear?: (keyof BulkFileValuesChoice)[] }
   /** The entity of every row, for a file with no company column: asked in the values step, so the values stay. */
   | { type: "setFileEntity"; entityKey: string }
-  | { type: "valuesLoaded"; values: BulkValuesDTO }
+  /** The values read for `uploadId`: applied only while that upload is on screen. */
+  | { type: "valuesLoaded"; uploadId: string; values: BulkValuesDTO }
   | { type: "answerEntity"; key: string; answer: Omit<BulkEntityAnswer, "key"> | null }
   | { type: "answerFuel"; key: string; answer: string | null }
   | { type: "answerUsage"; key: string; usage: string | null }
@@ -247,6 +248,8 @@ export function bulkFlowReducer(state: BulkFlowState, action: BulkFlowAction): B
     case "setFileEntity":
       return { ...state, fileValues: { ...state.fileValues, entity: { entityKey: action.entityKey } }, preview: null };
     case "valuesLoaded":
+      // An answer for another upload (one left while its request was in flight) is not this one's.
+      if (action.uploadId !== state.uploadId) return state;
       return { ...state, values: action.values, preview: null };
     case "answerEntity":
       return { ...state, answers: { ...state.answers, entities: withAnswer(state.answers.entities, action.key, action.answer) }, preview: null };

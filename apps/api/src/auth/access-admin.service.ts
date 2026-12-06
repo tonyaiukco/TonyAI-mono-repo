@@ -255,7 +255,9 @@ export class AccessAdminService {
    * With `expectedAccess` (PR2 review, P1) — the assigned rows the editor was
    * opened on — the rows within the caller's view are compared with it after
    * the administration lock; any difference (a row withdrawn, added or changed
-   * meanwhile) is refused 409 `access_changed`, nothing written.
+   * meanwhile) is refused 409 `access_changed`, nothing written — before any
+   * other answer about the body, so also when the person became
+   * organisation-wide meanwhile and an empty list would otherwise succeed.
    */
   async replaceSubsidiaryAccess(
     actor: RequestUser,
@@ -268,12 +270,9 @@ export class AccessAdminService {
     await mapAccessRefusals(this.prisma.$transaction(async (tx) => {
       const admin = await lockAndReadActor(tx, actor, organisationId, 'users.set_access');
       const target = await findMember(tx, organisationId, profileId);
-      if (can(target.role, 'scope.organisation')) {
-        // A scoped actor never learns which accounts are organisation-wide.
-        if (admin.scope !== null) throw new ResourceNotFoundError('user_not_found');
-        if (access.length > 0) throw new AccessRoleMismatchError();
-        return;
-      }
+      const organisationWide = can(target.role, 'scope.organisation');
+      // A scoped actor never learns which accounts are organisation-wide.
+      if (organisationWide && admin.scope !== null) throw new ResourceNotFoundError('user_not_found');
       const heldAll = await tx.userSubsidiaryAccess.findMany({
         where: { userId: profileId, organisationId, kind: 'assigned' },
         select: { subsidiaryId: true, categories: true, role: true },
@@ -301,6 +300,15 @@ export class AccessAdminService {
           }
           throw new AccessChangedError();
         }
+      }
+      // An organisation-wide account holds no company role. Answered only
+      // after the caller's read is compared (PR2 review): a person made an
+      // auditor or masterkey meanwhile — their company rows withdrawn — is
+      // refused access_changed to an editor that still showed those rows,
+      // never told an empty save succeeded.
+      if (organisationWide) {
+        if (access.length > 0) throw new AccessRoleMismatchError();
+        return;
       }
       // A row naming no role keeps the role held there; a new company takes,
       // from a masterkey, the account's company role (an earlier client's

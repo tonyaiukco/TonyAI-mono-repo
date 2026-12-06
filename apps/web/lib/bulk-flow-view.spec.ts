@@ -179,7 +179,7 @@ function atPreview(): BulkFlowState {
     { type: 'uploaded', upload: upload() },
     { type: 'columnsLoaded', info: columnsInfo },
     { type: 'goTo', step: 'columns' },
-    { type: 'valuesLoaded', values },
+    { type: 'valuesLoaded', uploadId: UPLOAD, values },
     { type: 'goTo', step: 'values' },
     { type: 'answerEntity', key: 'ENERYA', answer: { answer: 'entity', entityKey: ENTITY_A } },
     { type: 'answerFuel', key: 'V-POWER', answer: 'diesel' },
@@ -212,9 +212,24 @@ describe('spec "An upload has four steps": going back without choosing the file 
     expect(valuesRequest(changed).columns.quantity).toBe(6);
 
     // Forward again: the values for the new column, the answers given before still held.
-    const forward = run(changed, { type: 'valuesLoaded', values }, { type: 'goTo', step: 'values' });
+    const forward = run(changed, { type: 'valuesLoaded', uploadId: UPLOAD, values }, { type: 'goTo', step: 'values' });
     expect(forward.step).toBe('values');
     expect(choicesRequest(forward).answers?.entities).toEqual([{ key: 'ENERYA', answer: 'entity', entityKey: ENTITY_A }]);
+  });
+
+  it('values read for an upload left while its request was in flight are not applied to the draft opened since', () => {
+    const OTHER = 'a0000000-0000-4000-8000-000000000002';
+    // Upload A's values request is in flight; draft B is opened from Recent uploads.
+    const onA = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: upload() }, { type: 'columnsLoaded', info: columnsInfo }, { type: 'goTo', step: 'columns' });
+    const onB = run(onA, { type: 'uploaded', upload: upload(OTHER) }, { type: 'columnsLoaded', info: { ...columnsInfo, uploadId: OTHER } });
+    // A's answer returns: B's values stay unread, so B's own read still happens.
+    const late = run(onB, { type: 'valuesLoaded', uploadId: UPLOAD, values });
+    expect(late).toBe(onB);
+    expect(late.values).toBeNull();
+    expect(stepReachable(late, 'values')).toBe(false);
+    // B's own answer is applied.
+    const own = run(late, { type: 'valuesLoaded', uploadId: OTHER, values: { ...values, uploadId: OTHER } });
+    expect(own.values?.uploadId).toBe(OTHER);
   });
 
   it('a draft resumed from Recent uploads keeps the choices made on screen; another draft starts afresh', () => {
@@ -326,7 +341,7 @@ describe('spec "Each distinct value is settled once"', () => {
   });
 
   it('a recognised or saved value is not asked; an entity answer needs its entity', () => {
-    const state = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: upload() }, { type: 'columnsLoaded', info: columnsInfo }, { type: 'valuesLoaded', values });
+    const state = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: upload() }, { type: 'columnsLoaded', info: columnsInfo }, { type: 'valuesLoaded', uploadId: UPLOAD, values });
     expect(openQuestions(state)).toBe(3);
     const q = valueQuestions(values)[0]!;
     expect(isAnswered(q, { entities: { ENERYA: { answer: 'entity' } }, fuels: {}, usages: {} })).toBe(false);
@@ -354,7 +369,7 @@ describe('spec "Each distinct value is settled once"', () => {
   });
 
   it('a file with no company column asks one entity for every row, and the values stay', () => {
-    const noEntity = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: upload() }, { type: 'columnsLoaded', info: columnsInfo }, { type: 'setColumn', field: 'entity', column: null }, { type: 'valuesLoaded', values: { ...values, entityValues: [] } });
+    const noEntity = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: upload() }, { type: 'columnsLoaded', info: columnsInfo }, { type: 'setColumn', field: 'entity', column: null }, { type: 'valuesLoaded', uploadId: UPLOAD, values: { ...values, entityValues: [] } });
     expect(openQuestions(noEntity)).toBe(3);
     const chosen = run(noEntity, { type: 'setFileEntity', entityKey: ENTITY_C });
     expect(chosen.values).not.toBeNull();

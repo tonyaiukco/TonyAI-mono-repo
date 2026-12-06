@@ -11,6 +11,7 @@ import {
   valuesNextEnabled,
   valuesProgress,
   verdictMakesDraft,
+  parseVerdictRequestKey,
   verdictRequestKey,
 } from './bulk-eligibility-view';
 
@@ -269,9 +270,17 @@ describe('the verdict request', () => {
       allowed: { fuels: [], usages: [] },
     };
     const state = { ...INITIAL_BULK_FLOW, columns: { entity: 1 }, values };
-    const before = verdictRequestKey(choicesRequest(state));
-    const after = verdictRequestKey(choicesRequest({ ...state, answers: { ...EMPTY_ANSWERS, entities: { gamma: { answer: 'skip' } } } }));
+    const before = verdictRequestKey('u', choicesRequest(state));
+    const after = verdictRequestKey('u', choicesRequest({ ...state, answers: { ...EMPTY_ANSWERS, entities: { gamma: { answer: 'skip' } } } }));
     expect(after).not.toBe(before);
-    expect(JSON.parse(after).answers.entities).toEqual([{ key: 'gamma', answer: 'skip' }]);
+    expect(parseVerdictRequestKey(after)).toMatchObject({ uploadId: 'u', request: { answers: { entities: [{ key: 'gamma', answer: 'skip' }] } } });
+  });
+
+  it('the upload is part of the key: another draft with the same choices is asked for its own verdict', () => {
+    const request = choicesRequest({ ...INITIAL_BULK_FLOW, columns: { entity: 1 } });
+    const a = verdictRequestKey('A', request);
+    const b = verdictRequestKey('B', request);
+    expect(b).not.toBe(a);
+    expect(parseVerdictRequestKey(b)).toEqual({ uploadId: 'B', request });
   });
 });

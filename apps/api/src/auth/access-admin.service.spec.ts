@@ -1910,6 +1910,37 @@ describe('PR2 review (P1) — a save based on a stale read of the access is refu
     expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Electricity', [`${B}/assigned`]: 'standard_user:Water' });
   });
 
+  it.each(['auditor', 'masterkey'] as const)(
+    'a person made %s meanwhile (company rows withdrawn): an empty save on the stale read is 409 access_changed, never a success', async (role) => {
+      const w = world(people());
+      w.meanwhile((s) => {
+        s.profiles.find((p) => p.id === T)!.role = role;
+        s.grants = s.grants.filter((g) => g.userId !== T);
+      });
+      expect(w.roleOf(T)).toBe(role);
+      const before = snapshot(w);
+      await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [], read()))
+        .rejects.toMatchObject({ status: 409, response: { code: 'access_changed' } });
+      // A non-empty body on the same stale read is refused as a stale read too, before the role mismatch.
+      await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [row(A, ['Fuel'])], read()))
+        .rejects.toMatchObject({ status: 409, response: { code: 'access_changed' } });
+      expect(w.state()).toEqual(before);
+      expect(w.audits()).toEqual([]);
+    },
+  );
+
+  it('an organisation-wide person read as holding no company row: an empty save still succeeds and writes nothing; a scoped actor still learns nothing', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: SA, role: 'super_admin', grants: { [A]: [] } }, { id: T, role: 'auditor' }]);
+    const before = snapshot(w);
+    await w.service.replaceSubsidiaryAccess(w.as(MK), T, [], []);
+    await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [row(A, ['Fuel'])], []))
+      .rejects.toMatchObject({ status: 409, response: { code: 'access_role_mismatch' } });
+    await expect(w.service.replaceSubsidiaryAccess(w.as(SA), T, [], [seen(A, 'standard_user', ['Fuel'])]))
+      .rejects.toMatchObject({ status: 404, response: { code: 'user_not_found' } });
+    expect(w.state()).toEqual(before);
+    expect(w.audits()).toEqual([]);
+  });
+
   it('without expectedAccess the save is unchanged: last writer wins, as before', async () => {
     const w = world(people());
     w.meanwhile((s) => { s.grants = s.grants.filter((g) => !(g.userId === T && g.subsidiaryId === B)); });

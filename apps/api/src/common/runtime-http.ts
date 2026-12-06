@@ -6,7 +6,7 @@ import { toErrorBody } from './api-error';
 import { tokenVerifier } from '../auth/token-verifier';
 import {
   BULK_CHOICES_BODY_MAX_BYTES, CapacityError, CSP_REPORT_BODY_MAX_BYTES, CSP_REPORT_MEDIA_TYPES, CSP_REPORT_PER_IP_PER_MINUTE, INVENTORY_DECLARATION_BODY_MAX_BYTES, isBulkChoicesPost, isCspReportPost,
-  isFuelUpload, isInventoryDeclarationPut, jsonBodyLimit, routeGroup, RuntimeLimits,
+  isFuelUpload, isInventoryDeclarationPut, isUserAccessPut, jsonBodyLimit, routeGroup, RuntimeLimits, USER_ACCESS_BODY_MAX_BYTES,
 } from './runtime-limits';
 import { COMPANY_LOGO_MAX_BYTES, FUEL_UPLOAD_MAX_SIZE_BYTES } from '@tonyai/shared-types';
 import { type LimitedRequest, RuntimeRequestInterceptor } from './runtime-request';
@@ -206,6 +206,13 @@ export const configureRuntimeHttp = (
     limit: INVENTORY_DECLARATION_BODY_MAX_BYTES,
     inflate: false,
     type: (req: LimitedRequest) => isInventoryDeclarationPut(req.method, req.path) && mediaOf(req) === 'application/json',
+  });
+  // A person's access PUT: the whole company set and the rows the edit was
+  // based on, at their own cap (`USER_ACCESS_BODY_MAX_BYTES`, as admitted above).
+  app.useBodyParser('json', {
+    limit: USER_ACCESS_BODY_MAX_BYTES,
+    inflate: false,
+    type: (req: LimitedRequest) => isUserAccessPut(req.method, req.path) && mediaOf(req) === 'application/json',
   });
   // A bulk upload's values, preview and send: every choice in one body, at
   // their own cap (`BULK_CHOICES_BODY_MAX_BYTES`, as admitted above).

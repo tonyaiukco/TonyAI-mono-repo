@@ -716,13 +716,19 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
    * positive verdict promotes it again or the intake expiry removes it — and
    * only a legacy draft (stored before PR2, never promoted) that holds no
    * package, record or upload row is retired: its file removed, the row kept
-   * as `discarded`. Any other state is left as it is. Answers the upload as
-   * this request leaves it.
+   * as `discarded`. Any other state is left as it is. Refused with
+   * `bulk_preview_required` (nothing changed) when the locked upload's sheet
+   * or header row is no longer the one the verdict was computed on. Answers
+   * the upload as this request leaves it.
    */
   private async settleVerdict(user: RequestUser, upload: ImportBatch, verdict: 'positive' | 'zero'): Promise<ImportBatch> {
     const [fresh, removed] = await this.prisma.$transaction(async (tx): Promise<[ImportBatch, ObjectRef | null]> => {
-      const [locked] = await tx.$queryRaw<Pick<ImportBatch, 'state' | 'storagePath'>[]>`
-        SELECT state, storage_path AS "storagePath" FROM import_batches WHERE id = ${upload.id}::uuid AND organisation_id = ${upload.organisationId}::uuid FOR UPDATE`;
+      const [locked] = await tx.$queryRaw<Pick<ImportBatch, 'state' | 'storagePath' | 'sheetName' | 'headerRow'>[]>`
+        SELECT state, storage_path AS "storagePath", sheet_name AS "sheetName", header_row AS "headerRow" FROM import_batches WHERE id = ${upload.id}::uuid AND organisation_id = ${upload.organisationId}::uuid FOR UPDATE`;
+      // The verdict was computed on the sheet and header row this request read
+      // at its start; a sheet or header change committed since then makes it
+      // a verdict on other rows — nothing changes, as at the send (PR2 review).
+      if (locked && (locked.sheetName !== upload.sheetName || locked.headerRow !== upload.headerRow)) throw bulkErrors.previewRequired();
       let ref: ObjectRef | null = null;
       if (verdict === 'positive' && locked?.state === 'intake') {
         await tx.importBatch.update({ where: { id: upload.id }, data: { state: 'draft' } });

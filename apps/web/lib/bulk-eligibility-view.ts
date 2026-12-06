@@ -18,10 +18,16 @@ export const VERDICT_DEBOUNCE_MS = 400;
 /**
  * The identity of a values request: the verdict on screen answers the request
  * with this key; a different key means the answers changed since and the
- * verdict is asked again.
+ * verdict is asked again. The upload is part of it, so another draft with the
+ * same choices is never taken for one already answered.
  */
-export function verdictRequestKey(request: BulkValuesRequest): string {
-  return JSON.stringify(request);
+export function verdictRequestKey(uploadId: string, request: BulkValuesRequest): string {
+  return JSON.stringify({ uploadId, request });
+}
+
+/** The upload and the body a request key names (`verdictRequestKey`'s inverse). */
+export function parseVerdictRequestKey(key: string): { uploadId: string; request: BulkValuesRequest } {
+  return JSON.parse(key) as { uploadId: string; request: BulkValuesRequest };
 }
 
 /** A file value whose rows are not taken: the file's spelling, and a label only where the API discloses one. */

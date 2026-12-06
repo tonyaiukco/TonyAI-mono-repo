@@ -186,9 +186,36 @@ const BULK_CHOICES_ROUTE = /^\/api\/v1\/bulk-uploads\/[^/]+\/(?:values|preview|s
 export const isBulkChoicesPost = (method: string, path: string): boolean =>
   method === 'POST' && BULK_CHOICES_ROUTE.test(path.split('?')[0].toLowerCase().replace(/\/+$/, ''));
 
+/**
+ * Phase 3 round 2 (PR2 review): `PUT /users/:id/access` carries the person's
+ * whole company set, `access`, and the rows the edit was based on,
+ * `expectedAccess` — each at most 500 rows (the DTO's `ArrayMaxSize`), each
+ * row naming up to `CATEGORIES.length` (13) categories. 200 companies with
+ * every category in both lists measured 109,631 bytes, past the global
+ * 100 KiB. The cap is set here in code, never by an environment value, from
+ * the contract's maximum as JSON writes it — a row of either list at its
+ * longest is 354 bytes with its comma (36-byte id, `standard_user`, and
+ * 13 categories each as long as the longest name, `Mobile Combustion`, since
+ * the DTO caps the count and not repeats):
+ *
+ *   2 lists × 500 rows × 354 bytes = 354,000
+ *   + the object's framing (`{"access":[],"expectedAccess":[]}`), 31 bytes
+ *   = 354,031 ≤ 512 KiB = 524,288
+ *
+ * leaving about 165 KiB for whitespace. A JSON body is read and parsed before
+ * authentication, as on the declaration PUT, bounded by the per-IP quotas.
+ */
+export const USER_ACCESS_BODY_MAX_BYTES = 524_288;
+const USER_ACCESS_ROUTE = /^\/api\/v1\/users\/[^/]+\/access$/;
+
+/** Is this a person's access PUT — normalised as `routeGroup` normalises? */
+export const isUserAccessPut = (method: string, path: string): boolean =>
+  method === 'PUT' && USER_ACCESS_ROUTE.test(path.split('?')[0].toLowerCase().replace(/\/+$/, ''));
+
 /** A non-multipart body's cap on this route. */
 export const jsonBodyLimit = (method: string, path: string, global: number): number =>
   isInventoryDeclarationPut(method, path) ? INVENTORY_DECLARATION_BODY_MAX_BYTES
+    : isUserAccessPut(method, path) ? USER_ACCESS_BODY_MAX_BYTES
     : isBulkChoicesPost(method, path) ? BULK_CHOICES_BODY_MAX_BYTES
       : isCspReportPost(method, path) ? CSP_REPORT_BODY_MAX_BYTES
         : global;

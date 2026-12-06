@@ -9,9 +9,14 @@
  * in a ref and does what each step answers.
  */
 
-/** One sent request: its sequence number and its request key (`verdictRequestKey`). */
+/**
+ * One sent request: its sequence number, the upload it was sent for, and its
+ * request key (`verdictRequestKey`, which names the upload too). Its answer is
+ * applied only while that upload is still the one on screen.
+ */
 export interface VerdictRequest {
   id: number;
+  uploadId: string;
   key: string;
 }
 
@@ -35,7 +40,7 @@ export interface VerdictStep {
 }
 
 function start(queue: VerdictQueue, uploadId: string, key: string): VerdictStep {
-  const send = { id: queue.nextId, key };
+  const send = { id: queue.nextId, uploadId, key };
   return { queue: { uploadId, inFlight: send, trailing: null, showInFlight: true, nextId: queue.nextId + 1 }, send };
 }
 
@@ -57,7 +62,7 @@ export function askVerdict(queue: VerdictQueue, uploadId: string, key: string): 
  * upload's) shows nothing and sends nothing.
  */
 export function verdictReturned(queue: VerdictQueue, id: number): VerdictStep & { show: boolean; idle: boolean } {
-  if (queue.inFlight === null || queue.inFlight.id !== id || queue.uploadId === null) {
+  if (queue.inFlight === null || queue.inFlight.id !== id || queue.uploadId === null || queue.inFlight.uploadId !== queue.uploadId) {
     return { queue, send: null, show: false, idle: queue.inFlight === null };
   }
   if (queue.trailing !== null) return { ...start(queue, queue.uploadId, queue.trailing), show: false, idle: false };
@@ -71,4 +76,20 @@ export function verdictReturned(queue: VerdictQueue, id: number): VerdictStep & 
  */
 export function dropVerdicts(queue: VerdictQueue): VerdictQueue {
   return queue.inFlight === null ? { ...queue, trailing: null } : { ...queue, trailing: null, showInFlight: false };
+}
+
+/**
+ * Another upload is on screen (a draft opened from "Recent uploads", a new
+ * file, a reset): the earlier upload's queue is dropped — its trailing
+ * answers are not sent and its request in flight is not shown. The queue
+ * keeps the earlier upload until the new one asks, so its late return still
+ * settles here (as not shown).
+ */
+export function switchUpload(queue: VerdictQueue, uploadId: string | null): VerdictQueue {
+  return queue.uploadId !== null && queue.uploadId !== uploadId ? dropVerdicts(queue) : queue;
+}
+
+/** Whether a request in flight belongs to this upload (the next request for it must wait for that one). */
+export function inFlightFor(queue: VerdictQueue, uploadId: string): boolean {
+  return queue.inFlight !== null && queue.inFlight.uploadId === uploadId;
 }

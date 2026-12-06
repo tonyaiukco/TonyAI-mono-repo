@@ -13,7 +13,9 @@
  *     to an intake, its file kept, and a positive answer promotes the same
  *     upload again; a final zero from the start never makes a draft; a legacy
  *     draft (never promoted) is still retired; an intake renewed between the
- *     expiry's read and its discard keeps its row and file (re-review N4);
+ *     expiry's read and its discard keeps its row and file (re-review N4); a
+ *     verdict computed on a sheet or header row changed before the upload's
+ *     lock changes nothing (409 `bulk_preview_required`);
  *  6. disclosure — the tree's `holdsRecords` for a super_admin reads only the
  *     records it may read.
  * Synthetic tenants only, removed after each test with their Storage objects.
@@ -381,6 +383,68 @@ describe('5. a promoted upload whose answers turn to a final zero (item 29)', ()
     expect(await objectExists(runtime, 'import-sources', renewedPath)).toBe(true);
     expect(await owner.auditLog.count({ where: { entityId: renewed.id, entity: 'import_batch', action: 'delete' } })).toBe(0);
     expect((await values(user, renewed.id, renewed.positive)).eligibility).toMatchObject({ state: 'eligible', rows: 1 });
+  });
+
+  /** The service over a client that changes the upload's sheet or header row (as another tab's PATCH would) right after this request's first read of it. */
+  /**
+   * The service is called directly, with no selected membership: the upload is
+   * made membership-less (as an upload stored before memberships), so the
+   * membership check passes and the race alone decides (test-only).
+   */
+  const detach = (id: string) => owner.$executeRaw`UPDATE import_batches SET membership_key = NULL WHERE id = ${id}::uuid`;
+
+  function changedAfterRead(id: string, change: 'sheet' | 'header'): BulkUploadsService {
+    let done = false;
+    const racing = new Proxy(runtime, {
+      get(target, prop) {
+        if (prop === 'importBatch') {
+          const real = target.importBatch;
+          return new Proxy(real, {
+            get(delegate, key) {
+              if (key !== 'findFirst') return Reflect.get(delegate, key);
+              return async (args: Parameters<typeof real.findFirst>[0]) => {
+                const found = await real.findFirst(args);
+                if (!done && found?.id === id) {
+                  done = true;
+                  if (change === 'sheet') await owner.$executeRaw`UPDATE import_batches SET sheet_name = 'Another sheet' WHERE id = ${id}::uuid`;
+                  else await owner.$executeRaw`UPDATE import_batches SET header_row = COALESCE(header_row, 1) + 1 WHERE id = ${id}::uuid`;
+                }
+                return found;
+              };
+            },
+          });
+        }
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as PrismaService;
+    return new BulkUploadsService(racing, new AuditService(runtime), storage, new StorageIntentsService(runtime, storage), {} as never);
+  }
+
+  it.each(['sheet', 'header'] as const)('a final zero computed on a %s changed before the lock changes nothing: 409 bulk_preview_required, the draft and its file kept (PR2 review)', async (change) => {
+    const user = A.users.standardUser;
+    const file = await unknownFile(user, change === 'sheet' ? '34 ABC 509' : '34 ABC 510');
+    expect((await values(user, file.id, file.positive)).eligibility).toMatchObject({ state: 'eligible', rows: 1 });
+    const draft = await stateOf(file.id);
+    expect(draft.state).toBe('draft');
+    const before = await transitions(file.id);
+    await detach(file.id);
+    expect(await codeOf(changedAfterRead(file.id, change).values(user, file.id, { columns: COLUMNS, answers: file.zero } as never))).toBe('bulk_preview_required');
+    expect(await stateOf(file.id)).toEqual(draft);
+    expect(await transitions(file.id)).toEqual(before);
+    expect(await objectExists(runtime, 'import-sources', draft.storagePath!)).toBe(true);
+  });
+
+  it('a legacy draft whose final zero was computed on a sheet changed before the lock is not retired: 409, its file kept (PR2 review)', async () => {
+    const user = A.users.standardUser;
+    const file = await unknownFile(user, '34 ABC 511');
+    await owner.importBatch.update({ where: { id: file.id }, data: { state: 'draft' } });
+    const path = (await stateOf(file.id)).storagePath!;
+    await detach(file.id);
+    expect(await codeOf(changedAfterRead(file.id, 'sheet').values(user, file.id, { columns: COLUMNS, answers: file.zero } as never))).toBe('bulk_preview_required');
+    expect(await stateOf(file.id)).toEqual({ state: 'draft', storagePath: path });
+    expect(await objectExists(runtime, 'import-sources', path)).toBe(true);
+    expect(await transitions(file.id)).toEqual([]);
   });
 
   it('a final zero from the start leaves no draft and no transition', async () => {

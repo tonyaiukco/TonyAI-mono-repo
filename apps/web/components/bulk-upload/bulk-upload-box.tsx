@@ -31,11 +31,21 @@ import {
   VERDICT_DEBOUNCE_MS,
   afterVerdict,
   eligibilityPanel,
+  parseVerdictRequestKey,
   valuesNextEnabled,
   valuesProgress,
   verdictRequestKey,
 } from "@/lib/bulk-eligibility-view";
-import { IDLE_VERDICT_QUEUE, askVerdict, dropVerdicts, verdictReturned, type VerdictQueue, type VerdictRequest } from "@/lib/bulk-verdict-queue";
+import {
+  IDLE_VERDICT_QUEUE,
+  askVerdict,
+  dropVerdicts,
+  inFlightFor,
+  switchUpload,
+  verdictReturned,
+  type VerdictQueue,
+  type VerdictRequest,
+} from "@/lib/bulk-verdict-queue";
 import { useErrorToast } from "@/lib/i18n/hooks";
 import { bulkDefinitionFor, type AuthUser, type BulkEligibilityDTO } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -99,7 +109,10 @@ export function BulkUploadBox({
   const verdictInFlight = useRef<Promise<void>>(Promise.resolve());
   // Whether the last verdict for this upload left a draft; unknown (null) for an upload not yet checked here.
   const lastDraft = useRef<{ uploadId: string; draft: boolean } | null>(null);
-  const wantedKey = state.step === "values" && state.values && state.uploadId ? verdictRequestKey(choicesRequest(state)) : null;
+  // The upload on screen: a values answer for another one (left while its
+  // request was in flight) is not applied — the reducer refuses it as well.
+  const activeUpload = useRef<string | null>(null);
+  const wantedKey = state.step === "values" && state.values && state.uploadId ? verdictRequestKey(state.uploadId, choicesRequest(state)) : null;
 
   /**
    * A positive count made the intake a resumable draft, and a later zero or
@@ -113,40 +126,47 @@ export function BulkUploadBox({
   }
 
   /** Sends one values request of the queue; what it returns decides what is shown and what is sent next. */
-  function sendVerdict(uploadId: string, request: VerdictRequest) {
+  function sendVerdict(request: VerdictRequest) {
     setChecking(true);
-    const body = JSON.parse(request.key) as ReturnType<typeof choicesRequest>;
+    const { uploadId, request: body } = parseVerdictRequestKey(request.key);
     verdictInFlight.current = api.bulkUploadValues(uploadId, body).then(
       (values) => {
         // Every answer was written on the server, shown or not: it counts for the recent uploads.
         noteVerdict(uploadId, values.eligibility);
-        settleVerdict(request.id, () => {
-          dispatch({ type: "valuesLoaded", values });
+        settleVerdict(request, () => {
+          dispatch({ type: "valuesLoaded", uploadId, values });
           setVerdictKey(request.key);
         });
       },
-      (error: unknown) => settleVerdict(request.id, () => showError(error)),
+      (error: unknown) => settleVerdict(request, () => showError(error)),
     );
   }
 
-  function settleVerdict(id: number, show: () => void) {
-    const step = verdictReturned(verdictQueue.current, id);
+  function settleVerdict(request: VerdictRequest, show: () => void) {
+    const step = verdictReturned(verdictQueue.current, request.id);
     verdictQueue.current = step.queue;
-    if (step.show) show();
-    if (step.send && step.queue.uploadId) sendVerdict(step.queue.uploadId, step.send);
+    if (step.show && request.uploadId === activeUpload.current) show();
+    if (step.send) sendVerdict(step.send);
     else if (step.idle) setChecking(false);
   }
+
+  // Another upload on screen drops the earlier one's queue: its trailing
+  // answers are not sent and its request in flight is not shown.
+  useEffect(() => {
+    activeUpload.current = state.uploadId;
+    verdictQueue.current = switchUpload(verdictQueue.current, state.uploadId);
+  }, [state.uploadId]);
 
   useEffect(() => {
     const uploadId = state.uploadId;
     if (wantedKey === null || !uploadId) return;
     // Answers back to the verdict on screen need no request — unless one is in
-    // flight, whose write the latest answers must follow.
-    if (wantedKey === verdictKey && verdictQueue.current.inFlight === null) return;
+    // flight for this upload, whose write the latest answers must follow.
+    if (wantedKey === verdictKey && !inFlightFor(verdictQueue.current, uploadId)) return;
     const timer = setTimeout(() => {
       const step = askVerdict(verdictQueue.current, uploadId, wantedKey);
       verdictQueue.current = step.queue;
-      if (step.send) sendVerdict(uploadId, step.send);
+      if (step.send) sendVerdict(step.send);
     }, VERDICT_DEBOUNCE_MS);
     return () => clearTimeout(timer);
     // The request (its key) and the upload decide the read; the reducer state is read through the key.
@@ -185,17 +205,21 @@ export function BulkUploadBox({
     run(async () => {
       if (!from.uploadId) return;
       if (from.values === null) {
+        const uploadId = from.uploadId;
         // The values are read anew: nothing trailing is sent, the request in
-        // flight is not shown, and this one waits for it (one at a time).
+        // flight is not shown, and this one waits for the upload's own request
+        // in flight (one at a time); another upload's does not hold it up.
         verdictQueue.current = dropVerdicts(verdictQueue.current);
-        while (verdictQueue.current.inFlight !== null) await verdictInFlight.current;
+        while (inFlightFor(verdictQueue.current, uploadId)) await verdictInFlight.current;
         const request = valuesRequest(from);
-        const values = await api.bulkUploadValues(from.uploadId, request);
-        dispatch({ type: "valuesLoaded", values });
+        const values = await api.bulkUploadValues(uploadId, request);
         // The first check may already make the intake a draft (review N5).
-        noteVerdict(from.uploadId, values.eligibility);
+        noteVerdict(uploadId, values.eligibility);
+        // Another upload was opened meanwhile: this answer is not its values.
+        if (uploadId !== activeUpload.current) return;
+        dispatch({ type: "valuesLoaded", uploadId, values });
         // The verdict on screen answers this request; answers kept from before are sent next.
-        setVerdictKey(verdictRequestKey(request));
+        setVerdictKey(verdictRequestKey(uploadId, request));
       }
       dispatch({ type: "goTo", step: "values" });
     });

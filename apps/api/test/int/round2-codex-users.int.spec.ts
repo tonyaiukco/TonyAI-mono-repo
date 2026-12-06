@@ -15,20 +15,23 @@
  *     is restored; a super_admin restores only what the stored row lets it;
  *     the tree's people carry the kind of what they hold;
  *  5. (PR2 review, P1) a save based on a stale read of the access is refused
- *     `access_changed`, nothing written; a masterkey with a company selected
- *     restores that company's withdrawals alone.
+ *     `access_changed`, nothing written — also an empty save of a person made
+ *     organisation-wide meanwhile; the access PUT reads a body at the
+ *     contract's maximum; a masterkey with a company selected restores that
+ *     company's withdrawals alone.
  * Synthetic tenants only, removed after each test. No Supabase Auth: the
  * handoff is a stub (the real token's minting is proven in
  * round2-identity.int.spec.ts).
  */
 import { randomUUID } from 'node:crypto';
 import { UserRole } from '@tonyai/db';
-import type { ExpectedUserAccessRow, UserAccessGrantDTO } from '@tonyai/shared-types';
+import { CATEGORIES, type ExpectedUserAccessRow, type UserAccessGrantDTO } from '@tonyai/shared-types';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuditService } from '../../src/audit/audit.service';
 import { AccessAdminService } from '../../src/auth/access-admin.service';
 import { InvitationNoLongerValidError } from '../../src/auth/access-errors';
 import { errorCodeOf } from '../../src/common/api-error';
+import { USER_ACCESS_BODY_MAX_BYTES } from '../../src/common/runtime-limits';
 import type { RequestUser } from '../../src/auth/auth.types';
 import { activeMemberships } from '../../src/auth/organisation-membership';
 import { PreferencesService } from '../../src/auth/preferences.service';
@@ -458,6 +461,43 @@ describe('5. a stale access save, and a restore outside the selected company (PR
     expect(fresh.status, fresh.text).toBe(200);
     expect(await owner.userSubsidiaryAccess.findMany({ where: { userId: person.id, organisationId: A.organisationId }, select: { subsidiaryId: true, categories: true } }))
       .toEqual([{ subsidiaryId: A.subsidiaryId, categories: ['Electricity', 'Fuel'] }]);
+  });
+
+  it('a person made an auditor meanwhile: an empty save on the stale read is 409 access_changed, never a success; nothing written; the fresh (empty) read saves', async () => {
+    const person = await addMember(owner, A, UserRole.standard_user, { grants: [A.subsidiaryId], categories: ['Electricity'] });
+    const second = await addMember(owner, A, UserRole.masterkey);
+    const staleRead = await readAccess(person.id);
+    expect(staleRead).toHaveLength(1);
+
+    // Administrator 1 makes the person an auditor: the company row goes.
+    await access().setRole(A.users.masterkey, person.id, UserRole.auditor);
+    expect(await owner.userSubsidiaryAccess.count({ where: { userId: person.id } })).toBe(0);
+
+    // Administrator 2 clears the companies on its read, which still holds one.
+    const stale = await http.call(second.id, 'PUT', `/users/${person.id}/access`, { access: [], expectedAccess: staleRead });
+    expect([stale.status, stale.json?.code], stale.text).toEqual([409, 'access_changed']);
+    expect(await codeOf(access().replaceSubsidiaryAccess(second, person.id, [], staleRead))).toBe('access_changed');
+    expect(await auditsBy(second.id, person.id)).toBe(0);
+    expect(await owner.userSubsidiaryAccess.count({ where: { userId: person.id } })).toBe(0);
+
+    const fresh = await http.call(second.id, 'PUT', `/users/${person.id}/access`, { access: [], expectedAccess: await readAccess(person.id) });
+    expect(fresh.status, fresh.text).toBe(200);
+    expect(await auditsBy(second.id, person.id)).toBe(0);
+  });
+
+  it('the access PUT reads a body at the contract maximum (both lists at 500 rows, every category) and refuses one past its own cap with 413', async () => {
+    const person = await addMember(owner, A, UserRole.standard_user, { grants: [A.subsidiaryId], categories: ['Electricity'] });
+    const every = [...CATEGORIES];
+    const rows = (n: number) => Array.from({ length: n }, () => ({ subsidiaryId: randomUUID(), role: 'standard_user', categories: every }));
+    // Past the global 100 KiB (200 companies × 13 categories in both lists measured 109,631 bytes):
+    // read, parsed and judged — the stale read is refused, not the body's size.
+    const largest = { access: rows(500), expectedAccess: rows(500) };
+    expect(Buffer.byteLength(JSON.stringify(largest))).toBeGreaterThan(102_400);
+    const judged = await http.call(A.users.masterkey.id, 'PUT', `/users/${person.id}/access`, largest);
+    expect([judged.status, judged.json?.code], judged.text).toEqual([409, 'access_changed']);
+    const tooLarge = await http.call(A.users.masterkey.id, 'PUT', `/users/${person.id}/access`, { access: [], expectedAccess: [], pad: 'x'.repeat(USER_ACCESS_BODY_MAX_BYTES) });
+    expect(tooLarge.status, tooLarge.text).toBe(413);
+    expect(await owner.userSubsidiaryAccess.findMany({ where: { userId: person.id }, select: { subsidiaryId: true } })).toEqual([{ subsidiaryId: A.subsidiaryId }]);
   });
 
   it("a masterkey with the second company selected may not restore the first company's withdrawal (404 user_not_found, nothing written); the whole-organisation view restores it", async () => {

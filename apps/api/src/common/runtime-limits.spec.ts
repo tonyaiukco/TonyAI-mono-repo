@@ -1,9 +1,13 @@
+import 'reflect-metadata';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LIMIT_DEFAULTS, configurePool, readRuntimeConfig } from './runtime-config';
 import {
-  BULK_CHOICES_BODY_MAX_BYTES, CapacityError, INVENTORY_DECLARATION_BODY_MAX_BYTES, jsonBodyLimit, routeGroup, RuntimeLimits,
+  BULK_CHOICES_BODY_MAX_BYTES, CapacityError, INVENTORY_DECLARATION_BODY_MAX_BYTES, jsonBodyLimit, routeGroup, RuntimeLimits, USER_ACCESS_BODY_MAX_BYTES,
 } from './runtime-limits';
-import { BULK_FILE_MAX_ROWS, MOBILE_COMBUSTION_BULK_USAGES, REPORTING_CONTEXT_API_PATHS } from '@tonyai/shared-types';
+import { BULK_FILE_MAX_ROWS, CATEGORIES, MOBILE_COMBUSTION_BULK_USAGES, REPORTING_CONTEXT_API_PATHS } from '@tonyai/shared-types';
+import { ReplaceUserAccessDto } from '../users/dto/users.dto';
 import { FUEL_ANSWERS } from '../bulk-uploads/dto/bulk-upload.dto';
 import { WorkDeadline } from './work-deadline';
 
@@ -164,6 +168,34 @@ describe('bounded admission', () => {
       ['POST', '/api/v1/bulk-uploads'], ['PATCH', `/api/v1/bulk-uploads/${id}`], ['POST', `/api/v1/bulk-uploads/${id}/packages`],
       ['POST', `/api/v1/bulk-uploads/${id}/release`], ['POST', `/api/v1/bulk-uploads/${id}/values/extra`], ['POST', `/x/api/v1/bulk-uploads/${id}/values`],
       ['POST', '/api/v1/bulk-uploads//values'],
+    ]) {
+      expect(jsonBodyLimit(method, path, 100)).toBe(100);
+    }
+  });
+  it("caps a person's access PUT at its own 512 KiB, above the contract's largest body as JSON writes it (PR2 review)", async () => {
+    // The largest body the DTO admits: both lists at their row cap, every row
+    // naming the most categories the DTO admits, each as long as the longest name.
+    const longest = [...CATEGORIES].sort((a, b) => b.length - a.length)[0]!;
+    const id = '0b1d0000-0000-4000-8000-000000000001';
+    const rows = (n: number) => Array.from({ length: n }, () => ({ subsidiaryId: id, role: 'standard_user', categories: Array(CATEGORIES.length).fill(longest) }));
+    const errorsOf = async (body: object) =>
+      (await validate(plainToInstance(ReplaceUserAccessDto, body), { whitelist: true, forbidNonWhitelisted: true })).map((e) => e.property);
+    const largest = { access: rows(500), expectedAccess: rows(500) };
+    expect(await errorsOf(largest)).toEqual([]);
+    expect(await errorsOf({ access: rows(501), expectedAccess: rows(500) })).toEqual(['access']);
+    expect(await errorsOf({ access: rows(500), expectedAccess: rows(501) })).toEqual(['expectedAccess']);
+    // The arithmetic beside the constant: 2 lists × 500 rows × 354 bytes + 31 bytes of framing.
+    expect(Buffer.byteLength(JSON.stringify(largest))).toBe(2 * 500 * 354 + 31);
+    expect(Buffer.byteLength(JSON.stringify(largest))).toBeLessThanOrEqual(USER_ACCESS_BODY_MAX_BYTES);
+    expect(USER_ACCESS_BODY_MAX_BYTES).toBe(524_288);
+    const id2 = '0b1d0000-0000-4000-8000-000000000002';
+    for (const path of [`/api/v1/users/${id2}/access`, `/API/V1/USERS/${id2}/ACCESS/`, `/api/v1/users/${id2}/access?x=1`]) {
+      expect(jsonBodyLimit('PUT', path, 100)).toBe(USER_ACCESS_BODY_MAX_BYTES);
+    }
+    for (const [method, path] of [
+      ['POST', `/api/v1/users/${id2}/access`], ['PATCH', `/api/v1/users/${id2}/access`], ['POST', `/api/v1/users/${id2}/access/restore`],
+      ['PUT', `/api/v1/users/${id2}/access/extra`], ['PUT', `/api/v1/users/${id2}/central-reporter-grant`], ['PUT', '/api/v1/users//access'],
+      ['PUT', `/x/api/v1/users/${id2}/access`],
     ]) {
       expect(jsonBodyLimit(method, path, 100)).toBe(100);
     }

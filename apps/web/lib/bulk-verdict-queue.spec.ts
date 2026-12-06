@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { IDLE_VERDICT_QUEUE, askVerdict, dropVerdicts, verdictReturned, type VerdictQueue, type VerdictRequest } from './bulk-verdict-queue';
+import { IDLE_VERDICT_QUEUE, askVerdict, dropVerdicts, inFlightFor, switchUpload, verdictReturned, type VerdictQueue, type VerdictRequest } from './bulk-verdict-queue';
 
 /**
  * The values step's verdict requests (review fix 5): each is a write on the
@@ -29,6 +29,10 @@ function harness() {
     },
     drop() {
       queue = dropVerdicts(queue);
+    },
+    /** Another upload comes on screen. */
+    switchTo(uploadId: string | null) {
+      queue = switchUpload(queue, uploadId);
     },
     get queue() {
       return queue;
@@ -133,5 +137,55 @@ describe('one values request in flight per upload', () => {
     expect(h.returns(h.sent[0].id)).toMatchObject({ show: false, send: null });
     h.returns(h.sent[1].id);
     expect(h.shown).toEqual(['x']);
+  });
+
+  it('each request carries its upload', () => {
+    const h = harness();
+    h.ask('u1', 'a');
+    h.ask('u2', 'x');
+    expect(h.sent.map((r) => [r.uploadId, r.key])).toEqual([['u1', 'a'], ['u2', 'x']]);
+    expect(inFlightFor(h.queue, 'u2')).toBe(true);
+    expect(inFlightFor(h.queue, 'u1')).toBe(false);
+  });
+});
+
+describe('the queue is kept per upload (review: a response applied to another upload)', () => {
+  it('A in flight, B opened: A’s answer is not shown, its trailing answers are not sent, and B is asked even with the same key', () => {
+    const h = harness();
+    h.ask('A', 'same');
+    h.ask('A', 'later');
+    h.switchTo('B');
+    expect(h.queue.trailing).toBeNull();
+    expect(inFlightFor(h.queue, 'B')).toBe(false);
+    // A returns before B asks: nothing shown, nothing sent for A.
+    expect(h.returns(h.sent[0].id)).toMatchObject({ show: false, send: null, idle: true });
+    // B asks with the very same key: it is sent, and its answer is shown.
+    h.ask('B', 'same');
+    expect(h.sent.map((r) => [r.uploadId, r.key])).toEqual([['A', 'same'], ['B', 'same']]);
+    h.returns(h.sent[1].id);
+    expect(h.shown).toEqual(['same']);
+  });
+
+  it('A returning after B asked settles nothing for B', () => {
+    const h = harness();
+    h.ask('A', 'k');
+    h.switchTo('B');
+    h.ask('B', 'k');
+    expect(h.returns(h.sent[0].id)).toMatchObject({ show: false, send: null, idle: false });
+    expect(h.queue.inFlight).toMatchObject({ uploadId: 'B', key: 'k' });
+    h.returns(h.sent[1].id);
+    expect(h.shown).toEqual(['k']);
+  });
+
+  it('a reset (no upload on screen) drops the queue as well; the same upload keeps it', () => {
+    const h = harness();
+    h.ask('A', 'a');
+    h.ask('A', 'b');
+    h.switchTo('A');
+    expect(h.queue.trailing).toBe('b');
+    h.switchTo(null);
+    expect(h.queue.trailing).toBeNull();
+    expect(h.returns(h.sent[0].id)).toMatchObject({ show: false, send: null });
+    expect(h.shown).toEqual([]);
   });
 });
