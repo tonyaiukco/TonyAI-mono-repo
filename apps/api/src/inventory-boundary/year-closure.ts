@@ -116,10 +116,12 @@ export class YearClosureController {
     const org = this.organisation(user);
     return this.prisma.$transaction(async tx => {
       const actor = await lockAndReadActor(tx, user, org, 'boundary.write');
-      const row = await tx.reportingYearClosure.findFirst({ where: { id, organisationId: org, scope: 'organisation' } });
-      if (!row) throw new ResourceNotFoundError('period_lock_not_found');
-      await lockReportingYear(tx, org, row.reportingYear);
-      if (row.reopenedAt) throw new ConflictException(errorBody('conflict', 'The reporting year has already reopened.'));
+      const where = { id, organisationId: org, scope: 'organisation' as const };
+      const year = await tx.reportingYearClosure.findFirst({ where, select: { reportingYear: true } });
+      if (!year) throw new ResourceNotFoundError('period_lock_not_found');
+      await lockReportingYear(tx, org, year.reportingYear);
+      const active = await tx.reportingYearClosure.findFirst({ where: { ...where, reopenedAt: null }, select: { id: true } });
+      if (!active) throw new ConflictException(errorBody('conflict', 'The reporting year has already reopened.'));
       const result = closureDTO(await tx.reportingYearClosure.update({
         where: { id, organisationId: org, reopenedAt: null },
         data: { reopenedBy: user.id, reopenedAt: new Date(), reopenReason: body.reason.trim(), openKey: null },

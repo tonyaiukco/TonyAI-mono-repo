@@ -17,6 +17,7 @@ function harness(published = editions) {
   const receipts: Array<{ kind: string; textVersion: string; language: string; acceptedAt: Date; profileId: string }> = [];
   const tx = {
     $executeRaw: vi.fn(async () => 1),
+    organisationMembership: { findMany: vi.fn(async () => [{ organisationId: 'home', role: 'auditor' }, { organisationId: 'another', role: 'masterkey' }]) },
     reviewedNotice: { findMany: vi.fn(async () => published) },
     consent: {
       createMany: vi.fn(async ({ data: [answer] }) => {
@@ -48,7 +49,7 @@ describe('reviewed notice receipts', () => {
     expect(() => check(inputs.map(a => ({ ...a, language: 'en' })))).toThrow();
     expect(() => check(inputs)).not.toThrow();
   });
-  it('records one receipt and one audit per purpose across memberships and retries', async () => {
+  it('records one receipt and one audit per active organisation for each purpose across memberships and retries', async () => {
     const { tx, audit, logged, receipts } = harness();
     const first = await recordNotice(tx, audit, user, inputs[0]!);
     const otherMembership = { ...user, organisationId: 'another' };
@@ -58,7 +59,7 @@ describe('reviewed notice receipts', () => {
     await requireNotices(tx, user.id);
     await expect(requireNotices(tx, 'other-profile')).rejects.toThrow();
     expect(receipts).toHaveLength(2);
-    expect(logged).toHaveBeenCalledTimes(2);
+    expect(logged).toHaveBeenCalledTimes(4);
     expect(first).toMatchObject({ language: 'tr', purpose: 'acknowledgement', acceptedAt: at.toISOString() });
   });
   it('rejects an obsolete edition without recording an acceptance', async () => {

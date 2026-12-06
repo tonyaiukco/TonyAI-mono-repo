@@ -1079,7 +1079,7 @@ export class AccessAdminService {
         }
         for (const answer of input.notices ?? []) {
           await recordAcceptedEdition(tx, this.audit, { id: profileId, email, fullName: input.fullName,
-            organisationId: organisation.id, role: 'masterkey', accessibleSubsidiaryIds: [] }, answer, editions.find(n => n.kind === answer.kind)!, answer.kind === 'kvkk_disclosure');
+            organisationId: organisation.id, role: 'masterkey', accessibleSubsidiaryIds: [] }, answer, editions.find(n => n.kind === answer.kind)!, { origin: answer.kind === 'kvkk_disclosure' });
         }
         return organisation.id;
       });

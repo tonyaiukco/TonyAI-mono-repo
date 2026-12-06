@@ -247,6 +247,30 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
     }
   });
 
+  it('excludes a workbook total from source litres and preserves unknown quantities on attributed skips', async () => {
+    const upload = await sendFile(entry(), await cardWorkbook([
+      row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 5), '100,00'),
+      row(DEPOT, '34 ABC 102', 'MOTORİN', at(2025, 3, 6), '180,00'),
+      row(DEPOT, '34 ABC 103', 'MOTORİN', at(2025, 3, 7), null),
+    ], { total: '280,00' }));
+    const batches = await owner.fuelBatch.findMany({ where: { importBatchId: upload.id } });
+    ok(await http.upload(entry().id, '/evidence', PDF, { fuelBatchIds: JSON.stringify(batches.map(b => b.id)) }), 201);
+    for (const batch of batches) ok(await http.call(entry().id, 'POST', `/fuel-batches/${batch.id}/submit`, {}));
+    // Current imports keep totals at upload scope. Exercise a retained company-attributed total as well.
+    const attributed = await owner.bulkRow.updateMany({ where: { importBatchId: upload.id, skipReason: 'total_row' }, data: { subsidiaryId: S } });
+    expect(attributed.count).toBe(1);
+    const summary = async (locationId: string | null) => {
+      const batch = batches.find(b => b.locationId === locationId)!;
+      return ok(await http.call(entry().id, 'GET', `/fuel-batches/${batch.id}/summary`));
+    };
+    const company = await summary(null);
+    expect(company.notTaken).toContainEqual({ reason: 'total_row', rows: 1 });
+    expect(company.sourceVersusSent).toMatchObject({ source: { quantity: '100' }, sent: { quantity: '100' } });
+    expect((await summary(depot)).sourceVersusSent).toMatchObject({ source: { quantity: null }, sent: { quantity: '180' } });
+    const combined = ok(await http.call(tenant.users.masterkey.id, 'GET', `/bulk-uploads/${upload.id}/summary`));
+    expect(combined.sourceVersusSent).toMatchObject({ source: { quantity: null }, sent: { quantity: '280' } });
+  });
+
   it('preserves unknown source litres beside a second package with full source history', async () => {
     const upload = await sendFile(entry(), await cardWorkbook([
       row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 5, 8, 0), '100,00'),

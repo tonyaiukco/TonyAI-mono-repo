@@ -1,3 +1,4 @@
+import { EmissionsService } from '../../src/emissions/emissions.service';
 import { ReportDatasetsService } from '../../src/report-datasets/report-datasets.service';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AuditService } from '../../src/audit/audit.service';
@@ -47,14 +48,29 @@ describe('current declaration and organisation year closure', () => {
     await cells.put(actor, year, set);
     expect(await countAudit()).toBe(audits);
     const location = await owner.location.create({ data: { subsidiaryId: a.subsidiaryId, name: 'Meter', geographyCode: 'UK' } });
-    await createRecord(owner, a, { reportingYear: year });
+    const january = await createRecord(owner, a, { reportingYear: year, status: 'approved' }, { priced: true });
+    const tonnes = (january.calculation as { tCo2e: number }).tCo2e;
+    const emissions = new EmissionsService(runtime);
+    const total = async () => (await emissions.summary(actor, { year, subsidiaryId: a.subsidiaryId })).totals.total;
+    expect(tonnes).toBeGreaterThan(0);
+    expect(await total()).toBe(tonnes);
     await createRecord(owner, a, { reportingYear: year, locationId: location.id, periodValue: 'February' });
     const clear = { ...base, applicability: 'excluded' } as const;
     expect(await cells.put(actor, year, clear)).toEqual({ applied: false, affectedRecords: 2, requiresConfirmation: true });
     await createRecord(owner, a, { reportingYear: year, periodValue: 'March' });
     expect(await cells.put(actor, year, { ...clear, confirmAffectedRecords: 2 })).toMatchObject({ applied: false, affectedRecords: 3 });
     expect(await cells.put(actor, year, { ...clear, confirmAffectedRecords: 3 })).toMatchObject({ applied: true });
+    expect(await owner.activityRecord.findUnique({ where: { id: january.id } })).toEqual(january);
+    expect(await total()).toBe(0);
+    const declaration = await declarations.get(actor, year);
+    const cellAudit = await owner.auditLog.findMany({ where: { entity: 'inventory_boundary', entityId: declaration.id!,
+      organisationId: a.organisationId, userId: actor.id, action: 'update' } });
+    expect(cellAudit).toEqual([expect.objectContaining({ createdAt: expect.any(Date), role: 'masterkey', diff: {
+      reportingYear: year, subsidiaryId: a.subsidiaryId, category: 'Electricity',
+      before: { applicability: 'included', reason: null }, after: { applicability: 'excluded', reason: null },
+    } })]);
     await cells.put(actor, year, set);
+    expect(await total()).toBe(tonnes);
     const offered = (await calculations.coverage()).entries.find(entry => entry.geographyCode === 'UK' && entry.reportingYear === year);
     expect(offered?.categories).toContain('Electricity');
     const pairs = [a.subsidiaryId, a.otherSubsidiaryId].flatMap(subsidiaryId =>
@@ -80,7 +96,19 @@ describe('current declaration and organisation year closure', () => {
       await expect(createRecord(owner, a, { reportingYear: year, periodValue: 'April' })).rejects.toThrow('reporting_year_closed');
       await createRecord(owner, b, { reportingYear: year });
       await expect(closures.reopen(b.users.masterkey, closed.id, { reason: 'Correction' })).rejects.toMatchObject({ status: 404 });
-    } finally { await closures.reopen(actor, closed.id, { reason: 'Inventory correction' }); }
+    } finally {
+      const results = await Promise.allSettled([1, 2].map(() => closures.reopen(actor, closed.id, { reason: 'Inventory correction' })));
+      expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+      expect(results.filter(r => r.status === 'rejected')).toMatchObject([{ reason: { status: 409, response: { code: 'conflict' } } }]);
+    }
+    const lockEvents = await owner.auditLog.findMany({ where: { entity: 'period_lock', entityId: closed.id }, orderBy: { createdAt: 'asc' } });
+    const common = { organisationId: a.organisationId, userId: actor.id, role: 'masterkey', createdAt: expect.any(Date) };
+    expect(closed.exclusions).toEqual(expect.arrayContaining(pairs.map(pair => ({ ...pair, reason: 'Outside the inventory' }))));
+    expect(lockEvents).toEqual([
+      expect.objectContaining({ ...common, action: 'lock', diff: closed }),
+      expect.objectContaining({ ...common, action: 'unlock', diff: { ...closed, exclusions: expect.arrayContaining(closed.exclusions),
+        reopened: { at: expect.any(String), by: actor.id, reason: 'Inventory correction' } } }),
+    ]);
     expect(await reports.get(actor, datasetId!)).toBe(retained);
     expect(await owner.periodLock.findUnique({ where: { id: tuple.id } })).toEqual(tuple);
     await createRecord(owner, a, { reportingYear: year, periodValue: 'April' });

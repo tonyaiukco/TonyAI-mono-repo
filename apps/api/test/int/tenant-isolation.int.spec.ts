@@ -22,6 +22,7 @@ import type { RuntimeLimits } from '../../src/common/runtime-limits';
 import { cursorBinding, encodeCursor, type KeysetSort, type KeyValue } from '../../src/common/keyset-cursor';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import {
+  addMember,
   apiTokenIssuer,
   attachEvidence,
   connectOwner,
@@ -306,8 +307,8 @@ const VOLATILE_HEADERS = new Set(['date', 'etag', 'x-request-id', 'keep-alive', 
 /** (15): an export answers HEAD 405, naming GET — and generates nothing. */
 const headRefused = (res: Res) => res.status === 405 && JSON.parse(res.headers).some(([name, value]: [string, string]) => name === 'allow' && value === 'GET') && !res.generated;
 
-async function call(role: Role, method: string, path: string, body?: unknown): Promise<Res> {
-  const headers: Record<string, string> = { authorization: `Bearer ${await tokenFor(A.users[role].id)}` };
+async function call(role: Role, method: string, path: string, body?: unknown, userId = A.users[role].id): Promise<Res> {
+  const headers: Record<string, string> = { authorization: `Bearer ${await tokenFor(userId)}` };
   let payload: FormData | string | undefined;
   if (body instanceof FormData) payload = body;
   else if (body !== undefined) {
@@ -748,6 +749,29 @@ const ID_ROUTES: Route[] = [
     ),
   ]),
 ];
+
+it('scopes package summaries, row exports and upload summaries by organisation and granted category', async () => {
+  const id = randomUUID();
+  const createdBy = A.users.masterkey.id;
+  await owner.importBatch.create({ data: { id, organisationId: A.organisationId, uploadedBy: createdBy, subsidiaryIds: [],
+    fileName: 'fuel.xlsx', fileFormat: 'xlsx', sizeBytes: 1, sha256: randomBytes(32).toString('hex'),
+    storagePath: `${A.organisationId}/${id}/source.xlsx`, totalRows: 1, category: 'Mobile Combustion', source: 'bulk', state: 'sent' } });
+  const batch = await owner.fuelBatch.create({ data: { organisationId: A.organisationId, subsidiaryId: A.subsidiaryId,
+    createdBy, importBatchId: id, category: 'Mobile Combustion', source: 'bulk' } });
+  const restricted = await addMember(owner, A, 'standard_user', { grants: [A.subsidiaryId], categories: ['Electricity'] });
+  for (const [prefix, resource, suffix] of [
+    ['fuel-batches', batch.id, 'summary'], ['fuel-batches', batch.id, 'package-rows.xlsx'], ['bulk-uploads', id, 'summary'],
+  ] as const) {
+    const path = (key: string) => `/${prefix}/${key}/${suffix}`;
+    expect((await call('masterkey', 'GET', path(resource))).status).toBe(200);
+    for (const actor of [B.users.masterkey, restricted]) {
+      const read = (key: string) => call('masterkey', 'GET', path(key), undefined, actor.id);
+      const denied = await read(resource);
+      expect(denied.status).toBe(404);
+      expect(denied.text).toEqual((await read(randomUUID())).text);
+    }
+  }
+});
 
 describe("B's ids, through the API, as each of A's roles: the same refusal as an id that does not exist", () => {
   it.each(ID_ROUTES.map((r) => [r.name, r] as const))('%s', async (_name, route) => {

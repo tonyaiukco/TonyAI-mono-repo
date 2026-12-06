@@ -5,6 +5,7 @@ import {
 } from '@tonyai/shared-types';
 import { errorBody } from '../common/api-error';
 import type { AuditService } from '../audit/audit.service';
+import { activeMemberships } from './organisation-membership';
 import type { RequestUser } from './auth.types';
 
 export const pendingNoticeError = () => new ForbiddenException(errorBody('notice_acknowledgement_required', 'A reviewed notice is awaiting acknowledgement.'));
@@ -68,15 +69,19 @@ export async function recordNotice(
 /** Registration calls this with the server-validated edition admitted before its 202. */
 export async function recordAcceptedEdition(
   tx: Prisma.TransactionClient, audit: AuditService, user: RequestUser, input: AcceptNoticeRequest,
-  current: Pick<PublishedNoticeDTO, 'kind' | 'version' | 'purpose'>, registrationOrigin = false,
+  current: Pick<PublishedNoticeDTO, 'kind' | 'version' | 'purpose'>, registration?: { origin: boolean },
 ): Promise<NoticeReceiptDTO> {
   const key = { profileId: user.id, kind: current.kind, textVersion: current.version };
-  const inserted = await tx.consent.createMany({ data: [{ ...key, language: input.language, registrationOrigin }], skipDuplicates: true });
+  const inserted = await tx.consent.createMany({ data: [{ ...key, language: input.language, registrationOrigin: registration?.origin ?? false }], skipDuplicates: true });
   const row = await tx.consent.findUniqueOrThrow({ where: { profileId_kind_textVersion: key } });
   if (inserted.count) {
-    await audit.record(user, { action: 'create', entity: 'consent', entityId: user.id,
-      diff: { kind: current.kind, purpose: current.purpose, textVersion: current.version,
-        language: row.language, acceptedAt: row.acceptedAt.toISOString() } }, tx);
+    // Registration owns the new organisation even while its first membership is pending.
+    const memberships = registration ? [user] : await activeMemberships(tx, user.id);
+    const diff = { kind: current.kind, purpose: current.purpose, textVersion: current.version,
+      language: row.language, acceptedAt: row.acceptedAt.toISOString() };
+    for (const membership of memberships.length ? memberships : [{ organisationId: null, role: user.role }]) {
+      await audit.record({ ...user, ...membership }, { action: 'create', entity: 'consent', entityId: user.id, diff }, tx);
+    }
   }
   return { kind: current.kind, version: current.version, purpose: current.purpose,
     language: row.language as NoticeReceiptDTO['language'], acceptedAt: row.acceptedAt.toISOString() };

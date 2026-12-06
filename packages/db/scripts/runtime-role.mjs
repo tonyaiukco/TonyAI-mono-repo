@@ -193,14 +193,13 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   // A submission attempt's queue, inserted in the submit transaction; never
   // updated or deleted by the runtime role.
   review_assignments: ['SELECT', 'INSERT'],
-  // The current boundary declaration, kept by the `boundary_declarations_sync`
-  // triggers (definers) while the versioned writer is live: read only.
+  // Current declarations use table grants below plus column-level writes for the API.
   boundary_declarations: ['SELECT'],
   boundary_declaration_entities: ['SELECT', 'INSERT'],
   boundary_declaration_policies: ['SELECT', 'INSERT'],
   boundary_declaration_cells: ['SELECT', 'INSERT'],
   boundary_declaration_sources: ['SELECT'],
-  // A closed reporting year and its exclusions: no writer until PR3 (K2).
+  // The API records organisation-year closures and exclusions; triggers advance revisions.
   reporting_year_closures: ['SELECT'],
   reporting_year_revisions: ['SELECT'],
   reporting_year_closure_exclusions: ['SELECT', 'INSERT'],

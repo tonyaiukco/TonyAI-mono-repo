@@ -2741,6 +2741,17 @@ async function main() {
         where n.nspname = 'public' and c.relkind = 'r'
           and not c.relrowsecurity and c.relname <> '_prisma_migrations'`,
     );
+    const unguarded = await prisma.$queryRawUnsafe(
+      `select distinct p.schemaname, p.tablename from pg_policies p
+        where (p.schemaname = 'public' or (p.schemaname = 'storage' and p.tablename = 'objects'))
+          and p.permissive = 'PERMISSIVE' and p.roles && array['authenticated', 'public']::name[]
+          and not exists (select 1 from pg_policies g where g.schemaname = p.schemaname and g.tablename = p.tablename
+            and g.policyname = 'reviewed_notice_access' and g.permissive = 'RESTRICTIVE'
+            and g.cmd = 'ALL' and 'authenticated' = any(g.roles)
+            and g.qual like '%current_identity_has_reviewed_notices()%' and g.with_check like '%current_identity_has_reviewed_notices()%')`,
+    );
+    check('authenticated client policies require current reviewed notices for reads and writes', !unguarded.length,
+      unguarded.map(r => `${r.schemaname}.${r.tablename}`).join(', ') || 'all protected');
     await prisma.$disconnect();
     const open = rows.map((r) => r.name);
     check(

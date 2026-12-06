@@ -1,7 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Logger, UnauthorizedException } from '@nestjs/common';
 import type { ExecutionContext } from '@nestjs/common';
-import type { Reflector } from '@nestjs/core';
+import { AuthController } from './auth.controller';
+import { NoticesController } from './notices.controller';
+import { InvitationsController } from '../users/invitations.controller';
+import { YearClosureController } from '../inventory-boundary/year-closure';
+import { ExecutionContextHost } from '@nestjs/core/helpers/execution-context-host';
+import { Reflector } from '@nestjs/core';
 import { SupabaseAuthGuard, sessionStartedAt } from './auth.guard';
 import { tokenVerifier, TokenVerificationError } from './token-verifier';
 import { PrismaService } from '../prisma/prisma.service';
@@ -19,7 +24,8 @@ vi.mock('./token-verifier', async (importOriginal) => ({
 function createPrismaMock() {
   const profile = { findUnique: vi.fn() };
   return {
-    reviewedNotice: { findMany: vi.fn(async () => []) },
+    reviewedNotice: { findMany: vi.fn().mockResolvedValue([]) },
+    consent: { findMany: vi.fn().mockResolvedValue([]) },
     profile,
     subsidiary: { findMany: vi.fn().mockResolvedValue([]) },
     // The grant rows at a company a standard user's categories are masked by (design D7).
@@ -89,6 +95,23 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
     await guard.canActivate(context);
     return request.user!;
   };
+
+  it('enforces pending editions on protected routes and admits the notice bootstrap handlers', async () => {
+    prisma.profile.findUnique.mockResolvedValue(profileOf('masterkey', []));
+    prisma.reviewedNotice.findMany.mockResolvedValue([{ kind: 'kvkk_disclosure', version: 'v1',
+      publishedAt: new Date(), en: 'Fixture', tr: 'Deneme' }]);
+    const realGuard = new SupabaseAuthGuard(new Reflector(), prisma as unknown as PrismaService);
+    const request = { headers: { authorization: 'Bearer tok' } };
+    const protectedRoute = new ExecutionContextHost([request], YearClosureController, YearClosureController.prototype.close);
+    await expect(realGuard.canActivate(protectedRoute)).rejects.toMatchObject({
+      status: 403, response: { code: 'notice_acknowledgement_required' },
+    });
+    for (const [controller, handler] of [
+      [AuthController, AuthController.prototype.me], [AuthController, AuthController.prototype.updatePreferences],
+      [AuthController, AuthController.prototype.recordPasswordSet], [NoticesController, NoticesController.prototype.current],
+      [NoticesController, NoticesController.prototype.accept], [InvitationsController, InvitationsController.prototype.accept],
+    ] as const) expect(await realGuard.canActivate(new ExecutionContextHost([request], controller, handler))).toBe(true);
+  });
 
   // phase3-round2-foundation: one identity in two organisations.
   const ORG_B = '22222222-2222-4222-8222-222222222222';
