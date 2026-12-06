@@ -2,7 +2,7 @@
 
 ## Capturing the current declaration
 
-Pass the current declaration ID as `boundaryId`. An existing version ID from the same organisation resolves to that year's current declaration. Capture stores a frozen copy and records the effective organisation closure and exclusions in schema 6. A retry reuses the same frozen version while the declaration, its company and site labels and the effective closure are unchanged. Each capture still reads its own record and evidence snapshot. An open year can yield a partial report. A closed year still has to satisfy the existing record, coverage and period-lock conditions for a final. Reopening leaves earlier captured content and fingerprints intact. The PDF and workbook show the year lock as recorded at capture and display its exclusion reasons. Earlier datasets retain their historical boundary terminology and are verified under their own recorded schema.
+Pass the current declaration ID as `boundaryId`. An existing version ID from the same organisation resolves to that year's current declaration. Capture stores a frozen copy and records the effective organisation closure and exclusions from schema 6 onward. A retry reuses the same frozen version while the declaration, its company and site labels and the effective closure are unchanged. Each capture still reads its own record and evidence snapshot. An open year can yield a partial report. A closed year still has to satisfy the existing record, coverage and period-lock conditions for a final. Reopening leaves earlier captured content and fingerprints intact. The PDF and workbook show the year lock as recorded at capture and display its exclusion reasons. Earlier datasets retain their historical boundary terminology and are verified under their own recorded schema.
 
 ## Dataset contracts and historical lineage
 
@@ -398,6 +398,8 @@ are not what is hashed — and served back as stored (`apps/api/src/report-datas
 | `GET` | `/report-datasets?year=` | A year's datasets the caller may read, newest first (at most 50) | `masterkey`, `auditor` |
 | `GET` | `/report-datasets/:id` | One dataset, its retained text byte for byte (`application/json`) | `masterkey`, `auditor` |
 
+Schema 7 adds `provenance.releases[].sealedAt` to schema 6. Each captured factor or conversion release carries its database seal timestamp in UTC, or null when unknown. The issuance gate checks the field against the dataset version. Versions 1 through 6 omit it and retain their original bytes and fingerprints.
+
 **Two transactions.** The first, READ COMMITTED — the only isolation the
 boundary guard freezes in (TA014) — locks the version's header FOR UPDATE and
 makes every refusal the request decides before anything changes: another
@@ -520,7 +522,7 @@ comparison is 3's, and the canonicalization tag is unchanged, so a schema 1 to
 current pins). The gate cannot recompute the flag — a dataset keeps no record's
 batch — so it holds its shape only: a dataset of version 3 or earlier carrying
 the key, or one of 4 whose value is not a boolean, is refused. The database
-CHECK `report_datasets_schema_check` admits 1 to 4. TA016 binds a dataset to its version's header and declared
+CHECK `report_datasets_schema_check` admits versions 1 to 7. TA016 binds a dataset to its version's header and declared
 subsidiaries only; these checks hold a row written past the API to its own
 facts and its version — a self-consistent forgery (statuses, locks or standings
 restated and everything recomputed) by a database-credential holder is beyond

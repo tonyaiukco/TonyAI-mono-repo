@@ -54,7 +54,7 @@ describe('the additive report dataset contract', () => {
     expectTypeOf<ReportDatasetRecord['createdByName']>().toEqualTypeOf<undefined>();
     expectTypeOf<ReportDatasetRecord['reviewedByName']>().toEqualTypeOf<undefined>();
     expectTypeOf<ReportDatasetRecord['voidedByName']>().toEqualTypeOf<undefined>();
-    expect(REPORT_DATASET_SCHEMA_VERSION).toBe(6);
+    expect(REPORT_DATASET_SCHEMA_VERSION).toBe(7);
     // Snapshot V3 is a field of a record, not a new dataset shape (D11).
     expect(REPORT_DATASET_SCHEMA_VERSIONS.at(-1)).toBe(REPORT_DATASET_SCHEMA_VERSION);
     // The newest version asks what the write path asks today; older ones never move.
@@ -75,8 +75,8 @@ describe('the additive report dataset contract', () => {
     // the declaration-by-tick rules; 1 to 4 keep the legacy rules.
     expect(BOUNDARY_CATEGORIES_BY_DATASET_SCHEMA[5]).toEqual(BOUNDARY_CATEGORIES_BY_DATASET_SCHEMA[4]);
     expect(BOUNDARY_CATEGORIES_BY_DATASET_SCHEMA[5]).not.toBe(BOUNDARY_CATEGORIES_BY_DATASET_SCHEMA[4]);
-    expect([1, 2, 3, 4, 5, 6].map(datasetGapRules)).toEqual(['legacy', 'legacy', 'legacy', 'legacy', 'declaration', 'declaration']);
-    expect(REPORT_DATASET_SCHEMA_VERSIONS).toEqual([1, 2, 3, 4, 5, 6]);
+    expect([1, 2, 3, 4, 5, 6, 7].map(datasetGapRules)).toEqual(['legacy', 'legacy', 'legacy', 'legacy', 'declaration', 'declaration', 'declaration']);
+    expect(REPORT_DATASET_SCHEMA_VERSIONS).toEqual([1, 2, 3, 4, 5, 6, 7]);
   });
 
   it('reads the card-fuel attribution from schema 4 on, and false before (inc28-fuel-bulk D17)', () => {

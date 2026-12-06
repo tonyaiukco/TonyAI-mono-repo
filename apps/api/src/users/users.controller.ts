@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
-import type { CursorPage, MembershipRowDTO, UserSummaryDTO } from '@tonyai/shared-types';
+import type { CursorPage, MembershipRowDTO, ListedUserDTO, UserSummaryDTO } from '@tonyai/shared-types';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/auth.types';
 import { CanonicalIdPipe } from './canonical-id.pipe';
@@ -23,7 +23,7 @@ export class UsersController {
 
   /** Members, newest first (`CursorPage`). */
   @Get()
-  list(@CurrentUser() user: RequestUser, @Query() params: ListUsersQueryDto): Promise<CursorPage<UserSummaryDTO>> {
+  list(@CurrentUser() user: RequestUser, @Query() params: ListUsersQueryDto): Promise<CursorPage<ListedUserDTO>> {
     return this.query.list(user, params);
   }
 

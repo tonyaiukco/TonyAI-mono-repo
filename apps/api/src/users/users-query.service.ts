@@ -19,6 +19,7 @@ import {
   type MembershipRowDTO,
   type InvitationStateDTO,
   type UserRole,
+  type ListedUserDTO,
   type UserSummaryDTO,
 } from '@tonyai/shared-types';
 import { ResourceNotFoundError } from '../common/api-error';
@@ -334,9 +335,6 @@ export function membershipRows(
       removal: null,
     });
   }
-  if (held.length === 0 && (view.scope === null || role === 'standard_user')) {
-    out.push({ ...base, subsidiaryId: null, role, kind: null, state: stateNow, invitation: shown, removal: null });
-  }
   // The latest kept withdrawal of each company and kind not held again.
   const seen = new Set<string>();
   for (const r of removals) {
@@ -355,6 +353,9 @@ export function membershipRows(
       invitation: null,
       removal: { ...dto, plan: accessRestorePlan(dto) },
     });
+  }
+  if (held.length === 0 && (pending || out.length === 0) && (view.scope === null || role === 'standard_user')) {
+    out.unshift({ ...base, subsidiaryId: null, role, kind: null, state: stateNow, invitation: shown, removal: null });
   }
   return out;
 }
@@ -473,8 +474,17 @@ function listedWhere(view: UsersView): Prisma.ProfileWhereInput {
 export class UsersQueryService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private async openRemovals(view: UsersView, ids: string[]) {
+    return ids.length
+      ? await this.prisma.membershipAccessRemoval.findMany({
+          where: { profileId: { in: ids }, organisationId: view.organisationId, restoredAt: null },
+          orderBy: [{ removedAt: 'desc' }, { id: 'desc' }],
+        })
+      : [];
+  }
+
   /** The caller's organisation's members, newest membership first. */
-  async list(actor: RequestUser, params: { limit?: number; cursor?: string }): Promise<CursorPage<UserSummaryDTO>> {
+  async list(actor: RequestUser, params: { limit?: number; cursor?: string }): Promise<CursorPage<ListedUserDTO>> {
     const view = usersView(actor);
     const limit = pageLimit(params.limit);
     // The list has no filters, so the binding is the endpoint and sort alone.
@@ -482,7 +492,16 @@ export class UsersQueryService {
     const after = params.cursor !== undefined ? decodeCursor(USERS_SORT, binding, params.cursor) : null;
     const rows = await this.listed(view, limit + 1, after);
     const lastKey = await this.nextKey(view, rows, limit);
-    return toCursorPage(rows, limit, USERS_SORT, binding, (r) => [lastKey!, r.id], (r) => toUserSummary(r, summaryScope(view)));
+    const removals = await this.openRemovals(view, rows.slice(0, limit).map((r) => r.id));
+    return toCursorPage(rows, limit, USERS_SORT, binding, (r) => [lastKey!, r.id], (r): ListedUserDTO => {
+      const summary = toUserSummary(r, summaryScope(view));
+      const withdrawals = membershipRows(r, removals.filter((x) => x.profileId === r.id), view)
+        .flatMap((entry) => entry.removal ? [entry.removal] : []);
+      const effective = can(summary.role, 'scope.organisation') || summary.access.some((grant) => view.view === null || grant.subsidiaryId === view.view);
+      const accessState = summary.status !== 'active' ? summary.status
+        : effective ? 'active' : withdrawals.length ? 'access_removed' : 'no_access';
+      return { ...summary, accessState, withdrawals };
+    });
   }
 
   /**
@@ -503,13 +522,7 @@ export class UsersQueryService {
     const after = params.cursor !== undefined ? decodeCursor(USERS_SORT, binding, params.cursor) : null;
     const people = await this.listed(view, limit + 1, after);
     const lastKey = await this.nextKey(view, people, limit);
-    const ids = people.slice(0, limit).map((p) => p.id);
-    const removals = ids.length
-      ? await this.prisma.membershipAccessRemoval.findMany({
-          where: { profileId: { in: ids }, organisationId: view.organisationId, restoredAt: null },
-          orderBy: [{ removedAt: 'desc' }, { id: 'desc' }],
-        })
-      : [];
+    const removals = await this.openRemovals(view, people.slice(0, limit).map((p) => p.id));
     const page = toCursorPage(people, limit, USERS_SORT, binding, (r) => [lastKey!, r.id], (r) =>
       membershipRows(r, removals.filter((x) => x.profileId === r.id), view));
     return { ...page, items: page.items.flat() };

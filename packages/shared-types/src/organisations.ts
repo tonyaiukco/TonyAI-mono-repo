@@ -100,6 +100,8 @@ export interface MembershipRowDTO {
   role: UserRole | null;
   /** PR2: a company row (`assigned`) or a central reporter grant's row; null at the organisation level or when not recorded. */
   kind: 'assigned' | 'central_reporter' | null;
+  /** For an accepted company role with subsidiaryId null, active describes only the
+   * organisation membership. Render no company access for this placeholder. */
   state: MembershipState;
   /** For `invitation_pending` / `invitation_expired`: the issuance shown beside it. */
   invitation: Pick<InvitationIssuanceDTO, 'id' | 'state' | 'expiresAt' | 'expiryBasis' | 'issuedBy'> | null;

@@ -127,7 +127,7 @@ export function datasetOf(facts: DatasetFacts = {}): ReportDataset {
   const evidence = facts.evidence ?? [];
   const releases = facts.releases ?? [standing(release('rel-a'))];
   const schemaVersion = facts.schemaVersion ?? REPORT_DATASET_SCHEMA_VERSION;
-  const assessments = assessDataset({ boundary, selection, records, evidence, releases: new Map(releases.map((r) => [r.id, r])) }, schemaVersion);
+  const assessments = assessDataset({ boundary, selection, records, evidence, releases: new Map(releases.map((r) => [r.id, schemaVersion >= 7 ? { sealedAt: AT, ...r } : r])) }, schemaVersion);
   const content: Omit<ReportDataset, 'fingerprint'> = {
     schemaVersion,
     datasetId: facts.datasetId ?? '0d5e0000-0000-4000-8000-000000000001',

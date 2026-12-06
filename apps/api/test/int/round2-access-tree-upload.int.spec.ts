@@ -212,12 +212,16 @@ describe('2.1/2.2 the memberships rows', () => {
     expect(invited.kind).toBe('invited');
     expect(of(expiredPerson.id)).toEqual([expect.objectContaining({ state: 'invitation_expired', invitation: expect.objectContaining({ state: 'expired' }) })]);
     expect(of(removed.id)).toEqual([
-      expect.objectContaining({ subsidiaryId: null, state: 'active' }),
       expect.objectContaining({
         subsidiaryId: A.subsidiaryId, state: 'access_removed', invitation: null,
         removal: expect.objectContaining({ plan: { ready: true, grant: { subsidiaryId: A.subsidiaryId, kind: 'assigned', role: 'standard_user', categories: ['Electricity'] } } }),
       }),
     ]);
+    const people = (await query().list(A.users.masterkey, { limit: 100 })).items;
+    expect(people.find((person) => person.id === removed.id)).toMatchObject({
+      status: 'active', accessState: 'access_removed', access: [],
+      withdrawals: [of(removed.id)[0]!.removal],
+    });
     expect(of(A.users.masterkey.id)).toEqual([expect.objectContaining({ subsidiaryId: null, role: 'masterkey', state: 'active' })]);
 
     // The super_admin of A's first company: standard users' rows of that company only.

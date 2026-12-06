@@ -306,7 +306,8 @@ describe('a capture over HTTP', () => {
     expect(dataset.coverage.gaps.map((g) => g.code)).toEqual(['boundary_unconfirmed']);
     expect(dataset.scopes[1]).toMatchObject({ scope: 2, coverage: 'partial', countedRecordIds: records.map((r) => r.id).sort() });
     expect(dataset.scopes[1].tCo2e).toBeCloseTo(12 * 100 * 0.2 / 1000, 12);
-    expect(dataset.provenance.releases.map((r) => r.id)).toEqual([releaseId]);
+    const publication = await owner.factorRelease.findUniqueOrThrow({ where: { id: releaseId } });
+    expect(dataset.provenance.releases).toMatchObject([{ id: releaseId, sealedAt: publication.sealedAt!.toISOString() }]);
     expect(dataset.provenance.records.every((r) => r.standing === 'non_authoritative' && r.issues.includes('fixture_release'))).toBe(true);
 
     const [freeze] = await audits('inventory_boundary').then((rows) => rows.filter((r) => r.action === 'freeze'));

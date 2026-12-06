@@ -165,6 +165,21 @@ describe("assessDataset — the contract's acceptance examples", () => {
     expect(a.scopes[0].coverage).toBe('covered');
   });
 
+  it('reports partial Scope 1 coverage for an undetermined Fuel cell in schema 7', () => {
+    const rows = complete();
+    rows.cells = rows.cells.map((c) => c.subsidiaryId === SUB && c.category === 'Fuel'
+      ? { ...c, applicability: 'undetermined', reason: 'Awaiting the fuel inventory' }
+      : c);
+    const a = assess({ boundary: boundary(rows), records: fullYear() }, 7);
+
+    expect(a.coverage.gaps).toEqual([{
+      code: 'applicability_undetermined', entity: { subsidiaryId: SUB, locationId: null },
+      category: 'Fuel', sourceIds: [], obligationIds: [], recordIds: [],
+    }]);
+    expect(a.scopes[0]).toMatchObject({ scope: 1, coverage: 'partial' });
+    expect(a.scopes[1]).toMatchObject({ scope: 2, coverage: 'covered' });
+  });
+
   it('an included source under an excluded cell: attribution_conflict naming its records, each unmapped and uncounted', () => {
     const rows = complete();
     rows.cells = [...without(rows.cells, (c) => c.locationId === SITE_1), cell(SITE_1, 'Electricity', 'excluded')];

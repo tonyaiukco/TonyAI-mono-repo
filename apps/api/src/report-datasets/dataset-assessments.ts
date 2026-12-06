@@ -120,7 +120,7 @@ export function assessDatasetWithTicks(
 
   // --- Sources: countable, and every other one a record could name.
   const boundaryOwn = boundaryGaps(boundary, BOUNDARY_CATEGORIES_BY_DATASET_SCHEMA[schemaVersion], rules);
-  if (schemaVersion === 6) {
+  if (schemaVersion >= 6) {
     for (const cell of boundary.applicability) {
       if (cell.applicability === 'undetermined' && !boundaryOwn.some(g => g.code === 'applicability_undetermined'
         && g.entity.subsidiaryId === cell.subsidiaryId && g.entity.locationId === cell.locationId && g.category === cell.category)) {

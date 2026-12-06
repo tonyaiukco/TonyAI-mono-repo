@@ -82,7 +82,7 @@ describe('current declaration and organisation year closure', () => {
     const current = await declarations.get(actor, year);
     const reports = new ReportDatasetsService(runtime, audit);
     const openDataset = await reports.capture(actor, { boundaryId: current.id! });
-    expect(JSON.parse(await reports.get(actor, openDataset.datasetId))).toMatchObject({ schemaVersion: 6, yearClosure: null });
+    expect(JSON.parse(await reports.get(actor, openDataset.datasetId))).toMatchObject({ schemaVersion: 7, yearClosure: null });
     const closed = await closures.close(actor, close);
     let retained: string | undefined;
     let datasetId: string | undefined;
@@ -90,7 +90,7 @@ describe('current declaration and organisation year closure', () => {
       expect(closed.exclusions).toHaveLength(pairs.length);
       datasetId = (await reports.capture(actor, { boundaryId: current.id! })).datasetId;
       retained = await reports.get(actor, datasetId);
-      expect(JSON.parse(retained)).toMatchObject({ schemaVersion: 6, yearClosure: { id: closed.id, closedAt: closed.closedAt } });
+      expect(JSON.parse(retained)).toMatchObject({ schemaVersion: 7, yearClosure: { id: closed.id, closedAt: closed.closedAt } });
       await expect(cells.put(actor, year, clear)).rejects.toMatchObject({ status: 409 });
       await expect(closures.close(actor, close)).rejects.toMatchObject({ status: 409 });
       await expect(createRecord(owner, a, { reportingYear: year, periodValue: 'April' })).rejects.toThrow('reporting_year_closed');
