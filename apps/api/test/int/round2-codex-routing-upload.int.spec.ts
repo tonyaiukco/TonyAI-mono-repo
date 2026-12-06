@@ -228,7 +228,7 @@ describe("4. the operator's routing proof names the current attempt (S11)", () =
       .toEqual([{ submissionCount: 2, queue: 'company_super_admins' }]);
   });
 
-  it('an unnumbered (pre-WP5) submit row proves a first attempt, or an item whose only submit row it is; never one of two close attempts', async () => {
+  it('an unnumbered (pre-WP5) submit row proves a first attempt only; never a later attempt, not even as the item\'s only submit row', async () => {
     const submittedAt = new Date(Date.now() - 3_600_000);
     const record = (periodValue: string, submissionCount: number) => createRecord(owner, A, {
       createdBy: A.users.standardUser.id, status: ActivityRecordStatus.submitted, submittedAt, submissionCount, periodValue,
@@ -240,15 +240,16 @@ describe("4. the operator's routing proof names the current attempt (S11)", () =
     // Two attempts close together, neither numbered: the nearest proves no one.
     await submitRow(twice.id, new Date(submittedAt.getTime() - 20_000));
     await submitRow(twice.id, submittedAt);
-    // A count the rows do not bear out, with one unnumbered row in all: it is the item's only submission.
+    // A later attempt with one unnumbered row in all: the earlier attempt may
+    // have left no row of its own, so it proves no one either.
     await submitRow(only.id, submittedAt);
     const report = await operator().routing(A.organisationId, true);
     const byId = new Map(report.items.map((i) => [i.id, i]));
     expect(byId.get(first.id)).toMatchObject({ queue: 'company_super_admins', unresolved: null });
     expect(byId.get(twice.id)).toMatchObject({ queue: null, unresolved: 'no_submission_record' });
-    expect(byId.get(only.id)).toMatchObject({ queue: 'company_super_admins', unresolved: null });
-    expect(await owner.reviewAssignment.count({ where: { activityRecordId: twice.id } })).toBe(0);
-    expect(await owner.reviewAssignment.count({ where: { activityRecordId: { in: [first.id, only.id] } } })).toBe(2);
+    expect(byId.get(only.id)).toMatchObject({ queue: null, unresolved: 'no_submission_record' });
+    expect(await owner.reviewAssignment.count({ where: { activityRecordId: { in: [twice.id, only.id] } } })).toBe(0);
+    expect(await owner.reviewAssignment.count({ where: { activityRecordId: first.id } })).toBe(1);
   });
 
   it('a bulk submit batch row (no entity) proves nothing', async () => {

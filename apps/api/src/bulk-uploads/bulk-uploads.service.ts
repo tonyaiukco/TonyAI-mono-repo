@@ -397,8 +397,11 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
       ? planRows({ ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues, answers })
       : plan;
     const eligibility = eligibilityOf(answered, answers, context, user, read.rows.length);
-    if (mayProceedToPreview(eligibility) && upload.state === 'intake') upload = await this.promote(user, upload);
-    else if (eligibility.state === 'eligible' && eligibility.rows === 0 && upload.state === 'draft') upload = await this.settleZeroDraft(user, upload);
+    // Decided on the upload as it stands under its row lock, not as read at
+    // the start of this request: a concurrent values step may have promoted
+    // or demoted it meanwhile (PR2 review).
+    if (mayProceedToPreview(eligibility)) upload = await this.settleVerdict(user, upload, 'positive');
+    else if (eligibility.state === 'eligible' && eligibility.rows === 0) upload = await this.settleVerdict(user, upload, 'zero');
     return {
       eligibility,
       uploadId: upload.id,
@@ -703,29 +706,47 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
   }
 
   /**
-   * PR2 (item 29): a draft whose values now give a final zero. One this step
-   * promoted (its promotion's audit row says so) is demoted back to an intake
-   * — the same id, its file kept, out of the recent list until a positive
-   * verdict promotes it again or the intake expiry removes it. Only a legacy
-   * draft (stored before PR2, never promoted) is retired. Answers the upload
-   * as it now stands.
+   * PR2 (item 29): the values step's final verdict applied to the upload, in
+   * one transaction under the upload's row lock and on the state read there
+   * (PR2 review: never on the state read at the start of the request, which a
+   * concurrent values step may have changed). A positive verdict makes an
+   * intake the draft (audited once). A final zero leaves no draft: a draft
+   * this step promoted (its promotion's audit row says so) is demoted back to
+   * an intake — the same id, its file kept, out of the recent list until a
+   * positive verdict promotes it again or the intake expiry removes it — and
+   * only a legacy draft (stored before PR2, never promoted) that holds no
+   * package, record or upload row is retired: its file removed, the row kept
+   * as `discarded`. Any other state is left as it is. Answers the upload as
+   * this request leaves it.
    */
-  private async settleZeroDraft(user: RequestUser, upload: ImportBatch): Promise<ImportBatch> {
-    if (!(await this.wasPromoted(this.prisma, upload))) {
-      await this.retireEmptyDraft(user, upload);
-      return upload;
-    }
-    return this.prisma.$transaction(async (tx) => {
-      const { count } = await tx.importBatch.updateMany({ where: { id: upload.id, state: 'draft' }, data: { state: 'intake' } });
-      if (count === 1) {
+  private async settleVerdict(user: RequestUser, upload: ImportBatch, verdict: 'positive' | 'zero'): Promise<ImportBatch> {
+    const [fresh, removed] = await this.prisma.$transaction(async (tx): Promise<[ImportBatch, ObjectRef | null]> => {
+      const [locked] = await tx.$queryRaw<Pick<ImportBatch, 'state' | 'storagePath'>[]>`
+        SELECT state, storage_path AS "storagePath" FROM import_batches WHERE id = ${upload.id}::uuid AND organisation_id = ${upload.organisationId}::uuid FOR UPDATE`;
+      let ref: ObjectRef | null = null;
+      if (verdict === 'positive' && locked?.state === 'intake') {
+        await tx.importBatch.update({ where: { id: upload.id }, data: { state: 'draft' } });
         await this.audit.record(
           user,
-          { action: 'update', entity: 'import_batch', entityId: upload.id, diff: { bulk: { state: { before: 'draft', after: 'intake' }, reason: 'final_zero' } } },
+          { action: 'update', entity: 'import_batch', entityId: upload.id, diff: { bulk: { state: { before: 'intake', after: 'draft' } } } },
           tx,
         );
+      } else if (verdict === 'zero' && locked?.state === 'draft') {
+        if (await this.wasPromoted(tx, upload)) {
+          await tx.importBatch.update({ where: { id: upload.id }, data: { state: 'intake' } });
+          await this.audit.record(
+            user,
+            { action: 'update', entity: 'import_batch', entityId: upload.id, diff: { bulk: { state: { before: 'draft', after: 'intake' }, reason: 'final_zero' } } },
+            tx,
+          );
+        } else if (locked.storagePath) {
+          ref = await this.retireEmptyDraft(tx, user, upload, locked.storagePath);
+        }
       }
-      return tx.importBatch.findUniqueOrThrow({ where: { id: upload.id } });
+      return [await tx.importBatch.findUniqueOrThrow({ where: { id: upload.id } }), ref];
     });
+    if (removed) await this.intents.runNow([removed]);
+    return fresh;
   }
 
   /** Whether an upload was ever promoted from an intake (PR2): its promotion's audit row. */
@@ -747,27 +768,24 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
    * PR2 (item 29): a draft stored before PR2 (never promoted) whose verdict
    * is a final zero is retired — its file removed, the row kept as `discarded` — only while it
    * holds no package, record or upload row (a draft never sent holds none).
+   * Runs inside the caller's transaction, under the upload's row lock; answers
+   * the file to remove once it commits, or null when nothing was retired.
    */
-  private async retireEmptyDraft(user: RequestUser, upload: ImportBatch): Promise<void> {
-    if (!upload.storagePath) return;
-    const ref: ObjectRef = { bucket: IMPORT_SOURCES_BUCKET, path: upload.storagePath };
-    const retired = await this.prisma.$transaction(async (tx) => {
-      const [held] = await tx.$queryRaw<{ held: boolean }[]>`
-        SELECT (EXISTS (SELECT 1 FROM fuel_batches WHERE import_batch_id = ${upload.id}::uuid)
-             OR EXISTS (SELECT 1 FROM activity_records WHERE import_batch_id = ${upload.id}::uuid)
-             OR EXISTS (SELECT 1 FROM bulk_rows WHERE import_batch_id = ${upload.id}::uuid)) AS held`;
-      if (held?.held) return false;
-      const { count } = await tx.importBatch.updateMany({ where: { id: upload.id, state: 'draft' }, data: { state: 'discarded', storagePath: null } });
-      if (count === 0) return false;
-      await this.audit.record(
-        user,
-        { action: 'delete', entity: 'import_batch', entityId: upload.id, diff: { bulk: { state: { before: 'draft', after: 'discarded' }, fileRemoved: true, reason: 'final_zero' } } },
-        tx,
-      );
-      await this.intents.enqueueDeletes(tx, [ref], { reason: 'bulk_upload.discard', organisationId: upload.organisationId });
-      return true;
-    });
-    if (retired) await this.intents.runNow([ref]);
+  private async retireEmptyDraft(tx: Prisma.TransactionClient, user: RequestUser, upload: ImportBatch, storagePath: string): Promise<ObjectRef | null> {
+    const ref: ObjectRef = { bucket: IMPORT_SOURCES_BUCKET, path: storagePath };
+    const [held] = await tx.$queryRaw<{ held: boolean }[]>`
+      SELECT (EXISTS (SELECT 1 FROM fuel_batches WHERE import_batch_id = ${upload.id}::uuid)
+           OR EXISTS (SELECT 1 FROM activity_records WHERE import_batch_id = ${upload.id}::uuid)
+           OR EXISTS (SELECT 1 FROM bulk_rows WHERE import_batch_id = ${upload.id}::uuid)) AS held`;
+    if (held?.held) return null;
+    await tx.importBatch.update({ where: { id: upload.id }, data: { state: 'discarded', storagePath: null } });
+    await this.audit.record(
+      user,
+      { action: 'delete', entity: 'import_batch', entityId: upload.id, diff: { bulk: { state: { before: 'draft', after: 'discarded' }, fileRemoved: true, reason: 'final_zero' } } },
+      tx,
+    );
+    await this.intents.enqueueDeletes(tx, [ref], { reason: 'bulk_upload.discard', organisationId: upload.organisationId });
+    return ref;
   }
 
   /**

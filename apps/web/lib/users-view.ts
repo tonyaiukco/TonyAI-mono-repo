@@ -19,6 +19,7 @@ import {
   type NodeType,
   type InviteUserRequest,
   type Locale,
+  type ReplaceUserAccessRequest,
   type UserAccessGrantDTO,
   type UserAccessRowDTO,
   type UserRole,
@@ -848,6 +849,10 @@ export type FocusedAccessEdit = { kind: "role"; role: CompanyRole } | { kind: "r
  * standard user's categories in the product's order, a super_admin's none.
  * A grant row is never sent.
  *
+ * `expectedAccess` is the rows read again, the ones the payload is built
+ * from: should another administrator change them between that read and the
+ * write, the API answers 409 `access_changed` and writes nothing (review P1).
+ *
  * Null (nothing is written; the dialog is reopened): the focused company's
  * row is not what the dialog read when it opened (`opened`) — withdrawn,
  * given, or changed meanwhile — or the person's roles are not readable now.
@@ -858,7 +863,7 @@ export function focusedAccessPayload(input: {
   focusId: string;
   edit: FocusedAccessEdit;
   viewedId?: string | null;
-}): UserAccessGrantDTO[] | null {
+}): Required<ReplaceUserAccessRequest> | null {
   const { opened, fresh, focusId, edit } = input;
   const viewedId = input.viewedId ?? null;
   if (viewedId !== null && focusId !== viewedId) return null;
@@ -878,7 +883,39 @@ export function focusedAccessPayload(input: {
   const rows = freshRows.filter((g) => g.subsidiaryId !== focusId);
   const at = freshRows.findIndex((g) => g.subsidiaryId === focusId);
   if (edited) rows.splice(at === -1 ? rows.length : at, 0, edited);
-  return companyRolesPayload(rows, viewedId);
+  const expectedAccess = expectedAccessOf(fresh, viewedId);
+  if (!expectedAccess) return null;
+  return { access: companyRolesPayload(rows, viewedId), expectedAccess };
+}
+
+/** One company row a `PUT /users/:id/access` is based on (`ReplaceUserAccessRequest.expectedAccess`). */
+export type ExpectedAccessRow = NonNullable<ReplaceUserAccessRequest["expectedAccess"]>[number];
+
+/**
+ * The person's assigned company rows as the API reported them, sent with an
+ * access write as the rows it is based on (review P1): the API answers 409
+ * `access_changed` and writes nothing when they no longer stand. A central
+ * reporter grant's row is never among them. With one company viewed, that
+ * company's row alone — the payload's scope. Null when a row's role is not
+ * readable (`rolesReadable`): no basis can be stated.
+ */
+export function expectedAccessOf(
+  member: Pick<UserSummaryDTO, "role" | "access">,
+  viewedId: string | null = null,
+): ExpectedAccessRow[] | null {
+  const out: ExpectedAccessRow[] = [];
+  for (const g of member.access) {
+    if (g.kind === "central_reporter" || (viewedId !== null && g.subsidiaryId !== viewedId)) continue;
+    const role = companyRoleOf(g, member);
+    if (role === null) return null;
+    out.push({ subsidiaryId: g.subsidiaryId, role, categories: canonicalCategories(g.categories) });
+  }
+  return out;
+}
+
+/** Whether an access write was refused because the person's company rows changed since they were read (409 `access_changed`). */
+export function isAccessChanged(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.code === "access_changed";
 }
 
 function sameCompanyRow(a: CompanyRolesDraft[number] | null, b: CompanyRolesDraft[number] | null): boolean {

@@ -135,6 +135,11 @@ export interface LastVerdictDraft {
  * through here: it answers what to remember for the upload and whether the
  * recent uploads are read again. An upload not yet checked here may be a
  * resumed draft, so its first verdict counts as following a draft.
+ *
+ * `draft` means "may be a draft": a positive count makes it so and a final
+ * zero ends it, but an unresolved verdict only demotes a draft, which a later
+ * zero still retires — so it keeps what was remembered (review fix 4: positive
+ * → unresolved → zero reads the recent uploads again at the zero).
  */
 export function afterVerdict(
   last: LastVerdictDraft | null,
@@ -142,7 +147,8 @@ export function afterVerdict(
   eligibility: BulkEligibilityDTO | undefined,
 ): { last: LastVerdictDraft; refreshRecent: boolean } {
   const previous = last?.uploadId === uploadId ? last.draft : true;
-  return { last: { uploadId, draft: verdictMakesDraft(eligibility) }, refreshRecent: recentUploadsChanged(previous, eligibility) };
+  const draft = eligibility?.state === "unresolved" ? previous : verdictMakesDraft(eligibility);
+  return { last: { uploadId, draft }, refreshRecent: recentUploadsChanged(previous, eligibility) };
 }
 
 /**

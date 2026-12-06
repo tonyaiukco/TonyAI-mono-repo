@@ -93,23 +93,16 @@ const SUBMIT_ROW_WINDOW_MS = 60_000;
 /**
  * Whether a `submit` row's diff can be the attempt numbered `submissionCount`:
  * a diff naming its submission must name this one. A diff without the number
- * (written before WP5) cannot tell two close attempts apart, so it proves the
- * attempt only when there is no other to confuse it with — the item's first
- * submission (`submissionCount` 1), or the item's only `submit` row in total
- * (`submitRows`, counted by the caller when it needs it). Otherwise the item
- * stays unresolved (PR2 review, S11).
+ * (written before WP5) cannot tell two attempts apart, so it proves the
+ * attempt only when it is the item's first submission (`submissionCount` 1).
+ * For any later attempt an unnumbered row never proves it — not even when it
+ * is the item's only `submit` row, since an earlier attempt may have left no
+ * row of its own — and the item stays unresolved (PR2 review, S11).
  */
-export function provesAttempt(diff: unknown, submissionCount: number, submitRows?: number): boolean {
+export function provesAttempt(diff: unknown, submissionCount: number): boolean {
   const named = diff && typeof diff === 'object' && !Array.isArray(diff) ? (diff as Record<string, unknown>).submission : undefined;
   if (named !== undefined && named !== null) return named === submissionCount;
-  return submissionCount === 1 || submitRows === 1;
-}
-
-/** Whether a `submit` row's diff names its attempt (`submission`, every submit since WP5). */
-function namesAttempt(diff: unknown): boolean {
-  if (!diff || typeof diff !== 'object' || Array.isArray(diff)) return false;
-  const named = (diff as Record<string, unknown>).submission;
-  return named !== undefined && named !== null;
+  return submissionCount === 1;
 }
 
 /** PR2 (task 4.3): one legacy pending item of the reconciliation. */
@@ -737,8 +730,8 @@ export class OnboardingOperator {
    * own `submit` row (PR2 review, S11): written within a minute either side of
    * the attempt's `submittedAt`, and — where its diff carries the attempt's
    * number (`submission`, written on every submit since WP5) — naming this
-   * attempt; an unnumbered row proves only a first attempt or the item's only
-   * submit row. An earlier attempt's row never proves the current one. A bulk
+   * attempt; an unnumbered row proves only a first attempt (`submissionCount`
+   * 1), never a later one. An earlier attempt's row never proves the current one. A bulk
    * submit's batch row (`bulk_submit`, no entity) proves nothing: each record
    * it moved wrote its own `submit` row.
    */
@@ -763,13 +756,7 @@ export class OnboardingOperator {
       orderBy: { createdAt: 'desc' },
       select: { userId: true, diff: true },
     });
-    // An unnumbered (pre-WP5) row of a later attempt: is it the item's only submit row?
-    const submitRows = submission && !namesAttempt(submission.diff) && item.submissionCount !== 1
-      ? await tx.auditLog.count({
-          where: { organisationId, entity: item.subject === 'record' ? 'activity_record' : 'fuel_batch', entityId: item.id, action: 'submit' },
-        })
-      : undefined;
-    if (!submission?.userId || !provesAttempt(submission.diff, item.submissionCount, submitRows)) {
+    if (!submission?.userId || !provesAttempt(submission.diff, item.submissionCount)) {
       return { queue: null, reason: null, unresolved: 'no_submission_record' };
     }
     const members = (await tx.organisationMembership.findMany({ where: { organisationId }, select: { profileId: true } })).map((m) => m.profileId);

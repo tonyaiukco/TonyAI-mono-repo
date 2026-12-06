@@ -39,6 +39,7 @@ import {
   type Category,
   type CentralReporterGrantInput,
   type CompanyRole,
+  type ExpectedUserAccessRow,
   type UpdateUserRoleRequest,
   type UserAccessGrantDTO,
   type UserRole,
@@ -122,6 +123,21 @@ export class UpdateUserRoleDto implements UpdateUserRoleRequest {
   role!: UserRole;
 }
 
+/** One row of `expectedAccess`: the company, the role held there and its categories. */
+export class ExpectedAccessRowDto implements ExpectedUserAccessRow {
+  @Transform(({ value }: { value: unknown }) => canonicalUuid(value) ?? value)
+  @Matches(UUID_SHAPE, { message: 'subsidiaryId must be an id' })
+  subsidiaryId!: string;
+
+  @IsIn(COMPANY_ROLES)
+  role!: CompanyRole;
+
+  @IsArray()
+  @ArrayMaxSize(CATEGORIES.length)
+  @IsIn(CATEGORIES, { each: true })
+  categories!: Category[];
+}
+
 /** PUT /api/v1/users/:id/access — the complete set within the actor's scope. */
 export class ReplaceUserAccessDto implements ReplaceUserAccessRequest {
   @IsArray()
@@ -129,6 +145,15 @@ export class ReplaceUserAccessDto implements ReplaceUserAccessRequest {
   @ValidateNested({ each: true })
   @Type(() => AccessGrantDto)
   access!: AccessGrantDto[];
+
+  /** The assigned company rows the edit was based on (PR2 review, P1). */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_GRANTS)
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => ExpectedAccessRowDto)
+  expectedAccess?: ExpectedAccessRowDto[];
 }
 
 /** A grant that names companies names at least one category (§4.1). */

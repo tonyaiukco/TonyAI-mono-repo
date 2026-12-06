@@ -290,19 +290,17 @@ describe('OnboardingOperator.routing — the submit row proves the CURRENT attem
     expect((await operator(db).routing(ORG, false)).items).toEqual([expect.objectContaining({ queue: null, unresolved: 'no_submission_record' })]);
   });
 
-  it('provesAttempt: a numbered diff must name the attempt; an unnumbered (pre-WP5) one proves a first attempt or an only submit row', () => {
+  it('provesAttempt: a numbered diff must name the attempt; an unnumbered (pre-WP5) one proves a first attempt only', () => {
     expect(provesAttempt({ submission: 2 }, 2)).toBe(true);
     expect(provesAttempt({ submission: 1 }, 2)).toBe(false);
     expect(provesAttempt({ submission: '2' }, 2)).toBe(false);
-    expect(provesAttempt({ submission: 1 }, 1, 1)).toBe(true);
-    // Unnumbered: the first attempt, or the item's only submit row.
+    expect(provesAttempt({ submission: 1 }, 1)).toBe(true);
+    // Unnumbered: the first attempt only.
     expect(provesAttempt({ transition: {} }, 1)).toBe(true);
     expect(provesAttempt(null, 1)).toBe(true);
-    expect(provesAttempt({ transition: {} }, 2, 1)).toBe(true);
-    // Unnumbered, with another attempt to confuse it with: never by time alone.
+    // Unnumbered, for any later attempt: never.
     expect(provesAttempt({ transition: {} }, 2)).toBe(false);
-    expect(provesAttempt({ transition: {} }, 2, 2)).toBe(false);
-    expect(provesAttempt(null, 3, 3)).toBe(false);
+    expect(provesAttempt(null, 3)).toBe(false);
   });
 
   it('an unnumbered (pre-WP5) submit row resolves a first submission', async () => {
@@ -317,8 +315,10 @@ describe('OnboardingOperator.routing — the submit row proves the CURRENT attem
     expect(report.items).toEqual([expect.objectContaining({ id: ITEM, queue: null, unresolved: 'no_submission_record' })]);
   });
 
-  it('an unnumbered submit row that is the item\'s only one proves it, whatever its count says', async () => {
+  it('an unnumbered submit row of a later attempt proves no one even when it is the item\'s only submit row: unresolved', async () => {
     const { db } = routingDb({ userId: SUBMITTER, diff: null }, 2, 1);
-    expect((await operator(db).routing(ORG, false)).items).toEqual([expect.objectContaining({ id: ITEM, unresolved: null })]);
+    const report = await operator(db).routing(ORG, false);
+    expect(report).toMatchObject({ legacy: 1, resolved: 0, unresolved: 1 });
+    expect(report.items).toEqual([expect.objectContaining({ id: ITEM, queue: null, unresolved: 'no_submission_record' })]);
   });
 });

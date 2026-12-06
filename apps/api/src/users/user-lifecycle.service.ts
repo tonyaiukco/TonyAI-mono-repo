@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type {
   CentralReporterGrantInput,
+  ExpectedUserAccessRow,
   MembershipRowDTO,
   RestoreAccessRequest,
   UserRole,
@@ -69,8 +70,13 @@ export class UserLifecycleService {
     return this.query.summary(actor, profileId);
   }
 
-  async replaceAccess(actor: RequestUser, profileId: string, access: UserAccessGrantDTO[]): Promise<UserSummaryDTO> {
-    await this.access.replaceSubsidiaryAccess(actor, profileId, access);
+  async replaceAccess(
+    actor: RequestUser,
+    profileId: string,
+    access: UserAccessGrantDTO[],
+    expectedAccess?: ExpectedUserAccessRow[],
+  ): Promise<UserSummaryDTO> {
+    await this.access.replaceSubsidiaryAccess(actor, profileId, access, expectedAccess);
     return this.query.summary(actor, profileId);
   }
 

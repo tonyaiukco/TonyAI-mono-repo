@@ -92,14 +92,18 @@ export class UsersController {
     return this.lifecycle.setRole(user, id, dto.role);
   }
 
-  /** The complete access of a super_admin or standard_user, within the actor's scope. */
+  /**
+   * The complete access of a super_admin or standard_user, within the actor's
+   * scope. With `expectedAccess`, 409 `access_changed` when the person's rows
+   * changed since the editor read them (nothing written).
+   */
   @Put(':id/access')
   replaceAccess(
     @CurrentUser() user: RequestUser,
     @Param('id', CanonicalIdPipe) id: string,
     @Body() dto: ReplaceUserAccessDto,
   ): Promise<UserSummaryDTO> {
-    return this.lifecycle.replaceAccess(user, id, dto.access);
+    return this.lifecycle.replaceAccess(user, id, dto.access, dto.expectedAccess);
   }
 
   /**

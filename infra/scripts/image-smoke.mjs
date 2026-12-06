@@ -44,9 +44,12 @@ async function probe(target, tenant, other, token, publicKey) {
 
 /**
  * A person with several memberships is sent to the company picker after
- * sign-in (phase3 design D4). The smoke works as the organisation: the root's
- * tile ("Whole organisation"), else the first one. A person with one
- * membership goes straight to the dashboard and picks nothing.
+ * sign-in (phase3 design D4), and since PR2 of phase3-round2 so is a masterkey
+ * with one (its tile and "Add company"). The smoke works as the organisation:
+ * the root's tile ("Whole organisation"), else the first one. A tile opens its
+ * own destination (Companies for an administrative tile, the dashboard for a
+ * standard user's, data entry for the central reporter's), so the smoke waits
+ * only for the picker to be left. Anyone else goes straight to the dashboard.
  */
 async function chooseMembership(page) {
   const dashboard = page.getByTestId('dashboard-title');
@@ -58,7 +61,8 @@ async function chooseMembership(page) {
   const tiles = page.locator('[data-testid^="membership-tile-"]').filter({ has: page.getByTestId('membership-tile-name') });
   const root = tiles.filter({ hasText: 'Whole organisation' });
   await ((await root.count()) > 0 ? root.first() : tiles.first()).click();
-  await dashboard.waitFor({ timeout: 30_000 });
+  await page.waitForURL((url) => url.pathname !== '/select-company', { timeout: 30_000 });
+  await page.waitForLoadState('networkidle');
 }
 
 async function main() {

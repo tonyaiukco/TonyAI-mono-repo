@@ -13,14 +13,17 @@
  *     creation;
  *  4. (re-review N2, N3, N6) only the latest withdrawal of a company and kind
  *     is restored; a super_admin restores only what the stored row lets it;
- *     the tree's people carry the kind of what they hold.
+ *     the tree's people carry the kind of what they hold;
+ *  5. (PR2 review, P1) a save based on a stale read of the access is refused
+ *     `access_changed`, nothing written; a masterkey with a company selected
+ *     restores that company's withdrawals alone.
  * Synthetic tenants only, removed after each test. No Supabase Auth: the
  * handoff is a stub (the real token's minting is proven in
  * round2-identity.int.spec.ts).
  */
 import { randomUUID } from 'node:crypto';
 import { UserRole } from '@tonyai/db';
-import type { UserAccessGrantDTO } from '@tonyai/shared-types';
+import type { ExpectedUserAccessRow, UserAccessGrantDTO } from '@tonyai/shared-types';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuditService } from '../../src/audit/audit.service';
 import { AccessAdminService } from '../../src/auth/access-admin.service';
@@ -415,5 +418,59 @@ describe('4. restore follows the stored withdrawal; the tree names the kind (re-
       .toEqual([[A.subsidiaryId, 'assigned'], [A.otherSubsidiaryId, 'central_reporter']].sort());
     expect(people.find((p) => p.profileId === A.users.masterkey.id)).toMatchObject({ subsidiaryId: null, role: 'masterkey', kind: 'assigned' });
     expect(people.every((p) => p.kind === 'assigned' || p.kind === 'central_reporter')).toBe(true);
+  });
+});
+
+// ── 5 ────────────────────────────────────────────────────────────────────────
+
+describe('5. a stale access save, and a restore outside the selected company (PR2 review)', () => {
+  const codeOf = async (p: Promise<unknown>) => errorCodeOf(await p.then(() => null, (e: unknown) => e));
+  const grant = (subsidiaryId: string, categories: string[]): UserAccessGrantDTO => ({ subsidiaryId, categories: categories as never });
+  /** The person's assigned company rows as an access editor reads them. */
+  const readAccess = async (profileId: string): Promise<ExpectedUserAccessRow[]> =>
+    (await owner.userSubsidiaryAccess.findMany({ where: { userId: profileId, organisationId: A.organisationId, kind: 'assigned' }, select: { subsidiaryId: true, role: true, categories: true } }))
+      .map((r) => ({ subsidiaryId: r.subsidiaryId, role: r.role as ExpectedUserAccessRow['role'], categories: r.categories as never }));
+  const auditsBy = (actorId: string, profileId: string) => owner.auditLog.count({ where: { userId: actorId, entityId: profileId } });
+
+  it('P1: two administrators read the same access; the first withdraws the second company; the second, saving the first company on its stale read, is refused 409 access_changed and the withdrawal stands', async () => {
+    const person = await addMember(owner, A, UserRole.standard_user, { grants: [A.subsidiaryId, A.otherSubsidiaryId], categories: ['Electricity'] });
+    const second = await addMember(owner, A, UserRole.masterkey);
+    const firstRead = await readAccess(person.id);
+    const secondRead = await readAccess(person.id);
+    expect(secondRead).toHaveLength(2);
+
+    // Administrator 1 withdraws the second company, its read still current.
+    await access().replaceSubsidiaryAccess(A.users.masterkey, person.id, [grant(A.subsidiaryId, ['Electricity'])], firstRead);
+    expect(await owner.membershipAccessRemoval.count({ where: { profileId: person.id, subsidiaryId: A.otherSubsidiaryId } })).toBe(1);
+
+    // Administrator 2 changes the first company's categories on its read, which still holds the second company.
+    const body = { access: [grant(A.subsidiaryId, ['Electricity', 'Fuel']), grant(A.otherSubsidiaryId, ['Electricity'])], expectedAccess: secondRead };
+    const stale = await http.call(second.id, 'PUT', `/users/${person.id}/access`, body);
+    expect([stale.status, stale.json?.code], stale.text).toEqual([409, 'access_changed']);
+    expect(await codeOf(access().replaceSubsidiaryAccess(second, person.id, body.access, body.expectedAccess))).toBe('access_changed');
+    expect(await owner.userSubsidiaryAccess.findMany({ where: { userId: person.id, organisationId: A.organisationId }, select: { subsidiaryId: true, categories: true } }))
+      .toEqual([{ subsidiaryId: A.subsidiaryId, categories: ['Electricity'] }]);
+    expect(await owner.membershipAccessRemoval.count({ where: { profileId: person.id } })).toBe(1);
+    expect(await auditsBy(second.id, person.id)).toBe(0);
+
+    // Reopened: the fresh read saves.
+    const fresh = await http.call(second.id, 'PUT', `/users/${person.id}/access`, { access: [grant(A.subsidiaryId, ['Electricity', 'Fuel'])], expectedAccess: await readAccess(person.id) });
+    expect(fresh.status, fresh.text).toBe(200);
+    expect(await owner.userSubsidiaryAccess.findMany({ where: { userId: person.id, organisationId: A.organisationId }, select: { subsidiaryId: true, categories: true } }))
+      .toEqual([{ subsidiaryId: A.subsidiaryId, categories: ['Electricity', 'Fuel'] }]);
+  });
+
+  it("a masterkey with the second company selected may not restore the first company's withdrawal (404 user_not_found, nothing written); the whole-organisation view restores it", async () => {
+    const person = await addMember(owner, A, UserRole.standard_user, { grants: [A.subsidiaryId, A.otherSubsidiaryId], categories: ['Electricity'] });
+    await access().replaceSubsidiaryAccess(A.users.masterkey, person.id, [grant(A.otherSubsidiaryId, ['Electricity'])]);
+    const [removal] = await owner.membershipAccessRemoval.findMany({ where: { profileId: person.id, organisationId: A.organisationId, subsidiaryId: A.subsidiaryId } });
+    const viewingOther: RequestUser = { ...A.users.masterkey, viewSubsidiaryId: A.otherSubsidiaryId };
+    expect(await codeOf(access().restoreAccess(viewingOther, person.id, { removalId: removal!.id }))).toBe('user_not_found');
+    expect(await owner.userSubsidiaryAccess.count({ where: { userId: person.id, subsidiaryId: A.subsidiaryId } })).toBe(0);
+    expect(await owner.membershipAccessRemoval.findUniqueOrThrow({ where: { id: removal!.id } })).toMatchObject({ restoredAt: null, restoredBy: null });
+    expect(await owner.auditLog.count({ where: { entityId: person.id, action: 'restore' } })).toBe(0);
+
+    await access().restoreAccess({ ...A.users.masterkey, viewSubsidiaryId: null }, person.id, { removalId: removal!.id });
+    expect(await owner.userSubsidiaryAccess.count({ where: { userId: person.id, subsidiaryId: A.subsidiaryId, kind: 'assigned' } })).toBe(1);
   });
 });

@@ -190,3 +190,12 @@ export class AccessRestoreSupersededError extends ConflictException {
     super(errorBody('access_restore_superseded', 'A later removal of this access replaced this one. Reload the page and restore the latest removal instead.'));
   }
 }
+
+/** 409 `access_changed` (PR2 review, P1): the access a save was based on
+ *  (`expectedAccess`) is no longer what the person holds within the caller's
+ *  view. Nothing changed. No params. */
+export class AccessChangedError extends ConflictException {
+  constructor() {
+    super(errorBody('access_changed', "This person's access changed meanwhile. Reopen and try again."));
+  }
+}

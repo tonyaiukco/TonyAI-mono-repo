@@ -68,7 +68,9 @@ import {
   companyRoleLines,
   companyRolesPayload,
   editableRoles,
+  expectedAccessOf,
   focusedAccessPayload,
+  isAccessChanged,
   initialCompanyRoles,
   invitableRoles,
   invitationNote,
@@ -300,17 +302,54 @@ export default function UsersPage() {
         toast.error(t("panelPersonMissing", { name }));
         return;
       }
-      const access = focusedAccessPayload({ opened, fresh, focusId, edit, viewedId: readerViewedCompanyId(user) });
-      if (!access) {
+      const body = focusedAccessPayload({ opened, fresh, focusId, edit, viewedId: readerViewedCompanyId(user) });
+      if (!body) {
         close();
         setTreeRefresh((n) => n + 1);
         toast.error(t("panelChangedMeanwhile", { name }));
         return;
       }
-      const updated = await api.replaceUserAccess(opened.id, { access });
+      // `expectedAccess`: the rows just read; changed again before the write, nothing is written (409 access_changed).
+      const updated = await api.replaceUserAccess(opened.id, body);
       setUsers((list) => replaceUser(list, updated));
       done(updated);
     } catch (e) {
+      if (isAccessChanged(e)) {
+        close();
+        setTreeRefresh((n) => n + 1);
+      }
+      usersErrorToast(e);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  /**
+   * Saves the People view's access editor: every row as the dialog left it,
+   * with the rows it opened with as `expectedAccess` (review P1). When another
+   * administrator changed them meanwhile the API writes nothing (409
+   * `access_changed`): the dialog closes, the list and the tree are read
+   * again, and the refusal is worded by the catalogue.
+   */
+  async function saveAccess(
+    opened: UserSummaryDTO,
+    draft: CompanyRolesDraft,
+    close: () => void,
+    done: (updated: UserSummaryDTO) => void,
+  ) {
+    const viewedId = readerViewedCompanyId(user);
+    const expectedAccess = expectedAccessOf(opened, viewedId) ?? undefined;
+    setBusyId(opened.id);
+    try {
+      const updated = await api.replaceUserAccess(opened.id, { access: companyRolesPayload(draft, viewedId), expectedAccess });
+      setUsers((list) => replaceUser(list, updated));
+      done(updated);
+    } catch (e) {
+      if (isAccessChanged(e)) {
+        close();
+        setTreeRefresh((n) => n + 1);
+        void load();
+      }
       usersErrorToast(e);
     } finally {
       setBusyId(null);
@@ -754,7 +793,7 @@ export default function UsersPage() {
             const row = draft.find((g) => g.subsidiaryId === accessFocus) ?? null;
             return saveFocusedAccess(target, accessFocus, { kind: "row", row }, close, saved);
           }
-          return act(target, () => api.replaceUserAccess(target.id, { access: companyRolesPayload(draft, readerViewedCompanyId(user)) }), saved);
+          return saveAccess(target, draft, close, saved);
         }}
       />
       {mayAssignReporter && (

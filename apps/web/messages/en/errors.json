@@ -189,6 +189,7 @@
     "bulk_mapping_target_invalid": "This saved choice cannot take that answer.",
     "access_restore_incomplete": "This removal does not record everything a restore needs. Choose the missing role, kind or categories, then restore.",
     "access_restore_superseded": "A later removal of this access replaced this one. Reload the page and restore the latest removal instead.",
+    "access_changed": "This person's access changed meanwhile. Reopen and try again.",
     "bulk_upload_not_eligible": "There are no rows in this file you can enter yet. Answer the remaining values, or ask your masterkey for access."
   },
   "variants": {

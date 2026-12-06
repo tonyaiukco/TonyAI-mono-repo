@@ -1,7 +1,7 @@
 import { invalidReporterGrant, invalidReviews, reporterBoundaryRows } from '../../test/fixtures/invalid-reporter-review';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Prisma, UserRole } from '@tonyai/db';
-import { INVENTORY_CATEGORIES, type CentralReporterGrantInput, type Category, type UserAccessGrantDTO } from '@tonyai/shared-types';
+import { INVENTORY_CATEGORIES, type CentralReporterGrantInput, type Category, type ExpectedUserAccessRow, type UserAccessGrantDTO } from '@tonyai/shared-types';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuditService } from '../audit/audit.service';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -1835,6 +1835,115 @@ describe("a masterkey's company view bounds what its access save withdraws (owne
     const w = world(people());
     await w.service.replaceSubsidiaryAccess(w.as(MK, { viewSubsidiaryId: null }), T, [row(B, ['Water'])]);
     expect(w.rowsOf(T)).toEqual({ [`${B}/assigned`]: 'standard_user:Water' });
+  });
+});
+
+describe('PR2 review (P1) — a save based on a stale read of the access is refused access_changed', () => {
+  const people = (): Seed[] => [
+    { id: MK, role: 'masterkey' },
+    { id: T, role: 'standard_user', grants: { [A]: ['Electricity', 'Fuel'], [B]: ['Water'] }, reports: { [C]: ['Mobile Combustion'] } },
+  ];
+  const row = (subsidiaryId: string, categories: string[]): UserAccessGrantDTO => ({ subsidiaryId, categories: categories as Category[] });
+  const seen = (subsidiaryId: string, role: 'super_admin' | 'standard_user', categories: string[]): ExpectedUserAccessRow =>
+    ({ subsidiaryId, role, categories: categories as Category[] });
+  /** What the editor read: both assigned rows (the reporter grant row of C is not part of it). */
+  const read = () => [seen(B, 'standard_user', ['Water']), seen(A, 'standard_user', ['Fuel', 'Electricity', 'Fuel'])];
+
+  it('a matching read (any order, categories as a set, the reporter grant row left out) writes as before', async () => {
+    const w = world(people());
+    await w.service.replaceSubsidiaryAccess(w.as(MK), T, [row(A, ['Electricity'])], read());
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Electricity', [`${C}/central_reporter`]: 'standard_user:Mobile Combustion' });
+    expect(w.audits().map((r) => r.action)).toEqual(expect.arrayContaining(['delete', 'update']));
+  });
+
+  it.each([
+    ['a row withdrawn meanwhile', (s: State) => { s.grants = s.grants.filter((g) => !(g.userId === T && g.subsidiaryId === B)); }],
+    ['a row added meanwhile', (s: State) => { s.grants.push({ userId: T, subsidiaryId: C, organisationId: ORG, categories: ['Fuel'], kind: 'assigned', role: 'standard_user' }); }],
+    ['a row\'s categories changed meanwhile', (s: State) => { s.grants.find((g) => g.userId === T && g.subsidiaryId === B)!.categories = ['Fuel', 'Water']; }],
+    ['a row\'s role changed meanwhile', (s: State) => { Object.assign(s.grants.find((g) => g.userId === T && g.subsidiaryId === A)!, { role: 'super_admin', categories: [] }); }],
+  ])('%s: 409 access_changed, nothing written, no audit row', async (_label, change) => {
+    const w = world(people());
+    w.meanwhile(change);
+    const before = snapshot(w);
+    await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [row(A, ['Electricity', 'Fuel'])], read()))
+      .rejects.toMatchObject({ status: 409, response: { code: 'access_changed' } });
+    expect(w.state()).toEqual(before);
+    expect(w.audits()).toEqual([]);
+  });
+
+  it('an expected list naming one company twice matches nothing: 409', async () => {
+    const w = world(people());
+    const before = snapshot(w);
+    await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [], [...read(), seen(B, 'standard_user', ['Water'])]))
+      .rejects.toMatchObject({ status: 409, response: { code: 'access_changed' } });
+    expect(w.state()).toEqual(before);
+  });
+
+  it('a super_admin row matches with no categories, whatever the expected list names for it', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'super_admin', grants: { [A]: [] } }]);
+    await w.service.replaceSubsidiaryAccess(w.as(MK), T, [{ subsidiaryId: A, role: 'super_admin', categories: [] }, { subsidiaryId: B, role: 'super_admin', categories: [] }], [seen(A, 'super_admin', ['Fuel'])]);
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'super_admin:', [`${B}/assigned`]: 'super_admin:' });
+  });
+
+  it("a masterkey with B selected compares B's row alone: a change in A it was not shown does not refuse; a change in B does", async () => {
+    const w = world(people());
+    w.meanwhile((s) => { s.grants.find((g) => g.userId === T && g.subsidiaryId === A)!.categories = ['Water']; });
+    await w.service.replaceSubsidiaryAccess(w.as(MK, { viewSubsidiaryId: B }), T, [row(B, ['Water', 'Fuel'])], [seen(B, 'standard_user', ['Water'])]);
+    expect(w.rowsOf(T)[`${B}/assigned`]).toBe('standard_user:Fuel,Water');
+    const before = snapshot(w);
+    await expect(w.service.replaceSubsidiaryAccess(w.as(MK, { viewSubsidiaryId: B }), T, [row(B, ['Water'])], [seen(B, 'standard_user', ['Water'])]))
+      .rejects.toMatchObject({ status: 409, response: { code: 'access_changed' } });
+    expect(w.state()).toEqual(before);
+  });
+
+  it('a super_admin whose stale read names a person with no row in its companies learns nothing: user_not_found, not access_changed', async () => {
+    const w = world([{ id: SA, role: 'super_admin', grants: { [A]: [] } }, { id: T, role: 'standard_user', grants: { [B]: ['Water'] } }]);
+    const before = snapshot(w);
+    await expect(w.service.replaceSubsidiaryAccess(w.as(SA), T, [row(A, ['Fuel'])], [seen(A, 'standard_user', ['Fuel'])]))
+      .rejects.toMatchObject({ status: 404, response: { code: 'user_not_found' } });
+    expect(w.state()).toEqual(before);
+  });
+
+  it("a super_admin compares the rows of its own companies alone", async () => {
+    const w = world([{ id: SA, role: 'super_admin', grants: { [A]: [] } }, { id: T, role: 'standard_user', grants: { [A]: ['Fuel'], [B]: ['Water'] } }]);
+    await w.service.replaceSubsidiaryAccess(w.as(SA), T, [row(A, ['Electricity'])], [seen(A, 'standard_user', ['Fuel'])]);
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Electricity', [`${B}/assigned`]: 'standard_user:Water' });
+  });
+
+  it('without expectedAccess the save is unchanged: last writer wins, as before', async () => {
+    const w = world(people());
+    w.meanwhile((s) => { s.grants = s.grants.filter((g) => !(g.userId === T && g.subsidiaryId === B)); });
+    await w.service.replaceSubsidiaryAccess(w.as(MK), T, [row(A, ['Electricity']), row(B, ['Water'])]);
+    expect(w.rowsOf(T)[`${B}/assigned`]).toBe('standard_user:Water');
+  });
+});
+
+describe('PR2 review — a masterkey with a company selected restores that company\'s withdrawals alone', () => {
+  const removal = (over: Partial<NonNullable<State['removals']>[number]> = {}) => ({
+    id: 'rm-1', profileId: T, organisationId: ORG, subsidiaryId: A, kind: 'assigned', role: 'standard_user',
+    categories: ['Fuel'] as string[], categoriesKnown: true, restoredAt: null, ...over,
+  });
+
+  it('with B selected, a withdrawal in A answers user_not_found, nothing written; B restores; organisation-wide restores A', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    w.meanwhile((s) => { s.removals = [removal({ id: 'rm-a' }), removal({ id: 'rm-b', subsidiaryId: B })]; });
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(MK, { viewSubsidiaryId: B }), T, { removalId: 'rm-a' }))
+      .rejects.toMatchObject({ status: 404, response: { code: 'user_not_found' } });
+    expect(w.state()).toEqual(before);
+    await w.service.restoreAccess(w.as(MK, { viewSubsidiaryId: B }), T, { removalId: 'rm-b' });
+    expect(w.rowsOf(T)).toEqual({ [`${B}/assigned`]: 'standard_user:Fuel' });
+    await w.service.restoreAccess(w.as(MK, { viewSubsidiaryId: null }), T, { removalId: 'rm-a' });
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Fuel', [`${B}/assigned`]: 'standard_user:Fuel' });
+  });
+
+  it('with B selected, a reporter grant withdrawal in A is refused the same way', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    w.meanwhile((s) => { s.removals = [removal({ kind: 'central_reporter', categories: ['Mobile Combustion'] })]; });
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(MK, { viewSubsidiaryId: B }), T, { removalId: 'rm-1' }))
+      .rejects.toMatchObject({ status: 404, response: { code: 'user_not_found' } });
+    expect(w.state()).toEqual(before);
   });
 });
 

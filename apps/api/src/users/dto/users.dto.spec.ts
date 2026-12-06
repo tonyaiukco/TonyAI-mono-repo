@@ -98,6 +98,31 @@ const REGISTRATION = {
   language: 'tr',
 };
 
+describe('PUT /users/:id/access — expectedAccess (PR2 review, P1)', () => {
+  const access = [{ subsidiaryId: SEED_SUB, categories: ['Electricity'] }];
+  const seen = { subsidiaryId: SEED_SUB, role: 'standard_user', categories: ['Fuel', 'Electricity'] };
+
+  it('is optional, and accepts the rows read: a seed id, either role, a super_admin row with no category', async () => {
+    expect(await errorsOf(ReplaceUserAccessDto, { access })).toEqual([]);
+    expect(await errorsOf(ReplaceUserAccessDto, { access, expectedAccess: [] })).toEqual([]);
+    expect(await errorsOf(ReplaceUserAccessDto, { access, expectedAccess: [seen, { subsidiaryId: SEED_SUB.toUpperCase(), role: 'super_admin', categories: [] }] })).toEqual([]);
+  });
+
+  it.each([
+    ['not an array', { expectedAccess: seen }],
+    ['an id of the wrong shape', { expectedAccess: [{ ...seen, subsidiaryId: 'sub-1' }] }],
+    ['an organisation-wide role', { expectedAccess: [{ ...seen, role: 'masterkey' }] }],
+    ['no role', { expectedAccess: [{ subsidiaryId: SEED_SUB, categories: [] }] }],
+    ['an unknown category', { expectedAccess: [{ ...seen, categories: ['bogus'] }] }],
+    ['categories that are not a list', { expectedAccess: [{ ...seen, categories: 'Fuel' }] }],
+    ['no categories', { expectedAccess: [{ subsidiaryId: SEED_SUB, role: 'standard_user' }] }],
+    ['an extra property', { expectedAccess: [{ ...seen, kind: 'assigned' }] }],
+    ['a row that is not an object', { expectedAccess: ['x'] }],
+  ])('refuses %s', async (_label, body) => {
+    expect(await errorsOf(ReplaceUserAccessDto, { access, ...body })).toEqual(['expectedAccess']);
+  });
+});
+
 describe('the registration DTO (self-service registration)', () => {
   it('accepts a complete registration — an address at a free provider like any other', async () => {
     expect(await errorsOf(RegistrationDto, REGISTRATION)).toEqual([]);

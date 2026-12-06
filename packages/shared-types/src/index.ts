@@ -1912,6 +1912,20 @@ export interface UpdateUserRoleRequest {
  *  actor's scope are neither returned nor touched. */
 export interface ReplaceUserAccessRequest {
   access: UserAccessGrantDTO[];
+  /** PR2 review (P1): the person's ASSIGNED company rows (central reporter
+   *  grant rows excluded) as the caller read them when the edit began. When
+   *  present, a save whose rows within the caller's view differ from these
+   *  now (categories compared as sets) is refused 409 `access_changed`,
+   *  nothing written. Absent: no such check. */
+  expectedAccess?: ExpectedUserAccessRow[];
+}
+
+/** One assigned company row a `ReplaceUserAccessRequest` was based on. A
+ *  super_admin's row carries no categories. */
+export interface ExpectedUserAccessRow {
+  subsidiaryId: string;
+  role: CompanyRole;
+  categories: Category[];
 }
 
 /** POST /api/v1/auth/password-reset — public; always 202, whatever the
@@ -3477,6 +3491,11 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
    *  kind — a later one replaced it (restored since or not); restore what the
    *  list shows now. Nothing changed. No params. */
   access_restore_superseded: 409,
+  /** PR2 review (P1): an access save whose `expectedAccess` no longer matches
+   *  the person's company rows within the caller's view — another
+   *  administrator changed them since the editor was opened. Nothing changed.
+   *  No params. */
+  access_changed: 409,
   /** PR2 (item 29): a preview or send of an upload whose values step has no
    *  final, positive count of rows the uploader may enter (a value still to be
    *  answered, or a final zero). Nothing stored. No params. */

@@ -174,7 +174,27 @@ describe('the recent uploads after a verdict', () => {
   it('a later verdict of the same upload follows what the last one left', () => {
     expect(afterVerdict({ uploadId: 'u1', draft: false }, 'u1', zero)).toEqual({ last: { uploadId: 'u1', draft: false }, refreshRecent: false });
     expect(afterVerdict({ uploadId: 'u1', draft: false }, 'u1', positive)).toEqual({ last: { uploadId: 'u1', draft: true }, refreshRecent: true });
-    expect(afterVerdict({ uploadId: 'u1', draft: true }, 'u1', unresolved)).toEqual({ last: { uploadId: 'u1', draft: false }, refreshRecent: true });
+    expect(afterVerdict({ uploadId: 'u1', draft: true }, 'u1', unresolved)).toEqual({ last: { uploadId: 'u1', draft: true }, refreshRecent: true });
+  });
+
+  it('an unresolved verdict keeps what may be a draft, so a later zero still reads them again (review fix 4)', () => {
+    let last = afterVerdict(null, 'u1', positive).last;
+    const pending = afterVerdict(last, 'u1', unresolved);
+    expect(pending.refreshRecent).toBe(true);
+    expect(pending.last).toEqual({ uploadId: 'u1', draft: true });
+    last = afterVerdict(pending.last, 'u1', unresolved).last;
+    expect(last).toEqual({ uploadId: 'u1', draft: true });
+    const retired = afterVerdict(last, 'u1', zero);
+    expect(retired).toEqual({ last: { uploadId: 'u1', draft: false }, refreshRecent: true });
+    // Once retired, a further zero or unresolved verdict changes nothing there.
+    expect(afterVerdict(retired.last, 'u1', zero).refreshRecent).toBe(false);
+    expect(afterVerdict(retired.last, 'u1', unresolved)).toEqual({ last: { uploadId: 'u1', draft: false }, refreshRecent: false });
+  });
+
+  it('a resumed upload first read as unresolved may still be a draft', () => {
+    const first = afterVerdict(null, 'u1', unresolved);
+    expect(first).toEqual({ last: { uploadId: 'u1', draft: true }, refreshRecent: true });
+    expect(afterVerdict(first.last, 'u1', zero).refreshRecent).toBe(true);
   });
 });
 

@@ -22,6 +22,7 @@ import {
   type CentralReporterGrantInput,
   type CompanyRole,
   type ConsentKind,
+  type ExpectedUserAccessRow,
   type RestoreAccessRequest,
   type Locale,
   type UserAccessGrantDTO,
@@ -53,6 +54,7 @@ import {
   UserDisabledError,
   AccessRestoreIncompleteError,
   AccessRestoreSupersededError,
+  AccessChangedError,
 } from './access-errors';
 import type { RequestUser } from './auth.types';
 import {
@@ -250,8 +252,17 @@ export class AccessAdminService {
    * refused 404 `subsidiary_not_found`, nothing written.
    * Each row added, withdrawn or changed is audited on its own with the role
    * (and categories) before and after; nothing changed writes nothing.
+   * With `expectedAccess` (PR2 review, P1) — the assigned rows the editor was
+   * opened on — the rows within the caller's view are compared with it after
+   * the administration lock; any difference (a row withdrawn, added or changed
+   * meanwhile) is refused 409 `access_changed`, nothing written.
    */
-  async replaceSubsidiaryAccess(actor: RequestUser, rawProfileId: string, access: UserAccessGrantDTO[]): Promise<void> {
+  async replaceSubsidiaryAccess(
+    actor: RequestUser,
+    rawProfileId: string,
+    access: UserAccessGrantDTO[],
+    expectedAccess?: ExpectedUserAccessRow[],
+  ): Promise<void> {
     const organisationId = assertActorMay(actor, 'users.set_access');
     const profileId = canonicalId(rawProfileId);
     await mapAccessRefusals(this.prisma.$transaction(async (tx) => {
@@ -270,6 +281,27 @@ export class AccessAdminService {
       const inScope = (id: string) => admin.scope === null || admin.scope.has(id);
       const inScopeRows = heldAll.filter((g) => inScope(g.subsidiaryId));
       const heldRoleOf = new Map(inScopeRows.map((g) => [g.subsidiaryId, g.role as CompanyRole]));
+      const view = admin.scope === null ? (actor.viewSubsidiaryId ?? null) : null;
+      const held = view === null ? inScopeRows : inScopeRows.filter((g) => g.subsidiaryId === view);
+      // The caller's last read, against the rows as they stand under the lock
+      // (PR2 review, P1): another administrator's save between the two is
+      // never overwritten unseen. Only the rows the caller can see (this
+      // save's own set) are compared, and before the body is judged against
+      // them — a body built on a stale read is refused as one. A scoped actor
+      // with no row of the person inside its companies learns no more than
+      // its users list tells it: an account it does not administer is unknown.
+      if (expectedAccess !== undefined) {
+        const visible = (id: string) => inScope(id) && (view === null || id === view);
+        if (!sameAccessRows(held, expectedAccess.filter((g) => visible(canonicalId(g.subsidiaryId))))) {
+          if (admin.scope !== null && held.length === 0) {
+            const seen = await tx.userSubsidiaryAccess.count({
+              where: { userId: profileId, organisationId, subsidiaryId: { in: [...admin.scope] } },
+            });
+            if (seen === 0) throw new ResourceNotFoundError('user_not_found');
+          }
+          throw new AccessChangedError();
+        }
+      }
       // A row naming no role keeps the role held there; a new company takes,
       // from a masterkey, the account's company role (an earlier client's
       // body names none, and a super_admin moved to a new company stays one),
@@ -283,9 +315,7 @@ export class AccessAdminService {
       // outside the view before anything is read back or written (second
       // owner review of phase3, P2: an editor opened in B could otherwise
       // overwrite the role held in A it never showed).
-      const view = admin.scope === null ? (actor.viewSubsidiaryId ?? null) : null;
       if (view !== null && wanted.some((g) => g.subsidiaryId !== view)) throw new ResourceNotFoundError('subsidiary_not_found');
-      const held = view === null ? inScopeRows : inScopeRows.filter((g) => g.subsidiaryId === view);
       const heldById = new Map(held.map((g) => [g.subsidiaryId, { role: g.role as CompanyRole, categories: sortedCategories(g.categories) }]));
       // A scoped actor asking nothing of an account it does not administer
       // (no row inside its companies) learns nothing about it either: answered
@@ -499,6 +529,12 @@ export class AccessAdminService {
          WHERE id = ${removalId}::uuid AND profile_id = ${profileId}::uuid AND organisation_id = ${organisationId}::uuid
            FOR UPDATE`;
       if (!removal) throw new ResourceNotFoundError('user_not_found');
+      // A masterkey with a company selected restores that company's rows
+      // alone (PR2 review): a withdrawal elsewhere is one its view does not
+      // show — answered as unknown, nothing written. A super_admin's scope is
+      // already its selected company; organisation-wide view unchanged.
+      const view = admin.scope === null ? (actor.viewSubsidiaryId ?? null) : null;
+      if (view !== null && canonicalId(removal.subsidiaryId) !== canonicalId(view)) throw new ResourceNotFoundError('user_not_found');
       const kind = removal.kind ?? input.kind;
       const role = input.role ?? removal.role ?? undefined;
       // A super_admin's company row covers every category: none needed.
@@ -1326,6 +1362,26 @@ interface AccessGrant {
 
 function sortedCategories(categories: readonly string[]): Category[] {
   return [...new Set(categories.filter(isCategory))].sort();
+}
+
+/**
+ * Whether the assigned rows held match the rows a caller expected (PR2
+ * review, P1): the same companies, each with the same role and the same
+ * category set (order and repeats aside; a super_admin's row has none). An
+ * expected list naming one company twice matches nothing.
+ */
+function sameAccessRows(
+  held: readonly { subsidiaryId: string; role: string; categories: readonly string[] }[],
+  expected: readonly ExpectedUserAccessRow[],
+): boolean {
+  const categoriesOf = (role: string, categories: readonly string[]) =>
+    (role === 'super_admin' ? [] : [...new Set(categories)].sort());
+  const want = new Map(expected.map((g) => [canonicalId(g.subsidiaryId), { role: g.role as string, categories: categoriesOf(g.role, g.categories) }]));
+  if (want.size !== expected.length || want.size !== held.length) return false;
+  return held.every((h) => {
+    const w = want.get(canonicalId(h.subsidiaryId));
+    return w !== undefined && w.role === h.role && sameList(w.categories, categoriesOf(h.role, h.categories));
+  });
 }
 
 function sameList(a: readonly string[], b: readonly string[]): boolean {

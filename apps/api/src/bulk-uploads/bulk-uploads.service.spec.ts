@@ -206,7 +206,7 @@ function fakePrisma(db: Db) {
       const sql = sqlOf(strings);
       if (sql.includes('FROM import_batches') && sql.includes('FOR UPDATE')) {
         const r = db.importBatches.find((x) => x.id === values[0] && x.organisationId === values[1]);
-        return r ? [{ state: r.state, sheetName: r.sheetName, headerRow: r.headerRow }] : [];
+        return r ? [{ state: r.state, sheetName: r.sheetName, headerRow: r.headerRow, storagePath: r.storagePath }] : [];
       }
       if (sql.includes('FROM profiles') && sql.includes('FOR SHARE')) return [];
       if (sql.includes('FROM organisation_memberships') && sql.includes('FOR SHARE')) return [];
@@ -1322,6 +1322,49 @@ describe('the intake lifecycle in full (PR2, item 29; qa-auditor review)', () =>
     expect(db.importBatches[0]!.state).toBe('intake');
     expect(audit.record.mock.calls.filter((c) => JSON.stringify(c[1]).includes('"after":"intake"'))).toHaveLength(2);
     expect(objects.has(path)).toBe(true);
+  });
+
+  /** Runs `meanwhile` once, as the first upload lock is taken: another values step that committed between this request's first read and its lock. */
+  function atLock(meanwhile: () => void) {
+    const real = prisma.$queryRaw.getMockImplementation()!;
+    let done = false;
+    prisma.$queryRaw.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      if (!done && sqlOf(strings).includes('FROM import_batches') && sqlOf(strings).includes('FOR UPDATE')) {
+        done = true;
+        meanwhile();
+      }
+      return real(strings, ...values);
+    });
+  }
+
+  it('a final zero read as an intake but promoted by another request before the lock is demoted on the locked state (PR2 review)', async () => {
+    const out = { answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'out_of_scope' }] } } as never;
+    const draft = await service.create(masterkey, csv([unanswered]), { category: MC });
+    audit.record.mockClear();
+    atLock(() => {
+      db.importBatches[0]!.state = 'draft';
+      void audit.record(masterkey, { action: 'update', entity: 'import_batch', entityId: draft.id, diff: { bulk: { state: { before: 'intake', after: 'draft' } } } });
+    });
+    const zero = await service.values(masterkey, draft.id, choices(out));
+    expect(zero).toMatchObject({ uploadId: draft.id, eligibility: { state: 'eligible', rows: 0 } });
+    expect(db.importBatches[0]!.state).toBe('intake');
+    expect(audit.record.mock.calls.map((c) => (c[1] as Row).diff?.bulk?.state)).toEqual([
+      { before: 'intake', after: 'draft' },
+      { before: 'draft', after: 'intake' },
+    ]);
+    expect(intents.enqueueDeletes).not.toHaveBeenCalled();
+  });
+
+  it('a positive verdict read as a draft but demoted by another request before the lock is promoted on the locked state (PR2 review)', async () => {
+    const draft = await service.create(masterkey, csv([unanswered]), { category: MC });
+    await service.values(masterkey, draft.id, choices(answered));
+    expect(db.importBatches[0]!.state).toBe('draft');
+    audit.record.mockClear();
+    atLock(() => { db.importBatches[0]!.state = 'intake'; });
+    const positive = await service.values(masterkey, draft.id, choices(answered));
+    expect(positive).toMatchObject({ uploadId: draft.id, eligibility: { state: 'eligible', rows: 1 } });
+    expect(db.importBatches[0]!.state).toBe('draft');
+    expect(audit.record.mock.calls.map((c) => (c[1] as Row).diff?.bulk?.state)).toEqual([{ before: 'intake', after: 'draft' }]);
   });
 
   it('a file that is a final zero from the start never becomes a draft', async () => {
