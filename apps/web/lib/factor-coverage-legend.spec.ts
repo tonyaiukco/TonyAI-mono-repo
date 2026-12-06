@@ -46,16 +46,16 @@ describe('FactorCoverageLegend (BUG-R2-09)', () => {
   it.each([
     ['en', 'United Kingdom (UK) 2026 (placeholder — not authoritative)', 'United Kingdom (UK) in 2026 rests on placeholder factors, which are not authoritative.'],
     ['tr', 'Birleşik Krallık (UK) 2026 (yer tutucu — resmi değil)', '2026 yılında Birleşik Krallık (UK) için kullanılan faktörler yer tutucudur ve resmi değildir.'],
-  ] as const)('%s labels placeholder-only coverage and the record standing on it', (locale, range, selected) => {
+  ] as const)('%s omits placeholder-only coverage and explains the missing match', (locale, range, selected) => {
     const coverage: FactorCoverageDTO = {
       entries: [...PILOT.entries, { geographyCode: 'UK', reportingYear: 2026, statuses: ['placeholder'], categories: [] }],
     };
     const html = render(locale, { coverage, geography: 'UK', year: 2026 });
-    expect(html).toContain(range);
-    expect(html).toContain(selected);
+    expect(html).not.toContain(range);
+    expect(html).not.toContain(selected);
     expect(html).toMatch(/text-amber-700[^>]*role="status"|role="status"[^>]*text-amber-700/);
     // The authoritative TR range stays unlabelled beside it.
-    expect(html).toContain('Türkiye (TR) 2024–2026;');
+    expect(html).toContain('Türkiye (TR) 2024–2026');
   });
 
   it('prints years as written, never grouped', () => {

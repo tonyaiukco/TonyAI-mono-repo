@@ -313,6 +313,8 @@ describe('the empty state: ask an administrator', () => {
 
   it('an organisation with no company of the person\'s: empty unless they may create one', () => {
     const bare = { ...account([]), organisations: [org('A', 'Alpha', 'standard_user', true)], selectedOrganisationId: 'A', role: 'standard_user' as const };
+    expect(companySelectionRedirect(bare, '/')).toBe(SELECT_COMPANY_PATH);
+    expect(companySelectionRedirect(bare, SELECT_COMPANY_PATH)).toBeNull();
     expect(pickerIsEmpty(bare)).toBe(true);
     expect(pickerIsEmpty({ ...bare, role: 'masterkey' as const })).toBe(false);
     expect(pickerIsEmpty(two)).toBe(false);

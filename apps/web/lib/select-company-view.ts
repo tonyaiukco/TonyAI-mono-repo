@@ -82,6 +82,10 @@ function pickerOffered(user: MembershipAccount): boolean {
  */
 export function companySelectionRedirect(user: MembershipAccount | null, pathname: string, storedKey?: string | null): string | null {
   if (!user || isWizardPath(pathname)) return null;
+  // An accepted organisation membership can remain after the final company grant is withdrawn.
+  if (user.organisations !== undefined && user.memberships.length === 0) {
+    return isSelectCompanyPath(pathname) ? null : SELECT_COMPANY_PATH;
+  }
   if (isSelectCompanyPath(pathname)) return pickerOffered(user) ? null : '/';
   const organisations = user.organisations;
   if (organisations !== undefined && organisations.length === 0) return SELECT_COMPANY_PATH;

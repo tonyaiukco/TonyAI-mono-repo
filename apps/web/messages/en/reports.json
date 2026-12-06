@@ -2,13 +2,10 @@
   "title": "Reports",
   "subtitle": "Audit-ready reports generated from committed activity records",
   "subtitleUser": "Audit-ready reports generated from committed activity records · {name} ({role})",
-  "provenance": "Reports are computed from committed activity records with the emission factors of the releases loaded into the factor library, which <strong>need not all be authoritative</strong>; a warning counts any figure in the live preview that is not. With methodology notes, a report's PDF lists the factor releases and their standing. Scope 3 is not covered by this inventory.",
-  "nonAuthoritative": "In this preview, figures that rest on placeholder (demo) or other non-authoritative factors: <strong>{count} of {of}</strong>, Scope 3 included. They are not authoritative values.",
   "tabs": {
     "live": "Live preview",
     "issued": "Issued reports"
   },
-  "liveBanner": "Live preview — not an issued report. Every figure is read from the database as you look at it and can change; an issued report is retained and downloaded exactly as issued.",
   "configuration": "Report configuration",
   "template": "Template",
   "templates": {
@@ -19,7 +16,6 @@
   "evidenceSummary": "Evidence summary (file names + counts)",
   "withdrawnOne": "1 record was withdrawn from this reporting year. It counts towards no figure above, and every export lists it with the reason recorded at the time.",
   "withdrawnMany": "{count} records were withdrawn from this reporting year. They count towards no figure above, and every export lists them with the reason recorded at the time.",
-  "draftWarning": "{percent}% of this period's records are draft/returned — this report is not suitable for final reporting.",
   "templateYear": "{template} · Reporting year {year}",
   "status": {
     "approved": "All records approved",
@@ -109,7 +105,7 @@
     "notCovered": "Scope 3 is not covered by this inventory.",
     "recorded": "Committed Scope 3 records outside every figure here: {count} ({tonnes} tCO₂e calculated).",
     "uncalculated": "{count} of them carry no figure yet, so the calculated sum leaves them out.",
-    "noInventoryFigures": "Scope 3 is not covered by this inventory, so this selection has no inventory figures. Its committed records are counted above, never summed."
+    "noInventoryFigures": "No inventory figures for this selection."
   },
   "issued": {
     "heading": "Issued reports for {year}",
@@ -167,7 +163,7 @@
     "coverage_gap": "Coverage gap",
     "unapproved_record": "Records not approved",
     "unlocked_period": "Periods not locked",
-    "non_authoritative_calculation": "Figures not on an authoritative factor release",
+    "non_authoritative_calculation": "Figures requiring a reference factor",
     "gwp_set_mismatch": "More than one GWP set",
     "no_included_obligation": "No included emission source"
   }

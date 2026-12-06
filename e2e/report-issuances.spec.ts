@@ -96,13 +96,9 @@ test('the live tab is marked live and says what the boundary covers', async ({ p
   await login(page, ADMIN_EMAIL);
   await page.goto(`/reports?year=${YEAR}&subsidiaryId=all&scope=all&category=all`);
   await expect(page.getByRole('tab', { name: 'Live preview' })).toHaveAttribute('data-state', 'active');
-  await expect(page.getByTestId('live-banner')).toContainText('Live preview — not an issued report.');
-  const coverage = page.getByTestId('coverage-card');
-  await expect(coverage).toBeVisible();
-  // Every category excluded: nothing included, never "complete".
-  await expect(coverage).toHaveAttribute('data-coverage', 'nothing_included');
-  await expect(coverage).toContainText('every category is excluded with its reason');
-  await expect(page.getByTestId('scope3-disclosure')).toContainText('Scope 3 is not covered by this inventory.');
+  for (const id of ['live-banner', 'coverage-card', 'scope3-disclosure', 'non-authoritative-warning']) {
+    await expect(page.getByTestId(id)).toHaveCount(0);
+  }
   // The review badge says what it is, beside the note that it certifies nothing.
   await expect(page.getByTestId('status-note')).toContainText('not an inventory certification');
 });
@@ -110,7 +106,7 @@ test('the live tab is marked live and says what the boundary covers', async ({ p
 test('a Scope 3 selection reads "Not covered", never 0', async ({ page }) => {
   await login(page, ADMIN_EMAIL);
   await page.goto(`/reports?year=${YEAR}&subsidiaryId=all&scope=3&category=all`);
-  await expect(page.getByTestId('coverage-card')).toHaveAttribute('data-coverage', 'not_covered');
+  await expect(page.getByTestId('coverage-card')).toHaveCount(0);
   // Scope 1, Scope 2, the total and the committed-records tile: a word each, no tile a 0.
   await expect(page.getByText('Not covered', { exact: true })).toHaveCount(4);
   await expect(page.getByText(/^0 tCO₂e$/)).toHaveCount(0);
@@ -128,7 +124,7 @@ test('the dashboard reads "Not covered" for a Scope 3 selection, and its total i
   await page.goto(`/?year=${YEAR}&subsidiaryId=all&scope=all&category=all`);
   await expect(page.getByText('Scope 1 + 2 total').first()).toBeVisible();
   await expect(page.getByTestId('kpi-not-covered')).toHaveCount(0);
-  await expect(page.getByTestId('coverage-card')).toBeVisible();
+  await expect(page.getByTestId('coverage-card')).toHaveCount(0);
 });
 
 for (const [who, email] of [['a standard user', ENTRY_EMAIL], ['a super admin', APPROVER_EMAIL]] as const) {

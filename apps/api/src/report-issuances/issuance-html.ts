@@ -51,7 +51,7 @@ function issuedTonnesOptions(value: number): Intl.NumberFormatOptions {
   return value !== 0 && Math.abs(value) < 0.001 ? { maximumSignificantDigits: 3 } : { maximumFractionDigits: 3 };
 }
 
-export const ISSUANCE_RENDERER = 'tonyai-issuance-pdf-v10';
+export const ISSUANCE_RENDERER = 'tonyai-issuance-pdf-v11';
 
 export interface IssuanceDocument {
   issuanceId: string;
@@ -71,7 +71,7 @@ const GAP_LABEL: Record<ReportIssuanceGapCode, IssuanceMessageKey> = {
   coverage_gap: 'gapCoverageGap',
   unapproved_record: 'gapUnapprovedRecord',
   unlocked_period: 'gapUnlockedPeriod',
-  non_authoritative_calculation: 'gapNonAuthoritativeCalculation',
+  non_authoritative_calculation: 'gapReference',
   gwp_set_mismatch: 'gapGwpSetMismatch',
   no_included_obligation: 'gapNoIncludedObligation',
 };
@@ -105,16 +105,11 @@ export function issuedActivityLabel(locale: Locale, r: { category: string; activ
   return Object.prototype.hasOwnProperty.call(messages, key) ? messages[key] : english;
 }
 
-export function coverageGapLabel(code: ReportCoverageGapCode, locale: Locale, currentDeclaration: boolean): string {
+export function coverageGapLabel(code: ReportCoverageGapCode, locale: Locale, currentDeclaration: boolean, legacy = false): string {
+  if (!legacy && code === 'unmapped_record') return ISSUANCE_CATALOGUES[locale].outsideDeclaration;
   return ISSUANCE_CATALOGUES[locale][currentDeclaration && code === 'boundary_unconfirmed' ? 'yearOpenGap' : COVERAGE_LABEL[code]];
 }
 
-const STANDING_LABEL: Record<string, IssuanceMessageKey> = {
-  authoritative: 'standingAuthoritative',
-  non_authoritative: 'standingNonAuthoritative',
-  uncalculated: 'standingUncalculated',
-  legacy: 'standingLegacy',
-};
 
 const RECORD_STATUS_LABEL: Record<string, IssuanceMessageKey> = {
   submitted: 'recordSubmitted',
@@ -123,12 +118,6 @@ const RECORD_STATUS_LABEL: Record<string, IssuanceMessageKey> = {
   locked: 'recordLocked',
 };
 
-const RELEASE_LABEL: Record<string, IssuanceMessageKey> = {
-  authoritative: 'releaseAuthoritative',
-  placeholder: 'releasePlaceholder',
-  fixture: 'releaseFixture',
-  withdrawn: 'releaseWithdrawn',
-};
 
 const PERIOD_ORDER = [
   'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November',
@@ -211,7 +200,6 @@ export function buildIssuanceHtml(doc: IssuanceDocument): string {
     <td>${g.category === undefined ? '' : label('category', g.category)}</td>
     <td class="num">${g.sourceIds.length}</td><td class="num">${g.obligationIds.length}</td><td class="num">${g.recordIds.length}</td></tr>`).join('');
 
-  const standing = new Map(dataset.provenance.records.map((p) => [p.recordId, p.standing]));
   // The record's own calculation inputs under its quantity (LP4-02 PR5),
   // composed from the catalogue's plain text and escaped once, whole: `t`
   // escapes, and a word it escaped would be escaped again as a value.
@@ -232,8 +220,7 @@ export function buildIssuanceHtml(doc: IssuanceDocument): string {
     <td>${categoryWithActivity(r)}</td><td>${label('period', r.periodValue)}</td>
     <td>${RECORD_STATUS_LABEL[r.status] === undefined ? esc(r.status) : t(RECORD_STATUS_LABEL[r.status])}</td>
     <td class="num">${number.format(r.activityValue)} ${esc(r.activityUnit)}${inputsNote(r.calculation)}</td>
-    <td class="num">${isCalculated(r.calculation) ? tco2e(r.calculation.tCo2e) : t('notCalculated')}</td>
-    <td>${t(STANDING_LABEL[standing.get(r.id) ?? 'uncalculated'])}</td></tr>`).join('');
+    <td class="num">${isCalculated(r.calculation) ? tco2e(r.calculation.tCo2e) : t('notCalculated')}</td></tr>`).join('');
 
   const exclusionRows = namedExclusions(dataset)
     .map((x) => ({
@@ -253,7 +240,7 @@ export function buildIssuanceHtml(doc: IssuanceDocument): string {
 
   // --- Options: the releases as they stood at capture; the evidence by name.
   const releaseRows = dataset.provenance.releases.map((r) => `<tr><td>${esc(r.publication.publisher)} — ${esc(r.publication.title)}</td>
-    <td>${esc(r.publication.edition)}</td><td>${RELEASE_LABEL[r.status] === undefined ? esc(r.status) : t(RELEASE_LABEL[r.status])}</td></tr>`).join('');
+    <td>${esc(r.publication.edition)}</td><td>${esc(r.sealedAt?.slice(0, 10) ?? '')}</td></tr>`).join('');
   const evidenceRows = [...dataset.evidence]
     .sort((a, b) => byText(a.fileName, b.fileName) || byText(a.id, b.id))
     .map((e) => `<tr><td class="wrap">${esc(e.fileName)}</td><td>${companyName(e.subsidiaryId)}</td><td class="num">${e.recordIds.length}</td></tr>`)
@@ -289,25 +276,25 @@ export function buildIssuanceHtml(doc: IssuanceDocument): string {
   <div class="meta">${t('reportingYear')}: ${dataset.boundary.reportingYear}<br>
     <span class="badge ${final ? 'final' : 'partial'}">${final ? t('statusFinal') : t('statusPartial')}</span></div>
 </header>
-<section class="status"><p>${final ? t(dataset.schemaVersion >= 6 ? 'finalClosedYear' : 'statusFinalNote') : t('statusPartialNote', { count: doc.gaps.length })}${
+<section class="status"><p>${final ? t('finalMethodsSummary') : t('statusPartialNote', { count: doc.gaps.length })}${
   dataset.selection === 'inventory' && dataset.boundary.decision === 'confirmed' && dataset.coverage.obligations.length === 0
     && tickScopes(dataset).size === 0
     ? ` ${t('finalNoSourcesNote')}`
     : ''}</p></section>
-${final ? '' : `<h2>${t('gapsHeading')}</h2>${table([t('colGap'), t('colEntity'), t('colCategory'), t('colSources'), t('colObligations'), t('colRecords')], gapRows, [3, 4, 5])}`}
+${final ? '' : `<h2>${t('gapsHeading')}</h2>${table([t('colGap'), t('colEntity'), t('colCategory'), t('colSources'), t('colEntries'), t('colRecords')], gapRows, [3, 4, 5])}`}
 <h2>${t('emissionsHeading')}</h2>
 <div class="tiles">${tile(scope1)}${tile(scope2)}</div>
-<p class="note">${t('scope3NotCovered')}${earlierDataYear > 0 ? ` ${t('earlierDataYear', { count: earlierDataYear })}` : ''}</p>
+<p class="note">${earlierDataYear > 0 ? ` ${t('earlierDataYear', { count: earlierDataYear })}` : ''}</p>
 <h2>${t('boundaryHeading')}</h2>
 <p>${selection}</p>
 <p class="note">${dataset.schemaVersion >= 6 ? t(dataset.yearClosure ? 'yearClosed' : 'yearOpen')
-  : `${t('boundaryVersion', { version: dataset.boundary.version })} · ${dataset.boundary.decision === 'confirmed' ? t('decisionConfirmed') : t('decisionUnconfirmed')}`}</p>
+  : ''}</p>
 <p class="note">${t('subsidiaries')}: ${[...dataset.boundary.subsidiaryIds].map(companyName).sort(byText).join(', ')}</p>
 <h2>${t('exclusionsHeading')}</h2>${table([t('colEntity'), t('colSource'), t('colReason')], exclusionRows)}
-${isDetail ? `<h2>${t('coverageHeading')}</h2>${table([t('colGap'), t('colEntity'), t('colCategory'), t('colSources'), t('colObligations'), t('colRecords')], coverageRows, [3, 4, 5])}
-<h2>${t('ledgerHeading')}</h2>${table([t('colEntity'), t('colCategory'), t('colPeriod'), t('colStatus'), t('colActivity'), t('colEmissions'), t('colStanding')], ledgerRows, [4, 5])}
+${isDetail ? `<h2>${t('coverageHeading')}</h2>${table([t('colGap'), t('colEntity'), t('colCategory'), t('colSources'), t('colEntries'), t('colRecords')], coverageRows, [3, 4, 5])}
+<h2>${t('ledgerHeading')}</h2>${table([t('colEntity'), t('colCategory'), t('colPeriod'), t('colStatus'), t('colActivity'), t('colEmissions')], ledgerRows, [4, 5])}
 <h2>${t('withdrawnHeading')}</h2>${table([t('colEntity'), t('colCategory'), t('colPeriod'), t('colEmissions'), t('colReason')], withdrawnRows, [3])}` : ''}
-${doc.options.includeMethodologyNotes ? `<h2>${t('methodologyHeading')}</h2><p class="note">${t('methodologyText')}${cardFuelAttributionOf(dataset) ? ` ${t('cardFuelAttribution')}` : ''}</p>${table([t('colRelease'), t('colEdition'), t('colStanding')], releaseRows)}` : ''}
+${doc.options.includeMethodologyNotes ? `<h2>${t('methodologyHeading')}</h2><p class="note">${t('methodologyText')}${cardFuelAttributionOf(dataset) ? ` ${t('cardFuelAttribution')}` : ''}</p>${table([t('colRelease'), t('colEdition'), t('colSealDate')], releaseRows)}` : ''}
 ${doc.options.includeEvidenceSummary ? `<h2>${t('evidenceHeading')}</h2>${table([t('colFile'), t('colEntity'), t('colLinkedRecords')], evidenceRows, [2])}` : ''}
 <h2>${t('identityHeading')}</h2>
 <table class="identity"><tbody>

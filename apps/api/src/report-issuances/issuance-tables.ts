@@ -50,9 +50,17 @@ import {
 // wording; its identity row names this version.
 // v5 (ng-kwh-engine): a gross energy bill's gross-to-net ratio among a record's inputs.
 // v6 (BUG-17): explains a refrigerant term priced on its refill.
-export const ISSUED_TABLES_RENDERER = 'tonyai-issuance-tables-v8';
+export const ISSUED_TABLES_RENDERER = 'tonyai-issuance-tables-v9';
+
+/** The issuance stores the PDF renderer identity and engine, not a table version. */
+export function usesLegacyTables(rendererVersion: string): boolean {
+  const version = /^tonyai-issuance-pdf-v(\d+)\b/.exec(rendererVersion);
+  return !version || Number(version[1]) < 11;
+}
 
 export interface IssuedTablesDocument {
+  legacyTables?: boolean;
+  includeMethodologyNotes?: boolean;
   issuanceId: string;
   issuedAt: string;
   dataset: ReportDataset;
@@ -74,6 +82,7 @@ const GAP_KEY: Record<ReportIssuanceGap['code'], IssuanceMessageKey> = {
 const RECORD_STATUS_KEY: Record<string, IssuanceMessageKey> = {
   submitted: 'recordSubmitted', under_review: 'recordUnderReview', approved: 'recordApproved', locked: 'recordLocked',
 };
+
 const STANDING_KEY: Record<string, IssuanceMessageKey> = {
   authoritative: 'standingAuthoritative', non_authoritative: 'standingNonAuthoritative',
   uncalculated: 'standingUncalculated', legacy: 'standingLegacy',
@@ -85,7 +94,7 @@ const figureOf = (r: ReportDatasetRecord): number | null => (isCalculated(r.calc
 export const ISSUED_CSV_COLUMNS = [
   'issuance_id', 'dataset_id', 'dataset_fingerprint', 'issuance_status', 'row_kind', 'record_id',
   'subsidiary', 'reporting_entity', 'category', 'activity_type', 'scope', 'reporting_period', 'period_value',
-  'status', 'activity_value', 'activity_unit', 'tco2e', 'factor_standing',
+  'status', 'activity_value', 'activity_unit', 'tco2e',
   'voided_activity_value', 'voided_tco2e', 'voided_at_utc', 'void_reason',
   // The ids behind the names: a name is the record's or the boundary's as captured, an id never moves.
   'subsidiary_id', 'location_id',
@@ -98,6 +107,8 @@ export function issuedCsv(doc: IssuedTablesDocument): string {
   const { dataset } = doc;
   const names = datasetNames(dataset);
   const standing = new Map(dataset.provenance.records.map((p) => [p.recordId, p.standing]));
+  const columns: string[] = [...ISSUED_CSV_COLUMNS];
+  if (doc.legacyTables) columns.splice(columns.indexOf('voided_activity_value'), 0, 'factor_standing');
   const identity = [doc.issuanceId, dataset.datasetId, `${dataset.fingerprint.algorithm}:${dataset.fingerprint.hex}`, doc.status];
   const common = (r: ReportDatasetRecord): CellValue[] => [
     r.id, r.subsidiaryName, names.entity(r.subsidiaryId, r.locationId, r), r.category, r.activityType ?? '', r.scope,
@@ -107,7 +118,7 @@ export function issuedCsv(doc: IssuedTablesDocument): string {
   // withdrawn record (an all-excluded final, an empty extract) still names its
   // issuance, dataset, fingerprint and status — every other cell empty, so it
   // adds nothing to a sum (Codex's B9 P2-2 on LP4-03 PR A).
-  const document: CellValue[] = [...identity, 'issuance', ...Array(ISSUED_CSV_COLUMNS.length - identity.length - 1).fill('')];
+  const document: CellValue[] = [...identity, 'issuance', ...Array(columns.length - identity.length - 1).fill('')];
   const english = ISSUANCE_CATALOGUES.en;
   const words = {
     text: (key: IssuanceMessageKey, values?: Record<string, string>) =>
@@ -121,19 +132,20 @@ export function issuedCsv(doc: IssuedTablesDocument): string {
     document,
     ...countedRecords(dataset).map((r) => [
       ...identity, 'counted', ...common(r),
-      r.activityValue, r.activityUnit, figureOf(r) ?? NOT_CALCULATED, standing.get(r.id) ?? 'uncalculated',
+      r.activityValue, r.activityUnit, figureOf(r) ?? NOT_CALCULATED,
+      ...(doc.legacyTables ? [standing.get(r.id) ?? 'uncalculated'] : []),
       '', '', '', '',
       r.subsidiaryId, r.locationId ?? '', ...trailing(r),
     ]),
     ...withdrawnRecords(dataset).map((r) => [
       ...identity, 'withdrawn', ...common(r),
-      WITHDRAWN, r.activityUnit, WITHDRAWN, '',
+      WITHDRAWN, r.activityUnit, WITHDRAWN, ...(doc.legacyTables ? [''] : []),
       r.activityValue, figureOf(r) ?? NOT_CALCULATED, r.voidedAt ?? '', r.voidReason ?? '',
       r.subsidiaryId, r.locationId ?? '', ...trailing(r),
     ]),
   ];
   // U+FEFF, as the live CSV: a double-clicked file otherwise mojibakes Turkish names.
-  return String.fromCharCode(0xfeff) + [[...ISSUED_CSV_COLUMNS], ...rows].map((row) => row.map(csvField).join(',')).join('\n') + '\n';
+  return String.fromCharCode(0xfeff) + [columns, ...rows].map((row) => row.map(csvField).join(',')).join('\n') + '\n';
 }
 
 export async function issuedWorkbook(doc: IssuedTablesDocument): Promise<Buffer> {
@@ -169,17 +181,17 @@ export async function issuedWorkbook(doc: IssuedTablesDocument): Promise<Buffer>
     [t('organisation'), dataset.organisationName],
     [t('reportingYear'), dataset.boundary.reportingYear],
     [t('rowStatus'), final ? t('statusFinal') : t('statusPartial'),
-      final ? t(dataset.schemaVersion >= 6 ? 'finalClosedYear' : 'statusFinalNote') : t('statusPartialNote', { count: doc.gaps.length })],
+      final ? t(doc.legacyTables ? (dataset.schemaVersion >= 6 ? 'finalClosedYear' : 'statusFinalNote') : 'finalMethodsSummary') : t('statusPartialNote', { count: doc.gaps.length })],
     [t('rowSelection'), dataset.selection === 'inventory' ? t('selectionInventory') : t('selectionExtract')],
-    dataset.schemaVersion >= 6 ? [t('rowBoundary'), t(dataset.yearClosure ? 'yearClosed' : 'yearOpen')]
-      : [t('rowBoundary'), t('boundaryVersion', { version: dataset.boundary.version }),
-      dataset.boundary.decision === 'confirmed' ? t('decisionConfirmed') : t('decisionUnconfirmed')],
+    ...(dataset.schemaVersion >= 6 ? [[t('rowBoundary'), t(dataset.yearClosure ? 'yearClosed' : 'yearOpen')]]
+      : doc.legacyTables ? [[t('rowBoundary'), t('boundaryVersion', { version: dataset.boundary.version }),
+      dataset.boundary.decision === 'confirmed' ? t('decisionConfirmed') : t('decisionUnconfirmed')]] : []),
     [],
     [t('scope', { scope: 1 }), scopeCell(scope1), t('countedRecords', { count: scope1.countedRecordIds.length })],
     [t('scope2LocationBased'), scopeCell(scope2), t('countedRecords', { count: scope2.countedRecordIds.length })],
     // A sentence, never a figure (D08).
     ['', t('noMarketBased')],
-    [t('rowScope3'), t('scope3NotCovered')],
+    ...(doc.legacyTables ? [[t('rowScope3'), t('scope3NotCovered')]] : []),
     ...(earlierDataYear > 0 ? [['', t('earlierDataYear', { count: earlierDataYear })]] : []),
     [],
     [t('identityHeading')],
@@ -188,19 +200,19 @@ export async function issuedWorkbook(doc: IssuedTablesDocument): Promise<Buffer>
     [t('identityFingerprint'), `${dataset.fingerprint.algorithm}:${dataset.fingerprint.hex}`, dataset.fingerprint.canonicalization],
     [t('identityCaptured'), dataset.capturedAt],
     [t('identityIssued'), doc.issuedAt],
-    [t('identityTables'), ISSUED_TABLES_RENDERER],
+    [t('identityTables'), doc.legacyTables ? 'tonyai-issuance-tables-v8' : ISSUED_TABLES_RENDERER],
     [t('tablesNote')],
   ]);
 
   // Always present, even when empty, as the live workbook's sheets: a sheet
   // list that depends on the data cannot be read by anything automated.
   const gaps = wb.addWorksheet(t('sheetGaps'));
-  gaps.addRow([t('colGap'), t('colEntity'), t('colCategory'), t('colSources'), t('colObligations'), t('colRecords')]);
+  gaps.addRow([t('colGap'), t('colEntity'), t('colCategory'), t('colSources'), t(doc.legacyTables ? 'colObligations' : 'colEntries'), t('colRecords')]);
   for (const g of doc.gaps) {
     gaps.addRow([
       g.code === 'coverage_gap' && g.coverageCode !== undefined
-        ? `${t('gapCoverageGap')}: ${coverageGapLabel(g.coverageCode, language, dataset.schemaVersion >= 6)}`
-        : t(GAP_KEY[g.code]),
+        ? `${t('gapCoverageGap')}: ${coverageGapLabel(g.coverageCode, language, dataset.schemaVersion >= 6, doc.legacyTables)}`
+        : t(!doc.legacyTables && g.code === 'non_authoritative_calculation' ? 'gapReference' : GAP_KEY[g.code]),
       g.entity === undefined ? '' : names.entity(g.entity.subsidiaryId, g.entity.locationId),
       g.category === undefined ? '' : label('category', g.category),
       g.sourceIds.length, g.obligationIds.length, g.recordIds.length,
@@ -209,7 +221,7 @@ export async function issuedWorkbook(doc: IssuedTablesDocument): Promise<Buffer>
 
   const ledger = wb.addWorksheet(t('sheetLedger'));
   ledger.addRow([t('colRecordId'), t('colEntity'), t('colCategory'), t('colScope'), t('colPeriod'), t('colStatus'),
-    t('colActivityValue'), t('colUnit'), t('colEmissions'), t('colStanding'), t('colInputs'), t('colActivityType')]);
+    t('colActivityValue'), t('colUnit'), t('colEmissions'), ...(doc.legacyTables ? [t('colStanding')] : []), t('colInputs'), t('colActivityType')]);
   // Trailing, so no earlier column moves (UAT round 4, BUG-12 review).
   for (const r of countedRecords(dataset)) {
     ledger.addRow([
@@ -217,7 +229,7 @@ export async function issuedWorkbook(doc: IssuedTablesDocument): Promise<Buffer>
       label('period', r.periodValue),
       RECORD_STATUS_KEY[r.status] === undefined ? r.status : t(RECORD_STATUS_KEY[r.status]),
       r.activityValue, r.activityUnit, figureOf(r) ?? t('notCalculated'),
-      t(STANDING_KEY[standing.get(r.id) ?? 'uncalculated']),
+      ...(doc.legacyTables ? [t(STANDING_KEY[standing.get(r.id) ?? 'uncalculated'])] : []),
       calculationInputs(r.calculation, { text: t, locale: language }),
       issuedActivityLabel(language, r),
     ]);
@@ -244,5 +256,12 @@ export async function issuedWorkbook(doc: IssuedTablesDocument): Promise<Buffer>
     ]);
   }
 
+  if (!doc.legacyTables && doc.includeMethodologyNotes) {
+    const methods = wb.addWorksheet(t('sheetMethods'));
+    methods.addRow([t('colSource'), t('colRelease'), t('colEdition'), t('colSealDate')]);
+    for (const release of dataset.provenance.releases) {
+      methods.addRow([release.publication.publisher, release.publication.title, release.publication.edition, release.sealedAt?.slice(0, 10) ?? '']);
+    }
+  }
   return Buffer.from(await wb.xlsx.writeBuffer());
 }

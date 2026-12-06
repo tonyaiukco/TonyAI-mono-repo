@@ -349,7 +349,7 @@ export default function SubsidiariesPage() {
                     <SelectItem value={ALL_SECTORS}>{t("register.allSectors")}</SelectItem>
                     {sectors.map((s) => (
                       <SelectItem key={s} value={s}>
-                        {s}
+                        {s === "Other" ? tOnboarding("sectorGroups.suggestions.other") : s}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -391,7 +391,7 @@ export default function SubsidiariesPage() {
                           )}
                         </TableCell>
                         <TableCell className="text-muted-foreground">{s.tradingName ?? "—"}</TableCell>
-                        <TableCell className="text-muted-foreground" data-testid="register-sector">{rowSector ?? "—"}</TableCell>
+                        <TableCell className="text-muted-foreground" data-testid="register-sector">{rowSector === "Other" ? tOnboarding("sectorGroups.suggestions.other") : rowSector ?? "—"}</TableCell>
                         <TableCell className="text-muted-foreground" data-testid="register-parent">{parent?.legalName ?? "—"}</TableCell>
                         <TableCell className="text-right tabular-nums">{locationsRead ? formatNumber(locCount(s.id), locale) : "—"}</TableCell>
                         <TableCell>

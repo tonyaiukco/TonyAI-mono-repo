@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
-import { intensityFigureGap, nonAuthoritativeFigures } from '@/lib/emissions-view';
-import { NonAuthoritativeWarning } from '@/components/non-authoritative-warning';
+import { intensityFigureGap } from '@/lib/emissions-view';
 import { selectsScope3Only } from '@/lib/report-coverage-view';
 import {
   denominatorCompanyOptions,
@@ -351,14 +350,6 @@ export function IntensityPanel({ canManage, subsidiaries, nameById, context, vie
                     <p className="text-xs text-amber-600" data-testid="intensity-figure-gap">
                       {t('intensityFigureGap', { withFigure: formatNumber(gap.withFigure, locale), contributing: formatNumber(gap.contributing, locale) })}
                     </p>
-                  ) : null;
-                })()}
-                {(() => {
-                  const na = nonAuthoritativeFigures(m);
-                  return na ? (
-                    <NonAuthoritativeWarning testId="intensity-non-authoritative">
-                      {t('intensityNonAuthoritative', { count: formatNumber(na.count, locale), of: formatNumber(na.of, locale) })}
-                    </NonAuthoritativeWarning>
                   ) : null;
                 })()}
                 {m.uncalculatedRecordCount > 0 && (

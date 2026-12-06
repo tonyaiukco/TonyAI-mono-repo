@@ -171,7 +171,6 @@ import {
   type BoundaryDeclarationDTO,
   CATEGORIES,
   DEFAULT_REPORTING_YEAR,
-  isAuthoritativeSnapshot,
   isCalculated,
   isProvenanceSnapshot,
   type CvBasis,
@@ -3464,17 +3463,6 @@ function PreviewCard({
                   <Row label={t("preview.sealedOn")} value={formatSealDate(sealedAt, locale)} />
                 ) : null;
               })()}
-              {/* Asked of the whole path, never the factor's status alone: a
-                  figure is only as authoritative as its weakest link — the
-                  conversion's release included (LP3-03). */}
-              <Row
-                label={t("preview.factorStatus")}
-                value={
-                  isAuthoritativeSnapshot(preview)
-                    ? t("preview.authoritative")
-                    : t("preview.notAuthoritative")
-                }
-              />
               {geographyCode && (
                 <Row label={t("preview.geography")} value={geographyCode} />
               )}

@@ -1,5 +1,6 @@
 "use client";
 
+import { editableSectors, sectorChoices } from "@/lib/company-form";
 import { useCallback, useEffect, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { useParams, useRouter } from "next/navigation";
@@ -92,6 +93,8 @@ export default function SubsidiaryDetailPage() {
   const id = params.id;
   const { user, setUser } = useAuthStore();
   const t = useTranslations("subsidiaries");
+  const tOnboarding = useTranslations("onboarding");
+  const [companies, setCompanies] = useState<SubsidiaryDTO[]>([]);
   const tStatus = useTranslations("subsidiaryStatus");
   const tGeography = useTranslations("geography");
   const tCommon = useTranslations("common");
@@ -127,11 +130,13 @@ export default function SubsidiaryDetailPage() {
     async (resetForm: boolean) => {
       setLoadError(null);
       try {
-        const [s, locs, sum] = await Promise.all([
+        const [s, locs, sum, nodes] = await Promise.all([
           api.getSubsidiary(id),
           api.listLocations(id, { includeRetired: true }),
           api.getSubsidiarySummary(id),
+          api.listSubsidiaries(),
         ]);
+        setCompanies(nodes);
         setSubsidiary(s);
         setLocations(locs);
         setSummary(sum);
@@ -274,7 +279,7 @@ export default function SubsidiaryDetailPage() {
               {subsidiary && (
                 <p className="text-sm text-muted-foreground">
                   {subsidiary.sector
-                    ? t("detail.titleLine", { geography: geographyLabel(subsidiary.geographyCode, tGeography), sector: subsidiary.sector })
+                    ? t("detail.titleLine", { geography: geographyLabel(subsidiary.geographyCode, tGeography), sector: subsidiary.sector === "Other" ? tOnboarding("sectorGroups.suggestions.other") : subsidiary.sector })
                     : geographyLabel(subsidiary.geographyCode, tGeography)}
                 </p>
               )}
@@ -363,12 +368,14 @@ export default function SubsidiaryDetailPage() {
                     </Select>
                   </Field>
                   <Field label={t("fields.sector")}>
-                    <Input
-                      aria-label={t("fields.sector")}
-                      value={form.sector}
-                      disabled={!canManage}
-                      onChange={(e) => setForm({ ...form, sector: e.target.value })}
-                    />
+                    <Select value={form.sector} disabled={!canManage} onValueChange={(sector) => setForm({ ...form, sector })}>
+                      <SelectTrigger aria-label={t("fields.sector")}><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {editableSectors(sectorChoices(companies, (key) => tOnboarding(`sectorGroups.suggestions.${key}`)), subsidiary.sector).map((option) => (
+                          <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </Field>
                   {/* Neither of these has ever had a UI, despite round-tripping
                       through the API since WP1. */}

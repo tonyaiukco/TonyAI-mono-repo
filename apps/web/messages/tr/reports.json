@@ -2,13 +2,10 @@
   "title": "Raporlar",
   "subtitle": "Sayılan faaliyet kayıtlarından üretilen denetime hazır raporlar",
   "subtitleUser": "Sayılan faaliyet kayıtlarından üretilen denetime hazır raporlar · {name} ({role})",
-  "provenance": "Raporlar, sayılan faaliyet kayıtlarından, faktör kütüphanesine yüklenmiş yayımların emisyon faktörleriyle hesaplanır; bu yayımların <strong>hepsi yetkili olmayabilir</strong> ve canlı önizlemede yetkili olmayan rakamlar bir uyarıda sayılır. Yöntem notlarıyla bir raporun PDF'i faktör yayımlarını ve durumlarını listeler. Kapsam 3 bu envanterin kapsamında değildir.",
-  "nonAuthoritative": "Bu önizlemede yer tutucu (demo) ya da yetkili olmayan başka faktörlere dayanan rakamlar: <strong>{count} / {of}</strong>, Kapsam 3 dahil. Bunlar yetkili değerler değildir.",
   "tabs": {
     "live": "Canlı önizleme",
     "issued": "Kesinleştirilmiş raporlar"
   },
-  "liveBanner": "Canlı önizleme — kesinleştirilmiş bir rapor değildir. Her rakam baktığınız anda veritabanından okunur ve değişebilir; kesinleştirilmiş bir rapor saklanır ve kesinleştirildiği hâliyle indirilir.",
   "configuration": "Rapor ayarları",
   "template": "Şablon",
   "templates": {
@@ -19,7 +16,6 @@
   "evidenceSummary": "Kanıt özeti (dosya adları + sayılar)",
   "withdrawnOne": "1 kayıt bu raporlama yılından geri çekildi. Yukarıdaki hiçbir rakama dahil değildir ve her dışa aktarım onu, o sırada kaydedilen gerekçesiyle listeler.",
   "withdrawnMany": "{count} kayıt bu raporlama yılından geri çekildi. Yukarıdaki hiçbir rakama dahil değildirler ve her dışa aktarım onları, o sırada kaydedilen gerekçeleriyle listeler.",
-  "draftWarning": "Bu dönemin kayıtlarının %{percent} oranı taslak/iade edilmiş durumda — bu rapor nihai raporlamaya uygun değildir.",
   "templateYear": "{template} · Raporlama yılı {year}",
   "status": {
     "approved": "Tüm kayıtlar onaylı",
@@ -109,7 +105,7 @@
     "notCovered": "Kapsam 3 bu envanterin kapsamında değildir.",
     "recorded": "Buradaki hiçbir rakama dahil olmayan sayılan Kapsam 3 kayıtları: {count} ({tonnes} tCO₂e hesaplanmış).",
     "uncalculated": "Bunların {count} tanesinin henüz bir rakamı yok; bu yüzden hesaplanan toplam onları dışarıda bırakır.",
-    "noInventoryFigures": "Kapsam 3 bu envanterin kapsamında değildir; bu yüzden bu seçimin envanter rakamı yok. Sayılan kayıtları yukarıda sayılır, hiçbir zaman toplanmaz."
+    "noInventoryFigures": "Bu seçim için envanter rakamı yok."
   },
   "issued": {
     "heading": "{year} için kesinleştirilmiş raporlar",
@@ -167,7 +163,7 @@
     "coverage_gap": "Kapsam eksiği",
     "unapproved_record": "Onaylanmamış kayıtlar",
     "unlocked_period": "Kilitlenmemiş dönemler",
-    "non_authoritative_calculation": "Yetkili bir faktör sürümüne dayanmayan rakamlar",
+    "non_authoritative_calculation": "Referans faktör gerektiren sonuçlar",
     "gwp_set_mismatch": "Birden fazla GWP seti",
     "no_included_obligation": "Dahil edilmiş emisyon kaynağı yok"
   }

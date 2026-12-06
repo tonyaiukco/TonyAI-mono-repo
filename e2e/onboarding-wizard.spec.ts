@@ -127,7 +127,9 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   await next(page);
   await expect(page.getByTestId('onboarding-organisation-missing')).toHaveText(enSubsidiaries.form.sectorMissing);
   await page.getByRole('combobox', { name: enSubsidiaries.form.sector, exact: true }).click();
-  await page.getByRole('option').first().click();
+  await expect(page.getByRole('option').last()).toHaveText(enOnboarding.sectorGroups.suggestions.other);
+  await page.getByRole('option').last().click();
+  await page.locator('#onboarding-business-area').fill('Field surveys');
   await page.locator('#onboarding-nace').fill('12.34');
   await next(page);
   await expect(page.getByTestId('onboarding-organisation-missing')).toHaveText(enOnboarding.organisation.affiliatedMissing);
@@ -240,6 +242,8 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   await setLanguage('tr');
   await signIn(page);
   await expect(step(page)).toHaveText(trOnboarding.steps.organisation);
+  await expect(page.getByRole('combobox').filter({ hasText: trOnboarding.sectorGroups.suggestions.other })).toBeVisible();
+  await expect(page.locator('#onboarding-business-area')).toHaveValue('Field surveys');
   await expect(page.getByText('Kuruluşunuzu kurun')).toHaveCount(0);
   await setLanguage('en');
   await page.getByTestId('sign-out').click();
@@ -287,7 +291,7 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   }
   await page.getByTestId('companies-view-list').click();
   await expect(page.locator('[data-testid^="register-row-"]')).toHaveCount(3);
-  await expect(page.locator('[data-testid^="register-row-"]').filter({ has: page.getByRole('cell', { name: 'E2E Wiz', exact: true }) }).getByTestId('register-sector')).toHaveText(enOnboarding.sectorGroups.suggestions.naturalGas);
+  await expect(page.locator('[data-testid^="register-row-"]').filter({ has: page.getByRole('cell', { name: 'E2E Wiz', exact: true }) }).getByTestId('register-sector')).toHaveText(enOnboarding.sectorGroups.suggestions.other);
   await page.locator('[data-testid^="register-row-"]').filter({ has: page.getByText('E2E Wizard Company', { exact: true }) }).click();
   const locations = page.getByTestId('location-row');
   await expect(locations).toHaveCount(3);

@@ -5,7 +5,7 @@ import { complete, SUB } from '../../test/boundary-fixtures';
 import { allExcludedBoundary, datasetOf, fireSuppressionDataset, frozenBoundary, fullYear, priced, record, refrigerantDataset, UNCALCULATED } from '../../test/issuance-fixtures';
 import { deriveIssuance } from './issuance-gate';
 import { buildIssuanceHtml, countedRecords } from './issuance-html';
-import { ISSUED_CSV_COLUMNS, ISSUED_TABLES_RENDERER, issuedCsv, issuedWorkbook, type IssuedTablesDocument } from './issuance-tables';
+import { ISSUED_CSV_COLUMNS, ISSUED_TABLES_RENDERER, issuedCsv, issuedWorkbook, usesLegacyTables, type IssuedTablesDocument } from './issuance-tables';
 
 /**
  * An issuance's Excel and CSV (LP4-03 K5): the retained dataset projected as
@@ -237,8 +237,37 @@ describe('the issued workbook', () => {
     expect(summary).toContainEqual(['Issuance', ISSUANCE_ID]);
     expect(summary).toContainEqual(['Dataset', dataset.datasetId]);
     expect(summary).toContainEqual(['Dataset fingerprint', `sha256:${dataset.fingerprint.hex}`, 'tonyai-report-dataset-v1']);
-    expect(ISSUED_TABLES_RENDERER).toBe('tonyai-issuance-tables-v8');
+    expect(ISSUED_TABLES_RENDERER).toBe('tonyai-issuance-tables-v9');
     expect(summary).toContainEqual(['Tables renderer', ISSUED_TABLES_RENDERER]);
+    expect(summary).not.toContainEqual(['Scope 3', 'Scope 3 is not covered by this inventory.']);
+  });
+
+  it.each(['tr', 'en'] as const)('%s methods use captured publications and omit dates unavailable to older datasets', async (language) => {
+    for (const schemaVersion of [1, 2, 3, 4, 5, 6, 7] as const) {
+      const dataset = datasetOf({ schemaVersion });
+      const releases = dataset.provenance.releases;
+      expect(releases.length).toBeGreaterThan(0);
+      const document = doc(dataset, { language, includeMethodologyNotes: true });
+      const workbook = await load(document);
+      const methods = rowsOf(workbook.worksheets.at(-1)!);
+      const pdf = buildIssuanceHtml({ ...document, options: { includeMethodologyNotes: true, includeEvidenceSummary: false } });
+      for (const release of releases) {
+        const seal = schemaVersion === 7 ? release.sealedAt!.slice(0, 10) : '';
+        expect(methods).toContainEqual([release.publication.publisher, release.publication.title, release.publication.edition, seal]);
+        expect(pdf).toContain(`<td>${release.publication.edition}</td><td>${seal}</td>`);
+      }
+    }
+  });
+
+  it('selects the table generation by the historical PDF version', () => {
+    expect([10, 11, 12].map((version) => usesLegacyTables(`tonyai-issuance-pdf-v${version} (Chromium)`))).toEqual([true, false, false]);
+  });
+
+  it('retains the previous table headings and disclosure when downloading an older issuance', async () => {
+    const before = doc(mixed(), { legacyTables: true });
+    expect(csvRows(issuedCsv(before)).header).toContain('factor_standing');
+    const summary = rowsOf((await load(before)).getWorksheet('Summary')!);
+    expect(summary).toContainEqual(['Tables renderer', 'tonyai-issuance-tables-v8']);
     expect(summary).toContainEqual(['Scope 3', 'Scope 3 is not covered by this inventory.']);
   });
 

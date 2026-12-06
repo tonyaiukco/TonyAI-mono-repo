@@ -32,6 +32,7 @@
     "none": "Henüz sektör grubu yok. Grup eklemeden devam edebilirsiniz.",
     "created": "Sektör grubu eklendi.",
     "suggestions": {
+      "other": "Diğer",
       "naturalGas": "Doğal gaz",
       "banking": "Bankacılık",
       "mining": "Madencilik",

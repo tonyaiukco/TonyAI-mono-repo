@@ -142,12 +142,12 @@ describe('The users list states each account\'s access', () => {
     expect(tr('accessMore', { count: '2' })).toBe('+2 daha');
   });
 
-  it('A standard user with no grant: "None granted" as a warning, beside the edit access action', () => {
+  it('A standard user with no grant: "No company access" as a warning, beside the edit access action', () => {
     const row = member({ id: 'su', role: 'standard_user', access: [] });
     expect(accessSummary(row, names, 'tr-TR')).toEqual({ key: 'noAccess' });
     expect(rowActions(superAdmin('den'), row).editAccess).toBe(true);
-    expect(en('noAccess')).toBe('None granted');
-    expect(tr('noAccess')).toBe('Erişim verilmedi');
+    expect(en('noAccess')).toBe('No company access');
+    expect(tr('noAccess')).toBe('Şirket erişimi yok');
     // A super_admin with no grant is marked the same way.
     expect(accessSummary(member({ role: 'super_admin' }), names, 'en-GB')).toEqual({ key: 'noAccess' });
   });

@@ -217,8 +217,6 @@
     "year": "Reporting year",
     "figuresLoading": "Loading figures…",
     "figuresFailed": "The figures could not be loaded. The tree is shown without them.",
-    "nonAuthoritativeMark": "Not authoritative: {count} record(s) behind this figure rest on placeholder (demo) or other non-authoritative factors.",
-    "nonAuthoritativeNote": "Figures marked with a warning rest, in part, on placeholder (demo) or other non-authoritative factors, and so does every roll-up above them. They are not authoritative.",
     "uncalculatedMark": "Incomplete: {count} record(s) behind this figure have no figure — no factor could price them.",
     "uncalculatedNote": "Figures marked as incomplete leave out records no factor could price, and so does every roll-up above them; a zero so marked is not a measured zero.",
     "createdBy": "Created by",

@@ -747,7 +747,7 @@ export function replaceUser(list: UserSummaryDTO[], updated: UserSummaryDTO): Us
 }
 
 /** Appends a page, dropping any member already shown (a page boundary that moved). */
-export function appendPage(list: UserSummaryDTO[], page: UserSummaryDTO[]): UserSummaryDTO[] {
+export function appendPage<T extends UserSummaryDTO>(list: T[], page: T[]): T[] {
   const seen = new Set(list.map((u) => u.id));
   return [...list, ...page.filter((u) => !seen.has(u.id))];
 }

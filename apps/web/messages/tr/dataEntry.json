@@ -117,7 +117,7 @@
     "reportedBy": "Raporlayan şirket"
   },
   "conversionNote": {
-    "detail": "{fromUnit} → {toUnit}: ×{multiplier}. Isıl değer temeli: {calorificBasis}. Türetim: {basis}. Referans koşulları: {conditions}. Yayın: {publisher}, {edition} — {status}.",
+    "detail": "{fromUnit} → {toUnit}: ×{multiplier}. Isıl değer temeli: {calorificBasis}. Türetim: {basis}. Referans koşulları: {conditions}. Yayın: {publisher}, {edition}.",
     "unknownConditions": "Belirtilmemiş",
     "basis": {
       "gross": "Üst ısıl değer",
@@ -130,7 +130,7 @@
       "fixture": "Test verisi — yetkili kaynağa dayalı değil",
       "withdrawn": "Geri çekilmiş"
     },
-    "ncvDetail": "{fromUnit} → {toUnit}: ×{multiplier}; bu kaydın alt ısıl değeri {ncv} kcal/Sm³ ({origin}).{volume} Referans koşulları: {conditions}. Yayın: {publisher}, {edition} — {status}.",
+    "ncvDetail": "{fromUnit} → {toUnit}: ×{multiplier}; bu kaydın alt ısıl değeri {ncv} kcal/Sm³ ({origin}).{volume} Referans koşulları: {conditions}. Yayın: {publisher}, {edition}.",
     "ncvOrigin": {
       "default": "faktör sürümünün varsayılanı",
       "user": "bu kayıtta girildi",
@@ -142,7 +142,7 @@
   "inputs": {
     "title": "Hesaplama girdileri",
     "ncv": "Alt ısıl değer (kcal/Sm³)",
-    "ncvDefault": "Varsayılan {value} kcal/Sm³; kaynak: {publisher} {edition}{status}. Yalnızca tedarikçiniz başka bir değer bildiriyorsa değiştirin.",
+    "ncvDefault": "Varsayılan {value} kcal/Sm³; kaynak: {publisher} {edition}. Yalnızca tedarikçiniz başka bir değer bildiriyorsa değiştirin.",
     "ncvDerived": "Faturadaki üst ısıl değerden türetildiği için burada girilmez.",
     "gcv": "Faturadaki üst ısıl değer (kcal/Sm³)",
     "gcvHelp": "İsteğe bağlı: faturada yazan değer. Bunu girin ya da alt ısıl değeri değiştirin; ikisini birden değil.",
@@ -201,7 +201,7 @@
       "netOption": "Net {unit} (alt ısıl değer)",
       "help": "Türkiye'de doğal gaz faturaları enerjiyi üst ısıl değer üzerinden belirtir; bu nedenle varsayılan olarak o seçilidir. Net seçeneğini yalnızca faturanız miktarın alt ısıl değer üzerinden olduğunu söylüyorsa seçin.",
       "missing": "Miktarın hesaplanıp kaydedilebilmesi için faturanın ısıl değer esasını seçin: net veya brüt.",
-      "derivedNet": "≈ {net} {unit} net üzerinden fiyatlanır: × {ratio} ({ncv} / {gcv} kcal/Sm³), {publisher} {edition} sürümünün referans oranı{status}."
+      "derivedNet": "≈ {net} {unit} net üzerinden fiyatlanır: × {ratio} ({ncv} / {gcv} kcal/Sm³), {publisher} {edition} sürümünün referans oranı."
     },
     "selfGeneration": {
       "title": "Sayaç arkası öz üretim",

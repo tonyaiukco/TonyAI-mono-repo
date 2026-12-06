@@ -41,7 +41,7 @@ describe('conversionNote', () => {
     const t = createTranslator({ locale: 'en', messages: MESSAGES.en.dataEntry });
     const changed = { ...snapshot, conversion: { ...snapshot.conversion!, referenceConditions: null, release: { ...release, status } } };
     const note = conversionNote(changed, false, 'en', t)!;
-    expect(note).toContain(MESSAGES.en.dataEntry.conversionNote.status[status]);
+    expect(note).not.toContain(MESSAGES.en.dataEntry.conversionNote.status[status]);
     expect(note).toContain(MESSAGES.en.dataEntry.conversionNote.unknownConditions);
   });
 

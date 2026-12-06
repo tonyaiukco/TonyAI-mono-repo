@@ -137,14 +137,16 @@ are unchanged.
 
 **Fuel card attribution.** New statements go through the generic bulk upload. Each package has source `bulk` and uses the matched entity. For a card statement this is the company invoiced. Correcting a declaration in a draft or returned legacy card batch can create an activity record under a new grouping key in that same batch. The company's attribution still follows the original card in that case.
 
-`GET /reports/meta` and `GET /reports/context/meta` set `cardFuelAttribution` when the selection includes a counted Scope 1 or 2 record from a Shell or Petrol Ofisi batch, subject to the caller's company and category access. The Reports page, live PDF and issued PDF explain the earlier attribution when methodology notes are enabled. The issued PDF reads the flag captured in dataset schema 4 or later. Renderer `tonyai-issuance-pdf-v10` distinguishes the earlier method from new uploads. Previously issued PDFs retain their original bytes. Excel and CSV omit methodology notes.
+`GET /reports/meta` and `GET /reports/context/meta` set `cardFuelAttribution` when the selection includes a counted Scope 1 or 2 record from a Shell or Petrol Ofisi batch, subject to the caller's company and category access. The Reports page, live PDF and issued PDF explain the earlier attribution when methodology notes are enabled. The issued PDF reads the flag captured in dataset schema 4 or later. New live report methods identify each factor and conversion publication and its real seal date when known. Issued PDF v11 and workbook v9 read publications exclusively from the captured dataset. Schemas 1–6 omit seal dates. CSV keeps the ledger and excludes factor standing. Scope 3 stays outside inventory totals.
+
+Previously issued PDFs retain their original bytes. Issuances created before PDF v11 continue to use the v8 tabular projection, including its original columns and wording.
 
 **Issued Excel and CSV (K5).** `GET /report-issuances/:id/xlsx` and `/csv`
 project the issuance's RETAINED dataset — re-read, re-verified as an issue
 verifies it (fingerprint, assessments, frozen version), and bound to the
 issuance by its fingerprint — exactly as its PDF does: the scopes' counted
 records, the same figures, gaps, exclusions and withdrawals
-(`report-issuances/issuance-tables.ts`, renderer `tonyai-issuance-tables-v8`).
+(`report-issuances/issuance-tables.ts`, renderer `tonyai-issuance-tables-v9` for new issuances).
 Written on request and never stored (no migration, no new bucket); the same
 issuance always yields the same rows and figures under one renderer, which the
 tables name, so an issuance made under v1 now downloads with v2's two trailing
@@ -182,13 +184,7 @@ one row past either is `query_too_broad`, 422 — LP4-05 PR C follow-up (17).
 
 **The screens (LP4-03 PR B; K8, K9).** Reports has two tabs, the choice in
 the URL (`?tab=issued`, kept beside the reporting context):
-- **Live preview** — marked live on its first line ("Live preview — not an
-  issued report"); the review badge ("All records approved", never
-  "Approved") with its note that it certifies nothing; the boundary's
-  coverage card (`components/reports/coverage-card.tsx`, every state and
-  reading worded, gaps by code); the Scope 3 disclosure; tiles reading "Not
-  covered" for a Scope 3 selection; the live PDF/Excel/CSV downloads as
-  before (`tonyai-live-…`).
+- **Live preview** shows the selection's review status, metric tiles and breakdown. A Scope 3 selection reads “Not covered”. PDF, Excel and CSV downloads use the `tonyai-live-…` filenames.
 - **Issued reports** (`components/reports/issued-reports.tsx`) — the year's
   issued reports (final or partial, gaps counted, "Current final" = the newest
   final the caller can read, `truncated` said) with each one's PDF, Excel and
@@ -206,11 +202,7 @@ the URL (`?tab=issued`, kept beside the reporting context):
 template — Executive Summary or GHG Protocol Detail, the two that ship
 (`ReportTemplate`) —, the reporting context, the methodology-notes and
 evidence-summary options) above a preview of the document: the branded
-header, the metric tiles, the charts and the category breakdown. When more than 15% of the selection's Scope 1 and 2 records that
-are not withdrawn are `draft` or `rejected` (`incompleteRatio`; always 0 for a
-Scope 3 selection), the screen shows an
-amber warning and the PDF prints the same warning under its header: the
-report is not fit for final use.
+header, the metric tiles, the charts and the category breakdown. The PDF carries a draft warning when the incomplete ratio exceeds 15%.
 
 **The generation log.** Every generated live artifact — PDF, Excel or CSV —
 writes one `audit_log` row (`report` / `generate`, no entity id), which is the
@@ -220,19 +212,7 @@ the badge, the coverage, the language (not for CSV), `recordCount` and
 `voidedCount`, so what an artifact disclosed is recoverable after the records
 move. A `masterkey` and an `auditor` read it on `/audit` (`audit.read`).
 
-The dashboard's figure is **data entry progress**, never coverage, with the
-same coverage card beside it, and its Total is Scope 1 + 2 as every report's
-(Scope 3 on its own card, "Not covered — outside the total") — so are each
-subsidiary's figure in the table, the bar chart and the detail drawer
-(`scope12Total`), and a Scope 3 selection reads "Not covered", never 0 —
-on the cards, the chart and a subsidiary's drawer. A coverage read refused
-for capacity is retried once when the server's `Retry-After` is short
-(`lib/report-preview.ts`; a longer one is not retried early), then the card
-says the coverage is unavailable — never left out. Data Entry
-shows the selected subsidiary's coverage card beside the invoice panel; a
-`super_admin` or `standard_user` granted part of an organisation whose boundary declares other
-subsidiaries reads `not_readable` there — the expected answer (Decisions
-2026-10-24, follow-up (1): option A). The Reports screen's copy is in the
+The dashboard tracks data entry progress. Its inventory total, chart and company drawer include Scope 1 and 2. The Scope 3 tile stays separate. The inventory boundary is available from navigation. Data Entry retains invoice completeness and actionable entry validation. The Reports screen's copy is in the
 `reports` catalogue (TR/EN), the dashboard's changed words in `dashboard`;
 the client calls are `api.listInventoryBoundaries`, `listReportDatasets`,
 `captureReportDataset`, `previewIssuance`, `issueReport`,

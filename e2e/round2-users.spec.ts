@@ -1,6 +1,7 @@
 import { test, expect, request as playwrightRequest, type APIRequestContext, type Page } from '@playwright/test';
 import { LOCALE_FORMAT_TAGS, type MembershipRowDTO, type SubsidiaryDTO, type UserSummaryDTO } from '@tonyai/shared-types';
 import enAuth from '../apps/web/messages/en/auth.json';
+import enCompanySelection from '../apps/web/messages/en/companySelection.json';
 import enCategories from '../apps/web/messages/en/categories.json';
 import enUsers from '../apps/web/messages/en/users.json';
 import {
@@ -305,6 +306,35 @@ test('an invited new account accepts through the emailed link, Continue and a pa
     const token = await getAccessToken(request, JOINING, PASSWORD);
     const me = await (await request.get(`${API_BASE}/me`, { headers: bearer(token) })).json();
     expect(me).toMatchObject({ email: JOINING, role: 'standard_user' });
+
+    // Remove the last company grant and read the administrator's default People tab.
+    const person = (await listAllPages<UserSummaryDTO>(request, admin, '/users')).find((u) => u.email === JOINING)!;
+    const removed = await request.put(`${API_BASE}/users/${person.id}/access`, { headers: bearer(admin), data: { access: [] } });
+    expect(removed.ok(), await removed.text()).toBe(true);
+    await page.goto('/users');
+    const listed = page.getByRole('row').filter({ hasText: JOINING });
+    await expect(listed).toContainText(enUsers.memberships.state.access_removed);
+
+    const denied = await browser.newContext();
+    try {
+      const signin = await denied.newPage();
+      await signin.goto('/login');
+      await signin.locator('#email').fill(JOINING);
+      await signin.locator('#password').fill(PASSWORD);
+      await signin.getByRole('button', { name: 'Sign in' }).click();
+      await expect(signin.getByTestId('select-company-empty')).toContainText(enCompanySelection.empty.body);
+    } finally {
+      await denied.close();
+    }
+    await listed.getByRole('button', { name: `${enUsers.memberships.restore} · ${trading}` }).click();
+    await page.getByTestId('restore-submit').click();
+    await expect(listed).toContainText(enCategories.Water);
+    const restored = await browser.newContext();
+    try {
+      await login(await restored.newPage(), JOINING);
+    } finally {
+      await restored.close();
+    }
   } finally {
     await context.close();
   }

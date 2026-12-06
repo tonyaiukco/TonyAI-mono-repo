@@ -39,7 +39,7 @@
   "deliveryFailed": "Invitation not delivered — re-send it",
   "authSyncPending": "Sign-in block not applied yet",
   "wholeOrganisation": "Whole parent company",
-  "noAccess": "None granted",
+  "noAccess": "No company access",
   "accessMore": "+{count} more",
   "actions": {
     "menu": "Actions for {name}",

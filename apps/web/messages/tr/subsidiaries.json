@@ -217,8 +217,6 @@
     "year": "Raporlama yılı",
     "figuresLoading": "Rakamlar yükleniyor…",
     "figuresFailed": "Rakamlar yüklenemedi. Ağaç rakamlar olmadan gösteriliyor.",
-    "nonAuthoritativeMark": "Yetkili değil: bu rakamın arkasındaki {count} kayıt yer tutucu (demo) ya da yetkili olmayan başka faktörlere dayanıyor.",
-    "nonAuthoritativeNote": "Uyarı işaretli rakamlar kısmen yer tutucu (demo) ya da yetkili olmayan başka faktörlere dayanıyor; üstlerindeki her toplam da öyle. Bunlar yetkili değildir.",
     "uncalculatedMark": "Eksik: bu rakamın arkasındaki {count} kaydın rakamı yok — hiçbir faktör bunları fiyatlayamadı.",
     "uncalculatedNote": "Eksik işaretli rakamlar, hiçbir faktörün fiyatlayamadığı kayıtları dışarıda bırakıyor; üstlerindeki her toplam da öyle. Böyle işaretli bir sıfır ölçülmüş bir sıfır değildir.",
     "createdBy": "Oluşturan",

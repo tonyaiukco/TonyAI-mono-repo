@@ -248,7 +248,8 @@ export function MembershipRowsPanel({
                   const key = membershipRowKey(row);
                   const note = membershipNote(row);
                   const actions = membershipRowActions(reader, row);
-                  const company = companyOf(row);
+                  const noCompany = row.state === "active" && row.subsidiaryId === null && (row.role === "standard_user" || row.role === "super_admin");
+                  const company = noCompany ? t("noAccess") : companyOf(row);
                   return (
                     <TableRow key={key} className={cn(row.state === "access_removed" && "opacity-80")} data-testid="membership-row">
                       <TableCell>
@@ -264,7 +265,7 @@ export function MembershipRowsPanel({
                       <TableCell className="text-sm">{row.role ? t(`roles.${row.role}`) : t("roleUnknown")}</TableCell>
                       <TableCell>
                         <Badge variant="outline" className={STATE_STYLES[row.state]} data-testid="membership-state">
-                          {t(`memberships.state.${row.state}`)}
+                          {noCompany ? t("noAccess") : t(`memberships.state.${row.state}`)}
                         </Badge>
                         {note && (
                           <div
@@ -384,7 +385,7 @@ export function MembershipRowsPanel({
  * asked exactly; the recorded role preselected and replaceable by another the
  * reader may assign; "No category" an explicit choice for a company row.
  */
-function RestoreDialog({
+export function RestoreDialog({
   target,
   reader,
   company,
