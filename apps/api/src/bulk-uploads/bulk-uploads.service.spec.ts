@@ -792,7 +792,9 @@ describe('preview and send (9.4)', () => {
       }
       return query(sql, ...args);
     });
+    // The preview promoted the intake (an update); the send must write nothing.
     audit.record.mockClear();
+    prisma.importBatch.update.mockClear();
     expect(await codeOf(service.send(masterkey, draft.id, { ...choices(), previewToken: preview.previewToken })))
       .toEqual({ status: 409, code: 'bulk_preview_required' });
     expect(prisma.importBatch.update).not.toHaveBeenCalled();
@@ -815,7 +817,9 @@ describe('preview and send (9.4)', () => {
         }
         return rows;
       });
+      // The preview promoted the intake (an update); the send must write nothing.
       audit.record.mockClear();
+      prisma.importBatch.update.mockClear();
       expect(await codeOf(service.send(masterkey, draft.id, { ...choices(), previewToken: preview.previewToken })))
         .toEqual({ status: 409, code: 'bulk_preview_required' });
       expect(prisma.importBatch.update).not.toHaveBeenCalled();
@@ -1408,6 +1412,32 @@ describe('the intake lifecycle in full (PR2, item 29; qa-auditor review)', () =>
     expect(await codeOf(service.values(masterkey, draft.id, choices(answered)))).toEqual({ status: 409, code: 'bulk_preview_required' });
     expect(db.importBatches[0]!.state).toBe('intake');
     expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it.each([{ sheetName: 'Another sheet' }, { headerRow: 2 }])(
+    'a preview whose count was computed on a sheet or header row changed before the lock leaves the intake unpromoted: 409 bulk_preview_required (%o)', async (change) => {
+      const draft = await service.create(masterkey, csv([unanswered]), { category: MC });
+      audit.record.mockClear();
+      prisma.importBatch.update.mockClear();
+      prisma.importBatch.updateMany.mockClear();
+      atLock(() => { db.importBatches[0] = { ...db.importBatches[0]!, ...change }; });
+      expect(await codeOf(service.preview(masterkey, draft.id, choices(answered)))).toEqual({ status: 409, code: 'bulk_preview_required' });
+      expect(db.importBatches[0]).toMatchObject({ state: 'intake', ...change });
+      expect(prisma.importBatch.update).not.toHaveBeenCalled();
+      expect(prisma.importBatch.updateMany).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+    },
+  );
+
+  it('a preview whose sheet and header row are unchanged at the lock promotes the intake once, as before', async () => {
+    const draft = await service.create(masterkey, csv([unanswered]), { category: MC });
+    const { sheetName, headerRow } = db.importBatches[0]!;
+    audit.record.mockClear();
+    atLock(() => { Object.assign(db.importBatches[0]!, { sheetName, headerRow }); });
+    const preview = await service.preview(masterkey, draft.id, choices(answered));
+    expect(preview).toMatchObject({ uploadId: draft.id, rowsToSend: 1 });
+    expect(db.importBatches[0]!.state).toBe('draft');
+    expect(audit.record.mock.calls.map((c) => (c[1] as Row).diff?.bulk?.state)).toEqual([{ before: 'intake', after: 'draft' }]);
   });
 
   it('a verdict whose sheet and header row are unchanged at the lock settles as before', async () => {

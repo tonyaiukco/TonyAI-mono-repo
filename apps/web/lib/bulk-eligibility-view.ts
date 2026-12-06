@@ -18,16 +18,18 @@ export const VERDICT_DEBOUNCE_MS = 400;
 /**
  * The identity of a values request: the verdict on screen answers the request
  * with this key; a different key means the answers changed since and the
- * verdict is asked again. The upload is part of it, so another draft with the
- * same choices is never taken for one already answered.
+ * verdict is asked again. The selection (`bulkSelection`: the upload, its
+ * sheet and header row) is part of it, so another draft, or the same file's
+ * other sheet or header row, with the same column positions and answers is
+ * never taken for one already answered (review of PR #412).
  */
-export function verdictRequestKey(uploadId: string, request: BulkValuesRequest): string {
-  return JSON.stringify({ uploadId, request });
+export function verdictRequestKey(selection: string, request: BulkValuesRequest): string {
+  return JSON.stringify({ selection, request });
 }
 
-/** The upload and the body a request key names (`verdictRequestKey`'s inverse). */
-export function parseVerdictRequestKey(key: string): { uploadId: string; request: BulkValuesRequest } {
-  return JSON.parse(key) as { uploadId: string; request: BulkValuesRequest };
+/** The selection and the body a request key names (`verdictRequestKey`'s inverse). */
+export function parseVerdictRequestKey(key: string): { selection: string; request: BulkValuesRequest } {
+  return JSON.parse(key) as { selection: string; request: BulkValuesRequest };
 }
 
 /** A file value whose rows are not taken: the file's spelling, and a label only where the API discloses one. */

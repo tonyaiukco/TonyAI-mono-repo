@@ -447,6 +447,19 @@ describe('5. a promoted upload whose answers turn to a final zero (item 29)', ()
     expect(await transitions(file.id)).toEqual([]);
   });
 
+  it.each(['sheet', 'header'] as const)('a preview whose positive count was computed on a %s changed before the lock leaves the intake unpromoted: 409 bulk_preview_required (PR2 review)', async (change) => {
+    const user = A.users.standardUser;
+    const file = await unknownFile(user, change === 'sheet' ? '34 ABC 512' : '34 ABC 513');
+    const before = await stateOf(file.id);
+    expect(before.state).toBe('intake');
+    await detach(file.id);
+    expect(await codeOf(changedAfterRead(file.id, change).preview(user, file.id, { columns: COLUMNS, answers: file.positive } as never))).toBe('bulk_preview_required');
+    expect(await stateOf(file.id)).toEqual(before);
+    expect(await transitions(file.id)).toEqual([]);
+    expect(await recent(user)).toEqual([]);
+    expect(await objectExists(runtime, 'import-sources', before.storagePath!)).toBe(true);
+  });
+
   it('a final zero from the start leaves no draft and no transition', async () => {
     const user = A.users.standardUser;
     const file = await unknownFile(user, '34 ABC 502');

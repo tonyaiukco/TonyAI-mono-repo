@@ -167,6 +167,12 @@ export interface BulkFlowState {
   values: BulkValuesDTO | null;
   /** The preview for the current choices; null when any changed since. */
   preview: BulkPreviewDTO | null;
+  /**
+   * How many selections (an upload opened, another sheet or header row, a
+   * reset) this screen has made: part of `bulkSelection`, so a selection made
+   * again (back to sheet 1, the same draft reopened) is still a fresh read.
+   */
+  selections: number;
 }
 
 export const EMPTY_ANSWERS: BulkAnswersState = Object.freeze({ entities: {}, fuels: {}, usages: {} }) as BulkAnswersState;
@@ -181,26 +187,48 @@ export const INITIAL_BULK_FLOW: BulkFlowState = Object.freeze({
   answers: EMPTY_ANSWERS,
   values: null,
   preview: null,
+  selections: 0,
 }) as BulkFlowState;
+
+/**
+ * The identity of what the screen reads for (review of PR #412): the upload,
+ * its sheet and header row, and the selection that made them current. Every
+ * response (columns, values, verdict, preview) carries the selection it was
+ * asked for and is applied only while it is still the one on screen, so a
+ * late answer for another upload, or for the same file's earlier sheet or
+ * header row, never fills this one. Null with no upload on screen.
+ */
+export function bulkSelection(state: Pick<BulkFlowState, "uploadId" | "upload" | "selections">): string | null {
+  if (!state.uploadId) return null;
+  const file = state.upload?.file ?? null;
+  return JSON.stringify({ uploadId: state.uploadId, sheet: file?.sheet.index ?? null, headerRow: file?.headerRow ?? null, n: state.selections });
+}
+
+function sameSheetAndHeader(a: BulkUploadDTO | null, b: BulkUploadDTO): boolean {
+  return (a?.file?.sheet.index ?? null) === (b.file?.sheet.index ?? null) && (a?.file?.headerRow ?? null) === (b.file?.headerRow ?? null);
+}
 
 export type BulkFlowAction =
   /** A file stored as a draft, or a draft resumed from the recent uploads. */
   | { type: "uploaded"; upload: BulkUploadDTO }
   /** Another sheet or header row: the columns are read again. */
   | { type: "fileChanged"; upload: BulkUploadDTO }
-  | { type: "columnsLoaded"; info: BulkColumnsDTO }
+  /** The columns read for `selection` (`bulkSelection`): applied only while it is the one on screen. */
+  | { type: "columnsLoaded"; selection: string; info: BulkColumnsDTO }
   | { type: "setColumn"; field: string; column: number | null }
   | { type: "setFileValue"; patch: Partial<BulkFileValuesChoice>; clear?: (keyof BulkFileValuesChoice)[] }
   /** The entity of every row, for a file with no company column: asked in the values step, so the values stay. */
   | { type: "setFileEntity"; entityKey: string }
-  /** The values read for `uploadId`: applied only while that upload is on screen. */
-  | { type: "valuesLoaded"; uploadId: string; values: BulkValuesDTO }
+  /** The values (and verdict) read for `selection`: applied only while it is the one on screen. */
+  | { type: "valuesLoaded"; selection: string; values: BulkValuesDTO }
   | { type: "answerEntity"; key: string; answer: Omit<BulkEntityAnswer, "key"> | null }
   | { type: "answerFuel"; key: string; answer: string | null }
   | { type: "answerUsage"; key: string; usage: string | null }
   | { type: "previewExpired" }
-  | { type: "previewLoaded"; preview: BulkPreviewDTO }
-  | { type: "goTo"; step: BulkStep }
+  /** The preview read for `selection`: applied only while it is the one on screen. */
+  | { type: "previewLoaded"; selection: string; preview: BulkPreviewDTO }
+  /** A step chosen; with `selection` (a step a response leads to), only while that selection is on screen. */
+  | { type: "goTo"; step: BulkStep; selection?: string }
   | { type: "reset" };
 
 /** Whether the screen may show a step with what it holds: an earlier step always; a later one once its data is loaded for the current choices. */
@@ -227,12 +255,17 @@ function withAnswer<V>(map: Record<string, V>, key: string, value: V | null): Re
 export function bulkFlowReducer(state: BulkFlowState, action: BulkFlowAction): BulkFlowState {
   switch (action.type) {
     case "uploaded":
-      // A draft already on screen keeps its choices; another starts afresh.
-      if (state.uploadId === action.upload.id) return { ...state, upload: action.upload, step: "file" };
-      return { ...INITIAL_BULK_FLOW, uploadId: action.upload.id, upload: action.upload };
+      // A draft already on screen keeps its choices (unless its sheet or header row is no longer the one they were made for); another starts afresh.
+      if (state.uploadId === action.upload.id) {
+        if (sameSheetAndHeader(state.upload, action.upload)) return { ...state, upload: action.upload, step: "file" };
+        return bulkFlowReducer(state, { type: "fileChanged", upload: action.upload });
+      }
+      return { ...INITIAL_BULK_FLOW, uploadId: action.upload.id, upload: action.upload, selections: state.selections + 1 };
     case "fileChanged":
-      return { ...state, upload: action.upload, columnsInfo: null, columns: null, values: null, preview: null, step: "file" };
+      // A new selection: what was read for the earlier sheet or header row, or is still in flight for it, is not this one's.
+      return { ...state, upload: action.upload, columnsInfo: null, columns: null, values: null, preview: null, step: "file", selections: state.selections + 1 };
     case "columnsLoaded": {
+      if (action.selection !== bulkSelection(state)) return state;
       const suggested: BulkColumnChoice = {};
       for (const f of action.info.fields) if (f.kind !== "automatic") suggested[f.key] = f.column;
       return { ...state, columnsInfo: action.info, columns: state.columns ?? suggested };
@@ -248,8 +281,8 @@ export function bulkFlowReducer(state: BulkFlowState, action: BulkFlowAction): B
     case "setFileEntity":
       return { ...state, fileValues: { ...state.fileValues, entity: { entityKey: action.entityKey } }, preview: null };
     case "valuesLoaded":
-      // An answer for another upload (one left while its request was in flight) is not this one's.
-      if (action.uploadId !== state.uploadId) return state;
+      // An answer for another upload, sheet or header row (one left while its request was in flight) is not this one's.
+      if (action.selection !== bulkSelection(state)) return state;
       return { ...state, values: action.values, preview: null };
     case "answerEntity":
       return { ...state, answers: { ...state.answers, entities: withAnswer(state.answers.entities, action.key, action.answer) }, preview: null };
@@ -260,11 +293,13 @@ export function bulkFlowReducer(state: BulkFlowState, action: BulkFlowAction): B
     case "previewExpired":
       return { ...state, step: "columns", values: null, preview: null };
     case "previewLoaded":
+      if (action.selection !== bulkSelection(state)) return state;
       return { ...state, preview: action.preview };
     case "goTo":
+      if (action.selection !== undefined && action.selection !== bulkSelection(state)) return state;
       return stepReachable(state, action.step) ? { ...state, step: action.step } : state;
     case "reset":
-      return INITIAL_BULK_FLOW;
+      return { ...INITIAL_BULK_FLOW, selections: state.selections + 1 };
   }
 }
 

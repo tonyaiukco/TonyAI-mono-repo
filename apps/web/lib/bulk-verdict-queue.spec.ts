@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { IDLE_VERDICT_QUEUE, askVerdict, dropVerdicts, inFlightFor, switchUpload, verdictReturned, type VerdictQueue, type VerdictRequest } from './bulk-verdict-queue';
+import { IDLE_VERDICT_QUEUE, askVerdict, dropVerdicts, inFlightFor, switchSelection, verdictReturned, type VerdictQueue, type VerdictRequest } from './bulk-verdict-queue';
 
 /**
  * The values step's verdict requests (review fix 5): each is a write on the
@@ -13,8 +13,9 @@ function harness() {
   const sent: VerdictRequest[] = [];
   const shown: string[] = [];
   return {
-    ask(uploadId: string, key: string) {
-      const step = askVerdict(queue, uploadId, key);
+    /** Asks for a verdict; the selection defaults to the upload itself (one sheet, one header row). */
+    ask(uploadId: string, key: string, selection: string = uploadId) {
+      const step = askVerdict(queue, { uploadId, selection, key });
       queue = step.queue;
       if (step.send) sent.push(step.send);
     },
@@ -30,9 +31,9 @@ function harness() {
     drop() {
       queue = dropVerdicts(queue);
     },
-    /** Another upload comes on screen. */
-    switchTo(uploadId: string | null) {
-      queue = switchUpload(queue, uploadId);
+    /** Another selection (upload, sheet or header row) comes on screen. */
+    switchTo(selection: string | null) {
+      queue = switchSelection(queue, selection);
     },
     get queue() {
       return queue;
@@ -50,7 +51,7 @@ describe('one values request in flight per upload', () => {
     h.ask('u1', 'c');
     h.ask('u1', 'd');
     expect(h.sent.map((r) => r.key)).toEqual(['a']);
-    expect(h.queue.trailing).toBe('d');
+    expect(h.queue.trailing?.key).toBe('d');
     const first = h.returns(h.sent[0].id);
     expect(first).toMatchObject({ show: false, idle: false });
     expect(h.sent.map((r) => r.key)).toEqual(['a', 'd']);
@@ -182,10 +183,58 @@ describe('the queue is kept per upload (review: a response applied to another up
     h.ask('A', 'a');
     h.ask('A', 'b');
     h.switchTo('A');
-    expect(h.queue.trailing).toBe('b');
+    expect(h.queue.trailing?.key).toBe('b');
     h.switchTo(null);
     expect(h.queue.trailing).toBeNull();
     expect(h.returns(h.sent[0].id)).toMatchObject({ show: false, send: null });
     expect(h.shown).toEqual([]);
+  });
+});
+
+describe('the queue is kept per selection: the same draft’s sheet or header row (review of PR #412)', () => {
+  it('sheet 1’s delayed verdict is not shown after sheet 2 is chosen, and sheet 2 is asked with the very same column positions', () => {
+    const h = harness();
+    // Sheet 1's request is in flight; the user picks sheet 2 of the same draft.
+    h.ask('A', '{"sheet":1,"columns":"same"}', 'A/sheet1');
+    h.ask('A', '{"sheet":1,"columns":"later"}', 'A/sheet1');
+    h.switchTo('A/sheet2');
+    expect(h.queue.trailing).toBeNull();
+    // Still the same draft: its next request waits for the write in flight.
+    expect(inFlightFor(h.queue, 'A')).toBe(true);
+    // Sheet 2 asks while sheet 1 is in flight: queued behind it, not sent alongside.
+    h.ask('A', '{"sheet":2,"columns":"same"}', 'A/sheet2');
+    expect(h.sent).toHaveLength(1);
+    expect(h.queue.trailing).toMatchObject({ selection: 'A/sheet2' });
+    // Sheet 1's (11-row) answer returns late: not shown; sheet 2's request goes now.
+    expect(h.returns(h.sent[0].id)).toMatchObject({ show: false, idle: false });
+    expect(h.sent.map((r) => [r.selection, r.key])).toEqual([
+      ['A/sheet1', '{"sheet":1,"columns":"same"}'],
+      ['A/sheet2', '{"sheet":2,"columns":"same"}'],
+    ]);
+    expect(h.returns(h.sent[1].id)).toMatchObject({ show: true, idle: true });
+    expect(h.shown).toEqual(['{"sheet":2,"columns":"same"}']);
+  });
+
+  it('sheet 1 returning before sheet 2 asks shows nothing; sheet 2 is then sent on its own', () => {
+    const h = harness();
+    h.ask('A', 'k1', 'A/sheet1');
+    h.switchTo('A/sheet2');
+    expect(h.returns(h.sent[0].id)).toMatchObject({ show: false, send: null, idle: true });
+    h.ask('A', 'k2', 'A/sheet2');
+    expect(h.sent.map((r) => r.selection)).toEqual(['A/sheet1', 'A/sheet2']);
+    h.returns(h.sent[1].id);
+    expect(h.shown).toEqual(['k2']);
+  });
+
+  it('a request in flight for a selection no longer on screen is never shown, even if asked again with its own key', () => {
+    const h = harness();
+    h.ask('A', 'k', 'A/sheet1');
+    h.switchTo('A/sheet2');
+    h.switchTo('A/sheet1-again');
+    h.ask('A', 'k', 'A/sheet1-again');
+    expect(h.returns(h.sent[0].id)).toMatchObject({ show: false, idle: false });
+    expect(h.sent.map((r) => r.selection)).toEqual(['A/sheet1', 'A/sheet1-again']);
+    h.returns(h.sent[1].id);
+    expect(h.shown).toEqual(['k']);
   });
 });

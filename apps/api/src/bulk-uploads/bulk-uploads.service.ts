@@ -438,9 +438,12 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     const plan = planRows({ ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues: this.fileValuesOf(body), answers });
     // PR2 (item 29): only a final, positive count opens the preview, whatever
     // the client shows; an intake becomes the draft here if the values step
-    // did not already make it one.
+    // did not already make it one — under the upload's row lock and only on
+    // the sheet and header row this count was computed on, as at the values
+    // step (`bulk_preview_required`, nothing changed, when another tab has
+    // switched them since this request read the upload).
     if (!mayProceedToPreview(eligibilityOf(plan, answers, context, user, read.rows.length))) throw bulkErrors.notEligible();
-    if (upload.state === 'intake') upload = await this.promote(user, upload);
+    if (upload.state === 'intake') upload = await this.settleVerdict(user, upload, 'positive');
     // An organisation with no key has stored no keyed row: nothing to repeat.
     const key = await readDedupeKey(this.prisma, upload.organisationId);
     if (key) await this.markRepeats(this.prisma, upload, plan, key);
@@ -687,27 +690,9 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
   }
 
   /**
-   * PR2 (item 29): an intake becomes a resumable draft — once (a conditional
-   * update; a concurrent promotion leaves one), audited. The same id: the
-   * screen's handle never changes.
-   */
-  private async promote(user: RequestUser, upload: ImportBatch): Promise<ImportBatch> {
-    return this.prisma.$transaction(async (tx) => {
-      const { count } = await tx.importBatch.updateMany({ where: { id: upload.id, state: 'intake' }, data: { state: 'draft' } });
-      if (count === 1) {
-        await this.audit.record(
-          user,
-          { action: 'update', entity: 'import_batch', entityId: upload.id, diff: { bulk: { state: { before: 'intake', after: 'draft' } } } },
-          tx,
-        );
-      }
-      return tx.importBatch.findUniqueOrThrow({ where: { id: upload.id } });
-    });
-  }
-
-  /**
-   * PR2 (item 29): the values step's final verdict applied to the upload, in
-   * one transaction under the upload's row lock and on the state read there
+   * PR2 (item 29): the values step's final verdict — or the preview's positive
+   * one on an intake — applied to the upload, in one transaction under the
+   * upload's row lock and on the state read there
    * (PR2 review: never on the state read at the start of the request, which a
    * concurrent values step may have changed). A positive verdict makes an
    * intake the draft (audited once). A final zero leaves no draft: a draft

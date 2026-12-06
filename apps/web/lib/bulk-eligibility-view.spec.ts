@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { BulkEligibilityDTO, BulkEligibilityValueDTO } from '@/lib/types';
-import { EMPTY_ANSWERS, choicesRequest, INITIAL_BULK_FLOW } from './bulk-flow-view';
+import type { BulkEligibilityDTO, BulkEligibilityValueDTO, BulkUploadDTO } from '@/lib/types';
+import { EMPTY_ANSWERS, bulkFlowReducer, bulkSelection, choicesRequest, INITIAL_BULK_FLOW } from './bulk-flow-view';
 import {
   afterVerdict,
   eligibilityPanel,
@@ -273,14 +273,26 @@ describe('the verdict request', () => {
     const before = verdictRequestKey('u', choicesRequest(state));
     const after = verdictRequestKey('u', choicesRequest({ ...state, answers: { ...EMPTY_ANSWERS, entities: { gamma: { answer: 'skip' } } } }));
     expect(after).not.toBe(before);
-    expect(parseVerdictRequestKey(after)).toMatchObject({ uploadId: 'u', request: { answers: { entities: [{ key: 'gamma', answer: 'skip' }] } } });
+    expect(parseVerdictRequestKey(after)).toMatchObject({ selection: 'u', request: { answers: { entities: [{ key: 'gamma', answer: 'skip' }] } } });
   });
 
-  it('the upload is part of the key: another draft with the same choices is asked for its own verdict', () => {
+  it('the selection is part of the key: another draft with the same choices is asked for its own verdict', () => {
     const request = choicesRequest({ ...INITIAL_BULK_FLOW, columns: { entity: 1 } });
     const a = verdictRequestKey('A', request);
     const b = verdictRequestKey('B', request);
     expect(b).not.toBe(a);
-    expect(parseVerdictRequestKey(b)).toEqual({ uploadId: 'B', request });
+    expect(parseVerdictRequestKey(b)).toEqual({ selection: 'B', request });
+  });
+
+  it('review of PR #412: the same draft’s other sheet, with identical column positions and answers, is asked for its own verdict', () => {
+    const u = { id: 'u', file: { sheet: { name: 'S1', index: 0, worksheet: true }, headerRow: 1 } } as unknown as BulkUploadDTO;
+    const onSheet1 = { ...INITIAL_BULK_FLOW, uploadId: 'u', upload: u, columns: { entity: 1 }, selections: 1 };
+    const onSheet2 = bulkFlowReducer(onSheet1, { type: 'fileChanged', upload: { ...u, file: { ...u.file!, sheet: { name: 'S2', index: 1, worksheet: true } } } });
+    const request = choicesRequest(onSheet1);
+    expect(choicesRequest({ ...onSheet2, columns: onSheet1.columns })).toEqual(request);
+    const sheet1Key = verdictRequestKey(bulkSelection(onSheet1)!, request);
+    const sheet2Key = verdictRequestKey(bulkSelection(onSheet2)!, request);
+    expect(sheet2Key).not.toBe(sheet1Key);
+    expect(parseVerdictRequestKey(sheet2Key).selection).toBe(bulkSelection(onSheet2));
   });
 });
