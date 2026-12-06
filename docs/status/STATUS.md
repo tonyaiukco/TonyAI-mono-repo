@@ -4,7 +4,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Release
 
-- Hosted QA serves `main` at #407 as revision `ci142-2`. There is no production environment yet (LP2-04's production part).
+- Hosted QA serves `main` at #415 as revision `ci150-1` (Round 2 PR3, #414, and the owner-check budget, #415). There is no production environment yet (LP2-04's production part).
 - Factor library on QA: the TR erratum (IPCC ordinal 4) and the fire-suppression erratum (IPCC ordinal 5) are live and sealed beside ETKB ordinal 1 and IPCC ordinal 2 (MGO); IPCC ordinals 1 and 3 are withdrawn. Loaded on `ci110-1` (#374).
 - Twelve records in review (ten submitted, two under review) are `calculation_stale` after the errata: each is refused at approval, and its approver returns it so the author saves it again.
 
@@ -17,8 +17,8 @@ Where the project stands, read at the start of every session. The orchestrator r
 - Group A of those follow-ups (`phase3-follow-ups-group-a`; items 5, 6, 11a–c, 18, 24–26 and an intensity 502): merged (#383) and live on QA as `ci119-3`.
 - Group B (`phase3-follow-ups-group-b`; items 14, 19, 28; [D-20261202-01](../decisions/log/2026-12.md#d-20261202-01)): merged (#388) and live on QA as `ci124-1`, with one read-policy migration.
 - Phase 3 Fixes v3, the QA team's 17 items ([D-20261204-01](../decisions/log/2026-12.md#d-20261204-01)): merged as #400–#407; open notes in its [follow-ups](../plan/open-questions/2026-12-04-phase3-fixes-v3.md).
-- Phase 3 Round 2 (items 18–29; 24 deferred): PR1 (#411) and PR2 (#412, items 19, 22, 23, 26, 27, 29) merged, live on QA as `ci147-2`. PR3 (items 18, 20, 21, 25, 28) is next.
-- Round 2 rulings: one reporter tile ([D-20261206-01](../decisions/log/2026-12.md#d-20261206-01)); upload disclosure ([D-20261206-02](../decisions/log/2026-12.md#d-20261206-02)).
+- Phase 3 Round 2 (items 18–29; 24 deferred): PR1–PR3 (#411, #412, #414) merged, live on QA as `ci150-1`; item 18's notice waits for counsel. Follow-ups: [PR2](../plan/open-questions/2026-12-06-phase3-round2-pr2.md), [PR3](../plan/open-questions/2026-12-06-phase3-round2-pr3.md).
+- Round 2 rulings: [D-20261206-01](../decisions/log/2026-12.md#d-20261206-01) to [D-20261206-04](../decisions/log/2026-12.md#d-20261206-04) (reporter tile, upload disclosure, year closure and leakage, the PR3 review).
 - The rest of group B is closed, tied to its work or external ([D-20261202-02](../decisions/log/2026-12.md#d-20261202-02)); item 27 waits for the owner (Owed).
 - The three carried-over standard-user accounts on hosted QA need no conversion: a role is now held per company ([D-20261201-05](../decisions/log/2026-12.md#d-20261201-05)).
 - Cards in progress: LP4-09 (Bug Report v5), LP4-08 (the v4 sprint: every package's pull request merged, QA acceptance open), LP2-04 (QA part done; production deferred), LP3-04, LP4-05, LP0-02. Rows: [backlog](../plan/backlog.md).
@@ -32,7 +32,8 @@ Where the project stands, read at the start of every session. The orchestrator r
 - **Owner:** LP2-04's production part, which G5 requires: the production domain name, a separate Supabase Cloud project, verified-domain email, zero demo rows.
 - **Owner:** a trial database-plus-Storage restore in an isolated Supabase project (LP5-03).
 - **Owner:** LP0-02's D20, D21 and D23 are provisional on legal review; D24 (the lawyer) and D08 (certificates) are open.
-- **Reviewer:** a plausibility range for a company's gas composition ([open question](../plan/open-questions/2026-11-29-specification-v2-1-follow-ups.md)).
+- **Counsel:** item 18's approved TR/EN notice text and the ruling on a separate explicit consent; the notice gate stays closed until then.
+- **Owner/Arda:** item 21's S4, an authorised count of the target library's rows by release status ([open question](../plan/open-questions/2026-12-06-phase3-round2-pr3.md)).
 - **Reviewer:** two go-live pack documents are not in the repository, the Developer Handoff Index and the Program Roadmap ([open question](../plan/open-questions/2026-11-30-go-live-readiness-review-rev-3-against-the-repository.md)).
 
 ## Next
