@@ -300,7 +300,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
         by: ['skipReason'], where: { importBatchId: id, state: 'skipped' }, _count: { _all: true }, orderBy: { skipReason: 'asc' },
       }) : [];
       const [source] = wholeUpload && allPackageSourcesKnown ? await tx.$queryRaw<Array<{ quantity: string | null }>>`
-        SELECT CASE WHEN count(*) > 0 AND count(quantity) = count(*) THEN sum(quantity)::text END AS quantity
+        SELECT CASE WHEN count(*) > 0 AND count(quantity) = count(*) THEN trim_scale(sum(quantity))::text END AS quantity
         FROM bulk_rows WHERE import_batch_id = ${id}::uuid AND skip_reason IS DISTINCT FROM 'total_row'` : [];
       const uploadTotal = wholeUpload ? sumPackageLines(companies.map(c => c.total)) : null;
       return { uploadId: id, unit: 'litres', companies,
