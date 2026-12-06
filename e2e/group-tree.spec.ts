@@ -288,6 +288,7 @@ test("a location states a type and a city; in Turkish the register names the ass
     await login(page, ADMIN_EMAIL);
     await page.goto(`/subsidiaries/${company.id}`);
     await page.getByLabel(enSubsidiaries.locations.name, { exact: true }).fill('E2E Tree Station');
+    await expect(page.getByTestId('gas-composition-card')).toHaveCount(0);
     // Opened from the middle of the window: from its bottom edge the ten types run past it.
     const typeField = page.getByRole('combobox', { name: enSubsidiaries.locations.type });
     await typeField.evaluate((el) => el.scrollIntoView({ block: 'center' }));
