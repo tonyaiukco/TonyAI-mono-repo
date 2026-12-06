@@ -67,7 +67,9 @@ import type { CaptureSnapshot } from '../common/capture-snapshot';
 import { NUMBER_TOLERANCE } from './snapshot-staleness';
 import {
   capacityMethod,
+  carriesGasComposition,
   leakageComposition,
+  type CompanyGasComposition,
   naturalGasChain,
   naturalGasEnergyChain,
   snapshotParameterRow,
@@ -620,8 +622,21 @@ export class CalculationsService {
     } else if (trRule === 'leakage') {
       const steps = normalize(input.value, input.unit, input.category, conversion);
       const rows = await readReleaseParameters(this.prisma, factor.release.id);
-      priced = steps;
-      const leak = leakageComposition(rows);
+      // Before the composition defaults are loaded the company's values are
+      // not read: the figure is the factor's alone, as before the rule.
+      const leak = leakageComposition(rows, carriesGasComposition(rows) ? await this.companyGasComposition(input, options.organisationId ?? null) : null);
+      if (leak === null || leak.ratio === null) {
+        priced = steps;
+      } else {
+        priced = {
+          ...steps,
+          normalizedValue: steps.normalizedValue * leak.ratio,
+          conversionApplied: true,
+          conversionFactor: (steps.conversionFactor ?? 1) * leak.ratio,
+          // Joined, never replaced: a unit step's own basis stays readable.
+          conversionBasis: [steps.conversionBasis, leak.basis].filter((b): b is string => Boolean(b)).join('; '),
+        };
+      }
       if (leak !== null) {
         inputs = leak.inputs;
         parameterRows = leak.rowsUsed.map(snapshotParameterRow);
@@ -706,12 +721,26 @@ export class CalculationsService {
       );
       if (!path.ok) continue;
       const rows = await readReleaseParameters(this.prisma, path.factor.release.id);
-      const leak = leakageComposition(rows);
+      const leak = carriesGasComposition(rows) ? leakageComposition(rows, null) : null;
       if (!leak) continue;
       const [density, share] = leak.inputs;
       defaults.push({ reportingYear, densityKgPerSm3: density.value, methaneShare: share.value, edition: path.factor.release.edition });
     }
     return defaults;
+  }
+
+  /**
+   * The record's company's own network gas composition for its year, or none —
+   * read in the organisation the caller established, never by the company's id
+   * alone: a company moved to another organisation meanwhile reads as having
+   * none for the earlier one (review of 75f16994). No organisation, no read.
+   */
+  private async companyGasComposition(input: CalculationInput, organisationId: string | null): Promise<CompanyGasComposition | null> {
+    if (!input.subsidiaryId || !organisationId) return null;
+    return this.prisma.networkGasComposition.findFirst({
+      where: { subsidiaryId: input.subsidiaryId, reportingYear: input.reportingYear, organisationId, active: true },
+      select: { densityKgPerSm3: true, methaneShare: true },
+    });
   }
 
   /**

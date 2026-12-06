@@ -1,3 +1,4 @@
+import { GasCompositionOutsideBoundaryError } from '../inventory-boundary/errors';
 import { pendingNoticeError, changedNoticeError } from '../auth/reviewed-notices';
 import { companyLogoInvalid } from '../subsidiaries/company-logo-file';
 import { companyAlreadyRegistered } from '../subsidiaries/company-names';
@@ -293,6 +294,7 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   access_changed: () => new AccessChangedError(),
   notice_acknowledgement_required: pendingNoticeError,
   notice_version_changed: changedNoticeError,
+  gas_composition_outside_boundary: () => new GasCompositionOutsideBoundaryError(),
   reporting_year_closed: () => new ReportingYearClosedError(),
   non_authoritative_approval_refused: () => new NonAuthoritativeApprovalRefusedError(),
   single_entry_period_conflict: () =>

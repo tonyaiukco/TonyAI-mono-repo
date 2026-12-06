@@ -269,8 +269,8 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   // the answer and who corrected it, RUNTIME_COLUMN_UPDATES) or deleted on
   // the saved mappings screen; a key never changes.
   bulk_mappings: ['SELECT', 'INSERT', 'DELETE'],
-  // Historical company gas settings are read-only after release-based pricing.
-  network_gas_compositions: ['SELECT'],
+  // Historical values stay stored when the masterkey selects the release default.
+  network_gas_compositions: ['SELECT', 'INSERT'],
   // Phase 3 (item 08): a company's logo. A replace deletes the old row and
   // inserts the new one in one transaction; a row is never updated.
   subsidiary_logos: ['SELECT', 'INSERT', 'DELETE'],
@@ -319,6 +319,7 @@ export const RUNTIME_COLUMN_INSERTS = Object.freeze({
 
 /** Column-level UPDATE grants on tables whose table-level UPDATE is withheld. */
 export const RUNTIME_COLUMN_UPDATES = Object.freeze({
+  network_gas_compositions: ['active', 'density_kg_per_sm3', 'methane_share', 'updated_by', 'updated_at'],
   boundary_declaration_cells: ['applicability', 'reason'],
   boundary_declarations: ['synced_at'],
   reporting_year_closures: ['reopened_by', 'reopened_at', 'reopen_reason', 'open_key'],
@@ -1157,6 +1158,7 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
       type: ROW | BEFORE | ON.insert | ON.update | ON.delete, definer: true })),
   { table: 'reporting_year_closures', fn: 'advance_reporting_year_revision', trigger: 'advance_reporting_year_revision', type: ROW | BEFORE | ON.insert | ON.update, definer: true },
   { table: 'reporting_year_closure_exclusions', fn: 'guard_year_exclusion_insert', trigger: 'guard_year_exclusion_insert', type: ROW | BEFORE | ON.insert, definer: true },
+  { table: 'network_gas_compositions', fn: 'guard_record_reporting_year', trigger: 'guard_gas_reporting_year', type: ROW | BEFORE | ON.insert | ON.update, definer: true },
   { table: 'fuel_batches', fn: 'guard_package_reporting_year', trigger: 'guard_package_reporting_year', type: ROW | BEFORE | ON.update | ON.delete, definer: true },
   { table: 'reviewed_notices', trigger: 'reviewed_notice_publication', fn: 'reviewed_notice_publication', type: ROW | BEFORE | ON.insert | ON.update | ON.delete },
   { table: 'factor_releases', trigger: 'lock_factor_release_standing', fn: 'lock_factor_release_standing', type: BEFORE | ON.insert | ON.update | ON.delete, columns: ['status', 'sealed_at'] },
@@ -1695,6 +1697,7 @@ function pinsPgTempLast(config) {
 
 /** The tables the integrity triggers guard: nothing else may hook into them. */
 const GUARDED_TABLES = Object.freeze([
+  'network_gas_compositions',
   'boundary_declarations', 'boundary_declaration_cells', 'boundary_declaration_entities', 'boundary_declaration_sources', 'boundary_declaration_policies',
   'reviewed_notices',
   'activity_records', 'factor_releases', 'emission_factors', 'unit_conversions', 'factor_parameters', 'factor_release_events', 'subsidiaries',

@@ -9,7 +9,7 @@ describe("the company page's gas composition rows", () => {
   const today = new Date("2026-11-29T12:00:00");
   const dto = {
     subsidiaryId: "company-a",
-    compositions: [{ subsidiaryId: "company-a", reportingYear: 2025, densityKgPerSm3: 0.75, methaneShare: 0.96, updatedBy: "u", updatedAt: "" }],
+    compositions: [{ active: true, subsidiaryId: "company-a", reportingYear: 2025, densityKgPerSm3: 0.75, methaneShare: 0.96, updatedBy: "u", updatedAt: "" }],
     defaults: [2024, 2025, 2026].map((reportingYear) => ({ reportingYear, densityKgPerSm3: 0.7409, methaneShare: 0.92, edition: "E" })),
   };
 
