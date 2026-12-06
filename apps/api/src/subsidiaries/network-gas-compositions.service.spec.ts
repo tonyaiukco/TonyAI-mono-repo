@@ -1,3 +1,4 @@
+import type { AuditService } from '../audit/audit.service';
 import { ForbiddenException } from '@nestjs/common';
 import { type UserRole } from '@tonyai/shared-types';
 import { describe, expect, it, vi } from 'vitest';
@@ -65,7 +66,7 @@ function build() {
     networkGasDefaults: vi.fn(async () => [{ reportingYear: 2025, densityKgPerSm3: 0.7409, methaneShare: 0.92, edition: 'E' }]),
   };
   const service = new NetworkGasCompositionsService(
-    prisma as unknown as PrismaService, calculations as unknown as CalculationsService,
+    prisma as unknown as PrismaService, calculations as unknown as CalculationsService, audit as unknown as AuditService,
   );
   return { service, prisma, audit, store, calculations, movedTo };
 }

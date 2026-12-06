@@ -95,6 +95,8 @@ import type {
   CreateTargetInput,
   DashboardKpi,
   BoundaryExclusionDTO,
+  NetworkGasCompositionDTO,
+  PutNetworkGasCompositionInput,
   NetworkGasCompositionsDTO,
   OrganisationDTO,
   RollUpResponse,
@@ -769,6 +771,13 @@ export const api = {
   // --- A company's network gas composition (calc-engine-v2-1-conformance) ---
   listNetworkGasCompositions: (subsidiaryId: string) =>
     apiFetch<NetworkGasCompositionsDTO>(`/subsidiaries/${encodeURIComponent(subsidiaryId)}/network-gas-compositions`),
+  putNetworkGasComposition: (subsidiaryId: string, year: number, body: PutNetworkGasCompositionInput) =>
+    apiFetch<NetworkGasCompositionDTO>(`/subsidiaries/${encodeURIComponent(subsidiaryId)}/network-gas-compositions/${year}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  deleteNetworkGasComposition: (subsidiaryId: string, year: number) =>
+    apiFetch<void>(`/subsidiaries/${encodeURIComponent(subsidiaryId)}/network-gas-compositions/${year}`, { method: "DELETE" }),
   /** inc26-group-tree: the associates the caller can read (the
    *  boundary-exclusions note); empty for anyone holding no associate. */
   listBoundaryExclusions: () => apiFetch<BoundaryExclusionDTO[]>("/subsidiaries/boundary-exclusions"),

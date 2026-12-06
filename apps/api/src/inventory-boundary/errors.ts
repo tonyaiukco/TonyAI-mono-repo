@@ -77,3 +77,9 @@ export class ReportingYearClosedError extends ConflictException {
     super(errorBody('reporting_year_closed', 'Reopen the reporting year before changing its data.'));
   }
 }
+
+export class GasCompositionOutsideBoundaryError extends ConflictException {
+  constructor() {
+    super(errorBody('gas_composition_outside_boundary', 'Include network leakage in the annual company declaration first.'));
+  }
+}
