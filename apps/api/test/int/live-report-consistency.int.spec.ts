@@ -278,8 +278,8 @@ describe('coverage is the boundary\'s, never a count of what exists (K3)', () =>
     // The PDF says it in words.
     const data = await new ReportsService(runtime, new AuditService(runtime), new PdfRenderer()).assemble(await withAccess(admin()), { template: 'executive_summary', year: YEAR } as never);
     const html = buildReportHtml(data);
-    expect(html).toContain('Boundary version 1 (open, not confirmed): 12 of 12 included obligations satisfied');
-    expect(html).toContain('Coverage gaps: Boundary not confirmed (1).');
+    expect(html).toContain('Inventory declaration: 12 of 12 included obligations satisfied');
+    expect(html).toContain('Coverage gaps: Reporting year is open (1).');
 
     // Confirmed: complete — the one positive reading, and still not a certification.
     const S2 = (await owner.subsidiary.create({

@@ -77,6 +77,7 @@ test('the second period is gated on limited history, and the third says what it 
 
     // Q3 at twice Q2. One earlier period is enough for the rule to run.
     await selectSubsidiary(page, OPTION);
+    await pickByFieldLabel(page, 'Category', 'Electricity');
     await pickByFieldLabel(page, 'Value', 'Q3');
     await page.getByPlaceholder('e.g. 45000').fill('20000');
     await page.getByRole('button', { name: 'Save draft' }).click();
@@ -104,6 +105,7 @@ test('the second period is gated on limited history, and the third says what it 
     // range, and the form says on how much history instead of saying nothing.
     await page.goto('/data-entry');
     await selectSubsidiary(page, OPTION);
+    await pickByFieldLabel(page, 'Category', 'Electricity');
     await pickByFieldLabel(page, 'Value', 'Q4');
     await page.getByPlaceholder('e.g. 45000').fill('14000');
     await page.getByRole('button', { name: 'Save draft' }).click();
