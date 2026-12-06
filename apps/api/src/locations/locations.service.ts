@@ -358,9 +358,7 @@ export class LocationsService {
       throw new ConflictException(
         errorBody(
           'location_in_boundary',
-          `This location is declared in ${versions} inventory boundary version(s), which record the sites ` +
-            'an inventory covers and the months each operated. Remove it from an open version first; ' +
-            'a confirmed or captured version never changes, so a location declared in one stays.',
+          `This location is listed in ${versions} retained inventory declaration(s). Its reporting history requires keeping the location.`,
           { count: versions },
         ),
       );
@@ -517,8 +515,7 @@ export class LocationsService {
         throw new ConflictException(
           errorBody(
             'location_declared_during_delete',
-            'This location was declared in an inventory boundary version when it was being deleted, so it ' +
-              'was not deleted. Check the inventory boundary and try again.',
+            'An inventory declaration referenced this location during deletion. Its reporting history requires keeping the location.',
           ),
         );
       }

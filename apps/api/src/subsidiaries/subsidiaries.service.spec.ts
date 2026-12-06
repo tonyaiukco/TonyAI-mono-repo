@@ -1403,7 +1403,7 @@ describe('SubsidiariesService', () => {
       countBoundaryVersions(prisma, { frozen: 2, open: 1 });
 
       const message = await refusal(service.remove(user, 'sub-1'));
-      expect(message).toMatch(/declared in 2 confirmed or captured inventory boundary version\(s\)/);
+      expect(message).toMatch(/listed in 2 retained inventory snapshot\(s\)/);
       expect(message).toMatch(/"inactive"/);
       // The same refusal as facts, standing alone as its sentence does.
       expect((await service.summary(user, 'sub-1')).blockerCounts).toEqual([{ kind: 'frozenBoundaryVersions', count: 2 }]);
@@ -1417,7 +1417,7 @@ describe('SubsidiariesService', () => {
       countBoundaryVersions(prisma, { open: 2 });
 
       const message = await refusal(service.remove(user, 'sub-1'));
-      expect(message).toMatch(/2 open inventory boundary version\(s\) declaring it/);
+      expect(message).toMatch(/2 historical inventory declaration\(s\) referencing this subsidiary/);
       expect(message).not.toMatch(/"inactive"/);
       expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
     });
@@ -1430,7 +1430,7 @@ describe('SubsidiariesService', () => {
 
       const s = await service.summary(user, 'sub-1');
       expect(s.hasBlockingDependents).toBe(true);
-      expect(s.blockers).toEqual(['1 open inventory boundary version(s) declaring it']);
+      expect(s.blockers).toEqual(['1 historical inventory declaration(s) referencing this subsidiary']);
       expect(s.blockerCounts).toEqual([{ kind: 'openBoundaryVersions', count: 1 }]);
       expect(Object.keys(s).sort()).toEqual([
         'blockerCounts', 'blockers', 'children', 'denominators', 'hasBlockingDependents', 'locations', 'openRecords',

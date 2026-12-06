@@ -865,9 +865,7 @@ export class SubsidiariesService {
     }
     if (c.frozenBoundaryVersions > 0) {
       const message =
-        `This subsidiary is declared in ${c.frozenBoundaryVersions} confirmed or captured inventory ` +
-        'boundary version(s), which record the inventory a report was issued from and never ' +
-        'change, so a subsidiary declared in one stays. Set its status to "inactive" to retire it instead.';
+        `This subsidiary is listed in ${c.frozenBoundaryVersions} retained inventory snapshot(s). Its reporting history requires keeping the subsidiary. Set its status to "inactive" to retire it.`;
       return {
         message,
         blockers: [message],
@@ -907,7 +905,7 @@ export class SubsidiariesService {
     if (c.targets > 0) add('targets', `${c.targets} reduction target(s)`);
     if (c.denominators > 0) add('denominators', `${c.denominators} intensity denominator(s)`);
     if (c.openBoundaryVersions > 0) {
-      add('openBoundaryVersions', `${c.openBoundaryVersions} open inventory boundary version(s) declaring it`);
+      add('openBoundaryVersions', `${c.openBoundaryVersions} historical inventory declaration(s) referencing this subsidiary`);
     }
     // inc26-central-reporter-onboarding: the trace of another company's
     // records (C6), and a central reporter's one main company (B2).

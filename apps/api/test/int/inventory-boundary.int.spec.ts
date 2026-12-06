@@ -701,7 +701,7 @@ describe('deletion: a declared subsidiary or site stays (W9); the organisation t
     try {
       const siteRefusal = await failure(locations.remove(a.users.masterkey, site));
       expect(siteRefusal).toBeInstanceOf(ConflictException);
-      expect((siteRefusal as Error).message).toMatch(/declared in 1 inventory boundary version\(s\)/);
+      expect((siteRefusal as Error).message).toMatch(/listed in 1 retained inventory declaration\(s\)/);
     } finally {
       await owner.inventoryBoundary.delete({ where: { id: open.boundaryId } });
     }
@@ -709,7 +709,7 @@ describe('deletion: a declared subsidiary or site stays (W9); the organisation t
     try {
       const refusal = await failure(subsidiaries.remove(b.users.masterkey, b.subsidiaryId));
       expect(refusal).toBeInstanceOf(ConflictException);
-      expect((refusal as Error).message).toMatch(/1 open inventory boundary version\(s\) declaring it/);
+      expect((refusal as Error).message).toMatch(/1 historical inventory declaration\(s\) referencing this subsidiary/);
     } finally {
       await owner.inventoryBoundary.delete({ where: { id: openB.boundaryId } });
     }
@@ -718,7 +718,7 @@ describe('deletion: a declared subsidiary or site stays (W9); the organisation t
     await createBoundary(owner, a, { locationId: siteA, version: 22, frozen: true });
     const kept = await failure(subsidiaries.remove(a.users.masterkey, a.subsidiaryId));
     expect(kept).toBeInstanceOf(ConflictException);
-    expect((kept as Error).message).toMatch(/declared in \d+ confirmed or captured inventory boundary version\(s\)[\s\S]*"inactive"/);
+    expect((kept as Error).message).toMatch(/listed in \d+ retained inventory snapshot\(s\)[\s\S]*"inactive"/);
 
     // The race: the check passes, then a version declares the site before
     // the delete runs — the guard's TA014 answers the same 409.
@@ -733,7 +733,7 @@ describe('deletion: a declared subsidiary or site stays (W9); the organisation t
     }
     const racedRefusal = await failure(raced);
     expect(racedRefusal).toBeInstanceOf(ConflictException);
-    expect((racedRefusal as Error).message).toMatch(/declared in 1 inventory boundary version\(s\)/);
+    expect((racedRefusal as Error).message).toMatch(/listed in 1 retained inventory declaration\(s\)/);
     await owner.inventoryBoundary.delete({ where: { id: late!.boundaryId } });
     expect(await owner.location.count({ where: { id: site } })).toBe(1);
     await owner.location.delete({ where: { id: site } });
