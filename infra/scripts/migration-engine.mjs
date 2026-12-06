@@ -10,6 +10,10 @@ export const safeCode = (value) => {
   return typeof code === 'string' && /^P[1-3][0-9]{3}$/.test(code) ? code : null;
 };
 
+/** The one report a stop prints: a Prisma code at most, never a message (the runner re-checks it). */
+export const stopReport = (error) => ({ status: 'STOPPED',
+  prisma_code: typeof error?.prismaCode === 'string' && /^P[1-3][0-9]{3}$/.test(error.prismaCode) ? error.prismaCode : null, retry: false });
+
 export class Engine {
   constructor(binary, schema, url) {
     this.pending = new Map();
@@ -135,7 +139,7 @@ const main = async () => {
     engine = new Engine('/engine/schema-engine', '/migration/schema.prisma', input.url);
     console.log(JSON.stringify(await execute(engine, bundle, input.operation)));
   } catch (error) {
-    console.log(JSON.stringify({ status: 'STOPPED', prisma_code: error.prismaCode ?? null, retry: false }));
+    console.log(JSON.stringify(stopReport(error)));
     process.exitCode = 1;
   } finally { await engine?.stop(); }
 };

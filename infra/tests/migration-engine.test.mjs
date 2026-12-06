@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Engine, checkHistory, execute, safeCode } from '../scripts/migration-engine.mjs';
+import { Engine, checkHistory, execute, safeCode, stopReport } from '../scripts/migration-engine.mjs';
 
 const names = ['001_first', '002_second'];
 const current = { hasMigrationsTable: true, history: null, failedMigrationNames: [], editedMigrationNames: [] };
@@ -100,6 +100,13 @@ test('privilege checker pins identity and uses read-only transaction, preserving
     { ...good, library: { notices: ['factor fixture'], skipped: [] } },
     { ...good, library: { notices: [], skipped: ['owner incomplete'] } }]) {
     await assert.rejects(checkRoles(client, async () => report, 'owner-check'));
+  }
+});
+
+test('a stop reports only a well-formed Prisma code', () => {
+  assert.deepEqual(stopReport(Object.assign(new Error('postgresql://secret'), { prismaCode: 'P2028' })), { status: 'STOPPED', prisma_code: 'P2028', retry: false });
+  for (const prismaCode of [undefined, null, 'P2028 postgresql://secret', 'P4000', 2028]) {
+    assert.deepEqual(stopReport(Object.assign(new Error('secret'), { prismaCode })), { status: 'STOPPED', prisma_code: null, retry: false });
   }
 });
 
