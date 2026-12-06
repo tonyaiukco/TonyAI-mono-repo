@@ -140,6 +140,7 @@
     "not_valid_for_category": "Kategori için geçerli değil",
     "outside_access": "Erişiminizin dışında",
     "not_fuel": "Yakıt değil",
+    "single_entry_period_conflict": "Bu dönem için diğer tarafın veri girişi var.",
     "skipped_by_user": "Sizin seçiminizle alınmadı"
   },
   "overlap": {
