@@ -1,12 +1,7 @@
 import { test, expect, type Page, type Request } from '@playwright/test';
 import enEntry from '../apps/web/messages/en/dataEntry.json';
 import enErrors from '../apps/web/messages/en/errors.json';
-import { SUB, E2E_YEAR, declareTestCategories, restoreTestCategories, ENTRY_EMAIL, login, pickByFieldLabel } from './helpers';
-
-test.beforeAll(async ({ request }) => {
-  await declareTestCategories(request, SUB.energy, E2E_YEAR, ['Refrigerants']);
-});
-test.afterAll(restoreTestCategories);
+import { ENTRY_EMAIL, login, pickByFieldLabel } from './helpers';
 
 /**
  * The live preview asks the API with the record's reporting period, because the

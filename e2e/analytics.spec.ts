@@ -6,7 +6,7 @@ import enIntensityMetrics from '../apps/web/messages/en/intensityMetrics.json';
 import enReportingContext from '../apps/web/messages/en/reportingContext.json';
 import {
   login,
-  declareTestCategories, restoreTestCategories,
+
   pickByFieldLabel,
   bearer,
   getAccessToken,
@@ -35,12 +35,6 @@ async function openCell(page: Page, cell: string, link: 'Open in Data Entry' | '
   await page.getByRole('link', { name: link }).click();
 }
 
-test.afterAll(restoreTestCategories);
-test.beforeAll(async ({ request }) => {
-  await declareTestCategories(request, SUB.energy, E2E_YEAR, ['Electricity', 'Natural Gas', 'Fuel']);
-  await declareTestCategories(request, SUB.logistics, E2E_YEAR, ['Fuel']);
-  await declareTestCategories(request, SUB.trading, E2E_YEAR, ['Fuel']);
-});
 
 test('emissions analytics renders live tabs; intensity is gated', async ({ page }) => {
   await login(page, ADMIN_EMAIL);

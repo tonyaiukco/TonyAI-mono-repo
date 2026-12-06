@@ -2,7 +2,7 @@ import { test, expect, request as playwrightRequest } from '@playwright/test';
 import anomalyEn from '../apps/web/messages/en/anomaly.json';
 import anomalyTr from '../apps/web/messages/tr/anomaly.json';
 import periodsTr from '../apps/web/messages/tr/periods.json';
-import { declareTestCategories, restoreTestCategories,
+import {
   API_BASE,
   bearer,
   E2E_YEAR,
@@ -17,11 +17,6 @@ import { declareTestCategories, restoreTestCategories,
   findRecordId,
   SUB,
 } from './helpers';
-
-test.beforeAll(async ({ request }) => {
-  await declareTestCategories(request, SUB.gas, E2E_YEAR, ['Electricity']);
-});
-test.afterAll(restoreTestCategories);
 
 /**
  * The short-history anomaly check (BUG-R2-07, owner decision 2026-11-11;
