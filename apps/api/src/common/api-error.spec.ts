@@ -1,5 +1,6 @@
 import { GasCompositionOutsideBoundaryError } from '../inventory-boundary/errors';
 import { pendingNoticeError, changedNoticeError } from '../auth/reviewed-notices';
+import { HandoverRevisionConflict, HandoverRecipientIneligible, HandoverTransferRefused } from '../central-reporting/handover-errors';
 import { companyLogoInvalid } from '../subsidiaries/company-logo-file';
 import { companyAlreadyRegistered } from '../subsidiaries/company-names';
 import 'reflect-metadata';
@@ -149,6 +150,9 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
     new CodedValidationPipe(GLOBAL_VALIDATION_OPTIONS).createExceptionFactory()(
       validateSync(plainToInstance(UpdateActivityRecordDto, { activityValue: ACTIVITY_VALUE_MAX * 2 })),
     ) as HttpException,
+  handover_revision_conflict: () => new HandoverRevisionConflict(),
+  handover_recipient_ineligible: () => new HandoverRecipientIneligible(),
+  handover_transfer_refused: () => new HandoverTransferRefused('period_closed'),
   activity_value_reentry_required: () => new ActivityValueReentryRequiredError(),
   invalid_id: () => {
     try {

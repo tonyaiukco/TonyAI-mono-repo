@@ -332,3 +332,17 @@ describe("activity_type_required on a 422", () => {
     if (locale === "tr") expect(describe_(e, locale).title).toBe(MESSAGES.tr.errors.codes.activity_type_required);
   });
 });
+
+describe("handover_transfer_refused names why the reasoned transfer was refused", () => {
+  it.each(["central_grant_remains", "period_closed"] as const)("words %s in both languages", (cause) => {
+    const e = new ApiError("API 409", 409, "handover_transfer_refused", { cause });
+    expect(describe_(e, "en").title).toBe(MESSAGES.en.errors.variants.handover_transfer_refused[cause]);
+    expect(describe_(e, "tr").title).toBe(MESSAGES.tr.errors.variants.handover_transfer_refused[cause]);
+  });
+
+  it("falls back to the code's own sentence for a cause with none (a replay)", () => {
+    const e = new ApiError("API 409", 409, "handover_transfer_refused", { cause: "not_transferable" });
+    expect(describe_(e, "en").title).toBe(MESSAGES.en.errors.codes.handover_transfer_refused);
+    expect(describe_(e, "tr").title).toBe(MESSAGES.tr.errors.codes.handover_transfer_refused);
+  });
+});

@@ -1,3 +1,4 @@
+import type { CursorPageParams } from './bounded-access';
 /**
  * Central reporting (inc26-central-reporter-onboarding, INC-2.6 Rev.3 §4): a
  * record's owning and reporting entity, the central reporter grant, and the
@@ -79,7 +80,7 @@ export type RecordParty = (typeof RECORD_PARTIES)[number];
 /** PUT /api/v1/users/:id/central-reporter-grant — the whole grant, masterkey
  *  only (`central_reporter.grant`). No company withdraws the grant; companies
  *  with no category are refused as invalid input. */
-export interface CentralReporterGrantInput {
+export interface CentralReporterGrantInput extends HandoverOptions {
   /** The eligible rows the administrator reviewed for this reporting year.
    * The writer independently derives the rows and compares them as sets. */
   preview?: {
@@ -95,3 +96,134 @@ export interface CentralReporterGrantInput {
   role: CompanyRole;
 }
 
+
+/** A preview addresses an existing target even before its assignment row exists. */
+export interface HandoverTarget {
+  kind: 'record' | 'package';
+  id: string;
+}
+
+export interface ImmediateHandoverAssignment {
+  target: HandoverTarget;
+  recipientId: string;
+}
+
+export interface HandoverOptions {
+  assignments?: ImmediateHandoverAssignment[];
+}
+
+export interface HandoverScopeOutcome {
+  existingCompanyRecords?: number;
+  subsidiaryId: string;
+  category: Category;
+  entryParty: RecordParty;
+  editableRecords: number;
+  editablePackages: number;
+}
+
+interface HandoverDescription {
+  label?: string | null;
+  period?: { value: string; year: number } | null;
+}
+
+export interface HandoverPreviewItem extends HandoverDescription {
+  target: HandoverTarget;
+  subsidiaryId: string;
+  category: Category;
+  recipients: HandoverRecipientDTO[];
+}
+
+export interface HandoverImpactDTO {
+  items: HandoverPreviewItem[];
+  scopes: HandoverScopeOutcome[];
+}
+
+export type HandoverImpactRequest =
+  | { action: 'disable' }
+  | { action: 'replace_grant'; grant: Omit<CentralReporterGrantInput, 'assignments'> };
+
+export interface AssignedHandoverListParams extends CursorPageParams {
+  subsidiaryId?: string;
+}
+
+export interface HandoverItemDTO extends HandoverDescription {
+  reviewNote?: string | null;
+  status?: 'draft' | 'rejected';
+  periods?: { value: string; year: number }[];
+  id: string;
+  target: HandoverTarget;
+  subsidiaryId: string;
+  categories: Category[];
+  createdBy: string;
+  assigneeId: string | null;
+  revision: number;
+}
+
+export interface HandoverRecipientDTO {
+  id: string;
+  displayName: string;
+}
+
+export interface HandoverResultDTO {
+  scopes: HandoverScopeOutcome[];
+  assignments: Array<{
+    target: HandoverTarget;
+    outcome: 'assigned' | 'awaiting_assignment';
+  }>;
+}
+
+export interface AssignHandoverRequest {
+  recipientId: string;
+  revision: number;
+}
+
+export interface HandoverVersionConflict {
+  currentRevision: number;
+}
+
+/**
+ * central-reporter-work-handover (D-20261206-06 (3)): a central record or
+ * whole package no transfer covers, in a period and year open now, in a
+ * company and category no central grant covers, whose author holds no grant
+ * for it any more. `GET /work-handovers/transferable`, masterkey only.
+ */
+export interface TransferableItemDTO extends HandoverDescription {
+  target: HandoverTarget;
+  subsidiaryId: string;
+  categories: Category[];
+  status: 'draft' | 'rejected' | 'approved';
+  createdBy: string;
+  /**
+   * `assignable`: a draft or rejected record or package; the transfer opens a
+   * work item awaiting assignment. `coverage_only`: an approved record; the
+   * transfer only opens the period for the company's other sites.
+   */
+  completion: 'assignable' | 'coverage_only';
+}
+
+/** `POST /work-handovers/transfers` — the masterkey's reasoned transfer of one item. */
+export interface ReasonedTransferRequest {
+  target: HandoverTarget;
+  /** Why the item is transferred; kept on the transfer and in the audit trail. */
+  reason: string;
+}
+
+export interface ReasonedTransferResultDTO {
+  target: HandoverTarget;
+  /** The new transfer's generation for the company and category. */
+  generation: number;
+  /** The work item opened for assignment; null for `coverage_only`. */
+  itemId: string | null;
+}
+
+/**
+ * Why a reasoned transfer is refused (409 `handover_transfer_refused`, param
+ * `cause`). The author's own current grant is a central grant, so
+ * `central_grant_remains` answers it too.
+ */
+export const HANDOVER_TRANSFER_REFUSALS = [
+  'central_grant_remains',
+  'period_closed',
+  'not_transferable',
+] as const;
+export type HandoverTransferRefusal = (typeof HANDOVER_TRANSFER_REFUSALS)[number];

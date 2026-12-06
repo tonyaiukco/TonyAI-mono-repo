@@ -41,7 +41,9 @@
     "rows_added": "Rows added",
     "evidence_attached": "Evidence attached",
     "evidence_detached": "Evidence removed",
-    "withdrawn": "Withdrawn"
+    "withdrawn": "Withdrawn",
+    "handover_opened": "Awaiting assignment",
+    "handover_assignment": "Work assignment changed"
   },
   "batchKinds": {
     "recalled": "Recalled",
@@ -91,6 +93,16 @@
     "fuel": "Fuel",
     "year": "Year",
     "month": "Month",
-    "file": "File"
+    "file": "File",
+    "originalCreator": "Original creator",
+    "operator": "Assigned operator"
+  },
+  "handoverReasons": {
+    "central_grant_changed": "Central grant changed",
+    "account_role_changed": "Account role changed",
+    "account_disabled": "Account disabled",
+    "operator_access_changed": "Operator access changed",
+    "masterkey_assignment": "Assigned by masterkey",
+    "historical_grant_reconciliation": "Historical grant reconciled"
   }
 }

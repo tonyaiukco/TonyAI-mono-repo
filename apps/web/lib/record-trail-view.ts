@@ -25,6 +25,8 @@ export interface TrailTranslator {
 export const TRAIL_KIND_STYLE: Readonly<
   Record<TrailEventKind, { mark: string; dot: string; text: string }>
 > = {
+  handover_opened: { mark: "inbox", dot: "bg-[#0369A1]", text: "text-[#334155]" },
+  handover_assignment: { mark: "user-round-plus", dot: "bg-[#4F46E5]", text: "text-[#4338CA]" },
   created: { mark: "plus", dot: "bg-[#64748B]", text: "text-[#334155]" },
   edited: { mark: "pencil", dot: "bg-[#2563EB]", text: "text-[#1D4ED8]" },
   submitted: { mark: "send", dot: "bg-[#0891B2]", text: "text-[#0E7490]" },

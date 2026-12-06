@@ -349,6 +349,10 @@ export interface FuelBatchDTO {
   usage: FuelUsage | null;
   category: Extract<Category, 'Mobile Combustion' | 'Fuel'>;
   status: FuelBatchStatus;
+  /** Actual sender when recorded. Historical responses may omit this field. */
+  submittedBy?: string | null;
+  submittedByName?: string | null;
+  canCompleteHandover?: boolean;
   /** The holder who formed it: its records' author (C8). */
   createdBy: string;
   createdByName: string | null;

@@ -243,3 +243,43 @@ describe('a disabled account (D19) — the one place the session ends', () => {
     expect(assign).toHaveBeenCalledWith(ACCOUNT_DISABLED_PATH);
   });
 });
+
+describe('work handover client', () => {
+  it('preserves the item revision and cursor for a pending package', async () => {
+    const item = { id: 'item', revision: 3, target: { kind: 'package', id: 'batch' }, assigneeId: null };
+    respond({ items: [item], limit: 1, nextCursor: 'next' });
+    expect(await api.pendingHandovers({ limit: 1 })).toEqual({ items: [item], limit: 1, nextCursor: 'next' });
+    expect(call().url.pathname).toBe('/api/v1/work-handovers/pending');
+  });
+
+  it.each([{}, { handover: { scopes: [], assignments: [] } }])('reads both user response shapes', async extra => {
+    const user = { id: 'user', ...extra };
+    respond(user);
+    expect(await api.disableUser('user')).toEqual(user);
+  });
+
+  it.each(['handover_revision_conflict', 'handover_recipient_ineligible'])('preserves %s', async (code) => {
+    respond({ code, message: 'Assignment refused' }, 409);
+    await expect(api.assignHandover('item', { revision: 2, recipientId: 'recipient' }))
+      .rejects.toMatchObject({ code, status: 409 });
+  });
+
+  it('pages the transferable items and posts a reasoned transfer as sent', async () => {
+    const item = { target: { kind: 'record', id: 'rec' }, completion: 'coverage_only', status: 'approved', categories: ['Electricity'] };
+    respond({ items: [item], limit: 1, nextCursor: null });
+    expect(await api.transferableHandovers({ limit: 1 })).toEqual({ items: [item], limit: 1, nextCursor: null });
+    expect(call().url.pathname).toBe('/api/v1/work-handovers/transferable');
+    respond({ target: item.target, generation: 3, itemId: null }, 201);
+    expect(await api.transferHandover({ target: { kind: 'record', id: 'rec' }, reason: 'Author left' }))
+      .toEqual({ target: item.target, generation: 3, itemId: null });
+    expect(call(1).url.pathname).toBe('/api/v1/work-handovers/transfers');
+    expect(call(1).init?.method).toBe('POST');
+    expect(JSON.parse(String(call(1).init?.body))).toEqual({ target: { kind: 'record', id: 'rec' }, reason: 'Author left' });
+  });
+
+  it('preserves handover_transfer_refused and its cause', async () => {
+    respond({ code: 'handover_transfer_refused', message: 'Refused', params: { cause: 'central_grant_remains' } }, 409);
+    await expect(api.transferHandover({ target: { kind: 'package', id: 'batch' }, reason: 'x' }))
+      .rejects.toMatchObject({ code: 'handover_transfer_refused', status: 409, params: { cause: 'central_grant_remains' } });
+  });
+});
