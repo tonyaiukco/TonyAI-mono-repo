@@ -31,7 +31,7 @@
   "coverageHeading": "Inventory coverage (live)",
   "coverageNoBoundary": "No inventory boundary is declared for {year}. Coverage is unknown, so nothing in this report shows that the inventory is complete.",
   "coverageNotReadable": "The {year} inventory boundary declares a subsidiary outside your access, so its coverage is not shown.",
-  "coverageAssessed": "Boundary version {version} ({decision}){extract, select, true {, for this selection} other {}}: {satisfied} of {total} included obligations satisfied; {excluded, plural, one {# source} other {# sources}} excluded with a reason.",
+  "coverageAssessed": "Inventory declaration{extract, select, true {, for this selection} other {}}: {satisfied} of {total} included obligations satisfied; {excluded, plural, one {# source} other {# sources}} excluded with a reason.",
   "decisionConfirmed": "confirmed",
   "decisionUnconfirmed": "frozen, not confirmed",
   "decisionOpen": "open, not confirmed",

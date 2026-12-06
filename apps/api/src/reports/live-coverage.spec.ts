@@ -15,9 +15,11 @@ import { readLiveCoverage } from './live-coverage';
 const boundaryRead = vi.hoisted(() => ({ value: null as InventoryBoundarySnapshot | null }));
 const factsRead = vi.hoisted(() => ({ records: [] as ReportDatasetRecord[], calls: [] as unknown[], fail: null as Error | null }));
 
-vi.mock('../inventory-boundary/boundary-reader', () => ({
-  readInventoryBoundary: vi.fn(async () => boundaryRead.value),
-}));
+vi.mock('../inventory-boundary/boundary-snapshot', async actual => {
+  const original = await actual<typeof import('../inventory-boundary/boundary-snapshot')>();
+  return { ...original, buildBoundarySnapshot: (rows: Parameters<typeof original.buildBoundarySnapshot>[0]) =>
+    rows.header.id === 'b-1' && rows.header.frozenAt === null ? boundaryRead.value : original.buildBoundarySnapshot(rows) };
+});
 vi.mock('../report-datasets/dataset-reader', () => ({
   readCaptureFacts: vi.fn(async (_snapshot: unknown, query: unknown) => {
     factsRead.calls.push(query);
@@ -30,14 +32,19 @@ vi.mock('../report-datasets/dataset-reader', () => ({
 function snapshotOf(newest: { id: string; frozenAt: Date | null } | null) {
   const tx = {
     $queryRaw: vi.fn(async () => [{ isolation: 'repeatable read' }]),
-    inventoryBoundary: { findFirst: vi.fn(async () => newest) },
+    boundaryDeclaration: { findUnique: vi.fn(async () => newest && ({
+      ...newest, entities: (boundaryRead.value?.subsidiaryIds ?? ['foreign']).map(subsidiaryId => ({
+        subsidiaryId, locationId: null, subsidiary: { legalName: subsidiaryId, geographyCode: 'TR' },
+      })), cells: [], sources: [], policies: [],
+    })) },
+    reportingYearClosure: { findFirst: vi.fn(async () => newest?.frozenAt ? { closedAt: newest.frozenAt } : null) },
   };
   return { tx, open: () => CaptureSnapshot.open(tx as never) };
 }
 
 const LIMITS = { records: 5_000, evidenceLinks: 10_000 };
 const query = (over: Record<string, unknown> = {}) => ({
-  organisationId: 'org-a', accessibleSubsidiaryIds: [SUB], reportSubsidiaryIds: [SUB], reportingYear: 2026, selection: {}, ...over,
+  organisationId: 'org-a', accessibleSubsidiaryIds: [SUB, SUB_B], reportSubsidiaryIds: [SUB], reportingYear: 2026, selection: {}, ...over,
 });
 
 beforeEach(() => {
@@ -51,8 +58,8 @@ describe('readLiveCoverage', () => {
   it('says no boundary is declared — unknown, never complete — and reads no record', async () => {
     const { tx, open } = snapshotOf(null);
     expect(await readLiveCoverage(await open(), query(), LIMITS)).toEqual({ state: 'no_boundary' });
-    expect(tx.inventoryBoundary.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: { organisationId: 'org-a', reportingYear: 2026 }, orderBy: { version: 'desc' },
+    expect(tx.boundaryDeclaration.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      where: { organisationId_reportingYear: { organisationId: 'org-a', reportingYear: 2026 } },
     }));
     expect(factsRead.calls).toEqual([]);
   });
@@ -68,7 +75,7 @@ describe('readLiveCoverage', () => {
     const { tx, open } = snapshotOf({ id: 'b-1', frozenAt: null });
     const answer = await readLiveCoverage(await open(), query({ selection: { subsidiaryId: 'foreign' } }), LIMITS);
     expect(answer).toEqual({ state: 'not_readable' });
-    expect(tx.inventoryBoundary.findFirst).not.toHaveBeenCalled();
+    expect(tx.boundaryDeclaration.findUnique).not.toHaveBeenCalled();
     expect(factsRead.calls).toEqual([]);
   });
 
@@ -131,7 +138,7 @@ describe('readLiveCoverage', () => {
     const { tx, open } = snapshotOf({ id: 'b-1', frozenAt: new Date() });
     expect(await readLiveCoverage(await open(), query({ reportSubsidiaryIds: [SUB, 'foreign'] }), LIMITS)).toEqual({ state: 'not_readable' });
     expect(await readLiveCoverage(await open(), query({ reportSubsidiaryIds: [] }), LIMITS)).toEqual({ state: 'not_readable' });
-    expect(tx.inventoryBoundary.findFirst).not.toHaveBeenCalled();
+    expect(tx.boundaryDeclaration.findUnique).not.toHaveBeenCalled();
   });
 
   it('says nothing is included when every category is excluded — no gap, no obligation, never "complete" (QA P2-2)', async () => {
@@ -146,7 +153,7 @@ describe('readLiveCoverage', () => {
     expect(await readLiveCoverage(await open(), query({ selection: { scope: 3 } }), LIMITS)).toEqual({ state: 'not_covered' });
     // A Scope 3 category alone is a Scope 3 selection too (architect re-review P2-1).
     expect(await readLiveCoverage(await open(), query({ selection: { category: 'Water' } }), LIMITS)).toEqual({ state: 'not_covered' });
-    expect(tx.inventoryBoundary.findFirst).not.toHaveBeenCalled();
+    expect(tx.boundaryDeclaration.findUnique).not.toHaveBeenCalled();
     expect(factsRead.calls).toEqual([]);
   });
 
@@ -163,7 +170,7 @@ describe('readLiveCoverage', () => {
     const { open } = snapshotOf({ id: 'b-1', frozenAt: new Date() });
     boundaryRead.value = frozenBoundary();
     const answer = await readLiveCoverage(await open(), query({
-      accessibleSubsidiaryIds: [SUB, 'sub-out'], reportSubsidiaryIds: ['sub-out'], selection: { subsidiaryId: 'sub-out' },
+      accessibleSubsidiaryIds: [SUB, SUB_B, 'sub-out'], reportSubsidiaryIds: ['sub-out'], selection: { subsidiaryId: 'sub-out' },
     }), LIMITS);
     expect(answer).toMatchObject({ state: 'assessed', selection: 'extract', reading: 'outside_boundary' });
   });

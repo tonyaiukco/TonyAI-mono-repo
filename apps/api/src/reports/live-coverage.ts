@@ -1,7 +1,8 @@
+import { effectiveDeclarationRows } from '../inventory-boundary/declared-records';
 import { CATEGORY_SCOPE_MAP, REPORT_DATASET_SCHEMA_VERSION, type ReportCoverageGapCode, type ReportLiveCoverage } from '@tonyai/shared-types';
 import { QueryTooBroadError } from '../common/api-error';
 import { CaptureSnapshot } from '../common/capture-snapshot';
-import { readInventoryBoundary } from '../inventory-boundary/boundary-reader';
+import { buildBoundarySnapshot } from '../inventory-boundary/boundary-snapshot';
 import { assessDatasetWithTicks, type DatasetSelection } from '../report-datasets/dataset-assessments';
 import { readCaptureFacts, type CaptureLimits } from '../report-datasets/dataset-reader';
 
@@ -49,18 +50,30 @@ export async function readLiveCoverage(
   const scopes = ([1, 2] as const).filter((s) => (selection.scope === undefined || selection.scope === s)
     && (selection.category === undefined || CATEGORY_SCOPE_MAP[selection.category] === s));
   if (scopes.length === 0) return { state: 'not_covered' };
-  const newest = await db.inventoryBoundary.findFirst({
-    where: { organisationId: query.organisationId, reportingYear: query.reportingYear },
-    orderBy: { version: 'desc' },
-    select: { id: true, frozenAt: true },
+  const current = await db.boundaryDeclaration.findUnique({
+    where: { organisationId_reportingYear: { organisationId: query.organisationId, reportingYear: query.reportingYear } },
+    include: { entities: { include: {
+      subsidiary: { select: { legalName: true, tradingName: true, geographyCode: true } },
+      location: { select: { name: true, geographyCode: true } },
+    } }, cells: true, policies: true, sources: true },
   });
-  if (newest === null) return { state: 'no_boundary' };
-  const boundary = await readInventoryBoundary(snapshot, {
-    boundaryId: newest.id,
-    organisationId: query.organisationId,
-    accessibleSubsidiaryIds: query.accessibleSubsidiaryIds,
+  if (!current) return { state: 'no_boundary' };
+  if (!current.entities.length || current.entities.some(e => !access.has(e.subsidiaryId))) return { state: 'not_readable' };
+  const closed = await db.reportingYearClosure.findFirst({ where: {
+    organisationId: query.organisationId, reportingYear: query.reportingYear, scope: 'organisation', reopenedAt: null,
+  } });
+  const effective = effectiveDeclarationRows(current.cells, current.sources);
+  const boundary = buildBoundarySnapshot({
+    header: { id: current.id, organisationId: current.organisationId, reportingYear: current.reportingYear,
+      version: current.sourceVersion ?? 0, decision: closed ? 'confirmed' : 'unconfirmed', frozenAt: null,
+      decidedAt: closed?.closedAt ?? null, decidedBy: closed?.closedBy ?? null },
+    subsidiaries: current.entities.filter(e => !e.locationId).map(e => ({ ...e, liveName: e.subsidiary.tradingName || e.subsidiary.legalName,
+      liveGeographyCode: e.subsidiary.geographyCode, frozenName: null, frozenGeographyCode: null })),
+    sites: current.entities.flatMap(e => e.location && e.locationId ? [{ ...e, locationId: e.locationId, liveName: e.location.name,
+      liveGeographyCode: e.location.geographyCode, frozenName: null, frozenGeographyCode: null }] : []),
+    policies: current.policies, cells: effective.cells,
+    sources: effective.sources.map(source => ({ ...source, id: source.sourceKey })),
   });
-  if (boundary === null) return { state: 'not_readable' };
 
   let facts: Awaited<ReturnType<typeof readCaptureFacts>>;
   try {
@@ -93,7 +106,7 @@ export async function readLiveCoverage(
   const extract = selection.subsidiaryId !== undefined || selection.scope !== undefined || selection.category !== undefined;
   return {
     state: 'assessed',
-    boundary: { id: boundary.id, version: boundary.version, decision: boundary.decision, frozen: newest.frozenAt !== null },
+    boundary: { id: boundary.id, version: boundary.version, decision: boundary.decision, frozen: closed !== null },
     selection: extract ? 'extract' : 'inventory',
     // A tick (a category declared for a company with no named source, Phase 3
     // design D10) counts as one obligation: met by any counted record of it.

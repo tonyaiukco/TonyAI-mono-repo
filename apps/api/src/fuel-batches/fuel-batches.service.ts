@@ -1,3 +1,6 @@
+import { sealedLibraryVersion } from '../calculations/approval-standing';
+import { readPackageSummary } from './package-summary';
+import ExcelJS from 'exceljs';
 import { readsMasterkeyQueue } from '../common/page-filters';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma, type ActivityRecord, type FuelBatch } from '@tonyai/db';
@@ -7,7 +10,7 @@ import {
   normaliseBulkPlate,
   MOBILE_COMBUSTION_BULK_UNIT,
   type ActivityCalculationSnapshot,
-  type BulkReasonTotalDTO,
+  type PackageSkipTotalDTO,
   type BulkRowState,
   type FuelBatchDTO,
   type FuelBatchSource,
@@ -81,8 +84,8 @@ interface PackageFacts {
   fileName: string;
   uploadedBy: string;
   locationName: string | null;
-  rows: number;
-  quantity: string;
+  rows: number | null;
+  quantity: string | null;
   /** Oldest first; a yearly period (month null) before the months of its year. */
   periods: FuelPackagePeriodDTO[];
   totalsByFuel: FuelPackageDTO['totalsByFuel'];
@@ -179,10 +182,10 @@ export class FuelBatchesService {
     return { total: where === null ? 0 : await this.prisma.fuelBatch.count({ where }) };
   }
 
-  async detail(user: RequestUser, id: string): Promise<FuelBatchDetailDTO> {
+  async detail(user: RequestUser, id: string, compact = false): Promise<FuelBatchDetailDTO> {
     const batch = await this.visible(user, id);
     const [dto] = await this.dtos(user, [batch]);
-    const records = await this.prisma.activityRecord.findMany({
+    const records = compact && !isProviderBatch(batch) ? [] : await this.prisma.activityRecord.findMany({
       where: { fuelBatchId: id },
       orderBy: [{ reportingYear: 'asc' }, { reportingPeriod: 'asc' }, { id: 'asc' }],
     });
@@ -246,12 +249,37 @@ export class FuelBatchesService {
    * upload's rows only. A provider batch formed before phase3 has no package
    * rows: its rows stay on `GET /fuel-batches/:id/rows`.
    */
+  async summary(user: RequestUser, id: string) {
+    const batch = await this.visible(user, id);
+    if (isProviderBatch(batch) || !batch.importBatchId) throw new ResourceNotFoundError('fuel_batch_not_found');
+    return this.prisma.$transaction(tx => readPackageSummary(tx, batch), { isolationLevel: 'RepeatableRead' });
+  }
+
   async packageRows(user: RequestUser, id: string, filters: FuelPackageRowFilters): Promise<FuelPackageRowsDTO> {
     const batch = await this.visible(user, id);
     if (isProviderBatch(batch) || batch.importBatchId === null) throw new ResourceNotFoundError('fuel_batch_not_found');
     const take = Math.min(Math.max(filters.limit ?? 50, 1), ROW_PAGE_MAX);
     const skip = Math.max(filters.offset ?? 0, 0);
-    const where: Prisma.Sql[] = [Prisma.sql`fuel_batch_id = ${batch.id}::uuid`];
+    return this.filteredRows(batch.id, filters, Prisma.sql`LIMIT ${take} OFFSET ${skip}`);
+  }
+
+  async exportRows(user: RequestUser, id: string, filters: FuelPackageRowFilters): Promise<Buffer> {
+    const batch = await this.visible(user, id);
+    if (isProviderBatch(batch) || batch.importBatchId === null) throw new ResourceNotFoundError('fuel_batch_not_found');
+    const result = await this.filteredRows(batch.id, filters, Prisma.empty);
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('Package rows');
+    sheet.addRow(['Source row', 'Date', 'Plate or unit', 'Product', 'Fuel', 'Usage', 'Year', 'Month', 'Quantity', 'Unit', 'Record number', 'Invoice number']);
+    for (const row of result.rows) {
+      sheet.addRow([row.row, row.at, row.plate, row.product, row.fuel, row.usage, row.period.year, row.period.month,
+        row.quantity, result.unit, row.recordNo, row.invoiceNo]);
+    }
+    sheet.addRow(['Total', null, null, null, null, null, null, null, result.quantity, result.unit]);
+    return Buffer.from(await workbook.xlsx.writeBuffer());
+  }
+
+  private async filteredRows(id: string, filters: FuelPackageRowFilters, page: Prisma.Sql): Promise<FuelPackageRowsDTO> {
+    const where: Prisma.Sql[] = [Prisma.sql`fuel_batch_id = ${id}::uuid`];
     if (filters.fuel) where.push(Prisma.sql`fields->>'fuel' = ${filters.fuel}`);
     if (filters.usage) where.push(Prisma.sql`fields->>'usage' = ${filters.usage}`);
     if (filters.year !== undefined) where.push(Prisma.sql`year = ${filters.year}`);
@@ -263,7 +291,7 @@ export class FuelBatchesService {
     const [rows, [totals]] = await Promise.all([
       this.prisma.$queryRaw<Array<{ id: string; row: number; fields: Record<string, unknown>; period_kind: string; year: number; month: number | null; quantity: string; state: string }>>`
         SELECT id::text, row_number AS row, fields, period_kind, year, month, quantity::text AS quantity, state FROM bulk_rows
-        WHERE ${filter} ORDER BY row_number, id LIMIT ${take} OFFSET ${skip}`,
+        WHERE ${filter} ORDER BY row_number, id ${page}`,
       this.prisma.$queryRaw<Array<{ total: number; quantity: string | null }>>`
         SELECT count(*)::int AS total, sum(quantity)::text AS quantity FROM bulk_rows WHERE ${filter}`,
     ]);
@@ -319,7 +347,7 @@ export class FuelBatchesService {
         WHERE fuel_batch_id = ANY(${ids}::uuid[]) ORDER BY 1, 2, 3`,
       this.prisma.activityRecord.findMany({
         where: { fuelBatchId: { in: ids }, status: { not: 'voided' } },
-        select: { fuelBatchId: true, calculation: true, reportedBySubsidiaryId: true, createdBy: true, subsidiaryId: true, status: true, id: true, entryParty: true },
+        select: { fuelBatchId: true, activityUnit: true, activityValue: true, calculation: true, reportedBySubsidiaryId: true, createdBy: true, subsidiaryId: true, status: true, id: true, entryParty: true },
       }),
       this.prisma.$queryRaw<Array<{ id: string; others: number }>>`
         SELECT b.id::text, count(o.id)::int AS others FROM fuel_batches b
@@ -394,9 +422,10 @@ export class FuelBatchesService {
         withdrawnBy: b.withdrawnBy,
         withdrawnAt: b.withdrawnAt?.toISOString() ?? null,
         withdrawnReason: b.withdrawnReason,
-        rowCount: sums?.rows ?? 0,
-        litres: sums ? sumDecimals([sums.litres]) : '0',
-        tCo2e: figures.length ? figures.reduce((s, c) => s + c.tCo2e, 0) : null,
+        rowCount: facts ? facts.rows : sums?.rows ?? 0,
+        litres: facts ? facts.quantity ?? (facts.rows === null && records.length && records.every(r => r.activityUnit === MOBILE_COMBUSTION_BULK_UNIT)
+          ? sumDecimals(records.map(r => r.activityValue.toString())) : null) : sums?.litres ? sumDecimals([sums.litres]) : '0',
+        tCo2e: figures.length && figures.length === records.length ? figures.reduce((s, c) => s + c.tCo2e, 0) : null,
         evidenceCount: evidence.find((e) => e.id === b.id)?.files ?? 0,
         periods: facts
           ? facts.periods.filter((p): p is { year: number; month: number } => p.month !== null)
@@ -428,7 +457,7 @@ export class FuelBatchesService {
    * fuel-batch-review): its rows' count, quantity, periods and totals by fuel
    * (from `bulk_rows`, withdrawn rows included, as a provider batch counts
    * its withdrawn rows), its upload's file and uploader, its location's name,
-   * its evidence files, and its upload's out-of-scope and skipped rows — counts
+   * its evidence files, and the skipped source rows attributed to its entity — counts
    * and quantities only, never a name of another entity.
    */
   private async packageFacts(packages: readonly FuelBatch[]): Promise<Map<string, PackageFacts>> {
@@ -439,15 +468,19 @@ export class FuelBatchesService {
     const locationIds = [...new Set(packages.map((b) => b.locationId).filter((l): l is string => l !== null))];
     const [byFuel, periods, uploads, skipped, locations, files] = await Promise.all([
       this.prisma.$queryRaw<Array<{ id: string; fuel: string | null; rows: number; quantity: string | null }>>`
-        SELECT fuel_batch_id::text AS id, fields->>'fuel' AS fuel, count(*)::int AS rows, sum(quantity)::text AS quantity
+        SELECT fuel_batch_id::text AS id, fields->>'fuel' AS fuel, count(*)::int AS rows, CASE WHEN count(quantity) = count(*) THEN sum(quantity)::text END AS quantity
         FROM bulk_rows WHERE fuel_batch_id = ANY(${ids}::uuid[]) GROUP BY 1, 2 ORDER BY 1, 2`,
       this.prisma.$queryRaw<Array<{ id: string; year: number; month: number | null }>>`
         SELECT DISTINCT fuel_batch_id::text AS id, year, CASE WHEN period_kind = 'annual' THEN NULL ELSE month END AS month
         FROM bulk_rows WHERE fuel_batch_id = ANY(${ids}::uuid[]) ORDER BY 1, 2, 3 NULLS FIRST`,
       this.prisma.importBatch.findMany({ where: { id: { in: uploadIds } }, select: { id: true, fileName: true, uploadedBy: true } }),
       this.prisma.$queryRaw<Array<{ id: string; out_of_scope: boolean; rows: number; quantity: string | null }>>`
-        SELECT import_batch_id::text AS id, (skip_reason = 'out_of_scope') AS out_of_scope, count(*)::int AS rows, sum(quantity)::text AS quantity
-        FROM bulk_rows WHERE import_batch_id = ANY(${uploadIds}::uuid[]) AND state = 'skipped' GROUP BY 1, 2`,
+        SELECT batch.id::text AS id, (skip_reason = 'out_of_scope') AS out_of_scope,
+               count(*)::int AS rows, CASE WHEN count(source.quantity) = count(*) THEN sum(source.quantity)::text END AS quantity
+        FROM fuel_batches batch JOIN bulk_rows source ON source.import_batch_id = batch.import_batch_id
+          AND source.subsidiary_id = batch.subsidiary_id
+          AND source.location_id IS NOT DISTINCT FROM batch.location_id
+        WHERE batch.id = ANY(${ids}::uuid[]) AND source.state = 'skipped' GROUP BY 1, 2`,
       locationIds.length
         ? this.prisma.location.findMany({ where: { id: { in: locationIds } }, select: { id: true, name: true } })
         : Promise.resolve([] as Array<{ id: string; name: string }>),
@@ -457,27 +490,27 @@ export class FuelBatchesService {
         JOIN activity_records a ON a.id = l.activity_record_id
         WHERE a.fuel_batch_id = ANY(${ids}::uuid[]) ORDER BY e.created_at, 2`,
     ]);
-    const total = (rows: Array<{ rows: number; quantity: string | null }>): BulkReasonTotalDTO => ({
+    const total = (rows: Array<{ rows: number; quantity: string | null }>, known: boolean): PackageSkipTotalDTO => !known && !rows.length ? { rows: null, quantity: null } : ({
       rows: rows.reduce((n, r) => n + r.rows, 0),
-      quantity: plain(sumDecimals(rows.map((r) => r.quantity ?? '0'))),
+      quantity: rows.some(r => r.quantity === null) ? null : plain(sumDecimals(rows.map(r => r.quantity!))),
     });
     for (const b of packages) {
       const upload = uploads.find((u) => u.id === b.importBatchId);
       const fuels = byFuel.filter((r) => r.id === b.id);
-      const ofUpload = skipped.filter((r) => r.id === b.importBatchId);
+      const attributed = skipped.filter((r) => r.id === b.id);
       out.set(b.id, {
         uploadId: b.importBatchId ?? '',
         fileName: upload?.fileName ?? '',
         uploadedBy: upload?.uploadedBy ?? b.createdBy,
         locationName: locations.find((l) => l.id === b.locationId)?.name ?? null,
-        rows: fuels.reduce((n, r) => n + r.rows, 0),
-        quantity: plain(sumDecimals(fuels.map((r) => r.quantity ?? '0'))),
+        rows: fuels.length ? fuels.reduce((n, r) => n + r.rows, 0) : null,
+        quantity: fuels.length && fuels.every(r => r.quantity !== null) ? plain(sumDecimals(fuels.map(r => r.quantity!))) : null,
         periods: periods.filter((p) => p.id === b.id).map((p) => ({ year: p.year, month: p.month })),
         totalsByFuel: fuels
           .filter((r): r is typeof r & { fuel: string } => r.fuel !== null)
-          .map((r) => ({ fuel: r.fuel as ManualFuel, rows: r.rows, quantity: plain(r.quantity) })),
+          .map((r) => ({ fuel: r.fuel as ManualFuel, rows: r.rows, quantity: r.quantity === null ? null : plain(r.quantity) })),
         evidence: files.filter((f) => f.batch === b.id).map((f) => ({ id: f.id, fileName: f.fileName })),
-        upload: { outOfScope: total(ofUpload.filter((r) => r.out_of_scope)), skipped: total(ofUpload.filter((r) => !r.out_of_scope)) },
+        upload: { outOfScope: total(attributed.filter((r) => r.out_of_scope), fuels.length > 0), skipped: total(attributed.filter((r) => !r.out_of_scope), fuels.length > 0) },
       });
     }
     return out;
@@ -655,7 +688,7 @@ export class FuelBatchesService {
     return this.detail(user, id);
   }
 
-  async startReview(user: RequestUser, id: string, seenSubmittedAt?: string | null): Promise<FuelBatchDetailDTO> {
+  async startReview(user: RequestUser, id: string, seenSubmittedAt?: string | null, compact = false): Promise<FuelBatchDetailDTO> {
     if (!can(user.role, 'record.decide')) throw new ForbiddenException();
     await this.step(
       user, id, 'review',
@@ -670,11 +703,12 @@ export class FuelBatchesService {
       (tx, seen, current) => this.records.startReviewLocked(tx, user, seen, current, current.submittedAt?.toISOString() ?? null),
       () => ({ status: 'under_review', reviewedBy: user.id, reviewedAt: new Date() }),
     );
-    return this.detail(user, id);
+    return this.detail(user, id, compact);
   }
 
   async approve(user: RequestUser, id: string, seenSubmittedAt?: string | null): Promise<FuelBatchDetailDTO> {
     if (!can(user.role, 'record.decide')) throw new ForbiddenException();
+    const libraryVersion = await sealedLibraryVersion(this.prisma);
     const recomputed = new Map<string, Awaited<ReturnType<ActivityRecordsService['recomputeFor']>>>();
     await this.step(
       user, id, 'approve',
@@ -683,7 +717,7 @@ export class FuelBatchesService {
         this.assertSubmission(batch, seenSubmittedAt, true);
       },
       (tx, seen, current) =>
-        this.records.approveLocked(tx, user, seen, current, current.submittedAt?.toISOString() ?? null, recomputed.get(seen.id)!),
+        this.records.approveLocked(tx, user, seen, current, current.submittedAt?.toISOString() ?? null, recomputed.get(seen.id)!, libraryVersion),
       () => ({ status: 'approved', reviewedBy: user.id, reviewedAt: new Date(), reviewNote: null }),
       async (records) => {
         for (const r of records) recomputed.set(r.id, await this.records.recomputeFor(user, r));

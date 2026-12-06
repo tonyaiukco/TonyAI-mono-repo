@@ -443,6 +443,7 @@ export function BulkUploadBox({
 
         <Separator />
         <RecentUploads
+          companyName={companyName}
           category={category}
           refreshKey={recentKey}
           onContinue={(id) => void continueDraft(id)}

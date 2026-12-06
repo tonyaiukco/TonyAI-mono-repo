@@ -46,7 +46,7 @@ import {
  *
  * Lanes (quarterly `E2E_YEAR`, whole company, each deleted in `finally`):
  * Logistics·Water·Q4 (the standard user's record), Gas·Fuel·Q1 (the super
- * admin's), Trading·Fuel·Q2 (the fallback; Trading Q1 is `gates.spec`'s lock),
+ * admin's), Trading·Water·Q2 (the fallback; Trading Q1 is `gates.spec`'s lock),
  * Mfg·Water·Q1 (the masterkey's own). Water needs no factor and Fuel diesel
  * the seed's placeholder, so nothing leans on a TR release.
  *
@@ -240,13 +240,19 @@ test("a standard user's record is decided by its company's super admin, not by t
     await expect(page.getByText(enReview.toast.approved)).toBeVisible();
 
     const approved = await readRecord(request, id);
-    expect(approved).toMatchObject({ status: 'approved', reviewedByName: 'Arda Approver', createdByName: 'Eda Entry' });
+    expect(approved).toMatchObject({
+      status: 'approved', reviewedByName: 'Arda Approver', createdByName: 'Eda Entry',
+      calculation: { category: 'Water', reasonCode: 'no_emission_factor' },
+    });
+    for (const field of ['kgCo2e', 'tCo2e', 'factorId']) {
+      expect(approved.calculation).not.toHaveProperty(field);
+    }
   } finally {
     await deleteRecordsAsService(request, [id]);
   }
 });
 
-test("a super admin's record is refused to a colleague super admin and approved by the masterkey", async ({ request }) => {
+test("a colleague cannot decide a super admin's record and the assigned masterkey cannot approve its placeholder factor", async ({ request }) => {
   // A colleague: the viewer account made a super_admin of Gas, by the masterkey.
   const viewerId = await userId(request, VIEWER_EMAIL);
   await administer(request, ADMIN_EMAIL, `/users/${viewerId}/role`, 'patch', { role: 'super_admin' });
@@ -278,12 +284,12 @@ test("a super admin's record is refused to a colleague super admin and approved 
     expect((await own.json()).code).toBe('self_approval_forbidden');
     expect((await readRecord(request, id)).status).toBe('submitted');
 
-    // The masterkey approves it: an approval, not a self-approval.
     const byMasterkey = await decide(request, ADMIN_EMAIL, id, 'approve');
-    expect(byMasterkey.status(), await byMasterkey.text()).toBe(200);
-    expect(await byMasterkey.json()).toMatchObject({ status: 'approved', reviewedByName: 'Tony Admin', createdByName: 'Arda Approver' });
+    expect(byMasterkey.status(), await byMasterkey.text()).toBe(409);
+    expect((await byMasterkey.json()).code).toBe('non_authoritative_approval_refused');
+    expect((await readRecord(request, id)).status).toBe('submitted');
     const approvals = (await readAuditSince(request, { entity: 'activity_record', action: 'approve', since })).filter((r) => r.entityId === id);
-    expect(approvals).toHaveLength(1);
+    expect(approvals).toHaveLength(0);
     const selfApprovals = (await readAuditSince(request, { entity: 'activity_record', action: 'self_approve', since })).filter((r) => r.entityId === id);
     expect(selfApprovals).toHaveLength(0);
   } finally {
@@ -294,7 +300,7 @@ test("a super admin's record is refused to a colleague super admin and approved 
 test('the fallback company: a standard user\'s record in TonyAI Trading, which has no super admin, goes to the masterkey', async ({ page, request }) => {
   // A Trading standard user, made the way the product makes one: the masterkey
   // makes the viewer account a standard user and gives the super admin
-  // Trading for a moment; the super admin assigns the user Trading with Fuel;
+  // Trading for a moment; the super admin assigns the user Trading with Water;
   // the masterkey takes Trading back. Trading is again without a super admin.
   const viewerId = await userId(request, VIEWER_EMAIL);
   const approverId = await userId(request, APPROVER_EMAIL);
@@ -307,7 +313,7 @@ test('the fallback company: a standard user\'s record in TonyAI Trading, which h
     APPROVER_EMAIL,
     `/users/${viewerId}/access`,
     'put',
-    { access: [{ subsidiaryId: SUB.trading, categories: ['Fuel'] }] },
+    { access: [{ subsidiaryId: SUB.trading, categories: ['Water'] }] },
     SUB.trading,
   );
   await administer(request, ADMIN_EMAIL, `/users/${approverId}/access`, 'put', {
@@ -317,10 +323,10 @@ test('the fallback company: a standard user\'s record in TonyAI Trading, which h
   const since = new Date(Date.now() - 60_000).toISOString();
   const id = await createCommittedRecord(request, await getAccessToken(request, VIEWER_EMAIL), {
     subsidiaryId: SUB.trading,
-    category: 'Fuel',
+    category: 'Water',
     periodValue: 'Q2',
     activityValue: 500,
-    activityUnit: 'litres',
+    activityUnit: 'cubic_metres',
     varianceReason: 'e2e: approval chain lane',
   });
   try {
@@ -332,7 +338,7 @@ test('the fallback company: a standard user\'s record in TonyAI Trading, which h
     // The masterkey's default view holds it, and the masterkey approves it.
     await login(page, ADMIN_EMAIL);
     await openQueue(page);
-    const row = queueRow(page, 'TonyAI Trading', 'Q2', 'Fuel');
+    const row = queueRow(page, 'TonyAI Trading', 'Q2', 'Water');
     await expect(row).toContainText('Vera Viewer');
     await expect(row.getByTestId('review-row-awaits')).toHaveCount(0);
     await row.click();
@@ -450,6 +456,11 @@ test('a standard user granted one category sees no other category\'s record or f
     expect(items.filter((r) => r.createdBy !== entryId)).toEqual([]);
   }
 
+  for (const category of ['Electricity', 'Natural Gas']) {
+    await administer(request, ADMIN_EMAIL, `/boundary-declarations/${E2E_YEAR}/cells`, 'put', {
+      subsidiaryId: SUB.energy, locationId: null, category, applicability: 'included',
+    });
+  }
   // Figures: the admin's Energy breakdown has Natural Gas; this user's has none.
   const summary = async (token: string) =>
     (await (await request.get(`${API_BASE}/emissions/summary?year=${E2E_YEAR}&subsidiaryId=${SUB.energy}`, { headers: bearer(token) })).json()) as {

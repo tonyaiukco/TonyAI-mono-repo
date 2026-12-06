@@ -1,3 +1,5 @@
+import { requireNotices } from './reviewed-notices';
+import { NOTICE_BOOTSTRAP_KEY } from './public.decorator';
 import {
   CanActivate,
   ExecutionContext,
@@ -159,6 +161,9 @@ export class SupabaseAuthGuard implements CanActivate {
       organisationId: organisation?.organisationId ?? null,
       ...access,
     };
+    if (!this.reflector.getAllAndOverride<boolean>(NOTICE_BOOTSTRAP_KEY, [context.getHandler(), context.getClass()])) {
+      await requireNotices(this.prisma, user.id);
+    }
     request.user = user;
     return true;
   }

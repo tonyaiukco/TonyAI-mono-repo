@@ -1,3 +1,4 @@
+import { NoticeGate } from "./notice-gate";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "use-intl";
@@ -73,6 +74,16 @@ export function OnboardingGate({ path, children }: { path: string; children: Rea
     }
   }, [stored]);
 
+  useEffect(() => {
+    const reload = () => {
+      useAuthStore.getState().setUser(null);
+      setRead(null);
+      setAttempt(n => n + 1);
+    };
+    window.addEventListener("tonyai-notice-pending", reload);
+    return () => window.removeEventListener("tonyai-notice-pending", reload);
+  }, []);
+
   const user = stored ?? read;
   useEffect(() => {
     if (user) return;
@@ -83,6 +94,7 @@ export function OnboardingGate({ path, children }: { path: string; children: Rea
         if (!live) return;
         autoRetries.current = 0;
         setRead(me);
+        if (me.pendingNotices?.length) useAuthStore.getState().setUser(me);
       },
       () => {
         if (live) setFailed(true);
@@ -119,7 +131,8 @@ export function OnboardingGate({ path, children }: { path: string; children: Rea
   // phase3-round2 (task 3.1): the tab's own choice decides whether a masterkey
   // with one company still meets the picker (it offers "Add company").
   const storedKey = useReportingContextStore((s) => membershipKeyFor(s.membership, user?.id));
-  const target = setupOrCompanyRedirect(user, path, finishedInThisTab, storedKey);
+  const pending = user?.pendingNotices;
+  const target = pending?.length ? null : setupOrCompanyRedirect(user, path, finishedInThisTab, storedKey);
   useEffect(() => {
     if (target) router.replace(target);
   }, [target, router]);
@@ -148,6 +161,10 @@ export function OnboardingGate({ path, children }: { path: string; children: Rea
       </div>
     );
   }
+  if (user && pending?.length) return <NoticeGate notices={pending} refresh={next => {
+    setRead(next);
+    useAuthStore.getState().setUser(next);
+  }} />;
   if (!user || target) return null;
   return <GateAccount.Provider value={user}>{children}</GateAccount.Provider>;
 }

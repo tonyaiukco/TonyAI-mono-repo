@@ -12,14 +12,14 @@ const EXPECTED: Record<string, (n: number) => string> = {
   terminalRecords: (n) =>
     `${n} approved, locked or voided activity record(s) belong to this subsidiary, and deleting it would permanently destroy them along with their evidence. Those records cannot be deleted at any point, so a subsidiary that has reported data stays.`,
   frozenBoundaryVersions: (n) =>
-    `This subsidiary is declared in ${n} confirmed or captured inventory boundary version(s), which record the inventory a report was issued from and never change, so a subsidiary declared in one stays.`,
+    `This subsidiary is listed in ${n} retained inventory snapshot(s). Its reporting history requires keeping the subsidiary.`,
   reviewRecords: (n) => `${n} record(s) awaiting review`,
   openRecords: (n) => `${n} draft or returned record(s)`,
   locationsHoldingForeignRecords: (n) => `${n} location(s) holding a record that belongs to another subsidiary`,
   periodLocks: (n) => `${n} closed reporting period(s)`,
   targets: (n) => `${n} reduction target(s)`,
   denominators: (n) => `${n} intensity denominator(s)`,
-  openBoundaryVersions: (n) => `${n} open inventory boundary version(s) declaring it`,
+  openBoundaryVersions: (n) => `${n} historical inventory declaration(s) referencing this subsidiary`,
   // inc26-group-tree (RD9): a child node and any facility block.
   children: (n) => `${n} company(ies) beneath it`,
   locations: (n) => `${n} location(s)`,

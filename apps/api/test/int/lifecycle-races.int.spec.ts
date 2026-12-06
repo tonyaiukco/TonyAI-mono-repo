@@ -1,3 +1,4 @@
+import { createApprovalTenant } from './tr-releases';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ActivityRecordStatus, UserRole, type Prisma } from '@tonyai/db';
@@ -18,7 +19,6 @@ import {
   connect,
   connectOwner,
   createRecord,
-  createTenant,
   deferred,
   holdBefore,
   settledOrBlocked,
@@ -67,7 +67,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  tenant = await createTenant();
+  tenant = await createApprovalTenant();
   secondSuperAdmin = await addMember(owner, tenant, UserRole.super_admin, { grants: [tenant.subsidiaryId] });
 });
 

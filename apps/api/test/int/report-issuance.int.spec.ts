@@ -1,3 +1,5 @@
+import { inheritDeclaration } from './inherited-declaration-fixture';
+import { closeCurrentYear } from './close-current-year';
 /**
  * LP3-04 PR D on the real database and the local Storage (docs/api/report-datasets.md "The
  * issuance"; Decisions 2026-10-21): the issuance routes through the deployed
@@ -179,16 +181,19 @@ async function withAccess(user: RequestUser): Promise<RequestUser> {
 
 /** A version of YEAR declaring `declarations`, confirmed unless asked not to. */
 async function version(declarations: Array<[string, PutInventoryBoundarySubsidiaryRequest]>, confirm = true, reportingYear = YEAR): Promise<string> {
-  const service = new InventoryBoundariesService(runtime, new AuditService(runtime));
+  const service = new InventoryBoundariesService(owner, new AuditService(owner));
   const user = await withAccess(admin());
   const { id } = await service.create(user, { reportingYear });
   for (const [subsidiaryId, declaration] of declarations) await service.putSubsidiary(user, id, subsidiaryId, declaration);
   if (confirm) await service.confirm(user, id);
+  await inheritDeclaration(owner, t.organisationId, reportingYear);
   return id;
 }
 
 /** A dataset captured over HTTP. */
 async function captured(boundaryId: string, filters: Record<string, unknown> = {}): Promise<string> {
+  const source = await owner.inventoryBoundary.findUniqueOrThrow({ where: { id: boundaryId } });
+  if (source.decision === 'confirmed') await closeCurrentYear(runtime, await withAccess(admin()), source.reportingYear);
   const answer = await call(admin(), 'POST', '/report-datasets', { boundaryId, ...filters });
   expect(answer.status, answer.text).toBe(201);
   return (JSON.parse(answer.text) as { datasetId: string }).datasetId;
@@ -743,7 +748,8 @@ describe('the guard (TA017) — every writer, the owner included', () => {
     const asFinal = { status: `'final'`, gaps: `'[]'::jsonb` };
     expect(await refusedWith(insertOf(row, asFinal))).toBe('TA017');
     for (const d of [unconfirmed, extract]) {
-      const of = { dataset_id: `'${d.id}'`, dataset_fingerprint_hex: `'${d.fingerprintHex}'` };
+      const of = { dataset_id: `'${d.id}'`, dataset_fingerprint_hex: `'${d.fingerprintHex}'`,
+        referenced_subsidiary_ids: `ARRAY[${d.referencedSubsidiaryIds.map(id => `'${id}'`).join(',')}]::uuid[]` };
       expect(await refusedWith(insertOf(row, { ...of, ...asFinal }))).toBe('TA017');
       // As a partial, the same row is admitted.
       await withRollback(owner, (tx) => tx.$executeRawUnsafe(insertOf(row, {
@@ -762,11 +768,13 @@ describe('the guard (TA017) — every writer, the owner included', () => {
     const other = await createTenant();
     const otherS2 = (await owner.subsidiary.create({ data: { organisationId: other.organisationId, legalName: `Int-test holding ${randomUUID().slice(0, 8)}`, geographyCode: 'UK' } })).id;
     try {
-      const service = new InventoryBoundariesService(runtime, new AuditService(runtime));
+      const service = new InventoryBoundariesService(owner, new AuditService(owner));
       const user = await withAccess(other.users.masterkey);
       const { id } = await service.create(user, { reportingYear: YEAR });
       await service.putSubsidiary(user, id, otherS2, holdingDeclaration());
       await service.confirm(user, id);
+      await inheritDeclaration(owner, other.organisationId, YEAR);
+      await closeCurrentYear(runtime, user, YEAR);
       const capture = await call(other.users.masterkey, 'POST', '/report-datasets', { boundaryId: id });
       const issued = issuanceOf(await issue(other.users.masterkey, { datasetId: (JSON.parse(capture.text) as { datasetId: string }).datasetId, template: 'executive_summary' }));
       const path = `${other.organisationId}/${issued.pdf.artifactId}.pdf`;

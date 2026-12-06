@@ -2784,23 +2784,16 @@ describe('CalculationsService.compute — gas-network leakage by company (specif
       ]);
     });
 
-    it('prices a company with its own 2025 composition of 0.75 and 0.96 at 2,033.85 kgCO2e, the values recorded as the company\'s', async () => {
+    it('prices two companies identically from the selected release despite retained company settings', async () => {
       composition.set('company-a|2025', { densityKgPerSm3: 0.75, methaneShare: 0.96 });
-      const result = (await engine.compute(leakage(), IN_ORG)) as CalculationResultV3;
-      expect(result.kgCo2e).toBeCloseTo(2033.85, 2);
-      expect(Math.abs(result.kgCo2e - 100 * (273 / 288) * 0.75 * 0.96 * 29.8) / result.kgCo2e).toBeLessThan(1e-14);
-      const ratio = (0.75 * 0.96) / (0.7409 * 0.92);
-      expect(result).toMatchObject({ inputValue: 100, conversionApplied: true });
-      expect(result.normalizedValue).toBeCloseTo(100 * ratio, 12);
-      expect(result.conversionFactor).toBeCloseTo(ratio, 14);
-      expect(result.conversionBasis).toMatch(/0\.75 kg\/Sm³ and methane share 0\.96/);
-      expect(result.parameters).toEqual([
-        { name: NETWORK_GAS_DENSITY_INPUT, value: 0.75, origin: 'company_profile' },
-        { name: NETWORK_GAS_METHANE_SHARE_INPUT, value: 0.96, origin: 'company_profile' },
-      ]);
-      expect(prisma.networkGasComposition.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-        where: { subsidiaryId: 'company-a', reportingYear: 2025, organisationId: 'org-a' },
-      }));
+      composition.set('company-b|2025', { densityKgPerSm3: 0.74, methaneShare: 0.95 });
+      for (const subsidiaryId of ['company-a', 'company-b']) {
+        const result = await engine.compute(leakage({ subsidiaryId }), IN_ORG) as CalculationResultV3;
+        expect(result.kgCo2e).toBeCloseTo(100 * (273 / 288) * 0.7409 * 0.92 * 29.8, 10);
+        expect(result.parameters.map((parameter) => parameter.origin)).toEqual(['default', 'default']);
+        expect(result.parameterRows.map((parameter) => parameter.releaseId)).toEqual([release.id, release.id]);
+      }
+      expect(prisma.networkGasComposition.findFirst).not.toHaveBeenCalled();
     });
 
     it('prices a year the company holds no composition for, and another company, at the default', async () => {

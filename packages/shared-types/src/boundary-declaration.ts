@@ -22,10 +22,12 @@ export interface DeclarationCellDTO {
 
 /** `GET /boundary-declarations/:year` (PR3): the organisation's one table for the year. */
 export interface BoundaryDeclarationDTO {
+  /** Null until this year has a declaration. */
+  id?: string | null;
   organisationId: string;
   reportingYear: number;
-  /** The version it was initialised and kept in step from; history only. */
-  source: { boundaryId: string; version: number; decision: 'unconfirmed' | 'confirmed' };
+  /** The legacy source, or null for a year without a legacy version. */
+  source: { boundaryId: string; version: number; decision: 'unconfirmed' | 'confirmed' } | null;
   entities: Array<{ subsidiaryId: string; locationId: string | null; firstMonth: number; lastMonth: number }>;
   /** Each company × category's attribution level and cadence. */
   policies: Array<{ subsidiaryId: string; category: InventoryCategory; level: 'company' | 'sites'; reportingPeriod: string }>;
@@ -35,9 +37,30 @@ export interface BoundaryDeclarationDTO {
     sourceKey: string; subsidiaryId: string; locationId: string | null; name: string; scope: number;
     mapping: 'mapped' | 'unsupported'; category: InventoryCategory | null; activityType: string | null;
     unsupportedReason: string | null; applicability: DeclarationApplicability; reason: string | null;
+    reportingPeriod?: string | null; evidenceReportingPeriod?: string | null;
   }>;
   /** Every closure of the year in the caller's scope — the organisation's and each company's — reopened ones included. */
   closures: YearClosureDTO[];
+}
+
+/** Company edits apply to its sites. A legacy site or mapped source can
+ * carry the only positive evidence for a company/category without a company cell. */
+export function declarationSelection(
+  declaration: {
+    cells: readonly { subsidiaryId: string; locationId: string | null; category: string; applicability: string }[];
+    sources: readonly { subsidiaryId: string; mapping: string; category: string | null; applicability: string }[];
+  },
+  subsidiaryId: string,
+  category: InventoryCategory,
+): DeclarationApplicability {
+  const cells = declaration.cells.filter(cell => cell.subsidiaryId === subsidiaryId && cell.category === category);
+  const company = cells.find(cell => cell.locationId === null);
+  if (company?.applicability === 'included' || company?.applicability === 'excluded') return company.applicability;
+  if (company) return 'undetermined';
+  const sources = declaration.sources.filter(source => source.subsidiaryId === subsidiaryId && source.mapping === 'mapped' && source.category === category);
+  const states = [...cells, ...sources].map(row => row.applicability);
+  if (states.includes('undetermined')) return 'undetermined';
+  return states.includes('included') ? 'included' : 'excluded';
 }
 
 /**
@@ -53,6 +76,8 @@ export interface PutDeclarationCellRequest {
   applicability: DeclarationApplicability;
   reason?: string | null;
   confirmAffectedRecords?: number;
+  /** The company cell observed in the editor, null when no explicit cell existed. */
+  expectedApplicability?: DeclarationApplicability | null;
 }
 
 export type PutDeclarationCellResult =

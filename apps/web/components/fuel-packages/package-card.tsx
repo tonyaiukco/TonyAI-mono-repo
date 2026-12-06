@@ -86,7 +86,7 @@ function PackageFacts({ facts }: { facts: PackageCardFacts }) {
   const locale = useLocale() as Locale;
   const quantity = useQuantityText();
   const rows = useRowsText();
-  const count = (total: { rows: number; quantity: string }) => t("card.uploadCount", { rows: rows(total.rows), quantity: quantity(total.quantity, facts.unit) });
+  const count = (total: PackageCardFacts["skipped"]) => t("card.uploadCount", { rows: total.rows === null ? "—" : rows(total.rows), quantity: total.quantity === null ? "—" : quantity(total.quantity, facts.unit) });
 
   return (
     <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">

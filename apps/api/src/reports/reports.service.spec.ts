@@ -153,6 +153,7 @@ function createTxMock() {
     $queryRaw: vi.fn(async (strings: TemplateStringsArray) =>
       strings.join('').includes('transaction_isolation') ? [{ isolation: 'repeatable read' }] : [{ at: '2026-10-24 12:00' }]),
     profile: { findUnique: vi.fn().mockResolvedValue({ language: 'en' }) },
+    boundaryDeclaration: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn().mockResolvedValue(null) },
     inventoryBoundary: { findFirst: vi.fn().mockResolvedValue(null) },
     activityRecord: {
       groupBy: vi.fn().mockResolvedValue([]),
@@ -293,7 +294,7 @@ describe('ReportsService', () => {
     expect(data.factors.map((factor) => factor.source)).not.toContain('excluded-source');
     expect(prisma.activityRecord.groupBy).toHaveBeenCalledWith(expect.objectContaining({
       // The caller's record scope rides along (a masterkey's is its companies).
-      where: { subsidiaryId: { in: ['sub-1'] }, reportingYear: 2024, scope: 2, category: 'Electricity', AND: [{ subsidiaryId: { in: ['sub-1', 'sub-2'] } }] },
+      where: { subsidiaryId: { in: ['sub-1'] }, reportingYear: 2024, scope: 2, category: 'Electricity', AND: [{ subsidiaryId: { in: ['sub-1', 'sub-2'] } }, { OR: [{ scope: 3 }] }] },
     }));
     for (const [args] of prisma.activityRecord.findMany.mock.calls) {
       expect(args.where).toMatchObject({ reportingYear: 2024, scope: 2, category: 'Electricity' });
@@ -378,8 +379,8 @@ describe('ReportsService', () => {
     await service.meta(narrowed, 2024);
     const scope = { OR: [{ subsidiaryId: 'sub-1', category: { in: ['Electricity'] } }, { subsidiaryId: { in: ['sub-1'] }, createdBy: narrowed.id }] };
     expect(prisma.activityRecord.groupBy).toHaveBeenCalled();
-    for (const [args] of prisma.activityRecord.groupBy.mock.calls) expect(args.where.AND).toEqual([scope]);
-    for (const [args] of prisma.activityRecord.findMany.mock.calls) expect(args.where.AND).toEqual([scope]);
+    for (const [args] of prisma.activityRecord.groupBy.mock.calls) expect(args.where.AND).toEqual([scope, { OR: [{ scope: 3 }] }]);
+    for (const [args] of prisma.activityRecord.findMany.mock.calls) expect(args.where.AND).toEqual([scope, { OR: [{ scope: 3 }] }]);
   });
 
   it('meta answers a category-narrowed caller\'s coverage as not_readable: the company-wide assessment is not read for it', async () => {

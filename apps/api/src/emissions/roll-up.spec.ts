@@ -34,6 +34,7 @@ const RECORDS = [record('H', 1, 5), record('A', 2, 10), record('B', 1, 3), recor
 
 function build() {
   const prisma = {
+    boundaryDeclaration: { findMany: vi.fn().mockResolvedValue([]) },
     subsidiary: { findMany: vi.fn() },
     activityRecord: { findMany: vi.fn() },
     factorRelease: { findMany: vi.fn().mockResolvedValue([]) },
@@ -98,7 +99,8 @@ describe('EmissionsService.rollUp', () => {
     expect(where.subsidiaryId).toEqual({ in: ['A'] });
     expect(where.reportingYear).toBe(2026);
     expect(where.status).toEqual({ in: ['submitted', 'under_review', 'approved', 'locked'] });
-    expect(where.AND).toHaveLength(1);
+    expect(where.AND).toHaveLength(2);
+    expect(where.AND[1]).toEqual({ OR: [{ scope: 3 }] });
     // …and in the reader's own organisation, for the nodes and the records (owner's fifth review, P2).
     expect(w.prisma.subsidiary.findMany.mock.calls[0][0].where).toEqual({ id: { in: ['A'] }, organisationId: 'org-1' });
     expect(where.subsidiary).toEqual({ organisationId: 'org-1' });

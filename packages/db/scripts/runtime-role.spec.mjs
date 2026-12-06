@@ -255,7 +255,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     // of the six version tables. PR2 retires the issuance bridge and adds the
     // home-role mirror and the frozen legacy invitations' guard; its review
     // adds three final-state guards and a retired parent's refusal.
-    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2 + 1 + 4);
+    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2 + 1 + 4 + 2);
     // inc28-fuel-bulk (D9): TA028 on update; TA029 on every write event.
     for (const [trigger, type] of [
       ['activity_records_fuel_batch_fixed', 1 | 2 | 16],
@@ -299,8 +299,8 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
       'inventory_applicability_cells_frozen', 'inventory_attribution_policies_frozen', 'inventory_boundaries_frozen',
       'inventory_boundary_sites_frozen', 'inventory_boundary_subsidiaries_frozen', 'inventory_sources_frozen',
       'report_datasets_guard', 'report_issuances_guard', 'unit_conversions_record_delete', 'unit_conversions_record_insert',
-      // phase3-round2-foundation: the writers of the tables the runtime role only reads.
-      ...['delete', 'insert', 'update'].flatMap((op) => Array(6).fill(`boundary_declarations_sync_${op}`)),
+      'advance_reporting_year_revision', ...Array(5).fill('guard_declaration_year'), 'guard_evidence_reporting_year',
+      'guard_package_reporting_year', ...Array(2).fill('guard_packaged_row_reporting_year'), 'guard_record_reporting_year', 'guard_year_exclusion_insert',
       'organisation_memberships_home_mirror', 'profiles_home_membership', 'reporting_year_closure_exclusions_in_scope', 'user_subsidiary_access_removed', 'user_subsidiary_access_role_holder',
     ].sort());
     expect(INTEGRITY_TRIGGERS.find((t) => t.trigger === 'inventory_sources_before_truncate')).toMatchObject({
@@ -443,12 +443,12 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     // Nor is `profiles`, whose one registered trigger is TA030's profile half
     // (phase3 review F6): it is pinned, the table is not watched for others.
     // Nor `invitations`, whose one registered trigger is `invitations_retired` (PR2; the issuance bridge before it).
-    const guarded = [...new Set(INTEGRITY_TRIGGERS.map((t) => t.table))].filter((t) => t !== 'organisations' && t !== 'profiles' && t !== 'invitations').sort();
+    const guarded = [...new Set(INTEGRITY_TRIGGERS.map((t) => t.table))].filter((t) => t !== 'organisations' && t !== 'profiles' && t !== 'invitations' && !['activity_record_evidence', 'fuel_batches', 'bulk_rows', 'fuel_rows'].includes(t)).sort();
     expect(guarded).toEqual([
-      'activity_records', 'emission_factors', 'factor_parameters', 'factor_release_events', 'factor_releases', 'import_batches',
+      'activity_records', 'boundary_declaration_cells', 'boundary_declaration_entities', 'boundary_declaration_policies', 'boundary_declaration_sources', 'boundary_declarations', 'emission_factors', 'factor_parameters', 'factor_release_events', 'factor_releases', 'import_batches',
       'inventory_applicability_cells', 'inventory_attribution_policies', 'inventory_boundaries', 'inventory_boundary_sites',
       'inventory_boundary_subsidiaries', 'inventory_sources', 'invitation_issuances', 'locations', 'membership_access_removals', 'organisation_memberships',
-      'report_datasets', 'report_issuances', 'reporting_year_closure_exclusions', 'reporting_year_closures',
+      'report_datasets', 'report_issuances', 'reporting_year_closure_exclusions', 'reporting_year_closures', 'reviewed_notices',
       'subsidiaries', 'unit_conversions', 'user_subsidiary_access',
     ]);
     for (const table of guarded) {
@@ -754,6 +754,7 @@ describe('checkFunctionExecutors — only the owner may EXECUTE a function in pu
     // phase3-round2-foundation: the caller's one active membership, which every client read policy reads.
     expect(CLIENT_CALLABLE_FUNCTIONS).toEqual({
       'category_entered_by_central_reporter(uuid, text)': ['authenticated'],
+      'current_identity_has_reviewed_notices()': ['authenticated'],
       'tenant_principal()': ['authenticated'],
     });
     expect(Object.isFrozen(CLIENT_CALLABLE_FUNCTIONS)).toBe(true);

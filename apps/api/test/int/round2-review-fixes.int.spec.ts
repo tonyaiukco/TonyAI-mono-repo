@@ -1,3 +1,4 @@
+import { createApprovalTenant } from './tr-releases';
 /**
  * phase3-round2-access-tree-and-upload (PR2): the independent reviews'
  * findings (security-rls, architect, qa-auditor; commit 84515994 and
@@ -29,7 +30,7 @@ import { InvitationAcceptanceService } from '../../src/users/invitation-acceptan
 import { InvitationDeliveryService } from '../../src/users/invitation-delivery.service';
 import { PasswordResetService } from '../../src/users/password-reset.service';
 import { UsersQueryService } from '../../src/users/users-query.service';
-import { addMember, attachEvidence, connect, connectOwner, createRecord, createTenant, withRollback, type Tenant } from './db';
+import { addMember, attachEvidence, connect, connectOwner, createRecord, withRollback, type Tenant } from './db';
 import { startHttpApp, type HttpApp } from './http-app';
 import { lifecycleServices } from './services';
 
@@ -53,8 +54,8 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  A = await createTenant();
-  B = await createTenant();
+  A = await createApprovalTenant();
+  B = await createApprovalTenant();
 });
 
 afterEach(async () => {

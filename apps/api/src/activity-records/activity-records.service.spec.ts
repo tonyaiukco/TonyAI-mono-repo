@@ -233,6 +233,7 @@ function createPrismaMock() {
       return [{ id: 'locked' }];
     }),
     $executeRaw: vi.fn().mockResolvedValue(1),
+    factorRelease: { count: vi.fn(async ({ where }) => where.id.in.length) },
     activityRecord: {
       // Default [] so the anomaly baseline query finds no priors (no anomaly)
       // unless a test overrides it.
@@ -354,7 +355,7 @@ const FRESH_SNAPSHOT: CalculationResultV2 = {
     title: 'Unit-test fixture release',
     edition: '2024.1',
     ordinal: 1,
-    status: 'active',
+    status: 'authoritative',
     sourceUrl: null,
     licence: null,
     publishedAt: null,
@@ -5304,11 +5305,11 @@ describe('ActivityRecordsService — the lifecycle protocol (LP1-01)', () => {
     expect((prisma.$executeRaw.mock.calls[0][0] as string[]).join('?')).toMatch(
       /pg_advisory_xact_lock_shared/,
     );
-    expect((prisma.$queryRaw.mock.calls[0][0] as string[]).join('?')).toMatch(/FOR UPDATE/);
+    expect((prisma.$queryRaw.mock.calls[1][0] as string[]).join('?')).toMatch(/FOR UPDATE/);
     // findUnique #0 is the caller's read (outside), #1 the locked re-read.
     expect(order(prisma.activityRecord.findUnique, 0)).toBeLessThan(order(prisma.$transaction));
-    expect(order(prisma.$executeRaw)).toBeLessThan(order(prisma.$queryRaw));
-    expect(order(prisma.$queryRaw)).toBeLessThan(order(prisma.activityRecord.findUnique, 1));
+    expect(order(prisma.$executeRaw)).toBeLessThan(order(prisma.$queryRaw, 1));
+    expect(order(prisma.$queryRaw, 1)).toBeLessThan(order(prisma.activityRecord.findUnique, 1));
     expect(order(prisma.activityRecord.findUnique, 1)).toBeLessThan(
       order(prisma.activityRecord.update),
     );
@@ -5738,6 +5739,50 @@ describe('ActivityRecordsService — K11: submit and approve recompute the figur
     const dto = await service.submit(standardUser(), 'rec-k');
     expect(dto.status).toBe(ActivityRecordStatus.submitted);
     expect(prisma.activityRecord.findMany).not.toHaveBeenCalled();
+  });
+
+  it('approves a Water invoice when recomputation confirms there is no emission factor or figure', async () => {
+    const { prisma, calc, service } = arrange(submitted({ category: 'Water', scope: 3, calculation: WATER }));
+    calc.compute.mockResolvedValue(WATER);
+    expect((await service.approve(superAdmin(), 'rec-k')).status).toBe('approved');
+    expect(prisma.factorRelease.count).not.toHaveBeenCalled();
+  });
+
+  it('refuses an uncalculated Water approval when a release was sealed after the preflight read', async () => {
+    const { prisma, calc, service } = arrange(submitted({ category: 'Water', scope: 3, calculation: WATER }));
+    calc.compute.mockResolvedValue(WATER);
+    prisma.$queryRaw.mockResolvedValueOnce([{ id: 'earlier', revision: '1' }]);
+    await expect(service.approve(superAdmin(), 'rec-k')).rejects.toMatchObject({
+      response: { code: 'calculation_stale' },
+    });
+    expect(prisma.activityRecord.update).not.toHaveBeenCalled();
+  });
+
+  it.each(['placeholder', 'fixture'] as const)('refuses a fresh Water figure priced by a %s release', async (status) => {
+    const priced = { ...FRESH_SNAPSHOT, category: 'Water', scope: 3,
+      factorRelease: { ...FRESH_SNAPSHOT.factorRelease, status } };
+    const { prisma, calc, service } = arrange(submitted({ category: 'Water', scope: 3, calculation: priced }));
+    calc.compute.mockResolvedValue(priced);
+    await expect(service.approve(superAdmin(), 'rec-k')).rejects.toMatchObject({
+      response: { code: 'non_authoritative_approval_refused' },
+    });
+    expect(prisma.activityRecord.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses a withdrawn contributor after checking the stored release ids inside approval', async () => {
+    const priced = { ...FRESH_SNAPSHOT, snapshotSchema: 3 as const, parameters: [], refrigerantTerms: null,
+      parameterRows: [{ id: 'parameter', releaseId: 'withdrawn-id', key: 'reference_ncv', equipmentType: null,
+        value: 8250, unit: 'kcal/Sm3', isDefault: true, source: 'test fixture', edition: 'test' }] };
+    const { prisma, calc, service } = arrange(submitted({ calculation: priced }));
+    calc.compute.mockResolvedValue(priced);
+    prisma.factorRelease.count.mockResolvedValueOnce(1);
+    await expect(service.approve(superAdmin(), 'rec-k')).rejects.toMatchObject({
+      response: { code: 'non_authoritative_approval_refused' },
+    });
+    expect(prisma.factorRelease.count).toHaveBeenCalledWith({ where: {
+      id: { in: [FRESH_SNAPSHOT.factorRelease.id, 'withdrawn-id'] }, status: 'authoritative', sealedAt: { not: null },
+    } });
+    expect(prisma.activityRecord.update).not.toHaveBeenCalled();
   });
 
   it('an uncalculated record a factor has since covered is stale', async () => {
@@ -7998,30 +8043,24 @@ describe("the owner's review of WP8 (2026-11-26)", () => {
   });
 });
 
-
-// Review of 3547cd7e (P1): a leakage figure recomputed before the record's lock
-// is checked again under the composition's lock at submit and approve.
-describe('ActivityRecordsService — a leakage figure priced with a composition the company no longer holds', () => {
-  const company = [
-    { name: 'networkGasDensityKgPerSm3', value: 0.75, origin: 'company_profile' },
-    { name: 'networkGasMethaneShare', value: 0.96, origin: 'company_profile' },
-  ];
-  it.each(['submit', 'approve'] as const)('%s refuses it calculation_stale, and %s passes while the values still hold', async (operation) => {
-    for (const [held, refused] of [[{ densityKgPerSm3: 0.74, methaneShare: 0.96 }, true], [{ densityKgPerSm3: 0.75, methaneShare: 0.96 }, false]] as const) {
-      const { prisma, calc, service } = build(1);
-      const priced = { ...calc.snapshot, snapshotSchema: 3, refrigerantTerms: null, parameterRows: [], parameters: company };
-      calc.compute.mockResolvedValue(priced);
-      prisma.activityRecord.findUnique.mockResolvedValue(makeRecord({
-        id: 'rec-g', category: 'Fugitive Gas', scope: 1, activityType: null, activityUnit: 'standard_cubic_metres',
-        calculation: priced, status: operation === 'submit' ? ActivityRecordStatus.draft : ActivityRecordStatus.submitted, createdBy: 'user-entry',
-      } as unknown as Partial<ActivityRecord>));
-      prisma.activityRecord.update.mockImplementation(({ data }: any) => makeRecord({ id: 'rec-g', ...data }));
-      // The check runs on the transaction's client, under the record's lock.
-      Object.assign(prisma.tx, { networkGasComposition: { findUnique: vi.fn().mockResolvedValue(held) } });
-      const act = operation === 'submit' ? service.submit(standardUser(), 'rec-g') : service.approve(superAdmin(), 'rec-g');
-      const error = await act.then(() => null, (e: unknown) => e);
-      if (refused) expect(error).toBeInstanceOf(CalculationStaleError);
-      else expect(error).not.toBeInstanceOf(CalculationStaleError);
-    }
+describe('stored company-priced gas leakage at cutover', () => {
+  it.each(['submit', 'approve'] as const)('%s requires explicit repricing of an old company snapshot', async (operation) => {
+    const { prisma, calc, service } = build(1);
+    const current = {
+      ...calc.snapshot, snapshotSchema: 3, refrigerantTerms: null, parameterRows: [],
+      parameters: [{ name: 'networkGasDensityKgPerSm3', value: 0.7409, origin: 'default' }],
+    };
+    calc.compute.mockResolvedValue(current);
+    const historical = {
+      ...current, parameters: [{ name: 'networkGasDensityKgPerSm3', value: 0.75, origin: 'company_profile' }],
+    };
+    prisma.activityRecord.findUnique.mockResolvedValue(makeRecord({
+      id: 'rec-g', category: 'Fugitive Gas', scope: 1, activityType: null, activityUnit: 'standard_cubic_metres',
+      calculation: historical, status: operation === 'submit' ? ActivityRecordStatus.draft : ActivityRecordStatus.submitted,
+      createdBy: 'user-entry',
+    } as unknown as Partial<ActivityRecord>));
+    const act = operation === 'submit' ? service.submit(standardUser(), 'rec-g') : service.approve(superAdmin(), 'rec-g');
+    await expect(act).rejects.toBeInstanceOf(CalculationStaleError);
+    expect(prisma.activityRecord.update).not.toHaveBeenCalled();
   });
 });

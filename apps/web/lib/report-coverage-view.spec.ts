@@ -48,7 +48,7 @@ describe("coverageLines", () => {
     const view = coverageLines(assessed(), 2026);
     expect(view.tone).toBe("gaps");
     expect(view.lines.map((l) => l.key)).toEqual(["coverage.assessed", "coverage.gaps"]);
-    expect(view.lines[0].values).toMatchObject({ version: 2, decision: "coverage.decisionOpen", satisfied: 1, total: 12, excluded: 4 });
+    expect(view.lines[0].values).toMatchObject({ satisfied: 1, total: 12, excluded: 4 });
     expect(view.gaps).toEqual([{ code: "boundary_unconfirmed", count: 1 }, { code: "missing_record", count: 11 }]);
   });
 
@@ -80,11 +80,10 @@ describe("coverageLines", () => {
     expect(lookup("en", "status.incomplete")).toBe("Contains incomplete data");
   });
 
-  it("names an extract, a frozen version and a confirmed one apart", () => {
-    expect(coverageLines(EVERY_COVERAGE[7], 2026).lines[0].key).toBe("coverage.assessedExtract");
-    expect(coverageLines(assessed({ boundary: { id: "b", version: 1, decision: "unconfirmed", frozen: true } }), 2026).lines[0].values?.decision)
-      .toBe("coverage.decisionFrozen");
-    expect(coverageLines(EVERY_COVERAGE[5], 2026).lines[0].values?.decision).toBe("coverage.decisionConfirmed");
+  it("labels extracts and keeps internal snapshot metadata out of the coverage text", () => {
+    const head = coverageLines(EVERY_COVERAGE[7], 2026).lines[0];
+    expect(head.key).toBe("coverage.assessedExtract");
+    expect(Object.keys(head.values ?? {}).sort()).toEqual(["excluded", "satisfied", "total"]);
   });
 
   it.each(SUPPORTED_LOCALES)("%s: every key a state, a reading or a gap emits is in the catalogue", (locale) => {
@@ -92,7 +91,6 @@ describe("coverageLines", () => {
     for (const c of EVERY_COVERAGE) {
       for (const line of coverageLines(c, 2026).lines) {
         keys.add(line.key);
-        if (typeof line.values?.decision === "string") keys.add(line.values.decision);
       }
     }
     for (const key of [...keys, ...Object.values(COVERAGE_GAP_KEY), ...Object.values(STATUS_KEY), "coverage.gapCount", "scope3.notCovered", "scope3.recorded", "scope3.uncalculated", "scope3.noInventoryFigures"]) {

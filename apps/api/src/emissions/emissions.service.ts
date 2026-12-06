@@ -1,3 +1,4 @@
+import { declaredRecords } from '../inventory-boundary/declared-records';
 import { viewedSubsidiaryIds } from '../common/page-filters';
 import { QueryTooBroadError } from '../common/api-error';
 import { readRuntimeConfig } from '../common/runtime-config';
@@ -598,35 +599,38 @@ export class EmissionsService {
       subsidiaryFilter = { in: viewed };
     }
 
-    const [rows, subs] = await Promise.all([
-      this.prisma.activityRecord.findMany({
-        // Every caller's read is bounded (LP4-05 follow-up (17), LP4-03 K11):
-        // the reports' budget, and `query_too_broad` past it, never a silent cut.
-        take: recordLimit + 1,
-        select: SUMMARY_RECORD_SELECT,
-        where: {
-          subsidiaryId: subsidiaryFilter,
-          // A standard user's figures count its ticked categories (and its own
-          // records) only (INC-2.6 §1, ruling R5).
-          AND: [recordScopeWhere(user)],
-          reportingYear: query.year,
-          scope: query.scope,
-          category: query.category,
-          status: { in: COUNTED_STATUSES },
-        },
-      }),
-      this.prisma.subsidiary.findMany({
-        where: { id: { in: viewed } },
-        select: { id: true, tradingName: true, legalName: true },
-      }),
-    ]);
+    return this.prisma.$transaction(async tx => {
+      const boundary = await declaredRecords(tx, user.organisationId, viewed, query.year);
+      const [rows, subs] = await Promise.all([
+        tx.activityRecord.findMany({
+          // Every caller's read is bounded (LP4-05 follow-up (17), LP4-03 K11):
+          // the reports' budget, and `query_too_broad` past it, never a silent cut.
+          take: recordLimit + 1,
+          select: SUMMARY_RECORD_SELECT,
+          where: {
+            subsidiaryId: subsidiaryFilter,
+            // A standard user's figures count its ticked categories (and its own
+            // records) only (INC-2.6 §1, ruling R5).
+            AND: [recordScopeWhere(user), boundary],
+            reportingYear: query.year,
+            scope: query.scope,
+            category: query.category,
+            status: { in: COUNTED_STATUSES },
+          },
+        }),
+        tx.subsidiary.findMany({
+          where: { id: { in: viewed } },
+          select: { id: true, tradingName: true, legalName: true },
+        }),
+      ]);
 
-    if (rows.length > recordLimit) throw new QueryTooBroadError();
+      if (rows.length > recordLimit) throw new QueryTooBroadError();
 
-    const nameById = new Map(
-      subs.map((s) => [s.id, s.tradingName || s.legalName]),
-    );
-    return summariseCounted(rows, nameById, await withdrawnReleaseIds(this.prisma, rows));
+      const nameById = new Map(
+        subs.map((s) => [s.id, s.tradingName || s.legalName]),
+      );
+      return summariseCounted(rows, nameById, await withdrawnReleaseIds(tx, rows));
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15_000 });
   }
 
   /**
@@ -653,6 +657,7 @@ export class EmissionsService {
     // the budget and refuse a year they add nothing to.
     const { nodes, rows, withdrawn } = await this.prisma.$transaction(
       async (tx) => {
+        const boundary = await declaredRecords(tx, user.organisationId, viewed, reportingYear);
         const [nodes, rows] = await Promise.all([
           // In the reader's own organisation too: ids taken when the request
           // arrived could name a company an operator moved to another one
@@ -669,7 +674,7 @@ export class EmissionsService {
             where: {
               subsidiaryId: { in: viewed },
               subsidiary: { organisationId: user.organisationId ?? undefined },
-              AND: [recordScopeWhere(user)],
+              AND: [recordScopeWhere(user), boundary],
               reportingYear,
               scope: { in: [1, 2] },
               status: { in: COUNTED_STATUSES },

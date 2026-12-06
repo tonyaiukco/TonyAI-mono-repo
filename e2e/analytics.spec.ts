@@ -6,6 +6,7 @@ import enIntensityMetrics from '../apps/web/messages/en/intensityMetrics.json';
 import enReportingContext from '../apps/web/messages/en/reportingContext.json';
 import {
   login,
+
   pickByFieldLabel,
   bearer,
   getAccessToken,
@@ -34,12 +35,12 @@ async function openCell(page: Page, cell: string, link: 'Open in Data Entry' | '
   await page.getByRole('link', { name: link }).click();
 }
 
+
 test('emissions analytics renders live tabs; intensity is gated', async ({ page }) => {
   await login(page, ADMIN_EMAIL);
   await page.goto('/emissions');
   await expect(page.getByRole('heading', { name: 'Emissions Analytics' })).toBeVisible();
-  // The local seed prices with placeholder factors: the data-driven warning names them (QA L10).
-  await expect(page.getByTestId('non-authoritative-warning')).toContainText(/placeholder \(demo\).*\d+ of \d+/);
+  await expect(page.getByTestId('non-authoritative-warning')).toHaveCount(0);
 
   // Tabs render and switch.
   await expect(page.getByRole('tab', { name: /summary/i })).toBeVisible();

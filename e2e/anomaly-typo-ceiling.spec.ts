@@ -13,7 +13,7 @@ import {
   seedTrInputsFixture,
   cleanupTrInputsFixture,
   E2E_TR_INPUTS_YEAR,
-  deleteCompanyWithFacilities,
+  deleteCompanyWithFacilities, declareTestCategories, restoreTestCategories,
 } from './helpers';
 
 /**
@@ -103,6 +103,7 @@ test('a first period above its ceiling is flagged, gated and stated; one below i
   };
 
   try {
+    await declareTestCategories(request, subsidiaryId, YEAR, ['Electricity']);
     // 4,500,000 kWh: an extra zero on a 450,000 kWh month. Stored flagged,
     // with no earlier period behind it.
     const big = await draft({ category: 'Electricity', activityValue: 4_500_000, activityUnit: 'kWh' });
@@ -172,6 +173,7 @@ test('a first period above its ceiling is flagged, gated and stated; one below i
     await setReviewerLanguage('en');
     await deleteRecordsAsService(request, ids);
     // Its facilities first: a company with one is not deleted (inc26-group-tree, RD9).
+    await restoreTestCategories();
     const removed = await deleteCompanyWithFacilities(request, token, subsidiaryId);
     // Checked, so a subsidiary left behind fails here rather than in a later spec.
     expect(removed, `subsidiary cleanup: ${removed}`).toBe(200);

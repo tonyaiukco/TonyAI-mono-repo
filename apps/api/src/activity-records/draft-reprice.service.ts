@@ -5,7 +5,6 @@ import { EDITABLE_RECORD_STATUSES, isCalculated, usesTrCalculationRules, type Ac
 import { AuditService } from '../audit/audit.service';
 import { CalculationsService } from '../calculations/calculations.service';
 import { compareSnapshots } from '../calculations/snapshot-staleness';
-import { compositionStillCurrent } from '../calculations/network-gas-lock';
 import { PrismaService } from '../prisma/prisma.service';
 import { declareFuelBatchStep, LIFECYCLE_TX, lockActivityRecordRow, lockPeriodsShared, periodOf, samePeriod } from './lifecycle-lock';
 import { ActivityRecordCalculation, sameEngineInputs } from './activity-record-calculation';
@@ -160,13 +159,6 @@ export class DraftRepriceService {
       if (!isDeepStrictEqual(current.calculation, seen.calculation)) {
         return result(current, 'skipped', undefined, 'snapshot_changed');
       }
-      // The figure was recalculated before this transaction: a composition
-      // written since would be written over by the earlier values (review of
-      // 75f16994). Read again under its shared key, as a submit does.
-      if (!(await compositionStillCurrent(tx, current.subsidiaryId, current.reportingYear, calculation))) {
-        return result(current, 'skipped', undefined, 'composition_changed');
-      }
-
       const outcome = result(current, 'repriced', calculation);
       if (current.fuelBatchId) {
         // A fuel batch's record is written only by a step of its batch (TA029),

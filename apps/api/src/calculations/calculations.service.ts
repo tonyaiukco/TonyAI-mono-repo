@@ -67,9 +67,7 @@ import type { CaptureSnapshot } from '../common/capture-snapshot';
 import { NUMBER_TOLERANCE } from './snapshot-staleness';
 import {
   capacityMethod,
-  carriesGasComposition,
   leakageComposition,
-  type CompanyGasComposition,
   naturalGasChain,
   naturalGasEnergyChain,
   snapshotParameterRow,
@@ -212,9 +210,9 @@ export class CalculationsService {
    * (`pricedMethodFilter`). Not a selection: it counts rows and returns no value,
    * edition or id.
    */
-  async coverage(): Promise<FactorCoverageDTO> {
+  async coverage(db: Pick<PrismaService, 'emissionFactor'> = this.prisma): Promise<FactorCoverageDTO> {
     const statuses = pricedStatuses(this.policy);
-    const rows = await this.prisma.emissionFactor.findMany({
+    const rows = await db.emissionFactor.findMany({
       // The method filter runs before `distinct`, so a release's market row
       // can neither stand in for, nor hide, its location row.
       where: { gas: CALCULATION_GAS, ...pricedMethodFilter(), release: { ...SEALED, status: { in: [...statuses] } } },
@@ -619,21 +617,8 @@ export class CalculationsService {
     } else if (trRule === 'leakage') {
       const steps = normalize(input.value, input.unit, input.category, conversion);
       const rows = await readReleaseParameters(this.prisma, factor.release.id);
-      // Before the composition defaults are loaded the company's values are
-      // not read: the figure is the factor's alone, as before the rule.
-      const leak = leakageComposition(rows, carriesGasComposition(rows) ? await this.companyGasComposition(input, options.organisationId ?? null) : null);
-      if (leak === null || leak.ratio === null) {
-        priced = steps;
-      } else {
-        priced = {
-          ...steps,
-          normalizedValue: steps.normalizedValue * leak.ratio,
-          conversionApplied: true,
-          conversionFactor: (steps.conversionFactor ?? 1) * leak.ratio,
-          // Joined, never replaced: a unit step's own basis stays readable.
-          conversionBasis: [steps.conversionBasis, leak.basis].filter((b): b is string => Boolean(b)).join('; '),
-        };
-      }
+      priced = steps;
+      const leak = leakageComposition(rows);
       if (leak !== null) {
         inputs = leak.inputs;
         parameterRows = leak.rowsUsed.map(snapshotParameterRow);
@@ -718,26 +703,12 @@ export class CalculationsService {
       );
       if (!path.ok) continue;
       const rows = await readReleaseParameters(this.prisma, path.factor.release.id);
-      const leak = carriesGasComposition(rows) ? leakageComposition(rows, null) : null;
+      const leak = leakageComposition(rows);
       if (!leak) continue;
       const [density, share] = leak.inputs;
       defaults.push({ reportingYear, densityKgPerSm3: density.value, methaneShare: share.value, edition: path.factor.release.edition });
     }
     return defaults;
-  }
-
-  /**
-   * The record's company's own network gas composition for its year, or none —
-   * read in the organisation the caller established, never by the company's id
-   * alone: a company moved to another organisation meanwhile reads as having
-   * none for the earlier one (review of 75f16994). No organisation, no read.
-   */
-  private async companyGasComposition(input: CalculationInput, organisationId: string | null): Promise<CompanyGasComposition | null> {
-    if (!input.subsidiaryId || !organisationId) return null;
-    return this.prisma.networkGasComposition.findFirst({
-      where: { subsidiaryId: input.subsidiaryId, reportingYear: input.reportingYear, organisationId },
-      select: { densityKgPerSm3: true, methaneShare: true },
-    });
   }
 
   /**

@@ -1,5 +1,6 @@
+import { assertRegistrationNotices, currentNotices } from '../auth/reviewed-notices';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
-import type { RegistrationRequest, RegistrationStatus } from '@tonyai/shared-types';
+import type { PublishedNoticeDTO, RegistrationRequest, RegistrationStatus } from '@tonyai/shared-types';
 import { AccessAdminService, normaliseEmail } from '../auth/access-admin.service';
 import { EmailUnavailableError, RegistrationCodeInvalidError } from '../auth/access-errors';
 import { ResourceNotFoundError } from '../common/api-error';
@@ -29,7 +30,7 @@ export const REGISTRATION_WORKERS = 2;
 export const REGISTRATION_QUEUE_MAX = 200;
 
 /** What a queued registration carries: the request without its code. */
-export type RegistrationJob = Omit<RegistrationRequest, 'registrationCode' | 'consent'>;
+export type RegistrationJob = Omit<RegistrationRequest, 'registrationCode' | 'consent'> & { admittedEditions?: PublishedNoticeDTO[] };
 
 /**
  * Self-service registration's work (owner decisions 2026-11-11): behind the
@@ -79,6 +80,13 @@ export class RegistrationService {
     return { consentVersion: config.consentVersion, consentIsPlaceholder: config.consentIsPlaceholder };
   }
 
+  async publishedStatus(): Promise<RegistrationStatus> {
+    const status = this.status();
+    const notices = await currentNotices(this.prisma);
+    const disclosure = notices.find(n => n.kind === 'kvkk_disclosure');
+    return disclosure ? { consentVersion: disclosure.version, consentIsPlaceholder: false, notices } : status;
+  }
+
   /** Admits the request (404 off, 429 past the quota, 403 on a wrong code) and queues it. */
   async request(clientIp: string, input: RegistrationRequest): Promise<void> {
     const config = this.requireConfig();
@@ -90,13 +98,15 @@ export class RegistrationService {
       this.logger.warn(`Registration refused: wrong code (${this.wrongCodes} since start)`);
       throw new RegistrationCodeInvalidError();
     }
+    const admittedEditions = await currentNotices(this.prisma);
+    assertRegistrationNotices(admittedEditions, input);
     if (this.queue.length >= REGISTRATION_QUEUE_MAX) {
       // Still a 202: whether the queue is full depends on the work ahead.
       this.logger.warn('Registration dropped: the queue is full');
       return;
     }
     const { registrationCode: _code, consent: _consent, ...job } = input;
-    this.queue.push(job);
+    this.queue.push({ ...job, admittedEditions });
     this.pump();
   }
 
@@ -156,6 +166,8 @@ export class RegistrationService {
           companyName: job.companyName,
           language: job.language,
           consentVersion: job.consentVersion,
+          ...(job.admittedEditions ? { admittedEditions: job.admittedEditions } : {}),
+          ...(job.notices ? { notices: job.notices } : {}),
         }));
       } catch (error) {
         // Two submissions of one new address at once: the other one's rows

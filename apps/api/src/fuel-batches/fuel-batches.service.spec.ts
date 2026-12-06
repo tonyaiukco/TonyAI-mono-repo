@@ -105,6 +105,7 @@ function harness(seen: FuelBatch, options: { locked?: FuelBatch; recordsNow?: st
     },
   };
   const prisma = {
+    $queryRaw: vi.fn(async () => []),
     fuelBatch: { findFirst: vi.fn(async () => seen) },
     activityRecord: { findMany: vi.fn(async () => seenRecords) },
     $transaction: vi.fn(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
@@ -557,12 +558,12 @@ function readHarness(batch: FuelBatch) {
       }
       if (sql.includes("(skip_reason = 'out_of_scope') AS out_of_scope")) {
         return [
-          { id: UPLOAD, out_of_scope: true, rows: 6249, quantity: '272535.82' },
-          { id: UPLOAD, out_of_scope: false, rows: 3, quantity: null },
+          { id: batch.id, out_of_scope: true, rows: 6249, quantity: '272535.82' },
+          { id: batch.id, out_of_scope: false, rows: 3, quantity: null },
         ];
       }
       if (sql.includes('FROM evidence e') && sql.includes('ANY(')) return [{ batch: batch.id, id: 'e1', fileName: 'statement.pdf' }];
-      if (sql.includes('FROM bulk_rows') && sql.includes('LIMIT')) {
+      if (sql.includes('FROM bulk_rows') && sql.includes('ORDER BY row_number, id')) {
         return [
           { id: 'row-1', row: 2, fields: { plate: '34ABC101', product: 'Motorin', fuel: 'diesel', usage: 'on_road', at: '2025-03-14T08:41:00' }, period_kind: 'monthly', year: 2025, month: 3, quantity: '100.50', state: 'packaged' },
           { id: 'row-2', row: 9, fields: { plate: 'DEPO1', fuel: 'diesel', usage: 'off_road' }, period_kind: 'annual', year: 2025, month: null, quantity: '30', state: 'packaged' },
@@ -582,7 +583,7 @@ function readHarness(batch: FuelBatch) {
 }
 
 describe('FuelBatchesService — an upload’s package read (phase3 task 9.7)', () => {
-  it('states the entity, the period range, rows, totals by fuel, tCO2e, evidence, the uploader and the upload’s out-of-scope and skipped counts', async () => {
+  it('states the entity, the period range, rows, totals by fuel, tCO2e, evidence, the uploader and the entity’s attributed skips', async () => {
     const h = readHarness(packageOf());
     const [dto] = await h.service.dtos(user('masterkey'), [packageOf()]);
     expect(dto).toMatchObject({
@@ -613,7 +614,7 @@ describe('FuelBatchesService — an upload’s package read (phase3 task 9.7)', 
           { fuel: 'petrol', rows: 1, quantity: '20' },
         ],
         evidence: [{ id: 'e1', fileName: 'statement.pdf' }],
-        upload: { outOfScope: { rows: 6249, quantity: '272535.82' }, skipped: { rows: 3, quantity: '0' } },
+        upload: { outOfScope: { rows: 6249, quantity: '272535.82' }, skipped: { rows: 3, quantity: null } },
       },
     });
     // A package never reads provider rows or accounts.
@@ -640,12 +641,12 @@ describe('FuelBatchesService — an upload’s package read (phase3 task 9.7)', 
       period: { year: 2025, month: 3 }, quantity: '100.5', recordNo: null, invoiceNo: null, state: 'packaged',
     });
     expect(out.rows[1]!.period).toEqual({ year: 2025, month: null });
-    const page = h.queries.find((q) => q.sql.includes('LIMIT'))!;
+    const page = h.queries.find((q) => q.sql.includes('ORDER BY row_number, id'))!;
     // Every filter is a bound value, the plate in its normalised form; the package itself scopes the rows.
     const filter = page.values[0] as Prisma.Sql;
     expect(filter.sql).toContain('fuel_batch_id =');
     expect(filter.values).toEqual([BATCH, 'diesel', 'on_road', 2025, 3, '%34ABC%']);
-    expect(page.values.slice(1)).toEqual([10, 0]);
+    expect((page.values[1] as Prisma.Sql).values).toEqual([10, 0]);
     // The total is of the same filter, unpaged.
     expect(h.queries.find((q) => q.sql.includes('AS total'))!.values[0]).toBe(filter);
   });

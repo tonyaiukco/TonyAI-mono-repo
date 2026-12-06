@@ -706,7 +706,7 @@ export const ROLE_CAPABILITIES = Object.freeze({
   'network_gas_composition.read': ['masterkey', 'super_admin', 'auditor'],
   /** Write or withdraw it, for a granted company only (specification v2.1
    *  §2.4 names the super_admin alone, so the masterkey does not). */
-  'network_gas_composition.write': ['super_admin'],
+  'network_gas_composition.write': [],
   /** See, correct and delete the organisation's saved bulk upload choices
    *  (phase3 design D9, D10; the saved mappings screen). Also held under the
    *  central reporter membership for the grant's categories, which the API
@@ -1938,7 +1938,7 @@ export interface PasswordResetRequest {
 // `kvkk_registration` also marks an account as self-registered: with no
 // inviter, it is what words the invitation email and what lets registration
 // re-send it. Never record this kind for an account that did not register.
-export const CONSENT_KINDS = ['kvkk_registration'] as const;
+export const CONSENT_KINDS = ['kvkk_registration', 'kvkk_disclosure', 'kvkk_explicit_consent'] as const;
 export type ConsentKind = (typeof CONSENT_KINDS)[number];
 
 /**
@@ -1980,6 +1980,7 @@ export const REGISTRATION_FIELD_MAX = Object.freeze({
 /** GET /api/v1/auth/registration — public. 200 while registration is enabled
  *  in the environment, 404 `registration_unavailable` otherwise. */
 export interface RegistrationStatus {
+  notices?: import('./organisations').PublishedNoticeDTO[];
   consentVersion: string;
   consentIsPlaceholder: boolean;
 }
@@ -1992,6 +1993,7 @@ export interface RegistrationStatus {
  * `registration_code_invalid` for a wrong code.
  */
 export interface RegistrationRequest {
+  notices?: import('./organisations').AcceptNoticeRequest[];
   firstName: string;
   lastName: string;
   /** The organisation's legal name. */
@@ -2060,6 +2062,7 @@ export interface ClosedCategoryDTO {
 }
 
 export interface AuthUser {
+  pendingNotices?: import('./organisations').PublishedNoticeDTO[];
   id: string;
   email: string;
   fullName: string;
@@ -3503,7 +3506,10 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   /** phase3-round2-foundation (item 21; PR3): a record or package whose figure
    *  rests on a non-authoritative (placeholder, demo or fixture) factor release
    *  is not approved. No params. */
+  notice_acknowledgement_required: 403,
+  notice_version_changed: 409,
   non_authoritative_approval_refused: 409,
+  reporting_year_closed: 409,
   /** One record per reporting entity, period, category and activity type. */
   record_duplicate: 409,
   /** params: `period` (canonical, from `PERIOD_VALUES`) and `year`. */

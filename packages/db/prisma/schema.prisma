@@ -192,6 +192,7 @@ model Organisation {
   reportDatasets        ReportDataset[]
   reportIssuances       ReportIssuance[]
   memberships           OrganisationMembership[]
+  reportingYearRevisions ReportingYearRevision[]
   boundaryDeclarations  BoundaryDeclaration[]
   yearClosures          ReportingYearClosure[]
   reviewAssignments     ReviewAssignment[]
@@ -258,6 +259,19 @@ model Invitation {
 /// row per consent, never updated or deleted at runtime: a later notice
 /// version or a second kind is another row, so the history stays. Read and
 /// written by the API alone, like `invitations`; no client role reaches it.
+/// One published bilingual edition per kind and version. Only a reviewed migration writes editions.
+model ReviewedNotice {
+  kind        String
+  version     String
+  publishedAt DateTime @map("published_at") @db.Timestamptz(6)
+  tr          String
+  en          String
+
+  @@id([kind, version])
+  @@unique([kind, publishedAt])
+  @@map("reviewed_notices")
+}
+
 model Consent {
   id          String   @id @default(uuid()) @db.Uuid
   profileId   String   @map("profile_id") @db.Uuid
@@ -268,6 +282,7 @@ model Consent {
   /// (`REGISTRATION_CONSENT_VERSION` at the time).
   textVersion String   @map("text_version")
   /// The language the notice was shown in.
+  registrationOrigin Boolean @default(false) @map("registration_origin")
   language    String
   // Database time, stamped by the default: the runtime role may not write it.
   acceptedAt  DateTime @default(dbgenerated("transaction_timestamp()")) @map("accepted_at") @db.Timestamptz(6)
@@ -1939,11 +1954,11 @@ model BoundaryDeclaration {
   organisationId   String                      @map("organisation_id") @db.Uuid
   organisation     Organisation                @relation(fields: [organisationId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   reportingYear    Int                         @map("reporting_year")
-  /// The version it was last synchronised from (the deterministic marker).
-  sourceBoundaryId String                      @map("source_boundary_id") @db.Uuid
-  sourceBoundary   InventoryBoundary           @relation(fields: [sourceBoundaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
-  sourceVersion    Int                         @map("source_version")
-  sourceDecision   String                      @map("source_decision")
+  /// Historical origin; all three source fields are null for a native declaration.
+  sourceBoundaryId String?                     @map("source_boundary_id") @db.Uuid
+  sourceBoundary   InventoryBoundary?          @relation(fields: [sourceBoundaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  sourceVersion    Int?                        @map("source_version")
+  sourceDecision   String?                     @map("source_decision")
   syncedAt         DateTime                    @default(dbgenerated("transaction_timestamp()")) @map("synced_at") @db.Timestamptz(6)
   entities         BoundaryDeclarationEntity[]
   policies         BoundaryDeclarationPolicy[]
@@ -2080,4 +2095,14 @@ model ReportingYearClosureExclusion {
   @@id([closureId, subsidiaryId, category])
   @@index([subsidiaryId, organisationId])
   @@map("reporting_year_closure_exclusions")
+}
+
+/// Serializes stronger-isolation writes with the year closure transition.
+model ReportingYearRevision {
+  organisationId String @map("organisation_id") @db.Uuid
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  reportingYear Int @map("reporting_year")
+  revision BigInt @default(0)
+  @@id([organisationId, reportingYear])
+  @@map("reporting_year_revisions")
 }

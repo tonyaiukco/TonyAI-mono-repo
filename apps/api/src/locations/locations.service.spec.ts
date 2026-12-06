@@ -642,7 +642,7 @@ describe('LocationsService', () => {
       prisma.location.findUnique.mockResolvedValue(existing);
       prisma.inventoryBoundarySite.count.mockResolvedValue(2);
 
-      await expect(service.remove(user, existing.id)).rejects.toThrow(/declared in 2 inventory boundary version\(s\)/);
+      await expect(service.remove(user, existing.id)).rejects.toThrow(/listed in 2 retained inventory declaration\(s\)/);
       await expect(service.remove(user, existing.id)).rejects.toMatchObject({
         response: { code: 'location_in_boundary', params: { count: 2 } },
       });
@@ -691,7 +691,7 @@ describe('LocationsService', () => {
         ),
       );
 
-      await expect(service.remove(user, existing.id)).rejects.toThrow(/declared in 1 inventory boundary version\(s\)/);
+      await expect(service.remove(user, existing.id)).rejects.toThrow(/listed in 1 retained inventory declaration\(s\)/);
     });
 
     it('answers 409 once the guard refused, even if the declaring version is gone by the recount (Codex B9 P2-2)', async () => {
@@ -711,7 +711,7 @@ describe('LocationsService', () => {
 
       const refusal = await service.remove(user, existing.id).catch((e: unknown) => e);
       expect(refusal).toBeInstanceOf(ConflictException);
-      expect((refusal as Error).message).toMatch(/inventory boundary version/);
+      expect((refusal as Error).message).toMatch(/inventory declaration referenced this location/);
       expect((refusal as ConflictException).getResponse()).toMatchObject({ code: 'location_declared_during_delete' });
     });
 

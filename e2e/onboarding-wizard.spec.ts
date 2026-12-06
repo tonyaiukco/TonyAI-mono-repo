@@ -375,7 +375,7 @@ test('ten companies by four categories: the boundary step saves them with no war
   // The third row's write fails once: nothing ticked is lost, and going on again
   // writes every row into the version the first try opened (review P2).
   let failed = 0;
-  const rowWrite = (url: URL) => /\/api\/v1\/inventory-boundaries\/[^/]+\/subsidiaries\/[^/]+$/.test(url.pathname);
+  const rowWrite = (url: URL) => /\/api\/v1\/boundary-declarations\/\d+\/cells$/.test(url.pathname);
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });
   await page.route(rowWrite, async (route) => {
@@ -411,19 +411,14 @@ test('ten companies by four categories: the boundary step saves them with no war
 
   // Stored: ten companies in the open version, four included categories each, no gap.
   const year = Number(await page.getByTestId('context-year').textContent());
-  const versions = (await (await request.get(`${API_BASE}/inventory-boundaries?reportingYear=${year}`, { headers: bearer(token) })).json()) as { id: string }[];
-  expect(versions).toHaveLength(1);
-  const version = await (await request.get(`${API_BASE}/inventory-boundaries/${versions[0].id}`, { headers: bearer(token) })).json();
-  expect(version.boundary.subsidiaryIds).toHaveLength(10);
-  expect(version.boundary.applicability.filter((c: { applicability: string }) => c.applicability === 'included')).toHaveLength(39);
-  expect(version.boundaryGaps).toEqual([]);
-  // A tick changed after the summary is saved before the wizard goes on (review P1).
-  const included = async () => {
-    const listed = (await (await request.get(`${API_BASE}/inventory-boundaries?reportingYear=${year}`, { headers: bearer(token) })).json()) as { id: string }[];
-    expect(listed).toHaveLength(1);
-    const v = await (await request.get(`${API_BASE}/inventory-boundaries/${listed[0].id}`, { headers: bearer(token) })).json();
-    return v.boundary.applicability.filter((c: { applicability: string }) => c.applicability === 'included').length as number;
+  const read = async () => {
+    const response = await request.get(`${API_BASE}/boundary-declarations/${year}`, { headers: bearer(token) });
+    expect(response.ok(), await response.text()).toBe(true);
+    return response.json();
   };
+  expect((await read()).entities).toHaveLength(10);
+  const included = async () => (await read()).cells.filter((c: { applicability: string }) => c.applicability === 'included').length;
+  expect(await included()).toBe(39);
   await page.getByTestId('boundary-table-row').first().getByRole('checkbox').nth(1).click();
   await next(page);
   await expect(step(page)).toHaveText(enOnboarding.steps.boundaries);
@@ -469,7 +464,7 @@ test("a boundary save answered after its year was left never lands in the year s
   // The first year's row write is held until the bar has moved to the other year.
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });
-  const rowWrite = (url: URL) => /\/api\/v1\/inventory-boundaries\/[^/]+\/subsidiaries\/[^/]+$/.test(url.pathname);
+  const rowWrite = (url: URL) => /\/api\/v1\/boundary-declarations\/\d+\/cells$/.test(url.pathname);
   let writes = 0;
   await page.route(rowWrite, async (route) => {
     if (route.request().method() === 'PUT' && ++writes === 1) await held;
@@ -500,10 +495,10 @@ test("a boundary save answered after its year was left never lands in the year s
   // Each year holds its own tick, and only it.
   const token = await getAccessToken(request, yEmail, yPassword);
   const includedOf = async (year: number) => {
-    const listed = (await (await request.get(`${API_BASE}/inventory-boundaries?reportingYear=${year}`, { headers: bearer(token) })).json()) as { id: string }[];
-    expect(listed, `one version for ${year}`).toHaveLength(1);
-    const v = await (await request.get(`${API_BASE}/inventory-boundaries/${listed[0].id}`, { headers: bearer(token) })).json();
-    return (v.boundary.applicability as { applicability: string; category: string }[]).filter((c) => c.applicability === 'included').map((c) => c.category);
+    const response = await request.get(`${API_BASE}/boundary-declarations/${year}`, { headers: bearer(token) });
+    expect(response.ok(), await response.text()).toBe(true);
+    const declaration = await response.json();
+    return (declaration.cells as { applicability: string; category: string }[]).filter(c => c.applicability === 'included').map(c => c.category);
   };
   const [firstYear, otherYear] = [await includedOf(first), await includedOf(other)];
   expect(firstYear).toHaveLength(1);

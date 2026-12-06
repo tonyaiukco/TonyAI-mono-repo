@@ -1,3 +1,4 @@
+import { currentNotices } from './reviewed-notices';
 import { Body, Controller, Get, HttpCode, Patch, Post } from '@nestjs/common';
 import {
   CENTRAL_REPORTER_MEMBERSHIP,
@@ -10,7 +11,7 @@ import {
   type UserRole,
 } from '@tonyai/shared-types';
 import { membershipKey } from './auth.guard';
-import { AllowUnselected } from './public.decorator';
+import { NoticeBootstrap, AllowUnselected } from './public.decorator';
 import { PrismaService } from '../prisma/prisma.service';
 import { CurrentUser } from './current-user.decorator';
 import type { RequestUser } from './auth.types';
@@ -26,6 +27,7 @@ export class AuthController {
   ) {}
 
   @Get('me')
+  @NoticeBootstrap()
   @AllowUnselected()
   async me(@CurrentUser() user: RequestUser): Promise<AuthUser> {
     const profile = await this.prisma.profile.findUnique({ where: { id: user.id } });
@@ -39,7 +41,9 @@ export class AuthController {
       orderBy: [{ organisation: { legalName: 'asc' } }, { organisationId: 'asc' }],
     });
     const current = contexts.find((c) => c.organisationId === user.organisationId);
+    const pendingNotices = (await currentNotices(this.prisma, user.id)).filter(n => n.pending);
     return {
+      ...(pendingNotices.length ? { pendingNotices } : {}),
       id: user.id,
       email: user.email,
       fullName: profile?.fullName ?? '',
@@ -131,6 +135,7 @@ export class AuthController {
 
   /** The caller's own preferences; answers the updated user, as GET /me does. */
   @Patch('me/preferences')
+  @NoticeBootstrap()
   @AllowUnselected()
   async updatePreferences(
     @CurrentUser() user: RequestUser,
@@ -142,6 +147,7 @@ export class AuthController {
 
   /** The web's record of a password set from an email link: 204, one `password_set` audit row. */
   @Post('me/password-set')
+  @NoticeBootstrap()
   @AllowUnselected()
   @HttpCode(204)
   async recordPasswordSet(@CurrentUser() user: RequestUser, @Body() dto: RecordPasswordSetDto): Promise<void> {

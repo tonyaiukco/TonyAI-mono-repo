@@ -3,7 +3,7 @@ import type { Request } from 'express';
 import type { AcceptInvitationResponse, InvitationOpenDTO } from '@tonyai/shared-types';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/auth.types';
-import { AllowUnselected, Public } from '../auth/public.decorator';
+import { NoticeBootstrap, AllowUnselected, Public } from '../auth/public.decorator';
 import { RuntimeLimits } from '../common/runtime-limits';
 import { AcceptInvitationDto, InvitationOpenDto } from './dto/users.dto';
 import { InvitationAcceptanceService } from './invitation-acceptance.service';
@@ -34,6 +34,7 @@ export class InvitationsController {
    * without a token — the caller's legacy invitation, as `/auth/confirm` did.
    * No organisation needs to be selected: a pending membership is not active.
    */
+  @NoticeBootstrap()
   @AllowUnselected()
   @Post('accept')
   @HttpCode(200)

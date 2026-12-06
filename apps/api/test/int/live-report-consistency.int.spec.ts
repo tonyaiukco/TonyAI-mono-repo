@@ -1,3 +1,6 @@
+import { inheritDeclaration } from './inherited-declaration-fixture';
+import { closeCurrentYear } from './close-current-year';
+import { declareReporterBoundary } from './reporter-grant-fixture';
 /**
  * LP4-03 on the real database (docs/api/reports-and-issuance.md "Live reports"; Decisions 2026-10-24,
  * K2–K4): a live report is read in ONE REPEATABLE READ snapshot, so an
@@ -123,14 +126,16 @@ function declaration(): PutInventoryBoundarySubsidiaryRequest {
   };
 }
 async function openVersion(): Promise<string> {
-  const service = new InventoryBoundariesService(runtime, new AuditService(runtime));
+  const service = new InventoryBoundariesService(owner, new AuditService(owner));
   const user = await withAccess(admin());
   const { id } = await service.create(user, { reportingYear: YEAR });
   await service.putSubsidiary(user, id, S, declaration());
-  return id;
+  await inheritDeclaration(owner, t.organisationId, YEAR);
+  return (await owner.boundaryDeclaration.findUniqueOrThrow({ where: { organisationId_reportingYear: { organisationId: t.organisationId, reportingYear: YEAR } } })).id;
 }
 
 describe('one snapshot: inventory changes while a report is built (K2)', () => {
+  beforeEach(async () => { await declareReporterBoundary(runtime, admin(), [{ subsidiaryId: S, categories: ['Electricity'] }], YEAR); });
   it('holds the badge, counts, totals and ledger to one moment; the next report shows every change', async () => {
     const a = await record('January', ActivityRecordStatus.approved, 10);
     const b = await record('February', ActivityRecordStatus.approved, 20);
@@ -211,6 +216,7 @@ describe('a live report\'s snapshot cannot write (security-rls P3-2)', () => {
 
 describe('one selection, three formats (K4)', () => {
   it('the PDF, the workbook and the CSV print the same Scope 1 + 2 total — and none counts Scope 3', async () => {
+    await declareReporterBoundary(runtime, admin(), [{ subsidiaryId: S, categories: ['Electricity'] }], YEAR);
     await record('January', ActivityRecordStatus.approved, 12.5);
     await record('February', ActivityRecordStatus.locked, 7.25);
     await record('March', ActivityRecordStatus.voided, 100);
@@ -249,8 +255,8 @@ describe('coverage is the boundary\'s, never a count of what exists (K3)', () =>
   it('says no boundary is declared, and never calls the year complete', async () => {
     await record('January', ActivityRecordStatus.approved, 1);
     const meta = JSON.parse((await get(t.users.auditor, `/reports/context/meta?year=${YEAR}`)).text) as ReportingMetaResponse;
-    // Reviewed is not covered: the one record is approved, the year unknown.
-    expect(meta.data.status).toBe('approved');
+    // No record belongs to a declared category in this year.
+    expect(meta.data.status).toBe('contains_incomplete_data');
     expect(meta.data.coverage).toEqual({ state: 'no_boundary' });
   });
 
@@ -272,22 +278,18 @@ describe('coverage is the boundary\'s, never a count of what exists (K3)', () =>
     // The PDF says it in words.
     const data = await new ReportsService(runtime, new AuditService(runtime), new PdfRenderer()).assemble(await withAccess(admin()), { template: 'executive_summary', year: YEAR } as never);
     const html = buildReportHtml(data);
-    expect(html).toContain('Boundary version 1 (open, not confirmed): 12 of 12 included obligations satisfied');
-    expect(html).toContain('Coverage gaps: Boundary not confirmed (1).');
+    expect(html).toContain('Inventory declaration: 12 of 12 included obligations satisfied');
+    expect(html).toContain('Coverage gaps: Reporting year is open (1).');
 
     // Confirmed: complete — the one positive reading, and still not a certification.
-    await new InventoryBoundariesService(runtime, new AuditService(runtime)).confirm(await withAccess(admin()), boundaryId);
-    const confirmed = JSON.parse((await get(t.users.auditor, `/reports/context/meta?year=${YEAR}`)).text) as ReportingMetaResponse;
-    expect(confirmed.data.coverage).toMatchObject({ state: 'assessed', reading: 'complete', gapCounts: {}, boundary: { decision: 'confirmed', frozen: true } });
-
-    // A subsidiary the boundary leaves out counts in the live total, so it is a gap here (architect P1-1).
     const S2 = (await owner.subsidiary.create({
       data: { organisationId: t.organisationId, legalName: `Int-test outside ${randomUUID().slice(0, 8)}`, geographyCode: 'UK' },
     })).id;
     await createRecord(owner, t, { subsidiaryId: S2, reportingYear: YEAR, periodValue: 'January', status: ActivityRecordStatus.approved, calculation: priced(5) });
-    const outside = JSON.parse((await get(t.users.auditor, `/reports/context/meta?year=${YEAR}`)).text) as ReportingMetaResponse;
-    expect(outside.data.summary.totals.total).toBe(17);
-    expect(outside.data.coverage).toMatchObject({ state: 'assessed', reading: 'gaps', gapCounts: { unmapped_record: 1 } });
+    await closeCurrentYear(runtime, await withAccess(admin()), YEAR);
+    const confirmed = JSON.parse((await get(t.users.auditor, `/reports/context/meta?year=${YEAR}`)).text) as ReportingMetaResponse;
+    expect(confirmed.data.coverage).toMatchObject({ state: 'assessed', reading: 'complete', gapCounts: {}, boundary: { decision: 'confirmed', frozen: true } });
+    expect(confirmed.data.summary.totals.total).toBe(12);
     // Its extract: outside the boundary.
     const extract = JSON.parse((await get(t.users.auditor, `/reports/context/meta?year=${YEAR}&subsidiaryId=${S2}`)).text) as ReportingMetaResponse;
     expect(extract.data.coverage).toMatchObject({ state: 'assessed', selection: 'extract', reading: 'outside_boundary' });
@@ -299,21 +301,14 @@ describe('coverage is the boundary\'s, never a count of what exists (K3)', () =>
   }, 30_000);
 
   it('discloses nothing of a boundary that declares a subsidiary the caller is not granted', async () => {
-    await openVersion();
+    const id = await openVersion();
     const S2 = (await owner.subsidiary.create({
       data: { organisationId: t.organisationId, legalName: `Int-test second ${randomUUID().slice(0, 8)}`, geographyCode: 'UK' },
     })).id;
-    const boundaries = new InventoryBoundariesService(runtime, new AuditService(runtime));
-    const [version] = await owner.inventoryBoundary.findMany({ where: { organisationId: t.organisationId, reportingYear: YEAR } });
-    await boundaries.putSubsidiary(await withAccess(admin()), version.id, S2, {
-      firstMonth: 1, lastMonth: 12, sites: [],
-      attribution: (['Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas'] as const).map((category) => ({ category, level: 'company' as const, reportingPeriod: 'annual' as const })),
-      applicability: (['Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas'] as const).map((category) => ({ locationId: null, category, applicability: 'excluded' as const, reason: 'Holding' })),
-      sources: [],
-    });
+    await declareReporterBoundary(runtime, await withAccess(admin()), [{ subsidiaryId: S2, categories: ['Electricity'] }], YEAR);
     // The standard user is granted S alone.
     const meta = JSON.parse((await get(t.users.standardUser, `/reports/context/meta?year=${YEAR}`)).text) as ReportingMetaResponse;
     expect(meta.data.coverage).toEqual({ state: 'not_readable' });
-    expect(JSON.stringify(meta)).not.toContain(version.id);
+    expect(JSON.stringify(meta)).not.toContain(id);
   }, 30_000);
 });

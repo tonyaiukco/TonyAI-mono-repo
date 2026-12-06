@@ -241,7 +241,7 @@ describe('K11 — an erratum between save and submit', () => {
 });
 
 describe('K11 — an erratum between submit and approve', () => {
-  it('refuses the approve; the reviewer returns the record, its author saves and resubmits it, and it is approved', async () => {
+  it('refuses the stale approval and still refuses the refreshed figure from a fixture release', async () => {
     const first = await load([NATURAL_GAS(0.2)]);
     const record = await saved('Natural Gas');
     const { records } = lifecycleServices(runtime);
@@ -255,9 +255,9 @@ describe('K11 — an erratum between submit and approve', () => {
     await records.reject(tenant.users.superAdmin, record.id, 'The factor was corrected — please save it again');
     await records.update(tenant.users.standardUser, record.id, { activityValue: 100 });
     await records.submit(tenant.users.standardUser, record.id);
-    await records.approve(tenant.users.superAdmin, record.id);
-    expect(await row(record.id)).toMatchObject({ status: ActivityRecordStatus.approved, calculation: { kgCo2e: 25 } });
-    expect(await auditActions(record.id)).toEqual(['create', 'submit', 'reject', 'update', 'submit', 'approve']);
+    await expect(records.approve(tenant.users.superAdmin, record.id)).rejects.toMatchObject({ response: { code: 'non_authoritative_approval_refused' } });
+    expect(await row(record.id)).toMatchObject({ status: ActivityRecordStatus.submitted, calculation: { kgCo2e: 25 } });
+    expect(await auditActions(record.id)).toEqual(['create', 'submit', 'reject', 'update', 'submit']);
   });
 });
 
@@ -369,6 +369,7 @@ describe('K11 — an honest save is fresh, whatever its digits (qa-auditor P0, B
   // one recomputed from the stored, rounded activity value then differ in
   // their last digits — an exact comparison refused a third to all of the
   // honest records on these paths, and saving again could not clear it.
+  beforeAll(loadTrReleases);
   const SAVES = [
     ['Electricity', null, 0.1, 'kWh', null],
     ['Electricity', null, 123456.789, 'MWh', null],
@@ -402,12 +403,17 @@ describe('K11 — an honest save is fresh, whatever its digits (qa-auditor P0, B
     return record;
   }
 
-  it.each(SAVES)('%s (%s) %s %s, at a %s site: saved, submitted and approved', async (category, activityType, value, unit, site) => {
+  it.each(SAVES)('%s (%s) %s %s, at a %s site: submitted fresh and checked for approval standing', async (category, activityType, value, unit, site) => {
     const record = await savedAt(category, activityType, value, unit, site);
     const { records } = lifecycleServices(runtime);
     await records.submit(tenant.users.standardUser, record.id);
-    await records.approve(tenant.users.superAdmin, record.id);
-    expect((await row(record.id)).status).toBe(ActivityRecordStatus.approved);
+    if (site === 'TR') {
+      await records.approve(tenant.users.superAdmin, record.id);
+      expect((await row(record.id)).status).toBe(ActivityRecordStatus.approved);
+    } else {
+      await expect(records.approve(tenant.users.superAdmin, record.id)).rejects.toMatchObject({ response: { code: 'non_authoritative_approval_refused' } });
+      expect((await row(record.id)).status).toBe(ActivityRecordStatus.submitted);
+    }
     expect(logged()).toEqual([]);
   });
 
@@ -418,8 +424,8 @@ describe('K11 — an honest save is fresh, whatever its digits (qa-auditor P0, B
     await records.reject(tenant.users.superAdmin, record.id, 'Please check the meter reading again');
     await records.update(tenant.users.standardUser, record.id, { activityValue: 0.30000000000000004 });
     await records.submit(tenant.users.standardUser, record.id);
-    await records.approve(tenant.users.superAdmin, record.id);
-    expect((await row(record.id)).status).toBe(ActivityRecordStatus.approved);
+    await expect(records.approve(tenant.users.superAdmin, record.id)).rejects.toMatchObject({ response: { code: 'non_authoritative_approval_refused' } });
+    expect((await row(record.id)).status).toBe(ActivityRecordStatus.submitted);
   });
 });
 

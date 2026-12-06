@@ -17,12 +17,13 @@ import type { Locale } from "@/lib/types";
  * "1,234.5 L" from the server's decimal text (every digit, never a float),
  * any other unit by its catalogue label.
  */
-export function useQuantityText(): (quantity: string, unit: string) => string {
+export function useQuantityText(): (quantity: string | null, unit: string) => string {
   const t = useTranslations("fuel");
   const tUnits = useTranslations("units");
   const locale = useLocale() as Locale;
   return useCallback(
-    (quantity: string, unit: string) => {
+    (quantity: string | null, unit: string) => {
+      if (quantity === null) return t("unknownMeasure");
       if (unit === "litres") return t("litres", { litres: formatLitres(quantity, locale) });
       const label = tUnits.has(`label.${unit}` as never) ? tUnits(`label.${unit}` as never) : unit;
       return `${formatDecimalText(quantity, locale)} ${label}`;
@@ -32,10 +33,10 @@ export function useQuantityText(): (quantity: string, unit: string) => string {
 }
 
 /** "1,483 rows" in the reader's language. */
-export function useRowsText(): (rows: number) => string {
+export function useRowsText(): (rows: number | null) => string {
   const t = useTranslations("fuel");
   const locale = useLocale() as Locale;
-  return useCallback((rows: number) => t(rows === 1 ? "rowsOne" : "rowsMany", { count: formatNumber(rows, locale) }), [t, locale]);
+  return useCallback((rows: number | null) => rows === null ? t("unknownMeasure") : t(rows === 1 ? "rowsOne" : "rowsMany", { count: formatNumber(rows, locale) }), [t, locale]);
 }
 
 /**

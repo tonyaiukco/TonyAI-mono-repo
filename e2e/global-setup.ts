@@ -1,5 +1,8 @@
+import { INVENTORY_CATEGORIES } from '@tonyai/shared-types';
+import { randomBytes } from 'node:crypto';
 import { request as playwrightRequest } from '@playwright/test';
 import {
+  SUB, E2E_YEAR, declareTestCategories, restoreTestCategories,
   cleanupFuelData,
   cleanupFuelFactorFixture,
   cleanupQuarterly,
@@ -18,7 +21,8 @@ import {
  * run so every run starts from the pristine monthly-only seed. Env is loaded by
  * playwright.config.ts before this runs.
  */
-export default async function globalSetup(): Promise<void> {
+export default async function globalSetup(): Promise<() => Promise<void>> {
+  process.env.E2E_LOCAL_LOADER_PASSWORD = randomBytes(32).toString('hex');
   const ctx = await playwrightRequest.newContext();
   try {
     // Fuel uploads first (inc28-fuel-bulk): a killed fuel spec leaves rows,
@@ -40,6 +44,15 @@ export default async function globalSetup(): Promise<void> {
     // submit: every category the seed covers requires an evidence file, and an
     // import cannot attach one.
     await seedE2EFactor(ctx);
+    // The demo companies exercise existing inventory in the browser suite.
+    // New organisations and other reporting years start with their own declaration.
+    for (const company of [SUB.energy, SUB.gas, SUB.mfg, SUB.logistics, SUB.trading]) {
+      await declareTestCategories(ctx, company, E2E_YEAR, INVENTORY_CATEGORIES);
+    }
+    return restoreTestCategories;
+  } catch (error) {
+    await restoreTestCategories();
+    throw error;
   } finally {
     await ctx.dispose();
   }

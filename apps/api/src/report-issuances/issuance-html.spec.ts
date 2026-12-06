@@ -67,6 +67,26 @@ describe('buildIssuanceHtml', () => {
     for (const text of ['Org', 'Cell', 'kWh', 'Pub', 'Title', 'Feb']) expect(page).toContain(`${text} &lt;img src=x onerror=1&gt;`);
   });
 
+  it('prints the captured closure reason once for the company and category it explains', () => {
+    const rows = complete();
+    const boundary = frozenBoundary({ ...rows, cells: rows.cells.map(c =>
+      c.subsidiaryId === SUB && c.category === 'Fuel' ? { ...c, reason: 'Earlier cell reason' } : c) });
+    const dataset = datasetOf({ boundary });
+    const page = html({ ...dataset, schemaVersion: 6, yearClosure: {
+      id: 'closure', organisationId: 'org', reportingYear: dataset.context.year, closedAt: dataset.capturedAt,
+      exclusions: [{ subsidiaryId: SUB, category: 'Fuel', reason: 'Reviewed closure reason' }],
+    } });
+    expect(page).toContain('Reporting year closed at capture');
+    expect(page).not.toMatch(/Version \d+ ·/);
+    expect(html({ ...dataset, schemaVersion: 6, yearClosure: null })).toContain('Reporting year open at capture');
+    expect(page.match(/Reviewed closure reason/g)).toHaveLength(1);
+    expect(page).not.toContain('Earlier cell reason');
+    expect(html(dataset)).toContain('Earlier cell reason');
+    const scope2: ReportDataset = { ...dataset, selection: 'extract', context: { ...dataset.context, scope: 2 } };
+    expect(html({ ...scope2, schemaVersion: 6 })).not.toContain('Earlier cell reason');
+    expect(html({ ...scope2, schemaVersion: 5 })).toContain('Earlier cell reason');
+  });
+
   it('prints no actor: the opaque ids of who created, reviewed, voided, locked or decided never appear', () => {
     const page = html(hostile());
     for (const actor of ['actor-created', 'actor-reviewed', 'actor-voided', 'actor-locked', 'actor-decided']) {
@@ -333,7 +353,7 @@ describe('the card-fuel attribution in the issued PDF (inc28-fuel-bulk D17)', ()
     expect(html(old)).not.toContain(statement('en'));
     // The page differs from a schema 4 dataset of the same facts only where the identity prints its own fingerprint.
     const strip = (page: string, d: ReportDataset) => page.split(d.fingerprint.hex).join('<fp>');
-    const current = datasetOf({ cardFuelAttribution: false });
+    const current = datasetOf({ schemaVersion: 4, cardFuelAttribution: false });
     expect(strip(html(old), old)).toBe(strip(html(current), current));
   });
 });

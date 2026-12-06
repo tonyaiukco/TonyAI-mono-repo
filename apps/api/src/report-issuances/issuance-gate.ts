@@ -108,6 +108,16 @@ export function readRetainedDataset(row: RetainedDatasetRow): ReportDataset {
   if (dataset.schemaVersion >= 4 ? typeof dataset.cardFuelAttribution !== 'boolean' : hasAttribution) {
     problem('its card-fuel attribution is not the shape its schemaVersion holds');
   }
+  if (dataset.schemaVersion >= 6) {
+    const closure = dataset.yearClosure;
+    if (closure === undefined || (closure === null) !== (dataset.boundary.decision !== 'confirmed')
+        || (closure && (closure.organisationId !== dataset.organisationId || closure.reportingYear !== dataset.context.year
+          || typeof closure.id !== 'string' || !Array.isArray(closure.exclusions)))) {
+      problem('its captured year closure disagrees with its frozen declaration');
+    }
+  } else if (Object.prototype.hasOwnProperty.call(dataset, 'yearClosure')) {
+    problem('its schemaVersion predates year closures');
+  }
   let fingerprint: ReturnType<typeof reportDatasetFingerprint>;
   try {
     fingerprint = reportDatasetFingerprint(dataset);
@@ -168,6 +178,7 @@ export function boundaryMatchesVersion(
     case 3:
     case 4:
     case 5:
+    case 6:
       return canonicalJson(rebuilt) === canonicalJson(retained);
     default:
       return false;

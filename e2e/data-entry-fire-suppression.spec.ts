@@ -1,7 +1,7 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import en from '../apps/web/messages/en/dataEntry.json';
 import enCategories from '../apps/web/messages/en/categories.json';
-import {
+import { declareTestCategories, restoreTestCategories,
   API_BASE,
   E2E_TR_INPUTS,
   E2E_TR_INPUTS_YEAR,
@@ -16,6 +16,13 @@ import {
   pickByFieldLabel,
   seedTrInputsFixture,
 } from './helpers';
+
+test.beforeAll(async ({ request }) => {
+  for (const year of [E2E_TR_INPUTS_YEAR, E2E_TR_INPUTS_YEAR - 1]) {
+    await declareTestCategories(request, SUB.logistics, year, ['Fire Suppression', 'Refrigerants']);
+  }
+});
+test.afterAll(restoreTestCategories);
 
 /**
  * UAT round 4, BUG-12 (OpenSpec `uat4-fire-suppression-entry`, task 6.2): the

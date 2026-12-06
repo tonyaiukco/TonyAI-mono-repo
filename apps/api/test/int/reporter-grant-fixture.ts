@@ -1,18 +1,21 @@
-import { tickDeclaration, type CentralReporterGrantInput, type InventoryCategory } from '@tonyai/shared-types';
+import { type CentralReporterGrantInput, type InventoryCategory } from '@tonyai/shared-types';
 import { AuditService } from '../../src/audit/audit.service';
 import type { RequestUser } from '../../src/auth/auth.types';
-import { InventoryBoundariesService } from '../../src/inventory-boundary/inventory-boundaries.service';
+import { DeclarationCellsController } from '../../src/inventory-boundary/declaration-cells';
 import type { PrismaService } from '../../src/prisma/prisma.service';
 
 export async function declareReporterBoundary(
-  db: PrismaService, admin: RequestUser, rows: Array<{ subsidiaryId: string; categories: InventoryCategory[] }>,
+  db: PrismaService, admin: RequestUser, rows: Array<{ subsidiaryId: string; categories: InventoryCategory[] }>, year = 2026,
 ) {
-  const boundaries = new InventoryBoundariesService(db, new AuditService(db));
-  const { id } = await boundaries.create(admin, { reportingYear: 2026 });
+  const cells = new DeclarationCellsController(db, new AuditService(db));
   for (const row of rows) {
-    await boundaries.putSubsidiary(admin, id, row.subsidiaryId, tickDeclaration(row.categories));
+    for (const category of row.categories) {
+      await cells.put(admin, year, { subsidiaryId: row.subsidiaryId, locationId: null, category, applicability: 'included' });
+    }
   }
-  return id;
+  return (await db.boundaryDeclaration.findUniqueOrThrow({
+    where: { organisationId_reportingYear: { organisationId: admin.organisationId!, reportingYear: year } },
+  })).id;
 }
 
 export function reviewedGrant(subsidiaryId: string, categories: InventoryCategory[]): CentralReporterGrantInput {

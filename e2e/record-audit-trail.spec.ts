@@ -9,6 +9,7 @@ import {
   SUB,
   bearer,
   createCommittedRecord,
+  loadOfficialTrForApproval,
   deleteRecordsAsService,
   getAccessToken,
   login,
@@ -61,6 +62,8 @@ async function reviseAsAuthor(request: APIRequestContext, token: string, id: str
     expect(res.ok(), await res.text()).toBe(true);
   }
 }
+
+test.beforeAll(async () => loadOfficialTrForApproval());
 
 test('the company\'s super admin reads a revised record\'s history from the review sheet; the sheet keeps current values', async ({ page, request }) => {
   const entry = await getAccessToken(request, ENTRY_EMAIL);

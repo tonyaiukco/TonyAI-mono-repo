@@ -1,3 +1,4 @@
+import { createApprovalTenant } from './tr-releases';
 /**
  * WP5 (`uat4-review-resubmit`): one record's audit trail over HTTP, against the
  * real database, as the runtime role.
@@ -17,7 +18,7 @@ import { SignJWT } from 'jose';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { RequestUser } from '../../src/auth/auth.types';
 import { PrismaService } from '../../src/prisma/prisma.service';
-import { apiTokenIssuer, attachEvidence, connectOwner, createRecord, createTenant, type Tenant } from './db';
+import { apiTokenIssuer, attachEvidence, connectOwner, createRecord, type Tenant } from './db';
 
 const JWT_SECRET = randomBytes(32).toString('hex');
 let app: INestApplication;
@@ -52,8 +53,8 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  A = await createTenant();
-  B = await createTenant();
+  A = await createApprovalTenant();
+  B = await createApprovalTenant();
 });
 
 afterEach(async () => {

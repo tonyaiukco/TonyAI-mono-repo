@@ -178,5 +178,9 @@
   "activity SF6 (sulphur hexafluoride)": "SF6 (sulphur hexafluoride)",
   "activity CO2 (carbon dioxide)": "CO2 (carbon dioxide)",
   "activity Dry powder / foam / water (no greenhouse gas)": "Dry powder / foam / water (no greenhouse gas)",
-  "activity R-600a (isobutane)": "R-600a (isobutane)"
+  "activity R-600a (isobutane)": "R-600a (isobutane)",
+  "yearClosed": "Reporting year closed at capture",
+  "yearOpen": "Reporting year open at capture",
+  "yearOpenGap": "Reporting year is open",
+  "finalClosedYear": "The reporting year was closed at capture. Each included obligation is recorded and evidenced. Counted records are approved and period-locked, and every figure uses authoritative factors with one GWP set."
 }

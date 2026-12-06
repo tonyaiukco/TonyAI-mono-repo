@@ -1,4 +1,5 @@
 {
+  "unknownMeasure": "Bilinmiyor",
   "usages": {
     "on_road": "Karayolu",
     "off_road": "Arazi (yol dışı)",
@@ -71,6 +72,13 @@
     "months": "Aylar"
   },
   "sheet": {
+    "summary": "Paket özeti",
+    "group": "Grup",
+    "unitNumbers": "Birim numaralı satırlar",
+    "uploadSummary": "Yükleme özeti",
+    "company": "Şirket",
+    "sourceQuantity": "Dosyadaki miktar",
+    "sentQuantity": "Gönderilen miktar",
     "records": "Kayıtlar",
     "period": "Dönem",
     "quantity": "Miktar",
@@ -82,6 +90,9 @@
     "attached": "Dosya paketin her kaydına eklendi.",
     "detach": "Dosyayı kaldır",
     "detached": "Dosya paketten kaldırıldı.",
+    "showRows": "Satırları göster",
+    "hideRows": "Satırları gizle",
+    "downloadRows": "Filtrelenmiş satırları indir (XLSX)",
     "rowsTitle": "Satırlar",
     "filterFuel": "Yakıt",
     "filterUsage": "Kullanım",

@@ -1,3 +1,4 @@
+import { declareReporterBoundary } from './reporter-grant-fixture';
 import type { StorageIntentsService } from '../../src/storage/storage-intents.service';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -336,21 +337,17 @@ describe('the triggers, every shape (WP7 QA review)', () => {
     }
   });
 
-  it('refuses a boundary declaration of an associate or a sector group, for the runtime role and the owner (TA022)', async () => {
+  it('rejects a current declaration for an associate or a sector group for both writers', async () => {
     const associate = await node({ nodeType: 'company', control: 'associate' });
     const sector = await node({ nodeType: 'sector_group' });
-    const site = await owner.location.create({ data: { subsidiaryId: tenant.otherSubsidiaryId, name: 'Int-test site', geographyCode: 'UK', locationType: 'office' } });
-    const open = await createBoundary(owner, { ...tenant, subsidiaryId: tenant.otherSubsidiaryId }, { locationId: site.id, version: 31 });
-    try {
-      for (const db of [runtime, owner]) {
-        for (const subsidiaryId of [associate, sector]) {
-          expect(await refused(db.inventoryBoundarySubsidiary.create({
-            data: { boundaryId: open.boundaryId, organisationId: tenant.organisationId, subsidiaryId, firstMonth: 1, lastMonth: 12 },
-          }))).toMatchObject({ state: 'TA022', message: expect.stringMatching(/^[\s\S]*boundary_subsidiary_not_reportable/) });
-        }
+    const declaration = await owner.boundaryDeclaration.create({ data: { organisationId: tenant.organisationId, reportingYear: 2026 } });
+    for (const db of [runtime, owner]) {
+      for (const subsidiaryId of [associate, sector]) {
+        expect(await refused(db.boundaryDeclarationEntity.create({ data: {
+          declarationId: declaration.id, organisationId: tenant.organisationId, subsidiaryId,
+          locationKey: '00000000-0000-0000-0000-000000000000', firstMonth: 1, lastMonth: 12,
+        } }))).toMatchObject({ state: 'TA022' });
       }
-    } finally {
-      await owner.inventoryBoundary.delete({ where: { id: open.boundaryId } });
     }
   });
 });
@@ -444,42 +441,24 @@ describe('the races, at READ COMMITTED on two connections (task 2.6)', () => {
     expect((await owner.subsidiary.findUniqueOrThrow({ where: { id: p2 } })).parentId).toBe(sector);
   });
 
-  it("the newest version's delete and a tick of a company the version before declares, at once: one is refused, whichever comes first (owner's third review, P1)", async () => {
-    /** A frozen V1 declaring `company`, an open V2 leaving it out, in `year`. */
-    const setUp = async (year: number) => {
-      const company = await node({ nodeType: 'company', name: `Int-test declared ${year}` });
-      const site = await owner.location.create({ data: { subsidiaryId: company, name: 'Int-test site', geographyCode: 'UK', locationType: 'office' } });
-      const other = await node({ nodeType: 'company', name: `Int-test other ${year}` });
-      const otherSite = await owner.location.create({ data: { subsidiaryId: other, name: 'Int-test other site', geographyCode: 'UK', locationType: 'office' } });
-      await createBoundary(owner, { ...tenant, subsidiaryId: company }, { locationId: site.id, reportingYear: year, version: 1, frozen: true });
-      const v2 = await createBoundary(owner, { ...tenant, subsidiaryId: other }, { locationId: otherSite.id, reportingYear: year, version: 2 });
-      return { company, v2: v2.boundaryId };
-    };
-
-    // The delete first, held open: the tick waits for it, then meets V1 current.
-    const a = await setUp(2026);
-    const deleting = heldTransaction(runtime, (tx) => tx.inventoryBoundary.delete({ where: { id: a.v2 } }));
-    await deleting.written;
-    const tickPid = await backendPid(other); // read while idle: `tick` then holds the one pooled connection
-    const tick = other.subsidiary.update({ where: { id: a.company }, data: { control: 'associate' } });
-    tick.catch(() => undefined);
-    expect(await settledOrBlocked(tick, tickPid, owner)).toBe('blocked');
-    deleting.release();
-    await deleting.committed;
-    expect(await refused(tick)).toMatchObject({ state: 'TA018', message: expect.stringMatching(/control_change_blocked/) });
-
-    // The tick first, held open: the delete waits for it, then is refused.
-    const b = await setUp(2029);
-    const ticking = heldTransaction(runtime, (tx) => tx.subsidiary.update({ where: { id: b.company }, data: { control: 'associate' } }));
-    await ticking.written;
-    const deletePid = await backendPid(other); // read while idle: `remove` then holds the one pooled connection
-    const remove = other.inventoryBoundary.delete({ where: { id: b.v2 } });
-    remove.catch(() => undefined);
-    expect(await settledOrBlocked(remove, deletePid, owner)).toBe('blocked');
-    ticking.release();
-    await ticking.committed;
-    expect(await refused(remove)).toMatchObject({ state: 'TA022', message: expect.stringMatching(/boundary_subsidiary_not_reportable/) });
-    expect(await owner.inventoryBoundary.count({ where: { id: b.v2 } })).toBe(1);
+  it('serializes a declaration write with a change to associate control', async () => {
+    const company = await node({ nodeType: 'company' });
+    const declaration = await owner.boundaryDeclaration.create({ data: { organisationId: tenant.organisationId, reportingYear: 2026 } });
+    const inserted = deferred();
+    const finish = deferred();
+    const write = owner.$transaction(async tx => {
+      await tx.boundaryDeclarationEntity.create({ data: { declarationId: declaration.id, organisationId: tenant.organisationId,
+        subsidiaryId: company, locationKey: '00000000-0000-0000-0000-000000000000', firstMonth: 1, lastMonth: 12 } });
+      inserted.resolve(); await finish.promise;
+    });
+    await inserted.promise;
+    const pid = await backendPid(other);
+    const tick = other.subsidiary.update({ where: { id: company }, data: { control: 'associate' } });
+    const refusal = expect(refused(tick)).resolves.toMatchObject({ state: 'TA018' });
+    try {
+      expect(await settledOrBlocked(tick, pid, owner)).toBe('blocked');
+    } finally { finish.resolve(); await write; }
+    await refusal;
   });
 });
 
@@ -593,40 +572,17 @@ describe('the API over the database', () => {
   // Phase 3 (Bug Report v5 item 08): no API write makes an associate any more;
   // a stored one (written here by the owner, as the seed does) keeps every
   // rule, and the database still holds them for every writer.
-  it("keeps a year's current boundary free of associates: a stored associate past the newest version, a delete that would bring an older one back refused; a copy of it leaves the associate out (owner reviews of WP7)", async () => {
-    const company = await node({ nodeType: 'company', name: 'Int-test later associate' });
-    const site = await owner.location.create({ data: { subsidiaryId: company, name: 'Int-test site', geographyCode: 'UK', locationType: 'office' } });
-    const other = await node({ nodeType: 'company', name: 'Int-test other company' });
-    const otherSite = await owner.location.create({ data: { subsidiaryId: other, name: 'Int-test other site', geographyCode: 'UK', locationType: 'office' } });
-    const user = masterkey(company, other);
-    // V1 (frozen) declares the company; V2 (open, newest) leaves it out.
-    const v1 = await createBoundary(owner, { ...tenant, subsidiaryId: company }, { locationId: site.id, reportingYear: 2026, version: 32, frozen: true });
-    const v2 = await createBoundary(owner, { ...tenant, subsidiaryId: other }, { locationId: otherSite.id, reportingYear: 2026, version: 33 });
-    // The newest version leaves it out: the database lets it become an associate.
-    await expect(owner.subsidiary.update({ where: { id: company }, data: { control: 'associate' } })).resolves.toMatchObject({ control: 'associate' });
-    // Deleting V2 would make V1 — declaring an associate — current again: refused
-    // by the API and, for any writer, by the database (TA022).
-    await expect(services(runtime).boundaries.remove(user, v2.boundaryId))
-      .rejects.toMatchObject({ response: expect.objectContaining({ code: 'boundary_subsidiary_not_reportable' }) });
-    expect(await refused(owner.inventoryBoundary.delete({ where: { id: v2.boundaryId } })))
-      .toMatchObject({ state: 'TA022', message: expect.stringMatching(/boundary_subsidiary_not_reportable/) });
-    expect(await owner.inventoryBoundary.count({ where: { id: v2.boundaryId } })).toBe(1);
-    // A version declaring it as the newest: the change is refused by TA018 for every writer.
-    const third = await node({ nodeType: 'company', name: 'Int-test declared in the newest' });
-    const thirdSite = await owner.location.create({ data: { subsidiaryId: third, name: 'Int-test third site', geographyCode: 'UK', locationType: 'office' } });
-    await owner.inventoryBoundarySubsidiary.create({ data: { boundaryId: v2.boundaryId, organisationId: tenant.organisationId, subsidiaryId: third, firstMonth: 1, lastMonth: 12 } });
-    void thirdSite;
+  it('uses current declaration entities for a control change and preserves past versions', async () => {
+    const company = await node({ nodeType: 'company' });
+    const historical = await node({ nodeType: 'company' });
+    const site = await owner.location.create({ data: { subsidiaryId: historical, name: 'Former site', geographyCode: 'UK' } });
+    const old = await createBoundary(owner, { ...tenant, subsidiaryId: historical }, { locationId: site.id, frozen: true });
+    await declareReporterBoundary(runtime, masterkey(company, historical), [{ subsidiaryId: company, categories: ['Electricity'] }]);
+    await owner.subsidiary.update({ where: { id: historical }, data: { control: 'associate' } });
     for (const db of [runtime, owner]) {
-      expect(await refused(db.subsidiary.update({ where: { id: third }, data: { control: 'associate' } })))
-        .toMatchObject({ state: 'TA018', message: expect.stringMatching(/control_change_blocked/) });
+      expect(await refused(db.subsidiary.update({ where: { id: company }, data: { control: 'associate' } }))).toMatchObject({ state: 'TA018' });
     }
-    // A copy of V1 leaves the associate out, and its audit row names it.
-    const copy = await services(runtime).boundaries.create(user, { reportingYear: 2027, copyOf: v1.boundaryId });
-    expect(await owner.inventoryBoundarySubsidiary.count({ where: { boundaryId: copy.id } })).toBe(0);
-    const audit = await owner.auditLog.findFirstOrThrow({ where: { entity: 'inventory_boundary', entityId: copy.id, action: 'create' } });
-    expect(audit.diff).toMatchObject({ copyOf: v1.boundaryId, leftOutClosedSubsidiaries: [company] });
-    // V1 itself is unchanged.
-    expect(await owner.inventoryBoundarySubsidiary.count({ where: { boundaryId: v1.boundaryId, subsidiaryId: company } })).toBe(1);
+    expect(await owner.inventoryBoundarySubsidiary.count({ where: { boundaryId: old.boundaryId, subsidiaryId: historical } })).toBe(1);
   });
 
   it('a confirm refuses a version still declaring a company made an associate outside the rules (a replica-mode write)', async () => {
@@ -759,6 +715,7 @@ describe('the API over the database', () => {
     }
     await owner.activityRecord.updateMany({ where: { subsidiaryId: { in: [tenant.subsidiaryId, company, child] } }, data: { status: 'submitted' } });
     const user = masterkey(company, child);
+    await declareReporterBoundary(runtime, user, [tenant.subsidiaryId, company, child].map(subsidiaryId => ({ subsidiaryId, categories: ['Electricity'] })));
     const [roll, summary] = await Promise.all([
       services(runtime).emissions.rollUp(user, { reportingYear: 2026 }),
       services(runtime).emissions.summary(user, { year: 2026 }),

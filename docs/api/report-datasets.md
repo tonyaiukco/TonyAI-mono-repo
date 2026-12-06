@@ -1,10 +1,12 @@
 # TonyAI: API report datasets
 
-> Moved from [`README.md`](../../README.md) on 2026-11-05 (OpenSpec change `refactor-readme`); the text is unchanged.
+## Capturing the current declaration
 
-## Inventory coverage and report datasets (LP3-04 contract)
+Pass the current declaration ID as `boundaryId`. An existing version ID from the same organisation resolves to that year's current declaration. Capture stores a frozen copy and records the effective organisation closure and exclusions in schema 6. A retry reuses the same frozen version while the declaration, its company and site labels and the effective closure are unchanged. Each capture still reads its own record and evidence snapshot. An open year can yield a partial report. A closed year still has to satisfy the existing record, coverage and period-lock conditions for a final. Reopening leaves earlier captured content and fingerprints intact. The PDF and workbook show the year lock as recorded at capture and display its exclusion reasons. Earlier datasets retain their historical boundary terminology and are verified under their own recorded schema.
 
-> **Round 2 lineage (phase3-round2-foundation).** A dataset is captured from, and keeps naming, one boundary **version** (`boundaryId`); its content, fingerprint and issuances never change. Beside the versions the foundation keeps one current declaration per organisation and year (`boundary_declarations`, docs/architecture/data-model.md), a copy of that year's highest version kept in step with it. Capture and issuance still read the version they name; PR3 publishes how a capture names the current declaration, alongside the version format retained here.
+## Dataset contracts and historical lineage
+
+The version-based editing and capture workflow below describes datasets created before the declaration cutover. New edits use the current declaration. Existing captured datasets and issued files retain their original lineage and fingerprints. The live report shows declaration coverage. The captured dataset list identifies the reporting year and fingerprint.
 
 `ReportDataset`, `InventoryBoundarySnapshot` and `ReportIssuance` are additive
 contracts exported by `@tonyai/shared-types`. LP4-03 changed the live side

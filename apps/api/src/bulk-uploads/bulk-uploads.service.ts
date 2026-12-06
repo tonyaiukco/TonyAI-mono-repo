@@ -1,3 +1,6 @@
+import { readPackageSummary, sumPackageLines } from '../fuel-batches/package-summary';
+import { fuelBatchScopeWhere } from '../fuel-batches/fuel-batch-scope';
+import type { BulkUploadSummaryDTO, BulkSkipReason, FuelPackageSummaryLineDTO } from '@tonyai/shared-types';
 import { createHash, randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
 import { ForbiddenException, Injectable, Logger, NotFoundException, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
@@ -257,6 +260,55 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
       if (hasDataRows(next)) return next;
     }
     return first;
+  }
+
+  async summary(user: RequestUser, id: string): Promise<BulkUploadSummaryDTO> {
+    return this.prisma.$transaction(async tx => {
+      const upload = await tx.importBatch.findFirst({
+        where: { id, organisationId: user.organisationId ?? NIL_UUID, source: 'bulk' },
+        select: { uploadedBy: true, membershipKey: true },
+      });
+      if (!upload) throw new BulkUploadNotFoundError();
+      if (upload.uploadedBy === user.id) assertUploadMembership(user, upload);
+      const scope = fuelBatchScopeWhere(user);
+      const batches = await tx.fuelBatch.findMany({
+        where: { AND: [scope, { importBatchId: id, subsidiaryId: user.viewSubsidiaryId ?? undefined }] },
+        orderBy: [{ subsidiaryId: 'asc' }, { id: 'asc' }],
+      });
+      if (!batches.length && upload.uploadedBy !== user.id && !can(user.role, 'import_batch.read_all')) {
+        throw new BulkUploadNotFoundError();
+      }
+      const companyLines = new Map<string, FuelPackageSummaryLineDTO[]>();
+      let allPackageSourcesKnown = true;
+      const submitted: FuelPackageSummaryLineDTO[] = [];
+      for (const batch of batches) {
+        const summary = await readPackageSummary(tx, batch);
+        if (summary.sourceVersusSent.source.quantity === null) allPackageSourcesKnown = false;
+        submitted.push({ ...summary.total, litres: summary.sourceVersusSent.sent });
+        const lines = companyLines.get(batch.subsidiaryId) ?? [];
+        if (batch.status !== 'withdrawn') lines.push(summary.total);
+        companyLines.set(batch.subsidiaryId, lines);
+      }
+      const companies = [...companyLines].map(([subsidiaryId, lines]) => ({
+        subsidiaryId, packages: batches.filter(b => b.subsidiaryId === subsidiaryId).length, total: sumPackageLines(lines),
+      }));
+      const allCompanies = await tx.fuelBatch.findMany({
+        where: { importBatchId: id }, distinct: ['subsidiaryId'], select: { subsidiaryId: true },
+      });
+      const wholeUpload = can(user.role, 'scope.organisation') && !user.viewSubsidiaryId;
+      const exclusions = wholeUpload ? await tx.bulkRow.groupBy({
+        by: ['skipReason'], where: { importBatchId: id, state: 'skipped' }, _count: { _all: true }, orderBy: { skipReason: 'asc' },
+      }) : [];
+      const [source] = wholeUpload && allPackageSourcesKnown ? await tx.$queryRaw<Array<{ quantity: string | null }>>`
+        SELECT CASE WHEN count(*) > 0 AND count(quantity) = count(*) THEN trim_scale(sum(quantity))::text END AS quantity
+        FROM bulk_rows WHERE import_batch_id = ${id}::uuid AND skip_reason IS DISTINCT FROM 'total_row'` : [];
+      const uploadTotal = wholeUpload ? sumPackageLines(companies.map(c => c.total)) : null;
+      return { uploadId: id, unit: 'litres', companies,
+        excluded: exclusions.map(row => ({ reason: row.skipReason as BulkSkipReason, rows: row._count._all })),
+        withheld: allCompanies.length - companies.length,
+        sourceVersusSent: uploadTotal ? { source: { unit: 'litres', quantity: source?.quantity ?? null }, sent: sumPackageLines(submitted).litres } : null,
+        uploadTotal };
+    }, { isolationLevel: 'RepeatableRead', timeout: 30_000 });
   }
 
   /** An upload, to its uploader or a reader of every import (`import_batch.read_all`); the file step re-read for a draft. */

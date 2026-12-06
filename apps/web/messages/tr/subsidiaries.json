@@ -123,7 +123,7 @@
   },
   "blockers": {
     "terminalRecords": "Bu bağlı şirkete ait {count} onaylanmış, kilitli veya geçersiz kılınmış faaliyet kaydı var ve şirketi silmek bunları kanıtlarıyla birlikte kalıcı olarak yok eder. Bu kayıtlar hiçbir aşamada silinemez, bu yüzden veri raporlamış bir bağlı şirket kalır.",
-    "frozenBoundaryVersions": "Bu bağlı şirket, bir raporun dayandığı envanteri kaydeden ve hiç değişmeyen {count} onaylanmış veya rapora alınmış envanter sınırı sürümünde beyan edilmiş; bu yüzden böyle bir sürümde beyan edilen şirket kalır.",
+    "frozenBoundaryVersions": "Bu şirket saklanan {count} envanter kaydında yer alıyor. Raporlama geçmişinin korunması için şirket kaydı tutulur.",
     "children": "altında {count} şirket",
     "locations": "{count} konum",
     "reviewRecords": "İnceleme bekleyen {count} kayıt",
@@ -132,7 +132,7 @@
     "periodLocks": "{count} kapalı raporlama dönemi",
     "targets": "{count} azaltım hedefi",
     "denominators": "{count} yoğunluk paydası",
-    "openBoundaryVersions": "Onu beyan eden {count} açık envanter sınırı sürümü",
+    "openBoundaryVersions": "Bu şirkete başvuran {count} geçmiş envanter beyanı",
     "reportedRecords": "Onu raporlayan şirket olarak gösteren, başka şirketlere ait {count} kayıt",
     "centralReporters": "Ana şirketi bu şirket olan {count} merkezi raportör",
     "fuelRows": "Bu bağlı şirkete ait, yüklenmiş yakıt dosyalarından {count} satır var. Yakıt satırları hiç silinmez, bu yüzden onları tutan bir bağlı şirket kalır.",

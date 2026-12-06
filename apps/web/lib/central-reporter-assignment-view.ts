@@ -1,3 +1,4 @@
+import { declarationSelection, INVENTORY_CATEGORIES, type BoundaryDeclarationDTO } from '@/lib/types';
 import {
   CATEGORIES,
   can,
@@ -61,14 +62,17 @@ export interface BoundaryOffer {
 export const NO_OFFER: BoundaryOffer = Object.freeze({ categories: [], companiesFor: new Map() }) as BoundaryOffer;
 
 export function boundaryOffer(
-  boundary: Pick<InventoryBoundarySnapshot, 'subsidiaryIds' | 'applicability' | 'sources'> | null,
+  boundary: BoundaryDeclarationDTO | Pick<InventoryBoundarySnapshot, 'subsidiaryIds' | 'applicability' | 'sources'> | null,
   companies: readonly Company[],
 ): BoundaryOffer {
   if (!boundary) return NO_OFFER;
   const byCategory = new Map<Category, string[]>();
   for (const company of companies) {
     if (!holdsRecords(company)) continue;
-    for (const category of tickedCategories(boundary as InventoryBoundarySnapshot, company.id) ?? []) {
+    const included = 'cells' in boundary
+      ? INVENTORY_CATEGORIES.filter(category => declarationSelection(boundary, company.id, category) === 'included')
+      : tickedCategories(boundary as InventoryBoundarySnapshot, company.id) ?? [];
+    for (const category of included) {
       const list = byCategory.get(category) ?? [];
       list.push(company.id);
       byCategory.set(category, list);

@@ -1,13 +1,15 @@
+import { createApprovalTenant } from './tr-releases';
 import { invalidReporterGrant, invalidReviews, reporterBoundaryRows } from '../fixtures/invalid-reporter-review';
 import { declareReporterBoundary, reviewedGrant } from './reporter-grant-fixture';
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ActivityRecordStatus, Prisma, UserRole } from '@tonyai/db';
 import type { Category, CentralReporterGrantInput } from '@tonyai/shared-types';
-import { BULK_UPLOAD_COLUMNS, tickDeclaration } from '@tonyai/shared-types';
+import { BULK_UPLOAD_COLUMNS } from '@tonyai/shared-types';
 import { AuditService } from '../../src/audit/audit.service';
 import type { RequestUser } from '../../src/auth/auth.types';
-import { InventoryBoundariesService } from '../../src/inventory-boundary/inventory-boundaries.service';
+import { DeclarationCellsController } from '../../src/inventory-boundary/declaration-cells';
+import { ReportDatasetsService } from '../../src/report-datasets/report-datasets.service';
 import { BulkUploadService } from '../../src/bulk-upload/bulk-upload.service';
 import type { StorageService } from '../../src/storage/storage.service';
 import { lifecycleServices, storageStub } from './services';
@@ -23,7 +25,6 @@ import {
   connect,
   connectOwner,
   createRecord,
-  createTenant,
   deferred,
   holdBefore,
   recordInput,
@@ -58,7 +59,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  tenant = await createTenant();
+  tenant = await createApprovalTenant();
 });
 
 afterEach(async () => {
@@ -399,7 +400,7 @@ describe('TA025: the entry party, worked out when the record is stored and froze
   it("refuses, for the owner's session, moving an older record's reporting company or owning company to another organisation (TA027); a new record holds neither", async () => {
     const reporter = await reporterAt(['Electricity']);
     await storedBeforeRelease({ createdBy: reporter, reportedBySubsidiaryId: T(), entryParty: 'central_reporter' });
-    const foreign = await createTenant();
+    const foreign = await createApprovalTenant();
     try {
       for (const id of [T(), S()]) {
         const r = await refused(owner.subsidiary.update({ where: { id }, data: { organisationId: foreign.organisationId, parentId: foreign.subsidiaryId } }));
@@ -1077,6 +1078,7 @@ describe("a central reporter's approved figure counts at the owning company (tas
     const { EmissionsService } = await import('../../src/emissions/emissions.service');
     // The masterkey as the guard builds it now: every company of the organisation.
     const masterkey = { ...tenant.users.masterkey, accessibleSubsidiaryIds: [S(), T(), owning] };
+    await declareReporterBoundary(runtime, masterkey, [{ subsidiaryId: owning, categories: ['Electricity'] }]);
     const answer = await new EmissionsService(runtime).rollUp(masterkey, { reportingYear: 2026 });
     const row = (id: string) => answer.rows.find((r) => r.subsidiaryId === id)!;
     expect(row(owning).own?.total).toBeCloseTo(figure, 9);
@@ -1105,7 +1107,7 @@ describe('the architect review of 2026-11-26', () => {
 
   it('TA027 refuses a move under a stricter isolation level, which could not see a record committed meanwhile (P3-4)', async () => {
     const free = await company('Int-test free company');
-    const foreign = await createTenant();
+    const foreign = await createApprovalTenant();
     try {
       const r = await refused(owner.$transaction(
         (tx) => tx.subsidiary.update({ where: { id: free }, data: { organisationId: foreign.organisationId, parentId: foreign.subsidiaryId } }),
@@ -1292,7 +1294,7 @@ describe("the owner's third review of WP8 (2026-11-26)", () => {
   // (a move is a key update that waits for FOR KEY SHARE).
   it("P1: a masterkey's create whose company moved to another organisation while it waited writes nothing", async () => {
     const free = await company('Int-test moved while a masterkey writes');
-    const foreign = await createTenant();
+    const foreign = await createApprovalTenant();
     try {
       const masterkey: RequestUser = { ...tenant.users.masterkey, accessibleSubsidiaryIds: [...tenant.users.masterkey.accessibleSubsidiaryIds, free] };
       const hold = holdBefore(runtime, 'PeriodLock', 'findFirst');
@@ -1314,7 +1316,7 @@ describe("the owner's third review of WP8 (2026-11-26)", () => {
 describe("the owner's fourth review of WP8 (2026-11-26)", () => {
   it("P2: a preview whose company moved to another organisation, which locked the period, answers as unknown — not with that organisation's lock", async () => {
     const free = await company('Int-test moved while a preview reads');
-    const foreign = await createTenant();
+    const foreign = await createApprovalTenant();
     try {
       const masterkey: RequestUser = { ...tenant.users.masterkey, accessibleSubsidiaryIds: [...tenant.users.masterkey.accessibleSubsidiaryIds, free] };
       const hold = holdBefore(runtime, 'PeriodLock', 'findFirst');
@@ -1339,7 +1341,7 @@ describe("the owner's fourth review of WP8 (2026-11-26)", () => {
 describe("the security review of the owner's fourth round (2026-11-26)", () => {
   it('a company that holds a record cannot move to another organisation (TA018): the lifecycle steps check the organisation as defence in depth', async () => {
     const free = await company('Int-test holding a record');
-    const foreign = await createTenant();
+    const foreign = await createApprovalTenant();
     try {
       const masterkey: RequestUser = { ...tenant.users.masterkey, accessibleSubsidiaryIds: [...tenant.users.masterkey.accessibleSubsidiaryIds, free] };
       const records = lifecycleServices(runtime).records;
@@ -1437,7 +1439,7 @@ describe('reviewed reporter assignments', () => {
   it('persists the selected eligible pairs, preserves ordinary access and audits only changes', async () => {
     const admin = tenant.users.masterkey;
     const target = tenant.users.standardUser.id;
-    const other = await createTenant();
+    const other = await createApprovalTenant();
     try {
       const empty = await owner.subsidiary.create({ data: {
         organisationId: tenant.organisationId, legalName: 'Undeclared', geographyCode: 'UK',
@@ -1474,45 +1476,23 @@ describe('reviewed reporter assignments', () => {
     }
   });
 
-  it('requires review when the chosen open version freezes before the grant acquires its lock', async () => {
+  it('keeps the reviewed current grant eligible after an internal report freeze', async () => {
     const admin = tenant.users.masterkey;
-    const target = tenant.users.standardUser.id;
     const id = await declareReporterBoundary(runtime, admin, [{ subsidiaryId: S(), categories: ['Electricity'] }]);
-    const reader = connect();
-    const frozen = deferred();
-    const commit = deferred();
-    const freeze = owner.$transaction(async tx => {
-      await tx.inventoryBoundary.update({ where: { id }, data: { frozenAt: new Date() } });
-      frozen.resolve();
-      await commit.promise;
-    });
-    try {
-      await frozen.promise;
-      const pid = await backendPid(reader);
-      const send = accessAdmin(reader).setCentralReporterGrant(admin, target, reviewedGrant(S(), ['Electricity']));
-      const refusal = expect(send).rejects.toMatchObject({ status: 409, response: { code: 'reporter_grant_review_required' } });
-      const state = await settledOrBlocked(send, pid, observer);
-      commit.resolve();
-      await freeze;
-      await refusal;
-      expect(state).toBe('blocked');
-      expect(await owner.userSubsidiaryAccess.count({ where: { userId: target, kind: 'central_reporter' } })).toBe(0);
-      expect(await owner.auditLog.count({ where: { entityId: target, entity: 'subsidiary_access' } })).toBe(0);
-    } finally {
-      commit.resolve();
-      await Promise.allSettled([freeze]);
-      await reader.$disconnect();
-    }
+    const reports = new ReportDatasetsService(runtime, new AuditService(runtime));
+    await reports.capture(admin, { boundaryId: id });
+    await accessAdmin(runtime).setCentralReporterGrant(admin, tenant.users.standardUser.id, reviewedGrant(S(), ['Electricity']));
+    expect(await owner.userSubsidiaryAccess.findUnique({ where: accessKey(tenant.users.standardUser.id, S(), 'central_reporter') })).toBeTruthy();
   });
 
   it('requires review when a concurrent declaration changes an eligible pair', async () => {
     const admin = tenant.users.masterkey;
-    const id = await declareReporterBoundary(runtime, admin, [{ subsidiaryId: S(), categories: ['Electricity'] }]);
+    await declareReporterBoundary(runtime, admin, [{ subsidiaryId: S(), categories: ['Electricity'] }]);
     const reader = connect();
     const editor = connect();
-    const hold = holdBefore(editor, 'InventoryBoundarySubsidiary', 'deleteMany');
-    const edit = new InventoryBoundariesService(hold.client, new AuditService(hold.client))
-      .putSubsidiary(admin, id, S(), tickDeclaration(['Mobile Combustion']));
+    const hold = holdBefore(editor, 'BoundaryDeclarationCell', 'upsert');
+    const edit = new DeclarationCellsController(hold.client, new AuditService(hold.client))
+      .put(admin, 2026, { subsidiaryId: S(), locationId: null, category: 'Electricity', applicability: 'excluded', confirmAffectedRecords: await owner.activityRecord.count({ where: { subsidiaryId: S(), reportingYear: 2026, category: 'Electricity' } }) });
     try {
       await hold.reached();
       const pid = await backendPid(reader);

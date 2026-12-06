@@ -71,3 +71,9 @@ export function boundaryGuardRefused(e: unknown): boolean {
   }
   return false;
 }
+
+export class ReportingYearClosedError extends ConflictException {
+  constructor() {
+    super(errorBody('reporting_year_closed', 'Reopen the reporting year before changing its data.'));
+  }
+}

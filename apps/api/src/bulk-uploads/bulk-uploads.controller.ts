@@ -57,6 +57,11 @@ export class BulkUploadsController {
    * uploads (`BulkRecentUploadsDTO`); with `open=true`, its open uploads a
    * page at a time (`BulkOpenUploadsPage`; owner review 2, P2).
    */
+  @Get(':id/summary')
+  summary(@CurrentUser() user: RequestUser, @Param('id', ParseUuidParamPipe) id: string) {
+    return this.uploads.summary(user, id);
+  }
+
   @Get()
   async recent(
     @CurrentUser() user: RequestUser,

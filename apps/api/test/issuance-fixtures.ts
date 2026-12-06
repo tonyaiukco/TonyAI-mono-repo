@@ -142,6 +142,10 @@ export function datasetOf(facts: DatasetFacts = {}): ReportDataset {
     evidence,
     periodLocks: facts.locks ?? allLocks(),
     ...assessments,
+    ...(schemaVersion >= 6 ? { yearClosure: boundary.decision === 'confirmed' ? {
+      id: 'c10d0000-0000-4000-8000-000000000001', organisationId: boundary.organisationId, reportingYear: boundary.reportingYear,
+      closedAt: AT, exclusions: [],
+    } : null } : {}),
     ...(schemaVersion >= 4 ? { cardFuelAttribution: facts.cardFuelAttribution ?? false } : {}),
   };
   return { ...content, fingerprint: reportDatasetFingerprint(content) };

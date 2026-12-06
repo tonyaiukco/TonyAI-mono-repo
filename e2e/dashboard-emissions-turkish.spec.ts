@@ -82,6 +82,7 @@ test('the dashboard and Emissions speak Turkish, and a total is the same number 
   await expect(page.getByRole('heading', { name: trEmissions.title })).toBeVisible();
   await expect(page.getByText(trEmissions.summary.total1, { exact: true })).toBeVisible();
   await expect(page.getByTestId('summary-scope1')).toHaveText(whole('tr-TR', total));
+  await expect(page.getByTestId('non-authoritative-warning')).toHaveCount(0);
 
   await page.getByRole('tab', { name: trEmissions.tabs.history }).click();
   await expect(page.getByRole('columnheader', { name: trEmissions.history.columns.created })).toBeVisible();
@@ -103,6 +104,7 @@ test('the dashboard and Emissions speak Turkish, and a total is the same number 
   await page.getByRole('button', { name: enEmissions.view.absolute, exact: true }).click();
   await page.getByRole('tab', { name: enEmissions.tabs.summary }).click();
   await expect(page.getByTestId('summary-scope1')).toHaveText(whole('en-GB', total));
+  await expect(page.getByTestId('non-authoritative-warning')).toHaveCount(0);
   await page.goto(`/?year=${E2E_YEAR}`);
   await expect(page.getByTestId('dashboard-title')).toHaveText(enDashboard.title);
 });

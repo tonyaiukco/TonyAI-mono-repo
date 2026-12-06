@@ -13,6 +13,8 @@ import {
   ENTRY_EMAIL,
   SUB,
   approveRecord,
+  declareTestCategories, restoreTestCategories,
+  loadOfficialTrForApproval,
   attachEvidence,
   auditRowsFor,
   CENTRAL_REPORTER_MEMBERSHIP,
@@ -54,7 +56,11 @@ import {
  */
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async () => seedTrInputsFixture());
+test.afterAll(restoreTestCategories);
+test.beforeAll(async ({ request }) => {
+  await seedTrInputsFixture();
+  for (const year of [E2E_TR_INPUTS_YEAR, 2025, E2E_YEAR]) await declareTestCategories(request, SUB.logistics, year, ['Natural Gas', 'Electricity']);
+});
 test.afterAll(async ({ request }) => {
   await cleanupE2ELocations(request);
   await cleanupTrInputsFixture();
@@ -95,11 +101,11 @@ const LANE_LOGIN = { membership: CENTRAL_REPORTER_MEMBERSHIP };
 const LOGISTICS = 'TonyAI Logistics';
 const EXPECTED_KG = 1000 * (E2E_TR_INPUTS.referenceNcv / E2E_TR_INPUTS.referenceGcv) * E2E_TR_INPUTS.gasFactor;
 
-const csv = (cvBasis: string, periodValue = 'Q1', locationId = '') =>
+const csv = (cvBasis: string, periodValue = 'Q1', locationId = '', year = E2E_TR_INPUTS_YEAR) =>
   Buffer.from(
     [
       'subsidiaryId,locationId,reportingYear,reportingPeriod,periodValue,category,activityValue,activityUnit,varianceReason,cvBasis',
-      [SUB.logistics, locationId, String(E2E_TR_INPUTS_YEAR), 'quarterly', periodValue, 'Natural Gas', '1000', 'kWh', '', cvBasis].join(','),
+      [SUB.logistics, locationId, String(year), 'quarterly', periodValue, 'Natural Gas', '1000', 'kWh', '', cvBasis].join(','),
     ].join('\n'),
     'utf8',
   );
@@ -215,8 +221,10 @@ test('an imported gross kWh bill keeps its basis through an edit on Data Entry, 
 
 test('a voided net kWh bill is copied with its unit, quantity and basis, and moving the copy outside Türkiye asks for the gross figure', async ({ page, request }) => {
   // The admin authors it, so the admin may copy it, and may pick a UK subsidiary.
+  await loadOfficialTrForApproval();
+  const year = 2025;
   const token = await getAccessToken(request, ADMIN_EMAIL);
-  const res = await postBulkImport(request, token, { buffer: csv('net', 'Q2'), dryRun: 'false', membership: membershipFor(tokenOwner(token), SUB.logistics) });
+  const res = await postBulkImport(request, token, { buffer: csv('net', 'Q2', '', year), dryRun: 'false', membership: membershipFor(tokenOwner(token), SUB.logistics) });
   expect(res.ok(), await res.text()).toBe(true);
   const report = await res.json();
   expect(report.errors).toEqual([]);
@@ -231,8 +239,8 @@ test('a voided net kWh bill is copied with its unit, quantity and basis, and mov
   await login(page, ADMIN_EMAIL);
   await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
-  await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_TR_INPUTS_YEAR));
-  await listOf(page).getByRole('button', { name: `Copy Q2 ${E2E_TR_INPUTS_YEAR} Natural Gas to a new draft` }).click();
+  await pickByFieldLabel(page, enDataEntry.reportingYear, String(year));
+  await listOf(page).getByRole('button', { name: `Copy Q2 ${year} Natural Gas to a new draft` }).click();
   await expect(page.getByText(enDataEntry.copy.loaded)).toBeVisible();
 
   // The copy keeps the bill as it was: kWh, 1,000 and its net basis, not Sm³.
@@ -240,8 +248,8 @@ test('a voided net kWh bill is copied with its unit, quantity and basis, and mov
   await expect(page.getByRole('combobox', { name: enDataEntry.unit, exact: true })).toHaveText('kWh');
   await expect(value).toHaveValue('1000');
   await expect(basis(page, 'net')).toBeChecked();
-  // 1,000 kWh net × 0.2 = 200 kg.
-  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.2');
+  // This year uses the official edition: 1,000 net kWh yields 202.2 kg.
+  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.2022');
 
   // Outside Türkiye an energy bill is priced as gross: the net figure is asked for again.
   await pickByFieldLabel(page, enDataEntry.subsidiary, 'TonyAI Gas (UK)');
@@ -263,8 +271,8 @@ test('a voided net kWh bill is copied with its unit, quantity and basis, and mov
   await expect(basis(page, 'gross')).toBeChecked();
   await expect(basis(page, 'net')).not.toBeChecked();
   await expect(page.getByTestId('gas-energy-basis-missing')).toHaveCount(0);
-  // 1,109.7 kWh gross × 0.9 = 998.73 kWh net.
-  await expect(page.getByTestId('gas-energy-derived-net')).toContainText('998.73 kWh');
+  // Current reference net and gross calorific values from the approved TR edition.
+  await expect(page.getByTestId('gas-energy-derived-net')).toContainText((1109.7 * 8250 / 9155).toLocaleString('en-US', { maximumFractionDigits: 2 }));
   await expect(page.getByTestId('preview-tco2e')).toBeVisible();
   // No preview sent under the TR rules ever carried net.
   const underTr = previews.filter((body) => body.includes('"cvBasis"'));

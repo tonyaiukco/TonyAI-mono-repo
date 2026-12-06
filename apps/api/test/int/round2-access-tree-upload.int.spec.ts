@@ -1,3 +1,4 @@
+import { createApprovalTenant } from './tr-releases';
 /**
  * phase3-round2-access-tree-and-upload, PR2 groups 2–5 on the real database,
  * the services on the RUNTIME role and the routes through the real
@@ -24,7 +25,7 @@ import type { StorageService } from '../../src/storage/storage.service';
 import { UsersQueryService } from '../../src/users/users-query.service';
 import { at, CARD_COLUMN, cardWorkbook, type CardRow } from '../fixtures/bulk/mobile-combustion';
 import {
-  addMember, attachEvidence, connect, connectOwner, createRecord, createTenant, deferred, holdBefore, recordInput, TENANT_ORG_PREFIX, type Tenant,
+  addMember, attachEvidence, connect, connectOwner, createRecord, deferred, holdBefore, recordInput, TENANT_ORG_PREFIX, type Tenant,
 } from './db';
 import { formedBatchRecord } from './fuel-batch-fixture';
 import { startHttpApp, XLSX, type Answer, type HttpApp } from './http-app';
@@ -55,8 +56,8 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  A = await createTenant();
-  B = await createTenant();
+  A = await createApprovalTenant();
+  B = await createApprovalTenant();
 });
 
 afterEach(async () => {

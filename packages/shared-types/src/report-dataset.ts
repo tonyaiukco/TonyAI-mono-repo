@@ -12,7 +12,7 @@ import type {
  * All timestamps use Date.prototype.toISOString() UTC spelling; months are calendar months of reportingYear.
  * Producers validate runtime inputs, referential integrity and the invariants
  * below. TypeScript shapes alone do not certify a complete inventory. */
-export const REPORT_DATASET_SCHEMA_VERSION = 5 as const;
+export const REPORT_DATASET_SCHEMA_VERSION = 6 as const;
 
 /**
  * Every version a retained dataset may hold. 2 (LP4-02) is 1 with Fugitive Gas
@@ -27,7 +27,7 @@ export const REPORT_DATASET_SCHEMA_VERSION = 5 as const;
  * company's undeclared category is outside the boundary. 1 to 4 keep the rules
  * they were captured under (`datasetGapRules`).
  */
-export const REPORT_DATASET_SCHEMA_VERSIONS = Object.freeze([1, 2, 3, 4, 5] as const);
+export const REPORT_DATASET_SCHEMA_VERSIONS = Object.freeze([1, 2, 3, 4, 5, 6] as const);
 
 /** The boundary rules a dataset of `version` is assessed under. */
 export function datasetGapRules(version: number): 'declaration' | 'legacy' {
@@ -50,6 +50,9 @@ export const BOUNDARY_CATEGORIES_BY_DATASET_SCHEMA = Object.freeze({
     'Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas',
   ] as const),
   5: Object.freeze([
+    'Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas',
+  ] as const),
+  6: Object.freeze([
     'Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas',
   ] as const),
 }) satisfies Record<ReportDatasetSchemaVersion, readonly InventoryCategory[]>;
@@ -381,6 +384,8 @@ export interface ReportDataset {
    * version, which reads as false (`cardFuelAttributionOf`).
    */
   cardFuelAttribution?: boolean;
+  /** From schema 6, the effective organisation-wide closure at capture, or null while open. */
+  yearClosure?: Pick<import('./boundary-declaration').YearClosureDTO, 'id' | 'organisationId' | 'reportingYear' | 'closedAt' | 'exclusions'> | null;
   fingerprint: ReportDatasetFingerprint;
 }
 

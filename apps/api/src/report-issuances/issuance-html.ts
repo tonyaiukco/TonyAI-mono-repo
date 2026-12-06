@@ -105,8 +105,8 @@ export function issuedActivityLabel(locale: Locale, r: { category: string; activ
   return Object.prototype.hasOwnProperty.call(messages, key) ? messages[key] : english;
 }
 
-export function coverageGapLabel(code: ReportCoverageGapCode, locale: Locale): string {
-  return ISSUANCE_CATALOGUES[locale][COVERAGE_LABEL[code]];
+export function coverageGapLabel(code: ReportCoverageGapCode, locale: Locale, currentDeclaration: boolean): string {
+  return ISSUANCE_CATALOGUES[locale][currentDeclaration && code === 'boundary_unconfirmed' ? 'yearOpenGap' : COVERAGE_LABEL[code]];
 }
 
 const STANDING_LABEL: Record<string, IssuanceMessageKey> = {
@@ -180,7 +180,7 @@ export function buildIssuanceHtml(doc: IssuanceDocument): string {
 
   // A coverage gap names its own code, entity and category (as the dataset's).
   const gapLabel = (g: ReportIssuanceGap): string => (g.code === 'coverage_gap' && g.coverageCode !== undefined
-    ? `${t('gapCoverageGap')}: ${t(COVERAGE_LABEL[g.coverageCode])}`
+    ? `${t('gapCoverageGap')}: ${esc(coverageGapLabel(g.coverageCode, doc.language, dataset.schemaVersion >= 6))}`
     : t(GAP_LABEL[g.code]));
   const gapRows = doc.gaps.map((g) => `<tr><td>${gapLabel(g)}</td>
     <td>${g.entity === undefined ? '' : entityLabel(g.entity.subsidiaryId, g.entity.locationId)}</td>
@@ -206,7 +206,7 @@ export function buildIssuanceHtml(doc: IssuanceDocument): string {
   </div>`;
 
   // --- Detail: coverage gaps, the counted ledger, exclusions, withdrawals.
-  const coverageRows = dataset.coverage.gaps.map((g) => `<tr><td>${t(COVERAGE_LABEL[g.code])}</td>
+  const coverageRows = dataset.coverage.gaps.map((g) => `<tr><td>${esc(coverageGapLabel(g.code, doc.language, dataset.schemaVersion >= 6))}</td>
     <td>${g.entity === undefined ? '' : entityLabel(g.entity.subsidiaryId, g.entity.locationId)}</td>
     <td>${g.category === undefined ? '' : label('category', g.category)}</td>
     <td class="num">${g.sourceIds.length}</td><td class="num">${g.obligationIds.length}</td><td class="num">${g.recordIds.length}</td></tr>`).join('');
@@ -289,7 +289,7 @@ export function buildIssuanceHtml(doc: IssuanceDocument): string {
   <div class="meta">${t('reportingYear')}: ${dataset.boundary.reportingYear}<br>
     <span class="badge ${final ? 'final' : 'partial'}">${final ? t('statusFinal') : t('statusPartial')}</span></div>
 </header>
-<section class="status"><p>${final ? t('statusFinalNote') : t('statusPartialNote', { count: doc.gaps.length })}${
+<section class="status"><p>${final ? t(dataset.schemaVersion >= 6 ? 'finalClosedYear' : 'statusFinalNote') : t('statusPartialNote', { count: doc.gaps.length })}${
   dataset.selection === 'inventory' && dataset.boundary.decision === 'confirmed' && dataset.coverage.obligations.length === 0
     && tickScopes(dataset).size === 0
     ? ` ${t('finalNoSourcesNote')}`
@@ -300,7 +300,8 @@ ${final ? '' : `<h2>${t('gapsHeading')}</h2>${table([t('colGap'), t('colEntity')
 <p class="note">${t('scope3NotCovered')}${earlierDataYear > 0 ? ` ${t('earlierDataYear', { count: earlierDataYear })}` : ''}</p>
 <h2>${t('boundaryHeading')}</h2>
 <p>${selection}</p>
-<p class="note">${t('boundaryVersion', { version: dataset.boundary.version })} · ${dataset.boundary.decision === 'confirmed' ? t('decisionConfirmed') : t('decisionUnconfirmed')}</p>
+<p class="note">${dataset.schemaVersion >= 6 ? t(dataset.yearClosure ? 'yearClosed' : 'yearOpen')
+  : `${t('boundaryVersion', { version: dataset.boundary.version })} · ${dataset.boundary.decision === 'confirmed' ? t('decisionConfirmed') : t('decisionUnconfirmed')}`}</p>
 <p class="note">${t('subsidiaries')}: ${[...dataset.boundary.subsidiaryIds].map(companyName).sort(byText).join(', ')}</p>
 <h2>${t('exclusionsHeading')}</h2>${table([t('colEntity'), t('colSource'), t('colReason')], exclusionRows)}
 ${isDetail ? `<h2>${t('coverageHeading')}</h2>${table([t('colGap'), t('colEntity'), t('colCategory'), t('colSources'), t('colObligations'), t('colRecords')], coverageRows, [3, 4, 5])}
@@ -375,6 +376,11 @@ export function namedExclusions(dataset: ReportDataset): Array<{
 }> {
   const excludedSources = new Set(dataset.coverage.excludedSourceIds);
   const resolved = new Set(dataset.resolvedSubsidiaryIds);
+  const yearReasons = (dataset.yearClosure?.exclusions ?? []).filter(pair =>
+    (dataset.selection === 'inventory' || dataset.resolvedSubsidiaryIds.includes(pair.subsidiaryId))
+    && (dataset.context.category === undefined || dataset.context.category === pair.category)
+    && (dataset.context.scope === undefined || CATEGORY_SCOPE_MAP[pair.category] === dataset.context.scope));
+  const explained = new Set(yearReasons.map(pair => pair.subsidiaryId + ':' + pair.category));
   return [
     ...dataset.boundary.sources
       .filter((s) => excludedSources.has(s.id) && s.applicability === 'excluded')
@@ -387,7 +393,9 @@ export function namedExclusions(dataset: ReportDataset): Array<{
       })),
     ...dataset.boundary.applicability
       .filter((c) => c.applicability === 'excluded' && resolved.has(c.subsidiaryId)
-        && (dataset.context.category === undefined || c.category === dataset.context.category))
+        && (dataset.context.category === undefined || c.category === dataset.context.category)
+        && (dataset.schemaVersion < 6 || dataset.context.scope === undefined || CATEGORY_SCOPE_MAP[c.category] === dataset.context.scope)
+        && (c.locationId !== null || !explained.has(c.subsidiaryId + ':' + c.category)))
       .map((c) => ({
         subsidiaryId: c.subsidiaryId,
         locationId: c.locationId,
@@ -395,6 +403,7 @@ export function namedExclusions(dataset: ReportDataset): Array<{
         category: c.category,
         reason: c.applicability === 'excluded' ? c.reason : '',
       })),
+    ...yearReasons.map(pair => ({ ...pair, locationId: null, sourceName: null })),
   ];
 }
 

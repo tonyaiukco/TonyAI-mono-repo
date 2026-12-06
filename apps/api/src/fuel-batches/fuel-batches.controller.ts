@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, StreamableFile } from '@nestjs/common';
 import { EvidenceService } from '../evidence/evidence.service';
 import type { BulkSubmitFuelBatchesResultDTO, EvidenceAssistantDTO, FuelBatchAuditTrailDTO, FuelBatchDetailDTO, FuelBatchDTO, FuelBatchMetadataDTO, FuelBatchRowDTO, FuelPackageRowsDTO } from '@tonyai/shared-types';
 import { CurrentUser } from '../auth/current-user.decorator';
@@ -58,8 +58,8 @@ export class FuelBatchesController {
   }
 
   @Get(':id')
-  detail(@CurrentUser() user: RequestUser, @Param('id', ParseUuidParamPipe) id: string): Promise<FuelBatchDetailDTO> {
-    return this.batches.detail(user, id);
+  detail(@CurrentUser() user: RequestUser, @Param('id', ParseUuidParamPipe) id: string, @Query('compact') compact?: string): Promise<FuelBatchDetailDTO> {
+    return this.batches.detail(user, id, compact === 'true');
   }
 
   /**
@@ -70,6 +70,11 @@ export class FuelBatchesController {
   @Get(':id/audit-trail')
   auditTrail(@CurrentUser() user: RequestUser, @Param('id', ParseUuidParamPipe) id: string): Promise<FuelBatchAuditTrailDTO> {
     return this.trail.read(user, id);
+  }
+
+  @Get(':id/summary')
+  summary(@CurrentUser() user: RequestUser, @Param('id', ParseUuidParamPipe) id: string) {
+    return this.batches.summary(user, id);
   }
 
   @Get(':id/rows')
@@ -91,6 +96,18 @@ export class FuelBatchesController {
     return this.batches.packageRows(user, id, query);
   }
 
+  @Get(':id/package-rows.xlsx')
+  async exportRows(
+    @CurrentUser() user: RequestUser,
+    @Param('id', ParseUuidParamPipe) id: string,
+    @Query() query: FuelPackageRowsQueryDto,
+  ): Promise<StreamableFile> {
+    return new StreamableFile(await this.batches.exportRows(user, id, query), {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      disposition: `attachment; filename="package-${id}.xlsx"`,
+    });
+  }
+
   @Post(':id/submit')
   @HttpCode(200)
   submit(@CurrentUser() user: RequestUser, @Param('id', ParseUuidParamPipe) id: string, @Body() body: SubmitFuelBatchDto): Promise<FuelBatchDetailDTO> {
@@ -105,8 +122,8 @@ export class FuelBatchesController {
 
   @Post(':id/review')
   @HttpCode(200)
-  review(@CurrentUser() user: RequestUser, @Param('id', ParseUuidParamPipe) id: string, @Body() body: StartReviewActivityRecordDto = {}): Promise<FuelBatchDetailDTO> {
-    return this.batches.startReview(user, id, body?.seenSubmittedAt);
+  review(@CurrentUser() user: RequestUser, @Param('id', ParseUuidParamPipe) id: string, @Body() body: StartReviewActivityRecordDto = {}, @Query('compact') compact?: string): Promise<FuelBatchDetailDTO> {
+    return this.batches.startReview(user, id, body?.seenSubmittedAt, compact === 'true');
   }
 
   @Post(':id/approve')

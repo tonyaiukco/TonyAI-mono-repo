@@ -6,7 +6,7 @@ import {
   E2E_YEAR,
   ENTRY_EMAIL,
   SUB,
-  approveRecord,
+  approveRecord, loadOfficialTrForApproval,
   bearer,
   createCommittedRecord,
   getAccessToken,
@@ -79,8 +79,8 @@ test('reports: a standard user can view report data but has no export controls',
  * teardown reclaims it) on a (subsidiary, category, quarter) tuple no other
  * spec uses.
  */
-/** A seeded location belonging to `SUB.gas` (TonyAI Gas · London). */
-const GAS_LONDON_LOCATION = '33333333-3333-3333-3333-333333330003';
+/** A seeded Turkish site covered by the official electricity edition. */
+const ANKARA_PLANT = '33333333-3333-3333-3333-333333330002';
 
 async function withdrawnCount(request: APIRequestContext, token: string): Promise<number> {
   const res = await request.get(`${API_BASE}/reports/meta?year=${E2E_YEAR}`, {
@@ -96,6 +96,7 @@ test('reports: a withdrawn figure is disclosed in the export, not silently omitt
 }) => {
   const REASON = 'Withdrawn by the reports E2E — duplicate of the quarterly site invoice.';
   const token = await getAccessToken(request, ADMIN_EMAIL);
+  await loadOfficialTrForApproval();
   const before = await withdrawnCount(request, token);
 
   // Attributed to a SITE, not to the company: the reporting-entity column is
@@ -104,8 +105,8 @@ test('reports: a withdrawn figure is disclosed in the export, not silently omitt
   // Q3 keeps this off the tuple `turkish-filenames.spec` writes — sharing one
   // would leave two "/Q3 2026/" buttons in a list that spec clicks by `.first()`.
   const id = await createCommittedRecord(request, token, {
-    subsidiaryId: SUB.gas,
-    locationId: GAS_LONDON_LOCATION,
+    subsidiaryId: SUB.energy,
+    locationId: ANKARA_PLANT,
     category: 'Electricity',
     periodValue: 'Q2',
     activityValue: 54_321,
@@ -132,7 +133,7 @@ test('reports: a withdrawn figure is disclosed in the export, not silently omitt
   const row = lines.find((l) => l.includes(REASON));
   expect(row, 'the withdrawn record is absent from the export').toBeDefined();
   expect(at(row!, 'status')).toBe('voided');
-  expect(at(row!, 'reporting_entity')).toBe('London Distribution Centre');
+  expect(at(row!, 'reporting_entity')).toBe('Ankara Power Plant');
   expect(at(row!, 'period_value')).toBe('Q2');
   // What left the inventory is stated in its own columns, and every column a
   // reader could sum carries the marker instead of a number.

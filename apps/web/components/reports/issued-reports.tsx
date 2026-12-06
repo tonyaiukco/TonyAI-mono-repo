@@ -10,7 +10,7 @@ import { formatNumber } from '@/lib/i18n/number';
 import { issuanceGapCounts } from '@/lib/report-coverage-view';
 import { LOCALE_FORMAT_TAGS, REPORT_TEMPLATES, SUPPORTED_LOCALES, can } from '@/lib/types';
 import type {
-  InventoryBoundaryVersionSummary,
+  BoundaryDeclarationDTO,
   Locale,
   ReportDatasetSummary,
   ReportIssuanceList,
@@ -44,7 +44,7 @@ interface Loaded {
   datasets: ReportDatasetSummary[];
   datasetsTruncated: boolean;
   issuances: ReportIssuanceList;
-  newest: InventoryBoundaryVersionSummary | null;
+  newest: BoundaryDeclarationDTO | null;
 }
 
 export function IssuedReports({ year, role, language }: { year: number; role: UserRole | null; language: Locale }) {
@@ -80,9 +80,9 @@ export function IssuedReports({ year, role, language }: { year: number; role: Us
       // the boundary list too — none takes the export quota.
       const datasets = await api.listReportDatasets(year);
       const issuances = await api.listReportIssuances(year);
-      const versions = await api.listInventoryBoundaries(year);
+      const declaration = await api.currentDeclaration(year);
       if (mine !== seq.current) return;
-      const newest = versions.reduce<InventoryBoundaryVersionSummary | null>((a, v) => (a === null || v.version > a.version ? v : a), null);
+      const newest = declaration.id ? declaration : null;
       setLoaded({ datasets: datasets.items, datasetsTruncated: datasets.truncated, issuances, newest });
     } catch (e) {
       if (mine !== seq.current) return;
@@ -147,11 +147,6 @@ export function IssuedReports({ year, role, language }: { year: number; role: Us
   }
 
   const newest = loaded?.newest ?? null;
-  // A capturer without `dataset.capture_open_boundary` captures a frozen version
-  // only (V1): a masterkey freezes an open one by capturing it.
-  const openCaptureBlocked =
-    canIssue && !can(role, 'dataset.capture_open_boundary') && newest !== null && newest.frozenAt === null;
-
   return (
     <div className="space-y-6" data-testid="issued-reports">
       <div>
@@ -233,14 +228,13 @@ export function IssuedReports({ year, role, language }: { year: number; role: Us
             </CardHeader>
             <CardContent className="space-y-3 text-sm">
               {canIssue && (
-                newest === null ? (
+                !newest?.id ? (
                   <p className="text-muted-foreground">{t('noBoundary', { year })}</p>
                 ) : (
                   <div className="space-y-1">
-                    <Button className="gap-2" disabled={busy !== null || openCaptureBlocked} onClick={() => void capture(newest.id)}>
+                    <Button className="gap-2" disabled={busy !== null} onClick={() => void capture(newest.id!)}>
                       <Archive className="h-4 w-4" />{busy === 'capture' ? t('capturing') : t('capture')}
                     </Button>
-                    <p className="text-xs text-muted-foreground">{openCaptureBlocked ? t('openBoundaryBlocked') : t('captureNote')}</p>
                   </div>
                 )
               )}
@@ -252,10 +246,7 @@ export function IssuedReports({ year, role, language }: { year: number; role: Us
                   <div key={d.datasetId} className="rounded-lg border border-border p-3" data-testid="dataset-row" data-dataset-id={d.datasetId}>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium">
-                        {t('datasetLine', {
-                          version: d.boundary.version,
-                          decision: d.boundary.decision === 'confirmed' ? t('decisionConfirmed') : t('decisionUnconfirmed'),
-                        })}
+                        {t('datasetLine', { year })}
                       </span>
                       <Badge variant="outline">{d.selection === 'inventory' ? t('selectionInventory') : t('selectionExtract')}</Badge>
                     </div>

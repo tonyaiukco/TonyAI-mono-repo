@@ -1,3 +1,4 @@
+import { declareReporterBoundary } from './reporter-grant-fixture';
 import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
@@ -157,6 +158,10 @@ beforeAll(async () => {
   S1 = t.subsidiaryId;
   // The fixture's second company, granted to nobody: the organisation holds exactly S1 and S2.
   S2 = t.otherSubsidiaryId;
+  for (const year of YEARS) {
+    await declareReporterBoundary(app.get(PrismaService), t.users.masterkey,
+      [S1, S2].map(subsidiaryId => ({ subsidiaryId, categories: ['Electricity', 'Natural Gas'] })), year);
+  }
   for (const row of FIXTURE) {
     await createRecord(owner, t, {
       subsidiaryId: idOf(row.sub),

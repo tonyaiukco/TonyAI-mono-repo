@@ -10,6 +10,7 @@ import {
   MEMBERSHIP_HEADER,
   type Category,
   type CompanyRole,
+  type InventoryCategory,
   type RecordApprover,
   type UserAccessGrantDTO,
   type UserRole,
@@ -981,6 +982,78 @@ async function withOwner<T>(step: (prisma: OwnerSql) => Promise<T>): Promise<T> 
   } finally {
     await prisma.$disconnect();
   }
+}
+
+const companyCell = '00000000-0000-0000-0000-000000000000';
+const declarationRestorations: Array<(db: OwnerSql) => Promise<void>> = [];
+
+/** Restore this serial spec's seed cells, including a previously absent selection. */
+export async function restoreTestCategories() {
+  if (!declarationRestorations.length) return;
+  await withOwner(db => db.$transaction(async tx => {
+    for (const restore of [...declarationRestorations].reverse()) await restore(tx);
+  }));
+  declarationRestorations.length = 0;
+}
+
+/** The application writer may create the year, company, policy and selection together. */
+export async function declareTestCategories(request: APIRequestContext, subsidiaryId: string, year: number, categories: readonly InventoryCategory[], applicability: 'included' | 'excluded' = 'included') {
+  const headers = bearer(await getAccessToken(request, ADMIN_EMAIL));
+  for (const category of categories) {
+    const args = [subsidiaryId, year, category, companyCell];
+    const [before] = await withOwner(db => db.$queryRawUnsafe<Array<{
+      organisation: string; synced: string | null; entity: boolean; policy: boolean;
+      applicability: string | null; reason: string | null;
+    }>>(`SELECT s.organisation_id AS organisation, d.synced_at::text AS synced,
+      e.declaration_id IS NOT NULL AS entity, p.declaration_id IS NOT NULL AS policy, c.applicability, c.reason
+      FROM subsidiaries s LEFT JOIN boundary_declarations d ON d.organisation_id = s.organisation_id AND d.reporting_year = $2
+      LEFT JOIN boundary_declaration_entities e ON e.declaration_id = d.id AND e.subsidiary_id = s.id AND e.location_key = $4::uuid
+      LEFT JOIN boundary_declaration_policies p ON p.declaration_id = d.id AND p.subsidiary_id = s.id AND p.category = $3
+      LEFT JOIN boundary_declaration_cells c ON c.declaration_id = d.id AND c.subsidiary_id = s.id AND c.category = $3 AND c.location_key = $4::uuid
+      WHERE s.id = $1::uuid`, ...args));
+    if (!before) throw new Error('Missing fixture company');
+    declarationRestorations.push(async db => {
+      const [declaration] = await db.$queryRawUnsafe<Array<{ id: string }>>(
+        'SELECT id FROM boundary_declarations WHERE organisation_id=$1::uuid AND reporting_year=$2', before.organisation, year);
+      if (!declaration) return;
+      const key = [declaration.id, subsidiaryId, category, companyCell];
+      const cell = 'WHERE declaration_id=$1::uuid AND subsidiary_id=$2::uuid AND category=$3 AND location_key=$4::uuid';
+      if (before.applicability === null) await db.$executeRawUnsafe(`DELETE FROM boundary_declaration_cells ${cell}`, ...key);
+      else await db.$executeRawUnsafe(`UPDATE boundary_declaration_cells SET applicability=$5, reason=$6 ${cell}`, ...key, before.applicability, before.reason);
+      if (!before.policy) await db.$executeRawUnsafe('DELETE FROM boundary_declaration_policies WHERE declaration_id=$1::uuid AND subsidiary_id=$2::uuid AND category=$3', ...key.slice(0, 3));
+      if (!before.entity) await db.$executeRawUnsafe('DELETE FROM boundary_declaration_entities WHERE declaration_id=$1::uuid AND subsidiary_id=$2::uuid AND location_key=$3::uuid', declaration.id, subsidiaryId, companyCell);
+      if (before.synced === null) await db.$executeRawUnsafe('DELETE FROM boundary_declarations WHERE id=$1::uuid', declaration.id);
+      else await db.$executeRawUnsafe('UPDATE boundary_declarations SET synced_at=$2::timestamptz WHERE id=$1::uuid', declaration.id, before.synced);
+    });
+    const path = `${API_BASE}/boundary-declarations/${year}/cells`;
+    const data = { subsidiaryId, locationId: null, category, applicability };
+    let response = await request.put(path, { headers, data });
+    expect(response.ok(), await response.text()).toBe(true);
+    const result = await response.json();
+    if (result.requiresConfirmation) {
+      response = await request.put(path, { headers, data: { ...data, confirmAffectedRecords: result.affectedRecords } });
+    }
+    expect(response.ok(), await response.text()).toBe(true);
+    expect((await response.json()).applied).toBe(true);
+  }
+}
+
+/** The approved TR reference editions shared with the integration suite. */
+export async function loadOfficialTrForApproval(): Promise<void> {
+  let url = process.env.E2E_FACTOR_LOADER_DATABASE_URL;
+  if (!url) {
+    const owner = process.env.E2E_OWNER_DATABASE_URL;
+    if (!owner) throw new Error('The local E2E database is required.');
+    const { factorLoaderUrlFrom, provisionLocalFactorLoaderLogin } = await import('../packages/db/scripts/runtime-role.mjs');
+    const password = process.env.E2E_LOCAL_LOADER_PASSWORD;
+    if (!password) throw new Error('The local loader credential was not initialized by global setup.');
+    await withOwner(db => provisionLocalFactorLoaderLogin(db, owner, password));
+    url = factorLoaderUrlFrom(owner, password) as string;
+  }
+  assertLocalDatabase(url);
+  const { PrismaClient } = createRequire(__filename)('../packages/db/generated/client');
+  const { loadTrEditions } = await import('../apps/api/test/int/tr-editions');
+  await loadTrEditions(new PrismaClient({ datasourceUrl: url }));
 }
 
 /** The company-name sentinel of everything `registration.spec.ts` registers. */

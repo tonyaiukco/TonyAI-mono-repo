@@ -6,14 +6,13 @@ import { ClipboardCheck } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@/lib/api";
-import { boundaryCalls } from "@/lib/use-boundary-calls";
 import { BoundaryTable } from "@/components/inventory-boundary/boundary-table";
 import { tableCompanies } from "@/lib/boundary-table";
 import {
   can,
   selectableReportingYears,
   type FactorCoverageEntry,
-  type InventoryBoundaryVersionDTO,
+  type BoundaryDeclarationDTO,
   type SubsidiaryDTO,
 } from "@/lib/types";
 
@@ -28,7 +27,7 @@ import {
 export function CompanyBoundaryCard({ subsidiary, role }: { subsidiary: SubsidiaryDTO; role: string | undefined }) {
   const t = useTranslations("boundary");
   const [year, setYear] = useState<number>(selectableReportingYears()[0]);
-  const [version, setVersion] = useState<InventoryBoundaryVersionDTO | null>(null);
+  const [declaration, setDeclaration] = useState<BoundaryDeclarationDTO | null>(null);
   const [coverage, setCoverage] = useState<FactorCoverageEntry[] | null>(null);
   const [loadedFor, setLoadedFor] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
@@ -38,8 +37,8 @@ export function CompanyBoundaryCard({ subsidiary, role }: { subsidiary: Subsidia
   // write into it).
   const shownYear = useRef(year);
   shownYear.current = year;
-  const written = (v: InventoryBoundaryVersionDTO) => {
-    if (v.reportingYear === shownYear.current) setVersion(v);
+  const written = (v: BoundaryDeclarationDTO) => {
+    if (v.reportingYear === shownYear.current) setDeclaration(v);
   };
 
   useEffect(() => {
@@ -47,12 +46,12 @@ export function CompanyBoundaryCard({ subsidiary, role }: { subsidiary: Subsidia
     setLoadedFor(null);
     setFailed(false);
     Promise.all([
-      boundaryCalls.listYear(year).then((list) => (list[0] ? boundaryCalls.open(list[0].id) : null)),
+      api.currentDeclaration(year),
       api.factorCoverage(),
     ])
       .then(([newest, cov]) => {
         if (!live) return;
-        setVersion(newest);
+        setDeclaration(newest);
         setCoverage(cov.entries);
         setLoadedFor(year);
       })
@@ -86,17 +85,16 @@ export function CompanyBoundaryCard({ subsidiary, role }: { subsidiary: Subsidia
       <CardContent>
         {failed ? (
           <p className="text-sm text-destructive">{t("table.loadFailed")}</p>
-        ) : loadedFor !== year || coverage === null ? (
+        ) : loadedFor !== year || coverage === null || !declaration ? (
           <p className="text-sm text-muted-foreground">…</p>
         ) : (
           <BoundaryTable
             year={year}
             companies={rows}
-            version={version}
+            declaration={declaration}
             coverage={coverage}
             mayWrite={() => can(role, "boundary.write_granted")}
-            mayOpenVersion={can(role, "boundary.write")}
-            onWritten={written}
+                      onWritten={written}
             showSave
           />
         )}

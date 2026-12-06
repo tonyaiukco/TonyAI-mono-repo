@@ -31,7 +31,7 @@
   "coverageHeading": "Envanter kapsamı (canlı)",
   "coverageNoBoundary": "{year} için beyan edilmiş bir envanter sınırı yok. Kapsam bilinmiyor; bu yüzden bu rapordaki hiçbir şey envanterin tam olduğunu göstermez.",
   "coverageNotReadable": "{year} envanter sınırı erişiminiz dışındaki bir bağlı şirketi beyan ediyor; bu yüzden kapsamı gösterilmiyor.",
-  "coverageAssessed": "Sınır sürümü {version} ({decision}){extract, select, true {, bu seçim için} other {}}: dahil edilen {total} yükümlülüğün {satisfied} tanesi karşılandı; {excluded} kaynak gerekçesiyle hariç tutuldu.",
+  "coverageAssessed": "Envanter beyanı{extract, select, true {, bu seçim için} other {}}: dahil edilen {total} yükümlülüğün {satisfied} tanesi karşılandı; {excluded} kaynak gerekçesiyle hariç tutuldu.",
   "decisionConfirmed": "onaylandı",
   "decisionUnconfirmed": "donduruldu, onaylanmadı",
   "decisionOpen": "açık, onaylanmadı",

@@ -1,3 +1,4 @@
+import { assertApprovalStanding, sealedLibraryVersion } from '../../src/calculations/approval-standing';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ActivityRecordStatus, Prisma } from '@tonyai/db';
@@ -114,6 +115,44 @@ async function removeFixture(releaseId: string) {
   await owner.emissionFactor.deleteMany({ where: { releaseId } });
   await owner.factorRelease.deleteMany({ where: { id: releaseId } });
 }
+
+describe('approval standing while a publication is in flight', () => {
+  it('waits for the loader and refuses the earlier Water calculation after a seal commits', async () => {
+    const version = await sealedLibraryVersion(runtime);
+    const sealed = deferred<string>();
+    const commit = deferred();
+    const decisionPid = deferred<number>();
+    const publication = owner.$transaction(async tx => {
+      const release = await tx.factorRelease.create({ data: {
+        publisher: FIXTURE_PUBLISHER, title: 'Approval standing fixture', edition: randomUUID(),
+        ordinal: await nextFixtureOrdinal(tx), status: 'fixture',
+      } });
+      await tx.factorRelease.update({ where: { id: release.id }, data: { sealedAt: new Date() } });
+      sealed.resolve(release.id);
+      await commit.promise;
+    }, { timeout: 20_000 });
+    const release = await Promise.race([sealed.promise, publication.then(() => { throw new Error('Expected staged release'); })]);
+    const decision = runtime.$transaction(async tx => {
+      const [connection] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      decisionPid.resolve(connection!.pid);
+      await assertApprovalStanding(tx, version, 'Water', {
+        snapshotSchema: 1, category: 'Water', geographyCode: 'TR', reportingYear: 2025, scope: 3,
+        inputValue: 10, inputUnit: 'cubic_metres', reasonCode: 'no_emission_factor', reason: 'No factor',
+      });
+    }, { timeout: 20_000 });
+    const result = failure(decision);
+    try {
+      expect(await settledOrBlocked(decision, await decisionPid.promise, owner)).toBe('blocked');
+      commit.resolve();
+      await publication;
+      expect(await result).toMatchObject({ response: { code: 'calculation_stale' } });
+    } finally {
+      commit.resolve();
+      await Promise.allSettled([publication, decision]);
+      await removeFixture(release);
+    }
+  });
+});
 
 describe('K5 — a snapshot that has left draft never changes', () => {
   it.each([
@@ -1174,7 +1213,7 @@ describe('the CHECK constraints refuse what the registry alone would hide', () =
     [release({ reviewed_at: 'NULL' }), 'factor_releases_authoritative_provenance_check'],
     [release({ source_url: `'https://www.gov.uk/' || repeat('x', 2000)` }), 'factor_releases_source_url_check'],
     [release({ withdrawn_by: `'Someone'` }), 'factor_releases_withdrawal_check'],
-    [release({ publisher: `'TonyAI test fixture'` }), 'factor_releases_fixture_publisher_check'],
+    [release({ publisher: `'TonyAI test fixture'`, ordinal: "(SELECT coalesce(max(ordinal), 0) + 1 FROM factor_releases WHERE publisher = 'TonyAI test fixture')" }), 'factor_releases_fixture_publisher_check'],
     [release({ source_url: 'NULL' }), 'factor_releases_authoritative_provenance_check'],
     [release({ licence: 'NULL' }), 'factor_releases_authoritative_provenance_check'],
     [release({ reviewed_by: 'NULL' }), 'factor_releases_authoritative_provenance_check'],

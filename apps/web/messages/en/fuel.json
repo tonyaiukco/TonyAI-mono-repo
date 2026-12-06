@@ -1,4 +1,5 @@
 {
+  "unknownMeasure": "Unknown",
   "usages": {
     "on_road": "On-road",
     "off_road": "Off-road",
@@ -71,6 +72,13 @@
     "months": "Months"
   },
   "sheet": {
+    "summary": "Package summary",
+    "group": "Group",
+    "unitNumbers": "Unit-number rows",
+    "uploadSummary": "Upload summary",
+    "company": "Company",
+    "sourceQuantity": "Source quantity",
+    "sentQuantity": "Sent quantity",
     "records": "Records",
     "period": "Period",
     "quantity": "Quantity",
@@ -82,6 +90,9 @@
     "attached": "File attached to every record of the package.",
     "detach": "Take the file off",
     "detached": "File taken off the package.",
+    "showRows": "Show rows",
+    "hideRows": "Hide rows",
+    "downloadRows": "Download filtered rows (XLSX)",
     "rowsTitle": "Rows",
     "filterFuel": "Fuel",
     "filterUsage": "Usage",

@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import enReview from '../apps/web/messages/en/review.json';
 import {
   ADMIN2_EMAIL,
+  loadOfficialTrForApproval,
   login,
   switchUser,
   bearer,
@@ -45,24 +46,26 @@ import {
  * test's own record untouched.
  */
 
+test.beforeAll(async () => loadOfficialTrForApproval());
+
 test("a super admin's record waits for the masterkey, and the masterkey's approval clears it", async ({
   page,
   request,
 }) => {
   // A super_admin's record is decided by a masterkey (`recordApprover`).
   const token = await getAccessToken(request, APPROVER_EMAIL);
-  // Gas·Natural Gas·Q1: Mfg's Natural Gas is `review-gate`'s whole cell, and
+  // Gas·Water·Q1: Mfg's Natural Gas is `review-gate`'s whole cell, and
   // `review-queue-races` writes Q3 and Q4 here.
   const id = await createCommittedRecord(request, token, {
     subsidiaryId: SUB.gas,
-    category: 'Natural Gas',
+    category: 'Water', activityUnit: 'cubic_metres',
     periodValue: 'Q1',
     activityValue: 7400,
     // A committed neighbour in the lane may flag it; the reason keeps submit open.
     varianceReason: 'e2e: approval chain lane',
   });
   const gasRow = () =>
-    page.locator('table tbody tr', { hasText: 'TonyAI Gas' }).filter({ hasText: 'Natural Gas' }).filter({ hasText: 'Q1 2026' });
+    page.locator('table tbody tr', { hasText: 'TonyAI Gas' }).filter({ hasText: 'Water' }).filter({ hasText: 'Q1 2026' });
 
   // The creator's default view is what awaits THEIR decision, so their own
   // record is not in it; "every pending record" shows it, with whom it awaits.

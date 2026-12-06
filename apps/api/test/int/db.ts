@@ -159,15 +159,15 @@ export interface Tenant {
 export const TENANT_ORG_PREFIX = 'Int-test org ';
 export const TENANT_EMAIL_PATTERN = 'int-%@tonyai.test';
 
-export async function createTenant(): Promise<Tenant> {
+export async function createTenant(geographyCode: 'TR' | 'UK' = 'UK'): Promise<Tenant> {
   const prisma = connectOwner(2);
   const tag = randomUUID().slice(0, 8);
   try {
     const organisation = await prisma.organisation.create({
-      data: { legalName: `${TENANT_ORG_PREFIX}${tag}`, country: 'GB', geographyCode: 'UK' },
+      data: { legalName: `${TENANT_ORG_PREFIX}${tag}`, country: geographyCode === 'TR' ? 'TR' : 'GB', geographyCode },
     });
     try {
-      return await populateTenant(prisma, organisation.id, tag);
+      return await populateTenant(prisma, organisation.id, tag, geographyCode);
     } catch (err) {
       // A half-built tenant never reaches its caller's cleanup(); remove it here.
       await prisma.profile.deleteMany({ where: { email: { endsWith: `-${tag}@tonyai.test` } } });
@@ -184,13 +184,14 @@ async function populateTenant(
   prisma: PrismaService,
   organisationId: string,
   tag: string,
+  geographyCode: 'TR' | 'UK',
 ): Promise<Tenant> {
   const organisation = { id: organisationId };
   const subsidiary = await prisma.subsidiary.create({
     data: {
       organisationId: organisation.id,
       legalName: `Int-test subsidiary ${tag}`,
-      geographyCode: 'UK',
+      geographyCode,
     },
   });
 
@@ -198,7 +199,7 @@ async function populateTenant(
     data: {
       organisationId: organisation.id,
       legalName: `Int-test other subsidiary ${tag}`,
-      geographyCode: 'UK',
+      geographyCode,
     },
   });
   const everyCategory = [...CATEGORIES].sort();
@@ -260,6 +261,9 @@ async function populateTenant(
     // rows instead.
     async cleanup() {
       try {
+        // Only this disposable tenant is being torn down. Remove its closure
+        // rows first so guarded deletes of its records and evidence can run.
+        await prisma.reportingYearClosure.deleteMany({ where: { organisationId: organisation.id } });
         await prisma.storageIntent.deleteMany({ where: tenantIntents([subsidiary.id, otherSubsidiary.id], [organisation.id]) });
         await prisma.auditLog.deleteMany({
           where: { OR: [{ organisationId: organisation.id }, { userId: { in: profileIds } }] },

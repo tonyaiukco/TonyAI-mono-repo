@@ -5,6 +5,7 @@ import enDataEntry from '../apps/web/messages/en/dataEntry.json';
 import enCompanySelection from '../apps/web/messages/en/companySelection.json';
 import {
   API_BASE,
+
   CENTRAL_REPORTER_MEMBERSHIP,
   E2E_PERIOD,
   E2E_YEAR,
@@ -83,6 +84,7 @@ test('the central reporter tile opens data entry; the company select lists the g
   await expect(page.getByRole('heading', { name: enDataEntry.title })).toBeVisible();
   // The common form (item 27): no separate per-category reporter card.
   await expect(page.getByTestId('central-reporter-entry')).toHaveCount(0);
+  await expect(page.getByTestId('coverage-card')).toHaveCount(0);
   // No company tree for the central reporter: no Companies entry (once the account is read).
   await expect(page.getByTestId('current-company')).toHaveText(/./);
   await expect(page.locator('aside a[href="/subsidiaries"]')).toHaveCount(0);

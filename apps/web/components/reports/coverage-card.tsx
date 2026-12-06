@@ -56,10 +56,7 @@ export function CoverageCard({
     const values = Object.fromEntries(
       Object.entries(line.values ?? {}).map(([k, v]) => [
         k,
-        k === 'decision' && typeof v === 'string'
-          ? t(v as never)
-          // A count is grouped in the locale; a year or a version number never is.
-          : typeof v === 'number' && k !== 'year' && k !== 'version' ? formatNumber(v, locale) : v,
+        typeof v === 'number' && k !== 'year' ? formatNumber(v, locale) : v,
       ]),
     );
     return t(line.key as never, values as never);

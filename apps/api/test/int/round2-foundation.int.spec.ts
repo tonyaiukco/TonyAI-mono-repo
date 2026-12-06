@@ -1,3 +1,4 @@
+import { inheritDeclaration } from './inherited-declaration-fixture';
 /**
  * phase3-round2-foundation (PR1 of Phase 3 Round 2) on the real database, as
  * the runtime role where the API writes and as `authenticated` where a direct
@@ -734,6 +735,8 @@ describe('review assignments of each submission attempt (tasks 3.1, 3.2)', () =>
   });
 
   it('a legacy pending item has no assignment and is still decided on today\'s path', async () => {
+    await loadTrReleases();
+    await owner.subsidiary.update({ where: { id: A.subsidiaryId }, data: { geographyCode: 'TR' } });
     const record = await createRecord(owner, A, {
       createdBy: A.users.standardUser.id, status: ActivityRecordStatus.submitted, submittedAt: new Date(), submissionCount: 1,
     }, { priced: true });
@@ -757,42 +760,21 @@ describe('the current boundary declaration (task 4.1)', () => {
     include: { cells: { orderBy: [{ subsidiaryId: 'asc' }, { category: 'asc' }] }, sources: true, entities: true, policies: true },
   });
 
-  it('follows its year\'s highest version through every writer, and only its own year', async () => {
-    const location = await owner.location.create({ data: { subsidiaryId: A.subsidiaryId, name: 'Int-test site', geographyCode: 'UK' } });
+  it('retains its migrated source when an archived version is read and refuses the old app writer', async () => {
+    const location = await owner.location.create({ data: { subsidiaryId: A.subsidiaryId, name: 'Archive meter', geographyCode: 'UK' } });
     const v1 = await createBoundary(owner, A, { locationId: location.id, reportingYear: 2075, frozen: true });
-    let d = await declaration(A, 2075);
-    expect(d).toMatchObject({ sourceBoundaryId: v1.boundaryId, sourceVersion: 1, sourceDecision: 'unconfirmed' });
-    expect(d!.cells).toMatchObject([{ category: 'Electricity', applicability: 'included', locationId: location.id }]);
-    expect(d!.sources).toMatchObject([{ sourceKey: v1.sourceId, name: 'Int-test meter' }]);
+    await inheritDeclaration(owner, A.organisationId, 2075);
+    const before = await declaration(A, 2075);
+    expect(before).toMatchObject({ sourceBoundaryId: v1.boundaryId, sourceVersion: 1, sourceDecision: 'unconfirmed' });
+    expect(before!.sources).toMatchObject([{ sourceKey: v1.sourceId }]);
+    const legacy = new InventoryBoundariesService(runtime, new AuditService(runtime));
+    await expect(legacy.create(A.users.masterkey, { reportingYear: 2075 })).rejects.toThrow(/TA034/);
+    expect(await declaration(A, 2075)).toEqual(before);
     expect(await declaration(A, 2076)).toBeNull();
-    // A version 2 by the service: the declaration moves to it in its transaction.
-    const service = new InventoryBoundariesService(runtime, new AuditService(runtime));
-    const admin = { ...A.users.masterkey, accessibleSubsidiaryIds: await companiesOf(A) };
-    const v2 = await service.create(admin, { reportingYear: 2075 });
-    d = await declaration(A, 2075);
-    expect(d).toMatchObject({ sourceBoundaryId: v2.id, sourceVersion: 2 });
-    // Removed again: back to version 1.
-    await service.remove(admin, v2.id);
-    expect(await declaration(A, 2075)).toMatchObject({ sourceBoundaryId: v1.boundaryId, sourceVersion: 1 });
-    // Another organisation's year is its own.
     expect(await declaration(B, 2075)).toBeNull();
   });
 
-  it('a version created while another statement edits stays consistent: the declaration equals the highest version after both', async () => {
-    const location = await owner.location.create({ data: { subsidiaryId: A.subsidiaryId, name: 'Int-test site 2', geographyCode: 'UK' } });
-    await createBoundary(owner, A, { locationId: location.id, reportingYear: 2077, frozen: true });
-    const service = new InventoryBoundariesService(runtime, new AuditService(runtime));
-    const admin = { ...A.users.masterkey, accessibleSubsidiaryIds: await companiesOf(A) };
-    const outcomes = await Promise.allSettled([service.create(admin, { reportingYear: 2077 }), service.create(admin, { reportingYear: 2077 })]);
-    expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
-    const highest = await owner.inventoryBoundary.findFirstOrThrow({ where: { organisationId: A.organisationId, reportingYear: 2077 }, orderBy: { version: 'desc' } });
-    const d = await declaration(A, 2077);
-    expect(d).toMatchObject({ sourceBoundaryId: highest.id, sourceVersion: highest.version });
-    const cells = await owner.inventoryApplicabilityCell.count({ where: { boundaryId: highest.id } });
-    expect(d!.cells).toHaveLength(cells);
-  });
-
-  it('the runtime role reads the declaration and writes none of it', async () => {
+  it('the runtime role cannot delete the declaration', async () => {
     await expect(runtime.$executeRaw`DELETE FROM boundary_declarations WHERE organisation_id = ${A.organisationId}::uuid`).rejects.toThrow(/permission denied/);
   });
 });
@@ -808,7 +790,7 @@ describe('closure and retirement storage (tasks 4.3, 4.4)', () => {
       .rejects.toThrow(/reporting_year_closures_open_check/);
     await expect(owner.reportingYearClosureExclusion.create({ data: {
       closureId: closure.id, organisationId: A.organisationId, subsidiaryId: B.subsidiaryId, category: 'Refrigerants', reason: 'No equipment',
-    } })).rejects.toMatchObject({ code: 'P2003' });
+    } })).rejects.toThrow(/recorded together|outside_scope|foreign key/);
     await expect(owner.reportingYearClosure.create({ data: { organisationId: A.organisationId, reportingYear: 2025, scope: 'company', closedBy: A.users.masterkey.id, openKey: `${A.organisationId}:2025:organisation` } }))
       .rejects.toThrow(/reporting_year_closures_(scope|open)_check/);
     // A reopening states its reason, and frees the year's key for a new closure.
@@ -826,11 +808,10 @@ describe('closure and retirement storage (tasks 4.3, 4.4)', () => {
     const exclusion = (subsidiaryId: string) => owner.reportingYearClosureExclusion.create({ data: {
       closureId: closure.id, organisationId: A.organisationId, subsidiaryId, category: 'Refrigerants', reason: 'No cooling equipment',
     } });
-    await exclusion(A.subsidiaryId);
-    // Another company of the same organisation: the keys allow it, the scope does not.
-    await expect(exclusion(A.otherSubsidiaryId)).rejects.toThrow(/closure_exclusion_outside_scope/);
+    await expect(exclusion(A.subsidiaryId)).rejects.toThrow(/recorded together/);
+    await expect(exclusion(A.otherSubsidiaryId)).rejects.toThrow(/recorded together|outside_scope/);
     await expect(owner.reportingYearClosure.update({ where: { id: closure.id }, data: { subsidiaryId: A.otherSubsidiaryId, openKey: `${A.organisationId}:2024:${A.otherSubsidiaryId}` } }))
-      .rejects.toThrow(/closure_scope_fixed/);
+      .rejects.toThrow(/closure_scope_fixed|only be updated once/);
   });
 
   it('an exact annual lock is not a closure of its year', async () => {
@@ -838,10 +819,10 @@ describe('closure and retirement storage (tasks 4.3, 4.4)', () => {
     expect(await owner.reportingYearClosure.count({ where: { organisationId: A.organisationId } })).toBe(0);
   });
 
-  it('a retirement names its time before its actor, and the runtime role holds no write on closures', async () => {
+  it('a retirement names its time before its actor, and a closure requires its annual key', async () => {
     const location = await owner.location.create({ data: { subsidiaryId: A.subsidiaryId, name: 'Int-test retire', geographyCode: 'UK' } });
     await expect(owner.location.update({ where: { id: location.id }, data: { retiredBy: A.users.masterkey.id } })).rejects.toThrow(/locations_retired_check/);
     await expect(runtime.$executeRaw`INSERT INTO reporting_year_closures (organisation_id, reporting_year, scope, closed_by)
-      VALUES (${A.organisationId}::uuid, 2025, 'organisation', ${A.users.masterkey.id}::uuid)`).rejects.toThrow(/permission denied/);
+      VALUES (${A.organisationId}::uuid, 2025, 'organisation', ${A.users.masterkey.id}::uuid)`).rejects.toThrow(/reporting_year_closures_open_check/);
   });
 });

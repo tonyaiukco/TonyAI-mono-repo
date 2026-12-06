@@ -231,16 +231,10 @@ function world(seed: Seed[]) {
   const transactions = { begun: 0, committed: 0 };
 
   const header = { id: 'boundary', organisationId: ORG, reportingYear: 2026, version: 1, decision: 'unconfirmed', frozenAt: null };
+  const declaration = { cells: [A, B, C].flatMap(subsidiaryId =>
+    INVENTORY_CATEGORIES.map(category => ({ subsidiaryId, locationId: null, category, applicability: 'included' }))), sources: [] };
   const tx = {
-    inventoryBoundary: { findMany: async () => [header], findFirst: async () => header },
-    inventoryBoundarySubsidiary: { findMany: async () => [A, B, C].map(subsidiaryId => ({
-      subsidiaryId, firstMonth: 1, lastMonth: 12, subsidiary: { legalName: subsidiaryId, geographyCode: 'UK' },
-    })) },
-    inventoryBoundarySite: { findMany: async () => [] },
-    inventoryAttributionPolicy: { findMany: async () => [] },
-    inventorySource: { findMany: async () => [] },
-    inventoryApplicabilityCell: { findMany: async () => [A, B, C].flatMap(subsidiaryId =>
-      INVENTORY_CATEGORIES.map(category => ({ subsidiaryId, locationId: null, category, applicability: 'included' }))) },
+    boundaryDeclaration: { findUnique: async () => declaration, findFirst: async () => declaration },
     $executeRaw: vi.fn(async () => 1),
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('?');
@@ -1535,6 +1529,7 @@ describe('AccessAdminService.registerOrganisation — self-service registration'
     });
     const pending: string[] = [];
     const tx = {
+      reviewedNotice: { findMany: vi.fn(async () => []) },
       // PR2: the registrant's membership opens pending (`tonyai.membership_pending`).
       $executeRaw: vi.fn(async (strings: TemplateStringsArray) => {
         if (strings.join('?').includes('tonyai.membership_pending')) pending.push('on');
@@ -2141,10 +2136,11 @@ describe('central reporting — the masterkey gives, changes and withdraws the g
 
   it.each(invalidReviews)('refuses a reviewed grant without writing when %s', async reason => {
     const w = base();
-    vi.spyOn(w.tx.inventoryApplicabilityCell, 'findMany').mockResolvedValue(
-      reporterBoundaryRows(A, B).flatMap(({ subsidiaryId, categories }) =>
+    vi.spyOn(w.tx.boundaryDeclaration, 'findUnique').mockResolvedValue({
+      cells: reporterBoundaryRows(A, B).flatMap(({ subsidiaryId, categories }) =>
         categories.map(category => ({ subsidiaryId, category, locationId: null, applicability: 'included' }))),
-    );
+      sources: [],
+    });
     await expect(w.service.setCentralReporterGrant(w.as(MK), R, invalidReporterGrant(A, B, reason)))
       .rejects.toMatchObject({ status: 409, response: { code: 'reporter_grant_review_required' } });
     expect(w.rowsOf(R)).toEqual({ [`${C}/assigned`]: 'standard_user:Water' });
@@ -2599,8 +2595,8 @@ describe('PR2 (qa-auditor review) — a restore re-checks what a grant may hold 
   it("a reporter grant row is refused once the company no longer declares its category; nothing written", async () => {
     const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
     w.meanwhile((s) => { s.removals = [removal()]; });
-    const cells = w.tx.inventoryApplicabilityCell.findMany;
-    w.tx.inventoryApplicabilityCell.findMany = (async () => (await cells()).filter((c: { category: string }) => c.category !== 'Mobile Combustion')) as typeof cells;
+    const current = await w.tx.boundaryDeclaration.findFirst();
+    vi.spyOn(w.tx.boundaryDeclaration, 'findFirst').mockResolvedValue({ ...current, cells: current.cells.filter(c => c.category !== 'Mobile Combustion') });
     const before = snapshot(w);
     await expect(w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' })).rejects.toMatchObject({ response: { code: 'reporter_grant_review_required' } });
     expect(w.state()).toEqual(before);

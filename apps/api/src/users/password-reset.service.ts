@@ -123,7 +123,7 @@ export class PasswordResetService {
         fullName: true,
         language: true,
         organisationMemberships: { where: { acceptedAt: { not: null } }, select: { organisationId: true }, take: 1 },
-        consents: { where: { kind: REGISTRATION_CONSENT_KIND }, select: { id: true }, take: 1 },
+        consents: { where: { OR: [{ kind: REGISTRATION_CONSENT_KIND }, { registrationOrigin: true }] }, select: { id: true }, take: 1 },
       },
     });
     if (!profile) return 'skipped';

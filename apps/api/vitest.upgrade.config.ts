@@ -6,6 +6,7 @@ import {
   FACTOR_LOADER_ROLE,
   RUNTIME_ROLE,
   factorLoaderUrlFrom,
+  isLoopbackUrl,
   randomRuntimePassword,
   runtimeUrlFrom,
   urlUser,
@@ -48,7 +49,10 @@ process.env.INT_FACTOR_LOADER_DATABASE_URL = loaderGiven
     ? factorLoaderUrlFrom(ownerUrl, randomRuntimePassword())
     : '';
 process.env.INT_PROVISION_FACTOR_LOADER_LOGIN = loaderGiven ? '' : '1';
-// The database is local (global-setup refuses any other) and holds the seed's
+if (![process.env.INT_OWNER_DATABASE_URL, process.env.INT_RUNTIME_DATABASE_URL, process.env.INT_FACTOR_LOADER_DATABASE_URL].every(isLoopbackUrl)) {
+  throw new Error('Upgrade rehearsals require local owner, runtime and factor-loader database connections.');
+}
+// The disposable database holds the seed's
 // placeholder factor library, so the application the suite boots calculates
 // from placeholders, as the local API does (LP3-03, K3). Specs proving the
 // refusal construct their own policy.

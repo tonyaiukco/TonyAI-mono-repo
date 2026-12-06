@@ -152,7 +152,6 @@ import { companiesInView, viewedCompanyId } from "@/lib/select-company-view";
 import { parseReportingYearParam } from "@/lib/reporting-context-url";
 import { EvidenceVault } from "@/components/data-entry/evidence-vault";
 import { CoveragePanel } from "@/components/data-entry/coverage-panel";
-import { BoundaryCoverage } from "@/components/data-entry/boundary-coverage";
 import { FactorCoverageLegend } from "@/components/data-entry/factor-coverage-legend";
 import { BulkUploadBox } from "@/components/bulk-upload/bulk-upload-box";
 import { effectiveEntryMode, entryModesForSession, type EntryMode } from "@/lib/bulk-flow-view";
@@ -166,6 +165,10 @@ import {
   ACTIVITY_UNITS,
   ACTIVITY_VALUE_MAX,
   CATEGORY_ACTIVITY_TYPES,
+  declarationSelection,
+  INVENTORY_CATEGORIES,
+  type InventoryCategory,
+  type BoundaryDeclarationDTO,
   CATEGORIES,
   DEFAULT_REPORTING_YEAR,
   isAuthoritativeSnapshot,
@@ -598,7 +601,22 @@ function DataEntryPageInner() {
   const trRules = effectiveGeography !== null && usesTrCalculationRules(effectiveGeography);
   const pairUi = showsFuelPair({ category, trRules, pairOrigin, pairLegacy });
   const canSwitchReporterCompany = user?.selectedMembership === "central_reporter" && !editingId && !copying;
-  const pairCategories = offeredCategories(user, subsidiaryId);
+  const [entryDeclaration, setEntryDeclaration] = useState<BoundaryDeclarationDTO | null>(null);
+  useEffect(() => {
+    let active = true;
+    setEntryDeclaration(null);
+    if (user?.organisationId && subsidiaryId) {
+      api.currentDeclaration(reportingYear).then(result => { if (active) setEntryDeclaration(result); })
+        .catch(error => { if (active) stableErrorToast(error); });
+    }
+    return () => { active = false; };
+  }, [user?.organisationId, subsidiaryId, reportingYear, stableErrorToast]);
+  const grantedCategories = offeredCategories(user, subsidiaryId);
+  const pairCategories = editingId ? grantedCategories : grantedCategories.filter(candidate =>
+    !INVENTORY_CATEGORIES.includes(candidate as InventoryCategory) ||
+    (entryDeclaration?.reportingYear === reportingYear && entryDeclaration.organisationId === user?.organisationId
+      && declarationSelection(entryDeclaration, subsidiaryId, candidate as InventoryCategory) === "included"));
+
   const chosenTarget = pairUi ? pairTarget(fuelPair) : null;
   // A TR mobile record's units follow its type: litres for a vehicle mode,
   // kg or tonnes for marine gas oil (UAT2 BUG-R2-11).
@@ -1006,10 +1024,11 @@ function DataEntryPageInner() {
   }, []);
 
   useEffect(() => {
+    let live = true;
     api
       .me()
-      .then(setUser)
-      .catch((e) => stableErrorToast(e));
+      .then(account => { if (live) setUser(account); })
+      .catch((e) => { if (live) stableErrorToast(e); });
 
     (async () => {
       setSubsLoading(true);
@@ -1020,6 +1039,7 @@ function DataEntryPageInner() {
           // (and its geography); `availableLocations` offers them to no new record.
           api.listLocations(undefined, { includeRetired: true }),
         ]);
+        if (!live) return;
         // Only the nodes that hold records (inc26-group-tree): no associate,
         // no sector group.
         // A deep link, the default and a copy resolve from this list too, so a
@@ -1138,11 +1158,12 @@ function DataEntryPageInner() {
           };
         }
       } catch (e) {
-        stableErrorToast(e);
+        if (live) stableErrorToast(e);
       } finally {
-        setSubsLoading(false);
+        if (live) setSubsLoading(false);
       }
     })();
+    return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -2230,7 +2251,7 @@ function DataEntryPageInner() {
   // 6): a standard user only those ticked on their grant for the company.
   // A category a central reporter enters for the company is closed for its
   // own standard user (phase3 design D7): the notice in place of the form.
-  const categoryChoice = categoryGate(user, subsidiaryId, linkedCategory, category);
+  const categoryChoice = categoryGate(user, subsidiaryId, linkedCategory, category, pairCategories);
   const closedHere = closedCategories(user, subsidiaryId);
   // The grant's companies, whatever the category: choosing one sets the categories (task 4.1).
   // A retired company is offered to no new record; an opened record keeps its own listed.
@@ -2246,7 +2267,7 @@ function DataEntryPageInner() {
   // A company whose grant does not tick the category the form holds moves the
   // form to the first one it ticks — never an open record or a copy, whose
   // category is the record's.
-  const categoryFallback = editingId || copying ? null : fallbackCategory(categoryChoice, category, closedHere);
+  const categoryFallback = editingId || copying || entryDeclaration?.reportingYear !== reportingYear ? null : fallbackCategory(categoryChoice, category, closedHere);
   useEffect(() => {
     if (categoryFallback) chooseCategory(categoryFallback);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the fallback itself re-runs it
@@ -3216,9 +3237,6 @@ function DataEntryPageInner() {
                 movingFrom={movingTo ? (editingTuple?.locationId ?? null) : null}
                 refreshKey={coverageKey}
               />
-
-              {/* What the boundary still expects, beside what is keyed in (LP4-03 K9). */}
-              <BoundaryCoverage subsidiaryId={subsidiaryId} reportingYear={reportingYear} refreshKey={coverageKey} />
             </div>
             )}
           </div>

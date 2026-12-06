@@ -5,7 +5,7 @@ import {
   API_BASE,
   AUDITOR_EMAIL,
   E2E_PERIOD,
-  E2E_YEAR,
+  declareTestCategories, restoreTestCategories, loadOfficialTrForApproval, deleteRecordsAsService,
   SUB,
   approveRecord,
   bearer,
@@ -26,21 +26,26 @@ import {
  * else is offered it, and whether the numbers on screen follow. All three are
  * asserted here against the running stack.
  *
- * Writes live in the quarterly space on `TonyAI Mfg` + `Fuel` — the one
- * (subsidiary, category) pair no other spec touches, which matters more here
- * than usual: a neighbouring spec's committed record at a different value
- * becomes this one's anomaly baseline and blocks the arrangement outright, and
- * `gates.spec` leaves a period lock on the subsidiary this spec first used.
- * Each test also takes its OWN quarter: two of them void what they arrange, and
- * sharing a tuple would leave the ledger holding both a withdrawn row and its
- * replacement for the next test to pick between.
+ * Logistics uses an official Turkish fuel edition in a dedicated reporting year.
+ * Each test owns a quarter so the withdrawn record and its replacement remain distinguishable.
  */
+
+const VOID_YEAR = 2024;
+const created: string[] = [];
+test.beforeAll(async ({ request }) => {
+  await loadOfficialTrForApproval();
+  await declareTestCategories(request, SUB.logistics, VOID_YEAR, ['Fuel']);
+});
+test.afterEach(async ({ request }) => {
+  if (created.length) await deleteRecordsAsService(request, created.splice(0));
+});
+test.afterAll(restoreTestCategories);
 
 const ACTIVITY_VALUE = 77_777;
 const REASON = 'Duplicate of the site-level invoice for the same quarter.';
 
 /** Create an approved figure to withdraw — `approved` is the one status the
- *  void path accepts. Created by APPROVER, the super_admin granted Mfg, so its
+ *  void path accepts. Created by APPROVER, the super_admin granted Logistics, so its
  *  approver is the masterkey (`recordApprover`): ADMIN approves it, and the
  *  figure carries two people, not one masterkey deciding its own entry. */
 async function arrangeApproved(
@@ -49,25 +54,27 @@ async function arrangeApproved(
 ): Promise<string> {
   const token = await getAccessToken(request, APPROVER_EMAIL);
   const id = await createCommittedRecord(request, token, {
-    subsidiaryId: SUB.mfg,
+    subsidiaryId: SUB.logistics,
     category: 'Fuel',
+    reportingYear: VOID_YEAR,
     periodValue,
     activityValue: ACTIVITY_VALUE,
     activityUnit: 'litres',
   });
+  created.push(id);
   await approveRecord(request, id);
   return id;
 }
 
 /** Open the ledger row for the arranged record and return the drawer. */
 async function openRecord(page: Page, periodValue: string) {
-  await page.goto('/emissions');
+  await page.goto(`/emissions?year=${VOID_YEAR}`);
   await page.getByRole('tab', { name: 'History' }).click();
   // Narrowed by subsidiary first: the ledger is unfiltered and the seed puts a
   // hundred monthly rows in it.
   await page
     .getByPlaceholder('Search by subsidiary, category, period, or note...')
-    .fill('TonyAI Mfg');
+    .fill('TonyAI Logistics');
   await page.getByRole('row').filter({ hasText: periodValue }).first().click();
   const drawer = page.getByRole('dialog');
   await expect(drawer.getByText('Record Detail')).toBeVisible();
@@ -128,10 +135,10 @@ test('a masterkey withdraws an approved figure, and the record agrees', async ({
   const confirm = page.getByRole('alertdialog');
   await expect(confirm).toContainText(/This removes [\d.,]+ tCO₂e from the inventory/);
   await expect(confirm).toContainText(/cannot be undone/);
-  await expect(confirm).toContainText(`Q1 ${E2E_YEAR}`);
+  await expect(confirm).toContainText(`Q1 ${VOID_YEAR}`);
   // And it names WHICH record. "this entity" with no antecedent is what let the
   // first live use of the void endpoint withdraw the wrong half of a pair.
-  await expect(confirm).toContainText('TonyAI Mfg');
+  await expect(confirm).toContainText('TonyAI Logistics');
   await expect(confirm).toContainText('Whole subsidiary');
   await expect(confirm).toContainText('Fuel');
   await confirm.getByRole('button', { name: 'Withdraw', exact: true }).click();
@@ -202,7 +209,7 @@ test('the withdrawn figure is no longer included, and its slot reopens', async (
   const token = await getAccessToken(request, ADMIN_EMAIL);
 
   // Measure the inventory from the same endpoint the page reads.
-  const before = await request.get(`${API_BASE}/emissions/summary`, {
+  const before = await request.get(`${API_BASE}/emissions/summary?year=${VOID_YEAR}`, {
     headers: bearer(token),
   });
   const totalBefore = (await before.json()).totals.total as number;
@@ -211,7 +218,7 @@ test('the withdrawn figure is no longer included, and its slot reopens', async (
   await withdraw(page, await openRecord(page, 'Q2'));
   await expect(page.getByText(/left the inventory/)).toBeVisible();
 
-  const after = await request.get(`${API_BASE}/emissions/summary`, {
+  const after = await request.get(`${API_BASE}/emissions/summary?year=${VOID_YEAR}`, {
     headers: bearer(token),
   });
   const totalAfter = (await after.json()).totals.total as number;
@@ -226,9 +233,9 @@ test('the withdrawn figure is no longer included, and its slot reopens', async (
   const replacement = await request.post(`${API_BASE}/activity-records`, {
     headers: bearer(token),
     data: {
-      subsidiaryId: SUB.mfg,
+      subsidiaryId: SUB.logistics,
       locationId: null,
-      reportingYear: E2E_YEAR,
+      reportingYear: VOID_YEAR,
       reportingPeriod: E2E_PERIOD,
       periodValue: 'Q2',
       category: 'Fuel',
@@ -242,6 +249,7 @@ test('the withdrawn figure is no longer included, and its slot reopens', async (
     },
   });
   expect(replacement.status()).toBe(201);
+  created.push((await replacement.json()).id);
 });
 
 test('an auditor is not offered the control, and is refused if they ask anyway', async ({
@@ -288,10 +296,10 @@ test('an auditor is not offered the control, and is refused if they ask anyway',
   });
   expect(refused.status()).toBe(403);
   // Nor may the super_admin who entered it: void is the masterkey's alone.
-  // Under its role in TonyAI Mfg, the record's company (phase3 design D3), so
+  // Under its role in TonyAI Logistics, the record's company (phase3 design D3), so
   // the refusal is the role's and not a membership that cannot see the record.
   const byAuthor = await request.post(`${API_BASE}/activity-records/${recordId}/void`, {
-    headers: bearerFor(await getAccessToken(request, APPROVER_EMAIL), SUB.mfg),
+    headers: bearerFor(await getAccessToken(request, APPROVER_EMAIL), SUB.logistics),
     data: { voidReason: 'A super admin may not withdraw a figure.' },
   });
   expect(byAuthor.status()).toBe(403);

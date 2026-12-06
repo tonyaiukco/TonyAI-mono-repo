@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { ReviewedNotices, noticeKey } from "@/components/auth/reviewed-notices";
+import type { Locale, PublishedNoticeDTO } from "@/lib/types";
 import Link from "next/link";
 import { useLocale, useTranslations } from "use-intl";
 import { Leaf, MailCheck, TriangleAlert } from "lucide-react";
@@ -49,14 +51,18 @@ export default function RegisterPage() {
   const [form, setForm] = useState<RegistrationForm>(EMPTY_REGISTRATION_FORM);
   const [codeInvalid, setCodeInvalid] = useState(false);
   const [consentMissing, setConsentMissing] = useState(false);
+  const [notices, setNotices] = useState<PublishedNoticeDTO[]>([]);
+  const [checked, setChecked] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
 
   const load = useCallback(async () => {
     setPhase({ kind: "loading" });
     try {
       const status = await api.getRegistrationStatus();
+      setNotices(status?.notices ?? []);
+      setChecked([]);
       if (!status) setPhase({ kind: "unavailable" });
-      else setPhase(registrationNoticeIsCurrent(status) ? { kind: "form" } : { kind: "outdated" });
+      else setPhase(status.notices?.length || registrationNoticeIsCurrent(status) ? { kind: "form" } : { kind: "outdated" });
     } catch {
       setPhase({ kind: "loadFailed" });
     }
@@ -74,7 +80,8 @@ export default function RegisterPage() {
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (phase.kind !== "form") return;
-    const problem = registrationProblem(form);
+    const accepted = notices.every(n => checked.includes(noticeKey(n, locale as Locale)));
+    const problem = registrationProblem(notices.length ? { ...form, consent: accepted } : form);
     setConsentMissing(problem === "consentRequired");
     if (problem) {
       toast.error(t(`register.${problem}`));
@@ -83,9 +90,17 @@ export default function RegisterPage() {
     setSending(true);
     try {
       const request = registrationRequest(form, isLocale(locale) ? locale : DEFAULT_LOCALE);
+      const disclosure = notices.find(n => n.kind === "kvkk_disclosure");
+      if (disclosure) {
+        request.consentVersion = disclosure.version;
+        request.notices = notices.map(n => ({ kind: n.kind, version: n.version, language: request.language, accepted: true }));
+      }
       await api.register(request);
       setPhase({ kind: "sent", email: request.email });
     } catch (error) {
+      if (error && typeof error === "object" && "code" in error && error.code === "notice_version_changed") {
+        await load();
+      }
       const failure = registrationFailure(error);
       // A wrong code is said at its field, the form kept as typed.
       if (failure === "codeInvalid") setCodeInvalid(true);
@@ -247,6 +262,7 @@ export default function RegisterPage() {
                 )}
               </div>
 
+              {notices.length > 0 ? <ReviewedNotices notices={notices} checked={checked} onCheck={setChecked} /> : (
               <section aria-labelledby="notice-title" className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 id="notice-title" className="text-sm font-medium">
@@ -285,7 +301,7 @@ export default function RegisterPage() {
                     {t("register.consentRequired")}
                   </p>
                 )}
-              </section>
+              </section>)}
 
               <Button type="submit" className="w-full" disabled={sending}>
                 {sending ? t("register.submitting") : t("register.submit")}

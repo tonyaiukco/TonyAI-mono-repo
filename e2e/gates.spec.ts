@@ -29,6 +29,7 @@ import {
 
 async function selectScope(page: import('@playwright/test').Page, subsidiaryOption: string, periodValue: string) {
   await selectSubsidiary(page, subsidiaryOption);
+  await pickByFieldLabel(page, 'Category', 'Electricity');
   if (periodValue !== 'Q1') await pickByFieldLabel(page, 'Value', periodValue);
 }
 

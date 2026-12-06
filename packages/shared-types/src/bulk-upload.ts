@@ -470,7 +470,7 @@ export interface FuelPackagePeriodDTO {
 /**
  * An upload's package as its card reads it (phase3 D9; fuel-batch-review
  * "The package card states what a reviewer needs"): the entity, the range of
- * periods, totals by fuel, the evidence files, the uploader, and the upload's
+ * periods, totals by fuel, the evidence files, the uploader, and the entity's
  * out-of-scope and skipped counts. The row count, the quantity total, tCO₂e
  * and the status are the batch's own fields.
  */
@@ -489,10 +489,16 @@ export interface FuelPackageDTO {
   periodRange: { first: FuelPackagePeriodDTO; last: FuelPackagePeriodDTO } | null;
   /** The category's unit (`litres` for mobile combustion). */
   unit: string;
-  totalsByFuel: Array<{ fuel: ManualFuel; rows: number; quantity: string }>;
+  totalsByFuel: Array<{ fuel: ManualFuel; rows: number; quantity: string | null }>;
   evidence: Array<{ id: string; fileName: string }>;
-  /** Rows of its upload, all entities, by count and quantity only. */
-  upload: { outOfScope: BulkReasonTotalDTO; skipped: BulkReasonTotalDTO };
+  /** Skipped rows attributed to this package’s company and location within its upload. */
+  upload: { outOfScope: PackageSkipTotalDTO; skipped: PackageSkipTotalDTO };
+}
+
+/** An attributed skip count; the quantity is unknown if any contributor lacks a quantity. */
+export interface PackageSkipTotalDTO {
+  rows: number | null;
+  quantity: string | null;
 }
 
 /** One row of a package (`GET /fuel-batches/:id/package-rows`): the plate is shown here and in the upload's rows only (D11). */
@@ -641,7 +647,7 @@ export type StoredEmissionsTCo2e = number | null;
 
 /** One line of a package summary: a period × fuel cell, a usage, a location, the unit-number rows. */
 export interface FuelPackageSummaryLineDTO {
-  rows: number;
+  rows: number | null;
   litres: BulkQuantityDTO;
   tCo2e: StoredEmissionsTCo2e;
 }
@@ -683,6 +689,7 @@ export interface BulkUploadSummaryDTO {
   excluded: Array<{ reason: BulkSkipReason; rows: number }>;
   /** Null for a restricted caller: the upload-wide total is not theirs to see. */
   uploadTotal: FuelPackageSummaryLineDTO | null;
+  sourceVersusSent?: { source: BulkQuantityDTO; sent: BulkQuantityDTO } | null;
   /** Companies of the upload outside the caller's scope. */
   withheld: number;
 }

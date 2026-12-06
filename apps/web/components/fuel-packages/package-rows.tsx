@@ -97,6 +97,8 @@ export function PackageRows({ batchId, pkg }: { batchId: string; pkg: FuelPackag
   const quantity = useQuantityText();
   const rowsText = useRowsText();
   const tag = LOCALE_FORMAT_TAGS[locale];
+  const showError = useStableErrorToast();
+  const [exporting, setExporting] = useState(false);
   const [filters, setFilters] = useState<PackageRowFilterState>(EMPTY_PACKAGE_ROW_FILTERS);
   const [plateText, setPlateText] = useState("");
   const [offset, setOffset] = useState(0);
@@ -172,6 +174,16 @@ export function PackageRows({ batchId, pkg }: { batchId: string; pkg: FuelPackag
             onChange={(e) => setPlateText(e.target.value)}
           />
         </div>
+        <Button variant="outline" disabled={exporting || loading || filters.plate !== plateText} onClick={async () => {
+          setExporting(true);
+          try {
+            await api.downloadPackageRows(batchId, packageRowQuery(filters));
+          } catch (error) {
+            showError(error);
+          } finally {
+            setExporting(false);
+          }
+        }}>{t("sheet.downloadRows")}</Button>
         {(hasRowFilters(filters) || plateText !== "") && (
           <Button
             size="sm"

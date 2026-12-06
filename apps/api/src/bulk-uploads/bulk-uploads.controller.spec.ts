@@ -38,6 +38,7 @@ describe('the bulk upload routes', () => {
         'PATCH /bulk-uploads/:id',
         'DELETE /bulk-uploads/:id',
         'GET /bulk-uploads/:id/file',
+        'GET /bulk-uploads/:id/summary',
         'GET /bulk-uploads/:id/columns',
         'POST /bulk-uploads/:id/values',
         'POST /bulk-uploads/:id/preview',

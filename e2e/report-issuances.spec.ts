@@ -17,47 +17,25 @@ import { ADMIN_EMAIL, API_BASE, APPROVER_EMAIL, ENTRY_EMAIL, SUB, bearer, getAcc
 const YEAR = 2021;
 const CATEGORIES = ['Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas'] as const;
 
-/**
- * A confirmed holding version for YEAR: TonyAI Trading, every category excluded
- * with its reason, so an issuance is partial and names the gap. This suite loads
- * no TR release, so it cannot reach a final: that is `report-issuance.int.spec.ts`
- * and G4's hosted pass. `reuse` takes a
- * confirmed newest version as it is (only this spec writes YEAR), so a reader
- * test adds no version to a long-lived database.
- */
-async function confirmedHoldingVersion(request: APIRequestContext, { reuse = false } = {}): Promise<number> {
-  const token = await getAccessToken(request, ADMIN_EMAIL);
-  const headers = { ...bearer(token), 'Content-Type': 'application/json' };
-  const versions = await request.get(`${API_BASE}/inventory-boundaries?reportingYear=${YEAR}`, { headers });
-  expect(versions.ok(), await versions.text()).toBe(true);
-  const list = (await versions.json()) as Array<{ id: string; version: number; decision: string; frozenAt: string | null }>;
-  const newest = list.reduce<(typeof list)[number] | null>((a, v) => (a === null || v.version > a.version ? v : a), null);
-  if (reuse && newest?.decision === 'confirmed') return newest.version;
-  // An open version a failed run left behind is reused; a frozen one makes way for the next.
-  let id = newest !== null && newest.frozenAt === null ? newest.id : null;
-  if (id === null) {
-    const created = await request.post(`${API_BASE}/inventory-boundaries`, { headers, data: { reportingYear: YEAR } });
-    expect(created.ok(), await created.text()).toBe(true);
-    id = ((await created.json()) as { id: string }).id;
+async function closeHoldingYear(request: APIRequestContext): Promise<void> {
+  const headers = bearer(await getAccessToken(request, ADMIN_EMAIL));
+  const path = `${API_BASE}/boundary-declarations/${YEAR}`;
+  const current = await request.get(path, { headers });
+  expect(current.ok(), await current.text()).toBe(true);
+  if ((await current.json()).closures.some((c: { reopened: unknown }) => !c.reopened)) return;
+  for (const category of CATEGORIES) {
+    const put = await request.put(path + '/cells', { headers,
+      data: { subsidiaryId: SUB.trading, locationId: null, category, applicability: 'excluded', reason: 'E2E holding company: no operations' } });
+    expect((await put.json()).applied).toBe(true);
   }
-  const put = await request.put(`${API_BASE}/inventory-boundaries/${id}/subsidiaries/${SUB.trading}`, {
-    headers,
-    data: {
-      firstMonth: 1, lastMonth: 12, sites: [], sources: [],
-      attribution: CATEGORIES.map((category) => ({ category, level: 'company', reportingPeriod: 'annual' })),
-      applicability: CATEGORIES.map((category) => ({ locationId: null, category, applicability: 'excluded', reason: 'E2E holding company: no operations' })),
-    },
-  });
-  expect(put.ok(), await put.text()).toBe(true);
-  const confirmed = await request.post(`${API_BASE}/inventory-boundaries/${id}/confirm`, { headers });
-  expect(confirmed.ok(), await confirmed.text()).toBe(true);
-  return ((await confirmed.json()) as { version: number }).version;
+  const closed = await request.post(`${API_BASE}/year-closures`, { headers, data: { scope: 'organisation', reportingYear: YEAR, exclusions: [] } });
+  expect(closed.ok(), await closed.text()).toBe(true);
 }
 
 const issuedUrl = `/reports?year=${YEAR}&subsidiaryId=all&scope=all&category=all&tab=issued`;
 
 test('issued reports: capture, check, issue an all-excluded inventory as partial and download its PDF, workbook and CSV', async ({ page, request }) => {
-  const version = await confirmedHoldingVersion(request);
+  await closeHoldingYear(request);
   await login(page, ADMIN_EMAIL);
   await page.goto(issuedUrl);
   await expect(page.getByRole('tab', { name: 'Issued reports' })).toHaveAttribute('data-state', 'active');
@@ -75,7 +53,7 @@ test('issued reports: capture, check, issue an all-excluded inventory as partial
   await expect(rows.first()).toHaveAttribute('data-dataset-id', /.+/);
   expect(await rows.first().getAttribute('data-dataset-id')).not.toBe(newestBefore);
   const dataset = rows.first();
-  await expect(dataset).toContainText(`Boundary version ${version} · confirmed`);
+  await expect(dataset).toContainText(`Inventory declaration for ${YEAR}`);
   await expect(dataset).toContainText('Whole inventory');
 
   // Check: the gate's own derivation, nothing written.
@@ -114,7 +92,7 @@ test('issued reports: capture, check, issue an all-excluded inventory as partial
 });
 
 test('the live tab is marked live and says what the boundary covers', async ({ page, request }) => {
-  await confirmedHoldingVersion(request, { reuse: true });
+  await closeHoldingYear(request);
   await login(page, ADMIN_EMAIL);
   await page.goto(`/reports?year=${YEAR}&subsidiaryId=all&scope=all&category=all`);
   await expect(page.getByRole('tab', { name: 'Live preview' })).toHaveAttribute('data-state', 'active');
