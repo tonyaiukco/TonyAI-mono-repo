@@ -188,7 +188,7 @@ The four roles of INC-2.6 §1 and §6 (OpenSpec `inc26-roles-approval-chain`). E
 
 ### Retained company gas composition
 
-New Türkiye gas-network leakage previews, saves and explicit repricing use the selected sealed factor release. A release carrying the density and methane-share pair supplies both snapshot parameters. A pre-parameter release prices the volume with its sealed factor alone. Historical company settings and previously calculated snapshots keep their original attribution. Natural Gas combustion continues to use the record’s volume and calorific inputs.
+New Türkiye gas-network leakage previews, saves and explicit repricing use the selected sealed factor release. A release carrying the density and methane-share pair supplies both defaults. Explicit selection by a masterkey activates the company/year values for new leakage calculations. Selecting the release default deactivates the override and retains the stored values. Each change is audited. A pre-parameter release prices the volume with its sealed factor alone. Historical company settings and previously calculated snapshots keep their original attribution. Natural Gas combustion continues to use the record’s volume and calorific inputs.
 
 ### Current declarations and annual closure
 

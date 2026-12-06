@@ -159,7 +159,7 @@ OpenSpec `inc28-fuel-bulk` (INC-2.8, INC-2.9 §3, INC-2.6 §6; design D7, D9, D1
 
 ### Network gas composition (`calc-engine-v2-1-conformance`)
 
-Historical company settings are available through the scoped GET route. Masterkeys and auditors can read their organisation's rows. A super_admin can read settings for granted companies. The tenant and company predicates apply to the API and the direct-client SELECT policy. Former write routes return HTTP 410 and the runtime role has SELECT access only. Historical audit entries retain the actor, year and previous values.
+Historical company settings are available through the scoped GET route. Masterkeys and auditors can read their organisation's rows. A super_admin can read settings for granted companies. The tenant and company predicates apply to the API and the direct-client SELECT policy. Only the masterkey can activate a company/year value or select the release default. Both changes check current scope, the leakage declaration and closure under locks. The runtime role can insert and update the annual selection and its values. Historical audit entries retain the actor, year and previous values.
 
 The calculation service prices new Türkiye gas leakage from the selected release. Preview continues to enforce the caller's company and category access. A record decision checks freshness against that release and checks the standing of every contributing release inside the approval transaction.
 

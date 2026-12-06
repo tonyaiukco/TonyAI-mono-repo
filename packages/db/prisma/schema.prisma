@@ -871,6 +871,7 @@ model SubsidiaryDenominator {
 // super_admins. The composite key keeps a row in its company's organisation;
 // it goes with its company, as the company's denominators do.
 model NetworkGasComposition {
+  active          Boolean    @default(false)
   id              String     @id @default(uuid()) @db.Uuid
   organisationId  String     @map("organisation_id") @db.Uuid
   subsidiaryId    String     @map("subsidiary_id") @db.Uuid

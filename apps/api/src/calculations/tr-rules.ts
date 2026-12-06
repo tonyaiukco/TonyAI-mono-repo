@@ -200,7 +200,16 @@ export function capacityMethod(parameters: RefrigerantRecordParameters, rows: re
   return { massKg: terms.reduce((sum, term) => sum + refrigerantTermMassKg(term), 0), terms, rowsUsed };
 }
 
+/** A company's own composition for the record's year (`network_gas_compositions`). */
+export interface CompanyGasComposition {
+  densityKgPerSm3: number;
+  methaneShare: number;
+}
+
 export interface LeakageComposition {
+  /** The priced volume's multiplier; null at the default composition. */
+  ratio: number | null;
+  basis: string | null;
   inputs: SnapshotInput[];
   rowsUsed: ReleaseParameter[];
 }
@@ -210,8 +219,18 @@ export function carriesGasComposition(rows: readonly ReleaseParameter[]): boolea
   return rows.some((r) => r.key === 'network_gas_density' || r.key === 'network_gas_methane_share');
 }
 
+/**
+ * Türkiye gas-network leakage (specification v2.1 §2.4; design decision 3).
+ * The release's per-Sm³ factor is `273/288 × default density × default share
+ * × 29.8`; a company's own composition scales the priced volume by
+ * `(density × share) ÷ (default density × default share)`, so the figure is
+ * `Sm³ × 273/288 × density × share × 29.8`. A release with neither default
+ * returns null: leakage is then priced by the factor alone, as before the rule.
+ * One default without the other is a library defect.
+ */
 export function leakageComposition(
   rows: readonly ReleaseParameter[],
+  company: CompanyGasComposition | null,
 ): LeakageComposition | null {
   if (!carriesGasComposition(rows)) return null;
   const density = rows.find((r) => r.key === 'network_gas_density' && r.subject === null && r.isDefault);
@@ -226,11 +245,31 @@ export function leakageComposition(
       !Number.isFinite(share.value) || share.value <= 0 || share.value > 1) {
     throw new FactorLibraryConflictError('parameter_missing', 'The release has invalid network gas composition parameters.');
   }
+  const rowsUsed = [density, share];
+  if (company === null) {
+    return {
+      ratio: null,
+      basis: null,
+      inputs: [
+        { name: NETWORK_GAS_DENSITY_INPUT, value: density.value, origin: 'default' },
+        { name: NETWORK_GAS_METHANE_SHARE_INPUT, value: share.value, origin: 'default' },
+      ],
+      rowsUsed,
+    };
+  }
+  const ratio = (company.densityKgPerSm3 * company.methaneShare) / (density.value * share.value);
+  if (!Number.isFinite(ratio) || ratio <= 0) {
+    throw new FactorLibraryConflictError('parameter_missing', 'The network gas composition cannot scale this release.');
+  }
   return {
+    ratio,
+    basis:
+      `The company's network gas composition, ${company.densityKgPerSm3} kg/Sm³ and methane share ${company.methaneShare}, ` +
+      `over the release's default ${density.value} kg/Sm³ and ${share.value} (specification v2.1 §2.4)`,
     inputs: [
-      { name: NETWORK_GAS_DENSITY_INPUT, value: density.value, origin: 'default' },
-      { name: NETWORK_GAS_METHANE_SHARE_INPUT, value: share.value, origin: 'default' },
+      { name: NETWORK_GAS_DENSITY_INPUT, value: company.densityKgPerSm3, origin: 'company_profile' },
+      { name: NETWORK_GAS_METHANE_SHARE_INPUT, value: company.methaneShare, origin: 'company_profile' },
     ],
-    rowsUsed: [density, share],
+    rowsUsed,
   };
 }

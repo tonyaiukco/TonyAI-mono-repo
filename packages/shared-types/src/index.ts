@@ -704,9 +704,8 @@ export const ROLE_CAPABILITIES = Object.freeze({
    *  the masterkey and auditors the organisation's, a super_admin its granted
    *  companies' by scope; a standard user none. */
   'network_gas_composition.read': ['masterkey', 'super_admin', 'auditor'],
-  /** Write or withdraw it, for a granted company only (specification v2.1
-   *  §2.4 names the super_admin alone, so the masterkey does not). */
-  'network_gas_composition.write': [],
+  /** Select annual leakage values or return to release defaults in the current organisation. */
+  'network_gas_composition.write': ['masterkey'],
   /** See, correct and delete the organisation's saved bulk upload choices
    *  (phase3 design D9, D10; the saved mappings screen). Also held under the
    *  central reporter membership for the grant's categories, which the API
@@ -1626,6 +1625,8 @@ export type UpdateDenominatorInput = Partial<Pick<CreateDenominatorInput, 'value
 
 /** One company's composition for one reporting year. */
 export interface NetworkGasCompositionDTO {
+  /** Explicitly selected for new leakage calculations in this company and year. */
+  active: boolean;
   subsidiaryId: string;
   reportingYear: number;
   /** kg per standard m³, above zero. */
@@ -3514,6 +3515,7 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   notice_acknowledgement_required: 403,
   notice_version_changed: 409,
   non_authoritative_approval_refused: 409,
+  gas_composition_outside_boundary: 409,
   reporting_year_closed: 409,
   /** One record per reporting entity, period, category and activity type. */
   record_duplicate: 409,
