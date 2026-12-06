@@ -181,3 +181,12 @@ export class AccessRestoreIncompleteError extends ConflictException {
     super(errorBody('access_restore_incomplete', 'This removal does not record everything a restore needs. Choose the missing role, kind or categories, then restore.'));
   }
 }
+
+/** 409 `access_restore_superseded` (PR2 review, N2): a later withdrawal of the
+ *  same company and kind exists — only the latest is given back. Nothing
+ *  changed. No params. */
+export class AccessRestoreSupersededError extends ConflictException {
+  constructor() {
+    super(errorBody('access_restore_superseded', 'A later removal of this access replaced this one. Reload the page and restore the latest removal instead.'));
+  }
+}

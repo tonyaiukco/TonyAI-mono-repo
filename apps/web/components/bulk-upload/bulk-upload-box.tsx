@@ -29,15 +29,14 @@ import {
 } from "@/lib/bulk-flow-view";
 import {
   VERDICT_DEBOUNCE_MS,
+  afterVerdict,
   eligibilityPanel,
-  recentUploadsChanged,
   valuesNextEnabled,
   valuesProgress,
-  verdictMakesDraft,
   verdictRequestKey,
 } from "@/lib/bulk-eligibility-view";
 import { useErrorToast } from "@/lib/i18n/hooks";
-import { bulkDefinitionFor, type AuthUser } from "@/lib/types";
+import { bulkDefinitionFor, type AuthUser, type BulkEligibilityDTO } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { BULK_SEND_DEPS } from "./deps";
 import { PackagesPanel } from "./packages-panel";
@@ -97,6 +96,17 @@ export function BulkUploadBox({
   const lastDraft = useRef<{ uploadId: string; draft: boolean } | null>(null);
   const wantedKey = state.step === "values" && state.values && state.uploadId ? verdictRequestKey(choicesRequest(state)) : null;
 
+  /**
+   * A positive count made the intake a resumable draft, and a later zero or
+   * unresolved verdict retires or demotes it: the recent uploads are read
+   * again either way, the first verdict included (`afterVerdict`).
+   */
+  function noteVerdict(uploadId: string, eligibility: BulkEligibilityDTO | undefined) {
+    const { last, refreshRecent } = afterVerdict(lastDraft.current, uploadId, eligibility);
+    lastDraft.current = last;
+    if (refreshRecent) setRecentKey((k) => k + 1);
+  }
+
   useEffect(() => {
     const uploadId = state.uploadId;
     if (wantedKey === null || wantedKey === verdictKey || !uploadId) return;
@@ -110,12 +120,7 @@ export function BulkUploadBox({
           if (seq !== verdictSeq.current) return;
           dispatch({ type: "valuesLoaded", values });
           setVerdictKey(wantedKey);
-          // A positive count made the intake a resumable draft, and a later zero or
-          // unresolved verdict retires or demotes it: the recent uploads are read again
-          // either way. An upload not yet checked here may be a resumed draft.
-          const previous = lastDraft.current?.uploadId === uploadId ? lastDraft.current.draft : true;
-          lastDraft.current = { uploadId, draft: verdictMakesDraft(values.eligibility) };
-          if (recentUploadsChanged(previous, values.eligibility)) setRecentKey((k) => k + 1);
+          noteVerdict(uploadId, values.eligibility);
         })
         .catch((error: unknown) => {
           if (seq === verdictSeq.current) showError(error);
@@ -164,6 +169,8 @@ export function BulkUploadBox({
         const request = valuesRequest(from);
         const values = await api.bulkUploadValues(from.uploadId, request);
         dispatch({ type: "valuesLoaded", values });
+        // The first check may already make the intake a draft (review N5).
+        noteVerdict(from.uploadId, values.eligibility);
         // The verdict on screen answers this request; answers kept from before are sent next.
         verdictSeq.current += 1;
         setVerdictKey(verdictRequestKey(request));

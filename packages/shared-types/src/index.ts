@@ -3473,6 +3473,10 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
    *  withdrawal that does not record its kind, role or categories, and the
    *  request did not supply them. Nothing changed. No params. */
   access_restore_incomplete: 409,
+  /** PR2 review (N2): the withdrawal is not the latest of its company and
+   *  kind — a later one replaced it (restored since or not); restore what the
+   *  list shows now. Nothing changed. No params. */
+  access_restore_superseded: 409,
   /** PR2 (item 29): a preview or send of an upload whose values step has no
    *  final, positive count of rows the uploader may enter (a value still to be
    *  answered, or a final zero). Nothing stored. No params. */

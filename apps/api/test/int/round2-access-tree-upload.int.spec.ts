@@ -80,7 +80,6 @@ const ok = (answer: Answer, status = 200): any => {
   return answer.json;
 };
 const codeOf = async (p: Promise<unknown>) => errorCodeOf(await p.then(() => null, (e: unknown) => e));
-const statusOf = async (p: Promise<unknown>) => ((await p.then(() => null, (e: unknown) => e)) as { status?: number } | null)?.status;
 
 // ── 2.2 Restore ──────────────────────────────────────────────────────────────
 
@@ -159,7 +158,9 @@ describe('2.2 restoring a kept withdrawal', () => {
     const actor = A.users.superAdmin;
     expect(await codeOf(access().restoreAccess(actor, person.id, { removalId: outside.id }))).toBe('user_not_found');
     expect(await codeOf(access().restoreAccess(actor, person.id, { removalId: reporter.id }))).toBe('user_not_found');
-    expect(await statusOf(access().restoreAccess(actor, person.id, { removalId: superRole.id }))).toBe(403);
+    // PR2 review (N3): the stored row decides — a super_admin's role is not the super_admin's to know of.
+    expect(await codeOf(access().restoreAccess(actor, person.id, { removalId: superRole.id }))).toBe('user_not_found');
+    expect(await codeOf(access().restoreAccess(actor, person.id, { removalId: superRole.id, role: 'standard_user', categories: ['Electricity'] }))).toBe('user_not_found');
     expect(await owner.userSubsidiaryAccess.count({ where: { userId: person.id } })).toBe(0);
     // Only the standard user's own company row is offered to the super_admin. The masterkey is offered the
     // latest withdrawal of each company and kind (the kept one is later than the super_admin role's).
@@ -167,8 +168,11 @@ describe('2.2 restoring a kept withdrawal', () => {
     expect(mine).toEqual([kept!.id]);
     const all = (await query().membershipsOf(A.users.masterkey, person.id)).filter((r) => r.state === 'access_removed').map((r) => r.removal!.id);
     expect(all.sort()).toEqual([outside.id, kept!.id, reporter.id].sort());
-    // The masterkey restores the super_admin role.
-    await access().restoreAccess(A.users.masterkey, person.id, { removalId: superRole.id });
+    // PR2 review (N2): the super_admin role's withdrawal is older than the kept one of the same company and
+    // kind, so even the masterkey cannot restore it; it names the role on the latest one instead.
+    expect(await codeOf(access().restoreAccess(A.users.masterkey, person.id, { removalId: superRole.id }))).toBe('access_restore_superseded');
+    expect(await owner.userSubsidiaryAccess.count({ where: { userId: person.id } })).toBe(0);
+    await access().restoreAccess(A.users.masterkey, person.id, { removalId: kept!.id, role: 'super_admin' });
     expect(await owner.userSubsidiaryAccess.findMany({ where: { userId: person.id }, select: { role: true, subsidiaryId: true } }))
       .toEqual([{ role: 'super_admin', subsidiaryId: A.subsidiaryId }]);
   });

@@ -50,7 +50,7 @@ const nodes: CompanyTreeNodeDTO[] = [
   company('old', 'holding', 'company', { active: false }),
 ];
 const person = (profileId: string, subsidiaryId: string | null, role: CompanyTreePersonDTO['role'], state: CompanyTreePersonDTO['state'] = 'active'): CompanyTreePersonDTO => ({
-  profileId, fullName: profileId, email: `${profileId}@example.com`, subsidiaryId, role, state,
+  profileId, fullName: profileId, email: `${profileId}@example.com`, subsidiaryId, role, state, kind: 'assigned',
 });
 const tree: CompanyTreeDTO = {
   organisationId: ORG,

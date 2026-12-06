@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BulkEligibilityDTO, BulkEligibilityValueDTO } from '@/lib/types';
 import { EMPTY_ANSWERS, choicesRequest, INITIAL_BULK_FLOW } from './bulk-flow-view';
 import {
+  afterVerdict,
   eligibilityPanel,
   hasOutsideAccess,
   notTakenReasons,
@@ -159,6 +160,21 @@ describe('the recent uploads after a verdict', () => {
     expect(recentUploadsChanged(true, unresolved)).toBe(true);
     expect(recentUploadsChanged(false, zero)).toBe(false);
     expect(recentUploadsChanged(false, unresolved)).toBe(false);
+  });
+
+  it('the first verdict of an upload, read on entering the values step, reads them again too (review N5)', () => {
+    // A first check that already makes the intake a draft.
+    expect(afterVerdict(null, 'u1', positive)).toEqual({ last: { uploadId: 'u1', draft: true }, refreshRecent: true });
+    // Not yet checked here: it may be a resumed draft that a zero retires.
+    expect(afterVerdict(null, 'u1', zero)).toEqual({ last: { uploadId: 'u1', draft: false }, refreshRecent: true });
+    // Another upload's memory does not count for this one.
+    expect(afterVerdict({ uploadId: 'u0', draft: false }, 'u1', zero).refreshRecent).toBe(true);
+  });
+
+  it('a later verdict of the same upload follows what the last one left', () => {
+    expect(afterVerdict({ uploadId: 'u1', draft: false }, 'u1', zero)).toEqual({ last: { uploadId: 'u1', draft: false }, refreshRecent: false });
+    expect(afterVerdict({ uploadId: 'u1', draft: false }, 'u1', positive)).toEqual({ last: { uploadId: 'u1', draft: true }, refreshRecent: true });
+    expect(afterVerdict({ uploadId: 'u1', draft: true }, 'u1', unresolved)).toEqual({ last: { uploadId: 'u1', draft: false }, refreshRecent: true });
   });
 });
 

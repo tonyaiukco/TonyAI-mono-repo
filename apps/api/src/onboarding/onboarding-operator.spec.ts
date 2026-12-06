@@ -243,21 +243,22 @@ describe('OnboardingOperator.routing — the submit row proves the CURRENT attem
   const ITEM = '33333333-3333-4333-8333-333333333333';
   const SUBMITTER = '44444444-4444-4444-8444-444444444444';
   const submittedAt = new Date('2026-12-04T10:00:00Z');
-  /** A dry run over one legacy record (attempt 2), its submit rows answered by `findFirst`. */
-  function routingDb(submitRow: { userId: string; diff: unknown } | null) {
+  /** A dry run over one legacy record (attempt 2 unless named), its submit rows answered by `findFirst`; `submitRows` its submit rows in total. */
+  function routingDb(submitRow: { userId: string; diff: unknown } | null, submissionCount = 2, submitRows = 2) {
     const findFirst = vi.fn(async () => submitRow);
+    const count = vi.fn(async ({ where }: { where: { action?: string } }) => (where.action === 'submit' ? submitRows : 0));
     const db = {
       $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
         const sql = strings.join('?');
         if (sql.includes('pg_catalog.pg_class')) return OWNER_ROWS;
         if (sql.includes('UNION ALL')) {
-          return [{ subject: 'record', id: ITEM, subsidiaryId: 'sub-a', submissionCount: 2, createdBy: SUBMITTER, submittedAt }];
+          return [{ subject: 'record', id: ITEM, subsidiaryId: 'sub-a', submissionCount, createdBy: SUBMITTER, submittedAt }];
         }
         throw new Error(`unexpected raw query: ${sql}`);
       }),
       organisation: { findUnique: vi.fn(async () => ({ id: ORG })) },
       organisationMembership: { findMany: vi.fn(async () => []) },
-      auditLog: { findFirst, count: vi.fn(async () => 0) },
+      auditLog: { findFirst, count },
       membershipAccessRemoval: { count: vi.fn(async () => 0) },
     };
     return { db, findFirst };
@@ -289,11 +290,35 @@ describe('OnboardingOperator.routing — the submit row proves the CURRENT attem
     expect((await operator(db).routing(ORG, false)).items).toEqual([expect.objectContaining({ queue: null, unresolved: 'no_submission_record' })]);
   });
 
-  it('provesAttempt: a numbered diff must name the attempt; an unnumbered (pre-WP5) one is bound by time alone', () => {
+  it('provesAttempt: a numbered diff must name the attempt; an unnumbered (pre-WP5) one proves a first attempt or an only submit row', () => {
     expect(provesAttempt({ submission: 2 }, 2)).toBe(true);
     expect(provesAttempt({ submission: 1 }, 2)).toBe(false);
     expect(provesAttempt({ submission: '2' }, 2)).toBe(false);
-    expect(provesAttempt({ transition: {} }, 2)).toBe(true);
-    expect(provesAttempt(null, 2)).toBe(true);
+    expect(provesAttempt({ submission: 1 }, 1, 1)).toBe(true);
+    // Unnumbered: the first attempt, or the item's only submit row.
+    expect(provesAttempt({ transition: {} }, 1)).toBe(true);
+    expect(provesAttempt(null, 1)).toBe(true);
+    expect(provesAttempt({ transition: {} }, 2, 1)).toBe(true);
+    // Unnumbered, with another attempt to confuse it with: never by time alone.
+    expect(provesAttempt({ transition: {} }, 2)).toBe(false);
+    expect(provesAttempt({ transition: {} }, 2, 2)).toBe(false);
+    expect(provesAttempt(null, 3, 3)).toBe(false);
+  });
+
+  it('an unnumbered (pre-WP5) submit row resolves a first submission', async () => {
+    const { db } = routingDb({ userId: SUBMITTER, diff: { transition: { from: 'draft', to: 'submitted' } } }, 1, 1);
+    expect((await operator(db).routing(ORG, false)).items).toEqual([expect.objectContaining({ id: ITEM, queue: 'company_super_admins', unresolved: null })]);
+  });
+
+  it('an unnumbered submit row of a resubmitted record (two submit rows close together) proves no one: unresolved', async () => {
+    const { db } = routingDb({ userId: SUBMITTER, diff: { transition: { from: 'draft', to: 'submitted' } } }, 2, 2);
+    const report = await operator(db).routing(ORG, false);
+    expect(report).toMatchObject({ legacy: 1, resolved: 0, unresolved: 1 });
+    expect(report.items).toEqual([expect.objectContaining({ id: ITEM, queue: null, unresolved: 'no_submission_record' })]);
+  });
+
+  it('an unnumbered submit row that is the item\'s only one proves it, whatever its count says', async () => {
+    const { db } = routingDb({ userId: SUBMITTER, diff: null }, 2, 1);
+    expect((await operator(db).routing(ORG, false)).items).toEqual([expect.objectContaining({ id: ITEM, unresolved: null })]);
   });
 });

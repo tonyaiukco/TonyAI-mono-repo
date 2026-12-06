@@ -347,7 +347,8 @@ test("the tree's role panel: a masterkey changes a standard user's categories an
   await page.getByTestId('users-view-tree').click();
   await page.getByTestId(`tree-node-${SUB.mfg}`).click();
   const panel = page.getByTestId('tree-panel');
-  const person = panel.getByTestId('tree-person').filter({ hasText: DUAL_EMAIL });
+  // Their company role at TonyAI Mfg; a central reporter grant there is an entry of its own, offering nothing.
+  const person = panel.getByTestId('tree-person').filter({ hasText: DUAL_EMAIL }).filter({ hasNotText: enUsers.memberships.centralReporter });
   await expect(person.getByTestId('tree-person-role')).toHaveText(enUsers.roles.standard_user);
 
   // Edit access: the selected company's row alone; Water ticked beside Electricity.

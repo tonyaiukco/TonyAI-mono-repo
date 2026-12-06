@@ -31,7 +31,7 @@ function admittedBy(values: unknown[]): Set<string> | null {
   return new Set(scope.values.filter((v): v is string => typeof v === 'string'));
 }
 
-function serviceWith(records: Held[]) {
+function serviceWith(records: Held[], rows: unknown[] = []) {
   const queryRaw = vi.fn(async (_strings: TemplateStringsArray, ...values: unknown[]) => {
     const admitted = admittedBy(values);
     return records.filter((r) => admitted === null || admitted.has(r.subsidiaryId));
@@ -53,7 +53,7 @@ function serviceWith(records: Held[]) {
     },
     $queryRaw: queryRaw,
   };
-  const users = { treeRows: vi.fn(async () => []) };
+  const users = { treeRows: vi.fn(async () => rows) };
   const service = new CompanyTreeService(prisma as never, {} as never, users as never, {} as never);
   return { service, queryRaw };
 }
@@ -85,5 +85,26 @@ describe('CompanyTreeService.read — holdsRecords discloses nothing outside the
       expect(await holds(service, reader)).toEqual({ [ORG]: true, [HOLD]: true, [A]: false, [B]: true, 'loc-a': false, 'loc-b': true });
       expect(admittedBy(queryRaw.mock.calls[0]!.slice(1))).toBeNull();
     }
+  });
+});
+
+describe('CompanyTreeService.read — each person carries the kind of what they hold (PR2 review, N6)', () => {
+  const row = (over: Record<string, unknown>) => ({
+    profileId: 'p-1', fullName: 'P', email: 'p@x.test', subsidiaryId: A, role: 'standard_user', kind: 'assigned', state: 'active', ...over,
+  });
+
+  it('a company role and a reporter grant at one company are two entries, one per kind; the organisation level reads assigned; a withdrawal is not shown', async () => {
+    const { service } = serviceWith([], [
+      row({}),
+      row({ kind: 'central_reporter' }),
+      row({ profileId: 'mk', subsidiaryId: null, role: 'masterkey', kind: null }),
+      row({ profileId: 'p-2', kind: 'central_reporter', state: 'access_removed' }),
+    ]);
+    const { people } = await service.read(makeMasterkey({ organisationId: ORG }));
+    expect(people.map((p) => [p.profileId, p.subsidiaryId, p.role, p.kind])).toEqual([
+      ['p-1', A, 'standard_user', 'assigned'],
+      ['p-1', A, 'standard_user', 'central_reporter'],
+      ['mk', null, 'masterkey', 'assigned'],
+    ]);
   });
 });

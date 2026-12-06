@@ -88,6 +88,7 @@ import {
   AccountInAnotherOrganisationError,
   InvitationNoLongerValidError,
   AccessRestoreIncompleteError,
+  AccessRestoreSupersededError,
   NonAuthoritativeApprovalRefusedError,
   OrganisationSelectionRequiredError,
 } from '../auth/access-errors';
@@ -285,6 +286,7 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   account_in_another_organisation: () => new AccountInAnotherOrganisationError(),
   invitation_no_longer_valid: () => new InvitationNoLongerValidError(),
   access_restore_incomplete: () => new AccessRestoreIncompleteError(),
+  access_restore_superseded: () => new AccessRestoreSupersededError(),
   non_authoritative_approval_refused: () => new NonAuthoritativeApprovalRefusedError(),
   single_entry_period_conflict: () =>
     new SingleEntryPeriodConflictError('central_reporter', { category: 'Electricity', reportingYear: 2026, periodValue: 'March' }),

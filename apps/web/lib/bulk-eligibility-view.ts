@@ -123,6 +123,28 @@ export function recentUploadsChanged(previousDraft: boolean, eligibility: BulkEl
   return previousDraft || verdictMakesDraft(eligibility);
 }
 
+/** Whether the last verdict read on screen for an upload left a draft. */
+export interface LastVerdictDraft {
+  uploadId: string;
+  draft: boolean;
+}
+
+/**
+ * Every verdict the values step reads — the first one, read on entering the
+ * step, as much as each one after an answer changed (review N5) — goes
+ * through here: it answers what to remember for the upload and whether the
+ * recent uploads are read again. An upload not yet checked here may be a
+ * resumed draft, so its first verdict counts as following a draft.
+ */
+export function afterVerdict(
+  last: LastVerdictDraft | null,
+  uploadId: string,
+  eligibility: BulkEligibilityDTO | undefined,
+): { last: LastVerdictDraft; refreshRecent: boolean } {
+  const previous = last?.uploadId === uploadId ? last.draft : true;
+  return { last: { uploadId, draft: verdictMakesDraft(eligibility) }, refreshRecent: recentUploadsChanged(previous, eligibility) };
+}
+
 /**
  * Whether Next opens the preview: every question answered, nothing busy, and
  * — with a verdict — a fresh, final, positive count. An API from before PR2

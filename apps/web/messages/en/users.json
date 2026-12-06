@@ -125,6 +125,7 @@
   },
   "accessSaved": "Access updated",
   "panelPersonMissing": "{name} is not on the users list you can read. Reload the page and try again.",
+  "panelChangedMeanwhile": "{name}'s access changed while this was open. Nothing was saved: open it again to see what they hold now.",
   "disableDialog": {
     "title": "Disable {name}?",
     "description": "They are signed out on their next action and cannot sign in until the account is enabled again — then they choose a new password. Their records and audit history stay.",

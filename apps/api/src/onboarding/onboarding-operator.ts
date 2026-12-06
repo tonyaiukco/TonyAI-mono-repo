@@ -92,14 +92,24 @@ const SUBMIT_ROW_WINDOW_MS = 60_000;
 
 /**
  * Whether a `submit` row's diff can be the attempt numbered `submissionCount`:
- * a diff naming its submission must name this one; a diff without the number
- * (written before WP5) is bound by its time window alone.
+ * a diff naming its submission must name this one. A diff without the number
+ * (written before WP5) cannot tell two close attempts apart, so it proves the
+ * attempt only when there is no other to confuse it with — the item's first
+ * submission (`submissionCount` 1), or the item's only `submit` row in total
+ * (`submitRows`, counted by the caller when it needs it). Otherwise the item
+ * stays unresolved (PR2 review, S11).
  */
-export function provesAttempt(diff: unknown, submissionCount: number): boolean {
-  if (!diff || typeof diff !== 'object' || Array.isArray(diff)) return true;
+export function provesAttempt(diff: unknown, submissionCount: number, submitRows?: number): boolean {
+  const named = diff && typeof diff === 'object' && !Array.isArray(diff) ? (diff as Record<string, unknown>).submission : undefined;
+  if (named !== undefined && named !== null) return named === submissionCount;
+  return submissionCount === 1 || submitRows === 1;
+}
+
+/** Whether a `submit` row's diff names its attempt (`submission`, every submit since WP5). */
+function namesAttempt(diff: unknown): boolean {
+  if (!diff || typeof diff !== 'object' || Array.isArray(diff)) return false;
   const named = (diff as Record<string, unknown>).submission;
-  if (named === undefined || named === null) return true;
-  return named === submissionCount;
+  return named !== undefined && named !== null;
 }
 
 /** PR2 (task 4.3): one legacy pending item of the reconciliation. */
@@ -113,8 +123,9 @@ export interface RoutingItem {
   reason: string | null;
   /**
    * Why it stays unassigned: `no_submission_record` (no submit row proves THIS
-   * attempt: none within a minute of its submission, or the nearest one names
-   * another attempt), `staffing_changed`, `changed_meanwhile`.
+   * attempt: none within a minute of its submission, the nearest one names
+   * another attempt, or it names none and the item has more than one
+   * submission), `staffing_changed`, `changed_meanwhile`.
    */
   unresolved: string | null;
 }
@@ -726,7 +737,8 @@ export class OnboardingOperator {
    * own `submit` row (PR2 review, S11): written within a minute either side of
    * the attempt's `submittedAt`, and — where its diff carries the attempt's
    * number (`submission`, written on every submit since WP5) — naming this
-   * attempt. An earlier attempt's row never proves the current one. A bulk
+   * attempt; an unnumbered row proves only a first attempt or the item's only
+   * submit row. An earlier attempt's row never proves the current one. A bulk
    * submit's batch row (`bulk_submit`, no entity) proves nothing: each record
    * it moved wrote its own `submit` row.
    */
@@ -751,7 +763,13 @@ export class OnboardingOperator {
       orderBy: { createdAt: 'desc' },
       select: { userId: true, diff: true },
     });
-    if (!submission?.userId || !provesAttempt(submission.diff, item.submissionCount)) {
+    // An unnumbered (pre-WP5) row of a later attempt: is it the item's only submit row?
+    const submitRows = submission && !namesAttempt(submission.diff) && item.submissionCount !== 1
+      ? await tx.auditLog.count({
+          where: { organisationId, entity: item.subject === 'record' ? 'activity_record' : 'fuel_batch', entityId: item.id, action: 'submit' },
+        })
+      : undefined;
+    if (!submission?.userId || !provesAttempt(submission.diff, item.submissionCount, submitRows)) {
       return { queue: null, reason: null, unresolved: 'no_submission_record' };
     }
     const members = (await tx.organisationMembership.findMany({ where: { organisationId }, select: { profileId: true } })).map((m) => m.profileId);

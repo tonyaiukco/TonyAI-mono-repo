@@ -144,7 +144,16 @@ export class CompanyTreeService {
     const people: CompanyTreePersonDTO[] = can(user.role, 'users.list')
       ? (await this.users.treeRows(user))
           .filter((r) => r.role !== null && r.state !== 'access_removed')
-          .map((r) => ({ profileId: r.profileId, fullName: r.fullName, email: r.email, subsidiaryId: r.subsidiaryId, role: r.role!, state: r.state }))
+          .map((r) => ({
+            profileId: r.profileId,
+            fullName: r.fullName,
+            email: r.email,
+            subsidiaryId: r.subsidiaryId,
+            role: r.role!,
+            // One membership row per held company row and kind (N6).
+            kind: r.kind === 'central_reporter' ? 'central_reporter' as const : 'assigned' as const,
+            state: r.state,
+          }))
       : [];
     return { organisationId, nodes, people };
   }

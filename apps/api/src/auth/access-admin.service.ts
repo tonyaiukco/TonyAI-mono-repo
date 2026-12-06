@@ -52,6 +52,7 @@ import {
   OwnAccountError,
   UserDisabledError,
   AccessRestoreIncompleteError,
+  AccessRestoreSupersededError,
 } from './access-errors';
 import type { RequestUser } from './auth.types';
 import {
@@ -458,8 +459,10 @@ export class AccessAdminService {
    * may name another permitted role. Who restores what follows the access
    * rules: a masterkey any company row and (`central_reporter.grant`) a
    * reporter grant row, re-checked against the company's current boundary
-   * declaration; a super_admin only a standard user's row in its own
-   * companies — anything else answers as unknown. Refused when the person
+   * declaration; a super_admin only a row stored as a standard user's company
+   * row (kind and role recorded) in its own companies — anything else answers
+   * as unknown. Only the latest withdrawal of its company and kind is given
+   * back (409 `access_restore_superseded` for an older one). Refused when the person
    * holds an organisation-wide role (`access_role_mismatch`), is disabled
    * (`user_disabled`), or already holds that company and kind again
    * (`membership_exists`: a replay creates no second grant). The row, its
@@ -503,9 +506,13 @@ export class AccessAdminService {
       const categories = input.categories !== undefined
         ? sortedCategories(input.categories)
         : removal.categoriesKnown ? sortedCategories(removal.categories) : undefined;
-      // A scoped actor: a standard user's company row inside its companies, or nothing it may know of.
+      // A scoped actor: a standard user's company row inside its companies, or
+      // nothing it may know of. The STORED withdrawal decides, as the list's
+      // rule (`administers`) does: a row that records no kind or no role, a
+      // super_admin's row or a reporter grant is not its to restore, whatever
+      // the request names (PR2 review, N3).
       if (admin.scope !== null) {
-        if (!admin.scope.has(removal.subsidiaryId) || removal.kind === 'central_reporter' || input.kind === 'central_reporter') {
+        if (!admin.scope.has(removal.subsidiaryId) || removal.kind !== 'assigned' || removal.role !== 'standard_user' || input.kind === 'central_reporter') {
           throw new ResourceNotFoundError('user_not_found');
         }
         if (role !== undefined && role !== 'standard_user') {
@@ -528,6 +535,18 @@ export class AccessAdminService {
         select: { role: true },
       });
       if (held || removal.restoredAt) throw new MembershipExistsError(held?.role ?? role);
+      // Only the latest withdrawal of this company and kind is given back (the
+      // one the list shows): a later withdrawal — restored since or not —
+      // supersedes it, so a stale form never restores an older, wider grant
+      // (PR2 review, N2). Compared in SQL: `removed_at` keeps microseconds.
+      const [{ superseded }] = await tx.$queryRaw<{ superseded: boolean }[]>`
+        SELECT EXISTS (
+          SELECT 1 FROM membership_access_removals n JOIN membership_access_removals r ON r.id = ${removalId}::uuid
+           WHERE n.profile_id = r.profile_id AND n.organisation_id = r.organisation_id AND n.subsidiary_id = r.subsidiary_id
+             AND n.id <> r.id AND (n.kind IS NOT DISTINCT FROM r.kind OR n.kind = ${kind})
+             AND (n.removed_at, n.id) > (r.removed_at, r.id)
+        ) AS superseded`;
+      if (superseded) throw new AccessRestoreSupersededError();
       const granted: Category[] = needsCategories ? categories! : [];
       if (kind === 'central_reporter') {
         if (granted.length === 0) throw new AccessRestoreIncompleteError();

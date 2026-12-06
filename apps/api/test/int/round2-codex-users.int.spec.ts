@@ -10,7 +10,10 @@
  *     like a new account; an identity in use never is;
  *  3. (#7) the users lists are ordered and paged by this organisation's
  *     membership start, to the microsecond — never the identity's global
- *     creation.
+ *     creation;
+ *  4. (re-review N2, N3, N6) only the latest withdrawal of a company and kind
+ *     is restored; a super_admin restores only what the stored row lets it;
+ *     the tree's people carry the kind of what they hold.
  * Synthetic tenants only, removed after each test. No Supabase Auth: the
  * handoff is a stub (the real token's minting is proven in
  * round2-identity.int.spec.ts).
@@ -22,6 +25,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { AuditService } from '../../src/audit/audit.service';
 import { AccessAdminService } from '../../src/auth/access-admin.service';
 import { InvitationNoLongerValidError } from '../../src/auth/access-errors';
+import { errorCodeOf } from '../../src/common/api-error';
 import type { RequestUser } from '../../src/auth/auth.types';
 import { activeMemberships } from '../../src/auth/organisation-membership';
 import { PreferencesService } from '../../src/auth/preferences.service';
@@ -317,5 +321,99 @@ describe("3. the users lists follow this organisation's membership, to the micro
       const answer = await http.call(A.users.masterkey.id, 'GET', `${path}?cursor=${cursor}`);
       expect([answer.status, answer.json?.code], path).toEqual([400, 'validation_failed']);
     }
+  });
+});
+
+// ── 4 ────────────────────────────────────────────────────────────────────────
+
+describe('4. restore follows the stored withdrawal; the tree names the kind (re-review N2, N3, N6)', () => {
+  const codeOf = async (p: Promise<unknown>) => errorCodeOf(await p.then(() => null, (e: unknown) => e));
+  const grant = (subsidiaryId: string, categories: string[]): UserAccessGrantDTO => ({ subsidiaryId, categories: categories as never });
+  const removalsAt = (profileId: string, subsidiaryId: string) =>
+    owner.membershipAccessRemoval.findMany({ where: { profileId, organisationId: A.organisationId, subsidiaryId }, orderBy: [{ removedAt: 'asc' }, { id: 'asc' }] });
+  const restoreAudits = (profileId: string) => owner.auditLog.count({ where: { entityId: profileId, action: 'restore' } });
+
+  it('N2: a stale form for an older, wider withdrawal is refused (409 access_restore_superseded) once a later one of the company and kind exists; nothing written; the latest restores', async () => {
+    const person = await addMember(owner, A, UserRole.standard_user, { grants: [A.subsidiaryId, A.otherSubsidiaryId], categories: ['Electricity', 'Fuel'] });
+    const other = grant(A.otherSubsidiaryId, ['Electricity', 'Fuel']);
+    // R1: Electricity + Fuel at A withdrawn; then Fuel alone granted at A and withdrawn again (R2).
+    await access().replaceSubsidiaryAccess(A.users.masterkey, person.id, [other]);
+    await access().replaceSubsidiaryAccess(A.users.masterkey, person.id, [other, grant(A.subsidiaryId, ['Fuel'])]);
+    await access().replaceSubsidiaryAccess(A.users.masterkey, person.id, [other]);
+    const [r1, r2] = await removalsAt(person.id, A.subsidiaryId);
+    expect(r1).toMatchObject({ kind: 'assigned', categories: ['Electricity', 'Fuel'], restoredAt: null });
+    expect(r2).toMatchObject({ kind: 'assigned', categories: ['Fuel'], restoredAt: null });
+    // The list offers only the latest.
+    const offered = (await query().membershipsOf(A.users.masterkey, person.id)).filter((r) => r.state === 'access_removed').map((r) => r.removal!.id);
+    expect(offered).toEqual([r2!.id]);
+
+    const stale = await http.call(A.users.masterkey.id, 'POST', `/users/${person.id}/access/restore`, { removalId: r1!.id });
+    expect([stale.status, stale.json?.code], stale.text).toEqual([409, 'access_restore_superseded']);
+    expect(await codeOf(access().restoreAccess(A.users.masterkey, person.id, { removalId: r1!.id }))).toBe('access_restore_superseded');
+    expect(await owner.userSubsidiaryAccess.count({ where: { userId: person.id, subsidiaryId: A.subsidiaryId } })).toBe(0);
+    expect(await owner.membershipAccessRemoval.findUniqueOrThrow({ where: { id: r1!.id } })).toMatchObject({ restoredAt: null, restoredBy: null });
+    expect(await restoreAudits(person.id)).toBe(0);
+
+    await access().restoreAccess(A.users.masterkey, person.id, { removalId: r2!.id });
+    expect(await owner.userSubsidiaryAccess.findMany({ where: { userId: person.id, subsidiaryId: A.subsidiaryId }, select: { kind: true, categories: true } }))
+      .toEqual([{ kind: 'assigned', categories: ['Fuel'] }]);
+    expect(await restoreAudits(person.id)).toBe(1);
+    // R2 restored and withdrawn again: R1 stays superseded (a later row, restored or not, replaces it).
+    await access().replaceSubsidiaryAccess(A.users.masterkey, person.id, [other]);
+    expect(await codeOf(access().restoreAccess(A.users.masterkey, person.id, { removalId: r1!.id }))).toBe('access_restore_superseded');
+    expect(await restoreAudits(person.id)).toBe(1);
+  });
+
+  it("N3: a super_admin may not restore a role-less legacy row, a super_admin's row or a reporter grant of its company, even asking for standard_user; nothing written", async () => {
+    const person = await addMember(owner, A, UserRole.standard_user, { grants: [A.otherSubsidiaryId], categories: ['Electricity'] });
+    const actor = A.users.superAdmin; // granted A.subsidiaryId only
+    /** A kept withdrawal at A's first company, as the trigger or the legacy back-fill keeps it. */
+    const kept = async (row: { kind: string | null; role: UserRole | null; categories: string[] | null; minutesAgo: number }) => {
+      const known = row.categories !== null;
+      const complete = row.kind !== null && row.role !== null && known;
+      const legacy = complete ? null : await owner.auditLog.create({ data: {
+        userId: A.users.masterkey.id, role: 'masterkey', organisationId: A.organisationId, action: 'delete', entity: 'subsidiary_access',
+        entityId: person.id, diff: { subsidiaryId: A.subsidiaryId }, createdAt: new Date(Date.now() - row.minutesAgo * 60_000 - 1_000),
+      } });
+      return owner.membershipAccessRemoval.create({ data: {
+        profileId: person.id, organisationId: A.organisationId, subsidiaryId: A.subsidiaryId, kind: row.kind, role: row.role,
+        categories: row.categories ?? [], categoriesKnown: known, source: complete ? 'removal' : 'audit_backfill',
+        auditLogId: legacy?.id ?? null, removedAt: new Date(Date.now() - row.minutesAgo * 60_000),
+      } });
+    };
+    const reporter = await kept({ kind: 'central_reporter', role: UserRole.standard_user, categories: ['Electricity'], minutesAgo: 1 });
+    const superRole = await kept({ kind: 'assigned', role: UserRole.super_admin, categories: [], minutesAgo: 2 });
+    const roleless = await kept({ kind: 'assigned', role: null, categories: null, minutesAgo: 3 });
+    const kindless = await kept({ kind: null, role: UserRole.standard_user, categories: ['Electricity'], minutesAgo: 4 });
+
+    for (const r of [superRole, roleless, kindless, reporter]) {
+      expect(await codeOf(access().restoreAccess(actor, person.id, { removalId: r.id, kind: 'assigned', role: 'standard_user', categories: ['Electricity'] })), r.id)
+        .toBe('user_not_found');
+    }
+    const answer = await http.call(actor.id, 'POST', `/users/${person.id}/access/restore`, { removalId: roleless.id, kind: 'assigned', role: 'standard_user', categories: ['Electricity'] });
+    expect([answer.status, answer.json?.code], answer.text).toEqual([404, 'user_not_found']);
+    expect(await owner.userSubsidiaryAccess.count({ where: { userId: person.id, subsidiaryId: A.subsidiaryId } })).toBe(0);
+    expect(await owner.membershipAccessRemoval.count({ where: { profileId: person.id, restoredAt: { not: null } } })).toBe(0);
+    expect(await restoreAudits(person.id)).toBe(0);
+    // None of them is offered to the super_admin either: the person is not even listed to it.
+    expect(await codeOf(query().membershipsOf(actor, person.id))).toBe('user_not_found');
+    // The masterkey is unchanged: the latest assigned row (the super_admin role's) restores.
+    await access().restoreAccess(A.users.masterkey, person.id, { removalId: superRole.id });
+    expect(await owner.userSubsidiaryAccess.findMany({ where: { userId: person.id, subsidiaryId: A.subsidiaryId }, select: { kind: true, role: true } }))
+      .toEqual([{ kind: 'assigned', role: 'super_admin' }]);
+  });
+
+  it("N6: the tree's people name the kind — a company role is assigned, a central reporter grant central_reporter, the organisation level assigned", async () => {
+    const person = await addMember(owner, A, UserRole.standard_user, { grants: [A.subsidiaryId], categories: ['Electricity'] });
+    await owner.userSubsidiaryAccess.create({ data: {
+      userId: person.id, subsidiaryId: A.otherSubsidiaryId, organisationId: A.organisationId, kind: 'central_reporter', role: UserRole.standard_user, categories: ['Electricity'],
+    } });
+    const answer = await http.call(A.users.masterkey.id, 'GET', '/company-tree');
+    expect(answer.status, answer.text).toBe(200);
+    const people = answer.json.people as { profileId: string; subsidiaryId: string | null; role: string; kind: string }[];
+    expect(people.filter((p) => p.profileId === person.id).map((p) => [p.subsidiaryId, p.kind]).sort())
+      .toEqual([[A.subsidiaryId, 'assigned'], [A.otherSubsidiaryId, 'central_reporter']].sort());
+    expect(people.find((p) => p.profileId === A.users.masterkey.id)).toMatchObject({ subsidiaryId: null, role: 'masterkey', kind: 'assigned' });
+    expect(people.every((p) => p.kind === 'assigned' || p.kind === 'central_reporter')).toBe(true);
   });
 });

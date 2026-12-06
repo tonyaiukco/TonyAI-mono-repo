@@ -125,6 +125,7 @@
   },
   "accessSaved": "Erişim güncellendi",
   "panelPersonMissing": "{name}, okuyabildiğiniz kullanıcı listesinde yok. Sayfayı yenileyip yeniden deneyin.",
+  "panelChangedMeanwhile": "{name} kişisinin erişimi bu pencere açıkken değişti. Hiçbir şey kaydedilmedi; güncel erişimini görmek için yeniden açın.",
   "disableDialog": {
     "title": "{name} devre dışı bırakılsın mı?",
     "description": "Bir sonraki işleminde oturumu kapatılır ve hesap yeniden etkinleştirilene kadar giriş yapamaz; ardından yeni bir şifre belirler. Kayıtları ve denetim geçmişi korunur.",

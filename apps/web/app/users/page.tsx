@@ -64,11 +64,11 @@ import {
   accessSummary,
   appendPage,
   assignableHere,
-  companyRoleChangePayload,
   companyRoleIn,
   companyRoleLines,
   companyRolesPayload,
   editableRoles,
+  focusedAccessPayload,
   initialCompanyRoles,
   invitableRoles,
   invitationNote,
@@ -89,6 +89,7 @@ import {
   toggleRowCategory,
   treePersonActions,
   type CompanyRolesDraft,
+  type FocusedAccessEdit,
   type Reader,
   reloadAfterAccessSave,
 } from "@/lib/users-view";
@@ -272,6 +273,48 @@ export default function UsersPage() {
       cursor = page.nextCursor ?? undefined;
     } while (cursor);
     return null;
+  }
+
+  /**
+   * Saves a change made at ONE company from the tree's panel (review N1): the
+   * person is read again first, and every other company row is sent as it
+   * now stands — never as the dialog read it, which another administrator may
+   * have changed meanwhile. When the focused company's row itself changed
+   * under the dialog, or the person is gone, nothing is written: the dialog
+   * closes and asks to be reopened.
+   */
+  async function saveFocusedAccess(
+    opened: UserSummaryDTO,
+    focusId: string,
+    edit: FocusedAccessEdit,
+    close: () => void,
+    done: (updated: UserSummaryDTO) => void,
+  ) {
+    setBusyId(opened.id);
+    try {
+      const fresh = await resolveMember(opened.id);
+      const name = opened.fullName || opened.email;
+      if (!fresh) {
+        close();
+        setTreeRefresh((n) => n + 1);
+        toast.error(t("panelPersonMissing", { name }));
+        return;
+      }
+      const access = focusedAccessPayload({ opened, fresh, focusId, edit, viewedId: readerViewedCompanyId(user) });
+      if (!access) {
+        close();
+        setTreeRefresh((n) => n + 1);
+        toast.error(t("panelChangedMeanwhile", { name }));
+        return;
+      }
+      const updated = await api.replaceUserAccess(opened.id, { access });
+      setUsers((list) => replaceUser(list, updated));
+      done(updated);
+    } catch (e) {
+      usersErrorToast(e);
+    } finally {
+      setBusyId(null);
+    }
   }
 
   /** Opens a role panel action on the person's listed account. */
@@ -668,10 +711,10 @@ export default function UsersPage() {
         onClose={() => setCompanyRoleTarget(null)}
         onSave={(target, role) => {
           const scope = companyRoleTarget;
-          const access = scope && companyRoleChangePayload(target, scope.subsidiaryId, role as CompanyRole, readerViewedCompanyId(user));
-          if (!scope || !access) return Promise.resolve();
-          return act(target, () => api.replaceUserAccess(target.id, { access }), (updated) => {
-            setCompanyRoleTarget(null);
+          if (!scope) return Promise.resolve();
+          const close = () => setCompanyRoleTarget(null);
+          return saveFocusedAccess(target, scope.subsidiaryId, { kind: "role", role: role as CompanyRole }, close, (updated) => {
+            close();
             setTreeRefresh((n) => n + 1);
             toast.success(t("roleChanged"));
             // A new standard user there holds no category yet: straight to choosing them.
@@ -692,18 +735,27 @@ export default function UsersPage() {
           setAccessTarget(null);
           setAccessFocus(null);
         }}
-        onSave={(target, draft) =>
-          act(target, () => api.replaceUserAccess(target.id, { access: companyRolesPayload(draft, readerViewedCompanyId(user)) }), (updated) => {
+        onSave={(target, draft) => {
+          const close = () => {
             setAccessTarget(null);
             setAccessFocus(null);
+          };
+          const saved = (updated: UserSummaryDTO) => {
+            close();
             setTreeRefresh((n) => n + 1);
             toast.success(t("accessSaved"));
             // The last grant this super_admin could see is gone, or the person
             // holds no role in the viewed company any more: the API, not the
             // row, says whether the account is still listed.
             if (reloadAfterAccessSave(user, target, updated)) void load();
-          })
-        }
+          };
+          // From the tree's panel: that company's row, every other one as it now stands (review N1).
+          if (accessFocus !== null) {
+            const row = draft.find((g) => g.subsidiaryId === accessFocus) ?? null;
+            return saveFocusedAccess(target, accessFocus, { kind: "row", row }, close, saved);
+          }
+          return act(target, () => api.replaceUserAccess(target.id, { access: companyRolesPayload(draft, readerViewedCompanyId(user)) }), saved);
+        }}
       />
       {mayAssignReporter && (
         <CentralReporterDialog

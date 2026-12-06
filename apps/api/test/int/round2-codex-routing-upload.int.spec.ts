@@ -7,11 +7,13 @@
  *     active super_admin falls back to the masterkeys (records and packages);
  *     with another super_admin there, that one decides;
  *  4. S11 — the operator's routing proof binds the submit row to the current
- *     attempt: an earlier attempt's row never proves it;
+ *     attempt: an earlier attempt's row never proves it, and an unnumbered
+ *     (pre-WP5) row proves only a first attempt or an item's only submit row;
  *  5. item 29 — a promoted upload whose answers turn to a final zero goes back
  *     to an intake, its file kept, and a positive answer promotes the same
  *     upload again; a final zero from the start never makes a draft; a legacy
- *     draft (never promoted) is still retired;
+ *     draft (never promoted) is still retired; an intake renewed between the
+ *     expiry's read and its discard keeps its row and file (re-review N4);
  *  6. disclosure — the tree's `holdsRecords` for a super_admin reads only the
  *     records it may read.
  * Synthetic tenants only, removed after each test with their Storage objects.
@@ -22,10 +24,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { AuditService } from '../../src/audit/audit.service';
 import { AccessAdminService } from '../../src/auth/access-admin.service';
 import type { RequestUser } from '../../src/auth/auth.types';
+import { BulkUploadsService } from '../../src/bulk-uploads/bulk-uploads.service';
 import { BulkPackageFormationService } from '../../src/bulk-uploads/package-formation.service';
 import { errorCodeOf } from '../../src/common/api-error';
 import { OnboardingOperator } from '../../src/onboarding/onboarding-operator';
 import type { PrismaService } from '../../src/prisma/prisma.service';
+import { StorageIntentsService } from '../../src/storage/storage-intents.service';
 import type { StorageService } from '../../src/storage/storage.service';
 import { at, CARD_COLUMN, cardWorkbook, type CardRow } from '../fixtures/bulk/mobile-combustion';
 import { addMember, attachEvidence, connect, connectOwner, createRecord, createTenant, type Tenant } from './db';
@@ -224,6 +228,29 @@ describe("4. the operator's routing proof names the current attempt (S11)", () =
       .toEqual([{ submissionCount: 2, queue: 'company_super_admins' }]);
   });
 
+  it('an unnumbered (pre-WP5) submit row proves a first attempt, or an item whose only submit row it is; never one of two close attempts', async () => {
+    const submittedAt = new Date(Date.now() - 3_600_000);
+    const record = (periodValue: string, submissionCount: number) => createRecord(owner, A, {
+      createdBy: A.users.standardUser.id, status: ActivityRecordStatus.submitted, submittedAt, submissionCount, periodValue,
+    }, { priced: true });
+    const first = await record('August', 1);
+    const twice = await record('July', 2);
+    const only = await record('June', 2);
+    await submitRow(first.id, submittedAt);
+    // Two attempts close together, neither numbered: the nearest proves no one.
+    await submitRow(twice.id, new Date(submittedAt.getTime() - 20_000));
+    await submitRow(twice.id, submittedAt);
+    // A count the rows do not bear out, with one unnumbered row in all: it is the item's only submission.
+    await submitRow(only.id, submittedAt);
+    const report = await operator().routing(A.organisationId, true);
+    const byId = new Map(report.items.map((i) => [i.id, i]));
+    expect(byId.get(first.id)).toMatchObject({ queue: 'company_super_admins', unresolved: null });
+    expect(byId.get(twice.id)).toMatchObject({ queue: null, unresolved: 'no_submission_record' });
+    expect(byId.get(only.id)).toMatchObject({ queue: 'company_super_admins', unresolved: null });
+    expect(await owner.reviewAssignment.count({ where: { activityRecordId: twice.id } })).toBe(0);
+    expect(await owner.reviewAssignment.count({ where: { activityRecordId: { in: [first.id, only.id] } } })).toBe(2);
+  });
+
   it('a bulk submit batch row (no entity) proves nothing', async () => {
     const submittedAt = new Date(Date.now() - 3_600_000);
     const record = await createRecord(owner, A, {
@@ -315,6 +342,44 @@ describe('5. a promoted upload whose answers turn to a final zero (item 29)', ()
     expect(await objectExists(runtime, 'import-sources', storagePath!)).toBe(true);
     expect((await values(user, file.id, file.positive)).eligibility).toMatchObject({ state: 'eligible', rows: 1 });
     expect((await stateOf(file.id)).state).toBe('draft');
+  });
+
+  it('an intake renewed between the expiry\'s read and its discard keeps its row and its file; the idle one is discarded (re-review N4)', async () => {
+    const user = A.users.standardUser;
+    const idle = await unknownFile(user, '34 ABC 507');
+    const renewed = await unknownFile(user, '34 ABC 508');
+    await owner.$executeRaw`UPDATE import_batches SET created_at = now() - interval '2 days', updated_at = now() - interval '2 days'
+                             WHERE id IN (${idle.id}::uuid, ${renewed.id}::uuid)`;
+    const idlePath = (await stateOf(idle.id)).storagePath!;
+    const renewedPath = (await stateOf(renewed.id)).storagePath!;
+    // The expiry reads both as stale; a promotion and demotion renews one before its discard.
+    const racing = new Proxy(runtime, {
+      get(target, prop) {
+        if (prop === 'importBatch') {
+          const real = target.importBatch;
+          return new Proxy(real, {
+            get(delegate, key) {
+              if (key !== 'findMany') return Reflect.get(delegate, key);
+              return async (args: Parameters<typeof real.findMany>[0]) => {
+                const rows = await real.findMany(args);
+                await owner.$executeRaw`UPDATE import_batches SET updated_at = now() WHERE id = ${renewed.id}::uuid`;
+                return rows;
+              };
+            },
+          });
+        }
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as PrismaService;
+    const service = new BulkUploadsService(racing, new AuditService(runtime), storage, new StorageIntentsService(runtime, storage), {} as never);
+    expect(await service.expireIntakes(A.organisationId)).toBe(1);
+    expect(await stateOf(idle.id)).toEqual({ state: 'discarded', storagePath: null });
+    expect(await objectExists(runtime, 'import-sources', idlePath)).toBe(false);
+    expect(await stateOf(renewed.id)).toEqual({ state: 'intake', storagePath: renewedPath });
+    expect(await objectExists(runtime, 'import-sources', renewedPath)).toBe(true);
+    expect(await owner.auditLog.count({ where: { entityId: renewed.id, entity: 'import_batch', action: 'delete' } })).toBe(0);
+    expect((await values(user, renewed.id, renewed.positive)).eligibility).toMatchObject({ state: 'eligible', rows: 1 });
   });
 
   it('a final zero from the start leaves no draft and no transition', async () => {

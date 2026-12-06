@@ -777,16 +777,17 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
    * no actor. Bounded per call; run before a new intake is stored.
    */
   async expireIntakes(organisationId?: string, now: Date = new Date()): Promise<number> {
+    const cutoff = new Date(now.getTime() - BULK_INTAKE_TTL_MS);
+    // Idle for the whole lifetime: a draft demoted back to an intake (a
+    // changed answer left a final zero) is kept a day from its demotion,
+    // not from its first upload (security-rls re-review S1).
+    const idle = { createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } };
     const stale = await this.prisma.importBatch.findMany({
       where: {
         ...(organisationId ? { organisationId } : {}),
         source: 'bulk',
         state: 'intake',
-        // Idle for the whole lifetime: a draft demoted back to an intake (a
-        // changed answer left a final zero) is kept a day from its demotion,
-        // not from its first upload (security-rls re-review S1).
-        createdAt: { lt: new Date(now.getTime() - BULK_INTAKE_TTL_MS) },
-        updatedAt: { lt: new Date(now.getTime() - BULK_INTAKE_TTL_MS) },
+        ...idle,
       },
       select: { id: true, organisationId: true, storagePath: true },
       orderBy: { createdAt: 'asc' },
@@ -797,8 +798,14 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
       if (!s.storagePath) continue;
       const ref: ObjectRef = { bucket: IMPORT_SOURCES_BUCKET, path: s.storagePath };
       const done = await this.prisma.$transaction(async (tx) => {
-        const { count } = await tx.importBatch.updateMany({ where: { id: s.id, state: 'intake' }, data: { state: 'discarded', storagePath: null } });
-        if (count === 0) return false;
+        // The age is asked again at the discard (PR2 review, N4): a promotion
+        // and demotion between the read and here renews `updatedAt`, and that
+        // intake — and its file — stays; so does one whose file changed.
+        const { count } = await tx.importBatch.updateMany({
+          where: { id: s.id, state: 'intake', storagePath: s.storagePath, ...idle },
+          data: { state: 'discarded', storagePath: null },
+        });
+        if (count !== 1) return false;
         await this.audit.recordSystem(
           { organisationId: s.organisationId, action: 'delete', entity: 'import_batch', entityId: s.id, diff: { bulk: { state: { before: 'intake', after: 'discarded' }, fileRemoved: true, reason: 'intake_expired' } } },
           tx,

@@ -52,8 +52,9 @@ export class UsersController {
 
   /**
    * PR2 (item 22): gives back one kept withdrawal; answers the person's rows.
-   * 404 outside the caller's scope, 409 `access_restore_incomplete` /
-   * `membership_exists` / `access_role_mismatch`.
+   * 404 outside the caller's scope (for a super_admin: any row not stored as
+   * a standard user's company row), 409 `access_restore_incomplete` /
+   * `access_restore_superseded` / `membership_exists` / `access_role_mismatch`.
    */
   @Post(':id/access/restore')
   @HttpCode(200)

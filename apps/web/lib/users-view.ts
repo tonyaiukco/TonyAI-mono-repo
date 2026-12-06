@@ -808,7 +808,7 @@ const NO_TREE_PERSON_ACTIONS: TreePersonActions = Object.freeze({ changeRole: fa
 /**
  * "Change role" and "Edit access" on a person at a company of the Users tree
  * (spec `organisation-hierarchy` "Role panel", "Other roles"): an ACTIVE
- * company role held at the selected company, where the node offers
+ * company role (never a central reporter grant) held at the selected company, where the node offers
  * `manage_people` (a masterkey anywhere, a super_admin in its own companies),
  * never on the reader's own row, and — with one company selected for the
  * session — only at that company (the editor saves that company alone).
@@ -818,9 +818,11 @@ const NO_TREE_PERSON_ACTIONS: TreePersonActions = Object.freeze({ changeRole: fa
 export function treePersonActions(
   reader: Reader | null | undefined,
   node: Pick<CompanyTreeNodeDTO, "kind" | "id" | "actions">,
-  person: Pick<CompanyTreePersonDTO, "profileId" | "subsidiaryId" | "role" | "state">,
+  person: Pick<CompanyTreePersonDTO, "profileId" | "subsidiaryId" | "role" | "state" | "kind">,
 ): TreePersonActions {
   if (!reader || node.kind !== "company" || !node.actions.includes("manage_people")) return NO_TREE_PERSON_ACTIONS;
+  // A central reporter grant is no company role: only a masterkey changes it, from its own dialog (review N6).
+  if (person.kind !== "assigned") return NO_TREE_PERSON_ACTIONS;
   if (person.state !== "active" || person.subsidiaryId !== node.id || person.profileId === reader.id) return NO_TREE_PERSON_ACTIONS;
   if (!isCompanyRole(person.role)) return NO_TREE_PERSON_ACTIONS;
   const viewedId = readerViewedCompanyId(reader);
@@ -830,21 +832,59 @@ export function treePersonActions(
 }
 
 /**
- * `PUT /users/:id/access` for a role changed in ONE company from the tree's
- * panel: every company row the person holds (as the reader sees them, with
- * one company viewed that one alone) unchanged, the chosen company's role
- * set — a standard user's categories kept, a super_admin's none. Null when
- * the person holds no role there (nothing to change).
+ * What the tree's panel changes at its one company: the role held there
+ * ("Change role"), or the row as the focused access editor left it ("Edit
+ * access"; null when the role there was withdrawn).
  */
-export function companyRoleChangePayload(
-  member: Pick<UserSummaryDTO, "role" | "access">,
-  subsidiaryId: string,
-  role: CompanyRole,
-  viewedId: string | null = null,
-): UserAccessGrantDTO[] | null {
-  const draft = initialCompanyRoles(member, viewedId);
-  if (!draft.some((g) => g.subsidiaryId === subsidiaryId)) return null;
-  return companyRolesPayload(setCompanyRole(draft, subsidiaryId, role), viewedId);
+export type FocusedAccessEdit = { kind: "role"; role: CompanyRole } | { kind: "row"; row: CompanyRolesDraft[number] | null };
+
+/**
+ * `PUT /users/:id/access` for a change made at ONE company from the tree's
+ * panel (review N1). The API replaces every company row, and the dialog may
+ * stay open while another administrator changes another company, so the
+ * payload is built at save time from the person read AGAIN (`fresh`): every
+ * company row as it now stands (as the reader sees them; with one company
+ * viewed, that one alone), and the focused company's row as edited — a
+ * standard user's categories in the product's order, a super_admin's none.
+ * A grant row is never sent.
+ *
+ * Null (nothing is written; the dialog is reopened): the focused company's
+ * row is not what the dialog read when it opened (`opened`) — withdrawn,
+ * given, or changed meanwhile — or the person's roles are not readable now.
+ */
+export function focusedAccessPayload(input: {
+  opened: Pick<UserSummaryDTO, "role" | "access">;
+  fresh: Pick<UserSummaryDTO, "role" | "access">;
+  focusId: string;
+  edit: FocusedAccessEdit;
+  viewedId?: string | null;
+}): UserAccessGrantDTO[] | null {
+  const { opened, fresh, focusId, edit } = input;
+  const viewedId = input.viewedId ?? null;
+  if (viewedId !== null && focusId !== viewedId) return null;
+  if (!rolesReadable(fresh)) return null;
+  const openedRow = initialCompanyRoles(opened, viewedId).find((g) => g.subsidiaryId === focusId) ?? null;
+  const freshRows = initialCompanyRoles(fresh, viewedId);
+  const freshRow = freshRows.find((g) => g.subsidiaryId === focusId) ?? null;
+  if (!sameCompanyRow(openedRow, freshRow)) return null;
+  let edited: CompanyRolesDraft[number] | null;
+  if (edit.kind === "role") {
+    if (!openedRow) return null;
+    edited = setCompanyRole([openedRow], focusId, edit.role)[0];
+  } else {
+    if (edit.row !== null && edit.row.subsidiaryId !== focusId) return null;
+    edited = edit.row;
+  }
+  const rows = freshRows.filter((g) => g.subsidiaryId !== focusId);
+  const at = freshRows.findIndex((g) => g.subsidiaryId === focusId);
+  if (edited) rows.splice(at === -1 ? rows.length : at, 0, edited);
+  return companyRolesPayload(rows, viewedId);
+}
+
+function sameCompanyRow(a: CompanyRolesDraft[number] | null, b: CompanyRolesDraft[number] | null): boolean {
+  if (a === null || b === null) return a === b;
+  const cats = (row: CompanyRolesDraft[number]) => (row.role === "standard_user" ? canonicalCategories(row.categories).join("|") : "");
+  return a.role === b.role && cats(a) === cats(b);
 }
 
 /** The role a person holds in one company, as the editor reads it; null where they hold none. */

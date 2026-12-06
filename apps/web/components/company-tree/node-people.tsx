@@ -56,14 +56,22 @@ export function NodePeople({ tree, node, actions }: { tree: CompanyTreeDTO; node
             const busy = actions?.busyProfileId === p.profileId;
             const name = p.fullName || p.email;
             return (
-              <li key={`${p.profileId}:${p.role}`} className="space-y-2 rounded-lg border bg-background px-3 py-2" data-testid="tree-person">
+              <li
+                key={`${p.profileId}:${p.kind}:${p.role}`}
+                className="space-y-2 rounded-lg border bg-background px-3 py-2"
+                data-testid="tree-person"
+                data-kind={p.kind}
+              >
                 <div className="flex items-start justify-between gap-2">
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-medium">{name}</span>
                     <span className="block truncate text-xs text-muted-foreground">{p.email}</span>
                   </span>
                   <span className="flex shrink-0 flex-col items-end gap-1">
-                    <span className="text-xs text-muted-foreground" data-testid="tree-person-role">{tUsers(`roles.${p.role}`)}</span>
+                    {/* A central reporter grant is named as such, never as a company role (review N6). */}
+                    <span className="text-xs text-muted-foreground" data-testid="tree-person-role">
+                      {p.kind === "central_reporter" ? tUsers("memberships.centralReporter") : tUsers(`roles.${p.role}`)}
+                    </span>
                     <MembershipStateBadge state={p.state} />
                   </span>
                 </div>

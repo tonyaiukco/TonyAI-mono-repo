@@ -162,7 +162,7 @@ interface State {
   /** PR2: memberships of this organisation created for identities whose home is elsewhere. */
   joined?: { profileId: string; organisationId: string; role: string }[];
   /** PR2: kept withdrawals (`membership_access_removals`). */
-  removals?: { id: string; profileId: string; organisationId: string; subsidiaryId: string; kind: string | null; role: string | null; categories: string[]; categoriesKnown: boolean; restoredAt: Date | null; restoredBy?: string }[];
+  removals?: { id: string; profileId: string; organisationId: string; subsidiaryId: string; kind: string | null; role: string | null; categories: string[]; categoriesKnown: boolean; restoredAt: Date | null; restoredBy?: string; removedAt?: Date }[];
   audits: AuditRow[];
   /** phase3 (task 4.3): the "you were added" emails owed. */
   notices: { profileId: string; subsidiaryIds: string[]; role: string }[];
@@ -269,6 +269,19 @@ function world(seed: Seed[]) {
         const id = `gen-${draft.invitations.length + 1}`;
         draft.invitations.push({ id, profileId: profileId!, organisationId: organisationId!, status: 'pending', language: language!, invitedBy: issuedBy, audience: audience! });
         return [{ id, expiresAt: new Date('2026-12-08T00:00:00.000Z') }];
+      }
+      // PR2 review (N2): a later withdrawal of the same company and kind
+      // (by `removedAt`, then id; a fixture without one reads as the epoch).
+      if (sql.includes('AS superseded')) {
+        const [id, kind] = values as string[];
+        const all = draft.removals ?? [];
+        const r = all.find((x) => x.id === id);
+        const at = (x: { removedAt?: Date }) => x.removedAt?.getTime() ?? 0;
+        return [{
+          superseded: !!r && all.some((n) => n.id !== r.id && n.profileId === r.profileId && n.organisationId === r.organisationId
+            && n.subsidiaryId === r.subsidiaryId && (n.kind === r.kind || n.kind === kind)
+            && (at(n) > at(r) || (at(n) === at(r) && n.id > r.id))),
+        }];
       }
       if (sql.includes('FROM membership_access_removals')) {
         const [id, profileId, organisationId] = values as string[];
@@ -2356,6 +2369,67 @@ describe('PR2 (item 22) — restoring a kept withdrawal', () => {
     await w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' });
     expect(w.rowsOf(T)).toEqual({ [`${A}/central_reporter`]: 'standard_user:Mobile Combustion' });
     await expect(w.service.restoreAccess(w.as(MK), 'aud', { removalId: 'rm-aud' })).rejects.toMatchObject({ response: { code: 'access_role_mismatch' } });
+  });
+});
+
+describe('PR2 review (N2, N3) — only the latest withdrawal is restored, and a super_admin restores only what the stored row lets it', () => {
+  const removal = (over: Partial<NonNullable<State['removals']>[number]> = {}) => ({
+    id: 'rm-1', profileId: T, organisationId: ORG, subsidiaryId: A, kind: 'assigned', role: 'standard_user',
+    categories: ['Electricity', 'Fuel'] as string[], categoriesKnown: true, restoredAt: null, ...over,
+  });
+
+  it('a stale form for an older, wider withdrawal is refused once a later one of the same company and kind exists (access_restore_superseded); nothing written; the latest restores', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    w.meanwhile((s) => {
+      s.removals = [
+        removal({ id: 'rm-1', removedAt: new Date('2026-12-01T10:00:00Z') }),
+        removal({ id: 'rm-2', categories: ['Fuel'], removedAt: new Date('2026-12-02T10:00:00Z') }),
+      ];
+    });
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' })).rejects.toMatchObject({ status: 409, response: { code: 'access_restore_superseded' } });
+    expect(w.state()).toEqual(before);
+    await w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-2' });
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Fuel' });
+  });
+
+  it('a later withdrawal that was itself restored still supersedes; one of another kind or company does not', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    w.meanwhile((s) => {
+      s.removals = [
+        removal({ id: 'rm-1', removedAt: new Date('2026-12-01T10:00:00Z') }),
+        removal({ id: 'rm-2', categories: ['Fuel'], removedAt: new Date('2026-12-02T10:00:00Z'), restoredAt: new Date('2026-12-03T10:00:00Z') }),
+        removal({ id: 'rm-3', subsidiaryId: B, removedAt: new Date('2026-12-01T10:00:00Z') }),
+        removal({ id: 'rm-4', subsidiaryId: B, kind: 'central_reporter', categories: ['Mobile Combustion'], removedAt: new Date('2026-12-02T10:00:00Z') }),
+      ];
+    });
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' })).rejects.toMatchObject({ response: { code: 'access_restore_superseded' } });
+    expect(w.state()).toEqual(before);
+    await w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-3' });
+    expect(w.rowsOf(T)).toEqual({ [`${B}/assigned`]: 'standard_user:Electricity,Fuel' });
+  });
+
+  it('a super_admin may not restore a role-less legacy row, a kind-less one or a super_admin\'s row, even when it asks for standard_user; nothing written', async () => {
+    const w = world([{ id: SA, role: 'super_admin', grants: { [A]: [] } }, { id: T, role: 'standard_user' }]);
+    w.meanwhile((s) => {
+      s.removals = [
+        removal({ id: 'rm-norole', role: null }),
+        removal({ id: 'rm-nokind', subsidiaryId: A, kind: null }),
+        removal({ id: 'rm-sa', role: 'super_admin', categories: [] }),
+      ];
+    });
+    const before = snapshot(w);
+    for (const removalId of ['rm-norole', 'rm-nokind', 'rm-sa']) {
+      await expect(w.service.restoreAccess(w.as(SA), T, { removalId, kind: 'assigned', role: 'standard_user', categories: ['Fuel'] }))
+        .rejects.toMatchObject({ status: 404, response: { code: 'user_not_found' } });
+    }
+    expect(w.state()).toEqual(before);
+    // A masterkey restores the legacy row as before, naming what it lacks.
+    const mk = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    mk.meanwhile((s) => { s.removals = [removal({ id: 'rm-norole', role: null })]; });
+    await mk.service.restoreAccess(mk.as(MK), T, { removalId: 'rm-norole', role: 'standard_user' });
+    expect(mk.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Electricity,Fuel' });
   });
 });
 

@@ -60,6 +60,7 @@ function matches(row: Row, where: Row = {}): boolean {
       if ('in' in v) return (v.in as unknown[]).includes(row[k]);
       if ('not' in v) return row[k] !== v.not;
       if ('notIn' in v) return !(v.notIn as unknown[]).includes(row[k]);
+      if ('lt' in v) return row[k] instanceof Date && v.lt instanceof Date && row[k].getTime() < v.lt.getTime();
     }
     // A column the fixture leaves out reads as SQL NULL (PR2: `retiredAt`).
     if (v === null) return row[k] === null || row[k] === undefined;
@@ -1356,5 +1357,32 @@ describe('the intake lifecycle in full (PR2, item 29; qa-auditor review)', () =>
     expect(scoped).toMatchObject({ where: { organisationId: 'org-x', source: 'bulk', state: 'intake', createdAt: { lt: new Date('2026-12-05T12:00:00.000Z') }, updatedAt: { lt: new Date('2026-12-05T12:00:00.000Z') } }, take: 20, orderBy: { createdAt: 'asc' } });
     expect(global.where).not.toHaveProperty('organisationId');
     expect(global.where).toMatchObject({ createdAt: { lt: new Date('2026-12-05T12:00:00.000Z') }, updatedAt: { lt: new Date('2026-12-05T12:00:00.000Z') } });
+  });
+
+  it('expiry asks the age again at the discard: an intake renewed after it was read keeps its row and file (PR2 review, N4)', async () => {
+    const now = new Date('2026-12-06T12:00:00.000Z');
+    const old = new Date('2026-12-04T12:00:00.000Z');
+    const stalePath = 'org-x/stale.csv';
+    const renewedPath = 'org-x/renewed.csv';
+    db.importBatches.push(
+      { id: 'b-stale', organisationId: 'org-x', source: 'bulk', state: 'intake', storagePath: stalePath, createdAt: old, updatedAt: old },
+      // Read as stale, then demoted again (a changed answer) before its discard.
+      { id: 'b-renewed', organisationId: 'org-x', source: 'bulk', state: 'intake', storagePath: renewedPath, createdAt: old, updatedAt: new Date('2026-12-06T11:59:00.000Z') },
+    );
+    prisma.importBatch.findMany.mockResolvedValueOnce([
+      { id: 'b-stale', organisationId: 'org-x', storagePath: stalePath },
+      { id: 'b-renewed', organisationId: 'org-x', storagePath: renewedPath },
+    ]);
+    const recordSystem = vi.fn(async () => undefined);
+    Object.assign(audit, { recordSystem });
+    intents.enqueueDeletes.mockClear();
+    intents.runNow.mockClear();
+    expect(await service.expireIntakes('org-x', now)).toBe(1);
+    expect(recordSystem.mock.calls.map((c) => (c as unknown as [Row])[0].entityId)).toEqual(['b-stale']);
+    expect(db.importBatches.find((r) => r.id === 'b-stale')).toMatchObject({ state: 'discarded', storagePath: null });
+    expect(db.importBatches.find((r) => r.id === 'b-renewed')).toMatchObject({ state: 'intake', storagePath: renewedPath });
+    expect(intents.enqueueDeletes).toHaveBeenCalledTimes(1);
+    expect(intents.enqueueDeletes.mock.calls[0]![1]).toEqual([{ bucket: expect.any(String), path: stalePath }]);
+    expect(intents.runNow.mock.calls).toEqual([[[{ bucket: expect.any(String), path: stalePath }]]]);
   });
 });
