@@ -1292,6 +1292,27 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
  * fails until it does).
  */
 export const INTEGRITY_CHECKS = Object.freeze([
+  ['bulk_rows', 'bulk_rows_period_check', '40f9aa108188fc23b8bd7a772c200576'],
+  ['bulk_rows', 'bulk_rows_skip_reason_check', '708c3b24145280c663f7c33f1ac42af6'],
+  ['bulk_rows', 'bulk_rows_state_check', '43b91edad4dd42704542d3bab79ddb27'],
+  ['bulk_rows', 'bulk_rows_values_check', '5a53b009722a4844e83e497a8922d752'],
+  ['fuel_batches', 'fuel_batches_category_check', 'adfdb7d910f7c023992e901884c9ff0e'],
+  ['fuel_batches', 'fuel_batches_invoice_ref_check', '9ece984b43e7574c9ecb37896ce08608'],
+  ['fuel_batches', 'fuel_batches_sequence_check', 'f35446ca26f17c0b971c8defccd94e71'],
+  ['fuel_batches', 'fuel_batches_shape_check', '448d5405a8b7b6c40772cb29adbd1dd3'],
+  ['fuel_batches', 'fuel_batches_source_check', '70533fe736618ab48e2d82ccf217e65e'],
+  ['fuel_batches', 'fuel_batches_status_check', '9b41335df598d7725e2ca09b3c56d862'],
+  ['fuel_batches', 'fuel_batches_submitted_check', 'ad62a1426ae9f1419c9a83daa7d8d643'],
+  ['fuel_batches', 'fuel_batches_usage_check', 'cd20ff2dfc5511645f8810702083c3ab'],
+  ['fuel_batches', 'fuel_batches_withdrawn_check', '8be5b57548de851b54d791aaac56dd3c'],
+  ['fuel_rows', 'fuel_rows_fuel_check', 'c244be5d5189c31a0f2ea07b913d0481'],
+  ['fuel_rows', 'fuel_rows_shell_invoice_check', 'f4e4c6016ee97528a32e9ed5636a7597'],
+  ['fuel_rows', 'fuel_rows_source_check', '03f5dd8380d367e2b4870626aa8e211b'],
+  ['fuel_rows', 'fuel_rows_source_shape_check', '31cb1a17c57d9af28f1a03b9de2eccfb'],
+  ['fuel_rows', 'fuel_rows_state_check', '969fc28594eacba57663ec7a7214cb98'],
+  ['fuel_rows', 'fuel_rows_state_columns_check', '4cb4e3e382b9f7a26a1b77da06f0027e'],
+  ['fuel_rows', 'fuel_rows_usage_check', 'cd20ff2dfc5511645f8810702083c3ab'],
+  ['fuel_rows', 'fuel_rows_values_check', '036e2f6438518d186cacdfb6393d914c'],
   // phase3-round2-foundation (item 26): a retirement names its time before its actor.
   ['locations', 'locations_retired_check', 'af34449b5b951e9c15bcc31d913f66b1'],
   // PR2 review: `invitation_issuances` and `membership_access_removals` carry

@@ -120,6 +120,15 @@ export function assessDatasetWithTicks(
 
   // --- Sources: countable, and every other one a record could name.
   const boundaryOwn = boundaryGaps(boundary, BOUNDARY_CATEGORIES_BY_DATASET_SCHEMA[schemaVersion], rules);
+  if (schemaVersion === 6) {
+    for (const cell of boundary.applicability) {
+      if (cell.applicability === 'undetermined' && !boundaryOwn.some(g => g.code === 'applicability_undetermined'
+        && g.entity.subsidiaryId === cell.subsidiaryId && g.entity.locationId === cell.locationId && g.category === cell.category)) {
+        boundaryOwn.push({ code: 'applicability_undetermined', entity: { subsidiaryId: cell.subsidiaryId, locationId: cell.locationId },
+          category: cell.category, sourceIds: [], obligationIds: [], recordIds: [] });
+      }
+    }
+  }
   const conflicting = new Set(
     boundaryOwn.filter((g) => g.code === 'attribution_conflict').flatMap((g) => g.sourceIds),
   );

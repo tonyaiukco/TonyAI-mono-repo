@@ -1,3 +1,4 @@
+import { declareReporterBoundary } from './reporter-grant-fixture';
 /**
  * LP4-03 on the real database (docs/api/reports-and-issuance.md "Live reports"; Decisions 2026-10-24,
  * K2–K4): a live report is read in ONE REPEATABLE READ snapshot, so an
@@ -123,14 +124,16 @@ function declaration(): PutInventoryBoundarySubsidiaryRequest {
   };
 }
 async function openVersion(): Promise<string> {
-  const service = new InventoryBoundariesService(runtime, new AuditService(runtime));
+  const service = new InventoryBoundariesService(owner, new AuditService(owner));
   const user = await withAccess(admin());
   const { id } = await service.create(user, { reportingYear: YEAR });
   await service.putSubsidiary(user, id, S, declaration());
+  await owner.$queryRaw`SELECT public.boundary_declaration_refresh(${t.organisationId}::uuid, ${YEAR}::integer)::text`;
   return id;
 }
 
 describe('one snapshot: inventory changes while a report is built (K2)', () => {
+  beforeEach(async () => { await declareReporterBoundary(runtime, admin(), [{ subsidiaryId: S, categories: ['Electricity'] }], YEAR); });
   it('holds the badge, counts, totals and ledger to one moment; the next report shows every change', async () => {
     const a = await record('January', ActivityRecordStatus.approved, 10);
     const b = await record('February', ActivityRecordStatus.approved, 20);

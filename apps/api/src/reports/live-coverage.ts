@@ -1,3 +1,4 @@
+import { effectiveDeclarationRows } from '../inventory-boundary/declared-records';
 import { CATEGORY_SCOPE_MAP, REPORT_DATASET_SCHEMA_VERSION, type ReportCoverageGapCode, type ReportLiveCoverage } from '@tonyai/shared-types';
 import { QueryTooBroadError } from '../common/api-error';
 import { CaptureSnapshot } from '../common/capture-snapshot';
@@ -61,6 +62,7 @@ export async function readLiveCoverage(
   const closed = await db.reportingYearClosure.findFirst({ where: {
     organisationId: query.organisationId, reportingYear: query.reportingYear, scope: 'organisation', reopenedAt: null,
   } });
+  const effective = effectiveDeclarationRows(current.cells, current.sources);
   const boundary = buildBoundarySnapshot({
     header: { id: current.id, organisationId: current.organisationId, reportingYear: current.reportingYear,
       version: current.sourceVersion ?? 0, decision: closed ? 'confirmed' : 'unconfirmed', frozenAt: null,
@@ -69,8 +71,8 @@ export async function readLiveCoverage(
       liveGeographyCode: e.subsidiary.geographyCode, frozenName: null, frozenGeographyCode: null })),
     sites: current.entities.flatMap(e => e.location && e.locationId ? [{ ...e, locationId: e.locationId, liveName: e.location.name,
       liveGeographyCode: e.location.geographyCode, frozenName: null, frozenGeographyCode: null }] : []),
-    policies: current.policies, cells: current.cells.filter(c => c.applicability === 'included' || c.reason),
-    sources: current.sources.map(source => ({ ...source, id: source.sourceKey })),
+    policies: current.policies, cells: effective.cells,
+    sources: effective.sources.map(source => ({ ...source, id: source.sourceKey })),
   });
 
   let facts: Awaited<ReturnType<typeof readCaptureFacts>>;

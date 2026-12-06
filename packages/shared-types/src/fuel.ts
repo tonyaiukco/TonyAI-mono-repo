@@ -371,8 +371,8 @@ export interface FuelBatchDTO {
   withdrawnBy: string | null;
   withdrawnAt: string | null;
   withdrawnReason: string | null;
-  rowCount: number;
-  litres: string;
+  rowCount: number | null;
+  litres: string | null;
   /** Sum of its live records' figures; null when none is calculated. */
   tCo2e: number | null;
   evidenceCount: number;

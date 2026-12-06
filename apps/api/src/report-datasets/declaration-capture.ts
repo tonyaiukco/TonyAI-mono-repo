@@ -1,3 +1,4 @@
+import { effectiveDeclarationRows } from '../inventory-boundary/declared-records';
 import { ConflictException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@tonyai/db';
@@ -46,13 +47,10 @@ export async function freezeDeclaration(prisma: PrismaService, audit: AuditServi
     }] : []) });
     await tx.inventoryAttributionPolicy.createMany({ data: declaration.policies.map(({ subsidiaryId, category, level, reportingPeriod }) =>
       ({ boundaryId: id, subsidiaryId, category, level, reportingPeriod })) });
-    const explicitlyExcluded = new Set(declaration.cells.filter(c => c.locationId === null && c.applicability !== 'included').map(c => c.subsidiaryId + ':' + c.category));
-    // The frozen version format represents unticked categories without a reason by absence.
-    await tx.inventoryApplicabilityCell.createMany({ data: declaration.cells.filter(c =>
-      (c.applicability === 'included' || c.reason) && (!c.locationId || !explicitlyExcluded.has(c.subsidiaryId + ':' + c.category)),
-    ).map(({ subsidiaryId, locationId, locationKey, category, applicability, reason }) =>
+    const effective = effectiveDeclarationRows(declaration.cells, declaration.sources);
+    await tx.inventoryApplicabilityCell.createMany({ data: effective.cells.map(({ subsidiaryId, locationId, locationKey, category, applicability, reason }) =>
       ({ boundaryId: id, subsidiaryId, locationId, locationKey, category, applicability, reason })) });
-    await tx.inventorySource.createMany({ data: declaration.sources.filter(s => !s.category || !explicitlyExcluded.has(s.subsidiaryId + ':' + s.category))
+    await tx.inventorySource.createMany({ data: effective.sources
       .map(({ declarationId: _decl, organisationId: _org, sourceKey: _key, ...source }) => ({
         ...source, id: randomUUID(), boundaryId: id,
         includedActivityKey: source.mapping === 'mapped' && source.applicability === 'included' ? source.activityType ?? '' : null,

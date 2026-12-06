@@ -176,20 +176,24 @@ async function withAccess(user: RequestUser): Promise<RequestUser> {
 
 /** An open version of S for `year`, declared whole, written by the routes' service. */
 async function openVersion(year = YEAR): Promise<string> {
-  const service = new InventoryBoundariesService(runtime, new AuditService(runtime));
+  const service = new InventoryBoundariesService(owner, new AuditService(owner));
   const user = await withAccess(admin());
   const { id } = await service.create(user, { reportingYear: year });
   await service.putSubsidiary(user, id, S, declaration());
+  // Model a version and its foundation backfill from before the writer cutover.
+  await owner.$queryRaw`SELECT public.boundary_declaration_refresh(${t.organisationId}::uuid, ${year}::integer)::text`;
   return id;
 }
 
 /** An open version of `year` declaring S (whole) and S2 (a holding). */
 async function twoSubsidiaryVersion(year = YEAR): Promise<string> {
-  const service = new InventoryBoundariesService(runtime, new AuditService(runtime));
+  const service = new InventoryBoundariesService(owner, new AuditService(owner));
   const user = await withAccess(admin());
   const { id } = await service.create(user, { reportingYear: year });
   await service.putSubsidiary(user, id, S, declaration());
   await service.putSubsidiary(user, id, S2, holdingDeclaration());
+  // Model a version and its foundation backfill from before the writer cutover.
+  await owner.$queryRaw`SELECT public.boundary_declaration_refresh(${t.organisationId}::uuid, ${year}::integer)::text`;
   return id;
 }
 

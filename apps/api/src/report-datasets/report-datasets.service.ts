@@ -1,3 +1,4 @@
+import { declaredRecords } from '../inventory-boundary/declared-records';
 import { freezeDeclaration, verifyDeclarationFreeze } from './declaration-capture';
 import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
@@ -182,6 +183,7 @@ export class ReportDatasetsService {
       const selected = {
         subsidiaryId: { in: selection.subsidiaryId !== undefined ? [selection.subsidiaryId] : declared },
         reportingYear: header.reportingYear,
+        AND: [await declaredRecords(tx, organisationId, selection.subsidiaryId ? [selection.subsidiaryId] : declared, header.reportingYear)],
         scope: { in: scopes },
         ...(selection.category === undefined ? {} : { category: selection.category }),
       };

@@ -489,7 +489,7 @@ export interface FuelPackageDTO {
   periodRange: { first: FuelPackagePeriodDTO; last: FuelPackagePeriodDTO } | null;
   /** The category's unit (`litres` for mobile combustion). */
   unit: string;
-  totalsByFuel: Array<{ fuel: ManualFuel; rows: number; quantity: string }>;
+  totalsByFuel: Array<{ fuel: ManualFuel; rows: number; quantity: string | null }>;
   evidence: Array<{ id: string; fileName: string }>;
   /** Skipped rows attributed to this package’s company and location within its upload. */
   upload: { outOfScope: PackageSkipTotalDTO; skipped: PackageSkipTotalDTO };

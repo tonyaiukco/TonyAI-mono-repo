@@ -179,11 +179,12 @@ async function withAccess(user: RequestUser): Promise<RequestUser> {
 
 /** A version of YEAR declaring `declarations`, confirmed unless asked not to. */
 async function version(declarations: Array<[string, PutInventoryBoundarySubsidiaryRequest]>, confirm = true, reportingYear = YEAR): Promise<string> {
-  const service = new InventoryBoundariesService(runtime, new AuditService(runtime));
+  const service = new InventoryBoundariesService(owner, new AuditService(owner));
   const user = await withAccess(admin());
   const { id } = await service.create(user, { reportingYear });
   for (const [subsidiaryId, declaration] of declarations) await service.putSubsidiary(user, id, subsidiaryId, declaration);
   if (confirm) await service.confirm(user, id);
+  await owner.$queryRaw`SELECT public.boundary_declaration_refresh(${t.organisationId}::uuid, ${reportingYear}::integer)::text`;
   return id;
 }
 

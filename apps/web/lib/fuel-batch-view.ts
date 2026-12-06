@@ -173,9 +173,9 @@ export interface PackageCardFacts {
   company: string | null;
   /** The first and last period; `last` null when the package covers one period; null when it holds no row. */
   periods: { first: string; last: string | null } | null;
-  rows: number;
+  rows: number | null;
   unit: string;
-  totalsByFuel: Array<{ fuel: ManualFuel; rows: number; quantity: string }>;
+  totalsByFuel: Array<{ fuel: ManualFuel; rows: number; quantity: string | null }>;
   tCo2e: number | null;
   evidence: Array<{ id: string; fileName: string }>;
   uploader: string | null;
@@ -231,8 +231,8 @@ export interface LegacyCardFacts {
   usage: FuelUsage | null;
   /** The months its rows fall in, oldest first. */
   months: string;
-  rows: number;
-  litres: string;
+  rows: number | null;
+  litres: string | null;
   tCo2e: number | null;
   author: string | null;
   status: FuelBatchStatus;

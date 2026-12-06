@@ -7,6 +7,7 @@ import enFuel from '../apps/web/messages/en/fuel.json';
 import enTrail from '../apps/web/messages/en/recordTrail.json';
 import {
   API_BASE,
+  ADMIN_EMAIL,
   APPROVER_EMAIL,
   CENTRAL_REPORTER_MEMBERSHIP,
   ENTRY_EMAIL,
@@ -77,6 +78,11 @@ interface PackageRead {
 test.beforeAll(async ({ request }) => {
   await cleanupFuelData(request);
   await loadOfficialTrForApproval();
+  const headers = bearer(await getAccessToken(request, ADMIN_EMAIL));
+  const tick = await request.put(`${API_BASE}/boundary-declarations/2025/cells`, {
+    headers, data: { subsidiaryId: SUB.logistics, locationId: null, category: 'Mobile Combustion', applicability: 'included' },
+  });
+  expect(tick.status(), await tick.text()).toBe(200);
 });
 test.afterAll(async ({ request }) => {
   await cleanupFuelData(request);

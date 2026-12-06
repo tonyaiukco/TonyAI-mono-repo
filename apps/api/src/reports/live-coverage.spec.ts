@@ -170,7 +170,7 @@ describe('readLiveCoverage', () => {
     const { open } = snapshotOf({ id: 'b-1', frozenAt: new Date() });
     boundaryRead.value = frozenBoundary();
     const answer = await readLiveCoverage(await open(), query({
-      accessibleSubsidiaryIds: [SUB, 'sub-out'], reportSubsidiaryIds: ['sub-out'], selection: { subsidiaryId: 'sub-out' },
+      accessibleSubsidiaryIds: [SUB, SUB_B, 'sub-out'], reportSubsidiaryIds: ['sub-out'], selection: { subsidiaryId: 'sub-out' },
     }), LIMITS);
     expect(answer).toMatchObject({ state: 'assessed', selection: 'extract', reading: 'outside_boundary' });
   });

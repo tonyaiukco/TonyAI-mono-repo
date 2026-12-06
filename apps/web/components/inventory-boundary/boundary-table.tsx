@@ -48,6 +48,7 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
     INVENTORY_CATEGORIES.filter(category => declarationSelection(declaration, company.id, category) === "included"),
   )])), [declaration, companies]);
   const [ticks, setTicks] = useState<Ticks>(stored);
+  const [excludeUnresolved, setExcludeUnresolved] = useState<Set<string>>(new Set());
   const [summary, setSummary] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const written = useRef<Map<string, ReadonlySet<InventoryCategory>>>(new Map());
@@ -55,6 +56,7 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
   const baseline = () => overlayWritten(stored, written.current);
   useEffect(() => {
     setTicks(stored);
+    setExcludeUnresolved(new Set());
   }, [stored]);
 
   const columns = tableColumns(companies, coverage, year);
@@ -67,14 +69,17 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
   }
 
   async function save(): Promise<string | null> {
-    const changed = changedCompanies(baseline(), ticks).filter(writable);
+    const changed = new Set(changedCompanies(baseline(), ticks).filter(writable));
+    for (const id of companies.map(company => company.id).filter(writable)) {
+      if (columns.some(category => excludeUnresolved.has(id + ":" + category))) changed.add(id);
+    }
     setSaving(true);
     try {
       for (const id of changed) {
         const saved = new Set(baseline().get(id));
         for (const category of columns) {
           const included = ticks.get(id)?.has(category) ?? false;
-          if (saved.has(category) === included) continue;
+          if (saved.has(category) === included && !excludeUnresolved.has(id + ":" + category)) continue;
           const seen = declaration.cells.find(c => c.subsidiaryId === id && !c.locationId && c.category === category);
           const expectedApplicability: "included" | "excluded" | "undetermined" | null = savedStates.current.get(id + ":" + category) ?? seen?.applicability ?? null;
           const body = { subsidiaryId: id, locationId: null, category, expectedApplicability, applicability: included ? "included" as const : "excluded" as const };
@@ -89,7 +94,7 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
           savedStates.current.set(id + ":" + category, body.applicability);
         }
       }
-      if (changed.length) {
+      if (changed.size) {
         onWritten(await api.currentDeclaration(year));
         written.current = new Map();
         savedStates.current.clear();
@@ -106,7 +111,7 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
     }
   }
 
-  useImperativeHandle(ref, () => ({ save, pending: () => changedCompanies(baseline(), ticks).some(writable) }));
+  useImperativeHandle(ref, () => ({ save, pending: () => excludeUnresolved.size > 0 || changedCompanies(baseline(), ticks).some(writable) }));
 
   const summaryNote = summary && (
     <p className="text-sm" role="status" data-testid="boundary-table-summary">
@@ -167,12 +172,15 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
                   {columns.map((category) => (
                     <td key={category} className="p-2 text-center">
                       {cellOffered(company, category, coverage, year) ? (
-                        <Checkbox
-                          checked={ticks.get(company.id)?.has(category) ?? false}
+                        <><Checkbox
+                          checked={ticks.get(company.id)?.has(category) || (declarationSelection(declaration, company.id, category) === "undetermined" && !excludeUnresolved.has(company.id + ":" + category) ? "indeterminate" : false)}
                           disabled={!rowWritable || saving}
                           onCheckedChange={() => setTicks((cur) => toggleCell(cur, company.id, category))}
                           aria-label={t("table.cell", { category: tCategories(category), name: company.legalName })}
                         />
+                        {rowWritable && declarationSelection(declaration, company.id, category) === "undetermined" && !ticks.get(company.id)?.has(category) && !excludeUnresolved.has(company.id + ":" + category) &&
+                          <Button type="button" size="sm" variant="ghost" disabled={saving}
+                            onClick={() => setExcludeUnresolved(cur => new Set(cur).add(company.id + ":" + category))}>{t("table.exclude")}</Button>}</>
                       ) : (
                         <span className="text-muted-foreground" title={t("table.notOffered")} aria-label={t("table.notOffered")}>
                           —

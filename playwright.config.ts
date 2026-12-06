@@ -23,7 +23,8 @@ function loadE2EEnv(): void {
   process.env.E2E_SUPABASE_SERVICE_KEY ??= readVar('apps/api/.env', 'SUPABASE_SERVICE_ROLE_KEY');
   // The database owner, for the one teardown the service role may not do:
   // deleting committed activity records (K5's delete guard, LP3-03).
-  process.env.E2E_FACTOR_LOADER_DATABASE_URL ??= process.env.FACTOR_LOADER_DATABASE_URL ?? readVar('apps/api/.env', 'FACTOR_LOADER_DATABASE_URL');
+  const loaderUrl = process.env.FACTOR_LOADER_DATABASE_URL || readVar('apps/api/.env', 'FACTOR_LOADER_DATABASE_URL');
+  if (loaderUrl) process.env.E2E_FACTOR_LOADER_DATABASE_URL ??= loaderUrl;
   process.env.E2E_OWNER_DATABASE_URL ??= process.env.DIRECT_URL ?? readVar('apps/api/.env', 'DIRECT_URL');
 }
 loadE2EEnv();

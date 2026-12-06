@@ -5,10 +5,11 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ActivityRecordStatus, Prisma, UserRole } from '@tonyai/db';
 import type { Category, CentralReporterGrantInput } from '@tonyai/shared-types';
-import { BULK_UPLOAD_COLUMNS, tickDeclaration } from '@tonyai/shared-types';
+import { BULK_UPLOAD_COLUMNS } from '@tonyai/shared-types';
 import { AuditService } from '../../src/audit/audit.service';
 import type { RequestUser } from '../../src/auth/auth.types';
-import { InventoryBoundariesService } from '../../src/inventory-boundary/inventory-boundaries.service';
+import { DeclarationCellsController } from '../../src/inventory-boundary/declaration-cells';
+import { ReportDatasetsService } from '../../src/report-datasets/report-datasets.service';
 import { BulkUploadService } from '../../src/bulk-upload/bulk-upload.service';
 import type { StorageService } from '../../src/storage/storage.service';
 import { lifecycleServices, storageStub } from './services';
@@ -1474,45 +1475,23 @@ describe('reviewed reporter assignments', () => {
     }
   });
 
-  it('requires review when the chosen open version freezes before the grant acquires its lock', async () => {
+  it('keeps the reviewed current grant eligible after an internal report freeze', async () => {
     const admin = tenant.users.masterkey;
-    const target = tenant.users.standardUser.id;
     const id = await declareReporterBoundary(runtime, admin, [{ subsidiaryId: S(), categories: ['Electricity'] }]);
-    const reader = connect();
-    const frozen = deferred();
-    const commit = deferred();
-    const freeze = owner.$transaction(async tx => {
-      await tx.inventoryBoundary.update({ where: { id }, data: { frozenAt: new Date() } });
-      frozen.resolve();
-      await commit.promise;
-    });
-    try {
-      await frozen.promise;
-      const pid = await backendPid(reader);
-      const send = accessAdmin(reader).setCentralReporterGrant(admin, target, reviewedGrant(S(), ['Electricity']));
-      const refusal = expect(send).rejects.toMatchObject({ status: 409, response: { code: 'reporter_grant_review_required' } });
-      const state = await settledOrBlocked(send, pid, observer);
-      commit.resolve();
-      await freeze;
-      await refusal;
-      expect(state).toBe('blocked');
-      expect(await owner.userSubsidiaryAccess.count({ where: { userId: target, kind: 'central_reporter' } })).toBe(0);
-      expect(await owner.auditLog.count({ where: { entityId: target, entity: 'subsidiary_access' } })).toBe(0);
-    } finally {
-      commit.resolve();
-      await Promise.allSettled([freeze]);
-      await reader.$disconnect();
-    }
+    const reports = new ReportDatasetsService(runtime, new AuditService(runtime));
+    await reports.capture(admin, { boundaryId: id });
+    await accessAdmin(runtime).setCentralReporterGrant(admin, tenant.users.standardUser.id, reviewedGrant(S(), ['Electricity']));
+    expect(await owner.userSubsidiaryAccess.findUnique({ where: accessKey(tenant.users.standardUser.id, S(), 'central_reporter') })).toBeTruthy();
   });
 
   it('requires review when a concurrent declaration changes an eligible pair', async () => {
     const admin = tenant.users.masterkey;
-    const id = await declareReporterBoundary(runtime, admin, [{ subsidiaryId: S(), categories: ['Electricity'] }]);
+    await declareReporterBoundary(runtime, admin, [{ subsidiaryId: S(), categories: ['Electricity'] }]);
     const reader = connect();
     const editor = connect();
-    const hold = holdBefore(editor, 'InventoryBoundarySubsidiary', 'deleteMany');
-    const edit = new InventoryBoundariesService(hold.client, new AuditService(hold.client))
-      .putSubsidiary(admin, id, S(), tickDeclaration(['Mobile Combustion']));
+    const hold = holdBefore(editor, 'BoundaryDeclarationCell', 'upsert');
+    const edit = new DeclarationCellsController(hold.client, new AuditService(hold.client))
+      .put(admin, 2026, { subsidiaryId: S(), locationId: null, category: 'Electricity', applicability: 'excluded', confirmAffectedRecords: await owner.activityRecord.count({ where: { subsidiaryId: S(), reportingYear: 2026, category: 'Electricity' } }) });
     try {
       await hold.reached();
       const pid = await backendPid(reader);

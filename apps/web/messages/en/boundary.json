@@ -206,6 +206,8 @@
     "closeYear": "Close {year}",
     "reopenYear": "Reopen {year}",
     "reopenReason": "Reason for reopening",
+    "commonReason": "Common reason for exclusions",
+    "exclude": "Exclude",
     "excludeReason": "Reason for excluding {category} at {company}",
     "cancelClosure": "Cancel",
     "confirmExclusion": "Exclude this category? Its {count} records will be retained and excluded from totals.",

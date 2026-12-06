@@ -76,18 +76,32 @@ export class YearClosureController {
         where: { organisationId_reportingYear: { organisationId: org, reportingYear: year } },
         include: { cells: true, sources: true },
       });
-      if (!declaration) throw invalidPairs();
+      if (!declaration && !expanded.rows.length) throw invalidPairs();
       const provided = new Set(expanded.rows.map(pair => pair.subsidiaryId + ':' + pair.category));
       for (const company of companies) {
         const offered = coverage.entries.find(entry => entry.reportingYear === year && entry.geographyCode === company.geographyCode);
         for (const category of INVENTORY_CATEGORIES) {
           const pair = company.id + ':' + category;
           if (!offered?.categories.includes(category)) continue;
-          const state = declarationSelection(declaration, company.id, category);
+          const state = declaration ? declarationSelection(declaration, company.id, category) : 'excluded';
           if (state === 'undetermined' || (state !== 'included' && !provided.delete(pair))) throw invalidPairs();
         }
       }
       if (provided.size) throw invalidPairs();
+      if (!declaration) {
+        const native = await tx.boundaryDeclaration.create({ data: { organisationId: org, reportingYear: year } });
+        const companyKey = '00000000-0000-0000-0000-000000000000';
+        const ids = [...new Set(expanded.rows.map(pair => pair.subsidiaryId))];
+        await tx.boundaryDeclarationEntity.createMany({ data: ids.map(subsidiaryId => ({
+          declarationId: native.id, organisationId: org, subsidiaryId, locationKey: companyKey, firstMonth: 1, lastMonth: 12,
+        })) });
+        for (const { subsidiaryId, category, reason } of expanded.rows) {
+          const cell = { subsidiaryId, category, applicability: 'excluded', reason };
+          await tx.boundaryDeclarationCell.create({ data: { ...cell, declarationId: native.id, organisationId: org, locationKey: companyKey } });
+          await this.audit.record(actor, { action: 'update', entity: 'inventory_boundary', entityId: native.id,
+            diff: { reportingYear: year, subsidiaryId, category, before: null, after: { applicability: 'excluded', reason } } }, tx);
+        }
+      }
       const closure = await tx.reportingYearClosure.create({ data: { organisationId: org, reportingYear: year, scope: 'organisation', closedBy: user.id, openKey: key } });
       if (expanded.rows.length) await tx.reportingYearClosureExclusion.createMany({ data: expanded.rows.map(pair => ({ ...pair, organisationId: org, closureId: closure.id })) });
       const result: YearClosureDTO = { id: closure.id, organisationId: org, reportingYear: year, scope: 'organisation', subsidiaryId: null, closedBy: user.id, closedAt: closure.closedAt.toISOString(), reopened: null, exclusions: expanded.rows };

@@ -84,8 +84,8 @@ interface PackageFacts {
   fileName: string;
   uploadedBy: string;
   locationName: string | null;
-  rows: number;
-  quantity: string;
+  rows: number | null;
+  quantity: string | null;
   /** Oldest first; a yearly period (month null) before the months of its year. */
   periods: FuelPackagePeriodDTO[];
   totalsByFuel: FuelPackageDTO['totalsByFuel'];
@@ -347,7 +347,7 @@ export class FuelBatchesService {
         WHERE fuel_batch_id = ANY(${ids}::uuid[]) ORDER BY 1, 2, 3`,
       this.prisma.activityRecord.findMany({
         where: { fuelBatchId: { in: ids }, status: { not: 'voided' } },
-        select: { fuelBatchId: true, calculation: true, reportedBySubsidiaryId: true, createdBy: true, subsidiaryId: true, status: true, id: true, entryParty: true },
+        select: { fuelBatchId: true, activityUnit: true, activityValue: true, calculation: true, reportedBySubsidiaryId: true, createdBy: true, subsidiaryId: true, status: true, id: true, entryParty: true },
       }),
       this.prisma.$queryRaw<Array<{ id: string; others: number }>>`
         SELECT b.id::text, count(o.id)::int AS others FROM fuel_batches b
@@ -422,9 +422,10 @@ export class FuelBatchesService {
         withdrawnBy: b.withdrawnBy,
         withdrawnAt: b.withdrawnAt?.toISOString() ?? null,
         withdrawnReason: b.withdrawnReason,
-        rowCount: sums?.rows ?? 0,
-        litres: sums ? sumDecimals([sums.litres]) : '0',
-        tCo2e: figures.length ? figures.reduce((s, c) => s + c.tCo2e, 0) : null,
+        rowCount: facts ? facts.rows : sums?.rows ?? 0,
+        litres: facts ? facts.quantity ?? (facts.rows === null && records.length && records.every(r => r.activityUnit === MOBILE_COMBUSTION_BULK_UNIT)
+          ? sumDecimals(records.map(r => r.activityValue.toString())) : null) : sums?.litres ? sumDecimals([sums.litres]) : '0',
+        tCo2e: figures.length && figures.length === records.length ? figures.reduce((s, c) => s + c.tCo2e, 0) : null,
         evidenceCount: evidence.find((e) => e.id === b.id)?.files ?? 0,
         periods: facts
           ? facts.periods.filter((p): p is { year: number; month: number } => p.month !== null)
@@ -467,7 +468,7 @@ export class FuelBatchesService {
     const locationIds = [...new Set(packages.map((b) => b.locationId).filter((l): l is string => l !== null))];
     const [byFuel, periods, uploads, skipped, locations, files] = await Promise.all([
       this.prisma.$queryRaw<Array<{ id: string; fuel: string | null; rows: number; quantity: string | null }>>`
-        SELECT fuel_batch_id::text AS id, fields->>'fuel' AS fuel, count(*)::int AS rows, sum(quantity)::text AS quantity
+        SELECT fuel_batch_id::text AS id, fields->>'fuel' AS fuel, count(*)::int AS rows, CASE WHEN count(quantity) = count(*) THEN sum(quantity)::text END AS quantity
         FROM bulk_rows WHERE fuel_batch_id = ANY(${ids}::uuid[]) GROUP BY 1, 2 ORDER BY 1, 2`,
       this.prisma.$queryRaw<Array<{ id: string; year: number; month: number | null }>>`
         SELECT DISTINCT fuel_batch_id::text AS id, year, CASE WHEN period_kind = 'annual' THEN NULL ELSE month END AS month
@@ -502,12 +503,12 @@ export class FuelBatchesService {
         fileName: upload?.fileName ?? '',
         uploadedBy: upload?.uploadedBy ?? b.createdBy,
         locationName: locations.find((l) => l.id === b.locationId)?.name ?? null,
-        rows: fuels.reduce((n, r) => n + r.rows, 0),
-        quantity: plain(sumDecimals(fuels.map((r) => r.quantity ?? '0'))),
+        rows: fuels.length ? fuels.reduce((n, r) => n + r.rows, 0) : null,
+        quantity: fuels.length && fuels.every(r => r.quantity !== null) ? plain(sumDecimals(fuels.map(r => r.quantity!))) : null,
         periods: periods.filter((p) => p.id === b.id).map((p) => ({ year: p.year, month: p.month })),
         totalsByFuel: fuels
           .filter((r): r is typeof r & { fuel: string } => r.fuel !== null)
-          .map((r) => ({ fuel: r.fuel as ManualFuel, rows: r.rows, quantity: plain(r.quantity) })),
+          .map((r) => ({ fuel: r.fuel as ManualFuel, rows: r.rows, quantity: r.quantity === null ? null : plain(r.quantity) })),
         evidence: files.filter((f) => f.batch === b.id).map((f) => ({ id: f.id, fileName: f.fileName })),
         upload: { outOfScope: total(attributed.filter((r) => r.out_of_scope)), skipped: total(attributed.filter((r) => !r.out_of_scope)) },
       });

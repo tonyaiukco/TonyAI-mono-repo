@@ -1,4 +1,5 @@
 {
+  "unknownMeasure": "Unknown",
   "usages": {
     "on_road": "On-road",
     "off_road": "Off-road",

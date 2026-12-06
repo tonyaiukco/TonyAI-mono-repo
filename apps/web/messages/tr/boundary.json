@@ -206,6 +206,8 @@
     "closeYear": "{year} yılını kapat",
     "reopenYear": "{year} yılını yeniden aç",
     "reopenReason": "Yeniden açma gerekçesi",
+    "commonReason": "Hariç tutulan kategoriler için ortak gerekçe",
+    "exclude": "Hariç tut",
     "excludeReason": "{company} için {category} kategorisini hariç tutma gerekçesi",
     "cancelClosure": "Vazgeç",
     "confirmExclusion": "Bu kategori kapsamdan çıkarılsın mı? {count} kayıt korunacak ve toplamlara dahil edilmeyecek.",

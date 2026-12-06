@@ -47,6 +47,7 @@ function YearDeclaration({ year }: { year: number }) {
   const [data, setData] = useState<{ companies: SubsidiaryDTO[]; coverage: FactorCoverageDTO; declaration: BoundaryDeclarationDTO } | null>(null);
   const [editingClosure, setEditingClosure] = useState(false);
   const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [commonReason, setCommonReason] = useState("");
   const [reopenReason, setReopenReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
@@ -73,7 +74,7 @@ function YearDeclaration({ year }: { year: number }) {
       else {
         const groups = new Map<string, YearClosureExclusionGroup>();
         for (const { key, company, category } of excluded) {
-          const reason = reasons[key]?.trim() ?? "";
+          const reason = (reasons[key] ?? commonReason).trim();
           const group = groups.get(reason) ?? { reason, pairs: [] };
           group.pairs.push({ subsidiaryId: company.id, category });
           groups.set(reason, group);
@@ -82,6 +83,7 @@ function YearDeclaration({ year }: { year: number }) {
       }
       setEditingClosure(false);
       setReasons({});
+      setCommonReason("");
       setReopenReason("");
       setData(null);
       setReload(n => n + 1);
@@ -93,8 +95,10 @@ function YearDeclaration({ year }: { year: number }) {
       onWritten={next => setData(current => current && ({ ...current, declaration: next }))} showSave />
     {can(user?.role, "boundary.write") && (editingClosure ? <form className="space-y-3" onSubmit={e => { e.preventDefault(); void submit(); }}>
       {closed ? <label className="block">{t("table.reopenReason")}<Input required maxLength={INVENTORY_REASON_MAX_LENGTH} value={reopenReason} onChange={e => setReopenReason(e.target.value)} /></label>
-        : excluded.map(({ key, company, category }) => <label key={key} className="block">{t("table.excludeReason", { company: company.legalName, category: categories(category) })}
-          <Input required maxLength={INVENTORY_REASON_MAX_LENGTH} value={reasons[key] ?? ""} onChange={e => setReasons(previous => ({ ...previous, [key]: e.target.value }))} /></label>)}
+        : <>{excluded.length > 1 && <label className="block">{t("table.commonReason")}
+          <Input maxLength={INVENTORY_REASON_MAX_LENGTH} value={commonReason} onChange={e => setCommonReason(e.target.value)} /></label>}
+          {excluded.map(({ key, company, category }) => <label key={key} className="block">{t("table.excludeReason", { company: company.legalName, category: categories(category) })}
+          <Input required maxLength={INVENTORY_REASON_MAX_LENGTH} value={reasons[key] ?? commonReason} onChange={e => setReasons(previous => ({ ...previous, [key]: e.target.value }))} /></label>)}</>}
       <div className="flex gap-2"><Button type="submit" disabled={busy || (!closed && unresolved)}>{t(closed ? "table.reopenYear" : "table.closeYear", { year })}</Button>
         <Button type="button" variant="outline" disabled={busy} onClick={() => setEditingClosure(false)}>{t("table.cancelClosure")}</Button></div>
     </form> : <Button variant="outline" onClick={async () => { if (!table.current?.pending() || await table.current.save()) setEditingClosure(true); }}>{t(closed ? "table.reopenYear" : "table.closeYear", { year })}</Button>)}

@@ -37,3 +37,16 @@ export async function declaredRecords(
   }
   return { OR: allowed };
 }
+
+/** Apply explicit company decisions before projecting an inherited site or source. */
+export function effectiveDeclarationRows<
+  C extends { subsidiaryId: string; category: string; locationId: string | null; applicability: string; reason: string | null },
+  S extends { subsidiaryId: string; category: string | null },
+>(cells: readonly C[], sources: readonly S[]) {
+  const excluded = new Set(cells.filter(c => c.locationId === null && c.applicability !== 'included')
+    .map(c => c.subsidiaryId + ':' + c.category));
+  return {
+    cells: cells.filter(c => (c.applicability === 'included' || c.reason) && (!c.locationId || !excluded.has(c.subsidiaryId + ':' + c.category))),
+    sources: sources.filter(s => !s.category || !excluded.has(s.subsidiaryId + ':' + s.category)),
+  };
+}

@@ -1,3 +1,4 @@
+import { declareReporterBoundary } from './reporter-grant-fixture';
 /**
  * INC-2.6 §1, §7.3, ruling R5 (task 8.5): a standard user's grant names the
  * categories it works in. Through the REAL API — the guard builds the grant's
@@ -70,6 +71,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   t = await createTenant();
+  await declareReporterBoundary(app.get(PrismaService), t.users.masterkey, [{ subsidiaryId: t.subsidiaryId, categories: ['Electricity', 'Natural Gas', 'Fuel'] }]);
   narrow = await addMember(owner, t, UserRole.standard_user, { grants: [t.subsidiaryId], categories: ['Electricity'] });
   // A batch the narrowed user uploaded over its granted company, holding the
   // colleague's Electricity and Fuel records.
