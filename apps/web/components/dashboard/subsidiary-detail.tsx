@@ -1,5 +1,6 @@
 'use client';
 
+import { sectorLabel } from '@/lib/vocabulary';
 import {
   Sheet,
   SheetContent,
@@ -94,6 +95,7 @@ const statusConfig: Record<DataStatus, {
 };
 
 export function SubsidiaryDetail({ row, reportingYear, open, onClose, canEnter = false, onSlotClick }: SubsidiaryDetailProps) {
+  const otherSector = useTranslations('onboarding')('sectorGroups.suggestions.other');
   const tDashboard = useTranslations('dashboard');
   const tCommon = useTranslations('common');
   const locale = useLocale();
@@ -126,7 +128,7 @@ export function SubsidiaryDetail({ row, reportingYear, open, onClose, canEnter =
             <div className="flex-1">
               <SheetTitle className="text-xl text-foreground">{row.subsidiaryName}</SheetTitle>
               <SheetDescription className="flex items-center gap-2 text-muted-foreground">
-                <span>{row.sector ?? '—'}</span>
+                <span>{sectorLabel(row.sector, otherSector)}</span>
                 <span>•</span>
                 <span>
                   {!byLocation

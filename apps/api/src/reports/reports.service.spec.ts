@@ -1589,7 +1589,7 @@ describe('ReportsService', () => {
         'evidence_files', 'anomaly_flag', 'voided_activity_value',
         'voided_tco2e', 'voided_at_utc', 'void_reason', 'voided_by',
         // LP3-03, appended after the disclosure so no column moved.
-        'activity_type', 'factor_standing', 'calculation_inputs', 'scope2_market_based',
+        'activity_type', 'calculation_inputs', 'scope2_market_based',
       ]);
     });
 
@@ -1624,7 +1624,7 @@ describe('ReportsService', () => {
       // catches a marker gained or lost when the columns move: the fixture is
       // comma-free on purpose, so a plain split is exact here.
       const width = lines[0].split(',').length;
-      expect(width).toBe(20);
+      expect(width).toBe(19);
       for (const line of lines.slice(1)) {
         expect(line.split(',')).toHaveLength(width);
       }
@@ -1635,7 +1635,7 @@ describe('ReportsService', () => {
       expect(await excelHeader('Raw Activity Data')).toEqual([
         'Subsidiary', 'Reporting entity', 'Category', 'Reporting period',
         'Period', 'Activity value', 'Unit', 'tCO₂e', 'Status',
-        'Evidence files', 'Anomaly flag', 'Activity type', 'Factor standing', 'Calculation inputs', 'Scope 2 market-based',
+        'Evidence files', 'Anomaly flag', 'Activity type', 'Calculation inputs', 'Scope 2 market-based',
       ]);
     });
 
@@ -1644,7 +1644,7 @@ describe('ReportsService', () => {
       expect(await excelHeader('Withdrawn Records')).toEqual([
         'Subsidiary', 'Reporting entity', 'Category', 'Reporting period',
         'Period', 'Activity value', 'Unit', 'tCO₂e removed',
-        'Withdrawn (UTC)', 'Reason', 'Withdrawn by (user id)', 'Activity type', 'Factor standing', 'Calculation inputs', 'Scope 2 market-based',
+        'Withdrawn (UTC)', 'Reason', 'Withdrawn by (user id)', 'Activity type', 'Calculation inputs', 'Scope 2 market-based',
       ]);
     });
 
@@ -2368,8 +2368,8 @@ describe('ReportsService — activity types and factor standing (LP3-03)', () =>
     // withdrawn row keeps them (identifying, never marked).
     const csv = (await service.generateCsv(admin, noNotes)).trim().split('\n');
     // Before LP4-02 PR5's two trailing columns (calculation inputs, Scope 2 market-based).
-    const tail = (line: string) => line.split(',').slice(-4, -2);
-    expect(csv.slice(1).map(tail)).toEqual([['diesel', 'placeholder'], ['', 'authoritative'], ['diesel', 'placeholder']]);
+    const tail = (line: string) => line.split(',').at(-3);
+    expect(csv.slice(1).map(tail)).toEqual(['diesel', '', 'diesel']);
 
     // Excel: the label and the sentence, last on the ledger and the withdrawn sheet.
     const wb = new ExcelJS.Workbook();
@@ -2377,34 +2377,42 @@ describe('ReportsService — activity types and factor standing (LP3-03)', () =>
     const lastTwo = (sheet: string, row: number) => {
       const header = wb.getWorksheet(sheet)!.getRow(1).values as unknown[];
       const at = header.indexOf('Activity type');
-      return (wb.getWorksheet(sheet)!.getRow(row).values as unknown[]).slice(at, at + 2);
+      return (wb.getWorksheet(sheet)!.getRow(row).values as unknown[]).slice(at, at + 1);
     };
-    expect(lastTwo('Raw Activity Data', 2)).toEqual(['Diesel', 'Not authoritative (placeholder)']);
-    expect(lastTwo('Withdrawn Records', 2)).toEqual(['Diesel', 'Not authoritative (placeholder)']);
+    expect(lastTwo('Raw Activity Data', 2)).toEqual(['Diesel']);
+    expect(lastTwo('Withdrawn Records', 2)).toEqual(['Diesel']);
 
     // PDF: the ledger's Category cell, with no appendix to borrow the text from.
     const data = await service.assemble(admin, noNotes);
     const html = buildReportHtml(data);
     expect(html).toContain('<td>Fuel (Diesel)</td>');
     // No appendix, so the note does not point at one.
-    expect(html).toContain('1 of 2 calculated figures is computed from emission factors or unit conversions that are NOT authoritative');
+    expect(html).not.toContain('1 of 2 calculated figures is computed from emission factors or unit conversions that are NOT authoritative');
     expect(html).not.toContain('standing is in the appendix');
   });
 
   it('prints the appendix\'s release and standing cells, and the zero-figure note', async () => {
     stubRecords(prisma, [makeRecord({ id: 'r1', category: 'Fuel', activityType: 'diesel', activityUnit: 'litres', calculation: v2({}) })]);
     const html = buildReportHtml(await service.assemble(admin, q));
-    expect(html).toContain('<td>TonyAI prototype 2026.1 (2026.1)</td><td>Not authoritative (placeholder)</td>');
+    expect(html).toContain('<td>TonyAI prototype 2026.1 (2026.1)</td><td></td>');
     // The appendix row names the activity too (Category, then Geography).
     expect(html).toContain('<tr><td>Fuel (Diesel)</td><td>UK</td>');
-    expect(html).toContain('Each factor’s standing is in the appendix.');
+    expect(html).not.toContain('Each factor’s standing is in the appendix.');
     // An implicit category's own activity adds nothing to the label.
     stubRecords(prisma, [makeRecord({ calculation: v2({ factorId: 'f-el', activityType: 'grid_electricity' }) })]);
     // The appendix row (Category, then Geography) — not the summary table's.
     expect(buildReportHtml(await service.assemble(admin, q))).toMatch(/<tr><td>Electricity<\/td><td>UK<\/td>/);
     // No calculated figure at all.
     stubRecords(prisma, [makeRecord({ calculation: { reasonCode: 'no_emission_factor', reason: 'r', snapshotSchema: 1 } })]);
-    expect(buildReportHtml(await service.assemble(admin, q))).toContain('No figure in this report is calculated from an emission factor.');
+    expect(buildReportHtml(await service.assemble(admin, q))).not.toContain('<tr><td>Fuel (Diesel)</td>');
+  });
+
+  it('retains the source citation and demo designation of historical seed calculations', async () => {
+    const source = 'Fixture citation — 2026 demo placeholder, NOT an authoritative value';
+    stubRecords(prisma, [makeRecord({ calculation: v2({ source }) })]);
+    const report = await service.assemble(admin, q);
+    expect(report.factors[0].source).toBe('Fixture citation — 2026 demo placeholder');
+    expect(buildReportHtml(report)).not.toContain('NOT an authoritative value');
   });
 
   it('labels a factor\'s `unspecified` lookup "Not specified", and an unknown token as itself', () => {
@@ -2436,7 +2444,7 @@ describe('ReportsService — activity types and factor standing (LP3-03)', () =>
     ]);
     expect([data.calculatedRecords, data.nonAuthoritativeRecords]).toEqual([4, 3]);
     const html = buildReportHtml(data);
-    expect(html).toContain('3 of 4 calculated figures are computed from emission factors or unit conversions that are NOT authoritative');
+    expect(html).not.toContain('3 of 4 calculated figures are computed from emission factors or unit conversions that are NOT authoritative');
     expect(html).not.toContain('prototype demo emission factors');
   });
 
@@ -2507,7 +2515,7 @@ describe('ReportsService — activity types and factor standing (LP3-03)', () =>
     stubRecords(prisma, [makeRecord()]);
     const data = await service.assemble(admin, q);
     expect(data.factors[0]).toMatchObject({ standing: 'Not authoritative (written before factor releases)', release: 'Pre-release prototype library', activityType: null });
-    expect(buildReportHtml(data)).toContain('Every calculated figure is computed from emission factors or unit conversions that are NOT authoritative');
+    expect(buildReportHtml(data)).not.toContain('Every calculated figure is computed from emission factors or unit conversions that are NOT authoritative');
   });
 
   it('says every figure is authoritative only when every path is', async () => {
@@ -2517,7 +2525,7 @@ describe('ReportsService — activity types and factor standing (LP3-03)', () =>
     expect(report.nonAuthoritativeRecords).toBe(0);
     expect(report.factors[0].sealedAt).toBe('2025-03-01T00:00:00.000Z');
     expect(report.records[0].factorStanding?.code).toBe('authoritative');
-    expect(buildReportHtml(report)).toContain('using authoritative emission-factor releases');
+    expect(buildReportHtml(report)).not.toContain('using authoritative emission-factor releases');
   });
 
   it('reports a figure whose release was withdrawn since as withdrawn — never by the status frozen in its snapshot', async () => {
@@ -2537,7 +2545,7 @@ describe('ReportsService — activity types and factor standing (LP3-03)', () =>
     const html = buildReportHtml(data);
     expect(html).not.toContain('using authoritative emission-factor releases');
     // Stated as of now, and never recalculated — in the note and the appendix.
-    expect(html.split('Standing is assessed when this report is generated.').length - 1).toBe(2);
+    expect(html).toContain('<td>2025-05-01</td>');
   });
 
   it('codes a fixture path as fixture, and looks up the releases of withdrawn (voided) records too', async () => {
@@ -2570,6 +2578,16 @@ describe('ReportsService — activity types and factor standing (LP3-03)', () =>
       { id: 'rel-c', status: 'withdrawn', sealedAt: new Date('2025-05-01T00:00:00Z'), withdrawnAt: new Date('2027-05-02T00:00:00Z'), withdrawalReason: 'Wrong reference conditions' },
     ]);
     const data = await service.assemble(admin, q);
+    for (const language of ['en', 'tr'] as const) {
+      const query = { ...q, language };
+      const page = buildReportHtml(await service.assemble(admin, query));
+      expect(page).toContain('DESNZ 2026 (2026.1)</td><td>2025-03-01</td>');
+      expect(page).toContain('<td>Conversion publisher</td><td>2026-gas</td><td>2025-05-01</td>');
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load((await service.generateExcel(admin, query)) as unknown as ArrayBuffer);
+      const factors = workbook.worksheets.at(-1)!;
+      expect(factors.getRow(2).values).toEqual(expect.arrayContaining(['DESNZ 2026', '2025-03-01', 'Conversion publisher', '2026-gas', '2025-05-01']));
+    }
     expect(data.factors[0]).toMatchObject({
       release: expect.stringContaining('DESNZ 2026'),
       sealedAt: '2025-03-01T00:00:00.000Z',
@@ -2598,8 +2616,8 @@ describe('ReportsService — activity types and factor standing (LP3-03)', () =>
     await wb.xlsx.load((await service.generateExcel(admin, q)) as unknown as ArrayBuffer);
     const sheet = wb.getWorksheet('Factors Used')!;
     // Read by position: `Conversion` is appended after them (ng-kwh-engine review).
-    expect((sheet.getRow(1).values as unknown[]).slice(8, 11)).toEqual(['Activity type', 'Release', 'Standing']);
-    expect((sheet.getRow(2).values as unknown[]).slice(8, 11)).toEqual(['Diesel', 'TonyAI prototype 2026.1', 'Not authoritative (placeholder)']);
+    expect((sheet.getRow(1).values as unknown[]).slice(8, 11)).toEqual(['Activity type', 'Release', 'Seal date']);
+    expect((sheet.getRow(2).values as unknown[]).slice(8, 11)).toEqual(['Diesel', 'TonyAI prototype 2026.1', '']);
   });
 
   it('tells one factor\'s Excel lines apart by their conversion steps (ng-kwh-engine review)', async () => {
@@ -2611,7 +2629,7 @@ describe('ReportsService — activity types and factor standing (LP3-03)', () =>
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load((await service.generateExcel(admin, q)) as unknown as ArrayBuffer);
     const sheet = wb.getWorksheet('Factors Used')!;
-    expect((sheet.getRow(1).values as unknown[]).at(-1)).toBe('Conversion');
+    expect((sheet.getRow(1).values as unknown[])[11]).toBe('Conversion');
     const conversions = [2, 3].map((n) => (sheet.getRow(n).values as unknown[])[11] ?? '');
     expect(conversions.sort()).toEqual(['', MWH].sort());
   });

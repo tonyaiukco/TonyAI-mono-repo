@@ -1,6 +1,7 @@
 import { test, expect, request as playwrightRequest, type APIRequestContext, type Page } from '@playwright/test';
-import { LOCALE_FORMAT_TAGS, type MembershipRowDTO, type SubsidiaryDTO, type UserSummaryDTO } from '@tonyai/shared-types';
+import { LOCALE_FORMAT_TAGS, type CursorPage, type ListedUserDTO, type MembershipRowDTO, type SubsidiaryDTO, type UserSummaryDTO } from '@tonyai/shared-types';
 import enAuth from '../apps/web/messages/en/auth.json';
+import enCompanySelection from '../apps/web/messages/en/companySelection.json';
 import enCategories from '../apps/web/messages/en/categories.json';
 import enUsers from '../apps/web/messages/en/users.json';
 import {
@@ -13,6 +14,7 @@ import {
   PASSWORD,
   SUB,
   bearer,
+  bearerFor,
   getAccessToken,
   latestInvitation,
   listAllPages,
@@ -305,9 +307,98 @@ test('an invited new account accepts through the emailed link, Continue and a pa
     const token = await getAccessToken(request, JOINING, PASSWORD);
     const me = await (await request.get(`${API_BASE}/me`, { headers: bearer(token) })).json();
     expect(me).toMatchObject({ email: JOINING, role: 'standard_user' });
+
+    // Remove the last company grant and read the administrator's default People tab.
+    const person = (await listAllPages<UserSummaryDTO>(request, admin, '/users')).find((u) => u.email === JOINING)!;
+    const removed = await request.put(`${API_BASE}/users/${person.id}/access`, { headers: bearer(admin), data: { access: [] } });
+    expect(removed.ok(), await removed.text()).toBe(true);
+    await page.goto('/users');
+    const listed = page.getByRole('row').filter({ hasText: JOINING });
+    await expect(listed).toContainText(enUsers.memberships.state.access_removed);
+
+    const denied = await browser.newContext();
+    try {
+      const signin = await denied.newPage();
+      await signin.goto('/login');
+      await signin.locator('#email').fill(JOINING);
+      await signin.locator('#password').fill(PASSWORD);
+      await signin.getByRole('button', { name: 'Sign in' }).click();
+      await expect(signin.getByTestId('select-company-empty')).toContainText(enCompanySelection.empty.body);
+    } finally {
+      await denied.close();
+    }
+    const restore = listed.getByRole('button', { name: `${enUsers.memberships.restore} · ${trading}` });
+    // A competing administrator can supersede the removal or move the person out of scope.
+    for (const [status, code] of [[409, 'access_restore_superseded'], [404, 'user_not_found']] as const) {
+      await restore.click();
+      await page.route(`**/users/${person.id}/access/restore`, route => route.fulfill({ status, json: { code } }), { times: 1 });
+      const refreshed = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/users') && response.ok());
+      await page.getByTestId('restore-submit').click();
+      await refreshed;
+      await expect(page.getByTestId('restore-dialog')).toHaveCount(0);
+    }
+    await restore.click();
+    await page.getByTestId('restore-submit').click();
+    await expect(page.getByText(fill(enUsers.memberships.restored, { name: person.fullName, company: trading }))).toBeVisible();
+    await expect(listed).toContainText(enCategories.Water);
+    const restored = await browser.newContext();
+    try {
+      await login(await restored.newPage(), JOINING);
+    } finally {
+      await restored.close();
+    }
   } finally {
     await context.close();
   }
+});
+
+test('People prompts for missing historical categories and restores that company while another remains accessible', async ({ page, request }) => {
+  const admin = await getAccessToken(request, ADMIN_EMAIL);
+  const dualToken = await getAccessToken(request, DUAL_EMAIL);
+  const dual = (await listAllPages<UserSummaryDTO>(request, admin, '/users')).find(u => u.email === DUAL_EMAIL)!;
+  const gas = { subsidiaryId: SUB.gas, role: 'super_admin', categories: [] };
+  const removed = await request.put(`${API_BASE}/users/${dual.id}/access`, { headers: bearer(admin), data: { access: [gas] } });
+  expect(removed.ok(), await removed.text()).toBe(true);
+  async function assertGasAccess() {
+    const res = await request.get(`${API_BASE}/me`, { headers: bearerFor(dualToken, SUB.gas) });
+    expect(res.ok()).toBe(true);
+    expect(await res.json()).toMatchObject({ id: dual.id, role: 'super_admin' });
+  }
+  await assertGasAccess();
+  // Current withdrawals keep categories. Serve only that missing historical field
+  // on the People projection; the grant, scoped POST and subsequent reads are real.
+  await page.route(url => url.pathname.endsWith('/api/v1/users'), async route => {
+    const response = await route.fetch();
+    const body = await response.json() as CursorPage<ListedUserDTO>;
+    for (const user of body.items.filter(u => u.id === dual.id)) {
+      for (const removal of user.withdrawals.filter(r => r.subsidiaryId === SUB.mfg)) {
+        removal.categories = null;
+        removal.plan = { ready: false, missing: ['categories'] };
+      }
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await login(page, ADMIN_EMAIL);
+  await page.goto('/users');
+  const person = page.getByRole('row').filter({ hasText: DUAL_EMAIL });
+  const mfg = await legalName(request, admin, SUB.mfg);
+  await person.getByRole('button', { name: `${enUsers.memberships.restore} · ${mfg}` }).click();
+  const dialog = page.getByTestId('restore-dialog');
+  await expect(dialog.getByTestId('restore-missing')).toBeVisible();
+  await expect(dialog.getByTestId('restore-submit')).toBeDisabled();
+  await dialog.getByTestId('restore-categories').getByRole('checkbox', { name: enCategories.Electricity }).click();
+  const restored = page.waitForResponse(response => response.url().endsWith(`/users/${dual.id}/access/restore`) && response.request().method() === 'POST');
+  await dialog.getByTestId('restore-submit').click();
+  const result = await restored;
+  expect(result.ok(), await result.text()).toBe(true);
+  expect(result.request().postDataJSON()).toMatchObject({ categories: ['Electricity'] });
+  const current = (await listAllPages<UserSummaryDTO>(request, admin, '/users')).find(u => u.id === dual.id)!;
+  const scoped = current.access.filter(row => (row as { kind?: string }).kind !== 'central_reporter');
+  expect(scoped).toEqual(expect.arrayContaining([
+    expect.objectContaining({ subsidiaryId: SUB.gas, role: 'super_admin', categories: [] }),
+    expect.objectContaining({ subsidiaryId: SUB.mfg, role: 'standard_user', categories: ['Electricity'] }),
+  ]));
+  await assertGasAccess();
 });
 
 test('an unknown or missing invitation link shows one plain sentence, after Continue, and opens nothing', async ({ page }) => {

@@ -14,10 +14,9 @@ test('Emissions labels Scope 3 as outside the total, and a Scope 3 selection is 
   await expect(page.getByText('No Scope 1 or 2 figures for the selected filters.')).toHaveCount(0);
 });
 
-test('the dashboard warns about its non-authoritative figures, read from the server', async ({ page }) => {
+test('the dashboard keeps its inventory total without a factor-standing warning', async ({ page }) => {
   await login(page, ADMIN_EMAIL);
   await page.goto(`/?year=${E2E_YEAR}&subsidiaryId=all&scope=all&category=all`);
   await expect(page.getByText('Scope 1 + 2 total').first()).toBeVisible();
-  // The local library prices on placeholder factors, so the warning shows here; hosted hides it.
-  await expect(page.getByTestId('dashboard-non-authoritative')).toContainText('placeholder (demo)');
+  await expect(page.getByTestId('dashboard-non-authoritative')).toHaveCount(0);
 });

@@ -51,7 +51,6 @@ test('the register opens the panel, and the panel edits — including a declined
   await expect(page.getByText(enSubsidiaries.fields.reportingStatus, { exact: true })).toHaveCount(0);
   for (const [label, message] of [
     [enSubsidiaries.fields.tradingName, enSubsidiaries.form.tradingNameMissing],
-    [enSubsidiaries.fields.sector, enSubsidiaries.form.sectorMissing],
   ]) {
     const input = page.getByLabel(label, { exact: true });
     const original = await input.inputValue();
@@ -60,6 +59,7 @@ test('the register opens the panel, and the panel edits — including a declined
     await expect(page.getByText(message, { exact: true })).toBeVisible();
     await input.fill(original);
   }
+  await expect(page.getByRole('combobox', { name: enSubsidiaries.fields.sector })).toHaveText('E2E');
   await legalName.fill(renamed);
 
   // Changing the geography must be confirmed, not saved silently. The field is

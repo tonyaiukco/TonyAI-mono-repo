@@ -12,6 +12,7 @@ import {
   type MembershipRowDTO,
   type RestoreAccessRequest,
   type UserAccessGrantDTO,
+  type UserSummaryDTO,
 } from "@/lib/types";
 
 /**
@@ -115,7 +116,11 @@ function managesEveryInvitation(reader: MembershipReader): boolean {
  * (never a central reporter grant, never a super_admin role). Nothing on
  * one's own row, and nothing on an active one (the people view edits those).
  */
-export function membershipRowActions(reader: MembershipReader | null | undefined, row: MembershipRowDTO): MembershipRowActions {
+export function membershipRowActions(
+  reader: MembershipReader | null | undefined,
+  row: MembershipRowDTO,
+  accountStatus?: UserSummaryDTO["status"],
+): MembershipRowActions {
   if (!reader || row.profileId === reader.id) return NO_ACTIONS;
   let resend = false;
   let cancel = false;
@@ -127,7 +132,7 @@ export function membershipRowActions(reader: MembershipReader | null | undefined
   }
   let restore = false;
   let restoreOneClick = false;
-  if (row.state === "access_removed" && row.removal?.plan) {
+  if (row.state === "access_removed" && row.removal?.plan && accountStatus !== "disabled") {
     const removal = row.removal;
     const kinds = restoreKindOptions(reader);
     const kindOk = removal.kind === null ? kinds.length > 0 : kinds.includes(removal.kind);

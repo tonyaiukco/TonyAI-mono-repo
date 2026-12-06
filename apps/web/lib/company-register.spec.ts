@@ -62,10 +62,11 @@ describe('the company form derives the type and the place in the tree (design D6
   const form = { ...EMPTY_COMPANY_FORM, legalName: 'Enerya Ankara A.Ş.', tradingName: 'Ankara', geographyCode: 'TR' };
 
   it('offers the sector groups as sectors when the organisation has some, else the suggested names', () => {
-    expect(sectors).toEqual([{ value: `group:${GAS.id}`, label: 'Doğal gaz', groupId: GAS.id }]);
+    expect(sectors).toEqual([{ value: `group:${GAS.id}`, label: 'Doğal gaz', groupId: GAS.id }, { value: 'Other', label: 'other', groupId: null }]);
     const suggested = sectorChoices([ROOT], label as never);
     expect(suggested[0]).toEqual({ value: 'Doğal gaz', label: 'Doğal gaz', groupId: null });
-    expect(suggested).toHaveLength(10);
+    expect(suggested).toHaveLength(11);
+    expect(suggested.at(-1)?.value).toBe('Other');
   });
 
   it('a sector group for a company under the root places it under that group, the sector stored by name', () => {

@@ -102,12 +102,12 @@ export function rootOf<N extends Pick<WizardNode, 'parentId' | 'nodeType'>>(node
   return nodes.find((n) => n.parentId === null && n.nodeType === 'holding') ?? nodes.find((n) => n.parentId === null) ?? null;
 }
 
-type RootFields = Pick<SubsidiaryDTO, 'legalName' | 'tradingName' | 'sector' | 'geographyCode' | 'naceCode'>;
+type RootFields = Partial<Pick<SubsidiaryDTO, 'businessArea'>> & Pick<SubsidiaryDTO, 'legalName' | 'tradingName' | 'sector' | 'geographyCode' | 'naceCode'>;
 export type RootRefusal = 'legalNameMissing' | 'tradingNameMissing' | 'sectorMissing' | 'geographyMissing' | 'naceInvalid';
 
 export function organisationAction(
   root: (RootFields & { id: string }) | null,
-  form: { legalName: string; tradingName: string; sector: string; geographyCode: string; naceCode: string },
+  form: { businessArea?: string; legalName: string; tradingName: string; sector: string; geographyCode: string; naceCode: string },
   geographies: readonly string[],
 ) {
   const legalName = form.legalName.trim();
@@ -120,11 +120,12 @@ export function organisationAction(
   if (!sector) return { kind: 'invalid', missing: 'sectorMissing' } as const;
   if (!geographyCode || !geographies.includes(geographyCode)) return { kind: 'invalid', missing: 'geographyMissing' } as const;
   if (naceCode === 'invalid') return { kind: 'invalid', missing: 'naceInvalid' } as const;
-  if (!root) return { kind: 'create', fields: { legalName, tradingName, sector, geographyCode, naceCode } } as const;
+  if (!root) return { kind: 'create', fields: { legalName, tradingName, sector, geographyCode, naceCode, ...(form.businessArea?.trim() ? { businessArea: form.businessArea.trim() } : {}) } } as const;
   const changes: UpdateSubsidiaryInput = {};
   if (form.legalName !== root.legalName && legalName !== root.legalName) changes.legalName = legalName;
   if (form.tradingName !== root.tradingName && tradingName !== root.tradingName) changes.tradingName = tradingName;
   if (form.sector !== root.sector && sector !== root.sector) changes.sector = sector;
+  if (form.businessArea !== undefined && form.businessArea.trim() !== (root.businessArea ?? '')) changes.businessArea = form.businessArea.trim() || null;
   if (root.geographyCode !== geographyCode) changes.geographyCode = geographyCode;
   if (form.naceCode !== (root.naceCode ?? '') && naceCode !== root.naceCode) changes.naceCode = naceCode;
   return Object.keys(changes).length === 0 ? { kind: 'none' } as const : { kind: 'update', id: root.id, changes } as const;

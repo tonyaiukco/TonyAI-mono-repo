@@ -228,9 +228,9 @@ describe('buildIssuanceHtml', () => {
     expect(both).toContain('<h2>Evidence</h2>');
   });
 
-  it('a counted figure on a non-authoritative release reads so in the ledger', () => {
+  it('an uncalculated record keeps its missing figure in the ledger', () => {
     const records = fullYear().map((r) => (r.id === 'r-01' ? record('r-01', { calculation: UNCALCULATED }) : r));
-    expect(html(datasetOf({ records }))).toContain('<td>Not calculated</td>');
+    expect(html(datasetOf({ records }))).toContain('<td class="num">Not calculated</td>');
   });
 
   it.each([
@@ -309,7 +309,7 @@ describe('an Electricity self-generation block in the issued document (self-gen-
   });
 
   it('keeps the renderer version', () => {
-    expect(ISSUANCE_RENDERER).toBe('tonyai-issuance-pdf-v10');
+    expect(ISSUANCE_RENDERER).toBe('tonyai-issuance-pdf-v11');
   });
 });
 

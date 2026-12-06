@@ -21,6 +21,7 @@ export interface CompanyFormValues {
   tradingName: string;
   /** A `SectorChoice.value`: `group:<id>` for a sector group, else the name itself. */
   sector: string;
+  businessArea: string;
   parentId: string;
   geographyCode: string;
   naceCode: string;
@@ -30,6 +31,7 @@ export const EMPTY_COMPANY_FORM: CompanyFormValues = {
   legalName: '',
   tradingName: '',
   sector: '',
+  businessArea: '',
   parentId: '',
   geographyCode: '',
   naceCode: '',
@@ -53,13 +55,24 @@ export function rootCompanyOf<N extends Pick<Node, 'parentId' | 'nodeType'>>(nod
  * The sector choices (D6): the organisation's sector groups, or — when it has
  * none — the suggested sector names, in the user's language.
  */
-export function sectorChoices(nodes: readonly Node[], suggestion: (key: SectorGroupSuggestion) => string): SectorChoice[] {
+export function sectorChoices(nodes: readonly Node[], suggestion: (key: SectorGroupSuggestion | 'other') => string): SectorChoice[] {
   const groups = nodes.filter((n) => n.nodeType === 'sector_group');
-  if (groups.length > 0) return groups.map((g) => ({ value: `group:${g.id}`, label: g.legalName, groupId: g.id }));
-  return SECTOR_GROUP_SUGGESTIONS.map((key) => {
+  const choices = groups.length > 0 ? groups.map((g) => ({ value: `group:${g.id}`, label: g.legalName, groupId: g.id })) : SECTOR_GROUP_SUGGESTIONS.map((key) => {
     const label = suggestion(key);
     return { value: label, label, groupId: null };
   });
+  return [...choices, { value: 'Other', label: suggestion('other'), groupId: null }];
+}
+
+/** Stored sector names for edit forms, including any existing custom value. */
+export function editableSectors(choices: SectorChoice[], current?: string | null): SectorChoice[] {
+  const byName = new Map<string, SectorChoice>();
+  for (const choice of choices) {
+    if (choice.value !== 'Other') byName.set(choice.label, { ...choice, value: choice.label });
+  }
+  if (current && !byName.has(current)) byName.set(current, { value: current, label: current, groupId: null });
+  byName.delete('Other');
+  return [...byName.values(), ...choices.filter((choice) => choice.value === 'Other')];
 }
 
 /**
@@ -118,7 +131,8 @@ export function companyCreateBody(form: CompanyFormValues, nodes: readonly Node[
     body: {
       legalName,
       tradingName,
-      sector: sector.label,
+      sector: sector.value === 'Other' ? 'Other' : sector.label,
+      ...(form.businessArea.trim() ? { businessArea: form.businessArea.trim() } : {}),
       parentId: underGroup ? (sector.groupId as string) : parent.id,
       nodeType,
       geographyCode: form.geographyCode,

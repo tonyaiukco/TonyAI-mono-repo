@@ -1,10 +1,18 @@
 import { describe, it, expect } from "vitest";
 import { recordWordsFor } from "@/lib/i18n/testing";
-import { categoryWithActivity } from "@/lib/vocabulary";
+import { categoryWithActivity, sectorLabel } from "@/lib/vocabulary";
 import en from "@/messages/en/dataEntry.json";
 import tr from "@/messages/tr/dataEntry.json";
 import enCategories from "@/messages/en/categories.json";
 import trCategories from "@/messages/tr/categories.json";
+
+describe("sectorLabel", () => {
+  it.each(["Diğer", "Other"])("uses the current Other label (%s) and preserves custom names", other => {
+    expect(sectorLabel("Other", other)).toBe(other);
+    expect(sectorLabel("Other services", other)).toBe("Other services");
+    expect(sectorLabel(null, other)).toBe("—");
+  });
+});
 
 /**
  * The record's activity type by name (uat2-review-shows-gas): the review queue

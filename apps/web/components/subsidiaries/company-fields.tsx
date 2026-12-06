@@ -131,6 +131,10 @@ export function CompanyFields({
           />
         </Field>
       </div>
+      <Field label={t("fields.businessArea")} htmlFor={`${idPrefix}-business-area`}>
+        <Input id={`${idPrefix}-business-area`} value={form.businessArea}
+          onChange={(e) => onChange({ ...form, businessArea: e.target.value })} />
+      </Field>
       {onLogoFile && (
         <Field label={t("form.logo")} htmlFor={`${idPrefix}-logo`}>
           <Input

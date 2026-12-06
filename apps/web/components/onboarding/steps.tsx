@@ -14,7 +14,7 @@ import { CompanyLogo } from "@/components/subsidiaries/company-logo";
 import { LocationsPanel } from "@/components/subsidiaries/locations-panel";
 import { BoundaryTable, type BoundaryTableHandle } from "@/components/inventory-boundary/boundary-table";
 import { InviteDialog } from "@/components/users/invite-dialog";
-import { companyCreateBody, EMPTY_COMPANY_FORM, parentCompanyChoices, sectorChoices, type CompanyFormValues } from "@/lib/company-form";
+import { companyCreateBody, editableSectors, EMPTY_COMPANY_FORM, parentCompanyChoices, sectorChoices, type CompanyFormValues } from "@/lib/company-form";
 import { tableCompanies } from "@/lib/boundary-table";
 
 import { CentralReporterDialog } from "@/components/users/central-reporter-dialog";
@@ -84,15 +84,14 @@ export function OrganisationStep({ nodes, reload, onNext, footer, affiliated, se
   const answer = derived ?? affiliated;
   const [edits, setEdits] = useState<Partial<CompanyFormValues>>({});
   const options = sectorChoices(nodes, (key) => t(`sectorGroups.suggestions.${key}`));
-  const labels = new Set(options.map((option) => option.label));
-  if (root?.sector) labels.add(root.sector);
-  const sectors = Array.from(labels, (label) => ({ label, value: label, groupId: null }));
+  const sectors = editableSectors(options, root?.sector);
   const geographies = pricedGeos.choices(root?.geographyCode);
   const form = {
     ...EMPTY_COMPANY_FORM,
     legalName: root?.legalName ?? "",
     tradingName: root?.tradingName ?? "",
     sector: root?.sector ?? "",
+    businessArea: root?.businessArea ?? "",
     geographyCode: root?.geographyCode || (geographies.length === 1 ? geographies[0]! : ""),
     naceCode: root?.naceCode ?? "",
     ...edits,

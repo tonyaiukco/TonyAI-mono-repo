@@ -32,6 +32,7 @@
     "none": "No sector group yet. You can continue without one.",
     "created": "Sector group added.",
     "suggestions": {
+      "other": "Other",
       "naturalGas": "Natural gas",
       "banking": "Banking",
       "mining": "Mining",

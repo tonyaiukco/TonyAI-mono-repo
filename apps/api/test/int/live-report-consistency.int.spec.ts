@@ -275,11 +275,11 @@ describe('coverage is the boundary\'s, never a count of what exists (K3)', () =>
     const full = JSON.parse((await get(t.users.auditor, `/reports/context/meta?year=${YEAR}`)).text) as ReportingMetaResponse;
     expect(full.data.coverage).toMatchObject({ state: 'assessed', satisfiedObligationCount: 12, reading: 'gaps', gapCounts: { boundary_unconfirmed: 1 } });
 
-    // The PDF says it in words.
+    // The live report omits the declaration panel. The API still returns its obligations above.
     const data = await new ReportsService(runtime, new AuditService(runtime), new PdfRenderer()).assemble(await withAccess(admin()), { template: 'executive_summary', year: YEAR } as never);
     const html = buildReportHtml(data);
-    expect(html).toContain('Inventory declaration: 12 of 12 included obligations satisfied');
-    expect(html).toContain('Coverage gaps: Reporting year is open (1).');
+    expect(html).not.toContain('Inventory declaration: 12 of 12 included obligations satisfied');
+    expect(html).not.toContain('Coverage gaps: Reporting year is open (1).');
 
     // Confirmed: complete — the one positive reading, and still not a certification.
     const S2 = (await owner.subsidiary.create({

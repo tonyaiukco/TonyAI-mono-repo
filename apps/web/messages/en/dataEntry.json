@@ -1,4 +1,5 @@
 {
+  "editLeakageComposition": "Edit annual gas composition",
   "title": "Data Entry",
   "subtitle": "Enter activity data and preview emissions from the TonyAI calculation engine",
   "reportingScope": "Reporting scope",
@@ -117,7 +118,7 @@
     "reportedBy": "Reported by company"
   },
   "conversionNote": {
-    "detail": "{fromUnit} → {toUnit}: ×{multiplier}. Calorific basis: {calorificBasis}. Derivation: {basis}. Reference conditions: {conditions}. Release: {publisher}, {edition} — {status}.",
+    "detail": "{fromUnit} → {toUnit}: ×{multiplier}. Calorific basis: {calorificBasis}. Derivation: {basis}. Reference conditions: {conditions}. Release: {publisher}, {edition}.",
     "unknownConditions": "Not stated",
     "basis": {
       "gross": "Gross",
@@ -130,7 +131,7 @@
       "fixture": "Test fixture — not authoritative",
       "withdrawn": "Withdrawn"
     },
-    "ncvDetail": "{fromUnit} → {toUnit}: ×{multiplier}, at this record's net calorific value of {ncv} kcal/Sm³ ({origin}).{volume} Reference conditions: {conditions}. Release: {publisher}, {edition} — {status}.",
+    "ncvDetail": "{fromUnit} → {toUnit}: ×{multiplier}, at this record's net calorific value of {ncv} kcal/Sm³ ({origin}).{volume} Reference conditions: {conditions}. Release: {publisher}, {edition}.",
     "ncvOrigin": {
       "default": "the factor release's default",
       "user": "entered on this record",
@@ -142,7 +143,7 @@
   "inputs": {
     "title": "Calculation inputs",
     "ncv": "Net calorific value (kcal/Sm³)",
-    "ncvDefault": "Default {value} kcal/Sm³, from {publisher} {edition}{status}. Change it only if your supplier states another value.",
+    "ncvDefault": "Default {value} kcal/Sm³, from {publisher} {edition}. Change it only if your supplier states another value.",
     "ncvDerived": "Derived from the billed gross calorific value, so it is not entered here.",
     "gcv": "Billed gross calorific value (kcal/Sm³)",
     "gcvHelp": "Optional: the value printed on the bill. Enter it or change the net value, not both.",
@@ -201,7 +202,7 @@
       "netOption": "Net {unit} (lower calorific value)",
       "help": "Gas bills in Türkiye state energy on the upper calorific value, so that is the default. Choose net only if your bill says its figure is on the lower calorific value.",
       "missing": "Choose the bill's calorific basis, net or gross, before the figure can be calculated or saved.",
-      "derivedNet": "Priced on ≈ {net} {unit} net: × {ratio} ({ncv} / {gcv} kcal/Sm³), the reference ratio of {publisher} {edition}{status}."
+      "derivedNet": "Priced on ≈ {net} {unit} net: × {ratio} ({ncv} / {gcv} kcal/Sm³), the reference ratio of {publisher} {edition}."
     },
     "selfGeneration": {
       "title": "Own generation behind the meter",

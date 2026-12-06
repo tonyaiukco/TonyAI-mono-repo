@@ -79,7 +79,6 @@ import {
   companiesToAdd,
   addCompanyToDraft,
   removeCompanyRole,
-  replaceUser,
   roleChangeFollowUp,
   roleChangeOptions,
   roleSummary,
@@ -99,11 +98,15 @@ import { USERS_VIEWS, isUsersView, membershipFilterFor, withdrawnCompanies, type
 import { CompanyTree, type NodePeopleActions } from "@/components/company-tree";
 import { cn } from "@/lib/utils";
 import { CentralReporterDialog } from "@/components/users/central-reporter-dialog";
-import { MembershipRowsPanel, WithdrawAccessConfirm } from "@/components/users/membership-rows";
+import type { ListedUserDTO, MembershipRowDTO } from "@/lib/types";
+import { membershipRowActions, restoreRequest } from "@/lib/membership-rows-view";
+import { RestoreDialog, MembershipRowsPanel, WithdrawAccessConfirm } from "@/components/users/membership-rows";
 import { InviteDialog, WarningLine, useUsersErrorToast } from "@/components/users/invite-dialog";
 import { useSignOut } from "@/lib/use-sign-out";
 
-const STATUS_STYLES: Record<UserSummaryDTO["status"], string> = {
+const STATUS_STYLES: Record<ListedUserDTO["accessState"], string> = {
+  no_access: "bg-amber-500/15 text-amber-700 border-amber-500/30",
+  access_removed: "bg-slate-500/15 text-slate-600 border-slate-500/30",
   active: "bg-emerald-500/15 text-emerald-700 border-emerald-500/30",
   invited: "bg-blue-500/15 text-blue-700 border-blue-500/30",
   disabled: "bg-slate-500/15 text-slate-600 border-slate-500/30",
@@ -127,12 +130,13 @@ export default function UsersPage() {
   const signOut = useSignOut();
   const errorToast = useErrorToast();
   const { user, setUser } = useAuthStore();
-  const [users, setUsers] = useState<UserSummaryDTO[]>([]);
+  const [users, setUsers] = useState<ListedUserDTO[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [subsidiaries, setSubsidiaries] = useState<SubsidiaryDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [forbidden, setForbidden] = useState(false);
+  const [restoreTarget, setRestoreTarget] = useState<MembershipRowDTO | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [roleTarget, setRoleTarget] = useState<UserSummaryDTO | null>(null);
@@ -236,7 +240,7 @@ export default function UsersPage() {
     setBusyId(target.id);
     try {
       const updated = await call();
-      setUsers((list) => replaceUser(list, updated));
+      await resolveMember(updated.id);
       done(updated);
     } catch (e) {
       usersErrorToast(e);
@@ -311,7 +315,7 @@ export default function UsersPage() {
       }
       // `expectedAccess`: the rows just read; changed again before the write, nothing is written (409 access_changed).
       const updated = await api.replaceUserAccess(opened.id, body);
-      setUsers((list) => replaceUser(list, updated));
+      await resolveMember(updated.id);
       done(updated);
     } catch (e) {
       if (isAccessChanged(e)) {
@@ -342,7 +346,7 @@ export default function UsersPage() {
     setBusyId(opened.id);
     try {
       const updated = await api.replaceUserAccess(opened.id, { access: companyRolesPayload(draft, viewedId), expectedAccess });
-      setUsers((list) => replaceUser(list, updated));
+      await resolveMember(updated.id);
       done(updated);
     } catch (e) {
       if (isAccessChanged(e)) {
@@ -529,8 +533,8 @@ export default function UsersPage() {
                             </TableCell>
                             <TableCell data-testid="user-roles">{roleSummary(member).map((r) => t(`roles.${r}`)).join(", ")}</TableCell>
                             <TableCell>
-                              <Badge variant="outline" className={STATUS_STYLES[member.status]}>
-                                {t(`status.${member.status}`)}
+                              <Badge variant="outline" className={STATUS_STYLES[member.accessState]}>
+                                {member.accessState === "access_removed" ? t("memberships.state.access_removed") : member.accessState === "no_access" ? t("noAccess") : t(`status.${member.accessState}`)}
                               </Badge>
                               {note && (
                                 <div
@@ -602,6 +606,19 @@ export default function UsersPage() {
                                 ) : (
                                   <span className="text-muted-foreground">{t("wholeOrganisation")}</span>
                                 )}
+                                {member.withdrawals.map((removal) => {
+                                  const row: MembershipRowDTO = {
+                                    profileId: member.id, fullName: member.fullName, email: member.email,
+                                    subsidiaryId: removal.subsidiaryId, kind: removal.kind, role: removal.role,
+                                    state: "access_removed", removal, invitation: null,
+                                  };
+                                  if (!membershipRowActions(user, row, member.status).restore) return null;
+                                  return (
+                                    <Button key={removal.id} variant="outline" size="sm" onClick={() => setRestoreTarget(row)}>
+                                      {t("memberships.restore")} · {subsidiaryNames.get(removal.subsidiaryId) ?? "—"}
+                                    </Button>
+                                  );
+                                })}
                                 {actions.editAccess && (
                                   <Button
                                     variant="outline"
@@ -704,6 +721,25 @@ export default function UsersPage() {
         </div>
       </main>
 
+      <RestoreDialog target={restoreTarget} reader={user}
+        company={subsidiaryNames.get(restoreTarget?.subsidiaryId ?? "") ?? ""}
+        onClose={() => setRestoreTarget(null)}
+        onRestore={async (row, draft) => {
+          if (!row.removal) return;
+          try {
+            await api.restoreAccess(row.profileId, restoreRequest(user, row.removal, draft));
+            toast.success(t("memberships.restored", {
+              name: row.fullName,
+              company: subsidiaryNames.get(row.subsidiaryId ?? "") ?? "—",
+            }));
+          } catch (e) {
+            errorToast(e);
+            if (!(e instanceof ApiError && (e.status === 404 || e.status === 409))) return;
+          }
+          setRestoreTarget(null);
+          await load();
+        }}
+      />
       <InviteDialog
         open={inviteOpen}
         onOpenChange={setInviteOpen}
@@ -714,9 +750,7 @@ export default function UsersPage() {
         defaultLanguage={locale}
         knownIds={knownIds}
         onInvited={(created, outcome, role) => {
-          setUsers((list) =>
-            knownIds.has(created.id) ? replaceUser(list, created) : [created, ...list.filter((u) => u.id !== created.id)],
-          );
+          void load();
           // A registered address got the role added: no invitation went out (phase3 design D5).
           if (outcome === "added") toast.success(t("added", { email: created.email, role: t(`roles.${role}`) }));
           else afterDelivery(created, "invited");
@@ -807,9 +841,7 @@ export default function UsersPage() {
           companies={subsidiaries}
           names={subsidiaryNames}
           year={grantYear}
-          onSaved={(updated) =>
-            setUsers((list) => (list.some((u) => u.id === updated.id) ? replaceUser(list, updated) : [updated, ...list]))
-          }
+          onSaved={() => void load()}
         />
       )}
       <AlertDialog open={disableTarget !== null} onOpenChange={(open) => !open && setDisableTarget(null)}>

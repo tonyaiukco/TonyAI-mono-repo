@@ -1,5 +1,7 @@
 "use client";
 
+import { AnnualEditor } from "@/components/data-entry/annual-gas-editor";
+import { editableLeakageDeclaration } from "@/lib/network-gas-view";
 import type { ActivityTypeKey, ContextFieldKey, UnitBlockedKey, UnitLabelKey } from "@/lib/i18n/message-keys";
 import { conversionNote, grossToNetRatioOf } from "@/lib/conversion-view";
 import { canSubmitEntry, saveErrorDescription } from "@/lib/record-lifecycle-view";
@@ -159,7 +161,7 @@ import { EntriesJump } from "@/components/data-entry/entries-jump";
 import { RecordsTable, type AttachRequest } from "@/components/data-entry/records-table";
 import { PackageSheet } from "@/components/fuel-packages/package-sheet";
 import { attachableRecords, recordLabel, refrigerantShortcut } from "@/lib/evidence-view";
-import { factorReleaseId, formatSealDate, sealDateFor, type SealDates } from "@/lib/release-seal-view";
+import { factorReleaseId, factorSourceLabel, formatSealDate, sealDateFor, type SealDates } from "@/lib/release-seal-view";
 import { useReleaseSealDates } from "@/lib/use-release-seal-dates";
 import {
   ACTIVITY_UNITS,
@@ -171,7 +173,6 @@ import {
   type BoundaryDeclarationDTO,
   CATEGORIES,
   DEFAULT_REPORTING_YEAR,
-  isAuthoritativeSnapshot,
   isCalculated,
   isProvenanceSnapshot,
   type CvBasis,
@@ -417,6 +418,7 @@ function DataEntryPageInner() {
     previewRef.current = preview;
   }, [preview]);
   // Bumped when a save asks for a fresh preview (`savedCalculationEffect`).
+  const [gasEditorOpen, setGasEditorOpen] = useState(false);
   const [previewNonce, setPreviewNonce] = useState(0);
   // The failed call itself, not its sentence: the sentence is chosen at render,
   // so a language switch re-words a refusal already on screen (independent
@@ -2559,6 +2561,18 @@ function DataEntryPageInner() {
                     </Field>
                   )}
 
+                  {user?.role === "masterkey" && trRules && selectedSubsidiary && usesTrCalculationRules(selectedSubsidiary.geographyCode) && category === "Fugitive Gas" &&
+                    entryDeclaration?.organisationId === user.organisationId && editableLeakageDeclaration(entryDeclaration, subsidiaryId, reportingYear) && (
+                      <Dialog open={gasEditorOpen} onOpenChange={setGasEditorOpen}>
+                        <Button type="button" variant="outline" onClick={() => setGasEditorOpen(true)}>{t("editLeakageComposition")}</Button>
+                        <DialogContent>
+                          <DialogHeader><DialogTitle>{t("editLeakageComposition")}</DialogTitle></DialogHeader>
+                          <AnnualEditor key={JSON.stringify([user.id, user.organisationId, subsidiaryId, reportingYear, locale])}
+                            company={subsidiaryId} year={reportingYear} locale={locale} onSaved={() => setPreviewNonce(n => n + 1)} />
+                        </DialogContent>
+                      </Dialog>
+                    )}
+
                   <Field label={t("reportingYear")}>
                     <Select
                       value={String(reportingYear)}
@@ -3455,7 +3469,7 @@ function PreviewCard({
               <Row label={t("preview.methodology")} value={preview.methodology} />
               <Row
                 label={t("preview.source")}
-                value={t("preview.sourceValue", { source: preview.source, version: preview.version })}
+                value={t("preview.sourceValue", { source: factorSourceLabel(preview.source), version: preview.version })}
               />
               {(() => {
                 // The factor release's seal date (UAT round 2, S2), when the list knows it.
@@ -3464,17 +3478,6 @@ function PreviewCard({
                   <Row label={t("preview.sealedOn")} value={formatSealDate(sealedAt, locale)} />
                 ) : null;
               })()}
-              {/* Asked of the whole path, never the factor's status alone: a
-                  figure is only as authoritative as its weakest link — the
-                  conversion's release included (LP3-03). */}
-              <Row
-                label={t("preview.factorStatus")}
-                value={
-                  isAuthoritativeSnapshot(preview)
-                    ? t("preview.authoritative")
-                    : t("preview.notAuthoritative")
-                }
-              />
               {geographyCode && (
                 <Row label={t("preview.geography")} value={geographyCode} />
               )}

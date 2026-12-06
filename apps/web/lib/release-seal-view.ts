@@ -26,6 +26,11 @@ export function sealDateFor(dates: SealDates | null, releaseId: string | null | 
   return dates.get(releaseId) ?? null;
 }
 
+/** Keep a historic demo citation and its designation without its old standing label. */
+export function factorSourceLabel(source: string): string {
+  return source.replace(/(demo placeholder), NOT an authoritative value$/, '$1');
+}
+
 /** The release a calculated figure was priced from; null for a snapshot that names none. */
 export function factorReleaseId(snapshot: ActivityCalculationSnapshot | null | undefined): string | null {
   return isProvenanceSnapshot(snapshot) ? snapshot.factorRelease.id : null;

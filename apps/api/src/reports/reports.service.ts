@@ -70,7 +70,7 @@ import { readLiveCoverage } from './live-coverage';
 import { ReportQueryDto } from './dto/report-query.dto';
 import { reportingContext } from '../common/reporting-context-query.dto';
 import { contextLabels } from './context-labels';
-import { buildReportHtml, coverageSentences, selectsScope3Only, statusLabel } from './report-html';
+import { buildReportHtml, selectsScope3Only, statusLabel } from './report-html';
 import { reportVocabulary, type ReportVocabulary } from './report-vocabulary';
 import { calculationInputs } from '../common/calculation-inputs';
 
@@ -736,7 +736,8 @@ export class ReportsService {
           factorValue: Number(calc.factorValue ?? 0),
           factorUnit: calc.factorUnit ?? '',
           methodology: calc.methodology ?? '',
-          source: calc.source ?? '',
+          // Historical seed citations append a standing sentence. Keep the citation and its demo designation.
+          source: (calc.source ?? '').replace(/(demo placeholder), NOT an authoritative value$/, '$1'),
           version: calc.version ?? '',
           ...(calc.conversionBasis
             ? { conversionBasis: calc.conversionBasis, ...(networkGasScaling(snapshot) ? { gasComposition: true } : {}) }
@@ -846,7 +847,6 @@ export class ReportsService {
       [v.text('excelReportingYear'), data.year],
       ...contextLabels(data.context, data.subsidiaryName, data.language),
       [v.text('excelStatus'), statusLabel(data.status, v)],
-      [v.text('excelCoverage'), ...coverageSentences(data, v)],
       // The approach and the associates left outside Scope 1 and 2, on every
       // live workbook (inc26-group-tree, D8; owner review of WP7, P2).
       [v.text('excelConsolidation'), v.text(`approach ${data.consolidationApproach}`)],
@@ -872,9 +872,8 @@ export class ReportsService {
       [v.text('excelTotal'), scope3Only ? v.text('notCovered') : data.summary.totals.total],
       // A word, never a number: a Scope 3 figure in this column would be summed
       // with the inventory's (K4). Its records are counted beside it.
-      [v.text('excelScope3'), v.text('notCovered'), v.text('scope3NotCovered'),
-        ...(s3.recordCount > 0 ? [v.text('scope3Recorded', { count: s3.recordCount, tonnes: v.fullFigure(s3.calculatedTCo2e) })] : []),
-        ...(s3.nonAuthoritativeRecordCount > 0 ? [v.text('scope3NonAuthoritative', { count: s3.nonAuthoritativeRecordCount })] : [])],
+      [v.text('excelScope3'), v.text('notCovered'),
+        ...(s3.recordCount > 0 ? [v.text('scope3Recorded', { count: s3.recordCount, tonnes: v.fullFigure(s3.calculatedTCo2e) })] : [])],
       [],
       [v.label('Category'), v.label('Scope'), v.label('tCO₂e'), v.label('% of total'), v.label('Records')],
       ...data.summary.byCategory.map((c) => [
@@ -911,12 +910,13 @@ export class ReportsService {
     // `Conversion` appended last (ng-kwh-engine review): one factor's lines
     // differ by their conversion steps (kWh against MWh, net against gross),
     // and without it they read as duplicates.
-    s4.addRow(['Category', 'Geography', 'Factor value', 'Factor unit', 'Methodology', 'Source', 'Version', 'Activity type', 'Release', 'Standing', 'Conversion'].map((l) => v.label(l)));
+    s4.addRow(['Category', 'Geography', 'Factor value', 'Factor unit', 'Methodology', 'Source', 'Version', 'Activity type', 'Release', 'Seal date', 'Conversion', 'Conversion publisher', 'Conversion edition', 'Conversion seal date'].map((l) => v.label(l)));
     for (const f of data.factors) {
       s4.addRow([
         v.category(f.category), f.geographyCode, f.factorValue, f.factorUnit, f.methodology, f.source, f.version,
         f.activityType ? v.activityType({ category: f.category, activityType: f.activityType }) : '',
-        f.release, f.standing, f.conversionBasis ?? '',
+        f.release, f.sealedAt?.slice(0, 10) ?? '', f.conversionBasis ?? '',
+        f.conversionRelease?.publisher ?? '', f.conversionRelease?.edition ?? '', f.conversionRelease?.sealedAt?.slice(0, 10) ?? '',
       ]);
     }
 

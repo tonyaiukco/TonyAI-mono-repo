@@ -123,7 +123,7 @@ describe('Scope 3 is not covered (K4)', () => {
     expect(meta.committedCount).toBe(1);
     expect(meta.scope3.recordCount).toBe(1);
     const html = buildReportHtml(data);
-    expect(html).toContain('Scope 3 is not covered by this inventory. 1 committed Scope 3 record (5 tCO₂e calculated) is outside every figure in this report.');
+    expect(html).not.toContain('Scope 3 is not covered by this inventory. 1 committed Scope 3 record (5 tCO₂e calculated) is outside every figure in this report.');
     expect(html).toContain('<div class="l">Scope 1 + 2 total</div><div class="v">0.4 tCO₂e</div>');
     const csv = await service.generateCsv(user, q);
     expect(csv).not.toContain('Water');
@@ -132,8 +132,8 @@ describe('Scope 3 is not covered (K4)', () => {
     expect(summary.find((r) => r[0] === 'Scope 3')!.slice(0, 2)).toEqual(['Scope 3', 'Not covered']);
     // Their standing is stated beside their tonnes, in the PDF and the workbook.
     const standing = '1 of them rests on placeholder (demo) or other non-authoritative factors.';
-    expect(html).toContain(standing);
-    expect(summary.find((r) => r[0] === 'Scope 3')).toContain(standing);
+    expect(html).not.toContain(standing);
+    expect(summary.find((r) => r[0] === 'Scope 3')).not.toContain(standing);
   });
 
   it('states no Scope 3 standing when no Scope 3 figure is non-authoritative', async () => {
@@ -235,11 +235,11 @@ describe('honest status and the live mark (K3, K8)', () => {
     expect(html).toContain('All records approved — not an inventory certification');
     expect(html).not.toMatch(/<span class="badge">Approved<\/span>/);
     expect(html).toContain('Live report — not an issued report. Every figure here was read from the database at 2026-10-24 09:15 UTC');
-    expect(html).toContain('No inventory boundary is declared for 2024. Coverage is unknown');
+    expect(html).not.toContain('No inventory boundary is declared for 2024. Coverage is unknown');
     const summary = await sheetRows(await service.generateExcel(user, q), 'Summary');
     expect(summary[0]).toEqual(['Live report — not an issued report; read at 2026-10-24 09:15 UTC']);
     expect(summary).toContainEqual(['Review status', 'All records approved — not an inventory certification']);
-    expect(summary.find((r) => r[0] === 'Inventory coverage')![1]).toMatch(/^No inventory boundary is declared for 2024/);
+    expect(summary.find((r) => r[0] === 'Inventory coverage')).toBeUndefined();
     // The machine CSV keeps its one header row: no preamble.
     expect((await service.generateCsv(user, q)).slice(1).split('\n')[0]).toBe(csvHeader());
   });

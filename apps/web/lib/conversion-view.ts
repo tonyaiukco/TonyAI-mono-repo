@@ -7,7 +7,6 @@ type ConversionKey = 'conversionNote.detail' | 'conversionNote.ncvDetail' | 'con
   | 'conversionNote.unknownConditions'
   | 'conversionNote.sealedOn'
   | `conversionNote.basis.${keyof typeof en.conversionNote.basis}`
-  | `conversionNote.status.${keyof typeof en.conversionNote.status}`
   | `conversionNote.ncvOrigin.${keyof typeof en.conversionNote.ncvOrigin}`;
 type ConversionTranslator = (key: ConversionKey, values?: Record<string, string>) => string;
 
@@ -36,7 +35,6 @@ export function conversionNote(snapshot: ActivityCalculationSnapshot | null,
     conditions: conversion.referenceConditions ?? translate('conversionNote.unknownConditions'),
     publisher: conversion.release.publisher,
     edition: conversion.release.edition,
-    status: translate(`conversionNote.status.${conversion.release.status}`),
   };
   // The TR natural gas chain (LP4-02, D5): the record's own NCV sets the
   // multiplier, so the note names that NCV and the whole step from the unit

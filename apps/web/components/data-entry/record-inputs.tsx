@@ -198,8 +198,6 @@ function ReferenceNote({ reference, value }: { reference: ReferenceState; value:
         value: formatNumber(value, locale),
         publisher: release.publisher,
         edition: release.edition,
-        // A placeholder or fixture value is never shown as if it were sourced.
-        status: release.status === "authoritative" ? "" : t("notAuthoritative"),
       })}
     </p>
   );
@@ -301,8 +299,6 @@ export function CalorificBasisChoice({
             gcv: formatNumber(derived.gcv, locale),
             publisher: release.publisher,
             edition: release.edition,
-            // A placeholder or fixture value is never shown as if it were sourced.
-            status: release.status === "authoritative" ? "" : t("notAuthoritative"),
           })}
         </p>
       )}

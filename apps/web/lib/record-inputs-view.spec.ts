@@ -662,7 +662,7 @@ describe('a bill\'s calorific basis, chosen on the form (ng-kwh-form)', () => {
     const html = render(locale, { basis: 'gross', quantity, unit });
     expect(html).toContain('data-testid="gas-energy-derived-net"');
     for (const part of [net, ratio, ncv, gcv, 'Display fixture', 'test-edition']) expect(html).toContain(part);
-    expect(html).toContain(MESSAGES[locale].dataEntry.inputs.notAuthoritative.trim());
+    expect(html).not.toContain(MESSAGES[locale].dataEntry.inputs.notAuthoritative.trim());
   });
 
   // A preview priced on another edition than the form's own reference read (a release sealed between the two requests).
@@ -767,7 +767,7 @@ describe('the input fields as rendered', () => {
     const html = render(locale, NaturalGasInputs, gas());
     expect(valueOf(html, 'input-ncv')).toBe('8250');
     expect(html).toContain('Display fixture');
-    expect(html).toContain(MESSAGES[locale].dataEntry.inputs.notAuthoritative.trim());
+    expect(html).not.toContain(MESSAGES[locale].dataEntry.inputs.notAuthoritative.trim());
     expect(html).not.toContain('id="input-volume-correction"');
   });
 

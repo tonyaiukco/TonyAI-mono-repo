@@ -1,6 +1,6 @@
 import { contextLabels } from './context-labels';
 import type { ReportData, ReportFactorRow } from './report-data';
-import { CATEGORY_SCOPE_MAP, recordActivityTypesFor, REPORT_COVERAGE_GAP_CODES } from '@tonyai/shared-types';
+import { CATEGORY_SCOPE_MAP, recordActivityTypesFor } from '@tonyai/shared-types';
 import {
   esc,
   pdfLedgerHeadRow,
@@ -9,7 +9,6 @@ import {
   pdfWithdrawnRow,
   pdfWithdrawnTotalRow,
 } from './report-columns';
-import { coverageGapLabel } from '../report-issuances/issuance-html';
 import { reportVocabulary, type ReportVocabulary } from './report-vocabulary';
 
 /**
@@ -48,57 +47,6 @@ function categoryWithActivityLabel(f: ReportFactorRow, v: ReportVocabulary): str
     : v.category(f.category);
 }
 
-/**
- * What the report may say about its factors — asked of every calculated
- * figure's snapshot (`isAuthoritativeSnapshot`, the whole path), never stated
- * as a fixed sentence (LP3-03, obligation 2). Before LP4-02 loads authoritative
- * releases, every figure is a placeholder's and the note says so. Standing is
- * stated now; the figure is not recalculated (historic calculations are
- * immutable) — a correction is a restatement.
- */
-function factorNote(data: ReportData, v: ReportVocabulary): string {
-  if (data.calculatedRecords === 0) return v.html('factorNoneCalculated');
-  // The appendix is optional (`includeMethodologyNotes`): point at it only
-  // when it is there.
-  const where = data.includeMethodologyNotes ? v.text('factorWhere') : '';
-  if (data.nonAuthoritativeRecords === 0) return v.html('factorAllAuthoritative', { where });
-  const n = data.nonAuthoritativeRecords;
-  // "Factor paths": a figure can rest on an authoritative factor reached
-  // through a non-authoritative conversion, or on a release withdrawn since.
-  const subject = n === data.calculatedRecords
-    ? v.text('factorSubjectAll')
-    : v.text('factorSubjectSome', { count: n, calculated: data.calculatedRecords });
-  return v.html('factorNotAuthoritative', { subject, standingAsOf: v.text('standingAsOf'), where });
-}
-
-/** The live coverage in plain sentences (K3): what the year's boundary says, as of the snapshot. */
-export function coverageSentences(data: Pick<ReportData, 'coverage' | 'year'>, v: ReportVocabulary): string[] {
-  const c = data.coverage;
-  if (c.state === 'no_boundary') return [v.text('coverageNoBoundary', { year: data.year })];
-  if (c.state === 'not_readable') return [v.text('coverageNotReadable', { year: data.year })];
-  if (c.state === 'not_covered') return [v.text('coverageNotCovered')];
-  if (c.state === 'too_broad') return [v.text('coverageTooBroad')];
-  const head = v.text('coverageAssessed', {
-    extract: c.selection === 'extract' ? 'true' : 'false',
-    satisfied: c.satisfiedObligationCount,
-    total: c.obligationCount,
-    excluded: c.excludedSourceCount,
-  });
-  const gaps = REPORT_COVERAGE_GAP_CODES.filter((code) => (c.gapCounts[code] ?? 0) > 0)
-    .map((code) => v.text('coverageGap', { label: coverageGapLabel(code, v.locale, true), count: c.gapCounts[code] ?? 0 }));
-  if (c.reading === 'complete') return [head, v.text('coverageComplete')];
-  if (c.reading === 'nothing_included') return [head, v.text('coverageNothingIncluded')];
-  const gapSentence = gaps.length > 0 ? [v.text('coverageGaps', { gaps: gaps.join('; ') })] : [];
-  // Outside the boundary, and still every gap counted (`architect` re-review P3-1).
-  if (c.reading === 'outside_boundary') return [head, v.text('coverageOutsideBoundary', { year: data.year }), ...gapSentence];
-  return [head, ...gapSentence];
-}
-
-function coverageHtml(data: ReportData, v: ReportVocabulary): string {
-  const [head, ...rest] = coverageSentences(data, v);
-  return `<p>${esc(head ?? '')}</p>${rest.map((s) => `<p class="note">${esc(s)}</p>`).join('')}`;
-}
-
 /** Does a selection read Scope 3 alone — `scope=3`, or a Scope 3 category with no scope? */
 export function selectsScope3Only(context: ReportData['context']): boolean {
   return context.scope === 3 || (context.category !== undefined && CATEGORY_SCOPE_MAP[context.category] === 3);
@@ -133,7 +81,9 @@ export function buildReportHtml(data: ReportData): string {
     .map(
       (f) => `<tr><td>${esc(categoryWithActivityLabel(f, v))}</td><td>${esc(f.geographyCode)}</td>
       <td class="num">${f.factorValue} ${esc(f.factorUnit)}</td><td>${esc(f.methodology)}</td>
-      <td>${esc(f.source)}</td><td>${esc(f.release)} (${esc(f.version)})</td><td>${esc(f.standing)}</td></tr>${
+      <td>${esc(f.source)}</td><td>${esc(f.release)} (${esc(f.version)})</td><td>${esc(f.sealedAt?.slice(0, 10) ?? '')}</td></tr>${
+        f.conversionRelease ? `<tr><td colspan="4">${esc(v.label('Conversion'))}</td><td>${esc(f.conversionRelease.publisher)}</td><td>${esc(f.conversionRelease.edition)}</td><td>${esc(f.conversionRelease.sealedAt?.slice(0, 10) ?? '')}</td></tr>` : ''
+      }${
         f.conversionBasis
           ? `<tr><td colspan="7" class="note">${v.html(f.gasComposition ? 'gasCompositionScaling' : 'unitConversion', { basis: f.conversionBasis })}</td></tr>`
           : ''
@@ -170,7 +120,6 @@ export function buildReportHtml(data: ReportData): string {
     scope === 2 ? v.html('scope2LocationBased') : v.html('tileScope', { scope })}</div><div class="v">${
     scope3Only ? v.html('notCovered') : esc(tonnes(value))}</div>${
     scope === 2 ? `<div class="l">${v.html('noMarketBased')}</div>` : ''}</div>`;
-  const s3 = data.scope3;
 
   return `<!DOCTYPE html><html lang="${data.language}"><head><meta charset="utf-8"><style>
   * { box-sizing: border-box; margin: 0; }
@@ -255,14 +204,6 @@ export function buildReportHtml(data: ReportData): string {
         } ${v.html('restatementListed', { count: data.withdrawnTotals.count })}</div>`
       : ''
   }
-  <p class="note">${v.html('scope3NotCovered')}${
-    s3.recordCount > 0 ? ` ${v.html('scope3Recorded', { count: s3.recordCount, tonnes: v.number.format(s3.calculatedTCo2e) })}` : ''
-  }${
-    s3.nonAuthoritativeRecordCount > 0 ? ` ${v.html('scope3NonAuthoritative', { count: s3.nonAuthoritativeRecordCount })}` : ''
-  } ${factorNote(data, v)}</p>
-
-  <h2>${v.html('coverageHeading')}</h2>
-  ${coverageHtml(data, v)}
   <p class="note" data-section="consolidation">${v.html('consolidationLine', { approach: v.text(`approach ${data.consolidationApproach}`) })}${
     // Every live report names the approach and the associates it leaves out,
     // whatever its options (inc26-group-tree, D8; owner review of WP7, P2).
@@ -302,7 +243,6 @@ export function buildReportHtml(data: ReportData): string {
     data.includeMethodologyNotes
       ? `<h2>${v.html('methodologyHeading')}</h2>
   <p class="note">${v.html('methodologyNote', {
-    standingAsOf: v.text('standingAsOf'),
     // The organisation's stored approach (inc26-group-tree, D8), not a fixed sentence.
     approach: v.text(`approach ${data.consolidationApproach}`),
   })}${
@@ -310,7 +250,7 @@ export function buildReportHtml(data: ReportData): string {
       ? ` ${v.html('excludedAssociates', { names: data.excludedAssociates.join(', ') })}`
       : ''
   }${data.cardFuelAttribution ? ` ${v.html('cardFuelAttribution')}` : ''}</p>
-  <table><thead><tr>${th('Category')}${th('Geography')}${th('Factor', true)}${th('Methodology')}${th('Source')}${th('Release')}${th('Standing')}</tr></thead>
+  <table><thead><tr>${th('Category')}${th('Geography')}${th('Factor', true)}${th('Methodology')}${th('Source')}${th('Release')}${th('Seal date')}</tr></thead>
   <tbody>${factorRows}</tbody></table>`
       : ''
   }

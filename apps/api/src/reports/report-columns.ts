@@ -539,15 +539,6 @@ export const TRAILING_COLUMNS = [
     excel: { label: 'Activity type', cell: (r: ReportRowBase, v: ReportVocabulary) => v.activityType(r) },
   },
   {
-    // Whether a reader may rely on the figure — the whole path's standing
-    // (`isAuthoritativeSnapshot`) as it stands NOW, a later withdrawal
-    // included; empty for a record with no figure. The token here, the
-    // sentence on the Excel sheet.
-    key: 'factor_standing',
-    csv: { label: 'factor_standing', cell: (r: ReportRowBase) => r.factorStanding?.code ?? '' },
-    excel: { label: 'Factor standing', cell: (r: ReportRowBase) => r.factorStanding?.text ?? '' },
-  },
-  {
     // What the figure was computed from, beside the quantity (LP4-02 PR5): a
     // gas record's own NCV, a refrigerant's capacity, rate and refill per line.
     key: 'calculation_inputs',

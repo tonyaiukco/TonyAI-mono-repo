@@ -61,7 +61,7 @@ import {
 import { toast } from 'sonner';
 import { api, ApiError } from '@/lib/api';
 import { anomalyStatement, isFirstPeriodRecord } from '@/lib/anomaly-view';
-import { factorReleaseId, formatSealDate, sealDateFor } from '@/lib/release-seal-view';
+import { factorReleaseId, factorSourceLabel, formatSealDate, sealDateFor } from '@/lib/release-seal-view';
 import { useReleaseSealDates } from '@/lib/use-release-seal-dates';
 import { useAuthStore } from '@/lib/store';
 import { useGateAccount } from '@/components/auth/onboarding-gate';
@@ -1439,7 +1439,7 @@ function EmissionsAnalysisPageInner() {
                       {selectedRecord.calculation.category === 'Electricity' && (
                         <Row label={t('drawer.marketBased')} value={t('drawer.noMarketBased')} />
                       )}
-                      <Row label={t('drawer.source')} value={selectedRecord.calculation.source} />
+                      <Row label={t('drawer.source')} value={factorSourceLabel(selectedRecord.calculation.source)} />
                       <Row label={t('drawer.version')} value={selectedRecord.calculation.version} />
                       {(() => {
                         const sealedAt = sealDateFor(sealDates, factorReleaseId(selectedRecord.calculation));

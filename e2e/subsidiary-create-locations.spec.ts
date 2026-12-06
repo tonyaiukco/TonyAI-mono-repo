@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test';
+import trSubsidiaries from '../apps/web/messages/tr/subsidiaries.json';
+import trOnboarding from '../apps/web/messages/tr/onboarding.json';
 import enSubsidiaries from '../apps/web/messages/en/subsidiaries.json';
 import {
   login, bearer, getAccessToken, cleanupE2ESubsidiaries, cleanupE2ELocations,
@@ -233,8 +235,21 @@ test('neither the create form nor the API asks for a location (Phase 3, item 09)
     data: { legalName: `E2E Test Co No Locations ${Date.now()}`, tradingName: `E2E No Locations ${Date.now()}`, sector: 'E2E', geographyCode: 'TR' },
   });
   expect(apiOnly.status()).toBe(201);
+  const custom = await apiOnly.json() as { id: string; parentId: string | null; sector: string };
+  expect(custom.sector).toBe('E2E');
 
   await login(page, ADMIN_EMAIL);
+  await page.goto(`/subsidiaries/${custom.id}`);
+  const customSector = page.getByRole('combobox', { name: enSubsidiaries.fields.sector });
+  await expect(customSector).toHaveText('E2E');
+  await page.getByLabel(enSubsidiaries.fields.businessArea).fill('Custom sector activity');
+  await page.getByRole('button', { name: enSubsidiaries.detail.save }).click();
+  await expect(page.getByText(enSubsidiaries.detail.saved)).toBeVisible();
+  await page.reload();
+  await expect(customSector).toHaveText('E2E');
+  const retained = await request.get(`${API_BASE}/subsidiaries/${custom.id}`, { headers: bearer(token) });
+  expect(retained.ok()).toBe(true);
+  expect(await retained.json()).toMatchObject({ sector: 'E2E', businessArea: 'Custom sector activity', parentId: custom.parentId });
   await page.goto('/subsidiaries');
   await page.getByRole('button', { name: 'Add Subsidiary' }).click();
   const dialog = page.getByRole('dialog');
@@ -244,10 +259,33 @@ test('neither the create form nor the API asks for a location (Phase 3, item 09)
   await dialog.locator('#register-company-legal-name').fill(name);
   await dialog.locator('#register-company-short-name').fill(`E2E Form ${Date.now()}`);
   await dialog.getByRole('combobox', { name: enSubsidiaries.form.sector }).click();
-  await page.getByRole('option').first().click();
+  await expect(page.getByRole('option').last()).toHaveText('Other');
+  await page.getByRole('option').last().click();
+  await dialog.getByLabel(enSubsidiaries.fields.businessArea).fill('Field surveys');
   await dialog.getByRole('button', { name: 'Create' }).click();
   await expect(page).toHaveURL(/\/subsidiaries\/[0-9a-f-]{36}$/);
   await expect(page.getByRole('heading', { name })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: enSubsidiaries.fields.sector })).toHaveText('Other');
+  const setLanguage = async (language: 'en' | 'tr') => {
+    expect((await request.patch(`${API_BASE}/me/preferences`, { headers: bearer(token), data: { language } })).ok()).toBe(true);
+    await page.reload();
+  };
+  try {
+    await setLanguage('tr');
+    const sector = page.getByRole('combobox', { name: trSubsidiaries.fields.sector });
+    await expect(sector).toHaveText(trOnboarding.sectorGroups.suggestions.other);
+    await sector.click();
+    await expect(page.getByRole('option').last()).toHaveText(trOnboarding.sectorGroups.suggestions.other);
+    await page.getByRole('option').last().click();
+    await page.getByLabel(trSubsidiaries.fields.businessArea).fill('Field inspections');
+    await page.getByRole('button', { name: trSubsidiaries.detail.save }).click();
+    await expect(page.getByText(trSubsidiaries.detail.saved)).toBeVisible();
+    await page.reload();
+    await expect(sector).toHaveText(trOnboarding.sectorGroups.suggestions.other);
+    await expect(page.getByLabel(trSubsidiaries.fields.businessArea)).toHaveValue('Field inspections');
+  } finally {
+    await setLanguage('en');
+  }
   // The dialog resets on reopen.
   await page.goto('/subsidiaries');
   await page.getByRole('button', { name: 'Add Subsidiary' }).click();

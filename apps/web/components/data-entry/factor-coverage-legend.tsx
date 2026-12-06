@@ -26,13 +26,12 @@ export function FactorCoverageLegend({
   const tGeography = useTranslations("geography");
   if (!coverage) return null;
 
-  const view = coverageView(coverage, geography, year);
+  const view = coverageView({ ...coverage, entries: coverage.entries.filter((entry) => entry.statuses.includes("authoritative")) }, geography, year);
   const years = (range: CoverageRange) =>
     range.from === range.to ? String(range.from) : t("yearRange", { from: String(range.from), to: String(range.to) });
   const ranges = view.ranges
     .map((range) => {
-      const text = `${geographyLabel(range.geographyCode, tGeography)} ${years(range)}`;
-      return range.placeholder ? `${text} (${t("placeholder")})` : text;
+      return `${geographyLabel(range.geographyCode, tGeography)} ${years(range)}`;
     })
     .join("; ");
   const named = geography ? geographyLabel(geography, tGeography) : "";
@@ -46,11 +45,6 @@ export function FactorCoverageLegend({
       {view.selected === "uncovered" && view.ranges.length > 0 && (
         <p className="font-medium text-amber-700" role="status">
           {t("uncovered", { geography: named, year: selectedYear })}
-        </p>
-      )}
-      {view.selected === "placeholder" && (
-        <p className="font-medium text-amber-700" role="status">
-          {t("placeholderSelected", { geography: named, year: selectedYear })}
         </p>
       )}
     </div>

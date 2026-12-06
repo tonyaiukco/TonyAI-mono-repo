@@ -14,6 +14,11 @@ import {
  * is stored and sent; only its name comes from the catalogue.
  */
 
+/** Display the canonical Other choice in the current language and keep custom sector names verbatim. */
+export function sectorLabel(sector: string | null, otherLabel: string): string {
+  return sector === "Other" ? otherLabel : sector ?? "—";
+}
+
 function isGeographyCode(code: string): code is GeographyCode {
   return (GEOGRAPHY_CODES as readonly string[]).includes(code);
 }

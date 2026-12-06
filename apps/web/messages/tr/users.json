@@ -39,7 +39,7 @@
   "deliveryFailed": "Davet iletilemedi; yeniden gönderin",
   "authSyncPending": "Giriş engeli henüz uygulanmadı",
   "wholeOrganisation": "Ana şirketin tamamı",
-  "noAccess": "Erişim verilmedi",
+  "noAccess": "Şirket erişimi yok",
   "accessMore": "+{count} daha",
   "actions": {
     "menu": "{name} için işlemler",

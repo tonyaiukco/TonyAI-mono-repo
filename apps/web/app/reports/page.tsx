@@ -7,8 +7,7 @@ import { withdrawalNotice } from '@/lib/report-view';
 import { formatNumber } from '@/lib/i18n/number';
 import { useErrorToast } from '@/lib/i18n/hooks';
 import { withPreviewRetry } from '@/lib/report-preview';
-import { scope3Lines, selectsScope3Only, STATUS_KEY } from '@/lib/report-coverage-view';
-import { CoverageCard } from '@/components/reports/coverage-card';
+import { selectsScope3Only, STATUS_KEY } from '@/lib/report-coverage-view';
 import { IssuedReports } from '@/components/reports/issued-reports';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Sidebar } from '@/components/dashboard/sidebar';
@@ -33,7 +32,6 @@ import {
   FileText,
   Info,
   Leaf,
-  Radio,
   Table2,
 } from 'lucide-react';
 import {
@@ -59,8 +57,6 @@ import { reportingContextKey } from '@/lib/reporting-context-url';
 import { ReportingContextBar, ReportingContextInvalid } from '@/components/reporting-context/reporting-context-bar';
 import { CATEGORY_SCOPE_MAP, REPORT_TEMPLATES, can } from '@/lib/types';
 import { previewConsolidation, showsCardFuelAttribution } from '@/lib/report-consolidation-view';
-import { liveReportNonAuthoritative } from '@/lib/emissions-view';
-import { NonAuthoritativeWarning } from '@/components/non-authoritative-warning';
 import type {
   Category,
   Locale,
@@ -317,12 +313,6 @@ function ReportsPageInner() {
             <SignOutButton onClick={handleLogout} />
           </div>
 
-          {/* Provenance banner */}
-          <div className="flex items-start gap-2 rounded-lg border border-[#FEF3C7] bg-[#FFFBEB] px-4 py-3 text-sm text-[#92400E]">
-            <Info className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{t.rich('provenance', { strong: (chunks) => <strong>{chunks}</strong> })}</span>
-          </div>
-
           <Tabs value={tab} onValueChange={selectTab}>
             <TabsList>
               <TabsTrigger value="live">{t('tabs.live')}</TabsTrigger>
@@ -336,22 +326,6 @@ function ReportsPageInner() {
               ) : null}
             </TabsContent>
             <TabsContent value="live" className="mt-4 space-y-6">
-          {(() => {
-            // The preview's figures labelled by the data, never by a fixed sentence (QA L10).
-            const na = liveReportNonAuthoritative(summary, meta?.scope3);
-            return na ? (
-              <NonAuthoritativeWarning>
-                {t.rich('nonAuthoritative', { count: formatNumber(na.count, locale), of: formatNumber(na.of, locale), strong: (chunks) => <strong>{chunks}</strong> })}
-              </NonAuthoritativeWarning>
-            ) : null;
-          })()}
-          <div
-            className="flex items-start gap-2 rounded-lg border-2 border-dashed border-amber-400 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900"
-            data-testid="live-banner"
-          >
-            <Radio className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{t('liveBanner')}</span>
-          </div>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             {/* Left: config + preview */}
@@ -431,14 +405,6 @@ function ReportsPageInner() {
                 </div>
               )}
 
-              {/* Data warning (docs/api/reports-and-issuance.md, live preview) */}
-              {meta && meta.incompleteRatio > 0.15 && (
-                <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{t('draftWarning', { percent: fmt(meta.incompleteRatio * 100) })}</span>
-                </div>
-              )}
-
               {/* Preview canvas (docs/api/reports-and-issuance.md, live preview) */}
               {contextView.status === 'invalid' ? null : previewFailed ? (
                 <div
@@ -484,29 +450,13 @@ function ReportsPageInner() {
                       )}
                     </div>
 
-                    {meta && <CoverageCard coverage={meta.coverage} year={shown.year} />}
-
                     {/* Metric tiles */}
                     <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
                       <Tile label={t('tiles.scope1')} value={scopeTile(totals.scope1)} />
                       <Tile label={t('tiles.scope2')} value={scopeTile(totals.scope2)} />
                       <Tile label={t('tiles.total')} value={scopeTile(totals.total)} />
-                      {/* Scope 3's committed records are the disclosure's count below, never a 0 here. */}
                       <Tile label={t('tiles.committed')} value={scope3Only ? t('tiles.notCovered') : fmt(summary?.recordCount ?? 0)} />
                     </div>
-
-                    {meta && (
-                      <div className="space-y-1 text-xs text-muted-foreground" data-testid="scope3-disclosure">
-                        {scope3Lines(meta.scope3).map((line) => (
-                          <p key={line.key}>
-                            {t(
-                              line.key as never,
-                              Object.fromEntries(Object.entries(line.values ?? {}).map(([k, v]) => [k, typeof v === 'number' ? fmt(v) : v])) as never,
-                            )}
-                          </p>
-                        ))}
-                      </div>
-                    )}
 
                     {/* Charts */}
                     <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
