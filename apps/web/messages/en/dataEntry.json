@@ -1,4 +1,5 @@
 {
+  "editLeakageComposition": "Edit annual gas composition",
   "title": "Data Entry",
   "subtitle": "Enter activity data and preview emissions from the TonyAI calculation engine",
   "reportingScope": "Reporting scope",

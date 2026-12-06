@@ -265,6 +265,13 @@
     "loadFailed": "The boundary exclusions could not be loaded."
   },
   "gasComposition": {
+    "unavailable": "Annual gas composition is unavailable for this company and year.",
+    "release": "Release {edition}: {density} kg/Sm³, methane share {share}.",
+    "usingOwn": "New leakage calculations use the company values.",
+    "usingDefault": "New leakage calculations use the release defaults.",
+    "selectOwn": "Use these company values",
+    "selectDefault": "Use release defaults",
+    "retry": "Try again",
     "title": "Network gas composition",
     "hint": "The gas density and methane share this company's gas-network leakage is priced with, per reporting year (specification v2.1 §2.4). A year without its own values uses the factor library's default. A change prices new and re-saved records only.",
     "loading": "Loading the gas composition…",

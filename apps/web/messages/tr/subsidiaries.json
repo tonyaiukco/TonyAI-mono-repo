@@ -265,6 +265,13 @@
     "loadFailed": "Sınır dışında bırakılanlar yüklenemedi."
   },
   "gasComposition": {
+    "unavailable": "Bu şirket ve yıl için gaz bileşimi düzenlenemiyor.",
+    "release": "Yayım {edition}: {density} kg/Sm³, metan oranı {share}.",
+    "usingOwn": "Yeni kaçak hesaplarında şirketin değerleri kullanılır.",
+    "usingDefault": "Yeni kaçak hesaplarında yayımın varsayılan değerleri kullanılır.",
+    "selectOwn": "Bu şirket değerlerini kullan",
+    "selectDefault": "Yayımın varsayılanlarını kullan",
+    "retry": "Yeniden dene",
     "title": "Şebeke gazı bileşimi",
     "hint": "Bu şirketin şebeke kaçağının raporlama yılına göre hesaplandığı gaz yoğunluğu ve metan oranı (spesifikasyon v2.1 §2.4). Kendi değeri olmayan bir yıl, faktör kütüphanesinin varsayılanını kullanır. Bir değişiklik yalnızca yeni ve yeniden kaydedilen kayıtları hesaplar.",
     "loading": "Gaz bileşimi yükleniyor…",

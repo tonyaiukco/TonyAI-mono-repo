@@ -1,5 +1,7 @@
 "use client";
 
+import { AnnualEditor } from "@/components/data-entry/annual-gas-editor";
+import { editableLeakageDeclaration } from "@/lib/network-gas-view";
 import type { ActivityTypeKey, ContextFieldKey, UnitBlockedKey, UnitLabelKey } from "@/lib/i18n/message-keys";
 import { conversionNote, grossToNetRatioOf } from "@/lib/conversion-view";
 import { canSubmitEntry, saveErrorDescription } from "@/lib/record-lifecycle-view";
@@ -416,6 +418,7 @@ function DataEntryPageInner() {
     previewRef.current = preview;
   }, [preview]);
   // Bumped when a save asks for a fresh preview (`savedCalculationEffect`).
+  const [gasEditorOpen, setGasEditorOpen] = useState(false);
   const [previewNonce, setPreviewNonce] = useState(0);
   // The failed call itself, not its sentence: the sentence is chosen at render,
   // so a language switch re-words a refusal already on screen (independent
@@ -2557,6 +2560,18 @@ function DataEntryPageInner() {
                       )}
                     </Field>
                   )}
+
+                  {user?.role === "masterkey" && trRules && selectedSubsidiary && usesTrCalculationRules(selectedSubsidiary.geographyCode) && category === "Fugitive Gas" &&
+                    entryDeclaration?.organisationId === user.organisationId && editableLeakageDeclaration(entryDeclaration, subsidiaryId, reportingYear) && (
+                      <Dialog open={gasEditorOpen} onOpenChange={setGasEditorOpen}>
+                        <Button type="button" variant="outline" onClick={() => setGasEditorOpen(true)}>{t("editLeakageComposition")}</Button>
+                        <DialogContent>
+                          <DialogHeader><DialogTitle>{t("editLeakageComposition")}</DialogTitle></DialogHeader>
+                          <AnnualEditor key={JSON.stringify([user.id, user.organisationId, subsidiaryId, reportingYear, locale])}
+                            company={subsidiaryId} year={reportingYear} locale={locale} onSaved={() => setPreviewNonce(n => n + 1)} />
+                        </DialogContent>
+                      </Dialog>
+                    )}
 
                   <Field label={t("reportingYear")}>
                     <Select

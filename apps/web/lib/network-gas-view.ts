@@ -1,5 +1,5 @@
 import {
-  selectableReportingYears,
+  selectableReportingYears, declarationSelection, type BoundaryDeclarationDTO,
   type Locale,
   type NetworkGasCompositionsDTO,
   type PutNetworkGasCompositionInput,
@@ -64,4 +64,10 @@ export function gasCompositionWords(
     share: formatNumber(scaling.methaneShare, locale, { maximumSignificantDigits: 15 }),
     ratio: formatNumber(scaling.ratio, locale, { maximumSignificantDigits: 6 }),
   };
+}
+
+export function editableLeakageDeclaration(declaration: BoundaryDeclarationDTO | null, company: string, year: number): boolean {
+  return declaration?.reportingYear === year &&
+    !declaration.closures.some(row => !row.reopened && (row.scope === "organisation" || row.subsidiaryId === company)) &&
+    declarationSelection(declaration, company, "Fugitive Gas") === "included";
 }
