@@ -3,6 +3,7 @@ import {
   loadOfficialTrForApproval,
   login,
   selectSubsidiary,
+  pickByFieldLabel,
   ADMIN_EMAIL,
   EVIDENCE_FIXTURE,
   getAccessToken,
@@ -31,6 +32,7 @@ test('data entry: draft → live preview → evidence → submit → approve →
   // Reporting scope: Energy (TR) · Electricity · 2026 · quarterly · Q1 (defaults
   // already are Electricity / 2026 / Quarterly / Q1 / kWh).
   await selectSubsidiary(page, 'TonyAI Energy (TR)');
+  await pickByFieldLabel(page, 'Category', 'Electricity');
 
   // Activity value → live preview (the "Emission factor" row only renders on a
   // successful calculation).
@@ -84,6 +86,7 @@ test('data entry: draft → live preview → evidence → submit → approve →
   // be in the same row as our record.
   await page.reload();
   await selectSubsidiary(page, 'TonyAI Energy (TR)');
+  await pickByFieldLabel(page, 'Category', 'Electricity');
   // A table row since BUG-R2-05: its open control names the record, and the
   // status is a cell of the same row.
   const row = page
