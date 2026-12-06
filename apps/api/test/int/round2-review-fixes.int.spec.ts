@@ -289,7 +289,7 @@ describe('5. an identity invited from another organisation discloses nothing', (
       fullName: 'Typed By A', language: 'tr', status: 'invited', authSyncPending: false, disabledAt: null, createdAt: joined.createdAt.toISOString(),
     });
     const listed = (await query().list(A.users.masterkey, { limit: 100 })).items.find((u) => u.id === person.id);
-    expect(listed).toEqual(summary);
+    expect(listed).toEqual({ ...summary, accessState: 'invited', withdrawals: [] });
     expect(JSON.stringify(summary)).not.toContain(profile.fullName);
   });
 
