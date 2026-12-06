@@ -1026,7 +1026,7 @@ describe('the users list (CursorPage)', () => {
       seen.push(...page.items.map((u) => u.id));
       cursor = page.nextCursor ?? undefined;
     } while (cursor);
-    const expected = await owner.organisationMembership.findMany({ where: { organisationId: A.organisationId }, orderBy: [{ createdAt: 'desc' }, { profileId: 'desc' }] });
+    const expected = await owner.organisationMembership.findMany({ where: { organisationId: A.organisationId, removedAt: null }, orderBy: [{ createdAt: 'desc' }, { profileId: 'desc' }] });
     expect(seen).toEqual(expected.map(m => m.profileId));
     expect(seen).not.toEqual(expect.arrayContaining([B.users.masterkey.id]));
     expect(JSON.stringify(await q.list(A.users.masterkey, {}))).not.toContain(B.organisationId);

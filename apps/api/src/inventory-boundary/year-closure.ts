@@ -83,9 +83,9 @@ export class YearClosureController {
         const offered = coverage.entries.find(entry => entry.reportingYear === year && entry.geographyCode === company.geographyCode);
         for (const category of INVENTORY_CATEGORIES) {
           const pair = company.id + ':' + category;
-          if (!offered?.categories.includes(category)) continue;
           const state = declaration ? declarationSelection(declaration, company.id, category) : 'excluded';
-          if (state === 'undetermined' || (state !== 'included' && !provided.delete(pair))) throw invalidPairs();
+          if (state === 'undetermined') throw invalidPairs();
+          if (offered?.categories.includes(category) && state !== 'included' && !provided.delete(pair)) throw invalidPairs();
         }
       }
       if (provided.size) throw invalidPairs();

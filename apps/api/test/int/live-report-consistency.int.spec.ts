@@ -216,6 +216,7 @@ describe('a live report\'s snapshot cannot write (security-rls P3-2)', () => {
 
 describe('one selection, three formats (K4)', () => {
   it('the PDF, the workbook and the CSV print the same Scope 1 + 2 total — and none counts Scope 3', async () => {
+    await declareReporterBoundary(runtime, admin(), [{ subsidiaryId: S, categories: ['Electricity'] }], YEAR);
     await record('January', ActivityRecordStatus.approved, 12.5);
     await record('February', ActivityRecordStatus.locked, 7.25);
     await record('March', ActivityRecordStatus.voided, 100);
@@ -254,8 +255,8 @@ describe('coverage is the boundary\'s, never a count of what exists (K3)', () =>
   it('says no boundary is declared, and never calls the year complete', async () => {
     await record('January', ActivityRecordStatus.approved, 1);
     const meta = JSON.parse((await get(t.users.auditor, `/reports/context/meta?year=${YEAR}`)).text) as ReportingMetaResponse;
-    // Reviewed is not covered: the one record is approved, the year unknown.
-    expect(meta.data.status).toBe('approved');
+    // No record belongs to a declared category in this year.
+    expect(meta.data.status).toBe('contains_incomplete_data');
     expect(meta.data.coverage).toEqual({ state: 'no_boundary' });
   });
 

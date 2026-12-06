@@ -65,7 +65,8 @@ function YearDeclaration({ year }: { year: number }) {
   const excluded = companies.flatMap(company => INVENTORY_CATEGORIES.filter(category =>
     cellOffered(company, category, coverage.entries, year) && declarationSelection(declaration, company.id, category) !== "included",
   ).map(category => ({ company, category, key: company.id + ":" + category })));
-  const unresolved = excluded.some(({ company, category }) => declarationSelection(declaration, company.id, category) === "undetermined");
+  const unresolved = companies.some(company => INVENTORY_CATEGORIES.some(category =>
+    declarationSelection(declaration, company.id, category) === "undetermined"));
   async function submit() {
     if (busy || table.current?.pending()) return;
     setBusy(true);

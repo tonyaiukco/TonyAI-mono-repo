@@ -261,6 +261,9 @@ async function populateTenant(
     // rows instead.
     async cleanup() {
       try {
+        // Only this disposable tenant is being torn down. Remove its closure
+        // rows first so guarded deletes of its records and evidence can run.
+        await prisma.reportingYearClosure.deleteMany({ where: { organisationId: organisation.id } });
         await prisma.storageIntent.deleteMany({ where: tenantIntents([subsidiary.id, otherSubsidiary.id], [organisation.id]) });
         await prisma.auditLog.deleteMany({
           where: { OR: [{ organisationId: organisation.id }, { userId: { in: profileIds } }] },

@@ -14,6 +14,7 @@ import enFuel from '../apps/web/messages/en/fuel.json';
 import trFuel from '../apps/web/messages/tr/fuel.json';
 import {
   API_BASE,
+  ADMIN_EMAIL,
   E2E_TR_INPUTS,
   E2E_TR_INPUTS_YEAR,
   APPROVER_EMAIL,
@@ -48,7 +49,16 @@ import {
  */
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async () => seedTrInputsFixture());
+test.beforeAll(async ({ request }) => {
+  await seedTrInputsFixture();
+  const headers = bearerFor(await getAccessToken(request, ADMIN_EMAIL), SUB.logistics);
+  for (const category of ['Natural Gas', 'Refrigerants', 'Mobile Combustion', 'Fugitive Gas', 'Fire Suppression']) {
+    const result = await request.put(`${API_BASE}/boundary-declarations/${E2E_TR_INPUTS_YEAR}/cells`, {
+      headers, data: { subsidiaryId: SUB.logistics, locationId: null, category, applicability: 'included' },
+    });
+    expect((await result.json()).applied).toBe(true);
+  }
+});
 test.afterAll(async () => cleanupTrInputsFixture());
 
 const SUBSIDIARY = 'TonyAI Logistics (TR)';
@@ -57,8 +67,8 @@ async function openForm(page: Page, category: keyof typeof enCategories): Promis
   await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
   await page.goto('/data-entry');
   await pickByFieldLabel(page, en.subsidiary, SUBSIDIARY);
-  await pickByFieldLabel(page, en.category, enCategories[category]);
   await pickByFieldLabel(page, en.reportingYear, String(E2E_TR_INPUTS_YEAR));
+  await pickByFieldLabel(page, en.category, enCategories[category]);
 }
 
 /**

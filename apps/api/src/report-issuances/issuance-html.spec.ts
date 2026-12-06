@@ -67,6 +67,20 @@ describe('buildIssuanceHtml', () => {
     for (const text of ['Org', 'Cell', 'kWh', 'Pub', 'Title', 'Feb']) expect(page).toContain(`${text} &lt;img src=x onerror=1&gt;`);
   });
 
+  it('prints the captured closure reason once for the company and category it explains', () => {
+    const rows = complete();
+    const boundary = frozenBoundary({ ...rows, cells: rows.cells.map(c =>
+      c.subsidiaryId === SUB && c.category === 'Fuel' ? { ...c, reason: 'Earlier cell reason' } : c) });
+    const dataset = datasetOf({ boundary });
+    const page = html({ ...dataset, schemaVersion: 6, yearClosure: {
+      id: 'closure', organisationId: 'org', reportingYear: dataset.context.year, closedAt: dataset.capturedAt,
+      exclusions: [{ subsidiaryId: SUB, category: 'Fuel', reason: 'Reviewed closure reason' }],
+    } });
+    expect(page.match(/Reviewed closure reason/g)).toHaveLength(1);
+    expect(page).not.toContain('Earlier cell reason');
+    expect(html(dataset)).toContain('Earlier cell reason');
+  });
+
   it('prints no actor: the opaque ids of who created, reviewed, voided, locked or decided never appear', () => {
     const page = html(hostile());
     for (const actor of ['actor-created', 'actor-reviewed', 'actor-voided', 'actor-locked', 'actor-decided']) {

@@ -235,9 +235,15 @@ export function buildIssuanceHtml(doc: IssuanceDocument): string {
     <td class="num">${isCalculated(r.calculation) ? tco2e(r.calculation.tCo2e) : t('notCalculated')}</td>
     <td>${t(STANDING_LABEL[standing.get(r.id) ?? 'uncalculated'])}</td></tr>`).join('');
 
+  const yearReasons = (dataset.yearClosure?.exclusions ?? []).filter(pair =>
+    (dataset.selection === 'inventory' || dataset.resolvedSubsidiaryIds.includes(pair.subsidiaryId))
+    && (dataset.context.category === undefined || dataset.context.category === pair.category)
+    && (dataset.context.scope === undefined || CATEGORY_SCOPE_MAP[pair.category] === dataset.context.scope));
+  const explained = new Set(yearReasons.map(pair => pair.subsidiaryId + ':' + pair.category));
   const exclusions = [
-    ...namedExclusions(dataset),
-    ...(dataset.yearClosure?.exclusions ?? []).map(pair => ({ ...pair, locationId: null, sourceName: null })),
+    ...namedExclusions(dataset).filter(row => row.locationId !== null || row.sourceName !== null
+      || !explained.has(row.subsidiaryId + ':' + row.category)),
+    ...yearReasons.map(pair => ({ ...pair, locationId: null, sourceName: null })),
   ];
   const exclusionRows = exclusions
     .map((x) => ({

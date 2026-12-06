@@ -1,6 +1,6 @@
 import { test, expect, request as playwrightRequest, type APIRequestContext, type Page } from '@playwright/test';
 import type { SubsidiaryDTO, UserSummaryDTO } from '@tonyai/shared-types';
-import { tickDeclaration } from '@tonyai/shared-types';
+import { declarationSelection, type BoundaryDeclarationDTO, type InventoryCategory } from '@tonyai/shared-types';
 import enFuel from '../apps/web/messages/en/fuel.json';
 import enCategories from '../apps/web/messages/en/categories.json';
 import enCompanySelection from '../apps/web/messages/en/companySelection.json';
@@ -59,49 +59,45 @@ const GRANT_CATEGORIES = ['Electricity', 'Mobile Combustion'] as const;
 const COMPANIES = [SUB.energy, SUB.gas, SUB.mfg, SUB.logistics, SUB.trading] as const;
 const INVITED_SA = `${E2E_INVITED_PREFIX}central-reporter-sa@tonyai.local`;
 
-/** The boundary version this file opened, deleted again (never one it found). */
-let openedBoundary: string | null = null;
+const previousCells = new Map<string, { year: number; subsidiaryId: string; category: InventoryCategory; applicability: 'included' | 'excluded' | 'undetermined'; reason?: string | null }>();
 
 async function adminHeaders(request: APIRequestContext) {
   return bearer(await getAccessToken(request, ADMIN_EMAIL));
 }
 
-/**
- * An open boundary version for `E2E_YEAR` ticking the grant's two categories
- * for the five companies. An open version already there is reused (a failed
- * run's, or a developer's) and left in place afterwards; one opened here is
- * deleted by `dropBoundary`.
- */
-async function openBoundary(request: APIRequestContext): Promise<void> {
+async function changeCell(request: APIRequestContext, year: number, subsidiaryId: string, category: InventoryCategory, included: boolean) {
   const headers = await adminHeaders(request);
-  const listed = await request.get(`${API_BASE}/inventory-boundaries?reportingYear=${E2E_YEAR}`, { headers });
-  expect(listed.ok(), await listed.text()).toBe(true);
-  const open = ((await listed.json()) as Array<{ id: string; frozenAt: string | null }>).find((v) => v.frozenAt === null);
-  let id = open?.id ?? null;
-  if (id === null) {
-    const created = await request.post(`${API_BASE}/inventory-boundaries`, { headers, data: { reportingYear: E2E_YEAR } });
-    expect(created.ok(), await created.text()).toBe(true);
-    id = ((await created.json()) as { id: string }).id;
-    openedBoundary = id;
-  }
+  const path = `${API_BASE}/boundary-declarations/${year}`;
+  const declaration: BoundaryDeclarationDTO = await (await request.get(path, { headers })).json();
+  const cell = declaration.cells.find(c => c.locationId === null && c.subsidiaryId === subsidiaryId && c.category === category);
+  const key = [year, subsidiaryId, category].join(':');
+  if (!previousCells.has(key)) previousCells.set(key, { year, subsidiaryId, category,
+    applicability: declarationSelection(declaration, subsidiaryId, category), reason: cell?.reason });
+  await putCell(request, path, headers, { subsidiaryId, category, applicability: included ? 'included' : 'excluded' });
+}
+
+async function putCell(request: APIRequestContext, path: string, headers: Record<string, string>, cell: object) {
+  const data = { ...cell, locationId: null };
+  let response = await request.put(path + '/cells', { headers, data });
+  expect(response.ok(), await response.text()).toBe(true);
+  const result = await response.json();
+  if (!result.applied) response = await request.put(path + '/cells', { headers, data: { ...data, confirmAffectedRecords: result.affectedRecords } });
+  expect((await response.json()).applied).toBe(true);
+}
+
+async function openBoundary(request: APIRequestContext): Promise<void> {
   for (const subsidiaryId of COMPANIES) {
-    const put = await request.put(`${API_BASE}/inventory-boundaries/${id}/subsidiaries/${subsidiaryId}`, {
-      headers,
-      data: {
-        firstMonth: 1, lastMonth: 12, sites: [], sources: [],
-        attribution: GRANT_CATEGORIES.map((category) => ({ category, level: 'company', reportingPeriod: 'annual' })),
-        applicability: GRANT_CATEGORIES.map((category) => ({ locationId: null, category, applicability: 'included' })),
-      },
-    });
-    expect(put.ok(), `${subsidiaryId}: ${await put.text()}`).toBe(true);
+    for (const category of GRANT_CATEGORIES) await changeCell(request, E2E_YEAR, subsidiaryId, category, true);
   }
 }
 
 async function dropBoundary(request: APIRequestContext): Promise<void> {
-  if (openedBoundary === null) return;
-  const res = await request.delete(`${API_BASE}/inventory-boundaries/${openedBoundary}`, { headers: await adminHeaders(request) });
-  expect([204, 404]).toContain(res.status());
-  openedBoundary = null;
+  if (!previousCells.size) return;
+  const headers = await adminHeaders(request);
+  for (const [key, { year, ...cell }] of previousCells) {
+    await putCell(request, `${API_BASE}/boundary-declarations/${year}`, headers, cell);
+    previousCells.delete(key);
+  }
 }
 
 async function restore() {
@@ -371,15 +367,7 @@ test('an existing grant is reviewed after a declaration changes and can be withd
     await dialog.getByRole('button', { name: enUsers.grantDialog.cancel }).click();
     expect(grantRows((await users(request)).find(u => u.id === target.id)!)).toEqual(grantRows(target));
     await reopen();
-    const headers = await adminHeaders(request);
-    const versions = await (await request.get(`${API_BASE}/inventory-boundaries?reportingYear=${E2E_YEAR}`, { headers })).json();
-    const open = versions.find((v: { frozenAt: string | null }) => v.frozenAt === null);
-    const change = await request.put(`${API_BASE}/inventory-boundaries/${open.id}/subsidiaries/${SUB.gas}`, {
-      headers, data: { firstMonth: 1, lastMonth: 12, sites: [], sources: [],
-        attribution: [{ category: 'Mobile Combustion', level: 'company', reportingPeriod: 'annual' }],
-        applicability: [{ locationId: null, category: 'Mobile Combustion', applicability: 'included' }] },
-    });
-    expect(change.ok()).toBe(true);
+    await changeCell(request, E2E_YEAR, SUB.gas, 'Electricity', false);
     const grantUrl = `**/users/${target.id}/central-reporter-grant`;
     let release!: () => void;
     const delay = new Promise<void>(resolve => { release = resolve; });
@@ -423,7 +411,10 @@ test('an existing grant is reviewed after a declaration changes and can be withd
       await reporterPage.getByRole('option', { name: /London Distribution/ }).click();
       await expect(location).toContainText('London Distribution');
     } finally { await reporterPage.close(); }
-    await page.route('**/inventory-boundaries?reportingYear=*', route => route.fulfill({ json: [] }));
+    await page.route('**/boundary-declarations/*', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), cells: [], sources: [] } });
+    });
     await reopen();
     await dialog.getByRole('button', { name: enUsers.grantDialog.withdraw, exact: true }).click();
     await confirmWithdrawal(page);
@@ -520,20 +511,13 @@ test('only a masterkey assigns: a super admin is not offered the dialog and is r
 test('fuel usages follow the selected company\'s granted categories; switching company clears the previous site', async ({ page, request }) => {
   const headers = await adminHeaders(request);
   const reportingYear = E2E_YEAR + 1;
-  const created = await request.post(`${API_BASE}/inventory-boundaries`, { headers, data: { reportingYear } });
-  expect(created.ok(), await created.text()).toBe(true);
-  const { id } = await created.json();
-  openedBoundary = id;
   try {
     const rows = [
       { subsidiaryId: SUB.energy, categories: ['Mobile Combustion'] },
       { subsidiaryId: SUB.logistics, categories: ['Fuel'] },
     ] as const;
     for (const row of rows) {
-      const declared = await request.put(`${API_BASE}/inventory-boundaries/${id}/subsidiaries/${row.subsidiaryId}`, {
-        headers, data: tickDeclaration(row.categories),
-      });
-      expect(declared.ok(), await declared.text()).toBe(true);
+      for (const category of row.categories) await changeCell(request, reportingYear, row.subsidiaryId, category, true);
     }
     const dual = (await users(request)).find(user => user.email === DUAL_EMAIL)!;
     const granted = await request.put(`${API_BASE}/users/${dual.id}/central-reporter-grant`, {
@@ -542,7 +526,7 @@ test('fuel usages follow the selected company\'s granted categories; switching c
     });
     expect(granted.ok(), await granted.text()).toBe(true);
     await login(page, DUAL_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
-    await page.goto('/data-entry');
+    await page.goto(`/data-entry?year=${reportingYear}`);
     // PR2 (task 4.1): the categories follow the selected company; Mobile Combustion is TonyAI Energy's.
     await selectSubsidiary(page, 'TonyAI Energy (TR)');
     await pickByFieldLabel(page, enDataEntry.category, enCategories['Mobile Combustion']);

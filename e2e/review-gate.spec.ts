@@ -17,20 +17,20 @@ import {
  * on a fresh database. That is also why the behaviour survived WP17 unnoticed.
  *
  * `TonyAI Mfg` is measured for the whole company rather than per site, so even
- * Natural Gas — an invoice-tracked category — lands on the yes/no branch. That
+ * Water — an invoice-tracked category — lands on the yes/no branch. That
  * is the shape the decision is really about: the strict rule needs
  * `location` granularity AND an invoice category AND a year, and four of the
  * five seeded subsidiaries fail the first condition. Most of the matrix was
  * turning green on submit, not just the eight non-utility categories.
  *
- * Tuple isolation, per this suite's convention: `Mfg · Natural Gas · Q3` is
+ * Tuple isolation, per this suite's convention: `Mfg · Water · Q3` is
  * written by no other spec — `gates.spec` holds Mfg·Electricity,
- * `void-record.spec` holds Mfg·Fuel, and `review-queue.spec` holds Natural Gas
+ * `void-record.spec` holds Mfg·Fuel, and `review-queue.spec` holds Water
  * on the other three subsidiaries — so there is no 409 on create and no shared
  * anomaly baseline.
  */
 
-const CELL = 'TonyAI Mfg Natural Gas';
+const CELL = 'TonyAI Mfg Water';
 
 test('a cell stays amber until a human accepts the data, and says why', async ({
   page,
@@ -50,7 +50,7 @@ test('a cell stays amber until a human accepts the data, and says why', async ({
   // "On submit for review, the data-collection status turns green immediately."
   const id = await createCommittedRecord(request, token, {
     subsidiaryId: SUB.mfg,
-    category: 'Natural Gas',
+    category: 'Water', activityUnit: 'cubic_metres',
     periodValue: 'Q3',
     activityValue: 41000,
   });

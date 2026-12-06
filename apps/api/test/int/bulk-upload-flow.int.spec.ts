@@ -197,6 +197,57 @@ const MAIN_PICKS = (): Picks => ({ entities: { 'Bilinmeyen Taşeron Ltd': 'out_o
 // ── The flow ────────────────────────────────────────────────────────────────
 
 describe('a Mobile Combustion card file, from upload to approval (bulk-upload, fuel-batch-review)', () => {
+  it('rolls back the whole package when one submitted record uses a fixture release', async () => {
+    const release = await owner.$transaction(async tx => {
+      const publisher = 'TonyAI test fixture';
+      const latest = await tx.factorRelease.aggregate({ where: { publisher }, _max: { ordinal: true } });
+      const edition = 'int-mixed-package-' + randomUUID();
+      const fixture = await tx.factorRelease.create({ data: { publisher, title: 'Mixed package integration test', edition, ordinal: (latest._max.ordinal ?? 0) + 1, status: 'fixture' } });
+      const { id: _id, createdAt: _created, updatedAt: _updated, ...factor } = await tx.emissionFactor.findFirstOrThrow({
+        where: { geographyCode: 'TR', reportingYear: 2025, activityType: 'on_road_diesel', gas: 'CO2e', release: { status: 'authoritative' } },
+      });
+      await tx.emissionFactor.create({ data: { ...factor, releaseId: fixture.id, version: edition, reportingYear: 2022,
+        source: 'Integration test fixture', methodology: 'Copied for the package rollback test' } });
+      await tx.factorRelease.update({ where: { id: fixture.id }, data: { sealedAt: new Date() } });
+      return fixture;
+    });
+    try {
+      const upload = await sendFile(entry(), await cardWorkbook([
+        row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 5, 8, 0), '12,00'),
+        row(LOJISTIK, '34 ABC 102', 'MOTORİN', at(2022, 3, 6, 8, 0), '14,00'),
+      ]));
+      const batch = await owner.fuelBatch.findFirstOrThrow({ where: { importBatchId: upload.id } });
+      ok(await http.upload(entry().id, '/evidence', PDF, { fuelBatchIds: JSON.stringify([batch.id]) }), 201);
+      const submitted = ok(await http.call(entry().id, 'POST', `/fuel-batches/${batch.id}/submit`, {}));
+      const records = () => owner.activityRecord.findMany({ where: { fuelBatchId: batch.id }, orderBy: { reportingYear: 'asc' } });
+      const before = await records();
+      expect(before.map(r => r.reportingYear)).toEqual([2022, 2025]);
+      expect(JSON.stringify(before[0].calculation)).toContain(release.id);
+      expect(JSON.stringify(before[1].calculation)).not.toContain(release.id);
+      const auditCount = () => owner.auditLog.count({ where: { organisationId: tenant.organisationId, action: { in: ['approve', 'self_approve'] } } });
+      const audits = await auditCount();
+      const result = await http.call(tenant.users.superAdmin.id, 'POST', `/fuel-batches/${batch.id}/approve`, { seenSubmittedAt: submitted.submittedAt });
+      expect([result.status, result.json.code]).toEqual([409, 'non_authoritative_approval_refused']);
+      expect(await records()).toEqual(before);
+      expect((await owner.fuelBatch.findUniqueOrThrow({ where: { id: batch.id } })).status).toBe('submitted');
+      expect(await auditCount()).toBe(audits);
+    } finally {
+      await owner.emissionFactor.deleteMany({ where: { releaseId: release.id } });
+      await owner.factorRelease.delete({ where: { id: release.id } });
+    }
+  });
+
+  it('preserves unknown source litres beside a second package with full source history', async () => {
+    const upload = await sendFile(entry(), await cardWorkbook(CARD, { total: CARD_TOTAL }), MAIN_PICKS());
+    const missing = await owner.fuelBatch.findFirstOrThrow({ where: { importBatchId: upload.id, locationId: depot } });
+    await owner.bulkRow.deleteMany({ where: { fuelBatchId: missing.id } });
+    const partial = ok(await http.call(entry().id, 'GET', `/fuel-batches/${missing.id}/summary`));
+    expect(partial.sourceVersusSent).toMatchObject({ source: { quantity: null }, sent: { quantity: '180' } });
+    const total = ok(await http.call(tenant.users.masterkey.id, 'GET', `/bulk-uploads/${upload.id}/summary`));
+    expect(total.uploadTotal).toMatchObject({ rows: null, litres: { quantity: '1425.56' } });
+    expect(total.sourceVersusSent).toMatchObject({ source: { quantity: null }, sent: { quantity: '1425.56' } });
+  });
+
   it('drafts, suggests, asks, previews, sends, forms a package per entity, takes evidence once for all, and is approved', async () => {
     const bytes = await cardWorkbook(CARD, { total: CARD_TOTAL });
 

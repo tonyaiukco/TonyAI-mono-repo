@@ -21,6 +21,19 @@ describe('current declaration and organisation year closure', () => {
   beforeAll(async () => { a = await createTenant(); b = await createTenant(); });
   afterAll(async () => { await a?.cleanup(); await b?.cleanup(); await runtime.$disconnect(); await owner.$disconnect(); });
 
+  it('requires an explicit decision even for a migrated category with no offered factor', async () => {
+    const actor = a.users.masterkey;
+    const year = 2099;
+    const cell = { subsidiaryId: a.subsidiaryId, locationId: null, category: 'Fugitive Gas' } as const;
+    await cells.put(actor, year, { ...cell, applicability: 'undetermined', reason: 'The source declaration predates this category.' });
+    const close = { scope: 'organisation' as const, reportingYear: year, exclusions: [] };
+    await expect(closures.close(actor, close)).rejects.toMatchObject({ status: 400 });
+    await cells.put(actor, year, { ...cell, expectedApplicability: 'undetermined', applicability: 'excluded' });
+    const closed = await closures.close(actor, close);
+    expect(closed.reportingYear).toBe(year);
+    await closures.reopen(actor, closed.id, { reason: 'Test completed' });
+  });
+
   it('counts retained company and site records, scopes writes and preserves its independent exact lock on reopen', async () => {
     const year = 2026;
     const actor = a.users.masterkey;

@@ -59,7 +59,9 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
     setExcludeUnresolved(new Set());
   }, [stored]);
 
-  const columns = tableColumns(companies, coverage, year);
+  const offeredColumns = tableColumns(companies, coverage, year);
+  const unresolved = (id: string, category: InventoryCategory) => declarationSelection(declaration, id, category) === "undetermined";
+  const columns = INVENTORY_CATEGORIES.filter(category => offeredColumns.includes(category) || companies.some(company => unresolved(company.id, category)));
   const writable = (id: string) => mayWrite(id) && !declaration.closures.some(closure => !closure.reopened);
 
   function summaryLine(current: Ticks): string {
@@ -144,7 +146,7 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
                 <th key={category} className="p-2 text-center font-medium">
                   <div className="flex flex-col items-center gap-1">
                     <span>{tCategories(category)}</span>
-                    {anyWritable && (
+                    {companies.some(company => writable(company.id) && cellOffered(company, category, coverage, year)) && (
                       <label className="flex items-center gap-1 text-xs font-normal text-muted-foreground">
                         <Checkbox
                           checked={columnAllTicked(category)}
@@ -171,14 +173,14 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
                   <td className="p-2 font-medium">{company.legalName}</td>
                   {columns.map((category) => (
                     <td key={category} className="p-2 text-center">
-                      {cellOffered(company, category, coverage, year) ? (
+                      {cellOffered(company, category, coverage, year) || unresolved(company.id, category) ? (
                         <><Checkbox
-                          checked={ticks.get(company.id)?.has(category) || (declarationSelection(declaration, company.id, category) === "undetermined" && !excludeUnresolved.has(company.id + ":" + category) ? "indeterminate" : false)}
-                          disabled={!rowWritable || saving}
+                          checked={ticks.get(company.id)?.has(category) || (unresolved(company.id, category) && !excludeUnresolved.has(company.id + ":" + category) ? "indeterminate" : false)}
+                          disabled={!rowWritable || saving || !cellOffered(company, category, coverage, year)}
                           onCheckedChange={() => setTicks((cur) => toggleCell(cur, company.id, category))}
                           aria-label={t("table.cell", { category: tCategories(category), name: company.legalName })}
                         />
-                        {rowWritable && declarationSelection(declaration, company.id, category) === "undetermined" && !ticks.get(company.id)?.has(category) && !excludeUnresolved.has(company.id + ":" + category) &&
+                        {rowWritable && unresolved(company.id, category) && !ticks.get(company.id)?.has(category) && !excludeUnresolved.has(company.id + ":" + category) &&
                           <Button type="button" size="sm" variant="ghost" disabled={saving}
                             onClick={() => setExcludeUnresolved(cur => new Set(cur).add(company.id + ":" + category))}>{t("table.exclude")}</Button>}</>
                       ) : (

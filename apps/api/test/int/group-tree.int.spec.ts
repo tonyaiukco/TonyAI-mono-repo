@@ -715,6 +715,7 @@ describe('the API over the database', () => {
     }
     await owner.activityRecord.updateMany({ where: { subsidiaryId: { in: [tenant.subsidiaryId, company, child] } }, data: { status: 'submitted' } });
     const user = masterkey(company, child);
+    await declareReporterBoundary(runtime, user, [tenant.subsidiaryId, company, child].map(subsidiaryId => ({ subsidiaryId, categories: ['Electricity'] })));
     const [roll, summary] = await Promise.all([
       services(runtime).emissions.rollUp(user, { reportingYear: 2026 }),
       services(runtime).emissions.summary(user, { year: 2026 }),

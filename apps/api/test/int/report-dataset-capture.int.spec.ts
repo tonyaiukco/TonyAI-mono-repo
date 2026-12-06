@@ -1,3 +1,4 @@
+import { closeCurrentYear } from './close-current-year';
 import { inheritDeclaration } from './inherited-declaration-fixture';
 /**
  * LP3-04 PR C on the real database (docs/api/report-datasets.md "Inventory coverage and report
@@ -24,10 +25,11 @@ import {
   type PutInventoryBoundarySubsidiaryRequest, type ReportDataset, type ReportDatasetList, type ReportDatasetSummary,
 } from '@tonyai/shared-types';
 import { SignJWT } from 'jose';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActivityRecordStatus } from '@tonyai/db';
 import { AuditService } from '../../src/audit/audit.service';
 import type { RequestUser } from '../../src/auth/auth.types';
+import { CaptureSnapshot } from '../../src/common/capture-snapshot';
 import { errorCodeOf } from '../../src/common/api-error';
 import { InventoryBoundariesService } from '../../src/inventory-boundary/inventory-boundaries.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
@@ -275,7 +277,8 @@ describe('a capture over HTTP', () => {
     expect(answer.status, answer.text).toBe(201);
     const summary = summaryOf(answer);
 
-    const version = await versionRow(boundaryId);
+    expect((await versionRow(boundaryId)).frozenAt).toBeNull();
+    const version = await versionRow(summary.boundary.id);
     expect(version.frozenAt).not.toBeNull();
     expect(version.decision).toBe('unconfirmed');
 
@@ -286,7 +289,7 @@ describe('a capture over HTTP', () => {
     expect(row.fingerprintHex).toBe(dataset.fingerprint.hex);
     expect(summary).toEqual({
       datasetId: row.id, capturedAt: dataset.capturedAt, capturedBy: admin().id, context: { year: YEAR },
-      selection: 'inventory', boundary: { id: boundaryId, version: version.version, decision: 'unconfirmed' }, fingerprint: dataset.fingerprint,
+      selection: 'inventory', boundary: { id: summary.boundary.id, version: version.version, decision: 'unconfirmed' }, fingerprint: dataset.fingerprint,
     });
     expect(row.capturedAt.toISOString()).toBe(dataset.capturedAt);
     expect(row.referencedSubsidiaryIds).toEqual([S]);
@@ -307,7 +310,7 @@ describe('a capture over HTTP', () => {
     expect(dataset.provenance.records.every((r) => r.standing === 'non_authoritative' && r.issues.includes('fixture_release'))).toBe(true);
 
     const [freeze] = await audits('inventory_boundary').then((rows) => rows.filter((r) => r.action === 'freeze'));
-    expect(freeze).toMatchObject({ userId: admin().id, entityId: boundaryId, diff: { cause: 'capture', frozenAt: version.frozenAt!.toISOString() } });
+    expect(freeze).toMatchObject({ userId: admin().id, entityId: summary.boundary.id, diff: { cause: 'capture', frozenAt: version.frozenAt!.toISOString() } });
     const captures = await audits('report_dataset');
     expect(captures).toHaveLength(1);
     expect(captures[0]).toMatchObject({ action: 'capture', entityId: row.id, diff: { fingerprint: row.fingerprintHex, records: 12 } });
@@ -325,12 +328,12 @@ describe('a capture over HTTP', () => {
     const boundaryId = await openVersion();
     await yearOfRecords();
     const first = summaryOf(await capture(admin(), { boundaryId }));
-    const frozenAt = (await versionRow(boundaryId)).frozenAt;
+    const frozenAt = (await versionRow(first.boundary.id)).frozenAt;
     const second = await capture(admin(), { boundaryId });
     expect(second.status).toBe(201);
     expect(summaryOf(second).datasetId).not.toBe(first.datasetId);
     expect(summaryOf(second).fingerprint).toEqual(first.fingerprint);
-    expect((await versionRow(boundaryId)).frozenAt).toEqual(frozenAt);
+    expect((await versionRow(summaryOf(second).boundary.id)).frozenAt).toEqual(frozenAt);
     expect((await audits('inventory_boundary')).filter((r) => r.action === 'freeze')).toHaveLength(1);
     expect(await datasetCount()).toBe(2);
   });
@@ -356,18 +359,18 @@ describe('a capture over HTTP', () => {
     expect(await datasetCount()).toBe(1);
     // Captured unconfirmed, it is confirmed only as a copy.
     const confirm = await call(admin(), 'POST', `/inventory-boundaries/${boundaryId}/confirm`);
-    expect([confirm.status, confirm.code]).toEqual([409, 'boundary_confirm_requires_copy']);
+    expect([confirm.status, confirm.code]).toEqual([410, 'bad_request']);
   });
 
-  it('captures a confirmed version with no gap and no freeze of its own', async () => {
+  it('captures a closed declaration with no coverage gap and one audited freeze', async () => {
     const boundaryId = await openVersion();
-    expect((await call(admin(), 'POST', `/inventory-boundaries/${boundaryId}/confirm`)).status).toBe(200);
     await yearOfRecords();
+    await closeCurrentYear(runtime, await withAccess(admin()), YEAR);
     const dataset = JSON.parse((await stored(summaryOf(await capture(admin(), { boundaryId })).datasetId)).content) as ReportDataset;
     expect(dataset.boundary.decision).toBe('confirmed');
     expect(dataset.coverage.gaps).toEqual([]);
     expect(dataset.scopes[1].coverage).toBe('covered');
-    expect((await audits('inventory_boundary')).map((r) => r.action)).not.toContain('freeze');
+    expect((await audits('inventory_boundary')).map((r) => r.action)).toContain('freeze');
     const list = (JSON.parse((await call(admin(), 'GET', `/report-datasets?year=${YEAR}`)).text) as ReportDatasetList).items;
     expect(list.map((d) => d.boundary.decision)).toEqual(['confirmed']);
     expect(JSON.parse((await call(admin(), 'GET', `/report-datasets?year=${YEAR + 5}`)).text)).toEqual({ items: [], truncated: false });
@@ -375,20 +378,11 @@ describe('a capture over HTTP', () => {
 
   it("reads exactly the selection's Scope 1/2 records of the year, their evidence and the year's locks, by the organisation's reported name", async () => {
     // A version declaring S and S2 (S2 a holding: every category excluded).
-    const service = new InventoryBoundariesService(runtime, new AuditService(runtime));
-    const user = await withAccess(admin());
-    const { id: boundaryId } = await service.create(user, { reportingYear: YEAR });
-    await service.putSubsidiary(user, boundaryId, S, declaration());
-    await service.putSubsidiary(user, boundaryId, S2, {
-      firstMonth: 1, lastMonth: 12, sites: [],
-      attribution: (['Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas'] as const).map((category) => ({ category, level: 'company', reportingPeriod: 'annual' })),
-      applicability: (['Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas'] as const).map((category) => ({ locationId: null, category, applicability: 'excluded', reason: 'Holding company' })),
-      sources: [],
-    });
+    const boundaryId = await twoSubsidiaryVersion();
     await owner.organisation.update({ where: { id: t.organisationId }, data: { tradingName: 'Int-test trading name' } });
     const electricity = await yearOfRecords();
     const gas = await createRecord(owner, t, { category: 'Natural Gas', reportingYear: YEAR, reportingPeriod: 'annual', periodValue: 'Annual', status: ActivityRecordStatus.approved });
-    const sibling = await createRecord(owner, { ...t, subsidiaryId: S2 }, { reportingYear: YEAR, status: ActivityRecordStatus.approved });
+    await createRecord(owner, { ...t, subsidiaryId: S2 }, { reportingYear: YEAR, status: ActivityRecordStatus.approved });
     // Never captured: Scope 3, another year, another organisation's.
     await createRecord(owner, t, { category: 'Water', activityUnit: 'm3', reportingYear: YEAR, status: ActivityRecordStatus.approved });
     await createRecord(owner, t, { locationId: L1, reportingYear: YEAR + 1, status: ActivityRecordStatus.approved });
@@ -397,7 +391,7 @@ describe('a capture over HTTP', () => {
       await createRecord(owner, other, { reportingYear: YEAR, status: ActivityRecordStatus.approved });
       const meterFile = await attachEvidence(owner, t, [electricity[0].id, electricity[1].id]);
       await owner.evidence.update({ where: { id: meterFile.id }, data: { sha256: 'b'.repeat(64) } });
-      const gasFile = await attachEvidence(owner, t, [gas.id]);
+      await attachEvidence(owner, t, [gas.id]);
       const lock = (subsidiaryId: string, reportingYear: number) => owner.periodLock.create({
         data: { subsidiaryId, reportingYear, reportingPeriod: 'annual', periodValue: 'Annual', lockedBy: admin().id },
       });
@@ -411,25 +405,24 @@ describe('a capture over HTTP', () => {
       const inventory = await read({});
       expect(inventory.organisationName).toBe('Int-test trading name');
       expect(inventory.resolvedSubsidiaryIds).toEqual([S, S2].sort());
-      expect(ids(inventory.records)).toEqual(ids([...electricity, gas, sibling]));
+      expect(ids(inventory.records)).toEqual(ids(electricity));
       expect(inventory.evidence.map((e) => ({ id: e.id, recordIds: e.recordIds, contentFingerprint: e.contentFingerprint })).sort((a, b) => (a.id < b.id ? -1 : 1)))
         .toEqual([
           { id: meterFile.id, recordIds: [electricity[0].id, electricity[1].id].sort(), contentFingerprint: { algorithm: 'sha256', hex: 'b'.repeat(64) } },
-          { id: gasFile.id, recordIds: [gas.id], contentFingerprint: null },
         ].sort((a, b) => (a.id < b.id ? -1 : 1)));
       expect(ids(inventory.periodLocks)).toEqual(ids(locks));
-      // The excluded gas and the holding's record are captured, disclosed, never counted.
-      expect(inventory.coverage.gaps.filter((g) => g.code === 'unmapped_record').flatMap((g) => g.recordIds).sort()).toEqual([gas.id, sibling.id].sort());
+      // Excluded activity and its evidence stay outside new captures.
+      expect(inventory.coverage.gaps.filter((g) => g.code === 'unmapped_record').flatMap((g) => g.recordIds).sort()).toEqual([]);
 
       const ofSibling = await read({ subsidiaryId: S2 });
       expect(ofSibling.resolvedSubsidiaryIds).toEqual([S2]);
-      expect(ids(ofSibling.records)).toEqual([sibling.id]);
+      expect(ids(ofSibling.records)).toEqual([]);
       expect(ofSibling.evidence).toEqual([]);
       expect(ids(ofSibling.periodLocks)).toEqual([locks[1].id]);
 
       const ofGas = await read({ category: 'Natural Gas' });
-      expect(ids(ofGas.records)).toEqual([gas.id]);
-      expect(ofGas.evidence.map((e) => e.id)).toEqual([gasFile.id]);
+      expect(ids(ofGas.records)).toEqual([]);
+      expect(ofGas.evidence.map((e) => e.id)).toEqual([]);
     } finally {
       await other.cleanup();
     }
@@ -489,46 +482,17 @@ describe("the header lock serialises a capture against every other writer (Codex
     }
   }
   const datasets = (client: PrismaService) => new ReportDatasetsService(client, new AuditService(client));
-  const boundaries = (client: PrismaService) => new InventoryBoundariesService(client, new AuditService(client));
-  const freezes = async () => (await audits('inventory_boundary')).filter((row) => row.action === 'freeze').length;
-
-  it.each(['capture', 'confirm', 'delete'] as const)('a capture holding the lock first: a second %s waits, then meets the frozen version', async (second) => {
+  it('serialises two captures and reuses the same immutable projection', async () => {
     const boundaryId = await openVersion();
     const user = await withAccess(admin());
-    const result = await race(
-      (client) => datasets(client).capture(user, { boundaryId }),
-      (client) => (second === 'capture' ? datasets(client).capture(user, { boundaryId })
-        : second === 'confirm' ? boundaries(client).confirm(user, boundaryId) : boundaries(client).remove(user, boundaryId)),
-    );
+    const capture = (client: PrismaService) => datasets(client).capture(user, { boundaryId });
+    const result = await race(capture, capture);
     const first = result.first as ReportDatasetSummary;
-    expect(first.boundary.decision).toBe('unconfirmed');
-    if (second === 'capture') {
-      expect('value' in result.second && (result.second.value as ReportDatasetSummary).fingerprint).toEqual(first.fingerprint);
-      expect(await datasetCount()).toBe(2);
-    } else {
-      expect('error' in result.second && errorCodeOf(result.second.error))
-        .toBe(second === 'confirm' ? 'boundary_confirm_requires_copy' : 'boundary_frozen');
-      expect(await datasetCount()).toBe(1);
-    }
-    expect(await freezes()).toBe(1);
+    expect('value' in result.second && (result.second.value as ReportDatasetSummary).fingerprint).toEqual(first.fingerprint);
+    expect(await datasetCount()).toBe(2);
+    expect((await audits('inventory_boundary')).filter(row => row.action === 'freeze')).toHaveLength(1);
   });
 
-  it.each(['confirm', 'delete'] as const)('a %s holding the lock first: the capture waits, then captures the confirmed version or finds none', async (first) => {
-    const boundaryId = await openVersion();
-    const user = await withAccess(admin());
-    const result = await race(
-      (client) => (first === 'confirm' ? boundaries(client).confirm(user, boundaryId) : boundaries(client).remove(user, boundaryId)),
-      (client) => datasets(client).capture(user, { boundaryId }),
-    );
-    if (first === 'confirm') {
-      expect('value' in result.second && (result.second.value as ReportDatasetSummary).boundary.decision).toBe('confirmed');
-      expect(await datasetCount()).toBe(1);
-    } else {
-      expect('error' in result.second && errorCodeOf(result.second.error)).toBe('boundary_not_found');
-      expect(await datasetCount()).toBe(0);
-    }
-    expect(await freezes()).toBe(0);
-  });
 });
 
 describe('a failed capture', () => {
@@ -553,7 +517,8 @@ describe('a failed capture', () => {
     const tooSmall = await serviceWith({ REPORT_MAX_BYTES: '1000' });
     const user = await withAccess(admin());
     expect(errorCodeOf(await failure(tooSmall.capture(user, { boundaryId })))).toBe('query_too_broad');
-    expect((await versionRow(boundaryId)).frozenAt).not.toBeNull();
+    const [frozen] = (await audits('inventory_boundary')).filter(row => row.action === 'freeze');
+    expect((await versionRow(frozen.entityId!)).frozenAt).not.toBeNull();
     expect((await audits('inventory_boundary')).filter((r) => r.action === 'freeze')).toHaveLength(1);
     expect(await datasetCount()).toBe(0);
     expect(await audits('report_dataset')).toEqual([]);
@@ -576,22 +541,22 @@ describe('a failed capture', () => {
   it('whose evidence passes the cap between its count and its snapshot is refused by the snapshot — frozen, audited once, no dataset (Codex)', async () => {
     const boundaryId = await openVersion();
     const record = await createRecord(owner, t, { locationId: L1, reportingYear: YEAR });
-    // Held at the freeze's audit row: counted, not yet committed.
-    const held = holdBefore(runtime, 'AuditLog', 'create');
-    const pending = failure((await oneLink(held.client)).capture(await withAccess(admin()), { boundaryId }));
+    const open = CaptureSnapshot.open.bind(CaptureSnapshot);
+    const snapshot = vi.spyOn(CaptureSnapshot, 'open').mockImplementationOnce(async tx => {
+      await attachEvidence(ownerB, t, [record.id]);
+      await attachEvidence(ownerB, t, [record.id]);
+      return open(tx);
+    });
     try {
-      await held.reached();
-      await attachEvidence(ownerB, t, [record.id]);
-      await attachEvidence(ownerB, t, [record.id]);
-      held.release();
-      expect(errorCodeOf(await pending)).toBe('query_too_broad');
-      expect((await versionRow(boundaryId)).frozenAt).not.toBeNull();
-      expect((await audits('inventory_boundary')).filter((row) => row.action === 'freeze')).toHaveLength(1);
+      const error = await failure((await oneLink()).capture(await withAccess(admin()), { boundaryId }));
+      expect(errorCodeOf(error)).toBe('query_too_broad');
+      const freezes = (await audits('inventory_boundary')).filter(row => row.action === 'freeze');
+      expect(freezes).toHaveLength(1);
+      expect((await versionRow(freezes[0].entityId!)).frozenAt).not.toBeNull();
       expect(await datasetCount()).toBe(0);
       expect(await audits('report_dataset')).toEqual([]);
     } finally {
-      held.release();
-      await pending;
+      snapshot.mockRestore();
     }
   });
 
@@ -659,7 +624,8 @@ describe("a capture's one snapshot", () => {
       expect(second.periodLocks.map((l) => l.id)).toEqual([lock.id]);
       expect(second.organisationName).toBe('Org renamed mid-capture');
       // The boundary is the version's, its names frozen with it (W7).
-      expect(second.boundary).toEqual(first.boundary);
+      expect(second.boundary.id).not.toBe(first.boundary.id);
+      expect(second.boundary.entities.find(entity => entity.subsidiaryId === S)?.subsidiaryName).toBe('Renamed mid-capture');
       expect(second.provenance.releases).toEqual([expect.objectContaining({ id: release, status: 'withdrawn', withdrawalReason: 'Int-test erratum' })]);
       expect(second.provenance.records.find((r) => r.recordId === records[1].id)?.issues).toContain('withdrawn_release');
       // The annual row overlaps the monthly meter's months: never counted.
@@ -715,16 +681,7 @@ describe('who reads a retained dataset', () => {
 
   it("is read only by a caller holding every subsidiary it references — the rule in SQL", async () => {
     // A version declaring S and S2: an extract of S still references S2 (the whole boundary, W3).
-    const service = new InventoryBoundariesService(runtime, new AuditService(runtime));
-    const user = await withAccess(admin());
-    const { id: boundaryId } = await service.create(user, { reportingYear: YEAR });
-    await service.putSubsidiary(user, boundaryId, S, declaration());
-    await service.putSubsidiary(user, boundaryId, S2, {
-      firstMonth: 1, lastMonth: 12, sites: [],
-      attribution: (['Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas'] as const).map((category) => ({ category, level: 'company', reportingPeriod: 'annual' })),
-      applicability: (['Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas'] as const).map((category) => ({ locationId: null, category, applicability: 'excluded', reason: 'Holding company' })),
-      sources: [],
-    });
+    const boundaryId = await twoSubsidiaryVersion();
     const { datasetId } = summaryOf(await capture(admin(), { boundaryId, subsidiaryId: S }));
     expect((await stored(datasetId)).referencedSubsidiaryIds.sort()).toEqual([S, S2].sort());
     expect(await readDatasetContent(runtime, datasetId, t.organisationId, [S, S2])).toBe((await stored(datasetId)).content);
@@ -786,13 +743,7 @@ describe('the retained table (TA016, V5)', () => {
     // Open, but declaring S — so only the frozen-version rule can refuse a
     // dataset of it (`qa-auditor` round-2 P2-1: one declaring nothing was
     // refused by the declared-set rule first).
-    const openId = await (async () => {
-      const service = new InventoryBoundariesService(runtime, new AuditService(runtime));
-      const user = await withAccess(admin());
-      const { id: open } = await service.create(user, { reportingYear: YEAR + 2 });
-      await service.putSubsidiary(user, open, S, declaration());
-      return open;
-    })();
+    const openId = await openVersion(YEAR + 2);
     const other = await createTenant();
     try {
       type Column = 'boundary_id' | 'reporting_year' | 'selection' | 'context' | 'fingerprint_hex' | 'referenced_subsidiary_ids' | 'captured_at';

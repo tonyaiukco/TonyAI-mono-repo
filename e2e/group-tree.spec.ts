@@ -249,25 +249,14 @@ test("a super_admin declares its own company in the masterkey's open version and
   const admin = await getAccessToken(request, ADMIN_EMAIL);
   const approver = await getAccessToken(request, APPROVER_EMAIL);
   const year = 2032; // a year no other spec's boundary uses
-  const opened = await api<{ id: string }>(request, admin, 'post', '/inventory-boundaries', { reportingYear: year });
-  expect(opened.status).toBe(201);
   try {
-    // Under its role in TonyAI Gas (phase3 design D3).
-    const listed = await api<{ id: string }[]>(request, approver, 'get', `/inventory-boundaries?reportingYear=${year}`, undefined, SUB.gas);
-    expect(listed.json.map((v) => v.id)).toEqual([opened.json.id]);
-    const declaration = { firstMonth: 1, lastMonth: 12, sites: [], attribution: [], applicability: [], sources: [] };
-    const put = await api(request, approver, 'put', `/inventory-boundaries/${opened.json.id}/subsidiaries/${SUB.gas}`, declaration, SUB.gas);
+    const cell = { subsidiaryId: SUB.gas, locationId: null, category: 'Electricity', applicability: 'included' };
+    const path = `/boundary-declarations/${year}/cells`;
+    const put = await api(request, approver, 'put', path, cell, SUB.gas);
     expect(put.status, JSON.stringify(put.json)).toBe(200);
-    const other = await api<{ code: string }>(
-      request,
-      approver,
-      'put',
-      `/inventory-boundaries/${opened.json.id}/subsidiaries/${SUB.trading}`,
-      declaration,
-      SUB.gas,
-    );
+    const other = await api<{ code: string }>(request, approver, 'put', path, { ...cell, subsidiaryId: SUB.trading }, SUB.gas);
     expect([other.status, other.json.code]).toEqual([404, 'subsidiary_not_found']);
-    expect((await api(request, approver, 'post', `/inventory-boundaries/${opened.json.id}/confirm`, undefined, SUB.gas)).status).toBe(403);
+    expect((await api(request, approver, 'post', '/year-closures', { scope: 'organisation', reportingYear: year, exclusions: [] }, SUB.gas)).status).toBe(403);
 
     // The masterkey changes the approach; the live report's methodology states it.
     expect((await api(request, admin, 'patch', '/organisation/consolidation-approach', { consolidationApproach: 'financial_control' })).status).toBe(200);
@@ -284,23 +273,16 @@ test("a super_admin declares its own company in the masterkey's open version and
     await expect(line).toContainText('Bosphorus Associates A.Ş.');
   } finally {
     await api(request, admin, 'patch', '/organisation/consolidation-approach', { consolidationApproach: 'operational_control' });
-    await api(request, admin, 'delete', `/inventory-boundaries/${opened.json.id}`);
   }
 });
 
 test("a location states a type and a city; in Turkish the register names the associate and the approach; a super_admin's boundary screen edits only its own companies (6.4, 6.6, 7.2; Phase 3, items 09 and 10)", async ({ page, request, browser }) => {
   const admin = await getAccessToken(request, ADMIN_EMAIL);
-  const year = 2033; // a year no other spec's boundary uses
-  // What a failed earlier run left: its open version and its company.
-  for (const v of (await api<{ id: string; frozenAt: string | null }[]>(request, admin, 'get', `/inventory-boundaries?reportingYear=${year}`)).json) {
-    if (v.frozenAt === null) await api(request, admin, 'delete', `/inventory-boundaries/${v.id}`);
-  }
+  const year = E2E_YEAR;
   for (const s of (await api<SubsidiaryDTO[]>(request, admin, 'get', '/subsidiaries')).json) {
     if (s.legalName === 'E2E Tree Facility Co') await deleteCompanyWithFacilities(request, admin, s.id);
   }
   const company = await node(request, admin, { legalName: 'E2E Tree Facility Co' });
-  const opened = await api<{ id: string }>(request, admin, 'post', '/inventory-boundaries', { reportingYear: year });
-  expect(opened.status).toBe(201);
   try {
     // A location with a type and a city; a stored one without a type is saved without choosing one (item 09).
     await login(page, ADMIN_EMAIL);
@@ -354,9 +336,9 @@ test("a location states a type and a city; in Turkish the register names the ass
       const mkPage = await mk.newPage();
       await login(mkPage, ADMIN_EMAIL);
       await mkPage.goto(`/inventory-boundary?year=${year}`);
-      await expect(mkPage.getByRole('button', { name: /^Declare TonyAI Trading/ })).toBeVisible();
-      await expect(mkPage.getByRole('button', { name: /^Declare TonyAI Energy Services/ })).toBeVisible();
-      await expect(mkPage.getByRole('button', { name: /^Declare (Bosphorus|TonyAI Energy & Utilities)/ })).toHaveCount(0);
+      await expect(mkPage.getByTestId('boundary-table-row').filter({ hasText: /TonyAI Trading/ })).toBeVisible();
+      await expect(mkPage.getByTestId('boundary-table-row').filter({ hasText: /TonyAI Energy Services/ })).toBeVisible();
+      await expect(mkPage.getByTestId('boundary-table-row').filter({ hasText: /(Bosphorus|TonyAI Energy & Utilities)/ })).toHaveCount(0);
     } finally {
       await mk.close();
     }
@@ -369,8 +351,8 @@ test("a location states a type and a city; in Turkish the register names the ass
       // Under its role in TonyAI Gas: the screen offers the selected company (phase3 design D4).
       await login(sa, APPROVER_EMAIL, { membership: SUB.gas });
       await sa.goto(`/inventory-boundary?year=${year}`);
-      await expect(sa.getByRole('button', { name: /^Declare TonyAI Gas/ })).toBeVisible();
-      await expect(sa.getByRole('button', { name: /Declare TonyAI Trading/ })).toHaveCount(0);
+      await expect(sa.getByTestId('boundary-table-row').filter({ hasText: /TonyAI Gas/ })).toBeVisible();
+      await expect(sa.getByTestId('boundary-table-row').filter({ hasText: /TonyAI Trading/ })).toHaveCount(0);
       await expect(sa.getByRole('button', { name: /Bosphorus|Utilities Group/ })).toHaveCount(0);
       await expect(sa.getByRole('button', { name: 'Confirm version' })).toHaveCount(0);
       await expect(sa.getByRole('button', { name: 'Delete version' })).toHaveCount(0);
@@ -379,7 +361,6 @@ test("a location states a type and a city; in Turkish the register names the ass
     }
   } finally {
     await api(request, admin, 'patch', '/me/preferences', { language: 'en' });
-    await api(request, admin, 'delete', `/inventory-boundaries/${opened.json.id}`);
     await deleteCompanyWithFacilities(request, admin, company.id);
   }
 });
