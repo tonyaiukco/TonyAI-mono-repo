@@ -612,7 +612,7 @@ export default function UsersPage() {
                                     subsidiaryId: removal.subsidiaryId, kind: removal.kind, role: removal.role,
                                     state: "access_removed", removal, invitation: null,
                                   };
-                                  if (member.status !== "active" || !membershipRowActions(user, row).restore) return null;
+                                  if (!membershipRowActions(user, row, member.status).restore) return null;
                                   return (
                                     <Button key={removal.id} variant="outline" size="sm" onClick={() => setRestoreTarget(row)}>
                                       {t("memberships.restore")} · {subsidiaryNames.get(removal.subsidiaryId) ?? "—"}
@@ -728,11 +728,16 @@ export default function UsersPage() {
           if (!row.removal) return;
           try {
             await api.restoreAccess(row.profileId, restoreRequest(user, row.removal, draft));
-            setRestoreTarget(null);
-            await load();
+            toast.success(t("memberships.restored", {
+              name: row.fullName,
+              company: subsidiaryNames.get(row.subsidiaryId ?? "") ?? "—",
+            }));
           } catch (e) {
             errorToast(e);
+            if (!(e instanceof ApiError && (e.status === 404 || e.status === 409))) return;
           }
+          setRestoreTarget(null);
+          await load();
         }}
       />
       <InviteDialog

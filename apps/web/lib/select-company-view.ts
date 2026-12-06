@@ -27,13 +27,15 @@ export function isSelectCompanyPath(pathname: string): boolean {
   return pathname === SELECT_COMPANY_PATH || pathname.startsWith(`${SELECT_COMPANY_PATH}/`);
 }
 
+type MembershipSelection = Pick<AuthUser, 'memberships' | 'selectedMembership'>;
+
 /**
  * The account as the picker reads it. phase3-round2 (task 3.1): the
  * organisations the person may select and the one `/me` was read in, and the
  * role there; all optional, so an answer from before Round 2 reads as one
  * organisation.
  */
-export type MembershipAccount = Pick<AuthUser, 'memberships' | 'selectedMembership'> &
+export type MembershipAccount = MembershipSelection & Pick<AuthUser, 'accessibleSubsidiaryIds'> &
   Partial<Pick<AuthUser, 'organisations' | 'selectedOrganisationId' | 'role'>>;
 
 /** The organisations `/me` lists; empty for an answer from before Round 2. */
@@ -82,8 +84,8 @@ function pickerOffered(user: MembershipAccount): boolean {
  */
 export function companySelectionRedirect(user: MembershipAccount | null, pathname: string, storedKey?: string | null): string | null {
   if (!user || isWizardPath(pathname)) return null;
-  // An accepted organisation membership can remain after the final company grant is withdrawn.
-  if (user.organisations !== undefined && user.memberships.length === 0) {
+  // Retired companies lose their picker tiles but remain readable through /me.
+  if (user.organisations !== undefined && user.memberships.length === 0 && user.accessibleSubsidiaryIds.length === 0) {
     return isSelectCompanyPath(pathname) ? null : SELECT_COMPANY_PATH;
   }
   if (isSelectCompanyPath(pathname)) return pickerOffered(user) ? null : '/';
@@ -144,7 +146,7 @@ export function automaticMembership(user: MembershipAccount | null, storedKey: s
 }
 
 /** The selected membership, as `/me` answered it; null when none is. */
-export function selectedMembershipOf(user: MembershipAccount | null | undefined): MembershipDTO | null {
+export function selectedMembershipOf(user: MembershipSelection | null | undefined): MembershipDTO | null {
   if (!user?.selectedMembership) return null;
   return user.memberships.find((m) => m.key === user.selectedMembership) ?? null;
 }
@@ -156,7 +158,7 @@ export function selectedMembershipOf(user: MembershipAccount | null | undefined)
  * organisation) or the central reporter membership (its scope is the grant's
  * companies, which the API already lists).
  */
-export function viewedCompanyId(user: MembershipAccount | null | undefined): string | null {
+export function viewedCompanyId(user: MembershipSelection | null | undefined): string | null {
   const selected = selectedMembershipOf(user);
   if (!selected || selected.kind !== 'company' || selected.root) return null;
   return selected.subsidiaryId;
@@ -231,7 +233,7 @@ export function membershipTiles(
  * (masterkey, auditor) keeps its selection — the whole organisation is its scope.
  */
 export function childNeedsOwnMembership(
-  user: MembershipAccount & Pick<AuthUser, 'accessibleSubsidiaryIds' | 'role'>,
+  user: MembershipAccount & Pick<AuthUser, 'role'>,
   createdId: string,
 ): boolean {
   if (!can(user.role, 'scope.granted')) return false;
@@ -292,7 +294,7 @@ export function pickerIsEmpty(user: MembershipAccount): boolean {
   const organisations = organisationsOf(user);
   if (organisations.length > 1 && !user.selectedOrganisationId) return false;
   if (user.organisations !== undefined && organisations.length === 0) return true;
-  return user.memberships.length === 0 && !mayCreateOrganisation(user) && organisations.length <= 1;
+  return user.memberships.length === 0 && user.accessibleSubsidiaryIds.length === 0 && !mayCreateOrganisation(user) && organisations.length <= 1;
 }
 
 /**

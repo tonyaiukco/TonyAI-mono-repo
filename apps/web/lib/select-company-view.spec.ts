@@ -35,7 +35,7 @@ const company = (key: string, shortName: string, role: UserRole, extra: Partial<
 const reporter: MembershipDTO = {
   key: 'central_reporter', kind: 'central_reporter', subsidiaryId: null, shortName: null, hasLogo: false, role: 'standard_user', root: false,
 };
-const account = (memberships: MembershipDTO[], selectedMembership: string | null = null) => ({ memberships, selectedMembership });
+const account = (memberships: MembershipDTO[], selectedMembership: string | null = null) => ({ memberships, selectedMembership, accessibleSubsidiaryIds: memberships.flatMap(m => m.subsidiaryId ? [m.subsidiaryId] : []) });
 const two = account([company('a', 'Alpha', 'super_admin'), company('b', 'Metal', 'standard_user')]);
 const roleLabel = (locale: Locale) => (role: UserRole) => MESSAGES[locale].users.roles[role];
 const tiles = (user: ReturnType<typeof account>, locale: Locale = 'en') =>
@@ -185,8 +185,7 @@ const org = (organisationId: string, legalName: string, role: UserRole, selected
   organisationId, legalName, tradingName, role, selected,
 });
 const multi = (selectedOrganisationId: string | null, memberships: MembershipDTO[] = [], selectedMembership: string | null = null, role: UserRole = 'standard_user') => ({
-  memberships,
-  selectedMembership,
+  ...account(memberships, selectedMembership),
   organisations: [org('A', 'Alpha Holding', 'masterkey', selectedOrganisationId === 'A', 'Alpha'), org('B', 'Beta Group', 'standard_user', selectedOrganisationId === 'B')],
   selectedOrganisationId,
   role,
@@ -324,6 +323,17 @@ describe('the empty state: ask an administrator', () => {
 });
 
 describe('a retired company (phase3-round2 PR2): /me omits its tile, a stale stored key settles without a loop', () => {
+  it('opens historical data when the only company is retired and has no picker tile', () => {
+    const user = {
+      ...account([], 'retired'), accessibleSubsidiaryIds: ['retired'],
+      organisations: [org('A', 'Alpha', 'standard_user', true)], selectedOrganisationId: 'A', role: 'standard_user' as const,
+    };
+    expect(companySelectionRedirect(user, '/')).toBeNull();
+    expect(companySelectionRedirect(user, '/reports')).toBeNull();
+    expect(companySelectionRedirect(user, SELECT_COMPANY_PATH)).toBe('/');
+    expect(pickerIsEmpty(user)).toBe(false);
+  });
+
   it('one tile left: it is selected once in place of the stale key, then nothing more', () => {
     // `/me` answers no selection for the retired key the tab still holds.
     const left = account([company('a', 'Alpha', 'standard_user')], null);

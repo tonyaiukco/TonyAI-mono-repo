@@ -1,5 +1,6 @@
 'use client';
 
+import { sectorLabel } from '@/lib/vocabulary';
 import { Suspense, useCallback, useState, useMemo, useEffect, useRef } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
 import { useRouter } from 'next/navigation';
@@ -71,6 +72,8 @@ export default function CarbonDashboard() {
 }
 
 function CarbonDashboardInner() {
+  const locale = useLocale();
+  const otherSector = useTranslations('onboarding')('sectorGroups.suggestions.other');
   const tRoles = useTranslations('users');
   const router = useRouter();
   const signOut = useSignOut();
@@ -234,14 +237,14 @@ function CarbonDashboardInner() {
   }, [loadDashboard]);
 
   const filteredSubsidiaries = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim().toLocaleLowerCase(locale);
     if (!q) return subsidiaries;
     return subsidiaries.filter((s) =>
-      [s.legalName, s.tradingName, s.location, s.sector, s.geographyCode]
+      [s.legalName, s.tradingName, s.location, s.sector, s.sector && sectorLabel(s.sector, otherSector), s.geographyCode]
         .filter(Boolean)
-        .some((v) => (v as string).toLowerCase().includes(q)),
+        .some((v) => (v as string).toLocaleLowerCase(locale).includes(q)),
     );
-  }, [subsidiaries, searchQuery]);
+  }, [subsidiaries, searchQuery, locale, otherSector]);
 
   // Live Emissions Overview view models, mapped from the aggregation endpoints.
   const matrixSubsidiaries = useMemo(
@@ -446,7 +449,7 @@ function CarbonDashboardInner() {
                           </Badge>
                         </TableCell>
                         <TableCell className="text-muted-foreground">
-                          {s.sector ?? '—'}
+                          {sectorLabel(s.sector, otherSector)}
                         </TableCell>
                         <TableCell className="pr-6 text-right">
                           <Badge

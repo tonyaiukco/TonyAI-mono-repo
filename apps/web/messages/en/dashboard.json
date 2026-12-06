@@ -1,7 +1,7 @@
 {
   "entryProgress": "{rate}% data entry progress",
   "entryProgressNone": "— data entry progress (nothing to complete)",
-  "entryNote": "Data entry progress counts categories whose data a reviewer has approved; anything still waiting for review counts as partial. It is not inventory coverage — the boundary's coverage is shown below.",
+  "entryNote": "Data entry progress counts categories whose data a reviewer has approved. Categories with records awaiting review count as partial.",
   "scope3Description": "Not covered — outside the total",
   "totalLabel": "Scope 1 + 2 total",
   "totalDescription": "The inventory's total",

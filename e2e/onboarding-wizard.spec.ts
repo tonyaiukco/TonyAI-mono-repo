@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { REGISTRATION_CONSENT_VERSION } from '@tonyai/shared-types';
+import { REGISTRATION_CONSENT_VERSION, type SubsidiaryDTO } from '@tonyai/shared-types';
 import enOnboarding from '../apps/web/messages/en/onboarding.json';
 import trOnboarding from '../apps/web/messages/tr/onboarding.json';
 import enBoundary from '../apps/web/messages/en/boundary.json';
@@ -310,8 +310,15 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   const me = await (await request.get(`${API_BASE}/me`, { headers: bearer(token) })).json();
   expect(me.onboardingPending).toBe(false);
   // One entity per name: the root kept its id and gained the short name; no second root.
-  const nodes = (await (await request.get(`${API_BASE}/subsidiaries`, { headers: bearer(token) })).json()) as { legalName: string; tradingName: string | null; nodeType: string }[];
-  expect(nodes.filter((n) => n.legalName === company)).toEqual([expect.objectContaining({ tradingName: 'E2E Wiz', nodeType: 'holding' })]);
+  const nodes = (await (await request.get(`${API_BASE}/subsidiaries`, { headers: bearer(token) })).json()) as SubsidiaryDTO[];
+  const root = nodes.find(n => n.legalName === company);
+  expect(root).toMatchObject({ tradingName: 'E2E Wiz', nodeType: 'holding', sector: 'Other', businessArea: 'Field surveys', parentId: null });
+  expect(nodes.filter(n => n.legalName === company)).toHaveLength(1);
+  const group = nodes.find(n => n.legalName === 'E2E Sector');
+  expect(group).toMatchObject({ nodeType: 'sector_group', parentId: root!.id });
+  for (const legalName of ['E2E Wizard Company', 'E2E Wizard Second']) {
+    expect(nodes.find(n => n.legalName === legalName)).toMatchObject({ sector: 'E2E Sector', parentId: group!.id });
+  }
 
   // A super admin opening the wizard reaches the dashboard.
   const other = await browser.newContext();

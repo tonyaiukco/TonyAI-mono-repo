@@ -1,7 +1,7 @@
 {
   "entryProgress": "%{rate} veri girişi ilerlemesi",
   "entryProgressNone": "— veri girişi ilerlemesi (tamamlanacak kategori yok)",
-  "entryNote": "Veri girişi ilerlemesi, verileri bir incelemeci tarafından onaylanmış kategorileri sayar; incelemeyi bekleyen her şey kısmi sayılır. Envanter kapsamı değildir — sınırın kapsamı aşağıda gösterilir.",
+  "entryNote": "Veri girişi ilerlemesi, verileri onaylanmış kategorileri sayar. İnceleme bekleyen kaydı olan kategoriler kısmen tamamlanmış sayılır.",
   "scope3Description": "Kapsanmıyor — toplama dahil değil",
   "totalLabel": "Kapsam 1 + 2 toplamı",
   "totalDescription": "Envanterin toplamı",

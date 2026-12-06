@@ -75,6 +75,17 @@ function invitedRow(state: 'invitation_pending' | 'invitation_expired', issuedBy
   };
 }
 
+describe('a withdrawal on the People tab', () => {
+  it('offers restoration for an invited or accepted member, subject to the reader’s permission', () => {
+    const row = removedRow();
+    for (const status of ['invited', 'active'] as const) {
+      expect(membershipRowActions(masterkey, row, status).restore).toBe(true);
+      expect(membershipRowActions(auditor, row, status).restore).toBe(false);
+    }
+    expect(membershipRowActions(masterkey, row, 'disabled').restore).toBe(false);
+  });
+});
+
 describe('the views of the Users screen', () => {
   it('knows its views: the list, the per-company rows and the shared company tree (PR2, task 3.3)', () => {
     expect(isUsersView('people')).toBe(true);

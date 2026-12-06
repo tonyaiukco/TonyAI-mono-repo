@@ -48,7 +48,7 @@ import { showErrorToast, useDescribeError } from "@/lib/i18n/hooks";
 import { formatNumber } from "@/lib/i18n/number";
 import { blockerLines, deletableNote, subsidiaryError } from "@/lib/subsidiaries-view";
 import { GroupTreeCard } from "@/components/subsidiaries/group-tree-card";
-import { geographyLabel } from "@/lib/vocabulary";
+import { geographyLabel, sectorLabel } from "@/lib/vocabulary";
 
 const statusClass: Record<string, string> = {
   active: "bg-emerald-500/15 text-emerald-600 border-emerald-500/30",
@@ -279,7 +279,7 @@ export default function SubsidiaryDetailPage() {
               {subsidiary && (
                 <p className="text-sm text-muted-foreground">
                   {subsidiary.sector
-                    ? t("detail.titleLine", { geography: geographyLabel(subsidiary.geographyCode, tGeography), sector: subsidiary.sector === "Other" ? tOnboarding("sectorGroups.suggestions.other") : subsidiary.sector })
+                    ? t("detail.titleLine", { geography: geographyLabel(subsidiary.geographyCode, tGeography), sector: sectorLabel(subsidiary.sector, tOnboarding("sectorGroups.suggestions.other")) })
                     : geographyLabel(subsidiary.geographyCode, tGeography)}
                 </p>
               )}

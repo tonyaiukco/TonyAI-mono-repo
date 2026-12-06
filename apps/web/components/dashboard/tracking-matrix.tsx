@@ -1,5 +1,6 @@
 'use client';
 
+import { sectorLabel } from '@/lib/vocabulary';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { type TrackingMatrixRow } from '@/lib/types';
 import { cellsByColumn, completionRate, matrixColumns } from '@/lib/dashboard-view';
@@ -40,6 +41,7 @@ function getCompletionColor(rate: number): string {
 }
 
 export function TrackingMatrix({ rows, reportingYear, onSubsidiaryClick, cellLinks }: TrackingMatrixProps) {
+  const otherSector = useTranslations('onboarding')('sectorGroups.suggestions.other');
   const t = useTranslations('dashboard');
   const locale = useLocale();
   const words = useRecordWords();
@@ -129,7 +131,7 @@ export function TrackingMatrix({ rows, reportingYear, onSubsidiaryClick, cellLin
                           {formatNumber(row.completeCount, locale)}/{formatNumber(row.categoryCount, locale)}
                         </span>
                         <span className="text-xs font-medium text-[#8E8E93]">
-                          {row.sector ?? '—'}
+                          {sectorLabel(row.sector, otherSector)}
                         </span>
                       </div>
                       {/* Which rule this row is measured by. Two subsidiaries

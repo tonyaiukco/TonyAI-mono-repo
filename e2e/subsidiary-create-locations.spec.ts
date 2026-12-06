@@ -235,8 +235,21 @@ test('neither the create form nor the API asks for a location (Phase 3, item 09)
     data: { legalName: `E2E Test Co No Locations ${Date.now()}`, tradingName: `E2E No Locations ${Date.now()}`, sector: 'E2E', geographyCode: 'TR' },
   });
   expect(apiOnly.status()).toBe(201);
+  const custom = await apiOnly.json() as { id: string; parentId: string | null; sector: string };
+  expect(custom.sector).toBe('E2E');
 
   await login(page, ADMIN_EMAIL);
+  await page.goto(`/subsidiaries/${custom.id}`);
+  const customSector = page.getByRole('combobox', { name: enSubsidiaries.fields.sector });
+  await expect(customSector).toHaveText('E2E');
+  await page.getByLabel(enSubsidiaries.fields.businessArea).fill('Custom sector activity');
+  await page.getByRole('button', { name: enSubsidiaries.detail.save }).click();
+  await expect(page.getByText(enSubsidiaries.detail.saved)).toBeVisible();
+  await page.reload();
+  await expect(customSector).toHaveText('E2E');
+  const retained = await request.get(`${API_BASE}/subsidiaries/${custom.id}`, { headers: bearer(token) });
+  expect(retained.ok()).toBe(true);
+  expect(await retained.json()).toMatchObject({ sector: 'E2E', businessArea: 'Custom sector activity', parentId: custom.parentId });
   await page.goto('/subsidiaries');
   await page.getByRole('button', { name: 'Add Subsidiary' }).click();
   const dialog = page.getByRole('dialog');
