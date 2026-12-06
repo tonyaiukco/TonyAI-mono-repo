@@ -1,7 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DEFAULT_LOCALE, isLocale } from '@tonyai/shared-types';
 import { AuditService } from '../audit/audit.service';
-import { InvitationStatus } from '@tonyai/db';
 import { normaliseEmail, REGISTRATION_CONSENT_KIND } from '../auth/access-admin.service';
 import { RuntimeLimits } from '../common/runtime-limits';
 import { MailService } from '../mail/mail.service';
@@ -101,16 +100,29 @@ export class PasswordResetService {
         // `%` or `_` could widen to someone else's account.
         email,
         disabledAt: null,
-        organisationId: { not: null },
-        organisation: { offboardedAt: null },
+        // PR2 (task 1.6): any eligible membership, whatever the home's state —
+        // a standing membership of an active organisation, accepted or still
+        // on an open legacy invitation (whose reset link accepts it, as
+        // before). A pending PR2 invitation is accepted through its own link only.
+        organisationMemberships: {
+          some: {
+            removedAt: null,
+            organisation: { offboardedAt: null },
+            // Or a pre-PR2 invitation still open (never a cancelled one:
+            // security-rls review P1-2).
+            OR: [
+              { acceptedAt: { not: null } },
+              { AND: [{ invitationIssuances: { none: { expiryBasis: 'issuance' } } }, { invitationIssuances: { some: { expiryBasis: 'auth_link', openKey: { not: null } } } }] },
+            ],
+          },
+        },
       },
       select: {
         id: true,
         email: true,
         fullName: true,
         language: true,
-        organisationId: true,
-        invitation: { select: { status: true } },
+        organisationMemberships: { where: { acceptedAt: { not: null } }, select: { organisationId: true }, take: 1 },
         consents: { where: { kind: REGISTRATION_CONSENT_KIND }, select: { id: true }, take: 1 },
       },
     });
@@ -120,7 +132,7 @@ export class PasswordResetService {
     // necessarily the address's owner. It stays out of this email, as it does
     // out of the invitation (review of 8c9bcf0, finding 1): a registration
     // followed by a reset request must not carry typed text to the address.
-    const nameUnvouched = profile.consents.length > 0 && profile.invitation?.status !== InvitationStatus.accepted;
+    const nameUnvouched = profile.consents.length > 0 && profile.organisationMemberships.length === 0;
 
     // One statement claims the cooldown, so two requests at once send one email.
     const claimed = await this.prisma.$transaction(async (tx) => {
@@ -129,9 +141,12 @@ export class PasswordResetService {
         WHERE id = ${profile.id}::uuid
           AND (recovery_sent_at IS NULL OR recovery_sent_at <= now() - make_interval(secs => ${RESET_COOLDOWN_SECONDS}))`;
       if (count !== 1) return false;
+      // An identity event (PR2, task 1.7): requested with no organisation
+      // selected, it is recorded once and in no organisation's trail — never
+      // the home's by inference, never fanned out to every membership.
       await this.audit.recordSystem(
         {
-          organisationId: profile.organisationId,
+          organisationId: null,
           action: 'password_reset',
           entity: 'profile',
           entityId: profile.id,

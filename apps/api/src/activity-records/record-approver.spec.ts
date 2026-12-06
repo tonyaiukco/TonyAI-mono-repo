@@ -4,6 +4,7 @@ import { AccountDisabledError } from '../auth/access-errors';
 import { errorCodeOf, ResourceNotFoundError } from '../common/api-error';
 import { SelfApprovalRefusedError, SelfReviewRefusedError } from './errors';
 import {
+  ACCEPTED_MEMBERSHIP,
   ACTIVE_ACCOUNT,
   approversFor,
   assertRecordApprover,
@@ -11,6 +12,9 @@ import {
   companiesWithActiveSuperAdmin,
   NotRecordApproverError,
   recordReviewAssignment,
+  routedApprover,
+  staffedBesidesAuthor,
+  routingOf,
   type DecisionKind,
   deciderFor,
 } from './record-approver';
@@ -101,9 +105,22 @@ interface Account {
 
 const ORG_WIDE = new Set(['masterkey', 'auditor']);
 
+/**
+ * PR2: the membership's acceptance, from the fixture's invitation — accepted
+ * when never invited (seeded) or accepted; pending otherwise.
+ */
+const acceptedOf = (a: Account): Date | null =>
+  a.invitation == null || a.invitation === 'accepted' ? new Date('2026-01-01') : null;
+
 /** A db mock that answers every read from `accounts`, through the where and
  *  select each read builds — so a wrong where is a wrong answer. */
-function dbOf(accounts: Account[]) {
+/** PR2: stored routes (`review_assignments`) and the routed-queue read, none by default. */
+interface Routes {
+  assignments?: Row[];
+  routed?: { id: string; subsidiaryId: string; createdBy: string | null; queue: string }[];
+}
+
+function dbOf(accounts: Account[], routes: Routes = {}) {
   const profileRow = (a: Account): Row => ({
     id: a.id,
     role: a.role,
@@ -111,7 +128,7 @@ function dbOf(accounts: Account[]) {
     organisationId: a.organisationId ?? 'org-1',
     invitation: a.invitation == null ? null : { status: a.invitation },
     // phase3-round2-foundation: each account's one membership, in its organisation, with its role.
-    organisationMemberships: [{ organisationId: a.organisationId ?? 'org-1', role: a.memberRole ?? a.role, removedAt: a.membershipRemoved ? new Date('2026-12-01') : null }],
+    organisationMemberships: [{ organisationId: a.organisationId ?? 'org-1', role: a.memberRole ?? a.role, removedAt: a.membershipRemoved ? new Date('2026-12-01') : null, acceptedAt: acceptedOf(a) }],
   });
   const rowsOf = (a: Account): Row[] => {
     const rows: AccessRow[] = [
@@ -126,11 +143,13 @@ function dbOf(accounts: Account[]) {
       organisationId: a.organisationId ?? 'org-1',
       profile: profileRow(a),
       // phase3-round2-foundation: the membership the row belongs to.
-      membership: { removedAt: a.membershipRemoved ? new Date('2026-12-01') : null },
+      membership: { removedAt: a.membershipRemoved ? new Date('2026-12-01') : null, acceptedAt: acceptedOf(a) },
     }));
   };
   const accessRows = accounts.flatMap(rowsOf);
   const db = {
+    reviewAssignment: { findMany: vi.fn(async () => routes.assignments ?? []) },
+    $queryRaw: vi.fn(async () => routes.routed ?? []),
     profile: {
       findUnique: vi.fn(async ({ where, select }: any) => {
         const a = accounts.find((x) => x.id === where.id);
@@ -201,11 +220,9 @@ const FORBIDDEN = 'Only a masterkey or a super_admin may decide records';
 // ---------------------------------------------------------------------------
 
 describe('ACTIVE_ACCOUNT / companiesWithActiveSuperAdmin — "an active super_admin" (ruling R3; phase3 D6)', () => {
-  it('is an account not disabled, with an accepted invitation or none', () => {
-    expect(ACTIVE_ACCOUNT).toEqual({
-      disabledAt: null,
-      OR: [{ invitation: null }, { invitation: { status: 'accepted' } }],
-    });
+  it('is an account not disabled, whose membership stands and was accepted (PR2: the membership\'s acceptance)', () => {
+    expect(ACTIVE_ACCOUNT).toEqual({ disabledAt: null });
+    expect(ACCEPTED_MEMBERSHIP).toEqual({ removedAt: null, acceptedAt: { not: null } });
   });
 
   it.each([
@@ -242,7 +259,7 @@ describe('ACTIVE_ACCOUNT / companiesWithActiveSuperAdmin — "an active super_ad
     expect(await companiesWithActiveSuperAdmin(asTx(db), ['sub-a', 'sub-c', 'sub-a'])).toEqual(new Set(['sub-a']));
     expect(db.userSubsidiaryAccess.findMany).toHaveBeenCalledTimes(1);
     expect(db.userSubsidiaryAccess.findMany).toHaveBeenCalledWith({
-      where: { subsidiaryId: { in: ['sub-a', 'sub-c'] }, kind: 'assigned', role: 'super_admin', profile: ACTIVE_ACCOUNT, membership: { removedAt: null } },
+      where: { subsidiaryId: { in: ['sub-a', 'sub-c'] }, kind: 'assigned', role: 'super_admin', profile: ACTIVE_ACCOUNT, membership: ACCEPTED_MEMBERSHIP },
       select: { subsidiaryId: true },
       distinct: ['subsidiaryId'],
     });
@@ -598,7 +615,7 @@ describe('assertRecordApprover — the decision\'s own re-read and its refusals,
         disabledAt: true,
         subsidiaryAccess: { where: { subsidiaryId: 'sub-a', kind: 'assigned' }, select: { role: true } },
         // phase3-round2-foundation: the decider's membership of the request's organisation.
-        organisationMemberships: { where: { organisationId: 'org-1' }, select: { role: true, removedAt: true } },
+        organisationMemberships: { where: { organisationId: 'org-1' }, select: { role: true, removedAt: true, acceptedAt: true } },
       },
     });
     expect(db.profile.findMany).toHaveBeenCalledTimes(1);
@@ -689,7 +706,7 @@ describe('awaitingDecisionWhere — the review queue\'s default view as a filter
     });
     expect(db.userSubsidiaryAccess.findMany).toHaveBeenCalledWith({
       where: { organisationId: 'org-1', kind: 'assigned', role: 'super_admin', profile: { disabledAt: null }, membership: { removedAt: null } },
-      select: { userId: true, subsidiaryId: true, profile: { select: { disabledAt: true, invitation: { select: { status: true } } } } },
+      select: { userId: true, subsidiaryId: true, membership: { select: { acceptedAt: true } } },
     });
     // Another organisation's super_admin does not staff sub-c here, nor route its records.
     expect(listed(where)).toEqual(['own-sa', 'sa2-a', 'own-mk', 'std-c', 'mk2', 'gone-c']);
@@ -991,3 +1008,121 @@ describe("recordReviewAssignment — a package's records take the package's rout
   });
 });
 
+
+// ---------------------------------------------------------------------------
+// PR2 (item 27, task 4.2): the queues consume the route stored for the attempt
+// ---------------------------------------------------------------------------
+
+describe('the stored route of the current attempt decides (PR2, task 4.2)', () => {
+  const assignment = (over: Partial<Row> = {}): Row => ({
+    id: 'as-1', organisationId: 'org-1', subsidiaryId: 'sub-a', subject: 'record', activityRecordId: 'r1', fuelBatchId: null,
+    packageAssignmentId: null, submissionCount: 2, submittedAt: new Date('2026-12-01T00:00:00Z'), submittedBy: STD,
+    queue: 'company_super_admins', reason: 'company_super_admin', ...over,
+  });
+  const pending = { id: 'r1', status: 'submitted', createdBy: STD, subsidiaryId: 'sub-a', submissionCount: 2 };
+
+  it("a reporter's record keeps the company queue it was given, even after the author became the company's super_admin", async () => {
+    // STD is now a super_admin of sub-a: the live rule sends the record to the masterkeys; the stored route keeps it.
+    const accounts: Account[] = [{ id: SA, role: 'super_admin', grants: ['sub-a'] }, { id: STD, role: 'super_admin', grants: ['sub-a'] }];
+    expect((await approversFor(asTx(dbOf(accounts)), [pending], 'org-1')).get('r1')).toBe('masterkey');
+    expect((await approversFor(asTx(dbOf(accounts, { assignments: [assignment()] })), [pending], 'org-1')).get('r1')).toBe('super_admin');
+  });
+
+  it('an item routed to the masterkeys stays there after a super_admin is appointed to its company', async () => {
+    // At submission sub-c had no super_admin; one is appointed since: the live rule now names super_admin.
+    const accounts: Account[] = [{ id: SA, role: 'super_admin', grants: ['sub-c'] }, { id: STD, role: 'standard_user', grants: ['sub-c'] }];
+    const ref = { ...pending, subsidiaryId: 'sub-c' };
+    expect((await approversFor(asTx(dbOf(accounts)), [ref], 'org-1')).get('r1')).toBe('super_admin');
+    const routed = dbOf(accounts, { assignments: [assignment({ subsidiaryId: 'sub-c', queue: 'organisation_masterkeys', reason: 'no_active_company_super_admin' })] });
+    expect((await approversFor(asTx(routed), [ref], 'org-1')).get('r1')).toBe('masterkey');
+  });
+
+  it('only the current attempt counts: an earlier attempt\'s route is ignored and the live rule routes an unassigned one', async () => {
+    const db = dbOf([{ id: SA, role: 'super_admin', grants: ['sub-a'] }, { id: STD, role: 'standard_user', grants: ['sub-a'] }], {
+      assignments: [assignment({ submissionCount: 1, queue: 'organisation_masterkeys' })],
+    });
+    expect((await approversFor(asTx(db), [pending], 'org-1')).get('r1')).toBe('super_admin');
+    expect(routingOf(undefined)).toEqual({ kind: 'unassigned' });
+  });
+
+  it('a company queue whose super_admin was withdrawn falls back to the masterkeys; the route itself does not move', async () => {
+    const db = dbOf([{ id: STD, role: 'standard_user', grants: ['sub-a'] }], { assignments: [assignment()] });
+    expect((await approversFor(asTx(db), [pending], 'org-1')).get('r1')).toBe('masterkey');
+    expect(routedApprover('company_super_admins', true)).toBe('super_admin');
+    expect(routedApprover('organisation_masterkeys', true)).toBe('masterkey');
+  });
+
+  it("a masterkey's queue holds the items routed to the masterkeys and the unstaffed company items; a super_admin's its companies' items not its own; legacy items by the live rule", async () => {
+    const routed = [
+      { id: 'to-mk', subsidiaryId: 'sub-a', createdBy: STD, queue: 'organisation_masterkeys' },
+      { id: 'to-sa', subsidiaryId: 'sub-a', createdBy: STD, queue: 'company_super_admins' },
+      { id: 'own', subsidiaryId: 'sub-a', createdBy: SA, queue: 'company_super_admins' },
+      { id: 'unstaffed', subsidiaryId: 'sub-c', createdBy: STD, queue: 'company_super_admins' },
+    ];
+    const accounts: Account[] = [{ id: MK, role: 'masterkey' }, { id: SA, role: 'super_admin', grants: ['sub-a'] }, { id: STD, role: 'standard_user', grants: ['sub-a'] }];
+    const forMk = await awaitingDecisionWhere(asTx(dbOf(accounts, { routed })), mk());
+    // 'own': its author is sub-a's only super_admin, so the masterkeys decide it (item 27).
+    expect(forMk).toMatchObject({ OR: [{ id: { in: ['to-mk', 'own', 'unstaffed'] } }, { AND: [expect.anything(), { id: { notIn: ['to-mk', 'to-sa', 'own', 'unstaffed'] } }] }] });
+    const forSa = await awaitingDecisionWhere(asTx(dbOf(accounts, { routed })), sa());
+    expect(forSa).toMatchObject({ OR: [{ id: { in: ['to-sa'] } }, expect.anything()] });
+  });
+
+  it("a decision reads the stored route in its own transaction: the company's super_admin decides an assigned record even after the author became the company's super_admin, and a masterkey is not its approver", async () => {
+    const accounts: Account[] = [{ id: MK, role: 'masterkey' }, { id: SA, role: 'super_admin', grants: ['sub-a'] }, { id: STD, role: 'super_admin', grants: ['sub-a'] }];
+    // Without the stored route the live rule makes the masterkeys its approver.
+    await expect(assertRecordApprover(asTx(dbOf(accounts)), mk(), { createdBy: STD, subsidiaryId: 'sub-a', id: 'r1', submissionCount: 2, status: 'submitted' }, 'approve')).resolves.toBe('masterkey');
+    const db = dbOf(accounts, { assignments: [assignment()] });
+    const record = { createdBy: STD, subsidiaryId: 'sub-a', id: 'r1', submissionCount: 2, status: 'submitted' };
+    await expect(assertRecordApprover(asTx(db), sa({ membership: { kind: 'company', subsidiaryId: 'sub-a' } }), record, 'approve')).resolves.toBe('super_admin');
+    await expect(assertRecordApprover(asTx(db), mk(), record, 'approve')).rejects.toBeInstanceOf(NotRecordApproverError);
+  });
+  describe("item 27: the author promoted to the company's ONLY active super_admin", () => {
+    // STD reported into sub-a's queue, then became its only super_admin: nobody
+    // but the masterkeys may decide it (spec submission-review, "Fallback and self-review").
+    const accounts: Account[] = [{ id: MK, role: 'masterkey' }, { id: STD, role: 'super_admin', grants: ['sub-a'] }];
+    const record = { createdBy: STD, subsidiaryId: 'sub-a', id: 'r1', submissionCount: 2, status: 'submitted' };
+    const routed = [{ id: 'r1', subsidiaryId: 'sub-a', createdBy: STD, queue: 'company_super_admins' }];
+
+    it('the record falls back to the masterkeys in the page, the decision and the queue; the stored row is not rewritten', async () => {
+      const db = dbOf(accounts, { assignments: [assignment()], routed });
+      expect((await approversFor(asTx(db), [pending], 'org-1')).get('r1')).toBe('masterkey');
+      await expect(assertRecordApprover(asTx(db), mk(), record, 'approve')).resolves.toBe('masterkey');
+      await expect(assertRecordApprover(asTx(db), mk(), record, 'review')).resolves.toBe('masterkey');
+      await expect(assertRecordApprover(asTx(db), sa({ id: STD }), record, 'approve')).rejects.toBeInstanceOf(SelfApprovalRefusedError);
+      const forMk = (await awaitingDecisionWhere(asTx(db), mk()))!;
+      expect(forMk).toMatchObject({ OR: [{ id: { in: ['r1'] } }, expect.anything()] });
+      const forAuthor = (await awaitingDecisionWhere(asTx(db), sa({ id: STD })))!;
+      expect(matches({ id: 'r1', status: 'submitted', subsidiaryId: 'sub-a', createdBy: STD }, forAuthor)).toBe(false);
+      expect(db.reviewAssignment).not.toHaveProperty('update');
+    });
+
+    it('a package routed to the company queue falls back the same way', async () => {
+      const db = dbOf(accounts, {
+        assignments: [assignment({ subject: 'package', activityRecordId: null, fuelBatchId: 'b1' })],
+        routed: [{ id: 'b1', subsidiaryId: 'sub-a', createdBy: STD, queue: 'company_super_admins' }],
+      });
+      const batch = { id: 'b1', status: 'submitted', createdBy: STD, subsidiaryId: 'sub-a', submissionCount: 2 };
+      expect((await approversFor(asTx(db), [batch], 'org-1', 'package')).get('b1')).toBe('masterkey');
+      await expect(assertRecordApprover(asTx(db), mk(), { ...batch, subject: 'package' }, 'approve')).resolves.toBe('masterkey');
+      expect((await awaitingDecisionWhere(asTx(db), mk(), 'package'))!).toMatchObject({ OR: [{ id: { in: ['b1'] } }, expect.anything()] });
+    });
+
+    it('with another active super_admin still there, that one decides and a masterkey is refused', async () => {
+      const db = dbOf([...accounts, { id: SA, role: 'super_admin', grants: ['sub-a'] }], { assignments: [assignment()], routed });
+      expect((await approversFor(asTx(db), [pending], 'org-1')).get('r1')).toBe('super_admin');
+      await expect(assertRecordApprover(asTx(db), sa(), record, 'approve')).resolves.toBe('super_admin');
+      await expect(assertRecordApprover(asTx(db), mk(), record, 'approve')).rejects.toBeInstanceOf(NotRecordApproverError);
+      const forSa = (await awaitingDecisionWhere(asTx(db), sa()))!;
+      expect(forSa).toMatchObject({ OR: [{ id: { in: ['r1'] } }, expect.anything()] });
+      const forMk = (await awaitingDecisionWhere(asTx(db), mk()))!;
+      expect(matches({ id: 'r1', status: 'submitted', subsidiaryId: 'sub-a', createdBy: STD }, forMk)).toBe(false);
+    });
+
+    it('an author who is not a super_admin there never affects staffing (staffedBesidesAuthor)', () => {
+      expect(staffedBesidesAuthor(undefined, STD)).toBe(false);
+      expect(staffedBesidesAuthor(new Set([STD]), STD)).toBe(false);
+      expect(staffedBesidesAuthor(new Set([STD, SA]), STD)).toBe(true);
+      expect(staffedBesidesAuthor(new Set([SA]), null)).toBe(true);
+    });
+  });
+});

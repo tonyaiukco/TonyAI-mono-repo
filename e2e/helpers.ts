@@ -1,7 +1,7 @@
 import { expect, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import {
   CATEGORIES,
@@ -17,6 +17,7 @@ import {
 } from '@tonyai/shared-types';
 import enCompanySelection from '../apps/web/messages/en/companySelection.json';
 import trCompanySelection from '../apps/web/messages/tr/companySelection.json';
+import enAuth from '../apps/web/messages/en/auth.json';
 
 export { CENTRAL_REPORTER_MEMBERSHIP, MEMBERSHIP_HEADER };
 
@@ -222,6 +223,13 @@ export async function landAfterSignIn(page: Page, membership?: string): Promise<
   await expect(dashboard).toBeVisible();
 }
 
+/**
+ * PR2 (company-selection): where a tile opens — Companies for an
+ * administrative or auditor company choice, the dashboard for data entry,
+ * the entry workspace for the central reporter tile.
+ */
+export const TILE_DESTINATIONS = ['/', '/subsidiaries', '/data-entry'] as const;
+
 /** The root company's tile on the picker: the one that says "Whole organisation" (either language). */
 export function rootMembershipTile(page: Page) {
   const note = new RegExp(`${escapeRegExp(enCompanySelection.wholeOrganisation)}|${escapeRegExp(trCompanySelection.wholeOrganisation)}`);
@@ -245,7 +253,10 @@ export async function chooseMembership(page: Page, membership?: string): Promise
   if (membership !== undefined) tile = membershipTile(page, membership);
   else tile = (await rootMembershipTile(page).count()) > 0 ? rootMembershipTile(page) : tiles.first();
   await tile.click();
-  await page.waitForURL((url) => url.pathname === '/');
+  // PR2: the tile's own destination first; the helpers' callers then start
+  // from the dashboard, as before.
+  await page.waitForURL((url) => (TILE_DESTINATIONS as readonly string[]).includes(url.pathname));
+  if (new URL(page.url()).pathname !== '/') await page.goto('/');
   await expect(page.getByTestId('dashboard-title')).toBeVisible();
 }
 
@@ -414,6 +425,48 @@ export async function resetSeedAccess(request: APIRequestContext): Promise<void>
     }
   }
 }
+
+/**
+ * Sets a person's central reporter grant rows directly, one category list per
+ * company (phase3-round2 task 4.1: under the central reporter membership the
+ * categories follow the selected company), on the guarded local owner
+ * connection — the way `resetSeedAccess` restores the seed's own rows, since
+ * the masterkey API writes one category list for every company of a grant.
+ * Restore with `resetSeedAccess`.
+ */
+export async function setCentralReporterRows(
+  email: string,
+  rows: ReadonlyArray<{ subsidiaryId: string; categories: readonly Category[] }>,
+  role: CompanyRole = 'standard_user',
+): Promise<void> {
+  await withOwner((prisma) =>
+    prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(
+        `DELETE FROM user_subsidiary_access a USING profiles p
+          WHERE a.user_id = p.id AND p.email = $1 AND a.kind = 'central_reporter'`,
+        email,
+      );
+      for (const row of rows) {
+        const inserted = await tx.$executeRawUnsafe(
+          `INSERT INTO user_subsidiary_access (user_id, organisation_id, subsidiary_id, categories, kind, role)
+           SELECT id, organisation_id, $2::uuid, $3::text[], 'central_reporter', $4::"UserRole"
+           FROM profiles WHERE email = $1`,
+          email, row.subsidiaryId, [...row.categories], role,
+        );
+        if (inserted !== 1) throw new Error(`Missing local profile for ${email}`);
+      }
+    }),
+  );
+}
+
+/**
+ * The company register (PR2, task 3.3): Companies opens on the company TREE
+ * for a masterkey, an auditor and a super_admin, with a Tree/List switch; the
+ * register (`register-row-*`, `subsidiaryRows`) shows only in List. A
+ * standard user and the central reporter hold no tree and see the register
+ * at `/subsidiaries` itself; this address shows it to every reader.
+ */
+export const COMPANY_REGISTER_PATH = '/subsidiaries?view=list';
 
 /** Rows in the live "Subsidiary register" table on /subsidiaries (excludes header). */
 export function subsidiaryRows(page: Page) {
@@ -944,7 +997,15 @@ export interface RegisteredAccount {
   country: string;
   geographyCode: string;
   reportingCurrency: string;
-  invitationStatus: string | null;
+  /**
+   * The home membership's invitation, read from `invitation_issuances` (PR2:
+   * the legacy `invitations` table is frozen and takes no new row):
+   * `accepted` once the membership is accepted; while a generation is open,
+   * `sent` when its delivery sent the email, else `pending` (CI configures no
+   * mail transport, so delivery stops at its email step); `closed` when no
+   * generation is open and nothing was accepted; null with no generation.
+   */
+  invitationStatus: 'accepted' | 'sent' | 'pending' | 'closed' | null;
   consents: number;
 }
 
@@ -955,11 +1016,21 @@ export async function registeredAccount(email: string): Promise<RegisteredAccoun
     prisma.$queryRawUnsafe<RegisteredAccount[]>(
       `SELECT p.id::text AS "profileId", o.id::text AS "organisationId", p.role::text AS role, p.job_title AS "jobTitle",
               p.language, o.legal_name AS "legalName", o.country, o.geography_code AS "geographyCode",
-              o.reporting_currency AS "reportingCurrency", i.status::text AS "invitationStatus",
+              o.reporting_currency AS "reportingCurrency",
+              CASE
+                WHEN m.accepted_at IS NOT NULL THEN 'accepted'
+                WHEN x.id IS NOT NULL AND x.sent_at IS NOT NULL THEN 'sent'
+                WHEN x.id IS NOT NULL THEN 'pending'
+                WHEN EXISTS (SELECT 1 FROM invitation_issuances g
+                              WHERE g.profile_id = p.id AND g.organisation_id = p.organisation_id) THEN 'closed'
+                ELSE NULL
+              END AS "invitationStatus",
               (SELECT count(*)::int FROM consents c WHERE c.profile_id = p.id AND c.kind = 'kvkk_registration') AS consents
        FROM profiles p
        JOIN organisations o ON o.id = p.organisation_id
-       LEFT JOIN invitations i ON i.profile_id = p.id
+       LEFT JOIN organisation_memberships m ON m.profile_id = p.id AND m.organisation_id = p.organisation_id
+       LEFT JOIN invitation_issuances x
+              ON x.profile_id = p.id AND x.organisation_id = p.organisation_id AND x.open_key IS NOT NULL
        WHERE p.email = $1`,
       email.toLowerCase(),
     ),
@@ -996,20 +1067,55 @@ export async function auditRowsFor(action: string, entityId: string): Promise<{ 
 }
 
 /**
- * Whether the API's invitation delivery for this address has finished: the
- * invitation left `pending` (sent, accepted, revoked) or recorded the step it
- * stopped at (`last_error_step`, e.g. no mail transport in CI). Read as the owner.
+ * The newest invitation generation addressed to `email` (PR2:
+ * `invitation_issuances`, one row per generation of one membership), read as
+ * the owner: whether it is still open (`open_key` set), its expiry, the
+ * generation it replaced, and where its delivery stands. Null with none.
  */
-async function invitationDeliveryFinished(email: string): Promise<boolean> {
+export interface InvitationGeneration {
+  id: string;
+  profileId: string;
+  organisationId: string;
+  open: boolean;
+  expiresAt: string | null;
+  supersedesId: string | null;
+  cancelled: boolean;
+  superseded: boolean;
+  used: boolean;
+  sent: boolean;
+  lastErrorStep: string | null;
+  hasLink: boolean;
+}
+
+export async function latestInvitation(email: string, organisationId?: string): Promise<InvitationGeneration | null> {
   const rows = await withOwner((prisma) =>
-    prisma.$queryRawUnsafe<{ finished: boolean }[]>(
-      `SELECT (i.status <> 'pending' OR i.last_error_step IS NOT NULL) AS finished
-       FROM invitations i JOIN profiles p ON p.id = i.profile_id
-       WHERE p.email = $1`,
+    prisma.$queryRawUnsafe<InvitationGeneration[]>(
+      `SELECT id::text AS id, profile_id::text AS "profileId", organisation_id::text AS "organisationId",
+              (open_key IS NOT NULL) AS open, to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "expiresAt",
+              supersedes_id::text AS "supersedesId", (cancelled_at IS NOT NULL) AS cancelled,
+              (superseded_at IS NOT NULL) AS superseded, (used_at IS NOT NULL) AS used,
+              (sent_at IS NOT NULL) AS sent, last_error_step AS "lastErrorStep", (verifier_digest IS NOT NULL) AS "hasLink"
+       FROM invitation_issuances
+       WHERE lower(recipient_email) = $1 AND ($2::uuid IS NULL OR organisation_id = $2::uuid)
+       ORDER BY issued_at DESC, created_at DESC
+       LIMIT 1`,
       email.toLowerCase(),
+      organisationId ?? null,
     ),
   );
-  return rows[0]?.finished === true;
+  return rows[0] ?? null;
+}
+
+/** Whether `secret` is the link of a generation that is open now (its SHA-256 is the stored verifier). */
+async function invitationLinkIsOpen(secret: string): Promise<boolean> {
+  const digest = createHash('sha256').update(secret, 'utf8').digest('hex');
+  const rows = await withOwner((prisma) =>
+    prisma.$queryRawUnsafe<{ open: boolean }[]>(
+      `SELECT (open_key IS NOT NULL) AS open FROM invitation_issuances WHERE verifier_digest = $1`,
+      digest,
+    ),
+  );
+  return rows[0]?.open === true;
 }
 
 /** How many organisations carry exactly this legal name, read as the owner. */
@@ -1020,23 +1126,34 @@ export async function organisationsNamed(legalName: string): Promise<number> {
   return rows[0].n;
 }
 
+/** The invitation link in an email body: `${APP_URL}/invitation#token=<43 base64url characters>` (PR2). */
+const INVITATION_LINK = /https?:\/\/[^\s"'<>]+?(\/invitation#token=([A-Za-z0-9_-]{43}))(?![A-Za-z0-9_-])/g;
+
 /**
- * A working invitation link for a registered address, as a path on the web
- * app. Where the stack runs its mail catcher (mailpit, local) the link comes
- * from the email itself — the one the person would click — and a catcher
- * that answers but holds no such email, or one without a link, FAILS: a
- * broken delivery must not pass on a link minted behind its back. Only where
- * no catcher answers at all (CI runs none and configures no SMTP) is the link
- * minted through the Auth admin API for the Auth user the registration
- * created; the email's wording is then the integration suite's to prove.
+ * A working invitation link for an invited address, as a path on the web app
+ * (`/invitation#token=…`, PR2 items 19 and 22). Only the secret's SHA-256 is
+ * stored (`invitation_issuances.verifier_digest`), so the link exists only in
+ * the email. Where the stack runs its mail catcher (mailpit, local) the link
+ * is read from the NEWEST email to the address whose link is open now — an
+ * earlier run's email, or one a resend superseded, is passed over — and a
+ * catcher that answers but holds no such email FAILS: a broken delivery must
+ * not pass on a link made behind its back.
+ *
+ * Only where no catcher answers at all (CI starts none and configures no
+ * SMTP, so delivery stops at its email step with `mail_not_configured`) is a
+ * link minted here: after the delivery has stopped at that step — its Auth
+ * step, which makes a new account's Auth user, has run — a fresh secret's
+ * digest is written on the open generation as the owner, exactly what a sent
+ * email's delivery writes. The email's wording is the integration suite's to
+ * prove.
  */
-export async function registrationInvitePath(request: APIRequestContext, email: string): Promise<{ path: string; from: 'email' | 'auth-admin' }> {
+export async function registrationInvitePath(request: APIRequestContext, email: string): Promise<{ path: string; from: 'email' | 'minted' }> {
   const { url } = supabaseEnv();
   assertLocalTarget(url);
   // The local stack's mail catcher; a stack started on other ports (an
   // isolated `supabase start --workdir`) names its own with E2E_MAILPIT_URL.
   const mailpit = process.env.E2E_MAILPIT_URL ?? `${new URL(url).protocol}//${new URL(url).hostname}:54324`;
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + 20_000;
   let catcher = false;
   let seen = 'no email arrived';
   while (Date.now() < deadline) {
@@ -1055,40 +1172,70 @@ export async function registrationInvitePath(request: APIRequestContext, email: 
     if (!res.ok()) {
       seen = `the mail catcher answered ${res.status()}`;
     } else {
+      // Newest first: the link of the generation open now is in the latest
+      // email that carries one (its digest is written just after it is sent).
       const found = (await res.json()) as { messages?: { ID: string }[] };
-      const id = found.messages?.[0]?.ID;
-      if (id) {
-        const message = (await (await request.get(`${mailpit}/api/v1/message/${id}`)).json()) as { Text?: string };
-        const link = /https?:\/\/[^\s]+(\/auth\/confirm\?token_hash=[A-Za-z0-9_-]+&type=invite)/.exec(message.Text ?? '');
-        if (link) return { path: link[1], from: 'email' };
-        seen = 'the email carries no invitation link';
+      const ids = (found.messages ?? []).slice(0, 10).map((m) => m.ID);
+      if (ids.length > 0) seen = 'no email to the address carries an open invitation link';
+      for (const id of ids) {
+        const message = (await (await request.get(`${mailpit}/api/v1/message/${id}`)).json()) as { Text?: string; HTML?: string };
+        const body = `${message.Text ?? ''}\n${message.HTML ?? ''}`;
+        const links = [...body.matchAll(INVITATION_LINK)];
+        if (links.length === 0) continue;
+        const [, path, secret] = links[0];
+        if (await invitationLinkIsOpen(secret)) return { path, from: 'email' };
       }
     }
     await new Promise((r) => setTimeout(r, 250));
   }
-  if (catcher) throw new Error(`the invitation email was not delivered to the mail catcher: ${seen}`);
-  const service = process.env.E2E_SUPABASE_SERVICE_KEY;
-  if (!service) throw new Error('E2E_SUPABASE_SERVICE_KEY not set (see playwright.config.ts env loader).');
-  // The API mints its own invitation link after the registration rows commit,
-  // and minting voids the previous link. A link minted here before the API's
-  // delivery has run is voided by it, and the page then answers "This link no
-  // longer works" (Auth's verify 403; nightly of 2026-11-20). So wait until the
-  // delivery has finished, sent or stopped, before minting the one we follow.
+  if (catcher) throw new Error(`the invitation email for ${email} was not delivered to the mail catcher: ${seen}`);
+  // No catcher (CI): wait until the delivery of the open generation stopped,
+  // then give that generation a link of our own.
+  let open: InvitationGeneration | null = null;
   await expect
-    .poll(async () => invitationDeliveryFinished(email), {
-      timeout: 15_000,
-      message: `the API never finished delivering the invitation for ${email}`,
-    })
-    .toBe(true);
-  const res = await request.post(`${url}/auth/v1/admin/generate_link`, {
-    headers: { apikey: service, Authorization: `Bearer ${service}` },
-    data: { type: 'invite', email: email.toLowerCase() },
-  });
-  if (!res.ok()) throw new Error(`could not mint an invitation link: ${res.status()} ${await res.text()}`);
-  const body = (await res.json()) as { hashed_token?: string; properties?: { hashed_token?: string } };
-  const token = body.hashed_token ?? body.properties?.hashed_token;
-  if (!token) throw new Error('the Auth admin API returned no token');
-  return { path: `/auth/confirm?token_hash=${token}&type=invite`, from: 'auth-admin' };
+    .poll(
+      async () => {
+        open = await latestInvitation(email);
+        return open && open.open ? (open.hasLink ? 'link' : open.lastErrorStep ?? (open.sent ? 'sent' : 'running')) : 'none';
+      },
+      { timeout: 15_000, message: `the API never finished delivering the invitation for ${email}` },
+    )
+    .not.toMatch(/^(running|none)$/);
+  const generation = open as InvitationGeneration | null;
+  if (!generation || generation.lastErrorStep !== 'email' || generation.hasLink) {
+    throw new Error(
+      `no mail catcher answers, and the invitation for ${email} cannot be given a link here ` +
+        `(delivery: ${generation ? generation.lastErrorStep ?? (generation.sent ? 'sent elsewhere' : 'running') : 'nothing open'})`,
+    );
+  }
+  const secret = randomBytes(32).toString('base64url');
+  const digest = createHash('sha256').update(secret, 'utf8').digest('hex');
+  const written = await withOwner((prisma) =>
+    prisma.$executeRawUnsafe(
+      `UPDATE invitation_issuances SET verifier_digest = $2
+        WHERE id = $1::uuid AND open_key IS NOT NULL AND expiry_basis = 'issuance' AND verifier_digest IS NULL`,
+      generation.id,
+      digest,
+    ),
+  );
+  if (written !== 1) throw new Error(`the open invitation for ${email} changed while its link was made`);
+  return { path: `/invitation#token=${secret}`, from: 'minted' };
+}
+
+/**
+ * Follows an invitation link as a NEW account (PR2): the page sends nothing
+ * on load; Continue opens the link, signs the person in through its handoff
+ * and leads to choosing a password. Ends once the password is submitted; the
+ * caller waits for where the app goes next.
+ */
+export async function acceptInvitationAsNewAccount(page: Page, path: string, password: string): Promise<void> {
+  await page.goto(path);
+  await page.getByTestId('invitation-continue').click();
+  await page.waitForURL('**/auth/set-password**');
+  expect(new URL(page.url()).searchParams.get('flow')).toBe('invite');
+  await page.locator('#new-password').fill(password);
+  await page.locator('#repeat-password').fill(password);
+  await page.getByRole('button', { name: enAuth.setPassword.submit, exact: true }).click();
 }
 
 /**

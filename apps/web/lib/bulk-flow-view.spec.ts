@@ -19,6 +19,7 @@ import { grantEntryBoxes } from './entry-categories-view';
 import {
   INITIAL_BULK_FLOW,
   bulkFlowReducer,
+  bulkSelection,
   canSendPreview,
   choicesRequest,
   columnIssues,
@@ -168,23 +169,31 @@ const previewOf = (overrides: Partial<import('@/lib/types').BulkPreviewDTO> = {}
   ...overrides,
 });
 
-function run(state: BulkFlowState, ...actions: BulkFlowAction[]): BulkFlowState {
-  return actions.reduce(bulkFlowReducer, state);
+/** An action, or one built from the state it is dispatched on (a response for the selection on screen). */
+type FlowStep = BulkFlowAction | ((state: BulkFlowState) => BulkFlowAction);
+
+function run(state: BulkFlowState, ...actions: FlowStep[]): BulkFlowState {
+  return actions.reduce((s, a) => bulkFlowReducer(s, typeof a === 'function' ? a(s) : a), state);
 }
+
+/** The responses, each read for the selection on screen when it is applied. */
+const columnsLoaded = (info: BulkColumnsDTO = columnsInfo): FlowStep => (s) => ({ type: 'columnsLoaded', selection: bulkSelection(s)!, info });
+const valuesLoaded = (v: BulkValuesDTO = values): FlowStep => (s) => ({ type: 'valuesLoaded', selection: bulkSelection(s)!, values: v });
+const previewLoaded = (preview = previewOf()): FlowStep => (s) => ({ type: 'previewLoaded', selection: bulkSelection(s)!, preview });
 
 /** A flow at the preview: the file stored once, the columns suggested, every value answered. */
 function atPreview(): BulkFlowState {
   return run(
     INITIAL_BULK_FLOW,
     { type: 'uploaded', upload: upload() },
-    { type: 'columnsLoaded', info: columnsInfo },
+    columnsLoaded(),
     { type: 'goTo', step: 'columns' },
-    { type: 'valuesLoaded', values },
+    valuesLoaded(),
     { type: 'goTo', step: 'values' },
     { type: 'answerEntity', key: 'ENERYA', answer: { answer: 'entity', entityKey: ENTITY_A } },
     { type: 'answerFuel', key: 'V-POWER', answer: 'diesel' },
     { type: 'answerUsage', key: '01006128', usage: 'off_road' },
-    { type: 'previewLoaded', preview: previewOf() },
+    previewLoaded(),
     { type: 'goTo', step: 'preview' },
   );
 }
@@ -212,9 +221,92 @@ describe('spec "An upload has four steps": going back without choosing the file 
     expect(valuesRequest(changed).columns.quantity).toBe(6);
 
     // Forward again: the values for the new column, the answers given before still held.
-    const forward = run(changed, { type: 'valuesLoaded', values }, { type: 'goTo', step: 'values' });
+    const forward = run(changed, valuesLoaded(), { type: 'goTo', step: 'values' });
     expect(forward.step).toBe('values');
     expect(choicesRequest(forward).answers?.entities).toEqual([{ key: 'ENERYA', answer: 'entity', entityKey: ENTITY_A }]);
+  });
+
+  it('values read for an upload left while its request was in flight are not applied to the draft opened since', () => {
+    const OTHER = 'a0000000-0000-4000-8000-000000000002';
+    // Upload A's values request is in flight; draft B is opened from Recent uploads.
+    const onA = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: upload() }, columnsLoaded(), { type: 'goTo', step: 'columns' });
+    const forA = bulkSelection(onA)!;
+    const onB = run(onA, { type: 'uploaded', upload: upload(OTHER) }, columnsLoaded({ ...columnsInfo, uploadId: OTHER }));
+    // A's answer returns: B's values stay unread, so B's own read still happens.
+    const late = run(onB, { type: 'valuesLoaded', selection: forA, values });
+    expect(late).toBe(onB);
+    expect(late.values).toBeNull();
+    expect(stepReachable(late, 'values')).toBe(false);
+    // B's own answer is applied.
+    const own = run(late, valuesLoaded({ ...values, uploadId: OTHER }));
+    expect(own.values?.uploadId).toBe(OTHER);
+  });
+
+  it('review of PR #412: upload A’s late columns and preview do not fill or advance draft B opened meanwhile, and B still reads its own', () => {
+    const OTHER = 'a0000000-0000-4000-8000-000000000002';
+    // A's columns read is in flight; draft B is opened from Recent uploads.
+    const onA = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: upload() });
+    const forA = bulkSelection(onA)!;
+    const onB = run(onA, { type: 'uploaded', upload: upload(OTHER) });
+    expect(bulkSelection(onB)).not.toBe(forA);
+    // A's columns return, then the step A's read leads to.
+    const late = run(onB, { type: 'columnsLoaded', selection: forA, info: columnsInfo }, { type: 'goTo', step: 'columns', selection: forA });
+    expect(late).toBe(onB);
+    // B's columns are still unread, so its own Next reads them (the box reads when `columnsInfo` is null).
+    expect(late.columnsInfo).toBeNull();
+    expect(late.step).toBe('file');
+    const ownColumns = run(late, columnsLoaded({ ...columnsInfo, uploadId: OTHER }), (s) => ({ type: 'goTo', step: 'columns', selection: bulkSelection(s)! }));
+    expect(ownColumns.columnsInfo?.uploadId).toBe(OTHER);
+    expect(ownColumns.step).toBe('columns');
+
+    // The same for a preview: A's preview read is in flight, B is opened and reaches its values.
+    const aValues = atPreview();
+    const forAValues = bulkSelection(aValues)!;
+    const bValues = run(aValues, { type: 'uploaded', upload: upload(OTHER) }, columnsLoaded({ ...columnsInfo, uploadId: OTHER }), valuesLoaded({ ...values, uploadId: OTHER }), { type: 'goTo', step: 'values' });
+    expect(bValues.step).toBe('values');
+    const latePreview = run(bValues, { type: 'previewLoaded', selection: forAValues, preview: previewOf() }, { type: 'goTo', step: 'preview', selection: forAValues });
+    expect(latePreview).toBe(bValues);
+    expect(latePreview.preview).toBeNull();
+    expect(stepReachable(latePreview, 'preview')).toBe(false);
+    // B's own preview is applied.
+    expect(run(latePreview, previewLoaded(previewOf({ uploadId: OTHER }))).preview?.uploadId).toBe(OTHER);
+  });
+
+  it('review of PR #412: sheet 1’s late values do not fill sheet 2 of the same draft; the same draft opened again is a new selection', () => {
+    const sheet2 = { name: 'Sheet2', index: 1, worksheet: true };
+    const onSheet1 = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: upload() }, columnsLoaded(), { type: 'goTo', step: 'columns' });
+    const forSheet1 = bulkSelection(onSheet1)!;
+    const u = upload();
+    const onSheet2 = run(onSheet1, { type: 'goTo', step: 'file' }, { type: 'fileChanged', upload: { ...u, file: { ...u.file!, sheet: sheet2 } } });
+    // Same upload, another selection.
+    expect(onSheet2.uploadId).toBe(onSheet1.uploadId);
+    expect(bulkSelection(onSheet2)).not.toBe(forSheet1);
+    // Sheet 1's delayed 11-row values return: refused, so sheet 2's own read still happens.
+    const elevenRows = { ...values, entityValues: [{ ...values.entityValues[0], rows: 11 }] };
+    const late = run(onSheet2, { type: 'columnsLoaded', selection: forSheet1, info: columnsInfo }, { type: 'valuesLoaded', selection: forSheet1, values: elevenRows });
+    expect(late).toBe(onSheet2);
+    expect(late.values).toBeNull();
+    expect(late.columnsInfo).toBeNull();
+    // Only another header row changes the selection as well.
+    const header4 = run(onSheet2, { type: 'fileChanged', upload: { ...u, file: { ...u.file!, sheet: sheet2, headerRow: 4 } } });
+    expect(bulkSelection(header4)).not.toBe(bulkSelection(onSheet2));
+    // Back to sheet 1: still a fresh selection, so sheet 1's earlier read is not taken for it.
+    const backToSheet1 = run(onSheet2, { type: 'fileChanged', upload: u });
+    expect(bulkSelection(backToSheet1)).not.toBe(forSheet1);
+    expect(run(backToSheet1, { type: 'valuesLoaded', selection: forSheet1, values }).values).toBeNull();
+    // The same draft reopened after a reset is a new selection too.
+    const reopened = run(onSheet1, { type: 'reset' }, { type: 'uploaded', upload: upload() });
+    expect(bulkSelection(reopened)).not.toBe(forSheet1);
+  });
+
+  it('the same draft read back with another sheet than the one on screen drops the choices made for the earlier sheet', () => {
+    const preview = atPreview();
+    const u = upload();
+    const moved = run(preview, { type: 'uploaded', upload: { ...u, file: { ...u.file!, headerRow: u.file!.headerRow + 1 } } });
+    expect(moved.uploadId).toBe(UPLOAD);
+    expect(moved.columnsInfo).toBeNull();
+    expect(moved.values).toBeNull();
+    expect(bulkSelection(moved)).not.toBe(bulkSelection(preview));
   });
 
   it('a draft resumed from Recent uploads keeps the choices made on screen; another draft starts afresh', () => {
@@ -236,7 +328,7 @@ describe('spec "An upload has four steps": going back without choosing the file 
   });
 
   it('the columns step starts from the suggestions; an automatic field takes no column', () => {
-    const state = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: upload() }, { type: 'columnsLoaded', info: columnsInfo });
+    const state = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: upload() }, columnsLoaded());
     expect(state.columns).toEqual({ entity: 1, plate: 4, fuel: 5, quantity: 3, period: 2, recordNo: null, invoiceNo: null });
     expect(valuesRequest(state)).toEqual({ columns: { entity: 1, plate: 4, fuel: 5, quantity: 3, period: 2 } });
   });
@@ -266,7 +358,7 @@ describe('owner review P2: a workbook whose first sheet is a cover', () => {
   });
 
   it('the user switches to any sheet: the cover chosen is read again, and the columns wait for it', () => {
-    const atColumns = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: twoSheets() }, { type: 'columnsLoaded', info: columnsInfo });
+    const atColumns = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: twoSheets() }, columnsLoaded());
     const u = twoSheets();
     const switched = run(atColumns, { type: 'fileChanged', upload: { ...u, file: { ...u.file!, sheet: cover } } });
     expect(sheetChoice(switched.upload!.file)!.selected).toBe('0');
@@ -326,7 +418,7 @@ describe('spec "Each distinct value is settled once"', () => {
   });
 
   it('a recognised or saved value is not asked; an entity answer needs its entity', () => {
-    const state = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: upload() }, { type: 'columnsLoaded', info: columnsInfo }, { type: 'valuesLoaded', values });
+    const state = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: upload() }, columnsLoaded(), valuesLoaded());
     expect(openQuestions(state)).toBe(3);
     const q = valueQuestions(values)[0]!;
     expect(isAnswered(q, { entities: { ENERYA: { answer: 'entity' } }, fuels: {}, usages: {} })).toBe(false);
@@ -354,7 +446,7 @@ describe('spec "Each distinct value is settled once"', () => {
   });
 
   it('a file with no company column asks one entity for every row, and the values stay', () => {
-    const noEntity = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: upload() }, { type: 'columnsLoaded', info: columnsInfo }, { type: 'setColumn', field: 'entity', column: null }, { type: 'valuesLoaded', values: { ...values, entityValues: [] } });
+    const noEntity = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: upload() }, columnsLoaded(), { type: 'setColumn', field: 'entity', column: null }, valuesLoaded({ ...values, entityValues: [] }));
     expect(openQuestions(noEntity)).toBe(3);
     const chosen = run(noEntity, { type: 'setFileEntity', entityKey: ENTITY_C });
     expect(chosen.values).not.toBeNull();

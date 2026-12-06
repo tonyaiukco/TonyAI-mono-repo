@@ -832,7 +832,8 @@ describe('the runtime role is refused', () => {
   });
 
   it('…while the profile columns it may change still change (control for the refusals above)', async () => {
-    expect(await attempt('UPDATE profiles SET role = role WHERE id = gen_random_uuid()')).toBeNull();
+    // PR2: the role is the membership's — written there (the home one mirrored onto the profile by its trigger).
+    expect(await attempt('UPDATE organisation_memberships SET role = role, accepted_at = accepted_at, acceptance = acceptance WHERE false')).toBeNull();
     // LP3-01: the UI language, the user's own (PATCH /me/preferences).
     expect(await attempt(`UPDATE profiles SET language = 'tr' WHERE id = gen_random_uuid()`)).toBeNull();
     // LP4-01: disabling (D19), Auth's catch-up (K4), the reset cooldown.
@@ -843,9 +844,16 @@ describe('the runtime role is refused', () => {
     expect(
       await attempt(`INSERT INTO profiles (id, email, full_name, role, language, theme, auth_sync_generation, organisation_id, created_at, updated_at) SELECT gen_random_uuid(), 'x@x.test', 'x', 'standard_user', 'en', 'light', 0, NULL, now(), now() WHERE false`),
     ).toBeNull();
+    // PR2: the state an invitation generation moves through (the legacy `invitations` row is frozen).
     expect(
-      await attempt(`UPDATE invitations SET status = 'sent', attempts = attempts + 1, sent_at = now(), last_attempt_at = now(), last_error_step = NULL, last_error_code = NULL, updated_at = now() WHERE false`),
+      await attempt(`UPDATE invitation_issuances SET attempts = attempts + 1, sent_at = now(), last_attempt_at = now(), last_error_step = NULL, last_error_code = NULL, verifier_digest = NULL, used_at = now(), cancelled_at = NULL, superseded_at = NULL, open_key = NULL WHERE false`),
     ).toBeNull();
+  });
+
+  it('PR2: the runtime role writes neither profiles.role nor the frozen invitations table', async () => {
+    expect(await attempt('UPDATE profiles SET role = role WHERE id = gen_random_uuid()')).toMatch(/permission denied/);
+    expect(await attempt(`UPDATE invitations SET status = 'sent' WHERE false`)).toMatch(/permission denied/);
+    expect(await attempt(`INSERT INTO invitations (profile_id, language, updated_at) SELECT gen_random_uuid(), 'en', now() WHERE false`)).toMatch(/permission denied/);
   });
 
   it('an address is stored in one spelling — trimmed, lower-case — whoever writes it (LP4-01)', async () => {

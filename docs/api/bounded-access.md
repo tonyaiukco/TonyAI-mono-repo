@@ -84,7 +84,10 @@ column cannot hold (an extended-year date, an integer past int4, a key outside
 the vocabulary), a NULL outside the NULLS LAST column — is 400
 `validation_failed`, never a database 500. Each key column declares its kind; `timestamp3` is exact
 only for a `TIMESTAMP(3)` column, which `keyset-columns.int.spec.ts` pins for
-every column every sort names. Search escapes `%`, `_` and `\` itself: Prisma
+every column every sort names. `timestamp6` is a microsecond (`Timestamptz(6)`)
+column carried as the database's text and compared in SQL, never by Prisma (the
+users lists' `organisation_memberships(created_at, profile_id)`); users-list
+cursors from before PR2 review #7 answer 400 once. Search escapes `%`, `_` and `\` itself: Prisma
 6.19's `contains` passes them through as pattern syntax (measured); a control
 character in it is 400. Request logs keep `search` and `cursor` by name only —
 the cursor's filter digest is unkeyed, so a logged one would test guesses at the

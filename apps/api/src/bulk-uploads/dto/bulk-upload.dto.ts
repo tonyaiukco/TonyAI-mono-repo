@@ -132,12 +132,12 @@ export class BulkAnswersDto {
 export class BulkValuesRequestDto {
   @IsObject() @ValidateNested() @Type(() => BulkColumnChoiceDto) columns!: BulkColumnChoiceDto;
   @IsOptional() @ValidateNested() @Type(() => BulkFileValuesDto) fileValues?: BulkFileValuesDto;
+  /** PR2 (item 29): the answers given so far, so the values step's verdict counts them. */
+  @IsOptional() @ValidateNested() @Type(() => BulkAnswersDto) answers?: BulkAnswersDto;
 }
 
 /** The preview's and the send's request: every choice the screen holds. */
-export class BulkChoicesDto extends BulkValuesRequestDto {
-  @IsOptional() @ValidateNested() @Type(() => BulkAnswersDto) answers?: BulkAnswersDto;
-}
+export class BulkChoicesDto extends BulkValuesRequestDto {}
 
 /** The token returned with the preview that the uploader reviewed. */
 export class BulkSendDto extends BulkChoicesDto {

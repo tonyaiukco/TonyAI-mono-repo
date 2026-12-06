@@ -43,6 +43,15 @@ export interface CompanyTreePersonDTO {
   /** The organisation (`null`) or the company the role is held in. */
   subsidiaryId: string | null;
   role: UserRole;
+  /**
+   * PR2 review (N6): what the row is — a company role (`assigned`) or a
+   * central reporter grant (`central_reporter`, a standard user's categories
+   * granted by a masterkey; its role is not changed from the tree). A person
+   * holding both in one company appears once per kind. At the organisation
+   * (`subsidiaryId` null — an organisation-wide role, or a company role not
+   * yet placed in a company) it is `assigned`.
+   */
+  kind: 'assigned' | 'central_reporter';
   state: MembershipState;
 }
 
@@ -117,6 +126,12 @@ export interface CreateOrganisationRequest {
   /** ISO 3166-1 alpha-2, as registration takes it. */
   country: string;
   geographyCode: string;
+  /**
+   * PR2: a client-chosen id for this creation (a UUID), kept as the new
+   * organisation's id — a retry of the same request answers the same
+   * organisation and creates nothing more.
+   */
+  requestId?: string;
 }
 
 /** Its answer: the opener is its masterkey; the client selects it with `ORGANISATION_HEADER` and starts the setup wizard. */

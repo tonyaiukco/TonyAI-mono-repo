@@ -3,7 +3,8 @@
 import type { ActivityTypeKey, ContextFieldKey, UnitBlockedKey, UnitLabelKey } from "@/lib/i18n/message-keys";
 import { conversionNote, grossToNetRatioOf } from "@/lib/conversion-view";
 import { canSubmitEntry, saveErrorDescription } from "@/lib/record-lifecycle-view";
-import { categoryGate, categoryGateMessage, closedCategories, entryCompanies, fallbackCategory, grantCompaniesInView, grantEntryBoxes, offeredCategories } from "@/lib/entry-categories-view";
+import { entryNodes, isRetired } from "@/lib/retired-nodes";
+import { categoryGate, categoryGateMessage, closedCategories, companyAfterGrantChange, entryCompanies, fallbackCategory, grantCompaniesInView, offeredCategories, refusalRefreshesGrant } from "@/lib/entry-categories-view";
 import {
   EMPTY_FUEL_PAIR,
   chooseFuel,
@@ -154,7 +155,7 @@ import { CoveragePanel } from "@/components/data-entry/coverage-panel";
 import { BoundaryCoverage } from "@/components/data-entry/boundary-coverage";
 import { FactorCoverageLegend } from "@/components/data-entry/factor-coverage-legend";
 import { BulkUploadBox } from "@/components/bulk-upload/bulk-upload-box";
-import { effectiveEntryMode, entryModesFor, type EntryMode } from "@/lib/bulk-flow-view";
+import { effectiveEntryMode, entryModesForSession, type EntryMode } from "@/lib/bulk-flow-view";
 import { EntriesJump } from "@/components/data-entry/entries-jump";
 import { RecordsTable, type AttachRequest } from "@/components/data-entry/records-table";
 import { PackageSheet } from "@/components/fuel-packages/package-sheet";
@@ -559,10 +560,14 @@ function DataEntryPageInner() {
     [subsidiaries, subsidiaryId],
   );
 
-  const availableLocations = useMemo(
-    () => locations.filter((l) => l.subsidiaryId === subsidiaryId),
-    [locations, subsidiaryId],
-  );
+  // A retired location is offered to no new record (phase3-round2 PR2,
+  // "Retire with history"); an opened record keeps its own listed.
+  // The locations of a retired company go with it (the API omits them for entry).
+  const availableLocations = useMemo(() => {
+    const own = locations.filter((l) => l.subsidiaryId === subsidiaryId);
+    if (!editingId && selectedSubsidiary && isRetired(selectedSubsidiary)) return [];
+    return entryNodes(own, editingId ? locationId : null);
+  }, [locations, subsidiaryId, editingId, locationId, selectedSubsidiary]);
   const selectedLocation = useMemo(
     () => availableLocations.find((l) => l.id === locationId) ?? null,
     [availableLocations, locationId],
@@ -592,11 +597,8 @@ function DataEntryPageInner() {
     (copying && copyKeepsOwnUnit(copyTuple, category, activityType, effectiveGeography));
   const trRules = effectiveGeography !== null && usesTrCalculationRules(effectiveGeography);
   const pairUi = showsFuelPair({ category, trRules, pairOrigin, pairLegacy });
-  const grantBoxes = grantEntryBoxes(user);
   const canSwitchReporterCompany = user?.selectedMembership === "central_reporter" && !editingId && !copying;
-  const pairCategories = canSwitchReporterCompany
-    ? grantBoxes.map(box => box.category).filter(next => grantCompaniesInView(subsidiaries, user, next).length > 0)
-    : offeredCategories(user, subsidiaryId);
+  const pairCategories = offeredCategories(user, subsidiaryId);
   const chosenTarget = pairUi ? pairTarget(fuelPair) : null;
   // A TR mobile record's units follow its type: litres for a vehicle mode,
   // kg or tonnes for marine gas oil (UAT2 BUG-R2-11).
@@ -1014,7 +1016,9 @@ function DataEntryPageInner() {
       try {
         const [all, locs] = await Promise.all([
           api.listSubsidiaries(),
-          api.listLocations(),
+          // Retired locations too: an opened record on one resolves its own
+          // (and its geography); `availableLocations` offers them to no new record.
+          api.listLocations(undefined, { includeRetired: true }),
         ]);
         // Only the nodes that hold records (inc26-group-tree): no associate,
         // no sector group.
@@ -1023,8 +1027,11 @@ function DataEntryPageInner() {
         // an empty picker (owner review of WP7, P2).
         // Under the central reporter membership, the grant's companies alone
         // (phase3 design D8), and their locations with them.
-        const list = grantCompaniesInView(companiesInView(entryCompanies(all), viewedId), user ?? gateAccount);
-        setSubsidiaries(list);
+        // The full list stays for names; a retired company is never the
+        // default, a link's target or a copy's (phase3-round2 PR2).
+        const known = grantCompaniesInView(companiesInView(entryCompanies(all), viewedId), user ?? gateAccount);
+        const list = entryNodes(known);
+        setSubsidiaries(known);
         setLocations(locs);
 
         // Deep link (tracking matrix → here). Validated against what this user
@@ -1364,7 +1371,7 @@ function DataEntryPageInner() {
   useEffect(() => {
     if (subsLoading || locationId === "" || selectedLocation !== null || relistedFor.current === locationId) return;
     relistedFor.current = locationId;
-    api.listLocations().then(setLocations).catch((e) => stableErrorToast(e));
+    api.listLocations(undefined, { includeRetired: true }).then(setLocations).catch((e) => stableErrorToast(e));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [subsLoading, locationId, selectedLocation]);
 
@@ -1696,6 +1703,7 @@ function DataEntryPageInner() {
     }
     const { title, description } = saveErrorDescription(e, moving, describeError, t);
     toast.error(title, description ? { description } : undefined);
+    if (refusalRefreshesGrant(user, e)) void refreshGrant();
     // Only while the form is still on the record that was saved: a refusal
     // answered after the user opened another record leaves that one alone.
     if (e instanceof ApiError && e.code === "record_changed" && formSessions.isCurrent(session) && editingId) {
@@ -1991,6 +1999,7 @@ function DataEntryPageInner() {
         errorToast(e);
         if (e instanceof ApiError && e.code === "record_changed") void reloadAfterLostRace(submitting.id);
         else void refreshRecords(subsidiaryId);
+        if (refusalRefreshesGrant(user, e)) void refreshGrant();
       } else {
         // The user is on another record now: the refusal is still told, naming
         // the record that stays a draft, and that form is left alone.
@@ -2107,11 +2116,35 @@ function DataEntryPageInner() {
     await signOut();
   }
 
+  /**
+   * A write refused because the central reporter grant changed while the form
+   * was open (task 4.1, spec "Changed grant"): the grant is read again, so the
+   * companies and categories offered are the ones it names now. A company it
+   * no longer names leaves the form; a grant that ended sends the session to
+   * the picker (`GET /me` drops the stale selection).
+   */
+  async function refreshGrant() {
+    try {
+      const fresh = await api.me();
+      setUser(fresh);
+      toast.info(t("centralReporterEntry.grantChanged"));
+      const next = companyAfterGrantChange(entryNodes(grantCompaniesInView(subsidiaries, fresh)), subsidiaryId);
+      if (next !== subsidiaryId) {
+        beginFormSession();
+        setSubsidiaryId(next);
+        setLocationId("");
+        setLinkedCategory(null);
+      }
+    } catch (e) {
+      errorToast(e);
+    }
+  }
+
   const isBusy = saving !== null;
 
   function alignReporterCompany(next: Category) {
     if (canSwitchReporterCompany) {
-      const companies = grantCompaniesInView(subsidiaries, user, next);
+      const companies = entryNodes(grantCompaniesInView(subsidiaries, user, next));
       if (!companies.some(company => company.id === subsidiaryId)) {
         beginFormSession();
         setSubsidiaryId(companies[0]?.id ?? "");
@@ -2199,7 +2232,9 @@ function DataEntryPageInner() {
   // own standard user (phase3 design D7): the notice in place of the form.
   const categoryChoice = categoryGate(user, subsidiaryId, linkedCategory, category);
   const closedHere = closedCategories(user, subsidiaryId);
-  const selectableCompanies = grantCompaniesInView(subsidiaries, user ?? gateAccount, category);
+  // The grant's companies, whatever the category: choosing one sets the categories (task 4.1).
+  // A retired company is offered to no new record; an opened record keeps its own listed.
+  const selectableCompanies = entryNodes(grantCompaniesInView(subsidiaries, user ?? gateAccount), editingId ? subsidiaryId : null);
   const categoryGateText = categoryGateMessage(
     categoryChoice,
     {
@@ -2221,7 +2256,13 @@ function DataEntryPageInner() {
   // offered where its category opens it"): both on a category that opens it
   // (Mobile Combustion), for a person who may enter it; manual entry alone
   // anywhere else, and while a record is open or copied.
-  const entryModes = categoryGateText === null && !editingId && !copying ? entryModesFor(category, mayAuthorRecords(user)) : (["manual"] as EntryMode[]);
+  // Under the central reporter membership the common form follows the SELECTED
+  // owning company (phase3-round2 PR2, task 4.1; item 27): its granted
+  // categories alone, and Bulk upload only where it grants Mobile Combustion.
+  const entryModes =
+    categoryGateText === null && !editingId && !copying
+      ? entryModesForSession(category, mayAuthorRecords(user), user, subsidiaryId)
+      : (["manual"] as EntryMode[]);
   const bulkMode = effectiveEntryMode(entryMode, entryModes) === "bulk";
 
   // The refusal's code says WHICH gap it is — no factor, a placeholder
@@ -2263,68 +2304,6 @@ function DataEntryPageInner() {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             {/* Left / center: form */}
             <div className={cn("space-y-6", bulkMode ? "lg:col-span-3" : "lg:col-span-2")}>
-              {/* The central reporter membership (phase3 design D8): one box per
-                  category of the grant, each with Manual entry, and Mobile
-                  Combustion with Bulk upload as well. */}
-              {grantBoxes.length > 0 && (
-                <Card data-testid="central-reporter-entry">
-                  <CardHeader>
-                    <CardTitle className="text-base">{t("centralReporterEntry.title")}</CardTitle>
-                    <p className="text-sm text-muted-foreground">{t("centralReporterEntry.description")}</p>
-                  </CardHeader>
-                  <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {grantBoxes.map((box) => {
-                      const here = category === box.category;
-                      return (
-                      <div
-                        key={box.category}
-                        className={cn(
-                          "space-y-2 rounded-lg border p-3",
-                          here && "border-emerald-500/60 bg-emerald-500/5",
-                        )}
-                        data-testid="central-reporter-category"
-                      >
-                        <p className="text-sm font-medium">{tCategories(box.category)}</p>
-                        <div className="flex flex-wrap gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant={here && !bulkMode ? "default" : "outline"}
-                            aria-label={t("centralReporterEntry.manualFor", { category: tCategories(box.category) })}
-                            aria-pressed={here && !bulkMode}
-                            disabled={isBusy || Boolean(editingId)}
-                            onClick={() => {
-                              if (!here) chooseCategory(box.category);
-                              setEntryMode("manual");
-                            }}
-                            data-testid="central-reporter-manual"
-                          >
-                            {t("centralReporterEntry.manual")}
-                          </Button>
-                          {box.bulk && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant={here && bulkMode ? "default" : "outline"}
-                              aria-label={t("centralReporterEntry.bulkFor", { category: tCategories(box.category) })}
-                              aria-pressed={here && bulkMode}
-                              disabled={isBusy || Boolean(editingId)}
-                              onClick={() => {
-                                if (!here) chooseCategory(box.category);
-                                setEntryMode("bulk");
-                              }}
-                              data-testid="central-reporter-bulk"
-                            >
-                              {t("centralReporterEntry.bulk")}
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                      );
-                    })}
-                  </CardContent>
-                </Card>
-              )}
               {/* Scope selectors */}
               <Card>
                 <CardHeader>
@@ -2334,7 +2313,8 @@ function DataEntryPageInner() {
                   <Field label={t("subsidiary")}>
                     {subsLoading ? (
                       <Skeleton className="h-9 w-full" />
-                    ) : subsidiaries.length === 0 ? (
+                    ) : selectableCompanies.length === 0 ? (
+                      // Every company retired (or none accessible): the empty state, not a blank picker.
                       <p className="text-sm text-muted-foreground">
                         {t("noSubsidiaries")}
                       </p>
@@ -2645,8 +2625,9 @@ function DataEntryPageInner() {
               </Card>
 
               {/* "Manuel giriş" and "Toplu yükleme" on a category that opens bulk
-                  upload; the central reporter's grant card above offers both itself. */}
-              {entryModes.length > 1 && grantBoxes.length === 0 && (
+                  upload — for the central reporter too, where the selected
+                  company grants it (item 27). */}
+              {entryModes.length > 1 && (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="group" aria-label={t("entryMode.label")} data-testid="entry-mode">
                   {entryModes.map((mode) => {
                     const chosen = (mode === "bulk") === bulkMode;

@@ -33,7 +33,8 @@ export class AuthController {
     // active memberships) and the one this answer was read in. Its role there,
     // not the profile's, decides the company picker and the setup wizard.
     const contexts = await this.prisma.organisationMembership.findMany({
-      where: { profileId: user.id, removedAt: null, organisation: { offboardedAt: null } },
+      // PR2: an accepted membership only — a pending invitation is not selectable.
+      where: { profileId: user.id, acceptedAt: { not: null }, removedAt: null, organisation: { offboardedAt: null } },
       select: { organisationId: true, role: true, organisation: { select: { legalName: true, tradingName: true, onboardingCompletedAt: true } } },
       orderBy: [{ organisation: { legalName: 'asc' } }, { organisationId: 'asc' }],
     });
@@ -85,6 +86,14 @@ export class AuthController {
    * root first), one per company role, and one central reporter membership for
    * a grant. Read from the stored rows, not the request's narrowed scope, so
    * the picker lists them all whatever is selected.
+   *
+   * A retired company is offered for selection no more (phase3-round2 PR2,
+   * "future selection and entry omit retired nodes"): its tile goes, and the
+   * central reporter tile stays while any company of the grant is active.
+   * Offering is all this changes — the guard still resolves a stored or sole
+   * membership of a retired company, so its historic records and reports read
+   * on; a person whose only company is retired is offered no tile, and the
+   * database refuses them any new record there (TA019).
    */
   private async memberships(user: RequestUser, accountRole: UserRole): Promise<MembershipDTO[]> {
     if (!user.organisationId) return [];
@@ -97,11 +106,12 @@ export class AuthController {
       role,
       root,
     });
-    const select = { id: true, tradingName: true, legalName: true, parentId: true, nodeType: true, control: true, logo: { select: { subsidiaryId: true } } } as const;
+    const select = { id: true, tradingName: true, legalName: true, parentId: true, nodeType: true, control: true, retiredAt: true, logo: { select: { subsidiaryId: true } } } as const;
     if (can(accountRole, 'scope.organisation')) {
       const nodes = await this.prisma.subsidiary.findMany({ where: { organisationId: user.organisationId }, select, orderBy: { legalName: 'asc' } });
       return nodes
-        .filter((n) => n.parentId === null || holdsRecords(n))
+        // The root is never retired (company-tree's retire refuses the holding).
+        .filter((n) => n.retiredAt === null && (n.parentId === null || holdsRecords(n)))
         .sort((a, b) => Number(b.parentId === null) - Number(a.parentId === null))
         .map((n) => company(n, accountRole, n.parentId === null));
     }
@@ -110,8 +120,9 @@ export class AuthController {
       select: { kind: true, role: true, subsidiary: { select } },
       orderBy: { subsidiary: { legalName: 'asc' } },
     });
-    const out = rows.filter((r) => r.kind !== 'central_reporter').map((r) => company(r.subsidiary, r.role, false));
-    const grant = rows.find((r) => r.kind === 'central_reporter');
+    const active = rows.filter((r) => r.subsidiary.retiredAt === null);
+    const out = active.filter((r) => r.kind !== 'central_reporter').map((r) => company(r.subsidiary, r.role, false));
+    const grant = active.find((r) => r.kind === 'central_reporter');
     if (grant) {
       out.push({ key: CENTRAL_REPORTER_MEMBERSHIP, kind: 'central_reporter', subsidiaryId: null, shortName: null, hasLogo: false, role: grant.role, root: false });
     }

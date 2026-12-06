@@ -126,7 +126,7 @@ function peopleRows(people: Map<string, Person>, args: ProfileQuery) {
     .map(([id, p]) => ({
       id, role: p.role, disabledAt: p.disabledAt ?? null,
       // phase3-round2-foundation: each person's one membership, in their organisation.
-      organisationMemberships: [{ organisationId: p.organisationId ?? 'org-1', role: p.role, removedAt: null }],
+      organisationMemberships: [{ organisationId: p.organisationId ?? 'org-1', role: p.role, removedAt: null, acceptedAt: new Date('2026-01-01') }],
     }));
 }
 /** The organisation's memberships as `awaitingDecisionWhere` asks for its masterkeys. */
@@ -148,7 +148,7 @@ function personRow(people: Map<string, Person>, args: ProfileQuery) {
     role: p.role,
     disabledAt: p.disabledAt ?? null,
     // phase3-round2-foundation: the decider's membership of the request's organisation.
-    organisationMemberships: (p.organisationId ?? 'org-1') === inOrganisation ? [{ role: p.role, removedAt: null }] : [],
+    organisationMemberships: (p.organisationId ?? 'org-1') === inOrganisation ? [{ role: p.role, removedAt: null, acceptedAt: new Date('2026-01-01') }] : [],
     // The decider's company row in the record's company, with its role.
     subsidiaryAccess: companyRows(p).filter((s) => s === only).map(() => ({ role: p.role })),
   };
@@ -174,7 +174,8 @@ function accessRows(people: Map<string, Person>, args: AccessQuery) {
       .flatMap(([userId, p]) => companyRows(p).map((subsidiaryId) => ({
         userId,
         subsidiaryId,
-        profile: { disabledAt: null, invitation: p.invitation ? { status: p.invitation } : null },
+        // PR2: the membership's acceptance (seeded or accepted: accepted).
+        membership: { acceptedAt: !p.invitation || p.invitation === 'accepted' ? new Date('2026-01-01') : null },
       })));
   }
   const ids: string[] = where.subsidiaryId?.in ?? [];
@@ -225,6 +226,8 @@ function createPrismaMock() {
       if (sql.includes('r.entry_party <>')) return [];
       // The exact-duplicate look: none by default.
       if (sql.includes('r.activity_type IS NOT DISTINCT FROM')) return [];
+      // PR2: the organisation's pending items with a stored route — none by default (legacy).
+      if (sql.includes('JOIN review_assignments a')) return [];
       // The author's membership as committed: as `people` holds it.
       if (sql.includes('FROM profiles p') && sql.includes('organisation_memberships m')) return authorMembershipRows(people, values[0], values[1]);
       return [{ id: 'locked' }];
@@ -287,6 +290,8 @@ function createPrismaMock() {
     reviewAssignment: {
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn(async () => ({ id: 'assignment-1' })),
+      // PR2: the current attempts' stored routes — none by default (legacy attempts).
+      findMany: vi.fn().mockResolvedValue([]),
     },
     // "Which of these companies has an active super_admin" — the one query of
     // `companiesWithActiveSuperAdmin` — answered from `people` too.
@@ -1493,6 +1498,22 @@ describe('ActivityRecordsService — locationName: read-only, never audited', ()
       );
 
       await expect(service.update(standardUser(), 'rec-move', { locationId: 'loc-1' })).rejects.toMatchObject({ code: 'location_not_found' });
+    });
+
+    it('answers a move onto a retired site (TA019 at the write) as entity_closed_to_data_entry, never a 500 (phase3-round2 PR2)', async () => {
+      const { prisma, service } = build(2);
+      withLocation(prisma);
+      prisma.activityRecord.findUnique.mockResolvedValue(draftAt('loc-1'));
+      prisma.activityRecord.update.mockRejectedValue(
+        new Prisma.PrismaClientUnknownRequestError(
+          'Error occurred during query execution: ConnectorError(ConnectorError { user_facing_error: None, kind: QueryError(PostgresError { code: "TA019", message: "entity_closed_to_data_entry: location loc-1 is retired and takes no new activity record", severity: "ERROR", detail: None, column: None, hint: None }) })',
+          { clientVersion: '6' },
+        ),
+      );
+
+      const e = await service.update(standardUser(), 'rec-move', { locationId: 'loc-1' }).catch((err: unknown) => err);
+      expect(e).toBeInstanceOf(EntityClosedToDataEntryError);
+      expect(e).toMatchObject({ response: { code: 'entity_closed_to_data_entry', statusCode: 409 } });
     });
 
     it('detaches a site record back to the whole company', async () => {

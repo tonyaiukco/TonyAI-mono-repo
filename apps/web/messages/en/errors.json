@@ -85,7 +85,7 @@
     "membership_role_conflict": "This person already holds the role {role} here. Nothing was changed.",
     "membership_exists": "This person already holds the role {role} in this company. Nothing was changed and no email was sent.",
     "invite_refusals_exhausted": "Too many invitations went to addresses that already have an account. Try again in an hour.",
-    "invitation_closed": "This invitation was already accepted.",
+    "invitation_closed": "This invitation is no longer open.",
     "user_disabled": "This account is disabled — enable it first.",
     "account_in_another_organisation": "This person also belongs to another organisation, so their account cannot be disabled or enabled from here.",
     "invitation_no_longer_valid": "This invitation is no longer valid. Ask the person who invited you for a new one.",
@@ -186,7 +186,11 @@
     "bulk_columns_invalid": "Choose each field's column from the file's columns, one column per field.",
     "bulk_values_unanswered": "{count} values still need an answer before the upload can be sent.",
     "bulk_mapping_not_found": "Saved choice not found",
-    "bulk_mapping_target_invalid": "This saved choice cannot take that answer."
+    "bulk_mapping_target_invalid": "This saved choice cannot take that answer.",
+    "access_restore_incomplete": "This removal does not record everything a restore needs. Choose the missing role, kind or categories, then restore.",
+    "access_restore_superseded": "A later removal of this access replaced this one. Reload the page and restore the latest removal instead.",
+    "access_changed": "This person's access changed meanwhile. Reopen and try again.",
+    "bulk_upload_not_eligible": "There are no rows in this file you can enter yet. Answer the remaining values, or ask your masterkey for access."
   },
   "variants": {
     "variance_reason_required": {

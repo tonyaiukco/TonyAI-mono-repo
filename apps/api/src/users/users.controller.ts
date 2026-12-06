@@ -1,9 +1,9 @@
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
-import type { CursorPage, UserSummaryDTO } from '@tonyai/shared-types';
+import type { CursorPage, MembershipRowDTO, UserSummaryDTO } from '@tonyai/shared-types';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/auth.types';
 import { CanonicalIdPipe } from './canonical-id.pipe';
-import { CentralReporterGrantDto, InviteUserDto, ListUsersQueryDto, ReplaceUserAccessDto, UpdateUserRoleDto } from './dto/users.dto';
+import { CentralReporterGrantDto, InviteUserDto, ListUsersQueryDto, ReplaceUserAccessDto, RestoreAccessDto, UpdateUserRoleDto } from './dto/users.dto';
 import { UserLifecycleService } from './user-lifecycle.service';
 import { UsersQueryService } from './users-query.service';
 
@@ -40,11 +40,47 @@ export class UsersController {
     });
   }
 
-  /** Re-sends an invitation not yet accepted, with a fresh link (the last one stops working). */
+  /**
+   * PR2 (item 22): the membership rows the caller administers — state,
+   * pending invitation, kept withdrawals and their restore plans. Paged by
+   * person like `GET /users`.
+   */
+  @Get('memberships')
+  memberships(@CurrentUser() user: RequestUser, @Query() query: ListUsersQueryDto): Promise<CursorPage<MembershipRowDTO>> {
+    return this.query.memberships(user, query);
+  }
+
+  /**
+   * PR2 (item 22): gives back one kept withdrawal; answers the person's rows.
+   * 404 outside the caller's scope (for a super_admin: any row not stored as
+   * a standard user's company row), 409 `access_restore_incomplete` /
+   * `access_restore_superseded` / `membership_exists` / `access_role_mismatch`.
+   */
+  @Post(':id/access/restore')
+  @HttpCode(200)
+  async restore(
+    @CurrentUser() user: RequestUser,
+    @Param('id', CanonicalIdPipe) id: string,
+    @Body() dto: RestoreAccessDto,
+  ): Promise<MembershipRowDTO[]> {
+    return this.lifecycle.restoreAccess(user, id, dto);
+  }
+
+  /**
+   * Re-sends an invitation not yet accepted: a new seven-day generation (PR2),
+   * the open one superseded — its link stops working.
+   */
   @Post(':id/invitation/resend')
   @HttpCode(200)
   resend(@CurrentUser() user: RequestUser, @Param('id', CanonicalIdPipe) id: string): Promise<UserSummaryDTO> {
     return this.lifecycle.resendInvitation(user, id);
+  }
+
+  /** PR2: cancels the open invitation; 409 `invitation_closed` when none is open. */
+  @Post(':id/invitation/cancel')
+  @HttpCode(200)
+  cancel(@CurrentUser() user: RequestUser, @Param('id', CanonicalIdPipe) id: string): Promise<UserSummaryDTO> {
+    return this.lifecycle.cancelInvitation(user, id);
   }
 
   @Patch(':id/role')
@@ -56,14 +92,18 @@ export class UsersController {
     return this.lifecycle.setRole(user, id, dto.role);
   }
 
-  /** The complete access of a super_admin or standard_user, within the actor's scope. */
+  /**
+   * The complete access of a super_admin or standard_user, within the actor's
+   * scope. With `expectedAccess`, 409 `access_changed` when the person's rows
+   * changed since the editor read them (nothing written).
+   */
   @Put(':id/access')
   replaceAccess(
     @CurrentUser() user: RequestUser,
     @Param('id', CanonicalIdPipe) id: string,
     @Body() dto: ReplaceUserAccessDto,
   ): Promise<UserSummaryDTO> {
-    return this.lifecycle.replaceAccess(user, id, dto.access);
+    return this.lifecycle.replaceAccess(user, id, dto.access, dto.expectedAccess);
   }
 
   /**

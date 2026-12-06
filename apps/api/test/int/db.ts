@@ -333,15 +333,26 @@ export async function addMember(
   options: MemberOptions = {},
 ): Promise<RequestUser> {
   const tag = randomUUID().slice(0, 8);
-  const profile = await prisma.profile.create({
-    data: {
-      id: randomUUID(),
-      email: `int-${role.replace('_', '')}-${tag}@tonyai.test`,
-      fullName: `Int ${role} ${tag}`,
-      role,
-      organisationId: tenant.organisationId,
-    },
-  });
+  const data = {
+    id: randomUUID(),
+    email: `int-${role.replace('_', '')}-${tag}@tonyai.test`,
+    fullName: `Int ${role} ${tag}`,
+    role,
+    organisationId: tenant.organisationId,
+  };
+  // PR2: a pending invitation's membership is opened pending as its profile is
+  // written (an acceptance, once set, is final — TA032 — so it is never cleared after).
+  const profile = options.invitation === 'pending'
+    ? await (typeof (prisma as { $transaction?: unknown }).$transaction === 'function'
+      ? prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT set_config('tonyai.membership_pending', 'on', true)`;
+          return tx.profile.create({ data });
+        })
+      : (async () => {
+          await prisma.$executeRaw`SELECT set_config('tonyai.membership_pending', 'on', true)`;
+          return prisma.profile.create({ data });
+        })())
+    : await prisma.profile.create({ data });
   tenant.profileIds.push(profile.id);
   const grants = options.grants ?? [];
   const categories = role === UserRole.standard_user ? [...(options.categories ?? CATEGORIES)].sort() : [];
@@ -354,13 +365,22 @@ export async function addMember(
     });
   }
   if (options.invitation) {
-    await prisma.invitation.create({
+    // PR2: an invitation is a generation of the membership; pending, the
+    // membership is not accepted (the legacy `invitations` table is frozen).
+    const at = new Date();
+    await prisma.invitationIssuance.create({
       data: {
         profileId: profile.id,
+        organisationId: tenant.organisationId,
+        recipientEmail: profile.email,
+        issuedBy: tenant.users.masterkey.id,
+        issuedAt: at,
+        expiryBasis: 'issuance',
+        expiresAt: new Date(at.getTime() + 7 * 86_400_000),
+        origin: 'invitation',
+        audience: 'new_account',
         language: 'en',
-        status: options.invitation,
-        invitedBy: tenant.users.masterkey.id,
-        ...(options.invitation === 'accepted' ? { acceptedAt: new Date() } : {}),
+        ...(options.invitation === 'accepted' ? { usedAt: at } : { openKey: `${profile.id}:${tenant.organisationId}` }),
       },
     });
   }

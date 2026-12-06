@@ -84,7 +84,11 @@ async function pending(author: RequestUser, subsidiaryId = tenant.subsidiaryId, 
 async function promote(user: RequestUser, role: UserRole): Promise<RequestUser> {
   await owner.$transaction([
     owner.userSubsidiaryAccess.deleteMany({ where: { userId: user.id } }),
-    owner.profile.update({ where: { id: user.id }, data: { role } }),
+    // PR2: the membership owns the role (the profile mirrors the home one).
+    owner.organisationMembership.update({
+      where: { profileId_organisationId: { profileId: user.id, organisationId: tenant.organisationId } },
+      data: { role },
+    }),
   ]);
   const granted = role === UserRole.super_admin || role === UserRole.standard_user;
   if (granted) {
@@ -284,6 +288,7 @@ describe("INC-2.6 §1.1 — a record's approver follows its author's role (task 
     expect(await decisionRows(record.id)).toEqual([['approve', tenant.users.masterkey.id, 'masterkey']]);
   });
 
+  // A legacy attempt (written without a stored route): the live rule still routes it (PR2).
   it('an author made a super_admin after submitting: the masterkey approves (the current role routes it)', async () => {
     const { record, seen } = await pending(tenant.users.standardUser);
     await promote(tenant.users.standardUser, UserRole.super_admin);
@@ -333,14 +338,20 @@ describe('INC-2.6 ruling R3 — a company without an active super_admin falls ba
     const appointed = await addMember(owner, tenant, UserRole.super_admin, { grants: [tenant.otherSubsidiaryId], invitation: 'pending' });
 
     // Invited, not accepted: not active — the masterkey still decides, and
-    // the appointee does not.
+    // the appointee does not. PR2: a pending membership confers no authority
+    // at all, so the appointee is refused at the role gate.
     expect(responseOf(await failure(s.records.approve(appointed, first.record.id, first.seen))))
-      .toMatchObject({ code: 'not_record_approver', params: { approver: 'masterkey' } });
+      .toMatchObject({ statusCode: 403, message: 'Only a masterkey or a super_admin may decide records' });
     await s.records.approve(tenant.users.masterkey, first.record.id, first.seen);
     expect(await statusOf(first.record.id)).toBe(ActivityRecordStatus.approved);
 
-    // Accepted: the rule is read at the decision, not at the submission.
-    await owner.invitation.update({ where: { profileId: appointed.id }, data: { status: 'accepted', acceptedAt: new Date() } });
+    // Accepted: for these legacy attempts (no stored route) the rule is read
+    // at the decision. PR2: accepting is the membership's (its generation used).
+    await owner.invitationIssuance.updateMany({ where: { profileId: appointed.id, openKey: { not: null } }, data: { usedAt: new Date(), openKey: null } });
+    await owner.organisationMembership.update({
+      where: { profileId_organisationId: { profileId: appointed.id, organisationId: tenant.organisationId } },
+      data: { acceptedAt: new Date(), acceptance: 'invitation' },
+    });
     expect(responseOf(await failure(s.records.approve(tenant.users.masterkey, second.record.id, second.seen))))
       .toMatchObject({ code: 'not_record_approver', params: { approver: 'super_admin' } });
     expect(await statusOf(second.record.id)).toBe(ActivityRecordStatus.submitted);

@@ -13,10 +13,13 @@ import {
   type AuthUser,
   type Category,
   type CompanyRole,
+  type CompanyTreeNodeDTO,
+  type CompanyTreePersonDTO,
   type ControlKind,
   type NodeType,
   type InviteUserRequest,
   type Locale,
+  type ReplaceUserAccessRequest,
   type UserAccessGrantDTO,
   type UserAccessRowDTO,
   type UserRole,
@@ -788,4 +791,140 @@ export function companyAccounts<U extends Pick<UserSummaryDTO, "fullName" | "acc
   return users
     .filter((u) => u.access.some((g) => g.subsidiaryId === subsidiaryId))
     .sort((a, b) => a.fullName.localeCompare(b.fullName, locale, { sensitivity: "base" }));
+}
+
+
+// --- The company tree's role panel (items 22/26) ----------------------------
+
+/** What a person row in the tree's side panel offers its reader. */
+export interface TreePersonActions {
+  /** The person's role in this company (super_admin or standard_user). */
+  changeRole: boolean;
+  /** The person's access in this company (a standard user's categories, the role held there). */
+  editAccess: boolean;
+}
+
+const NO_TREE_PERSON_ACTIONS: TreePersonActions = Object.freeze({ changeRole: false, editAccess: false });
+
+/**
+ * "Change role" and "Edit access" on a person at a company of the Users tree
+ * (spec `organisation-hierarchy` "Role panel", "Other roles"): an ACTIVE
+ * company role (never a central reporter grant) held at the selected company, where the node offers
+ * `manage_people` (a masterkey anywhere, a super_admin in its own companies),
+ * never on the reader's own row, and — with one company selected for the
+ * session — only at that company (the editor saves that company alone).
+ * Edit access follows `mayEditAccess` on the role held THERE; Change role
+ * where the reader may set more than one company role (a masterkey).
+ */
+export function treePersonActions(
+  reader: Reader | null | undefined,
+  node: Pick<CompanyTreeNodeDTO, "kind" | "id" | "actions">,
+  person: Pick<CompanyTreePersonDTO, "profileId" | "subsidiaryId" | "role" | "state" | "kind">,
+): TreePersonActions {
+  if (!reader || node.kind !== "company" || !node.actions.includes("manage_people")) return NO_TREE_PERSON_ACTIONS;
+  // A central reporter grant is no company role: only a masterkey changes it, from its own dialog (review N6).
+  if (person.kind !== "assigned") return NO_TREE_PERSON_ACTIONS;
+  if (person.state !== "active" || person.subsidiaryId !== node.id || person.profileId === reader.id) return NO_TREE_PERSON_ACTIONS;
+  if (!isCompanyRole(person.role)) return NO_TREE_PERSON_ACTIONS;
+  const viewedId = readerViewedCompanyId(reader);
+  if (viewedId !== null && viewedId !== node.id) return NO_TREE_PERSON_ACTIONS;
+  const editAccess = mayEditAccess(reader, { id: person.profileId, role: person.role });
+  return { editAccess, changeRole: editAccess && editableRoles(reader, person.role).length > 1 };
+}
+
+/**
+ * What the tree's panel changes at its one company: the role held there
+ * ("Change role"), or the row as the focused access editor left it ("Edit
+ * access"; null when the role there was withdrawn).
+ */
+export type FocusedAccessEdit = { kind: "role"; role: CompanyRole } | { kind: "row"; row: CompanyRolesDraft[number] | null };
+
+/**
+ * `PUT /users/:id/access` for a change made at ONE company from the tree's
+ * panel (review N1). The API replaces every company row, and the dialog may
+ * stay open while another administrator changes another company, so the
+ * payload is built at save time from the person read AGAIN (`fresh`): every
+ * company row as it now stands (as the reader sees them; with one company
+ * viewed, that one alone), and the focused company's row as edited — a
+ * standard user's categories in the product's order, a super_admin's none.
+ * A grant row is never sent.
+ *
+ * `expectedAccess` is the rows read again, the ones the payload is built
+ * from: should another administrator change them between that read and the
+ * write, the API answers 409 `access_changed` and writes nothing (review P1).
+ *
+ * Null (nothing is written; the dialog is reopened): the focused company's
+ * row is not what the dialog read when it opened (`opened`) — withdrawn,
+ * given, or changed meanwhile — or the person's roles are not readable now.
+ */
+export function focusedAccessPayload(input: {
+  opened: Pick<UserSummaryDTO, "role" | "access">;
+  fresh: Pick<UserSummaryDTO, "role" | "access">;
+  focusId: string;
+  edit: FocusedAccessEdit;
+  viewedId?: string | null;
+}): Required<ReplaceUserAccessRequest> | null {
+  const { opened, fresh, focusId, edit } = input;
+  const viewedId = input.viewedId ?? null;
+  if (viewedId !== null && focusId !== viewedId) return null;
+  if (!rolesReadable(fresh)) return null;
+  const openedRow = initialCompanyRoles(opened, viewedId).find((g) => g.subsidiaryId === focusId) ?? null;
+  const freshRows = initialCompanyRoles(fresh, viewedId);
+  const freshRow = freshRows.find((g) => g.subsidiaryId === focusId) ?? null;
+  if (!sameCompanyRow(openedRow, freshRow)) return null;
+  let edited: CompanyRolesDraft[number] | null;
+  if (edit.kind === "role") {
+    if (!openedRow) return null;
+    edited = setCompanyRole([openedRow], focusId, edit.role)[0];
+  } else {
+    if (edit.row !== null && edit.row.subsidiaryId !== focusId) return null;
+    edited = edit.row;
+  }
+  const rows = freshRows.filter((g) => g.subsidiaryId !== focusId);
+  const at = freshRows.findIndex((g) => g.subsidiaryId === focusId);
+  if (edited) rows.splice(at === -1 ? rows.length : at, 0, edited);
+  const expectedAccess = expectedAccessOf(fresh, viewedId);
+  if (!expectedAccess) return null;
+  return { access: companyRolesPayload(rows, viewedId), expectedAccess };
+}
+
+/** One company row a `PUT /users/:id/access` is based on (`ReplaceUserAccessRequest.expectedAccess`). */
+export type ExpectedAccessRow = NonNullable<ReplaceUserAccessRequest["expectedAccess"]>[number];
+
+/**
+ * The person's assigned company rows as the API reported them, sent with an
+ * access write as the rows it is based on (review P1): the API answers 409
+ * `access_changed` and writes nothing when they no longer stand. A central
+ * reporter grant's row is never among them. With one company viewed, that
+ * company's row alone — the payload's scope. Null when a row's role is not
+ * readable (`rolesReadable`): no basis can be stated.
+ */
+export function expectedAccessOf(
+  member: Pick<UserSummaryDTO, "role" | "access">,
+  viewedId: string | null = null,
+): ExpectedAccessRow[] | null {
+  const out: ExpectedAccessRow[] = [];
+  for (const g of member.access) {
+    if (g.kind === "central_reporter" || (viewedId !== null && g.subsidiaryId !== viewedId)) continue;
+    const role = companyRoleOf(g, member);
+    if (role === null) return null;
+    out.push({ subsidiaryId: g.subsidiaryId, role, categories: canonicalCategories(g.categories) });
+  }
+  return out;
+}
+
+/** Whether an access write was refused because the person's company rows changed since they were read (409 `access_changed`). */
+export function isAccessChanged(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.code === "access_changed";
+}
+
+function sameCompanyRow(a: CompanyRolesDraft[number] | null, b: CompanyRolesDraft[number] | null): boolean {
+  if (a === null || b === null) return a === b;
+  const cats = (row: CompanyRolesDraft[number]) => (row.role === "standard_user" ? canonicalCategories(row.categories).join("|") : "");
+  return a.role === b.role && cats(a) === cats(b);
+}
+
+/** The role a person holds in one company, as the editor reads it; null where they hold none. */
+export function companyRoleIn(member: Pick<UserSummaryDTO, "role" | "access">, subsidiaryId: string): CompanyRole | null {
+  return initialCompanyRoles(member).find((g) => g.subsidiaryId === subsidiaryId)?.role ?? null;
 }

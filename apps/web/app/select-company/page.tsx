@@ -1,28 +1,46 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "use-intl";
-import { Check, Leaf, Loader2, Network } from "lucide-react";
+import { Building2, Check, Leaf, Loader2, Network, Plus, ShieldQuestion } from "lucide-react";
 import { useGateAccount } from "@/components/auth/onboarding-gate";
+import { AddOrganisationDialog } from "@/components/company-selection/add-organisation-dialog";
 import { SignOutButton } from "@/components/dashboard/sign-out-button";
 import { LanguageSwitcher } from "@/components/i18n/language-switcher";
 import { Badge } from "@/components/ui/badge";
 import { api } from "@/lib/api";
 import { useErrorToast } from "@/lib/i18n/hooks";
-import { afterCompanySelection, membershipTiles, type MembershipTile } from "@/lib/select-company-view";
-import { useAuthStore, useReportingContextStore } from "@/lib/store";
+import {
+  crossesOrganisation,
+  mayCreateOrganisation,
+  membershipAfterOrganisation,
+  membershipTiles,
+  organisationGroups,
+  pickerIsEmpty,
+  tileDestination,
+  type MembershipTile,
+  type OrganisationGroup,
+} from "@/lib/select-company-view";
+import { isCurrentOrganisationGeneration, organisationGeneration, useAuthStore, useReportingContextStore } from "@/lib/store";
+import type { AuthUser } from "@/lib/types";
 import { useSignOut } from "@/lib/use-sign-out";
 import { cn } from "@/lib/utils";
 
 /**
  * "Hangi şirketle çalışmak istiyorsunuz?" (phase3 design D4; spec
- * `company-selection`): one tile per membership — the company's logo or its
- * initial, its short name and the role held there; the central reporter
- * membership as its own tile. Choosing one stores it for this session, reads
- * the account again under it (the role may change with the company) and opens
- * the dashboard. `OnboardingGate` brings a person with several memberships
- * here before any other screen, and "Şirket değiştir" brings them back.
+ * `company-selection`): one picker for sign-in, Companies and "Switch
+ * company". One tile per membership — the company's logo or its initial, its
+ * short name and the role held there; the central reporter membership as its
+ * own tile. phase3-round2 (task 3.1): with several organisations the tiles are
+ * grouped by organisation; another organisation is one tile that selects it
+ * and reads its companies. A masterkey also finds "Add company" (task 3.2).
+ * Choosing a tile stores it for this session, reads the account again under it
+ * and opens its screen — Companies for an administrator or auditor, the
+ * dashboard for a standard user, data entry for the central reporter. Leaving
+ * for another organisation is a full navigation, so nothing read in the
+ * previous one survives. `OnboardingGate` brings a person here before any
+ * other screen when a choice is needed.
  */
 export default function SelectCompanyPage() {
   const t = useTranslations("companySelection");
@@ -35,28 +53,122 @@ export default function SelectCompanyPage() {
   const gateAccount = useGateAccount();
   const account = stored ?? gateAccount;
   const [opening, setOpening] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  // The organisation the session worked in when the picker opened: leaving
+  // for another one reloads the page from scratch.
+  const startedIn = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (startedIn.current === undefined && account) startedIn.current = account.selectedOrganisationId ?? null;
+  }, [account]);
 
-  const tiles = useMemo(
-    () => (account ? membershipTiles(account, (role) => tUsers(`roles.${role}`), { t }) : []),
-    [account, tUsers, t],
-  );
+  const roleLabel = useMemo(() => (role: AuthUser["role"]) => tUsers(`roles.${role}`), [tUsers]);
+  const groups = useMemo(() => (account ? organisationGroups(account, roleLabel, { t }) : null), [account, roleLabel, t]);
+  const tiles = useMemo(() => (account && !groups ? membershipTiles(account, roleLabel, { t }) : []), [account, groups, roleLabel, t]);
+  const creator = mayCreateOrganisation(account);
+  const empty = account ? pickerIsEmpty(account) : false;
+
+  function open(destination: string, organisationId: string | null | undefined) {
+    if (crossesOrganisation(startedIn.current, organisationId)) window.location.assign(destination);
+    else router.replace(destination);
+  }
 
   async function choose(tile: MembershipTile) {
     if (!account || opening) return;
     setOpening(tile.key);
     const store = useReportingContextStore.getState();
-    store.selectMembership(account.id, tile.key);
+    const organisationId = account.selectedOrganisationId ?? undefined;
+    store.selectMembership(account.id, tile.key, organisationId);
     try {
       // The role and the scope are the selected company's: read them before
       // any screen opens, so no screen shows the previous company's.
-      setUser(await api.me());
-      router.replace(afterCompanySelection(new URLSearchParams(window.location.search).get("after")));
+      const me = await api.me();
+      setUser(me);
+      open(tileDestination({ kind: tile.kind, role: tile.roleKey }, after()), me.selectedOrganisationId ?? organisationId);
     } catch (e) {
       store.forgetMembership();
       showError(e);
       setOpening(null);
     }
   }
+
+  async function chooseOrganisation(group: OrganisationGroup) {
+    if (!account || opening) return;
+    setOpening(group.organisationId);
+    const store = useReportingContextStore.getState();
+    store.selectOrganisation(account.id, group.organisationId);
+    const generation = organisationGeneration();
+    try {
+      const me = await api.me();
+      if (!isCurrentOrganisationGeneration(generation)) return;
+      setUser(me);
+      if (me.onboardingPending) {
+        // A masterkey of an unfinished setup: that organisation's wizard.
+        window.location.assign("/onboarding");
+        return;
+      }
+      const only = membershipAfterOrganisation(me);
+      if (!only) {
+        // Its companies are on screen now: the person chooses one.
+        setOpening(null);
+        return;
+      }
+      store.selectMembership(me.id, only.key, group.organisationId);
+      const settled = await api.me();
+      if (!isCurrentOrganisationGeneration(generation)) return;
+      setUser(settled);
+      open(tileDestination(only, after()), group.organisationId);
+    } catch (e) {
+      if (!isCurrentOrganisationGeneration(generation)) return;
+      store.forgetMembership();
+      showError(e);
+      setOpening(null);
+    }
+  }
+
+  const tileList = (list: MembershipTile[], testId: string) => (
+    <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" data-testid={testId}>
+      {list.map((tile) => (
+        <li key={tile.key}>
+          <TileButton
+            onClick={() => void choose(tile)}
+            disabled={opening !== null}
+            busy={opening === tile.key}
+            current={tile.current}
+            testId={`membership-tile-${tile.key}`}
+            mark={<MembershipMark tile={tile} alt={t("logoAlt", { name: tile.name })} />}
+            name={tile.name}
+            role={tile.role}
+            note={tile.note}
+            openingLabel={t("opening")}
+            currentLabel={t("current")}
+          />
+        </li>
+      ))}
+      {creator && (
+        <li>
+          <button
+            type="button"
+            onClick={() => setAdding(true)}
+            disabled={opening !== null}
+            data-testid="add-organisation-tile"
+            className={cn(
+              "flex h-full min-h-[88px] w-full items-center gap-4 rounded-xl border border-dashed bg-card/50 p-4 text-left transition-all",
+              "hover:border-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "disabled:cursor-not-allowed disabled:opacity-60",
+            )}
+          >
+            <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-dashed border-primary/40 text-primary">
+              <Plus className="h-6 w-6" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold text-foreground">{t("addCompany.action")}</span>
+              <span className="mt-1 block text-xs text-muted-foreground">{t("addCompany.hint")}</span>
+            </span>
+          </button>
+        </li>
+      )}
+    </ul>
+  );
 
   return (
     <div className="min-h-screen bg-background">
@@ -81,48 +193,142 @@ export default function SelectCompanyPage() {
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">{t("subtitle")}</p>
 
-        <ul className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3" data-testid="select-company-tiles">
-          {tiles.map((tile) => (
-            <li key={tile.key}>
-              <button
-                type="button"
-                onClick={() => void choose(tile)}
-                disabled={opening !== null}
-                aria-busy={opening === tile.key}
-                data-testid={`membership-tile-${tile.key}`}
-                className={cn(
-                  "group flex w-full items-center gap-4 rounded-xl border bg-card p-4 text-left shadow-sm transition-all",
-                  "hover:border-primary hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  "disabled:cursor-not-allowed disabled:opacity-60",
-                  tile.current && "border-primary ring-1 ring-primary/30",
+        {!account ? (
+          <p className="mt-8 flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {t("opening")}
+          </p>
+        ) : empty && !creator ? (
+          <div className="mt-8 flex items-start gap-4 rounded-xl border border-dashed bg-card p-6" data-testid="select-company-empty">
+            <ShieldQuestion className="mt-0.5 h-6 w-6 shrink-0 text-muted-foreground" />
+            <div>
+              <p className="font-semibold text-foreground">{t("empty.title")}</p>
+              <p className="mt-1 text-sm text-muted-foreground">{t("empty.body")}</p>
+            </div>
+          </div>
+        ) : groups ? (
+          <div className="mt-8 space-y-8" data-testid="select-company-organisations">
+            {groups.map((group) => (
+              <section key={group.organisationId} data-testid={`organisation-group-${group.organisationId}`} aria-label={group.name}>
+                <div className="mb-3 flex items-center gap-2">
+                  <Building2 className="h-4 w-4 text-muted-foreground" />
+                  <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">{group.name}</h2>
+                  <Badge variant="outline" className="font-medium">{group.role}</Badge>
+                  {group.current && (
+                    <span className="flex items-center gap-1 text-xs font-medium text-primary">
+                      <Check className="h-3.5 w-3.5" />
+                      {t("currentOrganisation")}
+                    </span>
+                  )}
+                </div>
+                {group.tiles ? (
+                  group.tiles.length > 0 || creator ? (
+                    tileList(group.tiles, group.current ? "select-company-tiles" : `organisation-tiles-${group.organisationId}`)
+                  ) : (
+                    <p className="text-sm text-muted-foreground" data-testid="select-company-empty">{t("empty.body")}</p>
+                  )
+                ) : (
+                  <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <li>
+                      <TileButton
+                        onClick={() => void chooseOrganisation(group)}
+                        disabled={opening !== null}
+                        busy={opening === group.organisationId}
+                        current={false}
+                        testId={`organisation-tile-${group.organisationId}`}
+                        mark={
+                          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-border bg-primary/10 text-lg font-semibold text-primary" aria-hidden>
+                            {group.initials}
+                          </div>
+                        }
+                        name={group.name}
+                        role={group.role}
+                        note={t("openOrganisation")}
+                        openingLabel={t("opening")}
+                        currentLabel={t("current")}
+                      />
+                    </li>
+                  </ul>
                 )}
-              >
-                <MembershipMark tile={tile} alt={t("logoAlt", { name: tile.name })} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-semibold text-foreground" data-testid="membership-tile-name">
-                    {tile.name}
-                  </span>
-                  <span className="mt-1 flex flex-wrap items-center gap-1.5">
-                    <Badge variant="secondary" className="font-medium" data-testid="membership-tile-role">
-                      {tile.role}
-                    </Badge>
-                    {tile.note && <span className="text-xs text-muted-foreground">{tile.note}</span>}
-                  </span>
-                </span>
-                {opening === tile.key ? (
-                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" aria-label={t("opening")} />
-                ) : tile.current ? (
-                  <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
-                    <Check className="h-3.5 w-3.5" />
-                    {t("current")}
-                  </span>
-                ) : null}
-              </button>
-            </li>
-          ))}
-        </ul>
+              </section>
+            ))}
+          </div>
+        ) : (
+          <div className="mt-8">{tileList(tiles, "select-company-tiles")}</div>
+        )}
       </main>
+
+      {account && creator && <AddOrganisationDialog open={adding} onOpenChange={setAdding} userId={account.id} />}
     </div>
+  );
+}
+
+function after(): string | null {
+  return new URLSearchParams(window.location.search).get("after");
+}
+
+/** One tile: a company (or the central reporter), or another organisation. */
+function TileButton({
+  onClick,
+  disabled,
+  busy,
+  current,
+  testId,
+  mark,
+  name,
+  role,
+  note,
+  openingLabel,
+  currentLabel,
+}: {
+  onClick: () => void;
+  disabled: boolean;
+  busy: boolean;
+  current: boolean;
+  testId: string;
+  mark: React.ReactNode;
+  name: string;
+  role: string;
+  note: string | null;
+  openingLabel: string;
+  currentLabel: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-busy={busy}
+      aria-current={current ? "true" : undefined}
+      data-testid={testId}
+      className={cn(
+        "group flex w-full items-center gap-4 rounded-xl border bg-card p-4 text-left shadow-sm transition-all",
+        "hover:border-primary hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "disabled:cursor-not-allowed disabled:opacity-60",
+        current && "border-primary ring-1 ring-primary/30",
+      )}
+    >
+      {mark}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-semibold text-foreground" data-testid="membership-tile-name">
+          {name}
+        </span>
+        <span className="mt-1 flex flex-wrap items-center gap-1.5">
+          <Badge variant="secondary" className="font-medium" data-testid="membership-tile-role">
+            {role}
+          </Badge>
+          {note && <span className="text-xs text-muted-foreground">{note}</span>}
+        </span>
+      </span>
+      {busy ? (
+        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" aria-label={openingLabel} />
+      ) : current ? (
+        <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
+          <Check className="h-3.5 w-3.5" />
+          {currentLabel}
+        </span>
+      ) : null}
+    </button>
   );
 }
 

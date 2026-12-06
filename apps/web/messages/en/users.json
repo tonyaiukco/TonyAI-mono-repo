@@ -100,7 +100,8 @@
     "submit": "Save role",
     "submitting": "Saving…",
     "cancel": "Cancel",
-    "placeholder": "Choose a role"
+    "placeholder": "Choose a role",
+    "companyDescription": "The role {name} holds in {company}. Their roles in other companies stay as they are."
   },
   "roleChanged": "Role updated",
   "accessDialog": {
@@ -123,6 +124,8 @@
     "rolesUnreadable": "This person's role in each company could not be read, so their access cannot be edited here yet."
   },
   "accessSaved": "Access updated",
+  "panelPersonMissing": "{name} is not on the users list you can read. Reload the page and try again.",
+  "panelChangedMeanwhile": "{name}'s access changed while this was open. Nothing was saved: open it again to see what they hold now.",
   "disableDialog": {
     "title": "Disable {name}?",
     "description": "They are signed out on their next action and cannot sign in until the account is enabled again — then they choose a new password. Their records and audit history stay.",
@@ -190,5 +193,84 @@
     "keep": "Keep it",
     "heldMasterkeyChanges": "This person already holds the role {role} in this company. Only a Masterkey changes it.",
     "exists": "This person is already {role} in this company."
+  },
+  "views": {
+    "label": "How to show users",
+    "people": "People",
+    "memberships": "Access by company",
+    "tree": "Company tree"
+  },
+  "memberships": {
+    "columns": {
+      "person": "Person",
+      "company": "Company",
+      "role": "Role",
+      "state": "State",
+      "actions": "Actions"
+    },
+    "organisation": "Whole organisation",
+    "centralReporter": "Central reporter grant",
+    "state": {
+      "active": "Active",
+      "invitation_pending": "Invitation pending",
+      "invitation_expired": "Invitation expired",
+      "access_removed": "Access removed"
+    },
+    "expires": "Invitation valid until {date}",
+    "expired": "Invitation expired on {date}",
+    "legacyLink": "Earlier invitation: valid only as long as its sign-in link",
+    "removedOn": "Access removed on {date}",
+    "empty": "Nobody to show yet.",
+    "actionsFor": "Actions for {name} in {company}",
+    "resend": "Re-send invitation",
+    "cancel": "Cancel invitation",
+    "restore": "Restore access",
+    "restoreWithChoices": "Restore with another role…",
+    "cancelled": "The invitation to {email} is cancelled.",
+    "restored": "Access restored for {name} in {company}.",
+    "filter": {
+      "showing": "Showing {company} only",
+      "clear": "Show every company",
+      "empty": "Nobody at {company} among the rows read so far."
+    },
+    "cancelDialog": {
+      "title": "Cancel the invitation to {email}?",
+      "description": "The link in their email stops working. You can invite them again later.",
+      "confirm": "Cancel invitation",
+      "keep": "Keep it"
+    }
+  },
+  "restoreDialog": {
+    "title": "Restore access for {name}",
+    "description": "{company}: their access is given back. Their records and history were kept.",
+    "missing": "This removal did not record everything a restore needs. Choose the missing values below.",
+    "kind": "Kind of access",
+    "kindPlaceholder": "Choose the kind",
+    "kinds": {
+      "assigned": "Company role",
+      "central_reporter": "Central reporter grant"
+    },
+    "role": "Role",
+    "rolePlaceholder": "Choose a role",
+    "roleHelp": "The recorded role is chosen. You may give another role you are permitted to assign.",
+    "categories": "Categories",
+    "noCategory": "No category: they can open the company but enter nothing",
+    "block": {
+      "kind": "Choose the kind of access.",
+      "role": "Choose a role.",
+      "categories": "Tick at least one category, or choose “No category”.",
+      "grantCategories": "A central reporter grant needs at least one category."
+    },
+    "submit": "Restore access",
+    "submitting": "Restoring…",
+    "cancel": "Cancel"
+  },
+  "withdrawConfirm": {
+    "title": "Withdraw access?",
+    "companies": "{name} loses access to {companies}.",
+    "body": "They can no longer open these companies or enter data there. Their records, decisions and history stay, and an administrator can restore the access from Users.",
+    "grantBody": "Their central reporter grant no longer covers the companies and categories listed in the dialog. Records already entered, decisions and history stay, and a masterkey can restore the grant from Users.",
+    "confirm": "Withdraw access",
+    "cancel": "Keep access"
   }
 }

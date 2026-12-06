@@ -2,16 +2,19 @@ import { MembershipNoticeService } from '../../src/users/membership-notice.servi
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
-import { InvitationStatus, UserRole } from '@tonyai/db';
+import { UserRole } from '@tonyai/db';
 import { REGISTRATION_CONSENT_VERSION } from '@tonyai/shared-types';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AuditService } from '../../src/audit/audit.service';
 import { AccessAdminService } from '../../src/auth/access-admin.service';
+import { InvitationNoLongerValidError } from '../../src/auth/access-errors';
+import type { RequestUser } from '../../src/auth/auth.types';
 import { MailService, type MailConfig, type MailTransport } from '../../src/mail/mail.service';
 import { OnboardingOperator } from '../../src/onboarding/onboarding-operator';
 import type { PrismaService } from '../../src/prisma/prisma.service';
 import { AuthAdminService } from '../../src/users/auth-admin.service';
 import { AuthSyncService } from '../../src/users/auth-sync.service';
+import { InvitationAcceptanceService } from '../../src/users/invitation-acceptance.service';
 import { InvitationDeliveryService } from '../../src/users/invitation-delivery.service';
 import { PasswordResetService } from '../../src/users/password-reset.service';
 import { readRegistrationConfig } from '../../src/users/registration-config';
@@ -53,7 +56,12 @@ function inbox() {
   return { sent, transport };
 }
 const failingTransport: MailTransport = { sendMail: vi.fn(async () => { throw Object.assign(new Error('boom'), { responseCode: 554 }); }) as never };
-const tokenIn = (mail: Sent): string => /token_hash=([A-Za-z0-9_-]+)&type=invite/.exec(mail.text)![1];
+/** PR2: the invitation's application link (`/invitation#token=…`) — its one-use secret. */
+const secretIn = (mail: Sent): string => {
+  const link = /http:\/\/localhost:3000\/invitation#token=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/.exec(mail.text);
+  expect(link, mail.text).not.toBeNull();
+  return link![1];
+};
 
 let runtime: PrismaService;
 let owner: PrismaService;
@@ -71,9 +79,29 @@ function wire(transport: MailTransport | null, db: PrismaService = runtime) {
   const mail = new MailService(transport ?? undefined, transport ? MAIL : null);
   const delivery = new InvitationDeliveryService(authAdmin, mail, authSync);
   const registrations = new RegistrationService(db, access, delivery, {} as never, CONFIG);
-  const lifecycle = new UserLifecycleService(db, access, delivery, new MembershipNoticeService(mail), authSync, new UsersQueryService(db), audit);
-  return { registrations, access, delivery, lifecycle, audit };
+  const lifecycle = new UserLifecycleService(db, access, delivery, new MembershipNoticeService(mail), authSync, new UsersQueryService(db));
+  const acceptance = new InvitationAcceptanceService(db, authAdmin, audit);
+  return { registrations, access, delivery, lifecycle, audit, acceptance };
 }
+
+/** The registrant as the guard would build them — for calls they make. */
+const asUser = (profile: { id: string; email: string; fullName: string; role: UserRole; organisationId: string | null }): RequestUser => ({
+  id: profile.id, email: profile.email, fullName: profile.fullName, role: profile.role, organisationId: profile.organisationId, accessibleSubsidiaryIds: [],
+});
+
+/** PR2: the emailed link opened (nothing consumed), then signed in through its Auth handoff, as `/invitation` does. */
+async function signInThrough(secret: string) {
+  const opened = await wire(null).acceptance.open(secret);
+  expect(opened.handoff).not.toBeNull();
+  return browser().auth.verifyOtp({ token_hash: opened.handoff!.tokenHash, type: opened.handoff!.type });
+}
+
+/** The home membership's generations, oldest first, and its acceptance. */
+const generationsOf = (profileId: string) =>
+  owner.invitationIssuance.findMany({ where: { profileId }, orderBy: [{ issuedAt: 'asc' }, { createdAt: 'asc' }] });
+const latestOf = async (profileId: string) => (await generationsOf(profileId)).at(-1);
+const attemptsOf = async (profileId: string) => (await generationsOf(profileId)).reduce((n, g) => n + g.attempts, 0);
+const membershipOf = (profileId: string) => owner.organisationMembership.findFirstOrThrow({ where: { profileId } });
 
 function job(over: Partial<RegistrationJob> = {}): RegistrationJob {
   const email = over.email ?? address();
@@ -92,16 +120,17 @@ function job(over: Partial<RegistrationJob> = {}): RegistrationJob {
 const profileOf = (email: string) =>
   owner.profile.findUnique({
     where: { email: email.toLowerCase() },
-    include: { organisation: true, invitation: true, consents: true, subsidiaryAccess: true },
+    include: { organisation: true, consents: true, subsidiaryAccess: true },
   });
 
-/** Moves an invitation's clocks back past the cooldown, as the owner. */
+/** Moves the clocks of a person's invitation generations back past the cooldown, as the owner (PR2: the legacy row is frozen). */
 async function pastCooldown(profileId: string): Promise<void> {
   await owner.$executeRaw`
-    UPDATE invitations
+    UPDATE invitation_issuances
     SET sent_at = sent_at - make_interval(secs => ${REGISTRATION_COOLDOWN_SECONDS + 5}),
         last_attempt_at = last_attempt_at - make_interval(secs => ${REGISTRATION_COOLDOWN_SECONDS + 5}),
-        created_at = created_at - make_interval(secs => ${REGISTRATION_COOLDOWN_SECONDS + 5})
+        issued_at = issued_at - make_interval(secs => ${REGISTRATION_COOLDOWN_SECONDS + 5}),
+        expires_at = expires_at - make_interval(secs => ${REGISTRATION_COOLDOWN_SECONDS + 5})
     WHERE profile_id = ${profileId}::uuid`;
 }
 
@@ -182,7 +211,11 @@ describe('a new address — the organisation, its default subsidiary, its first 
       access: [],
       inventoryBoundaries: [],
     });
-    expect(profile.invitation).toMatchObject({ status: InvitationStatus.sent, invitedBy: null, language: 'tr', attempts: 1 });
+    // PR2: the first administrator's membership is pending until its link is accepted; one generation, issued by nobody.
+    expect(await membershipOf(profile.id)).toMatchObject({ organisationId: profile.organisationId, role: 'masterkey', acceptedAt: null });
+    expect(await generationsOf(profile.id)).toEqual([expect.objectContaining({
+      issuedBy: null, language: 'tr', attempts: 1, audience: 'new_account', expiryBasis: 'issuance', sentAt: expect.any(Date), verifierDigest: expect.any(String),
+    })]);
     expect(profile.consents).toHaveLength(1);
     expect(profile.consents[0]).toMatchObject({ kind: 'kvkk_registration', textVersion: REGISTRATION_CONSENT_VERSION, language: 'tr' });
     // Stamped by the database, now — not a value the API chose.
@@ -195,6 +228,7 @@ describe('a new address — the organisation, its default subsidiary, its first 
     for (const typed of [request.companyName, 'Ada', 'Yilmaz']) expect(`${sent[0].subject}\n${sent[0].text}\n${sent[0].html}`).not.toContain(typed);
     expect(sent[0].text).toContain('kayıt formunu aynı e-posta adresiyle yeniden gönderin');
     expect(sent[0].text).not.toContain("TonyAI'dan yeni bir davet");
+    secretIn(sent[0]);
   });
 
   it('audits the four rows with no actor, and holds no name, address, job title or company', async () => {
@@ -223,24 +257,25 @@ describe('a new address — the organisation, its default subsidiary, its first 
   it('the link signs the new administrator in, and the invitation is accepted as theirs', async () => {
     const { sent, transport } = inbox();
     const request = job({ language: 'en' });
-    const { registrations, lifecycle } = wire(transport);
+    const { registrations, acceptance } = wire(transport);
     await registrations.run(request);
     expect(sent[0].subject).toBe('Finish setting up your company on TonyAI');
-    const session = await browser().auth.verifyOtp({ type: 'invite', token_hash: tokenIn(sent[0]) });
+    const secret = secretIn(sent[0]);
+    const session = await signInThrough(secret);
     expect(session.error).toBeNull();
     const profile = (await profileOf(request.email))!;
     expect(session.data.user?.id).toBe(profile.id);
-    await lifecycle.accept({
-      id: profile.id, email: profile.email, fullName: profile.fullName, role: profile.role,
-      organisationId: profile.organisationId, accessibleSubsidiaryIds: [],
-    });
-    expect((await profileOf(request.email))!.invitation!.status).toBe(InvitationStatus.accepted);
+    expect(await acceptance.accept(asUser(profile), secret)).toEqual({ organisationId: profile.organisationId });
+    expect(await membershipOf(profile.id)).toMatchObject({ acceptedAt: expect.any(Date), acceptance: 'invitation' });
+    expect(await latestOf(profile.id)).toMatchObject({ openKey: null, usedAt: expect.any(Date) });
   });
 
-  it('a reset requested before the invitation is accepted carries nothing the registrant typed; after it, the name', async () => {
+  // PR2 re-meaning: before acceptance no reset is sent at all (a PR2
+  // invitation is accepted through its own link), so nothing typed is carried.
+  it('a reset requested before the invitation is accepted sends nothing; after its link is accepted, the reset greets by name', async () => {
     const invited = inbox();
     const request = job({ firstName: 'Visit https://evil.example', lastName: 'now', language: 'en' });
-    const { registrations, lifecycle } = wire(invited.transport);
+    const { registrations, acceptance } = wire(invited.transport);
     expect(await registrations.run(request)).toBe('sent');
     const profile = (await profileOf(request.email))!;
     expect(profile.fullName).toBe('Visit https://evil.example now');
@@ -248,19 +283,18 @@ describe('a new address — the organisation, its default subsidiary, its first 
     const resetWith = (transport: MailTransport) =>
       new PasswordResetService(runtime, new AuthAdminService(), new MailService(transport, MAIL), new AuditService(runtime), {} as never);
     const before = inbox();
-    expect(await resetWith(before.transport).run(request.email)).toBe('sent');
-    expect(before.sent).toHaveLength(1);
-    expect(before.sent[0].text.split('\n')[0]).toBe('Hello,');
-    for (const part of [before.sent[0].subject, before.sent[0].text, before.sent[0].html]) {
+    expect(await resetWith(before.transport).run(request.email)).toBe('skipped');
+    expect(before.sent).toHaveLength(0);
+    // The invitation itself carried nothing typed either.
+    for (const part of [invited.sent[0].subject, invited.sent[0].text, invited.sent[0].html]) {
       expect(part).not.toContain('evil.example');
       expect(part).not.toContain(request.companyName);
     }
 
-    // The address's owner follows that link and accepts: the account is theirs, and so is its name.
-    const token = /token_hash=([A-Za-z0-9_-]+)&type=recovery/.exec(before.sent[0].text)![1];
-    expect((await browser().auth.verifyOtp({ type: 'recovery', token_hash: token })).error).toBeNull();
-    await lifecycle.accept({ id: profile.id, email: profile.email, fullName: profile.fullName, role: profile.role, organisationId: profile.organisationId, accessibleSubsidiaryIds: [] });
-    await owner.profile.update({ where: { id: profile.id }, data: { recoverySentAt: null } }); // past the reset's own cooldown
+    // The address's owner follows the invitation's link and accepts: the account is theirs, and so is its name.
+    const secret = secretIn(invited.sent[0]);
+    expect((await signInThrough(secret)).error).toBeNull();
+    await acceptance.accept(asUser(profile), secret);
     const after = inbox();
     expect(await resetWith(after.transport).run(request.email)).toBe('sent');
     expect(after.sent[0].text.split('\n')[0]).toBe('Hello Visit https://evil.example now,');
@@ -293,7 +327,7 @@ describe('a new address — the organisation, its default subsidiary, its first 
     const request = job();
     expect(await wire(failingTransport).registrations.run(request)).toBe('failed');
     const profile = (await profileOf(request.email))!;
-    expect(profile.invitation).toMatchObject({ status: InvitationStatus.pending, lastErrorStep: 'email', lastErrorCode: 'smtp_failed' });
+    expect(await latestOf(profile.id)).toMatchObject({ openKey: expect.any(String), sentAt: null, verifierDigest: null, lastErrorStep: 'email', lastErrorCode: 'smtp_failed' });
     expect(profile.consents).toHaveLength(1);
     expect(profile.organisation).not.toBeNull();
   });
@@ -326,7 +360,7 @@ describe('an address that is already known — the same job, no second organisat
     const { registrations } = wire(transport);
     expect(await registrations.run(request)).toBe('sent');
     const profile = (await profileOf(request.email))!;
-    const first = tokenIn(sent[0]);
+    const first = secretIn(sent[0]);
 
     // Submitted again at once, with another company typed: ignored.
     expect(await registrations.run({ ...request, companyName: company('other ') , jobTitle: 'Someone Else' })).toBe('skipped');
@@ -335,12 +369,16 @@ describe('an address that is already known — the same job, no second organisat
     await pastCooldown(profile.id);
     expect(await registrations.run({ ...request, companyName: company('other ') })).toBe('sent');
     expect(sent).toHaveLength(2);
-    expect(tokenIn(sent[1])).not.toBe(first);
+    expect(secretIn(sent[1])).not.toBe(first);
     const after = (await profileOf(request.email))!;
     expect(after.organisationId).toBe(profile.organisationId);
     expect(after.organisation!.legalName).toBe(request.companyName);
     expect(after.jobTitle).toBe('Sustainability Manager');
-    expect(after.invitation).toMatchObject({ status: InvitationStatus.sent, attempts: 2 });
+    // PR2: the re-send is a generation of its own, superseding the first; two deliveries in all.
+    expect(await generationsOf(profile.id)).toEqual([
+      expect.objectContaining({ openKey: null, supersededAt: expect.any(Date), attempts: 1 }),
+      expect.objectContaining({ origin: 'resend', issuedBy: null, openKey: expect.any(String), attempts: 1, sentAt: expect.any(Date) }),
+    ]);
     expect(after.consents).toHaveLength(1);
     expect(await owner.organisation.count({ where: { legalName: { startsWith: `${TENANT_ORG_PREFIX}registration ${tag} other` } } })).toBe(0);
     // A re-submission creates no second subsidiary either.
@@ -349,9 +387,11 @@ describe('an address that is already known — the same job, no second organisat
     const resends = await owner.auditLog.findMany({ where: { entityId: profile.id, entity: 'invitation', action: 'invite' }, orderBy: { createdAt: 'asc' } });
     expect(resends).toHaveLength(2);
     expect(resends[1]).toMatchObject({ userId: null, organisationId: profile.organisationId });
-    expect(resends[1].diff).toMatchObject({ source: 'auth:registration', resend: true, before: { status: 'sent' } });
-    // The new link works.
-    expect((await browser().auth.verifyOtp({ type: 'invite', token_hash: tokenIn(sent[1]) })).error).toBeNull();
+    const [, second] = await generationsOf(profile.id);
+    expect(resends[1].diff).toMatchObject({ source: 'auth:registration', resend: true, generationId: second!.id, supersedes: expect.any(String) });
+    // The new link works; the first no longer opens.
+    await expect(wire(null).acceptance.open(first)).rejects.toBeInstanceOf(InvitationNoLongerValidError);
+    expect((await signInThrough(secretIn(sent[1]))).error).toBeNull();
   });
 
   it('sends five emails to one address at most, however often the form comes back', async () => {
@@ -367,9 +407,12 @@ describe('an address that is already known — the same job, no second organisat
     }
     expect(outcomes).toEqual(['sent', 'sent', 'sent', 'sent', 'skipped', 'skipped']);
     expect(sent).toHaveLength(REGISTRATION_MAX_DELIVERIES);
-    expect((await profileOf(request.email))!.invitation).toMatchObject({ status: InvitationStatus.sent, attempts: REGISTRATION_MAX_DELIVERIES });
+    // PR2: counted across the membership's generations, so a resend does not reset the bound.
+    expect(await attemptsOf(id)).toBe(REGISTRATION_MAX_DELIVERIES);
+    expect(await generationsOf(id)).toHaveLength(REGISTRATION_MAX_DELIVERIES);
+    expect(await latestOf(id)).toMatchObject({ openKey: expect.any(String), sentAt: expect.any(Date) });
     // The last link sent still works.
-    expect((await browser().auth.verifyOtp({ type: 'invite', token_hash: tokenIn(sent[4]) })).error).toBeNull();
+    expect((await signInThrough(secretIn(sent[4]))).error).toBeNull();
   });
 
   it('two re-submissions at once past the cooldown send one email', async () => {
@@ -386,11 +429,12 @@ describe('an address that is already known — the same job, no second organisat
   it('an accepted account gets nothing, however long ago', async () => {
     const { sent, transport } = inbox();
     const request = job();
-    const { registrations, lifecycle } = wire(transport);
+    const { registrations, acceptance } = wire(transport);
     await registrations.run(request);
     const profile = (await profileOf(request.email))!;
-    expect((await browser().auth.verifyOtp({ type: 'invite', token_hash: tokenIn(sent[0]) })).error).toBeNull();
-    await lifecycle.accept({ id: profile.id, email: profile.email, fullName: profile.fullName, role: profile.role, organisationId: profile.organisationId, accessibleSubsidiaryIds: [] });
+    const secret = secretIn(sent[0]);
+    expect((await signInThrough(secret)).error).toBeNull();
+    await acceptance.accept(asUser(profile), secret);
     await pastCooldown(profile.id);
     const audits = await owner.auditLog.count({ where: { organisationId: profile.organisationId! } });
     expect(await registrations.run(request)).toBe('skipped');
@@ -410,7 +454,7 @@ describe('an address that is already known — the same job, no second organisat
     const disabledTrail = await trail(d.organisationId!);
     expect(await registrations.run(disabled)).toBe('skipped');
     // Not re-opened and not audited: the refusal is the claim's own, not only delivery's.
-    expect((await profileOf(disabled.email))!.invitation).toMatchObject({ status: InvitationStatus.sent, attempts: 1 });
+    expect(await generationsOf(d.id)).toEqual([expect.objectContaining({ openKey: expect.any(String), attempts: 1 })]);
     expect(await trail(d.organisationId!)).toBe(disabledTrail);
 
     const offboarded = job();
@@ -420,7 +464,7 @@ describe('an address that is already known — the same job, no second organisat
     await owner.organisation.update({ where: { id: o.organisationId! }, data: { offboardedAt: new Date() } });
     const offboardedTrail = await trail(o.organisationId!);
     expect(await registrations.run(offboarded)).toBe('skipped');
-    expect((await profileOf(offboarded.email))!.invitation).toMatchObject({ status: InvitationStatus.sent, attempts: 1 });
+    expect(await generationsOf(o.id)).toEqual([expect.objectContaining({ openKey: expect.any(String), attempts: 1 })]);
     expect(await trail(o.organisationId!)).toBe(offboardedTrail);
     expect(sent).toHaveLength(2); // the two first emails only
   });
@@ -546,10 +590,14 @@ describe('through the HTTP API — the public routes, the switch and the answers
       expect(active).toEqual(fresh);
 
       const deadline = Date.now() + 10_000;
-      while (!(await profileOf(first.email))?.invitation?.lastErrorCode && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+      const recorded = async () => {
+        const p = await profileOf(first.email);
+        return p ? (await latestOf(p.id))?.lastErrorCode : undefined;
+      };
+      while (!(await recorded()) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
       const profile = (await profileOf(first.email))!;
       expect(profile.role).toBe(UserRole.masterkey);
-      expect(profile.invitation).toMatchObject({ status: InvitationStatus.pending, lastErrorStep: 'email', lastErrorCode: 'mail_not_configured' });
+      expect(await latestOf(profile.id)).toMatchObject({ openKey: expect.any(String), sentAt: null, lastErrorStep: 'email', lastErrorCode: 'mail_not_configured' });
       expect(await organisationsNamed(first.companyName)).toBe(1);
       // The active account is untouched.
       expect((await profileOf(A.users.auditor.email))!.organisationId).toBe(A.organisationId);

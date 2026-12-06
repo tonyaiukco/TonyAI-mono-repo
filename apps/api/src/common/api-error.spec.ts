@@ -87,6 +87,9 @@ import {
   CompanySelectionRequiredError,
   AccountInAnotherOrganisationError,
   InvitationNoLongerValidError,
+  AccessRestoreIncompleteError,
+  AccessRestoreSupersededError,
+  AccessChangedError,
   NonAuthoritativeApprovalRefusedError,
   OrganisationSelectionRequiredError,
 } from '../auth/access-errors';
@@ -283,6 +286,9 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   organisation_not_found: () => new ResourceNotFoundError('organisation_not_found'),
   account_in_another_organisation: () => new AccountInAnotherOrganisationError(),
   invitation_no_longer_valid: () => new InvitationNoLongerValidError(),
+  access_restore_incomplete: () => new AccessRestoreIncompleteError(),
+  access_restore_superseded: () => new AccessRestoreSupersededError(),
+  access_changed: () => new AccessChangedError(),
   non_authoritative_approval_refused: () => new NonAuthoritativeApprovalRefusedError(),
   single_entry_period_conflict: () =>
     new SingleEntryPeriodConflictError('central_reporter', { category: 'Electricity', reportingYear: 2026, periodValue: 'March' }),
@@ -297,6 +303,7 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   bulk_sheet_not_found: () => sheetPositionMissing(2),
   bulk_category_closed: () => bulkErrors.categoryClosed('Electricity'),
   bulk_file_uploaded_before: () => bulkErrors.uploadedBefore(),
+  bulk_upload_not_eligible: () => bulkErrors.notEligible(),
   bulk_upload_not_found: () => new BulkUploadNotFoundError(),
   bulk_upload_not_draft: () => bulkErrors.notDraft(),
   bulk_preview_required: () => bulkErrors.previewRequired(),

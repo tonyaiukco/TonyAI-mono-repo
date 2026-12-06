@@ -150,8 +150,9 @@ describe('GET /me — onboardingPending (inc26-central-reporter-onboarding, task
  */
 describe('GET /me — memberships (phase3 design D4)', () => {
   const node = (id: string, legalName: string, more: Record<string, unknown> = {}) => ({
-    id, legalName, tradingName: null, parentId: 'root', nodeType: 'company', control: 'controlled', logo: null, ...more,
+    id, legalName, tradingName: null, parentId: 'root', nodeType: 'company', control: 'controlled', retiredAt: null, logo: null, ...more,
   });
+  const RETIRED = { retiredAt: new Date('2026-12-01T00:00:00Z') };
   const me = (caller: RequestUser, data: Parameters<typeof prismaFor>[2]) =>
     new AuthController(prismaFor(caller, new Date(), data) as never, {} as PreferencesService).me(caller);
 
@@ -210,6 +211,72 @@ describe('GET /me — memberships (phase3 design D4)', () => {
     expect(body.selectedMembership).toBe('sub-a');
   });
 
+  describe('a retired company is offered no more (phase3-round2 PR2: future selection omits retired nodes)', () => {
+    it('a masterkey: the retired company has no tile; the root and the active companies keep theirs', async () => {
+      const caller = makeMasterkey({ membership: { kind: 'organisation', subsidiaryId: null } });
+      const body = await me(caller, {
+        companies: [
+          node('sub-a', 'Alpha'),
+          node('root', 'Holding', { parentId: null, nodeType: 'holding' }),
+          node('sub-r', 'Retired', RETIRED),
+          node('sub-b', 'Beta'),
+        ],
+      });
+      expect(body.memberships.map((m) => m.key)).toEqual(['root', 'sub-a', 'sub-b']);
+    });
+
+    it('company roles: the retired company\'s tile goes; a stale selection of it is still reported as selected (reads go on)', async () => {
+      const caller = makeSuperAdmin({ accessibleSubsidiaryIds: ['sub-r'], membership: { kind: 'company', subsidiaryId: 'sub-r' } });
+      const body = await me(caller, {
+        accountRole: 'super_admin',
+        rows: [
+          { kind: 'assigned', role: 'super_admin', subsidiary: node('sub-a', 'Alpha') },
+          { kind: 'assigned', role: 'standard_user', subsidiary: node('sub-r', 'Retired', RETIRED) },
+        ],
+      });
+      expect(body.memberships.map((m) => m.key)).toEqual(['sub-a']);
+      // The guard resolved the stored selection; /me only stops offering it.
+      expect(body.selectedMembership).toBe('sub-r');
+      expect(body.accessibleSubsidiaryIds).toEqual(['sub-r']);
+    });
+
+    it('a person whose only company is retired is offered no tile at all', async () => {
+      const caller = makeStandardUser({ accessibleSubsidiaryIds: ['sub-r'], membership: { kind: 'company', subsidiaryId: 'sub-r' } });
+      const body = await me(caller, { rows: [{ kind: 'assigned', role: 'standard_user', subsidiary: node('sub-r', 'Retired', RETIRED) }] });
+      expect(body.memberships).toEqual([]);
+    });
+
+    it('the central reporter tile stays while any granted company is active', async () => {
+      const caller = makeStandardUser({ accessibleSubsidiaryIds: ['sub-a', 'sub-r'], membership: { kind: 'central_reporter' } });
+      const body = await me(caller, {
+        rows: [
+          { kind: 'central_reporter', role: 'standard_user', subsidiary: node('sub-r', 'Retired', RETIRED) },
+          { kind: 'central_reporter', role: 'standard_user', subsidiary: node('sub-a', 'Alpha') },
+        ],
+      });
+      expect(body.memberships.map((m) => [m.key, m.kind])).toEqual([['central_reporter', 'central_reporter']]);
+    });
+
+    it('the central reporter tile goes once every granted company is retired', async () => {
+      const caller = makeStandardUser({ accessibleSubsidiaryIds: ['sub-r', 'sub-q'], membership: { kind: 'central_reporter' } });
+      const body = await me(caller, {
+        rows: [
+          { kind: 'assigned', role: 'standard_user', subsidiary: node('sub-t', 'Tee') },
+          { kind: 'central_reporter', role: 'standard_user', subsidiary: node('sub-r', 'Retired', RETIRED) },
+          { kind: 'central_reporter', role: 'standard_user', subsidiary: node('sub-q', 'Quit', RETIRED) },
+        ],
+      });
+      expect(body.memberships.map((m) => m.key)).toEqual(['sub-t']);
+    });
+
+    it('asks the database for each company\'s retirement with the tile', async () => {
+      const caller = makeMasterkey({ membership: { kind: 'organisation', subsidiaryId: null } });
+      const prisma = prismaFor(caller, new Date(), { companies: [] });
+      await new AuthController(prisma as never, {} as PreferencesService).me(caller);
+      expect((prisma.subsidiary.findMany.mock.calls[0] as unknown[] | undefined)?.[0]).toMatchObject({ select: { retiredAt: true } });
+    });
+  });
+
   it("states the closed categories of the caller's company (design D7), as copies", async () => {
     const closed = { 'sub-a': ['Mobile Combustion'] as const };
     const caller = makeStandardUser({ accessibleSubsidiaryIds: ['sub-a'], closedCategories: closed });
@@ -232,7 +299,7 @@ describe('GET /me — the selectable organisations (phase3-round2-foundation)', 
     const prisma = prismaFor(caller);
     const body = await new AuthController(prisma as never, {} as PreferencesService).me(caller);
     expect(prisma.organisationMembership.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { profileId: caller.id, removedAt: null, organisation: { offboardedAt: null } },
+      where: { profileId: caller.id, acceptedAt: { not: null }, removedAt: null, organisation: { offboardedAt: null } },
     }));
     expect(body.organisations).toEqual([{ organisationId: caller.organisationId, legalName: 'Org One', tradingName: null, role: 'masterkey', selected: true }]);
     expect(body.selectedOrganisationId).toBe(caller.organisationId);

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -14,6 +15,15 @@ import { LocationsService } from './locations.service';
 import { CreateLocationDto } from './dto/create-location.dto';
 import { UpdateLocationDto } from './dto/update-location.dto';
 import { ParseUuidParamPipe } from '../common/parse-uuid-param.pipe';
+import { errorBody } from '../common/api-error';
+
+/** `includeRetired`: absent for entry (the default), `true` for history; any
+ *  other value is refused rather than read as either. */
+export function parseIncludeRetired(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  if (value === 'true') return true;
+  throw new BadRequestException(errorBody('validation_failed', ['includeRetired must be true when given']));
+}
 
 @Controller('locations')
 export class LocationsController {
@@ -23,8 +33,9 @@ export class LocationsController {
   list(
     @CurrentUser() user: RequestUser,
     @Query('subsidiaryId') subsidiaryId?: string,
+    @Query('includeRetired') includeRetired?: string,
   ) {
-    return this.service.list(user, subsidiaryId);
+    return this.service.list(user, subsidiaryId, { includeRetired: parseIncludeRetired(includeRetired) });
   }
 
   @Get(':id')

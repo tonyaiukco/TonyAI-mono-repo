@@ -1,11 +1,13 @@
 import { ForbiddenException } from '@nestjs/common';
-import { InvitationStatus, Prisma } from '@tonyai/db';
+import { Prisma, type ReviewAssignment } from '@tonyai/db';
 import {
   can,
   mayDecideRecord,
   recordApprover,
   reviewAssignmentRoute,
+  type PendingRouting,
   type RecordApprover,
+  type ReviewAssignmentDTO,
 } from '@tonyai/shared-types';
 import { AccountDisabledError } from '../auth/access-errors';
 import type { RequestUser } from '../auth/auth.types';
@@ -48,13 +50,13 @@ export class NotRecordApproverError extends ForbiddenException {
 /**
  * "An active super_admin" of a company (ruling R3; phase3 design D6): an
  * account holding a super_admin's company row there (never a grant row, which
- * gives entry only), not disabled, with an accepted invitation — or none, for
- * an account that was never invited (seeded or provisioned).
+ * gives entry only), not disabled, whose membership of the company's
+ * organisation stands and was accepted (PR2: acceptance is the membership's —
+ * an invitation pending in another organisation, or accepted there, says
+ * nothing here; a seeded or provisioned account is accepted at creation).
  */
-export const ACTIVE_ACCOUNT: Prisma.ProfileWhereInput = {
-  disabledAt: null,
-  OR: [{ invitation: null }, { invitation: { status: InvitationStatus.accepted } }],
-};
+export const ACTIVE_ACCOUNT: Prisma.ProfileWhereInput = { disabledAt: null };
+export const ACCEPTED_MEMBERSHIP: Prisma.OrganisationMembershipWhereInput = { removedAt: null, acceptedAt: { not: null } };
 const SUPER_ADMIN_ROW = { kind: 'assigned', role: 'super_admin' } as const;
 
 /** The companies among `subsidiaryIds` that have an active super_admin — one query. */
@@ -62,12 +64,46 @@ export async function companiesWithActiveSuperAdmin(db: Db, subsidiaryIds: reado
   const ids = [...new Set(subsidiaryIds)];
   if (!ids.length) return new Set();
   const rows = await db.userSubsidiaryAccess.findMany({
-    // phase3-round2-foundation: and a membership of its organisation that stands.
-    where: { subsidiaryId: { in: ids }, ...SUPER_ADMIN_ROW, profile: ACTIVE_ACCOUNT, membership: { removedAt: null } },
+    // phase3-round2-foundation: and a membership of its organisation that
+    // stands; PR2: and was accepted.
+    where: { subsidiaryId: { in: ids }, ...SUPER_ADMIN_ROW, profile: ACTIVE_ACCOUNT, membership: ACCEPTED_MEMBERSHIP },
     select: { subsidiaryId: true },
     distinct: ['subsidiaryId'],
   });
   return new Set(rows.map((r) => r.subsidiaryId));
+}
+
+/**
+ * The active super_admins of each company among `subsidiaryIds` — one query
+ * (the same reading as `companiesWithActiveSuperAdmin`, keeping who they are).
+ */
+export async function activeSuperAdminsOf(db: Db, subsidiaryIds: readonly string[]): Promise<Map<string, Set<string>>> {
+  const ids = [...new Set(subsidiaryIds)];
+  const out = new Map<string, Set<string>>();
+  if (!ids.length) return out;
+  const rows = await db.userSubsidiaryAccess.findMany({
+    where: { subsidiaryId: { in: ids }, ...SUPER_ADMIN_ROW, profile: ACTIVE_ACCOUNT, membership: ACCEPTED_MEMBERSHIP },
+    select: { subsidiaryId: true, userId: true },
+  });
+  for (const r of rows) {
+    const set = out.get(r.subsidiaryId) ?? new Set<string>();
+    set.add(r.userId);
+    out.set(r.subsidiaryId, set);
+  }
+  return out;
+}
+
+/**
+ * PR2 (item 27): whether a routed company queue still has someone to decide
+ * it — an active super_admin of the company OTHER THAN the item's author, who
+ * may never decide their own item. An author promoted since the submission to
+ * the company's only super_admin leaves the queue unstaffed, so the masterkeys
+ * decide it (spec submission-review, "Fallback and self-review").
+ */
+export function staffedBesidesAuthor(superAdmins: ReadonlySet<string> | undefined, author: string | null): boolean {
+  if (!superAdmins) return false;
+  for (const id of superAdmins) if (id !== author) return true;
+  return false;
 }
 
 interface PendingRef {
@@ -75,6 +111,81 @@ interface PendingRef {
   status: string;
   createdBy: string | null;
   subsidiaryId: string;
+  /** PR2: the attempt whose stored route applies (absent: the live rule). */
+  submissionCount?: number;
+}
+
+/** What is reviewed: a record, or a fuel package (its records carry its route). */
+export type ReviewSubject = 'record' | 'package';
+
+/** A stored route as the queues read it (PR2, task 4.2). */
+export type CurrentAssignment = Pick<
+  ReviewAssignment,
+  'id' | 'organisationId' | 'subsidiaryId' | 'subject' | 'activityRecordId' | 'fuelBatchId' | 'packageAssignmentId' | 'submissionCount' | 'submittedAt' | 'submittedBy' | 'queue' | 'reason'
+>;
+
+/**
+ * phase3-round2-access-tree-and-upload (item 27, task 4.2): the stored route
+ * of each pending item's CURRENT attempt (`submissionCount`) — one query. An
+ * item with none is a legacy attempt (submitted before the foundation): the
+ * live rule still routes it until an audited reconciliation gives it one.
+ */
+export async function currentAssignments(
+  db: Db,
+  subject: ReviewSubject,
+  refs: readonly { id: string; status: string; submissionCount?: number }[],
+): Promise<Map<string, CurrentAssignment>> {
+  const pending = refs.filter((r) => isPending(r.status) && r.submissionCount !== undefined);
+  const out = new Map<string, CurrentAssignment>();
+  if (!pending.length) return out;
+  const ids = pending.map((r) => r.id);
+  const rows = await db.reviewAssignment.findMany({
+    where: subject === 'record' ? { activityRecordId: { in: ids } } : { fuelBatchId: { in: ids }, subject: 'package' },
+    select: {
+      id: true, organisationId: true, subsidiaryId: true, subject: true, activityRecordId: true, fuelBatchId: true,
+      packageAssignmentId: true, submissionCount: true, submittedAt: true, submittedBy: true, queue: true, reason: true,
+    },
+  });
+  const attempt = new Map(pending.map((r) => [r.id, r.submissionCount]));
+  for (const row of rows) {
+    const itemId = subject === 'record' ? row.activityRecordId : row.fuelBatchId;
+    if (itemId && attempt.get(itemId) === row.submissionCount) out.set(itemId, row);
+  }
+  return out;
+}
+
+/**
+ * The approver of an attempt with a stored route: its queue's — the
+ * masterkeys, or the owning company's super_admins. When the company has no
+ * active super_admin other than the item's author any more (one withdrawn
+ * since the submission, or the author promoted to its only one —
+ * `staffedBesidesAuthor`), the masterkeys decide it, the fallback the rule has
+ * always had; the route itself never moves (its row is not rewritten).
+ */
+export function routedApprover(queue: string, companyStaffedNow: boolean): RecordApprover {
+  return queue === 'company_super_admins' && companyStaffedNow ? 'super_admin' : 'masterkey';
+}
+
+/** A pending item's routing for its DTO (PR2): its stored route, or none (legacy). */
+export function routingOf(assignment: CurrentAssignment | undefined): PendingRouting {
+  if (!assignment) return { kind: 'unassigned' };
+  return {
+    kind: 'assigned',
+    assignment: {
+      id: assignment.id,
+      organisationId: assignment.organisationId,
+      subsidiaryId: assignment.subsidiaryId,
+      subject: assignment.subject === 'package' ? 'package' : 'record',
+      activityRecordId: assignment.activityRecordId,
+      fuelBatchId: assignment.fuelBatchId,
+      packageAssignmentId: assignment.packageAssignmentId,
+      submissionCount: assignment.submissionCount,
+      submittedAt: assignment.submittedAt.toISOString(),
+      submittedBy: assignment.submittedBy,
+      queue: assignment.queue === 'company_super_admins' ? 'company_super_admins' : 'organisation_masterkeys',
+      reason: assignment.reason as ReviewAssignmentDTO['reason'],
+    },
+  };
 }
 
 /**
@@ -139,16 +250,30 @@ async function authorRolesIn(
  * the page's authors, their company rows and its companies, never one per row.
  * A record in any other status maps to null.
  */
-export async function approversFor(db: Db, records: readonly PendingRef[], organisationId: string | null): Promise<Map<string, RecordApprover | null>> {
+export async function approversFor(
+  db: Db,
+  records: readonly PendingRef[],
+  organisationId: string | null,
+  subject: ReviewSubject = 'record',
+  assignments?: Map<string, CurrentAssignment>,
+): Promise<Map<string, RecordApprover | null>> {
   const out = new Map<string, RecordApprover | null>();
   const pending = records.filter((r) => isPending(r.status));
   for (const r of records) if (!isPending(r.status)) out.set(r.id, null);
   if (!pending.length) return out;
-  const [authors, staffed] = await Promise.all([
+  const [authors, superAdmins, routed] = await Promise.all([
     authorRolesIn(db, organisationId, pending),
-    companiesWithActiveSuperAdmin(db, pending.map((r) => r.subsidiaryId)),
+    activeSuperAdminsOf(db, pending.map((r) => r.subsidiaryId)),
+    assignments ? Promise.resolve(assignments) : currentAssignments(db, subject, pending),
   ]);
+  const staffed = new Set(superAdmins.keys());
   for (const r of pending) {
+    // PR2: the current attempt's stored route; the live rule for a legacy one.
+    const assignment = routed.get(r.id);
+    if (assignment) {
+      out.set(r.id, routedApprover(assignment.queue, staffedBesidesAuthor(superAdmins.get(r.subsidiaryId), r.createdBy)));
+      continue;
+    }
     out.set(
       r.id,
       recordApprover({
@@ -185,7 +310,7 @@ export type DecisionKind = 'review' | 'reject' | 'approve';
 export async function assertRecordApprover(
   tx: Db,
   user: RequestUser,
-  record: { createdBy: string | null; subsidiaryId: string },
+  record: DecidedItem,
   kind: DecisionKind,
 ): Promise<RecordApprover> {
   return (await checkRecordApprover(tx, user, record, kind)).approver;
@@ -197,10 +322,24 @@ export async function assertRecordApprover(
  * row names the role that authorised it, not the one the request was
  * authenticated with.
  */
+/**
+ * What a decision reads of the item decided: its author and company and, for
+ * PR2's stored route, its id and current attempt (`subject` 'package' for a
+ * fuel package). Without an attempt the live rule decides (a legacy caller).
+ */
+export interface DecidedItem {
+  createdBy: string | null;
+  subsidiaryId: string;
+  id?: string;
+  submissionCount?: number;
+  status?: string;
+  subject?: ReviewSubject;
+}
+
 export async function deciderFor(
   tx: Db,
   user: RequestUser,
-  record: { createdBy: string | null; subsidiaryId: string },
+  record: DecidedItem,
   kind: DecisionKind,
 ): Promise<RequestUser> {
   const { deciderRole } = await checkRecordApprover(tx, user, record, kind);
@@ -210,10 +349,10 @@ export async function deciderFor(
 async function checkRecordApprover(
   tx: Db,
   user: RequestUser,
-  record: { createdBy: string | null; subsidiaryId: string },
+  record: DecidedItem,
   kind: DecisionKind,
 ): Promise<{ approver: RecordApprover; deciderRole: RequestUser['role'] }> {
-  const [decider, authors, staffed] = await Promise.all([
+  const [decider, authors, superAdmins, routed] = await Promise.all([
     tx.profile.findUnique({
       where: { id: user.id },
       select: {
@@ -221,15 +360,18 @@ async function checkRecordApprover(
         subsidiaryAccess: { where: { subsidiaryId: record.subsidiaryId, kind: 'assigned' }, select: { role: true } },
         // phase3-round2-foundation: the decider's membership of the organisation
         // the request acts in — its role there, never the profile's.
-        organisationMemberships: { where: { organisationId: user.organisationId ?? undefined }, select: { role: true, removedAt: true } },
+        organisationMemberships: { where: { organisationId: user.organisationId ?? undefined }, select: { role: true, removedAt: true, acceptedAt: true } },
       },
     }),
     authorRolesIn(tx, user.organisationId, [record]),
-    companiesWithActiveSuperAdmin(tx, [record.subsidiaryId]),
+    activeSuperAdminsOf(tx, [record.subsidiaryId]),
+    record.id && record.submissionCount !== undefined
+      ? currentAssignments(tx, record.subject ?? 'record', [{ id: record.id, status: record.status ?? 'submitted', submissionCount: record.submissionCount }])
+      : Promise.resolve(new Map<string, CurrentAssignment>()),
   ]);
   if (!decider || decider.disabledAt) throw new AccountDisabledError();
   const membership = user.organisationId ? decider.organisationMemberships[0] : undefined;
-  if (!membership || membership.removedAt) throw new ForbiddenException('Only a masterkey or a super_admin may decide records');
+  if (!membership || membership.removedAt || !membership.acceptedAt) throw new ForbiddenException('Only a masterkey or a super_admin may decide records');
   let deciderRole: RequestUser['role'];
   if (can(membership.role, 'scope.organisation')) {
     deciderRole = membership.role;
@@ -252,11 +394,18 @@ async function checkRecordApprover(
     if (kind === 'review') throw new SelfReviewRefusedError();
     if (kind === 'approve') throw new SelfApprovalRefusedError();
   }
-  const approver = recordApprover({
-    authorRole: authors.roleOf(record),
-    authorDisabled: authors.disabled(record),
-    companyHasActiveSuperAdmin: staffed.has(record.subsidiaryId),
-  });
+  // PR2: the current attempt's stored route, re-read in the decision's own
+  // transaction; the live rule for a legacy attempt. The decider's current
+  // authority is checked either way (above and `mayDecideRecord`).
+  const assignment = record.id ? routed.get(record.id) : undefined;
+  const companySuperAdmins = superAdmins.get(record.subsidiaryId);
+  const approver = assignment
+    ? routedApprover(assignment.queue, staffedBesidesAuthor(companySuperAdmins, record.createdBy))
+    : recordApprover({
+        authorRole: authors.roleOf(record),
+        authorDisabled: authors.disabled(record),
+        companyHasActiveSuperAdmin: !!companySuperAdmins?.size,
+      });
   if (!mayDecideRecord({ id: user.id, role: deciderRole }, record, approver)) {
     throw new NotRecordApproverError(approver);
   }
@@ -277,7 +426,11 @@ async function checkRecordApprover(
  * active super_admin. The pairs (author, company) of active super_admin rows
  * are read once; an organisation holds few.
  */
-export async function awaitingDecisionWhere(db: Db, user: RequestUser): Promise<Prisma.ActivityRecordWhereInput | null> {
+export async function awaitingDecisionWhere(
+  db: Db,
+  user: RequestUser,
+  subject: ReviewSubject = 'record',
+): Promise<Prisma.ActivityRecordWhereInput | null> {
   if (!can(user.role, 'record.decide') || !user.organisationId) return null;
   const organisationId = user.organisationId;
   const [masterkeys, superAdminRows] = await Promise.all([
@@ -288,27 +441,89 @@ export async function awaitingDecisionWhere(db: Db, user: RequestUser): Promise<
     }),
     db.userSubsidiaryAccess.findMany({
       where: { organisationId, ...SUPER_ADMIN_ROW, profile: { disabledAt: null }, membership: { removedAt: null } },
-      select: { userId: true, subsidiaryId: true, profile: { select: { disabledAt: true, invitation: { select: { status: true } } } } },
+      select: { userId: true, subsidiaryId: true, membership: { select: { acceptedAt: true } } },
     }),
   ]);
   const masterkeyIds = masterkeys.map((m) => m.profileId);
   // Authors who are super_admins of the record's company (their records go to
   // the masterkeys while they are not disabled, whether or not they accepted).
   const bySuperAdmin: Prisma.ActivityRecordWhereInput[] = superAdminRows.map((r) => ({ createdBy: r.userId, subsidiaryId: r.subsidiaryId }));
-  // Companies staffed by an ACTIVE super_admin (an accepted invitation or none).
-  const staffed = [...new Set(superAdminRows
-    .filter((r) => r.profile.invitation === null || r.profile.invitation.status === InvitationStatus.accepted)
-    .map((r) => r.subsidiaryId))];
+  // Companies staffed by an ACTIVE super_admin (an accepted membership), and
+  // who staffs them (a routed item's author never counts for its own queue).
+  const activeRows = superAdminRows.filter((r) => r.membership.acceptedAt !== null);
+  const staffed = [...new Set(activeRows.map((r) => r.subsidiaryId))];
+  const superAdminsByCompany = new Map<string, Set<string>>();
+  for (const r of activeRows) {
+    const set = superAdminsByCompany.get(r.subsidiaryId) ?? new Set<string>();
+    set.add(r.userId);
+    superAdminsByCompany.set(r.subsidiaryId, set);
+  }
   const pending: Prisma.ActivityRecordWhereInput = { status: { in: [...PENDING_STATUSES] } };
   const toMasterkeys: Prisma.ActivityRecordWhereInput[] = [
     ...(masterkeyIds.length ? [{ createdBy: { in: masterkeyIds } }] : []),
     ...bySuperAdmin,
     { subsidiaryId: { notIn: staffed } },
   ];
-  if (user.role === 'masterkey') return { ...pending, OR: toMasterkeys };
-  // A super_admin: the records of its companies routed to their super_admin.
-  const mine = user.accessibleSubsidiaryIds.filter((id) => staffed.includes(id));
-  return { ...pending, AND: [{ subsidiaryId: { in: mine } }, { NOT: { OR: toMasterkeys } }] };
+  // The live rule: legacy attempts, which have no stored route.
+  let legacy: Prisma.ActivityRecordWhereInput;
+  if (user.role === 'masterkey') {
+    legacy = { ...pending, OR: toMasterkeys };
+  } else {
+    // A super_admin: the records of its companies routed to their super_admin.
+    const mine = user.accessibleSubsidiaryIds.filter((id) => staffed.includes(id));
+    legacy = { ...pending, AND: [{ subsidiaryId: { in: mine } }, { NOT: { OR: toMasterkeys } }] };
+  }
+  // PR2 (item 27, task 4.2): every pending item of the organisation whose
+  // CURRENT attempt has a stored route, read once; the queue is the route's.
+  const routed = subject === 'record'
+    ? await db.$queryRaw<{ id: string; subsidiaryId: string; createdBy: string | null; queue: string }[]>`
+        SELECT r.id::text AS id, r.subsidiary_id::text AS "subsidiaryId", r.created_by::text AS "createdBy", a.queue
+          FROM activity_records r
+          JOIN subsidiaries s ON s.id = r.subsidiary_id
+          JOIN review_assignments a ON a.activity_record_id = r.id AND a.submission_count = r.submission_count
+         WHERE s.organisation_id = ${organisationId}::uuid AND r.status IN ('submitted', 'under_review')`
+    : await db.$queryRaw<{ id: string; subsidiaryId: string; createdBy: string | null; queue: string }[]>`
+        SELECT b.id::text AS id, b.subsidiary_id::text AS "subsidiaryId", b.created_by::text AS "createdBy", a.queue
+          FROM fuel_batches b
+          JOIN review_assignments a ON a.fuel_batch_id = b.id AND a.submission_count = b.submission_count AND a.subject = 'package'
+         WHERE b.organisation_id = ${organisationId}::uuid AND b.status IN ('submitted', 'under_review')`;
+  const scope = new Set(user.accessibleSubsidiaryIds);
+  const awaiting = routed.filter((r) => {
+    const approver = routedApprover(r.queue, staffedBesidesAuthor(superAdminsByCompany.get(r.subsidiaryId), r.createdBy));
+    if (user.role === 'masterkey') return approver === 'masterkey';
+    // A super_admin of the company, who is not its author (never a self-decision).
+    return approver === 'super_admin' && scope.has(r.subsidiaryId) && r.createdBy !== user.id;
+  }).map((r) => r.id);
+  const assigned = routed.map((r) => r.id);
+  if (!assigned.length) return legacy;
+  return {
+    OR: [
+      ...(awaiting.length ? [{ id: { in: awaiting } }] : []),
+      assigned.length ? { AND: [legacy, { id: { notIn: assigned } }] } : legacy,
+    ],
+  };
+}
+
+/**
+ * PR2 (task 4.3): the route the live rule gives an item NOW, from the same
+ * facts `recordReviewAssignment` reads — for the operator's reconciliation,
+ * which writes it only when nothing that decides it has changed since the
+ * submission (`OnboardingOperator.routing`).
+ */
+export async function liveRouteOf(
+  db: Db,
+  organisationId: string,
+  item: { createdBy: string | null; subsidiaryId: string },
+): Promise<{ queue: string; reason: string }> {
+  const [authors, staffed] = await Promise.all([
+    authorRolesIn(db, organisationId, [item]),
+    companiesWithActiveSuperAdmin(db, [item.subsidiaryId]),
+  ]);
+  return reviewAssignmentRoute({
+    authorRole: authors.roleOf(item),
+    authorDisabled: authors.disabled(item),
+    companyHasActiveSuperAdmin: staffed.has(item.subsidiaryId),
+  });
 }
 
 /**

@@ -206,6 +206,21 @@ describe('SubsidiariesService', () => {
       expect(dto.createdAt).toBe('2026-02-03T04:05:06.000Z');
       expect(dto.updatedAt).toBe('2026-02-03T04:05:06.000Z');
     });
+
+    it('keeps a retired company (history) and states when it was retired — null while active (phase3-round2 PR2)', async () => {
+      const user = makeMasterkey({ accessibleSubsidiaryIds: ['sub-1', 'sub-r'] });
+      prisma.subsidiary.findMany.mockResolvedValue([
+        makeSubsidiary({ id: 'sub-1' }),
+        makeSubsidiary({ id: 'sub-r', retiredAt: new Date('2026-12-01T08:00:00.000Z'), retiredBy: 'u-mk' }),
+      ]);
+
+      const rows = await service.list(user);
+
+      // No retirement filter: the pickers drop a retired company by `retiredAt`.
+      expect(prisma.subsidiary.findMany.mock.calls[0][0].where).not.toHaveProperty('retiredAt');
+      expect(rows.map((r) => [r.id, r.retiredAt])).toEqual([['sub-1', null], ['sub-r', '2026-12-01T08:00:00.000Z']]);
+      expect(rows[1]).not.toHaveProperty('retiredBy');
+    });
   });
 
   describe('get — tenant isolation', () => {
@@ -235,6 +250,12 @@ describe('SubsidiariesService', () => {
       // Critical: tenant check short-circuits before any DB lookup so a
       // cross-tenant id cannot be probed via row existence.
       expect(prisma.subsidiary.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('answers a retired company with its retiredAt — its detail stays readable (phase3-round2 PR2)', async () => {
+      const user = makeStandardUser({ accessibleSubsidiaryIds: ['sub-r'] });
+      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-r', retiredAt: new Date('2026-12-01T08:00:00.000Z') }));
+      await expect(service.get(user, 'sub-r')).resolves.toMatchObject({ id: 'sub-r', retiredAt: '2026-12-01T08:00:00.000Z' });
     });
 
     it('throws NotFound when the id is accessible but the row was deleted', async () => {

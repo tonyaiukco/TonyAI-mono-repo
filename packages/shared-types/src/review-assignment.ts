@@ -1,9 +1,9 @@
 /**
  * phase3-round2-foundation — the review queue of one submission attempt
  * (Round 2 items 26, 27; `review_assignments`). Written in the submit
- * transaction by PR1; PR2 switches the queue list, the decision check and the
- * notices to read it together. Contract: docs/api/endpoints.md "Review
- * assignments".
+ * transaction by PR1; since PR2 the queue list, its counts and the decision
+ * check read it together (no submission notice exists). Contract:
+ * docs/api/endpoints.md "Round 2 access, tree and upload".
  */
 import { authorIsOrganisationReviewer, recordApprover, type RecordApprover, type RecordApproverFacts } from './index';
 
@@ -61,9 +61,9 @@ export interface ReviewAssignmentDTO {
 }
 
 /**
- * A pending item's routing as PR2's queue reads it: PR2 adds it to
- * `ActivityRecordDTO` and `FuelBatchDTO` as an optional `routing` field (absent
- * before it), and reads `awaitingMyDecision` from it for assigned items.
+ * A pending item's routing (PR2): on `ActivityRecordDTO` and `FuelBatchDTO`
+ * as an optional `routing` field, set on pending items only; the queue's
+ * `awaitingMyDecision` reads the same stored route for assigned items.
  */
 export type PendingRouting =
   | { kind: 'assigned'; assignment: ReviewAssignmentDTO }

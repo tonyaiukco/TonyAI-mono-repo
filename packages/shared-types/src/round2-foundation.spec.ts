@@ -192,9 +192,9 @@ describe('tree actions (item 26), from the capabilities', () => {
 
 describe('bulk eligibility (item 29)', () => {
   it('tells a final zero from an unanswered file and a sendable one', () => {
-    const unanswered: BulkEligibilityDTO = { state: 'unresolved', sourceRows: 1871, pendingValues: 1 };
-    const none: BulkEligibilityDTO = { state: 'eligible', sourceRows: 1871, rows: 0, notTaken: [{ reason: 'outside_access', rows: 1871 }] };
-    const some: BulkEligibilityDTO = { state: 'eligible', sourceRows: 1871, rows: 12, notTaken: [] };
+    const unanswered: BulkEligibilityDTO = { state: 'unresolved', sourceRows: 1871, pendingValues: 1, values: [] };
+    const none: BulkEligibilityDTO = { state: 'eligible', sourceRows: 1871, rows: 0, notTaken: [{ reason: 'outside_access', rows: 1871 }], values: [] };
+    const some: BulkEligibilityDTO = { state: 'eligible', sourceRows: 1871, rows: 12, notTaken: [], values: [] };
     expect([unanswered, none, some].map(mayProceedToPreview)).toEqual([false, false, true]);
   });
   it('types an inaccessible same-organisation match without its identity, a foreign-only name as unknown, and an authorised exact match', () => {

@@ -234,6 +234,9 @@ export function makeSubsidiary(overrides: Partial<Subsidiary> = {}): Subsidiary 
     sharePercent: null,
     naceCode: null,
     createdByRole: null,
+    // phase3-round2 PR2, listed for the reason above: active.
+    retiredAt: null,
+    retiredBy: null,
     createdAt: now,
     updatedAt: now,
     ...overrides,
@@ -254,6 +257,9 @@ export function makeLocation(
     address: null,
     authorizedPerson: null,
     locationType: null,
+    // phase3-round2: an active facility.
+    retiredAt: null,
+    retiredBy: null,
     createdAt: now,
     updatedAt: now,
     // The company's organisation, as the facility's scoped read includes it
@@ -337,6 +343,9 @@ export function makeAuditor(overrides: Partial<RequestUser> = {}): RequestUser {
  * membership mirrors `profiles.role`). A profile of another organisation
  * answers no membership, as the database does.
  */
+/** When a stubbed membership was accepted (PR2). */
+export const ACCEPTED_AT = new Date('2026-01-01T00:00:00Z');
+
 export function actorStub<T extends { role?: unknown; organisationId?: unknown; organisation?: { offboardedAt?: Date | null } | null } | null>(profile: T) {
   return async (args?: { select?: { organisationMemberships?: { where?: { organisationId?: string } } } }) => {
     if (!profile) return profile;
@@ -345,7 +354,13 @@ export function actorStub<T extends { role?: unknown; organisationId?: unknown; 
     return {
       ...profile,
       organisationMemberships: held
-        ? [{ role: profile.role, removedAt: null, organisation: { offboardedAt: profile.organisation?.offboardedAt ?? null } }]
+        // PR2: a membership is accepted unless the stub says otherwise.
+        ? [{
+            role: profile.role,
+            removedAt: null,
+            acceptedAt: (profile as { acceptedAt?: Date | null }).acceptedAt === undefined ? ACCEPTED_AT : (profile as { acceptedAt?: Date | null }).acceptedAt,
+            organisation: { offboardedAt: profile.organisation?.offboardedAt ?? null },
+          }]
         : [],
     };
   };

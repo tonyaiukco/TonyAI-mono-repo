@@ -39,10 +39,14 @@ import {
   type Category,
   type CentralReporterGrantInput,
   type CompanyRole,
+  type ExpectedUserAccessRow,
   type UpdateUserRoleRequest,
   type UserAccessGrantDTO,
   type UserRole,
   USER_ROLES,
+  type AcceptInvitationRequest,
+  type RestoreAccessRequest,
+  type InvitationOpenRequest,
 } from '@tonyai/shared-types';
 import { CursorPageQueryDto } from '../../common/cursor-page-query.dto';
 import { canonicalUuid, UUID_SHAPE } from '../../common/parse-uuid-param.pipe';
@@ -87,6 +91,9 @@ export class InviteUserDto implements InviteUserRequest {
   @IsString()
   @MinLength(1)
   @MaxLength(200)
+  // The database counts code points (invitation_issuances_invited_name_check);
+  // MaxLength does not count every one (surrogate pairs, variation selectors).
+  @Matches(/^[\s\S]{1,200}$/u, { message: 'fullName must be at most 200 characters' })
   @Matches(/\S/, { message: 'fullName must not be blank' })
   fullName!: string;
 
@@ -116,6 +123,21 @@ export class UpdateUserRoleDto implements UpdateUserRoleRequest {
   role!: UserRole;
 }
 
+/** One row of `expectedAccess`: the company, the role held there and its categories. */
+export class ExpectedAccessRowDto implements ExpectedUserAccessRow {
+  @Transform(({ value }: { value: unknown }) => canonicalUuid(value) ?? value)
+  @Matches(UUID_SHAPE, { message: 'subsidiaryId must be an id' })
+  subsidiaryId!: string;
+
+  @IsIn(COMPANY_ROLES)
+  role!: CompanyRole;
+
+  @IsArray()
+  @ArrayMaxSize(CATEGORIES.length)
+  @IsIn(CATEGORIES, { each: true })
+  categories!: Category[];
+}
+
 /** PUT /api/v1/users/:id/access — the complete set within the actor's scope. */
 export class ReplaceUserAccessDto implements ReplaceUserAccessRequest {
   @IsArray()
@@ -123,6 +145,15 @@ export class ReplaceUserAccessDto implements ReplaceUserAccessRequest {
   @ValidateNested({ each: true })
   @Type(() => AccessGrantDto)
   access!: AccessGrantDto[];
+
+  /** The assigned company rows the edit was based on (PR2 review, P1). */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_GRANTS)
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => ExpectedAccessRowDto)
+  expectedAccess?: ExpectedAccessRowDto[];
 }
 
 /** A grant that names companies names at least one category (§4.1). */
@@ -276,4 +307,41 @@ export class RegistrationDto implements RegistrationRequest {
 
   @IsIn(SUPPORTED_LOCALES)
   language!: Locale;
+}
+
+/** POST /api/v1/invitations/open — public (PR2). The link's secret, opaque. */
+export class InvitationOpenDto implements InvitationOpenRequest {
+  @IsString()
+  @MaxLength(128)
+  token!: string;
+}
+
+/** POST /api/v1/invitations/accept (PR2): the link's secret; absent for a legacy invitation. */
+export class AcceptInvitationDto implements AcceptInvitationRequest {
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  token?: string;
+}
+
+/** POST /api/v1/users/:id/access/restore (PR2, item 22). */
+export class RestoreAccessDto implements RestoreAccessRequest {
+  @IsString()
+  @Matches(UUID_SHAPE, { message: 'removalId must be an id' })
+  removalId!: string;
+
+  @IsOptional()
+  @IsIn(['assigned', 'central_reporter'])
+  kind?: 'assigned' | 'central_reporter';
+
+  @IsOptional()
+  @IsIn(COMPANY_ROLES)
+  role?: CompanyRole;
+
+  /** An explicit empty list is kept as given: a standard user with no category ticked. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(CATEGORIES.length)
+  @IsIn(CATEGORIES, { each: true })
+  categories?: Category[];
 }

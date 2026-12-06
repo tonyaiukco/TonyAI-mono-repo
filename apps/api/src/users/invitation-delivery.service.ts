@@ -1,24 +1,33 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { InvitationStatus, type PrismaClient } from '@tonyai/db';
+import type { PrismaClient } from '@tonyai/db';
 import { isLocale, DEFAULT_LOCALE } from '@tonyai/shared-types';
 import { REGISTRATION_CONSENT_KIND } from '../auth/access-admin.service';
 import { MailService } from '../mail/mail.service';
 import { AuthAdminError, AuthAdminService } from './auth-admin.service';
 import { AuthSyncService } from './auth-sync.service';
+import { newInvitationSecret } from './invitation-issuances';
 
-/** What a delivery attempt ended in — recorded on the invitation either way. */
+/** What a delivery attempt ended in — recorded on the generation either way. */
 export type DeliveryOutcome =
   | { delivered: true }
   | { delivered: false; step: 'auth' | 'email'; code: string }
   | { delivered: false; skipped: 'not_pending' | 'disabled' | 'missing' };
 
 /**
- * The steps of an invitation that run outside the database (K4, K5): the
- * Supabase Auth user (with the profile's own id), a fresh invitation link,
- * and the TR/EN email carrying it. Each attempt is counted on the invitation
- * and its outcome recorded there — `sent`, or the step it stopped at with a
- * short code — so a partial failure is visible on the users screen and a
- * re-send (or `pnpm onboarding provision`, re-run) completes it.
+ * The steps of an invitation that run outside the database (K4, K5), for ONE
+ * generation (PR2, design Decision 3): for a new account the Supabase Auth
+ * user (with the profile's own id, born banned until the sync), then a fresh
+ * one-use application link and the TR/EN email carrying it. An existing
+ * identity's generation has no Auth step — it is accepted with the person's
+ * own credentials. Each attempt is counted on the generation and its outcome
+ * recorded there — `sent` with the delivering attempt's own time, or the step
+ * it stopped at with a short code — so a partial failure is visible on the
+ * users screen and a resend (or `pnpm onboarding reconcile`) completes it.
+ *
+ * The link's digest is stored only once the email carrying it was accepted
+ * for delivery: a failed attempt never voids the link an earlier one
+ * delivered. A legacy (Auth-link) generation is never delivered again — a
+ * resend replaces it with a generation of its own.
  *
  * `db` is the API's runtime client, or the owner's in the operator CLI.
  */
@@ -32,110 +41,110 @@ export class InvitationDeliveryService {
     private readonly authSync: AuthSyncService,
   ) {}
 
-  async deliver(db: PrismaClient, profileId: string): Promise<DeliveryOutcome> {
-    const invitation = await db.invitation.findUnique({
-      where: { profileId },
+  async deliver(db: PrismaClient, generationId: string): Promise<DeliveryOutcome> {
+    const generation = await db.invitationIssuance.findUnique({
+      where: { id: generationId },
       select: {
-        status: true,
+        profileId: true,
+        openKey: true,
+        expiryBasis: true,
+        expiresAt: true,
+        audience: true,
         language: true,
-        invitedBy: true,
-        profile: {
+        issuedBy: true,
+        recipientEmail: true,
+        membership: {
           select: {
-            email: true,
-            fullName: true,
-            disabledAt: true,
+            acceptedAt: true,
+            removedAt: true,
             organisation: { select: { legalName: true, tradingName: true, offboardedAt: true } },
+            profile: { select: { fullName: true, disabledAt: true, language: true } },
           },
         },
       },
     });
-    if (!invitation || !invitation.profile.organisation) return { delivered: false, skipped: 'missing' };
-    if (invitation.status !== InvitationStatus.pending) return { delivered: false, skipped: 'not_pending' };
-    // A disabled account, or any member of an offboarded organisation (K6).
-    if (invitation.profile.disabledAt || invitation.profile.organisation.offboardedAt) {
-      return { delivered: false, skipped: 'disabled' };
+    if (!generation) return { delivered: false, skipped: 'missing' };
+    const { membership, profileId } = generation;
+    if (!generation.openKey || generation.expiryBasis !== 'issuance' || membership.acceptedAt) {
+      return { delivered: false, skipped: 'not_pending' };
     }
-    const { email, fullName, organisation } = invitation.profile;
+    if (generation.expiresAt && generation.expiresAt.getTime() <= Date.now()) return { delivered: false, skipped: 'not_pending' };
+    // A membership this organisation ended, or an offboarded organisation
+    // (K6) — this generation's, never the home one. A disabled identity gets
+    // no new account's email; an existing identity invited from another
+    // organisation is sent its invitation whatever another organisation did
+    // to it — the inviter's view never tells (security-rls review P2) — and
+    // its acceptance is still refused while it is disabled.
+    if (membership.removedAt || membership.organisation.offboardedAt) return { delivered: false, skipped: 'disabled' };
+    if (membership.profile.disabledAt && generation.audience !== 'existing_identity') return { delivered: false, skipped: 'disabled' };
 
-    // This attempt's own time, stamped before its link is made: the delivered
-    // generation is dated from it (below), never from a later attempt that
-    // overlapped this one.
     const attemptAt = new Date();
-    await db.invitation.updateMany({
-      where: { profileId, status: InvitationStatus.pending },
+    await db.invitationIssuance.updateMany({
+      where: { id: generationId, openKey: { not: null } },
       data: { attempts: { increment: 1 }, lastAttemptAt: attemptAt },
     });
 
-    let token: string | null = null;
-    try {
-      // Born banned (`ensureUser`): whatever happens from here on, an Auth user
-      // exists only banned until the sync below has applied the profile's state.
-      const { banned } = await this.authAdmin.ensureUser(profileId, email);
-      // Disabled while the Auth user was being created: its own sync may have
-      // found no user to ban — the one just made is banned already.
-      const now = await db.profile.findUnique({
-        where: { id: profileId },
-        select: { disabledAt: true, organisation: { select: { offboardedAt: true } } },
-      });
-      const disabled = Boolean(now?.disabledAt || now?.organisation?.offboardedAt);
-      // The profile's state reaches the user through the durable protocol,
-      // never directly (Codex review, finding 2): arm the flag, then let the
-      // sync apply whatever state it reads under the account's lock — the
-      // unban for a banned user of an enabled account, the ban for one
-      // disabled meanwhile. A failure stays flagged for `pnpm onboarding
-      // reconcile`. An unbanned user of an enabled account is left alone: the
-      // sync replaces the password, and an invitee who already confirmed (and
-      // chose one) would lose it (security re-review of `be2b8d9`, P2).
-      let synced = true;
-      if (banned || disabled) {
-        await db.profile.updateMany({
-          where: { id: profileId },
-          data: { authSyncPendingSince: new Date(), authSyncGeneration: { increment: 1 } },
-        });
-        synced = await this.authSync.apply(db, profileId);
+    if (generation.audience === 'new_account') {
+      try {
+        // Born banned (`ensureUser`): an Auth user exists only banned until
+        // the sync below has applied the profile's state.
+        const { banned } = await this.authAdmin.ensureUser(profileId, generation.recipientEmail);
+        const now = await db.profile.findUnique({ where: { id: profileId }, select: { disabledAt: true } });
+        const disabled = Boolean(now?.disabledAt);
+        // The profile's state reaches the user through the durable protocol
+        // (Codex review, finding 2); an unbanned user of an enabled account is
+        // left alone, so a password already chosen survives.
+        let synced = true;
+        if (banned || disabled) {
+          await db.profile.updateMany({
+            where: { id: profileId },
+            data: { authSyncPendingSince: new Date(), authSyncGeneration: { increment: 1 } },
+          });
+          synced = await this.authSync.apply(db, profileId);
+        }
+        if (disabled) return { delivered: false, skipped: 'disabled' };
+        if (!synced) return this.fail(db, generationId, 'auth', 'auth_unavailable');
+      } catch (error) {
+        const code = error instanceof AuthAdminError ? error.code : 'auth_unavailable';
+        if (!(error instanceof AuthAdminError)) this.logger.error(`Invitation Auth step failed: ${(error as Error).name}`);
+        return this.fail(db, generationId, 'auth', code);
       }
-      if (disabled) return { delivered: false, skipped: 'disabled' };
-      // Still banned: a link would only reach a person who cannot use it.
-      if (!synced) return this.fail(db, profileId, 'auth', 'auth_unavailable');
-      // Minting voids the previous link — only once the email can carry the new one.
-      if (this.mail.config) token = await this.authAdmin.inviteToken(profileId, email);
-    } catch (error) {
-      const code = error instanceof AuthAdminError ? error.code : 'auth_unavailable';
-      if (!(error instanceof AuthAdminError)) this.logger.error(`Invitation Auth step failed: ${(error as Error).name}`);
-      return this.fail(db, profileId, 'auth', code);
     }
 
-    const link = token ? this.mail.confirmLink(token, 'invite') : null;
-    if (!link) return this.fail(db, profileId, 'email', 'mail_not_configured');
-    const inviter = invitation.invitedBy
-      ? (await db.profile.findUnique({ where: { id: invitation.invitedBy }, select: { fullName: true } }))?.fullName ?? null
+    const { secret, digest } = newInvitationSecret();
+    const link = this.mail.invitationLink(secret);
+    if (!link) return this.fail(db, generationId, 'email', 'mail_not_configured');
+    const inviter = generation.issuedBy
+      ? (await db.profile.findUnique({ where: { id: generation.issuedBy }, select: { fullName: true } }))?.fullName ?? null
       : null;
     // A first administrator who registered the organisation holds the consent
     // registration records; one the operator provisioned holds none.
-    const selfRegistered = !invitation.invitedBy
+    const selfRegistered = !generation.issuedBy
       && (await db.consent.count({ where: { profileId, kind: REGISTRATION_CONSENT_KIND } })) > 0;
-    const sent = await this.mail.send(email, {
+    const language = generation.language ?? membership.profile.language;
+    const sent = await this.mail.send(generation.recipientEmail, {
       kind: 'invitation',
-      language: isLocale(invitation.language) ? invitation.language : DEFAULT_LOCALE,
-      name: fullName,
-      organisation: organisation.tradingName || organisation.legalName,
+      language: isLocale(language) ? language : DEFAULT_LOCALE,
+      name: membership.profile.fullName,
+      organisation: membership.organisation.tradingName || membership.organisation.legalName,
       inviter,
       selfRegistered,
       link,
     });
-    if (!sent.ok) return this.fail(db, profileId, 'email', sent.code);
+    if (!sent.ok) return this.fail(db, generationId, 'email', sent.code);
 
-    // Still pending: a disable in the meantime revoked it, and that stands.
-    await db.invitation.updateMany({
-      where: { profileId, status: InvitationStatus.pending },
-      data: { status: InvitationStatus.sent, sentAt: new Date(), lastAttemptAt: attemptAt, lastErrorStep: null, lastErrorCode: null },
+    // Still open: a cancellation, a resend or an acceptance meanwhile stands,
+    // and this link then never works.
+    await db.invitationIssuance.updateMany({
+      where: { id: generationId, openKey: { not: null } },
+      data: { verifierDigest: digest, sentAt: new Date(), lastAttemptAt: attemptAt, lastErrorStep: null, lastErrorCode: null },
     });
     return { delivered: true };
   }
 
-  private async fail(db: PrismaClient, profileId: string, step: 'auth' | 'email', code: string): Promise<DeliveryOutcome> {
-    await db.invitation.updateMany({
-      where: { profileId, status: InvitationStatus.pending },
+  private async fail(db: PrismaClient, generationId: string, step: 'auth' | 'email', code: string): Promise<DeliveryOutcome> {
+    await db.invitationIssuance.updateMany({
+      where: { id: generationId, openKey: { not: null } },
       data: { lastErrorStep: step, lastErrorCode: code },
     });
     this.logger.warn(`Invitation delivery stopped at the ${step} step: ${code}`);

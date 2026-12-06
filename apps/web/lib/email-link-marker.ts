@@ -28,7 +28,7 @@ export const EMAIL_LINK_MARKER_KEY = "tonyai.emailLink";
 /** An email link's one-time token expires in an hour (`otp_expiry`); so does its marker. */
 export const EMAIL_LINK_MARKER_TTL_MS = 60 * 60 * 1000;
 
-type MarkerStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export type MarkerStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 /** An Auth access token's `session_id` claim, or null when it has none or cannot be read. */
 export function sessionIdOf(accessToken: string | undefined): string | null {

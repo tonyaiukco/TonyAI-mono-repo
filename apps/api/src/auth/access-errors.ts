@@ -100,7 +100,7 @@ export class RegistrationCodeInvalidError extends ForbiddenException {
 
 export class InvitationClosedError extends ConflictException {
   constructor() {
-    super(errorBody('invitation_closed', 'This invitation was already accepted.'));
+    super(errorBody('invitation_closed', 'This invitation is no longer open.'));
   }
 }
 
@@ -171,5 +171,31 @@ export class MembershipRoleConflictError extends ConflictException {
 export class MembershipExistsError extends ConflictException {
   constructor(role: string) {
     super(errorBody('membership_exists', `This person already holds the role ${role} in this company.`, { role }));
+  }
+}
+
+/** 409 `access_restore_incomplete` (PR2, item 22): a kept withdrawal that does
+ *  not record its kind, role or categories, not supplied by the request. */
+export class AccessRestoreIncompleteError extends ConflictException {
+  constructor() {
+    super(errorBody('access_restore_incomplete', 'This removal does not record everything a restore needs. Choose the missing role, kind or categories, then restore.'));
+  }
+}
+
+/** 409 `access_restore_superseded` (PR2 review, N2): a later withdrawal of the
+ *  same company and kind exists — only the latest is given back. Nothing
+ *  changed. No params. */
+export class AccessRestoreSupersededError extends ConflictException {
+  constructor() {
+    super(errorBody('access_restore_superseded', 'A later removal of this access replaced this one. Reload the page and restore the latest removal instead.'));
+  }
+}
+
+/** 409 `access_changed` (PR2 review, P1): the access a save was based on
+ *  (`expectedAccess`) is no longer what the person holds within the caller's
+ *  view. Nothing changed. No params. */
+export class AccessChangedError extends ConflictException {
+  constructor() {
+    super(errorBody('access_changed', "This person's access changed meanwhile. Reopen and try again."));
   }
 }

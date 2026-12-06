@@ -116,16 +116,21 @@ export function OnboardingGate({ path, children }: { path: string; children: Rea
   // The wizard first; then the company picker (phase3 design D4): several
   // memberships and none selected open the picker from any address, and one
   // membership is selected without asking.
-  const target = setupOrCompanyRedirect(user, path, finishedInThisTab);
+  // phase3-round2 (task 3.1): the tab's own choice decides whether a masterkey
+  // with one company still meets the picker (it offers "Add company").
+  const storedKey = useReportingContextStore((s) => membershipKeyFor(s.membership, user?.id));
+  const target = setupOrCompanyRedirect(user, path, finishedInThisTab, storedKey);
   useEffect(() => {
     if (target) router.replace(target);
   }, [target, router]);
 
-  const storedKey = useReportingContextStore((s) => membershipKeyFor(s.membership, user?.id));
-  const onlyKey = automaticMembership(user, storedKey);
+  const onlyKey = automaticMembership(user, storedKey, path);
+  // The membership is selected inside the organisation `/me` was read in, so
+  // a person in several organisations keeps naming it.
+  const organisationId = user?.selectedOrganisationId ?? undefined;
   useEffect(() => {
-    if (user && onlyKey) useReportingContextStore.getState().selectMembership(user.id, onlyKey);
-  }, [user, onlyKey]);
+    if (user && onlyKey) useReportingContextStore.getState().selectMembership(user.id, onlyKey, organisationId);
+  }, [user, onlyKey, organisationId]);
 
   if (!user && failed) {
     return (

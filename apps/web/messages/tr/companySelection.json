@@ -5,5 +5,30 @@
   "wholeOrganisation": "Kuruluşun tamamı",
   "current": "Şu anki",
   "logoAlt": "{name} logosu",
-  "opening": "Açılıyor…"
+  "opening": "Açılıyor…",
+  "currentOrganisation": "Şu anki kuruluş",
+  "openOrganisation": "Bu kuruluşu aç",
+  "empty": {
+    "title": "Henüz çalışabileceğiniz bir şirket yok",
+    "body": "Kuruluşunuzun bir yöneticisinden erişim isteyin. Erişim verildikten sonra yeniden giriş yapın."
+  },
+  "addCompany": {
+    "action": "Şirket ekle",
+    "hint": "Kendi kurulumu olan yeni, bağımsız bir kuruluş açın",
+    "title": "Şirket ekle",
+    "description": "Bu işlem yeni, bağımsız bir kuruluş açar. Bu kuruluşun Masterkey'i siz olursunuz ve kurulumu birinci adımdan başlar. Mevcut kuruluşunuz olduğu gibi kalır.",
+    "legalName": "Ticari unvan",
+    "tradingName": "Kısa ad",
+    "optional": "İsteğe bağlı",
+    "country": "Ülke",
+    "countryPlaceholder": "TR",
+    "geography": "Raporlama coğrafyası",
+    "geographyPlaceholder": "Bir coğrafya seçin",
+    "submit": "Oluştur ve kurulumu başlat",
+    "created": "Yeni kuruluş hazır. Kurulumu şimdi başlıyor.",
+    "legalNameMissing": "Ticari unvanı girin (en az iki karakter).",
+    "nameTooLong": "Bir ad en fazla 200 karakter olabilir.",
+    "countryInvalid": "Ülkeyi iki harfli koduyla girin, örneğin TR veya GB.",
+    "geographyMissing": "Raporlama coğrafyasını seçin."
+  }
 }

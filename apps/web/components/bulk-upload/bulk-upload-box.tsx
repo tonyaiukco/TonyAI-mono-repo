@@ -1,6 +1,6 @@
 "use client";
 
-import { useReducer, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import { toast } from "sonner";
 import { BookMarked, Check, Loader2 } from "lucide-react";
@@ -12,6 +12,7 @@ import {
   BULK_STEPS,
   INITIAL_BULK_FLOW,
   bulkFlowReducer,
+  bulkSelection,
   choicesRequest,
   emptyHeldEvidence,
   managedBulkCategories,
@@ -27,8 +28,27 @@ import {
   type BulkStep,
   type HeldPackageEvidence,
 } from "@/lib/bulk-flow-view";
+import {
+  VERDICT_DEBOUNCE_MS,
+  afterVerdict,
+  eligibilityPanel,
+  parseVerdictRequestKey,
+  valuesNextEnabled,
+  valuesProgress,
+  verdictRequestKey,
+} from "@/lib/bulk-eligibility-view";
+import {
+  IDLE_VERDICT_QUEUE,
+  askVerdict,
+  dropVerdicts,
+  inFlightFor,
+  switchSelection,
+  verdictReturned,
+  type VerdictQueue,
+  type VerdictRequest,
+} from "@/lib/bulk-verdict-queue";
 import { useErrorToast } from "@/lib/i18n/hooks";
-import { bulkDefinitionFor, type AuthUser } from "@/lib/types";
+import { bulkDefinitionFor, type AuthUser, type BulkEligibilityDTO } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { BULK_SEND_DEPS } from "./deps";
 import { PackagesPanel } from "./packages-panel";
@@ -78,8 +98,89 @@ export function BulkUploadBox({
   const top = useRef<HTMLDivElement>(null);
   const entities = useBulkEntities();
   const managesMappings = managedBulkCategories(user).includes(category);
+  // The values step's verdict (phase3-round2 PR2, tasks 5.1/5.2): the request
+  // the values on screen answer; a different request (an answer changed) is
+  // sent again after a pause, and Next waits for its verdict. Each request is
+  // a write on the server, so one is in flight at a time and only the latest
+  // answers trail it (review fix 5, `bulk-verdict-queue`).
+  const [verdictKey, setVerdictKey] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const verdictQueue = useRef<VerdictQueue>(IDLE_VERDICT_QUEUE);
+  // Settles when the request in flight returns; it never rejects.
+  const verdictInFlight = useRef<Promise<void>>(Promise.resolve());
+  // Whether the last verdict for this upload left a draft; unknown (null) for an upload not yet checked here.
+  const lastDraft = useRef<{ uploadId: string; draft: boolean } | null>(null);
+  // The selection on screen (`bulkSelection`: the upload, its sheet and header
+  // row): a values answer for another one (left while its request was in
+  // flight) is not applied — the reducer refuses it as well.
+  const selection = bulkSelection(state);
+  const activeSelection = useRef<string | null>(null);
+  const wantedKey = state.step === "values" && state.values && selection ? verdictRequestKey(selection, choicesRequest(state)) : null;
+
+  /**
+   * A positive count made the intake a resumable draft, and a later zero or
+   * unresolved verdict retires or demotes it: the recent uploads are read
+   * again either way, the first verdict included (`afterVerdict`).
+   */
+  function noteVerdict(uploadId: string, eligibility: BulkEligibilityDTO | undefined) {
+    const { last, refreshRecent } = afterVerdict(lastDraft.current, uploadId, eligibility);
+    lastDraft.current = last;
+    if (refreshRecent) setRecentKey((k) => k + 1);
+  }
+
+  /** Sends one values request of the queue; what it returns decides what is shown and what is sent next. */
+  function sendVerdict(request: VerdictRequest) {
+    setChecking(true);
+    const { uploadId } = request;
+    const { request: body } = parseVerdictRequestKey(request.key);
+    verdictInFlight.current = api.bulkUploadValues(uploadId, body).then(
+      (values) => {
+        // Every answer was written on the server, shown or not: it counts for the recent uploads.
+        noteVerdict(uploadId, values.eligibility);
+        settleVerdict(request, () => {
+          dispatch({ type: "valuesLoaded", selection: request.selection, values });
+          setVerdictKey(request.key);
+        });
+      },
+      (error: unknown) => settleVerdict(request, () => showError(error)),
+    );
+  }
+
+  function settleVerdict(request: VerdictRequest, show: () => void) {
+    const step = verdictReturned(verdictQueue.current, request.id);
+    verdictQueue.current = step.queue;
+    if (step.show && request.selection === activeSelection.current) show();
+    if (step.send) sendVerdict(step.send);
+    else if (step.idle) setChecking(false);
+  }
+
+  // Another selection on screen (another upload, sheet or header row) drops
+  // the earlier one's queue: its trailing answers are not sent and its request
+  // in flight is not shown.
+  useEffect(() => {
+    activeSelection.current = selection;
+    verdictQueue.current = switchSelection(verdictQueue.current, selection);
+  }, [selection]);
+
+  useEffect(() => {
+    const uploadId = state.uploadId;
+    if (wantedKey === null || !uploadId || !selection) return;
+    // Answers back to the verdict on screen need no request — unless one is in
+    // flight for this upload, whose write the latest answers must follow.
+    if (wantedKey === verdictKey && !inFlightFor(verdictQueue.current, uploadId)) return;
+    const timer = setTimeout(() => {
+      const step = askVerdict(verdictQueue.current, { uploadId, selection, key: wantedKey });
+      verdictQueue.current = step.queue;
+      if (step.send) sendVerdict(step.send);
+    }, VERDICT_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+    // The request (its key, which names the selection) and the upload decide the read; the reducer state is read through the key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantedKey, verdictKey, state.uploadId, selection]);
 
   if (!definition) return null;
+
+  const verdictFresh = wantedKey !== null && wantedKey === verdictKey && !checking;
 
   /** Applies an action and answers the state it leads to, for a load that must read it now. */
   function apply(action: BulkFlowAction): BulkFlowState {
@@ -98,25 +199,47 @@ export function BulkUploadBox({
     }
   }
 
+  // Each read names the selection it is for: a late answer after another
+  // upload, sheet or header row came on screen is refused by the reducer, so
+  // it neither fills nor advances the one on screen, whose own read still runs.
   const toColumns = (from: BulkFlowState = state) =>
     run(async () => {
-      if (!from.uploadId) return;
-      if (from.columnsInfo === null) dispatch({ type: "columnsLoaded", info: await api.bulkUploadColumns(from.uploadId) });
-      dispatch({ type: "goTo", step: "columns" });
+      const asked = bulkSelection(from);
+      if (!from.uploadId || !asked) return;
+      if (from.columnsInfo === null) dispatch({ type: "columnsLoaded", selection: asked, info: await api.bulkUploadColumns(from.uploadId) });
+      dispatch({ type: "goTo", step: "columns", selection: asked });
     });
 
   const toValues = (from: BulkFlowState = state) =>
     run(async () => {
-      if (!from.uploadId) return;
-      if (from.values === null) dispatch({ type: "valuesLoaded", values: await api.bulkUploadValues(from.uploadId, valuesRequest(from)) });
-      dispatch({ type: "goTo", step: "values" });
+      const asked = bulkSelection(from);
+      if (!from.uploadId || !asked) return;
+      if (from.values === null) {
+        const uploadId = from.uploadId;
+        // The values are read anew: nothing trailing is sent, the request in
+        // flight is not shown, and this one waits for the upload's own request
+        // in flight (one at a time); another upload's does not hold it up.
+        verdictQueue.current = dropVerdicts(verdictQueue.current);
+        while (inFlightFor(verdictQueue.current, uploadId)) await verdictInFlight.current;
+        const request = valuesRequest(from);
+        const values = await api.bulkUploadValues(uploadId, request);
+        // The first check may already make the intake a draft (review N5).
+        noteVerdict(uploadId, values.eligibility);
+        // Another upload, sheet or header row came on screen meanwhile: this answer is not its values.
+        if (asked !== activeSelection.current) return;
+        dispatch({ type: "valuesLoaded", selection: asked, values });
+        // The verdict on screen answers this request; answers kept from before are sent next.
+        setVerdictKey(verdictRequestKey(asked, request));
+      }
+      dispatch({ type: "goTo", step: "values", selection: asked });
     });
 
   const toPreview = (from: BulkFlowState = state) =>
     run(async () => {
-      if (!from.uploadId) return;
-      dispatch({ type: "previewLoaded", preview: await api.previewBulkUpload(from.uploadId, choicesRequest(from)) });
-      dispatch({ type: "goTo", step: "preview" });
+      const asked = bulkSelection(from);
+      if (!from.uploadId || !asked) return;
+      dispatch({ type: "previewLoaded", selection: asked, preview: await api.previewBulkUpload(from.uploadId, choicesRequest(from)) });
+      dispatch({ type: "goTo", step: "preview", selection: asked });
     });
 
   async function send() {
@@ -275,6 +398,13 @@ export function BulkUploadBox({
                 needsFileEntityChoice={(state.columns?.entity ?? null) === null}
                 busy={busy}
                 savesRowHidingAnswers={savesRowHidingAnswers(user, category)}
+                verdict={eligibilityPanel(state.values.eligibility, verdictFresh, state.answers)}
+                canProceed={valuesNextEnabled({
+                  eligibility: state.values.eligibility,
+                  fresh: verdictFresh,
+                  ...valuesProgress(state),
+                  busy: busy || checking,
+                })}
                 onEntity={(key, answer) => dispatch({ type: "answerEntity", key, answer })}
                 onFuel={(key, answer) => dispatch({ type: "answerFuel", key, answer })}
                 onUsage={(key, usage) => dispatch({ type: "answerUsage", key, usage })}

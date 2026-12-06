@@ -1,5 +1,5 @@
 import { IntlMessageFormat } from 'intl-messageformat';
-import { LOCALE_FORMAT_TAGS, type Locale } from '@tonyai/shared-types';
+import { INVITATION_VALIDITY_DAYS, LOCALE_FORMAT_TAGS, type Locale } from '@tonyai/shared-types';
 import en from './i18n/en.json';
 import tr from './i18n/tr.json';
 
@@ -90,7 +90,11 @@ export function renderMail(content: MailContent): RenderedMail {
   if (content.kind === 'membership_added') return renderMembershipAdded(content);
   const catalogue = MAIL_CATALOGUES[content.language];
   const section = content.kind === 'invitation' ? catalogue.invitation : catalogue.passwordReset;
-  const plain: Record<string, string | number> = { hours: AUTH_LINK_TTL_HOURS };
+  // An invitation's link is the application's and works for its generation's
+  // validity (PR2, seven days); a reset link is Auth's own.
+  const plain: Record<string, string | number> = content.kind === 'invitation'
+    ? { days: INVITATION_VALIDITY_DAYS }
+    : { hours: AUTH_LINK_TTL_HOURS };
   if (content.name !== null) plain.name = content.name;
   if (content.kind === 'invitation') {
     plain.organisation = content.organisation;

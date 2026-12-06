@@ -507,8 +507,11 @@ describe('setRole', () => {
       });
       expect(active).toBe(1);
     } finally {
-      await owner.profile.update({ where: { id: A.users.masterkey.id }, data: { role: UserRole.masterkey } });
-      await owner.profile.update({ where: { id: second.id }, data: { role: UserRole.auditor, disabledAt: new Date() } });
+      // PR2: the membership owns the role; the profile mirrors the home one.
+      for (const [id, role] of [[A.users.masterkey.id, UserRole.masterkey], [second.id, UserRole.auditor]] as const) {
+        await owner.organisationMembership.update({ where: { profileId_organisationId: { profileId: id, organisationId: A.organisationId } }, data: { role } });
+      }
+      await owner.profile.update({ where: { id: second.id }, data: { disabledAt: new Date() } });
     }
   });
 
@@ -548,7 +551,10 @@ describe('setRole', () => {
   });
 
   it('an administrator demoted since their request was authenticated cannot act on the stale role', async () => {
-    await owner.profile.update({ where: { id: A.users.masterkey.id }, data: { role: 'auditor' } });
+    // PR2: the membership owns the role (a direct profiles.role write is refused); the profile mirrors it.
+    await owner.organisationMembership.update({
+      where: { profileId_organisationId: { profileId: A.users.masterkey.id, organisationId: A.organisationId } }, data: { role: 'auditor' },
+    });
     const stale: RequestUser = { ...A.users.masterkey, role: 'masterkey' };
     await expect(service(a).setRole(stale, A.users.auditor.id, UserRole.super_admin)).rejects.toBeInstanceOf(
       ForbiddenException,
@@ -575,7 +581,8 @@ describe('setRole', () => {
 
     // A re-reads its actor (still masterkey) and stops just before its write;
     // B then tries to demote A's actor.
-    const hold = holdBefore(a, 'Profile', 'update');
+    // PR2: the role is written on the membership (writeMembershipRole).
+    const hold = holdBefore(a, 'OrganisationMembership', 'update');
     const requestA = service(hold.client).setRole(A.users.masterkey, second.id, UserRole.auditor);
     await hold.reached();
     const pidB = await backendPid(b);

@@ -1,9 +1,14 @@
 import { Injectable } from '@nestjs/common';
-import { InvitationStatus } from '@tonyai/db';
-import type { CentralReporterGrantInput, UserRole, UserSummaryDTO, UserAccessGrantDTO } from '@tonyai/shared-types';
-import { AuditService } from '../audit/audit.service';
+import type {
+  CentralReporterGrantInput,
+  ExpectedUserAccessRow,
+  MembershipRowDTO,
+  RestoreAccessRequest,
+  UserRole,
+  UserSummaryDTO,
+  UserAccessGrantDTO,
+} from '@tonyai/shared-types';
 import { AccessAdminService, type InviteMember } from '../auth/access-admin.service';
-import { AccountDisabledError } from '../auth/access-errors';
 import type { RequestUser } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthSyncService } from './auth-sync.service';
@@ -28,23 +33,35 @@ export class UserLifecycleService {
     private readonly notices: MembershipNoticeService,
     private readonly authSync: AuthSyncService,
     private readonly query: UsersQueryService,
-    private readonly audit: AuditService,
   ) {}
 
   async invite(actor: RequestUser, input: InviteMember): Promise<UserSummaryDTO> {
     const outcome = await this.access.inviteMember(actor, input);
     // A new account gets its set-password invitation; a role added to an
     // existing account of the organisation gets no invitation (design D5).
-    if (outcome.kind === 'invited') await this.delivery.deliver(this.prisma, outcome.profileId);
+    if (outcome.kind === 'invited') await this.delivery.deliver(this.prisma, outcome.generationId);
     // A role added to an existing account: one "you were added" email per
     // company, each recorded on its notice (sent, or failed with a code).
     else for (const noticeId of outcome.noticeIds) await this.notices.deliver(this.prisma, noticeId);
     return this.query.summary(actor, outcome.profileId);
   }
 
+  /** PR2: a new generation for a pending membership, delivered at once. */
   async resendInvitation(actor: RequestUser, profileId: string): Promise<UserSummaryDTO> {
-    await this.access.reopenInvitation(actor, profileId);
-    await this.delivery.deliver(this.prisma, profileId);
+    const generationId = await this.access.resendInvitation(actor, profileId);
+    await this.delivery.deliver(this.prisma, generationId);
+    return this.query.summary(actor, profileId);
+  }
+
+  /** PR2 (item 22): one kept withdrawal given back; answers the person's rows. */
+  async restoreAccess(actor: RequestUser, profileId: string, input: RestoreAccessRequest): Promise<MembershipRowDTO[]> {
+    await this.access.restoreAccess(actor, profileId, input);
+    return this.query.membershipsOf(actor, profileId);
+  }
+
+  /** PR2: the open generation cancelled; the membership stays pending without access. */
+  async cancelInvitation(actor: RequestUser, profileId: string): Promise<UserSummaryDTO> {
+    await this.access.cancelInvitation(actor, profileId);
     return this.query.summary(actor, profileId);
   }
 
@@ -53,8 +70,13 @@ export class UserLifecycleService {
     return this.query.summary(actor, profileId);
   }
 
-  async replaceAccess(actor: RequestUser, profileId: string, access: UserAccessGrantDTO[]): Promise<UserSummaryDTO> {
-    await this.access.replaceSubsidiaryAccess(actor, profileId, access);
+  async replaceAccess(
+    actor: RequestUser,
+    profileId: string,
+    access: UserAccessGrantDTO[],
+    expectedAccess?: ExpectedUserAccessRow[],
+  ): Promise<UserSummaryDTO> {
+    await this.access.replaceSubsidiaryAccess(actor, profileId, access, expectedAccess);
     return this.query.summary(actor, profileId);
   }
 
@@ -74,43 +96,5 @@ export class UserLifecycleService {
     await this.access.enableMember(actor, profileId);
     await this.authSync.apply(this.prisma, profileId);
     return this.query.summary(actor, profileId);
-  }
-
-  /**
-   * The invitee opened a valid invitation (or reset) link: their invitation,
-   * whatever state it was left in, is accepted — audited as theirs. The guard
-   * has already refused a disabled account. A no-op for an account with no
-   * open invitation (seeded ones, or a second call).
-   *
-   * The guard's check is a read before the transaction: a disable that commits
-   * in between revokes the invitation, and this update would reopen it as
-   * accepted on a disabled account. So the profile row is locked first — a
-   * disable updates that row before it revokes, so the two serialise; `NO KEY`
-   * is enough for that and leaves inserts that reference the profile alone — and the
-   * account is checked again under the lock. A re-enabled account still
-   * accepts (Codex review of #350 P2).
-   */
-  async accept(user: RequestUser): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
-      const [profile] = await tx.$queryRaw<{ disabled_at: Date | null; offboarded_at: Date | null }[]>`
-        SELECT p.disabled_at, o.offboarded_at
-          FROM profiles p LEFT JOIN organisations o ON o.id = p.organisation_id
-         WHERE p.id = ${user.id}::uuid
-           FOR NO KEY UPDATE OF p`;
-      if (!profile || profile.disabled_at || profile.offboarded_at) throw new AccountDisabledError();
-      const { count } = await tx.invitation.updateMany({
-        where: { profileId: user.id, status: { not: InvitationStatus.accepted } },
-        data: {
-          status: InvitationStatus.accepted,
-          acceptedAt: new Date(),
-          revokedAt: null,
-          lastErrorStep: null,
-          lastErrorCode: null,
-        },
-      });
-      if (count === 1) {
-        await this.audit.record(user, { action: 'accept', entity: 'invitation', entityId: user.id }, tx);
-      }
-    });
   }
 }

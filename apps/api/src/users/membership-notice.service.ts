@@ -26,8 +26,9 @@ export class MembershipNoticeService {
     });
     if (!notice || notice.status === 'sent') return 'skipped';
     const [profile, company] = await Promise.all([
+      // PR2: a member of the notice's organisation, whatever their home.
       db.profile.findFirst({
-        where: { id: notice.profileId, organisationId: notice.organisationId },
+        where: { id: notice.profileId, organisationMemberships: { some: { organisationId: notice.organisationId, removedAt: null } } },
         select: { email: true, fullName: true, language: true, disabledAt: true },
       }),
       db.subsidiary.findFirst({

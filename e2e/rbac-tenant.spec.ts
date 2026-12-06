@@ -25,6 +25,7 @@ import {
   OUT_OF_SCOPE_SUB,
   findRecordId,
   SEED_REGISTER_COUNT,
+  COMPANY_REGISTER_PATH,
 } from './helpers';
 
 /**
@@ -64,12 +65,13 @@ test('a standard user: scoped reads per membership + period-lock write gated in 
   await expect(page.getByText(/only a masterkey can lock or unlock/i)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Lock period' })).toHaveCount(0);
 
-  // "Switch company" → the central reporter tile: the grant's company alone.
+  // "Switch company" → the central reporter tile, which opens data entry
+  // (PR2, task 4.1): the grant's company alone.
   await page.goto('/');
   await page.getByTestId('switch-company').click();
   await page.waitForURL((url) => url.pathname === '/select-company');
   await page.getByTestId(`membership-tile-${CENTRAL_REPORTER_MEMBERSHIP}`).click();
-  await page.waitForURL((url) => url.pathname === '/');
+  await page.waitForURL((url) => url.pathname === '/data-entry');
   await page.goto('/subsidiaries');
   await expect(subsidiaryRows(page)).toHaveCount(1);
   await expect(subsidiaryRows(page).filter({ hasText: 'TonyAI Logistics' })).toHaveCount(1);
@@ -77,8 +79,11 @@ test('a standard user: scoped reads per membership + period-lock write gated in 
 
 test('a super admin sees the selected company and may add only a child company; an auditor sees the whole tree and writes none', async ({ page }) => {
   await login(page, APPROVER_EMAIL, { membership: SUB.energy });
+  // A super_admin holds the company tree (PR2, task 3.3); the register is its List view.
   await page.goto('/subsidiaries');
   await expect(page.getByRole('heading', { name: 'Subsidiaries' })).toBeVisible();
+  await expect(page.getByTestId('company-tree')).toBeVisible();
+  await page.goto(COMPANY_REGISTER_PATH);
   // Under its TonyAI Energy role: Energy alone, never TonyAI Trading (the fallback company).
   await expect(subsidiaryRows(page)).toHaveCount(1);
   await expect(subsidiaryRows(page).filter({ hasText: 'TonyAI Trading' })).toHaveCount(0);
@@ -90,7 +95,7 @@ test('a super admin sees the selected company and may add only a child company; 
   await page.getByTestId('sign-out').click();
   await page.waitForURL('**/login');
   await login(page, AUDITOR_EMAIL);
-  await page.goto('/subsidiaries');
+  await page.goto(COMPANY_REGISTER_PATH);
   await expect(page.getByRole('heading', { name: 'Subsidiaries' })).toBeVisible();
   await expect(subsidiaryRows(page).filter({ hasText: 'TonyAI Trading' })).toHaveCount(1);
   await expect(subsidiaryRows(page)).toHaveCount(SEED_REGISTER_COUNT);
@@ -336,13 +341,16 @@ test('a person with two company roles chooses one on the picker, works in it wit
   // No central reporter tile: dual@ holds no grant.
   await expect(page.getByTestId(`membership-tile-${CENTRAL_REPORTER_MEMBERSHIP}`)).toHaveCount(0);
 
-  // A: TonyAI Gas — its dashboard, its company alone, its super_admin role.
+  // A: TonyAI Gas — an administrative tile opens Companies (PR2), its
+  // company alone, its super_admin role.
   await gas.click();
-  await page.waitForURL((url) => url.pathname === '/');
-  await expect(page.getByTestId('dashboard-title')).toBeVisible();
+  await page.waitForURL((url) => url.pathname === '/subsidiaries');
+  await expect(page.getByTestId('company-tree')).toBeVisible();
   await expect(page.getByTestId('current-company')).toHaveText(enNav.workingIn.replace('{company}', 'TonyAI Gas'));
   expect(await storedMembership(page)).toMatchObject({ key: SUB.gas });
-  await page.goto('/subsidiaries');
+  await page.goto('/');
+  await expect(page.getByTestId('dashboard-title')).toBeVisible();
+  await page.goto(COMPANY_REGISTER_PATH);
   await expect(subsidiaryRows(page)).toHaveCount(1);
   await expect(subsidiaryRows(page).filter({ hasText: 'TonyAI Gas' })).toHaveCount(1);
   await page.goto('/data-entry');
@@ -353,12 +361,14 @@ test('a person with two company roles chooses one on the picker, works in it wit
   await expect(page.getByText(`(${enUsers.roles.super_admin})`)).toBeVisible();
   expect(new URL(page.url()).pathname).toBe('/data-entry');
 
-  // "Switch company" → B: TonyAI Mfg, and the standard user's role there.
+  // "Switch company" → B: TonyAI Mfg, and the standard user's role there:
+  // a standard user's tile opens the dashboard.
   await page.getByTestId('switch-company').click();
   await page.waitForURL((url) => url.pathname === '/select-company');
   await expect(gas).toContainText(enCompanySelection.current);
   await mfg.click();
   await page.waitForURL((url) => url.pathname === '/');
+  await expect(page.getByTestId('dashboard-title')).toBeVisible();
   await expect(page.getByTestId('current-company')).toHaveText(enNav.workingIn.replace('{company}', 'TonyAI Mfg'));
   await page.goto('/subsidiaries');
   await expect(subsidiaryRows(page)).toHaveCount(1);
@@ -404,6 +414,8 @@ test('switching company replaces dashboard figures and action items and applies 
     await expect(page.getByRole('button', { name: enUsers.invite })).toBeVisible();
     await page.getByTestId('switch-company').click();
     await page.getByTestId(`membership-tile-${SUB.mfg}`).click();
+    // A standard user's tile opens the dashboard (PR2).
+    await page.waitForURL((url) => url.pathname === '/');
     await expect(alerts).toContainText('No action items');
     await expect(alerts).not.toContainText('TonyAI Logistics');
     await expectCompanyKpis(SUB.mfg);

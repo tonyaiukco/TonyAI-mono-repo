@@ -89,7 +89,6 @@
     "settled": "{count} values already settled",
     "markRecognised": "Recognised",
     "markSaved": "Saved answer",
-    "markOutside": "Outside your access: its rows are skipped",
     "noEntities": "You may not write to any company in this category.",
     "uploadOnlyAnswers": "“Out of scope”, “Skip the row” and “Not fuel” apply to this upload only: they are not saved, and a later upload asks the name again. A company, location or fuel you choose is saved."
   },
@@ -238,5 +237,19 @@
     "deleted": "Saved choice deleted.",
     "columnSet": "Header set {hash}",
     "columnInvalid": "Use whole column numbers, at least one, each column once."
+  },
+  "eligibility": {
+    "checking": "Checking which rows you can enter…",
+    "unresolved": "Values still to answer: {count}. The rows you can enter are counted once every value is answered.",
+    "positive": "{rows} of {total} rows can be entered.",
+    "zeroTitle": "There are no rows in this file you can enter",
+    "zeroBody": "None of the {total} rows can be entered by you, so Next stays closed and no draft is kept.",
+    "reasons": "Rows not taken, by reason",
+    "values": "Names in the file you cannot enter",
+    "fileSpelling": "in the file: {name}",
+    "markOutside": "outside your access",
+    "markNotTaken": "not answered with a company",
+    "askMasterkey": "Ask your masterkey for access",
+    "askMasterkeyHint": "A masterkey can give you access to these companies or categories. Then upload the file again."
   }
 }

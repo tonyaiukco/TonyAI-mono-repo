@@ -25,6 +25,17 @@ import type {
   WithdrawFuelBatchRequest,
 } from "@/lib/types";
 import type {
+  CompanyTreeDTO,
+  CreateOrganisationRequest,
+  CreateOrganisationResponse,
+  MembershipRowDTO,
+  MoveTreeNodeRequest,
+  RestoreAccessRequest,
+  RetireTreeNodeRequest,
+  AcceptInvitationRequest,
+  AcceptInvitationResponse,
+  InvitationOpenDTO,
+  InvitationOpenRequest,
   ReleaseParametersDTO,
   FactorCoverageDTO,
   SealedFactorReleaseDTO,
@@ -585,6 +596,14 @@ export const api = {
     apiFetch<UserSummaryDTO>("/users/invitations", { method: "POST", body: JSON.stringify(body) }),
   resendInvitation: (id: string) =>
     apiFetch<UserSummaryDTO>(`/users/${id}/invitation/resend`, { method: "POST" }),
+  /** PR2 (item 19): cancels the open invitation; 409 `invitation_closed` when none is open. */
+  cancelInvitation: (id: string) =>
+    apiFetch<UserSummaryDTO>(`/users/${id}/invitation/cancel`, { method: "POST" }),
+  /** PR2 (item 22): the membership rows the caller administers, paged by person like `listUsersPage`. */
+  listMembershipsPage: (params: ListUsersParams = {}) => apiCursorPage<MembershipRowDTO>("/users/memberships", params),
+  /** PR2 (item 22): gives back one kept withdrawal; answers the person's rows. */
+  restoreAccess: (id: string, body: RestoreAccessRequest) =>
+    apiFetch<MembershipRowDTO[]>(`/users/${id}/access/restore`, { method: "POST", body: JSON.stringify(body) }),
   setUserRole: (id: string, body: UpdateUserRoleRequest) =>
     apiFetch<UserSummaryDTO>(`/users/${id}/role`, { method: "PATCH", body: JSON.stringify(body) }),
   /** The complete set of a super_admin's or standard user's grants within the
@@ -612,8 +631,28 @@ export const api = {
    * token of the session read that checked who is signed in, never a second
    * read (`acceptOwnInvitation`).
    */
-  acceptInvitation: (accessToken: string) =>
-    apiFetch<void>("/invitations/accept", { method: "POST", headers: { Authorization: `Bearer ${accessToken}` } }),
+  acceptInvitation: (accessToken: string, invitationToken?: string | null) =>
+    apiFetch<AcceptInvitationResponse>("/invitations/accept", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}` },
+      // PR2: the link's secret accepts exactly its membership; without one,
+      // only a pre-PR2 invitation of the caller is accepted.
+      body: JSON.stringify((invitationToken ? { token: invitationToken } : {}) satisfies AcceptInvitationRequest),
+    }),
+  /**
+   * PR2 (items 19, 22): what an invitation link opens — public, so no session
+   * header; consumes nothing. 410 `invitation_no_longer_valid` for every
+   * closed or unknown link.
+   */
+  openInvitation: async (token: string): Promise<InvitationOpenDTO> => {
+    const res = await fetch(`${BASE_URL}/invitations/open`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token } satisfies InvitationOpenRequest),
+    });
+    if (!res.ok) throw await apiError(res);
+    return (await res.json()) as InvitationOpenDTO;
+  },
   /**
    * "Forgot password" — public, so no session header. The API answers 202 with
    * no body for every address (nothing to parse), or 429 past its quota.
@@ -715,6 +754,22 @@ export const api = {
 
   // --- The organisation (inc26-group-tree) ---
   getOrganisation: () => apiFetch<OrganisationDTO>("/organisation"),
+  /**
+   * PR2 (item 23): a masterkey opens an independent organisation; the caller
+   * then selects it (`selectMembership` with its id) and its setup wizard
+   * starts. `requestId` (a UUID chosen once per attempt) makes a retry answer
+   * the same organisation.
+   */
+  createOrganisation: (body: CreateOrganisationRequest) =>
+    apiFetch<CreateOrganisationResponse>("/organisations", { method: "POST", body: JSON.stringify(body) }),
+  /** PR2 (items 23, 26): the selected organisation's company tree, as the caller may see it. */
+  getCompanyTree: () => apiFetch<CompanyTreeDTO>("/company-tree"),
+  /** PR2: a masterkey moves a record-free company or a reference-free location; answers the tree. */
+  moveTreeNode: (body: MoveTreeNodeRequest) =>
+    apiFetch<CompanyTreeDTO>("/company-tree/move", { method: "POST", body: JSON.stringify(body) }),
+  /** PR2: a masterkey retires a company or a location from future entry; answers the tree. */
+  retireTreeNode: (body: RetireTreeNodeRequest) =>
+    apiFetch<CompanyTreeDTO>("/company-tree/retire", { method: "POST", body: JSON.stringify(body) }),
   /** The masterkey finishes the setup wizard (inc26-central-reporter-onboarding D8); a second call answers the finished organisation. */
   completeOnboarding: () => apiFetch<OrganisationDTO>("/organisation/onboarding/complete", { method: "POST" }),
   setConsolidationApproach: (body: UpdateConsolidationApproachInput) =>
@@ -727,10 +782,18 @@ export const api = {
     apiFetch<RollUpResponse>(`/emissions/roll-up?reportingYear=${encodeURIComponent(String(reportingYear))}`),
 
   // --- Operational locations ---
-  listLocations: (subsidiaryId?: string) =>
-    apiFetch<LocationDTO[]>(
-      `/locations${subsidiaryId ? `?subsidiaryId=${encodeURIComponent(subsidiaryId)}` : ""}`,
-    ),
+  /**
+   * The caller's locations. A retired location (and every location of a
+   * retired company) is omitted unless `includeRetired` asks for history:
+   * entry pickers leave it off, history and an opened record pass it.
+   */
+  listLocations: (subsidiaryId?: string, options: { includeRetired?: boolean } = {}) => {
+    const query = new URLSearchParams();
+    if (subsidiaryId) query.set("subsidiaryId", subsidiaryId);
+    if (options.includeRetired) query.set("includeRetired", "true");
+    const qs = query.toString();
+    return apiFetch<LocationDTO[]>(`/locations${qs ? `?${qs}` : ""}`);
+  },
   createLocation: (body: CreateLocationInput) =>
     apiFetch<LocationDTO>("/locations", {
       method: "POST",

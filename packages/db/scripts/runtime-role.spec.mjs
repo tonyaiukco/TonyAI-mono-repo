@@ -252,8 +252,10 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     // phase3-round2-foundation adds TA030 on the membership, the home
     // membership bridge, the withdrawn-access keeper, the invitation issuance
     // bridge, and the current declaration's three statement triggers on each
-    // of the six version tables.
-    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2);
+    // of the six version tables. PR2 retires the issuance bridge and adds the
+    // home-role mirror and the frozen legacy invitations' guard; its review
+    // adds three final-state guards and a retired parent's refusal.
+    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2 + 1 + 4);
     // inc28-fuel-bulk (D9): TA028 on update; TA029 on every write event.
     for (const [trigger, type] of [
       ['activity_records_fuel_batch_fixed', 1 | 2 | 16],
@@ -299,7 +301,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
       'report_datasets_guard', 'report_issuances_guard', 'unit_conversions_record_delete', 'unit_conversions_record_insert',
       // phase3-round2-foundation: the writers of the tables the runtime role only reads.
       ...['delete', 'insert', 'update'].flatMap((op) => Array(6).fill(`boundary_declarations_sync_${op}`)),
-      'invitations_issuance_bridge', 'profiles_home_membership', 'reporting_year_closure_exclusions_in_scope', 'user_subsidiary_access_removed', 'user_subsidiary_access_role_holder',
+      'organisation_memberships_home_mirror', 'profiles_home_membership', 'reporting_year_closure_exclusions_in_scope', 'user_subsidiary_access_removed', 'user_subsidiary_access_role_holder',
     ].sort());
     expect(INTEGRITY_TRIGGERS.find((t) => t.trigger === 'inventory_sources_before_truncate')).toMatchObject({
       fn: 'inventory_boundary_before_truncate',
@@ -440,12 +442,12 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     // access-removal trigger lives there too (Open questions, "LP3-03 PR B" (20)).
     // Nor is `profiles`, whose one registered trigger is TA030's profile half
     // (phase3 review F6): it is pinned, the table is not watched for others.
-    // Nor `invitations`, whose one registered trigger is the issuance bridge (phase3-round2-foundation).
+    // Nor `invitations`, whose one registered trigger is `invitations_retired` (PR2; the issuance bridge before it).
     const guarded = [...new Set(INTEGRITY_TRIGGERS.map((t) => t.table))].filter((t) => t !== 'organisations' && t !== 'profiles' && t !== 'invitations').sort();
     expect(guarded).toEqual([
       'activity_records', 'emission_factors', 'factor_parameters', 'factor_release_events', 'factor_releases', 'import_batches',
       'inventory_applicability_cells', 'inventory_attribution_policies', 'inventory_boundaries', 'inventory_boundary_sites',
-      'inventory_boundary_subsidiaries', 'inventory_sources', 'locations', 'organisation_memberships',
+      'inventory_boundary_subsidiaries', 'inventory_sources', 'invitation_issuances', 'locations', 'membership_access_removals', 'organisation_memberships',
       'report_datasets', 'report_issuances', 'reporting_year_closure_exclusions', 'reporting_year_closures',
       'subsidiaries', 'unit_conversions', 'user_subsidiary_access',
     ]);

@@ -77,6 +77,7 @@ export class LocationsService {
       authorizedPerson: l.authorizedPerson,
       locationType: l.locationType,
       city: l.city,
+      retiredAt: l.retiredAt?.toISOString() ?? null,
       createdAt: l.createdAt.toISOString(),
       updatedAt: l.updatedAt.toISOString(),
     };
@@ -113,9 +114,18 @@ export class LocationsService {
     return row;
   }
 
+  /**
+   * The caller's locations, for selection and entry by default: a retired
+   * location, and every location of a retired company, is omitted — the
+   * database would refuse a new record on either (TA019), so a picker offering
+   * one leads only to a refusal after the form is filled (phase3-round2 PR2,
+   * "future entry omits the node"). `includeRetired` asks for history as well,
+   * each row carrying its `retiredAt`.
+   */
   async list(
     user: RequestUser,
     subsidiaryId?: string,
+    options: { includeRetired?: boolean } = {},
   ): Promise<LocationDTO[]> {
     // Tenant scope: intersect any requested subsidiaryId with the accessible set.
     let subsidiaryFilter: Prisma.StringFilter | string;
@@ -132,7 +142,9 @@ export class LocationsService {
     // arrived could name a company an operator moved to another one since
     // (owner's seventh review of WP7, P2).
     const rows = await this.prisma.location.findMany({
-      where: { subsidiaryId: subsidiaryFilter, subsidiary: { organisationId: user.organisationId ?? undefined } },
+      where: options.includeRetired
+        ? { subsidiaryId: subsidiaryFilter, subsidiary: { organisationId: user.organisationId ?? undefined } }
+        : { subsidiaryId: subsidiaryFilter, retiredAt: null, subsidiary: { organisationId: user.organisationId ?? undefined, retiredAt: null } },
       orderBy: { createdAt: 'asc' },
     });
     return rows.map((l) => this.toDTO(l));

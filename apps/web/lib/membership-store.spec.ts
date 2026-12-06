@@ -19,6 +19,10 @@ vi.mock('./supabase', async (importOriginal) => ({
 import { signOutHere } from './sign-out';
 import {
   MEMBERSHIP_STORAGE_KEY,
+  answersSelection,
+  isCurrentOrganisationGeneration,
+  organisationGeneration,
+  organisationIdFor,
   forgetOnSessionChange,
   forgetSignedInUser,
   membershipKeyFor,
@@ -89,6 +93,46 @@ describe('selecting a membership', () => {
     expect(store().membership).toBeNull();
     expect(stored()).toBeNull();
     expect(store().remembered).not.toBeNull();
+  });
+});
+
+describe('switching organisation (phase3-round2 task 3.1)', () => {
+  it('an organisation is chosen before any of its memberships: no key is sent, and it survives a reload', async () => {
+    store().remember('user-a', { year: 2026 });
+    store().selectOrganisation('user-a', 'org-b');
+    expect(store().membership).toEqual({ userId: 'user-a', key: null, organisationId: 'org-b' });
+    expect(store().remembered).toBeNull();
+    expect(membershipKeyFor(store().membership, 'user-a')).toBeNull();
+    expect(organisationIdFor(store().membership, 'user-a')).toBe('org-b');
+    vi.resetModules();
+    const reloaded = await import('./store');
+    expect(reloaded.useReportingContextStore.getState().membership).toEqual({ userId: 'user-a', key: null, organisationId: 'org-b' });
+  });
+
+  it('a request made before a switch is recognised as stale; a company switch inside one organisation is not a switch', () => {
+    store().selectMembership('user-a', 'company-a', 'org-a');
+    const before = organisationGeneration();
+    store().selectMembership('user-a', 'company-b', 'org-a');
+    expect(isCurrentOrganisationGeneration(before)).toBe(true);
+    store().selectOrganisation('user-a', 'org-b');
+    expect(isCurrentOrganisationGeneration(before)).toBe(false);
+    const inB = organisationGeneration();
+    store().clear();
+    expect(isCurrentOrganisationGeneration(inB)).toBe(false);
+  });
+
+  it("a late account read in the previous organisation never replaces the selected one's", () => {
+    store().selectOrganisation('user-a', 'org-b');
+    const late = { id: 'user-a', role: 'masterkey', selectedOrganisationId: 'org-a' } as never;
+    const current = { id: 'user-a', role: 'standard_user', selectedOrganisationId: 'org-b' } as never;
+    expect(answersSelection(late, store().membership)).toBe(false);
+    useAuthStore.getState().setUser(current);
+    useAuthStore.getState().setUser(late);
+    expect(useAuthStore.getState().user).toBe(current);
+    // An answer from before Round 2, or with no organisation selected, is taken as it is.
+    expect(answersSelection({ id: 'user-a' }, store().membership)).toBe(true);
+    expect(answersSelection(late, null)).toBe(true);
+    expect(answersSelection({ id: 'user-b', selectedOrganisationId: 'org-a' }, store().membership)).toBe(true);
   });
 });
 

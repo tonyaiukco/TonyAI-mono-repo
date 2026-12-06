@@ -92,7 +92,14 @@ export interface MembershipRowDTO {
   email: string;
   /** Null at the organisation level. */
   subsidiaryId: string | null;
-  role: UserRole;
+  /**
+   * The role held (or, for `access_removed`, the role the kept withdrawal
+   * records). PR2: null only for a legacy withdrawal that named no role —
+   * never a role made up to fill the field; its restore asks for one.
+   */
+  role: UserRole | null;
+  /** PR2: a company row (`assigned`) or a central reporter grant's row; null at the organisation level or when not recorded. */
+  kind: 'assigned' | 'central_reporter' | null;
   state: MembershipState;
   /** For `invitation_pending` / `invitation_expired`: the issuance shown beside it. */
   invitation: Pick<InvitationIssuanceDTO, 'id' | 'state' | 'expiresAt' | 'expiryBasis' | 'issuedBy'> | null;
@@ -105,7 +112,7 @@ export interface MembershipRowDTO {
  * was, or with what the plan asked for. Refusals: 404 `user_not_found` /
  * `subsidiary_not_found` outside the caller's scope, 409 `access_restore_incomplete` (a code PR2 registers)
  * when a missing kind, role or categories is not supplied, 409 `membership_exists`
- * when the access is held again. Audited as a `create` of `subsidiary_access`
+ * when the access is held again. Audited as a `restore` of `subsidiary_access`
  * naming the removal; the removal's `restoredAt` set in the same transaction.
  */
 export interface RestoreAccessRequest {
@@ -121,8 +128,8 @@ export interface RestoreAccessRequest {
  * and `POST /users/:id/invitation/cancel` (PR2): a masterkey for every
  * invitation of the organisation, a super_admin for the ones it issued. A
  * resend supersedes the open generation with one valid for seven days; a
- * cancel ends it. Both answer the member's `MembershipRowDTO`; an accepted
- * invitation is 409 `invitation_closed`.
+ * cancel ends it. Both answer the member's `UserSummaryDTO` (as `GET /users`
+ * shows them); an invitation not open is 409 `invitation_closed`.
  */
 export type InvitationActionRequest = Record<string, never>;
 
@@ -134,7 +141,7 @@ export type InvitationActionRequest = Record<string, never>;
  * A withdrawn company role or grant (`membership_access_removals`). `kind`,
  * `role` and `categories` are null when the legacy audit row the removal was
  * read from did not record them: unknown, never "none". Nothing is granted by
- * a removal; PR2's restore re-creates the grant through the access writer.
+ * a removal; PR2's restore (`POST /users/:id/access/restore`) re-creates the grant through the access writer.
  */
 export interface AccessRemovalDTO {
   id: string;
@@ -253,6 +260,43 @@ export function invitationExpiresAt(issuedAt: Date): Date {
  */
 export function mayAcceptInvitation(state: InvitationIssuanceState): boolean {
   return state === 'open';
+}
+
+/**
+ * PR2: what opening an invitation link answers (`POST /invitations/open`,
+ * public; nothing is consumed). A new account also receives a short-lived
+ * Auth handoff to sign in with (`verifyOtp({ token_hash, type })`), then sets
+ * a password and accepts; an existing identity signs in with its own
+ * credentials and accepts. Every closed, expired or unknown link answers 410
+ * `invitation_no_longer_valid`.
+ */
+export interface InvitationOpenDTO {
+  audience: InvitationAudience;
+  /** The inviting organisation's short name, as the email names it. */
+  organisationName: string;
+  /** The recipient address the link is bound to. */
+  email: string;
+  expiresAt: string;
+  handoff: { tokenHash: string; type: 'invite' | 'email' } | null;
+}
+
+/** `POST /invitations/open` body. */
+export interface InvitationOpenRequest {
+  token: string;
+}
+
+/**
+ * `POST /invitations/accept` body (PR2): the link's secret accepts exactly its
+ * generation's membership for the signed-in recipient. Without a token, only
+ * a legacy (pre-PR2) invitation of the caller is accepted, as before.
+ */
+export interface AcceptInvitationRequest {
+  token?: string;
+}
+
+/** The organisation whose membership was accepted (null: nothing to accept, a legacy no-op). */
+export interface AcceptInvitationResponse {
+  organisationId: string | null;
 }
 
 // ---------------------------------------------------------------------------

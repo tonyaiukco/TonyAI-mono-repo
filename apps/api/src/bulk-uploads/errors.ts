@@ -42,6 +42,9 @@ export const bulkErrors = {
   uploadedBefore: (): HttpException => new BulkFileUploadedBeforeError(),
   previewRequired: (): HttpException =>
     new ConflictException(errorBody('bulk_preview_required', 'Review the current upload preview before sending.')),
+  /** PR2 (item 29): no final, positive count of rows the uploader may enter. */
+  notEligible: (): HttpException =>
+    new ConflictException(errorBody('bulk_upload_not_eligible', 'There are no rows in this file you can enter yet. Answer the remaining values, or ask your masterkey for access.')),
   notDraft: (): HttpException =>
     new ConflictException(errorBody('bulk_upload_not_draft', 'This upload was already sent or discarded.')),
   otherMembership: (): HttpException =>

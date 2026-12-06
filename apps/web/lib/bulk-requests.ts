@@ -54,12 +54,12 @@ export interface BulkAnswersChoice {
 export interface BulkValuesRequest {
   columns: BulkColumnChoice;
   fileValues?: BulkFileValuesChoice;
+  /** PR2 (item 29): the answers so far, so the values step's verdict (`eligibility`) counts them. */
+  answers?: BulkAnswersChoice;
 }
 
 /** `POST /bulk-uploads/:id/preview` and `/send`. */
-export interface BulkChoicesRequest extends BulkValuesRequest {
-  answers?: BulkAnswersChoice;
-}
+export type BulkChoicesRequest = BulkValuesRequest;
 
 export type BulkSendRequest = BulkChoicesRequest & BulkReviewedAllocation;
 

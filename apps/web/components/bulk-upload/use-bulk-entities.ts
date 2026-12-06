@@ -19,7 +19,9 @@ export function useBulkEntities() {
 
   useEffect(() => {
     let live = true;
-    Promise.all([api.listSubsidiaries(), api.listLocations()])
+    // Retired ones too: an earlier package still names them; a picker for a
+    // new target drops them (`mappingEntityOptions`).
+    Promise.all([api.listSubsidiaries(), api.listLocations(undefined, { includeRetired: true })])
       .then(([subs, locs]) => {
         if (!live) return;
         setCompanies(subs);

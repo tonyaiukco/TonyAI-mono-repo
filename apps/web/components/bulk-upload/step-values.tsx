@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "use-intl";
-import { Loader2 } from "lucide-react";
+import { Loader2, ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -15,6 +15,7 @@ import {
   type BulkAnswersState,
   type ValueQuestion,
 } from "@/lib/bulk-flow-view";
+import type { EligibilityPanel } from "@/lib/bulk-eligibility-view";
 import type { BulkEntityAnswer } from "@/lib/bulk-requests";
 import { formatNumber } from "@/lib/i18n/number";
 import { BULK_NOT_FUEL, BULK_OUT_OF_SCOPE, BULK_SKIP_ANSWER, type BulkValuesDTO, type Locale } from "@/lib/types";
@@ -38,6 +39,8 @@ export function StepValues({
   onNext,
   busy,
   savesRowHidingAnswers,
+  verdict,
+  canProceed,
 }: {
   values: BulkValuesDTO;
   answers: BulkAnswersState;
@@ -53,6 +56,10 @@ export function StepValues({
   busy: boolean;
   /** The uploader manages the category's saved choices (`savesRowHidingAnswers`): its row-hiding answers are kept for later uploads. */
   savesRowHidingAnswers: boolean;
+  /** The file's verdict for the answers on screen (`eligibilityPanel`). */
+  verdict: EligibilityPanel;
+  /** Next opens the preview (`valuesNextEnabled`): a fresh, final, positive count. */
+  canProceed: boolean;
 }) {
   const t = useTranslations("bulkFlow");
   const locale = useLocale() as Locale;
@@ -142,7 +149,6 @@ export function StepValues({
     );
   }
 
-  const outside = values.entityValues.filter((v) => v.mark === "outside_access");
   // Out of scope, skip and not fuel are offered on the entity and fuel questions only.
   const showUploadOnlyHint = !savesRowHidingAnswers && groups.some((g) => (g.kind === "entity" || g.kind === "fuel") && g.items.length > 0);
 
@@ -212,16 +218,6 @@ export function StepValues({
           </section>
         ))}
 
-      {outside.length > 0 && (
-        <ul className="space-y-1 rounded-md border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-700">
-          {outside.map((v) => (
-            <li key={v.key}>
-              <span className="font-mono">{v.name}</span> · {rows(v.rows)} · {t("values.markOutside")}
-            </li>
-          ))}
-        </ul>
-      )}
-
       {settledCount > 0 && (
         <details className="rounded-md border p-3 text-sm">
           <summary className="cursor-pointer text-muted-foreground">{t("values.settled", { count: formatNumber(settledCount, locale) })}</summary>
@@ -244,16 +240,144 @@ export function StepValues({
         </details>
       )}
 
-      {total === 0 && <p className="text-sm text-emerald-700" role="status">{t("values.allSettled")}</p>}
+      {total === 0 && (verdict.kind === "none" || verdict.kind === "positive") && (
+        <p className="text-sm text-emerald-700" role="status">{t("values.allSettled")}</p>
+      )}
+
+      <EligibilityVerdict verdict={verdict} />
 
       <div className="flex justify-between">
         <Button type="button" variant="outline" onClick={onBack} disabled={busy}>
           {t("back")}
         </Button>
-        <Button type="button" onClick={onNext} disabled={busy || answered < total} data-testid="bulk-next">
+        <Button type="button" onClick={onNext} disabled={!canProceed} data-testid="bulk-next">
           {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
           {t("next")}
         </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The file's verdict (phase3-round2 PR2, tasks 5.1/5.2; item 29): still to
+ * answer, kept apart from a final zero; a final count — zero or positive —
+ * names the reasons and the values not taken, and points to the masterkey
+ * whenever a value lies outside the uploader's access. Nothing is called
+ * outside access before the verdict is final.
+ */
+function EligibilityVerdict({ verdict }: { verdict: EligibilityPanel }) {
+  const t = useTranslations("bulkFlow");
+  const locale = useLocale() as Locale;
+  const n = (count: number) => formatNumber(count, locale);
+  if (verdict.kind === "none") return null;
+  if (verdict.kind === "checking") {
+    return (
+      <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status" data-testid="bulk-eligibility-checking">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        {t("eligibility.checking")}
+      </p>
+    );
+  }
+  if (verdict.kind === "unresolved") {
+    return (
+      <p className="rounded-md border border-sky-200 bg-sky-50/60 p-3 text-sm text-sky-900" role="status" data-testid="bulk-eligibility-unresolved">
+        {t("eligibility.unresolved", { count: n(verdict.pendingValues) })}
+      </p>
+    );
+  }
+  if (verdict.kind === "positive") {
+    const explains = verdict.reasons.length > 0 || verdict.values.length > 0;
+    return (
+      <section className="space-y-3" data-testid="bulk-eligibility-positive-panel">
+        <p className="text-sm text-emerald-700" role="status" data-testid="bulk-eligibility-positive">
+          {t("eligibility.positive", { rows: n(verdict.rows), total: n(verdict.sourceRows) })}
+        </p>
+        {explains && (
+          <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/60 p-4 text-slate-800" data-testid="bulk-eligibility-not-taken">
+            <NotTakenDetails reasons={verdict.reasons} values={verdict.values} tone="slate" />
+            {verdict.outsideAccess && <AskMasterkey tone="slate" />}
+          </div>
+        )}
+      </section>
+    );
+  }
+  return (
+    <section className="space-y-3 rounded-lg border border-amber-300 bg-amber-50/60 p-4 text-amber-950" role="alert" data-testid="bulk-eligibility-zero">
+      <div className="space-y-1">
+        <p className="font-medium">{t("eligibility.zeroTitle")}</p>
+        <p className="text-sm">{t("eligibility.zeroBody", { total: n(verdict.sourceRows) })}</p>
+      </div>
+      <NotTakenDetails reasons={verdict.reasons} values={verdict.values} tone="amber" />
+      <AskMasterkey tone="amber" />
+    </section>
+  );
+}
+
+type Tone = "amber" | "slate";
+
+/** The rows not taken by reason, and the values not taken: the canonical label where the API gave one, the file's spelling, the rows. */
+function NotTakenDetails({
+  reasons,
+  values,
+  tone,
+}: {
+  reasons: Extract<EligibilityPanel, { kind: "zero" }>["reasons"];
+  values: Extract<EligibilityPanel, { kind: "zero" }>["values"];
+  tone: Tone;
+}) {
+  const t = useTranslations("bulkFlow");
+  const locale = useLocale() as Locale;
+  const n = (count: number) => formatNumber(count, locale);
+  const heading = `text-xs font-semibold uppercase tracking-wide ${tone === "amber" ? "text-amber-900/80" : "text-slate-600"}`;
+  return (
+    <>
+      {reasons.length > 0 && (
+        <div className="space-y-1">
+          <p className={heading}>{t("eligibility.reasons")}</p>
+          <ul className="space-y-0.5 text-sm" data-testid="bulk-eligibility-reasons">
+            {reasons.map((r) => (
+              <li key={r.reason} className="flex justify-between gap-4">
+                <span>{t(`skipReasons.${r.reason}`)}</span>
+                <span className="font-mono tabular-nums">{n(r.rows)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {values.length > 0 && (
+        <div className="space-y-1">
+          <p className={heading}>{t("eligibility.values")}</p>
+          <ul className="space-y-0.5 text-sm" data-testid="bulk-eligibility-values">
+            {values.map((v) => (
+              <li key={v.key} className="flex flex-wrap items-baseline gap-x-2">
+                <span className="font-mono">{v.shown}</span>
+                {v.fileSpelling && <span className="text-xs">({t("eligibility.fileSpelling", { name: v.fileSpelling })})</span>}
+                <span className="text-xs">
+                  · {t("values.rows", { count: n(v.rows) })} ·{" "}
+                  {v.mark === "outside_access" ? t("eligibility.markOutside") : t("eligibility.markNotTaken")}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Where to go for access to the rows outside it. */
+function AskMasterkey({ tone }: { tone: Tone }) {
+  const t = useTranslations("bulkFlow");
+  return (
+    <div
+      className={`flex items-start gap-2 rounded-md border bg-white/70 p-3 ${tone === "amber" ? "border-amber-400/60" : "border-slate-300"}`}
+      data-testid="bulk-eligibility-ask-masterkey"
+    >
+      <ShieldAlert className={`mt-0.5 h-4 w-4 shrink-0 ${tone === "amber" ? "text-amber-700" : "text-slate-600"}`} aria-hidden />
+      <div>
+        <p className="text-sm font-medium">{t("eligibility.askMasterkey")}</p>
+        <p className="text-xs">{t("eligibility.askMasterkeyHint")}</p>
       </div>
     </div>
   );

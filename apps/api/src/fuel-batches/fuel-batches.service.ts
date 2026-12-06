@@ -40,7 +40,14 @@ import { ActivityRecordsService } from '../activity-records/activity-records.ser
 import { declareFuelBatchStep, lockPeriodsShared, periodOf } from '../activity-records/lifecycle-lock';
 import { AuthorOnlyRefusedError, RecordChangedError, SubmitRoleRefusedError } from '../activity-records/errors';
 import { lockAuthorAccess, lockSingleEntryYears, storedParty } from '../central-reporting/record-entities';
-import { approversFor, awaitingDecisionWhere, deciderFor, recordReviewAssignment } from '../activity-records/record-approver';
+import {
+  approversFor,
+  awaitingDecisionWhere,
+  currentAssignments,
+  deciderFor,
+  recordReviewAssignment,
+  routingOf,
+} from '../activity-records/record-approver';
 import { sumDecimals } from '../common/decimal';
 import { keepReportingCompany, reportingHeaderFor } from './batch-reporting';
 import { EvidenceService } from '../evidence/evidence.service';
@@ -132,7 +139,7 @@ export class FuelBatchesService {
     if (filters.inReview) and.push({ status: { in: ['submitted', 'under_review'] } });
     if (filters.awaitingMyDecision) {
       // The record rule's own filter: a batch carries the fields it reads.
-      const awaiting = await awaitingDecisionWhere(this.prisma, user);
+      const awaiting = await awaitingDecisionWhere(this.prisma, user, 'package');
       if (awaiting === null) return null;
       and.push(awaiting as unknown as Prisma.FuelBatchWhereInput);
     }
@@ -296,6 +303,9 @@ export class FuelBatchesService {
     const ids = batches.map((b) => b.id);
     const accountIds = batches.map((b) => b.fuelAccountId).filter((a): a is string => a !== null);
     const packages = batches.filter((b) => !isProviderBatch(b));
+    // PR2 (item 27): the packages' stored routes, one query.
+    const refs = batches.map((b) => ({ id: b.id, status: b.status, createdBy: b.createdBy, subsidiaryId: b.subsidiaryId, submissionCount: b.submissionCount }));
+    const assignments = await currentAssignments(this.prisma, 'package', refs);
     const [companies, accounts, rowSums, rowPeriods, recordSums, siblings, uploaders, evidence, approvers, packageFacts] = await Promise.all([
       this.prisma.subsidiary.findMany({ where: { id: { in: batches.map((b) => b.subsidiaryId) } }, select: { id: true, legalName: true, tradingName: true } }),
       accountIds.length
@@ -324,7 +334,7 @@ export class FuelBatchesService {
         SELECT a.fuel_batch_id::text AS id, count(DISTINCT l.evidence_id)::int AS files
         FROM activity_records a JOIN activity_record_evidence l ON l.activity_record_id = a.id
         WHERE a.fuel_batch_id = ANY(${ids}::uuid[]) GROUP BY a.fuel_batch_id`,
-      approversFor(this.prisma, batches.map((b) => ({ id: b.id, status: b.status, createdBy: b.createdBy, subsidiaryId: b.subsidiaryId })), user.organisationId),
+      approversFor(this.prisma, refs, user.organisationId, 'package', assignments),
       this.packageFacts(packages),
     ]);
     const reporting = [
@@ -373,6 +383,7 @@ export class FuelBatchesService {
         reportingSubsidiaryId: reportedBy,
         reportingSubsidiaryName: reportedBy ? nameOf(reportingNames.find((c) => c.id === reportedBy)) || null : null,
         approver: approvers.get(b.id) ?? null,
+        ...(b.status === 'submitted' || b.status === 'under_review' ? { routing: routingOf(assignments.get(b.id)) } : {}),
         submittedAt: b.submittedAt?.toISOString() ?? null,
         submissionCount: b.submissionCount,
         reviewedBy: b.reviewedBy,
@@ -546,7 +557,15 @@ export class FuelBatchesService {
         // authorised the step (second review of the branch, P2).
         const actor =
           action === 'review' || action === 'approve' || action === 'reject'
-            ? await deciderFor(tx, user, { createdBy: batch.createdBy, subsidiaryId: batch.subsidiaryId }, action)
+            ? await deciderFor(tx, user, {
+                createdBy: batch.createdBy,
+                subsidiaryId: batch.subsidiaryId,
+                // PR2: the package's current attempt and its stored route.
+                id: batch.id,
+                submissionCount: batch.submissionCount,
+                status: batch.status,
+                subject: 'package',
+              }, action)
             : user;
         await this.audit.record(
           actor,

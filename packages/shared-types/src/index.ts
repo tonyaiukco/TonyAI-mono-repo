@@ -1,7 +1,8 @@
 import type { CursorPageParams } from './bounded-access';
 import type { ConsolidationApproach, ControlKind, LocationType, NodeType, OfferedLocationType } from './group-tree';
 import type { RecordParty, UserAccessRowDTO } from './central-reporting';
-import type { OrganisationContextDTO } from './organisations';
+import type { InvitationIssuanceState, OrganisationContextDTO } from './organisations';
+import type { PendingRouting } from './review-assignment';
 
 export type DataStatus = 'complete' | 'incomplete' | 'missing';
 
@@ -1845,6 +1846,14 @@ export interface InvitationStateDTO {
   lastAttemptAt: string | null;
   sentAt: string | null;
   acceptedAt: string | null;
+  /**
+   * PR2: the end of the latest generation's validity (seven days from its
+   * issuance); null for a legacy generation, whose Auth link kept its own
+   * lifetime, and when nothing was issued.
+   */
+  expiresAt?: string | null;
+  /** PR2: the latest generation's state (`expired` once past `expiresAt`). */
+  issuanceState?: InvitationIssuanceState | null;
 }
 
 /** `disabled` wins; then `invited` until the invitation is accepted. */
@@ -1869,6 +1878,7 @@ export interface UserSummaryDTO {
   authSyncPending: boolean;
   /** Null for accounts that were never invited (seeded ones). */
   invitation: InvitationStateDTO | null;
+  /** When this organisation's membership began (PR2 review #7): the users lists' sort key, never the identity's own creation. */
   createdAt: string;
 }
 
@@ -1902,6 +1912,20 @@ export interface UpdateUserRoleRequest {
  *  actor's scope are neither returned nor touched. */
 export interface ReplaceUserAccessRequest {
   access: UserAccessGrantDTO[];
+  /** PR2 review (P1): the person's ASSIGNED company rows (central reporter
+   *  grant rows excluded) as the caller read them when the edit began. When
+   *  present, a save whose rows within the caller's view differ from these
+   *  now (categories compared as sets) is refused 409 `access_changed`,
+   *  nothing written. Absent: no such check. */
+  expectedAccess?: ExpectedUserAccessRow[];
+}
+
+/** One assigned company row a `ReplaceUserAccessRequest` was based on. A
+ *  super_admin's row carries no categories. */
+export interface ExpectedUserAccessRow {
+  subsidiaryId: string;
+  role: CompanyRole;
+  categories: Category[];
 }
 
 /** POST /api/v1/auth/password-reset — public; always 202, whatever the
@@ -2132,6 +2156,16 @@ export interface SubsidiaryDTO {
   /** The role that created the node through the product; null for a node
    *  carried over from before the tree, or written by an earlier version. */
   createdByRole: UserRole | null;
+  /**
+   * When a masterkey retired the company from future selection and entry
+   * (phase3-round2 PR2, `tree.restructure`), ISO 8601; null while it is
+   * active. A retired company is still answered by `GET /subsidiaries` and
+   * `GET /subsidiaries/:id` — its records, reports and history keep it — but
+   * no picker for selection or new entry may offer it, `GET /me` no longer
+   * offers its tile, and the database refuses a new record on it (TA019,
+   * `entity_closed_to_data_entry`).
+   */
+  retiredAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -2356,6 +2390,14 @@ export interface LocationDTO {
   locationType: LocationType | null;
   /** Optional city (Phase 3, item 09). */
   city: string | null;
+  /**
+   * When the location was retired, ISO 8601; null while it is active
+   * (phase3-round2). `GET /locations` omits a retired location, and every
+   * location of a retired company, unless `includeRetired=true` asks for
+   * history; `GET /locations/:id` answers it either way. The database refuses
+   * a new record on it (TA019, `entity_closed_to_data_entry`).
+   */
+  retiredAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -3428,7 +3470,8 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   /** LP3-04 (E3): the version declares no subsidiary or still has a gap that
    *  blocks a final report (`boundaryGaps`). No params. */
   boundary_incomplete: 409,
-  /** Re-sending an invitation that was accepted. */
+  /** Re-sending or cancelling an invitation that is not open (accepted, or
+   *  cancelled with nothing open). */
   invitation_closed: 409,
   /** The account is disabled; enable it first (an invitation re-sent, a central reporter grant given). */
   user_disabled: 409,
@@ -3440,6 +3483,23 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   /** phase3-round2-foundation (item 19; PR2): the link is used, cancelled,
    *  superseded by a resend, or expired — one answer for all four. No params. */
   invitation_no_longer_valid: 410,
+  /** phase3-round2-access-tree-and-upload (item 22): a restore of a kept
+   *  withdrawal that does not record its kind, role or categories, and the
+   *  request did not supply them. Nothing changed. No params. */
+  access_restore_incomplete: 409,
+  /** PR2 review (N2): the withdrawal is not the latest of its company and
+   *  kind — a later one replaced it (restored since or not); restore what the
+   *  list shows now. Nothing changed. No params. */
+  access_restore_superseded: 409,
+  /** PR2 review (P1): an access save whose `expectedAccess` no longer matches
+   *  the person's company rows within the caller's view — another
+   *  administrator changed them since the editor was opened. Nothing changed.
+   *  No params. */
+  access_changed: 409,
+  /** PR2 (item 29): a preview or send of an upload whose values step has no
+   *  final, positive count of rows the uploader may enter (a value still to be
+   *  answered, or a final zero). Nothing stored. No params. */
+  bulk_upload_not_eligible: 409,
   /** phase3-round2-foundation (item 21; PR3): a record or package whose figure
    *  rests on a non-authoritative (placeholder, demo or fixture) factor release
    *  is not approved. No params. */
@@ -5542,6 +5602,13 @@ export interface ActivityRecordDTO {
    */
   approver?: RecordApprover | null;
   /**
+   * PR2 (item 27): a pending record's routing — its current attempt's stored
+   * queue (`assigned`), or none for an attempt submitted before the
+   * foundation (`unassigned`, the live rule routes it). Absent on every other
+   * status.
+   */
+  routing?: PendingRouting;
+  /**
    * When this record was last SUBMITTED for review, or null if it never was.
    *
    * Most recent submit, not the first: a rejected record can be resubmitted, so
@@ -7487,6 +7554,17 @@ export const AUDIT_ACTIONS = [
    *  reading's outcome (status, pages, reader version) and the batch — never
    *  the invoice's number, figures or buyer. `entity: 'evidence'`. */
   'read',
+  /** phase3-round2-access-tree-and-upload: an open invitation generation
+   *  cancelled by an administrator (`entity: 'invitation'`, `diff.generationId`). */
+  'cancel',
+  /** PR2: a withdrawn access row given back from its kept removal
+   *  (`entity: 'subsidiary_access'`, `diff.removalId`, the grant restored). */
+  'restore',
+  /** PR2: a company or location retired from future entry; history kept. */
+  'retire',
+  /** PR2: a legacy unassigned submission given its proven review queue by the
+   *  operator (`entity: 'review_assignment'`; no actor). */
+  'reconcile',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -7548,6 +7626,10 @@ export const AUDIT_ENTITIES = [
   // Its key and answer before and after are in the diff — never a road plate
   // (only unit numbers are saved). A bulk upload itself is an `import_batch`.
   'bulk_mapping',
+  // phase3-round2-access-tree-and-upload: a submission attempt's queue proven
+  // by the operator's reconciliation (`reconcile`); `entityId` is the record
+  // or package, the diff the attempt and the queue.
+  'review_assignment',
 ] as const;
 export type AuditEntity = (typeof AUDIT_ENTITIES)[number];
 

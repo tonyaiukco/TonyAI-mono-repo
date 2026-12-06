@@ -587,12 +587,7 @@
   },
   "reportedBy": "Raporlayan şirket: {company}",
   "centralReporterEntry": {
-    "title": "Merkezi raportör yetkiniz",
-    "description": "Yetkinizdeki kategorileri yetkinin şirketleri ve lokasyonları için girin.",
-    "manual": "Manuel giriş",
-    "manualFor": "Manuel giriş: {category}",
-    "bulk": "Toplu yükleme",
-    "bulkFor": "Toplu yükleme: {category}"
+    "grantChanged": "Merkezi raportör yetkiniz değişti. Veri girebileceğiniz şirketler ve kategoriler güncellendi."
   },
   "entryMode": {
     "label": "Giriş yöntemi",

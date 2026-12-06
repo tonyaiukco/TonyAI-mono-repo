@@ -66,6 +66,7 @@ import {
   usesTrCalculationRules,
   REPORTING_PERIODS,
   type RecordParty,
+  type PendingRouting,
 } from '@tonyai/shared-types';
 import { PrismaService } from '../prisma/prisma.service';
 import { treeTriggerRefusal } from '../subsidiaries/tree-errors';
@@ -106,7 +107,20 @@ import {
 } from './dto/activity-record-page-query.dto';
 import { closedRecordIds } from './closed-periods';
 import { normaliseRecordFilters, RECORD_SORTS, recordFilterWhere, type RecordFilters } from './record-page';
-import { approversFor, awaitingDecisionWhere, deciderFor, recordReviewAssignment } from './record-approver';
+import {
+  approversFor,
+  awaitingDecisionWhere,
+  currentAssignments,
+  deciderFor,
+  recordReviewAssignment,
+  routingOf,
+  type CurrentAssignment,
+} from './record-approver';
+
+/** PR2 (item 27): a pending record's routing; nothing on any other status. */
+function routingField(record: { id: string; status: string }, assignments: Map<string, CurrentAssignment>): { routing?: PendingRouting } {
+  return record.status === 'submitted' || record.status === 'under_review' ? { routing: routingOf(assignments.get(record.id)) } : {};
+}
 import { assertCategoryGranted, inRecordScope } from './record-scope';
 import { recordCentralReportingRefusal } from '../central-reporting/central-reporting-errors';
 import {
@@ -883,8 +897,10 @@ export class ActivityRecordsService {
     const locked = await closedRecordIds(this.prisma, page);
     const actors = await this.actorsFor(user, page);
     const fuelRecords = await this.fuelRecordsFor(user, page);
-    // Two queries for the whole page (its authors, its companies), never one per row.
-    const approvers = await approversFor(this.prisma, page, user.organisationId);
+    // PR2: one query for the page's stored routes; two for its authors and
+    // companies — never one per row.
+    const assignments = await currentAssignments(this.prisma, 'record', page);
+    const approvers = await approversFor(this.prisma, page, user.organisationId, 'record', assignments);
     // One query for the page's reporting entities, never one per row.
     const reportingNames = await reportingNamesFor(this.prisma, user.organisationId, page);
     return toCursorPage(
@@ -893,7 +909,11 @@ export class ActivityRecordsService {
       sort,
       binding,
       (r) => sort.keys.map((k) => r[k.field as 'createdAt' | 'submittedAt' | 'id']),
-      (r) => ({ ...this.toDTO(r, r._count.evidenceLinks, actors, fuelRecords, approvers, reportingNames), periodLocked: locked.has(r.id) }),
+      (r) => ({
+        ...this.toDTO(r, r._count.evidenceLinks, actors, fuelRecords, approvers, reportingNames),
+        ...routingField(r, assignments),
+        periodLocked: locked.has(r.id),
+      }),
     );
   }
 
@@ -921,14 +941,15 @@ export class ActivityRecordsService {
 
   async get(user: RequestUser, id: string): Promise<ActivityRecordDTO> {
     const record = await this.loadScoped(user, id);
+    const assignments = await currentAssignments(this.prisma, 'record', [record]);
     const [evidenceCount, actors, fuelRecords, approvers, reportingNames] = await Promise.all([
       this.prisma.activityRecordEvidence.count({ where: { activityRecordId: id } }),
       this.actorsFor(user, [record]),
       this.fuelRecordsFor(user, [record]),
-      approversFor(this.prisma, [record], user.organisationId),
+      approversFor(this.prisma, [record], user.organisationId, 'record', assignments),
       reportingNamesFor(this.prisma, user.organisationId, [record]),
     ]);
-    return this.toDTO(record, evidenceCount, actors, fuelRecords, approvers, reportingNames);
+    return { ...this.toDTO(record, evidenceCount, actors, fuelRecords, approvers, reportingNames), ...routingField(record, assignments) };
   }
 
   /** `scoped` narrowed to the pending records the caller decides, when the
@@ -1601,6 +1622,10 @@ export class ActivityRecordsService {
       const trigger = recordTriggerCode(e);
       if (trigger === 'TA002') throw new ActivityTypeSlotConflictError(activityType !== null);
       if (trigger === 'TA001') throw new SnapshotImmutableError();
+      // TA019: re-targeted onto a location retired (or a company closed) —
+      // the same 409 the create answers, never a 500 (phase3-round2 PR2).
+      const closed = treeTriggerRefusal(e);
+      if (closed) throw closed;
       // TA026: the other party's record for the target period committed meanwhile.
       const raced = recordCentralReportingRefusal(e, { category, reportingYear, periodValue });
       if (raced) throw raced;
@@ -2227,12 +2252,13 @@ export class ActivityRecordsService {
 
   /** The response for a committed write: resolved actor names, after the transaction. */
   private async writtenDTO(user: RequestUser, row: WrittenRecord & FuelResolved): Promise<ActivityRecordDTO> {
+    const assignments = await currentAssignments(this.prisma, 'record', [row]);
     const [actors, approvers, reportingNames] = await Promise.all([
       this.actorsFor(user, [row]),
-      approversFor(this.prisma, [row], user.organisationId),
+      approversFor(this.prisma, [row], user.organisationId, 'record', assignments),
       reportingNamesFor(this.prisma, user.organisationId, [row]),
     ]);
-    return this.toDTO(row, row._count.evidenceLinks, actors, row.fuelRecords, approvers, reportingNames);
+    return { ...this.toDTO(row, row._count.evidenceLinks, actors, row.fuelRecords, approvers, reportingNames), ...routingField(row, assignments) };
   }
 
   /**

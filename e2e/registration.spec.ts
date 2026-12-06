@@ -13,6 +13,9 @@ import {
   finishOnboarding,
   registeredAccount,
   registrationInvitePath,
+  acceptInvitationAsNewAccount,
+  latestInvitation,
+  COMPANY_REGISTER_PATH,
   auditRowsFor,
 } from './helpers';
 
@@ -90,13 +93,18 @@ test.describe('self-service registration', () => {
       reportingCurrency: 'TRY',
     });
 
+    // PR2: the email carries `/invitation#token=…`; only its SHA-256 is stored.
     const invitation = await registrationInvitePath(request, email);
+    expect(invitation.path).toMatch(/^\/invitation#token=[A-Za-z0-9_-]{43}$/);
     test.info().annotations.push({ type: 'invitation link', description: `from ${invitation.from}` });
     // Delivery has finished: `sent` where a mail transport is configured
     // (local), `pending` with the email step's error where none is (CI). Either
     // is open, and acceptance takes both.
     const openStatus = (await registeredAccount(email))?.invitationStatus;
     expect(['pending', 'sent']).toContain(openStatus);
+    // A new account: the generation was issued to a new identity, for seven days.
+    const generation = await latestInvitation(email);
+    expect(generation).toMatchObject({ open: true, hasLink: true, organisationId: account.organisationId });
     // The API refuses every acceptance while Auth works: the confirm step's
     // three tries and the password step's three all fail, and the invitation
     // stays open. The next sign-in closes it (pre-pilot defects; Codex review
@@ -108,16 +116,15 @@ test.describe('self-service registration', () => {
         ? route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ statusCode: 503, message: 'unavailable' }) })
         : route.fallback();
     });
-    await page.goto(invitation.path);
-    await page.getByRole('button', { name: 'Continue', exact: true }).click();
-    await page.waitForURL('**/auth/set-password**');
-    await page.locator('#new-password').fill(password);
-    await page.locator('#repeat-password').fill(password);
-    await page.getByRole('button', { name: 'Save the password', exact: true }).click();
-    // The new organisation's masterkey lands on the setup wizard, the first
-    // screen until it is finished (inc26-central-reporter-onboarding, §7.1).
-    await page.waitForURL((url) => url.pathname === '/onboarding');
-    await expect(page.getByTestId('onboarding-title')).toBeVisible();
+    // Opening the page sends nothing; Continue opens the link and signs the
+    // new account in through its handoff, then the password is chosen.
+    await acceptInvitationAsNewAccount(page, invitation.path, password);
+    // PR2: a membership counts only once accepted, so with every acceptance
+    // refused the account holds no organisation yet — the picker, empty
+    // (spec company-selection: "the picker precedes tenant data").
+    await page.waitForURL((url) => url.pathname === '/select-company');
+    await expect(page.getByTestId('select-company-empty')).toBeVisible();
+    await expect(page.locator('button[data-testid^="membership-tile-"]')).toHaveCount(0);
     // Three tries on the confirm step, then three on the password step.
     expect(acceptCalls).toBe(6);
     // The new password is on the account's own trail, as the account (pre-g5-security-hardening).
@@ -132,7 +139,11 @@ test.describe('self-service registration', () => {
     await page.locator('#email').fill(email);
     await page.locator('#password').fill(password);
     await page.getByRole('button', { name: 'Sign in' }).click();
+    // The next sign-in accepts it (the reconciliation), and the new
+    // organisation's masterkey lands on the setup wizard, the first screen
+    // until it is finished (inc26-central-reporter-onboarding, §7.1).
     await page.waitForURL((url) => url.pathname === '/onboarding');
+    await expect(page.getByTestId('onboarding-title')).toBeVisible();
     expect(acceptCalls).toBe(7);
     await page.unroute('**/api/v1/invitations/accept');
 
@@ -163,8 +174,9 @@ test.describe('self-service registration', () => {
     const removed = await request.delete(`${API_BASE}/activity-records/${(await draft.json()).id}`, { headers: bearer(token) });
     expect(removed.ok(), await removed.text()).toBe(true);
 
-    // And a facility is added to it as to any subsidiary.
-    await page.goto('/subsidiaries');
+    // And a facility is added to it as to any subsidiary (from the register,
+    // the List view of Companies since PR2).
+    await page.goto(COMPANY_REGISTER_PATH);
     const row = page.locator('tr', { hasText: company });
     await expect(row).toHaveCount(1);
     // On the company's own page since Phase 3 (item 10): name and type.

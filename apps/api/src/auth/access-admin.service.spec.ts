@@ -1,7 +1,7 @@
 import { invalidReporterGrant, invalidReviews, reporterBoundaryRows } from '../../test/fixtures/invalid-reporter-review';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Prisma, UserRole } from '@tonyai/db';
-import { INVENTORY_CATEGORIES, type CentralReporterGrantInput, type Category, type UserAccessGrantDTO } from '@tonyai/shared-types';
+import { INVENTORY_CATEGORIES, type CentralReporterGrantInput, type Category, type ExpectedUserAccessRow, type UserAccessGrantDTO } from '@tonyai/shared-types';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuditService } from '../audit/audit.service';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -40,7 +40,8 @@ describe('AccessAdminService — refusals before the database is touched', () =>
   it.each(['standard_user', 'auditor'] as const)('a %s invites, re-sends, sets access or roles, disables or enables nothing', async (role) => {
     const { prisma, service } = setup();
     await expect(service.inviteMember(user(role), { ...INVITE, role: UserRole.standard_user })).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(service.reopenInvitation(user(role), 'p')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.resendInvitation(user(role), 'p')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.cancelInvitation(user(role), 'p')).rejects.toBeInstanceOf(ForbiddenException);
     await expect(service.replaceSubsidiaryAccess(user(role), 'p', [])).rejects.toBeInstanceOf(ForbiddenException);
     await expect(service.setRole(user(role), 'p', UserRole.auditor)).rejects.toBeInstanceOf(ForbiddenException);
     await expect(service.disableMember(user(role), 'p')).rejects.toBeInstanceOf(ForbiddenException);
@@ -153,7 +154,15 @@ interface AuditRow { actorId: string; actorRole: string; action: string; entity:
 interface State {
   profiles: ProfileRow[];
   grants: GrantRow[];
-  invitations: { profileId: string; status: string; language: string; invitedBy: string | null }[];
+  /**
+   * PR2: invitation generations (`invitation_issuances`) — `pending`/`sent`
+   * open, `accepted` used, `revoked` cancelled, `superseded` replaced.
+   */
+  invitations: { id?: string; profileId: string; organisationId?: string; status: string; language: string; invitedBy: string | null; audience?: string }[];
+  /** PR2: memberships of this organisation created for identities whose home is elsewhere. */
+  joined?: { profileId: string; organisationId: string; role: string }[];
+  /** PR2: kept withdrawals (`membership_access_removals`). */
+  removals?: { id: string; profileId: string; organisationId: string; subsidiaryId: string; kind: string | null; role: string | null; categories: string[]; categoriesKnown: boolean; restoredAt: Date | null; restoredBy?: string; removedAt?: Date }[];
   audits: AuditRow[];
   /** phase3 (task 4.3): the "you were added" emails owed. */
   notices: { profileId: string; subsidiaryIds: string[]; role: string }[];
@@ -190,6 +199,12 @@ type Seed = {
 function reviewed(input: CentralReporterGrantInput): CentralReporterGrantInput {
   const rows = input.subsidiaryIds.map(subsidiaryId => ({ subsidiaryId, categories: input.categories }));
   return { ...input, preview: { reportingYear: 2026, eligibleRows: rows, selectedRows: rows } };
+}
+
+/** PR2: a membership is accepted when it was never invited or a generation was used. */
+function acceptedOf(state: State, profileId: string): Date | null {
+  const mine = state.invitations.filter((i) => i.profileId === profileId);
+  return mine.length === 0 || mine.some((i) => i.status === 'accepted') ? new Date('2026-01-01') : null;
 }
 
 /** The people of the in-memory organisation; each test seeds those it needs. */
@@ -231,6 +246,52 @@ function world(seed: Seed[]) {
       const sql = strings.join('?');
       if (sql.includes('FROM "inventory_boundaries"')) return [{ id: header.id }];
       if (sql.includes('SELECT now()')) return [{ now: new Date('2026-11-25T10:00:00.000Z') }];
+      // PR2: a member of the organisation as `findMember` reads it.
+      if (sql.includes('AS "acceptedAt"') && sql.includes('FOR NO KEY UPDATE OF m')) {
+        const [organisationId, profileId] = values as string[];
+        const p = draft.profiles.find((q) => q.id === profileId);
+        if (!p || draft.removed?.includes(p.id)) return [];
+        const joined = (draft.joined ?? []).find((m) => m.profileId === profileId && m.organisationId === organisationId);
+        if (p.organisationId !== organisationId && !joined) return [];
+        return [{ id: p.id, role: joined?.role ?? p.role, disabledAt: p.disabledAt, acceptedAt: acceptedOf(draft, p.id), home: !joined }];
+      }
+      // PR2: a membership's open generation, locked.
+      if (sql.includes('FROM invitation_issuances') && sql.includes('open_key =')) {
+        const [openKey] = values as string[];
+        const [profileId] = openKey.split(':');
+        const g = draft.invitations.find((i) => i.profileId === profileId && (i.status === 'pending' || i.status === 'sent'));
+        if (!g) return [];
+        g.id ??= `gen-${draft.invitations.indexOf(g) + 1}`;
+        return [{ id: g.id, profileId, organisationId: g.organisationId ?? ORG, issuedBy: g.invitedBy, audience: g.audience ?? 'new_account', language: g.language, expiryBasis: 'issuance' }];
+      }
+      if (sql.includes('INSERT INTO invitation_issuances')) {
+        const [profileId, organisationId, , issuedBy, , , , , audience, language] = values as (string | null)[];
+        const id = `gen-${draft.invitations.length + 1}`;
+        draft.invitations.push({ id, profileId: profileId!, organisationId: organisationId!, status: 'pending', language: language!, invitedBy: issuedBy, audience: audience! });
+        return [{ id, expiresAt: new Date('2026-12-08T00:00:00.000Z') }];
+      }
+      // PR2 review (N2): a later withdrawal of the same company and kind
+      // (by `removedAt`, then id; a fixture without one reads as the epoch).
+      if (sql.includes('AS superseded')) {
+        const [id, kind] = values as string[];
+        const all = draft.removals ?? [];
+        const r = all.find((x) => x.id === id);
+        const at = (x: { removedAt?: Date }) => x.removedAt?.getTime() ?? 0;
+        return [{
+          superseded: !!r && all.some((n) => n.id !== r.id && n.profileId === r.profileId && n.organisationId === r.organisationId
+            && n.subsidiaryId === r.subsidiaryId && (n.kind === r.kind || n.kind === kind)
+            && (at(n) > at(r) || (at(n) === at(r) && n.id > r.id))),
+        }];
+      }
+      if (sql.includes('FROM membership_access_removals')) {
+        const [id, profileId, organisationId] = values as string[];
+        const r = (draft.removals ?? []).find((x) => x.id === id && x.profileId === profileId && x.organisationId === organisationId);
+        return r ? [{ subsidiaryId: r.subsidiaryId, kind: r.kind, role: r.role, categories: [...r.categories], categoriesKnown: r.categoriesKnown, restoredAt: r.restoredAt }] : [];
+      }
+      if (sql.includes('SELECT email, language FROM profiles')) {
+        const p = draft.profiles.find((q) => q.id === values[0]);
+        return p ? [{ email: p.email, language: 'en' }] : [];
+      }
       // phase3-round2-foundation: the person's active memberships elsewhere, locked.
       if (sql.includes('FROM organisation_memberships m')) {
         const [profileId, organisationId] = values as string[];
@@ -265,7 +326,7 @@ function world(seed: Seed[]) {
           disabledAt: p.disabledAt,
           organisation: { offboardedAt: null },
           organisationMemberships: inOrganisation === undefined || inOrganisation === p.organisationId
-            ? [{ role: p.role, removedAt: draft.removed?.includes(p.id) ? new Date('2026-12-01') : null, organisation: { offboardedAt: null } }]
+            ? [{ role: p.role, removedAt: draft.removed?.includes(p.id) ? new Date('2026-12-01') : null, acceptedAt: acceptedOf(draft, p.id), organisation: { offboardedAt: null } }]
             : [],
           subsidiaryAccess: draft.grants
             .filter((g) => g.userId === p.id && g.organisationId === p.organisationId)
@@ -300,7 +361,22 @@ function world(seed: Seed[]) {
         SUBSIDIARIES.filter((s) => where.id.in.includes(s.id) && s.organisationId === where.organisationId)
           .map(({ nodeType, control }) => ({ nodeType, control }))),
     },
+    membershipAccessRemoval: {
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: { restoredAt: Date; restoredBy: string } }) => {
+        Object.assign((draft.removals ?? []).find((r) => r.id === where.id)!, data);
+        return {};
+      }),
+    },
     userSubsidiaryAccess: {
+      findUnique: vi.fn(async ({ where }: { where: { userId_subsidiaryId_kind: { userId: string; subsidiaryId: string; kind: string } } }) => {
+        const k = where.userId_subsidiaryId_kind;
+        const g = draft.grants.find((r) => r.userId === k.userId && r.subsidiaryId === k.subsidiaryId && (r.kind ?? 'assigned') === k.kind);
+        return g ? { role: g.role ?? 'standard_user' } : null;
+      }),
+      create: vi.fn(async ({ data }: { data: GrantRow }) => {
+        draft.grants.push({ ...data, categories: [...data.categories] });
+        return {};
+      }),
       findMany: vi.fn(async ({ where }: {
         where: { userId: string; organisationId: string; kind?: string; subsidiaryId?: { in: string[] } };
       }) => draft.grants
@@ -337,6 +413,25 @@ function world(seed: Seed[]) {
     // Two counts: the other active masterkeys of an organisation (the last-masterkey
     // rule) and a person's active memberships elsewhere (an identity-wide disable).
     organisationMembership: {
+      // PR2: the membership owns the role; the home one is mirrored on the profile.
+      findUnique: vi.fn(async ({ where }: { where: { profileId_organisationId: { profileId: string; organisationId: string } } }) => {
+        const { profileId, organisationId } = where.profileId_organisationId;
+        const joined = (draft.joined ?? []).find((m) => m.profileId === profileId && m.organisationId === organisationId);
+        if (joined) return { role: joined.role, removedAt: null };
+        const p = draft.profiles.find((q) => q.id === profileId && q.organisationId === organisationId);
+        return p ? { role: p.role, removedAt: draft.removed?.includes(p.id) ? new Date('2026-12-01') : null } : null;
+      }),
+      update: vi.fn(async ({ where, data }: { where: { profileId_organisationId: { profileId: string; organisationId: string } }; data: { role: string } }) => {
+        const { profileId, organisationId } = where.profileId_organisationId;
+        const joined = (draft.joined ?? []).find((m) => m.profileId === profileId && m.organisationId === organisationId);
+        if (joined) joined.role = data.role;
+        else draft.profiles.find((q) => q.id === profileId && q.organisationId === organisationId)!.role = data.role;
+        return {};
+      }),
+      create: vi.fn(async ({ data }: { data: { profileId: string; organisationId: string; role: string } }) => {
+        (draft.joined ??= []).push({ ...data });
+        return {};
+      }),
       count: vi.fn(async ({ where }: { where: any }) => {
         if (where.role === 'masterkey') {
           return draft.profiles.filter((q) => {
@@ -352,6 +447,18 @@ function world(seed: Seed[]) {
       create: vi.fn(async ({ data }: { data: { subsidiaryIds: string[] } }) => {
         draft.notices.push({ ...data } as State['notices'][number]);
         return { id: `notice-${draft.notices.length}` };
+      }),
+    },
+    invitationIssuance: {
+      findFirst: vi.fn(async ({ where }: { where: { profileId: string } }) => {
+        const g = [...draft.invitations].reverse().find((i) => i.profileId === where.profileId);
+        return g ? { id: g.id ?? 'gen-legacy', issuedBy: g.invitedBy, audience: g.audience ?? 'new_account', language: g.language, openKey: g.status === 'pending' || g.status === 'sent' ? 'open' : null } : null;
+      }),
+      updateMany: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+        const g = draft.invitations.find((i) => i.id === where.id && (i.status === 'pending' || i.status === 'sent'));
+        if (!g) return { count: 0 };
+        g.status = 'usedAt' in data ? 'accepted' : 'cancelledAt' in data ? 'revoked' : 'superseded';
+        return { count: 1 };
       }),
     },
     invitation: {
@@ -427,13 +534,14 @@ describe('Decision 9 — invite', () => {
   it('a masterkey invites a super_admin for A and B: the account, a grant each with no categories, and the invitation plus one audit row per grant', async () => {
     const w = world([{ id: MK, role: 'masterkey' }]);
     const outcome = await w.service.inviteMember(w.as(MK), invite('super_admin', [{ subsidiaryId: B, categories: [] }, { subsidiaryId: A, categories: [] }]));
-    expect(outcome).toEqual({ kind: 'invited', profileId: expect.any(String) });
+    expect(outcome).toEqual({ kind: 'invited', profileId: expect.any(String), generationId: 'gen-1' });
     const { profileId } = outcome;
     expect(w.roleOf(profileId)).toBe('super_admin');
     expect(w.rowsOf(profileId)).toEqual({ [`${A}/assigned`]: 'super_admin:', [`${B}/assigned`]: 'super_admin:' });
-    expect(w.state().invitations).toEqual([expect.objectContaining({ profileId, invitedBy: MK })]);
+    // PR2: one seven-day generation for the new account, written by the API.
+    expect(w.state().invitations).toEqual([expect.objectContaining({ profileId, invitedBy: MK, organisationId: ORG, audience: 'new_account', status: 'pending' })]);
     expect(w.audits().map((r) => [r.action, r.entity, r.entityId, r.diff])).toEqual([
-      ['invite', 'invitation', profileId, { role: 'super_admin', language: 'en', subsidiaryIds: [A, B] }],
+      ['invite', 'invitation', profileId, { role: 'super_admin', language: 'en', subsidiaryIds: [A, B], generationId: 'gen-1' }],
       ['create', 'subsidiary_access', profileId, { subsidiaryId: A, role: 'super_admin' }],
       ['create', 'subsidiary_access', profileId, { subsidiaryId: B, role: 'super_admin' }],
     ]);
@@ -480,7 +588,7 @@ describe('Decision 9 — invite', () => {
     expect(w.roleOf(profileId)).toBe('standard_user');
     expect(w.grantsOf(profileId)).toEqual({ [A]: ['Electricity', 'Natural Gas'] });
     expect(w.audits().map((r) => [r.action, r.entity, r.diff])).toEqual([
-      ['invite', 'invitation', { role: 'standard_user', language: 'en', subsidiaryIds: [A] }],
+      ['invite', 'invitation', { role: 'standard_user', language: 'en', subsidiaryIds: [A], generationId: 'gen-1' }],
       ['create', 'subsidiary_access', { subsidiaryId: A, role: 'standard_user', categories: ['Electricity', 'Natural Gas'] }],
     ]);
   });
@@ -716,16 +824,14 @@ describe('phase3 D5 — inviting an address registered in the organisation adds 
     ]);
   });
 
-  it('a confirmed replacement of the only other active masterkey is refused last_masterkey, nothing changed', async () => {
-    // The actor's own invitation is re-sent, not accepted, so it is not an
-    // active masterkey: MK2 is the organisation's only one.
+  it('a masterkey whose own membership is still pending acts with nothing (PR2: a pending invitation confers no authority), nothing changed', async () => {
     const w = world([{ id: MK, role: 'masterkey' }, { id: MK2, role: 'masterkey' }]);
     w.meanwhile((s) => { s.invitations.push({ profileId: MK, status: 'sent', language: 'en', invitedBy: null }); });
     const before = snapshot(w);
     await expect(w.service.inviteMember(w.as(MK), invitePerson(MK2, 'standard_user', [{ subsidiaryId: A, categories: [] }], true)))
-      .rejects.toMatchObject({ status: 409, response: { code: 'last_masterkey' } });
+      .rejects.toBeInstanceOf(ForbiddenException);
     await expect(w.service.inviteMember(w.as(MK), invitePerson(MK2, 'auditor', [], true)))
-      .rejects.toMatchObject({ status: 409, response: { code: 'last_masterkey' } });
+      .rejects.toBeInstanceOf(ForbiddenException);
     expect(w.state()).toEqual(before);
     // With another active masterkey, the same request replaces the role.
     const two = world([{ id: MK, role: 'masterkey' }, { id: MK2, role: 'masterkey' }]);
@@ -747,13 +853,17 @@ describe('phase3 D5 — inviting an address registered in the organisation adds 
     expect(w.state()).toEqual(before);
   });
 
-  it('an address of another organisation keeps email_unavailable with an invite_refused row, nothing else written', async () => {
-    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', organisationId: OTHER_ORG }]);
-    await expect(w.service.inviteMember(w.as(MK), invitePerson(T, 'standard_user', [{ subsidiaryId: A, categories: [] }])))
-      .rejects.toMatchObject({ response: { code: 'email_unavailable' } });
-    expect(w.audits().map((r) => [r.action, r.diff])).toEqual([['invite_refused', { reason: 'email_unavailable' }]]);
-    expect(w.rowsOf(T)).toEqual({});
-    expect(w.state().invitations).toEqual([]);
+  it('an address of another organisation is invited into this one (PR2, account-access): a pending membership with the role and companies, an existing-identity generation, no refusal, its home untouched', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'auditor', organisationId: OTHER_ORG }]);
+    const outcome = await w.service.inviteMember(w.as(MK), invitePerson(T, 'standard_user', [{ subsidiaryId: A, categories: [] }]));
+    expect(outcome).toEqual({ kind: 'invited', profileId: T, generationId: 'gen-1' });
+    expect(w.state().joined).toEqual([{ profileId: T, organisationId: ORG, role: 'standard_user' }]);
+    // The home organisation's role stays as it was.
+    expect(w.roleOf(T)).toBe('auditor');
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:' });
+    expect(w.state().invitations).toEqual([expect.objectContaining({ profileId: T, organisationId: ORG, audience: 'existing_identity', invitedBy: MK })]);
+    expect(w.audits().map((r) => r.action)).toEqual(['invite', 'create']);
+    expect(JSON.stringify(w.audits())).not.toContain(OTHER_ORG);
   });
 
   // phase3-follow-ups-group-a, item 5 (design D1): a super_admin is not told
@@ -968,7 +1078,6 @@ describe('Decision 9 — set role', () => {
     const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'auditor', organisationId: OTHER_ORG }]);
     const before = snapshot(w);
     await expect(w.service.setRole(w.as(MK), T, UserRole.super_admin)).rejects.toMatchObject({ response: { code: 'user_not_found' } });
-    expect(w.tx.profile.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: T, organisationId: ORG } }));
     expect(w.state()).toEqual(before);
   });
 
@@ -1030,28 +1139,34 @@ describe('phase3-round2-foundation — one organisation of several', () => {
   });
 });
 
-describe('Decision 9 — re-sending an invitation is inviting again', () => {
-  function pending(w: ReturnType<typeof world>, profileId: string) {
-    w.meanwhile((s) => { s.invitations.push({ profileId, status: 'revoked', language: 'en', invitedBy: null }); });
+describe('Decision 9 — re-sending an invitation is inviting again (PR2: a new seven-day generation)', () => {
+  /** A pending membership: its last generation, issued by `issuedBy`, cancelled. */
+  function pending(w: ReturnType<typeof world>, profileId: string, issuedBy: string | null = null, status = 'revoked') {
+    w.meanwhile((s) => { s.invitations.push({ id: `old-${profileId}`, profileId, organisationId: ORG, status, language: 'en', invitedBy: issuedBy }); });
   }
+  const open = (w: ReturnType<typeof world>, profileId: string) =>
+    w.state().invitations.filter((i) => i.profileId === profileId && (i.status === 'pending' || i.status === 'sent'));
 
-  it('a super_admin and a masterkey each re-send a standard user\'s invitation (Phase 3, item 02)', async () => {
+  it("a masterkey re-sends any standard user's invitation; a super_admin only its own: the open one superseded, one open after", async () => {
     const w = world([{ id: MK, role: 'masterkey' }, { id: SA, role: 'super_admin', grants: { [A]: [] } }, { id: T, role: 'standard_user', grants: { [A]: [] } }]);
-    pending(w, T);
-    await w.service.reopenInvitation(w.as(SA), T);
-    expect(w.state().invitations[0].status).toBe('pending');
-    w.meanwhile((s) => { s.invitations[0].status = 'revoked'; });
-    await w.service.reopenInvitation(w.as(MK), T);
-    expect(w.state().invitations[0].status).toBe('pending');
+    pending(w, T, SA, 'sent');
+    await w.service.resendInvitation(w.as(SA), T);
+    expect(w.state().invitations.find((i) => i.id === `old-${T}`)?.status).toBe('superseded');
+    expect(open(w, T)).toEqual([expect.objectContaining({ invitedBy: SA, organisationId: ORG })]);
+    await w.service.resendInvitation(w.as(MK), T);
+    expect(open(w, T)).toEqual([expect.objectContaining({ invitedBy: MK })]);
+    // Now MK's invitation: the super_admin did not issue it.
+    await expect(w.service.resendInvitation(w.as(SA), T)).rejects.toMatchObject({ response: { code: 'user_not_found' } });
+    expect(w.audits().filter((r) => r.action === 'invite').map((r) => (r.diff as { resend: boolean }).resend)).toEqual([true, true]);
   });
 
   it('a super_admin may not re-send a super_admin\'s or an auditor\'s invitation', async () => {
     const w = world([{ id: SA, role: 'super_admin', grants: { [A]: [] } }, { id: T, role: 'super_admin', grants: { [A]: [] } }, { id: 'aud', role: 'auditor' }]);
-    pending(w, T);
-    pending(w, 'aud');
+    pending(w, T, SA);
+    pending(w, 'aud', SA);
     const before = snapshot(w);
-    await expect(w.service.reopenInvitation(w.as(SA), T)).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(w.service.reopenInvitation(w.as(SA), 'aud')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.service.resendInvitation(w.as(SA), T)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.service.resendInvitation(w.as(SA), 'aud')).rejects.toBeInstanceOf(ForbiddenException);
     expect(w.state()).toEqual(before);
   });
 
@@ -1061,13 +1176,26 @@ describe('Decision 9 — re-sending an invitation is inviting again', () => {
       { id: T, role: 'standard_user', grants: { [C]: [] } },
       { id: 'none', role: 'standard_user' },
     ]);
-    pending(w, T);
-    pending(w, 'none');
+    pending(w, T, SA);
+    pending(w, 'none', SA);
     const before = snapshot(w);
-    await expect(w.service.reopenInvitation(w.as(SA), T)).rejects.toMatchObject({ response: { code: 'user_not_found' } });
+    await expect(w.service.resendInvitation(w.as(SA), T)).rejects.toMatchObject({ response: { code: 'user_not_found' } });
     expect(w.state()).toEqual(before);
-    await w.service.reopenInvitation(w.as(SA), 'none');
-    expect(w.state().invitations.find((i) => i.profileId === 'none')?.status).toBe('pending');
+    await w.service.resendInvitation(w.as(SA), 'none');
+    expect(open(w, 'none')).toHaveLength(1);
+  });
+
+  it('an accepted membership is invitation_closed; a cancel closes the open generation once, then invitation_closed', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', grants: { [A]: [] } }]);
+    pending(w, T, MK, 'accepted');
+    await expect(w.service.resendInvitation(w.as(MK), T)).rejects.toMatchObject({ status: 409, response: { code: 'invitation_closed' } });
+    await expect(w.service.cancelInvitation(w.as(MK), T)).rejects.toMatchObject({ status: 409, response: { code: 'invitation_closed' } });
+    const u = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', grants: { [A]: [] } }]);
+    pending(u, T, MK, 'sent');
+    await u.service.cancelInvitation(u.as(MK), T);
+    expect(u.state().invitations.find((i) => i.id === `old-${T}`)?.status).toBe('revoked');
+    expect(u.audits().map((r) => [r.action, r.entity, r.diff])).toEqual([['cancel', 'invitation', { generationId: `old-${T}` }]]);
+    await expect(u.service.cancelInvitation(u.as(MK), T)).rejects.toMatchObject({ response: { code: 'invitation_closed' } });
   });
 });
 
@@ -1405,11 +1533,24 @@ describe('AccessAdminService.registerOrganisation — self-service registration'
       writes.push({ model, data });
       return result;
     });
+    const pending: string[] = [];
     const tx = {
+      // PR2: the registrant's membership opens pending (`tonyai.membership_pending`).
+      $executeRaw: vi.fn(async (strings: TemplateStringsArray) => {
+        if (strings.join('?').includes('tonyai.membership_pending')) pending.push('on');
+        return 1;
+      }),
+      // PR2: the first generation, written by the API (no `invitations` row).
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        if (!strings.join('?').includes('INSERT INTO invitation_issuances')) throw new Error(`unexpected raw query: ${strings.join('?')}`);
+        if (options.failAt === 'invitation') throw new Error('invitation failed');
+        const [profileId, organisationId, recipientEmail, issuedBy, days, origin, supersedesId, , audience, language] = values;
+        writes.push({ model: 'invitation', data: { profileId, organisationId, recipientEmail, issuedBy, days, origin, supersedesId, audience, language } });
+        return [{ id: 'gen-1', expiresAt: new Date('2026-12-13T00:00:00Z') }];
+      }),
       profile: { findUnique: vi.fn(async () => (options.taken ? { id: 'someone' } : null)), create: create('profile') },
       organisation: { create: create('organisation', { id: ORG }) },
       subsidiary: { create: create('subsidiary', { id: SUB }) },
-      invitation: { create: create('invitation') },
       consent: { create: create('consent') },
     };
     const prisma = {
@@ -1428,12 +1569,15 @@ describe('AccessAdminService.registerOrganisation — self-service registration'
       }),
     };
     const service = new AccessAdminService(prisma as unknown as PrismaService, audit as unknown as AuditService);
-    return { service, tx, prisma, audit, writes, audits, committed: () => committed };
+    return { service, tx, prisma, audit, writes, audits, pending, committed: () => committed };
   }
 
   it('writes the organisation, its default subsidiary, its first masterkey, the invitation and the consent in one transaction', async () => {
-    const { service, tx, prisma, writes } = registrationSetup();
+    const { service, tx, prisma, writes, pending } = registrationSetup();
     const result = await service.registerOrganisation(INPUT);
+    // PR2: the first masterkey's membership is pending until the link is accepted.
+    expect(pending).toEqual(['on']);
+    expect(result.generationId).toBe('gen-1');
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(tx.profile.findUnique).toHaveBeenCalledWith({ where: { email: 'ada@example.test' }, select: { id: true } });
     const byModel = Object.fromEntries(writes.map((w) => [w.model, w.data]));
@@ -1462,7 +1606,11 @@ describe('AccessAdminService.registerOrganisation — self-service registration'
       language: 'tr',
       organisationId: ORG,
     });
-    expect(byModel.invitation).toEqual({ profileId: result.profileId, language: 'tr', invitedBy: null });
+    // PR2: a seven-day generation for the new account, issued by nobody.
+    expect(byModel.invitation).toEqual({
+      profileId: result.profileId, organisationId: ORG, recipientEmail: 'ada@example.test', issuedBy: null, days: 7,
+      origin: 'invitation', supersedesId: null, audience: 'new_account', language: 'tr',
+    });
     expect(byModel.consent).toEqual({ profileId: result.profileId, kind: 'kvkk_registration', textVersion: 'placeholder-1', language: 'tr' });
     expect(result.organisationId).toBe(ORG);
     expect(writes.map((w) => w.model)).toEqual(['organisation', 'subsidiary', 'profile', 'invitation', 'consent']);
@@ -1524,11 +1672,18 @@ describe('AccessAdminService.registerOrganisation — self-service registration'
 describe('inviteMember — refusals audited and bounded (pre-g5-security-hardening)', () => {
   const NOW = new Date('2026-11-24T10:00:00.000Z');
   /** A transaction client for one invitation: the actor is an active masterkey of ORG. */
-  function invitation(options: { refusals?: number; taken?: boolean; insertRace?: boolean } = {}) {
+  function invitation(options: { refusals?: number; taken?: boolean; takenRemoved?: boolean; insertRace?: boolean } = {}) {
     const audit = { record: vi.fn(async () => undefined) };
     const tx = {
       $executeRaw: vi.fn(async () => 1),
-      $queryRaw: vi.fn(async () => [{ now: NOW }]),
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) =>
+        strings.join('?').includes('INSERT INTO invitation_issuances') ? [{ id: 'gen-1', expiresAt: NOW }] : [{ now: NOW }]),
+      // PR2: whether the taken address holds a membership of ORG. `takenHere`:
+      // yes (the role-add path); otherwise it belongs elsewhere only.
+      organisationMembership: {
+        findUnique: vi.fn(async () => (options.takenRemoved ? { removedAt: new Date('2026-12-01') } : null)),
+        create: vi.fn(async () => ({})),
+      },
       auditLog: {
         aggregate: vi.fn(async () => ({ _count: options.refusals ?? 0, _min: { createdAt: new Date(NOW.getTime() - 10 * 60_000) } })),
       },
@@ -1538,7 +1693,7 @@ describe('inviteMember — refusals audited and bounded (pre-g5-security-hardeni
             ? {
                 role: UserRole.masterkey, organisationId: ORG, disabledAt: null, organisation: { offboardedAt: null }, subsidiaryAccess: [],
                 // phase3-round2-foundation: the actor's membership of ORG.
-                organisationMemberships: [{ role: UserRole.masterkey, removedAt: null, organisation: { offboardedAt: null } }],
+                organisationMemberships: [{ role: UserRole.masterkey, removedAt: null, acceptedAt: new Date('2026-01-01'), organisation: { offboardedAt: null } }],
               }
             : options.taken ? { id: 'someone' } : null),
         create: vi.fn(async () => {
@@ -1550,7 +1705,6 @@ describe('inviteMember — refusals audited and bounded (pre-g5-security-hardeni
         }),
       },
       subsidiary: { findMany: vi.fn(async () => []) },
-      invitation: { create: vi.fn(async () => ({})) },
       userSubsidiaryAccess: { createMany: vi.fn(async () => ({ count: 0 })) },
     };
     const prisma = { $transaction: vi.fn(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx)) };
@@ -1560,16 +1714,28 @@ describe('inviteMember — refusals audited and bounded (pre-g5-security-hardeni
   const refusalRows = (audit: { record: ReturnType<typeof vi.fn> }) =>
     audit.record.mock.calls.filter((c) => (c[1] as { action: string }).action === 'invite_refused');
 
-  it('a taken address answers email_unavailable, creates nothing, and audits the refusal without the address', async () => {
-    const { audit, tx, service } = invitation({ taken: true });
+  it('an address whose membership of this organisation ended answers email_unavailable, creates nothing, and audits the refusal without the address', async () => {
+    const { audit, tx, service } = invitation({ taken: true, takenRemoved: true });
     await expect(service.inviteMember(user('masterkey'), INVITE)).rejects.toMatchObject({ response: { code: 'email_unavailable' } });
     expect(tx.profile.create).not.toHaveBeenCalled();
-    expect(tx.invitation.create).not.toHaveBeenCalled();
     const rows = refusalRows(audit);
     expect(rows).toHaveLength(1);
     expect(rows[0][1]).toEqual({ action: 'invite_refused', entity: 'invitation', entityId: null, diff: { reason: 'email_unavailable' } });
     // On the transaction, so it commits with nothing else.
     expect(rows[0][2]).toBe(tx);
+    expect(JSON.stringify(audit.record.mock.calls)).not.toContain(INVITE.email);
+  });
+
+  it('an address registered only in another organisation is invited here: a pending membership and an existing-identity generation, answered as a new address (PR2, account-access)', async () => {
+    const { audit, tx, service } = invitation({ taken: true });
+    const outcome = await service.inviteMember(user('masterkey'), INVITE);
+    expect(outcome).toEqual({ kind: 'invited', profileId: 'someone', generationId: 'gen-1' });
+    expect(tx.profile.create).not.toHaveBeenCalled();
+    expect(tx.organisationMembership.create).toHaveBeenCalledWith({ data: { profileId: 'someone', organisationId: ORG, role: INVITE.role } });
+    const insert = tx.$queryRaw.mock.calls.find((c) => (c[0] as unknown as TemplateStringsArray).join('?').includes('INSERT INTO invitation_issuances'))!;
+    expect(insert).toContain('existing_identity');
+    expect(refusalRows(audit)).toHaveLength(0);
+    // Nothing about the person's other organisation, and never the address.
     expect(JSON.stringify(audit.record.mock.calls)).not.toContain(INVITE.email);
   });
 
@@ -1669,6 +1835,146 @@ describe("a masterkey's company view bounds what its access save withdraws (owne
     const w = world(people());
     await w.service.replaceSubsidiaryAccess(w.as(MK, { viewSubsidiaryId: null }), T, [row(B, ['Water'])]);
     expect(w.rowsOf(T)).toEqual({ [`${B}/assigned`]: 'standard_user:Water' });
+  });
+});
+
+describe('PR2 review (P1) — a save based on a stale read of the access is refused access_changed', () => {
+  const people = (): Seed[] => [
+    { id: MK, role: 'masterkey' },
+    { id: T, role: 'standard_user', grants: { [A]: ['Electricity', 'Fuel'], [B]: ['Water'] }, reports: { [C]: ['Mobile Combustion'] } },
+  ];
+  const row = (subsidiaryId: string, categories: string[]): UserAccessGrantDTO => ({ subsidiaryId, categories: categories as Category[] });
+  const seen = (subsidiaryId: string, role: 'super_admin' | 'standard_user', categories: string[]): ExpectedUserAccessRow =>
+    ({ subsidiaryId, role, categories: categories as Category[] });
+  /** What the editor read: both assigned rows (the reporter grant row of C is not part of it). */
+  const read = () => [seen(B, 'standard_user', ['Water']), seen(A, 'standard_user', ['Fuel', 'Electricity', 'Fuel'])];
+
+  it('a matching read (any order, categories as a set, the reporter grant row left out) writes as before', async () => {
+    const w = world(people());
+    await w.service.replaceSubsidiaryAccess(w.as(MK), T, [row(A, ['Electricity'])], read());
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Electricity', [`${C}/central_reporter`]: 'standard_user:Mobile Combustion' });
+    expect(w.audits().map((r) => r.action)).toEqual(expect.arrayContaining(['delete', 'update']));
+  });
+
+  it.each([
+    ['a row withdrawn meanwhile', (s: State) => { s.grants = s.grants.filter((g) => !(g.userId === T && g.subsidiaryId === B)); }],
+    ['a row added meanwhile', (s: State) => { s.grants.push({ userId: T, subsidiaryId: C, organisationId: ORG, categories: ['Fuel'], kind: 'assigned', role: 'standard_user' }); }],
+    ['a row\'s categories changed meanwhile', (s: State) => { s.grants.find((g) => g.userId === T && g.subsidiaryId === B)!.categories = ['Fuel', 'Water']; }],
+    ['a row\'s role changed meanwhile', (s: State) => { Object.assign(s.grants.find((g) => g.userId === T && g.subsidiaryId === A)!, { role: 'super_admin', categories: [] }); }],
+  ])('%s: 409 access_changed, nothing written, no audit row', async (_label, change) => {
+    const w = world(people());
+    w.meanwhile(change);
+    const before = snapshot(w);
+    await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [row(A, ['Electricity', 'Fuel'])], read()))
+      .rejects.toMatchObject({ status: 409, response: { code: 'access_changed' } });
+    expect(w.state()).toEqual(before);
+    expect(w.audits()).toEqual([]);
+  });
+
+  it('an expected list naming one company twice matches nothing: 409', async () => {
+    const w = world(people());
+    const before = snapshot(w);
+    await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [], [...read(), seen(B, 'standard_user', ['Water'])]))
+      .rejects.toMatchObject({ status: 409, response: { code: 'access_changed' } });
+    expect(w.state()).toEqual(before);
+  });
+
+  it('a super_admin row matches with no categories, whatever the expected list names for it', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'super_admin', grants: { [A]: [] } }]);
+    await w.service.replaceSubsidiaryAccess(w.as(MK), T, [{ subsidiaryId: A, role: 'super_admin', categories: [] }, { subsidiaryId: B, role: 'super_admin', categories: [] }], [seen(A, 'super_admin', ['Fuel'])]);
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'super_admin:', [`${B}/assigned`]: 'super_admin:' });
+  });
+
+  it("a masterkey with B selected compares B's row alone: a change in A it was not shown does not refuse; a change in B does", async () => {
+    const w = world(people());
+    w.meanwhile((s) => { s.grants.find((g) => g.userId === T && g.subsidiaryId === A)!.categories = ['Water']; });
+    await w.service.replaceSubsidiaryAccess(w.as(MK, { viewSubsidiaryId: B }), T, [row(B, ['Water', 'Fuel'])], [seen(B, 'standard_user', ['Water'])]);
+    expect(w.rowsOf(T)[`${B}/assigned`]).toBe('standard_user:Fuel,Water');
+    const before = snapshot(w);
+    await expect(w.service.replaceSubsidiaryAccess(w.as(MK, { viewSubsidiaryId: B }), T, [row(B, ['Water'])], [seen(B, 'standard_user', ['Water'])]))
+      .rejects.toMatchObject({ status: 409, response: { code: 'access_changed' } });
+    expect(w.state()).toEqual(before);
+  });
+
+  it('a super_admin whose stale read names a person with no row in its companies learns nothing: user_not_found, not access_changed', async () => {
+    const w = world([{ id: SA, role: 'super_admin', grants: { [A]: [] } }, { id: T, role: 'standard_user', grants: { [B]: ['Water'] } }]);
+    const before = snapshot(w);
+    await expect(w.service.replaceSubsidiaryAccess(w.as(SA), T, [row(A, ['Fuel'])], [seen(A, 'standard_user', ['Fuel'])]))
+      .rejects.toMatchObject({ status: 404, response: { code: 'user_not_found' } });
+    expect(w.state()).toEqual(before);
+  });
+
+  it("a super_admin compares the rows of its own companies alone", async () => {
+    const w = world([{ id: SA, role: 'super_admin', grants: { [A]: [] } }, { id: T, role: 'standard_user', grants: { [A]: ['Fuel'], [B]: ['Water'] } }]);
+    await w.service.replaceSubsidiaryAccess(w.as(SA), T, [row(A, ['Electricity'])], [seen(A, 'standard_user', ['Fuel'])]);
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Electricity', [`${B}/assigned`]: 'standard_user:Water' });
+  });
+
+  it.each(['auditor', 'masterkey'] as const)(
+    'a person made %s meanwhile (company rows withdrawn): an empty save on the stale read is 409 access_changed, never a success', async (role) => {
+      const w = world(people());
+      w.meanwhile((s) => {
+        s.profiles.find((p) => p.id === T)!.role = role;
+        s.grants = s.grants.filter((g) => g.userId !== T);
+      });
+      expect(w.roleOf(T)).toBe(role);
+      const before = snapshot(w);
+      await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [], read()))
+        .rejects.toMatchObject({ status: 409, response: { code: 'access_changed' } });
+      // A non-empty body on the same stale read is refused as a stale read too, before the role mismatch.
+      await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [row(A, ['Fuel'])], read()))
+        .rejects.toMatchObject({ status: 409, response: { code: 'access_changed' } });
+      expect(w.state()).toEqual(before);
+      expect(w.audits()).toEqual([]);
+    },
+  );
+
+  it('an organisation-wide person read as holding no company row: an empty save still succeeds and writes nothing; a scoped actor still learns nothing', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: SA, role: 'super_admin', grants: { [A]: [] } }, { id: T, role: 'auditor' }]);
+    const before = snapshot(w);
+    await w.service.replaceSubsidiaryAccess(w.as(MK), T, [], []);
+    await expect(w.service.replaceSubsidiaryAccess(w.as(MK), T, [row(A, ['Fuel'])], []))
+      .rejects.toMatchObject({ status: 409, response: { code: 'access_role_mismatch' } });
+    await expect(w.service.replaceSubsidiaryAccess(w.as(SA), T, [], [seen(A, 'standard_user', ['Fuel'])]))
+      .rejects.toMatchObject({ status: 404, response: { code: 'user_not_found' } });
+    expect(w.state()).toEqual(before);
+    expect(w.audits()).toEqual([]);
+  });
+
+  it('without expectedAccess the save is unchanged: last writer wins, as before', async () => {
+    const w = world(people());
+    w.meanwhile((s) => { s.grants = s.grants.filter((g) => !(g.userId === T && g.subsidiaryId === B)); });
+    await w.service.replaceSubsidiaryAccess(w.as(MK), T, [row(A, ['Electricity']), row(B, ['Water'])]);
+    expect(w.rowsOf(T)[`${B}/assigned`]).toBe('standard_user:Water');
+  });
+});
+
+describe('PR2 review — a masterkey with a company selected restores that company\'s withdrawals alone', () => {
+  const removal = (over: Partial<NonNullable<State['removals']>[number]> = {}) => ({
+    id: 'rm-1', profileId: T, organisationId: ORG, subsidiaryId: A, kind: 'assigned', role: 'standard_user',
+    categories: ['Fuel'] as string[], categoriesKnown: true, restoredAt: null, ...over,
+  });
+
+  it('with B selected, a withdrawal in A answers user_not_found, nothing written; B restores; organisation-wide restores A', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    w.meanwhile((s) => { s.removals = [removal({ id: 'rm-a' }), removal({ id: 'rm-b', subsidiaryId: B })]; });
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(MK, { viewSubsidiaryId: B }), T, { removalId: 'rm-a' }))
+      .rejects.toMatchObject({ status: 404, response: { code: 'user_not_found' } });
+    expect(w.state()).toEqual(before);
+    await w.service.restoreAccess(w.as(MK, { viewSubsidiaryId: B }), T, { removalId: 'rm-b' });
+    expect(w.rowsOf(T)).toEqual({ [`${B}/assigned`]: 'standard_user:Fuel' });
+    await w.service.restoreAccess(w.as(MK, { viewSubsidiaryId: null }), T, { removalId: 'rm-a' });
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Fuel', [`${B}/assigned`]: 'standard_user:Fuel' });
+  });
+
+  it('with B selected, a reporter grant withdrawal in A is refused the same way', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    w.meanwhile((s) => { s.removals = [removal({ kind: 'central_reporter', categories: ['Mobile Combustion'] })]; });
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(MK, { viewSubsidiaryId: B }), T, { removalId: 'rm-1' }))
+      .rejects.toMatchObject({ status: 404, response: { code: 'user_not_found' } });
+    expect(w.state()).toEqual(before);
   });
 });
 
@@ -2142,5 +2448,169 @@ describe('central reporting — the review passes of 2026-11-26 (qa-auditor A5, 
     await expect(replaced.service.replaceSubsidiaryAccess(replaced.as(SAB), T, [grantRow(A), grantRow(B)]))
       .rejects.toMatchObject({ response: { code: 'access_role_mismatch' } });
     expect(replaced.state()).toEqual(unchanged);
+  });
+});
+
+describe('PR2 (item 22) — restoring a kept withdrawal', () => {
+  const removal = (over: Partial<NonNullable<State['removals']>[number]> = {}) => ({
+    id: 'rm-1', profileId: T, organisationId: ORG, subsidiaryId: A, kind: 'assigned', role: 'standard_user',
+    categories: [] as string[], categoriesKnown: true, restoredAt: null, ...over,
+  });
+  const keep = (w: ReturnType<typeof world>, ...rows: ReturnType<typeof removal>[]) => w.meanwhile((s) => { s.removals = rows; });
+
+  it('a masterkey restores a known standard user\'s row with its recorded empty category list; a replay creates no second grant', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    keep(w, removal());
+    await w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' });
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:' });
+    expect(w.state().removals![0]).toMatchObject({ restoredAt: expect.any(Date), restoredBy: MK });
+    expect(w.audits().map((r) => [r.action, r.entity, r.diff])).toEqual([
+      ['restore', 'subsidiary_access', { removalId: 'rm-1', subsidiaryId: A, kind: 'assigned', role: 'standard_user', categories: [] }],
+    ]);
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' })).rejects.toMatchObject({ status: 409, response: { code: 'membership_exists' } });
+    expect(w.state()).toEqual(before);
+  });
+
+  it('a legacy withdrawal without its role or categories asks for them (access_restore_incomplete), then restores what was given — an explicit empty list included', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    keep(w, removal({ role: null, categoriesKnown: false }));
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' })).rejects.toMatchObject({ status: 409, response: { code: 'access_restore_incomplete' } });
+    await expect(w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1', role: 'standard_user' })).rejects.toMatchObject({ response: { code: 'access_restore_incomplete' } });
+    expect(w.state()).toEqual(before);
+    await w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1', role: 'standard_user', categories: [] });
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:' });
+  });
+
+  it('the administrator may name another permitted role: a masterkey restores the row as a super_admin\'s', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    keep(w, removal({ categories: ['Electricity'] }));
+    await w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1', role: 'super_admin' });
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'super_admin:' });
+    expect(w.roleOf(T)).toBe('super_admin');
+  });
+
+  it('a super_admin restores its own company\'s standard user; outside its companies, a reporter grant or a super_admin role it is refused, nothing written', async () => {
+    const w = world([{ id: SA, role: 'super_admin', grants: { [A]: [] } }, { id: T, role: 'standard_user' }]);
+    keep(w, removal({ id: 'rm-a', categories: ['Fuel'] }), removal({ id: 'rm-b', subsidiaryId: B }), removal({ id: 'rm-r', subsidiaryId: A, kind: 'central_reporter', categories: ['Fuel'] }));
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(SA), T, { removalId: 'rm-b' })).rejects.toMatchObject({ response: { code: 'user_not_found' } });
+    await expect(w.service.restoreAccess(w.as(SA), T, { removalId: 'rm-r' })).rejects.toMatchObject({ response: { code: 'user_not_found' } });
+    await expect(w.service.restoreAccess(w.as(SA), T, { removalId: 'rm-a', role: 'super_admin' })).rejects.toBeInstanceOf(ForbiddenException);
+    expect(w.state()).toEqual(before);
+    await w.service.restoreAccess(w.as(SA), T, { removalId: 'rm-a' });
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Fuel' });
+  });
+
+  it('a masterkey restores a reporter grant row inside the company\'s declared categories; an organisation-wide target is access_role_mismatch', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }, { id: 'aud', role: 'auditor' }]);
+    keep(w, removal({ kind: 'central_reporter', categories: ['Mobile Combustion'] }), removal({ id: 'rm-aud', profileId: 'aud' }));
+    await w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' });
+    expect(w.rowsOf(T)).toEqual({ [`${A}/central_reporter`]: 'standard_user:Mobile Combustion' });
+    await expect(w.service.restoreAccess(w.as(MK), 'aud', { removalId: 'rm-aud' })).rejects.toMatchObject({ response: { code: 'access_role_mismatch' } });
+  });
+});
+
+describe('PR2 review (N2, N3) — only the latest withdrawal is restored, and a super_admin restores only what the stored row lets it', () => {
+  const removal = (over: Partial<NonNullable<State['removals']>[number]> = {}) => ({
+    id: 'rm-1', profileId: T, organisationId: ORG, subsidiaryId: A, kind: 'assigned', role: 'standard_user',
+    categories: ['Electricity', 'Fuel'] as string[], categoriesKnown: true, restoredAt: null, ...over,
+  });
+
+  it('a stale form for an older, wider withdrawal is refused once a later one of the same company and kind exists (access_restore_superseded); nothing written; the latest restores', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    w.meanwhile((s) => {
+      s.removals = [
+        removal({ id: 'rm-1', removedAt: new Date('2026-12-01T10:00:00Z') }),
+        removal({ id: 'rm-2', categories: ['Fuel'], removedAt: new Date('2026-12-02T10:00:00Z') }),
+      ];
+    });
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' })).rejects.toMatchObject({ status: 409, response: { code: 'access_restore_superseded' } });
+    expect(w.state()).toEqual(before);
+    await w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-2' });
+    expect(w.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Fuel' });
+  });
+
+  it('a later withdrawal that was itself restored still supersedes; one of another kind or company does not', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    w.meanwhile((s) => {
+      s.removals = [
+        removal({ id: 'rm-1', removedAt: new Date('2026-12-01T10:00:00Z') }),
+        removal({ id: 'rm-2', categories: ['Fuel'], removedAt: new Date('2026-12-02T10:00:00Z'), restoredAt: new Date('2026-12-03T10:00:00Z') }),
+        removal({ id: 'rm-3', subsidiaryId: B, removedAt: new Date('2026-12-01T10:00:00Z') }),
+        removal({ id: 'rm-4', subsidiaryId: B, kind: 'central_reporter', categories: ['Mobile Combustion'], removedAt: new Date('2026-12-02T10:00:00Z') }),
+      ];
+    });
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' })).rejects.toMatchObject({ response: { code: 'access_restore_superseded' } });
+    expect(w.state()).toEqual(before);
+    await w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-3' });
+    expect(w.rowsOf(T)).toEqual({ [`${B}/assigned`]: 'standard_user:Electricity,Fuel' });
+  });
+
+  it('a super_admin may not restore a role-less legacy row, a kind-less one or a super_admin\'s row, even when it asks for standard_user; nothing written', async () => {
+    const w = world([{ id: SA, role: 'super_admin', grants: { [A]: [] } }, { id: T, role: 'standard_user' }]);
+    w.meanwhile((s) => {
+      s.removals = [
+        removal({ id: 'rm-norole', role: null }),
+        removal({ id: 'rm-nokind', subsidiaryId: A, kind: null }),
+        removal({ id: 'rm-sa', role: 'super_admin', categories: [] }),
+      ];
+    });
+    const before = snapshot(w);
+    for (const removalId of ['rm-norole', 'rm-nokind', 'rm-sa']) {
+      await expect(w.service.restoreAccess(w.as(SA), T, { removalId, kind: 'assigned', role: 'standard_user', categories: ['Fuel'] }))
+        .rejects.toMatchObject({ status: 404, response: { code: 'user_not_found' } });
+    }
+    expect(w.state()).toEqual(before);
+    // A masterkey restores the legacy row as before, naming what it lacks.
+    const mk = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    mk.meanwhile((s) => { s.removals = [removal({ id: 'rm-norole', role: null })]; });
+    await mk.service.restoreAccess(mk.as(MK), T, { removalId: 'rm-norole', role: 'standard_user' });
+    expect(mk.rowsOf(T)).toEqual({ [`${A}/assigned`]: 'standard_user:Electricity,Fuel' });
+  });
+});
+
+describe('PR2 (security-rls review P2) — probes of an identity invited from another organisation are counted', () => {
+  it('disable, enable and a resend of a disabled one answer as before but each writes an invite_refused row (no address)', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'auditor', organisationId: OTHER_ORG }]);
+    w.meanwhile((s) => {
+      s.joined = [{ profileId: T, organisationId: ORG, role: 'standard_user' }];
+      s.invitations.push({ id: 'gen-t', profileId: T, organisationId: ORG, status: 'sent', language: 'en', invitedBy: MK, audience: 'existing_identity' });
+    });
+    await expect(w.service.disableMember(w.as(MK), T)).rejects.toMatchObject({ status: 409, response: { code: 'account_in_another_organisation' } });
+    await expect(w.service.enableMember(w.as(MK), T)).rejects.toMatchObject({ status: 409, response: { code: 'account_in_another_organisation' } });
+    expect(w.audits().map((r) => [r.action, r.diff])).toEqual([
+      ['invite_refused', { reason: 'email_unavailable' }],
+      ['invite_refused', { reason: 'email_unavailable' }],
+    ]);
+    expect(JSON.stringify(w.audits())).not.toContain('@');
+  });
+});
+
+describe('PR2 (qa-auditor review) — a restore re-checks what a grant may hold now', () => {
+  const removal = (over: Partial<NonNullable<State['removals']>[number]> = {}) => ({
+    id: 'rm-1', profileId: T, organisationId: ORG, subsidiaryId: A, kind: 'central_reporter', role: 'standard_user',
+    categories: ['Mobile Combustion'], categoriesKnown: true, restoredAt: null, ...over,
+  });
+
+  it("a reporter grant row is refused once the company no longer declares its category; nothing written", async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user' }]);
+    w.meanwhile((s) => { s.removals = [removal()]; });
+    const cells = w.tx.inventoryApplicabilityCell.findMany;
+    w.tx.inventoryApplicabilityCell.findMany = (async () => (await cells()).filter((c: { category: string }) => c.category !== 'Mobile Combustion')) as typeof cells;
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' })).rejects.toMatchObject({ response: { code: 'reporter_grant_review_required' } });
+    expect(w.state()).toEqual(before);
+  });
+
+  it('a disabled person is given nothing back (user_disabled); nothing written', async () => {
+    const w = world([{ id: MK, role: 'masterkey' }, { id: T, role: 'standard_user', disabled: true }]);
+    w.meanwhile((s) => { s.removals = [removal({ kind: 'assigned', categories: [] })]; });
+    const before = snapshot(w);
+    await expect(w.service.restoreAccess(w.as(MK), T, { removalId: 'rm-1' })).rejects.toMatchObject({ status: 409, response: { code: 'user_disabled' } });
+    expect(w.state()).toEqual(before);
   });
 });

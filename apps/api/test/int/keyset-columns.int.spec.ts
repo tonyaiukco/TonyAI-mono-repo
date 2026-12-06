@@ -30,6 +30,7 @@ const SORTS: KeysetSort[] = [
 
 const EXPECTED: Record<KeyKind, { dataType: string; precision?: number }> = {
   timestamp3: { dataType: 'timestamp without time zone', precision: 3 },
+  timestamp6: { dataType: 'timestamp with time zone', precision: 6 },
   uuid: { dataType: 'uuid' },
   int: { dataType: 'integer' },
   text: { dataType: 'text' },
@@ -62,6 +63,6 @@ describe('every keyset sort column has the type its cursor kind assumes', () => 
   );
 
   it('every sort ends on its table\'s unique id, so ties never reorder between pages', () => {
-    for (const sort of SORTS) expect(sort.keys[sort.keys.length - 1]).toMatchObject({ field: 'id', kind: 'uuid' });
+    for (const sort of SORTS) expect(sort.keys[sort.keys.length - 1]).toMatchObject({ field: sort.table === 'organisation_memberships' ? 'profileId' : 'id', kind: 'uuid' });
   });
 });

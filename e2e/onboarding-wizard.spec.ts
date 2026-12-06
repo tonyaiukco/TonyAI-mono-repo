@@ -21,6 +21,7 @@ import {
   login,
   registeredAccount,
   registrationInvitePath,
+  acceptInvitationAsNewAccount,
   seedFuelFactorFixture,
 } from './helpers';
 
@@ -79,12 +80,8 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   expect(registered.status()).toBe(202);
   await expect.poll(async () => (await registeredAccount(email))?.consents ?? 0, { timeout: 15_000 }).toBe(1);
   const invitation = await registrationInvitePath(request, email);
-  await page.goto(invitation.path);
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.waitForURL('**/auth/set-password**');
-  await page.locator('#new-password').fill(password);
-  await page.locator('#repeat-password').fill(password);
-  await page.getByRole('button', { name: 'Save the password', exact: true }).click();
+  // PR2: the link is `/invitation#token=…`; Continue signs the new account in.
+  await acceptInvitationAsNewAccount(page, invitation.path, password);
   await page.waitForURL((url) => url.pathname === '/onboarding');
 
   // Held on every address, also on a direct visit in a new tab.
@@ -276,9 +273,19 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   // before the picker, the picker before the company register.
   await page.getByRole('button', { name: enOnboarding.finish.submit }).click();
   await page.waitForURL((url) => url.pathname === '/select-company');
-  await expect(page.getByTestId('select-company-tiles').getByRole('button')).toHaveCount(3);
+  // A tile per company, and — a masterkey — "Add company" beside them (PR2, task 3.2).
+  await expect(page.getByTestId('select-company-tiles').locator('button[data-testid^="membership-tile-"]')).toHaveCount(3);
+  await expect(page.getByTestId('add-organisation-tile')).toBeVisible();
   await membershipTile(page, ROOT_MEMBERSHIP).click();
   await expect(page).toHaveURL(/\/subsidiaries$/);
+  // Companies opens on the company tree (PR2, task 3.3): the three companies
+  // are there; the register is its List view.
+  await expect(page.getByTestId('company-tree')).toBeVisible();
+  // A node is named by its short name.
+  for (const shortName of ['E2E Company', 'E2E Second']) {
+    await expect(page.getByRole('tree').getByRole('button').filter({ hasText: shortName })).toHaveCount(1);
+  }
+  await page.getByTestId('companies-view-list').click();
   await expect(page.locator('[data-testid^="register-row-"]')).toHaveCount(3);
   await expect(page.locator('[data-testid^="register-row-"]').filter({ has: page.getByRole('cell', { name: 'E2E Wiz', exact: true }) }).getByTestId('register-sector')).toHaveText(enOnboarding.sectorGroups.suggestions.naturalGas);
   await page.locator('[data-testid^="register-row-"]').filter({ has: page.getByText('E2E Wizard Company', { exact: true }) }).click();
@@ -329,12 +336,8 @@ test('ten companies by four categories: the boundary step saves them with no war
   expect(registered.status()).toBe(202);
   await expect.poll(async () => (await registeredAccount(tenEmail))?.consents ?? 0, { timeout: 15_000 }).toBe(1);
   const invitation = await registrationInvitePath(request, tenEmail);
-  await page.goto(invitation.path);
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.waitForURL('**/auth/set-password**');
-  await page.locator('#new-password').fill(tenPassword);
-  await page.locator('#repeat-password').fill(tenPassword);
-  await page.getByRole('button', { name: 'Save the password', exact: true }).click();
+  // PR2: the link is `/invitation#token=…`; Continue signs the new account in.
+  await acceptInvitationAsNewAccount(page, invitation.path, tenPassword);
   await page.waitForURL((url) => url.pathname === '/onboarding');
 
   // Nine affiliated companies through the API; with the organisation's own, ten rows.
@@ -445,12 +448,8 @@ test("a boundary save answered after its year was left never lands in the year s
   expect(registered.status()).toBe(202);
   await expect.poll(async () => (await registeredAccount(yEmail))?.consents ?? 0, { timeout: 15_000 }).toBe(1);
   const invitation = await registrationInvitePath(request, yEmail);
-  await page.goto(invitation.path);
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.waitForURL('**/auth/set-password**');
-  await page.locator('#new-password').fill(yPassword);
-  await page.locator('#repeat-password').fill(yPassword);
-  await page.getByRole('button', { name: 'Save the password', exact: true }).click();
+  // PR2: the link is `/invitation#token=…`; Continue signs the new account in.
+  await acceptInvitationAsNewAccount(page, invitation.path, yPassword);
   await page.waitForURL((url) => url.pathname === '/onboarding');
   await page.getByTestId('onboarding-short-name').fill('E2E Year');
   await page.getByRole('combobox', { name: enSubsidiaries.form.sector, exact: true }).click();
@@ -519,6 +518,9 @@ test("a boundary save answered after its year was left never lands in the year s
   }
   await page.getByRole('button', { name: enOnboarding.finish.submit }).click();
   await expect(page).toHaveURL(/\/subsidiaries$/);
+  // On the company tree (PR2, task 3.3); the register is its List view.
+  await expect(page.getByTestId('company-tree')).toBeVisible();
+  await page.getByTestId('companies-view-list').click();
   await expect(page.locator('[data-testid^="register-row-"]')).toHaveCount(1);
   await expect(page.getByTestId('register-sector')).toHaveText(enOnboarding.sectorGroups.suggestions.naturalGas);
 });
