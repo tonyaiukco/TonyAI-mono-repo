@@ -2,19 +2,20 @@ import { test, expect, type APIRequestContext, type Page } from '@playwright/tes
 import enErrors from '../apps/web/messages/en/errors.json';
 import {
   ADMIN2_EMAIL, ADMIN_EMAIL, API_BASE, E2E_YEAR, SUB, bearer, createCommittedRecord, deleteRecordsAsService, getAccessToken, login,
-  seenSubmittedAt,
+  seenSubmittedAt, loadOfficialTrForApproval,
 } from './helpers';
 
 /**
  * LP4-05 PR C's review queue under delayed and failing answers (Codex's B9
  * review of #209, P2-1 to P2-3). The queue's records are this spec's own lane —
- * TonyAI Gas, company-level Natural Gas, quarterly; `review-queue.spec.ts` also
+ * TonyAI Energy, company-level Natural Gas, quarterly; `review-queue.spec.ts` also
  * writes this lane's Q1, which is safe only because this file runs first
  * (alphabetical, one worker) and removes its records — they go in `afterAll`; the switch target is TonyAI Mfg. The admin enters
  * them and, as their approver (every masterkey decides a masterkey's records, `recordApprover`), takes them into review.
- * The two-masterkey race (Phase 3, item 04) has its own lane: TonyAI Mfg, Natural Gas, Q1, deleted in `finally`.
+ * The two-masterkey race (Phase 3, item 04) has its own lane: TonyAI Logistics, Natural Gas, Q1, deleted in `finally`.
  */
-const YEAR = E2E_YEAR;
+const YEAR = E2E_YEAR - 1;
+test.beforeAll(loadOfficialTrForApproval);
 const created: string[] = [];
 test.afterAll(async ({ request }) => {
   await deleteRecordsAsService(request, created.splice(0));
@@ -31,12 +32,12 @@ const isQueuePage = (subsidiaryId?: string) => (url: URL) =>
 async function pending(request: APIRequestContext, periodValue: string): Promise<string> {
   const token = await getAccessToken(request, ADMIN_EMAIL);
   const id = await createCommittedRecord(request, token, {
-    subsidiaryId: SUB.gas,
+    subsidiaryId: SUB.energy,
     category: 'Natural Gas',
     periodValue,
     reportingYear: YEAR,
     activityValue: 1100,
-    activityUnit: 'm3',
+    activityUnit: 'standard_cubic_metres',
   });
   created.push(id);
   return id;
@@ -56,10 +57,10 @@ async function pickSubsidiary(page: Page, name: string): Promise<void> {
 test('a failed switch never shows the previous selection’s queue under the new selector (P2-1)', async ({ page, request }) => {
   await pending(request, 'Q1');
   const mfg = await legalName(request, SUB.mfg);
-  const gasName = await legalName(request, SUB.gas);
+  const energyName = await legalName(request, SUB.energy);
   await login(page, ADMIN_EMAIL);
   await page.goto('/review');
-  const rowA = page.locator('table tbody tr').filter({ hasText: `Q1 ${YEAR}` }).filter({ hasText: gasName });
+  const rowA = page.locator('table tbody tr').filter({ hasText: `Q1 ${YEAR}` }).filter({ hasText: energyName });
   await expect(rowA).toHaveCount(1);
 
   await page.route(isQueuePage(SUB.mfg), (route) =>
@@ -77,12 +78,12 @@ test('a failed switch never shows the previous selection’s queue under the new
 test('a decision that settles after a switch refreshes the selection on screen, sheet closed (P2-2)', async ({ page, request }) => {
   const id = await pending(request, 'Q2');
   const mfg = await legalName(request, SUB.mfg);
-  const gasName = await legalName(request, SUB.gas);
+  const energyName = await legalName(request, SUB.energy);
   // The record's approver: the admin authored it, and a masterkey decides
   // its own record (a self-approval).
   await login(page, ADMIN_EMAIL);
   await page.goto('/review');
-  const rowA = page.locator('table tbody tr').filter({ hasText: `Q2 ${YEAR}` }).filter({ hasText: gasName });
+  const rowA = page.locator('table tbody tr').filter({ hasText: `Q2 ${YEAR}` }).filter({ hasText: energyName });
   // Opening it takes it into review (WP5); the decision held here is the approval.
   const started = page.waitForResponse((r) => r.url().endsWith(`/activity-records/${id}/review`));
   await rowA.click();
@@ -125,7 +126,7 @@ test('review evidence starts again from its first page when a cursor is refused 
         headers: CORS,
         json: {
           items: [{
-            id: '00000000-0000-4000-8000-0000000000f1', subsidiaryId: SUB.gas, fileName: 'stale-page.pdf',
+            id: '00000000-0000-4000-8000-0000000000f1', subsidiaryId: SUB.energy, fileName: 'stale-page.pdf',
             mimeType: 'application/pdf', sizeBytes: 4, uploadedBy: '00000000-0000-4000-8000-0000000000f2',
             createdAt: new Date().toISOString(),
             linkedRecords: [{ id, category: 'Natural Gas', reportingYear: YEAR, periodValue: 'Q3', locationName: null, status: 'submitted' }],
@@ -141,10 +142,10 @@ test('review evidence starts again from its first page when a cursor is refused 
     return route.continue();
   });
 
-  const gasName = await legalName(request, SUB.gas);
+  const energyName = await legalName(request, SUB.energy);
   await login(page, ADMIN_EMAIL);
   await page.goto('/review');
-  await page.locator('table tbody tr').filter({ hasText: `Q3 ${YEAR}` }).filter({ hasText: gasName }).click();
+  await page.locator('table tbody tr').filter({ hasText: `Q3 ${YEAR}` }).filter({ hasText: energyName }).click();
   const sheet = page.getByRole('dialog');
   await expect(sheet.getByText('stale-page.pdf')).toBeVisible();
 
@@ -167,7 +168,7 @@ test('a failed evidence restart shows the error, offers no stale Load more, and 
         headers: CORS,
         json: {
           items: [{
-            id: '00000000-0000-4000-8000-0000000000f3', subsidiaryId: SUB.gas, fileName: 'stale-page.pdf',
+            id: '00000000-0000-4000-8000-0000000000f3', subsidiaryId: SUB.energy, fileName: 'stale-page.pdf',
             mimeType: 'application/pdf', sizeBytes: 4, uploadedBy: '00000000-0000-4000-8000-0000000000f2',
             createdAt: new Date().toISOString(),
             linkedRecords: [{ id, category: 'Natural Gas', reportingYear: YEAR, periodValue: 'Q4', locationName: null, status: 'submitted' }],
@@ -187,10 +188,10 @@ test('a failed evidence restart shows the error, offers no stale Load more, and 
     return route.continue();
   });
 
-  const gasName = await legalName(request, SUB.gas);
+  const energyName = await legalName(request, SUB.energy);
   await login(page, ADMIN_EMAIL);
   await page.goto('/review');
-  await page.locator('table tbody tr').filter({ hasText: `Q4 ${YEAR}` }).filter({ hasText: gasName }).click();
+  await page.locator('table tbody tr').filter({ hasText: `Q4 ${YEAR}` }).filter({ hasText: energyName }).click();
   const sheet = page.getByRole('dialog');
   await expect(sheet.getByText('stale-page.pdf')).toBeVisible();
 
@@ -208,18 +209,18 @@ test('a failed evidence restart shows the error, offers no stale Load more, and 
 test('two masterkeys approving one record at once: one approval stored, the other shown the refresh message (Phase 3, item 04)', async ({ page, request }) => {
   const admin = await getAccessToken(request, ADMIN_EMAIL);
   const id = await createCommittedRecord(request, admin, {
-    subsidiaryId: SUB.mfg,
+    subsidiaryId: SUB.logistics,
     category: 'Natural Gas',
     periodValue: 'Q1',
     reportingYear: YEAR,
     activityValue: 1100,
-    activityUnit: 'm3',
+    activityUnit: 'standard_cubic_metres',
   });
   try {
-    const mfgName = await legalName(request, SUB.mfg);
+    const logisticsName = await legalName(request, SUB.logistics);
     await login(page, ADMIN2_EMAIL);
     await page.goto('/review');
-    const row = page.locator('table tbody tr').filter({ hasText: `Q1 ${YEAR}` }).filter({ hasText: mfgName }).filter({ hasText: 'Natural Gas' });
+    const row = page.locator('table tbody tr').filter({ hasText: `Q1 ${YEAR}` }).filter({ hasText: logisticsName }).filter({ hasText: 'Natural Gas' });
     const started = page.waitForResponse((r) => r.url().endsWith(`/activity-records/${id}/review`));
     await row.click();
     expect((await started).status()).toBe(200);

@@ -23,7 +23,7 @@ import {
   getAccessToken,
   login,
   pickByFieldLabel,
-  seedTrInputsFixture,
+  seedTrInputsFixture, declareTestCategories, restoreTestCategories,
   switchUser,
 } from './helpers';
 
@@ -48,6 +48,11 @@ import {
  */
 test.describe.configure({ mode: 'serial' });
 
+test.beforeAll(async ({ request }) => {
+  await declareTestCategories(request, SUB.logistics, YEAR, ['Natural Gas']);
+  await declareTestCategories(request, SUB.energy, YEAR, ['Refrigerants']);
+});
+test.afterAll(restoreTestCategories);
 test.beforeAll(async () => seedTrInputsFixture());
 test.afterAll(async () => cleanupTrInputsFixture());
 
@@ -90,8 +95,8 @@ test('a first-period record is named, needs no variance reason, and shows its pa
     await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
     await page.goto('/data-entry');
     await pickByFieldLabel(page, dataEntryEn.subsidiary, 'TonyAI Logistics (TR)');
-    await pickByFieldLabel(page, dataEntryEn.category, enCategories['Natural Gas']);
     await pickByFieldLabel(page, dataEntryEn.reportingYear, String(YEAR));
+    await pickByFieldLabel(page, dataEntryEn.category, enCategories['Natural Gas']);
     await pickByFieldLabel(page, dataEntryEn.period, enPeriods.granularity.quarterly);
     await pickByFieldLabel(page, dataEntryEn.periodValue, enPeriods.values.Q1);
     await page.getByRole('combobox', { name: dataEntryEn.unit, exact: true }).click();

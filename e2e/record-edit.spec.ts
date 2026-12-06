@@ -8,7 +8,7 @@ import {
   E2E_YEAR,
   EVIDENCE_FIXTURE,
   SUB,
-  approveRecord,
+  approveRecord, loadOfficialTrForApproval,
   attachEvidence,
   bearerFor,
   CENTRAL_REPORTER_MEMBERSHIP,
@@ -275,23 +275,28 @@ test('a voided evidence-required record is copied into a new draft, which needs 
   expect(copied.createdBy).toBe(String(rows.find((r) => r.id === id)?.created_by));
 });
 
+const gasCopyIds: string[] = [];
+test.afterAll(async ({ request }) => { await deleteRecordsAsService(request, gasCopyIds); });
+
 test('a second Copy answering after a subsidiary switch never overwrites the switched form (review P2)', async ({ page, request }) => {
   const entryToken = await getAccessToken(request, ENTRY_EMAIL);
   const adminToken = await getAccessToken(request, ADMIN_EMAIL);
-  const voided: string[] = [];
-  // Months no other test here writes Waste into.
+  const voided = gasCopyIds;
+  await loadOfficialTrForApproval();
+  // Two company-level gas invoices use the official Turkish release.
   for (const month of ['September', 'November']) {
-    const id = await createDraft(request, entryToken, month, E2E_BULK_CATEGORY, E2E_BULK_UNIT);
+    const id = await createDraft(request, entryToken, month, 'Natural Gas', 'standard_cubic_metres');
+    voided.push(id);
+    await attachEvidence(request, entryToken, id, CENTRAL_REPORTER_MEMBERSHIP);
     await post(request, entryToken, `/activity-records/${id}/submit`);
     await approveRecord(request, id);
     await post(request, adminToken, `/activity-records/${id}/void`, { voidReason: 'e2e: copy race' });
-    voided.push(id);
   }
 
   // A masterkey: Copy is theirs on any voided record, and they see a second subsidiary.
   await login(page, ADMIN_EMAIL);
   await openDataEntry(page);
-  await listOf(page).getByRole('button', { name: `Copy September ${E2E_YEAR} ${E2E_BULK_CATEGORY} to a new draft` }).click();
+  await listOf(page).getByRole('button', { name: `Copy September ${E2E_YEAR} Natural Gas to a new draft` }).click();
   await expect(page.getByText(/A new draft is filled in from the voided record/)).toBeVisible();
 
   // Hold the second Copy's read until the subsidiary has been switched.
@@ -304,7 +309,7 @@ test('a second Copy answering after a subsidiary switch never overwrites the swi
     await held;
     await route.continue();
   });
-  await listOf(page).getByRole('button', { name: `Copy November ${E2E_YEAR} ${E2E_BULK_CATEGORY} to a new draft` }).click();
+  await listOf(page).getByRole('button', { name: `Copy November ${E2E_YEAR} Natural Gas to a new draft` }).click();
   await readReached;
   await selectSubsidiary(page, OTHER_OPTION);
   await page.getByPlaceholder('e.g. 45000').fill('77');

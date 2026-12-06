@@ -18,9 +18,8 @@ import { declareTestCategories, restoreTestCategories,
 } from './helpers';
 
 test.beforeAll(async ({ request }) => {
-  for (const year of [E2E_TR_INPUTS_YEAR, E2E_TR_INPUTS_YEAR - 1]) {
-    await declareTestCategories(request, SUB.logistics, year, ['Fire Suppression']);
-  }
+  await declareTestCategories(request, SUB.logistics, E2E_TR_INPUTS_YEAR, ['Fire Suppression', 'Refrigerants']);
+  await declareTestCategories(request, SUB.logistics, E2E_TR_INPUTS_YEAR - 1, ['Fire Suppression']);
 });
 test.afterAll(restoreTestCategories);
 

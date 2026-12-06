@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { ADMIN_EMAIL, AUDITOR_EMAIL, login } from './helpers';
+import { ADMIN_EMAIL, AUDITOR_EMAIL, API_BASE, bearer, getAccessToken, login } from './helpers';
 import type { AcceptNoticeRequest, PublishedNoticeDTO } from '@tonyai/shared-types';
 
 const editions: PublishedNoticeDTO[] = [
@@ -12,12 +12,14 @@ const editions: PublishedNoticeDTO[] = [
 // Editions are injected into the browser bootstrap response. No legal text is
 // published. The PostgreSQL integration exercises the receipt and audit paths.
 for (const email of [ADMIN_EMAIL, AUDITOR_EMAIL]) {
-  test(`requires separate unchecked decisions before a direct link opens for ${email}`, async ({ page }) => {
+  test(`requires separate unchecked decisions before a direct link opens for ${email}`, async ({ page, request }) => {
     await login(page, email);
+    const account = await request.get(`${API_BASE}/me`, { headers: bearer(await getAccessToken(request, email)) });
+    expect(account.ok()).toBe(true);
+    const profile = await account.json();
     const receipts: AcceptNoticeRequest[] = [];
     await page.route('**/api/v1/me', async route => {
-      const response = await route.fetch();
-      await route.fulfill({ response, json: { ...await response.json(), pendingNotices: editions.filter(n => !receipts.some(r => r.kind === n.kind)) } });
+      await route.fulfill({ json: { ...profile, pendingNotices: editions.filter(n => !receipts.some(r => r.kind === n.kind)) } });
     });
     await page.route('**/api/v1/me/notices', async route => {
       const body = route.request().postDataJSON() as AcceptNoticeRequest;

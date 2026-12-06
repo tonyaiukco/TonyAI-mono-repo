@@ -17,7 +17,7 @@ import {
   E2E_YEAR,
   EVIDENCE_FIXTURE,
   SUB,
-  approveRecord,
+  approveRecord, loadOfficialTrForApproval,
   attachEvidence,
   bearer,
   createCommittedRecord,
@@ -83,12 +83,11 @@ const listOf = (page: Page) => page.locator('[data-testid="previous-submissions"
 const editButton = (page: Page) => listOf(page).getByRole('button', { name: new RegExp(`^Edit ${PERIOD} ${E2E_YEAR} Electricity`) });
 const quantity = (page: Page) => page.getByPlaceholder('e.g. 45000');
 
-async function draftWithBlock(request: APIRequestContext, token: string, parameters: unknown = BLOCK): Promise<string> {
+async function draftWithBlock(request: APIRequestContext, token: string, parameters: unknown = BLOCK, site = { subsidiaryId: SUB.trading as string, locationId: MANCHESTER_OFFICE }): Promise<string> {
   const res = await request.post(`${API_BASE}/activity-records`, {
     headers: bearer(token),
     data: {
-      subsidiaryId: SUB.trading,
-      locationId: MANCHESTER_OFFICE,
+      ...site,
       reportingYear: E2E_YEAR,
       reportingPeriod: E2E_PERIOD,
       periodValue: PERIOD,
@@ -379,7 +378,8 @@ test('an edit that names no version cannot change or remove a stored block, as a
 
 test('a voided record copied to a new draft keeps its block', async ({ page, request }) => {
   const token = await getAccessToken(request, ADMIN_EMAIL);
-  const id = await draftWithBlock(request, token);
+  await loadOfficialTrForApproval();
+  const id = await draftWithBlock(request, token, BLOCK, { subsidiaryId: SUB.energy, locationId: '33333333-3333-3333-3333-333333330002' });
   // Electricity needs its evidence at submit and approval (K3); its approver
   // approves it — the admin, a masterkey, as a self-approval.
   await attachEvidence(request, token, id);
@@ -393,7 +393,7 @@ test('a voided record copied to a new draft keeps its block', async ({ page, req
   expect(voided.ok(), await voided.text()).toBe(true);
 
   await page.goto('/data-entry');
-  await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
+  await pickByFieldLabel(page, enDataEntry.subsidiary, 'TonyAI Energy (TR)');
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_YEAR));
   const preview = previewWithBlock(page);
   await listOf(page).getByRole('button', { name: new RegExp(`^Copy ${PERIOD} ${E2E_YEAR} Electricity`) }).click();
