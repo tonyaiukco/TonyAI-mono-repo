@@ -1878,6 +1878,7 @@ export interface UserSummaryDTO {
   authSyncPending: boolean;
   /** Null for accounts that were never invited (seeded ones). */
   invitation: InvitationStateDTO | null;
+  /** When this organisation's membership began (PR2 review #7): the users lists' sort key, never the identity's own creation. */
   createdAt: string;
 }
 
@@ -2141,6 +2142,16 @@ export interface SubsidiaryDTO {
   /** The role that created the node through the product; null for a node
    *  carried over from before the tree, or written by an earlier version. */
   createdByRole: UserRole | null;
+  /**
+   * When a masterkey retired the company from future selection and entry
+   * (phase3-round2 PR2, `tree.restructure`), ISO 8601; null while it is
+   * active. A retired company is still answered by `GET /subsidiaries` and
+   * `GET /subsidiaries/:id` — its records, reports and history keep it — but
+   * no picker for selection or new entry may offer it, `GET /me` no longer
+   * offers its tile, and the database refuses a new record on it (TA019,
+   * `entity_closed_to_data_entry`).
+   */
+  retiredAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -2365,6 +2376,14 @@ export interface LocationDTO {
   locationType: LocationType | null;
   /** Optional city (Phase 3, item 09). */
   city: string | null;
+  /**
+   * When the location was retired, ISO 8601; null while it is active
+   * (phase3-round2). `GET /locations` omits a retired location, and every
+   * location of a retired company, unless `includeRetired=true` asks for
+   * history; `GET /locations/:id` answers it either way. The database refuses
+   * a new record on it (TA019, `entity_closed_to_data_entry`).
+   */
+  retiredAt: string | null;
   createdAt: string;
   updatedAt: string;
 }

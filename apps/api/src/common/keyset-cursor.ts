@@ -26,9 +26,16 @@ import { UUID_SHAPE } from './parse-uuid-param.pipe';
  * precision (`Timestamptz(6)`) must NOT use it — Prisma hands it back truncated
  * to the millisecond, and a keyset on the truncated value skips or repeats the
  * rows that share it. `keyset-columns.int.spec.ts` pins every column used here
- * at precision 3.
+ * at the precision its kind assumes.
+ *
+ * `timestamp6` is such a microsecond column (`Timestamptz(6)`), carried as
+ * the database's own text (`YYYY-MM-DDTHH:MM:SS.ffffffZ`, read with `to_char`
+ * in SQL, never through a JS `Date`). Prisma cannot compare it exactly, so
+ * `keysetWhere` refuses it: its caller compares in SQL (the users list, PR2
+ * review #7). A `Date` handed to `encodeCursor` is taken as its millisecond
+ * with zero microseconds.
  */
-export type KeyKind = 'timestamp3' | 'uuid' | 'int' | 'text';
+export type KeyKind = 'timestamp3' | 'timestamp6' | 'uuid' | 'int' | 'text';
 
 export interface KeyColumn {
   field: string;
@@ -57,12 +64,31 @@ const CURSOR_VERSION = 2;
  * a code — must be this module's 400, never Postgres's 500.
  */
 const TIMESTAMP3 = /^[1-9]\d{3}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const TIMESTAMP6 = /^[1-9]\d{3}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 const INT4_MIN = -2_147_483_648;
 const INT4_MAX = 2_147_483_647;
 /** A `text` key is a short vocabulary code (a metric key). */
 const TEXT_CODE = /^[a-z][a-z0-9_]{0,63}$/;
 
 const refuse = () => new BadRequestException(errorBody('validation_failed', ['cursor is invalid']));
+
+/**
+ * Whether `raw` is a real instant in `timestamp6`'s spelling: its millisecond
+ * part must be a calendar-valid `TIMESTAMP3` (so 2026-02-30 is refused), the
+ * last three digits only microseconds.
+ */
+export function isTimestamp6(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || !TIMESTAMP6.test(raw)) return false;
+  const millis = `${raw.slice(0, 23)}Z`;
+  const date = new Date(millis);
+  return !Number.isNaN(date.getTime()) && date.toISOString() === millis;
+}
+
+/** A `timestamp6` value's millisecond floor, as a `Date` (what Prisma can compare). */
+export function timestamp6Floor(value: string): Date {
+  if (!isTimestamp6(value)) throw new Error('not a timestamp6 value');
+  return new Date(`${value.slice(0, 23)}Z`);
+}
 
 /**
  * The digest that binds a cursor to its endpoint, its sort — the name and the
@@ -95,6 +121,10 @@ function encodeValue(column: KeyColumn, value: KeyValue): string | number | null
     case 'timestamp3':
       if (!(value instanceof Date)) throw new Error(`keyset column ${column.field} needs a Date`);
       return value.toISOString();
+    case 'timestamp6':
+      if (value instanceof Date) return `${value.toISOString().slice(0, 23)}000Z`;
+      if (!isTimestamp6(value)) throw new Error(`keyset column ${column.field} needs a microsecond timestamp`);
+      return value;
     case 'int':
       if (typeof value !== 'number' || !Number.isInteger(value) || value < INT4_MIN || value > INT4_MAX) {
         throw new Error(`keyset column ${column.field} needs an int4`);
@@ -123,6 +153,9 @@ function decodeValue(column: KeyColumn, raw: unknown): KeyValue {
       if (Number.isNaN(date.getTime()) || date.toISOString() !== raw) throw refuse();
       return date;
     }
+    case 'timestamp6':
+      if (!isTimestamp6(raw)) throw refuse();
+      return raw;
     case 'int':
       if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < INT4_MIN || raw > INT4_MAX) throw refuse();
       return raw;
@@ -175,6 +208,10 @@ export function decodeCursor(sort: KeysetSort, binding: string, raw: string): Ke
  */
 export function keysetWhere(sort: KeysetSort, values: readonly KeyValue[]): { OR: Record<string, unknown>[] } {
   const branches: Record<string, unknown>[] = [];
+  if (sort.keys.some((k) => k.kind === 'timestamp6')) {
+    // Prisma would compare a microsecond column at the millisecond.
+    throw new Error(`keyset sort ${sort.endpoint} ${sort.name} compares a microsecond column in SQL, not here`);
+  }
   for (let i = 0; i < sort.keys.length; i++) {
     const column = sort.keys[i]!;
     const value = values[i] ?? null;

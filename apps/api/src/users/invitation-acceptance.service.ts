@@ -12,9 +12,10 @@ import { closeGeneration, invitationDigest, isInvitationSecret, markMembershipAc
  * the invitee's side of a generation.
  *
  *  - Opening a link (`open`, public) consumes nothing — an email preview or a
- *    second tab changes no state. It answers the generation's audience and,
- *    for a new account, a fresh short-lived Auth handoff (an Auth link's own
- *    lifetime, so extending an invitation's validity extends no Auth token).
+ *    second tab changes no state. It answers the audience the identity has
+ *    NOW and, for a new account, a fresh short-lived Auth handoff (an Auth
+ *    link's own lifetime, so extending an invitation's validity extends no
+ *    Auth token).
  *  - Accepting (`accept`) binds the generation to the signed-in identity: the
  *    link's recipient, its membership still standing and not accepted, the
  *    organisation active, before its expiry on the database's clock — all
@@ -43,13 +44,12 @@ export class InvitationAcceptanceService {
     if (!isInvitationSecret(secret)) throw new InvitationNoLongerValidError();
     const [g] = await this.prisma.$queryRaw<{
       profileId: string;
-      audience: InvitationAudience;
       email: string;
       expiresAt: Date;
       legalName: string;
       tradingName: string | null;
     }[]>`
-      SELECT x.profile_id::text AS "profileId", x.audience, x.recipient_email AS email, x.expires_at AS "expiresAt",
+      SELECT x.profile_id::text AS "profileId", x.recipient_email AS email, x.expires_at AS "expiresAt",
              o.legal_name AS "legalName", o.trading_name AS "tradingName"
         FROM invitation_issuances x
         JOIN organisation_memberships m ON m.profile_id = x.profile_id AND m.organisation_id = x.organisation_id
@@ -60,13 +60,21 @@ export class InvitationAcceptanceService {
          AND m.accepted_at IS NULL AND m.removed_at IS NULL
          AND o.offboarded_at IS NULL AND p.disabled_at IS NULL`;
     if (!g) throw new InvitationNoLongerValidError();
-    // An identity that already holds an accepted membership signs in with its
-    // own credentials, whatever the generation's audience said when it was
-    // issued: a link never mints a session for an account in use
-    // (security-rls review P3-1).
+    // The audience is decided now, by the identity, never by what the
+    // generation said when it was issued:
+    //  - one that already holds an accepted membership signs in with its own
+    //    credentials: a link never mints a session for an account in use
+    //    (security-rls review P3-1);
+    //  - one that holds none — created by another organisation's invitation
+    //    that was cancelled or expired, never accepted anywhere — has no
+    //    credentials it could sign in with, and a password reset refuses it
+    //    (no accepted membership), so it is handed off like a new account
+    //    (PR2 review, item 19). A pending membership confers nothing (the
+    //    guard, `/me` and `tenant_principal()` read accepted ones only), and
+    //    the other organisation's closed generation stays closed.
     const [{ inUse }] = await this.prisma.$queryRaw<{ inUse: boolean }[]>`
       SELECT EXISTS (SELECT 1 FROM organisation_memberships WHERE profile_id = ${g.profileId}::uuid AND accepted_at IS NOT NULL) AS "inUse"`;
-    const audience: InvitationAudience = inUse ? 'existing_identity' : g.audience;
+    const audience: InvitationAudience = inUse ? 'existing_identity' : 'new_account';
     let handoff: InvitationOpenDTO['handoff'] = null;
     if (audience === 'new_account') {
       try {

@@ -100,7 +100,8 @@
     "submit": "Save role",
     "submitting": "Saving…",
     "cancel": "Cancel",
-    "placeholder": "Choose a role"
+    "placeholder": "Choose a role",
+    "companyDescription": "The role {name} holds in {company}. Their roles in other companies stay as they are."
   },
   "roleChanged": "Role updated",
   "accessDialog": {
@@ -123,6 +124,7 @@
     "rolesUnreadable": "This person's role in each company could not be read, so their access cannot be edited here yet."
   },
   "accessSaved": "Access updated",
+  "panelPersonMissing": "{name} is not on the users list you can read. Reload the page and try again.",
   "disableDialog": {
     "title": "Disable {name}?",
     "description": "They are signed out on their next action and cannot sign in until the account is enabled again — then they choose a new password. Their records and audit history stay.",
@@ -225,6 +227,11 @@
     "restoreWithChoices": "Restore with another role…",
     "cancelled": "The invitation to {email} is cancelled.",
     "restored": "Access restored for {name} in {company}.",
+    "filter": {
+      "showing": "Showing {company} only",
+      "clear": "Show every company",
+      "empty": "Nobody at {company} among the rows read so far."
+    },
     "cancelDialog": {
       "title": "Cancel the invitation to {email}?",
       "description": "The link in their email stops working. You can invite them again later.",

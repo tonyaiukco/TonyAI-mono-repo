@@ -1500,6 +1500,22 @@ describe('ActivityRecordsService — locationName: read-only, never audited', ()
       await expect(service.update(standardUser(), 'rec-move', { locationId: 'loc-1' })).rejects.toMatchObject({ code: 'location_not_found' });
     });
 
+    it('answers a move onto a retired site (TA019 at the write) as entity_closed_to_data_entry, never a 500 (phase3-round2 PR2)', async () => {
+      const { prisma, service } = build(2);
+      withLocation(prisma);
+      prisma.activityRecord.findUnique.mockResolvedValue(draftAt('loc-1'));
+      prisma.activityRecord.update.mockRejectedValue(
+        new Prisma.PrismaClientUnknownRequestError(
+          'Error occurred during query execution: ConnectorError(ConnectorError { user_facing_error: None, kind: QueryError(PostgresError { code: "TA019", message: "entity_closed_to_data_entry: location loc-1 is retired and takes no new activity record", severity: "ERROR", detail: None, column: None, hint: None }) })',
+          { clientVersion: '6' },
+        ),
+      );
+
+      const e = await service.update(standardUser(), 'rec-move', { locationId: 'loc-1' }).catch((err: unknown) => err);
+      expect(e).toBeInstanceOf(EntityClosedToDataEntryError);
+      expect(e).toMatchObject({ response: { code: 'entity_closed_to_data_entry', statusCode: 409 } });
+    });
+
     it('detaches a site record back to the whole company', async () => {
       const { prisma, calc, service } = build(2);
       withLocation(prisma);

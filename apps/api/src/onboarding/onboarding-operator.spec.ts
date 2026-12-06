@@ -2,7 +2,13 @@ import { UserRole } from '@tonyai/db';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuthSyncService } from '../users/auth-sync.service';
 import type { InvitationDeliveryService } from '../users/invitation-delivery.service';
-import { OnboardingOperator } from './onboarding-operator';
+import { OnboardingOperator, provesAttempt } from './onboarding-operator';
+
+// The live rule's own reads are pinned in record-approver.spec; here it answers one route.
+vi.mock('../activity-records/record-approver', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../activity-records/record-approver')>()),
+  liveRouteOf: vi.fn(async () => ({ queue: 'company_super_admins', reason: 'company_super_admin' })),
+}));
 
 const ORG = '11111111-1111-4111-8111-111111111111';
 const ADMIN = '22222222-2222-4222-8222-222222222222';
@@ -230,5 +236,64 @@ describe('OnboardingOperator.provision — the default subsidiary (UAT round 2, 
     await expect(operator.provision(NEW, true)).rejects.toThrow('subsidiary failed');
     expect(tx.profile.create).not.toHaveBeenCalled();
     expect(deliver).not.toHaveBeenCalled();
+  });
+});
+
+describe('OnboardingOperator.routing — the submit row proves the CURRENT attempt only (PR2 review, S11)', () => {
+  const ITEM = '33333333-3333-4333-8333-333333333333';
+  const SUBMITTER = '44444444-4444-4444-8444-444444444444';
+  const submittedAt = new Date('2026-12-04T10:00:00Z');
+  /** A dry run over one legacy record (attempt 2), its submit rows answered by `findFirst`. */
+  function routingDb(submitRow: { userId: string; diff: unknown } | null) {
+    const findFirst = vi.fn(async () => submitRow);
+    const db = {
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+        const sql = strings.join('?');
+        if (sql.includes('pg_catalog.pg_class')) return OWNER_ROWS;
+        if (sql.includes('UNION ALL')) {
+          return [{ subject: 'record', id: ITEM, subsidiaryId: 'sub-a', submissionCount: 2, createdBy: SUBMITTER, submittedAt }];
+        }
+        throw new Error(`unexpected raw query: ${sql}`);
+      }),
+      organisation: { findUnique: vi.fn(async () => ({ id: ORG })) },
+      organisationMembership: { findMany: vi.fn(async () => []) },
+      auditLog: { findFirst, count: vi.fn(async () => 0) },
+      membershipAccessRemoval: { count: vi.fn(async () => 0) },
+    };
+    return { db, findFirst };
+  }
+  const operator = (db: unknown) => new OnboardingOperator(db as never, 'ops@x.io', {} as InvitationDeliveryService, {} as AuthSyncService);
+
+  it("looks only within a minute either side of the attempt's submission, at entity submit rows (never the bulk batch row)", async () => {
+    const { db, findFirst } = routingDb({ userId: SUBMITTER, diff: { submission: 2 } });
+    const report = await operator(db).routing(ORG, false);
+    expect(report.items).toEqual([expect.objectContaining({ id: ITEM, queue: 'company_super_admins', unresolved: null })]);
+    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        entityId: ITEM,
+        action: 'submit',
+        createdAt: { gte: new Date(submittedAt.getTime() - 60_000), lte: new Date(submittedAt.getTime() + 60_000) },
+      }),
+    }));
+  });
+
+  it("an earlier attempt's submit row never proves the current attempt: the item stays unresolved", async () => {
+    const { db } = routingDb({ userId: SUBMITTER, diff: { transition: { from: 'draft', to: 'submitted' }, submission: 1 } });
+    const report = await operator(db).routing(ORG, false);
+    expect(report).toMatchObject({ legacy: 1, resolved: 0, unresolved: 1 });
+    expect(report.items).toEqual([expect.objectContaining({ id: ITEM, queue: null, unresolved: 'no_submission_record' })]);
+  });
+
+  it('no submit row in the window leaves it unresolved', async () => {
+    const { db } = routingDb(null);
+    expect((await operator(db).routing(ORG, false)).items).toEqual([expect.objectContaining({ queue: null, unresolved: 'no_submission_record' })]);
+  });
+
+  it('provesAttempt: a numbered diff must name the attempt; an unnumbered (pre-WP5) one is bound by time alone', () => {
+    expect(provesAttempt({ submission: 2 }, 2)).toBe(true);
+    expect(provesAttempt({ submission: 1 }, 2)).toBe(false);
+    expect(provesAttempt({ submission: '2' }, 2)).toBe(false);
+    expect(provesAttempt({ transition: {} }, 2)).toBe(true);
+    expect(provesAttempt(null, 2)).toBe(true);
   });
 });

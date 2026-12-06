@@ -1,6 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "use-intl";
+import { historyNodeLabel } from "@/lib/retired-nodes";
 import {
   awaitedApprover,
   canApproveRecord,
@@ -671,7 +672,8 @@ export default function ReviewPage() {
                         associate's queue is always empty (owner's fourth review of WP7, P3). */}
                     {companiesInView(subsidiaries.filter((s) => holdsRecords(s)), viewedId).map((s) => (
                       <SelectItem key={s.id} value={s.id}>
-                        {s.legalName}
+                        {/* A retired company keeps its queue's history, marked inactive (phase3-round2 PR2). */}
+                        {historyNodeLabel(s.legalName, s, tCommon("inactive"))}
                       </SelectItem>
                     ))}
                   </SelectContent>

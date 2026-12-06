@@ -130,7 +130,7 @@ export default function SubsidiaryDetailPage() {
       try {
         const [s, locs, sum] = await Promise.all([
           api.getSubsidiary(id),
-          api.listLocations(id),
+          api.listLocations(id, { includeRetired: true }),
           api.getSubsidiarySummary(id),
         ]);
         setSubsidiary(s);

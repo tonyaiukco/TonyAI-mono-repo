@@ -13,6 +13,8 @@ import {
   type AuthUser,
   type Category,
   type CompanyRole,
+  type CompanyTreeNodeDTO,
+  type CompanyTreePersonDTO,
   type ControlKind,
   type NodeType,
   type InviteUserRequest,
@@ -788,4 +790,64 @@ export function companyAccounts<U extends Pick<UserSummaryDTO, "fullName" | "acc
   return users
     .filter((u) => u.access.some((g) => g.subsidiaryId === subsidiaryId))
     .sort((a, b) => a.fullName.localeCompare(b.fullName, locale, { sensitivity: "base" }));
+}
+
+
+// --- The company tree's role panel (items 22/26) ----------------------------
+
+/** What a person row in the tree's side panel offers its reader. */
+export interface TreePersonActions {
+  /** The person's role in this company (super_admin or standard_user). */
+  changeRole: boolean;
+  /** The person's access in this company (a standard user's categories, the role held there). */
+  editAccess: boolean;
+}
+
+const NO_TREE_PERSON_ACTIONS: TreePersonActions = Object.freeze({ changeRole: false, editAccess: false });
+
+/**
+ * "Change role" and "Edit access" on a person at a company of the Users tree
+ * (spec `organisation-hierarchy` "Role panel", "Other roles"): an ACTIVE
+ * company role held at the selected company, where the node offers
+ * `manage_people` (a masterkey anywhere, a super_admin in its own companies),
+ * never on the reader's own row, and — with one company selected for the
+ * session — only at that company (the editor saves that company alone).
+ * Edit access follows `mayEditAccess` on the role held THERE; Change role
+ * where the reader may set more than one company role (a masterkey).
+ */
+export function treePersonActions(
+  reader: Reader | null | undefined,
+  node: Pick<CompanyTreeNodeDTO, "kind" | "id" | "actions">,
+  person: Pick<CompanyTreePersonDTO, "profileId" | "subsidiaryId" | "role" | "state">,
+): TreePersonActions {
+  if (!reader || node.kind !== "company" || !node.actions.includes("manage_people")) return NO_TREE_PERSON_ACTIONS;
+  if (person.state !== "active" || person.subsidiaryId !== node.id || person.profileId === reader.id) return NO_TREE_PERSON_ACTIONS;
+  if (!isCompanyRole(person.role)) return NO_TREE_PERSON_ACTIONS;
+  const viewedId = readerViewedCompanyId(reader);
+  if (viewedId !== null && viewedId !== node.id) return NO_TREE_PERSON_ACTIONS;
+  const editAccess = mayEditAccess(reader, { id: person.profileId, role: person.role });
+  return { editAccess, changeRole: editAccess && editableRoles(reader, person.role).length > 1 };
+}
+
+/**
+ * `PUT /users/:id/access` for a role changed in ONE company from the tree's
+ * panel: every company row the person holds (as the reader sees them, with
+ * one company viewed that one alone) unchanged, the chosen company's role
+ * set — a standard user's categories kept, a super_admin's none. Null when
+ * the person holds no role there (nothing to change).
+ */
+export function companyRoleChangePayload(
+  member: Pick<UserSummaryDTO, "role" | "access">,
+  subsidiaryId: string,
+  role: CompanyRole,
+  viewedId: string | null = null,
+): UserAccessGrantDTO[] | null {
+  const draft = initialCompanyRoles(member, viewedId);
+  if (!draft.some((g) => g.subsidiaryId === subsidiaryId)) return null;
+  return companyRolesPayload(setCompanyRole(draft, subsidiaryId, role), viewedId);
+}
+
+/** The role a person holds in one company, as the editor reads it; null where they hold none. */
+export function companyRoleIn(member: Pick<UserSummaryDTO, "role" | "access">, subsidiaryId: string): CompanyRole | null {
+  return initialCompanyRoles(member).find((g) => g.subsidiaryId === subsidiaryId)?.role ?? null;
 }

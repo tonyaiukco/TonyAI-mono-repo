@@ -587,12 +587,6 @@
   },
   "reportedBy": "Reported by company: {company}",
   "centralReporterEntry": {
-    "title": "Your central reporter grant",
-    "description": "Enter the categories of your grant for its companies and their locations.",
-    "manual": "Manual entry",
-    "manualFor": "Manual entry: {category}",
-    "bulk": "Bulk upload",
-    "bulkFor": "Bulk upload: {category}",
     "grantChanged": "Your central reporter grant changed. The companies and categories you can enter are updated."
   },
   "entryMode": {

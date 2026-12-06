@@ -5,8 +5,10 @@ import {
   cursorBinding,
   decodeCursor,
   encodeCursor,
+  isTimestamp6,
   keysetOrderBy,
   keysetWhere,
+  timestamp6Floor,
   toCursorPage,
   type KeysetSort,
   type KeyValue,
@@ -253,5 +255,65 @@ describe('a traversal, in memory', () => {
 
   it('an empty set is one empty, final page', () => {
     expect(walk(NEWEST, [], 3)).toEqual([]);
+  });
+});
+
+describe('timestamp6 — a microsecond column carried as text (PR2 review #7)', () => {
+  const MICRO: KeysetSort = {
+    endpoint: 'micro',
+    table: 'micro',
+    name: 'newest',
+    keys: [
+      { field: 'createdAt', kind: 'timestamp6', direction: 'desc' },
+      { field: 'profileId', kind: 'uuid', direction: 'desc' },
+    ],
+  };
+  const binding = cursorBinding(MICRO, {});
+  const id = '00000000-0000-4000-8000-00000000000a';
+
+  it('round-trips the microseconds exactly, and two neighbours inside one millisecond stay distinct', () => {
+    for (const t of ['2026-12-06T10:00:00.123456Z', '2026-12-06T10:00:00.123457Z', '2026-12-06T10:00:00.000000Z']) {
+      expect(decodeCursor(MICRO, binding, encodeCursor(MICRO, binding, [t, id]))).toEqual([t, id]);
+    }
+    expect(encodeCursor(MICRO, binding, ['2026-12-06T10:00:00.123456Z', id]))
+      .not.toBe(encodeCursor(MICRO, binding, ['2026-12-06T10:00:00.123457Z', id]));
+  });
+
+  it('takes a Date as its millisecond with zero microseconds', () => {
+    const raw = encodeCursor(MICRO, binding, [new Date('2026-12-06T10:00:00.123Z'), id]);
+    expect(decodeCursor(MICRO, binding, raw)).toEqual(['2026-12-06T10:00:00.123000Z', id]);
+  });
+
+  it.each([
+    '2026-12-06T10:00:00.123Z', // a millisecond spelling
+    '2026-12-06T10:00:00.1234567Z',
+    '2026-02-30T10:00:00.123456Z', // not a calendar day
+    '2026-12-06 10:00:00.123456Z',
+    '0999-12-06T10:00:00.123456Z',
+    '+2026-12-06T10:00:00.123456Z',
+    1_765_015_200_123_456,
+  ])('refuses %s', (value) => {
+    expect(() => decodeCursor(MICRO, binding, b64({ v: 2, k: 'micro', b: binding, s: [value, id] }))).toThrow(refused);
+  });
+
+  it('refuses to write a value it would not read back', () => {
+    expect(() => encodeCursor(MICRO, binding, ['2026-02-30T10:00:00.123456Z', id])).toThrow(/microsecond/);
+    expect(() => encodeCursor(MICRO, binding, [42, id])).toThrow(/microsecond/);
+  });
+
+  it('a millisecond cursor of the same columns binds differently, so it is refused', () => {
+    const milli: KeysetSort = { ...MICRO, keys: [{ field: 'createdAt', kind: 'timestamp3', direction: 'desc' }, MICRO.keys[1]!] };
+    const old = encodeCursor(milli, cursorBinding(milli, {}), [new Date('2026-12-06T10:00:00.123Z'), id]);
+    expect(() => decodeCursor(MICRO, binding, old)).toThrow(refused);
+  });
+
+  it('keysetWhere refuses it: Prisma would compare at the millisecond', () => {
+    expect(() => keysetWhere(MICRO, ['2026-12-06T10:00:00.123456Z', id])).toThrow(/in SQL/);
+  });
+
+  it('the floor is the millisecond the value lies in', () => {
+    expect(timestamp6Floor('2026-12-06T10:00:00.123999Z')).toEqual(new Date('2026-12-06T10:00:00.123Z'));
+    expect(isTimestamp6('2026-12-06T10:00:00.123999Z')).toBe(true);
+    expect(isTimestamp6('2026-13-06T10:00:00.123999Z')).toBe(false);
   });
 });

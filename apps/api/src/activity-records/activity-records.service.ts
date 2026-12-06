@@ -1622,6 +1622,10 @@ export class ActivityRecordsService {
       const trigger = recordTriggerCode(e);
       if (trigger === 'TA002') throw new ActivityTypeSlotConflictError(activityType !== null);
       if (trigger === 'TA001') throw new SnapshotImmutableError();
+      // TA019: re-targeted onto a location retired (or a company closed) —
+      // the same 409 the create answers, never a 500 (phase3-round2 PR2).
+      const closed = treeTriggerRefusal(e);
+      if (closed) throw closed;
       // TA026: the other party's record for the target period committed meanwhile.
       const raced = recordCentralReportingRefusal(e, { category, reportingYear, periodValue });
       if (raced) throw raced;

@@ -27,7 +27,15 @@ import {
   type BulkStep,
   type HeldPackageEvidence,
 } from "@/lib/bulk-flow-view";
-import { VERDICT_DEBOUNCE_MS, eligibilityPanel, valuesNextEnabled, valuesProgress, verdictRequestKey } from "@/lib/bulk-eligibility-view";
+import {
+  VERDICT_DEBOUNCE_MS,
+  eligibilityPanel,
+  recentUploadsChanged,
+  valuesNextEnabled,
+  valuesProgress,
+  verdictMakesDraft,
+  verdictRequestKey,
+} from "@/lib/bulk-eligibility-view";
 import { useErrorToast } from "@/lib/i18n/hooks";
 import { bulkDefinitionFor, type AuthUser } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -85,6 +93,8 @@ export function BulkUploadBox({
   const [verdictKey, setVerdictKey] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const verdictSeq = useRef(0);
+  // Whether the last verdict for this upload left a draft; unknown (null) for an upload not yet checked here.
+  const lastDraft = useRef<{ uploadId: string; draft: boolean } | null>(null);
   const wantedKey = state.step === "values" && state.values && state.uploadId ? verdictRequestKey(choicesRequest(state)) : null;
 
   useEffect(() => {
@@ -100,8 +110,12 @@ export function BulkUploadBox({
           if (seq !== verdictSeq.current) return;
           dispatch({ type: "valuesLoaded", values });
           setVerdictKey(wantedKey);
-          // A positive count made the intake a resumable draft: the recent uploads list it now.
-          if (values.eligibility?.state === "eligible" && values.eligibility.rows > 0) setRecentKey((k) => k + 1);
+          // A positive count made the intake a resumable draft, and a later zero or
+          // unresolved verdict retires or demotes it: the recent uploads are read again
+          // either way. An upload not yet checked here may be a resumed draft.
+          const previous = lastDraft.current?.uploadId === uploadId ? lastDraft.current.draft : true;
+          lastDraft.current = { uploadId, draft: verdictMakesDraft(values.eligibility) };
+          if (recentUploadsChanged(previous, values.eligibility)) setRecentKey((k) => k + 1);
         })
         .catch((error: unknown) => {
           if (seq === verdictSeq.current) showError(error);

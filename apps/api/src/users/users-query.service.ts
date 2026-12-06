@@ -26,10 +26,11 @@ import {
   cursorBinding,
   decodeCursor,
   keysetOrderBy,
-  keysetWhere,
   pageLimit,
+  timestamp6Floor,
   toCursorPage,
   type KeysetSort,
+  type KeyValue,
 } from '../common/keyset-cursor';
 import { derivedAccountRole } from '../auth/access-admin.service';
 import { AUTH_LINK_TTL_HOURS } from '../mail/mail-templates';
@@ -99,6 +100,10 @@ function summarySelect(organisationId: string) {
  * inviter gave — the typed name, the email's language — and when the
  * membership began; never the name, language, creation, disabling or Auth
  * state another tenant's account holds.
+ *
+ * `createdAt` is this organisation's membership's start for everyone (PR2
+ * review #7): the lists are ordered and paged by it, so neither the order nor
+ * a cursor carries the identity's global creation.
  */
 function shownIdentity(row: SummaryRow): {
   fullName: string;
@@ -121,7 +126,8 @@ function shownIdentity(row: SummaryRow): {
   return {
     fullName: row.fullName,
     language: row.language,
-    createdAt: row.createdAt,
+    // A hand-built row without a membership reads as before.
+    createdAt: membership?.createdAt ?? row.createdAt,
     disabledAt: row.disabledAt,
     authSyncPending: row.authSyncPendingSince !== null,
   };
@@ -356,14 +362,24 @@ export function membershipRows(
 /** The most people the company tree answers with (PR2). */
 export const TREE_PEOPLE_MAX = 5_000;
 
-/** Newest first; `(created_at, id)` are both millisecond-exact (`TIMESTAMP(3)`, uuid). */
+/**
+ * Newest membership of the reader's organisation first (PR2 review #7): the
+ * order and the cursor follow `organisation_memberships(created_at,
+ * profile_id)` of this organisation — never the identity's global
+ * `profiles.created_at`, which another organisation's invitation must not
+ * reveal. `created_at` is microsecond (`Timestamptz(6)`, the transaction's
+ * time, so ties are common): the cursor carries it as text and the
+ * comparison is SQL's (`afterWhere`). `profile_id` is unique within one
+ * organisation. A cursor of the earlier profile-ordered sort binds
+ * differently and is refused (400 `validation_failed`).
+ */
 export const USERS_SORT: KeysetSort = {
   endpoint: 'users',
-  table: 'profiles',
-  name: 'newest',
+  table: 'organisation_memberships',
+  name: 'membership_newest',
   keys: [
-    { field: 'createdAt', kind: 'timestamp3', direction: 'desc' },
-    { field: 'id', kind: 'uuid', direction: 'desc' },
+    { field: 'createdAt', kind: 'timestamp6', direction: 'desc' },
+    { field: 'profileId', kind: 'uuid', direction: 'desc' },
   ],
 };
 
@@ -410,6 +426,21 @@ function memberOf(organisationId: string, roles?: readonly UserRole[]): Prisma.P
   return { organisationMemberships: { some: { organisationId, removedAt: null, ...(roles ? { role: { in: [...roles] } } : {}) } } };
 }
 
+/**
+ * PR2 review (item 22): the people with a kept withdrawal of this
+ * organisation, not restored, that `removal` names — the rows `membershipRows`
+ * shows as `access_removed`. Such a person may hold nothing inside the
+ * reader's view any more (a grant elsewhere keeps them out of "no grant"),
+ * yet the reader is the one who restores it.
+ */
+function withdrawnFrom(organisationId: string, removal: Prisma.MembershipAccessRemovalWhereInput): Prisma.ProfileWhereInput {
+  return {
+    organisationMemberships: {
+      some: { organisationId, removedAt: null, accessRemovals: { some: { restoredAt: null, ...removal } } },
+    },
+  };
+}
+
 function listedWhere(view: UsersView): Prisma.ProfileWhereInput {
   if (view.scope === null) {
     if (view.view === null) return memberOf(view.organisationId);
@@ -418,6 +449,8 @@ function listedWhere(view: UsersView): Prisma.ProfileWhereInput {
       OR: [
         memberOf(view.organisationId, ROLE_CAPABILITIES['scope.organisation']),
         { subsidiaryAccess: { some: { subsidiaryId: view.view, organisationId: view.organisationId } } },
+        // A masterkey restores any kind in the selected company.
+        withdrawnFrom(view.organisationId, { subsidiaryId: view.view }),
       ],
     };
   }
@@ -429,6 +462,9 @@ function listedWhere(view: UsersView): Prisma.ProfileWhereInput {
     OR: [
       { subsidiaryAccess: { none: { organisationId: view.organisationId } } },
       { subsidiaryAccess: { some: { subsidiaryId: { in: [...view.scope] }, organisationId: view.organisationId } } },
+      // What it administers (`membershipRows`' rule): a standard user's
+      // company row in its companies.
+      withdrawnFrom(view.organisationId, { subsidiaryId: { in: [...view.scope] }, kind: 'assigned', role: 'standard_user' }),
     ],
   };
 }
@@ -437,21 +473,16 @@ function listedWhere(view: UsersView): Prisma.ProfileWhereInput {
 export class UsersQueryService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** The caller's organisation's members, newest first. */
+  /** The caller's organisation's members, newest membership first. */
   async list(actor: RequestUser, params: { limit?: number; cursor?: string }): Promise<CursorPage<UserSummaryDTO>> {
     const view = usersView(actor);
     const limit = pageLimit(params.limit);
     // The list has no filters, so the binding is the endpoint and sort alone.
     const binding = cursorBinding(USERS_SORT, {});
     const after = params.cursor !== undefined ? decodeCursor(USERS_SORT, binding, params.cursor) : null;
-    const where = listedWhere(view);
-    const rows = await this.prisma.profile.findMany({
-      where: after ? { AND: [where, keysetWhere(USERS_SORT, after) as Prisma.ProfileWhereInput] } : where,
-      orderBy: keysetOrderBy(USERS_SORT) as Prisma.ProfileOrderByWithRelationInput[],
-      take: limit + 1,
-      select: summarySelect(view.organisationId),
-    });
-    return toCursorPage(rows, limit, USERS_SORT, binding, (r) => [r.createdAt, r.id], (r) => toUserSummary(r, summaryScope(view)));
+    const rows = await this.listed(view, limit + 1, after);
+    const lastKey = await this.nextKey(view, rows, limit);
+    return toCursorPage(rows, limit, USERS_SORT, binding, (r) => [lastKey!, r.id], (r) => toUserSummary(r, summaryScope(view)));
   }
 
   /**
@@ -470,13 +501,8 @@ export class UsersQueryService {
     const limit = pageLimit(params.limit);
     const binding = cursorBinding(USERS_SORT, { view: 'memberships' });
     const after = params.cursor !== undefined ? decodeCursor(USERS_SORT, binding, params.cursor) : null;
-    const where = listedWhere(view);
-    const people = await this.prisma.profile.findMany({
-      where: after ? { AND: [where, keysetWhere(USERS_SORT, after) as Prisma.ProfileWhereInput] } : where,
-      orderBy: keysetOrderBy(USERS_SORT) as Prisma.ProfileOrderByWithRelationInput[],
-      take: limit + 1,
-      select: summarySelect(view.organisationId),
-    });
+    const people = await this.listed(view, limit + 1, after);
+    const lastKey = await this.nextKey(view, people, limit);
     const ids = people.slice(0, limit).map((p) => p.id);
     const removals = ids.length
       ? await this.prisma.membershipAccessRemoval.findMany({
@@ -484,7 +510,7 @@ export class UsersQueryService {
           orderBy: [{ removedAt: 'desc' }, { id: 'desc' }],
         })
       : [];
-    const page = toCursorPage(people, limit, USERS_SORT, binding, (r) => [r.createdAt, r.id], (r) =>
+    const page = toCursorPage(people, limit, USERS_SORT, binding, (r) => [lastKey!, r.id], (r) =>
       membershipRows(r, removals.filter((x) => x.profileId === r.id), view));
     return { ...page, items: page.items.flat() };
   }
@@ -492,16 +518,12 @@ export class UsersQueryService {
   /**
    * Every membership row the caller administers, for the company tree's
    * people (PR2, task 3.3): the `memberships` rows, not paged (an
-   * organisation's people fit one answer; bounded at `TREE_PEOPLE_MAX`).
+   * organisation's people fit one answer; bounded at `TREE_PEOPLE_MAX`), in
+   * the same order.
    */
   async treeRows(actor: RequestUser): Promise<MembershipRowDTO[]> {
     const view = usersView(actor);
-    const people = await this.prisma.profile.findMany({
-      where: listedWhere(view),
-      orderBy: keysetOrderBy(USERS_SORT) as Prisma.ProfileOrderByWithRelationInput[],
-      take: TREE_PEOPLE_MAX,
-      select: summarySelect(view.organisationId),
-    });
+    const people = await this.listed(view, TREE_PEOPLE_MAX, null);
     const removals = people.length
       ? await this.prisma.membershipAccessRemoval.findMany({
           where: { profileId: { in: people.map((p) => p.id) }, organisationId: view.organisationId, restoredAt: null },
@@ -509,6 +531,62 @@ export class UsersQueryService {
         })
       : [];
     return people.flatMap((r) => membershipRows(r, removals.filter((x) => x.profileId === r.id), view));
+  }
+
+  /**
+   * The people `view` lists, in `USERS_SORT`'s order, after `after`, at most
+   * `take` (PR2 review #7). Driven from this organisation's memberships:
+   * Prisma cannot order or keyset a person by a to-many relation, and the
+   * membership is the one row that holds this organisation's start.
+   */
+  private async listed(view: UsersView, take: number, after: KeyValue[] | null) {
+    const base: Prisma.OrganisationMembershipWhereInput = {
+      organisationId: view.organisationId,
+      removedAt: null,
+      profile: listedWhere(view),
+    };
+    const rows = await this.prisma.organisationMembership.findMany({
+      where: after ? { AND: [base, await this.afterWhere(view.organisationId, after)] } : base,
+      orderBy: keysetOrderBy(USERS_SORT) as Prisma.OrganisationMembershipOrderByWithRelationInput[],
+      take,
+      select: { profileId: true, profile: { select: summarySelect(view.organisationId) } },
+    });
+    return rows.map((r) => r.profile);
+  }
+
+  /**
+   * The memberships after a cursor's `(created_at, profile_id)`, compared at
+   * the microsecond: every membership before the cursor's millisecond, and —
+   * read in SQL, since a JS `Date` holds only milliseconds — those inside it
+   * that sort after the cursor. Bound parameters only.
+   */
+  private async afterWhere(organisationId: string, after: KeyValue[]): Promise<Prisma.OrganisationMembershipWhereInput> {
+    const [at, profileId] = after as [string, string];
+    const floor = timestamp6Floor(at);
+    const next = new Date(floor.getTime() + 1);
+    const inside = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT profile_id::text AS id
+        FROM organisation_memberships
+       WHERE organisation_id = ${organisationId}::uuid
+         AND created_at >= ${floor.toISOString()}::timestamptz AND created_at < ${next.toISOString()}::timestamptz
+         AND (created_at, profile_id) < (${at}::timestamptz, ${profileId}::uuid)`;
+    return { OR: [{ createdAt: { lt: floor } }, { profileId: { in: inside.map((r) => r.id) } }] };
+  }
+
+  /**
+   * The cursor's key for a page of `limit` from `rows` (`limit + 1` read):
+   * the last shown person's membership start, to the microsecond, as the
+   * database spells it; null when there is no next page.
+   */
+  private async nextKey(view: UsersView, rows: readonly { id: string }[], limit: number): Promise<string | null> {
+    if (rows.length <= limit) return null;
+    const last = rows[limit - 1]!;
+    const [row] = await this.prisma.$queryRaw<{ key: string }[]>`
+      SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS key
+        FROM organisation_memberships
+       WHERE organisation_id = ${view.organisationId}::uuid AND profile_id = ${last.id}::uuid`;
+    if (!row) throw new Error('A listed member has no membership of the reader\'s organisation');
+    return row.key;
   }
 
   /** One person's rows of `memberships`, as the caller's view shows them; 404 outside it. */

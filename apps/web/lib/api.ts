@@ -782,10 +782,18 @@ export const api = {
     apiFetch<RollUpResponse>(`/emissions/roll-up?reportingYear=${encodeURIComponent(String(reportingYear))}`),
 
   // --- Operational locations ---
-  listLocations: (subsidiaryId?: string) =>
-    apiFetch<LocationDTO[]>(
-      `/locations${subsidiaryId ? `?subsidiaryId=${encodeURIComponent(subsidiaryId)}` : ""}`,
-    ),
+  /**
+   * The caller's locations. A retired location (and every location of a
+   * retired company) is omitted unless `includeRetired` asks for history:
+   * entry pickers leave it off, history and an opened record pass it.
+   */
+  listLocations: (subsidiaryId?: string, options: { includeRetired?: boolean } = {}) => {
+    const query = new URLSearchParams();
+    if (subsidiaryId) query.set("subsidiaryId", subsidiaryId);
+    if (options.includeRetired) query.set("includeRetired", "true");
+    const qs = query.toString();
+    return apiFetch<LocationDTO[]>(`/locations${qs ? `?${qs}` : ""}`);
+  },
   createLocation: (body: CreateLocationInput) =>
     apiFetch<LocationDTO>("/locations", {
       method: "POST",

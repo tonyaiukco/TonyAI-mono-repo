@@ -21,6 +21,7 @@ import { isCurrentOrganisationGeneration, organisationGeneration } from "@/lib/s
 import type { CompanyTreeDTO, CompanyTreeNodeDTO } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { TreeNodePanel } from "./tree-node-panel";
+import type { NodePeopleActions } from "./node-people";
 
 export interface CompanyTreeProps {
   /** `companies`: the tree and its edit panel. `people`: the Users tree — each
@@ -38,6 +39,8 @@ export interface CompanyTreeProps {
   refreshKey?: number;
   /** Called with every tree read or answered, for a host that shows counts. */
   onTree?: (tree: CompanyTreeDTO) => void;
+  /** Users: the role panel's Change role and Edit access per person (items 22/26). */
+  peopleActions?: NodePeopleActions;
 }
 
 type Status = "loading" | "ready" | "failed" | "forbidden";
@@ -49,7 +52,7 @@ type Status = "loading" | "ready" | "failed" | "forbidden";
  * offers exactly the node's `actions`; an auditor reads only. An answer read
  * in an organisation the tab has since left is dropped.
  */
-export function CompanyTree({ variant = "companies", onAddCompany, onManagePeople, initialNodeId = null, refreshKey = 0, onTree }: CompanyTreeProps) {
+export function CompanyTree({ variant = "companies", onAddCompany, onManagePeople, initialNodeId = null, refreshKey = 0, onTree, peopleActions }: CompanyTreeProps) {
   const t = useTranslations("subsidiaries");
   const showError = useStableErrorToast();
   const [tree, setTree] = useState<CompanyTreeDTO | null>(null);
@@ -178,6 +181,7 @@ export function CompanyTree({ variant = "companies", onAddCompany, onManagePeopl
           onChanged={reload}
           onAddCompany={onAddCompany}
           onManagePeople={onManagePeople}
+          peopleActions={peopleActions}
         />
       </div>
     </div>

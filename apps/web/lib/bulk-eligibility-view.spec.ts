@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { BulkEligibilityDTO, BulkEligibilityValueDTO } from '@/lib/types';
 import { EMPTY_ANSWERS, choicesRequest, INITIAL_BULK_FLOW } from './bulk-flow-view';
-import { eligibilityPanel, notTakenReasons, notTakenValues, valuesNextEnabled, valuesProgress, verdictRequestKey } from './bulk-eligibility-view';
+import {
+  eligibilityPanel,
+  hasOutsideAccess,
+  notTakenReasons,
+  notTakenValues,
+  recentUploadsChanged,
+  valuesNextEnabled,
+  valuesProgress,
+  verdictMakesDraft,
+  verdictRequestKey,
+} from './bulk-eligibility-view';
 
 /**
  * The values step's verdict (phase3-round2 PR2, tasks 5.1/5.2): unresolved is
@@ -69,7 +79,86 @@ describe('the verdict panel', () => {
   });
 
   it('a positive count', () => {
-    expect(eligibilityPanel(positive, true, EMPTY_ANSWERS)).toMatchObject({ kind: 'positive', rows: 8, sourceRows: 10 });
+    expect(eligibilityPanel(positive, true, EMPTY_ANSWERS)).toMatchObject({ kind: 'positive', rows: 8, sourceRows: 10, outsideAccess: false });
+  });
+
+  it('a final zero always carries the masterkey guidance when a value is outside access', () => {
+    expect(eligibilityPanel(zero, true, EMPTY_ANSWERS)).toMatchObject({ kind: 'zero', outsideAccess: true });
+  });
+
+  it('a positive count explains the rows outside access too: reasons, label and file spelling, rows, guidance (item 29)', () => {
+    const mixed: BulkEligibilityDTO = {
+      state: 'eligible',
+      sourceRows: 1871,
+      rows: 71,
+      notTaken: [{ reason: 'outside_access', rows: 1800 }],
+      values: [
+        value({ key: 'acme', name: 'ACME LTD', rows: 1200, mark: 'outside_access', label: 'Acme Holding' }),
+        value({ key: 'beta', name: 'beta depot', rows: 600, mark: 'outside_access', label: null }),
+        value({ key: 'own', name: 'Own Co', rows: 71, mark: 'recognised', target: { subsidiaryId: 'S', locationId: null }, label: 'Own Co' }),
+      ],
+    };
+    const panel = eligibilityPanel(mixed, true, EMPTY_ANSWERS);
+    expect(panel.kind).toBe('positive');
+    if (panel.kind !== 'positive') return;
+    expect(panel.reasons).toEqual([{ reason: 'outside_access', rows: 1800 }]);
+    expect(panel.values.map((v) => [v.shown, v.fileSpelling, v.rows, v.mark])).toEqual([
+      ['Acme Holding', 'ACME LTD', 1200, 'outside_access'],
+      ['beta depot', null, 600, 'outside_access'],
+    ]);
+    expect(panel.outsideAccess).toBe(true);
+  });
+
+  it('a positive count whose only rows not taken were answered out of scope needs no masterkey', () => {
+    const skipped: BulkEligibilityDTO = {
+      state: 'eligible',
+      sourceRows: 10,
+      rows: 5,
+      notTaken: [{ reason: 'out_of_scope', rows: 5 }],
+      values: [value({ key: 'gamma', name: 'Gamma', rows: 5, mark: 'unknown' })],
+    };
+    const panel = eligibilityPanel(skipped, true, { entities: { gamma: { answer: 'out_of_scope' } } });
+    expect(panel).toMatchObject({ kind: 'positive', outsideAccess: false });
+    if (panel.kind !== 'positive') return;
+    expect(panel.values.map((v) => [v.shown, v.mark])).toEqual([['Gamma', 'unknown']]);
+  });
+
+  it('nothing is called outside access before the verdict is final', () => {
+    const pending: BulkEligibilityDTO = {
+      state: 'unresolved',
+      sourceRows: 10,
+      pendingValues: 1,
+      values: [value({ key: 'acme', name: 'ACME LTD', rows: 4, mark: 'outside_access' })],
+    };
+    expect(eligibilityPanel(pending, true, EMPTY_ANSWERS)).toEqual({ kind: 'unresolved', pendingValues: 1, sourceRows: 10 });
+    expect(eligibilityPanel(zero, false, EMPTY_ANSWERS)).toEqual({ kind: 'checking' });
+  });
+});
+
+describe('the masterkey guidance', () => {
+  it('follows a value outside access or rows counted under that reason', () => {
+    expect(hasOutsideAccess([], [])).toBe(false);
+    expect(hasOutsideAccess([{ reason: 'outside_access', rows: 3 }], [])).toBe(true);
+    expect(hasOutsideAccess([{ reason: 'outside_access', rows: 0 }], [])).toBe(false);
+    expect(hasOutsideAccess([], [{ key: 'a', shown: 'A', fileSpelling: null, rows: 1, mark: 'outside_access' }])).toBe(true);
+    expect(hasOutsideAccess([], [{ key: 'a', shown: 'A', fileSpelling: null, rows: 1, mark: 'unknown' }])).toBe(false);
+  });
+});
+
+describe('the recent uploads after a verdict', () => {
+  it('only a final, positive count leaves a draft', () => {
+    expect(verdictMakesDraft(positive)).toBe(true);
+    expect(verdictMakesDraft(zero)).toBe(false);
+    expect(verdictMakesDraft(unresolved)).toBe(false);
+    expect(verdictMakesDraft(undefined)).toBe(false);
+  });
+
+  it('are read again when a draft is made or kept, and when a zero or unresolved verdict retires or demotes one', () => {
+    expect(recentUploadsChanged(false, positive)).toBe(true);
+    expect(recentUploadsChanged(true, zero)).toBe(true);
+    expect(recentUploadsChanged(true, unresolved)).toBe(true);
+    expect(recentUploadsChanged(false, zero)).toBe(false);
+    expect(recentUploadsChanged(false, unresolved)).toBe(false);
   });
 });
 

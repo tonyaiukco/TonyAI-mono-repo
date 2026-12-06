@@ -189,6 +189,18 @@ function fakePrisma(db: Db) {
         return [...groups.values()].map((g) => ({ ...g, _sum: { quantity: { toString: () => String(g._sum.quantity) } } }));
       }),
     },
+    // PR2 (item 29): whether an upload was promoted — answered from the audit
+    // rows the (mocked) audit service was asked to write.
+    auditLog: {
+      findFirst: vi.fn(async ({ where }: Row) => {
+        const hit = audit.record.mock.calls.some((c) => {
+          const entry = c[1] as Row;
+          return entry.entity === where.entity && entry.entityId === where.entityId && entry.action === where.action
+            && entry.diff?.bulk?.state?.after === where.diff.equals;
+        });
+        return hit ? { id: 'audit-promotion' } : null;
+      }),
+    },
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = sqlOf(strings);
       if (sql.includes('FROM import_batches') && sql.includes('FOR UPDATE')) {
@@ -1278,6 +1290,46 @@ describe('the intake lifecycle in full (PR2, item 29; qa-auditor review)', () =>
     await Promise.all([service.values(masterkey, draft.id, choices(answered)), service.values(masterkey, draft.id, choices(answered))]);
     expect(db.importBatches[0]!.state).toBe('draft');
     expect(audit.record.mock.calls.filter((c) => JSON.stringify(c[1]).includes('"after":"draft"'))).toHaveLength(1);
+  });
+
+  it('a promoted draft whose answer turns to a final zero goes back to an intake, its file kept; a positive answer promotes the same upload again (review: item 29 data loss)', async () => {
+    const out = { answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'out_of_scope' }] } } as never;
+    const draft = await service.create(masterkey, csv([unanswered]), { category: MC });
+    const path = db.importBatches[0]!.storagePath as string;
+    audit.record.mockClear();
+    await service.values(masterkey, draft.id, choices(answered));
+    expect(db.importBatches[0]!.state).toBe('draft');
+    const zero = await service.values(masterkey, draft.id, choices(out));
+    expect(zero.eligibility).toMatchObject({ state: 'eligible', rows: 0 });
+    expect(db.importBatches[0]).toMatchObject({ state: 'intake', storagePath: path });
+    expect(objects.has(path)).toBe(true);
+    expect(intents.enqueueDeletes).not.toHaveBeenCalled();
+    // Restoring the answer: the same id, no re-upload, promoted again.
+    const again = await service.values(masterkey, draft.id, choices(answered));
+    expect(again).toMatchObject({ uploadId: draft.id, eligibility: { state: 'eligible', rows: 1 } });
+    expect(db.importBatches).toHaveLength(1);
+    expect(db.importBatches[0]).toMatchObject({ state: 'draft', storagePath: path });
+    const transitions = audit.record.mock.calls.map((c) => (c[1] as Row).diff?.bulk?.state).filter(Boolean);
+    expect(transitions).toEqual([
+      { before: 'intake', after: 'draft' },
+      { before: 'draft', after: 'intake' },
+      { before: 'intake', after: 'draft' },
+    ]);
+    // A zero again on the intake changes nothing more.
+    await service.values(masterkey, draft.id, choices(out));
+    await service.values(masterkey, draft.id, choices(out));
+    expect(db.importBatches[0]!.state).toBe('intake');
+    expect(audit.record.mock.calls.filter((c) => JSON.stringify(c[1]).includes('"after":"intake"'))).toHaveLength(2);
+    expect(objects.has(path)).toBe(true);
+  });
+
+  it('a file that is a final zero from the start never becomes a draft', async () => {
+    const out = { answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'out_of_scope' }] } } as never;
+    const draft = await service.create(masterkey, csv([unanswered]), { category: MC });
+    audit.record.mockClear();
+    await service.values(masterkey, draft.id, choices(out));
+    expect(db.importBatches[0]!.state).toBe('intake');
+    expect(audit.record).not.toHaveBeenCalled();
   });
 
   it('a pre-PR2 draft whose verdict is a final zero is retired (file removed, row discarded) — unless something was formed from it', async () => {

@@ -100,7 +100,8 @@
     "submit": "Rolü kaydet",
     "submitting": "Kaydediliyor…",
     "cancel": "Vazgeç",
-    "placeholder": "Bir rol seçin"
+    "placeholder": "Bir rol seçin",
+    "companyDescription": "{name} kişisinin {company} şirketindeki rolü. Diğer şirketlerdeki rolleri olduğu gibi kalır."
   },
   "roleChanged": "Rol güncellendi",
   "accessDialog": {
@@ -123,6 +124,7 @@
     "rolesUnreadable": "Bu kişinin her şirketteki rolü okunamadı; bu yüzden erişimi henüz burada düzenlenemez."
   },
   "accessSaved": "Erişim güncellendi",
+  "panelPersonMissing": "{name}, okuyabildiğiniz kullanıcı listesinde yok. Sayfayı yenileyip yeniden deneyin.",
   "disableDialog": {
     "title": "{name} devre dışı bırakılsın mı?",
     "description": "Bir sonraki işleminde oturumu kapatılır ve hesap yeniden etkinleştirilene kadar giriş yapamaz; ardından yeni bir şifre belirler. Kayıtları ve denetim geçmişi korunur.",
@@ -225,6 +227,11 @@
     "restoreWithChoices": "Başka bir rolle geri ver…",
     "cancelled": "{email} adresine gönderilen davet iptal edildi.",
     "restored": "{name} için {company} şirketindeki erişim geri verildi.",
+    "filter": {
+      "showing": "Yalnızca {company} gösteriliyor",
+      "clear": "Tüm şirketleri göster",
+      "empty": "Şu ana kadar okunan satırlarda {company} şirketinde kimse yok."
+    },
     "cancelDialog": {
       "title": "{email} adresine gönderilen davet iptal edilsin mi?",
       "description": "E-postadaki bağlantı artık çalışmaz. Kişiyi daha sonra yeniden davet edebilirsiniz.",

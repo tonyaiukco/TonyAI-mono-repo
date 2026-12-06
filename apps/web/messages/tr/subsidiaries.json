@@ -356,6 +356,8 @@
     "people": "Kişiler",
     "noPeople": "Burada rolü olan kimse yok.",
     "peopleCount": "Buradaki kişiler: {count}",
+    "changeRoleFor": "{name} kişisinin {company} şirketindeki rolünü değiştir",
+    "editAccessFor": "{name} kişisinin {company} şirketindeki erişimini düzenle",
     "locationsTitle": "{name} konumları",
     "actions": {
       "add_company": "Şirket ekle",

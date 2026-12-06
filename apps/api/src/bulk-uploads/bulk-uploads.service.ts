@@ -386,17 +386,19 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     const plan = planRows({ ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues, answers: NO_ANSWERS });
     const mine = authorisedEntities(context.register, context.authorised);
     // PR2 (item 29): the verdict with the answers given so far. A final,
-    // positive count makes an intake a resumable draft (once); a final zero
-    // leaves none — an intake stays unlisted until it expires, and a draft
-    // stored before PR2 that holds nothing (no package, no record: it was
-    // never sent) is discarded.
+    // positive count makes an intake a resumable draft (once per promotion); a
+    // final zero leaves none — an intake stays unlisted until it expires, a
+    // draft this step promoted goes back to an intake (its file kept, so a
+    // changed answer promotes the same upload again: never a data loss), and
+    // only a draft stored before PR2 — never promoted — that holds nothing
+    // (no package, no record: it was never sent) is discarded.
     const answers = this.answersOf(body);
     const answered = answers.entities.size + answers.fuels.size + answers.usages.size > 0
       ? planRows({ ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues, answers })
       : plan;
     const eligibility = eligibilityOf(answered, answers, context, user, read.rows.length);
     if (mayProceedToPreview(eligibility) && upload.state === 'intake') upload = await this.promote(user, upload);
-    else if (eligibility.state === 'eligible' && eligibility.rows === 0 && upload.state === 'draft') await this.retireEmptyDraft(user, upload);
+    else if (eligibility.state === 'eligible' && eligibility.rows === 0 && upload.state === 'draft') upload = await this.settleZeroDraft(user, upload);
     return {
       eligibility,
       uploadId: upload.id,
@@ -701,8 +703,49 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
   }
 
   /**
-   * PR2 (item 29): a draft stored before PR2 whose verdict is a final zero is
-   * retired — its file removed, the row kept as `discarded` — only while it
+   * PR2 (item 29): a draft whose values now give a final zero. One this step
+   * promoted (its promotion's audit row says so) is demoted back to an intake
+   * — the same id, its file kept, out of the recent list until a positive
+   * verdict promotes it again or the intake expiry removes it. Only a legacy
+   * draft (stored before PR2, never promoted) is retired. Answers the upload
+   * as it now stands.
+   */
+  private async settleZeroDraft(user: RequestUser, upload: ImportBatch): Promise<ImportBatch> {
+    if (!(await this.wasPromoted(this.prisma, upload))) {
+      await this.retireEmptyDraft(user, upload);
+      return upload;
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.importBatch.updateMany({ where: { id: upload.id, state: 'draft' }, data: { state: 'intake' } });
+      if (count === 1) {
+        await this.audit.record(
+          user,
+          { action: 'update', entity: 'import_batch', entityId: upload.id, diff: { bulk: { state: { before: 'draft', after: 'intake' }, reason: 'final_zero' } } },
+          tx,
+        );
+      }
+      return tx.importBatch.findUniqueOrThrow({ where: { id: upload.id } });
+    });
+  }
+
+  /** Whether an upload was ever promoted from an intake (PR2): its promotion's audit row. */
+  private async wasPromoted(db: Pick<Prisma.TransactionClient, 'auditLog'>, upload: ImportBatch): Promise<boolean> {
+    const row = await db.auditLog.findFirst({
+      where: {
+        organisationId: upload.organisationId,
+        entity: 'import_batch',
+        entityId: upload.id,
+        action: 'update',
+        diff: { path: ['bulk', 'state', 'after'], equals: 'draft' },
+      },
+      select: { id: true },
+    });
+    return row !== null;
+  }
+
+  /**
+   * PR2 (item 29): a draft stored before PR2 (never promoted) whose verdict
+   * is a final zero is retired — its file removed, the row kept as `discarded` — only while it
    * holds no package, record or upload row (a draft never sent holds none).
    */
   private async retireEmptyDraft(user: RequestUser, upload: ImportBatch): Promise<void> {

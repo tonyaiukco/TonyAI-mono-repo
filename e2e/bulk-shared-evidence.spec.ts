@@ -3,11 +3,13 @@ import { readFile } from 'node:fs/promises';
 import type { BulkRecentUploadsDTO } from '@tonyai/shared-types';
 import enBulk from '../apps/web/messages/en/bulkFlow.json';
 import enFuel from '../apps/web/messages/en/fuel.json';
+import enCategories from '../apps/web/messages/en/categories.json';
+import enDataEntry from '../apps/web/messages/en/dataEntry.json';
 import { removePrincipals } from './bulk-fixtures';
 import {
   ADMIN_EMAIL, API_BASE, APPROVER_EMAIL, BULK_UPLOAD_CATEGORY, CENTRAL_REPORTER_MEMBERSHIP,
   EVIDENCE_FIXTURE, REPORTER_EMAIL, SUB, bearer, cleanupFuelData, cleanupFuelFactorFixture,
-  createBulkPrincipal, csvFile, deleteBulkMappingsSince, getAccessToken, login, seedFuelFactorFixture, trackBulkUploads,
+  createBulkPrincipal, csvFile, deleteBulkMappingsSince, getAccessToken, login, pickByFieldLabel, seedFuelFactorFixture, trackBulkUploads,
 } from './helpers';
 
 // The disposable accounts sign in with per-run passwords.
@@ -34,7 +36,9 @@ test('each routed super admin opens the reporter’s PDF from their own package'
     await login(page, reporter.email, { password: reporter.password, membership: CENTRAL_REPORTER_MEMBERSHIP });
     trackBulkUploads(page);
     await page.goto('/data-entry');
-    await page.getByTestId('central-reporter-bulk').click();
+    // The common form (item 27): Mobile Combustion, then Bulk upload.
+    await pickByFieldLabel(page, enDataEntry.category, enCategories[BULK_UPLOAD_CATEGORY]);
+    await page.getByTestId('entry-mode-bulk').click();
     const file = csvFile(`shared-${run}.csv`, [
       ['Filo', 'Plaka', 'Tip', 'Miktar', 'Tarih', 'Satış ID', `Not ${run}`],
       ['TonyAI Energy', '34 ABC 101', 'MOTORİN', 12, '2025-07-01', `T8-E-${run}`, ''],

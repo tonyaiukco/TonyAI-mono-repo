@@ -156,6 +156,8 @@ export class SubsidiariesService {
       sharePercent: s.sharePercent === null ? null : s.sharePercent.toNumber(),
       naceCode: s.naceCode,
       createdByRole: s.createdByRole,
+      // History keeps a retired company; the pickers drop it by this (PR2).
+      retiredAt: s.retiredAt?.toISOString() ?? null,
       createdAt: s.createdAt.toISOString(),
       updatedAt: s.updatedAt.toISOString(),
     };

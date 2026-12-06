@@ -1,2 +1,2 @@
 export { CompanyTree, type CompanyTreeProps } from "./company-tree";
-export { MembershipStateBadge, NodePeople } from "./node-people";
+export { MembershipStateBadge, NodePeople, type NodePeopleActions } from "./node-people";

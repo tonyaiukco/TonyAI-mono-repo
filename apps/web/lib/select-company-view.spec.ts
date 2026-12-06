@@ -320,3 +320,22 @@ describe('the empty state: ask an administrator', () => {
     expect(pickerIsEmpty({ ...multi(null), memberships: [] })).toBe(false);
   });
 });
+
+describe('a retired company (phase3-round2 PR2): /me omits its tile, a stale stored key settles without a loop', () => {
+  it('one tile left: it is selected once in place of the stale key, then nothing more', () => {
+    // `/me` answers no selection for the retired key the tab still holds.
+    const left = account([company('a', 'Alpha', 'standard_user')], null);
+    expect(automaticMembership(left, 'retired')).toBe('a');
+    expect(companySelectionRedirect(left, '/', 'retired')).toBeNull();
+    // Once stored, the same answer asks for nothing again.
+    expect(automaticMembership(account(left.memberships, 'a'), 'a')).toBeNull();
+  });
+
+  it('several tiles left: the picker, which stays put (no redirect back and forth)', () => {
+    const left = account(two.memberships, null);
+    expect(companySelectionRedirect(left, '/', 'retired')).toBe(SELECT_COMPANY_PATH);
+    expect(companySelectionRedirect(left, SELECT_COMPANY_PATH, 'retired')).toBeNull();
+    expect(automaticMembership(left, 'retired')).toBeNull();
+    expect(tiles(left).map((tile) => tile.key)).toEqual(['a', 'b']);
+  });
+});

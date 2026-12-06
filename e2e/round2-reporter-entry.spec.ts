@@ -13,6 +13,7 @@ import {
   SUB,
   bearer,
   getAccessToken,
+  pickByFieldLabel,
   resetSeedAccess,
   selectSubsidiary,
   setCentralReporterRows,
@@ -80,7 +81,8 @@ test('the central reporter tile opens data entry; the company select lists the g
   // The tile's own screen: data entry, not the dashboard.
   await page.waitForURL((url) => url.pathname === '/data-entry');
   await expect(page.getByRole('heading', { name: enDataEntry.title })).toBeVisible();
-  await expect(page.getByTestId('central-reporter-entry')).toBeVisible();
+  // The common form (item 27): no separate per-category reporter card.
+  await expect(page.getByTestId('central-reporter-entry')).toHaveCount(0);
   // No company tree for the central reporter: no Companies entry (once the account is read).
   await expect(page.getByTestId('current-company')).toHaveText(/./);
   await expect(page.locator('aside a[href="/subsidiaries"]')).toHaveCount(0);
@@ -88,30 +90,32 @@ test('the central reporter tile opens data entry; the company select lists the g
   // Every company of the grant, whatever the category, and no other.
   expect(await optionsOf(page, enDataEntry.subsidiary)).toEqual([LOGISTICS, TRADING].sort());
 
-  const boxes = page.getByTestId('central-reporter-entry').getByTestId('central-reporter-category');
   const expectCompany = async (company: string, categories: readonly Category[], bulk: boolean) => {
     await selectSubsidiary(page, company);
     await expect(field(page, enDataEntry.subsidiary)).toContainText(company);
-    // The boxes: the selected company's categories, each with Manual entry.
-    await expect(boxes).toHaveCount(categories.length);
-    for (const c of categories) await expect(boxes.filter({ hasText: enCategories[c] }).getByTestId('central-reporter-manual')).toHaveCount(1);
-    // Bulk upload only where Mobile Combustion is granted, on its box alone.
-    await expect(page.getByTestId('central-reporter-bulk')).toHaveCount(bulk ? 1 : 0);
-    if (bulk) await expect(boxes.filter({ hasText: enCategories['Mobile Combustion'] }).getByTestId('central-reporter-bulk')).toHaveCount(1);
-    // The Category field offers the same categories.
+    // The Category field offers the selected company's categories alone.
     expect(await optionsOf(page, enDataEntry.category)).toEqual(names(categories));
+    // The common Manual entry / Bulk upload choice: Bulk upload only where
+    // Mobile Combustion is granted, and only on that category.
+    for (const c of categories) {
+      await pickByFieldLabel(page, enDataEntry.category, enCategories[c]);
+      const offersBulk = bulk && c === 'Mobile Combustion';
+      await expect(page.getByTestId('entry-mode-bulk')).toHaveCount(offersBulk ? 1 : 0);
+      if (offersBulk) await expect(page.getByTestId('entry-mode-manual')).toContainText(enDataEntry.entryMode.manual);
+    }
   };
   await expectCompany(LOGISTICS, ['Electricity', 'Water'], false);
   await expectCompany(TRADING, ['Mobile Combustion', 'Water'], true);
 
   // Bulk upload opens at TonyAI Trading; back at TonyAI Logistics it is gone.
-  await boxes.filter({ hasText: enCategories['Mobile Combustion'] }).getByTestId('central-reporter-bulk').click();
+  await pickByFieldLabel(page, enDataEntry.category, enCategories['Mobile Combustion']);
+  await page.getByTestId('entry-mode-bulk').click();
   await expect(page.getByTestId('bulk-upload-box')).toBeVisible();
-  await expect(boxes.filter({ hasText: enCategories['Mobile Combustion'] }).getByTestId('central-reporter-bulk')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('entry-mode-bulk')).toHaveAttribute('aria-pressed', 'true');
   await selectSubsidiary(page, LOGISTICS);
-  await expect(page.getByTestId('central-reporter-bulk')).toHaveCount(0);
+  await expect(page.getByTestId('entry-mode-bulk')).toHaveCount(0);
   await expect(page.getByTestId('bulk-upload-box')).toHaveCount(0);
-  await expect(boxes.filter({ hasText: enCategories['Mobile Combustion'] })).toHaveCount(0);
+  expect(await optionsOf(page, enDataEntry.category)).not.toContain(enCategories['Mobile Combustion']);
 
   // The same at the API: the grant names exactly these rows.
   const token = await getAccessToken(request, ENTRY_EMAIL);

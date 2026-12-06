@@ -47,7 +47,7 @@ import {
   type FuelPackagesEvidenceUploadDTO,
   type Locale,
 } from "@/lib/types";
-import { isCentralReporterSession } from "@/lib/entry-categories-view";
+import { grantEntryBoxes, isCentralReporterSession } from "@/lib/entry-categories-view";
 import { NUMBER_SEPARATORS, formatNumber } from "@/lib/i18n/number";
 import type { ViewCopy } from "@/lib/i18n/view-translator";
 import type {
@@ -72,6 +72,24 @@ export type EntryMode = "manual" | "bulk";
  */
 export function entryModesFor(category: string, mayAuthor: boolean): EntryMode[] {
   return mayAuthor && opensBulkUpload(category) ? ["manual", "bulk"] : ["manual"];
+}
+
+/**
+ * The boxes offered under the session's membership: as `entryModesFor`, and
+ * under the central reporter membership (item 27; spec `central-reporting`
+ * "Two categories") Bulk upload only where the SELECTED company grants the
+ * category (Mobile Combustion) — none before a company is chosen.
+ */
+export function entryModesForSession(
+  category: string,
+  mayAuthor: boolean,
+  user: Pick<AuthUser, "access" | "selectedMembership"> | null | undefined,
+  subsidiaryId: string,
+): EntryMode[] {
+  const modes = entryModesFor(category, mayAuthor);
+  if (!isCentralReporterSession(user) || modes.length === 1) return modes;
+  const box = subsidiaryId ? grantEntryBoxes(user, subsidiaryId).find((b) => b.category === category) : undefined;
+  return box?.bulk ? modes : ["manual"];
 }
 
 /** The mode shown: bulk only while the category still offers it. */

@@ -59,7 +59,7 @@ describe('LocationsService', () => {
       await service.list(user);
 
       expect(prisma.location.findMany).toHaveBeenCalledWith({
-        where: { subsidiaryId: { in: ['sub-1', 'sub-2'] }, subsidiary: { organisationId: 'org-1' } },
+        where: { subsidiaryId: { in: ['sub-1', 'sub-2'] }, retiredAt: null, subsidiary: { organisationId: 'org-1', retiredAt: null } },
         orderBy: { createdAt: 'asc' },
       });
     });
@@ -82,10 +82,55 @@ describe('LocationsService', () => {
       const rows = await service.list(user, 'sub-2');
 
       expect(prisma.location.findMany).toHaveBeenCalledWith({
-        where: { subsidiaryId: 'sub-2', subsidiary: { organisationId: 'org-1' } },
+        where: { subsidiaryId: 'sub-2', retiredAt: null, subsidiary: { organisationId: 'org-1', retiredAt: null } },
         orderBy: { createdAt: 'asc' },
       });
       expect(rows[0]).toMatchObject({ subsidiaryId: 'sub-2', name: 'Plant A' });
+    });
+
+    describe('retired facilities (phase3-round2 PR2: future entry omits the node)', () => {
+      it('omits a retired location and every location of a retired company by default', async () => {
+        const user = makeStandardUser({ accessibleSubsidiaryIds: ['sub-1'] });
+        prisma.location.findMany.mockResolvedValue([]);
+        await service.list(user, 'sub-1');
+        const where = prisma.location.findMany.mock.calls[0][0].where;
+        expect(where.retiredAt).toBeNull();
+        expect(where.subsidiary).toEqual({ organisationId: 'org-1', retiredAt: null });
+      });
+
+      it('includeRetired answers history too — still the accessible set and the reader\'s organisation only', async () => {
+        const user = makeStandardUser({ accessibleSubsidiaryIds: ['sub-1', 'sub-2'] });
+        prisma.location.findMany.mockResolvedValue([]);
+        await service.list(user, undefined, { includeRetired: true });
+        expect(prisma.location.findMany).toHaveBeenCalledWith({
+          where: { subsidiaryId: { in: ['sub-1', 'sub-2'] }, subsidiary: { organisationId: 'org-1' } },
+          orderBy: { createdAt: 'asc' },
+        });
+      });
+
+      it('includeRetired widens no scope: an inaccessible company stays empty without a read', async () => {
+        const user = makeStandardUser({ accessibleSubsidiaryIds: ['sub-1'] });
+        expect(await service.list(user, 'sub-9', { includeRetired: true })).toEqual([]);
+        expect(prisma.location.findMany).not.toHaveBeenCalled();
+      });
+
+      it('every row states its retirement: null while active, the ISO instant once retired', async () => {
+        const user = makeStandardUser({ accessibleSubsidiaryIds: ['sub-1'] });
+        const at = new Date('2026-12-01T09:30:00.000Z');
+        prisma.location.findMany.mockResolvedValue([
+          makeLocation({ id: 'loc-a', subsidiaryId: 'sub-1' }),
+          makeLocation({ id: 'loc-r', subsidiaryId: 'sub-1', retiredAt: at, retiredBy: 'u-1' }),
+        ]);
+        const rows = await service.list(user, 'sub-1', { includeRetired: true });
+        expect(rows.map((r) => [r.id, r.retiredAt])).toEqual([['loc-a', null], ['loc-r', '2026-12-01T09:30:00.000Z']]);
+        expect(rows[1]).not.toHaveProperty('retiredBy');
+      });
+
+      it('the detail answers a retired location with its retiredAt (history reads it)', async () => {
+        const user = makeStandardUser({ accessibleSubsidiaryIds: ['sub-1'] });
+        prisma.location.findUnique.mockResolvedValue(makeLocation({ id: 'loc-r', subsidiaryId: 'sub-1', retiredAt: new Date('2026-12-01T00:00:00.000Z') }));
+        await expect(service.get(user, 'loc-r')).resolves.toMatchObject({ id: 'loc-r', retiredAt: '2026-12-01T00:00:00.000Z' });
+      });
     });
   });
 
@@ -419,7 +464,7 @@ describe('LocationsService', () => {
     it('lists only its granted companies\' locations', async () => {
       await service.list(superAdmin);
       expect(prisma.location.findMany).toHaveBeenCalledWith({
-        where: { subsidiaryId: { in: ['sub-1', 'sub-2'] }, subsidiary: { organisationId: 'org-1' } },
+        where: { subsidiaryId: { in: ['sub-1', 'sub-2'] }, retiredAt: null, subsidiary: { organisationId: 'org-1', retiredAt: null } },
         orderBy: { createdAt: 'asc' },
       });
       prisma.location.findMany.mockClear();
@@ -759,6 +804,9 @@ describe("LocationsService — a facility whose company moved to another organis
     prisma.location.findUnique.mockResolvedValue(makeLocation({ id: 'loc-x', subsidiaryId: 'sub-1', subsidiary: { organisationId: 'org-2' } } as never));
     await expect(service.get(makeMasterkey(), 'loc-x')).rejects.toMatchObject({ response: { code: 'location_not_found' } });
     await service.list(makeMasterkey());
+    expect(prisma.location.findMany.mock.calls[0][0].where.subsidiary).toEqual({ organisationId: 'org-1', retiredAt: null });
+    prisma.location.findMany.mockClear();
+    await service.list(makeMasterkey(), undefined, { includeRetired: true });
     expect(prisma.location.findMany.mock.calls[0][0].where.subsidiary).toEqual({ organisationId: 'org-1' });
   });
 });

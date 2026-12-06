@@ -36,7 +36,7 @@ import {
 } from "@/lib/company-tree-view";
 import { useErrorToast } from "@/lib/i18n/hooks";
 import type { CompanyTreeDTO, CompanyTreeNodeDTO, LocationDTO, SubsidiaryDTO, TreeAction } from "@/lib/types";
-import { NodePeople } from "./node-people";
+import { NodePeople, type NodePeopleActions } from "./node-people";
 
 const ACTION_ICON: Record<TreeAction, typeof Plus> = {
   add_company: Building2,
@@ -65,6 +65,7 @@ export function TreeNodePanel({
   onChanged,
   onAddCompany,
   onManagePeople,
+  peopleActions,
 }: {
   tree: CompanyTreeDTO;
   node: CompanyTreeNodeDTO | null;
@@ -76,6 +77,8 @@ export function TreeNodePanel({
   onChanged: () => void;
   onAddCompany?: (parentId: string | null) => void;
   onManagePeople?: (node: CompanyTreeNodeDTO) => void;
+  /** Users: Change role and Edit access on each person of the selected company. */
+  peopleActions?: NodePeopleActions;
 }) {
   const t = useTranslations("subsidiaries");
   const [open, setOpen] = useState<Open>(null);
@@ -167,7 +170,7 @@ export function TreeNodePanel({
             {readOnly ? t("companyTree.readOnly") : t("companyTree.noActions")}
           </p>
         )}
-        {variant === "people" && <NodePeople tree={tree} node={node} />}
+        {variant === "people" && <NodePeople tree={tree} node={node} actions={peopleActions} />}
       </CardContent>
 
       {open === "rename" && <RenameDialog node={node} onClose={close} onDone={onChanged} />}

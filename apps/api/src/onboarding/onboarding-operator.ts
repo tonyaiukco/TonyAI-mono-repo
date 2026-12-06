@@ -87,6 +87,21 @@ export interface ReconcileReport {
   undeliveredInvitations: { profileId: string; organisationId: string | null; step: string | null; code: string | null; attempts: number }[];
 }
 
+/** How far a submit's audit row may lie from the attempt's `submittedAt` (either side). */
+const SUBMIT_ROW_WINDOW_MS = 60_000;
+
+/**
+ * Whether a `submit` row's diff can be the attempt numbered `submissionCount`:
+ * a diff naming its submission must name this one; a diff without the number
+ * (written before WP5) is bound by its time window alone.
+ */
+export function provesAttempt(diff: unknown, submissionCount: number): boolean {
+  if (!diff || typeof diff !== 'object' || Array.isArray(diff)) return true;
+  const named = (diff as Record<string, unknown>).submission;
+  if (named === undefined || named === null) return true;
+  return named === submissionCount;
+}
+
 /** PR2 (task 4.3): one legacy pending item of the reconciliation. */
 export interface RoutingItem {
   subject: 'record' | 'package';
@@ -96,7 +111,11 @@ export interface RoutingItem {
   /** The queue proven for it; null while unresolved. */
   queue: string | null;
   reason: string | null;
-  /** Why it stays unassigned: `no_submission_record`, `staffing_changed`, `changed_meanwhile`. */
+  /**
+   * Why it stays unassigned: `no_submission_record` (no submit row proves THIS
+   * attempt: none within a minute of its submission, or the nearest one names
+   * another attempt), `staffing_changed`, `changed_meanwhile`.
+   */
   unresolved: string | null;
 }
 
@@ -701,11 +720,20 @@ export class OnboardingOperator {
     return rows;
   }
 
-  /** Whether an item's route is proven: who submitted it, and that nothing deciding the route changed since. */
+  /**
+   * Whether an item's route is proven: who submitted it, and that nothing
+   * deciding the route changed since. The submission is the CURRENT attempt's
+   * own `submit` row (PR2 review, S11): written within a minute either side of
+   * the attempt's `submittedAt`, and — where its diff carries the attempt's
+   * number (`submission`, written on every submit since WP5) — naming this
+   * attempt. An earlier attempt's row never proves the current one. A bulk
+   * submit's batch row (`bulk_submit`, no entity) proves nothing: each record
+   * it moved wrote its own `submit` row.
+   */
   private async routeProof(
     db: Prisma.TransactionClient | PrismaClient,
     organisationId: string,
-    item: { subject: 'record' | 'package'; id: string; subsidiaryId: string; createdBy: string | null; submittedAt: Date | null },
+    item: { subject: 'record' | 'package'; id: string; subsidiaryId: string; submissionCount: number; createdBy: string | null; submittedAt: Date | null },
   ): Promise<Pick<RoutingItem, 'queue' | 'reason' | 'unresolved'> & { submittedBy?: string }> {
     if (!item.submittedAt) return { queue: null, reason: null, unresolved: 'no_submission_record' };
     const tx = db as Prisma.TransactionClient;
@@ -714,13 +742,18 @@ export class OnboardingOperator {
         organisationId,
         entity: item.subject === 'record' ? 'activity_record' : 'fuel_batch',
         entityId: item.id,
-        action: { in: ['submit', 'bulk_submit'] },
-        createdAt: { lte: new Date(item.submittedAt.getTime() + 60_000) },
+        action: 'submit',
+        createdAt: {
+          gte: new Date(item.submittedAt.getTime() - SUBMIT_ROW_WINDOW_MS),
+          lte: new Date(item.submittedAt.getTime() + SUBMIT_ROW_WINDOW_MS),
+        },
       },
       orderBy: { createdAt: 'desc' },
-      select: { userId: true },
+      select: { userId: true, diff: true },
     });
-    if (!submission?.userId) return { queue: null, reason: null, unresolved: 'no_submission_record' };
+    if (!submission?.userId || !provesAttempt(submission.diff, item.submissionCount)) {
+      return { queue: null, reason: null, unresolved: 'no_submission_record' };
+    }
     const members = (await tx.organisationMembership.findMany({ where: { organisationId }, select: { profileId: true } })).map((m) => m.profileId);
     const changed = await tx.auditLog.count({
       where: {

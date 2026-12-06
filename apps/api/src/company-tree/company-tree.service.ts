@@ -13,6 +13,7 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { lockAndReadActor } from '../auth/access-admin.service';
 import type { RequestUser } from '../auth/auth.types';
+import { recordScopeSql } from '../activity-records/record-scope';
 import { ResourceNotFoundError } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
 import { SubsidiariesService } from '../subsidiaries/subsidiaries.service';
@@ -53,6 +54,11 @@ export class CompanyTreeService {
 
   async read(user: RequestUser): Promise<CompanyTreeDTO> {
     const organisationId = assertTreeReader(user);
+    // Whether a node holds records is read only from records the caller may
+    // read (PR2 review, disclosure): a reader without organisation-wide reach
+    // never learns of a record in a company it cannot read.
+    const orgWide = can(user.role, 'scope.organisation');
+    const readable = orgWide ? Prisma.sql`TRUE` : recordScopeSql(user, 'r');
     const [organisation, companies, locations, held] = await Promise.all([
       this.prisma.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { legalName: true, tradingName: true } }),
       this.prisma.subsidiary.findMany({
@@ -68,7 +74,7 @@ export class CompanyTreeService {
       this.prisma.$queryRaw<{ subsidiaryId: string; locationId: string | null }[]>`
         SELECT DISTINCT r.subsidiary_id::text AS "subsidiaryId", r.location_id::text AS "locationId"
           FROM activity_records r JOIN subsidiaries s ON s.id = r.subsidiary_id
-         WHERE s.organisation_id = ${organisationId}::uuid`,
+         WHERE s.organisation_id = ${organisationId}::uuid AND ${readable}`,
     ]);
     const parentOf = new Map(companies.map((c) => [c.id, c.parentId]));
     // A company holds records when it or any company below it does.
@@ -79,7 +85,7 @@ export class CompanyTreeService {
     const locationsHolding = new Set(held.filter((h) => h.locationId).map((h) => h.locationId!));
     // A super_admin sees its companies, their locations and the chain above them.
     let visible: Set<string> | null = null;
-    if (!can(user.role, 'scope.organisation')) {
+    if (!orgWide) {
       visible = new Set<string>();
       for (const id of user.accessibleSubsidiaryIds) {
         for (let c: string | null | undefined = id; c && !visible.has(c); c = parentOf.get(c)) visible.add(c);
@@ -93,7 +99,8 @@ export class CompanyTreeService {
       name: organisation.tradingName || organisation.legalName,
       nodeType: null,
       active: true,
-      holdsRecords: held.length > 0,
+      // A scoped reader's organisation node is context only.
+      holdsRecords: orgWide && held.length > 0,
       actions: [],
     };
     organisationNode.actions = treeActionsFor(actor, organisationNode);
@@ -101,6 +108,8 @@ export class CompanyTreeService {
     for (const c of companies) {
       if (visible && !visible.has(c.id)) continue;
       const active = c.retiredAt === null && c.reportingStatus === 'active';
+      // A company outside a scoped reader's companies is context only.
+      const inScope = !visible || user.accessibleSubsidiaryIds.includes(c.id);
       const node: CompanyTreeNodeDTO = {
         kind: 'company',
         id: c.id,
@@ -108,12 +117,11 @@ export class CompanyTreeService {
         name: c.tradingName || c.legalName,
         nodeType: c.nodeType as NodeType,
         active,
-        holdsRecords: holding.has(c.id),
+        holdsRecords: inScope && holding.has(c.id),
         actions: [],
       };
       // A retired company takes no further action; one outside a scoped
       // reader's companies is context only.
-      const inScope = !visible || user.accessibleSubsidiaryIds.includes(c.id);
       node.actions = c.retiredAt === null && inScope ? treeActionsFor(actor, node) : [];
       nodes.push(node);
     }

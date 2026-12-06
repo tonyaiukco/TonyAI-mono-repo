@@ -356,6 +356,8 @@
     "people": "People",
     "noPeople": "No one holds a role here.",
     "peopleCount": "People here: {count}",
+    "changeRoleFor": "Change the role of {name} in {company}",
+    "editAccessFor": "Edit the access of {name} in {company}",
     "locationsTitle": "Locations of {name}",
     "actions": {
       "add_company": "Add company",

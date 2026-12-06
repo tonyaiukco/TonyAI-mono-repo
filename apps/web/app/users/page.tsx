@@ -52,6 +52,8 @@ import {
   LOCALE_FORMAT_TAGS,
   can,
   type CompanyRole,
+  type CompanyTreeNodeDTO,
+  type CompanyTreePersonDTO,
   type Locale,
   type SubsidiaryDTO,
   type UserRole,
@@ -62,6 +64,8 @@ import {
   accessSummary,
   appendPage,
   assignableHere,
+  companyRoleChangePayload,
+  companyRoleIn,
   companyRoleLines,
   companyRolesPayload,
   editableRoles,
@@ -83,12 +87,13 @@ import {
   disableWithdrawsGrant,
   setCompanyRole,
   toggleRowCategory,
+  treePersonActions,
   type CompanyRolesDraft,
   type Reader,
   reloadAfterAccessSave,
 } from "@/lib/users-view";
-import { USERS_VIEWS, isUsersView, withdrawnCompanies, type UsersView } from "@/lib/membership-rows-view";
-import { CompanyTree } from "@/components/company-tree";
+import { USERS_VIEWS, isUsersView, membershipFilterFor, withdrawnCompanies, type MembershipFilter, type UsersView } from "@/lib/membership-rows-view";
+import { CompanyTree, type NodePeopleActions } from "@/components/company-tree";
 import { cn } from "@/lib/utils";
 import { CentralReporterDialog } from "@/components/users/central-reporter-dialog";
 import { MembershipRowsPanel, WithdrawAccessConfirm } from "@/components/users/membership-rows";
@@ -129,6 +134,15 @@ export default function UsersPage() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [roleTarget, setRoleTarget] = useState<UserSummaryDTO | null>(null);
   const [accessTarget, setAccessTarget] = useState<UserSummaryDTO | null>(null);
+  // The tree's role panel (items 22/26): the access editor shows this company
+  // alone, and a role is changed in one company (`companyRoleTarget`).
+  const [accessFocus, setAccessFocus] = useState<string | null>(null);
+  const [companyRoleTarget, setCompanyRoleTarget] = useState<{ member: UserSummaryDTO; subsidiaryId: string; company: string } | null>(null);
+  const [panelBusy, setPanelBusy] = useState<string | null>(null);
+  // Bumped after a committed change, so the tree's panel reads the people again.
+  const [treeRefresh, setTreeRefresh] = useState(0);
+  // "Manage people" at a node: Access by company shows that node's rows alone.
+  const [membershipFilter, setMembershipFilter] = useState<MembershipFilter | null>(null);
   // The central reporter assignment: open, and the row it was opened from (null: the header's button).
   const [grantOpen, setGrantOpen] = useState(false);
   const [grantTarget, setGrantTarget] = useState<UserSummaryDTO | null>(null);
@@ -237,6 +251,56 @@ export default function UsersPage() {
     toast.success(t(key, { name: updated.fullName }), updated.authSyncPending ? { description: t("authSyncWarning") } : undefined);
   }
 
+  /**
+   * The listed account behind a person of the tree: from the pages read so
+   * far, else the next pages until it is found (the users list is the only
+   * read of an account's access). Null when the list does not hold it.
+   */
+  async function resolveMember(profileId: string): Promise<UserSummaryDTO | null> {
+    const known = users.find((u) => u.id === profileId);
+    if (known) return known;
+    let cursor = nextCursor;
+    let found: UserSummaryDTO | null = null;
+    while (cursor && !found) {
+      const page = await api.listUsersPage({ cursor });
+      setUsers((list) => appendPage(list, page.items));
+      setNextCursor(page.nextCursor);
+      cursor = page.nextCursor;
+      found = page.items.find((u) => u.id === profileId) ?? null;
+    }
+    return found;
+  }
+
+  /** Opens a role panel action on the person's listed account. */
+  async function openFromPanel(person: CompanyTreePersonDTO, open: (member: UserSummaryDTO) => void) {
+    setPanelBusy(person.profileId);
+    try {
+      const member = await resolveMember(person.profileId);
+      if (member) open(member);
+      else toast.error(t("panelPersonMissing", { name: person.fullName || person.email }));
+    } catch (e) {
+      usersErrorToast(e);
+    } finally {
+      setPanelBusy(null);
+    }
+  }
+
+  const peopleActions: NodePeopleActions = {
+    actionsFor: (node: CompanyTreeNodeDTO, person: CompanyTreePersonDTO) => treePersonActions(user, node, person),
+    onChangeRole: (node, person) =>
+      void openFromPanel(person, (member) => setCompanyRoleTarget({ member, subsidiaryId: node.id, company: node.name })),
+    onEditAccess: (node, person) =>
+      void openFromPanel(person, (member) => {
+        setAccessFocus(node.id);
+        setAccessTarget(member);
+      }),
+    busyProfileId: panelBusy ?? busyId,
+  };
+  const companyRoleOptions = useMemo(
+    () => (companyRoleTarget ? editableRoles(user, companyRoleIn(companyRoleTarget.member, companyRoleTarget.subsidiaryId)) : []),
+    [user, companyRoleTarget],
+  );
+
   return (
     <div className="min-h-screen bg-background">
       <Sidebar />
@@ -282,7 +346,15 @@ export default function UsersPage() {
           </div>
 
           {!forbidden && (
-            <Tabs value={view} onValueChange={(v) => isUsersView(v) && setView(v)}>
+            <Tabs
+              value={view}
+              onValueChange={(v) => {
+                if (!isUsersView(v)) return;
+                // A tab chosen by hand shows every row again.
+                setMembershipFilter(null);
+                setView(v);
+              }}
+            >
               <TabsList aria-label={t("views.label")}>
                 {USERS_VIEWS.map((v) => (
                   <TabsTrigger key={v} value={v} data-testid={`users-view-${v}`}>
@@ -306,9 +378,26 @@ export default function UsersPage() {
               </CardContent>
             </Card>
           ) : view === "memberships" ? (
-            <MembershipRowsPanel reader={user} names={subsidiaryNames} onChanged={() => void load()} onForbidden={markForbidden} />
+            <MembershipRowsPanel
+              reader={user}
+              names={subsidiaryNames}
+              onChanged={() => void load()}
+              onForbidden={markForbidden}
+              filter={membershipFilter}
+              onClearFilter={() => setMembershipFilter(null)}
+            />
           ) : view === "tree" ? (
-            <CompanyTree variant="people" initialNodeId={treeNode} onManagePeople={() => setView("memberships")} />
+            <CompanyTree
+              variant="people"
+              initialNodeId={treeNode}
+              refreshKey={treeRefresh}
+              onManagePeople={(node) => {
+                // The node's rows alone (items 22/26), with a chip to show every row again.
+                setMembershipFilter(membershipFilterFor(node));
+                setView("memberships");
+              }}
+              peopleActions={peopleActions}
+            />
           ) : (
             <Card>
               <CardContent className="p-0">
@@ -555,6 +644,7 @@ export default function UsersPage() {
         onSave={(target, role) =>
           act(target, () => api.setUserRole(target.id, { role }), (updated) => {
             setRoleTarget(null);
+            setTreeRefresh((n) => n + 1);
             const next = roleChangeFollowUp(user, target.role, updated);
             toast.success(t("roleChanged"));
             // A new super_admin or standard user holds no grant: go straight to choosing their access.
@@ -562,15 +652,48 @@ export default function UsersPage() {
           })
         }
       />
+      {/* The tree's role panel: the role held in ONE company, every other company row kept as it is. */}
+      <RoleDialog
+        target={companyRoleTarget?.member ?? null}
+        current={companyRoleTarget ? companyRoleIn(companyRoleTarget.member, companyRoleTarget.subsidiaryId) : null}
+        description={
+          companyRoleTarget
+            ? t("roleDialog.companyDescription", { name: companyRoleTarget.member.fullName, company: companyRoleTarget.company })
+            : undefined
+        }
+        options={companyRoleOptions}
+        onClose={() => setCompanyRoleTarget(null)}
+        onSave={(target, role) => {
+          const scope = companyRoleTarget;
+          const access = scope && companyRoleChangePayload(target, scope.subsidiaryId, role as CompanyRole, readerViewedCompanyId(user));
+          if (!scope || !access) return Promise.resolve();
+          return act(target, () => api.replaceUserAccess(target.id, { access }), (updated) => {
+            setCompanyRoleTarget(null);
+            setTreeRefresh((n) => n + 1);
+            toast.success(t("roleChanged"));
+            // A new standard user there holds no category yet: straight to choosing them.
+            if (role === "standard_user") {
+              setAccessFocus(scope.subsidiaryId);
+              setAccessTarget(updated);
+            }
+          });
+        }}
+      />
       <AccessDialog
         target={accessTarget}
         reader={user}
         assignable={assignable}
         names={subsidiaryNames}
-        onClose={() => setAccessTarget(null)}
+        focusCompanyId={accessFocus}
+        onClose={() => {
+          setAccessTarget(null);
+          setAccessFocus(null);
+        }}
         onSave={(target, draft) =>
           act(target, () => api.replaceUserAccess(target.id, { access: companyRolesPayload(draft, readerViewedCompanyId(user)) }), (updated) => {
             setAccessTarget(null);
+            setAccessFocus(null);
+            setTreeRefresh((n) => n + 1);
             toast.success(t("accessSaved"));
             // The last grant this super_admin could see is gone, or the person
             // holds no role in the viewed company any more: the API, not the
@@ -628,25 +751,32 @@ function RoleDialog({
   options,
   onClose,
   onSave,
+  current,
+  description,
 }: {
   target: UserSummaryDTO | null;
   options: readonly UserRole[];
   onClose: () => void;
   onSave: (target: UserSummaryDTO, role: UserRole) => Promise<void>;
+  /** The role held where it is changed (the tree's panel: in one company); the account's own by default. */
+  current?: UserRole | null;
+  /** What the change does there; the account-wide sentence by default. */
+  description?: string;
 }) {
   const t = useTranslations("users");
   const [role, setRole] = useState<UserRole | null>(null);
   const [saving, setSaving] = useState(false);
+  const held = current === undefined ? (target?.role ?? null) : current;
   useEffect(() => {
-    if (target) setRole(initialRoleChoice(target, options));
-  }, [target, options]);
+    if (target) setRole(held !== null ? initialRoleChoice({ role: held }, options) : null);
+  }, [target, options, held]);
 
   return (
     <Dialog open={target !== null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>{t("roleDialog.title", { name: target?.fullName ?? "" })}</DialogTitle>
-          <DialogDescription>{t("roleDialog.description")}</DialogDescription>
+          <DialogDescription>{description ?? t("roleDialog.description")}</DialogDescription>
         </DialogHeader>
         <Select value={role ?? ""} onValueChange={(v) => setRole(v as UserRole)}>
           <SelectTrigger aria-label={t("columns.role")}>
@@ -665,7 +795,7 @@ function RoleDialog({
             {t("roleDialog.cancel")}
           </Button>
           <Button
-            disabled={saving || !target || !role || role === target.role}
+            disabled={saving || !target || !role || role === held}
             onClick={async () => {
               if (!target || !role) return;
               setSaving(true);
@@ -695,6 +825,7 @@ function AccessDialog({
   names,
   onClose,
   onSave,
+  focusCompanyId = null,
 }: {
   target: UserSummaryDTO | null;
   reader: Reader | null;
@@ -702,6 +833,12 @@ function AccessDialog({
   names: ReadonlyMap<string, string>;
   onClose: () => void;
   onSave: (target: UserSummaryDTO, draft: CompanyRolesDraft) => Promise<void>;
+  /**
+   * The tree's role panel (items 22/26): this company's row alone is shown
+   * and edited; the person's other company rows stay in the draft and are
+   * saved as they are. No company is added from here.
+   */
+  focusCompanyId?: string | null;
 }) {
   const t = useTranslations("users");
   const tCategory = useTranslations("categories");
@@ -731,6 +868,8 @@ function AccessDialog({
 
   const newRoles = editableRoles(reader, null);
   const addable = companiesToAdd(reader, assignable, draft);
+  const shownRows = focusCompanyId === null ? draft : draft.filter((row) => row.subsidiaryId === focusCompanyId);
+  const shownGrantRows = focusCompanyId === null ? grantRows : grantRows.filter((g) => g.subsidiaryId === focusCompanyId);
   const nameOf = (id: string) => names.get(id) ?? "—";
   return (
     <Dialog open={target !== null} onOpenChange={(open) => !open && onClose()}>
@@ -743,8 +882,8 @@ function AccessDialog({
           <WarningLine testId="access-roles-unreadable">{t("accessDialog.rolesUnreadable")}</WarningLine>
         ) : (
           <div className="space-y-3" data-testid="company-roles-editor">
-            {draft.length === 0 && <p className="text-sm text-muted-foreground">{t("accessDialog.noCompanies")}</p>}
-            {draft.map((row) => {
+            {shownRows.length === 0 && <p className="text-sm text-muted-foreground">{t("accessDialog.noCompanies")}</p>}
+            {shownRows.map((row) => {
               const name = nameOf(row.subsidiaryId);
               const roles = editableRoles(reader, heldRoles.get(row.subsidiaryId) ?? null);
               const locked = roles.length === 0;
@@ -805,7 +944,7 @@ function AccessDialog({
                 </div>
               );
             })}
-            {newRoles.length > 0 && addable.length > 0 && (
+            {focusCompanyId === null && newRoles.length > 0 && addable.length > 0 && (
               <div className="flex items-center gap-2">
                 <Select value={adding} onValueChange={setAdding}>
                   <SelectTrigger className="h-9 flex-1" aria-label={t("accessDialog.addCompany")}>
@@ -837,11 +976,11 @@ function AccessDialog({
             )}
           </div>
         )}
-        {grantRows.length > 0 && (
+        {shownGrantRows.length > 0 && (
           <section className="space-y-2 rounded-md border bg-muted/30 p-3" data-testid="access-grant-rows">
             <p className="text-sm font-medium">{t("accessDialog.grantHeading")}</p>
             <ul className="space-y-1 text-sm">
-              {grantRows.map((g) => (
+              {shownGrantRows.map((g) => (
                 <li key={g.subsidiaryId} className="flex flex-wrap gap-x-2">
                   <span className="font-medium">{names.get(g.subsidiaryId) ?? "—"}</span>
                   <span className="text-muted-foreground">{g.categories.map((c) => tCategory(c)).join(", ")}</span>

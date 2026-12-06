@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "use-intl";
+import { historyNodeLabel } from "@/lib/retired-nodes";
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -47,6 +48,8 @@ export function ReportingContextBar({
 }) {
   const t = useTranslations("reportingContext");
   const tCategory = useTranslations("categories");
+  // A retired company keeps its place in the history filter, marked inactive (phase3-round2 PR2).
+  const tCommon = useTranslations("common");
   // The reporting set (inc26-group-tree): a sector group or an associate holds
   // no figure, so it is never offered as a selection.
   const subsidiaries = listed === null ? null : listed.filter((s) => holdsRecords(s));
@@ -91,7 +94,7 @@ export function ReportingContextBar({
               <SelectItem value={ALL}>{t("allSubsidiaries")}</SelectItem>
               {(subsidiaries ?? []).map((s) => (
                 <SelectItem key={s.id} value={s.id}>
-                  {s.tradingName ?? s.legalName} ({s.geographyCode})
+                  {historyNodeLabel(`${s.tradingName ?? s.legalName} (${s.geographyCode})`, s, tCommon("inactive"))}
                 </SelectItem>
               ))}
               {/* Named as what it is, never resolved to a visible one or to all. */}

@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/select';
 import { OFFERED_LOCATION_TYPES, type OfferedLocationType } from '@/lib/types';
 import { useTranslations } from 'use-intl';
+import { historyNodeLabel } from '@/lib/retired-nodes';
 import { useErrorToast } from '@/lib/i18n/hooks';
 import {
   AlertDialog,
@@ -142,7 +143,8 @@ export function LocationsPanel({
               >
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium text-foreground">
-                    {loc.name}
+                    {/* A retired location keeps its history here, marked inactive (phase3-round2 PR2). */}
+                    {historyNodeLabel(loc.name, loc, tCommon('inactive'))}
                   </p>
                   <p className="truncate text-xs text-muted-foreground">
                     {[loc.locationType ? t(`locations.types.${loc.locationType}`) : null, loc.city]

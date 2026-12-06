@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
-import { MoreHorizontal } from "lucide-react";
+import { Filter, MoreHorizontal, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -38,6 +38,7 @@ import {
   chooseNoCategory,
   chooseRestoreKind,
   chooseRestoreRole,
+  filterMembershipRows,
   initialRestoreDraft,
   membershipNote,
   membershipRowActions,
@@ -46,6 +47,7 @@ import {
   restoreForm,
   restoreRequest,
   toggleRestoreCategory,
+  type MembershipFilter,
   type MembershipReader,
   type RestoreDraft,
 } from "@/lib/membership-rows-view";
@@ -83,9 +85,14 @@ export function MembershipRowsPanel({
   names,
   onChanged,
   onForbidden,
+  filter = null,
+  onClearFilter,
 }: {
   reader: MembershipReader | null;
   names: ReadonlyMap<string, string>;
+  /** "Manage people" at a tree node: that node's rows alone, with a chip to show every row again (items 22/26). */
+  filter?: MembershipFilter | null;
+  onClearFilter?: () => void;
   /** A person's access or invitation changed: the people view reads them again. */
   onChanged: () => void;
   onForbidden: () => void;
@@ -185,8 +192,30 @@ export function MembershipRowsPanel({
     }
   }
 
+  const shown = filterMembershipRows(rows, filter);
+  const filterName = filter ? (filter.subsidiaryId === null ? t("memberships.organisation") : filter.name) : "";
+
   return (
     <>
+      {filter && (
+        <div className="flex flex-wrap items-center gap-2" data-testid="membership-filter">
+          <Badge variant="outline" className="gap-1.5 border-primary/30 bg-primary/10 py-1 pl-2 pr-1 text-sm font-medium text-foreground">
+            <Filter className="h-3.5 w-3.5 text-primary" aria-hidden />
+            <span data-testid="membership-filter-name">{t("memberships.filter.showing", { company: filterName })}</span>
+            {onClearFilter && (
+              <button
+                type="button"
+                onClick={onClearFilter}
+                className="ml-0.5 rounded-full p-0.5 text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                aria-label={t("memberships.filter.clear")}
+                data-testid="membership-filter-clear"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </Badge>
+        </div>
+      )}
       <Card>
         <CardContent className="p-0">
           <Table data-testid="membership-rows">
@@ -208,14 +237,14 @@ export function MembershipRowsPanel({
                     </TableCell>
                   </TableRow>
                 ))
-              ) : rows.length === 0 ? (
+              ) : shown.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="py-10 text-center text-sm text-muted-foreground">
-                    {t("memberships.empty")}
+                  <TableCell colSpan={5} className="py-10 text-center text-sm text-muted-foreground" data-testid="membership-rows-empty">
+                    {filter && rows.length > 0 ? t("memberships.filter.empty", { company: filterName }) : t("memberships.empty")}
                   </TableCell>
                 </TableRow>
               ) : (
-                rows.map((row) => {
+                shown.map((row) => {
                   const key = membershipRowKey(row);
                   const note = membershipNote(row);
                   const actions = membershipRowActions(reader, row);

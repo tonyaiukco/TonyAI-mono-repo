@@ -273,3 +273,27 @@ export function withdrawnCompanies(
   const kept = new Set(draft.map((row) => row.subsidiaryId));
   return initial.map((row) => row.subsidiaryId).filter((id) => !kept.has(id));
 }
+
+// --- "Manage people" from the company tree (items 22/26) --------------------
+
+/**
+ * The Access-by-company rows "Manage people" at a tree node narrows to
+ * (spec `organisation-hierarchy` "Role panel"): a company's rows
+ * (`subsidiaryId`), or the organisation's own (`null`: its masterkeys and
+ * auditors). `name` is the node's, for the filter chip.
+ */
+export interface MembershipFilter {
+  subsidiaryId: string | null;
+  name: string;
+}
+
+/** The filter for a node; none for a location, which holds no membership. */
+export function membershipFilterFor(node: { kind: "organisation" | "company" | "location"; id: string; name: string }): MembershipFilter | null {
+  if (node.kind === "location") return null;
+  return { subsidiaryId: node.kind === "organisation" ? null : node.id, name: node.name };
+}
+
+/** The rows the filter keeps, in their order; every row without one. */
+export function filterMembershipRows<R extends Pick<MembershipRowDTO, "subsidiaryId">>(rows: readonly R[], filter: MembershipFilter | null): R[] {
+  return filter ? rows.filter((row) => row.subsidiaryId === filter.subsidiaryId) : [...rows];
+}

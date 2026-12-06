@@ -1,4 +1,5 @@
 import { mappingEntityOptions } from './bulk-mappings-view';
+import { entryModesForSession } from './bulk-flow-view';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '@/lib/api';
 import { describeFor } from '@/lib/i18n/testing';
@@ -99,10 +100,10 @@ describe('the central reporter membership\'s Data Entry (phase3 task 6.4, design
     expect(grantEntryBoxes(null)).toEqual([]);
   });
 
-  it('names the boxes in Turkish and English', () => {
-    expect(MESSAGES.tr.dataEntry.centralReporterEntry.manual).toBe('Manuel giriş');
-    expect(MESSAGES.tr.dataEntry.centralReporterEntry.bulk).toBe('Toplu yükleme');
-    expect(MESSAGES.en.dataEntry.centralReporterEntry.manual).toBe('Manual entry');
+  it('the common form names its boxes in Turkish and English (item 27: no separate reporter card)', () => {
+    expect(MESSAGES.tr.dataEntry.entryMode.manual).toBe('Manuel giriş');
+    expect(MESSAGES.tr.dataEntry.entryMode.bulk).toBe('Toplu yükleme');
+    expect(MESSAGES.en.dataEntry.entryMode.manual).toBe('Manual entry');
   });
 });
 
@@ -132,6 +133,21 @@ describe('the reporter form follows the SELECTED company (phase3-round2 PR2, tas
       { category: 'Electricity', bulk: false },
       { category: 'Mobile Combustion', bulk: true },
     ]);
+  });
+
+  it("the common form's Bulk upload: offered for B's Mobile Combustion, never for A, nor before a company is chosen (item 27)", () => {
+    expect(entryModesForSession('Mobile Combustion', true, session, 'B')).toEqual(['manual', 'bulk']);
+    expect(entryModesForSession('Electricity', true, session, 'B')).toEqual(['manual']);
+    expect(entryModesForSession('Mobile Combustion', true, session, 'A')).toEqual(['manual']);
+    expect(entryModesForSession('Mobile Combustion', true, session, 'C')).toEqual(['manual']);
+    expect(entryModesForSession('Mobile Combustion', true, session, '')).toEqual(['manual']);
+  });
+
+  it('an ordinary company membership keeps the category rule for the common form', () => {
+    const ordinary = { selectedMembership: 'A', access: [] satisfies UserAccessRowDTO[] };
+    expect(entryModesForSession('Mobile Combustion', true, ordinary, 'A')).toEqual(['manual', 'bulk']);
+    expect(entryModesForSession('Mobile Combustion', false, ordinary, 'A')).toEqual(['manual']);
+    expect(entryModesForSession('Electricity', true, ordinary, 'A')).toEqual(['manual']);
   });
 
   it('a form on Mobile Combustion moves to an offered category when A is chosen', () => {

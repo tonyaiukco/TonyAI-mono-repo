@@ -43,9 +43,13 @@ export type EligibilityPanel =
   /** Values still to answer: no count is final. */
   | { kind: "unresolved"; pendingValues: number; sourceRows: number }
   /** A final zero: nothing in the file may be entered by this uploader. */
-  | { kind: "zero"; sourceRows: number; reasons: BulkEligibilityReasonDTO[]; values: NotTakenValue[] }
-  /** A positive count: that many rows may be previewed and sent. */
-  | { kind: "positive"; rows: number; sourceRows: number; reasons: BulkEligibilityReasonDTO[]; values: NotTakenValue[] };
+  | { kind: "zero"; sourceRows: number; reasons: BulkEligibilityReasonDTO[]; values: NotTakenValue[]; outsideAccess: boolean }
+  /**
+   * A positive count: that many rows may be previewed and sent. The rows not
+   * taken are explained as for a zero (item 29), and `outsideAccess` asks for
+   * the masterkey guidance.
+   */
+  | { kind: "positive"; rows: number; sourceRows: number; reasons: BulkEligibilityReasonDTO[]; values: NotTakenValue[]; outsideAccess: boolean };
 
 /**
  * The values whose rows are not taken: an entity outside the uploader's
@@ -74,7 +78,20 @@ export function notTakenReasons(reasons: readonly BulkEligibilityReasonDTO[]): B
   return reasons.filter((r) => r.rows > 0).sort((a, b) => b.rows - a.rows || a.reason.localeCompare(b.reason));
 }
 
-/** What the values step shows of the verdict. `fresh`: it answers the answers on screen. */
+/**
+ * Whether a final verdict leaves rows outside the uploader's access: a value
+ * marked `outside_access`, or rows counted under that reason. The step then
+ * points to the masterkey.
+ */
+export function hasOutsideAccess(reasons: readonly BulkEligibilityReasonDTO[], values: readonly NotTakenValue[]): boolean {
+  return values.some((v) => v.mark === "outside_access") || reasons.some((r) => r.reason === "outside_access" && r.rows > 0);
+}
+
+/**
+ * What the values step shows of the verdict. `fresh`: it answers the answers
+ * on screen. Nothing is called outside access before the verdict is final:
+ * `checking` and `unresolved` carry no value list.
+ */
 export function eligibilityPanel(
   eligibility: BulkEligibilityDTO | undefined,
   fresh: boolean,
@@ -87,8 +104,23 @@ export function eligibilityPanel(
   }
   const reasons = notTakenReasons(eligibility.notTaken);
   const values = notTakenValues(eligibility, answers);
-  if (eligibility.rows === 0) return { kind: "zero", sourceRows: eligibility.sourceRows, reasons, values };
-  return { kind: "positive", rows: eligibility.rows, sourceRows: eligibility.sourceRows, reasons, values };
+  const outsideAccess = hasOutsideAccess(reasons, values);
+  if (eligibility.rows === 0) return { kind: "zero", sourceRows: eligibility.sourceRows, reasons, values, outsideAccess };
+  return { kind: "positive", rows: eligibility.rows, sourceRows: eligibility.sourceRows, reasons, values, outsideAccess };
+}
+
+/**
+ * Whether a verdict leaves a resumable draft (a final, positive count). A
+ * change either way (a draft made, or retired by a later zero or unresolved
+ * verdict) changes the recent uploads, which are read again.
+ */
+export function verdictMakesDraft(eligibility: BulkEligibilityDTO | undefined): boolean {
+  return eligibility !== undefined && mayProceedToPreview(eligibility);
+}
+
+/** Whether the recent uploads are read again after a verdict: a draft was made or kept, or one was retired. */
+export function recentUploadsChanged(previousDraft: boolean, eligibility: BulkEligibilityDTO | undefined): boolean {
+  return previousDraft || verdictMakesDraft(eligibility);
 }
 
 /**

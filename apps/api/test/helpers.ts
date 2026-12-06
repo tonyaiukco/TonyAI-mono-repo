@@ -234,6 +234,9 @@ export function makeSubsidiary(overrides: Partial<Subsidiary> = {}): Subsidiary 
     sharePercent: null,
     naceCode: null,
     createdByRole: null,
+    // phase3-round2 PR2, listed for the reason above: active.
+    retiredAt: null,
+    retiredBy: null,
     createdAt: now,
     updatedAt: now,
     ...overrides,
@@ -254,6 +257,9 @@ export function makeLocation(
     address: null,
     authorizedPerson: null,
     locationType: null,
+    // phase3-round2: an active facility.
+    retiredAt: null,
+    retiredBy: null,
     createdAt: now,
     updatedAt: now,
     // The company's organisation, as the facility's scoped read includes it

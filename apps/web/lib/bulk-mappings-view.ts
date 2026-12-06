@@ -5,6 +5,7 @@
  * select turns into. Who is offered the screen is `mayManageBulkMappings`
  * (`lib/bulk-flow-view.ts`); the API checks it again on every request.
  */
+import { entryNodes } from "@/lib/retired-nodes";
 import {
   BULK_NOT_FUEL,
   BULK_OUT_OF_SCOPE,
@@ -44,17 +45,18 @@ export interface MappingEntityOption {
  * grant) and their locations, a location labelled with its company.
  */
 export function mappingEntityOptions(
-  companies: readonly Pick<SubsidiaryDTO, "id" | "legalName" | "tradingName">[],
-  locations: readonly Pick<LocationDTO, "id" | "subsidiaryId" | "name">[],
+  companies: readonly (Pick<SubsidiaryDTO, "id" | "legalName" | "tradingName"> & Partial<Pick<SubsidiaryDTO, "retiredAt">>)[],
+  locations: readonly (Pick<LocationDTO, "id" | "subsidiaryId" | "name"> & Partial<Pick<LocationDTO, "retiredAt">>)[],
   user: Pick<AuthUser, "access" | "selectedMembership"> | null | undefined,
   category: string,
 ): MappingEntityOption[] {
   const out: MappingEntityOption[] = [];
   const name = (c: Pick<SubsidiaryDTO, "legalName" | "tradingName">) => c.tradingName ?? c.legalName;
-  const sorted = grantCompaniesInView(companies, user, category).sort((a, b) => name(a).localeCompare(name(b)));
+  // A retired company or location is no target for a later upload (phase3-round2 PR2).
+  const sorted = entryNodes(grantCompaniesInView(companies, user, category)).sort((a, b) => name(a).localeCompare(name(b)));
   for (const c of sorted) {
     out.push({ key: c.id, subsidiaryId: c.id, locationId: null, label: name(c) });
-    for (const l of locations.filter((x) => x.subsidiaryId === c.id).sort((a, b) => a.name.localeCompare(b.name))) {
+    for (const l of entryNodes(locations.filter((x) => x.subsidiaryId === c.id)).sort((a, b) => a.name.localeCompare(b.name))) {
       out.push({ key: l.id, subsidiaryId: c.id, locationId: l.id, label: `${name(c)} / ${l.name}` });
     }
   }

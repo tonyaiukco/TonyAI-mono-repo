@@ -211,13 +211,15 @@ test('a masterkey assigns a standard user two categories for five companies in t
   await reporterTile.click();
   await page.waitForURL((url) => url.pathname === '/data-entry');
 
-  // Data Entry: one box per category of the grant, each with Manual entry; Mobile Combustion with Bulk upload too.
-  const boxes = page.getByTestId('central-reporter-entry').getByTestId('central-reporter-category');
-  await expect(boxes).toHaveCount(2);
+  // Data Entry: the common form (item 27). The Category field offers the
+  // grant's categories; Mobile Combustion offers Bulk upload beside Manual
+  // entry, and Electricity manual entry alone.
+  await expect(page.getByTestId('central-reporter-entry')).toHaveCount(0);
+  expect(await categoryOptions(page)).toEqual(GRANT_CATEGORIES.map((c) => enCategories[c]).sort());
   for (const c of GRANT_CATEGORIES) {
-    const box = boxes.filter({ hasText: enCategories[c] });
-    await expect(box.getByTestId('central-reporter-manual')).toHaveText(enDataEntry.centralReporterEntry.manual);
-    await expect(box.getByTestId('central-reporter-bulk')).toHaveCount(c === 'Mobile Combustion' ? 1 : 0);
+    await pickByFieldLabel(page, enDataEntry.category, enCategories[c]);
+    await expect(page.getByTestId('entry-mode-bulk')).toHaveCount(c === 'Mobile Combustion' ? 1 : 0);
+    if (c === 'Mobile Combustion') await expect(page.getByTestId('entry-mode-manual')).toContainText(enDataEntry.entryMode.manual);
   }
   // The entities are the grant's companies alone.
   await page.locator('div.space-y-2', { has: page.getByText(enDataEntry.subsidiary, { exact: true }) }).getByRole('combobox').click();
@@ -228,9 +230,11 @@ test('a masterkey assigns a standard user two categories for five companies in t
   await page.keyboard.press('Escape');
   await expect(page.getByRole('listbox')).toBeHidden();
   // Bulk upload opens on Mobile Combustion; Electricity is manual entry alone.
-  await boxes.filter({ hasText: enCategories['Mobile Combustion'] }).getByTestId('central-reporter-bulk').click();
+  await pickByFieldLabel(page, enDataEntry.category, enCategories['Mobile Combustion']);
+  await page.getByTestId('entry-mode-bulk').click();
   await expect(page.getByTestId('bulk-upload-box')).toBeVisible();
-  await boxes.filter({ hasText: enCategories.Electricity }).getByTestId('central-reporter-manual').click();
+  await pickByFieldLabel(page, enDataEntry.category, enCategories.Electricity);
+  await expect(page.getByTestId('entry-mode')).toHaveCount(0);
   await expect(page.getByTestId('bulk-upload-box')).toHaveCount(0);
   // The grant gives entry and nothing more, whatever role it names.
   const token = await getAccessToken(request, DUAL_EMAIL);
@@ -315,15 +319,29 @@ test('the same grant can be given to a super admin, invited by email on the same
   await acceptInvitationAsNewAccount(page, (await registrationInvitePath(request, INVITED_SA)).path, PASSWORD);
   await page.waitForURL(url => url.pathname === '/');
   await page.goto('/data-entry');
-  const workspace = page.getByTestId('central-reporter-entry');
-  await expect(workspace.getByTestId('central-reporter-manual')).toHaveCount(2);
-  await expect(workspace.getByTestId('central-reporter-bulk')).toHaveCount(1);
-  await expect(workspace.getByText(/fuel card account/i)).toHaveCount(0);
+  // The common form (item 27): the grant's two categories, Bulk upload on Mobile Combustion alone.
+  await expect(page.getByTestId('central-reporter-entry')).toHaveCount(0);
+  expect(await categoryOptions(page)).toEqual(GRANT_CATEGORIES.map((c) => enCategories[c]).sort());
+  await pickByFieldLabel(page, enDataEntry.category, enCategories.Electricity);
+  await expect(page.getByTestId('entry-mode')).toHaveCount(0);
+  await pickByFieldLabel(page, enDataEntry.category, enCategories['Mobile Combustion']);
+  await expect(page.getByTestId('entry-mode-bulk')).toHaveCount(1);
+  await expect(page.getByTestId('entry-mode').getByText(/fuel card account/i)).toHaveCount(0);
   const session = await getAccessToken(request, INVITED_SA);
   const me = await request.get(`${API_BASE}/me`, { headers: bearer(session, CENTRAL_REPORTER_MEMBERSHIP) });
   expect(await me.json()).toMatchObject({ role: 'standard_user', selectedMembership: CENTRAL_REPORTER_MEMBERSHIP });
 
 });
+
+/** The categories the Data Entry Category field offers, sorted; the list is closed again. */
+async function categoryOptions(page: Page): Promise<string[]> {
+  await page.locator('div.space-y-2', { has: page.getByText(enDataEntry.category, { exact: true }) }).getByRole('combobox').click();
+  await expect(page.getByRole('option').first()).toBeVisible();
+  const names = (await page.getByRole('option').allTextContents()).map((t) => t.trim()).sort();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  return names;
+}
 
 /** A save that takes access away is asked first (PR2, task 2.3): confirm it. */
 async function confirmWithdrawal(page: Page) {
@@ -385,15 +403,13 @@ test('an existing grant is reviewed after a declaration changes and can be withd
     try {
       await login(reporterPage, DUAL_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
       await reporterPage.goto('/data-entry');
-      const box = reporterPage.getByTestId('central-reporter-category');
       // PR2 (task 4.1): the company select lists every company of the grant,
       // and the categories follow the company chosen — TonyAI Gas now grants
-      // Mobile Combustion alone, so it offers no Electricity box.
+      // Mobile Combustion alone, so its Category field offers no Electricity.
       await selectSubsidiary(reporterPage, 'TonyAI Gas (UK)');
-      await expect(box.filter({ hasText: enCategories['Mobile Combustion'] })).toHaveCount(1);
-      await expect(box.filter({ hasText: enCategories.Electricity })).toHaveCount(0);
+      expect(await categoryOptions(reporterPage)).toEqual([enCategories['Mobile Combustion']]);
       await selectSubsidiary(reporterPage, 'TonyAI Mfg (EU)');
-      await box.filter({ hasText: enCategories.Electricity }).getByTestId('central-reporter-manual').click();
+      await pickByFieldLabel(reporterPage, enDataEntry.category, enCategories.Electricity);
       const company = reporterPage.locator('div.space-y-2', { has: reporterPage.getByText(enDataEntry.subsidiary, { exact: true }) }).getByRole('combobox');
       await expect(company).toContainText('TonyAI Mfg (EU)');
       const location = reporterPage.locator('div.space-y-2', { has: reporterPage.getByText(enDataEntry.location, { exact: true }) }).getByRole('combobox');
@@ -401,7 +417,7 @@ test('an existing grant is reviewed after a declaration changes and can be withd
       await expect(reporterPage.getByRole('option', { name: /London Distribution/ })).toHaveCount(0);
       await reporterPage.getByRole('option', { name: /Munich Factory/ }).click();
       await expect(location).toContainText('Munich Factory');
-      await box.filter({ hasText: enCategories['Mobile Combustion'] }).getByTestId('central-reporter-manual').click();
+      await pickByFieldLabel(reporterPage, enDataEntry.category, enCategories['Mobile Combustion']);
       await selectSubsidiary(reporterPage, 'TonyAI Gas (UK)');
       await location.click();
       await reporterPage.getByRole('option', { name: /London Distribution/ }).click();
@@ -527,10 +543,9 @@ test('fuel usages follow the selected company\'s granted categories; switching c
     expect(granted.ok(), await granted.text()).toBe(true);
     await login(page, DUAL_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
     await page.goto('/data-entry');
-    // PR2 (task 4.1): the boxes follow the selected company; Mobile Combustion is TonyAI Energy's.
+    // PR2 (task 4.1): the categories follow the selected company; Mobile Combustion is TonyAI Energy's.
     await selectSubsidiary(page, 'TonyAI Energy (TR)');
-    await page.getByTestId('central-reporter-category').filter({ hasText: enCategories['Mobile Combustion'] })
-      .getByTestId('central-reporter-manual').click();
+    await pickByFieldLabel(page, enDataEntry.category, enCategories['Mobile Combustion']);
     const field = (label: string) => page.locator('div.space-y-2', { has: page.getByText(label, { exact: true }) }).getByRole('combobox');
     await expect(field(enDataEntry.subsidiary)).toHaveText('TonyAI Energy (TR)');
     await field(enDataEntry.location).click();

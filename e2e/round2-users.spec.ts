@@ -6,8 +6,10 @@ import enUsers from '../apps/web/messages/en/users.json';
 import {
   ADMIN_EMAIL,
   API_BASE,
+  APPROVER_EMAIL,
   DUAL_EMAIL,
   E2E_INVITED_PREFIX,
+  ENTRY_EMAIL,
   PASSWORD,
   SUB,
   bearer,
@@ -323,4 +325,95 @@ test('an unknown or missing invitation link shows one plain sentence, after Cont
   await expect(bare.getByTestId('invitation-invalid')).toHaveText(enAuth.invitation.invalid);
   await expect(bare.getByTestId('invitation-continue')).toHaveCount(0);
   expect(opened).toEqual([410]);
+});
+
+test("the tree's role panel: a masterkey changes a standard user's categories and role at the selected company, and the panel shows it; Manage people narrows Access by company to that company", async ({ page, request }) => {
+  const admin = await getAccessToken(request, ADMIN_EMAIL);
+  const mfg = await legalName(request, admin, SUB.mfg);
+  const dual = (await listAllPages<UserSummaryDTO>(request, admin, '/users')).find((u) => u.email === DUAL_EMAIL)!;
+  const companyRoles = async () =>
+    (await listAllPages<UserSummaryDTO>(request, admin, '/users'))
+      .find((u) => u.email === DUAL_EMAIL)!
+      .access.filter((g) => (g as { kind?: string }).kind !== 'central_reporter')
+      .map((g) => `${g.subsidiaryId}:${(g as { role?: string }).role}:${[...g.categories].sort().join('|')}`)
+      .sort();
+  expect(await companyRoles()).toEqual([`${SUB.gas}:super_admin:`, `${SUB.mfg}:standard_user:Electricity`].sort());
+
+  await login(page, ADMIN_EMAIL);
+  await page.goto('/users');
+  await page.getByTestId('users-view-tree').click();
+  await page.getByTestId(`tree-node-${SUB.mfg}`).click();
+  const panel = page.getByTestId('tree-panel');
+  const person = panel.getByTestId('tree-person').filter({ hasText: DUAL_EMAIL });
+  await expect(person.getByTestId('tree-person-role')).toHaveText(enUsers.roles.standard_user);
+
+  // Edit access: the selected company's row alone; Water ticked beside Electricity.
+  await person.getByTestId('tree-person-edit-access').click();
+  const access = page.getByRole('dialog', { name: fill(enUsers.accessDialog.title, { name: dual.fullName }) });
+  await expect(access.getByTestId('company-role-row')).toHaveCount(1);
+  await expect(access.getByTestId('company-role-row')).toContainText(mfg);
+  await access.getByRole('checkbox', { name: enCategories.Water }).click();
+  await access.getByRole('button', { name: enUsers.accessDialog.submit }).click();
+  await expect(page.getByText(enUsers.accessSaved)).toBeVisible();
+  await expect(access).toHaveCount(0);
+  // Committed at TonyAI Mfg; the role at TonyAI Gas is as it was.
+  expect(await companyRoles()).toEqual([`${SUB.gas}:super_admin:`, `${SUB.mfg}:standard_user:Electricity|Water`].sort());
+  await person.getByTestId('tree-person-edit-access').click();
+  await expect(access.getByRole('checkbox', { name: enCategories.Water })).toHaveAttribute('aria-checked', 'true');
+  await access.getByRole('button', { name: enUsers.accessDialog.cancel }).click();
+  await expect(access).toHaveCount(0);
+
+  // Change role: Super Admin at TonyAI Mfg; the panel reads the tree again and shows it.
+  await person.getByTestId('tree-person-change-role').click();
+  const roleDialog = page.getByRole('dialog', { name: fill(enUsers.roleDialog.title, { name: dual.fullName }) });
+  await expect(roleDialog).toContainText(fill(enUsers.roleDialog.companyDescription, { name: dual.fullName, company: mfg }));
+  await roleDialog.getByRole('combobox', { name: enUsers.columns.role }).click();
+  await page.getByRole('option', { name: enUsers.roles.super_admin, exact: true }).click();
+  await roleDialog.getByRole('button', { name: enUsers.roleDialog.submit }).click();
+  await expect(page.getByText(enUsers.roleChanged)).toBeVisible();
+  await expect(roleDialog).toHaveCount(0);
+  await expect(person.getByTestId('tree-person-role')).toHaveText(enUsers.roles.super_admin);
+  expect(await companyRoles()).toEqual([`${SUB.gas}:super_admin:`, `${SUB.mfg}:super_admin:`].sort());
+
+  // Manage people at TonyAI Mfg: Access by company, that company's rows alone, until the chip is cleared.
+  await panel.getByTestId('tree-action-manage_people').click();
+  await expect(page.getByTestId('membership-rows')).toBeVisible();
+  await expect(page.getByTestId('membership-filter-name')).toHaveText(fill(enUsers.memberships.filter.showing, { company: mfg }));
+  const rows = page.getByTestId('membership-row');
+  await expect(rows.first()).toBeVisible();
+  for (const text of await rows.allTextContents()) expect(text).toContain(mfg);
+  await expect(rows.filter({ hasText: DUAL_EMAIL }).filter({ hasNotText: enUsers.memberships.centralReporter })).toHaveCount(1);
+  await page.getByTestId('membership-filter-clear').click();
+  await expect(page.getByTestId('membership-filter')).toHaveCount(0);
+  await expect(rows.filter({ hasNotText: mfg }).first()).toBeVisible();
+});
+
+test("the tree's role panel for a super admin: Edit access on its own company's standard users only, never Change role", async ({ page }) => {
+  await login(page, APPROVER_EMAIL, { membership: SUB.energy });
+  await page.goto('/users');
+  await page.getByTestId('users-view-tree').click();
+  await page.getByTestId(`tree-node-${SUB.energy}`).click();
+  const panel = page.getByTestId('tree-panel');
+  // The seed standard user of TonyAI Energy: Edit access, no Change role.
+  const entry = panel.getByTestId('tree-person').filter({ hasText: ENTRY_EMAIL });
+  await expect(entry.getByTestId('tree-person-edit-access')).toBeVisible();
+  await expect(panel.getByTestId('tree-person-change-role')).toHaveCount(0);
+  // Its own row offers nothing.
+  await expect(panel.getByTestId('tree-person').filter({ hasText: APPROVER_EMAIL }).getByRole('button')).toHaveCount(0);
+  // The editor opened from here shows TonyAI Energy alone.
+  await entry.getByTestId('tree-person-edit-access').click();
+  const access = page.getByRole('dialog');
+  await expect(access.getByTestId('company-role-row')).toHaveCount(1);
+  await access.getByRole('button', { name: enUsers.accessDialog.cancel }).click();
+  await expect(access).toHaveCount(0);
+  // Any other company in its tree (the root above it) offers no person action.
+  const nodes = page.getByRole('tree').locator('button[data-testid^="tree-node-"]');
+  const ids = (await nodes.evaluateAll((all) => all.map((n) => n.getAttribute('data-testid')!.slice('tree-node-'.length))))
+    .filter((id) => id !== SUB.energy);
+  expect(ids.length).toBeGreaterThan(0);
+  for (const id of ids) {
+    await page.getByTestId(`tree-node-${id}`).click();
+    await expect(panel.getByTestId('tree-person-edit-access')).toHaveCount(0);
+    await expect(panel.getByTestId('tree-person-change-role')).toHaveCount(0);
+  }
 });

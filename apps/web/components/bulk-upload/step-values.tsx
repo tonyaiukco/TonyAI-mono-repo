@@ -149,7 +149,6 @@ export function StepValues({
     );
   }
 
-  const outside = values.entityValues.filter((v) => v.mark === "outside_access");
   // Out of scope, skip and not fuel are offered on the entity and fuel questions only.
   const showUploadOnlyHint = !savesRowHidingAnswers && groups.some((g) => (g.kind === "entity" || g.kind === "fuel") && g.items.length > 0);
 
@@ -219,16 +218,6 @@ export function StepValues({
           </section>
         ))}
 
-      {outside.length > 0 && verdict.kind !== "zero" && (
-        <ul className="space-y-1 rounded-md border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-700">
-          {outside.map((v) => (
-            <li key={v.key}>
-              <span className="font-mono">{v.name}</span> · {rows(v.rows)} · {t("values.markOutside")}
-            </li>
-          ))}
-        </ul>
-      )}
-
       {settledCount > 0 && (
         <details className="rounded-md border p-3 text-sm">
           <summary className="cursor-pointer text-muted-foreground">{t("values.settled", { count: formatNumber(settledCount, locale) })}</summary>
@@ -271,9 +260,11 @@ export function StepValues({
 }
 
 /**
- * The file's verdict (phase3-round2 PR2, tasks 5.1/5.2): still to answer,
- * kept apart from a final zero; a final zero says there is nothing to enter,
- * with the reasons and the names not taken, and points to the masterkey.
+ * The file's verdict (phase3-round2 PR2, tasks 5.1/5.2; item 29): still to
+ * answer, kept apart from a final zero; a final count — zero or positive —
+ * names the reasons and the values not taken, and points to the masterkey
+ * whenever a value lies outside the uploader's access. Nothing is called
+ * outside access before the verdict is final.
  */
 function EligibilityVerdict({ verdict }: { verdict: EligibilityPanel }) {
   const t = useTranslations("bulkFlow");
@@ -296,10 +287,19 @@ function EligibilityVerdict({ verdict }: { verdict: EligibilityPanel }) {
     );
   }
   if (verdict.kind === "positive") {
+    const explains = verdict.reasons.length > 0 || verdict.values.length > 0;
     return (
-      <p className="text-sm text-emerald-700" role="status" data-testid="bulk-eligibility-positive">
-        {t("eligibility.positive", { rows: n(verdict.rows), total: n(verdict.sourceRows) })}
-      </p>
+      <section className="space-y-3" data-testid="bulk-eligibility-positive-panel">
+        <p className="text-sm text-emerald-700" role="status" data-testid="bulk-eligibility-positive">
+          {t("eligibility.positive", { rows: n(verdict.rows), total: n(verdict.sourceRows) })}
+        </p>
+        {explains && (
+          <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/60 p-4 text-slate-800" data-testid="bulk-eligibility-not-taken">
+            <NotTakenDetails reasons={verdict.reasons} values={verdict.values} tone="slate" />
+            {verdict.outsideAccess && <AskMasterkey tone="slate" />}
+          </div>
+        )}
+      </section>
     );
   }
   return (
@@ -308,11 +308,35 @@ function EligibilityVerdict({ verdict }: { verdict: EligibilityPanel }) {
         <p className="font-medium">{t("eligibility.zeroTitle")}</p>
         <p className="text-sm">{t("eligibility.zeroBody", { total: n(verdict.sourceRows) })}</p>
       </div>
-      {verdict.reasons.length > 0 && (
+      <NotTakenDetails reasons={verdict.reasons} values={verdict.values} tone="amber" />
+      <AskMasterkey tone="amber" />
+    </section>
+  );
+}
+
+type Tone = "amber" | "slate";
+
+/** The rows not taken by reason, and the values not taken: the canonical label where the API gave one, the file's spelling, the rows. */
+function NotTakenDetails({
+  reasons,
+  values,
+  tone,
+}: {
+  reasons: Extract<EligibilityPanel, { kind: "zero" }>["reasons"];
+  values: Extract<EligibilityPanel, { kind: "zero" }>["values"];
+  tone: Tone;
+}) {
+  const t = useTranslations("bulkFlow");
+  const locale = useLocale() as Locale;
+  const n = (count: number) => formatNumber(count, locale);
+  const heading = `text-xs font-semibold uppercase tracking-wide ${tone === "amber" ? "text-amber-900/80" : "text-slate-600"}`;
+  return (
+    <>
+      {reasons.length > 0 && (
         <div className="space-y-1">
-          <p className="text-xs font-semibold uppercase tracking-wide text-amber-900/80">{t("eligibility.reasons")}</p>
+          <p className={heading}>{t("eligibility.reasons")}</p>
           <ul className="space-y-0.5 text-sm" data-testid="bulk-eligibility-reasons">
-            {verdict.reasons.map((r) => (
+            {reasons.map((r) => (
               <li key={r.reason} className="flex justify-between gap-4">
                 <span>{t(`skipReasons.${r.reason}`)}</span>
                 <span className="font-mono tabular-nums">{n(r.rows)}</span>
@@ -321,11 +345,11 @@ function EligibilityVerdict({ verdict }: { verdict: EligibilityPanel }) {
           </ul>
         </div>
       )}
-      {verdict.values.length > 0 && (
+      {values.length > 0 && (
         <div className="space-y-1">
-          <p className="text-xs font-semibold uppercase tracking-wide text-amber-900/80">{t("eligibility.values")}</p>
+          <p className={heading}>{t("eligibility.values")}</p>
           <ul className="space-y-0.5 text-sm" data-testid="bulk-eligibility-values">
-            {verdict.values.map((v) => (
+            {values.map((v) => (
               <li key={v.key} className="flex flex-wrap items-baseline gap-x-2">
                 <span className="font-mono">{v.shown}</span>
                 {v.fileSpelling && <span className="text-xs">({t("eligibility.fileSpelling", { name: v.fileSpelling })})</span>}
@@ -338,13 +362,23 @@ function EligibilityVerdict({ verdict }: { verdict: EligibilityPanel }) {
           </ul>
         </div>
       )}
-      <div className="flex items-start gap-2 rounded-md border border-amber-400/60 bg-white/70 p-3" data-testid="bulk-eligibility-ask-masterkey">
-        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden />
-        <div>
-          <p className="text-sm font-medium">{t("eligibility.askMasterkey")}</p>
-          <p className="text-xs">{t("eligibility.askMasterkeyHint")}</p>
-        </div>
+    </>
+  );
+}
+
+/** Where to go for access to the rows outside it. */
+function AskMasterkey({ tone }: { tone: Tone }) {
+  const t = useTranslations("bulkFlow");
+  return (
+    <div
+      className={`flex items-start gap-2 rounded-md border bg-white/70 p-3 ${tone === "amber" ? "border-amber-400/60" : "border-slate-300"}`}
+      data-testid="bulk-eligibility-ask-masterkey"
+    >
+      <ShieldAlert className={`mt-0.5 h-4 w-4 shrink-0 ${tone === "amber" ? "text-amber-700" : "text-slate-600"}`} aria-hidden />
+      <div>
+        <p className="text-sm font-medium">{t("eligibility.askMasterkey")}</p>
+        <p className="text-xs">{t("eligibility.askMasterkeyHint")}</p>
       </div>
-    </section>
+    </div>
   );
 }

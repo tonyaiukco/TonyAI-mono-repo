@@ -73,6 +73,39 @@ export async function companiesWithActiveSuperAdmin(db: Db, subsidiaryIds: reado
   return new Set(rows.map((r) => r.subsidiaryId));
 }
 
+/**
+ * The active super_admins of each company among `subsidiaryIds` — one query
+ * (the same reading as `companiesWithActiveSuperAdmin`, keeping who they are).
+ */
+export async function activeSuperAdminsOf(db: Db, subsidiaryIds: readonly string[]): Promise<Map<string, Set<string>>> {
+  const ids = [...new Set(subsidiaryIds)];
+  const out = new Map<string, Set<string>>();
+  if (!ids.length) return out;
+  const rows = await db.userSubsidiaryAccess.findMany({
+    where: { subsidiaryId: { in: ids }, ...SUPER_ADMIN_ROW, profile: ACTIVE_ACCOUNT, membership: ACCEPTED_MEMBERSHIP },
+    select: { subsidiaryId: true, userId: true },
+  });
+  for (const r of rows) {
+    const set = out.get(r.subsidiaryId) ?? new Set<string>();
+    set.add(r.userId);
+    out.set(r.subsidiaryId, set);
+  }
+  return out;
+}
+
+/**
+ * PR2 (item 27): whether a routed company queue still has someone to decide
+ * it — an active super_admin of the company OTHER THAN the item's author, who
+ * may never decide their own item. An author promoted since the submission to
+ * the company's only super_admin leaves the queue unstaffed, so the masterkeys
+ * decide it (spec submission-review, "Fallback and self-review").
+ */
+export function staffedBesidesAuthor(superAdmins: ReadonlySet<string> | undefined, author: string | null): boolean {
+  if (!superAdmins) return false;
+  for (const id of superAdmins) if (id !== author) return true;
+  return false;
+}
+
 interface PendingRef {
   id: string;
   status: string;
@@ -124,9 +157,10 @@ export async function currentAssignments(
 /**
  * The approver of an attempt with a stored route: its queue's — the
  * masterkeys, or the owning company's super_admins. When the company has no
- * active super_admin any more (one withdrawn since the submission), the
- * masterkeys decide it, the fallback the rule has always had; the route
- * itself never moves.
+ * active super_admin other than the item's author any more (one withdrawn
+ * since the submission, or the author promoted to its only one —
+ * `staffedBesidesAuthor`), the masterkeys decide it, the fallback the rule has
+ * always had; the route itself never moves (its row is not rewritten).
  */
 export function routedApprover(queue: string, companyStaffedNow: boolean): RecordApprover {
   return queue === 'company_super_admins' && companyStaffedNow ? 'super_admin' : 'masterkey';
@@ -227,16 +261,17 @@ export async function approversFor(
   const pending = records.filter((r) => isPending(r.status));
   for (const r of records) if (!isPending(r.status)) out.set(r.id, null);
   if (!pending.length) return out;
-  const [authors, staffed, routed] = await Promise.all([
+  const [authors, superAdmins, routed] = await Promise.all([
     authorRolesIn(db, organisationId, pending),
-    companiesWithActiveSuperAdmin(db, pending.map((r) => r.subsidiaryId)),
+    activeSuperAdminsOf(db, pending.map((r) => r.subsidiaryId)),
     assignments ? Promise.resolve(assignments) : currentAssignments(db, subject, pending),
   ]);
+  const staffed = new Set(superAdmins.keys());
   for (const r of pending) {
     // PR2: the current attempt's stored route; the live rule for a legacy one.
     const assignment = routed.get(r.id);
     if (assignment) {
-      out.set(r.id, routedApprover(assignment.queue, staffed.has(r.subsidiaryId)));
+      out.set(r.id, routedApprover(assignment.queue, staffedBesidesAuthor(superAdmins.get(r.subsidiaryId), r.createdBy)));
       continue;
     }
     out.set(
@@ -317,7 +352,7 @@ async function checkRecordApprover(
   record: DecidedItem,
   kind: DecisionKind,
 ): Promise<{ approver: RecordApprover; deciderRole: RequestUser['role'] }> {
-  const [decider, authors, staffed, routed] = await Promise.all([
+  const [decider, authors, superAdmins, routed] = await Promise.all([
     tx.profile.findUnique({
       where: { id: user.id },
       select: {
@@ -329,7 +364,7 @@ async function checkRecordApprover(
       },
     }),
     authorRolesIn(tx, user.organisationId, [record]),
-    companiesWithActiveSuperAdmin(tx, [record.subsidiaryId]),
+    activeSuperAdminsOf(tx, [record.subsidiaryId]),
     record.id && record.submissionCount !== undefined
       ? currentAssignments(tx, record.subject ?? 'record', [{ id: record.id, status: record.status ?? 'submitted', submissionCount: record.submissionCount }])
       : Promise.resolve(new Map<string, CurrentAssignment>()),
@@ -363,12 +398,13 @@ async function checkRecordApprover(
   // transaction; the live rule for a legacy attempt. The decider's current
   // authority is checked either way (above and `mayDecideRecord`).
   const assignment = record.id ? routed.get(record.id) : undefined;
+  const companySuperAdmins = superAdmins.get(record.subsidiaryId);
   const approver = assignment
-    ? routedApprover(assignment.queue, staffed.has(record.subsidiaryId))
+    ? routedApprover(assignment.queue, staffedBesidesAuthor(companySuperAdmins, record.createdBy))
     : recordApprover({
         authorRole: authors.roleOf(record),
         authorDisabled: authors.disabled(record),
-        companyHasActiveSuperAdmin: staffed.has(record.subsidiaryId),
+        companyHasActiveSuperAdmin: !!companySuperAdmins?.size,
       });
   if (!mayDecideRecord({ id: user.id, role: deciderRole }, record, approver)) {
     throw new NotRecordApproverError(approver);
@@ -412,10 +448,16 @@ export async function awaitingDecisionWhere(
   // Authors who are super_admins of the record's company (their records go to
   // the masterkeys while they are not disabled, whether or not they accepted).
   const bySuperAdmin: Prisma.ActivityRecordWhereInput[] = superAdminRows.map((r) => ({ createdBy: r.userId, subsidiaryId: r.subsidiaryId }));
-  // Companies staffed by an ACTIVE super_admin (an accepted membership).
-  const staffed = [...new Set(superAdminRows
-    .filter((r) => r.membership.acceptedAt !== null)
-    .map((r) => r.subsidiaryId))];
+  // Companies staffed by an ACTIVE super_admin (an accepted membership), and
+  // who staffs them (a routed item's author never counts for its own queue).
+  const activeRows = superAdminRows.filter((r) => r.membership.acceptedAt !== null);
+  const staffed = [...new Set(activeRows.map((r) => r.subsidiaryId))];
+  const superAdminsByCompany = new Map<string, Set<string>>();
+  for (const r of activeRows) {
+    const set = superAdminsByCompany.get(r.subsidiaryId) ?? new Set<string>();
+    set.add(r.userId);
+    superAdminsByCompany.set(r.subsidiaryId, set);
+  }
   const pending: Prisma.ActivityRecordWhereInput = { status: { in: [...PENDING_STATUSES] } };
   const toMasterkeys: Prisma.ActivityRecordWhereInput[] = [
     ...(masterkeyIds.length ? [{ createdBy: { in: masterkeyIds } }] : []),
@@ -447,7 +489,7 @@ export async function awaitingDecisionWhere(
          WHERE b.organisation_id = ${organisationId}::uuid AND b.status IN ('submitted', 'under_review')`;
   const scope = new Set(user.accessibleSubsidiaryIds);
   const awaiting = routed.filter((r) => {
-    const approver = routedApprover(r.queue, staffed.includes(r.subsidiaryId));
+    const approver = routedApprover(r.queue, staffedBesidesAuthor(superAdminsByCompany.get(r.subsidiaryId), r.createdBy));
     if (user.role === 'masterkey') return approver === 'masterkey';
     // A super_admin of the company, who is not its author (never a self-decision).
     return approver === 'super_admin' && scope.has(r.subsidiaryId) && r.createdBy !== user.id;
