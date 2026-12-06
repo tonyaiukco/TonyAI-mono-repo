@@ -736,7 +736,8 @@ export class ReportsService {
           factorValue: Number(calc.factorValue ?? 0),
           factorUnit: calc.factorUnit ?? '',
           methodology: calc.methodology ?? '',
-          source: calc.source ?? '',
+          // Historical seed citations append a standing sentence. Keep the citation and its demo designation.
+          source: (calc.source ?? '').replace(/(demo placeholder), NOT an authoritative value$/, '$1'),
           version: calc.version ?? '',
           ...(calc.conversionBasis
             ? { conversionBasis: calc.conversionBasis, ...(networkGasScaling(snapshot) ? { gasComposition: true } : {}) }

@@ -159,7 +159,7 @@ import { EntriesJump } from "@/components/data-entry/entries-jump";
 import { RecordsTable, type AttachRequest } from "@/components/data-entry/records-table";
 import { PackageSheet } from "@/components/fuel-packages/package-sheet";
 import { attachableRecords, recordLabel, refrigerantShortcut } from "@/lib/evidence-view";
-import { factorReleaseId, formatSealDate, sealDateFor, type SealDates } from "@/lib/release-seal-view";
+import { factorReleaseId, factorSourceLabel, formatSealDate, sealDateFor, type SealDates } from "@/lib/release-seal-view";
 import { useReleaseSealDates } from "@/lib/use-release-seal-dates";
 import {
   ACTIVITY_UNITS,
@@ -3454,7 +3454,7 @@ function PreviewCard({
               <Row label={t("preview.methodology")} value={preview.methodology} />
               <Row
                 label={t("preview.source")}
-                value={t("preview.sourceValue", { source: preview.source, version: preview.version })}
+                value={t("preview.sourceValue", { source: factorSourceLabel(preview.source), version: preview.version })}
               />
               {(() => {
                 // The factor release's seal date (UAT round 2, S2), when the list knows it.

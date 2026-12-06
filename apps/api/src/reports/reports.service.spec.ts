@@ -2407,6 +2407,14 @@ describe('ReportsService — activity types and factor standing (LP3-03)', () =>
     expect(buildReportHtml(await service.assemble(admin, q))).not.toContain('<tr><td>Fuel (Diesel)</td>');
   });
 
+  it('retains the source citation and demo designation of historical seed calculations', async () => {
+    const source = 'Fixture citation — 2026 demo placeholder, NOT an authoritative value';
+    stubRecords(prisma, [makeRecord({ calculation: v2({ source }) })]);
+    const report = await service.assemble(admin, q);
+    expect(report.factors[0].source).toBe('Fixture citation — 2026 demo placeholder');
+    expect(buildReportHtml(report)).not.toContain('NOT an authoritative value');
+  });
+
   it('labels a factor\'s `unspecified` lookup "Not specified", and an unknown token as itself', () => {
     expect(activityTypeLabel({ category: 'Fuel', activityType: 'unspecified' })).toBe('Not specified');
     expect(activityTypeLabel({ category: 'Fuel', activityType: 'kerosene_x' })).toBe('kerosene_x');

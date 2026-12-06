@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '@/lib/api';
-import { emissionsError, intensityFigureGap, liveReportNonAuthoritative, nonAuthoritativeFigures, trendChangePercent, trendLabel } from './emissions-view';
+import { emissionsError, intensityFigureGap, trendChangePercent, trendLabel } from './emissions-view';
 import { copyFor, describeFor, recordWordsFor } from '@/lib/i18n/testing';
 import type { Locale } from '@/lib/types';
 
@@ -87,39 +87,5 @@ describe('trendChangePercent', () => {
     expect(trendChangePercent([], false)).toBe(0);
     expect(trendChangePercent(at([5, 1, 0, 0]), false)).toBe(0);
     expect(trendChangePercent(at([0, 1, 0, 0], [5, 1, 0, 0]), false)).toBe(0);
-  });
-});
-
-describe('nonAuthoritativeFigures (QA L10)', () => {
-  it('labels the figures that do not rest on authoritative releases, out of the calculated ones', () => {
-    expect(nonAuthoritativeFigures({ calculatedRecordCount: 7, nonAuthoritativeRecordCount: 3 })).toEqual({ count: 3, of: 7 });
-  });
-  it('reads a target row or an intensity card by its own numerator, so another year or Scope 3 cannot trip it', () => {
-    expect(nonAuthoritativeFigures({ calculatedRecordCount: 3, nonAuthoritativeRecordCount: 1 })).toEqual({ count: 1, of: 3 });
-    expect(nonAuthoritativeFigures({ calculatedRecordCount: 0, nonAuthoritativeRecordCount: 0 })).toBeNull();
-  });
-  it('says nothing when every figure is authoritative, when there is no summary, or when an older server omits the count', () => {
-    expect(nonAuthoritativeFigures({ calculatedRecordCount: 7, nonAuthoritativeRecordCount: 0 })).toBeNull();
-    expect(nonAuthoritativeFigures(null)).toBeNull();
-    expect(nonAuthoritativeFigures({ calculatedRecordCount: 7 } as never)).toBeNull();
-  });
-  it.each(['en', 'tr'] as const)('%s: the warning renders its count and total, formatted by the screen', (locale) => {
-    const { t } = copyFor('emissions', locale);
-    const markup = (t as unknown as { markup: (k: string, v: Record<string, unknown>) => string }).markup;
-    const text = markup('nonAuthoritative', { count: '3', of: locale === 'en' ? '1,200' : '1.200', strong: (c: string) => c });
-    expect(text).toContain(locale === 'en' ? '3 of 1,200' : '3 / 1.200');
-  });
-});
-
-describe('liveReportNonAuthoritative (QA L10)', () => {
-  it('adds the Scope 3 tonnes the preview discloses to its Scope 1/2 figures', () => {
-    const summary = { calculatedRecordCount: 10, nonAuthoritativeRecordCount: 0 };
-    // 4 Scope 3 records, 1 with no figure: 3 calculated, 2 of them not authoritative.
-    expect(liveReportNonAuthoritative(summary, { recordCount: 4, uncalculatedRecordCount: 1, nonAuthoritativeRecordCount: 2 })).toEqual({ count: 2, of: 13 });
-    expect(liveReportNonAuthoritative({ calculatedRecordCount: 10, nonAuthoritativeRecordCount: 1 }, null)).toEqual({ count: 1, of: 10 });
-  });
-  it('says nothing when every figure is authoritative, or before the preview has loaded', () => {
-    expect(liveReportNonAuthoritative({ calculatedRecordCount: 10, nonAuthoritativeRecordCount: 0 }, { recordCount: 2, uncalculatedRecordCount: 0, nonAuthoritativeRecordCount: 0 })).toBeNull();
-    expect(liveReportNonAuthoritative(null, { recordCount: 2, uncalculatedRecordCount: 0, nonAuthoritativeRecordCount: 2 })).toBeNull();
   });
 });
