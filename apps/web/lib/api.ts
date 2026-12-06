@@ -138,6 +138,7 @@ import type {
   RegistrationStatus,
   ReplaceUserAccessRequest,
   UpdateUserRoleRequest,
+  ListedUserDTO,
   UserSummaryDTO,
   CentralReporterGrantInput,
 } from "@tonyai/shared-types";
@@ -615,7 +616,7 @@ export const api = {
   // --- Users and invitations (LP4-01; a masterkey for the organisation, a
   // super_admin for the standard users of its own companies) ---
   /** Members the caller administers, newest first; a super_admin reads only the grants inside its companies. */
-  listUsersPage: (params: ListUsersParams = {}) => apiCursorPage<UserSummaryDTO>("/users", params),
+  listUsersPage: (params: ListUsersParams = {}) => apiCursorPage<ListedUserDTO>("/users", params),
   /** Invites an account with its `access` (a super_admin's companies, or a
    *  standard user's one company and categories; none for an auditor); the
    *  answer's `invitation` says whether the email went out. */

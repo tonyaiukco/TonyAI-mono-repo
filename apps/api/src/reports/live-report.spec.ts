@@ -179,7 +179,7 @@ describe('standing now, on the screen as in the PDF (QA L10)', () => {
       rec({ id: 'rec-c', periodValue: 'March', scope: 3, category: 'Water', calculation: v2(4, 'rel-gone') }),
     ]);
     tx.factorRelease.findMany.mockImplementation((async ({ where }: { where: { id: { in: string[] } } }) =>
-      where.id.in.includes('rel-gone') ? [{ id: 'rel-gone', withdrawnAt: null, withdrawalReason: null }] : []) as never);
+      where.id.in.includes('rel-gone') ? [{ id: 'rel-gone', status: 'withdrawn', sealedAt: new Date('2025-05-01T00:00:00Z'), withdrawnAt: null, withdrawalReason: null }] : []) as never);
     const meta = await service.meta(user, 2024);
     const data = await service.assemble(user, q);
     expect(meta.summary.calculatedRecordCount).toBe(2);

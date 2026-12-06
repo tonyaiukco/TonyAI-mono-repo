@@ -229,7 +229,11 @@ export type ReportEvidenceReference = Pick<EvidenceDTO,
  * withdrawal never updates this captured disclosure or recalculates a figure. */
 export type ReportReleaseStanding = Pick<FactorReleaseDTO,
   'id' | 'status' | 'withdrawnAt' | 'withdrawnBy' | 'withdrawalReason'
-> & { publication: Omit<FactorReleaseSnapshot, 'id' | 'status'> };
+> & {
+  /** Database seal timestamp at capture. Absent on older retained datasets. */
+  sealedAt?: string | null;
+  publication: Omit<FactorReleaseSnapshot, 'id' | 'status'>;
+};
 
 export interface ReportReviewAssessment {
   /** These three disjoint sets exhaust dataset.records. Empty is not complete.

@@ -212,6 +212,8 @@ export interface ReportFactorRow {
   activityType: string | null;
   /** The release, as `<publisher> <edition>` — or the pre-LP3-03 label. */
   release: string;
+  sealedAt?: string | null;
+  conversionRelease?: { publisher: string; edition: string; sealedAt: string | null } | null;
   /** Whether a report may rely on it: decided by `isAuthoritativeSnapshot` over
    *  the whole path (factor AND conversion), never by the factor alone. */
   standing: string;

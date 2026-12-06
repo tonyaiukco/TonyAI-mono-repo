@@ -624,3 +624,5 @@ operators by id, never by key). `storage:reconcile --verify` hashes every
 issuance's object too. The issue and the download take the report exports'
 quota and lease (EXPORT); the list and one issuance's metadata are reads. The
 screen and the web client (`api.ts`) are LP4-03 PR B's (E9).
+
+New captures retain each referenced factor and conversion release’s database seal timestamp in `releases[].sealedAt`, alongside its publication. A null seal is unknown. Older captures can omit the field and retain their original content and fingerprint.

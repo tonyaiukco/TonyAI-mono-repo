@@ -614,16 +614,13 @@ export class ReportsService {
         if (snapshot.conversion) releaseIds.add(snapshot.conversion.release.id);
       }
     }
-    const withdrawals = new Map<string, ReleaseWithdrawal>(
-      releaseIds.size === 0
-        ? []
-        : (
-            await db.factorRelease.findMany({
-              where: { id: { in: [...releaseIds] }, status: 'withdrawn' },
-              select: { id: true, withdrawnAt: true, withdrawalReason: true },
-            })
-          ).map((w) => [w.id, { at: w.withdrawnAt, reason: w.withdrawalReason }]),
-    );
+    const releases = releaseIds.size ? await db.factorRelease.findMany({
+      where: { id: { in: [...releaseIds] } },
+      select: { id: true, status: true, sealedAt: true, withdrawnAt: true, withdrawalReason: true },
+    }) : [];
+    const seals = new Map(releases.map((r) => [r.id, r.sealedAt?.toISOString() ?? null]));
+    const withdrawals = new Map<string, ReleaseWithdrawal>(releases.filter((r) => r.status === 'withdrawn')
+      .map((r) => [r.id, { at: r.withdrawnAt, reason: r.withdrawalReason }]));
 
     // One mapper for both tables: a withdrawn figure is disclosed beside the
     // same identifying columns the ledger uses, so the reader can tell which of
@@ -728,6 +725,12 @@ export class ReportsService {
           release: provenance
             ? `${provenance.factorRelease.publisher} ${provenance.factorRelease.edition}`
             : v.text('preReleaseLibrary'),
+          sealedAt: provenance ? seals.get(provenance.factorRelease.id) ?? null : null,
+          conversionRelease: provenance?.conversion ? {
+            publisher: provenance.conversion.release.publisher,
+            edition: provenance.conversion.release.edition,
+            sealedAt: seals.get(provenance.conversion.release.id) ?? null,
+          } : null,
           standing: factorStanding(snapshot, withdrawals, v).text,
           geographyCode: calc.geographyCode ?? '',
           factorValue: Number(calc.factorValue ?? 0),

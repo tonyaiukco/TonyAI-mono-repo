@@ -132,7 +132,7 @@ export function periodLock(row: LockRow): PeriodLockDTO {
 }
 
 const RELEASE_STANDING_SELECT = {
-  ...RELEASE_SNAPSHOT_SELECT, withdrawnAt: true, withdrawnBy: true, withdrawalReason: true,
+  ...RELEASE_SNAPSHOT_SELECT, sealedAt: true, withdrawnAt: true, withdrawnBy: true, withdrawalReason: true,
 } as const satisfies Prisma.FactorReleaseSelect;
 type ReleaseRow = Prisma.FactorReleaseGetPayload<{ select: typeof RELEASE_STANDING_SELECT }>;
 
@@ -142,6 +142,7 @@ export function releaseStanding(row: ReleaseRow): ReportReleaseStanding {
   return {
     id,
     status,
+    sealedAt: isoOrNull(row.sealedAt),
     withdrawnAt: isoOrNull(row.withdrawnAt),
     withdrawnBy: row.withdrawnBy,
     withdrawalReason: row.withdrawalReason,

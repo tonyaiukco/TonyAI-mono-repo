@@ -73,10 +73,10 @@ describe('evidenceReference, periodLock, releaseStanding', () => {
   it("spells a release's publication as the engine's snapshot does — a date-only publication", () => {
     const standing = releaseStanding({
       id: 'rel', publisher: 'DESNZ', title: 'T', edition: '2026', ordinal: 3, status: 'withdrawn', sourceUrl: null, licence: 'OGL',
-      publishedAt: new Date('2026-06-01T00:00:00Z'), gwpSet: 'AR5', withdrawnAt: T, withdrawnBy: 'TonyAI', withdrawalReason: 'Erratum',
+      sealedAt: T, publishedAt: new Date('2026-06-01T00:00:00Z'), gwpSet: 'AR5', withdrawnAt: T, withdrawnBy: 'TonyAI', withdrawalReason: 'Erratum',
     } as Parameters<typeof releaseStanding>[0]);
     expect(standing).toEqual({
-      id: 'rel', status: 'withdrawn', withdrawnAt: '2026-03-01T10:20:30.456Z', withdrawnBy: 'TonyAI', withdrawalReason: 'Erratum',
+      id: 'rel', status: 'withdrawn', sealedAt: T.toISOString(), withdrawnAt: '2026-03-01T10:20:30.456Z', withdrawnBy: 'TonyAI', withdrawalReason: 'Erratum',
       publication: { publisher: 'DESNZ', title: 'T', edition: '2026', ordinal: 3, sourceUrl: null, licence: 'OGL', publishedAt: '2026-06-01', gwpSet: 'AR5' },
     });
   });

@@ -87,6 +87,8 @@ import { storedUnit } from './storable-unit';
 // The cap is the lookup's; exported here too, where the engine's spec reads it.
 export { FACTOR_CANDIDATE_CAP } from './factor-lookup';
 
+const CUSTOMER_RELEASE = { ...SEALED, status: 'authoritative' } as const;
+
 type ConversionRow = UnitConversion & { release: FactorRelease };
 
 
@@ -152,7 +154,7 @@ export class CalculationsService {
         category: filter.category,
         geographyCode: filter.geographyCode,
         reportingYear: filter.year,
-        release: SEALED,
+        release: CUSTOMER_RELEASE,
       },
       // Only the snapshot's columns: the release's people and notes never
       // leave the database on this path, by construction.
@@ -171,7 +173,7 @@ export class CalculationsService {
         { normalizedUnit: 'asc' },
       ],
     });
-    return factors.map((f) => ({
+    return factors.filter((f) => f.release.status === CUSTOMER_RELEASE.status).map((f) => ({
       ...this.toFactorDTO(f),
       activityType: f.activityType,
       gas: f.gas as EmissionFactorDetailDTO['gas'],
@@ -186,19 +188,19 @@ export class CalculationsService {
   /**
    * The library's sealed releases with their seal date (UAT round 2, S2), so a
    * screen can say when the package behind a figure was sealed. Reference data,
-   * not tenant-scoped. Withdrawn releases stay listed: past figures cite them.
+   * not tenant-scoped. Only current reference releases are offered.
    * Only the snapshot's columns and `sealedAt` are selected, so reviewer,
    * withdrawer and notes never leave the database on this path.
    */
   async listSealedReleases(): Promise<SealedFactorReleaseDTO[]> {
     const releases = await this.prisma.factorRelease.findMany({
-      where: SEALED,
+      where: CUSTOMER_RELEASE,
       select: { ...RELEASE_SNAPSHOT_SELECT, sealedAt: true },
       orderBy: [{ publisher: 'asc' }, { ordinal: 'asc' }],
     });
     // `SEALED` filters out a null seal; the guard keeps the wire type honest.
     return releases.flatMap((r) =>
-      r.sealedAt ? [{ ...releaseSnapshot(r), sealedAt: r.sealedAt.toISOString() }] : [],
+      r.status === CUSTOMER_RELEASE.status && r.sealedAt ? [{ ...releaseSnapshot(r), sealedAt: r.sealedAt.toISOString() }] : [],
     );
   }
 

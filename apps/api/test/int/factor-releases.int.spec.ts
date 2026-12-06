@@ -8,8 +8,7 @@ import { loadTrReleases } from './tr-releases';
 /**
  * UAT round 2, S2 (OpenSpec `uat2-team-decisions-copy`, task 5.2): the sealed
  * release list on the real library, read as the runtime role. Its seal dates
- * must be the database's own `sealed_at`, and every sealed release — withdrawn
- * ones included — must be listed, and no unsealed one.
+ * must be the database's own `sealed_at`, and the list covers exactly the sealed reference releases.
  */
 
 let runtime: PrismaService;
@@ -28,7 +27,7 @@ type SealRow = { id: string; status: string; sealedAt: Date };
 describe('GET /factors/releases on the real library (uat2-team-decisions-copy)', () => {
   it('lists exactly the sealed releases, each with the seal timestamp the database holds', async () => {
     const rows = await runtime.$queryRawUnsafe<SealRow[]>(
-      `SELECT id::text AS id, status, sealed_at AS "sealedAt" FROM factor_releases WHERE sealed_at IS NOT NULL`,
+      `SELECT id::text AS id, status, sealed_at AS "sealedAt" FROM factor_releases WHERE sealed_at IS NOT NULL AND status = 'authoritative'`,
     );
     const listed = await new CalculationsService(runtime, INT_FACTOR_POLICY).listSealedReleases();
 

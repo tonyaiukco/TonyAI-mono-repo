@@ -696,9 +696,17 @@ describe('membershipRows — the Users rows of one person (PR2, item 22)', () =>
 
   it('a legacy withdrawal that named no role shows a null role, never one made up, and a plan that asks for it', () => {
     const rows = membershipRows(baseRow({ subsidiaryAccess: [] }), [removal({ role: null, categoriesKnown: false, categories: [], source: 'audit_backfill' })], whole);
+    expect(rows).toHaveLength(1);
     const removed = rows.find((r) => r.state === 'access_removed')!;
     expect(removed.role).toBeNull();
     expect(removed.removal?.plan).toEqual({ ready: false, missing: ['role', 'categories'] });
+  });
+
+  it('projects a hidden withdrawal like a person with no visible history', () => {
+    const person = baseRow({ subsidiaryAccess: [] });
+    const view = { scope: new Set([A]), view: null };
+    expect(membershipRows(person, [removal({ subsidiaryId: B })], view))
+      .toEqual(membershipRows(person, [], view));
   });
 
   it('a pending membership shows its invitation; a cancelled one reads as expired', () => {
@@ -825,11 +833,41 @@ describe('UsersQueryService — a withdrawal the reader restores keeps the perso
   const viewingA = () => makeMasterkey({ organisationId: ORG, accessibleSubsidiaryIds: [A, B, C], viewSubsidiaryId: A });
   const superAdminOf = (id: string) => makeSuperAdmin({ accessibleSubsidiaryIds: [id] });
 
+  it('keeps the whole reporter grant editable while reporting access within the selected company', async () => {
+    const pending = member('su-none', 'standard_user');
+    pending.organisationMemberships[0] = membershipOf('standard_user', { status: 'sent' });
+    const { service } = directory([pending,
+      member('su-c', 'standard_user', { [B]: ['Fuel'] }, ORG, {
+        kinds: { [B]: 'central_reporter' }, removals: [{ subsidiaryId: A }],
+      }),
+    ]);
+    const all = await service.list(makeMasterkey({ organisationId: ORG }), {});
+    expect(all.items.find((u) => u.id === pending.id)?.accessState).toBe('invited');
+    expect(all.items.find((u) => u.id === ID['su-c'])?.accessState).toBe('active');
+    const selected = await service.list(viewingA(), {});
+    expect(selected.items[0]).toMatchObject({ accessState: 'access_removed', access: [{ subsidiaryId: B }] });
+  });
+
+  it('distinguishes the final withdrawal, a fresh account and organisation-wide access on People', async () => {
+    const { service } = directory([
+      member('su-ac', 'standard_user', {}, ORG, { removals: [{ categoriesKnown: false }] }),
+      member('su-none', 'standard_user'), member('mk', 'masterkey'),
+    ]);
+    const { items } = await service.list(makeMasterkey({ organisationId: ORG }), {});
+    const byId = new Map(items.map((u) => [u.id, u]));
+    expect(byId.get(ID['su-ac'])).toMatchObject({
+      status: 'active', accessState: 'access_removed',
+      withdrawals: [{ subsidiaryId: A, plan: { ready: false, missing: ['categories'] } }],
+    });
+    expect(byId.get(ID['su-none'])).toMatchObject({ accessState: 'no_access', withdrawals: [] });
+    expect(byId.get(ID.mk)).toMatchObject({ accessState: 'active', access: [] });
+  });
+
   it("A's super_admin lists the standard user whose A row was withdrawn while B's stays — and no one else", async () => {
     const { service } = withdrawn();
     expect((await service.list(superAdminOfA(), {})).items.map((u) => name(u.id))).toEqual(['su-ac']);
     // Shown with nothing of B.
-    expect((await service.list(superAdminOfA(), {})).items[0]).toMatchObject({ access: [], role: 'standard_user' });
+    expect((await service.list(superAdminOfA(), {})).items[0]).toMatchObject({ access: [], role: 'standard_user', accessState: 'access_removed', withdrawals: [{ subsidiaryId: A, plan: { ready: true } }] });
     const rows = await service.memberships(superAdminOfA(), {});
     expect(rows.items.map((r) => [name(r.profileId), r.subsidiaryId, r.state])).toEqual([['su-ac', A, 'access_removed']]);
     expect(rows.items[0]!.removal).toMatchObject({ id: 'su-ac-removal-0', plan: { ready: true } });

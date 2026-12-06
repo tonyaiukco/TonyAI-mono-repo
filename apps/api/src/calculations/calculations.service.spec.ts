@@ -1060,7 +1060,7 @@ describe('CalculationsService.listFactors', () => {
   });
 
   it('passes optional filters through to Prisma and maps to detail DTOs with their release', async () => {
-    const release = makeRelease({ status: 'placeholder', edition: '2026.1', ordinal: 202601 });
+    const release = makeRelease({ status: 'authoritative', edition: '2026.1', ordinal: 202601 });
     // Every dimension off its default, so a mapping that dropped one fails.
     prisma.emissionFactor.findMany.mockResolvedValue([
       makeFactor({ id: 'f1', release, gas: 'CO2', gasCoverage: null, scope2Method: 'market', calorificBasis: 'net', dataYear: 2023 }),
@@ -1069,7 +1069,7 @@ describe('CalculationsService.listFactors', () => {
     const result = await service.listFactors({ category: 'Electricity', geographyCode: 'TR', year: 2024 });
 
     expect(prisma.emissionFactor.findMany).toHaveBeenCalledWith({
-      where: { category: 'Electricity', geographyCode: 'TR', reportingYear: 2024, release: { sealedAt: { not: null } } },
+      where: { category: 'Electricity', geographyCode: 'TR', reportingYear: 2024, release: { status: 'authoritative', sealedAt: { not: null } } },
       include: {
         release: {
           select: {
@@ -1101,7 +1101,7 @@ describe('CalculationsService.listFactors', () => {
       scope2Method: 'market',
       calorificBasis: 'net',
       dataYear: 2023,
-      release: { id: release.id, status: 'placeholder', edition: '2026.1', ordinal: 202601 },
+      release: { id: release.id, status: 'authoritative', edition: '2026.1', ordinal: 202601 },
     });
     expect(typeof result[0].createdAt).toBe('string');
     // A release's people and notes stay off the wire.
@@ -1115,7 +1115,7 @@ describe('CalculationsService.listFactors', () => {
     await service.listFactors({});
 
     expect(prisma.emissionFactor.findMany).toHaveBeenCalledWith({
-      where: { category: undefined, geographyCode: undefined, reportingYear: undefined, release: { sealedAt: { not: null } } },
+      where: { category: undefined, geographyCode: undefined, reportingYear: undefined, release: { status: 'authoritative', sealedAt: { not: null } } },
       include: { release: { select: expect.not.objectContaining({ reviewedBy: true }) } },
       orderBy: expect.any(Array),
     });
@@ -2494,7 +2494,7 @@ describe('CalculationsService.listSealedReleases (UAT round 2, S2)', () => {
     const { findMany, service } = makeService([]);
     await service.listSealedReleases();
     expect(findMany).toHaveBeenCalledWith({
-      where: { sealedAt: { not: null } },
+      where: { status: 'authoritative', sealedAt: { not: null } },
       select: expect.objectContaining({ id: true, edition: true, status: true, sealedAt: true }),
       orderBy: [{ publisher: 'asc' }, { ordinal: 'asc' }],
     });
@@ -2523,10 +2523,9 @@ describe('CalculationsService.listSealedReleases (UAT round 2, S2)', () => {
     ]);
   });
 
-  it('keeps a withdrawn release, because past figures still cite it', async () => {
-    const { service } = makeService([releaseRow({ id: 'rel-old', status: 'withdrawn' })]);
-    const [release] = await service.listSealedReleases();
-    expect(release).toMatchObject({ id: 'rel-old', status: 'withdrawn', sealedAt: '2026-11-05T09:30:00.000Z' });
+  it.each(['fixture', 'placeholder', 'withdrawn'])('omits a %s release', async (status) => {
+    const { service } = makeService([releaseRow({ id: 'rel-old', status })]);
+    expect(await service.listSealedReleases()).toEqual([]);
   });
 
   it('never lists a row whose seal is missing, even if the query let one through', async () => {

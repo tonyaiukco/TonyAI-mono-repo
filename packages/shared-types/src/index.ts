@@ -1882,6 +1882,12 @@ export interface UserSummaryDTO {
   createdAt: string;
 }
 
+/** Account lifecycle is independent of effective access in the selected view. */
+export interface ListedUserDTO extends UserSummaryDTO {
+  accessState: 'active' | 'invited' | 'disabled' | 'access_removed' | 'no_access';
+  withdrawals: NonNullable<import('./organisations').MembershipRowDTO['removal']>[];
+}
+
 /** GET /api/v1/users — newest first, keyset-paged (`CursorPage`). */
 export type ListUsersParams = CursorPageParams;
 
@@ -2933,8 +2939,7 @@ export interface FactorReleaseSnapshot {
 /**
  * A sealed release as `GET /factors/releases` lists it (UAT round 2, S2): the
  * snapshot's columns plus the seal date, so a screen can say when the package
- * behind a figure was sealed. Never reviewer, withdrawer or notes. Withdrawn
- * releases are listed too: past figures still cite them.
+ * behind a figure was sealed. Only current authoritative releases appear.
  */
 export interface SealedFactorReleaseDTO extends FactorReleaseSnapshot {
   // `status` here is the release's CURRENT status (it may since have been
