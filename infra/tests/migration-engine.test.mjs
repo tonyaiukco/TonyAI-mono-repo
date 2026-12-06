@@ -82,7 +82,7 @@ test('privilege checker pins identity and uses read-only transaction, preserving
   const calls = [];
   let identity = 'postgres';
   const client = { $transaction: async (fn, options) => {
-    assert.equal(options.timeout, 120_000);
+    assert.equal(options.timeout, 600_000);
     return fn({ $executeRawUnsafe: async (sql) => calls.push(sql),
       $queryRawUnsafe: async (sql) => { calls.push(sql); return [{ current_user: identity, session_user: identity }]; } });
   } };
@@ -100,6 +100,17 @@ test('privilege checker pins identity and uses read-only transaction, preserving
     { ...good, library: { notices: ['factor fixture'], skipped: [] } },
     { ...good, library: { notices: [], skipped: ['owner incomplete'] } }]) {
     await assert.rejects(checkRoles(client, async () => report, 'owner-check'));
+  }
+});
+
+test('privilege checker reports a Prisma code for a timeout and nothing else from the error', async () => {
+  const { checkRoles } = await import('../scripts/migration-role-check.mjs');
+  const failing = (error) => ({ $transaction: async () => { throw error; } });
+  const timeout = Object.assign(new Error('Transaction already closed: postgresql://secret'), { code: 'P2028' });
+  await assert.rejects(checkRoles(failing(timeout), async () => ({}), 'owner-check'), (error) => error.prismaCode === 'P2028');
+  for (const code of ['P2028 postgresql://secret', 'secret', undefined, 2028]) {
+    const other = Object.assign(new Error('refused'), { code });
+    await assert.rejects(checkRoles(failing(other), async () => ({}), 'owner-check'), (error) => error.prismaCode === undefined);
   }
 });
 
