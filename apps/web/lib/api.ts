@@ -6,6 +6,13 @@ import type {
   BulkOpenUploadsParams,
   BulkRecentUploadDTO,
   BulkRecentUploadsDTO,
+  BulkUploadSummaryDTO,
+  BoundaryDeclarationDTO,
+  PutDeclarationCellRequest,
+  PutDeclarationCellResult,
+  CloseYearRequest,
+  ReopenYearRequest,
+  YearClosureDTO,
   BulkReleaseResultDTO,
   BulkSendResultDTO,
   BulkUploadDTO,
@@ -514,6 +521,13 @@ export const api = {
   // declarations. Reads take the READ quota, writes the WRITE one; every write
   // is masterkey's and only an open version takes one (a frozen version
   // answers `boundary_frozen`, so new facts mean a new version).
+  currentDeclaration: (year: number) => apiFetch<BoundaryDeclarationDTO>(`/boundary-declarations/${year}`),
+  putDeclarationCell: (year: number, body: PutDeclarationCellRequest) =>
+    apiFetch<PutDeclarationCellResult>(`/boundary-declarations/${year}/cells`, { method: "PUT", body: JSON.stringify(body) }),
+  closeReportingYear: (body: CloseYearRequest) =>
+    apiFetch<YearClosureDTO>("/year-closures", { method: "POST", body: JSON.stringify(body) }),
+  reopenReportingYear: (id: string, body: ReopenYearRequest) =>
+    apiFetch<YearClosureDTO>(`/year-closures/${encodeURIComponent(id)}/reopen`, { method: "POST", body: JSON.stringify(body) }),
   listInventoryBoundaries: (reportingYear: number) =>
     apiFetch<InventoryBoundaryVersionSummary[]>(`/inventory-boundaries${boundedQuery({ reportingYear }, ["reportingYear"])}`),
   getInventoryBoundary: (id: string) =>
@@ -1058,6 +1072,7 @@ export const api = {
     apiFetch<FuelBatchDTO[]>(`/fuel-batches${fuelBatchQuery(filters)}`),
   fuelBatchMetadata: (filters: FuelBatchFilters = {}) =>
     apiFetch<FuelBatchMetadataDTO>(`/fuel-batches/metadata${fuelBatchQuery(filters)}`),
+  bulkUploadSummary: (id: string) => apiFetch<BulkUploadSummaryDTO>(`/bulk-uploads/${encodeURIComponent(id)}/summary`),
   fuelPackageSummary: (id: string) => apiFetch<FuelPackageSummaryDTO>(`/fuel-batches/${encodeURIComponent(id)}/summary`),
   getFuelBatch: (id: string, compact = false) => apiFetch<FuelBatchDetailDTO>(`/fuel-batches/${encodeURIComponent(id)}${compact ? "?compact=true" : ""}`),
   getFuelBatchAuditTrail: (id: string) =>

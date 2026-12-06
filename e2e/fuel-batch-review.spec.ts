@@ -1,3 +1,5 @@
+import ExcelJS from 'exceljs';
+import trFuel from '../apps/web/messages/tr/fuel.json';
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import enErrors from '../apps/web/messages/en/errors.json';
@@ -12,12 +14,11 @@ import {
   SUB,
   bearer,
   cleanupFuelData,
-  cleanupFuelFactorFixture,
   createBulkUploadDraft,
   csvFile,
   getAccessToken,
   login,
-  seedFuelFactorFixture,
+  loadOfficialTrForApproval,
   sendBulkUploadAndForm,
 } from './helpers';
 
@@ -75,11 +76,10 @@ interface PackageRead {
 
 test.beforeAll(async ({ request }) => {
   await cleanupFuelData(request);
-  await seedFuelFactorFixture();
+  await loadOfficialTrForApproval();
 });
 test.afterAll(async ({ request }) => {
   await cleanupFuelData(request);
-  await cleanupFuelFactorFixture();
 });
 
 async function readPackage(request: APIRequestContext, headers: Record<string, string>, id: string): Promise<PackageRead> {
@@ -131,8 +131,9 @@ async function attachEvidence(
  * Logistics, the fuel diesel, the usage on-road), the preview, the send, and
  * formation until the package exists. Returns the package's id.
  */
-async function uploadAsCentralReporter(request: APIRequestContext, headers: Record<string, string>): Promise<string> {
-  const { id } = await createBulkUploadDraft(request, headers, CSV);
+async function uploadAsCentralReporter(request: APIRequestContext, headers: Record<string, string>,
+  file = CSV, expected = { sent: 2, skipped: 1, litres: LITRES }): Promise<string> {
+  const { id } = await createBulkUploadDraft(request, headers, file);
 
   const valuesRes = await request.post(`${API_BASE}/bulk-uploads/${id}/values`, { headers, data: { columns: COLUMNS } });
   expect(valuesRes.status(), await valuesRes.text()).toBe(200);
@@ -150,8 +151,8 @@ async function uploadAsCentralReporter(request: APIRequestContext, headers: Reco
   const previewRes = await request.post(`${API_BASE}/bulk-uploads/${id}/preview`, { headers, data: { columns: COLUMNS, answers } });
   expect(previewRes.status(), await previewRes.text()).toBe(200);
   const preview = (await previewRes.json()) as { rowsToSend: number; rowsSkipped: number; totalToSend: string; packages: unknown[] };
-  expect(preview).toMatchObject({ rowsToSend: 2, rowsSkipped: 1, packages: [expect.objectContaining({ subsidiaryId: SUB.logistics })] });
-  expect(Number(preview.totalToSend)).toBeCloseTo(LITRES, 6);
+  expect(preview).toMatchObject({ rowsToSend: expected.sent, rowsSkipped: expected.skipped, packages: [expect.objectContaining({ subsidiaryId: SUB.logistics })] });
+  expect(Number(preview.totalToSend)).toBeCloseTo(expected.litres, 6);
 
   const packages = await sendBulkUploadAndForm(request, headers, id, { columns: COLUMNS, answers });
   expect(packages).toHaveLength(1);
@@ -226,7 +227,7 @@ test("a central reporter's package awaits the owning company's super_admin, and 
   await expect(page.getByTestId('evidence-assistant')).toHaveCount(0);
 
   // ── 3. Opening the package takes it into review, which closes recall. Total unchanged.
-  const started = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/fuel-batches/${packageId}/review`));
+  const started = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(`/fuel-batches/${packageId}/review`));
   await card.getByTestId('review-package-open').click();
   expect((await started).status()).toBe(200);
   const sheet = page.getByRole('dialog');
@@ -294,14 +295,14 @@ test("a central reporter's package awaits the owning company's super_admin, and 
   test.info().annotations.push({ type: 'expected', description: `approval: ${T0 + X} (no change)` });
   // The opening's take into review is held, so the decider asks for the
   // package's history before it lands.
-  const reviewRoute = `**/fuel-batches/${packageId}/review`;
+  const reviewRoute = (url: URL) => url.pathname.endsWith(`/fuel-batches/${packageId}/review`);
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   await page.route(reviewRoute, async (route) => {
     await held;
     await route.continue();
   });
-  const reopened = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/fuel-batches/${packageId}/review`));
+  const reopened = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(`/fuel-batches/${packageId}/review`));
   await card.getByTestId('review-package-open').click();
   await expect(sheet.getByRole('heading').first()).toContainText(enFuel.status.submitted);
 
@@ -349,4 +350,65 @@ test("a central reporter's package awaits the owning company's super_admin, and 
   expect(approved.records!.every((r) => r.status === 'approved')).toBe(true);
   expect(await counted(request, approver)).toBeCloseTo(T0 + X, 6);
   await expect(page.getByTestId('review-tab-batches')).toHaveText(enFuel.review.packagesTab.replace('{count}', '0'));
+});
+
+test('a 6,000-row package opens on its summary in both languages and exports every filtered row', async ({ request, browser }) => {
+  test.setTimeout(240_000);
+  const author = as(await getAccessToken(request, ENTRY_EMAIL), CENTRAL_REPORTER_MEMBERSHIP);
+  const approver = as(await getAccessToken(request, APPROVER_EMAIL), SUB.logistics);
+  const file = csvFile('e2e-large-fuel-package.csv', [
+    ['Company', 'Plate', 'Product', 'Litres', 'Date'],
+    ...Array.from({ length: 6000 }, (_, i) => ['TonyAI Logistics', `34${i % 2 ? 'AA' : 'BB'}${10000 + i}`, 'Diesel', '1.25', '2025-04-15']),
+  ]);
+  const id = await uploadAsCentralReporter(request, author, file, { sent: 6000, skipped: 0, litres: 7500 });
+  await attachEvidence(request, author, id, 'large-statement.pdf');
+  const submit = await request.post(`${API_BASE}/fuel-batches/${id}/submit`, { headers: author, data: { varianceReason: 'Large package review fixture' } });
+  expect(submit.status(), await submit.text()).toBe(200);
+  const base = `${API_BASE}/fuel-batches/${id}/package-rows`;
+  try {
+    for (const language of ['tr', 'en'] as const) {
+      const catalogue = language === 'tr' ? trFuel : enFuel;
+      expect((await request.patch(`${API_BASE}/me/preferences`, { headers: approver, data: { language } })).ok()).toBe(true);
+      const page = await browser.newPage();
+      try {
+        const requests: string[] = [];
+        page.on('request', req => { if (req.url().startsWith(base)) requests.push(req.url()); });
+        await signInTo(page, APPROVER_EMAIL, SUB.logistics);
+        await openQueue(page);
+        await page.getByTestId('review-tab-batches').click();
+        await page.getByTestId('review-package-open').click();
+        const sheet = page.getByRole('dialog');
+        await expect(sheet.getByTestId('package-summary')).toContainText(catalogue.sheet.summary);
+        expect(requests).toEqual([]);
+        await sheet.getByRole('button', { name: catalogue.sheet.showRows }).click();
+        const table = sheet.getByTestId('package-rows');
+        await expect(table.getByTestId('package-row').first()).toBeVisible();
+        await table.getByLabel(catalogue.sheet.filterPlate).fill('34AA');
+        await expect(table.getByTestId('package-rows-total')).toContainText(language === 'tr' ? '3.000' : '3,000');
+        const downloadPromise = page.waitForEvent('download');
+        await table.getByRole('button', { name: catalogue.sheet.downloadRows }).click();
+        const download = await downloadPromise;
+        const book = new ExcelJS.Workbook();
+        await book.xlsx.readFile((await download.path())!);
+        const sheetRows = book.worksheets[0]!;
+        expect(sheetRows.rowCount).toBe(3002);
+        let seen = 0;
+        for (let offset = 0; offset < 3000; offset += 200) {
+          const response = await request.get(base, { headers: approver, params: { plate: '34AA', offset, limit: 200 } });
+          expect(response.ok()).toBe(true);
+          const pageRows = await response.json();
+          expect(pageRows).toMatchObject({ total: 3000, quantity: '3750' });
+          for (const row of pageRows.rows) {
+            const exported = sheetRows.getRow(++seen + 1);
+            expect([exported.getCell(1).value, exported.getCell(3).value, exported.getCell(9).value])
+              .toEqual([row.row, row.plate, row.quantity]);
+          }
+        }
+        expect(seen).toBe(3000);
+        expect(sheetRows.lastRow!.getCell(9).value).toBe('3750');
+      } finally { await page.close(); }
+    }
+  } finally {
+    await request.patch(`${API_BASE}/me/preferences`, { headers: approver, data: { language: 'en' } });
+  }
 });

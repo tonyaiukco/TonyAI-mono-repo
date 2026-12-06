@@ -1,3 +1,4 @@
+import { createApprovalTenant } from './tr-releases';
 import { invalidReporterGrant, invalidReviews, reporterBoundaryRows } from '../fixtures/invalid-reporter-review';
 import { declareReporterBoundary, reviewedGrant } from './reporter-grant-fixture';
 import { randomUUID } from 'node:crypto';
@@ -23,7 +24,6 @@ import {
   connect,
   connectOwner,
   createRecord,
-  createTenant,
   deferred,
   holdBefore,
   recordInput,
@@ -58,7 +58,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  tenant = await createTenant();
+  tenant = await createApprovalTenant();
 });
 
 afterEach(async () => {
@@ -399,7 +399,7 @@ describe('TA025: the entry party, worked out when the record is stored and froze
   it("refuses, for the owner's session, moving an older record's reporting company or owning company to another organisation (TA027); a new record holds neither", async () => {
     const reporter = await reporterAt(['Electricity']);
     await storedBeforeRelease({ createdBy: reporter, reportedBySubsidiaryId: T(), entryParty: 'central_reporter' });
-    const foreign = await createTenant();
+    const foreign = await createApprovalTenant();
     try {
       for (const id of [T(), S()]) {
         const r = await refused(owner.subsidiary.update({ where: { id }, data: { organisationId: foreign.organisationId, parentId: foreign.subsidiaryId } }));
@@ -1105,7 +1105,7 @@ describe('the architect review of 2026-11-26', () => {
 
   it('TA027 refuses a move under a stricter isolation level, which could not see a record committed meanwhile (P3-4)', async () => {
     const free = await company('Int-test free company');
-    const foreign = await createTenant();
+    const foreign = await createApprovalTenant();
     try {
       const r = await refused(owner.$transaction(
         (tx) => tx.subsidiary.update({ where: { id: free }, data: { organisationId: foreign.organisationId, parentId: foreign.subsidiaryId } }),
@@ -1292,7 +1292,7 @@ describe("the owner's third review of WP8 (2026-11-26)", () => {
   // (a move is a key update that waits for FOR KEY SHARE).
   it("P1: a masterkey's create whose company moved to another organisation while it waited writes nothing", async () => {
     const free = await company('Int-test moved while a masterkey writes');
-    const foreign = await createTenant();
+    const foreign = await createApprovalTenant();
     try {
       const masterkey: RequestUser = { ...tenant.users.masterkey, accessibleSubsidiaryIds: [...tenant.users.masterkey.accessibleSubsidiaryIds, free] };
       const hold = holdBefore(runtime, 'PeriodLock', 'findFirst');
@@ -1314,7 +1314,7 @@ describe("the owner's third review of WP8 (2026-11-26)", () => {
 describe("the owner's fourth review of WP8 (2026-11-26)", () => {
   it("P2: a preview whose company moved to another organisation, which locked the period, answers as unknown — not with that organisation's lock", async () => {
     const free = await company('Int-test moved while a preview reads');
-    const foreign = await createTenant();
+    const foreign = await createApprovalTenant();
     try {
       const masterkey: RequestUser = { ...tenant.users.masterkey, accessibleSubsidiaryIds: [...tenant.users.masterkey.accessibleSubsidiaryIds, free] };
       const hold = holdBefore(runtime, 'PeriodLock', 'findFirst');
@@ -1339,7 +1339,7 @@ describe("the owner's fourth review of WP8 (2026-11-26)", () => {
 describe("the security review of the owner's fourth round (2026-11-26)", () => {
   it('a company that holds a record cannot move to another organisation (TA018): the lifecycle steps check the organisation as defence in depth', async () => {
     const free = await company('Int-test holding a record');
-    const foreign = await createTenant();
+    const foreign = await createApprovalTenant();
     try {
       const masterkey: RequestUser = { ...tenant.users.masterkey, accessibleSubsidiaryIds: [...tenant.users.masterkey.accessibleSubsidiaryIds, free] };
       const records = lifecycleServices(runtime).records;
@@ -1437,7 +1437,7 @@ describe('reviewed reporter assignments', () => {
   it('persists the selected eligible pairs, preserves ordinary access and audits only changes', async () => {
     const admin = tenant.users.masterkey;
     const target = tenant.users.standardUser.id;
-    const other = await createTenant();
+    const other = await createApprovalTenant();
     try {
       const empty = await owner.subsidiary.create({ data: {
         organisationId: tenant.organisationId, legalName: 'Undeclared', geographyCode: 'UK',

@@ -1,12 +1,14 @@
 import { BadRequestException, Controller, Get, Param, ParseIntPipe } from '@nestjs/common';
 import {
   can, REPORTING_YEAR_MAX, REPORTING_YEAR_MIN, type BoundaryDeclarationDTO, type DeclarationApplicability,
-  type InventoryCategory, type YearClosureDTO,
+  type InventoryCategory,
 } from '@tonyai/shared-types';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/auth.types';
 import { ResourceNotFoundError, errorBody } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
+
+import { closureDTO } from './year-closure';
 
 @Controller('boundary-declarations')
 export class CurrentDeclarationController {
@@ -37,8 +39,8 @@ export class CurrentDeclarationController {
         orderBy: [{ closedAt: 'asc' }, { id: 'asc' }],
       });
       return {
-        organisationId, reportingYear: year,
-        source: current ? { boundaryId: current.sourceBoundaryId, version: current.sourceVersion,
+        id: current?.id ?? null, organisationId, reportingYear: year,
+        source: current?.sourceBoundaryId && current.sourceVersion !== null ? { boundaryId: current.sourceBoundaryId, version: current.sourceVersion,
           decision: current.sourceDecision as 'confirmed' | 'unconfirmed' } : null,
         entities: (current?.entities ?? []).map(({ subsidiaryId, locationId, firstMonth, lastMonth }) => ({ subsidiaryId, locationId, firstMonth, lastMonth })),
         policies: (current?.policies ?? []).map(({ subsidiaryId, category, level, reportingPeriod }) => ({
@@ -53,12 +55,7 @@ export class CurrentDeclarationController {
           category: category as InventoryCategory | null, activityType, unsupportedReason,
           applicability: applicability as DeclarationApplicability, reason, reportingPeriod, evidenceReportingPeriod,
         })),
-        closures: closures.map((row): YearClosureDTO => ({
-          id: row.id, organisationId, reportingYear: year, scope: 'organisation', subsidiaryId: null,
-          closedBy: row.closedBy, closedAt: row.closedAt.toISOString(),
-          reopened: row.reopenedAt ? { at: row.reopenedAt.toISOString(), by: row.reopenedBy!, reason: row.reopenReason! } : null,
-          exclusions: row.exclusions.map(({ subsidiaryId, category, reason }) => ({ subsidiaryId, category: category as InventoryCategory, reason })),
-        })),
+        closures: closures.map(closureDTO),
       };
     }, { isolationLevel: 'RepeatableRead' });
   }

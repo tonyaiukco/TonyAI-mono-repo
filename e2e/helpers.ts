@@ -983,6 +983,24 @@ async function withOwner<T>(step: (prisma: OwnerSql) => Promise<T>): Promise<T> 
   }
 }
 
+/** The approved TR reference editions shared with the integration suite. */
+export async function loadOfficialTrForApproval(): Promise<void> {
+  let url = process.env.E2E_FACTOR_LOADER_DATABASE_URL;
+  if (!url) {
+    const owner = process.env.E2E_OWNER_DATABASE_URL;
+    if (!owner) throw new Error('The local E2E database is required.');
+    const { factorLoaderUrlFrom, provisionLocalFactorLoaderLogin } = await import('../packages/db/scripts/runtime-role.mjs');
+    const password = process.env.E2E_LOCAL_LOADER_PASSWORD;
+    if (!password) throw new Error('The local loader credential was not initialized by global setup.');
+    await withOwner(db => provisionLocalFactorLoaderLogin(db, owner, password));
+    url = factorLoaderUrlFrom(owner, password) as string;
+  }
+  assertLocalDatabase(url);
+  const { PrismaClient } = createRequire(__filename)('../packages/db/generated/client');
+  const { loadTrEditions } = await import('../apps/api/test/int/tr-editions');
+  await loadTrEditions(new PrismaClient({ datasourceUrl: url }));
+}
+
 /** The company-name sentinel of everything `registration.spec.ts` registers. */
 export const E2E_REGISTRATION_PREFIX = 'E2E Registration ';
 

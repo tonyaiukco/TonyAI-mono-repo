@@ -603,10 +603,15 @@ describe('through the HTTP API — the public routes, the switch and the answers
       expect((await profileOf(A.users.auditor.email))!.organisationId).toBe(A.organisationId);
     });
 
+  });
+
+  describe('with an independent registration quota', () => {
+    beforeAll(() => start({ REGISTRATION_CODE: 'aB3x9', REGISTRATION_ALLOW_PLACEHOLDER_CONSENT: 'true', AUTH_EMAIL_PER_IP_PER_MINUTE: '6' }), 60_000);
+    afterAll(() => close());
+
     it('refuses a wrong code in words — a different letter case included — then 429 once the client address has spent its quota', async () => {
       const wrongCase = form({ registrationCode: 'AB3X9' });
-      // However much of the six a minute the tests above spent, these fit when
-      // this test runs alone and when it runs after them.
+      // This app has a fresh six-attempt quota.
       for (const body of [wrongCase, form({ registrationCode: 'zzzzz' }), form({ registrationCode: '' })]) {
         expect(await call('POST', body)).toMatchObject({ status: 403, body: { code: 'registration_code_invalid' } });
       }
@@ -618,7 +623,7 @@ describe('through the HTTP API — the public routes, the switch and the answers
         if (answer.status === 429) break;
         expect(answer).toMatchObject({ status: 403, body: { code: 'registration_code_invalid' } });
       }
-      expect(spent).toBeLessThan(6);
+      expect(spent).toBe(3);
       // Past the quota even the right code waits.
       const late = form();
       expect((await call('POST', late)).status).toBe(429);

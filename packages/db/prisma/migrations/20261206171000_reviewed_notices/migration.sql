@@ -12,11 +12,13 @@ CREATE TABLE public.reviewed_notices (
   UNIQUE (kind, published_at)
 );
 ALTER TABLE public.reviewed_notices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.consents ADD COLUMN registration_origin boolean NOT NULL DEFAULT false;
 REVOKE ALL ON public.reviewed_notices FROM PUBLIC;
 DO $roles$
 BEGIN
   IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'tonyai_runtime') THEN
     GRANT SELECT ON public.reviewed_notices TO tonyai_runtime;
+    GRANT INSERT (registration_origin) ON public.consents TO tonyai_runtime;
   END IF;
   IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN
     REVOKE ALL ON public.reviewed_notices FROM anon, authenticated, service_role;
@@ -31,6 +33,9 @@ BEGIN
     RAISE EXCEPTION 'A reviewed edition is immutable';
   END IF;
   PERFORM pg_advisory_xact_lock(hashtext('tonyai.notice.publication'), 0);
+  IF NEW.kind = 'kvkk_explicit_consent' AND NOT EXISTS (SELECT FROM public.reviewed_notices WHERE kind = 'kvkk_disclosure') THEN
+    RAISE EXCEPTION 'Publish the disclosure before the separate consent';
+  END IF;
   IF NEW.published_at > statement_timestamp() THEN
     RAISE EXCEPTION 'Publication must take effect in the publishing transaction';
   END IF;

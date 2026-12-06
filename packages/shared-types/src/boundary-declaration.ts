@@ -22,6 +22,8 @@ export interface DeclarationCellDTO {
 
 /** `GET /boundary-declarations/:year` (PR3): the organisation's one table for the year. */
 export interface BoundaryDeclarationDTO {
+  /** Null until this year has a declaration. */
+  id?: string | null;
   organisationId: string;
   reportingYear: number;
   /** The legacy source, or null for a year without a legacy version. */
@@ -41,6 +43,26 @@ export interface BoundaryDeclarationDTO {
   closures: YearClosureDTO[];
 }
 
+/** Company edits apply to its sites. A legacy site or mapped source can
+ * carry the only positive evidence for a company/category without a company cell. */
+export function declarationSelection(
+  declaration: {
+    cells: readonly { subsidiaryId: string; locationId: string | null; category: string; applicability: string }[];
+    sources: readonly { subsidiaryId: string; mapping: string; category: string | null; applicability: string }[];
+  },
+  subsidiaryId: string,
+  category: InventoryCategory,
+): DeclarationApplicability {
+  const cells = declaration.cells.filter(cell => cell.subsidiaryId === subsidiaryId && cell.category === category);
+  const company = cells.find(cell => cell.locationId === null);
+  if (company?.applicability === 'included' || company?.applicability === 'excluded') return company.applicability;
+  if (company) return 'undetermined';
+  const sources = declaration.sources.filter(source => source.subsidiaryId === subsidiaryId && source.mapping === 'mapped' && source.category === category);
+  const states = [...cells, ...sources].map(row => row.applicability);
+  if (states.includes('undetermined')) return 'undetermined';
+  return states.includes('included') ? 'included' : 'excluded';
+}
+
 /**
  * `PUT /boundary-declarations/:year/cells` (PR3): one company × category
  * change, applied at once and audited. Taking out a category that holds
@@ -54,6 +76,8 @@ export interface PutDeclarationCellRequest {
   applicability: DeclarationApplicability;
   reason?: string | null;
   confirmAffectedRecords?: number;
+  /** The company cell observed in the editor, null when no explicit cell existed. */
+  expectedApplicability?: DeclarationApplicability | null;
 }
 
 export type PutDeclarationCellResult =

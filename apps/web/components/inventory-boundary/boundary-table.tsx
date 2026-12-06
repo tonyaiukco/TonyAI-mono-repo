@@ -7,23 +7,20 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { useErrorToast } from "@/lib/i18n/hooks";
 import { formatNumber } from "@/lib/i18n/number";
-import { boundaryCalls } from "@/lib/use-boundary-calls";
-import { versionState } from "@/lib/inventory-boundary-view";
+import { api } from "@/lib/api";
 import {
   cellOffered,
   changedCompanies,
   overlayWritten,
-  rowCategories,
   tableColumns,
   tableSummary,
-  ticksOf,
   toggleCell,
   toggleColumn,
   toggleRow,
   type TableCompany,
   type Ticks,
 } from "@/lib/boundary-table";
-import { tickDeclaration, type FactorCoverageEntry, type InventoryBoundaryVersionDTO, type InventoryCategory } from "@/lib/types";
+import { declarationSelection, INVENTORY_CATEGORIES, type BoundaryDeclarationDTO, type FactorCoverageEntry, type InventoryCategory } from "@/lib/types";
 
 export interface BoundaryTableHandle {
   /** Writes the changed rows (only those), and answers the summary line to show. */
@@ -32,56 +29,36 @@ export interface BoundaryTableHandle {
   pending(): boolean;
 }
 
-/**
- * The inventory boundary table (Phase 3, Bug Report v5 item 17; design D10):
- * companies as rows, the categories the engine can calculate as columns, a
- * tick per cell and "All" on each row and column. Saving writes, for each
- * company whose ticks changed, a declaration of ticks alone (`tickDeclaration`)
- * into the year's open version — opening one, a copy of a confirmed one, when
- * none is open and the reader may. It checks nothing else and shows no gap or
- * warning: after a save, one summary line.
- */
 export const BoundaryTable = forwardRef<BoundaryTableHandle, {
   year: number;
   companies: readonly TableCompany[];
-  /** The year's newest version, or null when the year has none. */
-  version: InventoryBoundaryVersionDTO | null;
+  declaration: BoundaryDeclarationDTO;
   coverage: readonly FactorCoverageEntry[];
   /** Whether the reader writes this company's row. */
   mayWrite: (companyId: string) => boolean;
-  /** Whether the reader may open a version (`boundary.write`). */
-  mayOpenVersion: boolean;
-  onWritten: (version: InventoryBoundaryVersionDTO) => void;
+  onWritten: (declaration: BoundaryDeclarationDTO) => void;
   /** Show the table's own Save button (the company page); the wizard saves through the handle. */
   showSave?: boolean;
-}>(function BoundaryTable({ year, companies, version, coverage, mayWrite, mayOpenVersion, onWritten, showSave = false }, ref) {
+}>(function BoundaryTable({ year, companies, declaration, coverage, mayWrite, onWritten, showSave = false }, ref) {
   const t = useTranslations("boundary");
   const tCategories = useTranslations("categories");
   const locale = useLocale();
   const showError = useErrorToast();
-  const stored = useMemo(() => ticksOf(version?.boundary ?? null, companies), [version, companies]);
+  const stored = useMemo<Ticks>(() => new Map(companies.map(company => [company.id, new Set(
+    INVENTORY_CATEGORIES.filter(category => declarationSelection(declaration, company.id, category) === "included"),
+  )])), [declaration, companies]);
   const [ticks, setTicks] = useState<Ticks>(stored);
   const [summary, setSummary] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  // The version a save opened (a copy of a confirmed one, or the year's first)
-  // before all its rows were written. The screen learns of a version only once
-  // every row is written: an earlier update would reset the unsaved ticks to
-  // the server's, and a failed save's retry would lose them (review P2). A
-  // retry writes into this version instead of opening another.
-  const opened = useRef<InventoryBoundaryVersionDTO | null>(null);
-  // Each row a save wrote before it failed, as written: the server's state
-  // until the screen learns of the version. The next save is measured against
-  // it, so a tick changed back after a partial save is written too (review P1).
   const written = useRef<Map<string, ReadonlySet<InventoryCategory>>>(new Map());
+  const savedStates = useRef(new Map<string, "included" | "excluded">());
   const baseline = () => overlayWritten(stored, written.current);
   useEffect(() => {
     setTicks(stored);
   }, [stored]);
 
   const columns = tableColumns(companies, coverage, year);
-  const open = version === null || versionState(version) === "open";
-  // A confirmed year takes a change only as a new version, which a masterkey opens.
-  const writable = (id: string) => mayWrite(id) && (open ? version !== null || mayOpenVersion : mayOpenVersion);
+  const writable = (id: string) => mayWrite(id) && !declaration.closures.some(closure => !closure.reopened);
 
   function summaryLine(current: Ticks): string {
     const s = tableSummary(current, companies);
@@ -93,27 +70,29 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
     const changed = changedCompanies(baseline(), ticks).filter(writable);
     setSaving(true);
     try {
-      let target = opened.current?.id ?? (version !== null && open ? version.id : null);
-      if (changed.length > 0 && target === null && version !== null) {
-        // The year's version is confirmed: the change goes into a copy of it.
-        const copy = await boundaryCalls.openNew(year, version.id);
-        opened.current = copy;
-        target = copy.id;
-      }
-      let last: InventoryBoundaryVersionDTO | null = null;
       for (const id of changed) {
-        const categories = rowCategories(ticks, id);
-        last = await boundaryCalls.declare(target, year, id, tickDeclaration(categories), (first) => {
-          opened.current = first;
-          target = first.id;
-        });
-        target = last.id;
-        written.current.set(id, new Set(categories));
+        const saved = new Set(baseline().get(id));
+        for (const category of columns) {
+          const included = ticks.get(id)?.has(category) ?? false;
+          if (saved.has(category) === included) continue;
+          const seen = declaration.cells.find(c => c.subsidiaryId === id && !c.locationId && c.category === category);
+          const expectedApplicability: "included" | "excluded" | "undetermined" | null = savedStates.current.get(id + ":" + category) ?? seen?.applicability ?? null;
+          const body = { subsidiaryId: id, locationId: null, category, expectedApplicability, applicability: included ? "included" as const : "excluded" as const };
+          let result = await api.putDeclarationCell(year, body);
+          while (!result.applied) {
+            if (!window.confirm(t("table.confirmExclusion", { count: result.affectedRecords }))) return null;
+            result = await api.putDeclarationCell(year, { ...body, confirmAffectedRecords: result.affectedRecords });
+          }
+          if (included) saved.add(category);
+          else saved.delete(category);
+          written.current.set(id, new Set(saved));
+          savedStates.current.set(id + ":" + category, body.applicability);
+        }
       }
-      if (last) {
-        opened.current = null;
+      if (changed.length) {
+        onWritten(await api.currentDeclaration(year));
         written.current = new Map();
-        onWritten(last);
+        savedStates.current.clear();
         toast.success(t("table.saved"));
       }
       const line = summaryLine(ticks);
@@ -150,7 +129,6 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
 
   return (
     <div className="space-y-3" data-testid="boundary-table">
-      {!open && mayOpenVersion && <p className="text-xs text-muted-foreground">{t("table.newVersion", { year })}</p>}
       {!anyWritable && <p className="text-xs text-muted-foreground" data-testid="boundary-table-read-only">{t("table.readOnly")}</p>}
       <div className="overflow-x-auto rounded-md border">
         <table className="w-full text-sm">

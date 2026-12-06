@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { request as playwrightRequest } from '@playwright/test';
 import {
   cleanupFuelData,
@@ -19,6 +20,7 @@ import {
  * playwright.config.ts before this runs.
  */
 export default async function globalSetup(): Promise<void> {
+  process.env.E2E_LOCAL_LOADER_PASSWORD = randomBytes(32).toString('hex');
   const ctx = await playwrightRequest.newContext();
   try {
     // Fuel uploads first (inc28-fuel-bulk): a killed fuel spec leaves rows,

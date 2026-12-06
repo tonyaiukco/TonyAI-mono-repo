@@ -1,3 +1,4 @@
+import { createApprovalTenant } from './tr-releases';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ConflictException, ForbiddenException, HttpException, NotFoundException } from '@nestjs/common';
 import { ActivityRecordStatus, UserRole } from '@tonyai/db';
@@ -8,7 +9,7 @@ import {
 } from '../../src/activity-records/errors';
 import type { RequestUser } from '../../src/auth/auth.types';
 import type { PrismaService } from '../../src/prisma/prisma.service';
-import { addMember, attachEvidence, connect, connectOwner, createRecord, createTenant, type Tenant } from './db';
+import { addMember, attachEvidence, connect, connectOwner, createRecord, type Tenant } from './db';
 import { lifecycleServices, pdfFile } from './services';
 
 /**
@@ -35,7 +36,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  tenant = await createTenant();
+  tenant = await createApprovalTenant();
 });
 
 afterEach(async () => {

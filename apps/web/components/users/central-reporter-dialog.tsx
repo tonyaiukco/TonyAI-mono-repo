@@ -28,7 +28,6 @@ import {
   boundaryOffer,
   choosePerson,
   emptyDraft,
-  grantBoundaryVersion,
   grantPeople,
   offeredCategories,
   offeredCompanies,
@@ -68,9 +67,7 @@ type Company = { id: string; nodeType: NodeType; control: ControlKind };
  * `lib/central-reporter-assignment-view.ts`'s.
  */
 async function readGrantOffer(year: number, companies: readonly Company[]): Promise<BoundaryOffer> {
-  const version = grantBoundaryVersion(await api.listInventoryBoundaries(year));
-  const boundary = version ? (await api.getInventoryBoundary(version.id)).boundary : null;
-  return boundaryOffer(boundary, companies);
+  return boundaryOffer(await api.currentDeclaration(year), companies);
 }
 
 export function CentralReporterDialog({

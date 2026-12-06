@@ -1,9 +1,10 @@
+import { createApprovalTenant } from './tr-releases';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ActivityRecordStatus } from '@tonyai/db';
 import { AuditService } from '../../src/audit/audit.service';
 import { BulkSubmitService } from '../../src/bulk-upload/bulk-submit.service';
 import type { PrismaService } from '../../src/prisma/prisma.service';
-import { attachEvidence, connect, createRecord, createTenant, type Tenant } from './db';
+import { attachEvidence, connect, createRecord, type Tenant } from './db';
 import {
   ABORTED_AFTER_AUDIT,
   INJECTED_AUDIT_FAILURE,
@@ -47,7 +48,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  tenant = await createTenant();
+  tenant = await createApprovalTenant();
 });
 
 afterEach(async () => {

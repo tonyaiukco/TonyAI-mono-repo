@@ -48,6 +48,7 @@ import {
   BoundaryConfirmRequiresCopyError,
   BoundaryDraftOpenError,
   BoundaryFrozenError,
+  ReportingYearClosedError,
   BoundaryIncompleteError,
 } from '../inventory-boundary/errors';
 import { UploadExpiredError } from '../storage/storage-intents.service';
@@ -292,6 +293,7 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   access_changed: () => new AccessChangedError(),
   notice_acknowledgement_required: pendingNoticeError,
   notice_version_changed: changedNoticeError,
+  reporting_year_closed: () => new ReportingYearClosedError(),
   non_authoritative_approval_refused: () => new NonAuthoritativeApprovalRefusedError(),
   single_entry_period_conflict: () =>
     new SingleEntryPeriodConflictError('central_reporter', { category: 'Electricity', reportingYear: 2026, periodValue: 'March' }),

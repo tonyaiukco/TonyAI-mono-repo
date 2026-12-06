@@ -17,6 +17,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { UploadSummary } from "./upload-summary";
 import { api } from "@/lib/api";
 import { useAuthStore } from "@/lib/store";
 import { PackageSheet } from "@/components/fuel-packages/package-sheet";
@@ -199,6 +200,7 @@ export function PackagesPanel({
 
   return (
     <div className="space-y-4" data-testid="bulk-packages-panel">
+      {outcome && !working && <UploadSummary key={uploadId} id={uploadId} companyName={id => names(id, null)} />}
       {working === "loading" && !outcome && (
         <div className="space-y-2">
           <Skeleton className="h-10 w-full" />

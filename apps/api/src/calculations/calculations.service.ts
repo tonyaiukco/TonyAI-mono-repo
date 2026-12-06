@@ -210,9 +210,9 @@ export class CalculationsService {
    * (`pricedMethodFilter`). Not a selection: it counts rows and returns no value,
    * edition or id.
    */
-  async coverage(): Promise<FactorCoverageDTO> {
+  async coverage(db: Pick<PrismaService, 'emissionFactor'> = this.prisma): Promise<FactorCoverageDTO> {
     const statuses = pricedStatuses(this.policy);
-    const rows = await this.prisma.emissionFactor.findMany({
+    const rows = await db.emissionFactor.findMany({
       // The method filter runs before `distinct`, so a release's market row
       // can neither stand in for, nor hide, its location row.
       where: { gas: CALCULATION_GAS, ...pricedMethodFilter(), release: { ...SEALED, status: { in: [...statuses] } } },

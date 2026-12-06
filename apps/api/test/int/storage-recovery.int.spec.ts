@@ -1,3 +1,4 @@
+import { createApprovalTenant } from './tr-releases';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Logger } from '@nestjs/common';
 import { ActivityRecordStatus, type Prisma } from '@tonyai/db';
@@ -18,7 +19,6 @@ import {
   connect,
   connectOwner,
   createRecord,
-  createTenant,
   deferred,
   holdBefore,
   settledOrBlocked,
@@ -69,7 +69,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  tenant = await createTenant();
+  tenant = await createApprovalTenant();
   storage = localStorage();
 });
 

@@ -35,7 +35,6 @@ import {
 } from "@/lib/onboarding-view";
 
 import { usePricedGeographies } from "@/lib/use-priced-geographies";
-import { boundaryCalls } from "@/lib/use-boundary-calls";
 import { useReportingContext } from "@/lib/use-reporting-context";
 import { assignableCompanies, invitableRoles } from "@/lib/users-view";
 import { assignedReporters } from "@/lib/central-reporter-assignment-view";
@@ -49,7 +48,7 @@ import {
   type CreateSubsidiaryInput,
   type FactorCoverageEntry,
   type LocationDTO,
-  type InventoryBoundaryVersionDTO,
+  type BoundaryDeclarationDTO,
   type Locale,
   type SubsidiaryDTO,
   type UserSummaryDTO,
@@ -419,7 +418,7 @@ function BoundariesInYear({ nodes, onNext, footer }: StepProps) {
   const contextView = useReportingContext();
   const year = contextView.status === "ready" ? contextView.context.year : null;
   const companies = useMemo(() => tableCompanies(nodes, locale), [nodes, locale]);
-  const [version, setVersion] = useState<InventoryBoundaryVersionDTO | null>(null);
+  const [declaration, setDeclaration] = useState<BoundaryDeclarationDTO | null>(null);
   const [coverage, setCoverage] = useState<FactorCoverageEntry[] | null>(null);
   const [loadedFor, setLoadedFor] = useState<number | null>(null);
   const [summarised, setSummarised] = useState(false);
@@ -431,8 +430,8 @@ function BoundariesInYear({ nodes, onNext, footer }: StepProps) {
   // never taken (review P1 — the next save would write into it).
   const shownYear = useRef(year);
   shownYear.current = year;
-  const written = (v: InventoryBoundaryVersionDTO) => {
-    if (v.reportingYear === shownYear.current) setVersion(v);
+  const written = (v: BoundaryDeclarationDTO) => {
+    if (v.reportingYear === shownYear.current) setDeclaration(v);
   };
   const load = useCallback(async () => {
     if (year === null) return;
@@ -440,11 +439,11 @@ function BoundariesInYear({ nodes, onNext, footer }: StepProps) {
     setLoadedFor(null);
     setSummarised(false);
     const [newest, cov] = await Promise.all([
-      boundaryCalls.listYear(year).then((list) => (list[0] ? boundaryCalls.open(list[0].id) : null)),
+      api.currentDeclaration(year),
       api.factorCoverage(),
     ]);
     if (seq !== loadSeq.current) return;
-    setVersion(newest);
+    setDeclaration(newest);
     setCoverage(cov.entries);
     setLoadedFor(year);
   }, [year]);
@@ -475,15 +474,14 @@ function BoundariesInYear({ nodes, onNext, footer }: StepProps) {
   return (
     <div className="space-y-4">
       <ReportingContextBar context={contextView.context} subsidiaries={null} onSelect={contextView.select} fields={["year"]} />
-      {loadedFor === year && coverage !== null && (
+      {loadedFor === year && coverage !== null && declaration && (
         <BoundaryTable
           ref={table}
           year={year}
           companies={companies}
-          version={version}
+          declaration={declaration}
           coverage={coverage}
           mayWrite={() => true}
-          mayOpenVersion
           onWritten={written}
         />
       )}

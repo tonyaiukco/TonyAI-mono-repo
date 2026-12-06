@@ -235,7 +235,11 @@ export function buildIssuanceHtml(doc: IssuanceDocument): string {
     <td class="num">${isCalculated(r.calculation) ? tco2e(r.calculation.tCo2e) : t('notCalculated')}</td>
     <td>${t(STANDING_LABEL[standing.get(r.id) ?? 'uncalculated'])}</td></tr>`).join('');
 
-  const exclusionRows = namedExclusions(dataset)
+  const exclusions = [
+    ...namedExclusions(dataset),
+    ...(dataset.yearClosure?.exclusions ?? []).map(pair => ({ ...pair, locationId: null, sourceName: null })),
+  ];
+  const exclusionRows = exclusions
     .map((x) => ({
       entity: entityLabel(x.subsidiaryId, x.locationId),
       what: x.sourceName === null

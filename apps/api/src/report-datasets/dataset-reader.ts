@@ -1,3 +1,4 @@
+import { declaredRecords } from '../inventory-boundary/declared-records';
 import type { Prisma } from '@tonyai/db';
 import type {
   ActivityCalculationSnapshot,
@@ -225,6 +226,7 @@ export async function readCaptureFacts(
     subsidiaryId: { in: subsidiaryIds },
     reportingYear: query.reportingYear,
     scope: { in: [...query.scopes] },
+    AND: [await declaredRecords(db, query.organisationId, subsidiaryIds, query.reportingYear)],
     ...(query.category === undefined ? {} : { category: query.category }),
   };
   const rows = query.scopes.length === 0 ? [] : await db.activityRecord.findMany({

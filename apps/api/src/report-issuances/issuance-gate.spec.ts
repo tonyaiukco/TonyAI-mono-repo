@@ -281,9 +281,9 @@ describe('readRetainedDataset — the text held to its row before it is trusted 
     expect(() => readRetainedDataset({ ...rowOf(dataset), schemaVersion: 1 })).toThrow(/schemaVersion/);
     expect(() => readRetainedDataset({ ...rowOf(dataset), schemaVersion: 2 })).toThrow(/schemaVersion/);
     expect(() => readRetainedDataset({ ...rowOf(dataset), schemaVersion: 4 })).toThrow(/schemaVersion/);
-    expect(() => readRetainedDataset({ ...rowOf(dataset), schemaVersion: 6 })).toThrow(/schemaVersion/);
-    const future = refingerprinted(dataset, (d) => { (d as { schemaVersion: number }).schemaVersion = 6; });
-    expect(() => readRetainedDataset({ ...rowOf(future), schemaVersion: 6 })).toThrow(/schemaVersion 6 is not one this gate reads/);
+    expect(() => readRetainedDataset({ ...rowOf(dataset), schemaVersion: 5 })).toThrow(/schemaVersion/);
+    const future = refingerprinted(dataset, (d) => { (d as { schemaVersion: number }).schemaVersion = 7; });
+    expect(() => readRetainedDataset({ ...rowOf(future), schemaVersion: 7 })).toThrow(/schemaVersion 7 is not one this gate reads/);
     expect(() => readRetainedDataset({ ...rowOf(dataset), content: 'null' })).toThrow(RetainedDatasetError);
   });
 });
@@ -297,11 +297,11 @@ describe('the pinned assessments — K2 holds every retained dataset to them (ar
   // REPORT_DATASET_SCHEMA_VERSION and keep the old rules for the old version
   // ("LP3-04 PR D follow-ups"), then re-pin.
   it('a complete year', () => {
-    expect(datasetOf().fingerprint.hex).toBe('23db7b26d05b80c27f73c200e1dcdd149d4f277883fc40a9cbc1846707ffd501');
+    expect(datasetOf({ schemaVersion: 5 }).fingerprint.hex).toBe('23db7b26d05b80c27f73c200e1dcdd149d4f277883fc40a9cbc1846707ffd501');
   });
 
   it('one January record, nothing locked', () => {
-    expect(datasetOf({ records: [record('r-01')], locks: [] }).fingerprint.hex)
+    expect(datasetOf({ schemaVersion: 5, records: [record('r-01')], locks: [] }).fingerprint.hex)
       .toBe('bdb23a56bf297acf6fe6f441968d0aea4966944ec48d8fffe0fda934c4ecf8b1');
   });
 
@@ -506,7 +506,8 @@ describe('boundaryMatchesVersion — the retained boundary is the frozen version
     expect(boundaryMatchesVersion(3, retained, retained)).toBe(true);
     expect(boundaryMatchesVersion(4, retained, retained)).toBe(true);
     expect(boundaryMatchesVersion(5, retained, retained)).toBe(true);
-    expect(boundaryMatchesVersion(6, retained, retained)).toBe(false);
+    expect(boundaryMatchesVersion(6, retained, retained)).toBe(true);
+    expect(boundaryMatchesVersion(7, retained, retained)).toBe(false);
     expect(boundaryMatchesVersion(0, retained, retained)).toBe(false);
   });
 });

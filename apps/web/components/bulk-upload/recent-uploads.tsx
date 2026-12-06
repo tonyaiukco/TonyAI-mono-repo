@@ -18,6 +18,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { UploadSummary } from "./upload-summary";
 import { api } from "@/lib/api";
 import {
   INITIAL_RECENT_UPLOADS,
@@ -58,7 +59,9 @@ export function RecentUploads({
   onContinue,
   onResume,
   onDiscarded,
+  companyName,
 }: {
+  companyName: (id: string) => string;
   category: string;
   refreshKey: number;
   onContinue: (uploadId: string) => void;
@@ -69,6 +72,8 @@ export function RecentUploads({
   const tCommon = useTranslations("common");
   const locale = useLocale() as Locale;
   const showError = useErrorToast();
+  const [summaryId, setSummaryId] = useState<string | null>(null);
+  const fuel = useTranslations("fuel");
   const loadError = useStableErrorToast();
   // The list, its open-uploads cursor and its version (owner review 3, P2).
   // The ref is what a request started under and lands on; the state renders it.
@@ -200,6 +205,7 @@ export function RecentUploads({
                   </TableCell>
                   <TableCell>
                     <div className="flex justify-end gap-1">
+                      {u.status !== "draft" && <Button type="button" size="sm" variant="outline" aria-expanded={summaryId === u.id} onClick={() => setSummaryId(summaryId === u.id ? null : u.id)}>{fuel("sheet.uploadSummary")}</Button>}
                       {actions.includes("continue") && (
                         <Button type="button" size="sm" variant="outline" className="h-7 gap-1" onClick={() => onContinue(u.id)}>
                           <Play className="h-3 w-3" />
@@ -232,6 +238,7 @@ export function RecentUploads({
           </TableBody>
         </Table>
       )}
+      {summaryId && uploads?.some(upload => upload.id === summaryId) && <UploadSummary key={summaryId} id={summaryId} companyName={companyName} />}
       {uploads !== null && openCursor && (
         <div className="flex justify-center">
           <Button type="button" size="sm" variant="outline" onClick={() => void loadMoreOpen()} disabled={loadingMore} data-testid="bulk-recent-load-more-open">

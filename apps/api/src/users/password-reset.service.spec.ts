@@ -221,7 +221,7 @@ describe('PasswordResetService.run — whose name the email carries', () => {
     // The lookup asks for exactly what the decision reads: an accepted membership and a registration consent.
     expect(selects[0]).toMatchObject({
       organisationMemberships: { where: { acceptedAt: { not: null } }, take: 1 },
-      consents: { where: { kind: 'kvkk_registration' }, take: 1 },
+      consents: { where: { OR: [{ kind: 'kvkk_registration' }, { registrationOrigin: true }] }, take: 1 },
     });
     return contents[0].name;
   }

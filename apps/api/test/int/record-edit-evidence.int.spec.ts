@@ -1,3 +1,4 @@
+import { createApprovalTenant } from './tr-releases';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ActivityRecordStatus } from '@tonyai/db';
 import {
@@ -12,7 +13,6 @@ import {
   backendPid,
   connect,
   createRecord,
-  createTenant,
   holdBefore,
   settledOrBlocked,
   type Tenant,
@@ -43,7 +43,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  tenant = await createTenant();
+  tenant = await createApprovalTenant();
 });
 
 afterEach(async () => {

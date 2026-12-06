@@ -1,3 +1,4 @@
+import { declaredRecords } from '../inventory-boundary/declared-records';
 import { viewedSubsidiaryIds } from '../common/page-filters';
 import { readRuntimeConfig } from '../common/runtime-config';
 import { QueryTooBroadError } from '../common/api-error';
@@ -257,7 +258,7 @@ export class ReportsService {
       if (head.counts === null) return head.meta;
       const scopes = inventoryScopeFilter(selection.scope);
       const committed = scopes === null ? [] : await db.activityRecord.findMany({
-        where: { ...this.recordWhere(user, ids, selection), scope: scopes, status: { in: COMMITTED_STATUSES } },
+        where: { ...await this.recordWhere(db, user, ids, selection), scope: scopes, status: { in: COMMITTED_STATUSES } },
         select: SUMMARY_RECORD_SELECT,
         orderBy: { id: 'asc' },
         take: this.limits.REPORT_RECORD_LIMIT + 1,
@@ -335,7 +336,7 @@ export class ReportsService {
     const scopes = inventoryScopeFilter(selection.scope);
     const grouped = scopes === null ? [] : await db.activityRecord.groupBy({
       by: ['status'],
-      where: { ...this.recordWhere(user, ids, selection), scope: scopes },
+      where: { ...await this.recordWhere(db, user, ids, selection), scope: scopes },
       _count: { _all: true },
     });
     const count = (statuses: ActivityRecordStatus[]) =>
@@ -398,7 +399,7 @@ export class ReportsService {
     const readsScope3 = (selection.scope === undefined || selection.scope === 3)
       && (selection.category === undefined || CATEGORY_SCOPE_MAP[selection.category] === 3);
     const scope3Rows = !readsScope3 ? [] : await db.activityRecord.findMany({
-      where: { ...this.recordWhere(user, ids, selection), scope: 3, status: { in: COMMITTED_STATUSES } },
+      where: { ...await this.recordWhere(db, user, ids, selection), scope: 3, status: { in: COMMITTED_STATUSES } },
       select: { calculation: true },
       orderBy: { id: 'asc' },
       take: this.limits.REPORT_RECORD_LIMIT + 1,
@@ -446,7 +447,7 @@ export class ReportsService {
     const inventoryScopes = inventoryScopeFilter(selection.scope);
     const cardFuelAttribution = inventoryScopes === null ? false : (await db.activityRecord.count({
       where: {
-        ...this.recordWhere(user, ids, selection),
+        ...await this.recordWhere(db, user, ids, selection),
         scope: inventoryScopes,
         status: { in: COMMITTED_STATUSES },
         fuelBatch: { source: { in: [...FUEL_CARD_SOURCES] } },
@@ -470,12 +471,12 @@ export class ReportsService {
    * (INC-2.6 §1, ruling R5). `GET /reports/meta` is open to every role, so
    * this is what confines it; a role categories never narrow is unchanged.
    */
-  private recordWhere(user: RequestUser, ids: string[], selection: LiveSelection) {
+  private async recordWhere(db: Prisma.TransactionClient, user: RequestUser, ids: string[], selection: LiveSelection) {
     return {
       subsidiaryId: { in: ids },
       reportingYear: selection.year,
       category: selection.category,
-      AND: [recordScopeWhere(user)],
+      AND: [recordScopeWhere(user), await declaredRecords(db, user.organisationId, ids, selection.year)],
     };
   }
 
@@ -526,13 +527,14 @@ export class ReportsService {
       { category: 'asc' },
       { createdAt: 'asc' },
     ];
+    const boundary = await declaredRecords(db, user.organisationId, ids, q.year);
     const load = (statuses: ActivityRecordStatus[]) =>
       db.activityRecord.findMany({
         where: {
           subsidiaryId: { in: ids },
           // The record scope too, as every report read (defence in depth: a
           // standard user is refused generation before this point).
-          AND: [recordScopeWhere(user)],
+          AND: [recordScopeWhere(user), boundary],
           reportingYear: q.year,
           scope: scopes ?? undefined,
           category: q.category,

@@ -279,9 +279,12 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
         throw new BulkUploadNotFoundError();
       }
       const companyLines = new Map<string, FuelPackageSummaryLineDTO[]>();
+      let allPackageSourcesKnown = true;
       for (const batch of batches) {
+        const summary = await readPackageSummary(tx, batch);
+        if (summary.sourceVersusSent.source.quantity === null) allPackageSourcesKnown = false;
         const lines = companyLines.get(batch.subsidiaryId) ?? [];
-        if (batch.status !== 'withdrawn') lines.push((await readPackageSummary(tx, batch)).total);
+        if (batch.status !== 'withdrawn') lines.push(summary.total);
         companyLines.set(batch.subsidiaryId, lines);
       }
       const companies = [...companyLines].map(([subsidiaryId, lines]) => ({
@@ -294,7 +297,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
       const exclusions = wholeUpload ? await tx.bulkRow.groupBy({
         by: ['skipReason'], where: { importBatchId: id, state: 'skipped' }, _count: { _all: true }, orderBy: { skipReason: 'asc' },
       }) : [];
-      const [source] = wholeUpload ? await tx.$queryRaw<Array<{ quantity: string | null }>>`
+      const [source] = wholeUpload && allPackageSourcesKnown ? await tx.$queryRaw<Array<{ quantity: string | null }>>`
         SELECT CASE WHEN count(*) > 0 AND count(quantity) = count(*) THEN sum(quantity)::text END AS quantity
         FROM bulk_rows WHERE import_batch_id = ${id}::uuid AND skip_reason IS DISTINCT FROM 'total_row'` : [];
       const uploadTotal = wholeUpload ? sumPackageLines(companies.map(c => c.total)) : null;

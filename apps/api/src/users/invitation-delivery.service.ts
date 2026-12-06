@@ -120,7 +120,7 @@ export class InvitationDeliveryService {
     // A first administrator who registered the organisation holds the consent
     // registration records; one the operator provisioned holds none.
     const selfRegistered = !generation.issuedBy
-      && (await db.consent.count({ where: { profileId, kind: REGISTRATION_CONSENT_KIND } })) > 0;
+      && (await db.consent.count({ where: { profileId, OR: [{ kind: REGISTRATION_CONSENT_KIND }, { registrationOrigin: true }] } })) > 0;
     const language = generation.language ?? membership.profile.language;
     const sent = await this.mail.send(generation.recipientEmail, {
       kind: 'invitation',

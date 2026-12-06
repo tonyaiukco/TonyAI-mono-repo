@@ -74,6 +74,8 @@
     "summary": "Paket özeti",
     "group": "Grup",
     "unitNumbers": "Birim numaralı satırlar",
+    "uploadSummary": "Yükleme özeti",
+    "company": "Şirket",
     "sourceQuantity": "Dosyadaki miktar",
     "sentQuantity": "Gönderilen miktar",
     "records": "Kayıtlar",

@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import type { Prisma } from '@tonyai/db';
 import {
   NOTICE_KIND_PURPOSE, REGISTRATION_CONSENT_VERSION, type Locale, type AcceptNoticeRequest, type PublishedNoticeDTO, type NoticeReceiptDTO,
@@ -39,6 +39,9 @@ export function assertRegistrationNotices(editions: PublishedNoticeDTO[], input:
   consentVersion: string; language: Locale; notices?: AcceptNoticeRequest[];
 }): void {
   const disclosure = editions.find(n => n.kind === 'kvkk_disclosure');
+  if (!disclosure && input.consentVersion !== REGISTRATION_CONSENT_VERSION) {
+    throw new BadRequestException(errorBody('validation_failed', 'Unknown registration notice version.'));
+  }
   const answers = input.notices ?? [];
   if (input.consentVersion !== (disclosure?.version ?? REGISTRATION_CONSENT_VERSION) ||
       answers.length !== editions.length || editions.some(n => !answers.some(a =>
@@ -65,10 +68,10 @@ export async function recordNotice(
 /** Registration calls this with the server-validated edition admitted before its 202. */
 export async function recordAcceptedEdition(
   tx: Prisma.TransactionClient, audit: AuditService, user: RequestUser, input: AcceptNoticeRequest,
-  current: Pick<PublishedNoticeDTO, 'kind' | 'version' | 'purpose'>,
+  current: Pick<PublishedNoticeDTO, 'kind' | 'version' | 'purpose'>, registrationOrigin = false,
 ): Promise<NoticeReceiptDTO> {
   const key = { profileId: user.id, kind: current.kind, textVersion: current.version };
-  const inserted = await tx.consent.createMany({ data: [{ ...key, language: input.language }], skipDuplicates: true });
+  const inserted = await tx.consent.createMany({ data: [{ ...key, language: input.language, registrationOrigin }], skipDuplicates: true });
   const row = await tx.consent.findUniqueOrThrow({ where: { profileId_kind_textVersion: key } });
   if (inserted.count) {
     await audit.record(user, { action: 'create', entity: 'consent', entityId: user.id,

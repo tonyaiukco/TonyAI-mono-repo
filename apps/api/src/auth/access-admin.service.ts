@@ -1,3 +1,4 @@
+import { declarationSelection, INVENTORY_CATEGORIES } from '@tonyai/shared-types';
 import type { AcceptNoticeRequest, PublishedNoticeDTO } from '@tonyai/shared-types';
 import { assertRegistrationNotices, currentNotices, lockNoticeEditions, recordAcceptedEdition } from './reviewed-notices';
 import { createHash, randomUUID } from 'node:crypto';
@@ -15,7 +16,6 @@ import {
   can,
   holdsRecords,
   isCategory,
-  tickedCategories,
   isCompanyRole,
   isLocale,
   isUserRole,
@@ -30,9 +30,6 @@ import {
   type UserAccessGrantDTO,
   type UserRole,
 } from '@tonyai/shared-types';
-import { lockBoundaryHeader } from '../inventory-boundary/boundary-lock';
-import { loadBoundaryVersion } from '../inventory-boundary/boundary-version';
-import { buildBoundarySnapshot } from '../inventory-boundary/boundary-snapshot';
 import { AuditService } from '../audit/audit.service';
 import { lockReportedCategoriesForGrant } from '../central-reporting/record-entities';
 import { createDefaultSubsidiary } from '../subsidiaries/default-subsidiary';
@@ -1065,22 +1062,24 @@ export class AccessAdminService {
           },
           tx,
         );
-        await tx.consent.create({
-          data: { profileId, kind: REGISTRATION_CONSENT_KIND, textVersion: input.consentVersion, language: input.language },
-        });
-        await this.audit.recordSystem(
-          {
-            organisationId: organisation.id,
-            action: 'create',
-            entity: 'consent',
-            entityId: profileId,
-            diff: { source: REGISTRATION_SOURCE, kind: REGISTRATION_CONSENT_KIND, textVersion: input.consentVersion, language: input.language },
-          },
-          tx,
-        );
+        if (editions.length === 0) {
+          await tx.consent.create({
+            data: { profileId, kind: REGISTRATION_CONSENT_KIND, textVersion: input.consentVersion, language: input.language },
+          });
+          await this.audit.recordSystem(
+            {
+              organisationId: organisation.id,
+              action: 'create',
+              entity: 'consent',
+              entityId: profileId,
+              diff: { source: REGISTRATION_SOURCE, kind: REGISTRATION_CONSENT_KIND, textVersion: input.consentVersion, language: input.language },
+            },
+            tx,
+          );
+        }
         for (const answer of input.notices ?? []) {
           await recordAcceptedEdition(tx, this.audit, { id: profileId, email, fullName: input.fullName,
-            organisationId: organisation.id, role: 'masterkey', accessibleSubsidiaryIds: [] }, answer, editions.find(n => n.kind === answer.kind)!);
+            organisationId: organisation.id, role: 'masterkey', accessibleSubsidiaryIds: [] }, answer, editions.find(n => n.kind === answer.kind)!, answer.kind === 'kvkk_disclosure');
         }
         return organisation.id;
       });
@@ -1119,7 +1118,7 @@ export class AccessAdminService {
            AND x.issued_by IS NULL
            AND p.disabled_at IS NULL
            AND o.offboarded_at IS NULL
-           AND EXISTS (SELECT 1 FROM consents c WHERE c.profile_id = p.id AND c.kind = ${REGISTRATION_CONSENT_KIND})
+           AND EXISTS (SELECT 1 FROM consents c WHERE c.profile_id = p.id AND (c.kind = ${REGISTRATION_CONSENT_KIND} OR c.registration_origin))
            AND COALESCE(GREATEST(x.sent_at, x.last_attempt_at), x.issued_at) <= now() - make_interval(secs => ${cooldownSeconds})
            AND (SELECT COALESCE(sum(y.attempts), 0) FROM invitation_issuances y
                  WHERE y.profile_id = p.id AND y.organisation_id = m.organisation_id) < ${maxAttempts}
@@ -1508,22 +1507,12 @@ async function currentDeclaredCategories(
   organisationId: string,
   subsidiaryId: string,
 ): Promise<readonly Category[]> {
-  const latest = await tx.inventoryBoundary.findFirst({
-    where: { organisationId },
-    orderBy: { reportingYear: 'desc' },
-    select: { reportingYear: true },
+  const current = await tx.boundaryDeclaration.findFirst({
+    where: { organisationId }, orderBy: { reportingYear: 'desc' },
+    include: { cells: { where: { subsidiaryId } }, sources: { where: { subsidiaryId } } },
   });
-  if (!latest) return [];
-  const versions = await tx.inventoryBoundary.findMany({
-    where: { organisationId, reportingYear: latest.reportingYear },
-    orderBy: { version: 'desc' },
-    select: { id: true, decision: true, frozenAt: true },
-  });
-  const header = versions.find((v) => v.decision === 'unconfirmed' && !v.frozenAt) ?? versions.find((v) => v.decision === 'confirmed');
-  if (!header || !(await lockBoundaryHeader(tx, header.id, organisationId, 'share'))) return [];
-  const loaded = await loadBoundaryVersion(tx, header.id, organisationId);
-  if (!loaded) return [];
-  return tickedCategories(buildBoundarySnapshot(loaded.rows), subsidiaryId) ?? [];
+  if (!current) return [];
+  return INVENTORY_CATEGORIES.filter(category => declarationSelection(current, subsidiaryId, category) === 'included');
 }
 
 async function reviewedGrantRows(
@@ -1532,24 +1521,15 @@ async function reviewedGrantRows(
   grant: ReturnType<typeof normaliseGrant>,
   preview: NonNullable<CentralReporterGrantInput['preview']>,
 ): Promise<Map<string, Category[]>> {
-  // Boundary version creation takes the same organisation admin lock as this write.
-  // The header lock also coordinates edits to declarations of the chosen version.
-  const versions = await tx.inventoryBoundary.findMany({
-    where: { organisationId, reportingYear: preview.reportingYear },
-    orderBy: { version: 'desc' }, select: { id: true, decision: true, frozenAt: true },
+  // Cell writers take the same organisation admin lock before writing.
+  const boundary = await tx.boundaryDeclaration.findUnique({
+    where: { organisationId_reportingYear: { organisationId, reportingYear: preview.reportingYear } },
+    include: { cells: { where: { subsidiaryId: { in: grant.subsidiaryIds } } }, sources: { where: { subsidiaryId: { in: grant.subsidiaryIds } } } },
   });
-  const header = versions.find(v => v.decision === 'unconfirmed' && !v.frozenAt)
-    ?? versions.find(v => v.decision === 'confirmed');
-  if (!header || !await lockBoundaryHeader(tx, header.id, organisationId, 'share')) throw new ReporterGrantReviewRequiredError();
-  const loaded = await loadBoundaryVersion(tx, header.id, organisationId);
-  // A report capture can freeze an unconfirmed version while this writer waits for its header.
-  if (!loaded || (loaded.header.decision !== 'confirmed' && loaded.header.frozenAt !== null)) {
-    throw new ReporterGrantReviewRequiredError();
-  }
-  const boundary = buildBoundarySnapshot(loaded.rows);
+  if (!boundary) throw new ReporterGrantReviewRequiredError();
   const eligible = new Map<string, Category[]>();
   for (const id of grant.subsidiaryIds) {
-    const declared: readonly Category[] = tickedCategories(boundary, id) ?? [];
+    const declared: readonly Category[] = INVENTORY_CATEGORIES.filter(category => declarationSelection(boundary, id, category) === 'included');
     const categories = grant.categories.filter(category => declared.includes(category));
     if (categories.length) eligible.set(id, categories);
   }

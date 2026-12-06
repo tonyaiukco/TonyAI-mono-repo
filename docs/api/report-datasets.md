@@ -622,3 +622,7 @@ operators by id, never by key). `storage:reconcile --verify` hashes every
 issuance's object too. The issue and the download take the report exports'
 quota and lease (EXPORT); the list and one issuance's metadata are reads. The
 screen and the web client (`api.ts`) are LP4-03 PR B's (E9).
+
+### Capturing the current declaration
+
+Pass the current declaration ID as `boundaryId`. An existing version ID from the same organisation resolves to that year's current declaration. Capture stores a frozen copy and records the effective organisation closure and exclusions in schema 6. An open year can yield a partial report. A closed year still has to satisfy the existing record, coverage and period-lock conditions for a final. Reopening leaves earlier captured content and fingerprints intact. Earlier datasets are verified under their own recorded schema.

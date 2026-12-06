@@ -196,13 +196,14 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   // The current boundary declaration, kept by the `boundary_declarations_sync`
   // triggers (definers) while the versioned writer is live: read only.
   boundary_declarations: ['SELECT'],
-  boundary_declaration_entities: ['SELECT'],
-  boundary_declaration_policies: ['SELECT'],
-  boundary_declaration_cells: ['SELECT'],
+  boundary_declaration_entities: ['SELECT', 'INSERT'],
+  boundary_declaration_policies: ['SELECT', 'INSERT'],
+  boundary_declaration_cells: ['SELECT', 'INSERT'],
   boundary_declaration_sources: ['SELECT'],
   // A closed reporting year and its exclusions: no writer until PR3 (K2).
   reporting_year_closures: ['SELECT'],
-  reporting_year_closure_exclusions: ['SELECT'],
+  reporting_year_revisions: ['SELECT'],
+  reporting_year_closure_exclusions: ['SELECT', 'INSERT'],
   // + UPDATE on every column but its identity and organisation — see
   // RUNTIME_COLUMN_UPDATES.
   subsidiaries: ['SELECT', 'INSERT', 'DELETE'],
@@ -283,6 +284,8 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
  * Exactly these columns, no more and no fewer.
  */
 export const RUNTIME_COLUMN_INSERTS = Object.freeze({
+  boundary_declarations: ['organisation_id', 'reporting_year'],
+  reporting_year_closures: ['organisation_id', 'reporting_year', 'scope', 'closed_by', 'open_key'],
   // An invitation creates its profile (LP4-01): identity, role, language and
   // organisation, never `disabled_at` or the Auth/reset bookkeeping — a new
   // account is born enabled. Prisma fills `theme` and `auth_sync_generation`
@@ -307,7 +310,7 @@ export const RUNTIME_COLUMN_INSERTS = Object.freeze({
   // PR2: an independent organisation created by a masterkey names its trading name.
   organisations: ['id', 'legal_name', 'trading_name', 'country', 'geography_code', 'reporting_currency', 'consolidation_approach', 'created_at', 'updated_at'],
   // Never `accepted_at`: the database's clock stamps a consent.
-  consents: ['id', 'profile_id', 'kind', 'text_version', 'language'],
+  consents: ['id', 'profile_id', 'kind', 'text_version', 'language', 'registration_origin'],
   // A boundary version is born open and undecided (LP3-04's write path):
   // never `decided_by`, `decided_at` or `frozen_at`, and never `created_at`
   // (the database's clock) — so not even a bug can insert a version already
@@ -317,6 +320,9 @@ export const RUNTIME_COLUMN_INSERTS = Object.freeze({
 
 /** Column-level UPDATE grants on tables whose table-level UPDATE is withheld. */
 export const RUNTIME_COLUMN_UPDATES = Object.freeze({
+  boundary_declaration_cells: ['applicability', 'reason'],
+  boundary_declarations: ['synced_at'],
+  reporting_year_closures: ['reopened_by', 'reopened_at', 'reopen_reason', 'open_key'],
   // phase3-follow-ups-group-a (D3): what an edit, a lifecycle step, a period
   // lock, a batch quantity, a reprice and the anomaly recompute write; never
   // id, subsidiary_id, created_by, import_batch_id, reported_by_subsidiary_id,
@@ -1141,6 +1147,18 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
   }),
   // The library's record: AFTER triggers, SECURITY DEFINER so the table needs
   // no INSERT grant; and the record's own append-only guards.
+  ...[
+    ['activity_records', 'guard_record_reporting_year'],
+    ['activity_record_evidence', 'guard_evidence_reporting_year'],
+    ['fuel_rows', 'guard_packaged_row_reporting_year'],
+    ['bulk_rows', 'guard_packaged_row_reporting_year'],
+  ].map(([table, fn]) => ({ table, fn, trigger: fn, type: ROW | BEFORE | ON.insert | ON.update | ON.delete, definer: true })),
+  ...['boundary_declarations', 'boundary_declaration_cells', 'boundary_declaration_entities', 'boundary_declaration_policies',
+    'boundary_declaration_sources'].map(table => ({ table, fn: 'guard_declaration_year', trigger: 'guard_declaration_year',
+      type: ROW | BEFORE | ON.insert | ON.update | ON.delete, definer: true })),
+  { table: 'reporting_year_closures', fn: 'advance_reporting_year_revision', trigger: 'advance_reporting_year_revision', type: ROW | BEFORE | ON.insert | ON.update, definer: true },
+  { table: 'reporting_year_closure_exclusions', fn: 'guard_year_exclusion_insert', trigger: 'guard_year_exclusion_insert', type: ROW | BEFORE | ON.insert, definer: true },
+  { table: 'fuel_batches', fn: 'guard_package_reporting_year', trigger: 'guard_package_reporting_year', type: ROW | BEFORE | ON.update | ON.delete, definer: true },
   { table: 'reviewed_notices', trigger: 'reviewed_notice_publication', fn: 'reviewed_notice_publication', type: ROW | BEFORE | ON.insert | ON.update | ON.delete },
   { table: 'factor_releases', trigger: 'lock_factor_release_standing', fn: 'lock_factor_release_standing', type: BEFORE | ON.insert | ON.update | ON.delete, columns: ['status', 'sealed_at'] },
   { table: 'factor_releases', trigger: 'factor_releases_record_event', fn: 'factor_releases_record_event', type: ROW | ON.insert | ON.update | ON.delete, definer: true },
@@ -1247,14 +1265,9 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
   { table: 'reporting_year_closures', trigger: 'reporting_year_closures_scope_fixed', fn: 'reporting_year_closures_scope_fixed', type: ROW | BEFORE | ON.update },
   // The current declaration follows every statement on a version's tables.
   ...['inventory_boundaries', 'inventory_boundary_subsidiaries', 'inventory_boundary_sites', 'inventory_attribution_policies',
-    'inventory_applicability_cells', 'inventory_sources'].flatMap((table) => {
-    const fn = table === 'inventory_boundaries' ? 'boundary_declarations_sync_versions' : 'boundary_declarations_sync_rows';
-    return [
-      { table, trigger: 'boundary_declarations_sync_insert', fn, type: ON.insert, definer: true },
-      { table, trigger: 'boundary_declarations_sync_update', fn, type: ON.update, definer: true },
-      { table, trigger: 'boundary_declarations_sync_delete', fn, type: ON.delete, definer: true },
-    ];
-  }),
+    'inventory_applicability_cells', 'inventory_sources'].map(table => ({
+      table, fn: 'guard_legacy_boundary_writer', trigger: 'guard_legacy_boundary_writer', type: BEFORE | ON.insert | ON.update | ON.delete,
+    })),
   { table: 'activity_records', trigger: 'activity_records_reporting_entity', fn: 'activity_records_reporting_entity', type: ROW | BEFORE | ON.insert | ON.update },
   { table: 'activity_records', trigger: 'activity_records_single_entry', fn: 'activity_records_single_entry', type: ROW | BEFORE | ON.insert | ON.update },
   { table: 'subsidiaries', trigger: 'subsidiaries_reporting_entity_stays', fn: 'subsidiaries_reporting_entity_stays', type: ROW | BEFORE | ON.update },
@@ -1312,6 +1325,20 @@ export const INTEGRITY_CHECKS = Object.freeze([
   ['invitations', 'invitations_revoked_has_time', '94233cc78b714ae551246c7fd7d9769a'],
   ['invitations', 'invitations_sent_has_time', '71a84936dd990602604e315e3a741b07'],
   // phase3-round2-foundation: a closure's scope, its one open key, its reopening; an exclusion's category and reason.
+  ['boundary_declaration_cells', 'boundary_declaration_cells_applicability_check', 'ad6a4af0c5148644e3038fedcf2b838a'],
+  ['boundary_declaration_cells', 'boundary_declaration_cells_location_key_check', 'f5a5a0a88234d2f1c8c09d476007706d'],
+  ['boundary_declaration_entities', 'boundary_declaration_entities_location_key_check', 'f5a5a0a88234d2f1c8c09d476007706d'],
+  ['boundary_declaration_entities', 'boundary_declaration_entities_months_check', '0cfb87cc9023eba104c2c2d6975c1f89'],
+  ['boundary_declaration_policies', 'boundary_declaration_policies_level_check', '584fbf926f5623ee47e8d5e34cfbcf8a'],
+  ['boundary_declaration_sources', 'boundary_declaration_sources_applicability_check', 'ad6a4af0c5148644e3038fedcf2b838a'],
+  ['boundary_declaration_sources', 'boundary_declaration_sources_location_key_check', 'f5a5a0a88234d2f1c8c09d476007706d'],
+  ['boundary_declaration_sources', 'boundary_declaration_sources_mapping_check', '01349e4f86a39bcc74cc700e1b2b215a'],
+  ['boundary_declarations', 'boundary_declarations_origin_complete', 'e72d8c66a358b904fa580913b2f3c9a8'],
+  ['boundary_declarations', 'boundary_declarations_source_decision_check', '0faf8e2e98212e2b18ee688725e93a23'],
+  ['reviewed_notices', 'reviewed_notices_en_check', '14b42f3e8c9374ee66e403f9f79e0134'],
+  ['reviewed_notices', 'reviewed_notices_kind_check', '98f73e0ddcc04c52006581b2d5d8451a'],
+  ['reviewed_notices', 'reviewed_notices_tr_check', 'bbc1e6557ee40bea60b4385af8d874cc'],
+  ['reviewed_notices', 'reviewed_notices_version_check', 'd389fe4546571648e4eb8f5f8393e50e'],
   ['reporting_year_closure_exclusions', 'reporting_year_closure_exclusions_category_check', '2ad4b48a45ee3fb2bbe8c2167ffc30e0'],
   ['reporting_year_closure_exclusions', 'reporting_year_closure_exclusions_reason_check', '6c7d7c64100a9f2d316b71bf6d1b5639'],
   ['reporting_year_closures', 'reporting_year_closures_open_check', 'f3d04a907f930a576075a05ee760b783'],
@@ -1379,7 +1406,7 @@ export const INTEGRITY_CHECKS = Object.freeze([
   // LP3-04 PR C: what a retained dataset row is (V5).
   ['report_datasets', 'report_datasets_fingerprint_check', '63204d1bbd98e2266744f4d2a7eb9a0c'],
   ['report_datasets', 'report_datasets_referenced_check', 'a61fe632e52e8c2bc789ca1a3a429491'],
-  ['report_datasets', 'report_datasets_schema_check', 'e53cb54af874d1f7658c1ddbe1ec3e85'], // Phase 3 (design D10): schema 5
+  ['report_datasets', 'report_datasets_schema_check', '6046333ae5a9cedcb57688a8360890d0'], // Current declaration and captured closure: schema 6
   ['report_datasets', 'report_datasets_selection_check', '8ff91db91299eba2a1b97fa4d1533b93'],
   ['report_datasets', 'report_datasets_selection_context_check', '30735b94defd559b810da8a1f204d001'],
   // LP3-04 PR D: what an issuance is — its status and gaps' shapes, its
@@ -1648,6 +1675,7 @@ function pinsPgTempLast(config) {
 
 /** The tables the integrity triggers guard: nothing else may hook into them. */
 const GUARDED_TABLES = Object.freeze([
+  'boundary_declarations', 'boundary_declaration_cells', 'boundary_declaration_entities', 'boundary_declaration_sources', 'boundary_declaration_policies',
   'reviewed_notices',
   'activity_records', 'factor_releases', 'emission_factors', 'unit_conversions', 'factor_parameters', 'factor_release_events', 'subsidiaries',
   'inventory_boundaries', ...INVENTORY_BOUNDARY_ROW_TABLES, 'locations', 'report_datasets', 'report_issuances',

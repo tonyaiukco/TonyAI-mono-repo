@@ -456,6 +456,11 @@ test('a standard user granted one category sees no other category\'s record or f
     expect(items.filter((r) => r.createdBy !== entryId)).toEqual([]);
   }
 
+  for (const category of ['Electricity', 'Natural Gas']) {
+    await administer(request, ADMIN_EMAIL, `/boundary-declarations/${E2E_YEAR}/cells`, 'put', {
+      subsidiaryId: SUB.energy, locationId: null, category, applicability: 'included',
+    });
+  }
   // Figures: the admin's Energy breakdown has Natural Gas; this user's has none.
   const summary = async (token: string) =>
     (await (await request.get(`${API_BASE}/emissions/summary?year=${E2E_YEAR}&subsidiaryId=${SUB.energy}`, { headers: bearer(token) })).json()) as {

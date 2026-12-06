@@ -13,6 +13,14 @@ import { canonicalDatasetContent, reportDatasetFingerprint } from './dataset-fin
 import { capturedScopes, datasetGuardRefused, ReportDatasetsService, selectionOf } from './report-datasets.service';
 import { DatasetCapturerGuard, DatasetReaderGuard } from './dataset-role.guard';
 
+// The cell-to-version copy and snapshot race are exercised against PostgreSQL.
+vi.mock('./declaration-capture', () => ({
+  freezeDeclaration: vi.fn(async (prisma, _audit, _user, _org, boundaryId: string, validate) => {
+    await prisma.$transaction((tx: Prisma.TransactionClient) => validate(tx, boundaryId), { isolationLevel: 'ReadCommitted', timeout: 15000 });
+    return { boundaryId, closure: null };
+  }),
+  verifyDeclarationFreeze: vi.fn(),
+}));
 vi.mock('../inventory-boundary/boundary-reader', () => ({ readInventoryBoundary: vi.fn() }));
 vi.mock('./dataset-reader', async (actual) => ({
   ...(await actual<typeof import('./dataset-reader')>()),
@@ -267,7 +275,7 @@ describe('ReportDatasetsService.capture', () => {
       const data = (db.tx.reportDataset.create.mock.calls[0] as unknown as [{ data: Record<string, unknown> }])[0].data;
       const stored = JSON.parse(data.content as string) as ReportDataset;
       expect(stored).toMatchObject({
-        schemaVersion: 5, cardFuelAttribution: false, capturedAt: '2026-10-15T12:00:01.234Z', organisationId: ORG, organisationName: 'Org',
+        schemaVersion: 6, yearClosure: null, cardFuelAttribution: false, capturedAt: '2026-10-15T12:00:01.234Z', organisationId: ORG, organisationName: 'Org',
         context: { year: 2026, scope: 1 }, selection: 'extract', resolvedSubsidiaryIds: ['sub-1', 'sub-2'],
       });
       expect(Object.keys(stored.context)).toEqual(['year', 'scope']);
@@ -288,7 +296,7 @@ describe('ReportDatasetsService.capture', () => {
       vi.mocked(readCaptureFacts).mockResolvedValueOnce({ records: [record('r-1')], evidence: [], periodLocks: [], releases: new Map(), cardFuelAttribution: true });
       await service.capture(admin, { boundaryId: BOUNDARY_ID, scope: 1 });
       const stored = JSON.parse((db.tx.reportDataset.create.mock.calls[0] as unknown as [{ data: { content: string } }])[0].data.content) as ReportDataset;
-      expect(stored).toMatchObject({ schemaVersion: 5, cardFuelAttribution: true });
+      expect(stored).toMatchObject({ schemaVersion: 6, yearClosure: null, cardFuelAttribution: true });
       expect(reportDatasetFingerprint(stored)).toEqual(stored.fingerprint);
       expect(reportDatasetFingerprint({ ...stored, cardFuelAttribution: false })).not.toEqual(stored.fingerprint);
     });

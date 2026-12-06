@@ -94,6 +94,7 @@ export function OnboardingGate({ path, children }: { path: string; children: Rea
         if (!live) return;
         autoRetries.current = 0;
         setRead(me);
+        if (me.pendingNotices?.length) useAuthStore.getState().setUser(me);
       },
       () => {
         if (live) setFailed(true);

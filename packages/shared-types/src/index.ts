@@ -3509,6 +3509,7 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   notice_acknowledgement_required: 403,
   notice_version_changed: 409,
   non_authoritative_approval_refused: 409,
+  reporting_year_closed: 409,
   /** One record per reporting entity, period, category and activity type. */
   record_duplicate: 409,
   /** params: `period` (canonical, from `PERIOD_VALUES`) and `year`. */

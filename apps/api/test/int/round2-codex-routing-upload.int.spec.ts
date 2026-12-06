@@ -1,3 +1,4 @@
+import { createApprovalTenant } from './tr-releases';
 /**
  * phase3-round2-access-tree-and-upload (PR2): the second review round's
  * routing, reconciliation, upload and disclosure fixes on the real database,
@@ -34,7 +35,7 @@ import type { PrismaService } from '../../src/prisma/prisma.service';
 import { StorageIntentsService } from '../../src/storage/storage-intents.service';
 import type { StorageService } from '../../src/storage/storage.service';
 import { at, CARD_COLUMN, cardWorkbook, type CardRow } from '../fixtures/bulk/mobile-combustion';
-import { addMember, attachEvidence, connect, connectOwner, createRecord, createTenant, type Tenant } from './db';
+import { addMember, attachEvidence, connect, connectOwner, createRecord, type Tenant } from './db';
 import { startHttpApp, XLSX, type Answer, type HttpApp } from './http-app';
 import { lifecycleServices } from './services';
 import { localStorage, objectExists, removeTenantObjects } from './storage';
@@ -61,8 +62,8 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  A = await createTenant();
-  B = await createTenant();
+  A = await createApprovalTenant();
+  B = await createApprovalTenant();
 });
 
 afterEach(async () => {

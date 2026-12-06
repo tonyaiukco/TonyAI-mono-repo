@@ -45,6 +45,7 @@ function mocks(records: Record<string, unknown>[], language = 'en') {
     $queryRaw: vi.fn(async (strings: TemplateStringsArray) =>
       strings.join('').includes('transaction_isolation') ? [{ isolation: 'repeatable read' }] : [{ at: '2026-10-24 09:15' }]),
     profile: { findUnique: vi.fn(async () => ({ language })) },
+    boundaryDeclaration: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn().mockResolvedValue(null) },
     inventoryBoundary: { findFirst: vi.fn(async () => null) },
     organisation: { findUnique: vi.fn(async () => ({ legalName: 'Holding Ltd', tradingName: 'Holding' })) },
     subsidiary: { findMany: vi.fn(async () => [{ id: 'sub-1', legalName: 'Energy', tradingName: null }]) },

@@ -1,3 +1,4 @@
+import { freezeDeclaration, verifyDeclarationFreeze } from './declaration-capture';
 import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@tonyai/db';
@@ -51,7 +52,6 @@ import { datasetRow, datasetSummary, listDatasetSummaries, readableBy, readDatas
 // 'dataset.capture' | 'dataset.capture_open_boundary' | 'dataset.read')`
 // (W4, V1, V7; INC-2.6 ruling R4).
 
-const FREEZE_TX = { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 15_000 };
 const SNAPSHOT_TX = { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30_000 };
 
 /** An extract's filters from the request; none is an inventory. */
@@ -101,12 +101,14 @@ export class ReportDatasetsService {
       throw new ResourceNotFoundError('subsidiary_not_found');
     }
 
-    await this.freeze(user, organisationId, dto.boundaryId, selection);
+    const capture = await freezeDeclaration(this.prisma, this.audit, user, organisationId, dto.boundaryId,
+      (tx, id) => this.validateFreeze(tx, user, organisationId, id, selection));
 
     try {
       return await this.prisma.$transaction(async (tx) => {
         const snapshot = await CaptureSnapshot.open(tx);
-        const dataset = await this.assemble(snapshot, user, organisationId, dto.boundaryId, selection);
+        await verifyDeclarationFreeze(tx, organisationId, capture);
+        const dataset = await this.assemble(snapshot, user, organisationId, capture.boundaryId, selection, capture.closure);
         const referenced = referencedSubsidiaryIds(dataset);
         // Every subsidiary it references is the capturer's to read now — the
         // rule its every reader is held to; no bypass for the capturer.
@@ -125,6 +127,7 @@ export class ReportDatasetsService {
             diff: {
               boundaryId: dataset.boundary.id,
               boundaryVersion: dataset.boundary.version,
+              yearClosure: dataset.yearClosure,
               decision: dataset.boundary.decision,
               selection: dataset.selection,
               context: dataset.context,
@@ -151,8 +154,7 @@ export class ReportDatasetsService {
    * The capture's first transaction: every refusal the request decides, then
    * the freeze of an open version (masterkey's alone, V1), audited.
    */
-  private async freeze(user: RequestUser, organisationId: string, boundaryId: string, selection: DatasetSelection): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+  private async validateFreeze(tx: Prisma.TransactionClient, user: RequestUser, organisationId: string, boundaryId: string, selection: DatasetSelection): Promise<void> {
       if (!(await lockBoundaryHeader(tx, boundaryId, organisationId, 'update'))) {
         throw new ResourceNotFoundError('boundary_not_found');
       }
@@ -216,7 +218,7 @@ export class ReportDatasetsService {
         },
         tx,
       );
-    }, FREEZE_TX);
+
   }
 
   /** The dataset, read and assessed in the capture's snapshot. */
@@ -226,6 +228,7 @@ export class ReportDatasetsService {
     organisationId: string,
     boundaryId: string,
     selection: DatasetSelection,
+    yearClosure: ReportDataset['yearClosure'],
   ): Promise<ReportDataset> {
     const db = CaptureSnapshot.txOf(snapshot);
     const at = await readCaptureContext(snapshot, organisationId, user.accessibleSubsidiaryIds);
@@ -271,6 +274,8 @@ export class ReportDatasetsService {
       selection: Object.keys(selection).length === 0 ? 'inventory' : 'extract',
       resolvedSubsidiaryIds,
       boundary,
+      yearClosure: yearClosure ? { id: yearClosure.id, organisationId: yearClosure.organisationId,
+        reportingYear: yearClosure.reportingYear, closedAt: yearClosure.closedAt, exclusions: yearClosure.exclusions } : null,
       records: facts.records,
       evidence: facts.evidence,
       periodLocks: facts.periodLocks,

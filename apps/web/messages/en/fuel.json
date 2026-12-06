@@ -74,6 +74,8 @@
     "summary": "Package summary",
     "group": "Group",
     "unitNumbers": "Unit-number rows",
+    "uploadSummary": "Upload summary",
+    "company": "Company",
     "sourceQuantity": "Source quantity",
     "sentQuantity": "Sent quantity",
     "records": "Records",

@@ -1,0 +1,76 @@
+import { ReportDatasetsService } from '../../src/report-datasets/report-datasets.service';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AuditService } from '../../src/audit/audit.service';
+import { CalculationsService } from '../../src/calculations/calculations.service';
+import { CurrentDeclarationController } from '../../src/inventory-boundary/current-declaration';
+import { DeclarationCellsController } from '../../src/inventory-boundary/declaration-cells';
+import { YearClosureController } from '../../src/inventory-boundary/year-closure';
+import { INVENTORY_CATEGORIES } from '@tonyai/shared-types';
+import { connect, connectOwner, createRecord, createTenant, INT_FACTOR_POLICY, type Tenant } from './db';
+
+describe('current declaration and organisation year closure', () => {
+  const runtime = connect();
+  const owner = connectOwner();
+  const audit = new AuditService(runtime);
+  const calculations = new CalculationsService(runtime, INT_FACTOR_POLICY);
+  const declarations = new CurrentDeclarationController(runtime);
+  const cells = new DeclarationCellsController(runtime, audit);
+  const closures = new YearClosureController(runtime, calculations, audit);
+  let a: Tenant;
+  let b: Tenant;
+  beforeAll(async () => { a = await createTenant(); b = await createTenant(); });
+  afterAll(async () => { await a?.cleanup(); await b?.cleanup(); await runtime.$disconnect(); await owner.$disconnect(); });
+
+  it('counts retained company and site records, scopes writes and preserves its independent exact lock on reopen', async () => {
+    const year = 2026;
+    const actor = a.users.masterkey;
+    const base = { subsidiaryId: a.subsidiaryId, locationId: null, category: 'Electricity' } as const;
+    const set = { ...base, applicability: 'included' } as const;
+    expect((await declarations.get(actor, year)).source).toBeNull();
+    await expect(cells.put(a.users.superAdmin, year, { ...set, subsidiaryId: a.otherSubsidiaryId })).rejects.toMatchObject({ status: 404 });
+    await cells.put(a.users.superAdmin, year, set);
+    const countAudit = () => owner.auditLog.count({ where: { organisationId: a.organisationId, entity: 'inventory_boundary' } });
+    const audits = await countAudit();
+    await cells.put(actor, year, set);
+    expect(await countAudit()).toBe(audits);
+    const location = await owner.location.create({ data: { subsidiaryId: a.subsidiaryId, name: 'Meter', geographyCode: 'UK' } });
+    await createRecord(owner, a, { reportingYear: year });
+    await createRecord(owner, a, { reportingYear: year, locationId: location.id, periodValue: 'February' });
+    const clear = { ...base, applicability: 'excluded' } as const;
+    expect(await cells.put(actor, year, clear)).toEqual({ applied: false, affectedRecords: 2, requiresConfirmation: true });
+    await createRecord(owner, a, { reportingYear: year, periodValue: 'March' });
+    expect(await cells.put(actor, year, { ...clear, confirmAffectedRecords: 2 })).toMatchObject({ applied: false, affectedRecords: 3 });
+    expect(await cells.put(actor, year, { ...clear, confirmAffectedRecords: 3 })).toMatchObject({ applied: true });
+    await cells.put(actor, year, set);
+    const offered = (await calculations.coverage()).entries.find(entry => entry.geographyCode === 'UK' && entry.reportingYear === year);
+    expect(offered?.categories).toContain('Electricity');
+    const pairs = [a.subsidiaryId, a.otherSubsidiaryId].flatMap(subsidiaryId =>
+      INVENTORY_CATEGORIES.filter(category => offered!.categories.includes(category) && !(subsidiaryId === a.subsidiaryId && category === 'Electricity')).map(category => ({ subsidiaryId, category })));
+    const close = { scope: 'organisation' as const, reportingYear: year, exclusions: [{ reason: 'Outside the inventory', pairs }] };
+    await expect(closures.close(a.users.auditor, close)).rejects.toMatchObject({ status: 403 });
+    await expect(closures.close(actor, { ...close, exclusions: [] })).rejects.toMatchObject({ status: 400 });
+    const tuple = await owner.periodLock.create({ data: { subsidiaryId: a.subsidiaryId, reportingYear: year, reportingPeriod: 'monthly', periodValue: 'February', lockedBy: actor.id } });
+    const current = await declarations.get(actor, year);
+    const reports = new ReportDatasetsService(runtime, audit);
+    const openDataset = await reports.capture(actor, { boundaryId: current.id! });
+    expect(JSON.parse(await reports.get(actor, openDataset.datasetId))).toMatchObject({ schemaVersion: 6, yearClosure: null });
+    const closed = await closures.close(actor, close);
+    let retained: string | undefined;
+    let datasetId: string | undefined;
+    try {
+      expect(closed.exclusions).toHaveLength(pairs.length);
+      datasetId = (await reports.capture(actor, { boundaryId: current.id! })).datasetId;
+      retained = await reports.get(actor, datasetId);
+      expect(JSON.parse(retained)).toMatchObject({ schemaVersion: 6, yearClosure: { id: closed.id, closedAt: closed.closedAt } });
+      await expect(cells.put(actor, year, clear)).rejects.toMatchObject({ status: 409 });
+      await expect(closures.close(actor, close)).rejects.toMatchObject({ status: 409 });
+      await expect(createRecord(owner, a, { reportingYear: year, periodValue: 'April' })).rejects.toThrow('reporting_year_closed');
+      await createRecord(owner, b, { reportingYear: year });
+      await expect(closures.reopen(b.users.masterkey, closed.id, { reason: 'Correction' })).rejects.toMatchObject({ status: 404 });
+    } finally { await closures.reopen(actor, closed.id, { reason: 'Inventory correction' }); }
+    expect(await reports.get(actor, datasetId!)).toBe(retained);
+    expect(await owner.periodLock.findUnique({ where: { id: tuple.id } })).toEqual(tuple);
+    await createRecord(owner, a, { reportingYear: year, periodValue: 'April' });
+    expect((await declarations.get(actor, year)).closures[0]?.reopened?.reason).toBe('Inventory correction');
+  });
+});
