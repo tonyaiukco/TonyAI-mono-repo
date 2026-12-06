@@ -4,6 +4,8 @@ One line per release that reached a hosted environment, newest first: the date o
 
 | Date | Env | Revision | Pull request | Retest / read-back |
 |---|---|---|---|---|
+| 2026-12-06 | QA | `ci147-2` | #412 | QA deploy run 47601602935 green on attempt 2, serving `c66c8bf1`: five migrations (`20261206120000`–`20261206160000`, phase3-round2 PR2) applied on attempt 1, whose owner privilege check then stopped; attempt 2 checked and rolled out. Read-only read-back: all five migrations' objects, the 26 CHECK pins, the 97 integrity triggers, the 56 pinned function bodies and the runtime role's table and column privileges match the registry. #409 and #410 changed no image and were skipped |
+| 2026-12-05 | QA | `ci146-2` | #411 | QA deploy run 47567774418 green on attempt 2, serving `91b32a0c`: the one migration (`20261205120000_phase3_round2_foundation`) applied |
 | 2026-12-04 | QA | `ci142-2` | #407 | QA deploy run 47390272529 green on attempt 2, serving `06017e2e`: no migration; attempt 1 stopped at the migrate step with nothing to apply and skipped the rollout. #408 changed no image and was skipped |
 | 2026-12-04 | QA | `ci141-1` | #405 | QA deploy run 47366359604 green, serving `1b052bba`: no migration; Phase 3 Fixes v3 items 11–14 |
 | 2026-12-04 | QA | `ci140-1` | #406 | QA deploy run 47363339669 green, serving `74ed1035`: no migration; the bulk preview allocation contract |

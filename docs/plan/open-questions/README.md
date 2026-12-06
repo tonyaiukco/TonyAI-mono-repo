@@ -6,7 +6,7 @@ Review follow-ups and findings that were not fixed in the change that raised the
 
 | Group | Filed | Package or pull request | Items | Launch-blocking |
 |---|---|---|---|---|
-| [Phase 3 Round 2 PR2 follow-ups](2026-12-06-phase3-round2-pr2.md) | 2026-12-06 | phase3-round2-access-tree-and-upload | 16 | — |
+| [Phase 3 Round 2 PR2 follow-ups](2026-12-06-phase3-round2-pr2.md) | 2026-12-06 | phase3-round2-access-tree-and-upload | 17 | — |
 | [Phase 3 Fixes v3 follow-ups](2026-12-04-phase3-fixes-v3.md) | 2026-12-04 | #400–#407 | 21 | — |
 | [Phase 3 memberships and bulk upload follow-ups](2026-12-01-phase3-memberships-and-bulk-upload.md) | 2026-12-01 | phase3-memberships-and-bulk-upload, phase3-follow-ups-group-a, phase3-follow-ups-group-b | 29 | — |
 | [Phase 3 organisation and review follow-ups](2026-12-01-phase3-organisation-and-review.md) | 2026-12-01 | phase3-organisation-and-review-fixes | 2 | — |

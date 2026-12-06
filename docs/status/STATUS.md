@@ -17,7 +17,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 - Group A of those follow-ups (`phase3-follow-ups-group-a`; items 5, 6, 11a–c, 18, 24–26 and an intensity 502): merged (#383) and live on QA as `ci119-3`.
 - Group B (`phase3-follow-ups-group-b`; items 14, 19, 28; [D-20261202-01](../decisions/log/2026-12.md#d-20261202-01)): merged (#388) and live on QA as `ci124-1`, with one read-policy migration.
 - Phase 3 Fixes v3, the QA team's 17 items ([D-20261204-01](../decisions/log/2026-12.md#d-20261204-01)): merged as #400–#407; open notes in its [follow-ups](../plan/open-questions/2026-12-04-phase3-fixes-v3.md).
-- Phase 3 Round 2 (items 18–29; 24 deferred): PR1 merged (#411). PR2 `phase3-round2-access-tree-and-upload` (items 19, 22, 23, 26, 27, 29) in review; PR3 (items 18, 20, 21, 25, 28) follows.
+- Phase 3 Round 2 (items 18–29; 24 deferred): PR1 (#411) and PR2 (#412, items 19, 22, 23, 26, 27, 29) merged, live on QA as `ci147-2`. PR3 (items 18, 20, 21, 25, 28) is next.
 - Round 2 rulings: one reporter tile ([D-20261206-01](../decisions/log/2026-12.md#d-20261206-01)); upload disclosure ([D-20261206-02](../decisions/log/2026-12.md#d-20261206-02)).
 - The rest of group B is closed, tied to its work or external ([D-20261202-02](../decisions/log/2026-12.md#d-20261202-02)); item 27 waits for the owner (Owed).
 - The three carried-over standard-user accounts on hosted QA need no conversion: a role is now held per company ([D-20261201-05](../decisions/log/2026-12.md#d-20261201-05)).
@@ -26,7 +26,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 ## Owed
 
 - **QA:** the T1–T9 round with the real 2025 fuel files (held outside the repository) on `ci142-2`; its result is recorded when it comes.
-- **Owner/QA:** Round 2 S7, S9 and S11 — the incidents' evidence on hosted QA (read-only, owner-authorised); PR2's fixtures cover the paths, not the original cases.
+- **Owner/QA:** Round 2 S7, S9, S11 answered from QA data in #412; S11's legacy items: run `pnpm onboarding routing` as a dry run on QA (owner-authorised) before any reconciliation.
 - **Owner:** phase3 follow-up 27 (a disabled central reporter's records), after talking with the team: who receives a draft, which records move, whether a grant withdrawal counts ([open question](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)).
 - **Owner:** when LP5-02 (the external penetration test and the lawyer) is planned ([D-20261130-04](../decisions/log/2026-11.md#d-20261130-04)).
 - **Owner:** LP2-04's production part, which G5 requires: the production domain name, a separate Supabase Cloud project, verified-domain email, zero demo rows.
