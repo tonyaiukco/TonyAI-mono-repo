@@ -330,6 +330,9 @@ test('an unknown or missing invitation link shows one plain sentence, after Cont
 test("the tree's role panel: a masterkey changes a standard user's categories and role at the selected company, and the panel shows it; Manage people narrows Access by company to that company", async ({ page, request }) => {
   const admin = await getAccessToken(request, ADMIN_EMAIL);
   const mfg = await legalName(request, admin, SUB.mfg);
+  // The tree names a company by its trading name (its legal one only when it has none).
+  const mfgSub = (await (await request.get(`${API_BASE}/subsidiaries/${SUB.mfg}`, { headers: bearer(admin) })).json()) as SubsidiaryDTO;
+  const mfgShown = mfgSub.tradingName || mfgSub.legalName;
   const dual = (await listAllPages<UserSummaryDTO>(request, admin, '/users')).find((u) => u.email === DUAL_EMAIL)!;
   const companyRoles = async () =>
     (await listAllPages<UserSummaryDTO>(request, admin, '/users'))
@@ -366,7 +369,7 @@ test("the tree's role panel: a masterkey changes a standard user's categories an
   // Change role: Super Admin at TonyAI Mfg; the panel reads the tree again and shows it.
   await person.getByTestId('tree-person-change-role').click();
   const roleDialog = page.getByRole('dialog', { name: fill(enUsers.roleDialog.title, { name: dual.fullName }) });
-  await expect(roleDialog).toContainText(fill(enUsers.roleDialog.companyDescription, { name: dual.fullName, company: mfg }));
+  await expect(roleDialog).toContainText(fill(enUsers.roleDialog.companyDescription, { name: dual.fullName, company: mfgShown }));
   await roleDialog.getByRole('combobox', { name: enUsers.columns.role }).click();
   await page.getByRole('option', { name: enUsers.roles.super_admin, exact: true }).click();
   await roleDialog.getByRole('button', { name: enUsers.roleDialog.submit }).click();
@@ -378,7 +381,7 @@ test("the tree's role panel: a masterkey changes a standard user's categories an
   // Manage people at TonyAI Mfg: Access by company, that company's rows alone, until the chip is cleared.
   await panel.getByTestId('tree-action-manage_people').click();
   await expect(page.getByTestId('membership-rows')).toBeVisible();
-  await expect(page.getByTestId('membership-filter-name')).toHaveText(fill(enUsers.memberships.filter.showing, { company: mfg }));
+  await expect(page.getByTestId('membership-filter-name')).toHaveText(fill(enUsers.memberships.filter.showing, { company: mfgShown }));
   const rows = page.getByTestId('membership-row');
   await expect(rows.first()).toBeVisible();
   for (const text of await rows.allTextContents()) expect(text).toContain(mfg);

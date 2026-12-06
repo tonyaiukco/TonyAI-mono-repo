@@ -533,12 +533,28 @@ test("a super admin lists the standard users of its selected company only; a cen
   await login(page, APPROVER_EMAIL, { membership: SUB.energy });
   await openUsers(page, enUsers, ENTRY_EMAIL);
 
-  // Not the masterkey, not the auditors — and not dual@, whose companies are
-  // not TonyAI Energy. The people holding a role in the selected company are
-  // listed with the role held there (phase3 "The users list states each
-  // person's roles by company"), so the super admin itself is listed too.
-  for (const email of [ADMIN_EMAIL, AUDITOR_EMAIL, VIEWER_EMAIL, DUAL_EMAIL, REPORTER_EMAIL]) {
+  // Not the masterkey, not the auditors, not the central reporter. The people
+  // holding a role in the selected company are listed with the role held
+  // there (phase3 "The users list states each person's roles by company"), so
+  // the super admin itself is listed too.
+  for (const email of [ADMIN_EMAIL, AUDITOR_EMAIL, VIEWER_EMAIL]) {
     await expect(rowOf(page, email), email).toHaveCount(0);
+  }
+  // dual@ and the central reporter hold no role at TonyAI Energy. Other specs'
+  // teardowns withdraw an Energy row they gave them through the API, and a
+  // withdrawn standard user is the company's super admin's to restore (PR2
+  // review, item 22): then that person is listed, its every Energy row
+  // "access removed" — never a role held there.
+  const rowsAtEnergy = await withApi(async (api) => {
+    const token = await getAccessToken(api, APPROVER_EMAIL);
+    const res = await api.get(`${API_BASE}/users/memberships?limit=100`, { headers: bearer(token, SUB.energy) });
+    expect(res.ok(), await res.text()).toBe(true);
+    return (await res.json()) as { items: { email: string; state: string }[] };
+  });
+  for (const email of [DUAL_EMAIL, REPORTER_EMAIL]) {
+    const rows = rowsAtEnergy.items.filter((r) => r.email === email);
+    expect(rows.every((r) => r.state === 'access_removed'), `${email}: ${JSON.stringify(rows)}`).toBe(true);
+    if (rows.length === 0) await expect(rowOf(page, email), email).toHaveCount(0);
   }
   await expect(rowOf(page, APPROVER_EMAIL)).toContainText(enUsers.roles.super_admin);
   // The super admin invites standard users only.
