@@ -8,6 +8,7 @@ import { ReportingContextBar, ReportingContextInvalid } from "@/components/repor
 import { SignOutButton } from "@/components/dashboard/sign-out-button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { companiesInView, viewedCompanyId } from "@/lib/select-company-view";
 import { api } from "@/lib/api";
 import { cellOffered, tableCompanies } from "@/lib/boundary-table";
 import { useStableErrorToast } from "@/lib/i18n/hooks";
@@ -58,7 +59,8 @@ function YearDeclaration({ year }: { year: number }) {
       .catch((error: unknown) => { if (active) showError(error); });
     return () => { active = false; };
   }, [year, setUser, showError, reload]);
-  const companies = useMemo(() => tableCompanies(data?.companies ?? [], locale), [data?.companies, locale]);
+  const viewedId = viewedCompanyId(user);
+  const companies = useMemo(() => tableCompanies(companiesInView(data?.companies ?? [], viewedId), locale), [data?.companies, locale, viewedId]);
   if (!data) return null;
   const { coverage, declaration } = data;
   const closed = declaration.closures.find(closure => !closure.reopened);
@@ -94,7 +96,7 @@ function YearDeclaration({ year }: { year: number }) {
     <BoundaryTable ref={table} year={year} companies={companies} coverage={coverage.entries} declaration={declaration}
       mayWrite={() => !editingClosure && can(user?.role, "boundary.write_granted")}
       onWritten={next => setData(current => current && ({ ...current, declaration: next }))} showSave />
-    {can(user?.role, "boundary.write") && (editingClosure ? <form className="space-y-3" onSubmit={e => { e.preventDefault(); void submit(); }}>
+    {!viewedId && can(user?.role, "boundary.write") && (editingClosure ? <form className="space-y-3" onSubmit={e => { e.preventDefault(); void submit(); }}>
       {closed ? <label className="block">{t("table.reopenReason")}<Input required maxLength={INVENTORY_REASON_MAX_LENGTH} value={reopenReason} onChange={e => setReopenReason(e.target.value)} /></label>
         : <>{excluded.length > 1 && <label className="block">{t("table.commonReason")}
           <Input maxLength={INVENTORY_REASON_MAX_LENGTH} value={commonReason} onChange={e => setCommonReason(e.target.value)} /></label>}

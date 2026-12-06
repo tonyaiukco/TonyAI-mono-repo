@@ -59,11 +59,13 @@ test.beforeAll(async ({ request }) => {
   await seedTrInputsFixture();
   const token = await getAccessToken(request, ADMIN_EMAIL);
   for (const year of [E2E_TR_INPUTS_YEAR, 2025, E2E_YEAR]) {
-    const response = await request.put(`${API_BASE}/boundary-declarations/${year}/cells`, {
-      headers: bearerFor(token, SUB.logistics),
-      data: { subsidiaryId: SUB.logistics, locationId: null, category: 'Natural Gas', applicability: 'included' },
-    });
-    expect(response.ok(), await response.text()).toBe(true);
+    for (const category of ['Natural Gas', 'Electricity']) {
+      const response = await request.put(`${API_BASE}/boundary-declarations/${year}/cells`, {
+        headers: bearerFor(token, SUB.logistics),
+        data: { subsidiaryId: SUB.logistics, locationId: null, category, applicability: 'included' },
+      });
+      expect((await response.json()).applied).toBe(true);
+    }
   }
 });
 test.afterAll(async ({ request }) => {

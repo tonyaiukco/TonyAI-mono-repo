@@ -73,3 +73,11 @@ test('an auditor reads the declaration on a narrow screen and a company editor s
   await expect(page.getByRole('checkbox', { name: /^Natural Gas for .*Logistics/i })).toBeEnabled();
   await expect(page.getByRole('button', { name: `Close ${year}` })).toHaveCount(0);
 });
+
+test('a masterkey in a child company edits only that company and cannot close the organisation year', async ({ page }) => {
+  await login(page, ADMIN_EMAIL, { membership: SUB.logistics });
+  await page.goto(url);
+  await expect(page.getByTestId('boundary-table-row')).toHaveCount(1);
+  await expect(page.getByRole('checkbox', { name: /^Natural Gas for .*Logistics/i })).toBeEnabled();
+  await expect(page.getByRole('button', { name: `Close ${year}` })).toHaveCount(0);
+});

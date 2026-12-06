@@ -80,5 +80,5 @@ export async function readPackageSummary(tx: Prisma.TransactionClient, batch: Fu
     byUsage: [...usages].map(([usage, line]) => ({ usage, ...line })),
     byLocation: location ? [{ locationId: location.id, locationName: location.name, ...total }] : [],
     unitNumberRows: historical ? { rows: null, litres: quantity(null), tCo2e: null } : sumPackageLines(unitLines), notTaken: skips.map(({ reason, rows }) => ({ reason, rows })),
-    sourceVersusSent: { source: historical ? quantity(null) : source.litres, sent: batch.status === 'withdrawn' ? quantity('0') : total.litres }, total };
+    sourceVersusSent: { source: historical ? quantity(null) : source.litres, sent: batch.status === 'withdrawn' || batch.submissionCount === 0 ? quantity('0') : total.litres }, total };
 }

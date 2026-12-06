@@ -490,7 +490,7 @@ export class FuelBatchesService {
         JOIN activity_records a ON a.id = l.activity_record_id
         WHERE a.fuel_batch_id = ANY(${ids}::uuid[]) ORDER BY e.created_at, 2`,
     ]);
-    const total = (rows: Array<{ rows: number; quantity: string | null }>): PackageSkipTotalDTO => ({
+    const total = (rows: Array<{ rows: number; quantity: string | null }>, known: boolean): PackageSkipTotalDTO => !known && !rows.length ? { rows: null, quantity: null } : ({
       rows: rows.reduce((n, r) => n + r.rows, 0),
       quantity: rows.some(r => r.quantity === null) ? null : plain(sumDecimals(rows.map(r => r.quantity!))),
     });
@@ -510,7 +510,7 @@ export class FuelBatchesService {
           .filter((r): r is typeof r & { fuel: string } => r.fuel !== null)
           .map((r) => ({ fuel: r.fuel as ManualFuel, rows: r.rows, quantity: r.quantity === null ? null : plain(r.quantity) })),
         evidence: files.filter((f) => f.batch === b.id).map((f) => ({ id: f.id, fileName: f.fileName })),
-        upload: { outOfScope: total(attributed.filter((r) => r.out_of_scope)), skipped: total(attributed.filter((r) => !r.out_of_scope)) },
+        upload: { outOfScope: total(attributed.filter((r) => r.out_of_scope), fuels.length > 0), skipped: total(attributed.filter((r) => !r.out_of_scope), fuels.length > 0) },
       });
     }
     return out;

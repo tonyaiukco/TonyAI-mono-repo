@@ -497,7 +497,7 @@ export interface FuelPackageDTO {
 
 /** An attributed skip count; the quantity is unknown if any contributor lacks a quantity. */
 export interface PackageSkipTotalDTO {
-  rows: number;
+  rows: number | null;
   quantity: string | null;
 }
 

@@ -47,7 +47,7 @@ Four `ENABLE ALWAYS` triggers hold the rules for every writer — the previous A
 
 | Trigger | Code | What it holds |
 | --- | --- | --- |
-| `subsidiaries_tree_shape` | `TA018` | Under an advisory lock per organisation, at READ COMMITTED: a company written with no parent goes under the root, or becomes the root when there is none (RD14); one `holding`, the only node with no parent; placement by type, never under an associate; a type never changes; no move under the node's own subtree, nor while the subtree holds a record (the subtree's rows locked first); `associate` only on a company or child company with no child, record or grant, and not declared in a year's newest boundary version |
+| `subsidiaries_tree_shape` | `TA018` | Under an advisory lock per organisation, at READ COMMITTED: a company written with no parent goes under the root, or becomes the root when there is none (RD14); one `holding`, the only node with no parent; placement by type, never under an associate; a type never changes; no move under the node's own subtree, nor while the subtree holds a record (the subtree's rows locked first); `associate` only on a company or child company with no child, record or grant, and absent from current declaration entities |
 | `activity_records_entity_open` | `TA019` | No record for a sector group or an associate; the company's row is read `FOR SHARE`, so a record and a concurrent associate tick cannot both commit |
 | `user_subsidiary_access_assignable` | `TA020` | No grant for a sector group or an associate, with the same row lock |
 | `locations_company_holds_records` | `TA021` | No facility under a sector group or (PR2) a retired company, and a facility stays with its company — PR2: except the API's tree move of a reference-free location, named for its transaction by `tonyai.location_move` |
@@ -186,6 +186,8 @@ New Türkiye gas-network leakage previews, saves and explicit repricing use the 
 Package summaries group source occurrences by package, fuel, usage and period. The formation step creates one activity record at this grain. The summary reads its stored calculation once before aggregating by month, fuel or usage. Annual input retains its annual bucket. A group containing both plates and equipment identifiers has no independently measured equipment emissions. Source quantities exclude total rows. An unavailable quantity or calculation propagates to the corresponding total. Upload-wide exclusions are read directly from source occurrences, including skips that have no company attribution.
 
 ### Current declarations and annual closure
+
+The package's sent quantity counts submissions for review. An unsubmitted draft or a withdrawn package contributes zero. Historical skip counts with no retained source evidence remain unknown.
 
 Each organisation and reporting year has one declaration. The migration keeps the highest legacy version as its source, including an unconfirmed version. A year first declared through the cell endpoint has a null source. Edits retain stored records, decisions for other companies, detailed source attribution and historical versions. Site records contribute to the affected count of their company.
 

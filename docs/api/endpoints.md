@@ -298,6 +298,8 @@ PR1 of Phase 3 Round 2 publishes the contracts below in `@tonyai/shared-types` a
 | Package summary, upload summary and the filtered rows export | `FuelPackageSummaryDTO`, `BulkUploadSummaryDTO`, `FuelPackageRowsExportQuery` | implemented: `GET /fuel-batches/:id/summary`, `GET /bulk-uploads/:id/summary`, `GET /fuel-batches/:id/package-rows.xlsx` |
 | A non-authoritative figure is not approved, for a record and a package alike | 409 `non_authoritative_approval_refused` | individual, self and package decisions verify the sealed factor, conversion and parameter releases after the fresh calculation check. A freshly verified Water invoice without an emission factor or figure can still be approved |
 
+A package contributes to sent litres after its first submission for review. An unsubmitted draft and a withdrawn package each contribute zero. If historical source rows are unavailable, the source quantity and unobserved skip counts are unknown. The response retains independently measured quantities.
+
 ## Round 2 access, tree and upload (phase3-round2-access-tree-and-upload, PR2)
 
 Items 19, 22, 23, 26, 27 and 29. Every route below acts in the organisation `X-TonyAI-Organisation` selects (else the one accepted membership); a request naming another tenant's id answers as one that does not exist.

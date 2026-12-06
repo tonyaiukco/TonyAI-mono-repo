@@ -8,7 +8,7 @@ import { BulkPackageFormationService } from '../../src/bulk-uploads/package-form
 import type { PrismaService } from '../../src/prisma/prisma.service';
 import type { StorageService } from '../../src/storage/storage.service';
 import { CARD_COLUMN, CARD_HEADER_ROW, at, cardWorkbook, depotWorkbook, type CardRow } from '../fixtures/bulk/mobile-combustion';
-import { addMember, connect, connectOwner, createTenant, type Tenant } from './db';
+import { addMember, connect, connectOwner, createTenant, pricedCalculation, recordInput, type Tenant } from './db';
 import { startHttpApp, XLSX, type Answer, type HttpApp } from './http-app';
 import { localStorage, objectExists, removeTenantObjects } from './storage';
 import { loadTrReleases } from './tr-releases';
@@ -214,14 +214,24 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
     try {
       const upload = await sendFile(entry(), await cardWorkbook([
         row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 5, 8, 0), '12,00'),
-        row(LOJISTIK, '34 ABC 102', 'MOTORİN', at(2022, 3, 6, 8, 0), '14,00'),
       ]));
       const batch = await owner.fuelBatch.findFirstOrThrow({ where: { importBatchId: upload.id } });
+      // Every generated v4 UUID sorts before this fixture UUID. The real
+      // approval writes the authoritative record first, then rolls it back.
+      const fixtureId = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+      const data = { id: fixtureId, createdBy: entry().id, reportingYear: 2022, periodValue: 'March',
+        category: MC, activityType: 'on_road_diesel', activityValue: 14, activityUnit: 'litres', fuelBatchId: batch.id };
+      const calculation = await pricedCalculation(owner, tenant, data);
+      await owner.$transaction(async tx => {
+        await tx.$queryRaw`SELECT set_config('tonyai.fuel_batch_step', ${batch.id}::text || ':' || pg_current_xact_id()::text, true)`;
+        await tx.activityRecord.create({ data: recordInput(tenant, { ...data, calculation }) });
+      });
       ok(await http.upload(entry().id, '/evidence', PDF, { fuelBatchIds: JSON.stringify([batch.id]) }), 201);
       const submitted = ok(await http.call(entry().id, 'POST', `/fuel-batches/${batch.id}/submit`, {}));
       const records = () => owner.activityRecord.findMany({ where: { fuelBatchId: batch.id }, orderBy: { reportingYear: 'asc' } });
       const before = await records();
       expect(before.map(r => r.reportingYear)).toEqual([2022, 2025]);
+      expect(before[1].id < before[0].id).toBe(true);
       expect(JSON.stringify(before[0].calculation)).toContain(release.id);
       expect(JSON.stringify(before[1].calculation)).not.toContain(release.id);
       const auditCount = () => owner.auditLog.count({ where: { organisationId: tenant.organisationId, action: { in: ['approve', 'self_approve'] } } });
@@ -238,14 +248,26 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
   });
 
   it('preserves unknown source litres beside a second package with full source history', async () => {
-    const upload = await sendFile(entry(), await cardWorkbook(CARD, { total: CARD_TOTAL }), MAIN_PICKS());
+    const upload = await sendFile(entry(), await cardWorkbook([
+      row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 5, 8, 0), '100,00'),
+      row(DEPOT, '34 ABC 102', 'MOTORİN', at(2025, 3, 6, 8, 0), '180,00'),
+    ]));
+    const read = async () => ok(await http.call(tenant.users.masterkey.id, 'GET', `/bulk-uploads/${upload.id}/summary`));
+    expect((await read()).sourceVersusSent).toMatchObject({ source: { quantity: '280' }, sent: { quantity: '0' } });
+    const batches = await owner.fuelBatch.findMany({ where: { importBatchId: upload.id } });
+    ok(await http.upload(entry().id, '/evidence', PDF, { fuelBatchIds: JSON.stringify(batches.map(b => b.id)) }), 201);
+    for (const batch of batches) ok(await http.call(entry().id, 'POST', `/fuel-batches/${batch.id}/submit`, {}));
+    expect((await read()).sourceVersusSent).toMatchObject({ source: { quantity: '280' }, sent: { quantity: '280' } });
     const missing = await owner.fuelBatch.findFirstOrThrow({ where: { importBatchId: upload.id, locationId: depot } });
+    const card = async () => ok(await http.call(entry().id, 'GET', `/fuel-batches/${missing.id}`));
+    expect((await card()).package.upload.skipped).toEqual({ rows: 0, quantity: '0' });
     await owner.bulkRow.deleteMany({ where: { fuelBatchId: missing.id } });
+    expect((await card()).package.upload.skipped).toEqual({ rows: null, quantity: null });
     const partial = ok(await http.call(entry().id, 'GET', `/fuel-batches/${missing.id}/summary`));
     expect(partial.sourceVersusSent).toMatchObject({ source: { quantity: null }, sent: { quantity: '180' } });
-    const total = ok(await http.call(tenant.users.masterkey.id, 'GET', `/bulk-uploads/${upload.id}/summary`));
-    expect(total.uploadTotal).toMatchObject({ rows: null, litres: { quantity: '1425.56' } });
-    expect(total.sourceVersusSent).toMatchObject({ source: { quantity: null }, sent: { quantity: '1425.56' } });
+    const total = await read();
+    expect(total.uploadTotal).toMatchObject({ rows: null, litres: { quantity: '280' } });
+    expect(total.sourceVersusSent).toMatchObject({ source: { quantity: null }, sent: { quantity: '280' } });
   });
 
   it('drafts, suggests, asks, previews, sends, forms a package per entity, takes evidence once for all, and is approved', async () => {

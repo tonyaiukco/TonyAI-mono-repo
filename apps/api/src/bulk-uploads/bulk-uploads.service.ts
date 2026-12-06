@@ -280,9 +280,11 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
       }
       const companyLines = new Map<string, FuelPackageSummaryLineDTO[]>();
       let allPackageSourcesKnown = true;
+      const submitted: FuelPackageSummaryLineDTO[] = [];
       for (const batch of batches) {
         const summary = await readPackageSummary(tx, batch);
         if (summary.sourceVersusSent.source.quantity === null) allPackageSourcesKnown = false;
+        submitted.push({ ...summary.total, litres: summary.sourceVersusSent.sent });
         const lines = companyLines.get(batch.subsidiaryId) ?? [];
         if (batch.status !== 'withdrawn') lines.push(summary.total);
         companyLines.set(batch.subsidiaryId, lines);
@@ -304,7 +306,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
       return { uploadId: id, unit: 'litres', companies,
         excluded: exclusions.map(row => ({ reason: row.skipReason as BulkSkipReason, rows: row._count._all })),
         withheld: allCompanies.length - companies.length,
-        sourceVersusSent: uploadTotal ? { source: { unit: 'litres', quantity: source?.quantity ?? null }, sent: uploadTotal.litres } : null,
+        sourceVersusSent: uploadTotal ? { source: { unit: 'litres', quantity: source?.quantity ?? null }, sent: sumPackageLines(submitted).litres } : null,
         uploadTotal };
     }, { isolationLevel: 'RepeatableRead', timeout: 30_000 });
   }
