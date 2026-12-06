@@ -1,3 +1,6 @@
+import { declareReporterBoundary } from './reporter-grant-fixture';
+import { loadTrReleases } from './tr-releases';
+import { inheritDeclaration } from './inherited-declaration-fixture';
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
@@ -255,6 +258,7 @@ beforeEach(async () => {
   // Priced: A's own record is the positive control's, and the API recomputes
   // it at submit (K11).
   dataA = await createTenantData(owner, A, { priced: true });
+  await inheritDeclaration(owner, A.organisationId, 2026);
   ({ legalName: subsidiaryNameA } = await owner.subsidiary.findUniqueOrThrow({ where: { id: A.subsidiaryId } }));
 });
 
@@ -449,6 +453,11 @@ const recordIn = (status: ActivityRecordStatus, extra: Record<string, unknown> =
   return { recordId: record.id };
 };
 
+async function enableOfficialPricing() {
+  await loadTrReleases();
+  await owner.subsidiary.update({ where: { id: A.subsidiaryId }, data: { geographyCode: 'TR' } });
+}
+
 /** A's withdrawn 2026 Electricity record: the withdrawn ledger's and `voidedCount`'s side of a widened selection (`qa-auditor` P2-2). */
 const voidedIn = () =>
   createRecord(owner, A, {
@@ -586,7 +595,7 @@ const ID_ROUTES: Route[] = [
   { name: 'POST /activity-records/:id/review', method: 'POST', path: (i) => `/activity-records/${i.recordId}/review`, own: { role: 'superAdmin', prepare: recordIn(ActivityRecordStatus.submitted), ok: created } },
   // `seenSubmittedAt` is required over HTTP (BUG-R2-03); the prepared record was never submitted through the API, so it has none.
   // A standard user's record is decided by its company's super_admin (INC-2.6 §1.1).
-  { name: 'POST /activity-records/:id/approve', method: 'POST', path: (i) => `/activity-records/${i.recordId}/approve`, body: () => ({ seenSubmittedAt: null }), own: { role: 'superAdmin', prepare: recordIn(ActivityRecordStatus.submitted), ok: created } },
+  { name: 'POST /activity-records/:id/approve', method: 'POST', path: (i) => `/activity-records/${i.recordId}/approve`, body: () => ({ seenSubmittedAt: null }), own: { role: 'superAdmin', prepare: async () => { await enableOfficialPricing(); return recordIn(ActivityRecordStatus.submitted)(); }, ok: created } },
   // A masterkey's own record is its self-approval (ruling R1): the same route's positive control through the real guard as that role.
   {
     name: 'POST /activity-records/:id/approve (masterkey, self-approval)', method: 'POST', path: (i) => `/activity-records/${i.recordId}/approve`, body: () => ({ seenSubmittedAt: null }),
@@ -594,6 +603,7 @@ const ID_ROUTES: Route[] = [
       role: 'masterkey',
       ok: created,
       prepare: async () => {
+        await enableOfficialPricing();
         const record = await createRecord(owner, A, { status: ActivityRecordStatus.submitted, periodValue: 'June', createdBy: A.users.masterkey.id }, { priced: true });
         await attachEvidence(owner, A, [record.id]);
         return { recordId: record.id };
@@ -632,34 +642,34 @@ const ID_ROUTES: Route[] = [
   { name: 'GET /inventory-boundaries/:id', method: 'GET', path: (i) => `/inventory-boundaries/${i.boundaryId}`, own: { role: 'standardUser' } },
   {
     name: 'POST /inventory-boundaries (copyOf)', method: 'POST', path: () => '/inventory-boundaries',
-    body: (i) => ({ reportingYear: 2027, copyOf: i.boundaryId }), own: { role: 'masterkey', ok: created },
+    body: (i) => ({ reportingYear: 2027, copyOf: i.boundaryId }), own: { role: 'masterkey', ok: res => res.status === 410 },
   },
   {
     name: 'PUT /inventory-boundaries/:id/subsidiaries/:subsidiaryId', method: 'PUT',
-    path: (i) => `/inventory-boundaries/${i.boundaryId}/subsidiaries/${i.subsidiaryId}`, body: () => EMPTY_DECLARATION, own: { role: 'masterkey' },
+    path: (i) => `/inventory-boundaries/${i.boundaryId}/subsidiaries/${i.subsidiaryId}`, body: () => EMPTY_DECLARATION, own: { role: 'masterkey', ok: res => res.status === 410 },
   },
   // B's subsidiary declared in A's own version, and B's site in A's own subsidiary's declaration.
   {
     name: "PUT /inventory-boundaries/:id/subsidiaries/:subsidiaryId (B's subsidiary in A's version)", method: 'PUT',
-    path: (i) => `/inventory-boundaries/${dataA.boundaryId}/subsidiaries/${i.subsidiaryId}`, body: () => EMPTY_DECLARATION, own: { role: 'masterkey' },
+    path: (i) => `/inventory-boundaries/${dataA.boundaryId}/subsidiaries/${i.subsidiaryId}`, body: () => EMPTY_DECLARATION, own: { role: 'masterkey', ok: res => res.status === 410 },
   },
   {
     name: "PUT /inventory-boundaries/:id/subsidiaries/:subsidiaryId (B's site in A's declaration)", method: 'PUT',
     path: () => `/inventory-boundaries/${dataA.boundaryId}/subsidiaries/${A.subsidiaryId}`,
     body: (i) => ({ ...EMPTY_DECLARATION, sites: [{ locationId: i.locationId, firstMonth: 1, lastMonth: 12 }] }),
-    own: { role: 'masterkey' },
+    own: { role: 'masterkey', ok: res => res.status === 410 },
   },
   {
     name: 'DELETE /inventory-boundaries/:id/subsidiaries/:subsidiaryId', method: 'DELETE',
-    path: (i) => `/inventory-boundaries/${i.boundaryId}/subsidiaries/${i.subsidiaryId}`, own: { role: 'masterkey' },
+    path: (i) => `/inventory-boundaries/${i.boundaryId}/subsidiaries/${i.subsidiaryId}`, own: { role: 'masterkey', ok: res => res.status === 410 },
   },
   {
     name: "DELETE /inventory-boundaries/:id/subsidiaries/:subsidiaryId (B's subsidiary in A's version)", method: 'DELETE',
-    path: (i) => `/inventory-boundaries/${dataA.boundaryId}/subsidiaries/${i.subsidiaryId}`, own: { role: 'masterkey' },
+    path: (i) => `/inventory-boundaries/${dataA.boundaryId}/subsidiaries/${i.subsidiaryId}`, own: { role: 'masterkey', ok: res => res.status === 410 },
   },
   // A's own version has gaps: its confirmation is refused, not unseen.
-  { name: 'POST /inventory-boundaries/:id/confirm', method: 'POST', path: (i) => `/inventory-boundaries/${i.boundaryId}/confirm`, own: { role: 'masterkey', ok: differs } },
-  { name: 'DELETE /inventory-boundaries/:id', method: 'DELETE', path: (i) => `/inventory-boundaries/${i.boundaryId}`, own: { role: 'masterkey', ok: (res) => res.status === 204 } },
+  { name: 'POST /inventory-boundaries/:id/confirm', method: 'POST', path: (i) => `/inventory-boundaries/${i.boundaryId}/confirm`, own: { role: 'masterkey', ok: res => res.status === 410 } },
+  { name: 'DELETE /inventory-boundaries/:id', method: 'DELETE', path: (i) => `/inventory-boundaries/${i.boundaryId}`, own: { role: 'masterkey', ok: res => res.status === 410 } },
   // report datasets (LP3-04 PR C): a capture of B's version. A capture freezes
   // the version it captures, so A's positive control captures a fresh version
   // of its own, not the one the routes above edit.
@@ -668,7 +678,11 @@ const ID_ROUTES: Route[] = [
     own: {
       role: 'masterkey',
       ok: created,
-      prepare: async () => ({ boundaryId: (await createBoundary(owner, A, { locationId: dataA.locationId, reportingYear: 2031 })).boundaryId }),
+      prepare: async () => {
+        const { boundaryId } = await createBoundary(owner, A, { locationId: dataA.locationId, reportingYear: 2031 });
+        await inheritDeclaration(owner, A.organisationId, 2031);
+        return { boundaryId };
+      },
     },
   },
   // LP4-05 PR C: the page filters and the progress set naming B's ids
@@ -856,6 +870,7 @@ describe("every list and aggregate, unfiltered, as each of A's roles: no trace o
       voidedAt: VOIDED_AT.A,
     }, { priced: true });
     const named = await owner.subsidiary.create({ data: { organisationId: A.organisationId, legalName: 'Generated', geographyCode: 'UK' } });
+    await declareReporterBoundary(app.get(PrismaService), A.users.masterkey, [{ subsidiaryId: named.id, categories: ['Electricity'] }]);
     const minuteSite = await owner.location.create({ data: { subsidiaryId: named.id, name: '2026-12-30 12:00', geographyCode: 'UK' } });
     await createRecord(owner, A, { subsidiaryId: named.id, locationId: minuteSite.id, status: ActivityRecordStatus.approved, periodValue: 'March' }, { priced: true });
     for (const [path, rest] of CONTEXT_EXPORTS) {
@@ -1100,6 +1115,7 @@ describe('inside one organisation: a standard user reaches only what it is grant
     const ungranted = await owner.subsidiary.create({
       data: { organisationId: A.organisationId, legalName: 'Int-test subsidiary only organisation-wide readers see', geographyCode: 'UK' },
     });
+    await declareReporterBoundary(app.get(PrismaService), A.users.masterkey, [{ subsidiaryId: ungranted.id, categories: ['Electricity'] }]);
     const UNGRANTED_TCO2E = 135792;
     await createRecord(owner, A, {
       subsidiaryId: ungranted.id,
@@ -1150,6 +1166,7 @@ describe("inside one organisation: a super_admin granted one of two companies re
     const company = { ...A, subsidiaryId: A.otherSubsidiaryId };
     // The other company's boundary version is the year's second.
     const data = await createTenantData(owner, company, { priced: true, boundaryVersion: 2 });
+    await declareReporterBoundary(app.get(PrismaService), A.users.masterkey, [{ subsidiaryId: company.subsidiaryId, categories: ['Electricity'] }]);
     await owner.location.update({ where: { id: data.locationId }, data: { name: 'Int-test site only the other company has' } });
     const approved = await createRecord(owner, company, {
       status: ActivityRecordStatus.approved,

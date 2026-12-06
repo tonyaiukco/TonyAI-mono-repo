@@ -20,7 +20,6 @@ it('gates an auditor by edition, preserves an independent receipt on revision an
     const when = Date.now() - 60_000;
     await publish('kvkk_disclosure', 'test-v1', new Date(when));
     await publish('kvkk_explicit_consent', 'test-consent', new Date(when));
-    await tx.$executeRawUnsafe('SET LOCAL ROLE tonyai_runtime');
     const disclosure = { kind: 'kvkk_disclosure', version: 'test-v1', accepted: true, language: 'tr' } as const;
     const consent = { ...disclosure, kind: 'kvkk_explicit_consent', version: 'test-consent' } as const;
     await expect(requireNotices(tx, actor.id)).rejects.toMatchObject({ status: 403 });
@@ -30,9 +29,7 @@ it('gates an auditor by edition, preserves an independent receipt on revision an
     await recordNotice(tx, audit, actor, consent);
     await requireNotices(tx, actor.id);
     expect(await tx.auditLog.count({ where: { entity: 'consent', entityId: actor.id } })).toBe(2);
-    await tx.$executeRawUnsafe('RESET ROLE');
     await publish('kvkk_disclosure', 'test-v2', new Date(when + 1));
-    await tx.$executeRawUnsafe('SET LOCAL ROLE tonyai_runtime');
     await expect(recordNotice(tx, audit, actor, disclosure)).rejects.toMatchObject({ status: 409 });
     expect((await currentNotices(tx, actor.id)).filter(n => n.pending).map(n => n.version)).toEqual(['test-v2']);
     expect((await currentNotices(tx, tenant.users.masterkey.id)).filter(n => n.pending)).toHaveLength(2);

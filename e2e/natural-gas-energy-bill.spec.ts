@@ -243,8 +243,8 @@ test('a voided net kWh bill is copied with its unit, quantity and basis, and mov
   await expect(page.getByRole('combobox', { name: enDataEntry.unit, exact: true })).toHaveText('kWh');
   await expect(value).toHaveValue('1000');
   await expect(basis(page, 'net')).toBeChecked();
-  // 1,000 kWh net × 0.2 = 200 kg.
-  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.2');
+  // This year uses the official edition: 1,000 net kWh yields 202.2 kg.
+  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.2022');
 
   // Outside Türkiye an energy bill is priced as gross: the net figure is asked for again.
   await pickByFieldLabel(page, enDataEntry.subsidiary, 'TonyAI Gas (UK)');

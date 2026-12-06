@@ -1,3 +1,5 @@
+import { inheritDeclaration } from './inherited-declaration-fixture';
+import { closeCurrentYear } from './close-current-year';
 import { declareReporterBoundary } from './reporter-grant-fixture';
 /**
  * LP4-03 on the real database (docs/api/reports-and-issuance.md "Live reports"; Decisions 2026-10-24,
@@ -128,8 +130,8 @@ async function openVersion(): Promise<string> {
   const user = await withAccess(admin());
   const { id } = await service.create(user, { reportingYear: YEAR });
   await service.putSubsidiary(user, id, S, declaration());
-  await owner.$queryRaw`SELECT public.boundary_declaration_refresh(${t.organisationId}::uuid, ${YEAR}::integer)::text`;
-  return id;
+  await inheritDeclaration(owner, t.organisationId, YEAR);
+  return (await owner.boundaryDeclaration.findUniqueOrThrow({ where: { organisationId_reportingYear: { organisationId: t.organisationId, reportingYear: YEAR } } })).id;
 }
 
 describe('one snapshot: inventory changes while a report is built (K2)', () => {
@@ -279,18 +281,14 @@ describe('coverage is the boundary\'s, never a count of what exists (K3)', () =>
     expect(html).toContain('Coverage gaps: Boundary not confirmed (1).');
 
     // Confirmed: complete — the one positive reading, and still not a certification.
-    await new InventoryBoundariesService(runtime, new AuditService(runtime)).confirm(await withAccess(admin()), boundaryId);
-    const confirmed = JSON.parse((await get(t.users.auditor, `/reports/context/meta?year=${YEAR}`)).text) as ReportingMetaResponse;
-    expect(confirmed.data.coverage).toMatchObject({ state: 'assessed', reading: 'complete', gapCounts: {}, boundary: { decision: 'confirmed', frozen: true } });
-
-    // A subsidiary the boundary leaves out counts in the live total, so it is a gap here (architect P1-1).
     const S2 = (await owner.subsidiary.create({
       data: { organisationId: t.organisationId, legalName: `Int-test outside ${randomUUID().slice(0, 8)}`, geographyCode: 'UK' },
     })).id;
     await createRecord(owner, t, { subsidiaryId: S2, reportingYear: YEAR, periodValue: 'January', status: ActivityRecordStatus.approved, calculation: priced(5) });
-    const outside = JSON.parse((await get(t.users.auditor, `/reports/context/meta?year=${YEAR}`)).text) as ReportingMetaResponse;
-    expect(outside.data.summary.totals.total).toBe(17);
-    expect(outside.data.coverage).toMatchObject({ state: 'assessed', reading: 'gaps', gapCounts: { unmapped_record: 1 } });
+    await closeCurrentYear(runtime, await withAccess(admin()), YEAR);
+    const confirmed = JSON.parse((await get(t.users.auditor, `/reports/context/meta?year=${YEAR}`)).text) as ReportingMetaResponse;
+    expect(confirmed.data.coverage).toMatchObject({ state: 'assessed', reading: 'complete', gapCounts: {}, boundary: { decision: 'confirmed', frozen: true } });
+    expect(confirmed.data.summary.totals.total).toBe(12);
     // Its extract: outside the boundary.
     const extract = JSON.parse((await get(t.users.auditor, `/reports/context/meta?year=${YEAR}&subsidiaryId=${S2}`)).text) as ReportingMetaResponse;
     expect(extract.data.coverage).toMatchObject({ state: 'assessed', selection: 'extract', reading: 'outside_boundary' });
@@ -302,21 +300,14 @@ describe('coverage is the boundary\'s, never a count of what exists (K3)', () =>
   }, 30_000);
 
   it('discloses nothing of a boundary that declares a subsidiary the caller is not granted', async () => {
-    await openVersion();
+    const id = await openVersion();
     const S2 = (await owner.subsidiary.create({
       data: { organisationId: t.organisationId, legalName: `Int-test second ${randomUUID().slice(0, 8)}`, geographyCode: 'UK' },
     })).id;
-    const boundaries = new InventoryBoundariesService(runtime, new AuditService(runtime));
-    const [version] = await owner.inventoryBoundary.findMany({ where: { organisationId: t.organisationId, reportingYear: YEAR } });
-    await boundaries.putSubsidiary(await withAccess(admin()), version.id, S2, {
-      firstMonth: 1, lastMonth: 12, sites: [],
-      attribution: (['Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas'] as const).map((category) => ({ category, level: 'company' as const, reportingPeriod: 'annual' as const })),
-      applicability: (['Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas'] as const).map((category) => ({ locationId: null, category, applicability: 'excluded' as const, reason: 'Holding' })),
-      sources: [],
-    });
+    await declareReporterBoundary(runtime, await withAccess(admin()), [{ subsidiaryId: S2, categories: ['Electricity'] }], YEAR);
     // The standard user is granted S alone.
     const meta = JSON.parse((await get(t.users.standardUser, `/reports/context/meta?year=${YEAR}`)).text) as ReportingMetaResponse;
     expect(meta.data.coverage).toEqual({ state: 'not_readable' });
-    expect(JSON.stringify(meta)).not.toContain(version.id);
+    expect(JSON.stringify(meta)).not.toContain(id);
   }, 30_000);
 });

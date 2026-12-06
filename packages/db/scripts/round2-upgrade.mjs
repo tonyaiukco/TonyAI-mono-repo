@@ -105,16 +105,18 @@ async function main() {
       if (out) writeFileSync(out, `${JSON.stringify(snapshot, null, 1)}\n`);
       const total = Object.values(snapshot.tables).reduce((n, t) => n + t.rows, 0);
       console.log(`measured ${Object.keys(snapshot.tables).length} tables, ${total} rows, at ${snapshot.migration}`);
-    } else if (mode === 'compare') {
+    } else if (mode === 'compare' || mode === 'compare-retained') {
       const before = JSON.parse(readFileSync(arg('before'), 'utf8'));
       const problems = await compareLegacy(db, before);
-      const { foundationChecks } = await import('./round2-upgrade.checks.mjs');
-      problems.push(...(await foundationChecks(db, before)));
+      if (mode === 'compare') {
+        const { foundationChecks } = await import('./round2-upgrade.checks.mjs');
+        problems.push(...(await foundationChecks(db, before)));
+      }
       for (const p of problems) console.log(`FAIL ${p}`);
-      console.log(problems.length === 0 ? 'PASS: every legacy table and fact unchanged; every foundation check holds' : `${problems.length} problem(s)`);
+      console.log(problems.length === 0 ? 'PASS: all requested upgrade checks passed' : `${problems.length} problem(s)`);
       process.exitCode = problems.length === 0 ? 0 : 1;
     } else {
-      throw new Error('usage: round2-upgrade.mjs measure --out <file> | compare --before <file>');
+      throw new Error('usage: round2-upgrade.mjs measure --out <file> | compare|compare-retained --before <file>');
     }
   } finally {
     await db.$disconnect();

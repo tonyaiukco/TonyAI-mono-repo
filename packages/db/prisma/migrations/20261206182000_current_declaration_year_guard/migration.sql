@@ -13,6 +13,11 @@ BEGIN
       PERFORM public.check_reporting_year_open(OLD.organisation_id, yr);
     END IF;
     IF TG_OP <> 'DELETE' THEN
+      PERFORM FROM public.subsidiaries s WHERE s.id = NEW.subsidiary_id AND s.organisation_id = NEW.organisation_id
+        AND s.node_type <> 'sector_group' AND s.control <> 'associate' FOR SHARE;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'TA022', MESSAGE = 'boundary_subsidiary_not_reportable';
+      END IF;
       SELECT reporting_year INTO yr FROM public.boundary_declarations WHERE id = NEW.declaration_id AND organisation_id = NEW.organisation_id;
       PERFORM public.check_reporting_year_open(NEW.organisation_id, yr);
     END IF;

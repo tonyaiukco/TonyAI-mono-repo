@@ -55,8 +55,8 @@ export function categoryGate(
   requested: Category | null,
   /** The category the form holds: a closed one shows the notice in its place. */
   current: Category | null = null,
+  categories: readonly Category[] = offeredCategories(user, subsidiaryId),
 ): CategoryGate {
-  const categories = offeredCategories(user, subsidiaryId);
   if (!subsidiaryId) return { kind: 'open', categories };
   if (categories.length === 0) return { kind: 'none' };
   if (requested !== null && !categories.includes(requested)) return { kind: 'not_granted', category: requested, categories };

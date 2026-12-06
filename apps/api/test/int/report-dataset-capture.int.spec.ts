@@ -1,3 +1,4 @@
+import { inheritDeclaration } from './inherited-declaration-fixture';
 /**
  * LP3-04 PR C on the real database (docs/api/report-datasets.md "Inventory coverage and report
  * datasets"; Decisions 2026-10-15 (ninth), V1–V12): the dataset routes
@@ -181,7 +182,7 @@ async function openVersion(year = YEAR): Promise<string> {
   const { id } = await service.create(user, { reportingYear: year });
   await service.putSubsidiary(user, id, S, declaration());
   // Model a version and its foundation backfill from before the writer cutover.
-  await owner.$queryRaw`SELECT public.boundary_declaration_refresh(${t.organisationId}::uuid, ${year}::integer)::text`;
+  await inheritDeclaration(owner, t.organisationId, year);
   return id;
 }
 
@@ -193,7 +194,7 @@ async function twoSubsidiaryVersion(year = YEAR): Promise<string> {
   await service.putSubsidiary(user, id, S, declaration());
   await service.putSubsidiary(user, id, S2, holdingDeclaration());
   // Model a version and its foundation backfill from before the writer cutover.
-  await owner.$queryRaw`SELECT public.boundary_declaration_refresh(${t.organisationId}::uuid, ${year}::integer)::text`;
+  await inheritDeclaration(owner, t.organisationId, year);
   return id;
 }
 

@@ -1,3 +1,5 @@
+import { inheritDeclaration } from './inherited-declaration-fixture';
+import { closeCurrentYear } from './close-current-year';
 /**
  * LP3-04 PR D on the real database and the local Storage (docs/api/report-datasets.md "The
  * issuance"; Decisions 2026-10-21): the issuance routes through the deployed
@@ -184,12 +186,14 @@ async function version(declarations: Array<[string, PutInventoryBoundarySubsidia
   const { id } = await service.create(user, { reportingYear });
   for (const [subsidiaryId, declaration] of declarations) await service.putSubsidiary(user, id, subsidiaryId, declaration);
   if (confirm) await service.confirm(user, id);
-  await owner.$queryRaw`SELECT public.boundary_declaration_refresh(${t.organisationId}::uuid, ${reportingYear}::integer)::text`;
+  await inheritDeclaration(owner, t.organisationId, reportingYear);
   return id;
 }
 
 /** A dataset captured over HTTP. */
 async function captured(boundaryId: string, filters: Record<string, unknown> = {}): Promise<string> {
+  const source = await owner.inventoryBoundary.findUniqueOrThrow({ where: { id: boundaryId } });
+  if (source.decision === 'confirmed') await closeCurrentYear(runtime, await withAccess(admin()), source.reportingYear);
   const answer = await call(admin(), 'POST', '/report-datasets', { boundaryId, ...filters });
   expect(answer.status, answer.text).toBe(201);
   return (JSON.parse(answer.text) as { datasetId: string }).datasetId;

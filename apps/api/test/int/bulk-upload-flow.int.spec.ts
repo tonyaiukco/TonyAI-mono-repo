@@ -302,6 +302,25 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
       ].sort(),
     );
 
+    const depotBatch = packages.find(batch => batch.locationId === depot)!;
+    const depotSummary = ok(await http.call(entry().id, 'GET', `/fuel-batches/${depotBatch.id}/summary`));
+    expect(depotSummary).toMatchObject({
+      total: { rows: 2, litres: { quantity: '180' } },
+      unitNumberRows: { rows: 1, litres: { quantity: '120' } },
+      byUsage: expect.arrayContaining([{ usage: 'off_road', rows: 1, litres: { unit: 'litres', quantity: '120' }, tCo2e: expect.any(Number) },
+        { usage: 'on_road', rows: 1, litres: { unit: 'litres', quantity: '60' }, tCo2e: expect.any(Number) }]),
+      byLocation: [expect.objectContaining({ locationId: depot, rows: 2 })],
+    });
+    const ownSummary = ok(await http.call(entry().id, 'GET', `/fuel-batches/${own.id}/summary`));
+    expect(ownSummary.byPeriodAndFuel).toMatchObject([
+      { year: 2025, month: 2, fuel: 'diesel', rows: 2, litres: { quantity: '1200.36' } },
+      { year: 2025, month: 3, fuel: 'petrol', rows: 1, litres: { quantity: '45.2' } },
+    ]);
+    const uploadSummary = ok(await http.call(tenant.users.masterkey.id, 'GET', `/bulk-uploads/${upload.id}/summary`));
+    expect(uploadSummary).toMatchObject({ companies: [{ subsidiaryId: S, packages: 2, total: { rows: 5, litres: { quantity: '1425.56' } } }],
+      uploadTotal: { rows: 5, litres: { quantity: '1425.56' } }, withheld: 0 });
+    expect(uploadSummary.uploadTotal.tCo2e).toBeCloseTo(ownSummary.total.tCo2e + depotSummary.total.tCo2e, 10);
+
     // The package's rows, with their plates, on its own read.
     const packageRows = ok(await http.call(entry().id, 'GET', `/fuel-batches/${own.id}/package-rows`));
     expect(packageRows).toMatchObject({ total: 3, quantity: '1245.56', unit: 'litres' });

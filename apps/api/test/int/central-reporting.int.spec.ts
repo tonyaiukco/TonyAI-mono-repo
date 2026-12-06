@@ -1078,6 +1078,7 @@ describe("a central reporter's approved figure counts at the owning company (tas
     const { EmissionsService } = await import('../../src/emissions/emissions.service');
     // The masterkey as the guard builds it now: every company of the organisation.
     const masterkey = { ...tenant.users.masterkey, accessibleSubsidiaryIds: [S(), T(), owning] };
+    await declareReporterBoundary(runtime, masterkey, [{ subsidiaryId: owning, categories: ['Electricity'] }]);
     const answer = await new EmissionsService(runtime).rollUp(masterkey, { reportingYear: 2026 });
     const row = (id: string) => answer.rows.find((r) => r.subsidiaryId === id)!;
     expect(row(owning).own?.total).toBeCloseTo(figure, 9);

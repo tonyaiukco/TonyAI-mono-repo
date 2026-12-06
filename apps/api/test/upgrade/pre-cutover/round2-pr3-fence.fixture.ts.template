@@ -1,0 +1,18 @@
+import { expect, it } from 'vitest';
+import { AuditService } from '../../src/audit/audit.service';
+import { InventoryBoundariesService } from '../../src/inventory-boundary/inventory-boundaries.service';
+import { connect, connectOwner, createTenant } from '../int/db';
+
+it('refuses a write from the pre-cutover application and rolls back its audit', async () => {
+  const tenant = await createTenant();
+  const runtime = connect();
+  const owner = connectOwner();
+  try {
+    const service = new InventoryBoundariesService(runtime, new AuditService(runtime));
+    const count = () => owner.auditLog.count({ where: { organisationId: tenant.organisationId } });
+    const before = await count();
+    await expect(service.create(tenant.users.masterkey, { reportingYear: 2070 })).rejects.toThrow(/TA034|retired/);
+    expect(await count()).toBe(before);
+    expect(await owner.inventoryBoundary.count({ where: { organisationId: tenant.organisationId } })).toBe(0);
+  } finally { await tenant.cleanup(); await owner.$disconnect(); await runtime.$disconnect(); }
+});

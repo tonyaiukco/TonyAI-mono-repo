@@ -2,7 +2,7 @@ import {
   BadRequestException, Body, ConflictException, Controller, ForbiddenException, HttpCode, Param, Post, UseGuards,
 } from '@nestjs/common';
 import { Transform, Type } from 'class-transformer';
-import { ArrayNotEmpty, IsArray, IsIn, IsInt, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { ArrayNotEmpty, Equals, IsOptional, IsArray, IsIn, IsInt, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import type { Prisma } from '@tonyai/db';
 import {
   declarationSelection, expandYearClosure, INVENTORY_CATEGORIES, INVENTORY_REASON_MAX_LENGTH, REPORTING_YEAR_MIN, REPORTING_YEAR_MAX,
@@ -29,6 +29,7 @@ class ExclusionGroup {
 class CloseYear {
   @IsInt() @Min(REPORTING_YEAR_MIN) @Max(REPORTING_YEAR_MAX) reportingYear!: number;
   @IsIn(['organisation']) scope!: 'organisation';
+  @IsOptional() @Equals(null) subsidiaryId?: null;
   @IsArray() @ValidateNested({ each: true }) @Type(() => ExclusionGroup) exclusions!: ExclusionGroup[];
 }
 class ReopenYear {

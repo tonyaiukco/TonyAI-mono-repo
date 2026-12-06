@@ -845,26 +845,17 @@ describe('RLS and the client roles', () => {
       ]) {
         expect(sqlstateOf(await failure(remove()))).toBe('42501');
       }
-      // Its rows: a subsidiary's deleted whole, and inserted (in READ COMMITTED, as the guard asks).
-      await runtime.inventoryBoundarySubsidiary.deleteMany({ where: { boundaryId: fixture.boundaryId } });
-      expect(await owner.inventorySource.count({ where: { boundaryId: fixture.boundaryId } })).toBe(0);
-      await runtime.inventoryBoundarySubsidiary.create({
-        data: { boundaryId: fixture.boundaryId, organisationId: a.organisationId, subsidiaryId: a.subsidiaryId, firstMonth: 1, lastMonth: 12 },
-      });
-      await runtime.inventoryApplicabilityCell.create({
-        data: { boundaryId: fixture.boundaryId, subsidiaryId: a.subsidiaryId, locationId: null, locationKey: NIL, category: 'Electricity', applicability: 'excluded', reason: 'Int-test' },
-      });
-      // An open version is deleted whole; a frozen one is the guard's (W10).
-      await runtime.inventoryBoundary.delete({ where: { id: fixture.boundaryId } });
-      expect(await owner.inventoryBoundarySubsidiary.count({ where: { boundaryId: fixture.boundaryId } })).toBe(0);
+      await expect(runtime.inventoryBoundarySubsidiary.deleteMany({ where: { boundaryId: fixture.boundaryId } })).rejects.toThrow(/TA034/);
+      expect(await owner.inventorySource.count({ where: { boundaryId: fixture.boundaryId } })).toBe(1);
+      await expect(runtime.inventoryBoundary.delete({ where: { id: fixture.boundaryId } })).rejects.toThrow(/TA034/);
     } finally {
       await owner.inventoryBoundary.deleteMany({ where: { id: fixture.boundaryId } });
     }
     const frozen = await createBoundary(owner, a, { locationId: siteA, version: 33, frozen: true });
-    expect(sqlstateOf(await failure(runtime.inventoryBoundary.delete({ where: { id: frozen.boundaryId } })))).toBe('TA014');
+    expect(sqlstateOf(await failure(runtime.inventoryBoundary.delete({ where: { id: frozen.boundaryId } })))).toBe('TA034');
     expect(sqlstateOf(await failure(runtime.inventoryBoundary.update({
       where: { id: frozen.boundaryId }, data: { decision: 'confirmed', decidedBy: randomUUID(), decidedAt: new Date() },
-    })))).toBe('TA014');
+    })))).toBe('TA034');
   });
 });
 

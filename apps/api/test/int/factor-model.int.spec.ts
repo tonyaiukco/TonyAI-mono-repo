@@ -1213,7 +1213,7 @@ describe('the CHECK constraints refuse what the registry alone would hide', () =
     [release({ reviewed_at: 'NULL' }), 'factor_releases_authoritative_provenance_check'],
     [release({ source_url: `'https://www.gov.uk/' || repeat('x', 2000)` }), 'factor_releases_source_url_check'],
     [release({ withdrawn_by: `'Someone'` }), 'factor_releases_withdrawal_check'],
-    [release({ publisher: `'TonyAI test fixture'` }), 'factor_releases_fixture_publisher_check'],
+    [release({ publisher: `'TonyAI test fixture'`, ordinal: "(SELECT coalesce(max(ordinal), 0) + 1 FROM factor_releases WHERE publisher = 'TonyAI test fixture')" }), 'factor_releases_fixture_publisher_check'],
     [release({ source_url: 'NULL' }), 'factor_releases_authoritative_provenance_check'],
     [release({ licence: 'NULL' }), 'factor_releases_authoritative_provenance_check'],
     [release({ reviewed_by: 'NULL' }), 'factor_releases_authoritative_provenance_check'],
