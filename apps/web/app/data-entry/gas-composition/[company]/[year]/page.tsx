@@ -1,6 +1,8 @@
 "use client";
 
 import { AnnualEditor } from "@/components/data-entry/annual-gas-editor";
+import { useEffect } from "react";
+import { useAuthStore } from "@/lib/store";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useLocale, useTranslations } from "use-intl";
@@ -12,6 +14,9 @@ import { can, type Locale } from "@/lib/types";
 
 export default function GasCompositionPage() {
   const account = useGateAccount();
+  useEffect(() => {
+    if (account && !useAuthStore.getState().user) useAuthStore.getState().setUser(account);
+  }, [account]);
   const { company, year } = useParams<{ company: string; year: string }>();
   const reportingYear = parseReportingYearParam(year);
   const locale = useLocale() as Locale;

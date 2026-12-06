@@ -1,14 +1,26 @@
 import { expect, test } from '@playwright/test';
 import { ADMIN_EMAIL, API_BASE, E2E_YEAR, bearer, getAccessToken, login } from './helpers';
-import { MESSAGES } from '../apps/web/messages';
+import enDashboard from '../apps/web/messages/en/dashboard.json';
+import enEmissions from '../apps/web/messages/en/emissions.json';
+import enReports from '../apps/web/messages/en/reports.json';
+import enDataEntry from '../apps/web/messages/en/dataEntry.json';
+import trDashboard from '../apps/web/messages/tr/dashboard.json';
+import trEmissions from '../apps/web/messages/tr/emissions.json';
+import trReports from '../apps/web/messages/tr/reports.json';
+import trDataEntry from '../apps/web/messages/tr/dataEntry.json';
+
+const messages = { en: { dashboard: enDashboard, emissions: enEmissions, reports: enReports, dataEntry: enDataEntry }, tr: { dashboard: trDashboard, emissions: trEmissions, reports: trReports, dataEntry: trDataEntry } };
 
 test('the four operational screens omit the retired notices in both languages and keep the dashboard tracker', async ({ page, request }) => {
   const headers = bearer(await getAccessToken(request, ADMIN_EMAIL));
   try {
     await login(page, ADMIN_EMAIL);
     for (const language of ['en', 'tr'] as const) {
-      const words = MESSAGES[language];
-      if (language === 'tr') await page.getByRole('button', { name: MESSAGES.en.nav.languages.tr }).click();
+      const words = messages[language];
+      if (language === 'tr') {
+        await page.getByRole('button', { name: 'Turkish' }).click();
+        await expect(page.getByRole('heading', { name: trDataEntry.title, exact: true })).toBeVisible();
+      }
       for (const [path, title, ready] of [
         ['/', words.dashboard.title, 'dashboard-title'],
         ['/emissions', words.emissions.title, 'summary-scope1'],

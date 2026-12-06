@@ -68,7 +68,10 @@ export function AnnualEditor({ company, year, locale, onSaved }: { company: stri
     } catch (error) {
       if (!mounted.current) return;
       showError(error);
-      if (error instanceof ApiError && [403, 404, 409].includes(error.status)) setReload(n => n + 1);
+      if (error instanceof ApiError) {
+        if (error.status === 403 || error.status === 404) setState("unavailable");
+        else if (error.status === 409) setReload(n => n + 1);
+      }
     } finally { if (mounted.current) setBusy(false); }
   }
   if (state === "loading") return <p role="status">{t("loading")}</p>;
