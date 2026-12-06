@@ -394,6 +394,7 @@ export function namedExclusions(dataset: ReportDataset): Array<{
     ...dataset.boundary.applicability
       .filter((c) => c.applicability === 'excluded' && resolved.has(c.subsidiaryId)
         && (dataset.context.category === undefined || c.category === dataset.context.category)
+        && (dataset.schemaVersion < 6 || dataset.context.scope === undefined || CATEGORY_SCOPE_MAP[c.category] === dataset.context.scope)
         && (c.locationId !== null || !explained.has(c.subsidiaryId + ':' + c.category)))
       .map((c) => ({
         subsidiaryId: c.subsidiaryId,

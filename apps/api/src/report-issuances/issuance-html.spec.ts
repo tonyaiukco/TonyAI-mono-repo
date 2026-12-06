@@ -82,6 +82,9 @@ describe('buildIssuanceHtml', () => {
     expect(page.match(/Reviewed closure reason/g)).toHaveLength(1);
     expect(page).not.toContain('Earlier cell reason');
     expect(html(dataset)).toContain('Earlier cell reason');
+    const scope2: ReportDataset = { ...dataset, selection: 'extract', context: { ...dataset.context, scope: 2 } };
+    expect(html({ ...scope2, schemaVersion: 6 })).not.toContain('Earlier cell reason');
+    expect(html({ ...scope2, schemaVersion: 5 })).toContain('Earlier cell reason');
   });
 
   it('prints no actor: the opaque ids of who created, reviewed, voided, locked or decided never appear', () => {
