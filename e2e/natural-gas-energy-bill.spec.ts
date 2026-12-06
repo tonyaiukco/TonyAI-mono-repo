@@ -13,6 +13,7 @@ import {
   ENTRY_EMAIL,
   SUB,
   approveRecord,
+  declareTestCategories,
   loadOfficialTrForApproval,
   attachEvidence,
   auditRowsFor,
@@ -57,16 +58,7 @@ test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async ({ request }) => {
   await seedTrInputsFixture();
-  const token = await getAccessToken(request, ADMIN_EMAIL);
-  for (const year of [E2E_TR_INPUTS_YEAR, 2025, E2E_YEAR]) {
-    for (const category of ['Natural Gas', 'Electricity']) {
-      const response = await request.put(`${API_BASE}/boundary-declarations/${year}/cells`, {
-        headers: bearerFor(token, SUB.logistics),
-        data: { subsidiaryId: SUB.logistics, locationId: null, category, applicability: 'included' },
-      });
-      expect((await response.json()).applied).toBe(true);
-    }
-  }
+  for (const year of [E2E_TR_INPUTS_YEAR, 2025, E2E_YEAR]) await declareTestCategories(request, SUB.logistics, year, ['Natural Gas', 'Electricity']);
 });
 test.afterAll(async ({ request }) => {
   await cleanupE2ELocations(request);

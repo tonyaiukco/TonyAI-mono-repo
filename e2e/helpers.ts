@@ -10,6 +10,7 @@ import {
   MEMBERSHIP_HEADER,
   type Category,
   type CompanyRole,
+  type InventoryCategory,
   type RecordApprover,
   type UserAccessGrantDTO,
   type UserRole,
@@ -980,6 +981,18 @@ async function withOwner<T>(step: (prisma: OwnerSql) => Promise<T>): Promise<T> 
     return await step(prisma);
   } finally {
     await prisma.$disconnect();
+  }
+}
+
+/** Declare the synthetic company's categories used by a browser scenario. */
+export async function declareTestCategories(request: APIRequestContext, subsidiaryId: string, year: number, categories: readonly InventoryCategory[]) {
+  const headers = bearer(await getAccessToken(request, ADMIN_EMAIL));
+  for (const category of categories) {
+    const response = await request.put(`${API_BASE}/boundary-declarations/${year}/cells`, {
+      headers, data: { subsidiaryId, locationId: null, category, applicability: 'included' },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    expect((await response.json()).applied).toBe(true);
   }
 }
 

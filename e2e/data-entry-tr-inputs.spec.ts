@@ -14,7 +14,6 @@ import enFuel from '../apps/web/messages/en/fuel.json';
 import trFuel from '../apps/web/messages/tr/fuel.json';
 import {
   API_BASE,
-  ADMIN_EMAIL,
   E2E_TR_INPUTS,
   E2E_TR_INPUTS_YEAR,
   APPROVER_EMAIL,
@@ -31,6 +30,7 @@ import {
   login,
   pickByFieldLabel,
   seedTrInputsFixture,
+  declareTestCategories,
   submitAsOwnerPastEvidenceGate,
 } from './helpers';
 
@@ -51,13 +51,7 @@ test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async ({ request }) => {
   await seedTrInputsFixture();
-  const headers = bearerFor(await getAccessToken(request, ADMIN_EMAIL), SUB.logistics);
-  for (const category of ['Natural Gas', 'Refrigerants', 'Mobile Combustion', 'Fugitive Gas', 'Fire Suppression']) {
-    const result = await request.put(`${API_BASE}/boundary-declarations/${E2E_TR_INPUTS_YEAR}/cells`, {
-      headers, data: { subsidiaryId: SUB.logistics, locationId: null, category, applicability: 'included' },
-    });
-    expect((await result.json()).applied).toBe(true);
-  }
+  await declareTestCategories(request, SUB.logistics, E2E_TR_INPUTS_YEAR, ['Natural Gas', 'Refrigerants', 'Mobile Combustion', 'Fugitive Gas', 'Fire Suppression']);
 });
 test.afterAll(async () => cleanupTrInputsFixture());
 
