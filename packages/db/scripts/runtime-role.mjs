@@ -1697,6 +1697,7 @@ function pinsPgTempLast(config) {
 
 /** The tables the integrity triggers guard: nothing else may hook into them. */
 const GUARDED_TABLES = Object.freeze([
+  'network_gas_compositions',
   'boundary_declarations', 'boundary_declaration_cells', 'boundary_declaration_entities', 'boundary_declaration_sources', 'boundary_declaration_policies',
   'reviewed_notices',
   'activity_records', 'factor_releases', 'emission_factors', 'unit_conversions', 'factor_parameters', 'factor_release_events', 'subsidiaries',

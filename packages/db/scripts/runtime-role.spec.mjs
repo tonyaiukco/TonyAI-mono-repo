@@ -300,7 +300,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
       'inventory_boundary_sites_frozen', 'inventory_boundary_subsidiaries_frozen', 'inventory_sources_frozen',
       'report_datasets_guard', 'report_issuances_guard', 'unit_conversions_record_delete', 'unit_conversions_record_insert',
       'advance_reporting_year_revision', ...Array(5).fill('guard_declaration_year'), 'guard_evidence_reporting_year',
-      'guard_package_reporting_year', ...Array(2).fill('guard_packaged_row_reporting_year'), 'guard_record_reporting_year', 'guard_year_exclusion_insert',
+      'guard_gas_reporting_year', 'guard_package_reporting_year', ...Array(2).fill('guard_packaged_row_reporting_year'), 'guard_record_reporting_year', 'guard_year_exclusion_insert',
       'organisation_memberships_home_mirror', 'profiles_home_membership', 'reporting_year_closure_exclusions_in_scope', 'user_subsidiary_access_removed', 'user_subsidiary_access_role_holder',
     ].sort());
     expect(INTEGRITY_TRIGGERS.find((t) => t.trigger === 'inventory_sources_before_truncate')).toMatchObject({
