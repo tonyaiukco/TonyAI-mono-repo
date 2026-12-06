@@ -28,7 +28,7 @@ const immediate = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function setup(options: { config?: typeof CONFIG; existing?: { id: string } | null } = {}) {
   const limits = new RuntimeLimits();
-  const prisma = { profile: { findUnique: vi.fn(async () => options.existing ?? null) } };
+  const prisma = { reviewedNotice: { findMany: vi.fn(async () => []) }, profile: { findUnique: vi.fn(async () => options.existing ?? null) } };
   const access = {
     registerOrganisation: vi.fn(async () => ({ organisationId: 'org', profileId: 'new-profile', generationId: 'gen-new' })),
     reopenRegistration: vi.fn(async (): Promise<string | null> => 'gen-reopened'),

@@ -492,7 +492,13 @@ export interface FuelPackageDTO {
   totalsByFuel: Array<{ fuel: ManualFuel; rows: number; quantity: string }>;
   evidence: Array<{ id: string; fileName: string }>;
   /** Skipped rows attributed to this package’s company and location within its upload. */
-  upload: { outOfScope: BulkReasonTotalDTO; skipped: BulkReasonTotalDTO };
+  upload: { outOfScope: PackageSkipTotalDTO; skipped: PackageSkipTotalDTO };
+}
+
+/** An attributed skip count; the quantity is unknown if any contributor lacks a quantity. */
+export interface PackageSkipTotalDTO {
+  rows: number;
+  quantity: string | null;
 }
 
 /** One row of a package (`GET /fuel-batches/:id/package-rows`): the plate is shown here and in the upload's rows only (D11). */
@@ -641,7 +647,7 @@ export type StoredEmissionsTCo2e = number | null;
 
 /** One line of a package summary: a period × fuel cell, a usage, a location, the unit-number rows. */
 export interface FuelPackageSummaryLineDTO {
-  rows: number;
+  rows: number | null;
   litres: BulkQuantityDTO;
   tCo2e: StoredEmissionsTCo2e;
 }
@@ -683,6 +689,7 @@ export interface BulkUploadSummaryDTO {
   excluded: Array<{ reason: BulkSkipReason; rows: number }>;
   /** Null for a restricted caller: the upload-wide total is not theirs to see. */
   uploadTotal: FuelPackageSummaryLineDTO | null;
+  sourceVersusSent?: { source: BulkQuantityDTO; sent: BulkQuantityDTO } | null;
   /** Companies of the upload outside the caller's scope. */
   withheld: number;
 }

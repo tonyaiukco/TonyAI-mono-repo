@@ -186,7 +186,7 @@ describe('the registration DTO (self-service registration)', () => {
     ['a consent not accepted', { ...REGISTRATION, consent: false }, 'consent'],
     ['a consent that is only truthy', { ...REGISTRATION, consent: 'true' }, 'consent'],
     ['a missing consent', { ...REGISTRATION, consent: undefined }, 'consent'],
-    ['a notice version this API does not serve', { ...REGISTRATION, consentVersion: 'v0' }, 'consentVersion'],
+    ['an empty notice version', { ...REGISTRATION, consentVersion: '' }, 'consentVersion'],
     ['a language the product does not speak', { ...REGISTRATION, language: 'de' }, 'language'],
     ['a code that is not text', { ...REGISTRATION, registrationCode: 12345 }, 'registrationCode'],
     ['an extra field', { ...REGISTRATION, role: 'masterkey' }, 'role'],

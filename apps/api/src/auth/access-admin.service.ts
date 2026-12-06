@@ -1,3 +1,5 @@
+import type { AcceptNoticeRequest, PublishedNoticeDTO } from '@tonyai/shared-types';
+import { assertRegistrationNotices, currentNotices, lockNoticeEditions, recordAcceptedEdition } from './reviewed-notices';
 import { createHash, randomUUID } from 'node:crypto';
 import { ResourceNotFoundError } from '../common/api-error';
 import {
@@ -93,6 +95,9 @@ export interface RegisterOrganisation {
   companyName: string;
   language: Locale;
   consentVersion: string;
+  notices?: AcceptNoticeRequest[];
+  /** Passed only by the registration worker, from its validated admission. */
+  admittedEditions?: PublishedNoticeDTO[];
 }
 
 /** The consent a registration records. */
@@ -1003,6 +1008,9 @@ export class AccessAdminService {
     let generationId = '';
     try {
       const organisationId = await this.prisma.$transaction(async (tx) => {
+        if (!input.admittedEditions) await lockNoticeEditions(tx);
+        const editions = input.admittedEditions ?? await currentNotices(tx);
+        assertRegistrationNotices(editions, input);
         const taken = await tx.profile.findUnique({ where: { email }, select: { id: true } });
         if (taken) throw new EmailUnavailableError();
         const organisation = await tx.organisation.create({
@@ -1070,6 +1078,10 @@ export class AccessAdminService {
           },
           tx,
         );
+        for (const answer of input.notices ?? []) {
+          await recordAcceptedEdition(tx, this.audit, { id: profileId, email, fullName: input.fullName,
+            organisationId: organisation.id, role: 'masterkey', accessibleSubsidiaryIds: [] }, answer, editions.find(n => n.kind === answer.kind)!);
+        }
         return organisation.id;
       });
       return { organisationId, profileId, generationId };

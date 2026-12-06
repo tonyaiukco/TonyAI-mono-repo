@@ -28,8 +28,8 @@ export class RegistrationController {
   /** Public: the notice version the form must show and send back. */
   @Public()
   @Get()
-  status(): RegistrationStatus {
-    return this.registrations.status();
+  status(): Promise<RegistrationStatus> {
+    return this.registrations.publishedStatus();
   }
 
   /**

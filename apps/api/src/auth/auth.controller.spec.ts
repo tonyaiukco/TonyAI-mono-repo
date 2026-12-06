@@ -16,6 +16,7 @@ function prismaFor(
   data: { accountRole?: string; companies?: unknown[]; rows?: unknown[] } = {},
 ) {
   return {
+    reviewedNotice: { findMany: vi.fn(async () => []) },
     profile: {
       findUnique: vi.fn(async () => ({
         fullName: caller.fullName, role: data.accountRole ?? caller.role, language: 'en', theme: 'light', organisation: { onboardingCompletedAt },

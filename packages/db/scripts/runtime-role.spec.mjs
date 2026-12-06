@@ -255,7 +255,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     // of the six version tables. PR2 retires the issuance bridge and adds the
     // home-role mirror and the frozen legacy invitations' guard; its review
     // adds three final-state guards and a retired parent's refusal.
-    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2 + 1 + 4);
+    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2 + 1 + 4 + 2);
     // inc28-fuel-bulk (D9): TA028 on update; TA029 on every write event.
     for (const [trigger, type] of [
       ['activity_records_fuel_batch_fixed', 1 | 2 | 16],
@@ -448,7 +448,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
       'activity_records', 'emission_factors', 'factor_parameters', 'factor_release_events', 'factor_releases', 'import_batches',
       'inventory_applicability_cells', 'inventory_attribution_policies', 'inventory_boundaries', 'inventory_boundary_sites',
       'inventory_boundary_subsidiaries', 'inventory_sources', 'invitation_issuances', 'locations', 'membership_access_removals', 'organisation_memberships',
-      'report_datasets', 'report_issuances', 'reporting_year_closure_exclusions', 'reporting_year_closures',
+      'report_datasets', 'report_issuances', 'reporting_year_closure_exclusions', 'reporting_year_closures', 'reviewed_notices',
       'subsidiaries', 'unit_conversions', 'user_subsidiary_access',
     ]);
     for (const table of guarded) {
@@ -754,6 +754,7 @@ describe('checkFunctionExecutors — only the owner may EXECUTE a function in pu
     // phase3-round2-foundation: the caller's one active membership, which every client read policy reads.
     expect(CLIENT_CALLABLE_FUNCTIONS).toEqual({
       'category_entered_by_central_reporter(uuid, text)': ['authenticated'],
+      'current_identity_has_reviewed_notices()': ['authenticated'],
       'tenant_principal()': ['authenticated'],
     });
     expect(Object.isFrozen(CLIENT_CALLABLE_FUNCTIONS)).toBe(true);

@@ -258,6 +258,19 @@ model Invitation {
 /// row per consent, never updated or deleted at runtime: a later notice
 /// version or a second kind is another row, so the history stays. Read and
 /// written by the API alone, like `invitations`; no client role reaches it.
+/// One published bilingual edition per kind and version. Only a reviewed migration writes editions.
+model ReviewedNotice {
+  kind        String
+  version     String
+  publishedAt DateTime @map("published_at") @db.Timestamptz(6)
+  tr          String
+  en          String
+
+  @@id([kind, version])
+  @@unique([kind, publishedAt])
+  @@map("reviewed_notices")
+}
+
 model Consent {
   id          String   @id @default(uuid()) @db.Uuid
   profileId   String   @map("profile_id") @db.Uuid

@@ -10,7 +10,7 @@ import {
   normaliseBulkPlate,
   MOBILE_COMBUSTION_BULK_UNIT,
   type ActivityCalculationSnapshot,
-  type BulkReasonTotalDTO,
+  type PackageSkipTotalDTO,
   type BulkRowState,
   type FuelBatchDTO,
   type FuelBatchSource,
@@ -475,7 +475,7 @@ export class FuelBatchesService {
       this.prisma.importBatch.findMany({ where: { id: { in: uploadIds } }, select: { id: true, fileName: true, uploadedBy: true } }),
       this.prisma.$queryRaw<Array<{ id: string; out_of_scope: boolean; rows: number; quantity: string | null }>>`
         SELECT batch.id::text AS id, (skip_reason = 'out_of_scope') AS out_of_scope,
-               count(*)::int AS rows, sum(source.quantity)::text AS quantity
+               count(*)::int AS rows, CASE WHEN count(source.quantity) = count(*) THEN sum(source.quantity)::text END AS quantity
         FROM fuel_batches batch JOIN bulk_rows source ON source.import_batch_id = batch.import_batch_id
           AND source.subsidiary_id = batch.subsidiary_id
           AND source.location_id IS NOT DISTINCT FROM batch.location_id
@@ -489,9 +489,9 @@ export class FuelBatchesService {
         JOIN activity_records a ON a.id = l.activity_record_id
         WHERE a.fuel_batch_id = ANY(${ids}::uuid[]) ORDER BY e.created_at, 2`,
     ]);
-    const total = (rows: Array<{ rows: number; quantity: string | null }>): BulkReasonTotalDTO => ({
+    const total = (rows: Array<{ rows: number; quantity: string | null }>): PackageSkipTotalDTO => ({
       rows: rows.reduce((n, r) => n + r.rows, 0),
-      quantity: plain(sumDecimals(rows.map((r) => r.quantity ?? '0'))),
+      quantity: rows.some(r => r.quantity === null) ? null : plain(sumDecimals(rows.map(r => r.quantity!))),
     });
     for (const b of packages) {
       const upload = uploads.find((u) => u.id === b.importBatchId);

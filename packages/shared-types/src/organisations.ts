@@ -313,7 +313,7 @@ export const NOTICE_PURPOSES = ['acknowledgement', 'consent'] as const;
 export type NoticePurpose = (typeof NOTICE_PURPOSES)[number];
 
 /** Each stored receipt kind (`CONSENT_KINDS`) and its purpose: a new kind does not compile until it has one. */
-export const NOTICE_KIND_PURPOSE: Readonly<Record<ConsentKind, NoticePurpose>> = Object.freeze({ kvkk_registration: 'acknowledgement' });
+export const NOTICE_KIND_PURPOSE: Readonly<Record<ConsentKind, NoticePurpose>> = Object.freeze({ kvkk_registration: 'acknowledgement', kvkk_disclosure: 'acknowledgement', kvkk_explicit_consent: 'consent' });
 export type NoticeKind = ConsentKind;
 
 /** One receipt as stored (`consents`): unique per person, kind and version. */
@@ -332,6 +332,20 @@ export interface CurrentNoticeDTO {
   version: string;
   /** Whether the signed-in person still has to accept this version. */
   pending: boolean;
+}
+
+/** A reviewed edition. Text and publication metadata belong to the same immutable version. */
+export interface PublishedNoticeDTO extends CurrentNoticeDTO {
+  kind: 'kvkk_disclosure' | 'kvkk_explicit_consent';
+  publishedAt: string;
+  text: Record<Locale, string>;
+}
+
+export interface AcceptNoticeRequest {
+  kind: PublishedNoticeDTO['kind'];
+  version: string;
+  language: Locale;
+  accepted: true;
 }
 
 /**

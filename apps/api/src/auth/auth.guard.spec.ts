@@ -19,6 +19,7 @@ vi.mock('./token-verifier', async (importOriginal) => ({
 function createPrismaMock() {
   const profile = { findUnique: vi.fn() };
   return {
+    reviewedNotice: { findMany: vi.fn(async () => []) },
     profile,
     subsidiary: { findMany: vi.fn().mockResolvedValue([]) },
     // The grant rows at a company a standard user's categories are masked by (design D7).

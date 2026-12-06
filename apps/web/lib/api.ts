@@ -18,6 +18,8 @@ import type {
   FuelBatchFilters,
   FuelBatchMetadataDTO,
   FuelBatchRowDTO,
+  AcceptNoticeRequest,
+  NoticeReceiptDTO,
   FuelPackageRowFilters,
   FuelPackageSummaryDTO,
   FuelPackageRowsDTO,
@@ -295,6 +297,9 @@ export async function apiError(res: Response): Promise<ApiError> {
     params = errorParams(body?.params);
   } catch {
     /* a 413 from the proxy, or any non-JSON body — keep the status sentence */
+  }
+  if (code === "notice_acknowledgement_required" && typeof window !== "undefined") {
+    window.dispatchEvent(new Event("tonyai-notice-pending"));
   }
   if (res.status === 401 && (code === "account_disabled" || code === "session_revoked")) endSession(code);
   // A person in several organisations whose request named none, like one with
@@ -678,6 +683,7 @@ export const api = {
    * header. Null when it does not (404 `registration_unavailable`): the page
    * then shows no form. Any other failure is thrown.
    */
+  acceptNotice: (body: AcceptNoticeRequest) => apiFetch<NoticeReceiptDTO>("/me/notices", { method: "POST", body: JSON.stringify(body) }),
   getRegistrationStatus: async (): Promise<RegistrationStatus | null> => {
     const res = await fetch(`${BASE_URL}/auth/registration`, { headers: { Accept: "application/json" } });
     if (res.ok) return (await res.json()) as RegistrationStatus;

@@ -614,7 +614,7 @@ describe('FuelBatchesService — an upload’s package read (phase3 task 9.7)', 
           { fuel: 'petrol', rows: 1, quantity: '20' },
         ],
         evidence: [{ id: 'e1', fileName: 'statement.pdf' }],
-        upload: { outOfScope: { rows: 6249, quantity: '272535.82' }, skipped: { rows: 3, quantity: '0' } },
+        upload: { outOfScope: { rows: 6249, quantity: '272535.82' }, skipped: { rows: 3, quantity: null } },
       },
     });
     // A package never reads provider rows or accounts.

@@ -74,6 +74,8 @@
     "no_conversion": "Bu giriş için henüz kaynağı belirtilmiş bir birim dönüşümü yok.",
     "calorific_basis_mismatch": "Emisyon faktörü, bu birimin gerektirdiğinden farklı bir ısıl değer esasına dayanıyor.",
     "invitation_not_found": "Bu hesabın yeniden gönderilecek bir daveti yok.",
+    "notice_acknowledgement_required": "Devam etmek için güncel metni okuyup onaylayın.",
+    "notice_version_changed": "Metin güncellendi. Devam etmeden önce yeni sürümü okuyun.",
     "registration_unavailable": "Kayıt şu anda kullanılamıyor.",
     "registration_code_invalid": "Kayıt kodu geçerli değil. Size verilen kodu kontrol edin.",
     "account_disabled": "Hesabınız devre dışı bırakıldı. Bunun bir hata olduğunu düşünüyorsanız yöneticinize başvurun.",

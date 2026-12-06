@@ -74,6 +74,8 @@
     "no_conversion": "No sourced unit conversion covers this entry yet.",
     "calorific_basis_mismatch": "The emission factor is stated on a different calorific basis than this unit needs.",
     "invitation_not_found": "This account has no invitation to re-send.",
+    "notice_acknowledgement_required": "Read and acknowledge the current notice to continue.",
+    "notice_version_changed": "The notice has changed. Read the new version before continuing.",
     "registration_unavailable": "Registration is not available.",
     "registration_code_invalid": "The registration code is not valid. Check the code you were given.",
     "account_disabled": "Your account has been disabled. Ask your administrator if you think this is a mistake.",

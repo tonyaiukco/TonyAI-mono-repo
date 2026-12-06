@@ -35,7 +35,7 @@ function digest(value: string): Buffer {
  * registration before the reviewed notice ships under a new version.
  * Never puts the code in an error.
  */
-export function readRegistrationConfig(env: NodeJS.ProcessEnv = process.env): RegistrationConfig | null {
+export function readRegistrationConfig(env: NodeJS.ProcessEnv = process.env, version: string = REGISTRATION_CONSENT_VERSION): RegistrationConfig | null {
   const allow = env.REGISTRATION_ALLOW_PLACEHOLDER_CONSENT;
   if (allow !== undefined && allow !== 'true' && allow !== 'false') {
     throw new RegistrationConfigError("REGISTRATION_ALLOW_PLACEHOLDER_CONSENT must be 'true' or 'false'");
@@ -45,13 +45,13 @@ export function readRegistrationConfig(env: NodeJS.ProcessEnv = process.env): Re
   if (!REGISTRATION_CODE_PATTERN.test(code)) {
     throw new RegistrationConfigError('REGISTRATION_CODE must be exactly 5 letters or digits');
   }
-  const consentIsPlaceholder = isPlaceholderConsentVersion(REGISTRATION_CONSENT_VERSION);
+  const consentIsPlaceholder = isPlaceholderConsentVersion(version);
   if (consentIsPlaceholder && allow !== 'true') {
     throw new RegistrationConfigError(
       'Registration is enabled but the KVKK notice is a placeholder: ship the reviewed notice, or set REGISTRATION_ALLOW_PLACEHOLDER_CONSENT=true (never where real customers register)',
     );
   }
-  return { codeDigest: digest(code), consentVersion: REGISTRATION_CONSENT_VERSION, consentIsPlaceholder };
+  return { codeDigest: digest(code), consentVersion: version, consentIsPlaceholder };
 }
 
 /** Whether `submitted` is the environment's code — case-sensitive, and in

@@ -1,3 +1,5 @@
+import { Length } from 'class-validator';
+import { AcceptNoticeDto } from '../../auth/notices.controller';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -27,7 +29,6 @@ import {
   COMPANY_ROLES,
   REPORTING_YEAR_MIN,
   REPORTING_YEAR_MAX,
-  REGISTRATION_CONSENT_VERSION,
   REGISTRATION_COMPANY_NAME_MIN, REGISTRATION_FIELD_MAX,
   SUPPORTED_LOCALES,
   type InviteUserRequest,
@@ -302,8 +303,11 @@ export class RegistrationDto implements RegistrationRequest {
   consent!: true;
 
   // The one notice this API serves: a consent to any other text is refused.
-  @Equals(REGISTRATION_CONSENT_VERSION, { message: 'consentVersion is not the current notice' })
+  @IsString() @Length(1, 80)
   consentVersion!: string;
+
+  @IsOptional() @IsArray() @ArrayMaxSize(2) @ValidateNested({ each: true }) @Type(() => AcceptNoticeDto)
+  notices?: AcceptNoticeDto[];
 
   @IsIn(SUPPORTED_LOCALES)
   language!: Locale;

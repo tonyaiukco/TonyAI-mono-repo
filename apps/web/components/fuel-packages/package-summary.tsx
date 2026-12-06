@@ -43,7 +43,7 @@ export function PackageSummary({ id }: { id: string }) {
           <TableHead>{t("sheet.quantity")}</TableHead><TableHead>tCO₂e</TableHead>
         </TableRow></TableHeader>
         <TableBody>{lines.map(([label, line], index) => (
-          <TableRow key={index}><TableCell>{label}</TableCell><TableCell>{line.rows}</TableCell>
+          <TableRow key={index}><TableCell>{label}</TableCell><TableCell>{line.rows ?? "—"}</TableCell>
             <TableCell>{amount(line.litres.quantity)}</TableCell>
             <TableCell>{line.tCo2e === null ? "—" : formatComputedAmount(line.tCo2e, locale)}</TableCell>
           </TableRow>

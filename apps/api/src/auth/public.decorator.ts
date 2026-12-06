@@ -11,3 +11,6 @@ export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
  */
 export const ALLOW_UNSELECTED_KEY = 'allowUnselectedMembership';
 export const AllowUnselected = () => SetMetadata(ALLOW_UNSELECTED_KEY, true);
+
+export const NOTICE_BOOTSTRAP_KEY = 'allowPendingNotice';
+export const NoticeBootstrap = () => SetMetadata(NOTICE_BOOTSTRAP_KEY, true);

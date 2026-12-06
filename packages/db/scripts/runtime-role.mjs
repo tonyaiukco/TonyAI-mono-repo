@@ -153,6 +153,7 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   // writes — the seed loads it on the owner connection, LP4-02's loader
   // through its own role (FACTOR_LOADER_TABLE_PRIVILEGES).
   emission_factors: ['SELECT'],
+  reviewed_notices: ['SELECT'],
   factor_releases: ['SELECT'],
   unit_conversions: ['SELECT'],
   factor_parameters: ['SELECT'],
@@ -977,6 +978,7 @@ export const CLIENT_CALLABLE_FUNCTIONS = Object.freeze({
   // client read policy reads in place of `profiles`. It answers only the
   // caller's own id, organisation and role there — what `GET /me` tells it —
   // and nothing for an identity with several active memberships.
+  'current_identity_has_reviewed_notices()': Object.freeze(['authenticated']),
   'tenant_principal()': Object.freeze(['authenticated']),
 });
 
@@ -1139,6 +1141,7 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
   }),
   // The library's record: AFTER triggers, SECURITY DEFINER so the table needs
   // no INSERT grant; and the record's own append-only guards.
+  { table: 'reviewed_notices', trigger: 'reviewed_notice_publication', fn: 'reviewed_notice_publication', type: ROW | BEFORE | ON.insert | ON.update | ON.delete },
   { table: 'factor_releases', trigger: 'lock_factor_release_standing', fn: 'lock_factor_release_standing', type: BEFORE | ON.insert | ON.update | ON.delete, columns: ['status', 'sealed_at'] },
   { table: 'factor_releases', trigger: 'factor_releases_record_event', fn: 'factor_releases_record_event', type: ROW | ON.insert | ON.update | ON.delete, definer: true },
   ...['emission_factors', 'unit_conversions', 'factor_parameters'].flatMap((table) => [
@@ -1645,6 +1648,7 @@ function pinsPgTempLast(config) {
 
 /** The tables the integrity triggers guard: nothing else may hook into them. */
 const GUARDED_TABLES = Object.freeze([
+  'reviewed_notices',
   'activity_records', 'factor_releases', 'emission_factors', 'unit_conversions', 'factor_parameters', 'factor_release_events', 'subsidiaries',
   'inventory_boundaries', ...INVENTORY_BOUNDARY_ROW_TABLES, 'locations', 'report_datasets', 'report_issuances',
   // inc26-group-tree: a later BEFORE trigger could re-point a grant at a

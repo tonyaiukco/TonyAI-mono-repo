@@ -16,7 +16,7 @@ const zero = (): Line => ({ rows: 0, litres: quantity('0'), tCo2e: 0 });
 
 export function sumPackageLines(lines: Line[]): Line {
   return lines.reduce<Line>((a, b) => ({
-    rows: a.rows + b.rows,
+    rows: a.rows === null || b.rows === null ? null : a.rows + b.rows,
     litres: quantity(a.litres.quantity === null || b.litres.quantity === null ? null :
       new Prisma.Decimal(a.litres.quantity).plus(b.litres.quantity).toFixed()),
     tCo2e: a.tCo2e === null || b.tCo2e === null ? null : new Prisma.Decimal(a.tCo2e).plus(b.tCo2e).toNumber(),
@@ -38,7 +38,7 @@ export async function readPackageSummary(tx: Prisma.TransactionClient, batch: Fu
     FROM source GROUP BY year, month, fuel, usage ORDER BY year, month NULLS FIRST, fuel, usage`;
   const records = await tx.activityRecord.findMany({
     where: { fuelBatchId: batch.id, status: { not: 'voided' } },
-    select: { calculation: true, category: true, activityType: true, reportingYear: true, periodValue: true },
+    select: { activityValue: true, activityUnit: true, calculation: true, category: true, activityType: true, reportingYear: true, periodValue: true },
   });
   const skips = await tx.$queryRaw<Array<{ reason: BulkSkipReason; rows: number; litres: string | null }>>`
     SELECT skip_reason AS reason, count(*)::int AS rows,
@@ -63,13 +63,22 @@ export async function readPackageSummary(tx: Prisma.TransactionClient, batch: Fu
     unitLines.push({ rows: cell.units, litres: quantity(cell.unitLitres),
       tCo2e: cell.units === 0 ? 0 : cell.units === cell.rows ? line.tCo2e : null });
   }
-  const total = sumPackageLines([...usages.values()]);
+  const historical = cells.length === 0;
+  const total: Line = historical ? {
+    rows: null,
+    litres: quantity(records.length && records.every(r => r.activityUnit === unit)
+      ? records.reduce((litres, r) => litres.plus(r.activityValue), new Prisma.Decimal(0)).toFixed() : null),
+    tCo2e: records.length ? sumPackageLines(records.map(r => {
+      const snapshot = r.calculation as unknown as ActivityCalculationSnapshot;
+      return { ...zero(), tCo2e: isCalculated(snapshot) ? snapshot.tCo2e : null };
+    })).tCo2e : null,
+  } : sumPackageLines([...usages.values()]);
   const source = sumPackageLines([total, ...skips.filter(s => s.reason !== 'total_row').map(s => ({
     rows: s.rows, litres: quantity(s.litres), tCo2e: null,
   }))]);
   return { fuelBatchId: batch.id, unit, byPeriodAndFuel: [...periods.values()],
     byUsage: [...usages].map(([usage, line]) => ({ usage, ...line })),
     byLocation: location ? [{ locationId: location.id, locationName: location.name, ...total }] : [],
-    unitNumberRows: sumPackageLines(unitLines), notTaken: skips.map(({ reason, rows }) => ({ reason, rows })),
-    sourceVersusSent: { source: source.litres, sent: total.litres }, total };
+    unitNumberRows: historical ? { rows: null, litres: quantity(null), tCo2e: null } : sumPackageLines(unitLines), notTaken: skips.map(({ reason, rows }) => ({ reason, rows })),
+    sourceVersusSent: { source: historical ? quantity(null) : source.litres, sent: batch.status === 'withdrawn' ? quantity('0') : total.litres }, total };
 }

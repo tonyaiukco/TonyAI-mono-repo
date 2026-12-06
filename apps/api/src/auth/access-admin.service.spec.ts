@@ -1535,6 +1535,7 @@ describe('AccessAdminService.registerOrganisation — self-service registration'
     });
     const pending: string[] = [];
     const tx = {
+      reviewedNotice: { findMany: vi.fn(async () => []) },
       // PR2: the registrant's membership opens pending (`tonyai.membership_pending`).
       $executeRaw: vi.fn(async (strings: TemplateStringsArray) => {
         if (strings.join('?').includes('tonyai.membership_pending')) pending.push('on');

@@ -225,7 +225,7 @@ describe('package summary (item 25)', () => {
       total: line(6000, '120000', 314.3),
     };
     expect(Object.values(summary).some((v) => Array.isArray(v) && v.length > 100)).toBe(false);
-    expect(summary.byPeriodAndFuel.reduce((n, l) => n + l.rows, 0)).toBe(summary.total.rows);
+    expect(summary.byPeriodAndFuel.reduce((n, l) => l.rows === null ? NaN : n + l.rows, 0)).toBe(summary.total.rows);
   });
   it('expresses an unavailable historical figure apart from a measured zero, keeping what is known', () => {
     const legacy: FuelPackageSummaryDTO['total'] = { rows: 120, litres: { quantity: null, unit: 'L' }, tCo2e: null };

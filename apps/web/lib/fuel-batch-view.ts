@@ -3,7 +3,7 @@ import {
   FUEL_BATCH_OPEN_STATUSES,
   can,
   mayDecideRecord,
-  type BulkReasonTotalDTO,
+  type PackageSkipTotalDTO,
   type FuelBatchDTO,
   type FuelBatchStatus,
   type FuelPackageDTO,
@@ -180,8 +180,8 @@ export interface PackageCardFacts {
   evidence: Array<{ id: string; fileName: string }>;
   uploader: string | null;
   centralReporter: boolean;
-  outOfScope: BulkReasonTotalDTO;
-  skipped: BulkReasonTotalDTO;
+  outOfScope: PackageSkipTotalDTO;
+  skipped: PackageSkipTotalDTO;
   fileName: string;
   status: FuelBatchStatus;
   revised: boolean;

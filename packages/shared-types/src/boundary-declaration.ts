@@ -24,8 +24,8 @@ export interface DeclarationCellDTO {
 export interface BoundaryDeclarationDTO {
   organisationId: string;
   reportingYear: number;
-  /** The version it was initialised and kept in step from; history only. */
-  source: { boundaryId: string; version: number; decision: 'unconfirmed' | 'confirmed' };
+  /** The legacy source, or null for a year without a legacy version. */
+  source: { boundaryId: string; version: number; decision: 'unconfirmed' | 'confirmed' } | null;
   entities: Array<{ subsidiaryId: string; locationId: string | null; firstMonth: number; lastMonth: number }>;
   /** Each company × category's attribution level and cadence. */
   policies: Array<{ subsidiaryId: string; category: InventoryCategory; level: 'company' | 'sites'; reportingPeriod: string }>;
@@ -35,6 +35,7 @@ export interface BoundaryDeclarationDTO {
     sourceKey: string; subsidiaryId: string; locationId: string | null; name: string; scope: number;
     mapping: 'mapped' | 'unsupported'; category: InventoryCategory | null; activityType: string | null;
     unsupportedReason: string | null; applicability: DeclarationApplicability; reason: string | null;
+    reportingPeriod?: string | null; evidenceReportingPeriod?: string | null;
   }>;
   /** Every closure of the year in the caller's scope — the organisation's and each company's — reopened ones included. */
   closures: YearClosureDTO[];

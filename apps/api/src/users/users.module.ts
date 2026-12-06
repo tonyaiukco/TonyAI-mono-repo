@@ -1,3 +1,6 @@
+import { REGISTRATION_CONFIG, readRegistrationConfig } from './registration-config';
+import { PrismaService } from '../prisma/prisma.service';
+import { currentNotices } from '../auth/reviewed-notices';
 import { MembershipNoticeService } from './membership-notice.service';
 import { Module } from '@nestjs/common';
 import { AuditModule } from '../audit/audit.module';
@@ -34,6 +37,10 @@ import { RuntimeLimitsModule } from '../common/runtime-limits.module';
     InvitationDeliveryService,
     PasswordResetService,
     RegistrationEnabledGuard,
+    { provide: REGISTRATION_CONFIG, inject: [PrismaService], useFactory: async (db: PrismaService) => {
+      const current = process.env.REGISTRATION_CODE ? await currentNotices(db) : [];
+      return readRegistrationConfig(process.env, current.find(n => n.kind === 'kvkk_disclosure')?.version);
+    } },
     RegistrationService,
     UserLifecycleService,
     UsersQueryService,
