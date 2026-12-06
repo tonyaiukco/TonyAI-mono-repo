@@ -169,9 +169,10 @@ export async function issuedWorkbook(doc: IssuedTablesDocument): Promise<Buffer>
     [t('organisation'), dataset.organisationName],
     [t('reportingYear'), dataset.boundary.reportingYear],
     [t('rowStatus'), final ? t('statusFinal') : t('statusPartial'),
-      final ? t('statusFinalNote') : t('statusPartialNote', { count: doc.gaps.length })],
+      final ? t(dataset.schemaVersion >= 6 ? 'finalClosedYear' : 'statusFinalNote') : t('statusPartialNote', { count: doc.gaps.length })],
     [t('rowSelection'), dataset.selection === 'inventory' ? t('selectionInventory') : t('selectionExtract')],
-    [t('rowBoundary'), t('boundaryVersion', { version: dataset.boundary.version }),
+    dataset.schemaVersion >= 6 ? [t('rowBoundary'), t(dataset.yearClosure ? 'yearClosed' : 'yearOpen')]
+      : [t('rowBoundary'), t('boundaryVersion', { version: dataset.boundary.version }),
       dataset.boundary.decision === 'confirmed' ? t('decisionConfirmed') : t('decisionUnconfirmed')],
     [],
     [t('scope', { scope: 1 }), scopeCell(scope1), t('countedRecords', { count: scope1.countedRecordIds.length })],
@@ -198,7 +199,7 @@ export async function issuedWorkbook(doc: IssuedTablesDocument): Promise<Buffer>
   for (const g of doc.gaps) {
     gaps.addRow([
       g.code === 'coverage_gap' && g.coverageCode !== undefined
-        ? `${t('gapCoverageGap')}: ${coverageGapLabel(g.coverageCode, language)}`
+        ? `${t('gapCoverageGap')}: ${coverageGapLabel(g.coverageCode, language, dataset.schemaVersion >= 6)}`
         : t(GAP_KEY[g.code]),
       g.entity === undefined ? '' : names.entity(g.entity.subsidiaryId, g.entity.locationId),
       g.category === undefined ? '' : label('category', g.category),

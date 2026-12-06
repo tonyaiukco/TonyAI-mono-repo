@@ -76,6 +76,9 @@ describe('buildIssuanceHtml', () => {
       id: 'closure', organisationId: 'org', reportingYear: dataset.context.year, closedAt: dataset.capturedAt,
       exclusions: [{ subsidiaryId: SUB, category: 'Fuel', reason: 'Reviewed closure reason' }],
     } });
+    expect(page).toContain('Reporting year closed at capture');
+    expect(page).not.toMatch(/Version \d+ ·/);
+    expect(html({ ...dataset, schemaVersion: 6, yearClosure: null })).toContain('Reporting year open at capture');
     expect(page.match(/Reviewed closure reason/g)).toHaveLength(1);
     expect(page).not.toContain('Earlier cell reason');
     expect(html(dataset)).toContain('Earlier cell reason');
@@ -347,7 +350,7 @@ describe('the card-fuel attribution in the issued PDF (inc28-fuel-bulk D17)', ()
     expect(html(old)).not.toContain(statement('en'));
     // The page differs from a schema 4 dataset of the same facts only where the identity prints its own fingerprint.
     const strip = (page: string, d: ReportDataset) => page.split(d.fingerprint.hex).join('<fp>');
-    const current = datasetOf({ cardFuelAttribution: false });
+    const current = datasetOf({ schemaVersion: 4, cardFuelAttribution: false });
     expect(strip(html(old), old)).toBe(strip(html(current), current));
   });
 });

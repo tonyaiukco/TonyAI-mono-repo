@@ -93,6 +93,7 @@ describe('the issued CSV', () => {
     expect(csv).toContain("'=HYPERLINK");
   });
 
+
   it('names its issuance, dataset, fingerprint and status even with no ledger row — never a summable figure (Codex B9 P2-2)', () => {
     const excluded = allExcludedBoundary();
     const excludedV1 = datasetOf({ boundary: excluded, records: [] });
@@ -219,6 +220,17 @@ describe('the issued workbook', () => {
     expect(rows.find((r) => r[0] === 'fire-dry-powder')![header.indexOf('Yakıt veya gaz')]).toBe('Kuru toz / köpük / su (sera gazı içermez)');
   });
 
+  it('shows the captured year lock and exclusion explanation in a current workbook', async () => {
+    const dataset = datasetOf();
+    const subsidiaryId = dataset.resolvedSubsidiaryIds[0]!;
+    const workbook = await load(doc({ ...dataset, schemaVersion: 6, yearClosure: {
+      id: 'closure', organisationId: dataset.organisationId, reportingYear: dataset.context.year,
+      closedAt: dataset.capturedAt, exclusions: [{ subsidiaryId, category: 'Fuel', reason: 'Recorded at closure' }],
+    } }));
+    expect(rowsOf(workbook.getWorksheet('Summary')!).flat()).toContain('Reporting year closed at capture');
+    expect(workbook.worksheets.flatMap(sheet => rowsOf(sheet).flat()).filter(value => value === 'Recorded at closure')).toHaveLength(1);
+  });
+
   it('names its issuance, dataset, fingerprint and renderer, and says Scope 3 is not covered', async () => {
     const dataset = mixed();
     const summary = rowsOf((await load(doc(dataset))).getWorksheet('Summary')!);
@@ -262,7 +274,7 @@ describe('the issued workbook', () => {
     const wb = await load(d);
     const gaps = rowsOf(wb.getWorksheet('Gaps')!).slice(1);
     expect(gaps).toHaveLength(d.gaps.length);
-    expect(gaps.some((g) => String(g[0]).startsWith('Coverage gap: Boundary not confirmed'))).toBe(true);
+    expect(gaps.some((g) => String(g[0]).startsWith('Coverage gap: Reporting year is open'))).toBe(true);
     expect(rowsOf(wb.getWorksheet('Exclusions')!).length).toBeGreaterThan(1);
     expect(JSON.stringify(rowsOf(wb.getWorksheet('Exclusions')!))).toContain('Company sub-a');
     void SUB;

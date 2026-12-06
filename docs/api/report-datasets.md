@@ -2,7 +2,7 @@
 
 ## Capturing the current declaration
 
-Pass the current declaration ID as `boundaryId`. An existing version ID from the same organisation resolves to that year's current declaration. Capture stores a frozen copy and records the effective organisation closure and exclusions in schema 6. A retry reuses the same frozen version while the declaration, its company and site labels and the effective closure are unchanged. Each capture still reads its own record and evidence snapshot. An open year can yield a partial report. A closed year still has to satisfy the existing record, coverage and period-lock conditions for a final. Reopening leaves earlier captured content and fingerprints intact. Earlier datasets are verified under their own recorded schema.
+Pass the current declaration ID as `boundaryId`. An existing version ID from the same organisation resolves to that year's current declaration. Capture stores a frozen copy and records the effective organisation closure and exclusions in schema 6. A retry reuses the same frozen version while the declaration, its company and site labels and the effective closure are unchanged. Each capture still reads its own record and evidence snapshot. An open year can yield a partial report. A closed year still has to satisfy the existing record, coverage and period-lock conditions for a final. Reopening leaves earlier captured content and fingerprints intact. The PDF and workbook show the year lock as recorded at capture and display its exclusion reasons. Earlier datasets retain their historical boundary terminology and are verified under their own recorded schema.
 
 ## Dataset contracts and historical lineage
 

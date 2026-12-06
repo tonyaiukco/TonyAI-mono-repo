@@ -78,19 +78,14 @@ export function coverageSentences(data: Pick<ReportData, 'coverage' | 'year'>, v
   if (c.state === 'not_readable') return [v.text('coverageNotReadable', { year: data.year })];
   if (c.state === 'not_covered') return [v.text('coverageNotCovered')];
   if (c.state === 'too_broad') return [v.text('coverageTooBroad')];
-  const decision = c.boundary.decision === 'confirmed'
-    ? v.text('decisionConfirmed')
-    : c.boundary.frozen ? v.text('decisionUnconfirmed') : v.text('decisionOpen');
   const head = v.text('coverageAssessed', {
-    version: c.boundary.version,
-    decision,
     extract: c.selection === 'extract' ? 'true' : 'false',
     satisfied: c.satisfiedObligationCount,
     total: c.obligationCount,
     excluded: c.excludedSourceCount,
   });
   const gaps = REPORT_COVERAGE_GAP_CODES.filter((code) => (c.gapCounts[code] ?? 0) > 0)
-    .map((code) => v.text('coverageGap', { label: coverageGapLabel(code, v.locale), count: c.gapCounts[code] ?? 0 }));
+    .map((code) => v.text('coverageGap', { label: coverageGapLabel(code, v.locale, true), count: c.gapCounts[code] ?? 0 }));
   if (c.reading === 'complete') return [head, v.text('coverageComplete')];
   if (c.reading === 'nothing_included') return [head, v.text('coverageNothingIncluded')];
   const gapSentence = gaps.length > 0 ? [v.text('coverageGaps', { gaps: gaps.join('; ') })] : [];
