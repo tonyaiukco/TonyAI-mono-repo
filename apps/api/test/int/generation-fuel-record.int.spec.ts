@@ -1,3 +1,4 @@
+import { declareEntryCategories } from './entry-declaration-fixture';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ActivityRecordStatus, type Prisma } from '@tonyai/db';
 import type { RequestUser } from '../../src/auth/auth.types';
@@ -35,6 +36,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   tenant = await createTenant();
+  await declareEntryCategories(owner, tenant, [2026], ['Electricity']);
   other = null;
   site = (await owner.location.create({ data: { subsidiaryId: tenant.subsidiaryId, name: 'Int CHP site', geographyCode: 'UK' } })).id;
   otherSite = (await owner.location.create({ data: { subsidiaryId: tenant.subsidiaryId, name: 'Int other site', geographyCode: 'UK' } })).id;

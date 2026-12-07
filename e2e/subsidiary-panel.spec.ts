@@ -3,6 +3,7 @@ import enSubsidiaries from '../apps/web/messages/en/subsidiaries.json';
 import {
   login, bearer, getAccessToken, pickByFieldLabel, cleanupE2ESubsidiaries, COMPANY_REGISTER_PATH,
   ADMIN_EMAIL, APPROVER_EMAIL, ENTRY_EMAIL, AUDITOR_EMAIL, API_BASE, SUB, E2E_YEAR, E2E_PERIOD,
+  setTestCategory,
 } from './helpers';
 
 /**
@@ -213,6 +214,7 @@ test('the panel explains a refused delete in the API\'s own words', async ({ pag
   // not a sentence the UI wrote.
   const subs = await (await request.get(`${API_BASE}/subsidiaries`, { headers: bearer(token) })).json();
   void subs;
+  await setTestCategory(request, bearer(token), sub.id, E2E_YEAR, 'Electricity');
   await request.post(`${API_BASE}/activity-records`, {
     headers: bearer(token),
     data: { subsidiaryId: sub.id, locationId: null, reportingYear: E2E_YEAR,

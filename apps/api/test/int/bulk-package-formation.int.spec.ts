@@ -1,3 +1,4 @@
+import { declareEntryCategories } from './entry-declaration-fixture';
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { UserRole } from '@tonyai/db';
@@ -36,6 +37,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   tenant = await createTenant();
+  await declareEntryCategories(owner, tenant, [2025], ['Mobile Combustion']);
   await owner.subsidiary.updateMany({ where: { organisationId: tenant.organisationId }, data: { geographyCode: 'TR' } });
 });
 afterEach(async () => {

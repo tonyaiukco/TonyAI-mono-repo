@@ -21,6 +21,7 @@ import {
   pickByFieldLabel,
   seedTrInputsFixture,
   switchUser,
+  declareTestCategories, restoreTestCategories,
 } from './helpers';
 
 /**
@@ -54,8 +55,11 @@ test('the default icon path answers with the mark for a client with no session (
 });
 
 test.describe('a record\'s invoice number and supplier (BUG-16)', () => {
-  test.beforeAll(async () => seedTrInputsFixture());
-  test.afterAll(async () => cleanupTrInputsFixture());
+  test.beforeAll(async ({ request }) => {
+    await seedTrInputsFixture();
+    await declareTestCategories(request, SUB.logistics, E2E_TR_INPUTS_YEAR, ['Mobile Combustion', 'Electricity']);
+  });
+  test.afterAll(async () => { await cleanupTrInputsFixture(); await restoreTestCategories(); });
 
   const draftBody = (input: unknown) => ({
     subsidiaryId: SUB.logistics, locationId: null, reportingYear: E2E_TR_INPUTS_YEAR, reportingPeriod: 'quarterly',

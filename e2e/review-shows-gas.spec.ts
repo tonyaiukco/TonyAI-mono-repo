@@ -22,6 +22,7 @@ import {
   getAccessToken,
   login,
   seedTrInputsFixture,
+  declareTestCategories, restoreTestCategories,
 } from './helpers';
 
 /**
@@ -45,10 +46,14 @@ import {
  */
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async () => seedTrInputsFixture());
+test.beforeAll(async ({ request }) => {
+  await seedTrInputsFixture();
+  await declareTestCategories(request, SUB.logistics, E2E_TR_INPUTS_YEAR, ['Refrigerants']);
+});
 test.afterAll(async () => {
   await setReviewerLanguage('en');
   await cleanupTrInputsFixture();
+  await restoreTestCategories();
 });
 
 // On its own request context, so a timed-out test still leaves the seed user in English.

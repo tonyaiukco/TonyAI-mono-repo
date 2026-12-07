@@ -1,3 +1,4 @@
+import { undeclaredInventoryWhere } from '../../test/fixtures/company-declaration';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EmissionsService } from './emissions.service';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -100,7 +101,7 @@ describe('EmissionsService.rollUp', () => {
     expect(where.reportingYear).toBe(2026);
     expect(where.status).toEqual({ in: ['submitted', 'under_review', 'approved', 'locked'] });
     expect(where.AND).toHaveLength(2);
-    expect(where.AND[1]).toEqual({ OR: [{ scope: 3 }] });
+    expect(where.AND[1]).toEqual(undeclaredInventoryWhere);
     // …and in the reader's own organisation, for the nodes and the records (owner's fifth review, P2).
     expect(w.prisma.subsidiary.findMany.mock.calls[0][0].where).toEqual({ id: { in: ['A'] }, organisationId: 'org-1' });
     expect(where.subsidiary).toEqual({ organisationId: 'org-1' });

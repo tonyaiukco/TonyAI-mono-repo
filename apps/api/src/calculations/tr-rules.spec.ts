@@ -74,6 +74,14 @@ describe('capacityMethod', () => {
     { ...row('leak_rate', 0.08), subject: 'chiller', unit: 'fraction', isDefault: false },
   ];
 
+  it('keeps each entered mass next to the kilograms used to price its line', () => {
+    const kg = { ...line, capacityKg: 0.85, refillKg: 0.85 };
+    const entered = { capacityEntered: { value: 850, unit: 'g' }, refillEntered: { value: 0.85, unit: 'kg' } } as const;
+    const grams = capacityMethod({ equipment: [{ ...kg, ...entered }] }, rates);
+    expect(grams.massKg).toBe(capacityMethod({ equipment: [kg] }, rates).massKg);
+    expect(grams.terms[0]).toMatchObject({ ...kg, ...entered });
+  });
+
   // Specification v2.1 §2.5 A: each line is its estimate plus its refill, and
   // no new term is marked refill-priced.
   it('prices each line on its estimate plus its refill, and marks none', () => {

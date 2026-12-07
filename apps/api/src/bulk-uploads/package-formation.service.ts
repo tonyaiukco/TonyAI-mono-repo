@@ -1,8 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { lockEntryYears } from '../inventory-boundary/entry-eligibility';
+import { createHash, randomUUID } from 'node:crypto';
 import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@tonyai/db';
 import {
   MOBILE_COMBUSTION_BULK_UNIT,
+  isCalculated, type BulkFuelPricing, type ActivityCalculationSnapshot, type FuelPackageSummaryLineDTO,
   PERIOD_VALUES,
   bulkDefinitionFor,
   can,
@@ -29,6 +31,9 @@ import { CreateActivityRecordDto } from '../activity-records/dto/create-activity
 import { declareFuelBatchStep, lockPeriodsShared, type PeriodKey } from '../activity-records/lifecycle-lock';
 import { CategoryNotGrantedError } from '../activity-records/record-scope';
 import { lockSingleEntryYears } from '../central-reporting/record-entities';
+import { sumPackageLines } from '../fuel-batches/package-summary';
+import { NoEmissionFactorError, FactorLibraryConflictError } from '../calculations/errors';
+import type { PlannedRow } from './plan';
 import { currentReader } from './current-reader';
 import { sumDecimals } from '../common/decimal';
 import { settleUpload } from '../fuel-batches/settle-upload';
@@ -67,6 +72,7 @@ const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 
 interface LockedRow {
   id: string;
+  priceHash?: string;
   fuel: string | null;
   usage: string | null;
   period_kind: string;
@@ -83,10 +89,23 @@ interface RecordSum {
   year: number;
   month: number | null;
   quantities: string[];
+  priceHash?: string;
 }
 
 const keyOf = (r: { fuel: string; usage: string; annual: boolean; year: number; month: number | null }) =>
   `${r.year}|${r.annual ? 'annual' : String(r.month).padStart(2, '0')}|${r.fuel}|${r.usage}`;
+
+function recordInput(subsidiaryId: string, locationId: string | null, sum: RecordSum): CreateActivityRecordDto {
+  const target = mobileCombustionBulkTarget(sum.fuel, sum.usage)!;
+  return Object.assign(new CreateActivityRecordDto(), periodKeyOf(subsidiaryId, sum), {
+    locationId, category: target.category, activityType: target.activityType,
+    activityValue: Number(sumDecimals(sum.quantities)), activityUnit: MOBILE_COMBUSTION_BULK_UNIT,
+  });
+}
+
+function priceHash(snapshot: ActivityCalculationSnapshot) {
+  return createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+}
 
 /** An entity's rows the step could not judge as formable; `code` the refusal's. */
 class GroupRefused extends Error {
@@ -121,6 +140,54 @@ export class BulkPackageFormationService {
     private readonly audit: AuditService,
     private readonly records: ActivityRecordsService,
   ) {}
+
+  async priceAllocation(user: RequestUser, rows: PlannedRow[]): Promise<BulkFuelPricing> {
+    if (rows.some(row => row.outcome === 'unanswered')) return { state: 'unresolved' };
+    const entities = new Map<string, PlannedRow[]>();
+    for (const row of rows) {
+      if (row.outcome !== 'send') continue;
+      const key = row.locationId ?? row.subsidiaryId!;
+      if (!entities.has(key)) entities.set(key, []);
+      entities.get(key)!.push(row);
+    }
+    const companies = new Map<string, Map<ManualFuel, FuelPackageSummaryLineDTO[]>>();
+    for (const group of entities.values()) {
+      const { subsidiaryId, locationId } = group[0]!;
+      const inputs = group.map(row => ({
+        fuel: row.fields.fuel!, usage: row.fields.usage!, period_kind: row.period!.kind,
+        year: row.period!.year, month: row.period!.kind === 'monthly' ? row.period!.month : null, quantity: row.quantity!,
+      }));
+      const hashes = new Map<string, string>();
+      const fuels = companies.get(subsidiaryId!) ?? new Map<ManualFuel, FuelPackageSummaryLineDTO[]>();
+      for (const sum of recordSums(inputs)) {
+        const dto = recordInput(subsidiaryId!, locationId, sum);
+        let calculation: ActivityCalculationSnapshot;
+        try {
+          ({ calculation } = await this.records.pricePackageRecord(user, dto));
+        } catch (error) {
+          if (error instanceof NoEmissionFactorError || error instanceof FactorLibraryConflictError) return { state: 'unavailable' };
+          throw error;
+        }
+        if (!isCalculated(calculation)) return { state: 'unavailable' };
+        hashes.set(keyOf(sum), priceHash(calculation));
+        const lines = fuels.get(sum.fuel) ?? [];
+        lines.push({ rows: sum.quantities.length, litres: { unit: MOBILE_COMBUSTION_BULK_UNIT, quantity: sumDecimals(sum.quantities) }, tCo2e: calculation.tCo2e });
+        fuels.set(sum.fuel, lines);
+      }
+      inputs.forEach((input, i) => {
+        group[i]!.fields.priceHash = hashes.get(keyOf({ ...input, annual: input.period_kind === 'annual' }))!;
+      });
+      companies.set(subsidiaryId!, fuels);
+    }
+    return { state: 'settled', companies: [...companies].map(([subsidiaryId, lines]) => {
+      const fuels = (['diesel', 'petrol', 'lpg'] as const).filter(fuel => fuel !== 'lpg' || lines.has(fuel)).map(fuel => {
+        const total = sumPackageLines(lines.get(fuel) ?? []);
+        return { fuel, litres: total.litres.quantity!, tCo2e: total.tCo2e! };
+      });
+      const total = sumPackageLines([...lines.values()].flat());
+      return { subsidiaryId, fuels, litres: total.litres.quantity!, tCo2e: total.tCo2e! };
+    }) };
+  }
 
   /**
    * Forms the packages of upload `uploadId` from its staged rows, until every
@@ -306,7 +373,7 @@ export class BulkPackageFormationService {
     try {
       return await this.prisma.$transaction(async (tx) => {
         const rows = await tx.$queryRaw<LockedRow[]>`
-          SELECT id::text, fields->>'fuel' AS fuel, fields->>'usage' AS usage, period_kind, year, month, quantity::text AS quantity
+          SELECT id::text, fields->>'priceHash' AS "priceHash", fields->>'fuel' AS fuel, fields->>'usage' AS usage, period_kind, year, month, quantity::text AS quantity
             FROM bulk_rows
            WHERE import_batch_id = ${uploadId}::uuid AND state = 'staged'
              AND subsidiary_id = ${group.subsidiaryId}::uuid AND location_id IS NOT DISTINCT FROM ${group.locationId}::uuid
@@ -334,23 +401,16 @@ export class BulkPackageFormationService {
         // BEFORE any record row (lifecycle-lock.ts); then single entry's year
         // locks (TA026), once each in one order, before the first insert.
         await lockPeriodsShared(tx, sums.map((s) => periodKeyOf(group.subsidiaryId, s)));
+        await lockEntryYears(tx, user.organisationId!, sums.map(s => s.year));
         await lockSingleEntryYears(tx, sums.map((s) => ({ subsidiaryId: group.subsidiaryId, category, reportingYear: s.year })));
 
+        if (sums.some(sum => sum.priceHash)) {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext('tonyai.approval.release_standing'), 0)`;
+        }
         for (const sum of sums) {
-          const target = mobileCombustionBulkTarget(sum.fuel, sum.usage)!;
-          const period = periodKeyOf(group.subsidiaryId, sum);
-          const dto = Object.assign(new CreateActivityRecordDto(), {
-            subsidiaryId: group.subsidiaryId,
-            locationId: group.locationId,
-            reportingYear: sum.year,
-            reportingPeriod: period.reportingPeriod,
-            periodValue: period.periodValue,
-            category: target.category,
-            activityType: target.activityType,
-            activityValue: Number(sumDecimals(sum.quantities)),
-            activityUnit: MOBILE_COMBUSTION_BULK_UNIT,
-          }) as CreateActivityRecordDto;
+          const dto = recordInput(group.subsidiaryId, group.locationId, sum);
           const prepared = await this.records.previewCreate(user, dto, { fuelBatchId: batchId });
+          if (sum.priceHash && sum.priceHash !== priceHash(prepared.calculation)) throw new GroupRefused('bulk_staged_pricing_changed');
           try {
             await this.records.createInTransaction(tx, user, dto, prepared, { fuelBatchId: batchId });
           } catch (error) {
@@ -405,7 +465,7 @@ export function recordSums(rows: readonly LockedRowLike[]): RecordSum[] {
     }
     const annual = row.period_kind === 'annual';
     if (!annual && (row.month === null || row.month < 1 || row.month > 12)) throw new GroupRefused('unexpected');
-    const entry = { fuel, usage, annual, year: row.year, month: annual ? null : row.month };
+    const entry = { fuel, usage, annual, ...(row.priceHash && { priceHash: row.priceHash }), year: row.year, month: annual ? null : row.month };
     const key = keyOf(entry);
     const sum = sums.get(key) ?? { ...entry, quantities: [] };
     sums.set(key, sum);
@@ -414,7 +474,7 @@ export function recordSums(rows: readonly LockedRowLike[]): RecordSum[] {
   return [...sums.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, s]) => s);
 }
 
-export type LockedRowLike = Pick<LockedRow, 'fuel' | 'usage' | 'period_kind' | 'year' | 'month' | 'quantity'>;
+export type LockedRowLike = Pick<LockedRow, 'priceHash' | 'fuel' | 'usage' | 'period_kind' | 'year' | 'month' | 'quantity'>;
 
 /** A record's period: the month's name, or the year (`Annual`). */
 function periodKeyOf(subsidiaryId: string, sum: Pick<RecordSum, 'annual' | 'year' | 'month'>): PeriodKey {

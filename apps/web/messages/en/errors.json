@@ -12,6 +12,7 @@
     "record_in_batch": "Belongs to a fuel batch — submit the batch",
     "calculation_stale": "Figure out of date",
     "unexpected": "Could not be submitted",
+    "category_outside_boundary": "Outside the declared inventory boundary",
     "category_not_granted": "Category no longer assigned to you"
   },
   "codes": {
@@ -158,6 +159,7 @@
     "bulk_workbook_too_large": "The workbook is larger than {limitMb} MB once unpacked. Remove unused formatting, or split it into smaller files.",
     "bulk_xls_too_large": "An .xls workbook can be read up to {limitMb} MB. Open it in Excel, save it as an Excel Workbook (.xlsx) and upload it again: .xlsx files are read up to 32 MB and 60,000 rows.",
     "not_record_approver": "This record is decided by another user, not by you.",
+    "category_outside_boundary": "Include this category in the company’s declaration for the reporting year before proceeding.",
     "category_not_granted": "{category} is not assigned to you for this company. A Super Admin of the company assigns categories.",
     "category_entered_by_central_reporter": "A central reporter enters {category} for this company, so its own users cannot enter it.",
     "node_placement_invalid": "That company cannot be placed under the parent company chosen. A company sits under the parent company or a sector group, and a child company under a company or a child company. Choose another parent company.",
@@ -184,6 +186,8 @@
     "bulk_category_closed": "{category} is entered one record at a time; it does not offer bulk upload.",
     "bulk_file_uploaded_before": "This file was uploaded before and adds no new row.",
     "bulk_upload_not_found": "Upload not found",
+    "bulk_staged_pricing_changed": "Pricing changed before the package formed. Release the affected rows and upload the file again to review the new calculation.",
+    "bulk_pricing_unavailable": "Check the missing fuel emission factors before sending.",
     "bulk_preview_required": "Review the current upload preview before sending.",
     "bulk_upload_not_draft": "This upload was already sent or discarded.",
     "bulk_upload_other_membership": "This upload was made under another of your company roles. Switch to that role to continue it.",

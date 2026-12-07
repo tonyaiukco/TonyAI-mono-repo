@@ -1379,7 +1379,7 @@ export const INTEGRITY_CHECKS = Object.freeze([
   // uat4-fire-suppression-entry adds the Fire Suppression branch, and the
   // category to the scope, boundary and mapping CHECKs, with dataset schema 3
   // (20261124204348_uat4_fire_suppression).
-  ['activity_records', 'activity_records_parameters_check', 'd372c172cfc9d06c1dc557f888be42f9'],
+  ['activity_records', 'activity_records_parameters_check', '4eb00531dbcb1366a8368e713f0d836b'],
   ['activity_records', 'activity_records_period_value_check', 'd15080e375207c7ca22a5777c479af8b'],
   ['activity_records', 'activity_records_scope_check', '0613a3ac57fd8f25dd2804ed6f85629f'],
   ['emission_factors', 'emission_factors_activity_type_check', '93f97c3cb3164b22248b3f9dc0b31bc9'],

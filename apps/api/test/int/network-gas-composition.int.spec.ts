@@ -1,3 +1,4 @@
+import { declareEntryCategories } from './entry-declaration-fixture';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { lockNetworkGasComposition } from '../../src/calculations/network-gas-lock';
 import { AuditService } from '../../src/audit/audit.service';
@@ -75,6 +76,7 @@ describe('retained company gas composition', () => {
     const history = await compositions.list(tenant.users.auditor, tenant.subsidiaryId);
     expect(history.compositions).toEqual([expect.objectContaining({ densityKgPerSm3: 0.75, methaneShare: 0.96 })]);
     await expect(compositions.list(foreign.users.masterkey, tenant.subsidiaryId)).rejects.toBeInstanceOf(ResourceNotFoundError);
+    await declareEntryCategories(owner, { ...tenant, otherSubsidiaryId: childId }, [2025], ['Fugitive Gas']);
     for (const id of [tenant.subsidiaryId, childId]) {
       const priced = snapshotOf(await leakageDraft(id, 2025));
       expect(priced.kgCo2e).toBeCloseTo(kgOf(0.7409, 0.92), 9);
@@ -98,7 +100,7 @@ describe('retained company gas composition', () => {
   });
 
   it('enables an annual value only after explicit masterkey selection in an included, open company year', async () => {
-    const id = childId;
+    const id = tenant.otherSubsidiaryId;
     const year = 2025;
     const values = { densityKgPerSm3: 0.75, methaneShare: 0.96 };
     for (const user of [tenant.users.standardUser, tenant.users.superAdmin, tenant.users.auditor]) {

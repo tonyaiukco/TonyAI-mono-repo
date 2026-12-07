@@ -10,12 +10,16 @@ import {
   ADMIN_EMAIL, API_BASE, APPROVER_EMAIL, BULK_UPLOAD_CATEGORY, CENTRAL_REPORTER_MEMBERSHIP,
   EVIDENCE_FIXTURE, REPORTER_EMAIL, SUB, bearer, cleanupFuelData, cleanupFuelFactorFixture,
   createBulkPrincipal, csvFile, deleteBulkMappingsSince, getAccessToken, login, pickByFieldLabel, seedFuelFactorFixture, trackBulkUploads,
+  declareTestCategories, restoreTestCategories,
 } from './helpers';
 
 // The disposable accounts sign in with per-run passwords.
 test.use({ trace: 'off' });
-test.beforeAll(async () => { await seedFuelFactorFixture(); });
-test.afterAll(async () => { await cleanupFuelFactorFixture(); });
+test.beforeAll(async ({ request }) => {
+  await seedFuelFactorFixture();
+  for (const company of [SUB.energy, SUB.logistics]) await declareTestCategories(request, company, 2025, ['Mobile Combustion']);
+});
+test.afterAll(async () => { await cleanupFuelFactorFixture(); await restoreTestCategories(); });
 
 test('each routed super admin opens the reporter’s PDF from their own package', async ({ page, browser, request }) => {
   test.setTimeout(150_000);
