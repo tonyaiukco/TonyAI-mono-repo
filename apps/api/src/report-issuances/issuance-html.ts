@@ -17,7 +17,7 @@ import {
   type ReportTemplate,
 } from '@tonyai/shared-types';
 import { escapeHtmlText as esc } from '../common/html-escape';
-import { tickScopes } from './issuance-gate';
+import { noApprovedData, pendingReportRecords, tickScopes } from './issuance-gate';
 import { calculationInputs } from '../common/calculation-inputs';
 import en from './i18n/en.json';
 import tr from './i18n/tr.json';
@@ -51,7 +51,7 @@ function issuedTonnesOptions(value: number): Intl.NumberFormatOptions {
   return value !== 0 && Math.abs(value) < 0.001 ? { maximumSignificantDigits: 3 } : { maximumFractionDigits: 3 };
 }
 
-export const ISSUANCE_RENDERER = 'tonyai-issuance-pdf-v12';
+export const ISSUANCE_RENDERER = 'tonyai-issuance-pdf-v13';
 
 export interface IssuanceDocument {
   issuanceId: string;
@@ -184,7 +184,7 @@ export function buildIssuanceHtml(doc: IssuanceDocument): string {
   const [scope1, scope2] = dataset.scopes;
   const reading = (s: typeof scope1 | typeof scope2): string => {
     const r = scopeReading(dataset, s);
-    return r.kind === 'not_in_extract' ? t('scopeNotInExtract') : r.kind === 'no_source' ? t('scopeNoSource') : tonnes(r.tCo2e);
+    return r.kind === 'not_in_extract' ? t('scopeNotInExtract') : r.kind === 'no_source' ? t('scopeNoSource') : r.kind === 'no_approved' ? t('noApprovedData') : tonnes(r.tCo2e);
   };
   // Scope 2 is location-based only (D08), and says that no market-based figure exists.
   const tile = (s: typeof scope1 | typeof scope2): string => `<div class="tile">
@@ -222,6 +222,9 @@ export function buildIssuanceHtml(doc: IssuanceDocument): string {
     <td class="num">${number.format(r.activityValue)} ${esc(r.activityUnit)}${inputsNote(r.calculation)}</td>
     <td class="num">${isCalculated(r.calculation) ? tco2e(r.calculation.tCo2e) : t('notCalculated')}</td></tr>`).join('');
 
+  const pendingRows = pendingReportRecords(dataset).map(r => `<tr><td>${esc(names.company(r.subsidiaryId))}</td>
+    <td>${categoryWithActivity(r)}</td><td>${label('period', r.periodValue)} ${r.reportingYear}</td>
+    <td>${t(RECORD_STATUS_LABEL[r.status])}</td></tr>`).join('');
   const exclusionRows = namedExclusions(dataset)
     .map((x) => ({
       entity: entityLabel(x.subsidiaryId, x.locationId),
@@ -283,8 +286,10 @@ export function buildIssuanceHtml(doc: IssuanceDocument): string {
     : ''}</p></section>
 ${final ? '' : `<h2>${t('gapsHeading')}</h2>${table([t('colGap'), t('colEntity'), t('colCategory'), t('colSources'), t('colEntries'), t('colRecords')], gapRows, [3, 4, 5])}`}
 <h2>${t('emissionsHeading')}</h2>
+${noApprovedData(dataset) ? `<p>${t('noApprovedData')}</p>` : ''}
 <div class="tiles">${tile(scope1)}${tile(scope2)}</div>
 <p class="note">${earlierDataYear > 0 ? ` ${t('earlierDataYear', { count: earlierDataYear })}` : ''}</p>
+${pendingRows ? `<h2>${t('pendingRecords')}</h2>${table([t('subsidiaries'), t('colCategory'), t('colPeriod'), t('colStatus')], pendingRows)}` : ''}
 <h2>${t('boundaryHeading')}</h2>
 <p>${selection}</p>
 <p class="note">${dataset.schemaVersion >= 6 ? t(dataset.yearClosure ? 'yearClosed' : 'yearOpen')
@@ -343,7 +348,7 @@ export function earlierDataYearCount(dataset: ReportDataset): number {
 }
 
 /** How one retained scope reads: outside an extract's filters, with no included source, or its figure (null: none calculated). */
-export type ScopeReading = { kind: 'not_in_extract' } | { kind: 'no_source' } | { kind: 'figure'; tCo2e: number | null };
+export type ScopeReading = { kind: 'not_in_extract' } | { kind: 'no_source' } | { kind: 'no_approved' } | { kind: 'figure'; tCo2e: number | null };
 
 /** A scope an extract's filter leaves out reads so; a selected scope with no included obligation has nothing to calculate. */
 export function scopeReading(dataset: ReportDataset, s: ReportDataset['scopes'][0] | ReportDataset['scopes'][1]): ScopeReading {
@@ -354,6 +359,7 @@ export function scopeReading(dataset: ReportDataset, s: ReportDataset['scopes'][
   const sourceScope = new Map(dataset.boundary.sources.flatMap((src) => (src.applicability === 'included' ? src.obligations.map((o) => [o.id, src.scope] as const) : [])));
   const withSources = new Set(dataset.coverage.obligations.map((o) => sourceScope.get(o.obligationId)));
   if (s.tCo2e === null && !withSources.has(s.scope) && !tickScopes(dataset).has(s.scope)) return { kind: 'no_source' };
+  if (dataset.schemaVersion >= 8 && s.countedRecordIds.length === 0) return { kind: 'no_approved' };
   return { kind: 'figure', tCo2e: s.tCo2e };
 }
 

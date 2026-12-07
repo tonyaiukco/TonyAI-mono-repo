@@ -114,7 +114,7 @@ describe('the issued CSV', () => {
       const [dataset, issuanceId, status] = expected[i];
       expect(deriveIssuance(dataset).status).toBe(status);
       const { rows } = csvRows(csv);
-      expect(rows).toHaveLength(1);
+      expect(rows.map(r => r.row_kind)).toEqual(i === 2 ? ['issuance', 'no_approved_data'] : ['issuance']);
       expect(rows[0]).toMatchObject({
         issuance_id: issuanceId, dataset_id: dataset.datasetId, dataset_fingerprint: `sha256:${dataset.fingerprint.hex}`,
         issuance_status: status, row_kind: 'issuance', record_id: '', tco2e: '', activity_value: '', voided_tco2e: '',
@@ -237,7 +237,7 @@ describe('the issued workbook', () => {
     expect(summary).toContainEqual(['Issuance', ISSUANCE_ID]);
     expect(summary).toContainEqual(['Dataset', dataset.datasetId]);
     expect(summary).toContainEqual(['Dataset fingerprint', `sha256:${dataset.fingerprint.hex}`, 'tonyai-report-dataset-v1']);
-    expect(ISSUED_TABLES_RENDERER).toBe('tonyai-issuance-tables-v10');
+    expect(ISSUED_TABLES_RENDERER).toBe('tonyai-issuance-tables-v11');
     expect(summary).toContainEqual(['Tables renderer', ISSUED_TABLES_RENDERER]);
     expect(summary).not.toContainEqual(['Scope 3', 'Scope 3 is not covered by this inventory.']);
   });
@@ -277,7 +277,7 @@ describe('the issued workbook', () => {
 
   it('retains a submitted record in partial output and identifies it as a gap in both languages', async () => {
     const records = fullYear().map(r => r.id === 'r-03' ? { ...r, status: 'submitted' as const } : r);
-    const dataset = datasetOf({ records });
+    const dataset = datasetOf({ records, schemaVersion: 7 });
     for (const language of ['en', 'tr'] as const) {
       const document = doc(dataset, { language });
       expect(document.status).toBe('partial');
@@ -287,9 +287,54 @@ describe('the issued workbook', () => {
     }
   });
 
+  it('keeps pending rows outside the selected boundary out of the pending ledger', () => {
+    const records = [record('outside', { status: 'submitted' })];
+    for (const dataset of [
+      datasetOf({ boundary: allExcludedBoundary(), records }),
+      datasetOf({ selection: { scope: 1 }, records }),
+    ]) {
+      expect(csvRows(issuedCsv(doc(dataset))).rows.some(r => r.row_kind === 'pending_approval')).toBe(false);
+    }
+  });
+
+  it('localises a pending-only capture in both Turkish PDF templates and Excel', async () => {
+    const dataset = datasetOf({ records: [record('pending', { status: 'submitted' })] });
+    for (const template of ['executive_summary', 'ghg_protocol_detail'] as const) {
+      const document = doc(dataset, { language: 'tr', template });
+      const html = buildIssuanceHtml({ ...document, options: { includeMethodologyNotes: false, includeEvidenceSummary: false } });
+      for (const label of ['Onaylanmış veri yok', 'Onay bekleyen kayıtlar', 'Ocak', 'Elektrik']) expect(html).toContain(label);
+      const wb = await load(document);
+      expect(rowsOf(wb.getWorksheet('Onay bekleyen kayıtlar')!)[1]).toContain('pending');
+    }
+  });
+
+  it.each([80, 0, null])('keeps pending emissions separate from an approved total of %s', async (approved) => {
+    const records = [record('pending', { status: 'under_review', calculation: priced(20) })];
+    if (approved !== null) records.push(record('accepted', { status: 'locked', periodValue: 'February', calculation: priced(approved) }));
+    const dataset = datasetOf({ records });
+    const document = doc(dataset);
+    expect(document.status).toBe('partial');
+    expect(document.gaps).toContainEqual(expect.objectContaining({ code: 'unapproved_record', recordIds: ['pending'] }));
+    expect(dataset.scopes[1].tCo2e).toBe(approved);
+    const text = issuedCsv(document);
+    const widths = text.trimEnd().split('\n').map(line => line.split(',').length);
+    expect(new Set(widths).size).toBe(1);
+    const csv = csvRows(text).rows;
+    expect(csv.find(r => r.record_id === 'pending')).toMatchObject({ row_kind: 'pending_approval', tco2e: '', status: 'under_review' });
+    expect(csv.filter(r => r.row_kind === 'no_approved_data').map(r => r.status)).toEqual(approved === null ? ['No approved data'] : []);
+    expect(csv.filter(r => r.row_kind === 'counted').map(r => Number(r.tco2e))).toEqual(approved === null ? [] : [approved]);
+    const workbook = await load(document);
+    expect(rowsOf(workbook.getWorksheet('Awaiting approval')!)[1]).toContain('pending');
+    expect(rowsOf(workbook.getWorksheet('Summary')!).find(r => r[0] === 'Scope 2 (location-based)')![1]).toBe(approved ?? 'No approved data');
+    const html = buildIssuanceHtml({ ...document, options: { includeMethodologyNotes: false, includeEvidenceSummary: false } });
+    expect(html).toContain('Awaiting approval');
+    expect(html).toContain('January');
+  });
+
   it('selects the table generation by the historical PDF version', () => {
-    expect([10, 11, 12].map((version) => issuedTableOptions(`tonyai-issuance-pdf-v${version} (Chromium)`))).toEqual([
+    expect([10, 11, 12, 13].map((version) => issuedTableOptions(`tonyai-issuance-pdf-v${version} (Chromium)`))).toEqual([
       { legacyTables: true, legacyFuelLabel: true }, { legacyTables: false, legacyFuelLabel: true }, { legacyTables: false, legacyFuelLabel: false },
+      { legacyTables: false, legacyFuelLabel: false },
     ]);
   });
 

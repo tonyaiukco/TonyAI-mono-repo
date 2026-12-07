@@ -25,6 +25,8 @@
   "notCalculated": "Not calculated",
   "scopeNoSource": "No included source",
   "scopeNotInExtract": "Not in this extract",
+  "noApprovedData": "No approved data",
+  "pendingRecords": "Awaiting approval",
   "countedRecords": "Counted records: {count}",
   "scope3NotCovered": "Scope 3 is not covered by this inventory.",
   "gapsHeading": "What blocks a final report",

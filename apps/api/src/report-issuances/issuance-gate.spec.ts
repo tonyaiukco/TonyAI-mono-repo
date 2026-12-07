@@ -236,6 +236,19 @@ describe("deriveIssuance — partial, every gap named (the contract's acceptance
 });
 
 describe('readRetainedDataset — the text held to its row before it is trusted (K2)', () => {
+  it.each([[7, 2], [8, 1]] as const)('re-verifies schema %i with its original mixed-review total', (schemaVersion, total) => {
+    const records = [record('accepted'), record('pending', { status: 'submitted', periodValue: 'February' })];
+    const captured = datasetOf({ schemaVersion, records });
+    if (schemaVersion === 7) {
+      // Golden fingerprint from the same fixture on the pre-schema-8 branch.
+      expect(captured.fingerprint.hex).toBe('c729252854d032975f6cda2598a8d4501a6f4f6132d4dd81c54cc763a2063fcd');
+    }
+    const stored = rowOf(captured);
+    const verified = readRetainedDataset(stored);
+    expect(JSON.stringify(verified)).toBe(stored.content);
+    expect(verified.scopes[1].tCo2e).toBe(total);
+  });
+
   it('accepts version 7 timestamps or null and preserves version 6 bytes', () => {
     for (const version of [6, 7] as const) {
       const dataset = datasetOf({ schemaVersion: version });
@@ -300,8 +313,8 @@ describe('readRetainedDataset — the text held to its row before it is trusted 
     expect(() => readRetainedDataset({ ...rowOf(dataset), schemaVersion: 2 })).toThrow(/schemaVersion/);
     expect(() => readRetainedDataset({ ...rowOf(dataset), schemaVersion: 4 })).toThrow(/schemaVersion/);
     expect(() => readRetainedDataset({ ...rowOf(dataset), schemaVersion: 5 })).toThrow(/schemaVersion/);
-    const future = refingerprinted(dataset, (d) => { (d as { schemaVersion: number }).schemaVersion = 8; });
-    expect(() => readRetainedDataset({ ...rowOf(future), schemaVersion: 8 })).toThrow(/schemaVersion 8 is not one this gate reads/);
+    const future = refingerprinted(dataset, (d) => { (d as { schemaVersion: number }).schemaVersion = 9; });
+    expect(() => readRetainedDataset({ ...rowOf(future), schemaVersion: 9 })).toThrow(/schemaVersion 9 is not one this gate reads/);
     expect(() => readRetainedDataset({ ...rowOf(dataset), content: 'null' })).toThrow(RetainedDatasetError);
   });
 });
@@ -526,7 +539,8 @@ describe('boundaryMatchesVersion — the retained boundary is the frozen version
     expect(boundaryMatchesVersion(5, retained, retained)).toBe(true);
     expect(boundaryMatchesVersion(6, retained, retained)).toBe(true);
     expect(boundaryMatchesVersion(7, retained, retained)).toBe(true);
-    expect(boundaryMatchesVersion(8, retained, retained)).toBe(false);
+    expect(boundaryMatchesVersion(8, retained, retained)).toBe(true);
+    expect(boundaryMatchesVersion(9, retained, retained)).toBe(false);
     expect(boundaryMatchesVersion(0, retained, retained)).toBe(false);
   });
 });
@@ -584,13 +598,13 @@ describe('deriveIssuance — a tick (schema 5; Phase 3, design D10)', () => {
   });
   const annualLock = () => lock('Annual', 'annual');
 
-  it("a tick's unapproved record in the total is not final, and names its missing lock", () => {
+  it("a pending tick stays outside the total and still requires approval and a lock", () => {
     // The review's reproduction: a named source beside a tick, the tick's
-    // annual record submitted (counted, unapproved) and no Annual lock.
+    // annual record submitted (pending approval) and no Annual lock.
     const dataset = datasetOf({ boundary: fuelTicked(), records: [...fullYear(), fuel('submitted')] });
     expect(dataset.schemaVersion).toBeGreaterThanOrEqual(5);
     expect(dataset.review.unapprovedRecordIds).toEqual(['f-annual']);
-    expect(dataset.scopes[0]).toMatchObject({ countedRecordIds: expect.arrayContaining(['f-annual']) });
+    expect(dataset.scopes[0].countedRecordIds).not.toContain('f-annual');
     const result = deriveIssuance(dataset);
     expect(result.status).toBe('partial');
     expect(only(gapsOf(result), 'unapproved_record').map((g) => g.recordIds)).toEqual([['f-annual']]);

@@ -304,6 +304,7 @@ function PreviewSummary({ preview, className = '' }: { preview: ReportIssuancePr
           : t('issued.previewPartial', { count: formatNumber(preview.gaps.length, locale) })}
         {preview.status === 'final' && !preview.finalAllowed ? ` ${t('issued.finalForbidden')}` : ''}
       </p>
+      {preview.noApprovedData && <p>{t('issued.noApprovedData')}</p>}
       {gaps.length > 0 && (
         <ul className="list-inside list-disc text-muted-foreground" data-testid="issuance-preview-gaps">
           {gaps.map((g) => (

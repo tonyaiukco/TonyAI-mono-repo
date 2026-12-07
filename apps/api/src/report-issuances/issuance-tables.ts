@@ -9,6 +9,7 @@ import {
   type ReportIssuanceGap,
   type ReportTemplate,
 } from '@tonyai/shared-types';
+import { noApprovedData, pendingReportRecords } from './issuance-gate';
 import { csvField, type CellValue } from '../common/csv-cell';
 import { calculationInputs } from '../common/calculation-inputs';
 import { NO_MARKET_BASED, NOT_CALCULATED, WITHDRAWN } from '../common/report-markers';
@@ -50,7 +51,7 @@ import {
 // wording; its identity row names this version.
 // v5 (ng-kwh-engine): a gross energy bill's gross-to-net ratio among a record's inputs.
 // v6 (BUG-17): explains a refrigerant term priced on its refill.
-export const ISSUED_TABLES_RENDERER = 'tonyai-issuance-tables-v10';
+export const ISSUED_TABLES_RENDERER = 'tonyai-issuance-tables-v11';
 
 /** The issuance stores the PDF renderer identity and engine, not a table version. */
 export function issuedTableOptions(rendererVersion: string) {
@@ -121,6 +122,9 @@ export function issuedCsv(doc: IssuedTablesDocument): string {
   // issuance, dataset, fingerprint and status — every other cell empty, so it
   // adds nothing to a sum (Codex's B9 P2-2 on LP4-03 PR A).
   const document: CellValue[] = [...identity, 'issuance', ...Array(columns.length - identity.length - 1).fill('')];
+  const noData = [...document];
+  noData[columns.indexOf('row_kind')] = 'no_approved_data';
+  noData[columns.indexOf('status')] = ISSUANCE_CATALOGUES.en.noApprovedData;
   const english = ISSUANCE_CATALOGUES.en;
   const words = {
     text: (key: IssuanceMessageKey, values?: Record<string, string>) =>
@@ -132,12 +136,17 @@ export function issuedCsv(doc: IssuedTablesDocument): string {
   ];
   const rows: CellValue[][] = [
     document,
+    ...(noApprovedData(dataset) ? [noData] : []),
     ...countedRecords(dataset).map((r) => [
       ...identity, 'counted', ...common(r),
       r.activityValue, r.activityUnit, figureOf(r) ?? NOT_CALCULATED,
       ...(doc.legacyTables ? [standing.get(r.id) ?? 'uncalculated'] : []),
       '', '', '', '',
       r.subsidiaryId, r.locationId ?? '', ...trailing(r),
+    ]),
+    ...pendingReportRecords(dataset).map(r => [
+      ...identity, 'pending_approval', ...common(r), '', r.activityUnit, '', ...(doc.legacyTables ? [''] : []),
+      '', '', '', '', r.subsidiaryId, r.locationId ?? '', '', '',
     ]),
     ...withdrawnRecords(dataset).map((r) => [
       ...identity, 'withdrawn', ...common(r),
@@ -175,6 +184,7 @@ export async function issuedWorkbook(doc: IssuedTablesDocument): Promise<Buffer>
     const r = scopeReading(dataset, s);
     if (r.kind === 'not_in_extract') return t('scopeNotInExtract');
     if (r.kind === 'no_source') return t('scopeNoSource');
+    if (r.kind === 'no_approved') return t('noApprovedData');
     return r.tCo2e ?? t('notCalculated');
   };
   const [scope1, scope2] = dataset.scopes;
@@ -185,6 +195,7 @@ export async function issuedWorkbook(doc: IssuedTablesDocument): Promise<Buffer>
     [t('reportingYear'), dataset.boundary.reportingYear],
     [t('rowStatus'), final ? t('statusFinal') : t('statusPartial'),
       final ? t(doc.legacyTables ? (dataset.schemaVersion >= 6 ? 'finalClosedYear' : 'statusFinalNote') : 'finalMethodsSummary') : t('statusPartialNote', { count: doc.gaps.length })],
+    ...(noApprovedData(dataset) ? [[t('noApprovedData')]] : []),
     [t('rowSelection'), dataset.selection === 'inventory' ? t('selectionInventory') : t('selectionExtract')],
     ...(dataset.schemaVersion >= 6 ? [[t('rowBoundary'), t(dataset.yearClosure ? 'yearClosed' : 'yearOpen')]]
       : doc.legacyTables ? [[t('rowBoundary'), t('boundaryVersion', { version: dataset.boundary.version }),
@@ -203,7 +214,7 @@ export async function issuedWorkbook(doc: IssuedTablesDocument): Promise<Buffer>
     [t('identityFingerprint'), `${dataset.fingerprint.algorithm}:${dataset.fingerprint.hex}`, dataset.fingerprint.canonicalization],
     [t('identityCaptured'), dataset.capturedAt],
     [t('identityIssued'), doc.issuedAt],
-    [t('identityTables'), doc.legacyTables ? 'tonyai-issuance-tables-v8' : doc.legacyFuelLabel ? 'tonyai-issuance-tables-v9' : ISSUED_TABLES_RENDERER],
+    [t('identityTables'), doc.legacyTables ? 'tonyai-issuance-tables-v8' : doc.legacyFuelLabel ? 'tonyai-issuance-tables-v9' : dataset.schemaVersion < 8 ? 'tonyai-issuance-tables-v10' : ISSUED_TABLES_RENDERER],
     [t('tablesNote')],
   ]);
 
@@ -238,6 +249,15 @@ export async function issuedWorkbook(doc: IssuedTablesDocument): Promise<Buffer>
     ]);
   }
 
+  const pendingRecords = pendingReportRecords(dataset);
+  if (pendingRecords.length > 0) {
+    const pending = wb.addWorksheet(t('pendingRecords'));
+    pending.addRow([t('colRecordId'), t('subsidiaries'), t('colEntity'), t('colCategory'), t('colPeriod'), t('reportingYear'), t('colStatus')]);
+    for (const r of pendingRecords) {
+      pending.addRow([r.id, names.company(r.subsidiaryId), names.entity(r.subsidiaryId, r.locationId, r),
+        label('category', r.category), label('period', r.periodValue), r.reportingYear, t(RECORD_STATUS_KEY[r.status])]);
+    }
+  }
   const exclusions = wb.addWorksheet(t('sheetExclusions'));
   exclusions.addRow([t('colEntity'), t('colSource'), t('colCategory'), t('colReason')]);
   for (const x of namedExclusions(dataset)) {
