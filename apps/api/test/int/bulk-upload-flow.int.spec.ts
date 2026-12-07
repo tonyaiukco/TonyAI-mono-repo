@@ -342,7 +342,10 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
       ok(await http.call(reader.id, 'GET', root + '/summary', undefined, membership)).boundaryExclusions;
     expect(await exclusionsFor(tenant.users.superAdmin)).toEqual([]);
     expect(await exclusionsFor(tenant.users.auditor)).toEqual(preview.boundaryExclusions);
-    expect(await exclusionsFor(tenant.users.auditor, S)).toEqual([]);
+    const otherView = await owner.subsidiary.create({ data: {
+      organisationId: tenant.organisationId, parentId: S, legalName: 'Scoped summary company', geographyCode: 'TR',
+    } });
+    expect(await exclusionsFor(tenant.users.auditor, otherView.id)).toEqual([]);
     const central = await addMember(owner, tenant, UserRole.standard_user);
     await owner.userSubsidiaryAccess.createMany({ data: [
       { userId: central.id, subsidiaryId: S, organisationId: tenant.organisationId, kind: 'central_reporter', role: UserRole.standard_user, categories: [MC] },
