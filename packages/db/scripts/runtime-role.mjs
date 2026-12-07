@@ -1429,7 +1429,7 @@ export const INTEGRITY_CHECKS = Object.freeze([
   // LP3-04 PR C: what a retained dataset row is (V5).
   ['report_datasets', 'report_datasets_fingerprint_check', '63204d1bbd98e2266744f4d2a7eb9a0c'],
   ['report_datasets', 'report_datasets_referenced_check', 'a61fe632e52e8c2bc789ca1a3a429491'],
-  ['report_datasets', 'report_datasets_schema_check', '7e3a299269cc53b79f80e315abec7646'], // Captured release seal timestamps: schema 7
+  ['report_datasets', 'report_datasets_schema_check', '03c657e05728974921f5da01327b5c6a'], // Approved-only scope totals: schema 8
   ['report_datasets', 'report_datasets_selection_check', '8ff91db91299eba2a1b97fa4d1533b93'],
   ['report_datasets', 'report_datasets_selection_context_check', '30735b94defd559b810da8a1f204d001'],
   // LP3-04 PR D: what an issuance is — its status and gaps' shapes, its

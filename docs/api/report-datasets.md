@@ -84,6 +84,7 @@ recoverable implementation, not a successful issuance with a missing artifact.
   Only non-voided records in `COUNTED_STATUSES` (`submitted`, `under_review`,
   `approved`, `locked`) satisfy **activity** coverage and appear in obligation
   `recordIds`. Draft/rejected-only slots remain missing with `missing_record`.
+  From dataset schema 8, only attached approved and locked records enter issued totals. Each scope retains its eligible pending record IDs. Pending activity makes its scope partial. Submitted and under-review records retain their coverage and review evidence, appear in a separate pending list and block final issuance. Earlier schemas keep their captured totals and fingerprints. A scope without a counted record retains a null total. A calculated zero remains numeric.
   Evidence coverage remains independent of this activity-status requirement.
   Evidence references' `recordIds` are a subset of captured `records`. Until an
   evidence-period schema exists, only a linked non-voided record's own period
@@ -522,7 +523,7 @@ comparison is 3's, and the canonicalization tag is unchanged, so a schema 1 to
 current pins). The gate cannot recompute the flag — a dataset keeps no record's
 batch — so it holds its shape only: a dataset of version 3 or earlier carrying
 the key, or one of 4 whose value is not a boolean, is refused. The database
-CHECK `report_datasets_schema_check` admits versions 1 to 7. TA016 binds a dataset to its version's header and declared
+CHECK `report_datasets_schema_check` admits versions 1 to 8. TA016 binds a dataset to its version's header and declared
 subsidiaries only; these checks hold a row written past the API to its own
 facts and its version — a self-consistent forgery (statuses, locks or standings
 restated and everything recomputed) by a database-credential holder is beyond

@@ -145,16 +145,19 @@ Previously issued PDFs retain their original bytes. The workbook download uses t
 | --- | --- | --- |
 | Before v11 | `tonyai-issuance-tables-v8` (legacy columns) | Fuel / Yakıt |
 | v11 | `tonyai-issuance-tables-v9` | Fuel / Yakıt |
-| v12 (new issuances) | `tonyai-issuance-tables-v10` | Stationary combustion / Sabit yanma |
+| v12, or v13 with dataset schemas 1–7 | `tonyai-issuance-tables-v10` | Stationary combustion / Sabit yanma |
+| v13 with dataset schema 8 | `tonyai-issuance-tables-v11` | Stationary combustion / Sabit yanma |
 
-The CSV uses the stored category code `Fuel` for all three generations.
+The CSV uses the stored category code `Fuel` in every generation.
+
+New schema 8 captures count only approved and locked activity in issued totals. PDF and Excel list submitted and under-review activity separately by company, category and period. CSV marks these rows `pending_approval` with empty activity and emissions cells. When the selection has an included obligation or tick and no approved activity qualifies, the preview returns `noApprovedData: true`, the PDF and workbook disclose “No approved data” in the report language and a separate CSV `no_approved_data` row carries that English marker in `status`. A measured zero stays numeric.
 
 **Issued Excel and CSV (K5).** `GET /report-issuances/:id/xlsx` and `/csv`
 project the issuance's RETAINED dataset — re-read, re-verified as an issue
 verifies it (fingerprint, assessments, frozen version), and bound to the
 issuance by its fingerprint — exactly as its PDF does: the scopes' counted
 records, the same figures, gaps, exclusions and withdrawals
-(`report-issuances/issuance-tables.ts`, renderer `tonyai-issuance-tables-v10` for new issuances).
+(`report-issuances/issuance-tables.ts`, renderer `tonyai-issuance-tables-v11` for schema 8 captures).
 Written on request and never stored (no migration, no new bucket); the same
 issuance always yields the same rows and figures under one renderer, which the
 tables name, so an issuance made under v1 now downloads with v2's two trailing

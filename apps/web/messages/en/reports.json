@@ -108,6 +108,7 @@
     "noInventoryFigures": "No inventory figures for this selection."
   },
   "issued": {
+    "noApprovedData": "No approved data",
     "heading": "Issued reports for {year}",
     "intro": "An issued report is captured from one moment of the inventory boundary and retained: its PDF, workbook and CSV are downloaded as issued, never regenerated.",
     "notForRole": "Issued reports are read by a Masterkey and an Auditor.",

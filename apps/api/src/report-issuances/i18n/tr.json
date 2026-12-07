@@ -25,6 +25,8 @@
   "notCalculated": "Hesaplanmadı",
   "scopeNoSource": "Dahil edilen kaynak yok",
   "scopeNotInExtract": "Bu alt kümede yok",
+  "noApprovedData": "Onaylanmış veri yok",
+  "pendingRecords": "Onay bekleyen kayıtlar",
   "countedRecords": "Sayılan kayıt: {count}",
   "scope3NotCovered": "Kapsam 3 bu envanterin kapsamında değildir.",
   "gapsHeading": "Nihai raporu engelleyenler",
