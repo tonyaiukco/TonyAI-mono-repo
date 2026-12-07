@@ -31,7 +31,7 @@ import type { IssueReportDto } from './dto/issue-report.dto';
 import { boundaryMatchesVersion, deriveIssuance, readRetainedDataset, RetainedDatasetError } from './issuance-gate';
 import { buildIssuanceHtml, ISSUANCE_RENDERER } from './issuance-html';
 import { readIssuanceList, readIssuanceRows, toIssuance, type IssuanceRow } from './issuance-store';
-import { usesLegacyTables, issuedCsv, issuedWorkbook } from './issuance-tables';
+import { issuedTableOptions, issuedCsv, issuedWorkbook } from './issuance-tables';
 
 /**
  * LP3-04 PR D — the issuance (docs/api/report-datasets.md "The issuance"; Decisions 2026-10-21):
@@ -380,7 +380,7 @@ export class ReportIssuancesService {
     }
     const issuance = toIssuance(row);
     const doc = {
-      legacyTables: usesLegacyTables(row.renderer_version),
+      ...issuedTableOptions(row.renderer_version),
       includeMethodologyNotes: row.include_methodology_notes,
       issuanceId: row.id, issuedAt: row.issued_at, dataset,
       status: issuance.status, gaps: issuance.gaps, language: row.language, template: row.template,

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import * as ExcelJS from 'exceljs';
 import type { ReportDataset } from '@tonyai/shared-types';
-import { complete, SUB } from '../../test/boundary-fixtures';
+import { cell, complete, policy, SUB } from '../../test/boundary-fixtures';
 import { allExcludedBoundary, datasetOf, fireSuppressionDataset, frozenBoundary, fullYear, priced, record, refrigerantDataset, UNCALCULATED } from '../../test/issuance-fixtures';
 import { deriveIssuance } from './issuance-gate';
 import { buildIssuanceHtml, countedRecords } from './issuance-html';
-import { ISSUED_CSV_COLUMNS, ISSUED_TABLES_RENDERER, issuedCsv, issuedWorkbook, usesLegacyTables, type IssuedTablesDocument } from './issuance-tables';
+import { ISSUED_CSV_COLUMNS, ISSUED_TABLES_RENDERER, issuedCsv, issuedWorkbook, issuedTableOptions, type IssuedTablesDocument } from './issuance-tables';
 
 /**
  * An issuance's Excel and CSV (LP4-03 K5): the retained dataset projected as
@@ -237,7 +237,7 @@ describe('the issued workbook', () => {
     expect(summary).toContainEqual(['Issuance', ISSUANCE_ID]);
     expect(summary).toContainEqual(['Dataset', dataset.datasetId]);
     expect(summary).toContainEqual(['Dataset fingerprint', `sha256:${dataset.fingerprint.hex}`, 'tonyai-report-dataset-v1']);
-    expect(ISSUED_TABLES_RENDERER).toBe('tonyai-issuance-tables-v9');
+    expect(ISSUED_TABLES_RENDERER).toBe('tonyai-issuance-tables-v10');
     expect(summary).toContainEqual(['Tables renderer', ISSUED_TABLES_RENDERER]);
     expect(summary).not.toContainEqual(['Scope 3', 'Scope 3 is not covered by this inventory.']);
   });
@@ -259,8 +259,38 @@ describe('the issued workbook', () => {
     }
   });
 
+  it.each([
+    ['en', 'Fuel', 'Stationary combustion'], ['tr', 'Yakıt', 'Sabit yanma'],
+  ] as const)('preserves the original fuel label in retained %s workbooks', async (language, previous, current) => {
+    const boundary = frozenBoundary({ ...complete(), sites: [], sources: [],
+      policies: [policy('Fuel', 'company')], cells: [cell(null, 'Fuel')] });
+    const dataset = datasetOf({ boundary, records: [record('stationary', {
+      locationId: null, category: 'Fuel', scope: 1, reportingPeriod: 'annual', periodValue: 'Annual',
+    })] });
+    for (const [version, expected] of [[11, previous], [12, current]] as const) {
+      const document = doc(dataset, { language, ...issuedTableOptions(`tonyai-issuance-pdf-v${version}`) });
+      const rows = (await load(document)).worksheets.flatMap(rowsOf);
+      expect(rows.find(r => r[0] === 'stationary')).toContain(expected);
+      expect(csvRows(issuedCsv(document)).rows.find(r => r.record_id === 'stationary')?.category).toBe('Fuel');
+    }
+  });
+
+  it('retains a submitted record in partial output and identifies it as a gap in both languages', async () => {
+    const records = fullYear().map(r => r.id === 'r-03' ? { ...r, status: 'submitted' as const } : r);
+    const dataset = datasetOf({ records });
+    for (const language of ['en', 'tr'] as const) {
+      const document = doc(dataset, { language });
+      expect(document.status).toBe('partial');
+      expect(document.gaps).toContainEqual(expect.objectContaining({ code: 'unapproved_record', recordIds: ['r-03'] }));
+      expect(csvRows(issuedCsv(document)).rows.find(r => r.record_id === 'r-03')).toMatchObject({ row_kind: 'counted', status: 'submitted' });
+      expect((await load(document)).worksheets.flatMap(rowsOf).some(r => r[0] === 'r-03')).toBe(true);
+    }
+  });
+
   it('selects the table generation by the historical PDF version', () => {
-    expect([10, 11, 12].map((version) => usesLegacyTables(`tonyai-issuance-pdf-v${version} (Chromium)`))).toEqual([true, false, false]);
+    expect([10, 11, 12].map((version) => issuedTableOptions(`tonyai-issuance-pdf-v${version} (Chromium)`))).toEqual([
+      { legacyTables: true, legacyFuelLabel: true }, { legacyTables: false, legacyFuelLabel: true }, { legacyTables: false, legacyFuelLabel: false },
+    ]);
   });
 
   it('retains the previous table headings and disclosure when downloading an older issuance', async () => {

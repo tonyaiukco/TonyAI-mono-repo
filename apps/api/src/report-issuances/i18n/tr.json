@@ -97,6 +97,7 @@
   "identityNote": "Bu PDF kesinleştirildiği hâliyle saklanır: SHA-256 değeri kesinleştirmeyle birlikte tutulur, her indirmede doğrulanır ve hiçbir zaman yeniden üretilmez.",
   "category Electricity": "Elektrik",
   "category Natural Gas": "Doğal gaz",
+  "legacyFuelCategory": "Yakıt",
   "category Fuel": "Sabit yanma",
   "category Mobile Combustion": "Hareketli yanma",
   "category Refrigerants": "Soğutucu akışkanlar",
