@@ -338,6 +338,17 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
     expect((await cells.put(user, 2024, { subsidiaryId: T, locationId: null, category: MC, applicability: 'included' })).applied).toBe(true);
     expect(ok(await http.call(user.id, 'GET', root + '/summary')).boundaryExclusions).toEqual(preview.boundaryExclusions);
     expect(ok(await http.call(entry().id, 'GET', root + '/summary')).boundaryExclusions).toEqual([]);
+    const exclusionsFor = async (reader: RequestUser, membership?: string) =>
+      ok(await http.call(reader.id, 'GET', root + '/summary', undefined, membership)).boundaryExclusions;
+    expect(await exclusionsFor(tenant.users.superAdmin)).toEqual([]);
+    expect(await exclusionsFor(tenant.users.auditor)).toEqual(preview.boundaryExclusions);
+    expect(await exclusionsFor(tenant.users.auditor, S)).toEqual([]);
+    const central = await addMember(owner, tenant, UserRole.standard_user);
+    await owner.userSubsidiaryAccess.createMany({ data: [
+      { userId: central.id, subsidiaryId: S, organisationId: tenant.organisationId, kind: 'central_reporter', role: UserRole.standard_user, categories: [MC] },
+      { userId: central.id, subsidiaryId: T, organisationId: tenant.organisationId, kind: 'central_reporter', role: UserRole.standard_user, categories: ['Electricity'] },
+    ] });
+    expect(await exclusionsFor(central, 'central_reporter')).toEqual([]);
     const batches = await owner.fuelBatch.findMany({ where: { importBatchId: upload.id } });
     ok(await http.upload(user.id, '/evidence', PDF, { fuelBatchIds: JSON.stringify(batches.map(b => b.id)) }), 201);
     for (const batch of batches) {
