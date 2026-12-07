@@ -20,7 +20,7 @@ import {
  * only arranges what the screens offer. Keys are in `subsidiaries.companyTree`.
  */
 
-/** One node with the nodes beneath it: companies first, then locations, each in the API's order. */
+/** One node with the nodes beneath it: locations first, then companies, each in the API's order. */
 export interface TreeItem {
   node: CompanyTreeNodeDTO;
   children: TreeItem[];
@@ -45,7 +45,7 @@ export function treeOf(tree: Pick<CompanyTreeDTO, 'nodes'>): TreeItem | null {
     list.push(n);
     byParent.set(parent, list);
   }
-  const rank = (n: CompanyTreeNodeDTO) => (n.kind === 'location' ? 1 : 0);
+  const rank = (n: CompanyTreeNodeDTO) => (n.kind === 'location' ? 0 : 1);
   const seen = new Set<string>();
   const build = (node: CompanyTreeNodeDTO, depth: number): TreeItem => {
     seen.add(node.id);

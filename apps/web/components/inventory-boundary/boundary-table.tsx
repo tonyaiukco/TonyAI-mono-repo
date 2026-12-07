@@ -1,5 +1,6 @@
 "use client";
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
@@ -113,6 +114,7 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
     }
   }
 
+  useDashboardDirtyForm(excludeUnresolved.size > 0 || changedCompanies(baseline(), ticks).some(writable));
   useImperativeHandle(ref, () => ({ save, pending: () => excludeUnresolved.size > 0 || changedCompanies(baseline(), ticks).some(writable) }));
 
   const summaryNote = summary && (

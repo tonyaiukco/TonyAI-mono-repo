@@ -510,7 +510,8 @@ export interface EquipmentLineDraft {
   capacity: number | null;
   /** The refilled mass as typed, in `unit`. */
   refill: number | null;
-  unit: LineMassUnit;
+  capacityUnit: LineMassUnit;
+  refillUnit: LineMassUnit;
   leakRateChoice: LeakRateChoice;
   /**
    * The device this line was stored with, when it came from an opened record:
@@ -525,17 +526,17 @@ export interface EquipmentLineDraft {
  * whose extinguishers are weighed in grams; Refrigerants' never.
  */
 export function takesLineUnit(category: string): boolean {
-  return category === "Fire Suppression";
+  return category === "Fire Suppression" || category === "Refrigerants";
 }
 
 /** The unit a NEW line of the category starts on: grams for Fire Suppression, else kilograms. */
 export function newLineUnit(category: string): LineMassUnit {
-  return takesLineUnit(category) ? "g" : "kg";
+  return category === "Fire Suppression" ? "g" : "kg";
 }
 
 /** A new line: no type yet, and an explicit zero in both masses. */
 export function newEquipmentLine(id: string, unit: LineMassUnit = "kg"): EquipmentLineDraft {
-  return { id, equipmentType: "", capacity: 0, refill: 0, unit, leakRateChoice: "default" };
+  return { id, equipmentType: "", capacity: 0, refill: 0, capacityUnit: unit, refillUnit: unit, leakRateChoice: "default" };
 }
 
 /**
@@ -548,12 +549,12 @@ export function massInKg(value: number, unit: LineMassUnit): number {
 
 /** A line's installed capacity in kilograms, or null while its field is empty. */
 export function lineCapacityKg(line: EquipmentLineDraft): number | null {
-  return line.capacity === null ? null : massInKg(line.capacity, line.unit);
+  return line.capacity === null ? null : massInKg(line.capacity, line.capacityUnit);
 }
 
 /** A line's refill in kilograms, or null while its field is empty. */
 export function lineRefillKg(line: EquipmentLineDraft): number | null {
-  return line.refill === null ? null : massInKg(line.refill, line.unit);
+  return line.refill === null ? null : massInKg(line.refill, line.refillUnit);
 }
 
 /**
@@ -561,8 +562,9 @@ export function lineRefillKg(line: EquipmentLineDraft): number | null {
  * figure is never re-read in another unit (as a unit change clears a natural
  * gas quantity). The same unit changes nothing.
  */
-export function withLineUnit(line: EquipmentLineDraft, unit: LineMassUnit): EquipmentLineDraft {
-  return unit === line.unit ? line : { ...line, unit, capacity: null, refill: null };
+export function withLineUnit(line: EquipmentLineDraft, field: "capacity" | "refill", unit: LineMassUnit): EquipmentLineDraft {
+  const key = `${field}Unit` as const;
+  return unit === line[key] ? line : { ...line, [key]: unit, [field]: null };
 }
 
 /**
@@ -595,6 +597,8 @@ export function equipmentParameters(lines: readonly EquipmentLineDraft[]): Refri
   return {
     equipment: lines.map((l) => ({
       equipmentType: l.equipmentType as EquipmentType,
+      capacityEntered: { value: l.capacity!, unit: l.capacityUnit },
+      refillEntered: { value: l.refill!, unit: l.refillUnit },
       capacityKg: lineCapacityKg(l) as number,
       refillKg: lineRefillKg(l) as number,
       leakRateChoice: l.leakRateChoice,
@@ -613,9 +617,10 @@ export function linesFromRecord(parameters: unknown, newId: () => string, unit: 
   return equipment.map((line) => ({
     id: newId(),
     equipmentType: line.equipmentType,
-    capacity: line.capacityKg,
-    refill: line.refillKg,
-    unit: "kg",
+    capacity: line.capacityEntered?.value ?? line.capacityKg,
+    refill: line.refillEntered?.value ?? line.refillKg,
+    capacityUnit: line.capacityEntered?.unit ?? "kg",
+    refillUnit: line.refillEntered?.unit ?? "kg",
     leakRateChoice: line.leakRateChoice,
     storedType: line.equipmentType,
   }));

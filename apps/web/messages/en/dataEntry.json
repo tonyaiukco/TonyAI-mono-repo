@@ -17,7 +17,7 @@
   "period": "Period",
   "periodValue": "Value",
   "factorGeography": "Factor geography:",
-  "factorGeographySource": "{geography}, from {source}. Change it on the Subsidiaries page.",
+  "factorGeographySource": "{geography}, from {source}. Change it on the Companies page.",
   "locationSource": "{name} (location)",
   "subsidiarySource": "{name} (subsidiary)",
   "thisSubsidiary": "this subsidiary",
@@ -232,7 +232,7 @@
       },
       "reminder": {
         "natural_gas_chp": "Enter the CHP unit's gas as part of this site's Natural Gas record for the same year. This record does not count it.",
-        "diesel_generator": "Enter the generator's fuel as this site's Fuel record for diesel for the same year. This record does not count it."
+        "diesel_generator": "Enter the generator's fuel as this site's stationary combustion record for diesel for the same year. This record does not count it."
       },
       "balance": "Energy balance: the grid import is {imported} kWh, but consumption − generation + exports gives {expected} kWh. Check the figures against the bills. This is a warning only.",
       "removalNotice": "Saving as another category removes this record's self-generation details."
@@ -249,7 +249,7 @@
         "g": "g",
         "kg": "kg"
       },
-      "unitHelp": "Enter each line's capacity and refill in grams or kilograms, as its label states. A new line starts on grams. Changing a line's unit clears its figures.",
+      "unitHelp": "Choose grams or kilograms for each mass. Changing a unit clears that field.",
       "inKg": "= {value} kg",
       "annualOnly": "Fire suppression records in Türkiye are annual, because the leak rates are yearly.",
       "otherGas": "Other gas",

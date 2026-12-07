@@ -12,7 +12,7 @@
     "name": "Ad",
     "role": "Rol",
     "status": "Durum",
-    "access": "Bağlı şirketler",
+    "access": "Şirketler",
     "actions": "İşlemler"
   },
   "roles": {

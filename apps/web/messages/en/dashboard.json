@@ -71,6 +71,7 @@
     "categories": "categories"
   },
   "alerts": {
+    "reviewPending": "Review pending submissions",
     "title": "Action Items",
     "critical": "{count} critical",
     "warnings": "{count} warnings",
@@ -87,7 +88,7 @@
     "short": {
       "Electricity": "Elec",
       "Natural Gas": "Gas",
-      "Fuel": "Fuel",
+      "Fuel": "Stationary combustion",
       "Mobile Combustion": "Mobile",
       "Refrigerants": "Refrig",
       "Fire Suppression": "Fire",

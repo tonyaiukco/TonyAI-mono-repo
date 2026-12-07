@@ -150,7 +150,6 @@ function DataStatusCard({ complete, partial, missing, subsidiaries, locations, c
           sending a year's data for review no longer completes anything. */}
       <div className="-mt-2 mb-4 space-y-1">
         {/* Entry progress, never coverage (LP4-03 K9): the boundary's coverage card sits below. */}
-        <p className="text-xs text-[#6E6E73]">{t('entryNote')}</p>
         {byLocationCount > 0 && (
           <p className="text-xs text-[#6E6E73]">
             {byLocationCount === 1
@@ -221,7 +220,7 @@ export function KPICards({ data, reportingYear, byLocationCount = 0, scope3Only 
   return (
     <div className="space-y-5">
       {/* Emissions KPIs - Executive Level */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         <EmissionsCard
           label={t('kpi.scope1')}
           value={scope3Only ? null : data.emissions.scope1}
@@ -235,13 +234,6 @@ export function KPICards({ data, reportingYear, byLocationCount = 0, scope3Only 
           trend={data.emissions.scope2Trend}
           description={scope3Only ? t('outsideSelection') : t('kpi.scope2Description')}
           scopeColor="#007AFF"
-        />
-        <EmissionsCard
-          label={t('kpi.scope3')}
-          value={data.emissions.scope3}
-          trend={data.emissions.scope3Trend}
-          description={t('scope3Description')}
-          scopeColor="#AF52DE"
         />
         <EmissionsCard
           label={t('totalLabel')}

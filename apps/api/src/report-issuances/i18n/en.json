@@ -97,7 +97,7 @@
   "identityNote": "This PDF is retained as issued: its SHA-256 is held with the issuance and checked on every download, and it is never generated again.",
   "category Electricity": "Electricity",
   "category Natural Gas": "Natural Gas",
-  "category Fuel": "Fuel",
+  "category Fuel": "Stationary combustion",
   "category Mobile Combustion": "Mobile Combustion",
   "category Refrigerants": "Refrigerants",
   "category Fire Suppression": "Fire Suppression",

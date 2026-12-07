@@ -1,5 +1,7 @@
 "use client";
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
+import { EquipmentMassTrace } from "@/components/data-entry/equipment-mass-trace";
 import { AnnualEditor } from "@/components/data-entry/annual-gas-editor";
 import { editableLeakageDeclaration } from "@/lib/network-gas-view";
 import type { ActivityTypeKey, ContextFieldKey, UnitBlockedKey, UnitLabelKey } from "@/lib/i18n/message-keys";
@@ -154,7 +156,6 @@ import { companiesInView, viewedCompanyId } from "@/lib/select-company-view";
 import { parseReportingYearParam } from "@/lib/reporting-context-url";
 import { EvidenceVault } from "@/components/data-entry/evidence-vault";
 import { CoveragePanel } from "@/components/data-entry/coverage-panel";
-import { FactorCoverageLegend } from "@/components/data-entry/factor-coverage-legend";
 import { BulkUploadBox } from "@/components/bulk-upload/bulk-upload-box";
 import { effectiveEntryMode, entryModesForSession, type EntryMode } from "@/lib/bulk-flow-view";
 import { EntriesJump } from "@/components/data-entry/entries-jump";
@@ -167,9 +168,7 @@ import {
   ACTIVITY_UNITS,
   ACTIVITY_VALUE_MAX,
   CATEGORY_ACTIVITY_TYPES,
-  declarationSelection,
-  INVENTORY_CATEGORIES,
-  type InventoryCategory,
+  type EntryCategoriesDTO,
   type BoundaryDeclarationDTO,
   CATEGORIES,
   DEFAULT_REPORTING_YEAR,
@@ -217,7 +216,6 @@ import type {
   ActivityRecordPageFilters,
   ActivityRecordPageItemDTO,
   Category,
-  FactorCoverageDTO,
   LocationDTO,
   RecordParameters,
   ReportingPeriod,
@@ -308,6 +306,8 @@ function DataEntryPageInner() {
   const viewedId = viewedCompanyId(user ?? gateAccount);
   const t = useTranslations("dataEntry");
   const tFuel = useTranslations("fuel");
+  const tErrors = useTranslations("errors.codes");
+  const tCommon = useTranslations("common");
   const locale = useLocale();
   const tCategories = useTranslations("categories");
   const tPeriods = useTranslations("periods");
@@ -554,11 +554,22 @@ function DataEntryPageInner() {
   const [failedUploads, setFailedUploads] = useState<{ recordId: string; files: File[] } | null>(null);
   /** Begin a form session: the form has a new subject, so held files go. */
   function beginFormSession(): number {
+    setFormBaseline(null);
+    setAmountBaseline(null);
     setHeldFiles([]);
     setFailedUploads(null);
     return formSessions.begin();
   }
   const [saving, setSaving] = useState<null | "draft" | "submit">(null);
+  const [formBaseline, setFormBaseline] = useState<string | null>(null);
+  const [amountBaseline, setAmountBaseline] = useState<string | null>(null);
+  const formValues = JSON.stringify([subsidiaryId, locationId, reportingYear, reportingPeriod, periodValue,
+    category, activityType, activityUnit, fuelPair, gasInputs, equipment, selfGeneration, context, varianceReason]);
+  useDashboardDirtyForm((formBaseline !== null && formValues !== formBaseline) || (amountBaseline !== null && amountBaseline !== activityValue) || heldFiles.length > 0);
+  function rememberFormBeforeEdit() {
+    setFormBaseline(previous => previous ?? formValues);
+  }
+
 
   const selectedSubsidiary = useMemo(
     () => subsidiaries.find((s) => s.id === subsidiaryId) ?? null,
@@ -604,20 +615,32 @@ function DataEntryPageInner() {
   const pairUi = showsFuelPair({ category, trRules, pairOrigin, pairLegacy });
   const canSwitchReporterCompany = user?.selectedMembership === "central_reporter" && !editingId && !copying;
   const [entryDeclaration, setEntryDeclaration] = useState<BoundaryDeclarationDTO | null>(null);
+  const [eligible, setEligible] = useState<{ key: string; result: EntryCategoriesDTO } | null>(null);
+  const [failedEligibility, setFailedEligibility] = useState<string | null>(null);
+  const [eligibilityAttempt, setEligibilityAttempt] = useState(0);
+  const eligibilityKey = user && mayAuthorRecords(user) && subsidiaryId
+    ? JSON.stringify([user.id, user.organisationId, user.selectedMembership, subsidiaryId, reportingYear]) : null;
+  useEffect(() => {
+    let active = true;
+    setEligible(null);
+    setFailedEligibility(null);
+    if (eligibilityKey) {
+      api.entryCategories(subsidiaryId, reportingYear).then(result => {
+        if (active) setEligible({ key: eligibilityKey, result });
+      }).catch(error => { if (active) { setFailedEligibility(eligibilityKey); stableErrorToast(error); } });
+    }
+    return () => { active = false; };
+  }, [eligibilityKey, eligibilityAttempt, subsidiaryId, reportingYear, stableErrorToast]);
+  const pairCategories = eligible?.key === eligibilityKey ? eligible?.result.categories ?? [] : [];
   useEffect(() => {
     let active = true;
     setEntryDeclaration(null);
-    if (user?.organisationId && subsidiaryId) {
+    if (eligibilityKey && user?.role === "masterkey" && category === "Fugitive Gas") {
       api.currentDeclaration(reportingYear).then(result => { if (active) setEntryDeclaration(result); })
         .catch(error => { if (active) stableErrorToast(error); });
     }
     return () => { active = false; };
-  }, [user?.organisationId, subsidiaryId, reportingYear, stableErrorToast]);
-  const grantedCategories = offeredCategories(user, subsidiaryId);
-  const pairCategories = editingId ? grantedCategories : grantedCategories.filter(candidate =>
-    !INVENTORY_CATEGORIES.includes(candidate as InventoryCategory) ||
-    (entryDeclaration?.reportingYear === reportingYear && entryDeclaration.organisationId === user?.organisationId
-      && declarationSelection(entryDeclaration, subsidiaryId, candidate as InventoryCategory) === "included"));
+  }, [eligibilityKey, user?.role, category, reportingYear, stableErrorToast]);
 
   const chosenTarget = pairUi ? pairTarget(fuelPair) : null;
   // A TR mobile record's units follow its type: litres for a vehicle mode,
@@ -1008,22 +1031,7 @@ function DataEntryPageInner() {
     }
   }
 
-  // The library's coverage, for the legend under the factor geography
-  // (BUG-R2-09). Advisory: a failure omits the legend without a toast — the
-  // calls above already report a lost session.
-  const [factorCoverage, setFactorCoverage] = useState<FactorCoverageDTO | null>(null);
-  // The package seal date beside the release behind a figure (UAT round 2, S2).
   const sealDates = useReleaseSealDates();
-  useEffect(() => {
-    let live = true;
-    api
-      .factorCoverage()
-      .then((coverage) => live && setFactorCoverage(coverage))
-      .catch(() => live && setFactorCoverage(null));
-    return () => {
-      live = false;
-    };
-  }, []);
 
   useEffect(() => {
     let live = true;
@@ -1860,6 +1868,8 @@ function DataEntryPageInner() {
       afterEditSaved();
       setEditingId(rec.id);
       setEditingVersion(rec.updatedAt);
+      setFormBaseline(null);
+    setAmountBaseline(null);
       setEditingCreatedBy(rec.createdBy);
       setEditingTuple(tupleOf(rec));
       // The saved record is the open one again: its own unit is the one saved.
@@ -1956,6 +1966,8 @@ function DataEntryPageInner() {
       // or anomaly gate), the vault + variance field stay visible to fix + retry.
       setEditingId(rec.id);
       setEditingVersion(rec.updatedAt);
+      setFormBaseline(null);
+    setAmountBaseline(null);
       setEditingCreatedBy(rec.createdBy);
       setEditingTuple(tupleOf(rec));
       // The saved record is the open one again: its own unit is the one saved.
@@ -2253,12 +2265,17 @@ function DataEntryPageInner() {
   // 6): a standard user only those ticked on their grant for the company.
   // A category a central reporter enters for the company is closed for its
   // own standard user (phase3 design D7): the notice in place of the form.
-  const categoryChoice = categoryGate(user, subsidiaryId, linkedCategory, category, pairCategories);
+  const categoryChoice = categoryGate(user, subsidiaryId, linkedCategory ?? (editingId || copying ? category : null), category, editingId && editingTuple?.category === category && offeredCategories(user, subsidiaryId).includes(category)
+    ? Array.from(new Set([...pairCategories, category])) : pairCategories);
   const closedHere = closedCategories(user, subsidiaryId);
   // The grant's companies, whatever the category: choosing one sets the categories (task 4.1).
   // A retired company is offered to no new record; an opened record keeps its own listed.
   const selectableCompanies = entryNodes(grantCompaniesInView(subsidiaries, user ?? gateAccount), editingId ? subsidiaryId : null);
-  const categoryGateText = categoryGateMessage(
+  const waitingForCategories = Boolean(eligibilityKey && eligible?.key !== eligibilityKey);
+  const filteredByDeclaration = eligible?.key === eligibilityKey && categoryChoice.kind === "not_granted"
+    && offeredCategories(user, subsidiaryId).includes(categoryChoice.category);
+  const eligibilityFailed = !!eligibilityKey && failedEligibility === eligibilityKey;
+  const categoryGateText = eligibilityFailed ? tCommon("routeError.title") : waitingForCategories ? tCommon("loading") : filteredByDeclaration ? tErrors("category_outside_boundary") : categoryGateMessage(
     categoryChoice,
     {
       company: selectedSubsidiary?.tradingName ?? selectedSubsidiary?.legalName ?? t("thisSubsidiary"),
@@ -2269,7 +2286,7 @@ function DataEntryPageInner() {
   // A company whose grant does not tick the category the form holds moves the
   // form to the first one it ticks — never an open record or a copy, whose
   // category is the record's.
-  const categoryFallback = editingId || copying || entryDeclaration?.reportingYear !== reportingYear ? null : fallbackCategory(categoryChoice, category, closedHere);
+  const categoryFallback = editingId || copying || eligible?.key !== eligibilityKey ? null : fallbackCategory(categoryChoice, category, closedHere);
   useEffect(() => {
     if (categoryFallback) chooseCategory(categoryFallback);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the fallback itself re-runs it
@@ -2326,7 +2343,9 @@ function DataEntryPageInner() {
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             {/* Left / center: form */}
-            <div className={cn("space-y-6", bulkMode ? "lg:col-span-3" : "lg:col-span-2")}>
+            <div onChangeCapture={event => { if (!(event.target instanceof HTMLInputElement && event.target.name === "activityValue")) rememberFormBeforeEdit(); }} onClickCapture={event => {
+              if (event.target instanceof Element && event.target.closest('[role="combobox"], [aria-pressed]')) rememberFormBeforeEdit();
+            }} className={cn("space-y-6", bulkMode ? "lg:col-span-3" : "lg:col-span-2")}>
               {/* Scope selectors */}
               <Card>
                 <CardHeader>
@@ -2654,7 +2673,6 @@ function DataEntryPageInner() {
                       })}
                     </p>
                   )}
-                  <FactorCoverageLegend coverage={factorCoverage} geography={effectiveGeography} year={reportingYear} />
                   </>)}
                 </CardContent>
               </Card>
@@ -2703,6 +2721,7 @@ function DataEntryPageInner() {
                   <CardContent className="flex items-start gap-2 pt-5 text-sm text-amber-900">
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
                     <span role="status">{categoryGateText}</span>
+                    {eligibilityFailed && <Button type="button" variant="outline" onClick={() => setEligibilityAttempt(n => n + 1)}>{tCommon("routeError.retry")}</Button>}
                   </CardContent>
                 </Card>
               )}
@@ -2750,9 +2769,10 @@ function DataEntryPageInner() {
                         type="text"
                         inputMode="decimal"
                         autoComplete="off"
+                        name="activityValue"
                         placeholder={t("activityValuePlaceholder")}
                         value={activityValue}
-                        onChange={(e) => activity.setText(e.target.value)}
+                        onChange={(e) => { setAmountBaseline(previous => previous ?? activityValue); activity.setText(e.target.value); }}
                         onBlur={activity.blur}
                         aria-invalid={activityValue.trim() !== "" && !valueCheck.ok && !activity.typing}
                         aria-describedby="activity-value-note"
@@ -3204,7 +3224,7 @@ function DataEntryPageInner() {
                   category offers manual entry alone — no upload box. */}
               {bulkMode && (
                 <BulkUploadBox
-                  key={category}
+                  key={JSON.stringify([eligibilityKey, category])}
                   category={category}
                   user={user}
                   onSent={() => {
@@ -3471,7 +3491,8 @@ function PreviewCard({
                 label={t("preview.source")}
                 value={t("preview.sourceValue", { source: factorSourceLabel(preview.source), version: preview.version })}
               />
-              {(() => {
+              <EquipmentMassTrace calculation={preview} />
+{(() => {
                 // The factor release's seal date (UAT round 2, S2), when the list knows it.
                 const sealedAt = sealDateFor(sealDates, factorReleaseId(preview));
                 return sealedAt ? (

@@ -59,6 +59,7 @@
     },
     "emissions": "Emisyonlar",
     "factor": "Faktör",
+    "publishedOn": "Yayım tarihi",
     "factorSource": "{source} v{version}",
     "sealedOn": "Paketin mühürlenme tarihi",
     "created": "Oluşturulma",

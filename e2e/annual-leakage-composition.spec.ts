@@ -17,8 +17,8 @@ test('only the masterkey opens the annual leakage editor and explicitly selects 
   const editor = `/data-entry/gas-composition/${id}/${year}`;
   try {
     await login(page, ADMIN_EMAIL);
-    await page.goto(editor);
-    await expect(page.getByText('Annual gas composition is unavailable for this company and year.')).toBeVisible();
+    expect((await page.goto(editor))?.status()).toBe(404);
+    await expect(page.getByLabel('Methane share')).toHaveCount(0);
     await declareTestCategories(request, id, year, ['Fugitive Gas']);
     await page.goto(`/data-entry?subsidiaryId=${id}&year=${year}&category=Fugitive%20Gas`);
     const edit = page.getByRole('button', { name: 'Edit annual gas composition' });
@@ -36,10 +36,10 @@ test('only the masterkey opens the annual leakage editor and explicitly selects 
     await expect(page.getByText('New leakage calculations use the company values.')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(volume).toHaveValue('100');
-    await page.goto(editor);
-    await expect(page.getByLabel('Methane share')).toHaveValue('0.96');
-    await page.getByRole('button', { name: 'Turkish' }).click();
+    expect((await page.goto(editor))?.status()).toBe(404);
+    await expect(page.getByLabel('Methane share')).toHaveCount(0);
     await page.goto(`/data-entry?subsidiaryId=${id}&year=${year}&category=Fugitive%20Gas`);
+    await page.getByRole('button', { name: 'Turkish' }).click();
     await page.getByPlaceholder(trEntry.activityValuePlaceholder).fill('100');
     await expect(page.getByTestId('preview-tco2e')).toBeVisible();
     const editTr = page.getByRole('button', { name: trEntry.editLeakageComposition });
@@ -76,8 +76,7 @@ test('only the masterkey opens the annual leakage editor and explicitly selects 
     await expect(page.getByTestId('preview-tco2e')).toBeVisible();
     await expect(page.getByRole('button', { name: en.editLeakageComposition })).toHaveCount(0);
     await expect(page.getByLabel('Methane share')).toHaveCount(0);
-    await page.goto(`/data-entry/gas-composition/${SUB.energy}/${year}`);
-    await expect(page.getByText('Annual gas composition is unavailable for this company and year.')).toBeVisible();
+    expect((await page.goto(`/data-entry/gas-composition/${SUB.energy}/${year}`))?.status()).toBe(404);
     await expect(page.getByLabel('Methane share')).toHaveCount(0);
   } finally {
     await request.patch(`${API_BASE}/me/preferences`, { headers, data: { language: 'en' } });

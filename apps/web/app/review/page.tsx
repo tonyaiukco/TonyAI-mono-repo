@@ -1,5 +1,6 @@
 "use client";
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { useLocale, useTranslations } from "use-intl";
 import { historyNodeLabel } from "@/lib/retired-nodes";
 import {
@@ -58,7 +59,7 @@ import {
 } from "@/components/ui/table";
 import { api, ApiError } from "@/lib/api";
 import { anomalyStatement, isFirstPeriodRecord } from "@/lib/anomaly-view";
-import { factorReleaseId, formatSealDate, sealDateFor } from "@/lib/release-seal-view";
+import { factorReleaseId, factorSourceLabel, formatSealDate, sealDateFor } from "@/lib/release-seal-view";
 import { useReleaseSealDates } from "@/lib/use-release-seal-dates";
 import { useAuthStore } from "@/lib/store";
 import { useGateAccount } from "@/components/auth/onboarding-gate";
@@ -66,6 +67,7 @@ import { companiesInView, viewedCompanyId } from "@/lib/select-company-view";
 import {
   entityLabel,
   isCalculated,
+  isProvenanceSnapshot,
   LOCALE_FORMAT_TAGS,
   assistantRecordFuel,
   mayReadRecordTrail,
@@ -286,6 +288,7 @@ export default function ReviewPage() {
       });
   };
   const [reason, setReason] = useState("");
+  useDashboardDirtyForm(!!selected && reason !== "");
   const [busy, setBusy] = useState(false);
 
   /**
@@ -1079,9 +1082,18 @@ export default function ReviewPage() {
                       thing on the screen: an approval here commits an entry to
                       the inventory that carries no emissions figure at all. */}
                   {isCalculated(selected.calculation)
-                    ? t("sheet.factorSource", { source: selected.calculation.source, version: selected.calculation.version })
+                    ? <>
+                        {formatReadAmount(selected.calculation.factorValue, locale)} {selected.calculation.factorUnit}
+                        <span className="block">{t("sheet.factorSource", { source: factorSourceLabel(selected.calculation.source), version: selected.calculation.version })}</span>
+                      </>
                     : tCommon("noFactor")}
                 </span>
+                {isProvenanceSnapshot(selected.calculation) && selected.calculation.factorRelease.publishedAt && (
+                  <>
+                    <span className="text-muted-foreground">{t("sheet.publishedOn")}</span>
+                    <span className="col-span-2 text-xs">{formatSealDate(selected.calculation.factorRelease.publishedAt, locale)}</span>
+                  </>
+                )}
                 {(() => {
                   const sealedAt = sealDateFor(sealDates, factorReleaseId(selected.calculation));
                   return sealedAt ? (

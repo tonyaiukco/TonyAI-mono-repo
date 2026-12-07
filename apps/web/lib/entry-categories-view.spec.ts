@@ -54,7 +54,7 @@ describe('Data Entry offers a standard user only granted categories', () => {
     const onlyElectricity = standardUser([{ subsidiaryId: A, categories: ['Electricity'] }]);
     const gate = categoryGate(onlyElectricity, A, 'Fuel');
     expect(gate).toEqual({ kind: 'not_granted', category: 'Fuel', categories: ['Electricity'] });
-    expect(categoryGateMessage(gate, named('en'), copyFor('dataEntry', 'en'))).toContain('Fuel');
+    expect(categoryGateMessage(gate, named('en'), copyFor('dataEntry', 'en'))).toContain(MESSAGES.en.categories.Fuel);
     expect(categoryGateMessage(gate, named('tr'), copyFor('dataEntry', 'tr'))).toContain(MESSAGES.tr.categories.Fuel);
     // The form keeps the linked category behind the message; it is not swapped silently.
     expect(fallbackCategory(gate, 'Fuel')).toBeNull();
