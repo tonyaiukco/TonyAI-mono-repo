@@ -8,6 +8,7 @@ import { Sidebar } from '@/components/dashboard/sidebar';
 import { SignOutButton } from '@/components/dashboard/sign-out-button';
 import { KPICards } from '@/components/dashboard/kpi-cards';
 import { TrackingMatrix } from '@/components/dashboard/tracking-matrix';
+import { DASHBOARD_REFRESH } from '@/lib/dashboard-navigation';
 import { AlertsPanel } from '@/components/dashboard/alerts-panel';
 import { EmissionsCharts } from '@/components/dashboard/emissions-charts';
 import { SubsidiaryDetail } from '@/components/dashboard/subsidiary-detail';
@@ -36,12 +37,11 @@ import { useAuthStore } from '@/lib/store';
 import { useGateAccount } from '@/components/auth/onboarding-gate';
 import { companiesInView, viewedCompanyId } from '@/lib/select-company-view';
 import { useReportingContext } from '@/lib/use-reporting-context';
-import { useRecordWords, useStableErrorToast } from '@/lib/i18n/hooks';
+import { useStableErrorToast } from '@/lib/i18n/hooks';
 import { formatNumber } from '@/lib/i18n/number';
 import {
   buildKpiData,
   matrixCellLinks,
-  matrixToAlerts,
   matrixToSubsidiaries,
   reportingCompanies,
 } from '@/lib/dashboard-view';
@@ -88,7 +88,6 @@ function CarbonDashboardInner() {
   const tSubsidiaryStatus = useTranslations('subsidiaryStatus');
   const tCategory = useTranslations('categories');
   const tCommon = useTranslations('common');
-  const words = useRecordWords();
   // Stable: `loadDashboard` is an effect's dependency, and a language switch
   // must not reload the dashboard.
   const showError = useStableErrorToast();
@@ -212,7 +211,10 @@ function CarbonDashboardInner() {
   }, [setUser, showError]);
 
   // Again whenever the selection changes; the sequence token drops the older answer.
+  const requestedDashboard = useRef<typeof loadDashboard | null>(null);
   useEffect(() => {
+    if (requestedDashboard.current === loadDashboard && inFlight.current) return;
+    requestedDashboard.current = loadDashboard;
     void loadDashboard();
   }, [loadDashboard]);
 
@@ -228,9 +230,12 @@ function CarbonDashboardInner() {
     const onFocus = () => {
       if (document.visibilityState === 'visible') void loadDashboard(true);
     };
+    const refresh = () => { void loadDashboard(); };
+    window.addEventListener(DASHBOARD_REFRESH, refresh);
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
     return () => {
+      window.removeEventListener(DASHBOARD_REFRESH, refresh);
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onFocus);
     };
@@ -276,16 +281,6 @@ function CarbonDashboardInner() {
         .filter(Boolean)
         .join(' · ')
     : '';
-  const liveAlerts = useMemo(
-    () =>
-      matrix
-        ? matrixToAlerts(matrix, (category) =>
-            tDashboard('alerts.anomaly', { category: words.category(category) }),
-          )
-        : [],
-    [matrix, tDashboard, words],
-  );
-
   const selectedRow = selected
     ? (matrix?.rows.find((row) => row.subsidiaryId === selected.subsidiaryId) ?? null)
     : null;
@@ -492,7 +487,6 @@ function CarbonDashboardInner() {
                 </Badge>
               )}
             </div>
-            <p className="-mt-2 text-sm text-muted-foreground">{tDashboard('overviewNote')}</p>
             {contextView.status === 'ready' ? (
               <ReportingContextBar
                 context={contextView.context}
@@ -537,7 +531,7 @@ function CarbonDashboardInner() {
 
                 <div className="grid gap-6 lg:grid-cols-3">
                   <div className="lg:col-span-1">
-                    <AlertsPanel alerts={liveAlerts} reportingYear={matrix?.reportingYear ?? null} />
+                    <AlertsPanel companyId={context?.subsidiaryId ?? viewedId ?? null} />
                   </div>
                   <div className="lg:col-span-2">
                     <EmissionsCharts subsidiaries={matrixSubsidiaries} notCovered={scope3Only} />

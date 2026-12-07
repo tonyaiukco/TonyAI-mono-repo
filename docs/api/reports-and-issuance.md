@@ -139,21 +139,29 @@ are unchanged.
 
 `GET /reports/meta` and `GET /reports/context/meta` set `cardFuelAttribution` when the selection includes a counted Scope 1 or 2 record from a Shell or Petrol Ofisi batch, subject to the caller's company and category access. The Reports page, live PDF and issued PDF explain the earlier attribution when methodology notes are enabled. The issued PDF reads the flag captured in dataset schema 4 or later. New live report methods identify each factor and conversion publication and its real seal date when known. Issued PDF v11 and workbook v9 read publications exclusively from the captured dataset. Schemas 1–6 omit seal dates. CSV keeps the ledger and excludes factor standing. Scope 3 stays outside inventory totals.
 
-Previously issued PDFs retain their original bytes. Issuances created before PDF v11 continue to use the v8 tabular projection, including its original columns and wording.
+Previously issued PDFs retain their original bytes. The workbook download uses the issuance's stored PDF renderer version to select the category label and the tables renderer shown on the Summary sheet.
+
+| Stored PDF renderer | Tables renderer on Summary | Category label in English / Turkish |
+| --- | --- | --- |
+| Before v11 | `tonyai-issuance-tables-v8` (legacy columns) | Fuel / Yakıt |
+| v11 | `tonyai-issuance-tables-v9` | Fuel / Yakıt |
+| v12 (new issuances) | `tonyai-issuance-tables-v10` | Stationary combustion / Sabit yanma |
+
+The CSV uses the stored category code `Fuel` for all three generations.
 
 **Issued Excel and CSV (K5).** `GET /report-issuances/:id/xlsx` and `/csv`
 project the issuance's RETAINED dataset — re-read, re-verified as an issue
 verifies it (fingerprint, assessments, frozen version), and bound to the
 issuance by its fingerprint — exactly as its PDF does: the scopes' counted
 records, the same figures, gaps, exclusions and withdrawals
-(`report-issuances/issuance-tables.ts`, renderer `tonyai-issuance-tables-v9` for new issuances).
+(`report-issuances/issuance-tables.ts`, renderer `tonyai-issuance-tables-v10` for new issuances).
 Written on request and never stored (no migration, no new bucket); the same
 issuance always yields the same rows and figures under one renderer, which the
 tables name, so an issuance made under v1 now downloads with v2's two trailing
 columns, its figures unchanged. The workbook follows the
 issuance's language with numeric figures and names the issuance, dataset,
 fingerprint, capture and issue times on its Summary (its file clock is the
-issue time; its labels are the catalogue's current words); the CSV opens with
+issue time; category wording follows the renderer table above); the CSV opens with
 one `row_kind: issuance` row — the identity and status, every other cell empty
 — so an issuance with no ledger row (an all-excluded inventory, an empty extract)
 still names itself, then carries the issuance, dataset, fingerprint and status

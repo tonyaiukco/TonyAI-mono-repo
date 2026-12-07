@@ -902,6 +902,7 @@ describe('EmissionsService.trackingMatrix', () => {
     expect(prisma.activityRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         subsidiaryId: 'sub-1',
+        NOT: { fuelBatch: { source: 'bulk' }, status: { in: ['draft', 'rejected', 'submitted', 'under_review'] } },
         AND: [{ subsidiaryId: { in: ['sub-1', 'sub-2'] } }],
         reportingYear: 2027,
         scope: 2,

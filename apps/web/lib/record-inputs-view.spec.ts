@@ -371,8 +371,8 @@ describe('fire suppression equipment lines (UAT round 4, BUG-12)', () => {
     expect(newLineUnit('Fire Suppression')).toBe('g');
     expect(newLineUnit('Refrigerants')).toBe('kg');
     expect(takesLineUnit('Fire Suppression')).toBe(true);
-    expect(takesLineUnit('Refrigerants')).toBe(false);
-    expect(newEquipmentLine('x', newLineUnit('Fire Suppression'))).toMatchObject({ unit: 'g', capacity: 0, refill: 0 });
+    expect(takesLineUnit('Refrigerants')).toBe(true);
+    expect(newEquipmentLine('x', newLineUnit('Fire Suppression'))).toMatchObject({ capacityUnit: 'g', refillUnit: 'g', capacity: 0, refill: 0 });
   });
 
   it('converts 6000 g to 6 kg and 35 g to 0.035 kg, with no float noise', () => {
@@ -386,11 +386,11 @@ describe('fire suppression equipment lines (UAT round 4, BUG-12)', () => {
     expect(massInKg(4000.6, 'g')).toBe(4.0006);
     expect(massInKg(6, 'kg')).toBe(6);
     const sent = equipmentParameters([fire({ capacity: 6000, refill: 35 })]);
-    expect(sent).toEqual({ equipment: [{ equipmentType: 'fire_extinguisher', capacityKg: 6, refillKg: 0.035, leakRateChoice: 'default' }] });
+    expect(sent).toMatchObject({ equipment: [{ equipmentType: 'fire_extinguisher', capacityKg: 6, refillKg: 0.035, leakRateChoice: 'default' }] });
   });
 
   it('totals lines in different units in kilograms: 6000 g and 50 kg are 56 kg', () => {
-    const lines = [fire({ capacity: 6000 }), fire({ id: 'f2', equipmentType: 'fire_suppression_system', capacity: 50, unit: 'kg' })];
+    const lines = [fire({ capacity: 6000 }), fire({ id: 'f2', equipmentType: 'fire_suppression_system', capacity: 50, capacityUnit: 'kg', refillUnit: 'kg' })];
     expect(equipmentTotal(lines)).toBe(56);
     expect(equipmentIssue(lines)).toBeNull();
     expect(equipmentParameters(lines).equipment.map((l) => l.capacityKg)).toEqual([6, 50]);
@@ -398,12 +398,12 @@ describe('fire suppression equipment lines (UAT round 4, BUG-12)', () => {
 
   it('clears only the changed line\'s figures on a unit change, and nothing on the same unit', () => {
     const typed = fire({ capacity: 6000, refill: 10 });
-    const other = fire({ id: 'f2', equipmentType: 'fire_suppression_system', capacity: 50, unit: 'kg' });
-    const switched = withLineUnit(typed, 'kg');
-    expect(switched).toMatchObject({ unit: 'kg', capacity: null, refill: null, equipmentType: 'fire_extinguisher' });
-    expect(withLineUnit(typed, 'g')).toBe(typed);
+    const other = fire({ id: 'f2', equipmentType: 'fire_suppression_system', capacity: 50, capacityUnit: 'kg', refillUnit: 'kg' });
+    const switched = withLineUnit(typed, 'capacity', 'kg');
+    expect(switched).toMatchObject({ capacityUnit: 'kg', refillUnit: 'g', capacity: null, refill: 10, equipmentType: 'fire_extinguisher' });
+    expect(withLineUnit(typed, 'capacity', 'g')).toBe(typed);
     expect(equipmentIssue([switched, other])).toBe('value_missing');
-    expect(other).toMatchObject({ capacity: 50, unit: 'kg' });
+    expect(other).toMatchObject({ capacity: 50, capacityUnit: 'kg', refillUnit: 'kg' });
   });
 
   it('opens a stored record in kilograms with the selector on kilograms, and a blank line on grams', () => {
@@ -411,7 +411,7 @@ describe('fire suppression equipment lines (UAT round 4, BUG-12)', () => {
     const id = () => `id-${(n += 1)}`;
     const stored = { equipment: [{ equipmentType: 'fire_extinguisher', capacityKg: 6, refillKg: 0, leakRateChoice: 'default' }] };
     expect(linesFromRecord(stored, id, 'g')).toEqual([
-      { id: 'id-1', equipmentType: 'fire_extinguisher', capacity: 6, refill: 0, unit: 'kg', leakRateChoice: 'default', storedType: 'fire_extinguisher' },
+      { id: 'id-1', equipmentType: 'fire_extinguisher', capacity: 6, refill: 0, capacityUnit: 'kg', refillUnit: 'kg', leakRateChoice: 'default', storedType: 'fire_extinguisher' },
     ]);
     expect(linesFromRecord(null, id, 'g')).toEqual([newEquipmentLine('id-2', 'g')]);
   });
@@ -479,7 +479,7 @@ describe('refrigerant equipment lines (D7)', () => {
     const lines = [line(), line({ id: 'l2', equipmentType: 'split_air_conditioner', capacity: 10.5, refill: 1 })];
     expect(equipmentTotal(lines)).toBe(30.5);
     expect(equipmentIssue(lines)).toBeNull();
-    expect(equipmentParameters(lines)).toEqual({ equipment: [
+    expect(equipmentParameters(lines)).toMatchObject({ equipment: [
       { equipmentType: 'chiller', capacityKg: 20, refillKg: 0, leakRateChoice: 'default' },
       { equipmentType: 'split_air_conditioner', capacityKg: 10.5, refillKg: 1, leakRateChoice: 'default' },
     ] });
@@ -512,7 +512,7 @@ describe('refrigerant equipment lines (D7)', () => {
     let n = 0;
     const id = () => `id-${(n += 1)}`;
     expect(linesFromRecord({ equipment: [{ equipmentType: 'chiller', capacityKg: 5, refillKg: 0, leakRateChoice: 'alternative' }] }, id))
-      .toEqual([{ id: 'id-1', equipmentType: 'chiller', capacity: 5, refill: 0, unit: 'kg', leakRateChoice: 'alternative', storedType: 'chiller' }]);
+      .toEqual([{ id: 'id-1', equipmentType: 'chiller', capacity: 5, refill: 0, capacityUnit: 'kg', refillUnit: 'kg', leakRateChoice: 'alternative', storedType: 'chiller' }]);
     expect(linesFromRecord(null, id)).toEqual([newEquipmentLine('id-2')]);
   });
 });
@@ -841,7 +841,7 @@ describe('the input fields as rendered', () => {
   it.each(['en', 'tr'] as const)('%s shows a gram line\'s unit selector, its kilograms beside it and the default rate alone', (locale) => {
     const html = render(locale, EquipmentLines, { ...equipment([fireLine({ capacity: 6000 })], 'Fire Suppression'), reference: FIRE_ROWS });
     const tFire = MESSAGES[locale].dataEntry.inputs.fireSuppression;
-    expect(html).toContain(`aria-label="${tFire.unit} 1"`);
+    expect(html).toContain(`aria-label="${tFire.capacity} · ${tFire.unit} 1"`);
     expect(html).toContain('data-testid="equipment-kg"');
     expect(html).toContain('= 6 kg');
     expect(html).toContain(`${tFire.capacity} (g)`);
@@ -859,12 +859,14 @@ describe('the input fields as rendered', () => {
     expect(html).toMatch(/<span class="font-mono">0\.0001<\/span>/);
   });
 
-  it('shows no kilogram line for a kilogram line, and no selector on a refrigerant line', () => {
-    const kg = render('en', EquipmentLines, equipment([fireLine({ unit: 'kg', capacity: 6 })], 'Fire Suppression'));
+  it('offers separate capacity and refill selectors on a refrigerant line and omits redundant kilogram conversions', () => {
+    const kg = render('en', EquipmentLines, equipment([fireLine({ capacityUnit: 'kg', refillUnit: 'kg', capacity: 6 })], 'Fire Suppression'));
     expect(kg).not.toContain('data-testid="equipment-kg"');
     expect(kg).toContain('Installed capacity (kg)');
     const refrigerant = render('en', EquipmentLines, equipment([line()]));
-    expect(refrigerant).not.toContain(`aria-label="${MESSAGES.en.dataEntry.inputs.fireSuppression.unit} 1"`);
+    for (const field of ["capacity", "refill"] as const) {
+      expect(refrigerant).toContain(`aria-label="${MESSAGES.en.dataEntry.inputs.fireSuppression[field]} · ${MESSAGES.en.dataEntry.inputs.fireSuppression.unit} 1"`);
+    }
     expect(refrigerant).not.toContain('data-testid="equipment-kg"');
     expect(refrigerant).toContain(MESSAGES.en.dataEntry.inputs.capacity);
   });

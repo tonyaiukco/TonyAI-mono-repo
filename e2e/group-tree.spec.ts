@@ -262,15 +262,11 @@ test("a super_admin declares its own company in the masterkey's open version and
     expect((await api(request, admin, 'patch', '/organisation/consolidation-approach', { consolidationApproach: 'financial_control' })).status).toBe(200);
     await login(page, ADMIN_EMAIL);
     await page.goto('/reports');
-    const line = page.getByTestId('report-consolidation');
-    await expect(line).toContainText('Consolidation approach: financial control.');
-    await expect(line).toContainText('Bosphorus Associates A.Ş.');
-    await expect(page.getByText(/Boundary: operational control/)).toHaveCount(0);
-    // The methodology notes left out: the approach and the associates stay, as on the PDF.
-    await page.getByLabel('Methodology notes').click();
-    await expect(page.getByText(/^Methodology:/)).toHaveCount(0);
-    await expect(line).toContainText('Consolidation approach: financial control.');
-    await expect(line).toContainText('Bosphorus Associates A.Ş.');
+    await expect(page.getByTestId('report-preview-subtitle')).toBeVisible();
+    await expect(page.getByTestId('report-consolidation')).toHaveCount(0);
+    const meta = await api<{ consolidationApproach: string }>(request, admin, 'get', `/reports/meta?year=${E2E_YEAR}`);
+    expect(meta.status).toBe(200);
+    expect(meta.json.consolidationApproach).toBe('financial_control');
   } finally {
     await api(request, admin, 'patch', '/organisation/consolidation-approach', { consolidationApproach: 'operational_control' });
   }

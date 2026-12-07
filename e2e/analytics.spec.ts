@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import enCategories from '../apps/web/messages/en/categories.json';
 import type { DenominatorDTO, ReportingIntensityMetric } from '@tonyai/shared-types';
 import enEmissions from '../apps/web/messages/en/emissions.json';
 import enIntensity from '../apps/web/messages/en/intensity.json';
@@ -247,7 +248,7 @@ test('a cell reopens the single record that already exists there', async ({
   ).toBe(1);
 
   await login(page, ADMIN_EMAIL);
-  await openCell(page, 'TonyAI Trading Fuel', 'Open in Data Entry');
+  await openCell(page, `TonyAI Trading ${enCategories.Fuel}`, 'Open in Data Entry');
   await page.waitForURL(/\/data-entry\?/);
 
   // Loaded into the form, not offered as a blank duplicate that would 409.

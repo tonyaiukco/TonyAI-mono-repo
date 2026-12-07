@@ -71,6 +71,7 @@
     "categories": "kategori"
   },
   "alerts": {
+    "reviewPending": "Onay bekleyen gönderimleri incele",
     "title": "Yapılacaklar",
     "critical": "{count} kritik",
     "warnings": "{count} uyarı",
@@ -87,7 +88,7 @@
     "short": {
       "Electricity": "Elek",
       "Natural Gas": "Gaz",
-      "Fuel": "Yakıt",
+      "Fuel": "Sabit yanma",
       "Mobile Combustion": "Mobil",
       "Refrigerants": "Soğut",
       "Fire Suppression": "Yangın",

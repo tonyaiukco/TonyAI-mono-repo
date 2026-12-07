@@ -54,7 +54,7 @@ describe('Data Entry offers a standard user only granted categories', () => {
     const onlyElectricity = standardUser([{ subsidiaryId: A, categories: ['Electricity'] }]);
     const gate = categoryGate(onlyElectricity, A, 'Fuel');
     expect(gate).toEqual({ kind: 'not_granted', category: 'Fuel', categories: ['Electricity'] });
-    expect(categoryGateMessage(gate, named('en'), copyFor('dataEntry', 'en'))).toContain('Fuel');
+    expect(categoryGateMessage(gate, named('en'), copyFor('dataEntry', 'en'))).toContain(MESSAGES.en.categories.Fuel);
     expect(categoryGateMessage(gate, named('tr'), copyFor('dataEntry', 'tr'))).toContain(MESSAGES.tr.categories.Fuel);
     // The form keeps the linked category behind the message; it is not swapped silently.
     expect(fallbackCategory(gate, 'Fuel')).toBeNull();
@@ -117,6 +117,14 @@ describe('a category closed by a central reporter is shown as closed (phase3 tas
     expect(categoryGate(user, A, null, 'Mobile Combustion')).toEqual({ kind: 'closed', category: 'Mobile Combustion', categories: ['Electricity', 'Mobile Combustion'] });
     // A link to it, too.
     expect(categoryGate(user, A, 'Mobile Combustion', 'Electricity')).toMatchObject({ kind: 'closed', category: 'Mobile Combustion' });
+  });
+
+  it('explains a centrally entered default even when membership access omits the category', () => {
+    const member = { ...standardUser([{ subsidiaryId: A, categories: ['Water'] }]), closedCategories: user.closedCategories };
+    expect(categoryGate(member, A, null, 'Mobile Combustion')).toEqual({
+      kind: 'closed', category: 'Mobile Combustion', categories: ['Water'],
+    });
+    expect(categoryGate(member, A, 'Fuel')).toMatchObject({ kind: 'not_granted', category: 'Fuel' });
   });
 
   it('another category the grant does not name is entered as before', () => {

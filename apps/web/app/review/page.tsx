@@ -1,5 +1,6 @@
 "use client";
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { useLocale, useTranslations } from "use-intl";
 import { historyNodeLabel } from "@/lib/retired-nodes";
 import {
@@ -14,7 +15,8 @@ import {
   shouldStartReviewOnOpen,
 } from "@/lib/record-lifecycle-view";
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   AlertTriangle,
@@ -58,7 +60,7 @@ import {
 } from "@/components/ui/table";
 import { api, ApiError } from "@/lib/api";
 import { anomalyStatement, isFirstPeriodRecord } from "@/lib/anomaly-view";
-import { factorReleaseId, formatSealDate, sealDateFor } from "@/lib/release-seal-view";
+import { factorReleaseId, factorSourceLabel, formatSealDate, sealDateFor } from "@/lib/release-seal-view";
 import { useReleaseSealDates } from "@/lib/use-release-seal-dates";
 import { useAuthStore } from "@/lib/store";
 import { useGateAccount } from "@/components/auth/onboarding-gate";
@@ -66,6 +68,7 @@ import { companiesInView, viewedCompanyId } from "@/lib/select-company-view";
 import {
   entityLabel,
   isCalculated,
+  isProvenanceSnapshot,
   LOCALE_FORMAT_TAGS,
   assistantRecordFuel,
   mayReadRecordTrail,
@@ -118,6 +121,11 @@ function formatDate(iso: string, locale: Locale): string {
 }
 
 export default function ReviewPage() {
+  return <Suspense fallback={null}><ReviewQueuePage /></Suspense>;
+}
+
+function ReviewQueuePage() {
+  const search = useSearchParams();
   const tRoles = useTranslations("users");
   const tAnomaly = useTranslations("anomaly");
   const tEvidence = useTranslations("evidence");
@@ -149,7 +157,7 @@ export default function ReviewPage() {
   // The selection on screen could not be read: said so, never "nothing waiting".
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [subsidiaryId, setSubsidiaryId] = useState<string>(ANY);
+  const [subsidiaryId, setSubsidiaryId] = useState<string>(search.get("subsidiaryId") || ANY);
   const [selected, setSelected] = useState<ActivityRecordDTO | null>(null);
   const [evidence, setEvidence] = useState<EvidenceDTO[] | null>(null);
   const [evidenceCursor, setEvidenceCursor] = useState<string | null>(null);
@@ -286,6 +294,7 @@ export default function ReviewPage() {
       });
   };
   const [reason, setReason] = useState("");
+  useDashboardDirtyForm(!!selected && reason !== "");
   const [busy, setBusy] = useState(false);
 
   /**
@@ -320,7 +329,7 @@ export default function ReviewPage() {
    * (inc28-fuel-bulk D10): a batch's records are decided with the batch, so
    * the Records list leaves them out (`inBatch=false`).
    */
-  const [queueTab, setQueueTab] = useState<"records" | "batches">("records");
+  const [queueTab, setQueueTab] = useState<"records" | "batches">(search.get("tab") === "batches" ? "batches" : "records");
   const [batchTotal, setBatchTotal] = useState<number | null>(null);
   const [batchVersion, setBatchVersion] = useState(0);
   useEffect(() => {
@@ -1079,9 +1088,18 @@ export default function ReviewPage() {
                       thing on the screen: an approval here commits an entry to
                       the inventory that carries no emissions figure at all. */}
                   {isCalculated(selected.calculation)
-                    ? t("sheet.factorSource", { source: selected.calculation.source, version: selected.calculation.version })
+                    ? <>
+                        {formatReadAmount(selected.calculation.factorValue, locale)} {selected.calculation.factorUnit}
+                        <span className="block">{t("sheet.factorSource", { source: factorSourceLabel(selected.calculation.source), version: selected.calculation.version })}</span>
+                      </>
                     : tCommon("noFactor")}
                 </span>
+                {isProvenanceSnapshot(selected.calculation) && selected.calculation.factorRelease.publishedAt && (
+                  <>
+                    <span className="text-muted-foreground">{t("sheet.publishedOn")}</span>
+                    <span className="col-span-2 text-xs">{formatSealDate(selected.calculation.factorRelease.publishedAt, locale)}</span>
+                  </>
+                )}
                 {(() => {
                   const sealedAt = sealDateFor(sealDates, factorReleaseId(selected.calculation));
                   return sealedAt ? (

@@ -1,5 +1,6 @@
 "use client";
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
@@ -215,7 +216,9 @@ export function SavedMappings({
   }
 
   const changed = (m: BulkMappingDTO) =>
-    m.kind === "column_set" ? Object.keys(columnDrafts[m.id] ?? {}).length > 0 : mappingUpdateFor(m, drafts[m.id] ?? "") !== null;
+    m.kind === "column_set" ? Object.entries(columnDrafts[m.id] ?? {}).some(([field, value]) => value !== String(columnSetOf(m)[field] ?? "")) : mappingUpdateFor(m, drafts[m.id] ?? "") !== null;
+
+  useDashboardDirtyForm(open && !!mappings?.some(changed));
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>

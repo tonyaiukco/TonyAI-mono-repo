@@ -1,5 +1,6 @@
 'use client';
 
+import { EquipmentMassTrace } from "@/components/data-entry/equipment-mass-trace";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -224,6 +225,12 @@ function EmissionsAnalysisPageInner() {
   const [trendPeriod, setTrendPeriod] = useState<TrendPeriod>('monthly');
   const [historyCategory, setHistoryCategory] = useState<string>('all');
   const [dataViewMode, setDataViewMode] = useState<DataViewMode>('absolute');
+  const supportedScopesOnly = dataViewMode === 'intensity' || activeTab === 'targets';
+  useEffect(() => {
+    if (supportedScopesOnly && contextView.status === 'ready' && selectsScope3Only(contextView.context, c => CATEGORY_SCOPE_MAP[c as Category])) {
+      contextView.select({ ...contextView.context, scope: undefined, category: undefined });
+    }
+  }, [supportedScopesOnly, contextView]);
   const [intensity, setIntensity] = useState<ReportingIntensityData | null>(null);
 
   // Live data
@@ -723,6 +730,7 @@ function EmissionsAnalysisPageInner() {
           {/* The one reporting selection (LP3-02 N1): year, subsidiary, scope, category. */}
           {contextView.status === 'ready' && (
             <ReportingContextBar
+              supportedScopesOnly={supportedScopesOnly}
               context={contextView.context}
               subsidiaries={subsidiariesLoaded ? filterOptions : null}
               onSelect={contextView.select}
@@ -1439,7 +1447,8 @@ function EmissionsAnalysisPageInner() {
                       {selectedRecord.calculation.category === 'Electricity' && (
                         <Row label={t('drawer.marketBased')} value={t('drawer.noMarketBased')} />
                       )}
-                      <Row label={t('drawer.source')} value={factorSourceLabel(selectedRecord.calculation.source)} />
+                      <EquipmentMassTrace calculation={selectedRecord.calculation} />
+<Row label={t('drawer.source')} value={factorSourceLabel(selectedRecord.calculation.source)} />
                       <Row label={t('drawer.version')} value={selectedRecord.calculation.version} />
                       {(() => {
                         const sealedAt = sealDateFor(sealDates, factorReleaseId(selectedRecord.calculation));

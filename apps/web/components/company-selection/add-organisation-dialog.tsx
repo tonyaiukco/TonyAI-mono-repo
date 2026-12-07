@@ -1,5 +1,6 @@
 "use client";
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import { toast } from "sonner";
@@ -44,6 +45,7 @@ export function AddOrganisationDialog({
   const showError = useErrorToast();
   const [form, setForm] = useState<OrganisationForm>(EMPTY_ORGANISATION_FORM);
   const [saving, setSaving] = useState(false);
+  useDashboardDirtyForm(open && JSON.stringify(form) !== JSON.stringify(EMPTY_ORGANISATION_FORM));
   const requestId = useRef<string | null>(null);
 
   useEffect(() => {

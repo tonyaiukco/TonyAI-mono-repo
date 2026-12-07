@@ -331,9 +331,16 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
         .toEqual(company.subsidiaryId === S ? { diesel: '22', petrol: '0' } : { diesel: '0', petrol: '20', lpg: '30' });
     }
     expect(expected.size).toBe(2);
+    const matrixCell = async () => {
+      const response = ok(await http.call(user.id, 'GET', `/emissions/context/tracking-matrix?year=2025&subsidiaryId=${S}&category=${encodeURIComponent(MC)}`));
+      return response.data.rows[0].cells[0];
+    };
+    const empty = await matrixCell();
     const sent = ok(await http.call(user.id, 'POST', root + '/send', { ...body, previewToken: preview.previewToken }));
     expect(sent.formation).toMatchObject({ formed: 2, refused: [] });
     expect(sent.boundaryExclusions).toEqual(preview.boundaryExclusions);
+    // A bulk draft alone creates no tracking presence and changes no verdict.
+    expect(await matrixCell()).toEqual(empty);
     const cells = new DeclarationCellsController(owner, new AuditService(owner));
     expect((await cells.put(user, 2024, { subsidiaryId: T, locationId: null, category: MC, applicability: 'included' })).applied).toBe(true);
     expect(ok(await http.call(user.id, 'GET', root + '/summary')).boundaryExclusions).toEqual(preview.boundaryExclusions);
@@ -365,18 +372,33 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
       return [emissions.totals.total, dashboard.data.totals.total];
     };
     expect(await totals()).toEqual([0, 0]);
+    expect(await matrixCell()).toEqual(empty);
+    const batchS = await owner.fuelBatch.findFirstOrThrow({ where: { importBatchId: upload.id, subsidiaryId: S } });
+    ok(await http.call(user.id, 'POST', `/fuel-batches/${batchS.id}/reject`, {
+      seenSubmittedAt: batchS.submittedAt?.toISOString(), varianceReason: 'Please verify the allocation.',
+    }));
+    expect(await matrixCell()).toEqual(empty);
+    ok(await http.call(user.id, 'POST', `/fuel-batches/${batchS.id}/submit`, {}));
+    const manual = ok(await http.call(user.id, 'POST', '/activity-records', { subsidiaryId: S, category: MC, activityType: 'on_road_diesel',
+      reportingYear: 2025, reportingPeriod: 'monthly', periodValue: 'April', activityValue: 10, activityUnit: 'litres' }), 201);
+    // Pending manual plus pending packages: only the manual record is visible.
+    expect(await matrixCell()).toMatchObject({ status: 'incomplete', recordCount: 1 });
+
     for (const batch of batches) {
       const submitted = await owner.fuelBatch.findUniqueOrThrow({ where: { id: batch.id } });
       ok(await http.call(user.id, 'POST', `/fuel-batches/${batch.id}/approve`, { seenSubmittedAt: submitted.submittedAt?.toISOString() }));
     }
+    const approved = await owner.activityRecord.count({ where: { fuelBatchId: batchS.id, status: 'approved' } });
+    expect(approved).toBeGreaterThan(0);
+    const approvedCell = await matrixCell();
+    expect(approvedCell.recordCount).toBe(approved + 1);
+    expect(approvedCell.tCo2e).toBeCloseTo(expected.get(S)!, 12);
     const total = [...expected.values()].reduce((a, b) => a + b);
     for (const figure of await totals()) expect(figure).toBeCloseTo(total, 12);
     const { id: boundaryId } = ok(await http.call(user.id, 'GET', '/boundary-declarations/2025'));
     const capture = ok(await http.call(user.id, 'POST', '/report-datasets', { boundaryId }), 201);
     const report = ok(await http.call(user.id, 'GET', `/report-datasets/${capture.datasetId}`));
     expect(report.scopes.find((scope: { scope: number }) => scope.scope === 1).tCo2e).toBeCloseTo(total, 12);
-    const manual = ok(await http.call(user.id, 'POST', '/activity-records', { subsidiaryId: S, category: MC, activityType: 'on_road_diesel',
-      reportingYear: 2025, reportingPeriod: 'monthly', periodValue: 'April', activityValue: 10, activityUnit: 'litres' }), 201);
     ok(await http.upload(user.id, '/evidence', PDF, { recordIds: JSON.stringify([manual.id]) }), 201);
     ok(await http.call(user.id, 'POST', '/activity-records/' + manual.id + '/submit', {}));
     for (const figure of await totals()) expect(figure).toBeCloseTo(total + manual.calculation.tCo2e, 12);

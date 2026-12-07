@@ -2,6 +2,8 @@ import { test, expect } from '@playwright/test';
 import type { AuthUser, SubsidiaryDTO } from '@tonyai/shared-types';
 import enCompanySelection from '../apps/web/messages/en/companySelection.json';
 import enReview from '../apps/web/messages/en/review.json';
+import enDashboard from '../apps/web/messages/en/dashboard.json';
+import enCategories from '../apps/web/messages/en/categories.json';
 import enNav from '../apps/web/messages/en/nav.json';
 import enUsers from '../apps/web/messages/en/users.json';
 import {
@@ -383,15 +385,17 @@ test('switching company replaces dashboard figures and action items and applies 
   expect(me.ok()).toBe(true);
   const { id } = await me.json() as AuthUser;
   const admin = bearer(await getAccessToken(request, ADMIN_EMAIL));
-  // Logistics has the seed's flagged Fuel record. Manufacturing has Electricity only.
+  // Vary pending work independently from the seed. Membership, KPIs and routing are real.
   try {
     const set = await request.put(`${API_BASE}/users/${id}/access`, { headers: admin, data: { access: [
       { subsidiaryId: SUB.logistics, role: 'super_admin', categories: [] },
       { subsidiaryId: SUB.mfg, role: 'standard_user', categories: ['Electricity'] },
     ] } });
     expect(set.ok(), await set.text()).toBe(true);
+    await page.route('**/activity-records/metadata?**', route => route.fulfill({ json: { total: 0 } }));
+    await page.route('**/fuel-batches/metadata?**', route => route.fulfill({ json: { total: 1 } }));
     await login(page, DUAL_EMAIL, { membership: SUB.logistics });
-    const alerts = page.locator('[data-slot="card"]').filter({ has: page.getByText(/^Action Items/) }).last();
+    const work = page.getByRole('link', { name: enDashboard.alerts.reviewPending });
     // Reseeding preserves a company's edited reporting status. Use its register
     // entry for the pending count and its geography to distinguish the two views.
     const pending = page.locator('[data-slot="card"]').filter({ has: page.getByText('Pending', { exact: true }) });
@@ -403,12 +407,13 @@ test('switching company replaces dashboard figures and action items and applies 
       await expect(geographies.locator('[data-slot="badge"]')).toHaveText([`${company.geographyCode}1`]);
       await expect(pending.getByText(company.reportingStatus === 'pending' ? '1' : '0', { exact: true })).toBeVisible();
     };
-    await expect(alerts).toContainText('TonyAI Logistics');
+    await expect(work).toHaveAttribute('href', `/review?tab=batches&subsidiaryId=${SUB.logistics}`);
     await expectCompanyKpis(SUB.logistics);
-    await page.goto('/review');
+    await work.click();
+    await expect(page.getByTestId('review-tab-batches')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('review-show-all')).toBeVisible();
     await page.goto('/reports');
-    await expect(page.getByRole('cell', { name: 'Fuel', exact: true })).toBeVisible();
+    await expect(page.getByRole('cell', { name: enCategories.Fuel, exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Download PDF' })).toBeVisible();
     await page.goto('/users');
     await expect(page.getByRole('button', { name: enUsers.invite })).toBeVisible();
@@ -416,8 +421,7 @@ test('switching company replaces dashboard figures and action items and applies 
     await page.getByTestId(`membership-tile-${SUB.mfg}`).click();
     // A standard user's tile opens the dashboard (PR2).
     await page.waitForURL((url) => url.pathname === '/');
-    await expect(alerts).toContainText('No action items');
-    await expect(alerts).not.toContainText('TonyAI Logistics');
+    await expect(work).toHaveCount(0);
     await expectCompanyKpis(SUB.mfg);
     await page.goto('/review');
     await expect(page.getByText(enReview.gate.title, { exact: true })).toBeVisible();

@@ -50,16 +50,18 @@ import {
 // wording; its identity row names this version.
 // v5 (ng-kwh-engine): a gross energy bill's gross-to-net ratio among a record's inputs.
 // v6 (BUG-17): explains a refrigerant term priced on its refill.
-export const ISSUED_TABLES_RENDERER = 'tonyai-issuance-tables-v9';
+export const ISSUED_TABLES_RENDERER = 'tonyai-issuance-tables-v10';
 
 /** The issuance stores the PDF renderer identity and engine, not a table version. */
-export function usesLegacyTables(rendererVersion: string): boolean {
+export function issuedTableOptions(rendererVersion: string) {
   const version = /^tonyai-issuance-pdf-v(\d+)\b/.exec(rendererVersion);
-  return !version || Number(version[1]) < 11;
+  const pdfVersion = Number(version?.[1] ?? 0);
+  return { legacyTables: pdfVersion < 11, legacyFuelLabel: pdfVersion < 12 };
 }
 
 export interface IssuedTablesDocument {
   legacyTables?: boolean;
+  legacyFuelLabel?: boolean;
   includeMethodologyNotes?: boolean;
   issuanceId: string;
   issuedAt: string;
@@ -154,6 +156,7 @@ export async function issuedWorkbook(doc: IssuedTablesDocument): Promise<Buffer>
   const t = (key: IssuanceMessageKey, values?: Record<string, string | number>): string =>
     String(new IntlMessageFormat(messages[key], LOCALE_FORMAT_TAGS[language]).format(values));
   const label = (prefix: 'category' | 'period', value: string): string => {
+    if ((doc.legacyFuelLabel || doc.legacyTables) && prefix === 'category' && value === 'Fuel') return messages.legacyFuelCategory;
     const key = `${prefix} ${value}` as IssuanceMessageKey;
     return key in messages ? messages[key] : value;
   };
@@ -200,7 +203,7 @@ export async function issuedWorkbook(doc: IssuedTablesDocument): Promise<Buffer>
     [t('identityFingerprint'), `${dataset.fingerprint.algorithm}:${dataset.fingerprint.hex}`, dataset.fingerprint.canonicalization],
     [t('identityCaptured'), dataset.capturedAt],
     [t('identityIssued'), doc.issuedAt],
-    [t('identityTables'), doc.legacyTables ? 'tonyai-issuance-tables-v8' : ISSUED_TABLES_RENDERER],
+    [t('identityTables'), doc.legacyTables ? 'tonyai-issuance-tables-v8' : doc.legacyFuelLabel ? 'tonyai-issuance-tables-v9' : ISSUED_TABLES_RENDERER],
     [t('tablesNote')],
   ]);
 

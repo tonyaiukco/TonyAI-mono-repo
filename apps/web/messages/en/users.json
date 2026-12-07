@@ -12,7 +12,7 @@
     "name": "Name",
     "role": "Role",
     "status": "Status",
-    "access": "Subsidiaries",
+    "access": "Companies",
     "actions": "Actions"
   },
   "roles": {

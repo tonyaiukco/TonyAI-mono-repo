@@ -99,8 +99,8 @@ test('the live tab is marked live and says what the boundary covers', async ({ p
   for (const id of ['live-banner', 'coverage-card', 'scope3-disclosure', 'non-authoritative-warning']) {
     await expect(page.getByTestId(id)).toHaveCount(0);
   }
-  // The review badge says what it is, beside the note that it certifies nothing.
-  await expect(page.getByTestId('status-note')).toContainText('not an inventory certification');
+  // The badge stands on its own.
+  await expect(page.getByTestId('status-note')).toHaveCount(0);
 });
 
 test('a Scope 3 selection reads "Not covered", never 0', async ({ page }) => {

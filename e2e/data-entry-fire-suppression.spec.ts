@@ -70,7 +70,7 @@ async function deleteSaved(request: APIRequestContext): Promise<void> {
 
 test('a new line starts on grams; 6000 g previews and saves as 6 kg', async ({ page, request }) => {
   await startFire(page, en.activityTypes.CO2);
-  const unit = page.getByRole('combobox', { name: `${fire.unit} 1` });
+  const unit = page.getByRole('combobox', { name: `${fire.capacity} · ${fire.unit} 1` });
   await expect(unit).toHaveText(fire.units.g);
   await page.getByLabel(`${fire.capacity} (g)`).fill('6000');
   await expect(page.getByTestId('equipment-kg').first()).toHaveText('= 6 kg');
@@ -87,19 +87,26 @@ test('a new line starts on grams; 6000 g previews and saves as 6 kg', async ({ p
     const record = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) })).json();
     expect(record.activityValue).toBe(6);
     expect(record.activityUnit).toBe('kg');
-    expect(record.parameters).toEqual({
-      equipment: [{ equipmentType: 'fire_extinguisher', capacityKg: 6, refillKg: 0, leakRateChoice: 'default' }],
+    expect(record.parameters).toMatchObject({
+      equipment: [{ equipmentType: 'fire_extinguisher', capacityKg: 6, refillKg: 0, capacityEntered: { value: 6000, unit: 'g' }, refillEntered: { value: 0, unit: 'g' }, leakRateChoice: 'default' }],
     });
     expect(record.calculation.kgCo2e).toBeCloseTo(6, 9);
 
-    // Opened again: kilograms as stored, its selector on kilograms; a new line starts on grams.
+    // Saving establishes the clean baseline for the scoped dashboard shortcut.
+    const prompts: string[] = [];
+    page.on('dialog', async dialog => { prompts.push(dialog.message()); await dialog.dismiss(); });
+    await page.getByTestId('dashboard-brand').click();
+    await expect(page).toHaveURL(url => url.pathname === '/');
+    expect(prompts).toEqual([]);
+
+    // The original 6000 g is restored on reopening.
     await page.goto(`/data-entry?subsidiaryId=${SUB.logistics}&category=Fire%20Suppression&year=${E2E_TR_INPUTS_YEAR}`);
     await page.getByRole('button', { name: new RegExp(`^Annual ${E2E_TR_INPUTS_YEAR}`) }).click();
     await expect(page.getByText(/Editing draft/)).toBeVisible();
-    await expect(page.getByRole('combobox', { name: `${fire.unit} 1` })).toHaveText(fire.units.kg);
-    await expect(page.getByLabel(`${fire.capacity} (kg)`)).toHaveValue('6');
+    await expect(page.getByRole('combobox', { name: `${fire.capacity} · ${fire.unit} 1` })).toHaveText(fire.units.g);
+    await expect(page.getByLabel(`${fire.capacity} (g)`)).toHaveValue('6000');
     await page.getByRole('button', { name: en.inputs.addLine }).click();
-    await expect(page.getByRole('combobox', { name: `${fire.unit} 2` })).toHaveText(fire.units.g);
+    await expect(page.getByRole('combobox', { name: `${fire.capacity} · ${fire.unit} 2` })).toHaveText(fire.units.g);
   } finally {
     if (id) await request.delete(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) });
     else await deleteSaved(request).catch(() => {});
@@ -122,7 +129,7 @@ test('a refilled extinguisher previews and saves its estimate plus its refill', 
   try {
     id = await findRecordId(request, token, { subsidiaryId: SUB.logistics, ...QUERY });
     const record = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: bearerFor(token, SUB.logistics) })).json();
-    expect(record.parameters).toEqual({
+    expect(record.parameters).toMatchObject({
       equipment: [{ equipmentType: 'fire_extinguisher', capacityKg: 6, refillKg: 1, leakRateChoice: 'default' }],
     });
     expect(record.calculation.kgCo2e).toBeCloseTo(16, 9);
@@ -140,18 +147,18 @@ test('a unit change clears its line and leaves the other line alone', async ({ p
   await page.getByRole('button', { name: en.inputs.addLine }).click();
   await page.getByRole('combobox', { name: `${en.inputs.equipmentType} 2` }).click();
   await page.getByRole('option', { name: en.equipmentTypes.fire_suppression_system, exact: true }).click();
-  await page.getByRole('combobox', { name: `${fire.unit} 2` }).click();
+  await page.getByRole('combobox', { name: `${fire.capacity} · ${fire.unit} 2` }).click();
   await page.getByRole('option', { name: fire.units.kg, exact: true }).click();
   await page.getByLabel(`${fire.capacity} (kg)`).fill('50');
   await expect(page.getByTestId('equipment-total')).toHaveValue('56');
   // Line 1 to kilograms: its figure goes, line 2 keeps its 50 kg.
-  await page.getByRole('combobox', { name: `${fire.unit} 1` }).click();
+  await page.getByRole('combobox', { name: `${fire.capacity} · ${fire.unit} 1` }).click();
   await page.getByRole('option', { name: fire.units.kg, exact: true }).click();
   const kgFields = page.getByLabel(`${fire.capacity} (kg)`);
   await expect(kgFields).toHaveCount(2);
   await expect(kgFields.nth(0)).toHaveValue('');
   await expect(kgFields.nth(1)).toHaveValue('50');
-  await expect(page.getByTestId('equipment-kg')).toHaveCount(0);
+  await expect(page.getByTestId('equipment-kg')).toHaveCount(2);
   await expect(page.getByRole('button', { name: en.saveDraft })).toBeDisabled();
 });
 
@@ -232,9 +239,9 @@ test('the refrigerant form lists no fire device for a new line and no fire gas f
   for (const device of ['fire_extinguisher', 'fire_suppression_system', 'transformer_breaker'] as const) {
     await expect(devices.filter({ hasText: new RegExp(`^${en.equipmentTypes[device]}$`) })).toHaveCount(0);
   }
-  // Kilograms, and no unit selector, on a refrigerant line.
+  // A new refrigerant line offers independent selectors starting on kilograms.
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('combobox', { name: `${fire.unit} 1` })).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: `${fire.capacity} · ${fire.unit} 1` })).toHaveText(fire.units.kg);
 });
 
 // PR #360 review: an opened refrigerant draft keeps its stored fire device

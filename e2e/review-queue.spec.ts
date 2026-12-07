@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import enCategories from '../apps/web/messages/en/categories.json';
 import enReview from '../apps/web/messages/en/review.json';
 import {
   ADMIN2_EMAIL,
@@ -284,7 +285,7 @@ test("the company's super admin takes a standard user's record into review and a
     // In the default view: it awaits this user's decision.
     const row = page
       .locator('table tbody tr', { hasText: 'TonyAI Energy' })
-      .filter({ hasText: 'Fuel' })
+      .filter({ hasText: enCategories.Fuel })
       .filter({ hasText: 'Q1 2026' });
 
     // The discriminating case for the actor column: this record was created
@@ -386,11 +387,11 @@ test('the queue is ordered by longest WAIT, not by oldest draft', async ({ page,
   const rowFor = (category: string) =>
     rows.filter({ hasText: category }).filter({ hasText: 'Q2 2026' });
   await expect(rowFor('Natural Gas')).toHaveCount(1);
-  await expect(rowFor('Fuel')).toHaveCount(1);
+  await expect(rowFor(enCategories.Fuel)).toHaveCount(1);
 
   const text = await rows.allInnerTexts();
   const waitedLonger = text.findIndex((t) => t.includes('Natural Gas') && t.includes('Q2 2026'));
-  const draftedEarlier = text.findIndex((t) => t.includes('Fuel') && t.includes('Q2 2026'));
+  const draftedEarlier = text.findIndex((t) => t.includes(enCategories.Fuel) && t.includes('Q2 2026'));
   expect(waitedLonger).toBeGreaterThanOrEqual(0);
   // The year-old DRAFT sorts BELOW the record that has actually waited longer.
   // Sorting on `createdAt` would put it on top, which is the misstatement this

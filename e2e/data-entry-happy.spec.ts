@@ -37,7 +37,7 @@ test('data entry: draft → live preview → evidence → submit → approve →
   // Activity value → live preview (the "Emission factor" row only renders on a
   // successful calculation).
   await page.getByPlaceholder('e.g. 45000').fill('12500');
-  await expect(page.getByText('Emission factor')).toBeVisible();
+  await expect(page.getByText('Emission factor', { exact: true })).toBeVisible();
 
   // Save draft — the evidence vault appears once the record has an id.
   await page.getByRole('button', { name: 'Save draft' }).click();
