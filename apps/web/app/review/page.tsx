@@ -15,7 +15,8 @@ import {
   shouldStartReviewOnOpen,
 } from "@/lib/record-lifecycle-view";
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   AlertTriangle,
@@ -120,6 +121,11 @@ function formatDate(iso: string, locale: Locale): string {
 }
 
 export default function ReviewPage() {
+  return <Suspense fallback={null}><ReviewQueuePage /></Suspense>;
+}
+
+function ReviewQueuePage() {
+  const search = useSearchParams();
   const tRoles = useTranslations("users");
   const tAnomaly = useTranslations("anomaly");
   const tEvidence = useTranslations("evidence");
@@ -151,7 +157,7 @@ export default function ReviewPage() {
   // The selection on screen could not be read: said so, never "nothing waiting".
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [subsidiaryId, setSubsidiaryId] = useState<string>(ANY);
+  const [subsidiaryId, setSubsidiaryId] = useState<string>(search.get("subsidiaryId") || ANY);
   const [selected, setSelected] = useState<ActivityRecordDTO | null>(null);
   const [evidence, setEvidence] = useState<EvidenceDTO[] | null>(null);
   const [evidenceCursor, setEvidenceCursor] = useState<string | null>(null);
@@ -323,7 +329,7 @@ export default function ReviewPage() {
    * (inc28-fuel-bulk D10): a batch's records are decided with the batch, so
    * the Records list leaves them out (`inBatch=false`).
    */
-  const [queueTab, setQueueTab] = useState<"records" | "batches">("records");
+  const [queueTab, setQueueTab] = useState<"records" | "batches">(search.get("tab") === "batches" ? "batches" : "records");
   const [batchTotal, setBatchTotal] = useState<number | null>(null);
   const [batchVersion, setBatchVersion] = useState(0);
   useEffect(() => {

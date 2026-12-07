@@ -92,6 +92,13 @@ test('a new line starts on grams; 6000 g previews and saves as 6 kg', async ({ p
     });
     expect(record.calculation.kgCo2e).toBeCloseTo(6, 9);
 
+    // Saving establishes the clean baseline for the scoped dashboard shortcut.
+    const prompts: string[] = [];
+    page.on('dialog', async dialog => { prompts.push(dialog.message()); await dialog.dismiss(); });
+    await page.getByTestId('dashboard-brand').click();
+    await expect(page).toHaveURL(url => url.pathname === '/');
+    expect(prompts).toEqual([]);
+
     // The original 6000 g is restored on reopening.
     await page.goto(`/data-entry?subsidiaryId=${SUB.logistics}&category=Fire%20Suppression&year=${E2E_TR_INPUTS_YEAR}`);
     await page.getByRole('button', { name: new RegExp(`^Annual ${E2E_TR_INPUTS_YEAR}`) }).click();

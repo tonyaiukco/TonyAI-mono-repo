@@ -44,6 +44,12 @@ test('a masterkey saves a company cell, closes the whole year with reasons and r
     expect(closed?.exclusions).toHaveLength(count);
     if (count) expect(closed?.exclusions.some(c => c.reason === 'Reviewed company exclusion')).toBe(true);
     await expect(cell).toBeDisabled();
+    const closedDeclaration = page.waitForResponse(response =>
+      response.url().endsWith(`/boundary-declarations/${year}`) && response.ok());
+    await page.goto(`/data-entry?subsidiaryId=${SUB.logistics}&year=${year}&category=Fugitive%20Gas`);
+    await closedDeclaration;
+    await expect(page.getByRole('button', { name: 'Edit annual gas composition' })).toHaveCount(0);
+    await page.goto(url);
     await reopen.click();
     await page.getByLabel('Reason for reopening').fill('Correct the inventory');
     await reopen.click();

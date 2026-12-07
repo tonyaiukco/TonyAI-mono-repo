@@ -19,6 +19,11 @@ test('only the masterkey opens the annual leakage editor and explicitly selects 
     await login(page, ADMIN_EMAIL);
     expect((await page.goto(editor))?.status()).toBe(404);
     await expect(page.getByLabel('Methane share')).toHaveCount(0);
+    const inline = `/data-entry?subsidiaryId=${id}&year=${year}&category=Fugitive%20Gas`;
+    const excluded = page.waitForResponse(r => r.url().endsWith(`/${year}/companies/${id}/entry-categories`) && r.ok());
+    await page.goto(inline);
+    expect((await (await excluded).json()).categories).not.toContain('Fugitive Gas');
+    await expect(page.getByRole('button', { name: en.editLeakageComposition })).toHaveCount(0);
     await declareTestCategories(request, id, year, ['Fugitive Gas']);
     await page.goto(`/data-entry?subsidiaryId=${id}&year=${year}&category=Fugitive%20Gas`);
     const edit = page.getByRole('button', { name: 'Edit annual gas composition' });
