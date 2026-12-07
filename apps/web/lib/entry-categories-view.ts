@@ -59,7 +59,7 @@ export function categoryGate(
 ): CategoryGate {
   if (!subsidiaryId) return { kind: 'open', categories };
   const shown = requested ?? current;
-  if (shown !== null && closedCategories(user, subsidiaryId).includes(shown) && offeredCategories(user, subsidiaryId).includes(shown)) {
+  if (shown !== null && closedCategories(user, subsidiaryId).includes(shown) && (requested === null || offeredCategories(user, subsidiaryId).includes(shown))) {
     return { kind: 'closed', category: shown, categories };
   }
   if (categories.length === 0) return { kind: 'none' };
