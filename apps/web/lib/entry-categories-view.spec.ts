@@ -119,6 +119,14 @@ describe('a category closed by a central reporter is shown as closed (phase3 tas
     expect(categoryGate(user, A, 'Mobile Combustion', 'Electricity')).toMatchObject({ kind: 'closed', category: 'Mobile Combustion' });
   });
 
+  it('explains a centrally entered default even when membership access omits the category', () => {
+    const member = { ...standardUser([{ subsidiaryId: A, categories: ['Water'] }]), closedCategories: user.closedCategories };
+    expect(categoryGate(member, A, null, 'Mobile Combustion')).toEqual({
+      kind: 'closed', category: 'Mobile Combustion', categories: ['Water'],
+    });
+    expect(categoryGate(member, A, 'Fuel')).toMatchObject({ kind: 'not_granted', category: 'Fuel' });
+  });
+
   it('another category the grant does not name is entered as before', () => {
     expect(categoryGate(user, A, null, 'Electricity')).toEqual({ kind: 'open', categories: ['Electricity', 'Mobile Combustion'] });
   });
