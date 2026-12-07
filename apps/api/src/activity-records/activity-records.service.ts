@@ -69,6 +69,7 @@ import {
   type PendingRouting,
 } from '@tonyai/shared-types';
 import { PrismaService } from '../prisma/prisma.service';
+import { assertEntryBoundary, checkEntryBoundary } from '../inventory-boundary/entry-eligibility';
 import { treeTriggerRefusal } from '../subsidiaries/tree-errors';
 import { generationFuelRecords } from './generation-fuel-records';
 import { quoteCallerText } from '../common/caller-text';
@@ -101,7 +102,7 @@ import {
 } from './lifecycle-lock';
 import { CreateActivityRecordDto } from './dto/create-activity-record.dto';
 import { UpdateActivityRecordDto } from './dto/update-activity-record.dto';
-import { recordParametersIssues } from './dto/record-parameters.dto';
+import { canonicalEquipmentParameters, recordParametersIssues } from './dto/record-parameters.dto';
 import {
   ActivityRecordFiltersQueryDto,
   ActivityRecordPageQueryDto,
@@ -1032,11 +1033,18 @@ export class ActivityRecordsService {
     return company?.geographyCode ?? null;
   }
 
+  async pricePackageRecord(user: RequestUser, dto: CreateActivityRecordDto) {
+    return this.readsInOrganisation(dto.subsidiaryId, user.organisationId, 'subsidiary_not_found', () =>
+      this.recordCalculation.computeSnapshot(dto.subsidiaryId, user.accessibleSubsidiaryIds, dto.category,
+        dto.reportingYear, dto.activityValue, dto.activityUnit, dto.locationId, dto.activityType ?? null,
+        { reportingPeriod: dto.reportingPeriod, parameters: null }));
+  }
+
   async previewCreate(
     user: RequestUser,
     dto: CreateActivityRecordDto,
     /** A fuel batch's record (inc28-fuel-bulk D2): the exact repeat is looked for in that batch only. */
-    options: { fuelBatchId?: string } = {},
+    options: { fuelBatchId?: string; dryRun?: boolean } = {},
   ): Promise<{
     /**
      * The identities this method VALIDATED, returned rather than left for the
@@ -1054,6 +1062,7 @@ export class ActivityRecordsService {
     calculation: ActivityCalculationSnapshot;
     scope: number;
     verdict: AnomalyVerdict;
+    parameters: RecordParameters | null;
     /** The reporting entity the record is stored with: the company itself
      *  (phase3 design D7: new records name no other). */
     reportedBySubsidiaryId: string;
@@ -1103,6 +1112,7 @@ export class ActivityRecordsService {
     const activityType = dto.activityType ?? null;
     assertActivityTypeNamed(dto.category, activityType, await this.untypedGeography(this.prisma, user, dto.category, activityType, dto.subsidiaryId, dto.locationId));
     assertRecordParameters(dto.category, dto.parameters);
+    const parameters = canonicalEquipmentParameters(dto.parameters);
     assertElectricitySupplier(dto.category, dto.input);
     // The reads below answer about the company — its period, its slot, its
     // geography and baseline. Should it have moved to another organisation
@@ -1151,9 +1161,12 @@ export class ActivityRecordsService {
         dto.activityUnit,
         dto.locationId,
         activityType,
-        { reportingPeriod: dto.reportingPeriod, parameters: dto.parameters ?? null },
+        { reportingPeriod: dto.reportingPeriod, parameters },
       );
 
+      if (options.dryRun) {
+        await checkEntryBoundary(this.prisma, user.organisationId, { ...dto, periodValue, activityType, locationId: dto.locationId ?? null });
+      }
       const verdict = await this.recordCalculation.detectAnomalyFor(calculation, {
         subsidiaryId: dto.subsidiaryId,
         locationId: dto.locationId ?? null,
@@ -1165,7 +1178,7 @@ export class ActivityRecordsService {
       }, {
         activityValue: dto.activityValue,
         activityUnit: dto.activityUnit,
-        parameters: dto.parameters ?? null,
+        parameters,
       });
       return { calculation, scope, verdict };
     });
@@ -1178,6 +1191,7 @@ export class ActivityRecordsService {
       calculation,
       scope,
       verdict,
+      parameters,
       reportedBySubsidiaryId,
       entryParty,
     };
@@ -1245,6 +1259,7 @@ export class ActivityRecordsService {
     // TA025 will read. Before the period's read: a company moved to another
     // organisation answers as unknown, not with that organisation's lock.
     await lockAuthorAccess(tx, user, subsidiaryId, dto.category, 'create');
+    await assertEntryBoundary(tx, user.organisationId, { ...period, category: dto.category, activityType, locationId });
     await this.assertPeriodNotLocked(period, tx);
     const entryParty = entryPartyOf(user, subsidiaryId);
     await assertNotExactDuplicate(tx, {
@@ -1283,7 +1298,7 @@ export class ActivityRecordsService {
         // one as `inputUnit` until the record is next edited. See `storedUnit`.
         activityUnit: storedUnit(dto.activityUnit),
         input: (dto.input ?? undefined) as Prisma.InputJsonValue | undefined,
-        parameters: (dto.parameters ?? undefined) as Prisma.InputJsonValue | undefined,
+        parameters: (prepared.parameters ?? undefined) as Prisma.InputJsonValue | undefined,
         calculation: calculation as unknown as Prisma.InputJsonValue,
         createdBy: user.id,
         varianceReason: dto.varianceReason ?? null,
@@ -1337,10 +1352,10 @@ export class ActivityRecordsService {
   private async assertEntityOpen(subsidiaryId: string, organisationId: string | null): Promise<void> {
     const node = await this.prisma.subsidiary.findUnique({
       where: { id: subsidiaryId },
-      select: { nodeType: true, control: true, organisationId: true },
+      select: { nodeType: true, control: true, organisationId: true, retiredAt: true },
     });
     if (!node || node.organisationId !== organisationId) throw new ResourceNotFoundError('subsidiary_not_found');
-    if (!holdsRecords(node)) throw new EntityClosedToDataEntryError();
+    if (node.retiredAt || !holdsRecords(node)) throw new EntityClosedToDataEntryError();
   }
 
   /**
@@ -1404,15 +1419,16 @@ export class ActivityRecordsService {
     }
     // Refused rather than cleared when a record moves category: the user clears
     // them by sending null, as with the activity type above.
-    const parameters = ((dto.parameters !== undefined ? dto.parameters : existing.parameters) ?? null) as RecordParameters | null;
+    const inputParameters = ((dto.parameters !== undefined ? dto.parameters : existing.parameters) ?? null) as RecordParameters | null;
     // An edit that would change or remove a stored self-generation block must
     // name the version it was made on: a client that names none, such as a tab
     // from before the self-gen-model deploy or a script, cannot be shown to
     // have read the block, and must not erase it (self-gen-model review).
-    if (dto.seenUpdatedAt === undefined && holdsSelfGeneration(existing) && !sameParameters(existing.parameters, parameters)) {
+    if (dto.seenUpdatedAt === undefined && holdsSelfGeneration(existing) && !sameParameters(existing.parameters, inputParameters)) {
       throw new EditVersionRequiredError();
     }
-    assertRecordParameters(category, parameters);
+    assertRecordParameters(category, inputParameters);
+    const parameters = canonicalEquipmentParameters(inputParameters, category === existing.category ? existing.parameters : null);
     // Only an edit that sends `input` can change the supplier.
     if (dto.input !== undefined) assertElectricitySupplier(category, dto.input, existing.input);
 
@@ -1523,7 +1539,7 @@ export class ActivityRecordsService {
     if (dto.parameters !== undefined) {
       data.parameters = dto.parameters === null
         ? Prisma.DbNull
-        : (dto.parameters as unknown as Prisma.InputJsonValue);
+        : (parameters as unknown as Prisma.InputJsonValue);
     }
     if (dto.varianceReason !== undefined) data.varianceReason = dto.varianceReason;
 
@@ -1550,6 +1566,7 @@ export class ActivityRecordsService {
           // was authorised is not written to — the same judgement a create
           // makes, and before the period reads. Only the author edits.
           await lockAuthorAccess(tx, user, current.subsidiaryId, category, 'edit');
+          await assertEntryBoundary(tx, user.organisationId, { ...target, locationId, activityType, category }, current.reportingYear);
           await this.assertPeriodNotLocked(periodOf(current), tx);
           if (moves) await this.assertPeriodNotLocked(target, tx);
           // An edit that moves a draft to another category or period meets
@@ -1846,6 +1863,7 @@ export class ActivityRecordsService {
     // K11: the figure the anomaly gate reads, and the one this submit hands
     // to review, is the one the engine gives now — or nothing moves.
     this.assertFresh('submit', seen, record, recomputed);
+    await assertEntryBoundary(tx, user.organisationId, record);
     await this.assertCompositionCurrent(tx, 'submit', record, recomputed);
     // Anomaly gate (VAR §2.2 / §4.3 / §8): re-evaluate against the baseline as of
     // submit time — a comparable period may have been committed since the draft
@@ -2082,6 +2100,7 @@ export class ActivityRecordsService {
     // figure rewritten outside the API, is refused here — the reviewer
     // returns the record and its author saves it again (L4).
     this.assertFresh('approve', seen, record, recomputed);
+    await assertEntryBoundary(tx, user.organisationId, record);
     await this.assertCompositionCurrent(tx, 'approve', record, recomputed);
     await assertApprovalStanding(tx, libraryVersion, record.category, record.calculation as unknown as ActivityCalculationSnapshot);
     // Clear any earlier rejection note: an approved record showing last

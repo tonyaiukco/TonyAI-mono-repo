@@ -1,5 +1,5 @@
 import type { Prisma } from '@tonyai/db';
-import { declarationSelection, INVENTORY_CATEGORIES } from '@tonyai/shared-types';
+import { declarationSelection, INVENTORY_CATEGORIES, PENDING_REVIEW_STATUSES } from '@tonyai/shared-types';
 
 /** The company/year pairs admitted by the current inventory. A site's
  * records inherit the company selection; existing status and access filters
@@ -35,7 +35,9 @@ export async function declaredRecords(
       if (categories.length) allowed.push({ subsidiaryId, reportingYear: declaration.reportingYear, category: { in: categories } });
     }
   }
-  return { OR: allowed };
+  // Bulk packages enter the inventory at approval. Keep the individual-record
+  // review lifecycle and the historical withdrawal rows visible to their readers.
+  return { OR: allowed, NOT: { fuelBatch: { source: 'bulk' }, status: { in: [...PENDING_REVIEW_STATUSES] } } };
 }
 
 /** Apply explicit company decisions before projecting an inherited site or source. */

@@ -1,3 +1,4 @@
+import { undeclaredInventoryWhere } from '../../test/fixtures/company-declaration';
 import { ForbiddenException, HttpException } from '@nestjs/common';
 import { Prisma } from '@tonyai/db';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -167,7 +168,7 @@ describe('ReportDatasetsService.capture', () => {
       db.tx.activityRecordEvidence.count.mockResolvedValueOnce(10_001);
       expect(answered(await failure(service.capture(admin, { boundaryId: BOUNDARY_ID })))).toBe('query_too_broad');
       expect(db.tx.activityRecordEvidence.count).toHaveBeenLastCalledWith({
-        where: { activityRecord: { subsidiaryId: { in: ['sub-1', 'sub-2'] }, reportingYear: 2026, AND: [{ OR: [{ scope: 3 }] }], scope: { in: [1, 2] } } },
+        where: { activityRecord: { subsidiaryId: { in: ['sub-1', 'sub-2'] }, reportingYear: 2026, AND: [undeclaredInventoryWhere], scope: { in: [1, 2] } } },
       });
       expect(db.tx.inventoryBoundary.updateMany).not.toHaveBeenCalled();
     });
@@ -175,11 +176,11 @@ describe('ReportDatasetsService.capture', () => {
     it("counts the selection's Scope 1/2 records of the declared subsidiaries, or the extract's one", async () => {
       await service.capture(admin, { boundaryId: BOUNDARY_ID, scope: 2, category: 'Electricity' });
       expect(db.tx.activityRecord.count).toHaveBeenCalledWith({
-        where: { subsidiaryId: { in: ['sub-1', 'sub-2'] }, reportingYear: 2026, AND: [{ OR: [{ scope: 3 }] }], scope: { in: [2] }, category: 'Electricity' },
+        where: { subsidiaryId: { in: ['sub-1', 'sub-2'] }, reportingYear: 2026, AND: [undeclaredInventoryWhere], scope: { in: [2] }, category: 'Electricity' },
       });
       await service.capture(admin, { boundaryId: BOUNDARY_ID, subsidiaryId: 'sub-2' });
       expect(db.tx.activityRecord.count).toHaveBeenLastCalledWith({
-        where: { subsidiaryId: { in: ['sub-2'] }, reportingYear: 2026, AND: [{ OR: [{ scope: 3 }] }], scope: { in: [1, 2] } },
+        where: { subsidiaryId: { in: ['sub-2'] }, reportingYear: 2026, AND: [undeclaredInventoryWhere], scope: { in: [1, 2] } },
       });
     });
 

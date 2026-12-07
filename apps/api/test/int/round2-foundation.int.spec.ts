@@ -1,3 +1,4 @@
+import { declareEntryCategories } from './entry-declaration-fixture';
 import { inheritDeclaration } from './inherited-declaration-fixture';
 /**
  * phase3-round2-foundation (PR1 of Phase 3 Round 2) on the real database, as
@@ -211,6 +212,7 @@ describe('one identity in two organisations (tasks 2.2–2.4)', () => {
       ...person, role: UserRole.standard_user, organisationId: B.organisationId, accessibleSubsidiaryIds: [B.subsidiaryId],
       categoryGrants: { [B.subsidiaryId]: ['Electricity'] }, grantKinds: { [B.subsidiaryId]: 'assigned' }, membership: { kind: 'company', subsidiaryId: B.subsidiaryId },
     };
+    await declareEntryCategories(owner, B, [2026], ['Electricity']);
     const record = await createRecord(runtime, B, { createdBy: person.id }, { priced: true });
     await attachEvidence(runtime, B, [record.id]);
     const submitted = await lifecycleServices(runtime).records.submit(inB, record.id);
@@ -223,6 +225,7 @@ describe('one identity in two organisations (tasks 2.2–2.4)', () => {
   });
 
   it('a membership ended after the guard admitted the request acts with nothing at the write: a decision, an author lock, a bulk re-read and an administrator', async () => {
+    await declareEntryCategories(owner, A, [2026], ['Electricity']);
     const services = lifecycleServices(runtime);
     const record = await createRecord(runtime, A, { createdBy: A.users.standardUser.id }, { priced: true });
     await attachEvidence(runtime, A, [record.id]);
@@ -638,6 +641,7 @@ describe('notice receipts (task 2.7)', () => {
 });
 
 describe('review assignments of each submission attempt (tasks 3.1, 3.2)', () => {
+  beforeEach(() => declareEntryCategories(owner, A, [2025, 2026], ['Electricity', 'Mobile Combustion']));
   const s = () => lifecycleServices(runtime);
   const assignments = (where: Prisma.ReviewAssignmentWhereInput) =>
     owner.reviewAssignment.findMany({ where, orderBy: { submissionCount: 'asc' }, select: { subject: true, queue: true, reason: true, submissionCount: true, packageAssignmentId: true, subsidiaryId: true, organisationId: true } });

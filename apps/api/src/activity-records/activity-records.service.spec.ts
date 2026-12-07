@@ -1,3 +1,4 @@
+import { companyDeclaration } from '../../test/fixtures/company-declaration';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   BadRequestException,
@@ -206,6 +207,9 @@ function lockedAccessRows(people: Map<string, Person>, userId: unknown) {
 function createPrismaMock() {
   const people = defaultPeople();
   const client = {
+    boundaryDeclaration: { findMany: vi.fn(async ({ where, select }) =>
+      where.reportingYear.in.map((year: number) => companyDeclaration(year, select.entities.where.subsidiaryId.in))) },
+
     // The lifecycle locks (`lifecycle-lock.ts`): row locks read back one row
     // — the record was there to lock — and the period's advisory lock runs as
     // a statement.
@@ -7416,7 +7420,7 @@ describe('ActivityRecordsService — a node closed to data entry (inc26-group-tr
     expect(prisma.tx.activityRecord.create).not.toHaveBeenCalled();
     expect(audit.record).not.toHaveBeenCalled();
     // The gate reads only the company's type, control and organisation.
-    expect(prisma.subsidiary.findUnique).toHaveBeenCalledWith({ where: { id: 'sub-1' }, select: { nodeType: true, control: true, organisationId: true } });
+    expect(prisma.subsidiary.findUnique).toHaveBeenCalledWith({ where: { id: 'sub-1' }, select: { nodeType: true, control: true, organisationId: true, retiredAt: true } });
   });
 
   it('lets an ordinary controlled company, and the holding, through', async () => {

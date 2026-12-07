@@ -1,3 +1,4 @@
+import { declareEntryCategories } from './entry-declaration-fixture';
 import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { Prisma, ActivityRecordStatus } from '@tonyai/db';
@@ -49,6 +50,7 @@ beforeAll(() => {
 
 beforeEach(async () => {
   tenant = await createTenant();
+  await declareEntryCategories(owner, tenant, [YEAR, 2026]);
   warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
 });
 
@@ -650,6 +652,7 @@ describe('K11 and the TR rules (LP4-02, D5, D7, D11)', () => {
 
 
 describe('K11 — the refrigerant rule returns to the sum (specification v2.1 §2.5 A)', () => {
+  beforeEach(() => declareEntryCategories(owner, tenant, [2024, 2025], ['Refrigerants']));
   beforeAll(loadTrReleases);
 
   it('refuses a submitted snapshot priced on the refill alone, and approves no-refill and no-capacity snapshots', async () => {

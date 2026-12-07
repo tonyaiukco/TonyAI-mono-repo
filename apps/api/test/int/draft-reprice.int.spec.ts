@@ -1,3 +1,4 @@
+import { declareEntryCategories } from './entry-declaration-fixture';
 import { ActivityRecordStatus, type Prisma } from '@tonyai/db';
 import type { CalculationResultV3 } from '@tonyai/shared-types';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,6 +43,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   tenant = await createTenant();
+  await declareEntryCategories(owner, tenant, [YEAR], ['Refrigerants', 'Mobile Combustion']);
   await owner.subsidiary.update({ where: { id: tenant.subsidiaryId }, data: { geographyCode: 'TR' } });
 });
 afterEach(async () => { await tenant?.cleanup(); });

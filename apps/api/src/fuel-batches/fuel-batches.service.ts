@@ -1,3 +1,4 @@
+import { lockEntryYears } from '../inventory-boundary/entry-eligibility';
 import { sealedLibraryVersion } from '../calculations/approval-standing';
 import { readPackageSummary } from './package-summary';
 import ExcelJS from 'exceljs';
@@ -561,6 +562,9 @@ export class FuelBatchesService {
         // takes that row first) waits for the decision (third review, P2).
         if (action === 'review' || action === 'approve' || action === 'reject') {
           await tx.$queryRaw`SELECT 1 FROM profiles WHERE id = ${user.id}::uuid FOR SHARE`;
+        }
+        if (action === 'submit' || action === 'approve') {
+          await lockEntryYears(tx, batch.organisationId, seenRecords.map(r => r.reportingYear));
         }
         const now = await tx.activityRecord.findMany({ where: { fuelBatchId: id, status: { not: 'voided' } }, select: { id: true }, orderBy: { id: 'asc' } });
         // A record added or removed since the read: the caller acts on a batch it did not see.
