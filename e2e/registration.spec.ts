@@ -17,6 +17,7 @@ import {
   latestInvitation,
   COMPANY_REGISTER_PATH,
   auditRowsFor,
+  setTestCategory,
 } from './helpers';
 
 /**
@@ -164,6 +165,7 @@ test.describe('self-service registration', () => {
     await expect(page.getByRole('heading', { name: 'Data Entry' })).toBeVisible();
     await expect(page.getByText('No subsidiaries accessible to your account.')).toHaveCount(0);
     await expect(page.getByRole('combobox').filter({ hasText: company })).toBeVisible();
+    await setTestCategory(request, bearer(token), defaultSubsidiary.id, E2E_YEAR, 'Electricity');
     const draft = await request.post(`${API_BASE}/activity-records`, {
       headers: bearer(token),
       data: { subsidiaryId: defaultSubsidiary.id, locationId: null, reportingYear: E2E_YEAR, reportingPeriod: E2E_PERIOD,

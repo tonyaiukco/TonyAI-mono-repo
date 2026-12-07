@@ -355,7 +355,8 @@ test('an invited new account accepts through the emailed link, Continue and a pa
 test('People prompts for missing historical categories and restores that company while another remains accessible', async ({ page, request }) => {
   const admin = await getAccessToken(request, ADMIN_EMAIL);
   const dualToken = await getAccessToken(request, DUAL_EMAIL);
-  const dual = (await listAllPages<UserSummaryDTO>(request, admin, '/users')).find(u => u.email === DUAL_EMAIL)!;
+  const dual = (await listAllPages<ListedUserDTO>(request, admin, '/users')).find(u => u.email === DUAL_EMAIL)!;
+  const previousWithdrawals = new Set(dual.withdrawals.map(removal => removal.id));
   const gas = { subsidiaryId: SUB.gas, role: 'super_admin', categories: [] };
   const removed = await request.put(`${API_BASE}/users/${dual.id}/access`, { headers: bearer(admin), data: { access: [gas] } });
   expect(removed.ok(), await removed.text()).toBe(true);
@@ -371,6 +372,7 @@ test('People prompts for missing historical categories and restores that company
     const response = await route.fetch();
     const body = await response.json() as CursorPage<ListedUserDTO>;
     for (const user of body.items.filter(u => u.id === dual.id)) {
+      user.withdrawals = user.withdrawals.filter(removal => removal.subsidiaryId !== SUB.mfg || !previousWithdrawals.has(removal.id));
       for (const removal of user.withdrawals.filter(r => r.subsidiaryId === SUB.mfg)) {
         removal.categories = null;
         removal.plan = { ready: false, missing: ['categories'] };

@@ -33,7 +33,7 @@ import {
  * Logistics' super_admin (`approver@`, acting under its Logistics membership).
  * The package walks submit → open (review) → return → a further evidence file →
  * resubmit → approve, and after each step the company's counted 2025 total
- * (`/emissions/summary`) is stated exactly: +X, −X, +X, ±0.
+ * (`/emissions/summary`) is unchanged until approval adds X.
  *
  * The card states the entity, the period, the rows, litres per fuel, tCO₂e,
  * the evidence, the uploader, the central reporter mark and the upload's
@@ -193,15 +193,15 @@ test("a central reporter's package awaits the owning company's super_admin, and 
   const T0 = await counted(request, approver);
   const recordsBefore = await pendingRecords(request, approver, false);
 
-  // ── 1. Submit: expected total T0 + X.
-  test.info().annotations.push({ type: 'expected', description: `first submission: ${T0} + ${X} = ${T0 + X}` });
+  // ── 1. Submit: the package still awaits approval.
+  test.info().annotations.push({ type: 'expected', description: `first submission: ${T0}` });
   const submit = await request.post(`${API_BASE}/fuel-batches/${packageId}/submit`, { headers: author, data: {} });
   expect(submit.status(), await submit.text()).toBe(200);
   const submitted = await readPackage(request, approver, packageId);
   expect(submitted.status).toBe('submitted');
   // Decided as a central reporter's record of Logistics is: by its super_admin.
   expect(submitted.approver).toBe('super_admin');
-  expect(await counted(request, approver)).toBeCloseTo(T0 + X, 6);
+  expect(await counted(request, approver)).toBeCloseTo(T0, 6);
   // The package is listed apart from the records, never inside them.
   expect(await pendingRecords(request, approver, false)).toBe(recordsBefore);
   expect(await pendingRecords(request, approver, null)).toBe(recordsBefore + 1);
@@ -241,7 +241,7 @@ test("a central reporter's package awaits the owning company's super_admin, and 
   const recall = await request.post(`${API_BASE}/fuel-batches/${packageId}/recall`, { headers: author });
   expect(recall.status()).toBe(409);
   expect(((await recall.json()) as { code: string }).code).toBe('record_changed');
-  expect(await counted(request, approver)).toBeCloseTo(T0 + X, 6);
+  expect(await counted(request, approver)).toBeCloseTo(T0, 6);
 
   // The sheet's evidence is a file to open or download, with no reading mark.
   await expect(sheet.getByTestId('package-sheet-evidence').getByTestId('package-evidence-file')).toContainText('march-statement.pdf');
@@ -272,8 +272,8 @@ test("a central reporter's package awaits the owning company's super_admin, and 
   expect(single.status()).toBe(409);
   expect(((await single.json()) as { code: string }).code).toBe('record_in_batch');
 
-  // ── 4. Return, with a reason: expected total T0 + X − X = T0.
-  test.info().annotations.push({ type: 'expected', description: `return: ${T0 + X} − ${X} = ${T0}` });
+  // ── 4. Return, with a reason: the inventory still reads T0.
+  test.info().annotations.push({ type: 'expected', description: `return: ${T0}` });
   await sheet.getByLabel(enFuel.sheet.returnReason).fill(REASON);
   await sheet.getByRole('button', { name: enFuel.sheet.return, exact: true }).click();
   await expect(page.getByText(enFuel.sheet.returned)).toBeVisible();
@@ -288,7 +288,7 @@ test("a central reporter's package awaits the owning company's super_admin, and 
   const resubmitted = await readPackage(request, approver, packageId);
   expect(resubmitted).toMatchObject({ status: 'submitted', submissionCount: 2 });
   expect(resubmitted.evidence).toHaveLength(2);
-  expect(await counted(request, approver)).toBeCloseTo(T0 + X, 6);
+  expect(await counted(request, approver)).toBeCloseTo(T0, 6);
 
   // The queue marks it revised.
   await openQueue(page);
@@ -297,8 +297,8 @@ test("a central reporter's package awaits the owning company's super_admin, and 
   await expect(card).toContainText(enFuel.card.revised);
   await expect(card.getByTestId('package-evidence-file')).toHaveCount(2);
 
-  // ── 6. Approve: expected total unchanged at T0 + X.
-  test.info().annotations.push({ type: 'expected', description: `approval: ${T0 + X} (no change)` });
+  // ── 6. Approve: the package enters the inventory.
+  test.info().annotations.push({ type: 'expected', description: `approval: ${T0} + ${X} = ${T0 + X}` });
   // The opening's take into review is held, so the decider asks for the
   // package's history before it lands.
   const reviewRoute = (url: URL) => url.pathname.endsWith(`/fuel-batches/${packageId}/review`);

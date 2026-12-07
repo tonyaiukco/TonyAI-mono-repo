@@ -5,6 +5,7 @@ import {
   ADMIN_EMAIL, ENTRY_EMAIL, API_BASE, E2E_YEAR, E2E_PERIOD, EVIDENCE_FIXTURE,
   approveRecord, seenSubmittedAt,
   deleteCompanyWithFacilities, SUB,
+  setTestCategory,
 } from './helpers';
 
 /**
@@ -56,6 +57,7 @@ test('a location with records cannot be deleted, and says how many', async ({ re
       headers: bearer(token),
       data: { subsidiaryId: sub.id, name: 'E2E Guarded Site 2', geographyCode: 'UK', locationType: 'office' },
     })).json();
+    await setTestCategory(request, bearer(token), sub.id, E2E_YEAR, 'Electricity');
     const rec = await (await request.post(`${API_BASE}/activity-records`, {
       headers: bearer(token),
       data: { subsidiaryId: sub.id, locationId: loc2.id, reportingYear: E2E_YEAR,
@@ -85,6 +87,7 @@ test('a subsidiary holding committed records cannot be deleted', async ({ reques
   // subsidiary and nothing about the inventory that went with it.
   const token = await getAccessToken(request, ADMIN_EMAIL);
   const sub = await makeSubsidiary(request, token, 'E2E Test Co Sub Guard');
+  await setTestCategory(request, bearer(token), sub.id, E2E_YEAR, 'Electricity');
   const rec = await (await request.post(`${API_BASE}/activity-records`, {
     headers: bearer(token),
     data: { subsidiaryId: sub.id, locationId: null, reportingYear: E2E_YEAR,
@@ -118,6 +121,7 @@ test('a record awaiting review blocks the delete WITHOUT calling it permanent', 
   // to retire the entity as inactive, foreclosing an action the API grants.
   const token = await getAccessToken(request, ADMIN_EMAIL);
   const sub = await makeSubsidiary(request, token, 'E2E Test Co Review Guard');
+  await setTestCategory(request, bearer(token), sub.id, E2E_YEAR, 'Electricity');
   const rec = await (await request.post(`${API_BASE}/activity-records`, {
     headers: bearer(token),
     data: { subsidiaryId: sub.id, locationId: null, reportingYear: E2E_YEAR,
@@ -194,6 +198,7 @@ test('a facility holding a record blocks through the record and as a facility', 
     headers: bearer(token),
     data: { subsidiaryId: sub.id, name: 'E2E Held Site', geographyCode: 'UK', locationType: 'office' },
   })).json();
+  await setTestCategory(request, bearer(token), sub.id, E2E_YEAR, 'Electricity');
   await request.post(`${API_BASE}/activity-records`, {
     headers: bearer(token),
     data: { subsidiaryId: sub.id, locationId: loc.id, reportingYear: E2E_YEAR,
@@ -227,6 +232,7 @@ test('a disposable subsidiary can still be emptied and deleted', async ({ reques
     headers: bearer(token),
     data: { subsidiaryId: sub.id, name: 'E2E Disposable Site', geographyCode: 'UK', locationType: 'office' },
   })).json();
+  await setTestCategory(request, bearer(token), sub.id, E2E_YEAR, 'Electricity');
   const draft = await (await request.post(`${API_BASE}/activity-records`, {
     headers: bearer(token),
     data: { subsidiaryId: sub.id, locationId: loc.id, reportingYear: E2E_YEAR,
@@ -260,6 +266,7 @@ test('locationName is a read-time field and never enters the audit trail', async
     data: { subsidiaryId: sub.id, name: 'E2E Audited Site', geographyCode: 'UK', locationType: 'office' },
   })).json();
 
+  await setTestCategory(request, bearer(token), sub.id, E2E_YEAR, 'Electricity');
   const created = await (await request.post(`${API_BASE}/activity-records`, {
     headers: bearer(token),
     data: { subsidiaryId: sub.id, locationId: loc.id, reportingYear: E2E_YEAR,

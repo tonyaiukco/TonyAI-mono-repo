@@ -1025,17 +1025,23 @@ export async function declareTestCategories(request: APIRequestContext, subsidia
       if (before.synced === null) await db.$executeRawUnsafe('DELETE FROM boundary_declarations WHERE id=$1::uuid', declaration.id);
       else await db.$executeRawUnsafe('UPDATE boundary_declarations SET synced_at=$2::timestamptz WHERE id=$1::uuid', declaration.id, before.synced);
     });
-    const path = `${API_BASE}/boundary-declarations/${year}/cells`;
-    const data = { subsidiaryId, locationId: null, category, applicability };
-    let response = await request.put(path, { headers, data });
-    expect(response.ok(), await response.text()).toBe(true);
-    const result = await response.json();
-    if (result.requiresConfirmation) {
-      response = await request.put(path, { headers, data: { ...data, confirmAffectedRecords: result.affectedRecords } });
-    }
-    expect(response.ok(), await response.text()).toBe(true);
-    expect((await response.json()).applied).toBe(true);
+    await setTestCategory(request, headers, subsidiaryId, year, category, applicability);
   }
+}
+
+/** Set the company cell as its administrator. Disposable companies own their own declaration. */
+export async function setTestCategory(request: APIRequestContext, headers: Record<string, string>,
+  subsidiaryId: string, year: number, category: InventoryCategory, applicability: 'included' | 'excluded' = 'included') {
+  const path = `${API_BASE}/boundary-declarations/${year}/cells`;
+  const data = { subsidiaryId, locationId: null, category, applicability };
+  let response = await request.put(path, { headers, data });
+  expect(response.ok(), await response.text()).toBe(true);
+  const result = await response.json();
+  if (result.requiresConfirmation) {
+    response = await request.put(path, { headers, data: { ...data, confirmAffectedRecords: result.affectedRecords } });
+  }
+  expect(response.ok(), await response.text()).toBe(true);
+  expect((await response.json()).applied).toBe(true);
 }
 
 /** The approved TR reference editions shared with the integration suite. */
