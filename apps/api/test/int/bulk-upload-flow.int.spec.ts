@@ -333,6 +333,11 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
     expect(expected.size).toBe(2);
     const sent = ok(await http.call(user.id, 'POST', root + '/send', { ...body, previewToken: preview.previewToken }));
     expect(sent.formation).toMatchObject({ formed: 2, refused: [] });
+    expect(sent.boundaryExclusions).toEqual(preview.boundaryExclusions);
+    const cells = new DeclarationCellsController(owner, new AuditService(owner));
+    expect((await cells.put(user, 2024, { subsidiaryId: T, locationId: null, category: MC, applicability: 'included' })).applied).toBe(true);
+    expect(ok(await http.call(user.id, 'GET', root + '/summary')).boundaryExclusions).toEqual(preview.boundaryExclusions);
+    expect(ok(await http.call(entry().id, 'GET', root + '/summary')).boundaryExclusions).toEqual([]);
     const batches = await owner.fuelBatch.findMany({ where: { importBatchId: upload.id } });
     ok(await http.upload(user.id, '/evidence', PDF, { fuelBatchIds: JSON.stringify(batches.map(b => b.id)) }), 201);
     for (const batch of batches) {

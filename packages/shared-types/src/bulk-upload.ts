@@ -423,6 +423,7 @@ export interface BulkStagedGroupDTO {
 }
 
 export interface BulkSendResultDTO {
+  boundaryExclusions?: BulkBoundaryExclusion[];
   uploadId: string;
   state: ImportUploadState;
   rowsRead: number;
@@ -703,6 +704,8 @@ export interface FuelPackageSummaryDTO {
  * gets only its companies (`withheld` counts the others, no names).
  */
 export interface BulkUploadSummaryDTO {
+  /** Send-time counts within the current reader’s scope; absent for uploads predating the breakdown. */
+  boundaryExclusions?: BulkBoundaryExclusion[];
   uploadId: string;
   unit: string;
   companies: Array<{ subsidiaryId: string; packages: number; total: FuelPackageSummaryLineDTO }>;

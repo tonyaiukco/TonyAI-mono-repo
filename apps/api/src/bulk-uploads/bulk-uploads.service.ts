@@ -302,7 +302,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     return this.prisma.$transaction(async tx => {
       const upload = await tx.importBatch.findFirst({
         where: { id, organisationId: user.organisationId ?? NIL_UUID, source: 'bulk' },
-        select: { uploadedBy: true, membershipKey: true },
+        select: { uploadedBy: true, membershipKey: true, category: true },
       });
       if (!upload) throw new BulkUploadNotFoundError();
       if (upload.uploadedBy === user.id) assertUploadMembership(user, upload);
@@ -338,8 +338,18 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
       const [source] = wholeUpload && allPackageSourcesKnown ? await tx.$queryRaw<Array<{ quantity: string | null }>>`
         SELECT CASE WHEN count(*) > 0 AND count(quantity) = count(*) THEN trim_scale(sum(quantity))::text END AS quantity
         FROM bulk_rows WHERE import_batch_id = ${id}::uuid AND skip_reason IS DISTINCT FROM 'total_row'` : [];
+      // The send audit preserves the reviewed company/year counts even after boundary decisions change.
+      const [sendAudit] = await tx.$queryRaw<Array<{ exclusions: BulkBoundaryExclusion[] | null }>>`
+        SELECT diff #> '{bulk,boundaryExclusions}' AS exclusions FROM audit_log
+        WHERE organisation_id = ${user.organisationId}::uuid AND entity = 'import_batch' AND entity_id = ${id}
+          AND action = 'bulk_import' AND diff #>> '{bulk,state,after}' = 'sent'
+        ORDER BY created_at DESC LIMIT 1`;
+      const boundaryExclusions = sendAudit?.exclusions?.filter(({ subsidiaryId }) =>
+        (!user.viewSubsidiaryId || user.viewSubsidiaryId === subsidiaryId) &&
+        (can(user.role, 'scope.organisation') || (user.accessibleSubsidiaryIds.includes(subsidiaryId) &&
+          (!can(user.role, 'scope.categories') || user.categoryGrants?.[subsidiaryId]?.some(category => category === upload.category)))));
       const uploadTotal = wholeUpload ? sumPackageLines(companies.map(c => c.total)) : null;
-      return { uploadId: id, unit: 'litres', companies,
+      return { uploadId: id, unit: 'litres', companies, ...(boundaryExclusions && { boundaryExclusions }),
         excluded: exclusions.map(row => ({ reason: row.skipReason as BulkSkipReason, rows: row._count._all })),
         withheld: allCompanies.length - companies.length,
         sourceVersusSent: uploadTotal ? { source: { unit: 'litres', quantity: source?.quantity ?? null }, sent: sumPackageLines(submitted).litres } : null,
@@ -485,9 +495,10 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
       ? planRows({ ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues, answers })
       : plan;
     const boundaryExclusions = await applyBoundaries(this.prisma, upload.organisationId, answered);
+    // Stored repeats still reach the uploaded-before preview (owner option C).
+    const eligibility = eligibilityOf(answered, answers, context, user, read.rows.length);
     const dedupeKey = await readDedupeKey(this.prisma, upload.organisationId);
     if (dedupeKey) await this.markRepeats(this.prisma, upload, answered, dedupeKey);
-    const eligibility = eligibilityOf(answered, answers, context, user, read.rows.length);
     // Decided on the upload as it stands under its row lock, not as read at
     // the start of this request: a concurrent values step may have promoted
     // or demoted it meanwhile (PR2 review).
@@ -654,7 +665,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
       const context = await this.context(tx, reader, upload);
       const plan = planRows({ ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues, answers });
       await lockEntryYears(tx, upload.organisationId, plan.rows.flatMap(r => r.outcome === 'send' && r.period ? [r.period.year] : []));
-      await applyBoundaries(tx, upload.organisationId, plan);
+      const boundaryExclusions = await applyBoundaries(tx, upload.organisationId, plan);
       const before = summarise(plan, answers);
       const asked = before.unanswered.entities + before.unanswered.fuels + before.unanswered.usages;
       if (before.rowsUnanswered > 0 && !body.previewToken) throw bulkErrors.valuesUnanswered(Math.max(asked, 1));
@@ -712,6 +723,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
               rowsRead: summary.rowsRead,
               rowsStaged: summary.rowsToSend,
               rowsSkipped: summary.rowsSkipped,
+              boundaryExclusions,
               skippedByReason: Object.fromEntries(Object.entries(summary.byReason).map(([reason, t]) => [reason, t!.rows])),
               entities: summary.groups.size,
               savedChoices: saved.length,
@@ -720,7 +732,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
         },
         tx,
       );
-      return { summary, savedChoices };
+      return { summary, savedChoices, boundaryExclusions };
     }, SEND_TX);
 
     // The rows are applied whatever follows: their packages are formed next,
@@ -741,6 +753,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
       rowsStaged: result.summary.rowsToSend,
       rowsSkipped: result.summary.rowsSkipped,
       byReason: result.summary.byReason,
+      boundaryExclusions: result.boundaryExclusions,
       savedChoices: result.savedChoices,
       groups,
       formation,

@@ -878,6 +878,12 @@ describe('the same file again (owner decision 2026-12-01, option C)', () => {
     const again = await service.create(reporter, csv([JAN]), { category: MC });
     expect(again).toMatchObject({ state: 'intake', existingDraft: false });
     expect(db.importBatches).toHaveLength(2);
+    for (let step = 0; step < 2; step++) {
+      const values = await service.values(reporter, again.id, choices());
+      expect(values.eligibility).toMatchObject({ state: 'eligible', rows: 1 });
+      expect(db.importBatches.find(u => u.id === again.id)!.state).toBe('draft');
+      expect(formation.priceAllocation.mock.lastCall?.[1]).toMatchObject([{ outcome: 'skipped', reason: 'repeat' }]);
+    }
     const preview = await service.preview(reporter, again.id, choices());
     expect(preview).toMatchObject({ uploadedBefore: true, rowsToSend: 0, byReason: { repeat: { rows: 1 } } });
 
