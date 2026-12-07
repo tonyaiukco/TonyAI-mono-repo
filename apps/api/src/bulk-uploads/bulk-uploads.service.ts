@@ -31,6 +31,7 @@ import {
   type ManualFuel,
   mayProceedToPreview,
 } from '@tonyai/shared-types';
+import { inRecordScope } from '../activity-records/record-scope';
 import type { RequestUser } from '../auth/auth.types';
 import { AuditService } from '../audit/audit.service';
 import { errorBody } from '../common/api-error';
@@ -339,15 +340,23 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
         SELECT CASE WHEN count(*) > 0 AND count(quantity) = count(*) THEN trim_scale(sum(quantity))::text END AS quantity
         FROM bulk_rows WHERE import_batch_id = ${id}::uuid AND skip_reason IS DISTINCT FROM 'total_row'` : [];
       // The send audit preserves the reviewed company/year counts even after boundary decisions change.
-      const [sendAudit] = await tx.$queryRaw<Array<{ exclusions: BulkBoundaryExclusion[] | null }>>`
-        SELECT diff #> '{bulk,boundaryExclusions}' AS exclusions FROM audit_log
-        WHERE organisation_id = ${user.organisationId}::uuid AND entity = 'import_batch' AND entity_id = ${id}
-          AND action = 'bulk_import' AND diff #>> '{bulk,state,after}' = 'sent'
-        ORDER BY created_at DESC LIMIT 1`;
-      const boundaryExclusions = sendAudit?.exclusions?.filter(({ subsidiaryId }) =>
-        (!user.viewSubsidiaryId || user.viewSubsidiaryId === subsidiaryId) &&
-        (can(user.role, 'scope.organisation') || (user.accessibleSubsidiaryIds.includes(subsidiaryId) &&
-          (!can(user.role, 'scope.categories') || user.categoryGrants?.[subsidiaryId]?.some(category => category === upload.category)))));
+      const sendAudit = await tx.auditLog.findFirst({
+        where: { organisationId: user.organisationId ?? NIL_UUID, entity: 'import_batch', entityId: id,
+          action: 'bulk_import', diff: { path: ['bulk', 'state', 'after'], equals: 'sent' } },
+        orderBy: { createdAt: 'desc' }, select: { diff: true },
+      });
+      const bulk = (sendAudit?.diff as Prisma.JsonObject | null)?.bulk as Prisma.JsonObject | undefined;
+      const boundaryExclusions = Array.isArray(bulk?.boundaryExclusions)
+        ? bulk.boundaryExclusions.flatMap(item => {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+          const { subsidiaryId, reportingYear, rows } = item;
+          if (typeof subsidiaryId !== 'string' || typeof reportingYear !== 'number' || typeof rows !== 'number') return [];
+          if (user.viewSubsidiaryId && user.viewSubsidiaryId !== subsidiaryId) return [];
+          // A company-wide count has no creator-specific grant.
+          if (!can(user.role, 'scope.organisation') &&
+            !inRecordScope(user, { subsidiaryId, category: upload.category ?? '', createdBy: null })) return [];
+          return [{ subsidiaryId, reportingYear, rows }];
+        }) : undefined;
       const uploadTotal = wholeUpload ? sumPackageLines(companies.map(c => c.total)) : null;
       return { uploadId: id, unit: 'litres', companies, ...(boundaryExclusions && { boundaryExclusions }),
         excluded: exclusions.map(row => ({ reason: row.skipReason as BulkSkipReason, rows: row._count._all })),
