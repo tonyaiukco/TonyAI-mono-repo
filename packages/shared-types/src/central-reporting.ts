@@ -177,8 +177,12 @@ export interface AssignHandoverRequest {
   revision: number;
 }
 
+/**
+ * The `params` of a 409 `handover_revision_conflict` when the refusal knows the
+ * assignment's current revision; absent otherwise (`API_ERROR_OPTIONAL_PARAMS`).
+ */
 export interface HandoverVersionConflict {
-  currentRevision: number;
+  currentRevision?: number;
 }
 
 /**

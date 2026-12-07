@@ -271,6 +271,19 @@ describe('mayDecideRecord', () => {
     for (const approver of RECORD_APPROVERS) expect(decide(sa, 'sa', approver)).toBe(false);
   });
 
+  it('a super_admin who sent a handed-over record never decides it, though another created it (#421 review, P3)', () => {
+    // The sender completed and submitted work a former central reporter began;
+    // the same person may hold the company's super_admin membership.
+    expect(mayDecideRecord(sa, { createdBy: 'su', submittedBy: 'sa' }, 'super_admin')).toBe(false);
+    expect(mayDecideRecord(sa2, { createdBy: 'su', submittedBy: 'sa' }, 'super_admin')).toBe(true);
+    // A record without a stored sender (submitted before senders were kept)
+    // keeps the author-only rule.
+    expect(mayDecideRecord(sa, { createdBy: 'su', submittedBy: null }, 'super_admin')).toBe(true);
+    expect(mayDecideRecord(sa, { createdBy: 'su' }, 'super_admin')).toBe(true);
+    // The masterkey's fallback is unchanged.
+    expect(mayDecideRecord(mk, { createdBy: 'su', submittedBy: 'sa' }, 'masterkey')).toBe(true);
+  });
+
   it('refuses standard users, auditors, retired roles and missing input', () => {
     for (const approver of RECORD_APPROVERS) {
       expect(decide(su, 'other', approver)).toBe(false);

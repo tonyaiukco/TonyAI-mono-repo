@@ -346,3 +346,18 @@ describe("handover_transfer_refused names why the reasoned transfer was refused"
     expect(describe_(e, "tr").title).toBe(MESSAGES.tr.errors.codes.handover_transfer_refused);
   });
 });
+
+describe("handover_revision_conflict keeps its sentence with or without the current revision (#421 review, P2)", () => {
+  const response = (body: unknown) => new Response(JSON.stringify(body), { status: 409 });
+  it.each(["en", "tr"] as const)("%s: the revision reaches the client and the sentence is the code's own", async (locale) => {
+    const e = await apiError(response({ statusCode: 409, code: "handover_revision_conflict", message: "The work assignment has changed.", params: { currentRevision: 7 } }));
+    expect(e.params).toEqual({ currentRevision: 7 });
+    expect(describe_(e, locale).title).toBe(MESSAGES[locale].errors.codes.handover_revision_conflict);
+  });
+
+  it.each(["en", "tr"] as const)("%s: without the revision it is still the code's own sentence, not the generic 409", async (locale) => {
+    const e = await apiError(response({ statusCode: 409, code: "handover_revision_conflict", message: "The work assignment has changed." }));
+    expect(e.params).toBeUndefined();
+    expect(describe_(e, locale).title).toBe(MESSAGES[locale].errors.codes.handover_revision_conflict);
+  });
+});

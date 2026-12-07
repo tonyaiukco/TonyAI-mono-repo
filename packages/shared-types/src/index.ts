@@ -3834,6 +3834,20 @@ export const API_ERROR_PARAMS: Readonly<Partial<Record<ApiErrorCode, readonly st
     bulk_values_unanswered: Object.freeze(['count']),
   });
 
+/**
+ * Params a code MAY carry that no sentence names: the API passes them through
+ * (`toErrorBody` keeps them, as it keeps `API_ERROR_PARAMS`) for the client's
+ * own use, and their absence never makes a sentence incomplete, so the code
+ * keeps its own sentence with or without them. Disjoint from
+ * `API_ERROR_PARAMS`. `handover_revision_conflict`'s `currentRevision`: the
+ * assignment's revision when the refusal knows it (a stale `revision` sent
+ * against a known item); a refusal that compared whole item sets has none.
+ */
+export const API_ERROR_OPTIONAL_PARAMS: Readonly<Partial<Record<ApiErrorCode, readonly string[]>>> =
+  Object.freeze({
+    handover_revision_conflict: Object.freeze(['currentRevision']),
+  });
+
 /** What a `variance_reason_required` refusal rests on: a flag on history
  *  (full or limited), or a first-period record above its typo ceiling
  *  (BUG-R2-07 tier 3, owner 2026-11-13). Sent as `params.basis`. */
