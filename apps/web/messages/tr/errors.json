@@ -34,6 +34,9 @@
     "variance_reason_required": "Bu değer geçmiş ortalamadan belirgin biçimde sapıyor — göndermeden önce bir sapma açıklaması ekleyin.",
     "record_create_forbidden": "Rolünüz faaliyet kaydı oluşturamaz.",
     "record_submit_forbidden": "Rolünüz faaliyet kaydı gönderemez.",
+    "handover_revision_conflict": "Atama değişti. Listeyi yenileyip tekrar deneyin.",
+    "handover_recipient_ineligible": "Seçilen kişinin bu iş için erişimi kalmadı. Başka bir kişi seçin.",
+    "handover_transfer_refused": "Bu iş devredilemez. Listeyi yenileyin.",
     "record_author_forbidden": "Bu kaydı yalnızca oluşturan kişi gönderebilir, düzenleyebilir veya geri alabilir.",
     "self_approval_forbidden": "Kendi oluşturduğunuz bir kaydı onaylayamazsınız. Bu kayda bir Masterkey karar verir.",
     "self_review_forbidden": "Kendi oluşturduğunuz bir kaydı incelemeye alamazsınız. Bu kayda bir Masterkey karar verir.",
@@ -219,6 +222,10 @@
     },
     "single_entry_period_conflict": {
       "central_reporter": "Bir merkezi raportör {period} {year} ya da onunla örtüşen bir dönem için bu şirketin {category} verisini zaten girdi, bu yüzden şirketin kendi kullanıcıları bu dönemde bu kategoriyi giremez."
+    },
+    "handover_transfer_refused": {
+      "central_grant_remains": "Bu şirket ve kategori hâlâ bir merkezi raportör yetkisi kapsamında; iş devredilmez. İşi bir merkezi raportöre atayın.",
+      "period_closed": "Bu işin dönemi veya raporlama yılı kapalı. İşi devretmeden önce açın."
     }
   },
   "bulkDeadline": {

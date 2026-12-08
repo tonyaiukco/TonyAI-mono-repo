@@ -1,5 +1,6 @@
 import { HttpException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import {
+  API_ERROR_OPTIONAL_PARAMS,
   API_ERROR_PARAMS,
   API_ERROR_STATUS,
   isApiErrorStatus,
@@ -103,7 +104,8 @@ export class QueryTooBroadError extends UnprocessableEntityException {
 }
 
 /**
- * Exactly the params `code` declares (`API_ERROR_PARAMS`), each a plain string
+ * Exactly the params `code` declares (`API_ERROR_PARAMS`, and the optional
+ * ones of `API_ERROR_OPTIONAL_PARAMS`), each a plain string
  * or finite number — never another key, so an id or caller text cannot ride
  * along, and none at all for a code that declares none (a generic code, or one
  * downgraded because its status did not match — independent review P3-2).
@@ -111,7 +113,7 @@ export class QueryTooBroadError extends UnprocessableEntityException {
 function cleanParams(raw: unknown, code: ApiErrorCode): ApiErrorParams | undefined {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const params: Record<string, string | number> = {};
-  for (const key of API_ERROR_PARAMS[code] ?? []) {
+  for (const key of [...(API_ERROR_PARAMS[code] ?? []), ...(API_ERROR_OPTIONAL_PARAMS[code] ?? [])]) {
     if (!Object.prototype.hasOwnProperty.call(raw, key)) continue;
     const value = (raw as Record<string, unknown>)[key];
     if (typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))) params[key] = value;

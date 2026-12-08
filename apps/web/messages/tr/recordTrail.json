@@ -41,7 +41,9 @@
     "rows_added": "Satır eklendi",
     "evidence_attached": "Kanıt eklendi",
     "evidence_detached": "Kanıt kaldırıldı",
-    "withdrawn": "Geri çekildi"
+    "withdrawn": "Geri çekildi",
+    "handover_opened": "Atama bekliyor",
+    "handover_assignment": "İş ataması değişti"
   },
   "batchKinds": {
     "recalled": "Geri alındı",
@@ -91,6 +93,16 @@
     "fuel": "Yakıt",
     "year": "Yıl",
     "month": "Ay",
-    "file": "Dosya"
+    "file": "Dosya",
+    "originalCreator": "İlk oluşturan",
+    "operator": "Atanan kişi"
+  },
+  "handoverReasons": {
+    "central_grant_changed": "Merkezi yetki değişti",
+    "account_role_changed": "Hesap rolü değişti",
+    "account_disabled": "Hesap devre dışı bırakıldı",
+    "operator_access_changed": "Atanan kişinin erişimi değişti",
+    "masterkey_assignment": "Masterkey tarafından atandı",
+    "historical_grant_reconciliation": "Geçmiş yetki kaydı uzlaştırıldı"
   }
 }

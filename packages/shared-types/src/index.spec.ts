@@ -1447,6 +1447,26 @@ describe('record edit, recall and copy (BUG-R2-03)', () => {
     expect(mayEditRecord(author, { status: 'draft', createdBy: null })).toBe(false);
   });
 
+  it('follows the API\'s canCompleteHandover when it is sent (#421 review, P3)', () => {
+    const operator = { id: 'u-operator', role: 'standard_user' };
+    for (const status of ALL) {
+      const editable = status === 'draft' || status === 'rejected';
+      // A former central reporter keeps createdBy, but the work is not theirs
+      // to complete any more: no edit, whatever the status.
+      expect(mayEditRecord(author, { status, createdBy: author.id, canCompleteHandover: false })).toBe(false);
+      // The assigned operator edits work another person created.
+      expect(mayEditRecord(operator, { status, createdBy: author.id, canCompleteHandover: true })).toBe(editable);
+    }
+    // The flag never lets a non-author role through.
+    expect(mayEditRecord(auditor, { status: 'draft', createdBy: author.id, canCompleteHandover: true })).toBe(false);
+    // Recall: only the actual sender, and only while they may complete it.
+    const sent = { status: 'submitted', createdBy: author.id, submittedBy: operator.id };
+    expect(mayRecallRecord(operator, { ...sent, canCompleteHandover: true })).toBe(true);
+    expect(mayRecallRecord(author, { ...sent, canCompleteHandover: true })).toBe(false);
+    expect(mayRecallRecord(operator, { ...sent, canCompleteHandover: false })).toBe(false);
+    expect(mayRecallRecord(author, { status: 'submitted', createdBy: author.id, canCompleteHandover: false })).toBe(false);
+  });
+
   it('lets only the author recall, and only while submitted', () => {
     for (const status of ALL) {
       expect(mayRecallRecord(author, { status, createdBy: author.id })).toBe(status === 'submitted');

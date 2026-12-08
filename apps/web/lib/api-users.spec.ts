@@ -243,3 +243,83 @@ describe('a disabled account (D19) — the one place the session ends', () => {
     expect(assign).toHaveBeenCalledWith(ACCOUNT_DISABLED_PATH);
   });
 });
+
+describe('work handover client', () => {
+  it('preserves the item revision and cursor for a pending package', async () => {
+    const item = { id: 'item', revision: 3, target: { kind: 'package', id: 'batch' }, assigneeId: null };
+    respond({ items: [item], limit: 1, nextCursor: 'next' });
+    expect(await api.pendingHandovers({ limit: 1 })).toEqual({ items: [item], limit: 1, nextCursor: 'next' });
+    expect(call().url.pathname).toBe('/api/v1/work-handovers/pending');
+  });
+
+  it.each([{}, { handover: { scopes: [], assignments: [] } }])('reads both user response shapes', async extra => {
+    const user = { id: 'user', ...extra };
+    respond(user);
+    expect(await api.disableUser('user')).toEqual(user);
+  });
+
+  it.each(['handover_revision_conflict', 'handover_recipient_ineligible'])('preserves %s', async (code) => {
+    respond({ code, message: 'Assignment refused' }, 409);
+    await expect(api.assignHandover('item', { revision: 2, recipientId: 'recipient' }))
+      .rejects.toMatchObject({ code, status: 409 });
+  });
+
+  it('pages the transferable items and posts a reasoned transfer as sent', async () => {
+    const item = { target: { kind: 'record', id: 'rec' }, completion: 'coverage_only', status: 'approved', categories: ['Electricity'] };
+    respond({ items: [item], limit: 1, nextCursor: null });
+    expect(await api.transferableHandovers({ limit: 1 })).toEqual({ items: [item], limit: 1, nextCursor: null });
+    expect(call().url.pathname).toBe('/api/v1/work-handovers/transferable');
+    respond({ target: item.target, generation: 3, itemId: null }, 201);
+    expect(await api.transferHandover({ target: { kind: 'record', id: 'rec' }, reason: 'Author left' }))
+      .toEqual({ target: item.target, generation: 3, itemId: null });
+    expect(call(1).url.pathname).toBe('/api/v1/work-handovers/transfers');
+    expect(call(1).init?.method).toBe('POST');
+    expect(JSON.parse(String(call(1).init?.body))).toEqual({ target: { kind: 'record', id: 'rec' }, reason: 'Author left' });
+  });
+
+  it.each([
+    { action: 'disable' as const },
+    { action: 'replace_grant' as const, grant: { subsidiaryIds: ['co'], categories: ['Electricity' as const], role: 'standard_user' as const } },
+  ])('posts the impact preview as sent ($action) and returns it', async (body) => {
+    const impact = { items: [{ target: { kind: 'record', id: 'rec' } }], scopes: [{ subsidiaryId: 'co', category: 'Electricity', outcome: 'transferred' }] };
+    respond(impact);
+    expect(await api.handoverImpact('user', body)).toEqual(impact);
+    expect(call().url.pathname).toBe('/api/v1/users/user/handover-impact');
+    expect(call().init?.method).toBe('POST');
+    expect(JSON.parse(String(call().init?.body))).toEqual(body);
+  });
+
+  it('pages the caller\'s assigned work, narrowed to a company, and drops unknown keys', async () => {
+    const item = { id: 'item', revision: 2, target: { kind: 'record', id: 'rec' }, assigneeId: 'me', status: 'rejected', reviewNote: 'Fix the unit' };
+    respond({ items: [item], limit: 10, nextCursor: null });
+    const params = { limit: 10, cursor: 'c1', subsidiaryId: 'co', status: 'draft' } as Parameters<typeof api.assignedHandovers>[0];
+    expect(await api.assignedHandovers(params)).toEqual({ items: [item], limit: 10, nextCursor: null });
+    expect(call().url.pathname).toBe('/api/v1/work-handovers/assigned');
+    expect(Object.fromEntries(call().url.searchParams)).toEqual({ limit: '10', cursor: 'c1', subsidiaryId: 'co' });
+  });
+
+  it('pages an item\'s eligible recipients without a company filter', async () => {
+    const recipient = { id: 'u2', displayName: 'Operator Two' };
+    respond({ items: [recipient], limit: 5, nextCursor: 'n' });
+    const params = { limit: 5, subsidiaryId: 'co' } as Parameters<typeof api.handoverRecipients>[1];
+    expect(await api.handoverRecipients('item', params)).toEqual({ items: [recipient], limit: 5, nextCursor: 'n' });
+    expect(call().url.pathname).toBe('/api/v1/work-handovers/item/recipients');
+    expect(Object.fromEntries(call().url.searchParams)).toEqual({ limit: '5' });
+  });
+
+  it('keeps the current revision of a revision conflict when the API sends it, and none when it does not', async () => {
+    respond({ statusCode: 409, code: 'handover_revision_conflict', message: 'Changed', params: { currentRevision: 7 } }, 409);
+    await expect(api.assignHandover('item', { revision: 6, recipientId: 'r' }))
+      .rejects.toMatchObject({ code: 'handover_revision_conflict', status: 409, params: { currentRevision: 7 } });
+    respond({ statusCode: 409, code: 'handover_revision_conflict', message: 'Changed' }, 409);
+    const error = await api.assignHandover('item', { revision: 6, recipientId: 'r' }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: 'handover_revision_conflict', status: 409 });
+    expect((error as ApiError).params).toBeUndefined();
+  });
+
+  it('preserves handover_transfer_refused and its cause', async () => {
+    respond({ code: 'handover_transfer_refused', message: 'Refused', params: { cause: 'central_grant_remains' } }, 409);
+    await expect(api.transferHandover({ target: { kind: 'package', id: 'batch' }, reason: 'x' }))
+      .rejects.toMatchObject({ code: 'handover_transfer_refused', status: 409, params: { cause: 'central_grant_remains' } });
+  });
+});

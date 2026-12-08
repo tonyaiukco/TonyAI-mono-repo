@@ -33,6 +33,9 @@
     "variance_reason_required": "This value deviates significantly from the historical average — add a variance comment before submitting.",
     "record_create_forbidden": "Your role may not create activity records.",
     "record_submit_forbidden": "Your role may not submit activity records.",
+    "handover_revision_conflict": "The assignment changed. Refresh the list and try again.",
+    "handover_recipient_ineligible": "The selected person no longer has access to this work. Choose another person.",
+    "handover_transfer_refused": "This work cannot be transferred. Refresh the list.",
     "record_author_forbidden": "Only the person who created this record can submit, edit or recall it.",
     "self_approval_forbidden": "You cannot approve a record you created. A Masterkey decides it.",
     "self_review_forbidden": "You cannot take a record you created into review. A Masterkey decides it.",
@@ -219,6 +222,10 @@
     },
     "single_entry_period_conflict": {
       "central_reporter": "A central reporter already entered {category} for {period} {year}, or a period overlapping it, for this company, so its own users cannot enter it in that period."
+    },
+    "handover_transfer_refused": {
+      "central_grant_remains": "A central reporter grant still covers this company and category, so this work is not transferred. Assign it to a central reporter instead.",
+      "period_closed": "The period or the reporting year of this work is closed. Reopen it before transferring the work."
     }
   },
   "bulkDeadline": {

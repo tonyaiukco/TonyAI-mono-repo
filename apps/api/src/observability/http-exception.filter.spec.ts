@@ -2,6 +2,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { BadRequestException, HttpStatus } from '@nestjs/common';
 import { HttpExceptionFilter } from './http-exception.filter';
 import { NoEmissionFactorError } from '../calculations/errors';
+import { HandoverRevisionConflict } from '../central-reporting/handover-errors';
 import { captureException } from './sentry';
 vi.mock('./sentry', () => ({ captureException: vi.fn() }));
 afterEach(() => vi.clearAllMocks());
@@ -76,4 +77,27 @@ describe('HttpExceptionFilter — calculation coverage refusals (calc-refusal-42
       expect(captureException).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('HttpExceptionFilter — the assignment revision conflict (#421 review, P2)', () => {
+  it('sends the current revision when the refusal knows it', () => {
+    const { status, json } = run(new HandoverRevisionConflict(7), '/api/v1/handover/assignment');
+    expect(status).toHaveBeenCalledWith(HttpStatus.CONFLICT);
+    expect(json.mock.calls[0][0]).toMatchObject({ statusCode: 409, code: 'handover_revision_conflict', params: { currentRevision: 7 } });
+  });
+
+  it('sends the same 409 code, without params, when it does not', () => {
+    const { status, json } = run(new HandoverRevisionConflict(), '/api/v1/handover/assignment');
+    expect(status).toHaveBeenCalledWith(HttpStatus.CONFLICT);
+    const body = json.mock.calls[0][0];
+    expect(body).toMatchObject({ statusCode: 409, code: 'handover_revision_conflict' });
+    expect(body.params).toBeUndefined();
+  });
+
+  it('keeps only declared params: another key beside the revision is dropped', () => {
+    const exception = new HandoverRevisionConflict(3);
+    (exception.getResponse() as { params: Record<string, unknown> }).params.assigneeId = 'private-id';
+    const { json } = run(exception, '/api/v1/handover/assignment');
+    expect(json.mock.calls[0][0].params).toEqual({ currentRevision: 3 });
+  });
 });

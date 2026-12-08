@@ -144,6 +144,16 @@ import type {
   ListedUserDTO,
   UserSummaryDTO,
   CentralReporterGrantInput,
+  AssignedHandoverListParams,
+  HandoverImpactRequest,
+  HandoverImpactDTO,
+  HandoverOptions,
+  HandoverItemDTO,
+  HandoverRecipientDTO,
+  ReasonedTransferRequest,
+  ReasonedTransferResultDTO,
+  TransferableItemDTO,
+  AssignHandoverRequest,
 } from "@tonyai/shared-types";
 import {
   BULK_OPEN_UPLOADS_FIRST_PAGE, DEFAULT_PAGE_LIMIT, MEMBERSHIP_HEADER, ORGANISATION_HEADER, TARGET_PROGRESS_MAX_IDS, isApiErrorCode, isCursorPage,
@@ -646,7 +656,23 @@ export const api = {
   /** A standard user's central reporter grant, the whole of it — a masterkey's (inc26-central-reporter-onboarding). */
   setCentralReporterGrant: (id: string, body: CentralReporterGrantInput) =>
     apiFetch<UserSummaryDTO>(`/users/${id}/central-reporter-grant`, { method: "PUT", body: JSON.stringify(body) }),
-  disableUser: (id: string) => apiFetch<UserSummaryDTO>(`/users/${id}/disable`, { method: "POST" }),
+  disableUser: (id: string, options?: HandoverOptions) =>
+    apiFetch<UserSummaryDTO>(`/users/${id}/disable`, { method: "POST", body: JSON.stringify(options) }),
+  handoverImpact: (id: string, body: HandoverImpactRequest) =>
+    apiFetch<HandoverImpactDTO>(`/users/${id}/handover-impact`, { method: "POST", body: JSON.stringify(body) }),
+  pendingHandovers: (params: CursorPageParams = {}) =>
+    apiCursorPage<HandoverItemDTO>("/work-handovers/pending", params),
+  assignedHandovers: (params: AssignedHandoverListParams = {}) =>
+    apiCursorPage<HandoverItemDTO>("/work-handovers/assigned", params, [...PAGE_KEYS, "subsidiaryId"]),
+  handoverRecipients: (id: string, params: CursorPageParams = {}) =>
+    apiCursorPage<HandoverRecipientDTO>(`/work-handovers/${id}/recipients`, params),
+  assignHandover: (id: string, body: AssignHandoverRequest) =>
+    apiFetch<HandoverItemDTO>(`/work-handovers/${id}/assignment`, { method: "PUT", body: JSON.stringify(body) }),
+  /** D-20261206-06 (3): central work no transfer covers, for the masterkey's reasoned transfer. */
+  transferableHandovers: (params: CursorPageParams = {}) =>
+    apiCursorPage<TransferableItemDTO>("/work-handovers/transferable", params),
+  transferHandover: (body: ReasonedTransferRequest) =>
+    apiFetch<ReasonedTransferResultDTO>("/work-handovers/transfers", { method: "POST", body: JSON.stringify(body) }),
   enableUser: (id: string) => apiFetch<UserSummaryDTO>(`/users/${id}/enable`, { method: "POST" }),
   /**
    * `POST /me/password-set`: Auth accepted a new password from an email link

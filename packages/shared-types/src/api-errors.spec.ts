@@ -3,7 +3,9 @@ import {
   API_ERROR_ALSO_STATUS,
   isApiErrorStatus,
   API_ERROR_CODES,
+  API_ERROR_OPTIONAL_PARAMS,
   API_ERROR_PARAMS,
+  API_ERROR_SENTENCE_SELECTORS,
   API_ERROR_STATUS,
   CALCULATION_REFUSAL_CODES,
   CALCULATION_REFUSAL_STATUS,
@@ -69,6 +71,32 @@ describe('the error-code registry', () => {
     expect(Object.isFrozen(API_ERROR_STATUS)).toBe(true);
     expect(Object.isFrozen(API_ERROR_PARAMS)).toBe(true);
     expect(Object.isFrozen(API_ERROR_PARAMS.period_locked)).toBe(true);
+  });
+});
+
+describe('API_ERROR_OPTIONAL_PARAMS', () => {
+  it('declares optional params only for codes that exist, never on a 404', () => {
+    for (const code of Object.keys(API_ERROR_OPTIONAL_PARAMS)) {
+      expect(isApiErrorCode(code), code).toBe(true);
+      expect(API_ERROR_STATUS[code as keyof typeof API_ERROR_STATUS], code).not.toBe(404);
+    }
+  });
+
+  it('is disjoint from the params a sentence names, and holds no selector', () => {
+    for (const [code, names] of Object.entries(API_ERROR_OPTIONAL_PARAMS)) {
+      const key = code as keyof typeof API_ERROR_PARAMS;
+      for (const name of names ?? []) {
+        expect(API_ERROR_PARAMS[key] ?? [], code).not.toContain(name);
+        expect(API_ERROR_SENTENCE_SELECTORS[key], code).not.toBe(name);
+      }
+    }
+  });
+
+  it('gives the revision conflict its current revision, optionally, and is frozen', () => {
+    expect(API_ERROR_OPTIONAL_PARAMS.handover_revision_conflict).toEqual(['currentRevision']);
+    expect(API_ERROR_PARAMS.handover_revision_conflict).toBeUndefined();
+    expect(Object.isFrozen(API_ERROR_OPTIONAL_PARAMS)).toBe(true);
+    expect(Object.isFrozen(API_ERROR_OPTIONAL_PARAMS.handover_revision_conflict)).toBe(true);
   });
 });
 
