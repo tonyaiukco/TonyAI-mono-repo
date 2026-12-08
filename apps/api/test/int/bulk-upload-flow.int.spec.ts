@@ -1,14 +1,19 @@
+import { declareEntryCategories } from './entry-declaration-fixture';
 import { createHash, randomUUID } from 'node:crypto';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as SheetJS from 'xlsx';
 import { UserRole } from '@tonyai/db';
 import type { RequestUser } from '../../src/auth/auth.types';
+import { DeclarationCellsController } from '../../src/inventory-boundary/declaration-cells';
+import { ActivityRecordsService } from '../../src/activity-records/activity-records.service';
+import { NoEmissionFactorError } from '../../src/calculations/errors';
+import { AuditService } from '../../src/audit/audit.service';
 import { bulkDigest, readDedupeKey } from '../../src/bulk-uploads/digest';
 import { BulkPackageFormationService } from '../../src/bulk-uploads/package-formation.service';
 import type { PrismaService } from '../../src/prisma/prisma.service';
 import type { StorageService } from '../../src/storage/storage.service';
 import { CARD_COLUMN, CARD_HEADER_ROW, at, cardWorkbook, depotWorkbook, type CardRow } from '../fixtures/bulk/mobile-combustion';
-import { addMember, connect, connectOwner, createTenant, pricedCalculation, recordInput, type Tenant } from './db';
+import { addMember, backendPid, connect, connectOwner, createTenant, holdBefore, pricedCalculation, recordInput, type Tenant } from './db';
 import { startHttpApp, XLSX, type Answer, type HttpApp } from './http-app';
 import { localStorage, objectExists, removeTenantObjects } from './storage';
 import { loadTrReleases } from './tr-releases';
@@ -75,6 +80,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   tenant = await createTenant();
+  await declareEntryCategories(owner, tenant, [2022, 2025, 2026], ['Mobile Combustion']);
   S = tenant.subsidiaryId;
   T = tenant.otherSubsidiaryId;
   await owner.subsidiary.update({ where: { id: S }, data: { geographyCode: 'TR', tradingName: LOJISTIK } });
@@ -197,6 +203,207 @@ const MAIN_PICKS = (): Picks => ({ entities: { 'Bilinmeyen Taşeron Ltd': 'out_o
 // ── The flow ────────────────────────────────────────────────────────────────
 
 describe('a Mobile Combustion card file, from upload to approval (bulk-upload, fuel-batch-review)', () => {
+  it('serves entry categories for the selected company, year and role over HTTP', async () => {
+    const route = (year: number) => '/boundary-declarations/' + year + '/companies/' + S + '/entry-categories';
+    expect(ok(await http.call(tenant.users.masterkey.id, 'GET', route(2025))).categories).toContain(MC);
+    expect(ok(await http.call(entry().id, 'GET', route(2024))).categories).not.toContain(MC);
+    expect((await http.call(tenant.users.auditor.id, 'GET', route(2025))).status).toBe(403);
+    expect((await http.call(tenant.users.masterkey.id, 'GET', route(1000))).status).toBe(400);
+  });
+
+  it.each(['send', 'approve'] as const)('%s waits for an in-flight boundary removal and rolls back', async action => {
+    const actor = tenant.users.masterkey;
+    const bytes = await cardWorkbook([row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 5, 8, 0), '12,00')]);
+    const reviewed = await trySend(actor, bytes);
+    let batchId: string | undefined;
+    let submittedAt: string | undefined;
+    if (action === 'approve') {
+      ok(await reviewed.send());
+      batchId = (await owner.fuelBatch.findFirstOrThrow({ where: { importBatchId: reviewed.id } })).id;
+      ok(await http.upload(actor.id, '/evidence', PDF, { fuelBatchIds: JSON.stringify([batchId]) }), 201);
+      submittedAt = ok(await http.call(actor.id, 'POST', `/fuel-batches/${batchId}/submit`, {})).submittedAt;
+    }
+    const editor = connect();
+    const pid = await backendPid(editor);
+    const held = holdBefore(editor, 'BoundaryDeclarationCell', 'upsert');
+    const edit = new DeclarationCellsController(held.client, new AuditService(held.client)).put(actor, 2025, {
+      subsidiaryId: S, locationId: null, category: MC, applicability: 'excluded', confirmAffectedRecords: batchId ? 1 : 0,
+    });
+    let pending: Promise<Answer> | undefined;
+    try {
+      await held.reached();
+      pending = batchId ? http.call(actor.id, 'POST', `/fuel-batches/${batchId}/approve`, { seenSubmittedAt: submittedAt }) : reviewed.send();
+      await vi.waitFor(async () => {
+        const [row] = await owner.$queryRaw<{ waiting: boolean }[]>`SELECT EXISTS (
+          SELECT 1 FROM pg_stat_activity WHERE ${pid}::integer = ANY(pg_blocking_pids(pid))
+        ) AS waiting`;
+        expect(row.waiting).toBe(true);
+      }, { timeout: 5000 });
+      held.release();
+      await edit;
+      const result = await pending;
+      expect(result.json).toMatchObject({ code: batchId ? 'category_outside_boundary' : 'bulk_preview_required' });
+      if (batchId) {
+        expect(await owner.activityRecord.count({ where: { fuelBatchId: batchId, status: 'approved' } })).toBe(0);
+        expect((await owner.fuelBatch.findUniqueOrThrow({ where: { id: batchId } })).status).toBe('submitted');
+      } else {
+        expect(await owner.bulkRow.count({ where: { importBatchId: reviewed.id } })).toBe(0);
+        expect((await owner.importBatch.findUniqueOrThrow({ where: { id: reviewed.id } })).state).toBe('draft');
+      }
+    } finally {
+      held.release();
+      await Promise.allSettled(pending ? [pending, edit] : [edit]);
+      await editor.$disconnect();
+    }
+  });
+
+  it('requires another preview when the pricing factor changes at the same amount or becomes unavailable', async () => {
+    const actor = tenant.users.masterkey;
+    const upload = await trySend(actor, await cardWorkbook([row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 5, 8, 0), '12,00')]));
+    const price = ActivityRecordsService.prototype.pricePackageRecord;
+    const changed = vi.spyOn(ActivityRecordsService.prototype, 'pricePackageRecord');
+    try {
+      changed.mockImplementationOnce(async function (this: ActivityRecordsService, user, dto) {
+        const result = await price.call(this, user, dto);
+        return { ...result, calculation: { ...result.calculation, factorId: randomUUID() } };
+      });
+      expect((await upload.send()).json.code).toBe('bulk_preview_required');
+      changed.mockRejectedValue(new NoEmissionFactorError('No price for this test selection'));
+      expect((await upload.send()).json.code).toBe('bulk_preview_required');
+      const root = '/bulk-uploads/' + upload.id;
+      const preview = ok(await http.call(actor.id, 'POST', root + '/preview', upload.body));
+      expect(preview.pricing).toEqual({ state: 'unavailable' });
+      expect((await http.call(actor.id, 'POST', root + '/send', { ...upload.body, previewToken: preview.previewToken })).json.code)
+        .toBe('bulk_pricing_unavailable');
+      expect(await owner.bulkRow.count({ where: { importBatchId: upload.id } })).toBe(0);
+    } finally {
+      changed.mockRestore();
+    }
+  });
+
+  it('releases a staged group when formation prices it differently from its reviewed send', async () => {
+    const actor = tenant.users.masterkey;
+    const price = ActivityRecordsService.prototype.pricePackageRecord;
+    const reference = randomUUID();
+    const override = vi.spyOn(ActivityRecordsService.prototype, 'pricePackageRecord').mockImplementation(
+      async function (this: ActivityRecordsService, user, dto) {
+        const result = await price.call(this, user, dto);
+        return { ...result, calculation: { ...result.calculation, factorId: reference } };
+      });
+    try {
+      const upload = await trySend(actor, await cardWorkbook([row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 5, 8, 0), '12,00')]));
+      const result = ok(await upload.send());
+      expect(result.formation).toMatchObject({ formed: 0, refused: [{ code: 'bulk_staged_pricing_changed' }] });
+      expect(await owner.fuelBatch.count({ where: { importBatchId: upload.id } })).toBe(0);
+      expect(ok(await http.call(actor.id, 'POST', '/bulk-uploads/' + upload.id + '/release', { subsidiaryId: S })))
+        .toMatchObject({ released: { rows: 1 }, unfinished: false });
+    } finally {
+      override.mockRestore();
+    }
+  });
+
+  it('reconciles a mixed file against package review, approved emissions and a newly captured report', async () => {
+    const user = tenant.users.masterkey;
+    const diesel = row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 5, 8, 0), '12,00', 'sale-1');
+    const bytes = await cardWorkbook([
+      diesel, diesel,
+      row(LOJISTIK, 'FORKLIFT-07', 'MOTORİN', at(2025, 3, 6, 8, 0), '10,00'),
+      row(ENERJI, '35 KL 300', 'KURŞUNSUZ 95', at(2025, 3, 7, 8, 0), '20,00'),
+      row(ENERJI, '35 KL 301', 'LPG', at(2025, 3, 8, 8, 0), '30,00'),
+      row(ENERJI, '35 KL 303', 'MOTORİN', at(2024, 3, 8, 8, 0), '40,00'),
+    ]);
+    const upload = await draft(user, bytes);
+    const root = `/bulk-uploads/${upload.id}`;
+    const first = ok(await http.call(user.id, 'POST', root + '/values', { columns: COLUMNS }));
+    const answers = answersFor(first, { usages: { FORKLIFT07: 'off_road' }, fuels: { LPG: 'lpg' } });
+    const body = { columns: COLUMNS, answers };
+    const values = ok(await http.call(user.id, 'POST', root + '/values', body));
+    const preview = ok(await http.call(user.id, 'POST', root + '/preview', body));
+    expect(values.pricing).toEqual(preview.pricing);
+    expect(preview.pricing.state).toBe('settled');
+    expect(preview.byReason.repeat.rows).toBe(1);
+    expect(preview.boundaryExclusions).toEqual([{ subsidiaryId: T, reportingYear: 2024, rows: 1 }]);
+    const expected = new Map<string, number>();
+    for (const company of preview.pricing.companies) {
+      expected.set(company.subsidiaryId, company.tCo2e);
+      expect(company.litres).toBe(company.subsidiaryId === S ? '22' : '50');
+      expect(Object.fromEntries(company.fuels.map((f: { fuel: string; litres: string }) => [f.fuel, f.litres])))
+        .toEqual(company.subsidiaryId === S ? { diesel: '22', petrol: '0' } : { diesel: '0', petrol: '20', lpg: '30' });
+    }
+    expect(expected.size).toBe(2);
+    const matrixCell = async () => {
+      const response = ok(await http.call(user.id, 'GET', `/emissions/context/tracking-matrix?year=2025&subsidiaryId=${S}&category=${encodeURIComponent(MC)}`));
+      return response.data.rows[0].cells[0];
+    };
+    const empty = await matrixCell();
+    const sent = ok(await http.call(user.id, 'POST', root + '/send', { ...body, previewToken: preview.previewToken }));
+    expect(sent.formation).toMatchObject({ formed: 2, refused: [] });
+    expect(sent.boundaryExclusions).toEqual(preview.boundaryExclusions);
+    // A bulk draft alone creates no tracking presence and changes no verdict.
+    expect(await matrixCell()).toEqual(empty);
+    const cells = new DeclarationCellsController(owner, new AuditService(owner));
+    expect((await cells.put(user, 2024, { subsidiaryId: T, locationId: null, category: MC, applicability: 'included' })).applied).toBe(true);
+    expect(ok(await http.call(user.id, 'GET', root + '/summary')).boundaryExclusions).toEqual(preview.boundaryExclusions);
+    expect(ok(await http.call(entry().id, 'GET', root + '/summary')).boundaryExclusions).toEqual([]);
+    const exclusionsFor = async (reader: RequestUser, membership?: string) =>
+      ok(await http.call(reader.id, 'GET', root + '/summary', undefined, membership)).boundaryExclusions;
+    expect(await exclusionsFor(tenant.users.superAdmin)).toEqual([]);
+    expect(await exclusionsFor(tenant.users.auditor)).toEqual(preview.boundaryExclusions);
+    const otherView = await owner.subsidiary.create({ data: {
+      organisationId: tenant.organisationId, parentId: S, legalName: 'Scoped summary company', geographyCode: 'TR',
+    } });
+    expect(await exclusionsFor(tenant.users.auditor, otherView.id)).toEqual([]);
+    const central = await addMember(owner, tenant, UserRole.standard_user);
+    await owner.userSubsidiaryAccess.createMany({ data: [
+      { userId: central.id, subsidiaryId: S, organisationId: tenant.organisationId, kind: 'central_reporter', role: UserRole.standard_user, categories: [MC] },
+      { userId: central.id, subsidiaryId: T, organisationId: tenant.organisationId, kind: 'central_reporter', role: UserRole.standard_user, categories: ['Electricity'] },
+    ] });
+    expect(await exclusionsFor(central, 'central_reporter')).toEqual([]);
+    const batches = await owner.fuelBatch.findMany({ where: { importBatchId: upload.id } });
+    ok(await http.upload(user.id, '/evidence', PDF, { fuelBatchIds: JSON.stringify(batches.map(b => b.id)) }), 201);
+    for (const batch of batches) {
+      const summary = ok(await http.call(user.id, 'GET', `/fuel-batches/${batch.id}/summary`));
+      expect(summary.total.tCo2e).toBeCloseTo(expected.get(batch.subsidiaryId)!, 12);
+      ok(await http.call(user.id, 'POST', `/fuel-batches/${batch.id}/submit`, {}));
+    }
+    const totals = async () => {
+      const emissions = ok(await http.call(user.id, 'GET', '/emissions/summary?year=2025'));
+      const dashboard = ok(await http.call(user.id, 'GET', '/emissions/context/summary?year=2025'));
+      return [emissions.totals.total, dashboard.data.totals.total];
+    };
+    expect(await totals()).toEqual([0, 0]);
+    expect(await matrixCell()).toEqual(empty);
+    const batchS = await owner.fuelBatch.findFirstOrThrow({ where: { importBatchId: upload.id, subsidiaryId: S } });
+    ok(await http.call(user.id, 'POST', `/fuel-batches/${batchS.id}/reject`, {
+      seenSubmittedAt: batchS.submittedAt?.toISOString(), varianceReason: 'Please verify the allocation.',
+    }));
+    expect(await matrixCell()).toEqual(empty);
+    ok(await http.call(user.id, 'POST', `/fuel-batches/${batchS.id}/submit`, {}));
+    const manual = ok(await http.call(user.id, 'POST', '/activity-records', { subsidiaryId: S, category: MC, activityType: 'on_road_diesel',
+      reportingYear: 2025, reportingPeriod: 'monthly', periodValue: 'April', activityValue: 10, activityUnit: 'litres' }), 201);
+    // Pending manual plus pending packages: only the manual record is visible.
+    expect(await matrixCell()).toMatchObject({ status: 'incomplete', recordCount: 1 });
+
+    for (const batch of batches) {
+      const submitted = await owner.fuelBatch.findUniqueOrThrow({ where: { id: batch.id } });
+      ok(await http.call(user.id, 'POST', `/fuel-batches/${batch.id}/approve`, { seenSubmittedAt: submitted.submittedAt?.toISOString() }));
+    }
+    const approved = await owner.activityRecord.count({ where: { fuelBatchId: batchS.id, status: 'approved' } });
+    expect(approved).toBeGreaterThan(0);
+    const approvedCell = await matrixCell();
+    expect(approvedCell.recordCount).toBe(approved + 1);
+    expect(approvedCell.tCo2e).toBeCloseTo(expected.get(S)!, 12);
+    const total = [...expected.values()].reduce((a, b) => a + b);
+    for (const figure of await totals()) expect(figure).toBeCloseTo(total, 12);
+    const { id: boundaryId } = ok(await http.call(user.id, 'GET', '/boundary-declarations/2025'));
+    const capture = ok(await http.call(user.id, 'POST', '/report-datasets', { boundaryId }), 201);
+    const report = ok(await http.call(user.id, 'GET', `/report-datasets/${capture.datasetId}`));
+    expect(report.scopes.find((scope: { scope: number }) => scope.scope === 1).tCo2e).toBeCloseTo(total, 12);
+    ok(await http.upload(user.id, '/evidence', PDF, { recordIds: JSON.stringify([manual.id]) }), 201);
+    ok(await http.call(user.id, 'POST', '/activity-records/' + manual.id + '/submit', {}));
+    for (const figure of await totals()) expect(figure).toBeCloseTo(total + manual.calculation.tCo2e, 12);
+  });
+
   it('rolls back the whole package when one submitted record uses a fixture release', async () => {
     const release = await owner.$transaction(async tx => {
       const publisher = 'TonyAI test fixture';
@@ -879,7 +1086,7 @@ describe('formation refused, resumed and released; the recent uploads (bulk-uplo
     await lockMarch(S);
     const completed = await sendFile(user, await cardWorkbook([row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 9, 8, 0), '11,00')]));
     ok(await http.call(user.id, 'POST', `/bulk-uploads/${completed.id}/release`, { subsidiaryId: S }));
-    const stillDraft = await draft(user, await cardWorkbook([row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 6, 3, 8, 0), '12,00')]));
+    const stillDraft = await draft(user, await cardWorkbook([row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 6, 3, 8, 0), '12,00', 'draft-june')]));
     // PR2 (item 29): a draft once its values give a positive count; an intake not yet answered is not listed.
     expect(ok(await http.call(user.id, 'POST', `/bulk-uploads/${stillDraft.id}/values`, { columns: COLUMNS })).eligibility).toMatchObject({ state: 'eligible', rows: 1 });
     const intake = await draft(user, await cardWorkbook([row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 8, 3, 8, 0), '14,00')]));

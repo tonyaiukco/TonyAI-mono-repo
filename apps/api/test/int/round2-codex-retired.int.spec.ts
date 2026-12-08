@@ -1,3 +1,4 @@
+import { declareEntryCategories } from './entry-declaration-fixture';
 /**
  * phase3-round2-access-tree-and-upload, PR2 review fix: retirement preserves
  * historical reads; future selection and entry omit retired nodes (design
@@ -185,6 +186,7 @@ describe('GET /locations omits retired facilities for entry; includeRetired=true
 });
 
 describe('entry on a retired node is refused with its code (TA019), never a 500', () => {
+  beforeEach(() => declareEntryCategories(owner, A, [2026], ['Electricity']));
   const s = () => lifecycleServices(runtime);
 
   it('a new record on a retired company: entity_closed_to_data_entry; nothing written', async () => {

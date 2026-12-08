@@ -17,7 +17,7 @@
   "period": "Dönem",
   "periodValue": "Ay / çeyrek",
   "factorGeography": "Faktör coğrafyası:",
-  "factorGeographySource": "{geography}; kaynağı: {source}. Bağlı Şirketler sayfasından değiştirilebilir.",
+  "factorGeographySource": "{geography}; kaynağı: {source}. Şirketler sayfasından değiştirilebilir.",
   "locationSource": "{name} (konum)",
   "subsidiarySource": "{name} (bağlı şirket)",
   "thisSubsidiary": "bu bağlı şirket",
@@ -232,7 +232,7 @@
       },
       "reminder": {
         "natural_gas_chp": "Kojenerasyon ünitesinin gazını, bu tesisin aynı yıla ait Doğal Gaz kaydına dahil ederek girin. Bu kayıt onu saymaz.",
-        "diesel_generator": "Jeneratörün yakıtını, bu tesisin aynı yıla ait dizel Yakıt kaydı olarak girin. Bu kayıt onu saymaz."
+        "diesel_generator": "Jeneratörün yakıtını, bu tesisin aynı yıla ait dizel Sabit yanma kaydı olarak girin. Bu kayıt onu saymaz."
       },
       "balance": "Enerji dengesi: şebekeden çekiş {imported} kWh, ancak tüketim − üretim + veriş {expected} kWh ediyor. Değerleri faturalarla karşılaştırın. Bu yalnızca bir uyarıdır.",
       "removalNotice": "Başka bir kategoride kaydetmek, bu kaydın öz üretim bilgilerini siler."
@@ -249,7 +249,7 @@
         "g": "g",
         "kg": "kg"
       },
-      "unitHelp": "Her satırın kapasitesini ve dolumunu, etiketinde yazan birimde gram ya da kilogram olarak girin. Yeni bir satır gramla başlar. Bir satırın birimini değiştirmek değerlerini siler.",
+      "unitHelp": "Her kütle için gram veya kilogram seçin. Birimi değiştirilen alan temizlenir.",
       "inKg": "= {value} kg",
       "annualOnly": "Türkiye'deki yangın söndürme kayıtları yıllıktır, çünkü kaçak oranları yıllıktır.",
       "otherGas": "Diğer gaz",

@@ -1,5 +1,6 @@
 "use client";
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { AlertTriangle, Info } from "lucide-react";
@@ -393,6 +394,8 @@ export function InviteDialog({
   const [drafts, setDrafts] = useState<InviteDrafts>({});
   const [sending, setSending] = useState(false);
   const firstRole = initialInviteRole(roles);
+  useDashboardDirtyForm(open && (email !== "" || fullName !== "" || role !== firstRole || language !== defaultLanguage ||
+    Object.values(drafts).some(grants => grants.length > 0)));
 
   useEffect(() => {
     if (!open) return;

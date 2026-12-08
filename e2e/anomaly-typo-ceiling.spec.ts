@@ -104,6 +104,7 @@ test('a first period above its ceiling is flagged, gated and stated; one below i
 
   try {
     await declareTestCategories(request, subsidiaryId, YEAR, ['Electricity']);
+    await declareTestCategories(request, subsidiaryId, E2E_TR_INPUTS_YEAR, ['Natural Gas']);
     // 4,500,000 kWh: an extra zero on a 450,000 kWh month. Stored flagged,
     // with no earlier period behind it.
     const big = await draft({ category: 'Electricity', activityValue: 4_500_000, activityUnit: 'kWh' });

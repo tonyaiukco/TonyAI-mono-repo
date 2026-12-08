@@ -36,6 +36,7 @@ export function ReportingContextBar({
   context,
   subsidiaries: listed,
   onSelect,
+  supportedScopesOnly = false,
   fields = ["year", "subsidiaryId", "scope", "category"],
   disabled = false,
 }: {
@@ -44,6 +45,7 @@ export function ReportingContextBar({
   subsidiaries: SubsidiaryDTO[] | null;
   onSelect: (next: ReportingContext) => void;
   fields?: readonly Field[];
+  supportedScopesOnly?: boolean;
   disabled?: boolean;
 }) {
   const t = useTranslations("reportingContext");
@@ -60,7 +62,7 @@ export function ReportingContextBar({
 
   const change = (patch: Partial<Record<keyof ReportingContext, unknown>>) => onSelect(nextReportingContext(context, patch));
 
-  const categories = CATEGORIES.filter((c) => context.scope === undefined || CATEGORY_SCOPE_MAP[c] === context.scope);
+  const categories = CATEGORIES.filter((c) => (!supportedScopesOnly || CATEGORY_SCOPE_MAP[c] !== 3) && (context.scope === undefined || CATEGORY_SCOPE_MAP[c] === context.scope));
 
   return (
     <div className="space-y-2" role="group" aria-label={t("label")}>
@@ -115,7 +117,7 @@ export function ReportingContextBar({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={ALL}>{t("allScopes")}</SelectItem>
-              {[1, 2, 3].map((scope) => (
+              {(supportedScopesOnly ? [1, 2] : [1, 2, 3]).map((scope) => (
                 <SelectItem key={scope} value={String(scope)}>{t("scopeValue", { scope })}</SelectItem>
               ))}
             </SelectContent>

@@ -1,16 +1,15 @@
 'use client';
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
 import { intensityFigureGap } from '@/lib/emissions-view';
-import { selectsScope3Only } from '@/lib/report-coverage-view';
 import {
   denominatorCompanyOptions,
   denominatorYieldsFigure,
   initialDenominatorCompany,
   intensityReadsOneCompany,
 } from '@/lib/intensity-view';
-import { CATEGORY_SCOPE_MAP, type Category } from '@/lib/types';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -86,6 +85,7 @@ export function IntensityPanel({ canManage, subsidiaries, nameById, context, vie
   const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [addOpen, setAddOpen] = useState(false);
+  const [formBaseline, setFormBaseline] = useState("");
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     subsidiaryId: '',
@@ -99,13 +99,18 @@ export function IntensityPanel({ canManage, subsidiaries, nameById, context, vie
   const formCompanies = useMemo(() => denominatorCompanyOptions(subsidiaries, viewedCompanyId), [subsidiaries, viewedCompanyId]);
   const readsOneCompany = intensityReadsOneCompany(viewedCompanyId, context.subsidiaryId);
   function openAdd(open: boolean) {
-    if (open) setForm((f) => ({ ...f, subsidiaryId: initialDenominatorCompany(formCompanies, context.subsidiaryId) }));
+    if (open) {
+      const initial = { ...form, subsidiaryId: initialDenominatorCompany(formCompanies, context.subsidiaryId) };
+      setForm(initial);
+      setFormBaseline(JSON.stringify([initial, valueInput.text]));
+    }
     setAddOpen(open);
   }
 
   // Typed in the user's locale (D15), as on Data Entry — never the browser's
   // `type="number"` reading (independent review P2-1).
   const valueInput = useDecimalInput();
+  useDashboardDirtyForm(addOpen && JSON.stringify([form, valueInput.text]) !== formBaseline);
   const valueCheck = checkDecimal(valueInput.parsed, 'positive');
 
   // A slower answer for an earlier selection must not land over a newer one.
@@ -298,9 +303,7 @@ export function IntensityPanel({ canManage, subsidiaries, nameById, context, vie
         <Card>
           <CardContent className="flex flex-col items-center gap-2 py-12 text-center">
             <Gauge className="h-8 w-8 text-muted-foreground" />
-            {selectsScope3Only(context, (c) => CATEGORY_SCOPE_MAP[c as Category]) ? (
-              <p className="text-sm font-medium text-foreground">{tIntensity('emptyScope3')}</p>
-            ) : denominators.some((d) => denominatorYieldsFigure(d.metric, readsOneCompany)) ? (
+            {denominators.some((d) => denominatorYieldsFigure(d.metric, readsOneCompany)) ? (
               <p className="text-sm font-medium text-foreground">{tIntensity('emptyNoFigures', { year: yearText })}</p>
             ) : (
               <>

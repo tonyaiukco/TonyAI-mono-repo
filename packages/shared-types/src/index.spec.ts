@@ -1242,6 +1242,7 @@ describe('bulk submit — the code list', () => {
       'period_locked',
       // inc26-roles-approval-chain: a standard user's withdrawn category.
       'category_not_granted',
+      'category_outside_boundary',
       'evidence_required',
       'calculation_stale',
       'variance_reason_required',

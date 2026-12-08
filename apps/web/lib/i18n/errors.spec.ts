@@ -18,6 +18,15 @@ describe("a code the catalogue knows", () => {
     expect(describe_(e, "en")).toEqual({ title: MESSAGES.en.errors.codes.record_changed });
   });
 
+  it.each(["category_outside_boundary", "reporting_year_closed", "boundary_frozen", "non_authoritative_approval_refused"] as const)(
+    "shows the localised action remedy for %s", code => {
+      const error = new ApiError("Old server wording", 409, code);
+      for (const locale of ["en", "tr"] as const) {
+        expect(describe_(error, locale)).toEqual({ title: MESSAGES[locale].errors.codes[code] });
+      }
+    },
+  );
+
   it("fills its params, period and category in the user's language and the year ungrouped", () => {
     const locked = new ApiError("Reporting period March 2025 is locked", 409, "period_locked", { period: "March", year: 2025 });
     expect(describe_(locked, "tr").title).toBe(

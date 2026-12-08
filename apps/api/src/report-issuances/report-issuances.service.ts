@@ -28,10 +28,10 @@ import { REPORT_ARTIFACTS_BUCKET } from '../storage/buckets';
 import { StorageIntentsService, type ObjectRef } from '../storage/storage-intents.service';
 import { StorageObjectMissingError, StorageService } from '../storage/storage.service';
 import type { IssueReportDto } from './dto/issue-report.dto';
-import { boundaryMatchesVersion, deriveIssuance, readRetainedDataset, RetainedDatasetError } from './issuance-gate';
+import { boundaryMatchesVersion, deriveIssuance, noApprovedData, readRetainedDataset, RetainedDatasetError } from './issuance-gate';
 import { buildIssuanceHtml, ISSUANCE_RENDERER } from './issuance-html';
 import { readIssuanceList, readIssuanceRows, toIssuance, type IssuanceRow } from './issuance-store';
-import { usesLegacyTables, issuedCsv, issuedWorkbook } from './issuance-tables';
+import { issuedTableOptions, issuedCsv, issuedWorkbook } from './issuance-tables';
 
 /**
  * LP3-04 PR D — the issuance (docs/api/report-datasets.md "The issuance"; Decisions 2026-10-21):
@@ -339,9 +339,11 @@ export class ReportIssuancesService {
     const organisationId = user.organisationId;
     if (!organisationId) throw new ResourceNotFoundError('report_dataset_not_found');
     const read = await this.prisma.$transaction((tx) => this.readRetained(tx, user, organisationId, datasetId), SNAPSHOT_TX);
-    const derived = deriveIssuance(this.verified(read));
+    const dataset = this.verified(read);
+    const derived = deriveIssuance(dataset);
     return {
       datasetId: read.row.id,
+      ...(noApprovedData(dataset) ? { noApprovedData: true as const } : {}),
       status: derived.status,
       gaps: derived.gaps,
       finalAllowed: derived.status === 'final' && can(user.role, 'report.issue_final'),
@@ -380,7 +382,7 @@ export class ReportIssuancesService {
     }
     const issuance = toIssuance(row);
     const doc = {
-      legacyTables: usesLegacyTables(row.renderer_version),
+      ...issuedTableOptions(row.renderer_version),
       includeMethodologyNotes: row.include_methodology_notes,
       issuanceId: row.id, issuedAt: row.issued_at, dataset,
       status: issuance.status, gaps: issuance.gaps, language: row.language, template: row.template,

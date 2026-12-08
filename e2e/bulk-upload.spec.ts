@@ -29,6 +29,7 @@ import {
   seedFuelFactorFixture,
   trackBulkUploads,
   type BulkFile,
+  declareTestCategories, restoreTestCategories,
 } from './helpers';
 
 /**
@@ -78,6 +79,7 @@ test.beforeAll(async ({ request }) => {
   startedAt = Date.now() - 5_000;
   await cleanupFuelData(request);
   await seedFuelFactorFixture();
+  for (const company of [SUB.energy, SUB.logistics]) await declareTestCategories(request, company, 2025, ['Mobile Combustion']);
 });
 test.afterAll(async ({ request }) => {
   await deleteBulkMappingsSince(request, bearer(await getAccessToken(request, ADMIN_EMAIL)), startedAt);
@@ -85,6 +87,7 @@ test.afterAll(async ({ request }) => {
   await cleanupFuelFactorFixture();
   // The T8 half switches the admin's own language: put every seed user back.
   await resetSeedLanguages(request);
+  await restoreTestCategories();
 });
 
 /**

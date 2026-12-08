@@ -168,7 +168,10 @@ test('refrigerant: one annual record of equipment lines, priced on the alternati
   await readAndDelete(request, { category: 'Refrigerants', reportingPeriod: 'annual', periodValue: 'Annual' }, (record) => {
     expect(record.activityValue).toBe(10);
     expect(record.parameters).toEqual({
-      equipment: [{ equipmentType: 'split_air_conditioner', capacityKg: 10, refillKg: 0, leakRateChoice: 'alternative' }],
+      equipment: [{
+        equipmentType: 'split_air_conditioner', capacityKg: 10, refillKg: 0, leakRateChoice: 'alternative',
+        capacityEntered: { value: 10, unit: 'kg' }, refillEntered: { value: 0, unit: 'kg' },
+      }],
     });
     expect(record.calculation.kgCo2e).toBe(5000);
   });

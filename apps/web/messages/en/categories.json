@@ -1,7 +1,7 @@
 {
   "Electricity": "Electricity",
   "Natural Gas": "Natural Gas",
-  "Fuel": "Fuel",
+  "Fuel": "Stationary combustion",
   "Mobile Combustion": "Mobile Combustion",
   "Refrigerants": "Refrigerants",
   "Fire Suppression": "Fire Suppression",

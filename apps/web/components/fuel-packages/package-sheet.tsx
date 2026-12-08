@@ -1,5 +1,6 @@
 "use client";
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
@@ -69,6 +70,7 @@ export function PackageSheet({
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState("");
   const [variance, setVariance] = useState("");
+  useDashboardDirtyForm(!!batchId && (reason !== "" || variance !== ""));
   /** What the last upload's split did, for its uploader (inc29 D10), when the deployment reads evidence; cleared with the package. */
   const [split, setSplit] = useState<{ split: EvidenceSplitDTO; keptWhole: boolean } | null>(null);
   const file = useRef<HTMLInputElement>(null);

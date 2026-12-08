@@ -105,7 +105,7 @@ import { InviteDialog, WarningLine, useUsersErrorToast } from "@/components/user
 import { useSignOut } from "@/lib/use-sign-out";
 
 const STATUS_STYLES: Record<ListedUserDTO["accessState"], string> = {
-  no_access: "bg-amber-500/15 text-amber-700 border-amber-500/30",
+  no_access: "text-muted-foreground",
   access_removed: "bg-slate-500/15 text-slate-600 border-slate-500/30",
   active: "bg-emerald-500/15 text-emerald-700 border-emerald-500/30",
   invited: "bg-blue-500/15 text-blue-700 border-blue-500/30",
@@ -533,9 +533,9 @@ export default function UsersPage() {
                             </TableCell>
                             <TableCell data-testid="user-roles">{roleSummary(member).map((r) => t(`roles.${r}`)).join(", ")}</TableCell>
                             <TableCell>
-                              <Badge variant="outline" className={STATUS_STYLES[member.accessState]}>
-                                {member.accessState === "access_removed" ? t("memberships.state.access_removed") : member.accessState === "no_access" ? t("noAccess") : t(`status.${member.accessState}`)}
-                              </Badge>
+                              {member.accessState === "no_access" ? <span className="text-muted-foreground" data-testid="user-access-none">{t("noAccess")}</span> : <Badge variant="outline" className={STATUS_STYLES[member.accessState]}>
+                                {member.accessState === "access_removed" ? t("memberships.state.access_removed") : t(`status.${member.accessState}`)}
+                              </Badge>}
                               {note && (
                                 <div
                                   className={cn(
@@ -598,9 +598,8 @@ export default function UsersPage() {
                                     )}
                                   </span>
                                 )}
-                                {access.key === "named" ? null : access.key === "noAccess" ? (
-                                  <span className="flex items-center gap-1 text-amber-700" data-testid="user-access-none">
-                                    <AlertTriangle className="h-3.5 w-3.5" />
+                                {access.key === "named" || (access.key === "noAccess" && member.accessState === "no_access") ? null : access.key === "noAccess" ? (
+                                  <span className="text-muted-foreground" data-testid="user-access-none">
                                     {t("noAccess")}
                                   </span>
                                 ) : (

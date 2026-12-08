@@ -1,3 +1,4 @@
+import { declareEntryCategories } from './entry-declaration-fixture';
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ActivityRecordStatus, Prisma, UserRole } from '@tonyai/db';
@@ -841,6 +842,7 @@ describe('TA029: a batch’s record is written only inside a step of that batch 
   });
 
   it('leaves a manual record to today’s lifecycle', async () => {
+    await declareEntryCategories(owner, tenant, [2026], ['Electricity']);
     const manual = await createRecord(runtime, tenant, { createdBy: tenant.users.standardUser.id });
     const { records } = lifecycleServices(runtime);
     const edited = await records.update(tenant.users.standardUser, manual.id, { activityValue: 250 });

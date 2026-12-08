@@ -1,5 +1,6 @@
 "use client";
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
@@ -410,6 +411,7 @@ export function RestoreDialog({
   }, [removal, reader]);
 
   const form = removal ? restoreForm(reader, removal, draft) : null;
+  useDashboardDirtyForm(!!removal && JSON.stringify(draft) !== JSON.stringify(initialRestoreDraft(reader, removal)));
   const missing = removal?.plan && !removal.plan.ready;
 
   return (

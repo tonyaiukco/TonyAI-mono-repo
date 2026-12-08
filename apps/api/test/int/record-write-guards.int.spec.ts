@@ -225,6 +225,9 @@ describe('LP4-02 (D3) — a record\'s parameters', () => {
     ['a JSON-null field', () => equipment(line({ leakRateChoice: null }))],
     ['a capacity as text', () => equipment(line({ capacityKg: '10' }))],
     ['an unknown equipment type', () => equipment(line({ equipmentType: 'kettle' }))],
+    ['an inconsistent entered capacity', () => equipment(line({ capacityEntered: { value: 10, unit: 'g' } }))],
+    ['an unsupported refill unit', () => fire([fireLine({ refillEntered: { value: 0, unit: 'lb' } })])],
+    ['an incomplete entered mass', () => equipment(line({ capacityEntered: { unit: 'kg' } }))],
     ['a negative refill', () => equipment(line({ refillKg: -1 }))],
     ['neither capacity nor refill', () => equipment(line({ capacityKg: 0 }))],
     ['the alternative rate where none is defined', () => equipment(line({ equipmentType: 'refrigerator' }))],
@@ -302,7 +305,7 @@ describe('LP4-02 (D3) — a record\'s parameters', () => {
       await tx.activityRecord.create({ data: gas({ cvBasis: 'net' }, 'November') });
       await tx.activityRecord.create({ data: gas({ cvBasis: 'gross' }, 'December') });
       await tx.activityRecord.create({ data: gas({ cvBasis: null, ncvKcalPerSm3: 8100 }, 'July') });
-      await tx.activityRecord.create({ data: equipment(line(), line({ equipmentType: 'refrigerator', capacityKg: 0, refillKg: 2, leakRateChoice: 'default' })) });
+      await tx.activityRecord.create({ data: equipment(line({ capacityEntered: { value: 10000, unit: 'g' } }), line({ equipmentType: 'refrigerator', capacityKg: 0, refillKg: 2, leakRateChoice: 'default' })) });
       await tx.activityRecord.create({ data: recordInput(tenant, { periodValue: 'August' }) });
       // UAT round 4, BUG-12: the three fire devices on one record, the zero
       // agent among them; and a Refrigerants record keeps its fire devices.
@@ -313,7 +316,7 @@ describe('LP4-02 (D3) — a record\'s parameters', () => {
           fireLine({ equipmentType: 'transformer_breaker', capacityKg: 10 }),
         ]),
       });
-      await tx.activityRecord.create({ data: fire([fireLine({ capacityKg: 12 })], 'August', 'dry_powder_or_foam') });
+      await tx.activityRecord.create({ data: fire([fireLine({ capacityKg: 12, capacityEntered: { value: 12, unit: 'kg' }, refillKg: 0.85, refillEntered: { value: 850, unit: 'g' } })], 'August', 'dry_powder_or_foam') });
       await tx.activityRecord.create({
         data: recordInput(tenant, {
           category: 'Refrigerants', activityType: 'HFC-227ea', activityUnit: 'kg', periodValue: 'August',

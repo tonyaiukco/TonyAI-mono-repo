@@ -59,6 +59,7 @@ test.describe.configure({ mode: 'serial' });
 test.afterAll(restoreTestCategories);
 test.beforeAll(async ({ request }) => {
   await seedTrInputsFixture();
+  await declareTestCategories(request, SUB.gas, 2025, ['Natural Gas']);
   for (const year of [E2E_TR_INPUTS_YEAR, 2025, E2E_YEAR]) await declareTestCategories(request, SUB.logistics, year, ['Natural Gas', 'Electricity']);
 });
 test.afterAll(async ({ request }) => {

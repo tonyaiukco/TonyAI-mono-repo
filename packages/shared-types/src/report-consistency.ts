@@ -123,6 +123,7 @@ export interface ReportIssuanceSummary {
  * dataset, nothing written. `finalAllowed` is whether the caller's role may
  * issue that final (W4: `masterkey` only); a partial is a consultant's too. */
 export interface ReportIssuancePreview {
+  noApprovedData?: true;
   datasetId: string;
   status: 'final' | 'partial';
   gaps: readonly ReportIssuanceGap[];

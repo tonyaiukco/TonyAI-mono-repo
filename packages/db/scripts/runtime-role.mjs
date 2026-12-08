@@ -1379,7 +1379,7 @@ export const INTEGRITY_CHECKS = Object.freeze([
   // uat4-fire-suppression-entry adds the Fire Suppression branch, and the
   // category to the scope, boundary and mapping CHECKs, with dataset schema 3
   // (20261124204348_uat4_fire_suppression).
-  ['activity_records', 'activity_records_parameters_check', 'd372c172cfc9d06c1dc557f888be42f9'],
+  ['activity_records', 'activity_records_parameters_check', '4eb00531dbcb1366a8368e713f0d836b'],
   ['activity_records', 'activity_records_period_value_check', 'd15080e375207c7ca22a5777c479af8b'],
   ['activity_records', 'activity_records_scope_check', '0613a3ac57fd8f25dd2804ed6f85629f'],
   ['emission_factors', 'emission_factors_activity_type_check', '93f97c3cb3164b22248b3f9dc0b31bc9'],
@@ -1429,7 +1429,7 @@ export const INTEGRITY_CHECKS = Object.freeze([
   // LP3-04 PR C: what a retained dataset row is (V5).
   ['report_datasets', 'report_datasets_fingerprint_check', '63204d1bbd98e2266744f4d2a7eb9a0c'],
   ['report_datasets', 'report_datasets_referenced_check', 'a61fe632e52e8c2bc789ca1a3a429491'],
-  ['report_datasets', 'report_datasets_schema_check', '7e3a299269cc53b79f80e315abec7646'], // Captured release seal timestamps: schema 7
+  ['report_datasets', 'report_datasets_schema_check', '03c657e05728974921f5da01327b5c6a'], // Approved-only scope totals: schema 8
   ['report_datasets', 'report_datasets_selection_check', '8ff91db91299eba2a1b97fa4d1533b93'],
   ['report_datasets', 'report_datasets_selection_context_check', '30735b94defd559b810da8a1f204d001'],
   // LP3-04 PR D: what an issuance is — its status and gaps' shapes, its

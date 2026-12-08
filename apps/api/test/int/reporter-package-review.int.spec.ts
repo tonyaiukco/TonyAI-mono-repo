@@ -1,3 +1,4 @@
+import { declareEntryCategories } from './entry-declaration-fixture';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { UserRole } from '@tonyai/db';
 import type { PrismaService } from '../../src/prisma/prisma.service';
@@ -17,6 +18,7 @@ beforeAll(async () => {
 }, 120_000);
 beforeEach(async () => {
   tenant = await createTenant();
+  await declareEntryCategories(owner, tenant, [2025], ['Mobile Combustion']);
   await owner.subsidiary.update({ where: { id: tenant.subsidiaryId }, data: { geographyCode: 'TR' } });
 });
 afterEach(async () => { await tenant?.cleanup(); });

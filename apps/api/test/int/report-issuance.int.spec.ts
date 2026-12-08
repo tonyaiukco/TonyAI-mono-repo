@@ -613,12 +613,17 @@ describe('an inventory declared by ticks alone (Phase 3, design D10; review P1)'
     expect(row.status).toBe('final');
   }, 120_000);
 
-  it('is partial when a counted record is unapproved and its month unlocked, naming both', async () => {
+  it('excludes a submitted month from the issued total and names the missing approval and lock', async () => {
     const datasetId = await tickedYear(['December']);
     const answer = await issue(admin(), { datasetId, template: 'executive_summary' });
     expect(answer.status, answer.text).toBe(201);
     const issued = issuanceOf(answer);
     expect(issued.status).toBe('partial');
+    const rows = csvRows((await download(admin(), issued.issuanceId, 'csv')).bytes);
+    expect(rows.filter(r => r.row_kind === 'counted')).toHaveLength(11);
+    expect(rows.filter(r => r.row_kind === 'pending_approval')).toEqual([
+      expect.objectContaining({ period_value: 'December', status: 'submitted', tco2e: '' }),
+    ]);
     expect(issued.gaps.map((g) => g.code)).toEqual(expect.arrayContaining(['unapproved_record', 'unlocked_period']));
   }, 120_000);
 });

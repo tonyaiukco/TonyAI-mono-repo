@@ -1,3 +1,4 @@
+import { declareEntryCategories } from './entry-declaration-fixture';
 /**
  * LP4-01 — a record is removed, moved or given a committed status by no one
  * but the owner and the API's login, through its lifecycle (Open questions,
@@ -53,6 +54,7 @@ beforeAll(async () => {
   runtime = connect();
   owner = connectOwner();
   [tenant, foreign] = await Promise.all([createTenant(), createTenant()]);
+  await declareEntryCategories(owner, tenant, [2026], ['Electricity', 'Fuel']);
   await createRecord(owner, tenant, { status: ActivityRecordStatus.approved });
   const site = await owner.location.create({ data: { subsidiaryId: tenant.subsidiaryId, name: 'Int-test cascade site', geographyCode: 'UK' } });
   siteId = site.id;

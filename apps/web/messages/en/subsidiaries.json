@@ -194,7 +194,7 @@
     "lock": "Lock period",
     "hint": "Committed records in the period flip to <em>locked</em>; unlocking reverts them to <em>approved</em>. Both actions are audited.",
     "readOnly": "Only a Masterkey can lock or unlock reporting periods.",
-    "locked": "Locked {period} {year} — records in this period are now frozen",
+    "locked": "{period} {year} is closed.",
     "unlocked": "Unlocked {period} {year}"
   },
   "tree": {

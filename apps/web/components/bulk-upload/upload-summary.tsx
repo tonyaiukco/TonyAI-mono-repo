@@ -1,5 +1,7 @@
 "use client";
 
+import { AllocationSummary } from "./allocation-summary";
+
 import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -35,6 +37,7 @@ export function UploadSummary({ id, companyName }: { id: string; companyName: (i
       <TableHead>{t("sheet.quantity")}</TableHead><TableHead>tCO₂e</TableHead></TableRow></TableHeader>
       <TableBody>{summary.companies.map(company => row(company.subsidiaryId, companyName(company.subsidiaryId), company.total))}
         {summary.uploadTotal && row("total", t("sheet.total"), summary.uploadTotal)}</TableBody></Table>
+    <AllocationSummary boundaryExclusions={summary.boundaryExclusions} companyName={companyName} />
     <dl className="grid grid-cols-2 gap-2">{summary.sourceVersusSent && <>
       <div><dt>{t("sheet.sourceQuantity")}</dt><dd>{amount(summary.sourceVersusSent.source.quantity)}</dd></div>
       <div><dt>{t("sheet.sentQuantity")}</dt><dd>{amount(summary.sourceVersusSent.sent.quantity)}</dd></div>

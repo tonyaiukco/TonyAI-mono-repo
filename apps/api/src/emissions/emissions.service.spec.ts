@@ -1,3 +1,4 @@
+import { undeclaredInventoryWhere } from '../../test/fixtures/company-declaration';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { NotFoundException } from '@nestjs/common';
 import {
@@ -534,7 +535,7 @@ describe('EmissionsService.summary', () => {
           { subsidiaryId: { in: ['sub-1', 'sub-2'] }, createdBy: 'user-entry' },
         ],
       },
-      { OR: [{ scope: 3 }] },
+      undeclaredInventoryWhere,
     ]);
     expect(where.status).toEqual({
       in: [
@@ -901,6 +902,7 @@ describe('EmissionsService.trackingMatrix', () => {
     expect(prisma.activityRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         subsidiaryId: 'sub-1',
+        NOT: { fuelBatch: { source: 'bulk' }, status: { in: ['draft', 'rejected', 'submitted', 'under_review'] } },
         AND: [{ subsidiaryId: { in: ['sub-1', 'sub-2'] } }],
         reportingYear: 2027,
         scope: 2,
@@ -2152,7 +2154,7 @@ describe('EmissionsService — the record scope (a standard user\'s categories)'
 
     const where = prisma.activityRecord.findMany.mock.calls[0][0].where;
     expect(where.subsidiaryId).toEqual({ in: ['sub-1', 'sub-2'] });
-    expect(where.AND).toEqual([NARROW_SCOPE, { OR: [{ scope: 3 }] }]);
+    expect(where.AND).toEqual([NARROW_SCOPE, undeclaredInventoryWhere]);
   });
 
   it('keeps the scope when the caller also filters by a category it was not granted — the filter cannot widen it', async () => {
@@ -2160,7 +2162,7 @@ describe('EmissionsService — the record scope (a standard user\'s categories)'
 
     const where = prisma.activityRecord.findMany.mock.calls[0][0].where;
     expect(where.category).toBe('Water');
-    expect(where.AND).toEqual([NARROW_SCOPE, { OR: [{ scope: 3 }] }]);
+    expect(where.AND).toEqual([NARROW_SCOPE, undeclaredInventoryWhere]);
   });
 
   it('fails closed with no grants known: the summary counts only its own records', async () => {
@@ -2168,7 +2170,7 @@ describe('EmissionsService — the record scope (a standard user\'s categories)'
 
     expect(prisma.activityRecord.findMany.mock.calls[0][0].where.AND).toEqual([
       { OR: [{ subsidiaryId: { in: ['sub-1', 'sub-2'] }, createdBy: 'user-entry' }] },
-      { OR: [{ scope: 3 }] },
+      undeclaredInventoryWhere,
     ]);
   });
 
@@ -2178,7 +2180,7 @@ describe('EmissionsService — the record scope (a standard user\'s categories)'
     await service.summary(superAdmin, {});
 
     const where = prisma.activityRecord.findMany.mock.calls[0][0].where;
-    expect(where.AND).toEqual([{ subsidiaryId: { in: ['sub-1', 'sub-2'] } }, { OR: [{ scope: 3 }] }]);
+    expect(where.AND).toEqual([{ subsidiaryId: { in: ['sub-1', 'sub-2'] } }, undeclaredInventoryWhere]);
     expect(JSON.stringify(where)).not.toContain('category');
   });
 
@@ -2189,7 +2191,7 @@ describe('EmissionsService — the record scope (a standard user\'s categories)'
 
     expect(prisma.activityRecord.findMany.mock.calls[0][0].where.AND).toEqual([
       { subsidiaryId: { in: ['sub-1', 'sub-2'] } },
-      { OR: [{ scope: 3 }] },
+      undeclaredInventoryWhere,
     ]);
   });
 

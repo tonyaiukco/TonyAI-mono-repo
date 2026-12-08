@@ -5,6 +5,7 @@ import {
   ADMIN_EMAIL, ENTRY_EMAIL, API_BASE, E2E_YEAR, E2E_PERIOD,
   listAllPages,
   deleteCompanyWithFacilities,
+  setTestCategory,
 } from './helpers';
 
 /**
@@ -132,6 +133,7 @@ test('summary counts every dependent, and agrees with the delete guard', async (
   expect(await deleteStatus(), 'summary and guard must agree').toBe(409);
 
   // A draft record moves the open tier, not the terminal one.
+  await setTestCategory(request, bearer(token), sub.id, E2E_YEAR, 'Electricity');
   const rec = await (await request.post(`${API_BASE}/activity-records`, {
     headers: bearer(token),
     data: { subsidiaryId: sub.id, locationId: loc.id, reportingYear: E2E_YEAR,

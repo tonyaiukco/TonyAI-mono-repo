@@ -94,7 +94,7 @@ describe('assessDataset — a complete, confirmed year', () => {
     expect(a.coverage.gaps).toEqual([]);
     expect(a.coverage.obligations).toHaveLength(12 + 12 + 4);
     expect(a.coverage.obligations.every((o) => o.state === 'satisfied')).toBe(true);
-    expect(a.scopes[0]).toEqual({ scope: 1, coverage: 'covered', tCo2e: 4, countedRecordIds: ['g-Q1', 'g-Q2', 'g-Q3', 'g-Q4'] });
+    expect(a.scopes[0]).toEqual({ scope: 1, coverage: 'covered', tCo2e: 4, countedRecordIds: ['g-Q1', 'g-Q2', 'g-Q3', 'g-Q4'], pendingRecordIds: [] });
     expect(a.scopes[1]).toMatchObject({ scope: 2, coverage: 'covered', tCo2e: 24 });
     expect(a.scopes[2]).toEqual({ scope: 3, coverage: 'not_covered' });
     expect(a.review.approvedRecordIds).toHaveLength(28);
@@ -283,7 +283,7 @@ describe("assessDataset — the contract's acceptance examples", () => {
     expect(a.coverage.excludedSourceIds).toEqual(['g-2', 'u-1']);
     expect(a.scopes[0]).toMatchObject({ coverage: 'covered', tCo2e: 4 });
     // An unselected scope reads partial with no amount (contract follow-up (26)).
-    expect(a.scopes[1]).toEqual({ scope: 2, coverage: 'partial', tCo2e: null, countedRecordIds: [] });
+    expect(a.scopes[1]).toEqual({ scope: 2, coverage: 'partial', tCo2e: null, countedRecordIds: [], pendingRecordIds: [] });
   });
 });
 
@@ -462,8 +462,8 @@ describe('assessDataset — selections', () => {
     const a = assess({ selection: { scope: 3 }, records: [] });
     expect(a.coverage.obligations).toEqual([]);
     expect(a.scopes.slice(0, 2)).toEqual([
-      { scope: 1, coverage: 'partial', tCo2e: null, countedRecordIds: [] },
-      { scope: 2, coverage: 'partial', tCo2e: null, countedRecordIds: [] },
+      { scope: 1, coverage: 'partial', tCo2e: null, countedRecordIds: [], pendingRecordIds: [] },
+      { scope: 2, coverage: 'partial', tCo2e: null, countedRecordIds: [], pendingRecordIds: [] },
     ]);
   });
 
@@ -564,7 +564,7 @@ describe('schema 5: a ticked category covers its company (Phase 3, Bug Report v5
     expect(gapsOf(a.coverage.gaps, 'missing_record')).toEqual([
       { code: 'missing_record', entity: { subsidiaryId: SUB, locationId: null }, category: 'Electricity', sourceIds: [], obligationIds: [], recordIds: [] },
     ]);
-    expect(a.scopes[1]).toMatchObject({ coverage: 'partial', tCo2e: null, countedRecordIds: [] });
+    expect(a.scopes[1]).toMatchObject({ coverage: 'partial', tCo2e: null, countedRecordIds: [], pendingRecordIds: [] });
     // The ticked boundary itself owes nothing: no applicability or attribution gap.
     expect(codes(a.coverage.gaps)).toEqual(['missing_record']);
   });

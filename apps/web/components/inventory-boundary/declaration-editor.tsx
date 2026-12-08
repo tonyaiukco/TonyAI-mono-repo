@@ -1,5 +1,6 @@
 "use client";
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
@@ -95,6 +96,7 @@ export function DeclarationEditor({
   const locale = useLocale() as Locale;
   const [draft, setDraft] = useState<DeclarationDraft>(initial);
   const [attempted, setAttempted] = useState(false);
+  useDashboardDirtyForm(open && JSON.stringify(draft) !== JSON.stringify(initial));
 
   useEffect(() => {
     if (open) {

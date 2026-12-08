@@ -50,6 +50,7 @@ test('the dashboard and Emissions speak Turkish, and a total is the same number 
   request,
 }) => {
   await setLanguage('tr');
+  await page.route('**/activity-records/metadata?**', route => route.fulfill({ json: { total: 1 } }));
   await login(page, ADMIN_EMAIL);
   await page.goto(`/?year=${E2E_YEAR}`);
 
@@ -59,7 +60,8 @@ test('the dashboard and Emissions speak Turkish, and a total is the same number 
   await expect(page.getByText(trDashboard.strip.totalSubsidiaries, { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: trDashboard.overview.title })).toBeVisible();
   await expect(page.getByText(trDashboard.kpi.scope1, { exact: true })).toBeVisible();
-  // The card title carries the year beside it.
+  // Pending review work exposes an actionable link in Turkish.
+  await expect(page.getByRole("link", { name: trDashboard.alerts.reviewPending })).toBeVisible();
   await expect(page.getByText(trDashboard.alerts.title).first()).toBeVisible();
   await expect(page.getByText(trDashboard.matrix.subsidiary, { exact: true })).toBeVisible();
   // A cell names its category and status in Turkish (its identity stays the prefix).

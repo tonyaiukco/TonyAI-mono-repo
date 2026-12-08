@@ -6,6 +6,8 @@ import {
   EvidenceDetachRequiredError,
   RecordChangedError,
 } from '../../src/activity-records/errors';
+import { DeclarationCellsController } from '../../src/inventory-boundary/declaration-cells';
+import { AuditService } from '../../src/audit/audit.service';
 import { ResourceNotFoundError } from '../../src/common/api-error';
 import type { PrismaService } from '../../src/prisma/prisma.service';
 import {
@@ -13,6 +15,7 @@ import {
   backendPid,
   connect,
   createRecord,
+  createTenant,
   holdBefore,
   settledOrBlocked,
   type Tenant,
@@ -57,6 +60,84 @@ async function linkedFileIds(recordId: string) {
   const links = await observer.activityRecordEvidence.findMany({ where: { activityRecordId: recordId }, select: { evidenceId: true } });
   return links.map((l) => l.evidenceId).sort();
 }
+
+describe('the current declaration on individual records', () => {
+  const mobile = { category: 'Mobile Combustion', activityType: 'on_road_diesel', activityUnit: 'litres', activityValue: 10,
+    reportingPeriod: 'monthly', periodValue: 'March', reportingYear: 2025 } as const;
+  const refusal = { response: { code: 'category_outside_boundary' }, status: 409 };
+
+  it('refuses an undeclared Scope 1 create and preserves the Scope 3 lifecycle', async () => {
+    const fresh = await createTenant('TR');
+    try {
+      const records = lifecycleServices(a).records;
+      const actor = fresh.users.standardUser;
+      const input = { ...mobile, subsidiaryId: fresh.subsidiaryId };
+      await expect(records.create(actor, input)).rejects.toMatchObject(refusal);
+      expect(await observer.activityRecord.count({ where: { subsidiaryId: fresh.subsidiaryId } })).toBe(0);
+      const water = await records.create(actor, { ...input, category: 'Water', activityType: null, activityUnit: 'cubic_metres' });
+      await attachEvidence(a, fresh, [water.id]);
+      const pending = await records.submit(actor, water.id);
+      expect((await records.approve(fresh.users.superAdmin, water.id, pending.submittedAt)).status).toBe('approved');
+    } finally {
+      await fresh.cleanup();
+    }
+  });
+
+  it('rechecks an edit into another year and each lifecycle decision after exclusion', async () => {
+    const records = lifecycleServices(a).records;
+    const cells = new DeclarationCellsController(b, new AuditService(b));
+    const set = async (year: number, applicability: 'included' | 'excluded', count: number) => {
+      const result = await cells.put(tenant.users.masterkey, year, { subsidiaryId: tenant.subsidiaryId, locationId: null,
+        category: mobile.category, applicability, confirmAffectedRecords: count });
+      expect(result.applied).toBe(true);
+    };
+    const actor = tenant.users.standardUser;
+    const draft = await records.create(actor, { ...mobile, subsidiaryId: tenant.subsidiaryId });
+    await set(2024, 'excluded', 0);
+    await expect(records.update(actor, draft.id, { reportingYear: 2024 })).rejects.toMatchObject(refusal);
+    await attachEvidence(a, tenant, [draft.id]);
+    await set(2025, 'excluded', 1);
+    await expect(records.submit(actor, draft.id)).rejects.toMatchObject(refusal);
+    expect(await records.get(actor, draft.id)).toMatchObject({ status: 'draft', reportingYear: 2025, calculation: draft.calculation });
+    await set(2025, 'included', 1);
+    const pending = await records.submit(actor, draft.id);
+    await set(2025, 'excluded', 1);
+    await expect(records.approve(tenant.users.superAdmin, draft.id, pending.submittedAt)).rejects.toMatchObject(refusal);
+    expect(await records.get(actor, draft.id)).toMatchObject({ status: 'submitted', calculation: draft.calculation });
+    await set(2025, 'included', 1);
+    expect((await records.approve(tenant.users.superAdmin, draft.id, pending.submittedAt)).calculation).toEqual(draft.calculation);
+  });
+});
+
+describe.each(['Refrigerants', 'Fire Suppression'] as const)('%s entered masses', category => {
+  it('keeps independent units on multiple lines through edit, submit and approval', async () => {
+    const records = lifecycleServices(a).records;
+    const user = tenant.users.standardUser;
+    const equipment = [
+      { equipmentType: 'fire_suppression_system', leakRateChoice: 'default',
+        capacityEntered: { unit: 'g', value: 850 }, refillEntered: { unit: 'kg', value: 0 } },
+      { equipmentType: 'fire_extinguisher', leakRateChoice: 'default',
+        capacityEntered: { unit: 'kg', value: 1 }, refillEntered: { unit: 'g', value: 850 } },
+    ];
+    const created = await records.create(user, { subsidiaryId: tenant.subsidiaryId, category, reportingYear: 2025,
+      reportingPeriod: 'annual', periodValue: 'Annual', activityType: 'HFC-227ea', activityUnit: 'kg', activityValue: 1.85,
+      parameters: { equipment } } as never);
+    const canonical = equipment.map((e, i) => ({ ...e, capacityKg: i === 0 ? 0.85 : 1, refillKg: i === 0 ? 0 : 0.85 }));
+    expect(created.parameters).toEqual({ equipment: canonical });
+    expect(created.calculation).toMatchObject({ refrigerantTerms: canonical.map(({ equipmentType, capacityKg, refillKg, capacityEntered, refillEntered }) =>
+      ({ equipmentType, capacityKg, refillKg, capacityEntered, refillEntered })) });
+    const kgOnly = canonical.map(({ capacityEntered: _capacity, refillEntered: _refill, ...line }) => line);
+    const edited = await records.update(user, created.id, { parameters: { equipment: kgOnly } } as never);
+    expect(edited.parameters).toEqual(created.parameters);
+    expect(edited.calculation).toEqual(created.calculation);
+    await attachEvidence(a, tenant, [created.id]);
+    const submitted = await records.submit(user, created.id);
+    await records.approve(tenant.users.superAdmin, created.id, submitted.submittedAt);
+    const approved = await records.get(user, created.id);
+    expect(approved.parameters).toEqual(created.parameters);
+    expect(approved.calculation).toEqual(created.calculation);
+  });
+});
 
 describe('BUG-R2-03 — evidence follows a record edit', () => {
   it('a category change naming every file: the record is re-filed, its only-held file deleted with a storage intent, the shared one kept', async () => {

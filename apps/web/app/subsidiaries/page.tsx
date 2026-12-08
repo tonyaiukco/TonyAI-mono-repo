@@ -2,6 +2,7 @@
 
 import { sectorLabel } from "@/lib/vocabulary";
 import { useLocale, useTranslations } from "use-intl";
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Sidebar } from "@/components/dashboard/sidebar";
@@ -114,6 +115,8 @@ export default function SubsidiariesPage() {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<CompanyFormValues>(EMPTY_COMPANY_FORM);
   const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [initialForm, setInitialForm] = useState(EMPTY_COMPANY_FORM);
+  useDashboardDirtyForm(addOpen && (!!logoFile || JSON.stringify(initialForm) !== JSON.stringify(form)));
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [sector, setSector] = useState<string>(ALL_SECTORS);
   const [listVersion, setListVersion] = useState(0);
@@ -188,6 +191,7 @@ export default function SubsidiariesPage() {
   useEffect(() => {
     if (!addOpen || form.geographyCode !== "" || pricedGeos.priced === null) return;
     const parent = subsidiaries.find((s) => s.id === form.parentId);
+    setInitialForm(f => f.geographyCode === "" ? { ...f, geographyCode: pricedGeos.defaultFor(subsidiaries.find(s => s.id === f.parentId)?.geographyCode) } : f);
     setForm((f) => (f.geographyCode === "" ? { ...f, geographyCode: pricedGeos.defaultFor(parent?.geographyCode) } : f));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [addOpen, pricedGeos.priced]);
@@ -199,7 +203,9 @@ export default function SubsidiariesPage() {
     const root = rootCompanyOf(subsidiaries);
     const chosen = parentId ? parents.find((p) => p.id === parentId) : undefined;
     const preset = chosen ?? (root && parents.find((p) => p.id === root.id)) ?? parents[0];
-    setForm({ ...EMPTY_COMPANY_FORM, parentId: preset?.id ?? "", geographyCode: pricedGeos.defaultFor(preset?.geographyCode) });
+    const initial = { ...EMPTY_COMPANY_FORM, parentId: preset?.id ?? "", geographyCode: pricedGeos.defaultFor(preset?.geographyCode) };
+    setForm(initial);
+    setInitialForm(initial);
     setLogoFile(null);
     setAddOpen(true);
   }

@@ -1,5 +1,6 @@
 'use client';
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -43,7 +44,7 @@ import type {
 } from '@/lib/types';
 
 /** The scopes a target can cover, in the order the form offers them. */
-const SCOPES: readonly EmissionsScope[] = ['all', 'scope1', 'scope2', 'scope3'];
+const SCOPES: readonly EmissionsScope[] = ['all', 'scope1', 'scope2'];
 
 const STATUS_STYLE: Record<TargetStatus, { bar: string; badge: string }> = {
   on_track: { bar: 'bg-emerald-500', badge: 'bg-emerald-500/15 text-emerald-600 border-emerald-500/30' },
@@ -96,6 +97,7 @@ export function TargetsPanel({ canManage, subsidiaries, nameById, subsidiaryId }
   // P2-1: Firefox in Turkish read an English `45,000` as 45).
   const baselineInput = useDecimalInput();
   const targetInput = useDecimalInput();
+  useDashboardDirtyForm(addOpen && (JSON.stringify(form) !== JSON.stringify(emptyForm) || baselineInput.text !== "" || targetInput.text !== ""));
   const baselineCheck = checkDecimal(baselineInput.parsed, 'non_negative');
   const targetCheck = checkDecimal(targetInput.parsed, 'non_negative');
 
@@ -302,7 +304,7 @@ export function TargetsPanel({ canManage, subsidiaries, nameById, subsidiaryId }
         )}
       </div>
 
-      {targets.length === 0 ? (
+      {!targets.some(target => target.scope !== "scope3") ? (
         <Card>
           <CardContent className="flex flex-col items-center gap-2 py-12 text-center">
             <TargetIcon className="h-8 w-8 text-muted-foreground" />
@@ -314,7 +316,7 @@ export function TargetsPanel({ canManage, subsidiaries, nameById, subsidiaryId }
         </Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
-          {targets.map((target) => {
+          {targets.filter(target => target.scope !== "scope3").map((target) => {
             const p = progressById.get(target.id);
             const naProgress = !p || p.progressPercent === null || p.status === null;
             const status = !naProgress && p?.status ? p.status : null;

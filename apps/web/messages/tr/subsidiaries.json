@@ -194,7 +194,7 @@
     "lock": "Dönemi kilitle",
     "hint": "Dönemdeki kesinleşmiş kayıtlar <em>kilitli</em> olur; kilidi açmak onları yeniden <em>onaylanmış</em> yapar. Her iki işlem de denetim kaydına yazılır.",
     "readOnly": "Raporlama dönemlerini yalnızca bir Masterkey kilitleyebilir veya açabilir.",
-    "locked": "{period} {year} kilitlendi — bu dönemdeki kayıtlar artık donduruldu",
+    "locked": "{period} {year} kapalı.",
     "unlocked": "{period} {year} kilidi açıldı"
   },
   "tree": {

@@ -97,6 +97,7 @@ import {
   NonAuthoritativeApprovalRefusedError,
   OrganisationSelectionRequiredError,
 } from '../auth/access-errors';
+import { CategoryOutsideBoundaryError } from '../inventory-boundary/entry-eligibility';
 import { NotRecordApproverError } from '../activity-records/record-approver';
 import { CategoryEnteredByCentralReporterError, CategoryNotGrantedError } from '../activity-records/record-scope';
 import {
@@ -171,6 +172,7 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   self_approval_forbidden: () => new SelfApprovalRefusedError(),
   self_review_forbidden: () => new SelfReviewRefusedError(),
   not_record_approver: () => new NotRecordApproverError('super_admin'),
+  category_outside_boundary: () => new CategoryOutsideBoundaryError(),
   category_not_granted: () => new CategoryNotGrantedError('Electricity'),
   category_entered_by_central_reporter: () => new CategoryEnteredByCentralReporterError('Mobile Combustion'),
   subsidiary_not_found: () => new ResourceNotFoundError('subsidiary_not_found'),
@@ -317,6 +319,8 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   bulk_upload_not_eligible: () => bulkErrors.notEligible(),
   bulk_upload_not_found: () => new BulkUploadNotFoundError(),
   bulk_upload_not_draft: () => bulkErrors.notDraft(),
+  bulk_staged_pricing_changed: () => new ConflictException(errorBody('bulk_staged_pricing_changed', 'Release the staged rows and upload again.')),
+  bulk_pricing_unavailable: () => bulkErrors.pricingUnavailable(),
   bulk_preview_required: () => bulkErrors.previewRequired(),
   bulk_upload_other_membership: () => bulkErrors.otherMembership(),
   bulk_columns_invalid: () => bulkErrors.columnsInvalid(),

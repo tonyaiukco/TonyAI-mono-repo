@@ -12,6 +12,7 @@ import { ResourceNotFoundError } from '../common/api-error';
 import { recordActivityTypesFor, usesTrCalculationRules } from '@tonyai/shared-types';
 import { ActivityTypeRequiredError } from './errors';
 import { assertCategoryGranted } from '../activity-records/record-scope';
+import { canonicalEquipmentParameters } from '../activity-records/dto/record-parameters.dto';
 import { CalculationsService } from './calculations.service';
 import { CalculationInputDto } from './dto/calculation-input.dto';
 import { ListFactorsQueryDto } from './dto/list-factors-query.dto';
@@ -54,10 +55,11 @@ export class CalculationsController {
       const types = recordActivityTypesFor(dto.category).map((t) => t.value);
       throw new ActivityTypeRequiredError(`A ${dto.category} record must name its activity type. Accepted: ${types.join(', ')}.`);
     }
+    const input = dto.parameters ? { ...dto, parameters: canonicalEquipmentParameters(dto.parameters) } : dto;
     if (subsidiaryId) {
-      return this.service.compute({ ...dto, subsidiaryId }, { organisationId: user.organisationId ?? null });
+      return this.service.compute({ ...input, subsidiaryId }, { organisationId: user.organisationId ?? null });
     }
-    return this.service.compute(dto);
+    return this.service.compute(input);
   }
 
   @Get('factors')

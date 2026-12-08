@@ -1,5 +1,6 @@
 "use client";
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { editableSectors, sectorChoices } from "@/lib/company-form";
 import { useCallback, useEffect, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
@@ -178,6 +179,8 @@ export default function SubsidiaryDetailPage() {
 
   const dirty =
     !!form && !!subsidiary && JSON.stringify(form) !== JSON.stringify(toForm(subsidiary));
+
+  useDashboardDirtyForm(dirty);
 
   async function handleSave() {
     if (!form || !subsidiary) return;

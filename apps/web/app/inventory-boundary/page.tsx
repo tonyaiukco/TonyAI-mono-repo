@@ -1,5 +1,6 @@
 "use client";
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { Sidebar } from "@/components/dashboard/sidebar";
@@ -50,6 +51,7 @@ function YearDeclaration({ year }: { year: number }) {
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [commonReason, setCommonReason] = useState("");
   const [reopenReason, setReopenReason] = useState("");
+  useDashboardDirtyForm(editingClosure && Boolean(commonReason || reopenReason || Object.values(reasons).some(Boolean)));
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   useEffect(() => {

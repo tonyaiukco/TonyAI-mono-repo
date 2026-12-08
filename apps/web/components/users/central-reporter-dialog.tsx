@@ -1,5 +1,6 @@
 "use client";
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
@@ -100,6 +101,8 @@ export function CentralReporterDialog({
   const [offer, setOffer] = useState<BoundaryOffer | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [draft, setDraft] = useState<AssignmentDraft>(() => emptyDraft(locale));
+  const [baseline, setBaseline] = useState<AssignmentDraft | null>(null);
+  useDashboardDirtyForm(open && !!baseline && JSON.stringify(draft) !== JSON.stringify(baseline));
   const [refusal, setRefusal] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // The withdrawal confirmation (phase3-round2 PR2, task 2.3): open before a save that removes pairs or the grant.
@@ -116,6 +119,7 @@ export function CentralReporterDialog({
     setOffer(null);
     setLoadFailed(false);
     setRefusal(null);
+    setBaseline(null);
     setDraft(emptyDraft(locale));
     (async () => {
       const [all, read] = await Promise.all([
@@ -128,8 +132,9 @@ export function CentralReporterDialog({
       const start = emptyDraft(locale);
       const chosen = person ? (all.find((u) => u.id === person.id) ?? person) : null;
       // Nobody to choose yet: the address field is the way in.
-      if (chosen) setDraft(choosePerson(start, chosen, read, companies));
-      else setDraft(grantPeople(all, locale).length === 0 ? { ...start, mode: "invite" } : start);
+      const initial: AssignmentDraft = chosen ? choosePerson(start, chosen, read, companies) : grantPeople(all, locale).length === 0 ? { ...start, mode: "invite" } : start;
+      setDraft(initial);
+      setBaseline(initial);
     })().catch((e) => {
       if (seq !== openSeq.current) return;
       setLoadFailed(true);

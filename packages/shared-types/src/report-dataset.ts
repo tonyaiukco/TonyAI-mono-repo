@@ -12,7 +12,7 @@ import type {
  * All timestamps use Date.prototype.toISOString() UTC spelling; months are calendar months of reportingYear.
  * Producers validate runtime inputs, referential integrity and the invariants
  * below. TypeScript shapes alone do not certify a complete inventory. */
-export const REPORT_DATASET_SCHEMA_VERSION = 7 as const;
+export const REPORT_DATASET_SCHEMA_VERSION = 8 as const;
 
 /**
  * Every version a retained dataset may hold. 2 (LP4-02) is 1 with Fugitive Gas
@@ -26,9 +26,9 @@ export const REPORT_DATASET_SCHEMA_VERSION = 7 as const;
  * source covers every record of its company and category, and a declared
  * company's undeclared category is outside the boundary. 1 to 4 keep the rules
  * they were captured under (`datasetGapRules`). Schema 6 adds yearClosure.
- * Schema 7 is 6 plus sealedAt on every captured provenance release.
+ * Schema 7 adds captured seal timestamps. Schema 8 counts only approved or locked records in scope totals.
  */
-export const REPORT_DATASET_SCHEMA_VERSIONS = Object.freeze([1, 2, 3, 4, 5, 6, 7] as const);
+export const REPORT_DATASET_SCHEMA_VERSIONS = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8] as const);
 
 /** The boundary rules a dataset of `version` is assessed under. */
 export function datasetGapRules(version: number): 'declaration' | 'legacy' {
@@ -57,6 +57,9 @@ export const BOUNDARY_CATEGORIES_BY_DATASET_SCHEMA = Object.freeze({
     'Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas',
   ] as const),
   7: Object.freeze([
+    'Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas',
+  ] as const),
+  8: Object.freeze([
     'Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas',
   ] as const),
 }) satisfies Record<ReportDatasetSchemaVersion, readonly InventoryCategory[]>;
@@ -323,16 +326,18 @@ export interface ReportProvenanceAssessment {
 export type ReportScopeDisclosure<S extends 1 | 2 = 1 | 2> = {
   scope: S;
   /** covered only when every included obligation of this scope is satisfied,
-   * the scope has no gap, and every counted
+   * the scope has no gap, every eligible record is approved or locked (schema 8 onward), and every counted
    * record is calculated. Otherwise partial. */
   coverage: 'covered' | 'partial';
   /** Sum of calculated figures among countedRecordIds, null if none is
    * calculated. Zero needs actual calculated records, not missing factors. */
   tCo2e: number | null;
-  /** Exactly the non-voided records in COUNTED_STATUSES attached to exactly
-   * one included obligation under D11. Attribution-conflicting/unmapped rows
+  /** Records attached to an included obligation or declaration tick. Schema 8
+   * requires approved or locked status. Earlier schemas also count submitted and under_review. Attribution-conflicting/unmapped rows
    * are disclosed in gaps and NEVER summed. */
   countedRecordIds: readonly string[];
+  /** From schema 8, attached submitted and under-review records awaiting inclusion in totals. */
+  pendingRecordIds?: readonly string[];
 };
 
 export interface ReportUncoveredScope {

@@ -101,6 +101,12 @@ export const CATEGORIES = [
 
 export type Category = typeof CATEGORIES[number];
 
+export interface EntryCategoriesDTO {
+  subsidiaryId: string;
+  reportingYear: number;
+  categories: Category[];
+}
+
 /** One of the product's categories, spelled exactly (a grant's stored names
  *  and a request's are checked against it). */
 export function isCategory(value: unknown): value is Category {
@@ -2576,6 +2582,10 @@ export interface CalculationInput {
   subsidiaryId?: string | null;
 }
 
+export type CalculationPreviewInput = Omit<CalculationInput, 'parameters'> & {
+  parameters?: RecordParameters | { equipment: readonly EquipmentLineInput[] } | null;
+};
+
 /**
  * Result of a preview calculation. Carries the full factor snapshot so the
  * historic result is reproducible even after a newer factor version is added.
@@ -3126,8 +3136,19 @@ export interface SnapshotParameterRow {
   edition: string;
 }
 
+/** A mass as entered on the equipment document. */
+export interface EnteredEquipmentMass {
+  value: number;
+  unit: 'g' | 'kg';
+}
+
+export interface EnteredEquipmentMasses {
+  capacityEntered?: EnteredEquipmentMass;
+  refillEntered?: EnteredEquipmentMass;
+}
+
 /** One equipment line of the capacity method (D7). Use `refrigerantTermMassKg` to read its priced mass. */
-export interface RefrigerantTerm {
+export interface RefrigerantTerm extends EnteredEquipmentMasses {
   equipmentType: string;
   leakRateChoice: LeakRateChoice;
   capacityKg: number;
@@ -3395,6 +3416,8 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   /** A standard user's grant for the company does not tick the category
    *  (INC-2.6 §1, §7.3). params: `category`. */
   category_not_granted: 403,
+  /** The current company and reporting year exclude the record. */
+  category_outside_boundary: 409,
   /** phase3 (design D7): a standard user's ticked category that a central
    *  reporter enters for the company. params: `category`. */
   category_entered_by_central_reporter: 403,
@@ -3725,6 +3748,10 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   bulk_upload_not_found: 404,
   /** A step that needs a draft, on an upload already sent or discarded. */
   bulk_upload_not_draft: 409,
+  /** The reviewed fuel allocation includes an unpriceable activity. */
+  bulk_pricing_unavailable: 409,
+  /** A sent group needs release and a new upload to review its new price. */
+  bulk_staged_pricing_changed: 409,
   bulk_preview_required: 409,
   /** A step of an upload (a draft step, the send, forming its packages,
    *  releasing its rows) under another membership of its uploader than the
@@ -4504,7 +4531,7 @@ export interface NaturalGasRecordParameters {
 }
 
 /** One equipment type's line on a refrigerant record (D3, D7). */
-export interface RefrigerantEquipmentLine {
+export interface RefrigerantEquipmentLine extends EnteredEquipmentMasses {
   /** The equipment type from EQUIPMENT_TYPES; once per record. */
   equipmentType: EquipmentType;
   /** Installed capacity in kg. */
@@ -4514,6 +4541,11 @@ export interface RefrigerantEquipmentLine {
   /** Whether to use the default or alternative leak rate. */
   leakRateChoice: LeakRateChoice;
 }
+
+/** At write time either representation can supply each mass. */
+export type EquipmentLineInput = Pick<RefrigerantEquipmentLine, 'equipmentType' | 'leakRateChoice'>
+  & ({ capacityKg: number; capacityEntered?: EnteredEquipmentMass } | { capacityKg?: number; capacityEntered: EnteredEquipmentMass })
+  & ({ refillKg: number; refillEntered?: EnteredEquipmentMass } | { refillKg?: number; refillEntered: EnteredEquipmentMass });
 
 /**
  * Per-record parameters for Refrigerants (D3, D7): one record per gas, with one
@@ -5748,7 +5780,7 @@ export interface CreateActivityRecordInput {
   input?: Record<string, unknown> | null;
   varianceReason?: string | null;
   /** The record's calculation inputs (LP4-02, D3); null clears them on an edit. */
-  parameters?: RecordParameters | null;
+  parameters?: RecordParameters | { equipment: readonly EquipmentLineInput[] } | null;
 }
 
 /** All fields optional; `subsidiaryId` is immutable and cannot be changed here. */
@@ -8166,6 +8198,7 @@ export const BULK_UPLOAD_ERROR_CODES = [
   /** A standard user's grant for the row's company does not tick its
    *  category (INC-2.6 §1, §7.3) — the same name as the record API's code. */
   'category_not_granted',
+  'category_outside_boundary',
   /** The row names an associate or a sector group, closed to data entry
    *  (inc26-group-tree) — the same name and words as the record API's code.
    *  WP9 turns an associate's rows into "excluded" ones; until then, an error. */
@@ -8613,6 +8646,7 @@ export const BULK_SUBMIT_ISSUE_CODES = [
    * `category_not_granted`. The draft stays the author's to recall or delete.
    */
   'category_not_granted',
+  'category_outside_boundary',
   /**
    * The category requires an evidence file and this record has none.
    *
