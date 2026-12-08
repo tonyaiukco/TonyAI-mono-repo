@@ -264,6 +264,9 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   // phase3 (D9, D11): an upload's rows, inserted when it is sent and never
   // deleted (a draft holds none) — packaged, skipped at formation or withdrawn
   // with their package: UPDATE on those columns only (RUNTIME_COLUMN_UPDATES).
+  work_transfer_events: ['SELECT', 'INSERT'],
+  work_transfer_coverage: ['SELECT', 'INSERT'],
+  work_handover_items: ['SELECT', 'INSERT'],
   bulk_rows: ['SELECT', 'INSERT'],
   // phase3 (D9, D10): saved choices, inserted on send, corrected (UPDATE on
   // the answer and who corrected it, RUNTIME_COLUMN_UPDATES) or deleted on
@@ -382,6 +385,7 @@ export const RUNTIME_COLUMN_UPDATES = Object.freeze({
   // phase3 (D9): a row put in its package, skipped when the authority check
   // at formation refuses it, or withdrawn with its package; never its
   // upload, company, period, quantity, fields or digest.
+  work_handover_items: ['assignee_id', 'revision'],
   bulk_rows: ['state', 'skip_reason', 'fuel_batch_id', 'updated_at'],
   // phase3 (D10): a saved answer corrected; never its organisation, category,
   // kind, field or key.
@@ -1295,7 +1299,7 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
 export const INTEGRITY_CHECKS = Object.freeze([
   ['network_gas_compositions', 'network_gas_compositions_values_check', '4f92625a5b16d1df855d89c684eee441'],
   ['bulk_rows', 'bulk_rows_period_check', '40f9aa108188fc23b8bd7a772c200576'],
-  ['bulk_rows', 'bulk_rows_skip_reason_check', '708c3b24145280c663f7c33f1ac42af6'],
+  ['bulk_rows', 'bulk_rows_skip_reason_check', 'b4496c18458bfd566b581ec82fceb43d'],
   ['bulk_rows', 'bulk_rows_state_check', '43b91edad4dd42704542d3bab79ddb27'],
   ['bulk_rows', 'bulk_rows_values_check', '5a53b009722a4844e83e497a8922d752'],
   ['fuel_batches', 'fuel_batches_category_check', 'adfdb7d910f7c023992e901884c9ff0e'],
