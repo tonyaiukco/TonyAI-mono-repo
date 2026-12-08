@@ -191,6 +191,8 @@ export function capacityMethod(parameters: RefrigerantRecordParameters, rows: re
       equipmentType: line.equipmentType,
       leakRateChoice: line.leakRateChoice,
       capacityKg: line.capacityKg,
+      ...(line.capacityEntered && { capacityEntered: line.capacityEntered }),
+      ...(line.refillEntered && { refillEntered: line.refillEntered }),
       leakRate: rate.value,
       leakedKg: line.capacityKg * rate.value,
       refillKg: line.refillKg,

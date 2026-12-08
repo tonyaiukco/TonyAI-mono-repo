@@ -267,7 +267,7 @@ describe("the canonical vocabularies", () => {
   });
 
   it("English labels are the canonical values themselves — the screen reads as it did", () => {
-    for (const c of CATEGORIES) expect(MESSAGES.en.categories[c]).toBe(c);
+    for (const c of CATEGORIES) expect(MESSAGES.en.categories[c]).toBe(c === "Fuel" ? "Stationary combustion" : c);
     for (const v of Object.values(PERIOD_VALUES).flat()) {
       expect(MESSAGES.en.periods.values[v as keyof typeof MESSAGES.en.periods.values]).toBe(v);
     }

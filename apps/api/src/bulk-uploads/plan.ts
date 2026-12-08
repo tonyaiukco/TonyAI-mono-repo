@@ -101,6 +101,8 @@ export interface PlanInput {
 
 /** What a row stores in `bulk_rows.fields`: the plate normalised, and only there (D11). */
 export interface RowFields {
+  /** Expected package calculation for rows accepted by a priced preview. */
+  priceHash?: string;
   entityName?: string;
   plate?: string;
   product?: string;

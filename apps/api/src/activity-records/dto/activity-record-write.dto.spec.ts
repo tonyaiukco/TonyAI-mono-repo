@@ -14,7 +14,7 @@ import {
 import { CodedValidationPipe, GLOBAL_VALIDATION_OPTIONS } from '../../common/coded-validation.pipe';
 import { CreateActivityRecordDto } from './create-activity-record.dto';
 import { UpdateActivityRecordDto } from './update-activity-record.dto';
-import { recordParametersIssues } from './record-parameters.dto';
+import { canonicalEquipmentParameters, recordParametersIssues } from './record-parameters.dto';
 
 /**
  * Both write DTOs, asserted together — hence the topic name rather than one
@@ -497,6 +497,25 @@ describe.each(DTOS)('%s — parameters (LP4-02, D3, D7)', (_name, Dto) => {
     equipmentType: 'chiller', capacityKg: 5, refillKg: 1, leakRateChoice: 'default', ...over,
   });
   const refrigerant = (equipment: unknown, category = 'Refrigerants') => ({ category, activityType: 'R-410A', parameters: { equipment } });
+
+  it.each(['Refrigerants', 'Fire Suppression'])('preserves both entered masses for %s', (category) => {
+    const device = { equipmentType: 'fire_extinguisher', leakRateChoice: 'default' };
+    const original = { capacityEntered: { value: 850, unit: 'g' }, refillEntered: { value: 0.85, unit: 'kg' } };
+    const source = { equipment: [{ ...device, ...original }] };
+    expect(refused({ category, parameters: source })).not.toContain('parameters');
+    const stored = canonicalEquipmentParameters(source);
+    const kgLine = { ...device, capacityKg: 0.85, refillKg: 0.85 };
+    expect(stored).toEqual({ equipment: [{ ...kgLine, ...original }] });
+    expect(canonicalEquipmentParameters({ equipment: [kgLine] }, stored)).toEqual(stored);
+    expect(refused({ category, parameters: { equipment: [{ ...kgLine, ...original, capacityKg: 850 }] } })).toContain('parameters');
+  });
+
+  it.each([
+    { value: 850, unit: 'lb' }, { value: -1, unit: 'g' }, { value: 1e16, unit: 'g' },
+    { value: '850', unit: 'g' }, { value: 0, unit: 'kg', extra: true }, null,
+  ])('refuses invalid original equipment mass %o', mass => {
+    expect(refused(refrigerant([line({ capacityEntered: mass })]))).toContain('parameters');
+  });
 
   it('accepts null and its absence', () => {
     expect(refused({ parameters: null })).not.toContain('parameters');

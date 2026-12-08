@@ -8,7 +8,8 @@ import { LanguageSwitcher } from '@/components/i18n/language-switcher';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { DASHBOARD_REFRESH, mayLeaveForDashboard } from '@/lib/dashboard-navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useGateAccount } from '@/components/auth/onboarding-gate';
 import { maySwitchCompany, selectedMembershipOf, SELECT_COMPANY_PATH } from '@/lib/select-company-view';
 import { mayBrowseTree } from '@/lib/company-tree-view';
@@ -38,6 +39,7 @@ export function Sidebar() {
   const [collapsed, setCollapsed] = useState(false);
   const pathname = usePathname();
   const t = useTranslations('nav');
+  const router = useRouter();
   const tCompany = useTranslations('companySelection');
   const stored = useAuthStore((s) => s.user);
   const gateAccount = useGateAccount();
@@ -62,7 +64,11 @@ export function Sidebar() {
         )}
       >
         {/* Logo */}
-        <div className="flex h-16 items-center gap-3 border-b border-[#D8D8DC] px-5">
+        <button type="button" aria-label={t('dashboard')} data-testid="dashboard-brand" onClick={() => {
+          if (!mayLeaveForDashboard(t('leaveUnsaved'))) return;
+          if (pathname === '/') window.dispatchEvent(new Event(DASHBOARD_REFRESH));
+          else router.push('/');
+        }} className="flex h-16 w-full items-center gap-3 border-b border-[#D8D8DC] px-5">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#1B5E3B] shadow-sm">
             <Leaf className="h-5 w-5 text-white" />
           </div>
@@ -72,7 +78,7 @@ export function Sidebar() {
               <span className="text-xs font-medium text-[#6E6E73]">{t('platform')}</span>
             </div>
           )}
-        </div>
+        </button>
 
         {/* Navigation */}
         <nav className="flex-1 space-y-1 px-3 py-5">

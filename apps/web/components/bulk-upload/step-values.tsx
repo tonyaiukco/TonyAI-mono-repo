@@ -1,5 +1,7 @@
 "use client";
 
+import { AllocationSummary } from "./allocation-summary";
+
 import { useLocale, useTranslations } from "use-intl";
 import { Loader2, ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -28,6 +30,8 @@ import { BULK_NOT_FUEL, BULK_OUT_OF_SCOPE, BULK_SKIP_ANSWER, type BulkValuesDTO,
  */
 export function StepValues({
   values,
+  fresh,
+  companyName,
   answers,
   fileEntity,
   needsFileEntityChoice,
@@ -43,6 +47,8 @@ export function StepValues({
   canProceed,
 }: {
   values: BulkValuesDTO;
+  fresh: boolean;
+  companyName: (id: string) => string;
   answers: BulkAnswersState;
   fileEntity: string | null;
   /** The file has no company column: one entity for every row. */
@@ -245,6 +251,7 @@ export function StepValues({
       )}
 
       <EligibilityVerdict verdict={verdict} />
+      {fresh && <AllocationSummary pricing={values.pricing} boundaryExclusions={values.boundaryExclusions} companyName={companyName} />}
 
       <div className="flex justify-between">
         <Button type="button" variant="outline" onClick={onBack} disabled={busy}>

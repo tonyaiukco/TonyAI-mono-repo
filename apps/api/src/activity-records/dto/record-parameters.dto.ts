@@ -11,6 +11,7 @@ import {
   ValidationOptions,
   validateSync,
 } from 'class-validator';
+import { Prisma } from '@tonyai/db';
 import { plainToInstance, type ClassConstructor } from 'class-transformer';
 import {
   ACTIVITY_VALUE_MAX,
@@ -23,6 +24,7 @@ import {
   recordParameterShape,
   acceptedEquipmentTypes,
   allowsAlternativeLeakRate,
+  type RecordParameters,
   type CvBasis,
   type EquipmentType,
   type GenerationTopology,
@@ -125,6 +127,52 @@ class EquipmentLineDto {
   leakRateChoice!: LeakRateChoice;
 }
 
+function plainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Materialise kg for the engine and retain the magnitude printed on the source document. */
+function equipmentMasses(line: Record<string, unknown>, previous?: Record<string, unknown>) {
+  const canonical = { ...line };
+  const issues: string[] = [];
+  for (const field of ['capacity', 'refill'] as const) {
+    const kgKey = `${field}Kg`;
+    const enteredKey = `${field}Entered`;
+    if (!(enteredKey in line)) {
+      if (previous && previous[kgKey] === line[kgKey] && previous[enteredKey] !== undefined) {
+        canonical[enteredKey] = previous[enteredKey];
+      }
+      continue;
+    }
+    const mass = line[enteredKey];
+    if (!plainObject(mass) || Object.keys(mass).length !== 2 ||
+        (mass.unit !== 'g' && mass.unit !== 'kg') ||
+        typeof mass.value !== 'number' || !Number.isFinite(mass.value) || mass.value < 0) {
+      issues.push(`${enteredKey} requires a nonnegative value in g or kg`);
+      continue;
+    }
+    const exact = new Prisma.Decimal(mass.value).div(mass.unit === 'g' ? 1000 : 1);
+    const kg = exact.toNumber();
+    if (!exact.equals(kg) || (kgKey in line && line[kgKey] !== kg)) {
+      issues.push(`${enteredKey} must agree with ${kgKey}`);
+    }
+    canonical[kgKey] = kg;
+  }
+  return { canonical, issues };
+}
+
+export function canonicalEquipmentParameters(parameters: unknown, stored?: unknown): RecordParameters | null {
+  if (!plainObject(parameters) || !Array.isArray(parameters.equipment)) {
+    return (parameters ?? null) as RecordParameters | null;
+  }
+  const previous = plainObject(stored) && Array.isArray(stored.equipment) ? stored.equipment : [];
+  return {
+    equipment: parameters.equipment.map((line) => plainObject(line)
+      ? equipmentMasses(line, previous.find((item) => plainObject(item) && item.equipmentType === line.equipmentType)).canonical
+      : line),
+  };
+}
+
 /**
  * The equipment lines of a capacity-method record (D7): its category's accepted
  * devices (`acceptedEquipmentTypes`), each once, the alternative rate only where
@@ -143,7 +191,10 @@ function refrigerantIssues(category: string, value: object): string[] {
       issues.push(`equipment[${i}] must be an object`);
       return;
     }
-    const { dto, issues: fields } = fieldIssues(EquipmentLineDto, line);
+    const { canonical, issues: masses } = equipmentMasses(line as Record<string, unknown>);
+    const { capacityEntered: _capacity, refillEntered: _refill, ...fieldsInKg } = canonical;
+    const { dto, issues: fields } = fieldIssues(EquipmentLineDto, fieldsInKg);
+    issues.push(...masses.map((issue) => `equipment[${i}]: ${issue}`));
     issues.push(...fields.map((issue) => `equipment[${i}]: ${issue}`));
     const accepted = acceptedEquipmentTypes(category);
     if ((EQUIPMENT_TYPES as readonly unknown[]).includes(dto.equipmentType) && !accepted.includes(dto.equipmentType)) {

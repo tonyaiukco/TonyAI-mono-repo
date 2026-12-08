@@ -60,15 +60,15 @@ const tree: CompanyTreeDTO = {
 const node = (id: string) => nodes.find((n) => n.id === id)!;
 
 describe('the tree from its list', () => {
-  it('roots at the organisation, companies before locations under each company', () => {
-    const root = treeOf(tree)!;
+  it('roots at the organisation, locations before companies under each company', () => {
+    const root = treeOf({ nodes: [...tree.nodes, location('holding-site', 'holding')] })!;
     expect(root.node.id).toBe(ORG);
     expect(root.children.map((c) => c.node.id)).toEqual(['holding']);
     const holding = root.children[0]!;
-    expect(holding.children.map((c) => c.node.id)).toEqual(['energy', 'metal', 'old']);
-    const gas = holding.children[0]!.children[0]!;
+    expect(holding.children.map((c) => c.node.id)).toEqual(['holding-site', 'energy', 'metal', 'old']);
+    const gas = holding.children[1]!.children[0]!;
     expect(gas.node.id).toBe('gas');
-    expect(gas.children.map((c) => c.node.id)).toEqual(['gas-child', 'gas-site']);
+    expect(gas.children.map((c) => c.node.id)).toEqual(['gas-site', 'gas-child']);
     expect(gas.depth).toBe(3);
   });
 

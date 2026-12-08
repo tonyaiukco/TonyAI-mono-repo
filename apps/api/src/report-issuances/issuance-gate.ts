@@ -192,6 +192,7 @@ export function boundaryMatchesVersion(
     case 5:
     case 6:
     case 7:
+    case 8:
       return canonicalJson(rebuilt) === canonicalJson(retained);
     default:
       return false;
@@ -220,6 +221,17 @@ const coverageGap = (g: ReportCoverageGap): ReportIssuanceGap => ({
   ...(g.category === undefined ? {} : { category: g.category }),
   ...gap('coverage_gap', g),
 });
+
+/** Pending rows remain visible separately in schema 8. Prior datasets carry their original ledger. */
+export function pendingReportRecords(dataset: ReportDataset) {
+  const ids = new Set([...(dataset.scopes[0].pendingRecordIds ?? []), ...(dataset.scopes[1].pendingRecordIds ?? [])]);
+  return dataset.records.filter(r => ids.has(r.id));
+}
+
+export function noApprovedData(dataset: ReportDataset) {
+  return dataset.schemaVersion >= 8 && dataset.scopes[0].countedRecordIds.length === 0
+    && dataset.scopes[1].countedRecordIds.length === 0 && (dataset.coverage.obligations.length > 0 || tickScopes(dataset).size > 0);
+}
 
 type Included = InventorySource & { applicability: 'included' };
 
@@ -270,8 +282,9 @@ export function deriveIssuance(dataset: ReportDataset): IssuanceStatus {
   const counted = new Set(dataset.scopes.flatMap((s) => (s.scope === 3 ? [] : s.countedRecordIds)));
   // Schema 5 on: the counted records no obligation holds are a tick's.
   const obligationRecordIds = new Set(dataset.coverage.obligations.flatMap((o) => o.recordIds));
+  const pending = new Set(pendingReportRecords(dataset).map(r => r.id));
   const tickRecords = datasetGapRules(dataset.schemaVersion) === 'declaration'
-    ? dataset.records.filter((r) => counted.has(r.id) && !obligationRecordIds.has(r.id))
+    ? dataset.records.filter((r) => !obligationRecordIds.has(r.id) && (counted.has(r.id) || pending.has(r.id)))
     : [];
 
   // An all-excluded inventory has no figure to certify (Decisions 2026-11-09 (4)).

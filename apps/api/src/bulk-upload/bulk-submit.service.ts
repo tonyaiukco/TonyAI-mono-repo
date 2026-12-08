@@ -1,3 +1,4 @@
+import { CategoryOutsideBoundaryError } from '../inventory-boundary/entry-eligibility';
 import { WorkDeadline } from '../common/work-deadline';
 import { readRuntimeConfig } from '../common/runtime-config';
 import {
@@ -383,6 +384,9 @@ export class BulkSubmitService {
     }
     // Before the plain Nest classes: it is a ForbiddenException, and the
     // single-record submit answers it as its own code.
+    if (error instanceof CategoryOutsideBoundaryError) {
+      return { recordId, code: 'category_outside_boundary', message: this.messageOf(error) };
+    }
     if (error instanceof CategoryNotGrantedError) {
       return { recordId, code: 'category_not_granted', message: error.message };
     }

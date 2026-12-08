@@ -439,7 +439,7 @@ export function EquipmentLines({
         return (
           <div
             key={line.id}
-            className={`grid grid-cols-1 gap-3 border-t pt-3 ${withUnit ? "sm:grid-cols-[1.4fr_0.6fr_1fr_1fr_auto]" : "sm:grid-cols-[1.4fr_1fr_1fr_auto]"}`}
+            className={`grid grid-cols-1 gap-3 border-t pt-3 sm:grid-cols-[1.4fr_1fr_1fr_auto]`}
             data-testid="equipment-line"
           >
             <div className="space-y-1.5">
@@ -490,48 +490,31 @@ export function EquipmentLines({
                 )
               )}
             </div>
-            {withUnit && (
-              <div className="space-y-1.5">
-                <Label htmlFor={`equipment-${line.id}-unit`}>{t("fireSuppression.unit")}</Label>
-                <Select value={line.unit} onValueChange={(v) => onChange(line.id, withLineUnit(line, v as LineMassUnit))}>
-                  <SelectTrigger id={`equipment-${line.id}-unit`} aria-label={`${t("fireSuppression.unit")} ${index + 1}`}>
+            {(["capacity", "refill"] as const).map(field => {
+              const unit = line[`${field}Unit`];
+              const label = t(`fireSuppression.${field}`);
+              const id = `equipment-${line.id}-${field}`;
+              return <div key={field} className="space-y-1.5">
+                <ParameterNumberField
+                  key={`${epoch}:${line.id}:${unit}:${field}`}
+                  id={id}
+                  label={`${label} (${t(`fireSuppression.units.${unit}`)})`}
+                  stored={line[field]}
+                  rule="non_negative"
+                  max={ACTIVITY_VALUE_MAX}
+                  onChange={value => onChange(line.id, { [field]: value })}
+                />
+                <Select value={unit} onValueChange={value => onChange(line.id, withLineUnit(line, field, value as LineMassUnit))}>
+                  <SelectTrigger id={`${id}-unit`} aria-label={`${label} · ${t("fireSuppression.unit")} ${index + 1}`}>
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent>
-                    {LINE_MASS_UNITS.map((unit) => (
-                      <SelectItem key={unit} value={unit}>
-                        {t(`fireSuppression.units.${unit}`)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
+                  <SelectContent>{LINE_MASS_UNITS.map(option => (
+                    <SelectItem key={option} value={option}>{t(`fireSuppression.units.${option}`)}</SelectItem>
+                  ))}</SelectContent>
                 </Select>
-              </div>
-            )}
-            <div className="space-y-1.5">
-              {/* Keyed on the unit too: a unit change clears the field it typed in. */}
-              <ParameterNumberField
-                key={`${epoch}:${line.id}:${line.unit}:capacity`}
-                id={`equipment-${line.id}-capacity`}
-                label={withUnit ? `${t("fireSuppression.capacity")} (${t(`fireSuppression.units.${line.unit}`)})` : t("capacity")}
-                stored={line.capacity}
-                rule="non_negative"
-                max={ACTIVITY_VALUE_MAX}
-                onChange={(value) => onChange(line.id, { capacity: value })}
-              />
-              {kgBeside(lineCapacityKg(line), line.unit)}
-            </div>
-            <div className="space-y-1.5">
-              <ParameterNumberField
-                key={`${epoch}:${line.id}:${line.unit}:refill`}
-                id={`equipment-${line.id}-refill`}
-                label={withUnit ? `${t("fireSuppression.refill")} (${t(`fireSuppression.units.${line.unit}`)})` : t("refill")}
-                stored={line.refill}
-                rule="non_negative"
-                max={ACTIVITY_VALUE_MAX}
-                onChange={(value) => onChange(line.id, { refill: value })}
-              />
-              {kgBeside(lineRefillKg(line), line.unit)}
-            </div>
+                {kgBeside(field === "capacity" ? lineCapacityKg(line) : lineRefillKg(line), unit)}
+              </div>;
+            })}
             <div className="flex items-start pt-6">
               <Button
                 type="button"
@@ -556,7 +539,7 @@ export function EquipmentLines({
           {t("total")}: <span className="font-mono">{formatNumber(equipmentTotal(lines), locale, KG_DISPLAY)}</span>
         </p>
       </div>
-      <p className="text-xs text-muted-foreground">{withUnit ? t("fireSuppression.annualOnly") : t("annualOnly")}</p>
+      <p className="text-xs text-muted-foreground">{category === "Fire Suppression" ? t("fireSuppression.annualOnly") : t("annualOnly")}</p>
       {issue && <p className="text-xs text-amber-700" role="status">{t(`equipmentIssues.${issue}`)}</p>}
     </div>
   );

@@ -307,7 +307,8 @@ export function assessDatasetWithTicks(
   };
 
   // --- Counted records and provenance.
-  const counted = live.filter((r) => (attached.has(r.id) || tickOf.has(r.id)) && COUNTED.has(r.status));
+  const eligible = live.filter((r) => (attached.has(r.id) || tickOf.has(r.id)) && COUNTED.has(r.status));
+  const counted = schemaVersion >= 8 ? eligible.filter(r => APPROVED.has(r.status)) : eligible;
   const provenance = assessProvenance(live, counted, facts.releases);
 
   // --- Scopes.
@@ -315,17 +316,21 @@ export function assessDatasetWithTicks(
     const selected = (selection.scope === undefined || selection.scope === scope) &&
       (selection.category === undefined || CATEGORY_SCOPE_MAP[selection.category] === scope);
     const mine = counted.filter((r) => r.scope === scope).sort((a, b) => byCodeUnits(a.id, b.id));
-    if (!selected) return { scope, coverage: 'partial' as const, tCo2e: null, countedRecordIds: [] };
+    const pending = schemaVersion >= 8
+      ? { pendingRecordIds: sorted(eligible.filter(r => selected && r.scope === scope && !APPROVED.has(r.status)).map(r => r.id)) }
+      : {};
+    if (!selected) return { scope, coverage: 'partial' as const, tCo2e: null, countedRecordIds: [], ...pending };
     const figures = mine.map((r) => r.calculation).filter(isCalculated).map((c) => c.tCo2e);
     const covered =
       selectedSources.every((s) => !isIncluded(s) || s.scope !== scope || s.obligations.every((o) => satisfied.has(o.id))) &&
       !gaps.some((g) => { const of = scopesOf(g); return of.size === 0 || of.has(scope); }) &&
-      figures.length === mine.length;
+      figures.length === mine.length && !pending.pendingRecordIds?.length;
     return {
       scope,
       coverage: covered ? 'covered' as const : 'partial' as const,
       tCo2e: figures.length === 0 ? null : figures.reduce((sum, t) => sum + t, 0),
       countedRecordIds: mine.map((r) => r.id),
+      ...pending,
     };
   };
 

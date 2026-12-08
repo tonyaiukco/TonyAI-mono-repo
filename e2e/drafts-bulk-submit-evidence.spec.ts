@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext, type Request } from '@playwright/test';
+import enCategories from '../apps/web/messages/en/categories.json';
 import { WHOLE_COMPANY_ENTITY_LABEL } from '@tonyai/shared-types';
 import {
   API_BASE,
@@ -56,7 +57,7 @@ const CATEGORY = 'Fuel';
 const ACTIVITY_TYPE = e2eActivityTypeFor(CATEGORY);
 /** How a row and its checkbox name the record: the category with its fuel,
  *  since diesel and petrol of one quarter are two records. */
-const CATEGORY_LABEL = `${CATEGORY} (Diesel)`;
+const CATEGORY_LABEL = `${enCategories[CATEGORY]} (Diesel)`;
 /** The draft that gets the file, and is sent. */
 const ATTACHED = 'Q3';
 /** The draft that never gets a file. */
@@ -109,7 +110,7 @@ test('attaching the file in the vault makes a Fuel draft sendable in place, and 
       list
         .getByRole('row')
         .filter({ hasText: `${periodValue} ${E2E_YEAR}` })
-        .filter({ hasText: CATEGORY });
+        .filter({ hasText: enCategories[CATEGORY] });
     // The entity comes from the constant the list renders. This name used to say
     // "Whole subsidiary". When #104 renamed the label, the held-back
     // `toHaveCount(0)` checks that ran kept passing on a name nothing carried, and

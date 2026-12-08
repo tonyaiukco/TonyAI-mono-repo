@@ -1,3 +1,4 @@
+import { CategoryOutsideBoundaryError } from '../inventory-boundary/entry-eligibility';
 import { WorkDeadline, withParserDeadline } from '../common/work-deadline';
 import { readRuntimeConfig } from '../common/runtime-config';
 import {
@@ -644,7 +645,7 @@ export class BulkUploadService {
     }
 
     if (context.dryRun) {
-      const preview = await this.records.previewCreate(user, dto);
+      const preview = await this.records.previewCreate(user, dto, { dryRun: true });
       this.warnIfUnsubmittable(
         row,
         preview.verdict.anomalous,
@@ -1496,6 +1497,9 @@ export class BulkUploadService {
     }
     // Before the generic 403s: a standard user's row outside its categories
     // is that user's own answer, in the dry run and the apply alike.
+    if (error instanceof CategoryOutsideBoundaryError) {
+      return { row, column: 'category', code: 'category_outside_boundary', message: error.message };
+    }
     if (error instanceof CategoryNotGrantedError) {
       return { row, column: 'category', code: 'category_not_granted', message: error.message };
     }

@@ -3,6 +3,7 @@ import enErrors from '../apps/web/messages/en/errors.json';
 import {
   ADMIN2_EMAIL, ADMIN_EMAIL, API_BASE, E2E_YEAR, SUB, bearer, createCommittedRecord, deleteRecordsAsService, getAccessToken, login,
   seenSubmittedAt, loadOfficialTrForApproval,
+  declareTestCategories, restoreTestCategories,
 } from './helpers';
 
 /**
@@ -15,10 +16,14 @@ import {
  * The two-masterkey race (Phase 3, item 04) has its own lane: TonyAI Logistics, Natural Gas, Q1, deleted in `finally`.
  */
 const YEAR = E2E_YEAR - 1;
-test.beforeAll(loadOfficialTrForApproval);
+test.beforeAll(async ({ request }) => {
+  await loadOfficialTrForApproval();
+  for (const company of [SUB.energy, SUB.logistics]) await declareTestCategories(request, company, YEAR, ['Natural Gas']);
+});
 const created: string[] = [];
 test.afterAll(async ({ request }) => {
   await deleteRecordsAsService(request, created.splice(0));
+  await restoreTestCategories();
 });
 const APP_ORIGIN = 'http://localhost:3000';
 const CORS = { 'access-control-allow-origin': APP_ORIGIN, 'access-control-allow-credentials': 'true' };

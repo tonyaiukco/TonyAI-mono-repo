@@ -1345,6 +1345,7 @@ describe("the security review of the owner's fourth round (2026-11-26)", () => {
     try {
       const masterkey: RequestUser = { ...tenant.users.masterkey, accessibleSubsidiaryIds: [...tenant.users.masterkey.accessibleSubsidiaryIds, free] };
       const records = lifecycleServices(runtime).records;
+      await declareReporterBoundary(runtime, masterkey, [{ subsidiaryId: free, categories: ['Electricity'] }]);
       const draft = await records.create(masterkey, {
         subsidiaryId: free, reportingYear: 2026, reportingPeriod: 'monthly', periodValue: 'November',
         category: 'Electricity', activityValue: 100, activityUnit: 'kWh',
@@ -1448,6 +1449,9 @@ describe('reviewed reporter assignments', () => {
         { subsidiaryId: S(), categories: ['Electricity', 'Mobile Combustion'] as const },
         { subsidiaryId: T(), categories: ['Mobile Combustion'] as const },
       ].map(row => ({ ...row, categories: [...row.categories] }));
+      await new DeclarationCellsController(runtime, new AuditService(runtime)).put(admin, 2026, {
+        subsidiaryId: T(), locationId: null, category: 'Electricity', applicability: 'excluded',
+      });
       await declareReporterBoundary(runtime, admin, rows);
       const grant: CentralReporterGrantInput = {
         role: 'standard_user', subsidiaryIds: [S(), T(), empty.id], categories: ['Electricity', 'Mobile Combustion'],

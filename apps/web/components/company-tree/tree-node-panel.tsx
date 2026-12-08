@@ -1,5 +1,6 @@
 "use client";
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslations } from "use-intl";
@@ -194,6 +195,7 @@ function RenameDialog({ node, onClose, onDone }: { node: CompanyTreeNodeDTO; onC
   const [name, setName] = useState(node.name);
   const [saving, setSaving] = useState(false);
   const isCompany = node.kind === "company";
+  useDashboardDirtyForm(isCompany ? !!company && (legalName !== company.legalName || tradingName !== (company.tradingName ?? "")) : name !== node.name);
 
   useEffect(() => {
     if (!isCompany) return;
@@ -302,6 +304,7 @@ function MoveDialog({
   const showError = useErrorToast();
   const targets = useMemo(() => moveTargets(tree, node), [tree, node]);
   const [parentId, setParentId] = useState("");
+  useDashboardDirtyForm(parentId !== "");
   const [saving, setSaving] = useState(false);
   const parent = targets.find((c) => c.id === parentId) ?? null;
   const count = affectedLocationCount(tree, node);

@@ -1,4 +1,5 @@
 {
+  "boundaryExcluded": "{company} · {year}: Envanter sınırı nedeniyle {rows} satır alınmadı.",
   "title": "Toplu yükleme",
   "description": "Çok satırlı bir tablo yükleyin. Her paket onaylanana kadar envantere hiçbir şey girmez.",
   "savedMappings": "Kayıtlı eşleştirmeler",

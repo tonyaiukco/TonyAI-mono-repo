@@ -1,4 +1,5 @@
 {
+  "boundaryExcluded": "{company} · {year}: {rows} rows excluded by the inventory boundary.",
   "title": "Bulk upload",
   "description": "Upload a spreadsheet of many rows. Nothing enters the inventory until each package is approved.",
   "savedMappings": "Saved mappings",

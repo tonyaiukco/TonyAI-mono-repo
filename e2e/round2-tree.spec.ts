@@ -256,3 +256,45 @@ test('a super admin may add a child company below its own company only, and move
     if (stray) await deleteCompanyWithFacilities(request, admin, stray);
   }
 });
+
+test('both trees show each visible company’s locations before its children in TR and EN', async ({ page, request }) => {
+  const token = await getAccessToken(request, ADMIN_EMAIL);
+  const root = await rootOf(request, token);
+  const created: string[] = [];
+  try {
+    let parent = root.id;
+    for (const [index, nodeType] of ['sub_holding', 'company', 'child_company'].entries()) {
+      const legalName = `E2E Test Co Location Order ${run}-${index}`;
+      const result = await company(request, token, {
+        legalName, nodeType, parentId: parent,
+        locations: [{ name: `${legalName} Office`, geographyCode: 'TR', locationType: 'office' }],
+      });
+      created.push(result.id);
+      parent = result.id;
+    }
+    const tree = (await api<CompanyTreeDTO>(request, token, 'get', '/company-tree')).json;
+    await login(page, ADMIN_EMAIL);
+    for (const language of ['en', 'tr']) {
+      if (language === 'tr') await page.getByRole('button', { name: 'Turkish' }).click();
+      for (const path of ['/subsidiaries', '/users?view=tree']) {
+        await page.goto(path);
+        const view = page.getByTestId('company-tree');
+        await expect(view.getByTestId(`tree-node-${created[2]}`)).toBeVisible();
+        const shown = await view.locator('[data-testid^=tree-node-]').evaluateAll(nodes => nodes.map(n => n.getAttribute('data-testid')));
+        for (const [i, id] of created.slice(0, 2).entries()) {
+          const site = tree.nodes.find(n => n.parentId === id && n.kind === 'location')!;
+          const position = shown.indexOf(`tree-node-${site.id}`);
+          expect(position).toBeGreaterThan(shown.indexOf(`tree-node-${id}`));
+          expect(position).toBeLessThan(shown.indexOf(`tree-node-${created[i + 1]}`));
+        }
+      }
+    }
+    const scoped = await getAccessToken(request, APPROVER_EMAIL);
+    const restricted = await api<CompanyTreeDTO>(request, scoped, 'get', '/company-tree', undefined, SUB.gas);
+    expect(restricted.status).toBe(200);
+    expect(restricted.json.nodes.some(node => created.includes(node.id))).toBe(false);
+  } finally {
+    await request.patch(`${API_BASE}/me/preferences`, { headers: bearer(token), data: { language: 'en' } });
+    for (const id of created.reverse()) await deleteCompanyWithFacilities(request, token, id);
+  }
+});

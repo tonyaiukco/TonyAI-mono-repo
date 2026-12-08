@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@tonyai/db';
 import type { InventoryBoundarySnapshot, ReportDataset, UserRole } from '@tonyai/shared-types';
 import { complete } from '../../test/boundary-fixtures';
-import { allLocks, datasetOf, frozenBoundary, rowOf } from '../../test/issuance-fixtures';
+import { allLocks, datasetOf, frozenBoundary, record, rowOf } from '../../test/issuance-fixtures';
 import type { RequestUser } from '../auth/auth.types';
 import { errorCodeOf, toErrorBody } from '../common/api-error';
 import { REPORT_ARTIFACTS_BUCKET } from '../storage/buckets';
@@ -502,6 +502,14 @@ describe('the PDF download — the retained bytes, verified, never rendered agai
 });
 
 describe('the issuance preview (LP4-03 K7) — the gate, nothing written', () => {
+  it('discloses a pending-only capture in the preview', async () => {
+    arrange(datasetOf({ records: [record('pending', { status: 'submitted' })] }));
+    expect(await service.preview(admin, dataset.datasetId)).toMatchObject({
+      noApprovedData: true, status: 'partial', finalAllowed: false,
+      gaps: expect.arrayContaining([expect.objectContaining({ code: 'unapproved_record', recordIds: ['pending'] })]),
+    });
+  });
+
   it('derives what an issue would, and says whether this caller may issue that final', async () => {
     expect(await service.preview(admin, dataset.datasetId)).toEqual({
       datasetId: dataset.datasetId, status: 'final', gaps: [], finalAllowed: true,

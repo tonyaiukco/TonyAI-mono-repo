@@ -1,5 +1,6 @@
 'use client';
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
 import { toast } from 'sonner';
@@ -18,7 +19,6 @@ import type {
   ReportTemplate,
   UserRole,
 } from '@/lib/types';
-import { BoundaryLink } from '@/components/inventory-boundary/boundary-link';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -238,7 +238,6 @@ export function IssuedReports({ year, role, language }: { year: number; role: Us
                   </div>
                 )
               )}
-              <BoundaryLink year={year} />
               {loaded.datasets.length === 0 && <p className="text-muted-foreground">{t('noDatasets', { year })}</p>}
               {loaded.datasets.map((d) => {
                 const preview = previews[d.datasetId];
@@ -305,6 +304,7 @@ function PreviewSummary({ preview, className = '' }: { preview: ReportIssuancePr
           : t('issued.previewPartial', { count: formatNumber(preview.gaps.length, locale) })}
         {preview.status === 'final' && !preview.finalAllowed ? ` ${t('issued.finalForbidden')}` : ''}
       </p>
+      {preview.noApprovedData && <p>{t('issued.noApprovedData')}</p>}
       {gaps.length > 0 && (
         <ul className="list-inside list-disc text-muted-foreground" data-testid="issuance-preview-gaps">
           {gaps.map((g) => (
@@ -340,6 +340,7 @@ function IssueDialog({
   const [language, setLanguage] = useState<Locale>(defaultLanguage);
   const [methodology, setMethodology] = useState(false);
   const [evidence, setEvidence] = useState(false);
+  useDashboardDirtyForm(template !== 'executive_summary' || language !== defaultLanguage || methodology || evidence);
   const [saving, setSaving] = useState(false);
 
   async function issue() {

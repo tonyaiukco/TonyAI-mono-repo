@@ -772,6 +772,7 @@ export class EmissionsService {
       this.prisma.activityRecord.findMany({
         where: {
           subsidiaryId: subsidiaryFilter,
+          NOT: { fuelBatch: { source: 'bulk' }, status: { in: ['draft', 'rejected', 'submitted', 'under_review'] } },
           AND: [recordScopeWhere(user)],
           reportingYear: query.year,
           scope: query.scope,

@@ -1,5 +1,6 @@
 "use client";
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import { toast } from "sonner";
@@ -95,6 +96,7 @@ export function BulkUploadBox({
   const [sending, setSending] = useState(false);
   const [recentKey, setRecentKey] = useState(0);
   const [mappingsOpen, setMappingsOpen] = useState(false);
+  useDashboardDirtyForm(!packagesView && state.step !== "file");
   const top = useRef<HTMLDivElement>(null);
   const entities = useBulkEntities();
   const managesMappings = managedBulkCategories(user).includes(category);
@@ -393,6 +395,8 @@ export function BulkUploadBox({
             {state.step === "values" && state.values && (
               <StepValues
                 values={state.values}
+                fresh={verdictFresh}
+                companyName={companyName}
                 answers={state.answers}
                 fileEntity={state.fileValues.entity?.entityKey ?? null}
                 needsFileEntityChoice={(state.columns?.entity ?? null) === null}

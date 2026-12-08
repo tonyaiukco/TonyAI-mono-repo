@@ -40,6 +40,7 @@ export const bulkErrors = {
       }),
     ),
   uploadedBefore: (): HttpException => new BulkFileUploadedBeforeError(),
+  pricingUnavailable: (): HttpException => new ConflictException(errorBody('bulk_pricing_unavailable', 'Resolve the missing fuel pricing before sending.')),
   previewRequired: (): HttpException =>
     new ConflictException(errorBody('bulk_preview_required', 'Review the current upload preview before sending.')),
   /** PR2 (item 29): no final, positive count of rows the uploader may enter. */

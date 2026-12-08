@@ -1,3 +1,4 @@
+import { declareEntryCategories } from './entry-declaration-fixture';
 import { assertApprovalStanding, sealedLibraryVersion } from '../../src/calculations/approval-standing';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -582,6 +583,7 @@ describe('a slot holds typed records or one untyped record, never both', () => {
   });
 
   it('saves a PATCHed type, and answers an update into a mixed slot with the same 409', async () => {
+    await declareEntryCategories(owner, tenant, [2026], ['Fuel']);
     const { records } = lifecycleServices(runtime);
     const dto = {
       subsidiaryId: tenant.subsidiaryId,

@@ -308,7 +308,28 @@ export interface BulkUsageValueDTO {
   usage: string | null;
 }
 
-export interface BulkValuesDTO {
+/** Boundary exclusions are also counted in the existing out_of_scope reason. */
+export interface BulkBoundaryExclusion {
+  subsidiaryId: string;
+  reportingYear: number;
+  rows: number;
+}
+
+export type BulkFuelPricing =
+  | { state: 'unresolved' | 'unavailable' }
+  | { state: 'settled'; companies: Array<{
+      subsidiaryId: string;
+      fuels: Array<{ fuel: ManualFuel; litres: string; tCo2e: number }>;
+      litres: string;
+      tCo2e: number;
+    }> };
+
+interface BulkPricedAllocation {
+  boundaryExclusions?: BulkBoundaryExclusion[];
+  pricing?: BulkFuelPricing;
+}
+
+export interface BulkValuesDTO extends BulkPricedAllocation {
   uploadId: string;
   /** The entities the uploader may write, for every entity question. */
   entities: BulkEntityOptionDTO[];
@@ -365,7 +386,7 @@ export interface BulkReviewedAllocation {
   previewToken?: string;
 }
 
-export interface BulkPreviewDTO extends BulkReviewedAllocation {
+export interface BulkPreviewDTO extends BulkReviewedAllocation, BulkPricedAllocation {
   uploadId: string;
   /**
    * The same file (its SHA-256) was already sent for the organisation and
@@ -403,6 +424,7 @@ export interface BulkStagedGroupDTO {
 }
 
 export interface BulkSendResultDTO {
+  boundaryExclusions?: BulkBoundaryExclusion[];
   uploadId: string;
   state: ImportUploadState;
   rowsRead: number;
@@ -683,6 +705,8 @@ export interface FuelPackageSummaryDTO {
  * gets only its companies (`withheld` counts the others, no names).
  */
 export interface BulkUploadSummaryDTO {
+  /** Send-time counts within the current reader’s scope; absent for uploads predating the breakdown. */
+  boundaryExclusions?: BulkBoundaryExclusion[];
   uploadId: string;
   unit: string;
   companies: Array<{ subsidiaryId: string; packages: number; total: FuelPackageSummaryLineDTO }>;

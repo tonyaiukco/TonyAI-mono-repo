@@ -1,3 +1,4 @@
+import { companyDeclaration } from '../../test/fixtures/company-declaration';
 import { ForbiddenException, Logger, PayloadTooLargeException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { Prisma } from '@tonyai/db';
@@ -131,6 +132,9 @@ function fakePrisma(db: Db) {
         return { count: before - db.bulkMappings.length };
       }),
     },
+
+    boundaryDeclaration: { findMany: vi.fn(async ({ where, select }) =>
+      where.reportingYear.in.map((year: number) => companyDeclaration(year, select.entities.where.subsidiaryId.in))) },
     subsidiary: {
       findMany: vi.fn(async ({ where }: Row) => db.subsidiaries.filter((r) => matches(r, where)).map((r) => ({ ...r }))),
     },
@@ -208,6 +212,7 @@ function fakePrisma(db: Db) {
         const r = db.importBatches.find((x) => x.id === values[0] && x.organisationId === values[1]);
         return r ? [{ state: r.state, sheetName: r.sheetName, headerRow: r.headerRow, storagePath: r.storagePath }] : [];
       }
+      if (sql.includes('tonyai.year:')) return [];
       if (sql.includes('FROM profiles') && sql.includes('FOR SHARE')) return [];
       if (sql.includes('FROM organisation_memberships') && sql.includes('FOR SHARE')) return [];
       // A saved choice's lock before its correction or deletion (bulk-mappings.service).
@@ -354,7 +359,7 @@ async function sendReviewed(user: RequestUser, id: string, body: BulkChoicesDto)
   return service.send(user, id, { ...body, previewToken });
 }
 let mappings: BulkMappingsService;
-let formation: { formPackages: ReturnType<typeof vi.fn> };
+let formation: { priceAllocation: ReturnType<typeof vi.fn>; formPackages: ReturnType<typeof vi.fn> };
 let order: string[];
 
 beforeEach(() => {
@@ -392,6 +397,7 @@ beforeEach(() => {
   audit = { record: vi.fn(async () => undefined) };
   // Formation is its own service (`package-formation.service.spec.ts`); here, only that the send starts it.
   formation = {
+    priceAllocation: vi.fn().mockResolvedValue({ state: 'settled', companies: [] }),
     formPackages: vi.fn(async (_user: unknown, uploadId: string) => ({
       uploadId, packages: [], formed: 0, outsideAccess: { rows: 0, quantity: '0' }, refused: [], stagedRows: 0, unfinished: false,
     })),
@@ -872,6 +878,12 @@ describe('the same file again (owner decision 2026-12-01, option C)', () => {
     const again = await service.create(reporter, csv([JAN]), { category: MC });
     expect(again).toMatchObject({ state: 'intake', existingDraft: false });
     expect(db.importBatches).toHaveLength(2);
+    for (let step = 0; step < 2; step++) {
+      const values = await service.values(reporter, again.id, choices());
+      expect(values.eligibility).toMatchObject({ state: 'eligible', rows: 1 });
+      expect(db.importBatches.find(u => u.id === again.id)!.state).toBe('draft');
+      expect(formation.priceAllocation.mock.lastCall?.[1]).toMatchObject([{ outcome: 'skipped', reason: 'repeat' }]);
+    }
     const preview = await service.preview(reporter, again.id, choices());
     expect(preview).toMatchObject({ uploadedBefore: true, rowsToSend: 0, byReason: { repeat: { rows: 1 } } });
 
@@ -921,6 +933,7 @@ describe('the same file again (owner decision 2026-12-01, option C)', () => {
     const calls: string[] = [];
     prisma.$executeRaw.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = sqlOf(strings);
+      if (sql.includes('tonyai.approval.release_standing')) return 1;
       if (sql.includes('pg_advisory_xact_lock')) {
         calls.push('lock');
         expect(sql).toContain("hashtext('tonyai.bulk_upload_file')");
@@ -936,6 +949,24 @@ describe('the same file again (owner decision 2026-12-01, option C)', () => {
     });
     await service.send(masterkey, draft.id, { ...choices(), previewToken });
     expect(calls).toEqual(['lock', 'sent-check']);
+  });
+});
+
+describe('annual boundary and old-client skip reasons', () => {
+  it('retains a known aggregate reason and identifies only authorised company-years in the additional breakdown', async () => {
+    prisma.boundaryDeclaration.findMany.mockResolvedValue([companyDeclaration(2025, [A])]);
+    const upload = await service.create(masterkey, csv([JAN, FEB_B]), { category: MC });
+    const values = await service.values(masterkey, upload.id, choices());
+    const preview = await service.preview(masterkey, upload.id, choices());
+    expect(values.boundaryExclusions).toEqual([{ subsidiaryId: B, reportingYear: 2025, rows: 1 }]);
+    expect(preview.boundaryExclusions).toEqual(values.boundaryExclusions);
+    expect(preview.rowsToSend).toBe(1);
+    expect(preview.byReason.out_of_scope?.rows).toBe(1);
+    expect(preview.skipped).toEqual([expect.objectContaining({ reason: 'out_of_scope' })]);
+    prisma.boundaryDeclaration.findMany.mockResolvedValue([]);
+    expect(await codeOf(service.send(masterkey, upload.id, { ...choices(), previewToken: preview.previewToken })))
+      .toEqual({ status: 409, code: 'bulk_preview_required' });
+    expect(db.bulkRows).toHaveLength(0);
   });
 });
 

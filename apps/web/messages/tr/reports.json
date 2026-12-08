@@ -108,6 +108,7 @@
     "noInventoryFigures": "Bu seçim için envanter rakamı yok."
   },
   "issued": {
+    "noApprovedData": "Onaylanmış veri yok",
     "heading": "{year} için kesinleştirilmiş raporlar",
     "intro": "Kesinleştirilmiş bir rapor, envanter sınırının tek bir anından yakalanır ve saklanır: PDF'i, çalışma kitabı ve CSV'si kesinleştirildiği hâliyle indirilir, hiçbir zaman yeniden üretilmez.",
     "notForRole": "Kesinleştirilmiş raporları bir Masterkey ve bir Denetçi okur.",

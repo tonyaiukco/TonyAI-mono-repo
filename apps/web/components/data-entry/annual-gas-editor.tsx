@@ -1,5 +1,6 @@
 "use client";
 
+import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import { toast } from "sonner";
@@ -22,6 +23,8 @@ export function AnnualEditor({ company, year, locale, onSaved }: { company: stri
   const [density, setDensity] = useState("");
   const [share, setShare] = useState("");
   const [busy, setBusy] = useState(false);
+  const [baseline, setBaseline] = useState<[string, string]>(["", ""]);
+  useDashboardDirtyForm(state === "ready" && (density !== baseline[0] || share !== baseline[1]));
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
@@ -42,6 +45,7 @@ export function AnnualEditor({ company, year, locale, onSaved }: { company: stri
       const initial = entry ?? release;
       setName(subsidiary.legalName);
       setPublished(t("release", { edition: release.edition, density: formatDecimalInput(release.densityKgPerSm3, locale), share: formatDecimalInput(release.methaneShare, locale) }));
+      setBaseline([formatDecimalInput(initial.densityKgPerSm3, locale), formatDecimalInput(initial.methaneShare, locale)]);
       setDensity(formatDecimalInput(initial.densityKgPerSm3, locale));
       setShare(formatDecimalInput(initial.methaneShare, locale));
       setActive(entry?.active === true);

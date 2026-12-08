@@ -8,6 +8,7 @@ import type {
   BulkRecentUploadsDTO,
   BulkUploadSummaryDTO,
   BoundaryDeclarationDTO,
+  EntryCategoriesDTO,
   PutDeclarationCellRequest,
   PutDeclarationCellResult,
   CloseYearRequest,
@@ -86,7 +87,7 @@ import type {
   DenominatorPageParams,
   Paginated,
   ActivityCalculationSnapshot,
-  CalculationInput,
+  CalculationPreviewInput,
   CreateActivityRecordInput,
   CreateDenominatorInput,
   CreateLocationInput,
@@ -524,6 +525,8 @@ export const api = {
   // declarations. Reads take the READ quota, writes the WRITE one; every write
   // is masterkey's and only an open version takes one (a frozen version
   // answers `boundary_frozen`, so new facts mean a new version).
+  entryCategories: (subsidiaryId: string, year: number) =>
+    apiFetch<EntryCategoriesDTO>(`/boundary-declarations/${year}/companies/${encodeURIComponent(subsidiaryId)}/entry-categories`),
   currentDeclaration: (year: number) => apiFetch<BoundaryDeclarationDTO>(`/boundary-declarations/${year}`),
   putDeclarationCell: (year: number, body: PutDeclarationCellRequest) =>
     apiFetch<PutDeclarationCellResult>(`/boundary-declarations/${year}/cells`, { method: "PUT", body: JSON.stringify(body) }),
@@ -841,7 +844,7 @@ export const api = {
     }),
 
   // --- Calculation engine ---
-  previewCalculation: (input: CalculationInput) =>
+  previewCalculation: (input: CalculationPreviewInput) =>
     // Union, not CalculationResult: the preview mirrors what would be stored,
     // and an invoice-tracked category with no factor previews as the explicit
     // "not calculated" shape. Typed narrowly this compiled fine and lied.

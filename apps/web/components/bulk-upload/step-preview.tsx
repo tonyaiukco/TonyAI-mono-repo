@@ -1,5 +1,7 @@
 "use client";
 
+import { AllocationSummary } from "./allocation-summary";
+
 import { useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
@@ -145,6 +147,7 @@ export function StepPreview({
 
   return (
     <div className="space-y-5" data-testid="bulk-step-preview">
+      {!busy && <AllocationSummary pricing={preview.pricing} boundaryExclusions={preview.boundaryExclusions} companyName={companyName} />}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {[
           { label: t("preview.rowsRead"), value: preview.rowsRead, id: "read" },

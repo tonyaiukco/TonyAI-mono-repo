@@ -17,6 +17,7 @@ import {
 import ExcelJS from 'exceljs';
 import reportsEn from '../../src/reports/i18n/en.json';
 import { SignJWT } from 'jose';
+import { declareEntryCategories } from './entry-declaration-fixture';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RuntimeLimits } from '../../src/common/runtime-limits';
 import { cursorBinding, encodeCursor, type KeysetSort, type KeyValue } from '../../src/common/keyset-cursor';
@@ -260,6 +261,7 @@ beforeEach(async () => {
   // it at submit (K11).
   dataA = await createTenantData(owner, A, { priced: true });
   await inheritDeclaration(owner, A.organisationId, 2026);
+  await declareEntryCategories(owner, A, [2026], ['Electricity']);
   ({ legalName: subsidiaryNameA } = await owner.subsidiary.findUniqueOrThrow({ where: { id: A.subsidiaryId } }));
 });
 
@@ -591,7 +593,7 @@ const ID_ROUTES: Route[] = [
   { name: 'POST /activity-records', method: 'POST', path: () => '/activity-records', body: (i) => ({ subsidiaryId: i.subsidiaryId, reportingYear: 2019, reportingPeriod: 'monthly', periodValue: 'January', category: 'Electricity', activityValue: 10, activityUnit: 'kWh' }), own: { role: 'standardUser', ok: differs } },
   // B's LOCATION inside a record of A's own subsidiary (`qa-auditor`).
   { name: 'POST /activity-records (B location)', method: 'POST', path: () => '/activity-records', body: (i) => ({ subsidiaryId: A.subsidiaryId, locationId: i.locationId, reportingYear: 2026, reportingPeriod: 'monthly', periodValue: 'August', category: 'Electricity', activityValue: 10, activityUnit: 'kWh' }), own: { role: 'standardUser', ok: differs } },
-  { name: 'PATCH /activity-records/:id (B location)', method: 'PATCH', path: () => `/activity-records/${dataA.recordId}`, body: (i) => ({ locationId: i.locationId }), own: { role: 'standardUser' } },
+  { name: 'PATCH /activity-records/:id (B location)', method: 'PATCH', path: () => `/activity-records/${dataA.recordId}`, body: (i) => ({ locationId: i.locationId, periodValue: 'July' }), own: { role: 'standardUser' } },
   { name: 'POST /activity-records/:id/submit', method: 'POST', path: (i) => `/activity-records/${i.recordId}/submit`, own: { role: 'standardUser', ok: created } },
   { name: 'POST /activity-records/:id/review', method: 'POST', path: (i) => `/activity-records/${i.recordId}/review`, own: { role: 'superAdmin', prepare: recordIn(ActivityRecordStatus.submitted), ok: created } },
   // `seenSubmittedAt` is required over HTTP (BUG-R2-03); the prepared record was never submitted through the API, so it has none.
