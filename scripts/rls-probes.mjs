@@ -291,7 +291,20 @@ async function cleanupImportBatches() {
 // tightening (a masterkey of org A must not read org B's rows), which a
 // single-organisation seed otherwise cannot demonstrate.
 const AUDIT_PROBE_ENTITY = 'rls_probe';
-const FOREIGN_ORG = '99999999-9999-9999-9999-999999999999';
+// Deleted tenant IDs are permanently reserved. Keep a recognisable fixture
+// namespace for interrupted-run cleanup, with a fresh suffix for each run.
+const FOREIGN_ORG_PREFIX = '99999999-9999-9999-9999-';
+const FOREIGN_ORG = FOREIGN_ORG_PREFIX + randomUUID().slice(-12);
+const FOREIGN_ORG_NAME = 'RLS probe — foreign organisation';
+
+async function removeProbeOrganisations(owner, prefix, names) {
+  const candidates = await owner.organisation.findMany({
+    where: { legalName: { in: names } }, select: { id: true },
+  });
+  const ids = candidates.map(row => row.id).filter(id => id.startsWith(prefix));
+  await owner.organisation.deleteMany({ where: { id: { in: ids }, legalName: { in: names } } });
+}
+
 async function seedAuditRows() {
   const r = await fetch(`${URL_}/rest/v1/profiles?email=eq.${ADMIN_EMAIL}&select=id,organisation_id`, {
     headers: { apikey: SERVICE, Authorization: `Bearer ${SERVICE}` },
@@ -322,7 +335,7 @@ async function seedForeignSubsidiary() {
   const org = await svc('POST', 'organisations', [
     {
       id: FOREIGN_ORG,
-      legal_name: 'RLS probe — foreign organisation',
+      legal_name: FOREIGN_ORG_NAME,
       country: 'GB',
       geography_code: 'UK',
       updated_at: now,
@@ -360,7 +373,7 @@ async function cleanupTreeProbe() {
 async function cleanupForeignSubsidiary() {
   const owner = await ownerDb();
   await owner.subsidiary.deleteMany({ where: { id: FOREIGN_SUB_ID } });
-  await owner.organisation.deleteMany({ where: { id: FOREIGN_ORG } });
+  await removeProbeOrganisations(owner, FOREIGN_ORG_PREFIX, [FOREIGN_ORG_NAME]);
 }
 
 // --- LP3-04 PR B: the inventory boundary --------------------------------------
@@ -1558,11 +1571,11 @@ async function probeNetworkGasCompositions(entryToken) {
 // each organisation (temporary auth users, so every role signs in for real).
 // X's standard user is granted X1 only (Electricity ticked), X's super_admin
 // X2 only; Y's scoped roles hold no grant. One audit row is filed under each
-// organisation. Fixed ids and a fixed email prefix, so a run killed half-way
-// is cleaned up by the next one.
+// organisation. Stable fixture markers let the next run clean up an interruption.
+const LP103_ORG_PREFIX = '99999999-1003-4000-8000-';
 const LP103 = {
-  orgX: '99999999-1003-4000-8000-00000000000a',
-  orgY: '99999999-1003-4000-8000-00000000000b',
+  orgX: LP103_ORG_PREFIX + randomUUID().slice(-12),
+  orgY: LP103_ORG_PREFIX + randomUUID().slice(-12),
   subX1: '99999999-1003-4000-8000-0000000000a1',
   subX2: '99999999-1003-4000-8000-0000000000a2',
   subY1: '99999999-1003-4000-8000-0000000000b1',
@@ -1597,7 +1610,7 @@ async function cleanupTwoOrganisations() {
   // Records first: their subsidiary's key refuses the delete while they exist.
   await owner.activityRecord.deleteMany({ where: { subsidiaryId: { in: [LP103.subX1, LP103.subX2, LP103.subY1] } } });
   if (ids.length) await owner.profile.deleteMany({ where: { id: { in: ids } } }); // their grants cascade
-  await owner.organisation.deleteMany({ where: { id: { in: [LP103.orgX, LP103.orgY] } } });
+  await removeProbeOrganisations(owner, LP103_ORG_PREFIX, ['RLS probe org X', 'RLS probe org Y']);
   for (const id of ids) {
     const res = await authAdmin('DELETE', `users/${id}`);
     if (!res.ok && res.status !== 404) throw new Error(`removing auth user ${id} failed: ${res.status} ${await res.text()}`);
