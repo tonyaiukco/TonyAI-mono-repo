@@ -25,6 +25,7 @@ import {
   connect,
   connectOwner,
   createRecord,
+  createTenant,
   deferred,
   holdBefore,
   recordInput,
@@ -251,6 +252,79 @@ describe('access rows: a company role and a grant row side by side (phase3 D1, D
 });
 
 describe('TA025: the entry party, worked out when the record is stored and frozen (phase3 D7)', () => {
+  it.each(['assigned', 'central_reporter'] as const)('uses the selected ancestor alongside a descendant %s row and preserves the legacy insert', async (kind) => {
+    const author = tenant.users.superAdmin.id;
+    await owner.userSubsidiaryAccess.create({ data: {
+      userId: author, organisationId: tenant.organisationId, subsidiaryId: T(), kind,
+      role: 'standard_user', categories: ['Electricity'],
+    } });
+    const data = { createdBy: author, subsidiaryId: T() };
+    const otherSite = await owner.location.create({ data: { subsidiaryId: T(), geographyCode: 'TR', name: 'Branch fixture site' } });
+    const legacy = await createRecord(runtime, tenant, data);
+    const branch = await createRecord(runtime, tenant, { ...data, locationId: otherSite.id, entryParty: `super-admin-root:${S()}` });
+    expect(branch).toMatchObject({ entryParty: null, subsidiaryId: T(), reportedBySubsidiaryId: null });
+    expect(legacy.entryParty).toBe(kind === 'assigned' ? 'company_user' : 'central_reporter');
+  });
+
+  it('refuses malformed, unheld, out-of-branch and inactive selections at insert time', async () => {
+    const author = tenant.users.superAdmin.id;
+    const insert = (root: string, company = T(), createdBy = author) =>
+      createRecord(runtime, tenant, { subsidiaryId: company, createdBy, entryParty: `super-admin-root:${root}` });
+    expect((await refused(insert('invalid'))).state).toBe('TA025');
+    expect((await refused(insert(T()))).state).toBe('TA025');
+    expect((await refused(insert(S(), T(), tenant.users.standardUser.id))).state).toBe('TA025');
+    await owner.userSubsidiaryAccess.create({ data: {
+      userId: author, organisationId: tenant.organisationId, subsidiaryId: T(),
+      kind: 'assigned', role: 'super_admin', categories: [],
+    } });
+    expect((await refused(insert(T(), S()))).state).toBe('TA025');
+    const foreign = await createTenant();
+    try {
+      expect((await refused(insert(S(), foreign.subsidiaryId))).state).toBe('TA025');
+    } finally {
+      await foreign.cleanup();
+    }
+    await owner.profile.update({ where: { id: author }, data: { disabledAt: new Date() } });
+    expect((await refused(insert(S()))).state).toBe('TA025');
+  });
+
+  it('checks current organisation membership and requires READ COMMITTED for branch inserts', async () => {
+    const createdBy = tenant.users.superAdmin.id;
+    const input = recordInput(tenant, { createdBy, subsidiaryId: T(), entryParty: `super-admin-root:${S()}` });
+    const snapshot = runtime.$transaction(tx => tx.activityRecord.create({ data: input }), { isolationLevel: 'RepeatableRead' });
+    expect((await refused(snapshot)).state).toBe('TA025');
+    const where = { profileId_organisationId: { profileId: createdBy, organisationId: tenant.organisationId } };
+    await owner.organisationMembership.update({ where, data: { removedAt: new Date() } });
+    expect((await refused(runtime.activityRecord.create({ data: input }))).state).toBe('TA025');
+    const pending = await addMember(owner, tenant, UserRole.super_admin, { invitation: 'pending', grants: [S()] });
+    expect((await refused(runtime.activityRecord.create({ data: { ...input, createdBy: pending.id } }))).state).toBe('TA025');
+  });
+
+  it('rechecks the selected branch on retry after a concurrent move and accepts a later move back', async () => {
+    const author = tenant.users.superAdmin.id;
+    await owner.userSubsidiaryAccess.create({ data: {
+      userId: author, organisationId: tenant.organisationId, subsidiaryId: T(), kind: 'assigned', role: 'super_admin', categories: [],
+    } });
+    const sibling = await owner.subsidiary.create({ data: {
+      organisationId: tenant.organisationId, parentId: S(), legalName: 'Sibling company', geographyCode: 'TR',
+    } });
+    const child = await owner.subsidiary.create({ data: {
+      organisationId: tenant.organisationId, parentId: T(), nodeType: 'child_company', legalName: 'Branch entry fixture', geographyCode: 'TR',
+    } });
+    const input = { createdBy: author, subsidiaryId: child.id, entryParty: `super-admin-root:${T()}` };
+    await owner.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('tonyai.subsidiary_tree'), hashtext(${tenant.organisationId}))`;
+      const conflict = await refused(createRecord(runtime, tenant, input));
+      expect(['P2034', '40001']).toContain(conflict.state);
+      await tx.subsidiary.update({ where: { id: child.id }, data: { parentId: sibling.id } });
+    });
+    expect((await refused(createRecord(runtime, tenant, input))).state).toBe('TA025');
+    expect(await runtime.activityRecord.count({ where: { subsidiaryId: child.id } })).toBe(0);
+    await owner.subsidiary.update({ where: { id: child.id }, data: { parentId: T() } });
+    expect((await createRecord(runtime, tenant, input)).entryParty).toBeNull();
+    expect(await runtime.activityRecord.count({ where: { subsidiaryId: child.id } })).toBe(1);
+  });
+
   it("stores each author's party from its access in the record's company, and names no reporting company", async () => {
     const reporter = await reporterAt(['Electricity']);
     const second = await site('Int-test second site');
