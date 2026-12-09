@@ -1179,7 +1179,8 @@ describe("a central reporter's record is decided by its company's super_admin, e
       const reporter = await addMember(owner, tenant, UserRole.standard_user, { grants: [leaf.id], categories: ['Electricity'] });
       await addMember(owner, tenant, UserRole.super_admin, { grants: [T()], invitation: 'pending' });
       const centralOnly = await addMember(owner, tenant, UserRole.standard_user);
-      await grantRow(centralOnly.id, ['Water'], leaf.id);
+      await grantRow(centralOnly.id, ['Water'], leaf.id, UserRole.super_admin);
+      await addMember(owner, tenant, UserRole.super_admin, { grants: [await company('Staffed sibling')] });
       const masterkey = { ...tenant.users.masterkey, accessibleSubsidiaryIds: [S(), T(), leaf.id] };
       await declareReporterBoundary(runtime, masterkey, [{ subsidiaryId: leaf.id, categories: ['Electricity'] }], 2026);
       const author = { ...reporter, membership: { kind: 'company' as const, subsidiaryId: leaf.id } };
