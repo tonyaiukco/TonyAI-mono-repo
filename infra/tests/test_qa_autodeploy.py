@@ -1131,6 +1131,18 @@ class InputsExportTests(unittest.TestCase):
     def test_api_without_evidence_assistant_settings_omits_the_block(self):
         self.assertNotIn('evidence_assistant', self.export()['release'])
 
+    def test_export_retains_review_ancestor_routing(self):
+        for value in ('true', 'false', 'unknown'):
+            with self.subTest(value=value):
+                self.setUp()
+                env = self.azure.apps['api']['properties']['template']['containers'][0]['env']
+                env.append({'name': 'REVIEW_ANCESTOR_ROUTING', 'value': value})
+                if value == 'unknown':
+                    with self.assertRaises(SafeFailure):
+                        self.export()
+                else:
+                    self.assertEqual(self.export()['release']['review_ancestor_routing'], value == 'true')
+
     def test_live_evidence_assistant_switch_is_carried_so_an_exported_binding_stays_off(self):
         from evidence_assistant_settings import verify_evidence_assistant_environment
         for switch, tolerance, expected in (('off', '1', {'enabled': False, 'tolerance_percent': 1}),
@@ -1239,6 +1251,13 @@ class RollbackTests(unittest.TestCase):
                            qa.Arm(FOUNDATION).owns, run_git=git_fake(ancestor=ancestor), read_git=git_objects(trees),
                            sleep=lambda s: None, fetch=record, log=lambda line: None,
                            clock=lambda: 0.0, shield=lambda: None)
+
+    def test_owner_only_candidate_cannot_read_an_existing_receiver(self):
+        capable = {**TREE, qa.REVIEW_RECEIVER_CAPABILITY: b'compatible'}
+        with self.assertRaisesRegex(SafeFailure, 'stored review receivers'):
+            self.run_rollback(self.target(), trees={OLD: capable, TARGET: TREE, SHA: capable})
+        self.assertEqual(self.azure.patches, [])
+        self.assertEqual(self.run_rollback(self.target(capable), trees={OLD: capable, TARGET: capable}), TARGET)
 
     def assert_smoked_after(self, patch_count):
         """Every smoke URL was fetched after the first `patch_count` PATCHes."""

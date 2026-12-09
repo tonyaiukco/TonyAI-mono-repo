@@ -566,6 +566,11 @@ def export_inputs(foundation, candidate, project, out, read, verifier=None, read
     assistant = live_evidence_assistant(live_env(apps['api']))
     if assistant is not None:
         release['evidence_assistant'] = assistant
+    switch = live_env(apps['api']).get('REVIEW_ANCESTOR_ROUTING')
+    if switch is not None:
+        if switch.get('secretRef') or switch.get('value') not in ('true', 'false'):
+            raise SafeFailure('Live review ancestor routing setting is invalid.')
+        release['review_ancestor_routing'] = switch['value'] == 'true'
     release['runtime_limits'] = live_runtime_limits(apps['api'])
     inputs = {'foundation': foundation, 'release': release}
     bind_at(candidate, inputs, sha, read_git)
@@ -613,6 +618,15 @@ def rollback_id(env=os.environ):
     return 'rb' + release_id(env)[len('ci'):]
 
 
+# Keep this release capability in every source whose API and web honour a stored receiver.
+REVIEW_RECEIVER_CAPABILITY = 'infra/config/release-capabilities/review-assignment-receiver'
+
+
+def reads_review_receiver(sha, read_git):
+    paths = read_git('ls-tree', '-r', '-z', '--name-only', sha, '--', REVIEW_RECEIVER_CAPABILITY)
+    return REVIEW_RECEIVER_CAPABILITY.encode() in paths.split(b'\0')
+
+
 def rollback(foundation, candidate, mode, rid, project, read, patch, owns, run_git=git,
              read_git=git_bytes, **rollout_options):
     """Move QA to a previously deployed candidate (or redeploy the live one) via `rollout`."""
@@ -635,6 +649,8 @@ def rollback(foundation, candidate, mode, rid, project, read, patch, owns, run_g
     bind_at(candidate, {'foundation': foundation, 'release': release}, sha, read_git)
     # Migrations are never rolled back: old code must not meet a schema it does not know,
     # and the forward return must not skip one either.
+    if sha != live_sha and reads_review_receiver(live_sha, read_git) and not reads_review_receiver(sha, read_git):
+        raise SafeFailure('Rollback target cannot read stored review receivers; nothing was changed.')
     if fingerprint_at(live_sha, read_git)['migrations'] != candidate['migrations']:
         raise SafeFailure('Rollback would cross a migration; nothing was changed.')
     # The live tag says what the apps run, not what the database holds (owner's review):

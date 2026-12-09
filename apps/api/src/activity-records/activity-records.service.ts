@@ -1,3 +1,4 @@
+import { lockSelectedReviewerAccess } from '../auth/company-branch';
 import {
   BadRequestException,
   ForbiddenException,
@@ -1304,7 +1305,9 @@ export class ActivityRecordsService {
         varianceReason: dto.varianceReason ?? null,
         importBatchId: provenance.importBatchId ?? null,
         fuelBatchId,
-        entryParty,
+        entryParty: user.role === 'super_admin' && user.membership?.kind === 'company'
+          ? `super-admin-root:${user.membership.subsidiaryId}`
+          : entryParty,
       },
     });
     await this.auditCreateUpdateDelete(
@@ -1702,6 +1705,7 @@ export class ActivityRecordsService {
     user: RequestUser,
     current: ActivityRecord,
   ): Promise<Array<{ id: string; storagePath: string }>> {
+    await lockSelectedReviewerAccess(tx, user, current.subsidiaryId);
     await this.assertPeriodNotLocked(periodOf(current), tx);
     const fileIds = await this.evidence.fileIdsFor(current.id, tx);
     await lockEvidenceRows(tx, fileIds);
@@ -1839,6 +1843,7 @@ export class ActivityRecordsService {
     // author can still recall or delete it): on the row as locked.
     assertCategoryGranted(user, record.subsidiaryId, record.category);
     // Period-lock gate (FR §4.2): no submissions into a closed period.
+    await lockSelectedReviewerAccess(tx, user, record.subsidiaryId);
     await this.assertPeriodNotLocked(periodOf(record), tx);
     // Evidence gate (FR §4.1 / §5.4): categories configured as evidence-required
     // cannot be submitted without at least one supporting file.
@@ -1967,6 +1972,7 @@ export class ActivityRecordsService {
         throw new AuthorOnlyRefusedError('recall');
       }
     });
+    await lockSelectedReviewerAccess(tx, user, record.subsidiaryId);
     await this.assertPeriodNotLocked(periodOf(record), tx);
     return this.transition(tx, user, record, ActivityRecordStatus.draft);
   }

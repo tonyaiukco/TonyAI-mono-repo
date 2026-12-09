@@ -1,8 +1,9 @@
+import { recordReviewAssignment } from '../../src/activity-records/record-approver';
 import { createApprovalTenant } from './tr-releases';
 import { invalidReporterGrant, invalidReviews, reporterBoundaryRows } from '../fixtures/invalid-reporter-review';
 import { declareReporterBoundary, reviewedGrant } from './reporter-grant-fixture';
 import { randomUUID } from 'node:crypto';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActivityRecordStatus, Prisma, UserRole } from '@tonyai/db';
 import type { Category, CentralReporterGrantInput } from '@tonyai/shared-types';
 import { BULK_UPLOAD_COLUMNS } from '@tonyai/shared-types';
@@ -864,6 +865,18 @@ describe('a record follows the access committed when it is stored (task 4.2, C10
   const withdraw = (client: PrismaService, id: string) =>
     accessAdmin(client).setCentralReporterGrant(tenant.users.masterkey, id, { role: 'standard_user', subsidiaryIds: [], categories: [] });
 
+  it('writes through the selected ancestor when the same author reports centrally at the target', async () => {
+    const user = { ...tenant.users.superAdmin, membership: { kind: 'company' as const, subsidiaryId: S() }, accessibleSubsidiaryIds: [S(), T()] };
+    await grantRow(user.id, ['Electricity'], T());
+    const row = await lifecycleServices(runtime).records.create(user, { ...dto, subsidiaryId: T() });
+    expect(row.entryParty).toBeNull();
+    expect(await partyOf(row.id)).toBeNull();
+    await owner.userSubsidiaryAccess.delete({ where: accessKey(user.id, S()) });
+    await expect(lifecycleServices(runtime).records.create(user, { ...dto, subsidiaryId: T(), periodValue: 'February' }))
+      .rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
+    expect(await runtime.activityRecord.count({ where: { createdBy: user.id, subsidiaryId: T() } })).toBe(1);
+  });
+
   it('a create answers the central reporter\'s party and its own company, as stored', async () => {
     const user = await reporter();
     const created = await lifecycleServices(runtime).records.create(user, { ...dto, subsidiaryId: S() });
@@ -1074,6 +1087,80 @@ describe("a central reporter's record is decided by its company's super_admin, e
   }
   const reportingSuperAdmin = () => addMember(owner, tenant, UserRole.super_admin, { grants: [T()] });
   const stored = (id: string) => owner.activityRecord.findUniqueOrThrow({ where: { id } });
+
+  it('edits reporter access only inside the selected branch and refuses a stale save after a move', async () => {
+    const root = T();
+    const elsewhere = await company('Outside the reporter editor');
+    const child = await owner.subsidiary.create({ data: {
+      organisationId: tenant.organisationId, parentId: root, nodeType: 'child_company', geographyCode: 'UK', legalName: 'Reporter office',
+    } });
+    const reviewer = await addMember(owner, tenant, UserRole.super_admin, { grants: [root] });
+    const reporter = await addMember(owner, tenant, UserRole.standard_user, { grants: [child.id, elsewhere], categories: ['Water'] });
+    const actor = { ...reviewer, membership: { kind: 'company' as const, subsidiaryId: root }, accessibleSubsidiaryIds: [root, child.id] };
+    const manager = accessAdmin(runtime);
+    const save = () => manager.replaceSubsidiaryAccess(actor, reporter.id, [{ subsidiaryId: child.id, categories: ['Electricity'] }]);
+    await save();
+    const other = await owner.userSubsidiaryAccess.findUniqueOrThrow({ where: accessKey(reporter.id, elsewhere) });
+    expect(other.categories).toEqual(['Water']);
+    const audits = () => owner.auditLog.findMany({ where: { userId: reviewer.id }, select: { id: true, diff: true } });
+    const before = await audits();
+    expect(before).toHaveLength(1);
+    expect(JSON.stringify(before)).not.toContain(elsewhere);
+    await owner.subsidiary.update({ where: { id: child.id }, data: { parentId: elsewhere } });
+    await expect(save()).rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
+    expect(await audits()).toEqual(before);
+  });
+
+  it('switches fresh attempts to the nearest reviewer and preserves the route across retries and rollback', async () => {
+    const reporter = await addMember(owner, tenant, UserRole.standard_user, { grants: [T()], categories: ['Electricity'] });
+    const record = await createRecord(runtime, tenant, { createdBy: reporter.id, subsidiaryId: T() });
+    const save = async (submissionCount: number) => {
+      const id = await runtime.$transaction(tx => recordReviewAssignment(tx, {
+        subject: 'record', id: record.id, subsidiaryId: T(), createdBy: reporter.id,
+        submissionCount, submittedAt: new Date(), submittedBy: reporter.id,
+      }));
+      return runtime.reviewAssignment.findUniqueOrThrow({ where: { id } });
+    };
+    try {
+      vi.stubEnv('REVIEW_ANCESTOR_ROUTING', undefined);
+      expect(await save(1)).toMatchObject({ queue: 'organisation_masterkeys', receivingSubsidiaryId: null });
+      vi.stubEnv('REVIEW_ANCESTOR_ROUTING', 'true');
+      const branch = await save(2);
+      expect(branch).toMatchObject({ queue: 'company_super_admins', receivingSubsidiaryId: S(), subsidiaryId: T() });
+      await reportingSuperAdmin();
+      expect(await save(3)).toMatchObject({ receivingSubsidiaryId: T() });
+      await owner.userSubsidiaryAccess.create({ data: {
+        userId: reporter.id, organisationId: tenant.organisationId, subsidiaryId: S(), kind: 'assigned', role: 'super_admin', categories: [],
+      } });
+      expect(await save(4)).toMatchObject({ reason: 'author_is_organisation_reviewer', receivingSubsidiaryId: null });
+      vi.stubEnv('REVIEW_ANCESTOR_ROUTING', 'false');
+      expect(await save(2)).toEqual(branch);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('keeps an ancestor assignment actionable only under the receiving membership after the owner gains a reviewer', async () => {
+    const reporter = await addMember(owner, tenant, UserRole.standard_user, { grants: [T()], categories: ['Electricity'] });
+    const submittedAt = new Date();
+    const record = await createRecord(runtime, tenant, {
+      createdBy: reporter.id, subsidiaryId: T(), status: ActivityRecordStatus.submitted, submissionCount: 1, submittedAt,
+    }, { priced: true });
+    await attachEvidence(runtime, { ...tenant, subsidiaryId: T() }, [record.id]);
+    await runtime.reviewAssignment.create({ data: {
+      organisationId: tenant.organisationId, subject: 'record', activityRecordId: record.id,
+      submissionCount: 1, submittedAt, submittedBy: reporter.id, subsidiaryId: T(), receivingSubsidiaryId: S(),
+      queue: 'company_super_admins', reason: 'company_super_admin',
+    } });
+    const selected = { ...tenant.users.superAdmin, accessibleSubsidiaryIds: [S(), T()], membership: { kind: 'company' as const, subsidiaryId: S() } };
+    const local = { ...await reportingSuperAdmin(), membership: { kind: 'company' as const, subsidiaryId: T() } };
+    const queue = async (user: RequestUser) => (await decisions().listPage(user, { awaitingMyDecision: true } as never)).items.map(row => row.id);
+    expect(await queue(selected)).toContain(record.id);
+    expect(await queue(local)).not.toContain(record.id);
+    await expect(decisions().approve(local, record.id, submittedAt.toISOString())).rejects.toMatchObject({ response: { code: 'not_record_approver' } });
+    const approved = await decisions().approve(selected, record.id, submittedAt.toISOString());
+    expect(approved).toMatchObject({ status: 'approved', subsidiaryId: T() });
+  });
 
   it("the company's super_admin approves; a super_admin of the reporter's other company is answered record_not_found; the queue lists it for the right reader", async () => {
     const { record, seen } = await submittedByReporter();

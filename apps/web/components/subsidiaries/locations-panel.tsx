@@ -1,5 +1,7 @@
 'use client';
 
+import { useAuthStore } from "@/lib/store";
+import { can } from "@/lib/types";
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -60,6 +62,7 @@ export function LocationsPanel({
   const t = useTranslations('subsidiaries');
   const tCommon = useTranslations('common');
   const showError = useErrorToast();
+  const canRename = useAuthStore((state) => can(state.user?.role, 'tree.restructure'));
   const [form, setForm] = useState<LocationForm>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -202,6 +205,7 @@ export function LocationsPanel({
                 <Label htmlFor={`location-name-${subsidiary.id}`}>{t('locations.name')}</Label>
                 <Input
                   id={`location-name-${subsidiary.id}`}
+                  readOnly={editingId !== null && !canRename}
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   placeholder={t('locations.namePlaceholder')}

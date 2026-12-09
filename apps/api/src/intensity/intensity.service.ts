@@ -107,7 +107,7 @@ export class IntensityService {
    * rule (revenue only).
    */
   private selectsOneCompany(user: RequestUser, subsidiaryId?: string): boolean {
-    return hasSelectedSubsidiary(subsidiaryId) || hasSelectedSubsidiary(user.viewSubsidiaryId) || user.membership?.kind === 'company';
+    return hasSelectedSubsidiary(subsidiaryId) || hasSelectedSubsidiary(user.viewSubsidiaryId) || (user.membership?.kind === 'company' && (user.role !== 'super_admin' || user.accessibleSubsidiaryIds.length === 1));
   }
 
   // --- Denominator CRUD -----------------------------------------------------

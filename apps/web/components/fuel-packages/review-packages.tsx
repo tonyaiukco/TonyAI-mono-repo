@@ -43,7 +43,7 @@ export function ReviewPackages({
   const [refreshing, setRefreshing] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const seq = useRef(0);
-  const viewer = useMemo(() => ({ id: user.id, role: user.role }), [user.id, user.role]);
+  const viewer = user;
 
   const filters = useMemo(() => reviewBatchFilters({ subsidiaryId, showAll, queue }), [subsidiaryId, showAll, queue]);
   const load = useCallback(async () => {

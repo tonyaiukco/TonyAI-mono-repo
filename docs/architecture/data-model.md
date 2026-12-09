@@ -195,7 +195,7 @@ Migration `20261209120000_phase3_round6_foundation` (Phase 3 Round 6, items 40 a
 
 Every change is audited as an `update` of the `organisation` with no actor and the diff `{ chartSectorColour: 'assigned' | 'released', paletteSlot, label, active }`. The audit trail is read by masterkeys and auditors only. The table is API-only: RLS is on (never `FORCE`), the runtime role reads it and executes `chart_sector_key`, and no client role reads it.
 
-**Upgrade.** The application can roll back to the previous image with the schema in place: the previous writer leaves the receiver null, and the trigger keeps colours current. A pending company-queue assignment reads its owning company as its receiver. The pre-cutover rehearsal template is `apps/api/test/upgrade/pre-cutover/round6-foundation.fixture.ts.template`.
+**Review routing cutover.** Deploy the receiver-aware API and web with the API environment setting `REVIEW_ANCESTOR_ROUTING` absent or `false`. Fresh submissions use owner-based routing. Verify queues, counts and decisions before the owner enables `review_ancestor_routing` in the hosted release binding. Only the exact API value `true` enables nearest-ancestor routing for fresh attempts. Disabling the switch restores owner-based writes while the deployed reader continues to honour previously stored receivers. Once a distinct receiver exists, recover using a receiver-aware image. The previous owner-only image can assign a pending decision to the wrong reviewer.
 
 ## Roles (RBAC)
 

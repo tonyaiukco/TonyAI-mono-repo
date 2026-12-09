@@ -46,8 +46,8 @@ import Link from "next/link";
 import { ArrowLeftRight, Building2, CheckCircle2, ChevronRight, Clock, Globe, List, Network, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
-import { useAuthStore, useReportingContextStore } from "@/lib/store";
-import { childNeedsOwnMembership, mayCreateOrganisation, maySwitchCompany, SELECT_COMPANY_PATH } from "@/lib/select-company-view";
+import { useAuthStore } from "@/lib/store";
+import { mayCreateOrganisation, maySwitchCompany, SELECT_COMPANY_PATH } from "@/lib/select-company-view";
 import { mayBrowseTree } from "@/lib/company-tree-view";
 import { CompanyTree } from "@/components/company-tree";
 import { AddOrganisationDialog } from "@/components/company-selection/add-organisation-dialog";
@@ -234,13 +234,7 @@ export default function SubsidiariesPage() {
       toast.success(t("list.created"));
       setAddOpen(false);
       setTreeVersion((v) => v + 1);
-      // A super_admin's child company is a membership of its own (phase3
-      // design D3: the creator is granted it alone): work in it, so its page
-      // opens under the role held there rather than as an unknown company.
-      if (user && childNeedsOwnMembership(user, created.id)) {
-        useReportingContextStore.getState().selectMembership(user.id, created.id, user.selectedOrganisationId ?? undefined);
-        setUser(await api.me());
-      }
+      if (user?.role === 'super_admin') setUser(await api.me());
       // Straight to its page: locations, its boundary and its accounts live there.
       router.push(`/subsidiaries/${created.id}`);
     } catch (e) {

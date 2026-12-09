@@ -26,7 +26,7 @@ import { InventoryBoundariesService } from '../../src/inventory-boundary/invento
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { buildReportHtml } from '../../src/reports/report-html';
 import { ReportsService } from '../../src/reports/reports.service';
-import { apiTokenIssuer, connect, connectOwner, createRecord, createTenant, holdBefore, type Tenant } from './db';
+import { apiTokenIssuer, connect, connectOwner, addMember, createRecord, createTenant, holdBefore, type Tenant } from './db';
 
 const JWT_SECRET = randomBytes(32).toString('hex');
 /** No other spec reports this year. */
@@ -100,8 +100,8 @@ async function tokenFor(userId: string): Promise<string> {
     .setExpirationTime('5m')
     .sign(new TextEncoder().encode(JWT_SECRET));
 }
-async function get(user: RequestUser, path: string): Promise<{ status: number; bytes: Buffer; text: string }> {
-  const res = await fetch(`${base}${path}`, { headers: { authorization: `Bearer ${await tokenFor(user.id)}` } });
+async function get(user: RequestUser, path: string, membership?: string): Promise<{ status: number; bytes: Buffer; text: string }> {
+  const res = await fetch(`${base}${path}`, { headers: { authorization: `Bearer ${await tokenFor(user.id)}`, ...(membership && { 'X-TonyAI-Membership': membership }) } });
   const bytes = Buffer.from(await res.arrayBuffer());
   return { status: res.status, bytes, text: bytes.toString('utf8') };
 }
@@ -133,6 +133,37 @@ async function openVersion(): Promise<string> {
   await inheritDeclaration(owner, t.organisationId, YEAR);
   return (await owner.boundaryDeclaration.findUniqueOrThrow({ where: { organisationId_reportingYear: { organisationId: t.organisationId, reportingYear: YEAR } } })).id;
 }
+
+it('reconciles the gas branch dashboard, emissions and CSV with the masterkey owner selection', async () => {
+  const make = async (legalName: string, parentId: string, nodeType: 'company' | 'child_company' | 'sub_holding') =>
+    (await owner.subsidiary.create({ data: { legalName, parentId, nodeType, organisationId: t.organisationId, geographyCode: 'UK' } })).id;
+  const gas = await make('Ahlatcı Doğal Gaz', S, 'sub_holding');
+  const enerya = await make('Enerya', gas, 'company');
+  const cedas = await make('ÇEDAŞ', gas, 'company');
+  const denizli = await make('Enerya Denizli', enerya, 'child_company');
+  const kargaz = await make('Kargaz', cedas, 'child_company');
+  const viewer = await addMember(owner, t, 'super_admin', { grants: [gas] });
+  const owners = [denizli, kargaz, t.otherSubsidiaryId];
+  await declareReporterBoundary(runtime, await withAccess(admin()), owners.map(subsidiaryId => ({ subsidiaryId, categories: ['Electricity'] })), YEAR);
+  for (const [index, id] of owners.entries()) {
+    await record('January', ActivityRecordStatus.approved, [10, 20, 70][index]!, { subsidiaryId: id, locationId: null });
+  }
+  for (const endpoint of ['/emissions/context/summary', '/reports/context/meta', '/reports/context/csv']) {
+    const total = async (user: RequestUser, id?: string) => {
+      const response = await get(user, endpoint + '?year=' + YEAR + (endpoint.endsWith('/csv') ? '&template=executive_summary' : '') + (id ? '&subsidiaryId=' + id : ''));
+      expect(response.status, response.text.slice(0, 160)).toBe(200);
+      if (endpoint.endsWith('/csv')) {
+        const [header, ...rows] = response.text.trim().split('\n').map(line => line.split(','));
+        return rows.reduce((sum, row) => sum + Number(row[header!.indexOf('tco2e')]), 0);
+      }
+      const { data } = JSON.parse(response.text);
+      return (data.summary ?? data).totals.total as number;
+    };
+    expect(await total(viewer)).toBe(30);
+    expect(await total(admin(), denizli) + await total(admin(), kargaz)).toBe(30);
+    expect(await total(admin())).toBe(100);
+  }
+}, 30_000);
 
 describe('one snapshot: inventory changes while a report is built (K2)', () => {
   beforeEach(async () => { await declareReporterBoundary(runtime, admin(), [{ subsidiaryId: S, categories: ['Electricity'] }], YEAR); });

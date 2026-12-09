@@ -1,3 +1,4 @@
+import { lockedCompanyBranch } from './company-branch';
 import { declarationSelection, INVENTORY_CATEGORIES } from '@tonyai/shared-types';
 import type { AcceptNoticeRequest, PublishedNoticeDTO } from '@tonyai/shared-types';
 import { assertRegistrationNotices, currentNotices, lockNoticeEditions, recordAcceptedEdition } from './reviewed-notices';
@@ -1583,6 +1584,14 @@ async function mapAccessRefusals<T>(write: Promise<T>): Promise<T> {
 // with the lifecycle protocol's period locks ("TPLK") — "TADM".
 const TENANT_ADMIN_LOCK_NAMESPACE = 0x5441444d;
 
+export async function lockReviewAuthority(tx: Prisma.TransactionClient, organisationId: string) {
+  // A decision already holds the subject. Avoid waiting behind an administrator
+  // who needs that same subject while holding the tenant lock.
+  const [lock] = await tx.$queryRaw<{ held: boolean }[]>`
+    SELECT pg_try_advisory_xact_lock_shared(${TENANT_ADMIN_LOCK_NAMESPACE}::int4, ${tenantAdminLockKey(organisationId)}::int4) AS held`;
+  if (!lock?.held) throw new AccessChangedError();
+}
+
 /** An organisation's advisory-lock key: 32 bits of a SHA-256 of its id. */
 export function tenantAdminLockKey(organisationId: string): number {
   // Lowercased here too: every caller must reach the same key for one
@@ -1757,6 +1766,10 @@ export async function lockAndReadActor(
   const { role, scope } = actingRole({ role: membership.role, subsidiaryAccess: current.subsidiaryAccess }, actor.membership);
   if (!role || !can(role, capability)) {
     throw new ForbiddenException(REFUSAL[capability] ?? 'Your role may not manage accounts.');
+  }
+  if (role === 'super_admin' && actor.membership?.kind === 'company') {
+    const ids = await lockedCompanyBranch(tx, organisationId, actor.membership.subsidiaryId);
+    return { ...actor, role, scope: new Set(ids) };
   }
   return { ...actor, role, scope };
 }

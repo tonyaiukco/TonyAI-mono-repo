@@ -327,6 +327,9 @@ export class LocationsService {
         SELECT id FROM subsidiaries WHERE id = ${current.subsidiaryId}::uuid AND organisation_id = ${organisationId}::uuid FOR SHARE`;
       if (!held) throw new ResourceNotFoundError('location_not_found');
       const writer = { ...user, role: actor.role };
+      if (dto.name !== undefined && dto.name !== current.name && !can(actor.role, 'tree.restructure')) {
+        throw new ForbiddenException('Only a masterkey may rename a location.');
+      }
       if (dto.geographyCode !== undefined && dto.geographyCode !== current.geographyCode) {
         await assertPricedGeography(this.calculations, dto.geographyCode);
       }

@@ -27,7 +27,7 @@ export function isSelectCompanyPath(pathname: string): boolean {
   return pathname === SELECT_COMPANY_PATH || pathname.startsWith(`${SELECT_COMPANY_PATH}/`);
 }
 
-type MembershipSelection = Pick<AuthUser, 'memberships' | 'selectedMembership'>;
+type MembershipSelection = Pick<AuthUser, 'memberships' | 'selectedMembership'> & Partial<Pick<AuthUser, 'accessibleSubsidiaryIds'>>;
 
 /**
  * The account as the picker reads it. phase3-round2 (task 3.1): the
@@ -161,6 +161,7 @@ export function selectedMembershipOf(user: MembershipSelection | null | undefine
 export function viewedCompanyId(user: MembershipSelection | null | undefined): string | null {
   const selected = selectedMembershipOf(user);
   if (!selected || selected.kind !== 'company' || selected.root) return null;
+  if (selected.role === 'super_admin' && user?.accessibleSubsidiaryIds?.length !== 1) return null;
   return selected.subsidiaryId;
 }
 
@@ -223,22 +224,6 @@ export function membershipTiles(
       current: m.key === user.selectedMembership,
     };
   });
-}
-
-/**
- * Whether a company the caller just created is a membership of its own the
- * session must switch to (phase3 design D3): a super_admin working in one
- * company creates a child under it and is granted the child alone, so the
- * child is outside the selected company's scope. An organisation-wide reader
- * (masterkey, auditor) keeps its selection — the whole organisation is its scope.
- */
-export function childNeedsOwnMembership(
-  user: MembershipAccount & Pick<AuthUser, 'role'>,
-  createdId: string,
-): boolean {
-  if (!can(user.role, 'scope.granted')) return false;
-  const selected = selectedMembershipOf(user);
-  return selected?.kind === 'company' && selected.subsidiaryId !== createdId && !user.accessibleSubsidiaryIds.includes(createdId);
 }
 
 /**

@@ -17,11 +17,12 @@ import { lifecycleServices } from './services';
 export async function formedBatchRecord(
   owner: PrismaService,
   tenant: Tenant,
+  actor?: RequestUser,
 ): Promise<{ batchId: string; recordId: string }> {
   // Formation reads beside its transactions: one connection would wait on itself.
   const runtime = connect(3);
   try {
-    return await formed(runtime, owner, tenant);
+    return await formed(runtime, owner, tenant, actor);
   } finally {
     await runtime.$disconnect();
   }
@@ -29,9 +30,9 @@ export async function formedBatchRecord(
 
 const MC = 'Mobile Combustion';
 
-async function formed(runtime: PrismaService, owner: PrismaService, tenant: Tenant): Promise<{ batchId: string; recordId: string }> {
+async function formed(runtime: PrismaService, owner: PrismaService, tenant: Tenant, actor?: RequestUser): Promise<{ batchId: string; recordId: string }> {
   const companies = await owner.subsidiary.findMany({ where: { organisationId: tenant.organisationId }, select: { id: true } });
-  const user: RequestUser = { ...tenant.users.masterkey, accessibleSubsidiaryIds: companies.map((c) => c.id) };
+  const user: RequestUser = actor ?? { ...tenant.users.masterkey, accessibleSubsidiaryIds: companies.map((c) => c.id) };
   const upload = randomUUID();
   await owner.importBatch.create({
     data: {

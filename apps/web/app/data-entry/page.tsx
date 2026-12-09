@@ -3314,7 +3314,7 @@ function DataEntryPageInner() {
       {/* A fuel package's sheet, opened from one of its records (fuel-batch-review). */}
       <PackageSheet
         batchId={openPackage}
-        viewer={user ? { id: user.id, role: user.role } : null}
+        viewer={user}
         onClose={() => setOpenPackage(null)}
         onChanged={() => void refreshRecords(subsidiaryId)}
       />

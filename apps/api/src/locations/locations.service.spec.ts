@@ -422,13 +422,16 @@ describe('LocationsService', () => {
       );
     });
 
-    it('updates and deletes a location in a granted company, each audited', async () => {
+    it('refuses a rename and permits other location edits with the same name', async () => {
       const existing = makeLocation({ subsidiaryId: 'sub-1', name: 'Old' });
       prisma.location.findUnique.mockResolvedValue(existing);
-      prisma.txClient.location.update.mockResolvedValue({ ...existing, name: 'New' });
+      prisma.txClient.location.update.mockResolvedValue({ ...existing, city: 'Konya' });
       prisma.txClient.location.delete.mockResolvedValue(existing);
 
-      expect((await service.update(superAdmin, existing.id, { name: 'New' })).name).toBe('New');
+      await expect(service.update(superAdmin, existing.id, { name: 'New' })).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.txClient.location.update).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+      expect((await service.update(superAdmin, existing.id, { name: 'Old', city: 'Konya' })).city).toBe('Konya');
       await service.remove(superAdmin, existing.id);
 
       expect(audit.record.mock.calls.map(([, entry]) => (entry as { action: string }).action)).toEqual(['update', 'delete']);

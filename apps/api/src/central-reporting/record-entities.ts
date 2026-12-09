@@ -1,3 +1,4 @@
+import { lockedCompanyBranch } from '../auth/company-branch';
 import { ForbiddenException } from '@nestjs/common';
 import { Prisma } from '@tonyai/db';
 import {
@@ -257,11 +258,18 @@ export async function lockAuthorAccess(
     throw new ResourceNotFoundError('subsidiary_not_found');
   }
   if (organisationWide) return;
+  const root = user.membership?.kind === 'company' ? user.membership.subsidiaryId : subsidiaryId;
+  if (user.role === 'super_admin' && root !== subsidiaryId) {
+    const branch = await lockedCompanyBranch(tx, user.organisationId, root);
+    if (!branch.includes(subsidiaryId)) throw new ResourceNotFoundError('subsidiary_not_found');
+  } else if (user.role === 'standard_user' && root !== subsidiaryId) {
+    throw new ResourceNotFoundError('subsidiary_not_found');
+  }
   const kind = writesAsCentralReporter(user, subsidiaryId) ? 'central_reporter' : 'assigned';
-  let row = (await readLockedAccess(tx, user.id, user.organisationId)).find((r) => r.subsidiaryId === subsidiaryId && r.kind === kind);
+  let row = (await readLockedAccess(tx, user.id, user.organisationId)).find((r) => r.subsidiaryId === root && r.kind === kind);
   if (!row) {
     await lockAuthorCompanies(tx, user.id, subsidiaryId, user.organisationId);
-    row = (await readLockedAccess(tx, user.id, user.organisationId)).find((r) => r.subsidiaryId === subsidiaryId && r.kind === kind);
+    row = (await readLockedAccess(tx, user.id, user.organisationId)).find((r) => r.subsidiaryId === root && r.kind === kind);
   }
   if (!row) throw new ResourceNotFoundError('subsidiary_not_found');
   // A grant row gives entry whatever role it names; a company row must still

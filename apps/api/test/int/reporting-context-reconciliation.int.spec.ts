@@ -154,7 +154,7 @@ beforeAll(async () => {
   config.RATE_EXPORT_PER_MINUTE = 10_000;
 
   owner = connectOwner(2);
-  t = await createTenant();
+  t = await createTenant('UK', { siblingCompanies: true });
   S1 = t.subsidiaryId;
   // The fixture's second company, granted to nobody: the organisation holds exactly S1 and S2.
   S2 = t.otherSubsidiaryId;

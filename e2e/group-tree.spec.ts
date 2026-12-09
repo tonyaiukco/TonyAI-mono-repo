@@ -434,3 +434,76 @@ test("a deleted associate leaves the exclusions note at once, even when the list
     if (left) await api(request, admin, 'delete', `/subsidiaries/${associate.id}`);
   }
 });
+
+test('the gas reviewer follows companies and locations into and out of the selected branch', async ({ page, request }) => {
+  test.setTimeout(180_000);
+  const admin = await getAccessToken(request, ADMIN_EMAIL);
+  const token = await getAccessToken(request, APPROVER_EMAIL);
+  const made: string[] = [];
+  const child = async (legalName: string, parentId: string) => {
+    const created = await node(request, admin, { legalName, parentId, nodeType: 'child_company' });
+    made.push(created.id);
+    return created.id;
+  };
+  try {
+    const gas = await child('Ahlatcı Doğal Gaz', SUB.gas);
+    const enerya = await child('Enerya', gas);
+    const cedas = await child('ÇEDAŞ', gas);
+    const denizli = await child('Enerya Denizli', enerya);
+    const konya = await child('Enerya Konya', enerya);
+    const kargaz = await child('Kargaz', cedas);
+    const surmeli = await child('Sürmeligaz', cedas);
+    const corum = await child('Çorumgaz', cedas);
+    const moving = await child('E2E movable gas company', SUB.mfg);
+    const reviewer = (await listAllPages<UserSummaryDTO>(request, admin, '/users')).find(user => user.email === APPROVER_EMAIL)!;
+    const assigned = await api(request, admin, 'put', '/users/' + reviewer.id + '/access', {
+      access: [{ subsidiaryId: gas, role: 'super_admin', categories: [] }],
+    }, gas);
+    expect(assigned.status).toBe(200);
+    const get = (path: string) => api(request, token, 'get', path, undefined, gas);
+    await login(page, APPROVER_EMAIL, { membership: gas });
+    await page.goto('/subsidiaries');
+    for (const id of [gas, enerya, cedas, denizli, konya, kargaz, surmeli, corum]) {
+      await expect(page.getByTestId('tree-node-' + id)).toBeVisible();
+    }
+    await page.goto(COMPANY_REGISTER_PATH);
+    for (const id of [gas, enerya, cedas, denizli, konya, kargaz, surmeli, corum]) {
+      await expect(page.getByTestId('register-row-' + id)).toBeVisible();
+    }
+    const location = await api<{ id: string }>(request, admin, 'post', '/locations', {
+      subsidiaryId: moving, name: 'E2E movable station', locationType: 'station',
+    });
+    expect(location.status).toBe(201);
+    const kargazSite = await api<{ id: string }>(request, admin, 'post', '/locations', {
+      subsidiaryId: kargaz, name: 'Kargaz station', locationType: 'station',
+    });
+    expect(kargazSite.status).toBe(201);
+    await page.goto('/data-entry?subsidiaryId=' + kargaz + '&category=Electricity&year=2026');
+    const companyPicker = page.locator('div.space-y-2').filter({ has: page.getByText('Subsidiary', { exact: true }) }).last().getByRole('combobox');
+    await companyPicker.click();
+    for (const name of ['Enerya', 'ÇEDAŞ', 'Enerya Konya', 'Enerya Denizli', 'Kargaz', 'Sürmeligaz', 'Çorumgaz']) {
+      await expect(page.getByRole('option', { name: name + ' (TR)', exact: true })).toBeVisible();
+    }
+    await page.keyboard.press('Escape');
+    const locationPicker = page.locator('div.space-y-2').filter({ has: page.getByText('Location', { exact: true }) }).last().getByRole('combobox');
+    await locationPicker.click();
+    await expect(page.getByRole('option', { name: /Kargaz station/ })).toBeVisible();
+    await page.goto(COMPANY_REGISTER_PATH);
+    const move = async (parent: string) => {
+      const res = await api(request, admin, 'post', '/company-tree/move', { target: { kind: 'company', id: moving }, newParentId: parent });
+      expect(res.status, JSON.stringify(res.json)).toBe(200);
+      await page.reload();
+    };
+    expect((await get('/locations/' + location.json.id)).status).toBe(404);
+    await move(kargaz);
+    await expect(page.getByTestId('register-row-' + moving)).toBeVisible();
+    expect((await get('/locations/' + location.json.id)).status).toBe(200);
+    expect((await get('/locations/' + kargazSite.json.id)).status).toBe(200);
+    await move(SUB.mfg);
+    await expect(page.getByTestId('register-row-' + moving)).toHaveCount(0);
+    expect((await get('/locations/' + location.json.id)).status).toBe(404);
+    expect((await get('/subsidiaries/' + moving)).status).toBe(404);
+  } finally {
+    await teardown(request, admin, made);
+  }
+});

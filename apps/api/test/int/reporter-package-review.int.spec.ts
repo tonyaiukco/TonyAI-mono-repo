@@ -1,5 +1,5 @@
 import { declareEntryCategories } from './entry-declaration-fixture';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@tonyai/db';
 import type { PrismaService } from '../../src/prisma/prisma.service';
 import { addMember, attachEvidence, connectOwner, createTenant, type Tenant } from './db';
@@ -61,4 +61,37 @@ describe('masterkey package decisions', () => {
       expect(page.json.items).toEqual(expect.arrayContaining([expect.objectContaining({ entityId: batchId, action })]));
     }
   });
+});
+
+it('routes a submitted central-reporter package and its member to one ancestor, then decides with writing disabled', async () => {
+  const target = tenant.otherSubsidiaryId;
+  const root = tenant.subsidiaryId;
+  const author = tenant.users.standardUser;
+  await owner.subsidiary.update({ where: { id: target }, data: { geographyCode: 'TR' } });
+  await owner.userSubsidiaryAccess.create({ data: {
+    organisationId: tenant.organisationId, userId: author.id, subsidiaryId: target,
+    kind: 'central_reporter', role: 'standard_user', categories: ['Mobile Combustion'],
+  } });
+  const actor = { ...author, membership: { kind: 'central_reporter' as const }, accessibleSubsidiaryIds: [target] };
+  const fixture = { ...tenant, subsidiaryId: target };
+  const { batchId, recordId } = await formedBatchRecord(owner, fixture, actor);
+  await attachEvidence(owner, fixture, [recordId]);
+  const route = '/fuel-batches/' + batchId;
+  try {
+    vi.stubEnv('REVIEW_ANCESTOR_ROUTING', 'true');
+    const sent = await http.call(author.id, 'POST', route + '/submit', { varianceReason: 'Verified against the invoice' }, 'central_reporter');
+    expect(sent.json, sent.text).toMatchObject({ status: 'submitted' });
+    const batch = await owner.reviewAssignment.findFirstOrThrow({ where: { fuelBatchId: batchId, subject: 'package' } });
+    const member = await owner.reviewAssignment.findFirstOrThrow({ where: { activityRecordId: recordId } });
+    expect(batch).toMatchObject({ subsidiaryId: target, receivingSubsidiaryId: root, queue: 'company_super_admins' });
+    expect(member).toMatchObject({ packageAssignmentId: batch.id, subsidiaryId: target, receivingSubsidiaryId: root, queue: batch.queue, reason: batch.reason });
+    vi.stubEnv('REVIEW_ANCESTOR_ROUTING', 'false');
+    const reviewer = tenant.users.superAdmin.id;
+    const queue = await http.call(reviewer, 'GET', '/fuel-batches?awaitingMyDecision=true', undefined, root);
+    expect(queue.json).toEqual(expect.arrayContaining([expect.objectContaining({ id: batchId })]));
+    const approval = await http.call(reviewer, 'POST', route + '/approve', { seenSubmittedAt: sent.json.submittedAt }, root);
+    expect(approval.json, approval.text).toMatchObject({ status: 'approved', subsidiaryId: target });
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

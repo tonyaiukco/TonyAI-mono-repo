@@ -1,3 +1,4 @@
+import { selectsDecisionReceiver } from "./record-lifecycle-view";
 import {
   fuelBatchCursor,
   FUEL_BATCH_OPEN_STATUSES,
@@ -24,6 +25,7 @@ import {
 export interface Viewer {
   id: string;
   role: string;
+  selectedMembership?: string | null;
 }
 
 const isOpen = (status: FuelBatchStatus) => (FUEL_BATCH_OPEN_STATUSES as readonly string[]).includes(status);
@@ -37,7 +39,7 @@ export interface BatchActions {
   decide: boolean;
 }
 
-export function batchActions(batch: Pick<FuelBatchDTO, "status" | "createdBy" | "approver">, viewer: Viewer | null | undefined): BatchActions {
+export function batchActions(batch: Pick<FuelBatchDTO, "status" | "createdBy" | "approver"> & Partial<Pick<FuelBatchDTO, "subsidiaryId" | "routing">>, viewer: Viewer | null | undefined): BatchActions {
   if (!viewer) return { submit: false, recall: false, files: false, withdraw: false, decide: false };
   const author = batch.createdBy === viewer.id;
   const open = isOpen(batch.status);
@@ -51,6 +53,7 @@ export function batchActions(batch: Pick<FuelBatchDTO, "status" | "createdBy" | 
     decide:
       (batch.status === "submitted" || batch.status === "under_review") &&
       can(viewer.role, "record.decide") &&
+      selectsDecisionReceiver(viewer, batch) &&
       mayDecideRecord(viewer, batch, batch.approver),
   };
 }
@@ -79,7 +82,7 @@ export function reviewKey(batch: Pick<FuelBatchDTO, "id" | "submittedAt">): stri
  * one reopened at the same submission is not.
  */
 export function takesIntoReview(
-  batch: Pick<FuelBatchDTO, "id" | "status" | "submittedAt" | "createdBy" | "approver">,
+  batch: Pick<FuelBatchDTO, "id" | "status" | "submittedAt" | "createdBy" | "approver"> & Partial<Pick<FuelBatchDTO, "subsidiaryId" | "routing">>,
   viewer: Viewer | null | undefined,
   taken: ReadonlySet<string>,
 ): boolean {

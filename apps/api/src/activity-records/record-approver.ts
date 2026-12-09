@@ -1,3 +1,5 @@
+import { lockReviewAuthority } from '../auth/access-admin.service';
+import { lockedCompanyBranch } from '../auth/company-branch';
 import { ForbiddenException } from '@nestjs/common';
 import { Prisma, type ReviewAssignment } from '@tonyai/db';
 import {
@@ -262,17 +264,17 @@ export async function approversFor(
   const pending = records.filter((r) => isPending(r.status));
   for (const r of records) if (!isPending(r.status)) out.set(r.id, null);
   if (!pending.length) return out;
-  const [authors, superAdmins, routed] = await Promise.all([
+  const routed = assignments ?? await currentAssignments(db, subject, pending);
+  const [authors, superAdmins] = await Promise.all([
     authorRolesIn(db, organisationId, pending),
-    activeSuperAdminsOf(db, pending.map((r) => r.subsidiaryId)),
-    assignments ? Promise.resolve(assignments) : currentAssignments(db, subject, pending),
+    activeSuperAdminsOf(db, pending.map(r => routed.get(r.id)?.receivingSubsidiaryId ?? r.subsidiaryId)),
   ]);
   const staffed = new Set(superAdmins.keys());
   for (const r of pending) {
     // PR2: the current attempt's stored route; the live rule for a legacy one.
     const assignment = routed.get(r.id);
     if (assignment) {
-      out.set(r.id, routedApprover(assignment.queue, staffedBesidesAuthor(superAdmins.get(r.subsidiaryId), r.createdBy)));
+      out.set(r.id, routedApprover(assignment.queue, staffedBesidesAuthor(superAdmins.get(assignment.receivingSubsidiaryId ?? r.subsidiaryId), r.createdBy)));
       continue;
     }
     out.set(
@@ -343,6 +345,8 @@ export async function deciderFor(
   record: DecidedItem,
   kind: DecisionKind,
 ): Promise<RequestUser> {
+  if (!user.organisationId) throw new ResourceNotFoundError('record_not_found');
+  await lockReviewAuthority(tx, user.organisationId);
   const { deciderRole } = await checkRecordApprover(tx, user, record, kind);
   return deciderRole === user.role ? user : { ...user, role: deciderRole };
 }
@@ -353,26 +357,29 @@ async function checkRecordApprover(
   record: DecidedItem,
   kind: DecisionKind,
 ): Promise<{ approver: RecordApprover; deciderRole: RequestUser['role'] }> {
-  const [decider, authors, superAdmins, routed] = await Promise.all([
+  const routed = record.id && record.submissionCount !== undefined
+    ? await currentAssignments(tx, record.subject ?? 'record', [{ id: record.id, status: record.status ?? 'submitted', submissionCount: record.submissionCount }])
+    : new Map<string, CurrentAssignment>();
+  const assignment = record.id ? routed.get(record.id) : undefined;
+  const receiver = assignment?.receivingSubsidiaryId ?? record.subsidiaryId;
+  const selected = user.membership?.kind === 'company' ? user.membership.subsidiaryId : record.subsidiaryId;
+  const [decider, authors, superAdmins] = await Promise.all([
     tx.profile.findUnique({
       where: { id: user.id },
       select: {
         disabledAt: true,
-        subsidiaryAccess: { where: { subsidiaryId: record.subsidiaryId, kind: 'assigned' }, select: { role: true } },
+        subsidiaryAccess: { where: { subsidiaryId: selected, kind: 'assigned' }, select: { role: true } },
         // phase3-round2-foundation: the decider's membership of the organisation
         // the request acts in — its role there, never the profile's.
-        organisationMemberships: { where: { organisationId: user.organisationId ?? undefined }, select: { role: true, removedAt: true, acceptedAt: true } },
+        organisationMemberships: { where: { organisationId: user.organisationId ?? undefined }, select: { role: true, removedAt: true, acceptedAt: true, organisation: { select: { offboardedAt: true } } } },
       },
     }),
     authorRolesIn(tx, user.organisationId, [record]),
-    activeSuperAdminsOf(tx, [record.subsidiaryId]),
-    record.id && record.submissionCount !== undefined
-      ? currentAssignments(tx, record.subject ?? 'record', [{ id: record.id, status: record.status ?? 'submitted', submissionCount: record.submissionCount }])
-      : Promise.resolve(new Map<string, CurrentAssignment>()),
+    activeSuperAdminsOf(tx, [receiver]),
   ]);
   if (!decider || decider.disabledAt) throw new AccountDisabledError();
   const membership = user.organisationId ? decider.organisationMemberships[0] : undefined;
-  if (!membership || membership.removedAt || !membership.acceptedAt) throw new ForbiddenException('Only a masterkey or a super_admin may decide records');
+  if (!membership || membership.organisation?.offboardedAt || membership.removedAt || !membership.acceptedAt) throw new ForbiddenException('Only a masterkey or a super_admin may decide records');
   let deciderRole: RequestUser['role'];
   if (can(membership.role, 'scope.organisation')) {
     deciderRole = membership.role;
@@ -398,8 +405,7 @@ async function checkRecordApprover(
   // PR2: the current attempt's stored route, re-read in the decision's own
   // transaction; the live rule for a legacy attempt. The decider's current
   // authority is checked either way (above and `mayDecideRecord`).
-  const assignment = record.id ? routed.get(record.id) : undefined;
-  const companySuperAdmins = superAdmins.get(record.subsidiaryId);
+  const companySuperAdmins = superAdmins.get(receiver);
   const approver = assignment
     ? routedApprover(assignment.queue, staffedBesidesAuthor(companySuperAdmins, record.createdBy))
     : recordApprover({
@@ -407,6 +413,14 @@ async function checkRecordApprover(
         authorDisabled: authors.disabled(record),
         companyHasActiveSuperAdmin: !!companySuperAdmins?.size,
       });
+  if (deciderRole === 'super_admin') {
+    if (!user.accessibleSubsidiaryIds.includes(record.subsidiaryId)) throw new ResourceNotFoundError('record_not_found');
+    if (selected !== record.subsidiaryId && (!user.organisationId ||
+      !(await lockedCompanyBranch(tx, user.organisationId, selected)).includes(record.subsidiaryId))) {
+      throw new ResourceNotFoundError('record_not_found');
+    }
+    if (receiver !== selected) throw new NotRecordApproverError(approver);
+  }
   if (!mayDecideRecord({ id: user.id, role: deciderRole }, record, approver)) {
     throw new NotRecordApproverError(approver);
   }
@@ -471,29 +485,31 @@ export async function awaitingDecisionWhere(
     legacy = { ...pending, OR: toMasterkeys };
   } else {
     // A super_admin: the records of its companies routed to their super_admin.
-    const mine = user.accessibleSubsidiaryIds.filter((id) => staffed.includes(id));
+    const selected = user.membership?.kind === 'company' ? [user.membership.subsidiaryId] : user.accessibleSubsidiaryIds;
+    const mine = selected.filter((id) => staffed.includes(id));
     legacy = { ...pending, AND: [{ subsidiaryId: { in: mine } }, { NOT: { OR: toMasterkeys } }] };
   }
   // PR2 (item 27, task 4.2): every pending item of the organisation whose
   // CURRENT attempt has a stored route, read once; the queue is the route's.
   const routed = subject === 'record'
-    ? await db.$queryRaw<{ id: string; subsidiaryId: string; createdBy: string | null; queue: string }[]>`
-        SELECT r.id::text AS id, r.subsidiary_id::text AS "subsidiaryId", r.created_by::text AS "createdBy", a.queue
+    ? await db.$queryRaw<{ id: string; subsidiaryId: string; createdBy: string | null; queue: string; receiver: string | null }[]>`
+        SELECT r.id::text AS id, r.subsidiary_id::text AS "subsidiaryId", r.created_by::text AS "createdBy", a.queue, a.receiving_subsidiary_id AS receiver
           FROM activity_records r
           JOIN subsidiaries s ON s.id = r.subsidiary_id
           JOIN review_assignments a ON a.activity_record_id = r.id AND a.submission_count = r.submission_count
          WHERE s.organisation_id = ${organisationId}::uuid AND r.status IN ('submitted', 'under_review')`
-    : await db.$queryRaw<{ id: string; subsidiaryId: string; createdBy: string | null; queue: string }[]>`
-        SELECT b.id::text AS id, b.subsidiary_id::text AS "subsidiaryId", b.created_by::text AS "createdBy", a.queue
+    : await db.$queryRaw<{ id: string; subsidiaryId: string; createdBy: string | null; queue: string; receiver: string | null }[]>`
+        SELECT b.id::text AS id, b.subsidiary_id::text AS "subsidiaryId", b.created_by::text AS "createdBy", a.queue, a.receiving_subsidiary_id AS receiver
           FROM fuel_batches b
           JOIN review_assignments a ON a.fuel_batch_id = b.id AND a.submission_count = b.submission_count AND a.subject = 'package'
          WHERE b.organisation_id = ${organisationId}::uuid AND b.status IN ('submitted', 'under_review')`;
   const scope = new Set(user.accessibleSubsidiaryIds);
   const awaiting = routed.filter((r) => {
-    const approver = routedApprover(r.queue, staffedBesidesAuthor(superAdminsByCompany.get(r.subsidiaryId), r.createdBy));
+    const receiver = r.receiver ?? r.subsidiaryId;
+    const approver = routedApprover(r.queue, staffedBesidesAuthor(superAdminsByCompany.get(receiver), r.createdBy));
     if (user.role === 'masterkey') return approver === 'masterkey';
     // A super_admin of the company, who is not its author (never a self-decision).
-    return approver === 'super_admin' && scope.has(r.subsidiaryId) && r.createdBy !== user.id;
+    return approver === 'super_admin' && (user.membership?.kind !== 'company' || user.membership.subsidiaryId === receiver) && scope.has(r.subsidiaryId) && r.createdBy !== user.id;
   }).map((r) => r.id);
   const assigned = routed.map((r) => r.id);
   if (!assigned.length) return legacy;
@@ -550,29 +566,16 @@ export async function recordReviewAssignment(
     packageAssignmentId?: string | null;
   },
 ): Promise<string> {
+  const key = attempt.subject === 'record' ? { activityRecordId: attempt.id } : { fuelBatchId: attempt.id, subject: 'package' };
+  const existing = await tx.reviewAssignment.findFirst({ where: { ...key, submissionCount: attempt.submissionCount }, select: { id: true } });
+  if (existing) return existing.id;
   const company = await tx.subsidiary.findUniqueOrThrow({ where: { id: attempt.subsidiaryId }, select: { organisationId: true } });
   // A record inside a package attempt takes the package's route, decided once
   // for the attempt: never a second reading of the staffing in between.
   const packageRoute = attempt.subject === 'record' && attempt.packageAssignmentId
-    ? await tx.reviewAssignment.findUniqueOrThrow({ where: { id: attempt.packageAssignmentId }, select: { queue: true, reason: true } })
+    ? await tx.reviewAssignment.findUniqueOrThrow({ where: { id: attempt.packageAssignmentId }, select: { queue: true, reason: true, receivingSubsidiaryId: true } })
     : null;
-  let route: { queue: string; reason: string };
-  if (packageRoute) {
-    route = packageRoute;
-  } else {
-    const [authors, staffed] = await Promise.all([
-      authorRolesIn(tx, company.organisationId, [attempt]),
-      companiesWithActiveSuperAdmin(tx, [attempt.subsidiaryId]),
-    ]);
-    route = reviewAssignmentRoute({
-      authorRole: authors.roleOf(attempt),
-      authorDisabled: authors.disabled(attempt),
-      companyHasActiveSuperAdmin: staffed.has(attempt.subsidiaryId),
-    });
-  }
-  const key = attempt.subject === 'record' ? { activityRecordId: attempt.id } : { fuelBatchId: attempt.id };
-  const existing = await tx.reviewAssignment.findFirst({ where: { ...key, submissionCount: attempt.submissionCount }, select: { id: true } });
-  if (existing) return existing.id;
+  const route = packageRoute ?? await newSubmissionRoute(tx, company.organisationId, attempt);
   const created = await tx.reviewAssignment.create({
     data: {
       organisationId: company.organisationId,
@@ -585,8 +588,44 @@ export async function recordReviewAssignment(
       submittedBy: attempt.submittedBy,
       queue: route.queue,
       reason: route.reason,
+      receivingSubsidiaryId: route.receivingSubsidiaryId,
     },
     select: { id: true },
   });
   return created.id;
+}
+
+/** Read author authority and nearest staffing from a single submission-time snapshot. */
+async function newSubmissionRoute(tx: Db, organisationId: string, item: { subsidiaryId: string; createdBy: string | null }) {
+  if (process.env.REVIEW_ANCESTOR_ROUTING !== 'true') {
+    return { ...await liveRouteOf(tx, organisationId, item), receivingSubsidiaryId: null };
+  }
+  const [facts] = await tx.$queryRaw<{ reviewerAuthor: boolean; receiver: string | null }[]>`
+    WITH RECURSIVE path AS (
+      SELECT s.id, s.parent_id, ARRAY[s.id] AS visited
+      FROM subsidiaries s WHERE s.id = ${item.subsidiaryId}::uuid AND s.organisation_id = ${organisationId}::uuid
+      UNION ALL
+      SELECT s.id, s.parent_id, p.visited || s.id FROM path p
+      JOIN subsidiaries s ON s.id = p.parent_id AND s.organisation_id = ${organisationId}::uuid
+      WHERE NOT s.id = ANY(p.visited)
+    ), members AS (
+      SELECT m.profile_id, m.role FROM organisation_memberships m
+      JOIN profiles p ON p.id = m.profile_id
+      WHERE m.organisation_id = ${organisationId}::uuid AND m.accepted_at IS NOT NULL
+        AND m.removed_at IS NULL AND p.disabled_at IS NULL
+    ), reviewers AS (
+      SELECT a.user_id, a.subsidiary_id FROM user_subsidiary_access a JOIN members m ON m.profile_id = a.user_id
+      WHERE a.organisation_id = ${organisationId}::uuid AND a.kind = 'assigned' AND a.role = 'super_admin'
+    )
+    SELECT (EXISTS (SELECT 1 FROM members WHERE profile_id = ${item.createdBy}::uuid AND role = 'masterkey')
+         OR EXISTS (SELECT 1 FROM reviewers WHERE user_id = ${item.createdBy}::uuid)) AS "reviewerAuthor",
+      (SELECT p.id FROM path p WHERE EXISTS (SELECT 1 FROM reviewers r WHERE r.subsidiary_id = p.id)
+       ORDER BY cardinality(p.visited) LIMIT 1) AS receiver`;
+  if (!facts) throw new Error('Submission routing facts are unavailable');
+  const route = reviewAssignmentRoute({
+    authorRole: facts.reviewerAuthor ? 'super_admin' : 'standard_user',
+    authorDisabled: false,
+    companyHasActiveSuperAdmin: facts.receiver !== null,
+  });
+  return { ...route, receivingSubsidiaryId: route.queue === 'company_super_admins' ? facts.receiver : null };
 }

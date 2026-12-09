@@ -7,7 +7,6 @@ import {
   afterCompanySelection,
   setupOrCompanyRedirect,
   automaticMembership,
-  childNeedsOwnMembership,
   companiesInView,
   companySelectionRedirect,
   crossesOrganisation,
@@ -143,7 +142,8 @@ describe('"Şirket değiştir" in the top menu', () => {
 describe('the company screens collapse to the selected company', () => {
   const list = [{ id: 'h' }, { id: 'a' }, { id: 'b' }];
 
-  it('a company role: that company alone', () => {
+  it('keeps the super admin branch and narrows a selected standard membership', () => {
+    expect(viewedCompanyId(account(two.memberships, 'a'))).toBeNull();
     const viewed = viewedCompanyId(account(two.memberships, 'b'));
     expect(viewed).toBe('b');
     expect(companiesInView(list, viewed)).toEqual([{ id: 'b' }]);
@@ -160,19 +160,6 @@ describe('the company screens collapse to the selected company', () => {
     expect(viewedCompanyId(two)).toBeNull();
     expect(viewedCompanyId(null)).toBeNull();
     expect(companiesInView(list, null)).toEqual(list);
-  });
-});
-
-describe('a child company created under the selected company (phase3 D3)', () => {
-  const user = (role: UserRole, selected: string, accessible: string[]) => ({
-    ...account([company('gas', 'Gas', role), company('mfg', 'Mfg', 'standard_user')], selected), role, accessibleSubsidiaryIds: accessible,
-  });
-  it('a super_admin works in the new child: it is a membership of its own', () => {
-    expect(childNeedsOwnMembership(user('super_admin', 'gas', ['gas']), 'child')).toBe(true);
-  });
-  it('stays put for a company already in scope, and for an organisation-wide reader', () => {
-    expect(childNeedsOwnMembership(user('super_admin', 'gas', ['gas', 'child']), 'child')).toBe(false);
-    expect(childNeedsOwnMembership(user('masterkey', 'gas', ['gas']), 'child')).toBe(false);
   });
 });
 

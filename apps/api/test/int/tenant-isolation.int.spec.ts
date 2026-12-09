@@ -256,7 +256,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  A = await createTenant();
+  A = await createTenant('UK', { siblingCompanies: true });
   // Priced: A's own record is the positive control's, and the API recomputes
   // it at submit (K11).
   dataA = await createTenantData(owner, A, { priced: true });
@@ -1176,8 +1176,7 @@ describe('inside one organisation: a standard user reaches only what it is grant
 });
 
 /**
- * Task 5.5 (INC-2.6 §1): a super_admin is scoped like a standard user — to its
- * granted companies. A's second company (the fixture's, granted to nobody)
+ * Task 5.5 (INC-2.6 §1): the selected super admin's branch excludes a sibling company. A's second company (the fixture's, granted to nobody)
  * holds a row in every subsidiary-scoped table and an approved figure; as A's
  * super_admin, granted only the first, every read by id, every list, every
  * total, every report export and every evidence read of it answers exactly as

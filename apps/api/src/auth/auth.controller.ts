@@ -41,6 +41,8 @@ export class AuthController {
       orderBy: [{ organisation: { legalName: 'asc' } }, { organisationId: 'asc' }],
     });
     const current = contexts.find((c) => c.organisationId === user.organisationId);
+    const selectedAccess = user.role === 'super_admin' && user.membership?.kind === 'company'
+      ? [user.membership.subsidiaryId] : user.accessibleSubsidiaryIds;
     const pendingNotices = (await currentNotices(this.prisma, user.id)).filter(n => n.pending);
     return {
       ...(pendingNotices.length ? { pendingNotices } : {}),
@@ -55,7 +57,7 @@ export class AuthController {
       // open categories, a super_admin's with none; the organisation-wide
       // roles hold none.
       access: can(user.role, 'scope.granted')
-        ? user.accessibleSubsidiaryIds.map((subsidiaryId) => ({
+        ? selectedAccess.map((subsidiaryId) => ({
             subsidiaryId,
             categories: can(user.role, 'scope.categories') ? [...(user.categoryGrants?.[subsidiaryId] ?? [])] : [],
             kind: user.grantKinds?.[subsidiaryId] ?? 'assigned',
