@@ -38,20 +38,18 @@ function serviceWith(records: Held[], rows: unknown[] = []) {
   });
   const prisma = {
     organisation: { findUniqueOrThrow: vi.fn(async () => ({ legalName: 'Org', tradingName: null })) },
-    subsidiary: {
-      findMany: vi.fn(async () => [
-        { id: HOLD, legalName: 'Hold', tradingName: null, parentId: null, nodeType: 'company', reportingStatus: 'active', retiredAt: null },
-        { id: A, legalName: 'A', tradingName: null, parentId: HOLD, nodeType: 'company', reportingStatus: 'active', retiredAt: null },
-        { id: B, legalName: 'B', tradingName: null, parentId: HOLD, nodeType: 'company', reportingStatus: 'active', retiredAt: null },
-      ]),
-    },
     location: {
       findMany: vi.fn(async () => [
         { id: 'loc-a', name: 'LA', subsidiaryId: A, retiredAt: null },
         { id: 'loc-b', name: 'LB', subsidiaryId: B, retiredAt: null },
       ]),
     },
-    $queryRaw: queryRaw,
+    $queryRaw: (strings: TemplateStringsArray, ...values: unknown[]) =>
+      strings.join('?').includes('chart_sector_colours') ? Promise.resolve([
+        { id: HOLD, legalName: 'Hold', tradingName: null, parentId: null, nodeType: 'company', reportingStatus: 'active', retiredAt: null },
+        { id: A, legalName: 'A', tradingName: null, parentId: HOLD, nodeType: 'company', reportingStatus: 'active', retiredAt: null },
+        { id: B, legalName: 'B', tradingName: null, parentId: HOLD, nodeType: 'company', reportingStatus: 'active', retiredAt: null },
+      ]) : queryRaw(strings, ...values),
   };
   const users = { treeRows: vi.fn(async () => rows) };
   const service = new CompanyTreeService(prisma as never, {} as never, users as never, {} as never);

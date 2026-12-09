@@ -2452,7 +2452,7 @@ async function main() {
   // guard keeps a row until its organisation goes — so each role is shown
   // refused by PRIVILEGE (42501), which an empty table cannot fake as "0 rows".
   for (const [table, forgedRow] of [
-    ['chart_sector_ordinals', { organisation_id: randomUUID(), label: 'Probe', ordinal: 0 }],
+    ['chart_sector_colours', { organisation_id: randomUUID(), label: 'probe', palette_slot: 0, active: true }],
     ['report_datasets', { id: randomUUID(), content: '{}' }],
     ['report_issuances', { id: randomUUID(), status: 'final', gaps: [] }],
   ]) {

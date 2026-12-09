@@ -339,7 +339,7 @@ describe('3.3/3.4 the company tree', () => {
     const create = (name: string, sector: string) => runtime.subsidiary.create({ data: {
       organisationId: A.organisationId, parentId: H(), legalName: name, geographyCode: 'UK', sector,
     } });
-    await Promise.all([create('One', 'Private A'), create('Two', 'Private B'), create('Three', 'Private A')]);
+    await Promise.all([create('One', 'Private A'), create('Two', 'Private B'), create('Three', 'PRIVATE A')]);
     const edit = (sector: string) => runtime.subsidiary.update({ where: { id: O() }, data: { sector } });
     for (let i = 3; i <= 12; i++) await edit('Sector ' + i);
 
@@ -352,25 +352,90 @@ describe('3.3/3.4 the company tree', () => {
       expect(result.nodes.find((n: { id: string }) => n.id === child).chartSector).toEqual(inherited);
     }
     expect(full.nodes.find((n: { id: string }) => n.id === H()).chartSector).toBeNull();
-    expect(full.nodes.find((n: { id: string }) => n.id === O()).chartSector).toEqual({ label: 'Sector 12', paletteSlot: 0 });
+    expect(full.nodes.find((n: { id: string }) => n.id === O()).chartSector).toEqual({ label: 'Sector 12', paletteSlot: 3 });
     expect(scoped.nodes.find((n: { id: string }) => n.id === parent)).not.toHaveProperty('chartSector');
     expect(JSON.stringify(scoped)).not.toMatch(/Private [AB]|Sector 12|Unused fallback/);
-    const slots = await runtime.chartSectorOrdinal.findMany({ where: { organisationId: A.organisationId }, orderBy: { ordinal: 'asc' } });
-    expect(slots.map(s => s.ordinal)).toEqual(Array.from({ length: 13 }, (_, i) => i));
-    expect(slots.slice(1, 3).map(s => s.label).sort()).toEqual(['Private A', 'Private B']);
-    expect(await owner.auditLog.count({ where: { organisationId: A.organisationId, entity: 'organisation',
-      diff: { path: ['chartSectorOrdinal'], gte: 0 } } })).toBe(13);
+    const slots = await runtime.chartSectorColour.findMany({ where: { organisationId: A.organisationId } });
+    expect(slots.map(s => s.label).sort()).toEqual(['energy', 'private a', 'private b', 'sector 12']);
+    const audit = await owner.auditLog.findMany({ where: { organisationId: A.organisationId, entity: 'organisation' } });
+    expect(audit.map(row => row.diff)).toContainEqual({ chartSectorColour: 'released', label: 'sector 11', paletteSlot: 3, active: true });
+    const alias = await create('Case variant', 'energy');
+    await runtime.subsidiary.update({ where: { id: group.id }, data: { tradingName: 'ENERGY' } });
+    const upper = ok(await tree(A.users.auditor));
+    expect(upper.nodes.find((n: { id: string }) => n.id === child).chartSector).toEqual({ label: 'ENERGY', paletteSlot: 0 });
+    expect(upper.nodes.find((n: { id: string }) => n.id === alias.id).chartSector).toEqual({ label: 'energy', paletteSlot: 0 });
+    await runtime.subsidiary.update({ where: { id: alias.id }, data: { sector: 'Private A' } });
     await runtime.subsidiary.update({ where: { id: group.id }, data: { tradingName: 'Renamed group' } });
     const renamed = ok(await tree(A.users.superAdmin, child));
     expect(renamed.nodes.find((n: { id: string }) => n.id === child).chartSector)
-      .toEqual({ label: 'Renamed group', paletteSlot: 1 });
+      .toEqual({ label: 'Renamed group', paletteSlot: 0 });
     ok(await move(A.users.masterkey, { kind: 'company', id: parent }, H()));
     const moved = ok(await tree(A.users.superAdmin, child));
     expect(moved.nodes.find((n: { id: string }) => n.id === child).chartSector)
-      .toEqual({ label: 'Unused fallback', paletteSlot: 2 });
+      .toEqual({ label: 'Unused fallback', paletteSlot: 0 });
+    const member = await node('company', group.id, 'Merge and split');
+    const sectorOf = async (id: string) => ok(await tree(A.users.auditor)).nodes.find((n: { id: string }) => n.id === id).chartSector;
+    const privateSlot = (await sectorOf(alias.id)).paletteSlot;
+    await runtime.subsidiary.update({ where: { id: group.id }, data: { tradingName: 'PRIVATE A' } });
+    expect(await sectorOf(member)).toEqual({ label: 'PRIVATE A', paletteSlot: privateSlot });
+    await runtime.subsidiary.update({ where: { id: group.id }, data: { tradingName: 'A separate sector' } });
+    expect((await sectorOf(member)).paletteSlot).not.toBe(privateSlot);
+    expect((await sectorOf(alias.id)).paletteSlot).toBe(privateSlot);
+    const title = await create('Case in Turkish', 'Işık');
+    const caps = await create('Uppercase in Turkish', 'IŞIK');
+    expect(await sectorOf(caps.id)).toEqual({ label: 'IŞIK', paletteSlot: (await sectorOf(title.id)).paletteSlot });
+    const dotted = await create('Dotted capital', 'İNŞAAT');
+    const lower = await create('Lowercase spelling', 'inşaat');
+    expect((await sectorOf(dotted.id)).paletteSlot).toBe((await sectorOf(lower.id)).paletteSlot);
   });
 
-  it('serialises two sector edits before assigning the next ordinal', async () => {
+  it('uses every colour before repeating, and removes active collisions when sectors retire or disappear', async () => {
+    await owner.subsidiary.create({ data: {
+      organisationId: A.organisationId, legalName: 'Empty group', geographyCode: 'UK', nodeType: 'sector_group', parentId: H(),
+    } });
+    const companies: { id: string }[] = [];
+    for (let i = 0; i < 13; i++) {
+      companies.push(await runtime.subsidiary.create({ data: {
+        organisationId: A.organisationId, parentId: H(), legalName: 'Business ' + i,
+        sector: 'Sector ' + i, geographyCode: 'UK',
+      } }));
+    }
+    const colours = async () => {
+      const response = ok(await tree(A.users.auditor));
+      return new Map<string, number>(response.nodes.filter((n: { active: boolean; chartSector?: unknown }) => n.active && n.chartSector)
+        .map((n: { id: string; chartSector: { paletteSlot: number } }) => [n.id, n.chartSector.paletteSlot]));
+    };
+    // The over-capacity tree has two companies on slot 0. Reactivating
+    // the earlier one must not recolour its surviving peer when slot 5 is free.
+    const setActive = (index: number, active: boolean) => runtime.subsidiary.update({
+      where: { id: companies[index].id }, data: { reportingStatus: active ? 'active' : 'inactive' },
+    });
+    const original = await colours();
+    expect(companies.map(c => original.get(c.id))).toEqual([...Array.from({ length: 12 }, (_, i) => i), 0]);
+    await setActive(0, false);
+    await setActive(5, false);
+    const incumbents = await colours();
+    await setActive(0, true);
+    const reactivated = await colours();
+    for (const [id, slot] of incumbents) expect(reactivated.get(id)).toBe(slot);
+    expect(reactivated.get(companies[0].id)).toBe(5);
+    await setActive(5, true);
+    const before = await colours();
+    expect(before.size).toBe(13);
+    expect(new Set(before.values()).size).toBe(12);
+    await runtime.subsidiary.update({ where: { id: companies[6].id }, data: { retiredAt: new Date() } });
+    const after = await colours();
+    expect(after.size).toBe(12);
+    expect(new Set(after.values()).size).toBe(12);
+    expect([...after].filter(([id, slot]) => before.get(id) !== slot)).toHaveLength(1);
+    await owner.subsidiary.delete({ where: { id: companies[7].id } });
+    const next = await runtime.subsidiary.create({ data: {
+      organisationId: A.organisationId, parentId: H(), legalName: 'New business', sector: 'New sector', geographyCode: 'UK',
+    } });
+    expect((await colours()).get(next.id)).toBe(7);
+  });
+
+  it('serialises two sector edits before assigning the next colour', async () => {
     const sibling = await node('company', H(), 'Concurrent edit');
     const held = deferred();
     const release = deferred();
@@ -385,7 +450,7 @@ describe('3.3/3.4 the company tree', () => {
       await vi.waitFor(async () => {
         const [wait] = await owner.$queryRaw<{ waiting: boolean }[]>`
           SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
-            AND classid = hashtext('tonyai.chart_sector_ordinals')::oid
+            AND classid = hashtext('tonyai.chart_sector_colours')::oid
             AND objid = hashtext(${A.organisationId})::oid) AS waiting`;
         expect(wait.waiting).toBe(true);
       }, { timeout: 5000 });
@@ -393,9 +458,9 @@ describe('3.3/3.4 the company tree', () => {
       release.resolve();
       await Promise.all([first, second]);
     }
-    const rows = await runtime.chartSectorOrdinal.findMany({ where: { organisationId: A.organisationId },
-      select: { label: true, ordinal: true }, orderBy: { ordinal: 'asc' } });
-    expect(rows).toEqual([{ label: 'First', ordinal: 0 }, { label: 'Second', ordinal: 1 }]);
+    const rows = await runtime.chartSectorColour.findMany({ where: { organisationId: A.organisationId },
+      select: { label: true, paletteSlot: true }, orderBy: { paletteSlot: 'asc' } });
+    expect(rows).toEqual([{ label: 'first', paletteSlot: 0 }, { label: 'second', paletteSlot: 1 }]);
   });
 
   const waitQueued = async () => {
