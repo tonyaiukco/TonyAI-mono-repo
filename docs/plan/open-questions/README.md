@@ -6,6 +6,7 @@ Review follow-ups and findings that were not fixed in the change that raised the
 
 | Group | Filed | Package or pull request | Items | Launch-blocking |
 |---|---|---|---|---|
+| [Phase 3 Round 7 PR 1 follow-ups](2026-12-10-phase3-round7-pr1.md) | 2026-12-10 | round7-contracts-and-schema (#438) | 10 | — |
 | [Phase 3 Round 6 PR 3 follow-ups](2026-12-09-phase3-round6-pr3.md) | 2026-12-09 | Round 6 item 41, the company chart (#434) | 9 | — |
 | [Phase 3 Round 6 PR 2 follow-ups](2026-12-09-phase3-round6-pr2.md) | 2026-12-09 | phase3-round6-descendant-access-and-review-routing (#429, #431, #432) | 6 | — |
 | [Phase 3 Round 6 PR 1 follow-ups](2026-12-09-phase3-round6-pr1.md) | 2026-12-09 | phase3-round6-foundation (#428) | 6 | — |

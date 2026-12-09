@@ -10,6 +10,9 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261210-02](log/2026-12.md#d-20261210-02) | 2026-12-10 | Platform organisation history keeps the event-time legal name beside the UUID; staff-only, D20 unchanged for tenant audit (owner, F1 option A; Round 7 item 45, PR #438) |  |
+| [D-20261210-01](log/2026-12.md#d-20261210-01) | 2026-12-10 | Round 7 organisation lifecycle: personnel open independent organisations, archive and delete them; setup audit survives deletion; issued ids reserved forever, retry refused 409 `organisation_id_retired`; creator only from unambiguous evidence (owner; item 45, PR #438) |  |
+| [D-20261209-03](log/2026-12.md#d-20261209-03) | 2026-12-09 | Every Turkish screen says "konum", never "lokasyon": the bulk upload's seven strings follow the chart (owner) |  |
 | [D-20261209-02](log/2026-12.md#d-20261209-02) | 2026-12-09 | The company chart says "konum" (location count, search); "{count} gizli" for a folded branch, retired locations in the count and "Kullanımdan kaldır" accepted as built (owner; Round 6 item 41, PR #434) |  |
 | [D-20261209-01](log/2026-12.md#d-20261209-01) | 2026-12-09 | Chart sector colours are organisation-wide (one colour per sector across views, renames, case and Turkish I); the tree discloses sector metadata for authorised companies only; the indirect inference by a scoped super_admin creating a child company is accepted (owner; Round 6 item 41, PR #428) |  |
 | [D-20261207-02](log/2026-12.md#d-20261207-02) | 2026-12-07 | Issued reports count approved and locked records only from dataset schema 8; submitted and under-review records are listed as awaiting approval and keep their gaps; earlier captures unchanged; live screens keep the counted statuses (owner; Round 4 item 33, K1, PR #426) |  |
