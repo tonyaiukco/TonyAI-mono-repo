@@ -1368,3 +1368,7 @@ only, preserving tested source/test/Terraform/workflow blobs; it does not claim 
 new code test run or close the remaining hosted L10 controls. The owner merged
 PR #266 at `b59fac1`; the current onboarding follow-up changes documentation only.
 No local/mock PASS closes L10.
+
+### Enable ancestor review routing
+
+Deploy the receiver-aware API and web with the optional release field `review_ancestor_routing` omitted or false. Verify the selected membership's queue, badge and decision on a pending owner assignment. After both images pass QA, the owner can assign a fresh release ID and set the field to true in the hosted release binding and use the normal reviewed application plan, apply and readback procedure. The API revision receives `REVIEW_ANCESTOR_ROUTING=true`. Verify one fresh descendant submission, its receiver's queue and its owner's unchanged totals. Applying a fresh release ID with the field set to false stops new ancestor assignments. Keep both images receiver-aware for every rollback after activation, including after turning the switch off. Existing assignments remain immutable.

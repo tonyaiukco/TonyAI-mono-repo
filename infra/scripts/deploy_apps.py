@@ -47,6 +47,11 @@ def verify(inputs, read=az):
         verify_mail_environment(container.get('env', []), foundation, release, kind)
         verify_registration_environment(container.get('env', []), foundation, release, kind)
         verify_evidence_assistant_environment(container.get('env', []), release, kind)
+        switches = [e for e in container.get('env', []) if e.get('name') == 'REVIEW_ANCESTOR_ROUTING']
+        expected_switch = release.get('review_ancestor_routing') if kind == 'api' else None
+        if len(switches) != int(expected_switch is not None) or any(
+                e.get('value') != str(expected_switch).lower() or e.get('secretRef') for e in switches):
+            raise SafeFailure('Review ancestor routing differs from the reviewed release.')
         expected_image = foundation['registry_name'] + '.azurecr.io/tonyai/' + kind + '@' + release[kind + '_digest']
         if container.get('image') != expected_image:
             raise SafeFailure('Deployed image differs from selected release.')

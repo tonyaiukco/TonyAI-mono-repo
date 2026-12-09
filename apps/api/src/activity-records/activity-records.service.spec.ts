@@ -221,6 +221,7 @@ function createPrismaMock() {
     // other party's record, which by default finds none.
     $queryRaw: vi.fn(async (strings: any, ...values: unknown[]): Promise<any[]> => {
       const sql = (strings as string[]).join('?');
+      if (sql.includes('pg_try_advisory_xact_lock_shared')) return [{ held: true }];
       // The record's company as locked (owner's third review): in the tests' organisation.
       if (sql.includes('FOR KEY SHARE')) return [{ id: values[0], organisationId: 'org-1' }];
       // A central reporter grant naming the category at the company: none by default.

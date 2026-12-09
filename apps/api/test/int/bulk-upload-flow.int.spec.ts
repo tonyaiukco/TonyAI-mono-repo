@@ -347,12 +347,15 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
     expect(ok(await http.call(entry().id, 'GET', root + '/summary')).boundaryExclusions).toEqual([]);
     const exclusionsFor = async (reader: RequestUser, membership?: string) =>
       ok(await http.call(reader.id, 'GET', root + '/summary', undefined, membership)).boundaryExclusions;
-    expect(await exclusionsFor(tenant.users.superAdmin)).toEqual([]);
+    expect(await exclusionsFor(tenant.users.superAdmin)).toEqual(preview.boundaryExclusions);
     expect(await exclusionsFor(tenant.users.auditor)).toEqual(preview.boundaryExclusions);
     const otherView = await owner.subsidiary.create({ data: {
       organisationId: tenant.organisationId, parentId: S, legalName: 'Scoped summary company', geographyCode: 'TR',
     } });
     expect(await exclusionsFor(tenant.users.auditor, otherView.id)).toEqual([]);
+    const siblingReviewer = await addMember(owner, tenant, UserRole.super_admin, { grants: [otherView.id] });
+    const outsideSummary = await http.call(siblingReviewer.id, 'GET', root + '/summary', undefined, otherView.id);
+    expect(outsideSummary).toMatchObject({ status: 404, json: { code: 'bulk_upload_not_found' } });
     const central = await addMember(owner, tenant, UserRole.standard_user);
     await owner.userSubsidiaryAccess.createMany({ data: [
       { userId: central.id, subsidiaryId: S, organisationId: tenant.organisationId, kind: 'central_reporter', role: UserRole.standard_user, categories: [MC] },
@@ -1158,6 +1161,31 @@ describe('the yearly-beside-monthly note, and a central reporter’s rows outsid
 });
 
 describe("the upload's membership (security review 11.3, F2)", () => {
+  it('updates upload mapping targets as a company enters and leaves the selected reviewer branch', async () => {
+    const reviewer = await addMember(owner, tenant, UserRole.super_admin, { grants: [T] });
+    const sibling = await owner.subsidiary.create({ data: {
+      organisationId: tenant.organisationId, parentId: S, legalName: 'Sibling operator', geographyCode: 'TR',
+    } });
+    const moving = await owner.subsidiary.create({ data: {
+      organisationId: tenant.organisationId, parentId: sibling.id, nodeType: 'child_company',
+      legalName: 'Moving station operator', geographyCode: 'TR',
+    } });
+    const bytes = await cardWorkbook([
+      row(ENERJI, '34 ABC 101', 'MOTORİN', at(2025, 3, 3, 8, 0), '100,00'),
+      row(moving.legalName, '34 ABC 102', 'MOTORİN', at(2025, 3, 5, 8, 0), '30,00'),
+    ]);
+    const upload = ok(await http.upload(reviewer.id, '/bulk-uploads', { bytes, name: 'kart.xlsx', type: XLSX }, { category: MC }, T), 201);
+    const values = async () => ok(await http.call(reviewer.id, 'POST', `/bulk-uploads/${upload.id}/values`, { columns: COLUMNS }, T));
+    const outside = { name: moving.legalName, mark: 'outside_access', target: null };
+    expect((await values()).entityValues).toContainEqual(expect.objectContaining(outside));
+    await owner.subsidiary.update({ where: { id: moving.id }, data: { parentId: T } });
+    expect((await values()).entities).toContainEqual(expect.objectContaining({ subsidiaryId: moving.id }));
+    await owner.subsidiary.update({ where: { id: moving.id }, data: { parentId: sibling.id } });
+    const after = await values();
+    expect(after.entities).not.toContainEqual(expect.objectContaining({ subsidiaryId: moving.id }));
+    expect(after.entityValues).toContainEqual(expect.objectContaining(outside));
+  });
+
   it('a person with two memberships works on an upload only under the one it was made under; the other lists it not and is refused 409', async () => {
     // A standard user of T (Mobile Combustion ticked) who is also S's central reporter.
     const person = await addMember(owner, tenant, UserRole.standard_user, { grants: [T], categories: [MC] });

@@ -1,3 +1,4 @@
+import { companyBranch } from './company-branch';
 import { requireNotices } from './reviewed-notices';
 import { NOTICE_BOOTSTRAP_KEY } from './public.decorator';
 import {
@@ -213,7 +214,7 @@ const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  *    selected company of the organisation that holds records only sets
  *    `viewSubsidiaryId` (null for the root company or no selection).
  *  - A person with company roles acts with the role of the selected company's
- *    row and in that company alone; under the central reporter membership,
+ *    row. A super admin reads its branch, a standard user its company. Under central reporting,
  *    as a standard user in the grant's companies and categories alone,
  *    whatever role the grant names. With one membership the selection may be
  *    left out; with several it must be named (`company_selection_required`)
@@ -228,7 +229,7 @@ const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  * pointing at another tenant's subsidiary grants nothing.
  */
 export async function readAccess(
-  prisma: Pick<PrismaService, 'subsidiary' | 'userSubsidiaryAccess'>,
+  prisma: Pick<PrismaService, 'subsidiary' | 'userSubsidiaryAccess' | '$queryRaw'>,
   profile: { organisationId: string | null; role: RequestUser['role']; subsidiaryAccess: AccessRow[] },
   selection: string | null | undefined,
   options: { allowUnselected?: boolean } = {},
@@ -316,7 +317,9 @@ export async function readAccess(
   if (!row || !isCompanyRole(row.role)) throw new ResourceNotFoundError('subsidiary_not_found');
   const access: ResolvedAccess = {
     ...none(row.role),
-    accessibleSubsidiaryIds: [row.subsidiaryId],
+    accessibleSubsidiaryIds: row.role === 'super_admin'
+      ? await companyBranch(prisma, profile.organisationId, row.subsidiaryId)
+      : [row.subsidiaryId],
     grantKinds: { [row.subsidiaryId]: 'assigned' },
     membership: { kind: 'company', subsidiaryId: row.subsidiaryId },
   };

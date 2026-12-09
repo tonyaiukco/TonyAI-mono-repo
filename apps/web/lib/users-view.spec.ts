@@ -817,7 +817,7 @@ describe('with one company selected the access editor offers and saves that comp
     const listed = companies('A', 'B', 'C');
     expect(assignableHere(viewing('masterkey', 'B', ['A', 'B']), listed).map((s) => s.id)).toEqual(['B']);
     expect(assignableHere(viewing('masterkey', 'root', ['A', 'B']), listed).map((s) => s.id)).toEqual(['A', 'B', 'C']);
-    expect(assignableHere(viewing('super_admin', 'B', ['A', 'B']), listed).map((s) => s.id)).toEqual(['B']);
+    expect(assignableHere(viewing('super_admin', 'B', ['A', 'B']), listed).map((s) => s.id)).toEqual(['A', 'B']);
   });
 
   it('offers every company not in the draft at the root, as before', () => {

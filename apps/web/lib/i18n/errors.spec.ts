@@ -37,6 +37,12 @@ describe("a code the catalogue knows", () => {
     expect(describe_(evidence, "tr").title).toMatch(/^Doğal gaz kategorisindeki/);
   });
 
+  it("shows a localised retry instruction for a concurrent authority change", () => {
+    const refusal = new ApiError("Concurrent access update", 409, "access_changed");
+    expect(describe_(refusal, "en")).toEqual({ title: MESSAGES.en.errors.codes.access_changed });
+    expect(describe_(refusal, "tr")).toEqual({ title: MESSAGES.tr.errors.codes.access_changed });
+  });
+
   it("falls back to the status's sentence when a param it names did not arrive", () => {
     const e = new ApiError("Reporting period March 2025 is locked — …", 409, "period_locked", { period: "March" });
     expect(describe_(e, "tr")).toEqual({

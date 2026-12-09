@@ -149,7 +149,7 @@ function dbOf(accounts: Account[], routes: Routes = {}) {
   const accessRows = accounts.flatMap(rowsOf);
   const db = {
     reviewAssignment: { findMany: vi.fn(async () => routes.assignments ?? []) },
-    $queryRaw: vi.fn(async () => routes.routed ?? []),
+    $queryRaw: vi.fn(async (sql: TemplateStringsArray) => sql.join('').includes('pg_try_advisory_xact_lock_shared') ? [{ held: true }] : routes.routed ?? []),
     profile: {
       findUnique: vi.fn(async ({ where, select }: any) => {
         const a = accounts.find((x) => x.id === where.id);
@@ -615,7 +615,7 @@ describe('assertRecordApprover — the decision\'s own re-read and its refusals,
         disabledAt: true,
         subsidiaryAccess: { where: { subsidiaryId: 'sub-a', kind: 'assigned' }, select: { role: true } },
         // phase3-round2-foundation: the decider's membership of the request's organisation.
-        organisationMemberships: { where: { organisationId: 'org-1' }, select: { role: true, removedAt: true, acceptedAt: true } },
+        organisationMemberships: { where: { organisationId: 'org-1' }, select: { role: true, removedAt: true, acceptedAt: true, organisation: { select: { offboardedAt: true } } } },
       },
     });
     expect(db.profile.findMany).toHaveBeenCalledTimes(1);
@@ -995,7 +995,7 @@ describe("recordReviewAssignment — a package's records take the package's rout
       subsidiary: { findUniqueOrThrow: vi.fn(async () => ({ organisationId: 'org-1' })) },
       reviewAssignment: {
         findFirst: vi.fn(async () => null),
-        findUniqueOrThrow: vi.fn(async () => ({ queue: 'company_super_admins', reason: 'company_super_admin' })),
+        findUniqueOrThrow: vi.fn(async () => ({ queue: 'company_super_admins', reason: 'company_super_admin', receivingSubsidiaryId: 'parent' })),
         create,
       },
     };
@@ -1003,7 +1003,7 @@ describe("recordReviewAssignment — a package's records take the package's rout
       subject: 'record', id: 'r', subsidiaryId: 'sub-c', createdBy: STD, submissionCount: 1, submittedAt: new Date(), submittedBy: STD,
       packageAssignmentId: 'pkg-assignment',
     });
-    expect(create.mock.calls[0][0].data).toMatchObject({ queue: 'company_super_admins', reason: 'company_super_admin', packageAssignmentId: 'pkg-assignment' });
+    expect(create.mock.calls[0][0].data).toMatchObject({ queue: 'company_super_admins', reason: 'company_super_admin', receivingSubsidiaryId: 'parent', packageAssignmentId: 'pkg-assignment' });
     expect(db.userSubsidiaryAccess.findMany).not.toHaveBeenCalled();
   });
 });

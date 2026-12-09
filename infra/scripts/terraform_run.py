@@ -46,7 +46,7 @@ def validate_release(inputs):
     from public_hosts import validate_public_hosts
     validate_public_hosts(foundation.get('public_hosts'))
     expected = {'source_sha', 'release_id', 'supabase_project_ref', 'api_digest', 'web_digest', 'database_secret_version', 'backend_secret_version', 'storage_cleanup_hold', 'storage_sweep_interval_seconds'}
-    if set(release) - {'runtime_limits', 'mail', 'registration', 'evidence_assistant'} != expected:
+    if set(release) - {'runtime_limits', 'mail', 'registration', 'evidence_assistant', 'review_ancestor_routing'} != expected:
         raise SafeFailure('Release has missing or unknown fields; secret values are prohibited.')
     patterns = {'source_sha': r'[a-f0-9]{40}', 'release_id': r'[a-z][a-z0-9-]{0,29}',
                 'supabase_project_ref': r'[a-z]{20}', 'api_digest': r'sha256:[a-f0-9]{64}',
@@ -56,6 +56,8 @@ def validate_release(inputs):
         raise SafeFailure('Release needs immutable digests, exact versions and a reviewed source SHA.')
     if type(release['storage_cleanup_hold']) is not bool:
         raise SafeFailure('Storage cleanup hold must be a boolean.')
+    if 'review_ancestor_routing' in release and type(release['review_ancestor_routing']) is not bool:
+        raise SafeFailure('Review ancestor routing must be a boolean.')
     interval = release['storage_sweep_interval_seconds']
     if type(interval) is not int or not 1 <= interval <= 86400:
         raise SafeFailure('Storage sweep interval must be integer seconds from 1 to 86400.')

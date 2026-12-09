@@ -88,6 +88,16 @@ describe('GET /me — the caller\'s access (INC-2.6 §1)', () => {
     ]);
   });
 
+  it('lists inherited companies in scope and keeps the selected explicit access row', async () => {
+    const caller = makeSuperAdmin({
+      membership: { kind: 'company', subsidiaryId: 'sub-1' },
+      accessibleSubsidiaryIds: ['sub-1', 'sub-2'],
+    });
+    const body = await me(caller);
+    expect(body.accessibleSubsidiaryIds).toEqual(['sub-1', 'sub-2']);
+    expect(body.access).toEqual([{ subsidiaryId: 'sub-1', kind: 'assigned', categories: [] }]);
+  });
+
   it('a standard user whose grant has no category entry reads an empty list there, never every category', async () => {
     const body = await me(makeStandardUser({ accessibleSubsidiaryIds: ['sub-1'], categoryGrants: {} }));
     expect(body.access).toEqual([{ subsidiaryId: 'sub-1', categories: [], kind: 'assigned' }]);

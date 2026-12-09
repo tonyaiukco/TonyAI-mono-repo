@@ -178,9 +178,10 @@ describe('GET /locations omits retired facilities for entry; includeRetired=true
   });
 
   it('includeRetired widens no scope: a super_admin still reads its granted companies only', async () => {
+    const reviewer = await addMember(owner, A, UserRole.super_admin, { grants: [await company('Reviewer branch')] });
     const outside = await site(A.otherSubsidiaryId, 'outside');
     await retire('location', outside);
-    const history = ok(await http.call(A.users.superAdmin.id, 'GET', '/locations?includeRetired=true')) as { id: string }[];
+    const history = ok(await http.call(reviewer.id, 'GET', '/locations?includeRetired=true')) as { id: string }[];
     expect(history.map((l) => l.id)).not.toContain(outside);
   });
 });

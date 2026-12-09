@@ -66,7 +66,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  A = await createTenant();
+  A = await createTenant('UK', { siblingCompanies: true });
   B = await createTenant();
 });
 

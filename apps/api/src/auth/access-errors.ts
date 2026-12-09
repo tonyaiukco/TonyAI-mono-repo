@@ -196,6 +196,6 @@ export class AccessRestoreSupersededError extends ConflictException {
  *  view. Nothing changed. No params. */
 export class AccessChangedError extends ConflictException {
   constructor() {
-    super(errorBody('access_changed', "This person's access changed meanwhile. Reopen and try again."));
+    super(errorBody('access_changed', "Access is being updated or has changed. Refresh and try again."));
   }
 }

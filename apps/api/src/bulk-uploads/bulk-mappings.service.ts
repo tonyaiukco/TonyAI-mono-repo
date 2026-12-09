@@ -1,3 +1,4 @@
+import { lockHierarchy } from '../auth/company-branch';
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma, type BulkMapping } from '@tonyai/db';
 import {
@@ -162,6 +163,7 @@ export class BulkMappingsService {
     if (user.organisationId) {
       await tx.$queryRaw`SELECT 1 FROM organisation_memberships WHERE profile_id = ${user.id}::uuid AND organisation_id = ${user.organisationId}::uuid FOR SHARE`;
     }
+    if (user.role === 'super_admin' && user.membership?.kind === 'company' && user.organisationId) await lockHierarchy(tx, user.organisationId);
     return manageScope(await currentReader(tx, user));
   }
 

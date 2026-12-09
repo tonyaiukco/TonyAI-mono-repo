@@ -256,7 +256,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  A = await createTenant();
+  A = await createTenant('UK', { siblingCompanies: true });
   // Priced: A's own record is the positive control's, and the API recomputes
   // it at submit (K11).
   dataA = await createTenantData(owner, A, { priced: true });
@@ -869,9 +869,9 @@ describe("every list and aggregate, unfiltered, as each of A's roles: no trace o
     for (const role of ROLES) {
       const res = await call(role, 'GET', '/kpi');
       expect(res.status, `${role} GET /kpi`).toBe(200);
-      // The organisation-wide roles count A's two companies (the second has no
-      // site); the granted roles their one company (INC-2.6 fixture).
-      const companies = role === 'masterkey' || role === 'auditor' ? 2 : 1;
+      // Organisation-wide roles see the holding and both sibling companies.
+      // A company membership sees only its own branch.
+      const companies = role === 'masterkey' || role === 'auditor' ? 3 : 1;
       expect(JSON.parse(res.text), `${role} GET /kpi`).toMatchObject({ totalSubsidiaries: companies, totalLocations: 1 });
     }
   });
@@ -1176,8 +1176,7 @@ describe('inside one organisation: a standard user reaches only what it is grant
 });
 
 /**
- * Task 5.5 (INC-2.6 §1): a super_admin is scoped like a standard user — to its
- * granted companies. A's second company (the fixture's, granted to nobody)
+ * Task 5.5 (INC-2.6 §1): the selected super admin's branch excludes a sibling company. A's second company (a sibling outside the selected branch)
  * holds a row in every subsidiary-scoped table and an approved figure; as A's
  * super_admin, granted only the first, every read by id, every list, every
  * total, every report export and every evidence read of it answers exactly as

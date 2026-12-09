@@ -1,3 +1,4 @@
+import { lockSelectedBranchWriteAccess } from '../auth/company-branch';
 import {
   BadRequestException,
   ConflictException,
@@ -755,6 +756,7 @@ export class EvidenceService {
     let created: EvidenceWithLinks;
     try {
       created = await this.prisma.$transaction(async (tx) => {
+        await lockSelectedBranchWriteAccess(tx, user, subsidiaryId);
         // The row takes the object over FIRST — refused if the sweeper
         // abandoned it during a slow upload — so whatever fails after this
         // point rolls the adoption back and leaves the intent to abandon:
@@ -920,6 +922,7 @@ export class EvidenceService {
     let gone: { id: string; storagePath: string }[];
     try {
       gone = await this.prisma.$transaction(async (tx) => {
+        await lockSelectedBranchWriteAccess(tx, user, record.subsidiaryId);
         await lockPeriodsShared(tx, [periodOf(record)]);
         if ((await lockActivityRecordRows(tx, [record.id])).size === 0) {
           throw new ResourceNotFoundError('record_not_found');
@@ -995,6 +998,7 @@ export class EvidenceService {
     let file: EvidenceWithLinks;
     try {
       file = await this.prisma.$transaction(async (tx) => {
+        await lockSelectedBranchWriteAccess(tx, user, evidence.subsidiaryId);
         await lockPeriodsShared(tx, records.map(periodOf));
         await lockActivityRecordRows(tx, [...seen.keys()]);
         // Deleted meanwhile by another request, which audited it.

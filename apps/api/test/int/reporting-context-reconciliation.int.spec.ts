@@ -44,6 +44,7 @@ let previousExportRate: number;
 let t: Tenant;
 let S1: string;
 let S2: string;
+let holding: string;
 
 interface Row {
   sub: 'S1' | 'S2';
@@ -154,9 +155,10 @@ beforeAll(async () => {
   config.RATE_EXPORT_PER_MINUTE = 10_000;
 
   owner = connectOwner(2);
-  t = await createTenant();
+  t = await createTenant('UK', { siblingCompanies: true });
   S1 = t.subsidiaryId;
-  // The fixture's second company, granted to nobody: the organisation holds exactly S1 and S2.
+  holding = (await owner.subsidiary.findFirstOrThrow({ where: { organisationId: t.organisationId, nodeType: 'holding' } })).id;
+  // The two reporting companies are siblings beneath an empty holding.
   S2 = t.otherSubsidiaryId;
   for (const year of YEARS) {
     await declareReporterBoundary(app.get(PrismaService), t.users.masterkey,
@@ -233,7 +235,7 @@ describe('one reporting context, every surface: two years × two subsidiaries (L
     const contributors = (['S1', 'S2'] as const).filter((sub) =>
       revenue[sub] !== undefined && (context.subsidiaryId === undefined || context.subsidiaryId === idOf(sub)));
     expect(intensity.data.selectedSubsidiaryIds.sort(), label)
-      .toEqual((context.subsidiaryId === undefined ? [S1, S2] : [context.subsidiaryId]).sort());
+      .toEqual((context.subsidiaryId === undefined ? [holding, S1, S2] : [context.subsidiaryId]).sort());
     const numeratorRows = scope12.filter((r) => contributors.includes(r.sub));
     // No Scope 1 or 2 figure to divide: a Scope 3 only selection reads no metric, never a 0.
     if (numeratorRows.length === 0) {

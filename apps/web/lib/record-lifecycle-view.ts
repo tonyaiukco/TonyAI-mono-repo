@@ -1,6 +1,6 @@
 import { ApiError } from '@/lib/api';
 import type { ErrorDescription } from '@/lib/i18n/errors';
-import { can, mayAuthorRecords, mayDecideRecord, type RecordApprover } from '@/lib/types';
+import { can, mayAuthorRecords, mayDecideRecord, type RecordApprover, type ActivityRecordDTO } from '@/lib/types';
 import type { SubmittingUser } from '@/lib/bulk-submit-view';
 
 export const canSubmitEntry = (
@@ -13,6 +13,8 @@ export const canSubmitEntry = (
  *  it (`ActivityRecordDTO.approver`, set by the API on a pending record). */
 export interface DecidableRecord {
   createdBy: string;
+  subsidiaryId?: string;
+  routing?: ActivityRecordDTO['routing'];
   approver?: RecordApprover | null;
 }
 
@@ -30,8 +32,19 @@ export const mayUseReviewQueue = (user: SubmittingUser | null): boolean => !!use
  * and for the fallback, and every masterkey for a masterkey's record. The API
  * decides it again inside the record's lock; this only decides what is shown.
  */
+export function selectsDecisionReceiver(
+  user: { role: string; selectedMembership?: string | null },
+  item: Pick<DecidableRecord, 'routing' | 'subsidiaryId'>,
+): boolean {
+  if (user.role !== 'super_admin' || user.selectedMembership === undefined) return true;
+  const receiver = item.routing?.kind === 'assigned'
+    ? item.routing.assignment.receivingSubsidiaryId ?? item.routing.assignment.subsidiaryId
+    : item.subsidiaryId;
+  return user.selectedMembership !== null && receiver === user.selectedMembership;
+}
+
 export const canApproveRecord = (user: SubmittingUser | null, record: DecidableRecord | null): boolean =>
-  !!user && !!record && mayDecideRecord(user, record, record.approver ?? null);
+  !!user && !!record && selectsDecisionReceiver(user, record) && mayDecideRecord(user, record, record.approver ?? null);
 
 /**
  * A decider looking at a record they created and may not decide — a

@@ -1,3 +1,4 @@
+import { lockHierarchy } from '../auth/company-branch';
 import { lockEntryYears, readEntryDeclarations, recordIncluded } from '../inventory-boundary/entry-eligibility';
 import { readPackageSummary, sumPackageLines } from '../fuel-batches/package-summary';
 import { fuelBatchScopeWhere } from '../fuel-batches/fuel-batch-scope';
@@ -668,6 +669,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
       // judged by (phase3-round2-foundation).
       await tx.$queryRaw`SELECT 1 FROM profiles WHERE id = ${user.id}::uuid FOR SHARE`;
       await tx.$queryRaw`SELECT 1 FROM organisation_memberships WHERE profile_id = ${user.id}::uuid AND organisation_id = ${upload.organisationId}::uuid FOR SHARE`;
+      if (user.role === 'super_admin' && user.membership?.kind === 'company' && user.organisationId) await lockHierarchy(tx, user.organisationId);
       const reader = await currentReader(tx, user);
       assertMayUpload(reader, definition.category);
 

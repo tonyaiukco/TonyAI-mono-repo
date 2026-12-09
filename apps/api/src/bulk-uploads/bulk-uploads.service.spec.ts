@@ -208,6 +208,8 @@ function fakePrisma(db: Db) {
     },
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = sqlOf(strings);
+      if (sql.includes('pg_try_advisory_xact_lock_shared')) return [{ held: true }];
+      if (sql.includes('public.company_branch')) return [{ id: values[1] }];
       if (sql.includes('FROM import_batches') && sql.includes('FOR UPDATE')) {
         const r = db.importBatches.find((x) => x.id === values[0] && x.organisationId === values[1]);
         return r ? [{ state: r.state, sheetName: r.sheetName, headerRow: r.headerRow, storagePath: r.storagePath }] : [];

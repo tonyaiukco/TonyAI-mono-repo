@@ -159,7 +159,7 @@ export interface Tenant {
 export const TENANT_ORG_PREFIX = 'Int-test org ';
 export const TENANT_EMAIL_PATTERN = 'int-%@tonyai.test';
 
-export async function createTenant(geographyCode: 'TR' | 'UK' = 'UK'): Promise<Tenant> {
+export async function createTenant(geographyCode: 'TR' | 'UK' = 'UK', options: { siblingCompanies?: boolean } = {}): Promise<Tenant> {
   const prisma = connectOwner(2);
   const tag = randomUUID().slice(0, 8);
   try {
@@ -167,7 +167,7 @@ export async function createTenant(geographyCode: 'TR' | 'UK' = 'UK'): Promise<T
       data: { legalName: `${TENANT_ORG_PREFIX}${tag}`, country: geographyCode === 'TR' ? 'TR' : 'GB', geographyCode },
     });
     try {
-      return await populateTenant(prisma, organisation.id, tag, geographyCode);
+      return await populateTenant(prisma, organisation.id, tag, geographyCode, options.siblingCompanies);
     } catch (err) {
       // A half-built tenant never reaches its caller's cleanup(); remove it here.
       await prisma.profile.deleteMany({ where: { email: { endsWith: `-${tag}@tonyai.test` } } });
@@ -185,8 +185,12 @@ async function populateTenant(
   organisationId: string,
   tag: string,
   geographyCode: 'TR' | 'UK',
+  siblingCompanies = false,
 ): Promise<Tenant> {
   const organisation = { id: organisationId };
+  if (siblingCompanies) {
+    await prisma.subsidiary.create({ data: { organisationId, legalName: `Holding ${tag}`, geographyCode, nodeType: 'holding' } });
+  }
   const subsidiary = await prisma.subsidiary.create({
     data: {
       organisationId: organisation.id,

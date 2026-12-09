@@ -50,6 +50,7 @@ variable "release" {
     # The evidence assistant (inc29-evidence-assistant, D8): its emergency switch
     # and its tolerance, plain values. Absent: the API's defaults (on, 1%), and no
     # setting reaches it.
+    review_ancestor_routing = optional(bool)
     evidence_assistant = optional(object({
       enabled = bool, tolerance_percent = number
     }))
@@ -140,6 +141,9 @@ locals {
     { name = "REGISTRATION_ALLOW_PLACEHOLDER_CONSENT", value = tostring(var.release.registration.allow_placeholder_consent) }
   ]
   # Both always emitted when the block is present, so the readback compares exact values.
+  review_routing_env = var.release.review_ancestor_routing == null ? [] : [
+    { name = "REVIEW_ANCESTOR_ROUTING", value = tostring(var.release.review_ancestor_routing) }
+  ]
   evidence_assistant_env = var.release.evidence_assistant == null ? [] : [
     { name = "EVIDENCE_ASSISTANT", value = var.release.evidence_assistant.enabled ? "on" : "off" },
     { name = "EVIDENCE_ASSISTANT_TOLERANCE_PERCENT", value = tostring(var.release.evidence_assistant.tolerance_percent) }
@@ -154,7 +158,7 @@ locals {
     { name = "SUPABASE_JWT_SCHEME", value = "jwks" }, { name = "WEB_ORIGIN", value = local.cors_origins },
     { name = "DATABASE_URL", secretRef = "database-url" },
     { name = "SUPABASE_SERVICE_ROLE_KEY", secretRef = "supabase-service-role-key" }
-  ], local.mail_env, local.registration_env, local.evidence_assistant_env, [for k, v in local.runtime_limits : { name = k, value = tostring(v) }])
+  ], local.mail_env, local.registration_env, local.evidence_assistant_env, local.review_routing_env, [for k, v in local.runtime_limits : { name = k, value = tostring(v) }])
   web_env = [
     { name = "NODE_ENV", value = "production" }, { name = "PORT", value = "3000" },
     { name = "HOSTNAME", value = "0.0.0.0" }, { name = "SUPABASE_URL_INTERNAL", value = local.supabase_url }
