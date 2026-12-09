@@ -407,5 +407,19 @@
     "list": "List",
     "addCompany": "Add company",
     "switchCompany": "Switch company"
+  },
+  "chart": {
+    "search": "Find a company or location",
+    "noResults": "No matches",
+    "fit": "Fit",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "locations": "Locations · {count}",
+    "hidden": "{count} hidden",
+    "close": "Close panel",
+    "children": "Child companies",
+    "groups": "Sector groups",
+    "addGroup": "Add sector group",
+    "groupName": "Group name"
   }
 }

@@ -192,3 +192,80 @@ export function initiallyExpanded(tree: Pick<CompanyTreeDTO, 'nodes'>): Set<stri
 export function managePeopleHref(node: Pick<CompanyTreeNodeDTO, 'kind' | 'id'>): string {
   return node.kind === 'organisation' ? '/users?view=tree' : `/users?view=tree&node=${encodeURIComponent(node.id)}`;
 }
+
+export const chartPalette = [
+  '#d6eee4', '#dde9fb', '#fce2c8', '#ecdff8', '#fae3ec', '#d9eff4',
+  '#e5ebcb', '#fbefbf', '#dddff7', '#f6d9ce', '#d7e8cf', '#e8ded2',
+];
+
+export interface ChartCompany {
+  node: CompanyTreeNodeDTO;
+  parent: ChartCompany | null;
+  children: ChartCompany[];
+  locations: CompanyTreeNodeDTO[];
+  descendants: number;
+  ancestors: string[];
+}
+
+export function companyChart(tree: CompanyTreeDTO) {
+  const nodes = new Map(tree.nodes.map(node => [node.id, node]));
+  const direct = new Map<string, CompanyTreeNodeDTO[]>();
+  for (const node of tree.nodes) {
+    if (!node.parentId) continue;
+    const children = direct.get(node.parentId) ?? [];
+    children.push(node);
+    direct.set(node.parentId, children);
+  }
+  const roots: ChartCompany[] = [];
+  const companies = new Map<string, ChartCompany>();
+  const authorised = new Set<string>();
+  function visit(node: CompanyTreeNodeDTO, parent: ChartCompany | null, ancestors: string[]) {
+    if (node.kind !== 'company' || authorised.has(node.id)) return;
+    authorised.add(node.id);
+    const children = direct.get(node.id) ?? [];
+    if (node.nodeType === 'sector_group') {
+      children.forEach(child => visit(child, parent, ancestors));
+      return;
+    }
+    const locations = children.filter(child => child.kind === 'location');
+    locations.forEach(location => authorised.add(location.id));
+    const company: ChartCompany = { node, parent, ancestors, children: [], locations, descendants: 0 };
+    companies.set(node.id, company);
+    (parent?.children ?? roots).push(company);
+    children.forEach(child => visit(child, company, []));
+    company.descendants = company.children.reduce((count, child) => count + 1 + child.descendants, 0);
+  }
+  for (const id of tree.chartRootIds ?? []) {
+    const root = nodes.get(id);
+    if (!root) continue;
+    const ancestors: string[] = [];
+    const seen = new Set([id]);
+    let ancestor = nodes.get(root.parentId ?? '');
+    while (ancestor && !seen.has(ancestor.id)) {
+      seen.add(ancestor.id);
+      if (ancestor.kind === 'company' && ancestor.nodeType !== 'sector_group') ancestors.unshift(ancestor.name);
+      ancestor = nodes.get(ancestor.parentId ?? '');
+    }
+    visit(root, null, ancestors);
+  }
+  return { roots, companies, nodes, direct, authorised };
+}
+
+export function cardSector(node: CompanyTreeNodeDTO) {
+  return node.nodeType === 'holding' || node.nodeType === 'sub_holding' ? null : node.chartSector;
+}
+
+export function chartLabelKey(label: string) {
+  return label.trim().normalize().replace(/[İIı]/g, 'i').toLowerCase();
+}
+
+export function chartLegend(visible: readonly ChartCompany[]) {
+  const labels = new Map<string, NonNullable<CompanyTreeNodeDTO['chartSector']>>();
+  for (const { node } of visible) {
+    const sector = cardSector(node);
+    if (!sector) continue;
+    const key = chartLabelKey(sector.label);
+    if (!labels.has(key)) labels.set(key, sector);
+  }
+  return [...labels.values()];
+}

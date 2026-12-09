@@ -3,6 +3,10 @@ import { MESSAGES } from '@/messages';
 import { treeActionsFor, type CompanyTreeDTO, type CompanyTreeNodeDTO, type CompanyTreePersonDTO, type MembershipDTO, type NodeType, type TreeActor } from '@/lib/types';
 import {
   affectedLocationCount,
+  companyChart,
+  chartLegend,
+  cardSector,
+  chartPalette,
   initiallyExpanded,
   isRetired,
   managePeopleHref,
@@ -193,5 +197,34 @@ describe('who browses the tree', () => {
     expect(mayBrowseTree({ role: 'standard_user' })).toBe(false);
     expect(mayBrowseTree({ role: 'standard_user', memberships: [gas, reporter], selectedMembership: 'central_reporter' })).toBe(false);
     expect(mayBrowseTree(null)).toBe(false);
+  });
+});
+
+describe('the chart projection', () => {
+  it('keeps canonical parents while promoting nested groups inside authorised roots', () => {
+    const nested = company('nested', 'energy', 'sector_group');
+    const gas = { ...node('gas'), parentId: nested.id };
+    const chart = companyChart({ ...tree, nodes: [...nodes.filter(n => n.id !== gas.id), nested, gas], chartRootIds: ['energy', 'metal'] });
+    expect(chart.roots.map(root => root.node.id)).toEqual(['gas', 'metal']);
+    expect(chart.nodes.get('gas')?.parentId).toBe('nested');
+    expect(chart.roots[0].ancestors).toEqual(['holding']);
+    expect(chart.companies.get('gas-child')?.parent?.node.id).toBe('gas');
+    expect(chart.roots[0].locations.map(site => site.id)).toEqual(['gas-site']);
+    expect(chart.roots[0].descendants).toBe(1);
+    expect(chart.authorised.has('old')).toBe(false);
+    expect(companyChart(tree).roots).toEqual([]);
+  });
+
+  it('uses supplied sectors, preserving distinct labels after palette reuse and folding', () => {
+    const sector = { label: 'IŞIK', paletteSlot: 2 };
+    const chart = companyChart({ ...tree, chartRootIds: ['holding'], nodes: nodes.map(n => ({
+      ...n, chartSector: n.id === 'gas-child' ? { ...sector, label: 'ışık' } :
+        n.id === 'metal' ? { ...sector, label: 'Metal' } : n.id === 'old' ? null : sector,
+    })) });
+    expect(cardSector(chart.roots[0].node)).toBeNull();
+    expect(cardSector(chart.companies.get('old')!.node)).toBeNull();
+    expect(new Set(chartPalette).size).toBe(12);
+    expect(chartLegend([...chart.companies.values()])).toEqual([sector, { ...sector, label: 'Metal' }]);
+    expect(chartLegend(chart.roots)).toEqual([]);
   });
 });

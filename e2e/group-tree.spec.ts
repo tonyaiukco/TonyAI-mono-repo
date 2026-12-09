@@ -467,6 +467,15 @@ test('the gas reviewer follows companies and locations into and out of the selec
     for (const id of [gas, enerya, cedas, denizli, konya, kargaz, surmeli, corum]) {
       await expect(page.getByTestId('tree-node-' + id)).toBeVisible();
     }
+    const hiddenBranch = page.getByRole('button', { name: `Hide what is under Ahlatcı Doğal Gaz ${run}` });
+    await hiddenBranch.click();
+    await expect(page.getByTestId('tree-node-' + denizli)).toHaveCount(0);
+    const search = page.getByRole('searchbox');
+    await search.fill('E2E movable gas company');
+    await expect(page.getByText(enSubsidiaries.chart.noResults)).toBeVisible();
+    await search.fill('Enerya Denizli');
+    await page.getByRole('button', { name: new RegExp(`Enerya Denizli ${run}`) }).click();
+    await expect(page.getByTestId('tree-panel-name')).toHaveText(`Enerya Denizli ${run}`);
     await page.goto('/users');
     await page.getByTestId('users-view-tree').click();
     await expect(page.getByTestId('tree-node-' + kargaz)).toBeVisible();
@@ -508,6 +517,52 @@ test('the gas reviewer follows companies and locations into and out of the selec
     await expect(page.getByTestId('register-row-' + moving)).toHaveCount(0);
     expect((await get('/locations/' + location.json.id)).status).toBe(404);
     expect((await get('/subsidiaries/' + moving)).status).toBe(404);
+  } finally {
+    await teardown(request, admin, made);
+  }
+});
+
+test('a holding panel creates and renames an empty sector group and adds a company to that exact group', async ({ page, request }) => {
+  const admin = await getAccessToken(request, ADMIN_EMAIL);
+  const root = await rootOf(request, admin);
+  const name = 'E2E Test Co Group ' + Date.now().toString(36);
+  const renamed = name + ' renamed';
+  const made: string[] = [];
+  try {
+    await login(page, ADMIN_EMAIL);
+    await page.goto('/subsidiaries');
+    await page.getByTestId('tree-node-' + root.id).click();
+    await page.getByLabel(enSubsidiaries.chart.groupName).fill(name);
+    const creation = page.waitForResponse(r => r.url().endsWith('/subsidiaries') && r.request().method() === 'POST');
+    await page.getByRole('button', { name: enSubsidiaries.chart.addGroup }).click();
+    const response = await creation;
+    expect(response.status()).toBe(201);
+    const group: SubsidiaryDTO = await response.json();
+    made.push(group.id);
+    await expect(page.getByTestId('tree-node-' + group.id)).toHaveCount(0);
+    await page.getByTestId('panel-node-' + group.id).click();
+    await page.getByTestId('tree-action-rename').click();
+    await page.locator('#tree-rename-legal').fill(renamed);
+    await page.getByRole('button', { name: enSubsidiaries.companyTree.rename.submit }).click();
+    await expect(page.getByTestId('tree-panel-name')).toHaveText(renamed);
+    await page.getByTestId('tree-action-add_company').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('combobox', { name: enSubsidiaries.form.sector })).toHaveText(renamed);
+    await dialog.getByTestId('register-company-legal-name').fill(name + ' company');
+    await dialog.getByTestId('register-company-short-name').fill(name + ' company');
+    const created = page.waitForResponse(r => r.url().endsWith('/subsidiaries') && r.request().method() === 'POST');
+    await dialog.getByRole('button', { name: 'Create' }).click();
+    const result = await created;
+    expect(result.status()).toBe(201);
+    const child: SubsidiaryDTO = await result.json();
+    made.push(child.id);
+    expect(child.parentId).toBe(group.id);
+    await page.waitForURL(url => url.pathname === '/subsidiaries/' + child.id);
+    for (const path of ['/subsidiaries', '/users?view=tree']) {
+      await page.goto(path);
+      await expect(page.getByTestId('tree-node-' + child.id)).toContainText(renamed);
+      await expect(page.getByTestId('chart-legend').getByText(renamed, { exact: true })).toBeVisible();
+    }
   } finally {
     await teardown(request, admin, made);
   }

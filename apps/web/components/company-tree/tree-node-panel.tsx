@@ -26,6 +26,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { LocationsPanel } from "@/components/subsidiaries/locations-panel";
 import { api } from "@/lib/api";
 import {
+  companyChart,
   affectedLocationCount,
   managePeopleHref,
   moveRequest,
@@ -35,7 +36,9 @@ import {
   panelActions,
   retireRequest,
 } from "@/lib/company-tree-view";
-import { useErrorToast } from "@/lib/i18n/hooks";
+import { useChartFeedback } from "./chart-feedback";
+import { allowedChildTypes, can } from "@/lib/types";
+import { useAuthStore } from "@/lib/store";
 import type { CompanyTreeDTO, CompanyTreeNodeDTO, LocationDTO, SubsidiaryDTO, TreeAction } from "@/lib/types";
 import { NodePeople, type NodePeopleActions } from "./node-people";
 
@@ -60,6 +63,7 @@ type Open = "rename" | "move" | "retire" | "locations" | null;
 export function TreeNodePanel({
   tree,
   node,
+  chart, highlight, onSelect,
   variant,
   readOnly,
   onAnswered,
@@ -70,6 +74,9 @@ export function TreeNodePanel({
 }: {
   tree: CompanyTreeDTO;
   node: CompanyTreeNodeDTO | null;
+  chart: ReturnType<typeof companyChart>;
+  highlight?: { id: string };
+  onSelect: (id: string) => void;
   variant: "companies" | "people";
   readOnly: boolean;
   /** A move's or retirement's answer: the tree as it now stands. */
@@ -83,8 +90,12 @@ export function TreeNodePanel({
 }) {
   const t = useTranslations("subsidiaries");
   const [open, setOpen] = useState<Open>(null);
+  const canCreateCompany = useAuthStore(state => can(state.user?.role, "company.write"));
   const close = useCallback(() => setOpen(null), []);
 
+  useEffect(() => {
+    if (highlight) document.getElementById(`chart-panel-${highlight.id}`)?.scrollIntoView({ block: "nearest" });
+  }, [highlight]);
   if (!node) {
     return (
       <Card>
@@ -97,7 +108,13 @@ export function TreeNodePanel({
     );
   }
 
-  const actions = panelActions(node);
+  const actions = panelActions(node).filter(action => {
+    if (action === "add_location") return node.nodeType !== "sector_group";
+    if (action === "add_company" && !canCreateCompany) {
+      return node.nodeType !== null && allowedChildTypes(node.nodeType).includes("child_company");
+    }
+    return true;
+  });
   const parent = nodeById(tree, node.parentId);
   const run = (action: TreeAction) => {
     if (action === "add_company") onAddCompany?.(node.kind === "organisation" ? null : node.id);
@@ -130,6 +147,16 @@ export function TreeNodePanel({
         )}
       </CardHeader>
       <CardContent className="space-y-5">
+        {([
+          ["locationsTitle", chart.companies.get(node.id)?.locations ?? []],
+          ["children", chart.companies.get(node.id)?.children.map(c => c.node) ?? []],
+          ["groups", (chart.direct.get(node.id) ?? []).filter(n => n.nodeType === "sector_group" && chart.authorised.has(n.id))],
+        ] as const).map(([key, list]) => list.length > 0 && <section key={key}>
+          <h3 className="text-xs font-semibold uppercase">{key === "locationsTitle" ? t("companyTree.locationsTitle", { name: node.name }) : t(`chart.${key}`)}</h3>
+          <ul className="max-h-56 overflow-y-auto overscroll-contain">{list.map(child => <li key={child.id}><button type="button" id={`chart-panel-${child.id}`} aria-current={highlight?.id === child.id ? true : undefined} data-testid={`panel-node-${child.id}`} className={`w-full rounded px-2 py-1 text-left text-sm hover:bg-muted ${highlight?.id === child.id ? "bg-primary/15 ring-1 ring-primary" : ""}`} onClick={() => onSelect(child.id)}>{child.name}</button></li>)}</ul>
+        </section>)}
+        <NodePeople tree={tree} node={node} actions={variant === "people" ? peopleActions : undefined} />
+        {(node.nodeType === "holding" || node.nodeType === "sub_holding") && node.actions.includes("rename") && node.actions.includes("add_company") && <CreateSectorGroup parentId={node.id} onChanged={onChanged} />}
         {actions.length > 0 ? (
           <div className="grid gap-2" data-testid="tree-panel-actions">
             {actions.map((action) => {
@@ -171,7 +198,6 @@ export function TreeNodePanel({
             {readOnly ? t("companyTree.readOnly") : t("companyTree.noActions")}
           </p>
         )}
-        {variant === "people" && <NodePeople tree={tree} node={node} actions={peopleActions} />}
       </CardContent>
 
       {open === "rename" && <RenameDialog node={node} onClose={close} onDone={onChanged} />}
@@ -184,11 +210,37 @@ export function TreeNodePanel({
   );
 }
 
+function CreateSectorGroup({ parentId, onChanged }: { parentId: string; onChanged: () => void }) {
+  const t = useTranslations("subsidiaries");
+  const { current, showError } = useChartFeedback();
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  return <form className="space-y-2" onSubmit={async event => {
+    event.preventDefault();
+    if (busy || name.trim().length < 2) return;
+    setBusy(true);
+    try {
+      await api.createSubsidiary({ legalName: name.trim(), nodeType: "sector_group", parentId, locations: [] });
+      if (!current()) return;
+      setName("");
+      onChanged();
+    } catch (error) {
+      showError(error);
+    } finally {
+      setBusy(false);
+    }
+  }}>
+    <Label htmlFor="chart-group-name">{t("chart.groupName")}</Label>
+    <Input id="chart-group-name" value={name} onChange={event => setName(event.target.value)} />
+    <Button type="submit" variant="outline" disabled={busy || name.trim().length < 2}>{t("chart.addGroup")}</Button>
+  </form>;
+}
+
 /** Rename: a company's legal and short names, or a location's name (a masterkey's, `company.write`). */
 function RenameDialog({ node, onClose, onDone }: { node: CompanyTreeNodeDTO; onClose: () => void; onDone: () => void }) {
   const t = useTranslations("subsidiaries");
   const tCommon = useTranslations("common");
-  const showError = useErrorToast();
+  const { current, showError } = useChartFeedback();
   const [company, setCompany] = useState<SubsidiaryDTO | null>(null);
   const [legalName, setLegalName] = useState("");
   const [tradingName, setTradingName] = useState("");
@@ -238,6 +290,7 @@ function RenameDialog({ node, onClose, onDone }: { node: CompanyTreeNodeDTO; onC
         }
         if (name.trim() !== node.name) await api.updateLocation(node.id, { name: name.trim() });
       }
+      if (!current()) return;
       toast.success(t("companyTree.rename.saved"));
       onDone();
       onClose();
@@ -301,7 +354,7 @@ function MoveDialog({
 }) {
   const t = useTranslations("subsidiaries");
   const tCommon = useTranslations("common");
-  const showError = useErrorToast();
+  const { current, showError } = useChartFeedback();
   const targets = useMemo(() => moveTargets(tree, node), [tree, node]);
   const [parentId, setParentId] = useState("");
   useDashboardDirtyForm(parentId !== "");
@@ -315,6 +368,7 @@ function MoveDialog({
     setSaving(true);
     try {
       const next = await api.moveTreeNode(body);
+      if (!current()) return;
       toast.success(t("companyTree.move.moved", { name: node.name, parent: parent!.name }));
       onDone(next);
       onClose();
@@ -376,7 +430,7 @@ function MoveDialog({
 function RetireDialog({ node, onClose, onDone }: { node: CompanyTreeNodeDTO; onClose: () => void; onDone: (tree: CompanyTreeDTO) => void }) {
   const t = useTranslations("subsidiaries");
   const tCommon = useTranslations("common");
-  const showError = useErrorToast();
+  const { current, showError } = useChartFeedback();
   const [saving, setSaving] = useState(false);
 
   async function retire() {
@@ -385,6 +439,7 @@ function RetireDialog({ node, onClose, onDone }: { node: CompanyTreeNodeDTO; onC
     setSaving(true);
     try {
       const next = await api.retireTreeNode(body);
+      if (!current()) return;
       toast.success(t("companyTree.retire.done", { name: node.name }));
       onDone(next);
       onClose();
@@ -425,7 +480,7 @@ function RetireDialog({ node, onClose, onDone }: { node: CompanyTreeNodeDTO; onC
 function LocationsDialog({ companyId, name, onClose, onDone }: { companyId: string; name: string; onClose: () => void; onDone: () => void }) {
   const t = useTranslations("subsidiaries");
   const tCommon = useTranslations("common");
-  const showError = useErrorToast();
+  const { current, showError } = useChartFeedback();
   const [company, setCompany] = useState<SubsidiaryDTO | null>(null);
   const [locations, setLocations] = useState<LocationDTO[]>([]);
 
@@ -454,7 +509,7 @@ function LocationsDialog({ companyId, name, onClose, onDone }: { companyId: stri
     } catch (e) {
       showError(e);
     }
-    onDone();
+    if (current()) onDone();
   }
 
   return (
@@ -464,7 +519,7 @@ function LocationsDialog({ companyId, name, onClose, onDone }: { companyId: stri
           <DialogTitle>{t("companyTree.locationsTitle", { name })}</DialogTitle>
         </DialogHeader>
         {company ? (
-          <LocationsPanel subsidiary={company} locations={locations} canManage onChanged={changed} />
+          <LocationsPanel subsidiary={company} locations={locations} canManage onChanged={changed} feedback={{ current, showError }} />
         ) : (
           <p className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />

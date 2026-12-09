@@ -504,7 +504,7 @@ test("the tree's role panel for a super admin: Edit access on its own company's 
   await access.getByRole('button', { name: enUsers.accessDialog.cancel }).click();
   await expect(access).toHaveCount(0);
   // Any other company in its tree (the root above it) offers no person action.
-  const nodes = page.getByRole('tree').locator('button[data-testid^="tree-node-"]');
+  const nodes = page.getByTestId('chart-viewport').locator('button[data-testid^="tree-node-"]');
   const ids = (await nodes.evaluateAll((all) => all.map((n) => n.getAttribute('data-testid')!.slice('tree-node-'.length))))
     .filter((id) => id !== SUB.energy);
   expect(ids.length).toBeGreaterThan(0);

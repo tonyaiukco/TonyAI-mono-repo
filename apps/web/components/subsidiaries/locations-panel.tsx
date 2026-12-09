@@ -40,6 +40,7 @@ interface LocationsPanelProps {
   locations: LocationDTO[];
   /** A masterkey, or a super_admin of the company, adds, edits and deletes. */
   canManage: boolean;
+  feedback?: { current: () => boolean; showError: (error: unknown) => void };
   /** Called after any successful mutation so the parent can refetch. */
   onChanged: () => Promise<void> | void;
 }
@@ -58,10 +59,12 @@ export function LocationsPanel({
   locations,
   canManage,
   onChanged,
+  feedback,
 }: LocationsPanelProps) {
   const t = useTranslations('subsidiaries');
   const tCommon = useTranslations('common');
-  const showError = useErrorToast();
+  const defaultError = useErrorToast();
+  const showError = feedback?.showError ?? defaultError;
   const canRename = useAuthStore((state) => can(state.user?.role, 'tree.restructure'));
   const [form, setForm] = useState<LocationForm>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -95,11 +98,11 @@ export function LocationsPanel({
     try {
       if (editing) {
         await api.updateLocation(editing.id, payload.update);
-        toast.success(t('locations.updated'));
       } else {
         await api.createLocation({ subsidiaryId: subsidiary.id, ...payload.create });
-        toast.success(t('locations.added'));
       }
+      if (feedback && !feedback.current()) return;
+      toast.success(t(editing ? 'locations.updated' : 'locations.added'));
       cancelEdit();
       await onChanged();
     } catch (e) {
@@ -113,6 +116,7 @@ export function LocationsPanel({
     if (!deletingId) return;
     try {
       await api.deleteLocation(deletingId);
+      if (feedback && !feedback.current()) return;
       toast.success(t('locations.deleted'));
       if (editingId === deletingId) cancelEdit();
       await onChanged();

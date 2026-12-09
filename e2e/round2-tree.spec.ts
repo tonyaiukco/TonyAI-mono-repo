@@ -6,6 +6,7 @@ import {
   API_BASE,
   APPROVER_EMAIL,
   AUDITOR_EMAIL,
+  ENTRY_EMAIL,
   SUB,
   bearer,
   cleanupE2ESubsidiaries,
@@ -94,6 +95,13 @@ test('a masterkey moves a record-free company under another after one confirmati
     await expect(page.getByTestId('company-tree-read-only')).toHaveCount(0);
     await expect(page.getByTestId('companies-view-tree')).toHaveAttribute('aria-pressed', 'true');
 
+    const organisationTree = (await api<CompanyTreeDTO>(request, token, 'get', '/company-tree')).json;
+    const organisationPanel = await select(page, organisationTree.organisationId);
+    const organisationPerson = organisationTree.people.find(person => person.subsidiaryId === null);
+    expect(organisationPerson).toBeTruthy();
+    await expect(organisationPanel.getByTestId('tree-node-people')).toContainText(organisationPerson!.email);
+    await expect(organisationPanel.getByTestId('tree-action-manage_people')).toHaveAttribute('href', '/users?view=tree');
+
     // A company that holds records says so before anything is sent.
     let panel = await select(page, SUB.energy);
     await panel.getByTestId('tree-action-move').click();
@@ -118,6 +126,15 @@ test('a masterkey moves a record-free company under another after one confirmati
       fill(enSubsidiaries.companyTree.move.confirm, { name: mover.legalName, parent: branch.legalName, count: 1 }),
     );
     await expect(dialog.getByTestId('tree-move-holds-records')).toHaveCount(0);
+    // A stale candidate may have acquired records or changed parent while the dialog was open.
+    for (const code of ['tree_cycle', 'node_move_blocked']) {
+      await page.route('**/api/v1/company-tree/move', route => route.fulfill({ status: 409, json: { code } }), { times: 1 });
+      const rejected = page.waitForResponse(r => r.url().endsWith('/company-tree/move') && r.status() === 409);
+      await dialog.getByTestId('tree-move-submit').click();
+      await rejected;
+      await expect(dialog).toBeVisible();
+      await expect(page.getByTestId('tree-panel')).toContainText(fill(enSubsidiaries.companyTree.under, { parent: root.tradingName || root.legalName }));
+    }
     await dialog.getByTestId('tree-move-submit').click();
     await expect(page.getByText(fill(enSubsidiaries.companyTree.move.moved, { name: mover.legalName, parent: branch.legalName }))).toBeVisible();
     await expect(dialog).toHaveCount(0);
@@ -128,6 +145,21 @@ test('a masterkey moves a record-free company under another after one confirmati
     const sites = (await api<{ id: string; subsidiaryId: string }[]>(request, token, 'get', `/locations?subsidiaryId=${mover.id}`)).json;
     expect(sites).toHaveLength(1);
     expect((await treeNode(request, token, sites[0].id))?.parentId).toBe(mover.id);
+
+    // Direct locations retain their separate operations and canonical parent after the move.
+    await page.getByTestId('panel-node-' + sites[0].id).click();
+    await page.getByTestId('tree-action-rename').click();
+    const newSiteName = 'E2E Renamed Site ' + run;
+    await page.locator('#tree-rename-name').fill(newSiteName);
+    await page.getByRole('button', { name: enSubsidiaries.companyTree.rename.submit }).click();
+    await expect(page.getByTestId('tree-panel-name')).toHaveText(newSiteName);
+    const ownerPanel = await select(page, mover.id);
+    await expect(ownerPanel.getByTestId('panel-node-' + sites[0].id)).toHaveText(newSiteName);
+    await expect(ownerPanel.getByTestId('tree-action-manage_people')).toHaveAttribute('href', '/users?view=tree&node=' + mover.id);
+    await ownerPanel.getByTestId('tree-action-add_location').click();
+    await expect(page.getByTestId('tree-locations-dialog')).toContainText(newSiteName);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('tree-locations-dialog')).toHaveCount(0);
 
     // A company that holds records is refused at the API too, and stays where it was.
     const energyBefore = (await api<SubsidiaryDTO>(request, token, 'get', `/subsidiaries/${SUB.energy}`)).json.parentId;
@@ -209,9 +241,8 @@ test('a super admin may add a child company below its own company only, and move
     await expect(own.getByTestId('tree-action-add_company')).toBeVisible();
     for (const action of ['rename', 'move', 'retire']) await expect(own.getByTestId(`tree-action-${action}`)).toHaveCount(0);
     // The root above it is context only: nothing to do there.
-    const above = await select(page, root.id);
-    await expect(above.getByTestId('tree-action-add_company')).toHaveCount(0);
-    await expect(above.getByTestId('tree-panel-no-actions')).toHaveText(enSubsidiaries.companyTree.noActions);
+    await expect(page.getByTestId(`tree-node-${root.id}`)).toHaveCount(0);
+    await expect(page.getByTestId('company-tree')).toContainText(root.tradingName || root.legalName);
     // TonyAI Trading is none of its companies: not in its tree at all.
     await expect(page.getByTestId(`tree-node-${SUB.trading}`)).toHaveCount(0);
 
@@ -280,12 +311,13 @@ test('both trees show each visible company’s locations before its children in 
         await page.goto(path);
         const view = page.getByTestId('company-tree');
         await expect(view.getByTestId(`tree-node-${created[2]}`)).toBeVisible();
-        const shown = await view.locator('[data-testid^=tree-node-]').evaluateAll(nodes => nodes.map(n => n.getAttribute('data-testid')));
         for (const [i, id] of created.slice(0, 2).entries()) {
           const site = tree.nodes.find(n => n.parentId === id && n.kind === 'location')!;
-          const position = shown.indexOf(`tree-node-${site.id}`);
-          expect(position).toBeGreaterThan(shown.indexOf(`tree-node-${id}`));
-          expect(position).toBeLessThan(shown.indexOf(`tree-node-${created[i + 1]}`));
+          await expect(view.getByTestId(`tree-node-${site.id}`)).toHaveCount(0);
+          const panel = await select(page, id);
+          const items = await panel.locator('[data-testid^="panel-node-"]').evaluateAll(rows => rows.map(row => row.getAttribute('data-testid')));
+          expect(items[0]).toBe(`panel-node-${site.id}`);
+          expect(items).toContain(`panel-node-${created[i + 1]}`);
         }
       }
     }
@@ -296,5 +328,196 @@ test('both trees show each visible company’s locations before its children in 
   } finally {
     await request.patch(`${API_BASE}/me/preferences`, { headers: bearer(token), data: { language: 'en' } });
     for (const id of created.reverse()) await deleteCompanyWithFacilities(request, token, id);
+  }
+});
+
+/** A synthetic wide holding. The tree response alone is replaced on both authenticated hosts. */
+function largeChartFixture(): CompanyTreeDTO {
+  const nodes: CompanyTreeNodeDTO[] = [];
+  function companyNode(id: string, parentId: string, name: string, nodeType: CompanyTreeNodeDTO['nodeType'], label?: string, slot = 0) {
+    nodes.push({ id, parentId, kind: 'company', nodeType, name, actions: [], holdsRecords: false, active: true,
+      chartSector: label ? { label, paletteSlot: slot } : null });
+  }
+  companyNode('holding', 'org', 'Ahlatcı Holding', 'holding');
+  companyNode('gas-group', 'holding', 'Natural gas companies', 'sector_group');
+  companyNode('gas', 'gas-group', 'Ahlatcı Doğal Gaz', 'company', 'Natural gas');
+  companyNode('denizli', 'gas', 'Enerya Denizli', 'child_company', 'Natural gas');
+  companyNode('konya', 'gas', 'Enerya Konya', 'child_company', 'Natural gas');
+  companyNode('health', 'holding', 'Çorum Sağlık', 'company', 'Health', 1);
+  for (let i = 2; i < 13; i++) companyNode('sector-' + i, 'holding', 'Company ' + i, 'company', 'Sector ' + i, i % 12);
+  for (let i = 0; i < 180; i++) {
+    nodes.push({ id: 'site-' + i, parentId: i % 2 ? 'konya' : 'denizli', kind: 'location', nodeType: null,
+      name: i >= 178 ? 'Acıpayam RMS-A' : 'Station ' + i, actions: [], holdsRecords: false, active: true });
+  }
+  return { organisationId: 'org', chartRootIds: ['holding'], nodes, people: [] };
+}
+
+test('large mock hierarchy fits and navigates by company and location on both hosts', async ({ page }) => {
+  const tree = largeChartFixture();
+  await login(page, ADMIN_EMAIL);
+  await page.route('**/api/v1/company-tree', route => route.fulfill({ json: tree }));
+  for (const path of ['/subsidiaries', '/users?view=tree']) {
+    await page.goto(path);
+    const viewport = page.getByTestId('chart-viewport');
+    const cards = viewport.locator('[data-card]');
+    await expect(cards).toHaveCount(16);
+    await expect(page.getByTestId('chart-legend').getByRole('listitem')).toHaveCount(13);
+    await expect(page.getByTestId('tree-node-health')).toContainText('Health');
+    await expect(page.getByTestId('tree-node-denizli')).toContainText('Natural gas');
+    const bounds = await viewport.boundingBox();
+    expect(bounds).toBeTruthy();
+    async function expectFit() {
+      const rects = await cards.evaluateAll(items => items.map(item => {
+        const { left, top, right, bottom } = item.getBoundingClientRect();
+        return { left, top, right, bottom };
+      }));
+      const box = await viewport.boundingBox();
+      expect(rects.every(r => r.left >= box!.x && r.right <= box!.x + box!.width + 1 &&
+        r.top >= box!.y && r.bottom <= box!.y + box!.height + 1)).toBe(true);
+    }
+    await expectFit();
+    const stage = viewport.locator(':scope > div');
+    const transform = () => stage.evaluate(el => getComputedStyle(el).transform);
+    const fitted = await transform();
+    for (let repeat = 0; repeat < 2; repeat++) {
+      await page.getByRole('button', { name: enSubsidiaries.chart.zoomIn }).click();
+      await expect.poll(transform).not.toBe(fitted);
+      const beforePan = await transform();
+      const rect = await viewport.boundingBox();
+      await page.mouse.move(rect!.x + 5, rect!.y + 5);
+      await page.mouse.down();
+      await page.mouse.move(rect!.x + 55, rect!.y + 35, { steps: 3 });
+      await page.mouse.up();
+      await expect.poll(transform).not.toBe(beforePan);
+      const beforeWheel = await transform();
+      await page.mouse.wheel(0, -100);
+      await expect.poll(transform).not.toBe(beforeWheel);
+      await page.getByRole('button', { name: enSubsidiaries.chart.zoomOut }).click();
+      await page.getByRole('button', { name: enSubsidiaries.chart.fit, exact: true }).click();
+      await expect.poll(transform).toBe(fitted);
+    }
+    await page.getByRole('button', { name: 'Hide what is under Ahlatcı Doğal Gaz' }).click();
+    await expect(viewport.getByText('2 hidden')).toBeVisible();
+    await page.getByRole('searchbox').fill('ACIPAYAM RMS-A');
+    await expect(page.getByRole('button', { name: /Acıpayam RMS-A/ })).toHaveCount(2);
+    await page.getByRole('button', { name: 'Acıpayam RMS-A Enerya Denizli' }).press('Enter');
+    await expect(page.getByTestId('tree-panel-name')).toHaveText('Enerya Denizli');
+    const location = page.getByTestId('panel-node-site-178');
+    await expect(location).toBeInViewport();
+    await expect(location).toHaveAttribute('aria-current', 'true');
+    await location.evaluate(button => { button.closest('ul')!.scrollTop = 0; });
+    await expect(location).not.toBeInViewport();
+    await page.getByRole('searchbox').fill('Acıpayam');
+    await page.getByRole('button', { name: 'Acıpayam RMS-A Enerya Denizli' }).press('Enter');
+    await expect(location).toBeInViewport();
+    await page.getByRole('button', { name: enSubsidiaries.chart.close }).press('Enter');
+    const owner = page.getByTestId('tree-node-denizli');
+    await expect(owner).toBeFocused();
+    await expect(owner).toContainText('90');
+    const centered = await transform();
+    const card = await owner.boundingBox();
+    await page.mouse.move(card!.x + 15, card!.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(card!.x + 50, card!.y + 30, { steps: 3 });
+    await page.mouse.up();
+    expect(await transform()).toBe(centered);
+    // Tab into another branch at reading zoom. The chart camera brings focus
+    // into view without introducing a separate native scroll offset.
+    const lastCompany = viewport.getByTestId('tree-node-sector-12');
+    await viewport.getByTestId('tree-node-sector-11').focus();
+    await page.keyboard.press('Tab');
+    await expect(lastCompany).toBeFocused();
+    await expect(lastCompany).toBeInViewport();
+    expect(await viewport.evaluate(box => [box.scrollLeft, box.scrollTop])).toEqual([0, 0]);
+    await page.getByRole('button', { name: enSubsidiaries.chart.fit, exact: true }).click();
+    await expectFit();
+  }
+});
+
+test('chart loading, retry, empty and access refusal states clear the previous forest', async ({ page }) => {
+  await login(page, ADMIN_EMAIL);
+  let status = 503;
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/v1/company-tree', async route => {
+    await delayed;
+    await route.fulfill(status === 200 ? { json: { organisationId: 'fixture', nodes: [], people: [], chartRootIds: [] } }
+      : { status, json: { statusCode: status, code: status === 401 ? 'unauthorized' : status === 403 ? 'forbidden' : 'internal_error' } });
+  });
+  await page.goto('/subsidiaries');
+  await expect(page.getByTestId('company-tree-loading')).toBeVisible();
+  release();
+  await expect(page.getByTestId('company-tree-failed')).toBeVisible();
+  status = 200;
+  await page.getByRole('button', { name: enSubsidiaries.companyTree.retry }).click();
+  await expect(page.getByTestId('company-tree-empty')).toBeVisible();
+  for (const [code, state] of [[401, 'unauthorized'], [403, 'forbidden']] as const) {
+    status = code;
+    await page.reload();
+    await expect(page.getByTestId('company-tree-' + state)).toBeVisible();
+    await expect(page.getByTestId('chart-viewport')).toHaveCount(0);
+  }
+});
+
+test('the company picker opens the chart for the newly selected membership', async ({ page }) => {
+  await login(page, APPROVER_EMAIL, { membership: SUB.energy });
+  await page.goto('/subsidiaries');
+  await expect(page.getByTestId('tree-node-' + SUB.energy)).toBeVisible();
+  await page.getByTestId('switch-company').click();
+  await page.getByTestId('membership-tile-' + SUB.gas).click();
+  await page.waitForURL(url => url.pathname !== '/select-company');
+  await page.goto('/subsidiaries');
+  await expect(page.getByTestId('tree-node-' + SUB.gas)).toBeVisible();
+  await page.getByRole('searchbox').fill('TonyAI Energy');
+  await expect(page.getByText(enSubsidiaries.chart.noResults)).toBeVisible();
+});
+
+test('a standard user has no chart entry point on either host', async ({ page }) => {
+  await login(page, ENTRY_EMAIL, { membership: SUB.energy });
+  let chartReads = 0;
+  page.on('request', req => { if (req.url().endsWith('/company-tree')) chartReads++; });
+  await page.goto('/subsidiaries');
+  await expect(page.getByTestId('register-row-' + SUB.energy)).toBeVisible();
+  await expect(page.getByTestId('companies-view-tree')).toHaveCount(0);
+  await page.goto('/users?view=tree');
+  await expect(page.getByTestId('users-view-tree')).toHaveCount(0);
+  await expect(page.getByTestId('chart-viewport')).toHaveCount(0);
+  expect(chartReads).toBe(0);
+});
+
+test('a denied panel write rechecks access and removes a revoked chart', async ({ page }) => {
+  await login(page, ADMIN_EMAIL);
+  const tree = largeChartFixture();
+  tree.nodes.find(n => n.id === 'denizli')!.actions = ['retire'];
+  let denied = false;
+  const refusal = { status: 403, json: { code: 'forbidden', statusCode: 403 } };
+  await page.route('**/api/v1/company-tree', route => route.fulfill(denied ? refusal : { json: tree }));
+  await page.route('**/api/v1/company-tree/retire', route => {
+    denied = true;
+    return route.fulfill(refusal);
+  });
+  await page.goto('/subsidiaries');
+  await select(page, 'denizli');
+  await page.getByTestId('tree-action-retire').click();
+  await page.getByTestId('tree-retire-submit').click();
+  await expect(page.getByTestId('company-tree-forbidden')).toBeVisible();
+  await expect(page.getByTestId('chart-viewport')).toHaveCount(0);
+  await expect(page.getByTestId('tree-panel')).toHaveCount(0);
+});
+
+test('a super admin sees child creation only at parents which accept child companies', async ({ page }) => {
+  await login(page, APPROVER_EMAIL, { membership: SUB.energy });
+  const response = largeChartFixture();
+  for (const node of response.nodes.filter(node => node.kind === 'company')) node.actions = ['add_company'];
+  await page.route('**/api/v1/company-tree', route => route.fulfill({ json: response }));
+  for (const path of ['/subsidiaries', '/users?view=tree']) {
+    await page.goto(path);
+    const holding = await select(page, 'holding');
+    await expect(holding.getByTestId('tree-action-add_company')).toHaveCount(0);
+    await holding.getByTestId('panel-node-gas-group').click();
+    await expect(page.getByTestId('tree-panel-name')).toHaveText('Natural gas companies');
+    await expect(page.getByTestId('tree-action-add_company')).toHaveCount(0);
+    const company = await select(page, 'gas');
+    await expect(company.getByTestId('tree-action-add_company')).toBeVisible();
   }
 });
