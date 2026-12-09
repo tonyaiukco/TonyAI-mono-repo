@@ -255,7 +255,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     // of the six version tables. PR2 retires the issuance bridge and adds the
     // home-role mirror and the frozen legacy invitations' guard; its review
     // adds three final-state guards and a retired parent's refusal.
-    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2 + 1 + 4 + 2 + 1 + 1);
+    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2 + 1 + 4 + 2 + 1 + 1 + 2);
     // inc28-fuel-bulk (D9): TA028 on update; TA029 on every write event.
     for (const [trigger, type] of [
       ['activity_records_fuel_batch_fixed', 1 | 2 | 16],
@@ -294,7 +294,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
       });
     }
     expect(INTEGRITY_TRIGGERS.filter((t) => t.definer).map((t) => t.trigger).sort()).toEqual([
-      'emission_factors_record_delete', 'emission_factors_record_insert',
+      'claim_organisation_identity', 'emission_factors_record_delete', 'emission_factors_record_insert',
       'factor_parameters_record_delete', 'factor_parameters_record_insert', 'factor_releases_record_event',
       'inventory_applicability_cells_frozen', 'inventory_attribution_policies_frozen', 'inventory_boundaries_frozen',
       'inventory_boundary_sites_frozen', 'inventory_boundary_subsidiaries_frozen', 'inventory_sources_frozen',
@@ -493,7 +493,13 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
   });
 
   it('holds the organisation guard (LP4-01) like every other: ENABLE ALWAYS, before delete, row by row, an invoker', async () => {
-    expect(INTEGRITY_TRIGGERS.find((t) => t.table === 'organisations')).toEqual({
+    expect(INTEGRITY_TRIGGERS.find(t => t.trigger === 'organisation_identity_fixed')).toMatchObject({
+      table: 'organisations', type: 1 | 2 | 16, columns: ['id'],
+    });
+    expect(INTEGRITY_TRIGGERS.find(t => t.trigger === 'claim_organisation_identity')).toMatchObject({
+      table: 'organisations', type: 1 | 4, definer: true,
+    });
+    expect(INTEGRITY_TRIGGERS.find((t) => t.trigger === 'organisations_delete_owner_only')).toEqual({
       table: 'organisations', trigger: 'organisations_delete_owner_only', fn: 'organisations_delete_owner_only', type: 1 | 2 | 8,
     });
     expect(INTEGRITY_TRIGGERS.find((t) => t.table === 'subsidiaries')).toEqual({

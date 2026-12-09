@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@tonyai/db';
 import {
@@ -11,7 +11,8 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { lockAndReadActor } from '../auth/access-admin.service';
 import type { RequestUser } from '../auth/auth.types';
-import { ResourceNotFoundError } from '../common/api-error';
+import { triggerRaise } from '../common/trigger-raise';
+import { errorBody, ResourceNotFoundError } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
 import { createDefaultSubsidiary } from '../subsidiaries/default-subsidiary';
 
@@ -88,6 +89,14 @@ export class OrganisationCreationService {
         return { organisationId, rootSubsidiaryId: root.id };
       });
     } catch (err) {
+      if (triggerRaise(err, ['TA035'])) {
+        const creation = await this.prisma.auditLog.findFirst({
+          where: { organisationId, userId: actor.id, action: 'create', entity: 'organisation', entityId: organisationId },
+          select: { id: true },
+        });
+        if (!creation) throw new ResourceNotFoundError('organisation_not_found');
+        throw new ConflictException(errorBody('organisation_id_retired', 'This organisation was deleted. Start a new creation request.'));
+      }
       // The same request committed by an overlapping retry: answer it.
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
         const again = await this.existing(this.prisma, organisationId, actor.id);

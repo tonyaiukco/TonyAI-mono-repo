@@ -280,6 +280,18 @@ describe('3.2 a masterkey opens an independent organisation', () => {
     expect(records.items).toEqual([]);
     // Two active organisations now: a request names one.
     expect((await http.call(A.users.masterkey.id, 'GET', '/subsidiaries')).json?.code).toBe('organisation_selection_required');
+
+    // Simulate the later owner-authorised deletion. Retry must not attach a
+    // new tenant to retained history or disclose the deleted ID to a stranger.
+    await runtime.platformOrganisationEvent.create({ data: { organisationId: requestId, actorId: A.users.masterkey.id, action: 'delete' } });
+    await owner.organisation.delete({ where: { id: requestId } });
+    const replay = await http.call(A.users.masterkey.id, 'POST', '/organisations', body);
+    expect([replay.status, replay.json?.code]).toEqual([409, 'organisation_id_retired']);
+    expect((await http.call(other.id, 'POST', '/organisations', body)).status).toBe(404);
+    expect(await owner.organisation.count({ where: { id: requestId } })).toBe(0);
+    expect(await owner.profile.count({ where: { id: A.users.masterkey.id } })).toBe(1);
+    expect(await owner.auditLog.count({ where: { organisationId: requestId } })).toBe(audits);
+    expect(await runtime.platformOrganisationEvent.count({ where: { organisationId: requestId } })).toBe(1);
   });
 });
 
