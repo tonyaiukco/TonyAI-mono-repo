@@ -3422,6 +3422,13 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   /** phase3-round2-foundation: `X-TonyAI-Organisation` names an organisation the
    *  caller holds no active membership of — removed, offboarded or unrelated
    *  alike. No params. */
+  current_organisation_hide_forbidden: 409,
+  staff_required: 403,
+  organisation_archived: 409,
+  organisation_id_retired: 409,
+  deletion_forbidden: 403,
+  deletion_has_children: 409,
+  deletion_has_inventory: 409,
   organisation_not_found: 404,
   location_not_found: 404,
   record_not_found: 404,
@@ -8752,3 +8759,9 @@ export * from './organisations';
 export * from './review-assignment';
 export * from './boundary-declaration';
 export * from './company-tree';
+export { CATEGORY_PRESENTATION, projectCategoryPresentation, categoryDescriptionLeaves } from './category-presentation';
+
+export function otherFuelDescriptionOptions(geographyCode: string | null): readonly ActivityTypeSpec[] {
+  return offeredActivityTypes('Fuel', geographyCode);
+}
+export type * from './organisation-lifecycle';

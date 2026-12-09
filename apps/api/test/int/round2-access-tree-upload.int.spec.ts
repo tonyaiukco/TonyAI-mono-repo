@@ -280,6 +280,33 @@ describe('3.2 a masterkey opens an independent organisation', () => {
     expect(records.items).toEqual([]);
     // Two active organisations now: a request names one.
     expect((await http.call(A.users.masterkey.id, 'GET', '/subsidiaries')).json?.code).toBe('organisation_selection_required');
+
+    // Simulate the later owner-authorised deletion. Retry must not attach a
+    // new tenant to retained history or disclose the deleted ID to a stranger.
+    const target = await runtime.organisation.findUniqueOrThrow({ where: { id: requestId } });
+    await runtime.platformOrganisationEvent.create({
+      data: { organisationId: target.id, organisationName: target.legalName, actorId: A.users.masterkey.id, action: 'create' },
+    });
+    const renamed = body.legalName + ' renamed';
+    await owner.organisation.update({ where: { id: requestId }, data: { legalName: renamed } });
+    await owner.$transaction(async tx => {
+      const deleted = await tx.organisation.delete({ where: { id: requestId } });
+      await tx.platformOrganisationEvent.create({
+        data: { organisationId: deleted.id, organisationName: deleted.legalName, actorId: A.users.masterkey.id, action: 'delete' },
+      });
+    });
+    const replay = await http.call(A.users.masterkey.id, 'POST', '/organisations', body);
+    expect([replay.status, replay.json?.code]).toEqual([409, 'organisation_id_retired']);
+    expect((await http.call(other.id, 'POST', '/organisations', body)).status).toBe(404);
+    expect(await owner.organisation.count({ where: { id: requestId } })).toBe(0);
+    expect(await owner.profile.count({ where: { id: A.users.masterkey.id } })).toBe(1);
+    expect(await owner.auditLog.count({ where: { organisationId: requestId } })).toBe(audits);
+    expect(await runtime.platformOrganisationEvent.findMany({
+      where: { organisationId: requestId }, select: { action: true, organisationName: true }, orderBy: { action: 'asc' },
+    })).toEqual([
+      { action: 'create', organisationName: body.legalName },
+      { action: 'delete', organisationName: renamed },
+    ]);
   });
 });
 

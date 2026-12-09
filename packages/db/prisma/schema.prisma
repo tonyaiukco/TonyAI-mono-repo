@@ -121,6 +121,9 @@ enum ActivityRecordStatus {
 }
 
 model Profile {
+  hiddenOrganisations HiddenOrganisation[]
+  hiddenCompanies HiddenCompany[]
+  staffIdentity PlatformStaff?
   id                      String                   @id @db.Uuid // = auth.users.id
   /// Trimmed and lower-case (CHECK `profiles_email_normalised`, LP4-01): looked
   /// up by exact equality; the unique index is then case-insensitive in effect.
@@ -172,6 +175,8 @@ model Profile {
 }
 
 model Organisation {
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(6)
+  hiddenBy HiddenOrganisation[]
   id                    String                   @id @default(uuid()) @db.Uuid
   legalName             String                   @map("legal_name")
   tradingName           String?                  @map("trading_name")
@@ -318,6 +323,8 @@ model ChartSectorColour {
 }
 
 model Subsidiary {
+  creatorId String? @map("creator_id") @db.Uuid
+  hiddenBy HiddenCompany[]
   id                     String                          @id @default(uuid()) @db.Uuid
   organisationId         String                          @map("organisation_id") @db.Uuid
   organisation           Organisation                    @relation(fields: [organisationId], references: [id], onDelete: Cascade)
@@ -406,6 +413,7 @@ model Subsidiary {
 }
 
 model Location {
+  creatorId String? @map("creator_id") @db.Uuid
   id                  String                      @id @default(uuid()) @db.Uuid
   subsidiaryId        String                      @map("subsidiary_id") @db.Uuid
   subsidiary          Subsidiary                  @relation(fields: [subsidiaryId], references: [id], onDelete: Cascade)
@@ -2121,4 +2129,48 @@ model ReportingYearRevision {
   revision BigInt @default(0)
   @@id([organisationId, reportingYear])
   @@map("reporting_year_revisions")
+}
+
+model HiddenOrganisation {
+  userId         String @map("user_id") @db.Uuid
+  organisationId String @map("organisation_id") @db.Uuid
+  user           Profile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  @@id([userId, organisationId])
+  @@map("hidden_organisations")
+}
+
+model HiddenCompany {
+  userId         String @map("user_id") @db.Uuid
+  organisationId String @map("organisation_id") @db.Uuid
+  subsidiaryId   String @map("subsidiary_id") @db.Uuid
+  user           Profile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subsidiary     Subsidiary @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade)
+  @@id([userId, subsidiaryId])
+  @@map("hidden_companies")
+}
+
+model PlatformStaff {
+  userId String @id @map("user_id") @db.Uuid
+  user Profile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@map("platform_staff")
+}
+
+// Stable target and actor identities outlive the account and tenant.
+model PlatformOrganisationEvent {
+  id String @id @default(uuid()) @db.Uuid
+  organisationId String @map("organisation_id") @db.Uuid
+  /// Legal name at the time of the event, retained in platform history.
+  organisationName String @map("organisation_name")
+  actorId String @map("actor_id") @db.Uuid
+  action String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  @@index([organisationId, createdAt])
+  @@map("platform_organisation_events")
+}
+
+// Inserted exactly once by the database whenever an organisation is created.
+model IssuedOrganisationId {
+  id String @id @db.Uuid
+  @@map("issued_organisation_ids")
 }

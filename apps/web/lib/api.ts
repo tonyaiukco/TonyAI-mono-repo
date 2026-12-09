@@ -1,4 +1,9 @@
 import type {
+  SelectorTarget,
+  SelectorPreferencesDTO,
+  StaffOrganisationDTO,
+  DeletionPreviewDTO,
+  DeletedOrganisationDTO,
   BulkColumnsDTO,
   BulkMappingDTO,
   BulkPackagesResultDTO,
@@ -787,6 +792,20 @@ export const api = {
   kpi: () => apiFetch<DashboardKpi>("/kpi"),
 
   // --- The organisation (inc26-group-tree) ---
+  listSelectorPreferences: () => apiFetch<SelectorPreferencesDTO>("/me/selector-preferences"),
+  setSelectorVisibility: (target: SelectorTarget, hidden: boolean) =>
+    apiFetch<SelectorPreferencesDTO>("/me/selector-preferences", {
+      method: "PUT", body: JSON.stringify({ target, hidden }),
+    }),
+  previewSubsidiaryDeletion: (id: string) => apiFetch<DeletionPreviewDTO>(`/subsidiaries/${id}/deletion-preview`),
+  previewLocationDeletion: (id: string) => apiFetch<DeletionPreviewDTO>(`/locations/${id}/deletion-preview`),
+  listStaffOrganisations: () => apiFetch<StaffOrganisationDTO[]>("/staff/organisations"),
+  setOrganisationArchive: (id: string, archived: boolean) =>
+    apiFetch<StaffOrganisationDTO>(`/staff/organisations/${id}/archive`, {
+      method: "PUT", body: JSON.stringify({ archived }),
+    }),
+  previewOrganisationDeletion: (id: string) => apiFetch<DeletionPreviewDTO>(`/staff/organisations/${id}/deletion-preview`),
+  deleteOrganisation: (id: string) => apiFetch<DeletedOrganisationDTO>(`/staff/organisations/${id}`, { method: "DELETE" }),
   getOrganisation: () => apiFetch<OrganisationDTO>("/organisation"),
   /**
    * PR2 (item 23): a masterkey opens an independent organisation; the caller

@@ -224,6 +224,11 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   import_batches: ['SELECT', 'INSERT'],
   // Append-only: written with every mutation, read by /audit.
   audit_log: ['SELECT', 'INSERT'],
+  hidden_companies: ['SELECT', 'INSERT', 'DELETE'],
+  hidden_organisations: ['SELECT', 'INSERT', 'DELETE'],
+  platform_staff: ['SELECT'],
+  platform_organisation_events: ['SELECT', 'INSERT'],
+  issued_organisation_ids: [],
   storage_intents: SIUD,
   // LP3-04's inventory boundary: read by the dataset producer's reader, the
   // routes and the subsidiary and site delete paths' counts (W9); written by
@@ -453,7 +458,7 @@ export const RUNTIME_COLUMN_UPDATES = Object.freeze({
   // The consolidation approach (inc26-group-tree, D8) and the row's version;
   // never the organisation's name, country, geography or offboarding.
   // inc26-central-reporter-onboarding (D8): the wizard's finish, set once.
-  organisations: ['consolidation_approach', 'updated_at', 'onboarding_completed_at'],
+  organisations: ['consolidation_approach', 'updated_at', 'onboarding_completed_at', 'archived_at'],
   // What `confirm` writes — and PR C's capture, which freezes unconfirmed —
   // the four columns the guard lets change (TA014); never the organisation,
   // year, version or author.
@@ -1184,6 +1189,8 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
   // there (Open questions, "LP3-03 PR B" (20)), and a later trigger cannot
   // undo the guard's refusal.
   { table: 'activity_records', trigger: 'activity_records_lifecycle_writer', fn: 'activity_records_lifecycle_writer', type: ROW | BEFORE | ON.insert | ON.update },
+  { table: 'organisations', trigger: 'organisation_identity_fixed', fn: 'organisation_identity_fixed', type: ROW | BEFORE | ON.update, columns: ['id'] },
+  { table: 'organisations', trigger: 'claim_organisation_identity', fn: 'claim_organisation_identity', type: ROW | ON.insert, definer: true },
   { table: 'organisations', trigger: 'organisations_delete_owner_only', fn: 'organisations_delete_owner_only', type: ROW | BEFORE | ON.delete },
   { table: 'subsidiaries', trigger: 'subsidiaries_stay_in_organisation', fn: 'subsidiaries_stay_in_organisation', type: ROW | BEFORE | ON.update },
   // LP4-02: a release left unsealed by its loading transaction is refused at

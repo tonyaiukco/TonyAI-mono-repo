@@ -19,11 +19,15 @@ it('gates an auditor by edition, preserves an independent receipt on revision an
       data: { kind, version, publishedAt, tr: 'Test metni', en: 'Test notice' },
     });
     const rlsActor = tenant.users.masterkey;
+    await tx.hiddenCompany.create({ data: { userId: rlsActor.id, organisationId: tenant.organisationId, subsidiaryId: tenant.subsidiaryId } });
+    await tx.hiddenOrganisation.create({ data: { userId: rlsActor.id, organisationId: tenant.organisationId } });
     const visible = async () => {
       await tx.$executeRawUnsafe('SET LOCAL ROLE authenticated');
       await tx.$executeRaw`SELECT set_config('request.jwt.claim.sub', ${rlsActor.id}, true),
         set_config('request.jwt.claims', ${JSON.stringify({ sub: rlsActor.id, role: 'authenticated' })}, true)`;
       const rows = await tx.subsidiary.findMany({ where: { id: tenant.subsidiaryId }, select: { id: true } });
+      expect(await tx.hiddenCompany.count({ where: { subsidiaryId: tenant.subsidiaryId } })).toBe(rows.length);
+      expect(await tx.hiddenOrganisation.count({ where: { organisationId: tenant.organisationId } })).toBe(rows.length);
       await tx.$executeRawUnsafe('RESET ROLE');
       return rows.length;
     };
