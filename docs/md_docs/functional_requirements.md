@@ -16,7 +16,7 @@ Changing the reporting context (company, year, scope, category) must refresh and
 - subsidiaries
 
 ### 1.3 Data Isolation
-A masterkey and an auditor read the whole organisation; a super_admin and a standard user work only in the companies they are granted, a standard user further narrowed to the categories ticked on each grant. Grants never pass down the group tree.
+A masterkey and an auditor read the whole organisation; a super_admin works in the company of its selected membership and every company and location beneath it in the current tree (Phase 3 Round 6 item 40); a standard user works only in the companies it is granted, narrowed to the categories ticked on each grant. A standard user's or central reporter's grant never passes down the group tree.
 
 ---
 
