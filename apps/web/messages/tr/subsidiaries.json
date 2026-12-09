@@ -407,5 +407,19 @@
     "list": "Liste",
     "addCompany": "Şirket ekle",
     "switchCompany": "Şirket değiştir"
+  },
+  "chart": {
+    "search": "Şirket veya lokasyon ara",
+    "noResults": "Eşleşme bulunamadı",
+    "fit": "Sığdır",
+    "zoomIn": "Yakınlaştır",
+    "zoomOut": "Uzaklaştır",
+    "locations": "{count} lokasyon",
+    "hidden": "{count} gizli",
+    "close": "Paneli kapat",
+    "children": "Alt şirketler",
+    "groups": "Sektör grupları",
+    "addGroup": "Sektör grubu ekle",
+    "groupName": "Grup adı"
   }
 }

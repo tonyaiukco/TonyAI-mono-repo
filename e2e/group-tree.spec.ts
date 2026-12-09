@@ -467,6 +467,15 @@ test('the gas reviewer follows companies and locations into and out of the selec
     for (const id of [gas, enerya, cedas, denizli, konya, kargaz, surmeli, corum]) {
       await expect(page.getByTestId('tree-node-' + id)).toBeVisible();
     }
+    const hiddenBranch = page.getByRole('button', { name: `Hide what is under Ahlatcı Doğal Gaz ${run}` });
+    await hiddenBranch.click();
+    await expect(page.getByTestId('tree-node-' + denizli)).toHaveCount(0);
+    const search = page.getByRole('searchbox');
+    await search.fill('E2E movable gas company');
+    await expect(page.getByText(enSubsidiaries.chart.noResults)).toBeVisible();
+    await search.fill('Enerya Denizli');
+    await page.getByRole('button', { name: new RegExp(`Enerya Denizli ${run}`) }).click();
+    await expect(page.getByTestId('tree-panel-name')).toHaveText(`Enerya Denizli ${run}`);
     await page.goto('/users');
     await page.getByTestId('users-view-tree').click();
     await expect(page.getByTestId('tree-node-' + kargaz)).toBeVisible();
@@ -509,6 +518,98 @@ test('the gas reviewer follows companies and locations into and out of the selec
     expect((await get('/locations/' + location.json.id)).status).toBe(404);
     expect((await get('/subsidiaries/' + moving)).status).toBe(404);
   } finally {
+    await teardown(request, admin, made);
+  }
+});
+
+test('a holding panel creates and renames an empty sector group and adds a company to that exact group', async ({ page, request }) => {
+  const admin = await getAccessToken(request, ADMIN_EMAIL);
+  const root = await rootOf(request, admin);
+  const name = 'E2E Test Co Group ' + Date.now().toString(36);
+  const renamed = name + ' renamed';
+  const made: string[] = [];
+  let releaseRegister!: () => void;
+  const registerDelay = new Promise<void>(resolve => { releaseRegister = resolve; });
+  try {
+    await login(page, ADMIN_EMAIL);
+    await page.route('**/api/v1/locations?includeRetired=true', async route => {
+      await registerDelay;
+      await route.continue();
+    });
+    const initialList = page.waitForResponse(r => r.url().endsWith('/subsidiaries') && r.request().method() === 'GET');
+    await page.goto('/subsidiaries');
+    await initialList;
+    await page.getByTestId('tree-node-' + root.id).click();
+    await page.getByLabel(enSubsidiaries.chart.groupName).fill(name);
+    // Hold the real POST response until the originating form is unmounted.
+    let release!: () => void;
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/api/v1/subsidiaries', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      const response = await route.fetch();
+      expect(response.status()).toBe(201);
+      const group: SubsidiaryDTO = await response.json();
+      made.push(group.id);
+      await delayed;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    try {
+      await page.getByRole('button', { name: enSubsidiaries.chart.addGroup }).click();
+      await expect.poll(() => made.length).toBe(1);
+      await page.getByTestId('tree-node-' + SUB.energy).click();
+      await expect(page.getByLabel(enSubsidiaries.chart.groupName)).toHaveCount(0);
+    } finally {
+      release();
+    }
+    const groupId = made[0];
+    await page.getByTestId('tree-node-' + root.id).click();
+    await expect(page.getByTestId('tree-node-' + groupId)).toHaveCount(0);
+    await expect(page.getByTestId('panel-node-' + groupId)).toHaveText(name);
+
+    // Let the older register refresh complete while the new group's form is open.
+    await page.getByTestId('panel-node-' + groupId).click();
+    await page.getByTestId('tree-action-add_company').click();
+    const firstDialog = page.getByRole('dialog');
+    const chosenSector = firstDialog.getByRole('combobox', { name: enSubsidiaries.form.sector });
+    await expect(chosenSector).toHaveText(name);
+    const topButton = page.locator('button').filter({ hasText: enSubsidiaries.list.add });
+    await expect(topButton).toBeDisabled();
+    releaseRegister();
+    await expect(topButton).toBeEnabled();
+    await expect(chosenSector).toHaveText(name);
+    await firstDialog.getByRole('button', { name: 'Cancel' }).click();
+
+    await topButton.click();
+    const topDialog = page.getByRole('dialog');
+    await topDialog.getByRole('combobox', { name: enSubsidiaries.form.sector }).click();
+    await expect(page.getByRole('option', { name, exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await topDialog.getByRole('button', { name: 'Cancel' }).click();
+
+    await page.getByTestId('tree-action-rename').click();
+    await page.locator('#tree-rename-legal').fill(renamed);
+    await page.getByRole('button', { name: enSubsidiaries.companyTree.rename.submit }).click();
+    await expect(page.getByTestId('tree-panel-name')).toHaveText(renamed);
+    await page.getByTestId('tree-action-add_company').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('combobox', { name: enSubsidiaries.form.sector })).toHaveText(renamed);
+    await dialog.getByTestId('register-company-legal-name').fill(name + ' company');
+    await dialog.getByTestId('register-company-short-name').fill(name + ' company');
+    const created = page.waitForResponse(r => r.url().endsWith('/subsidiaries') && r.request().method() === 'POST');
+    await dialog.getByRole('button', { name: 'Create' }).click();
+    const result = await created;
+    expect(result.status()).toBe(201);
+    const child: SubsidiaryDTO = await result.json();
+    made.push(child.id);
+    expect(child.parentId).toBe(groupId);
+    await page.waitForURL(url => url.pathname === '/subsidiaries/' + child.id);
+    for (const path of ['/subsidiaries', '/users?view=tree']) {
+      await page.goto(path);
+      await expect(page.getByTestId('tree-node-' + child.id)).toContainText(renamed);
+      await expect(page.getByTestId('chart-legend').getByText(renamed, { exact: true })).toBeVisible();
+    }
+  } finally {
+    releaseRegister();
     await teardown(request, admin, made);
   }
 });
