@@ -6,6 +6,7 @@ Review follow-ups and findings that were not fixed in the change that raised the
 
 | Group | Filed | Package or pull request | Items | Launch-blocking |
 |---|---|---|---|---|
+| [Phase 3 Round 6 PR 1 follow-ups](2026-12-09-phase3-round6-pr1.md) | 2026-12-09 | phase3-round6-foundation (#428) | 6 | — |
 | [Phase 3 Rounds 4 and 5 PR 2 follow-ups](2026-12-08-phase3-round4-round5-pr2.md) | 2026-12-08 | phase3-round4-round5-ui (#425), K1 (#426) | 13 | — |
 | [Phase 3 Round 5 PR 1 follow-ups](2026-12-07-phase3-round5-pr1.md) | 2026-12-07 | phase3-round5-data-contracts (#423) | 9 | — |
 | [Phase 3 Round 3 follow-ups](2026-12-06-phase3-round3.md) | 2026-12-06 | phase3-round3-qa-fixes (#416, #419, #418) | 20 | — |

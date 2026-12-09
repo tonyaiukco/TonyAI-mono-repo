@@ -173,6 +173,28 @@ Also new: `locations.retired_at` / `retired_by` (a retired location keeps its id
 
 **Legacy pending items.** A record or package without a review assignment — submitted before the release, or by the previous application revision during the rollout window — keeps today's routing (`recordApprover` on current roles); `round2-upgrade.mjs compare` reports how many. They are assigned only by a later audited reconciliation, never by guessing a historical route.
 
+### Round 6 foundation (`phase3-round6-foundation`)
+
+Migration `20261209120000_phase3_round6_foundation` (Phase 3 Round 6, items 40 and 41; PR #428), additive. It adds a review receiver for the ancestor approval of item 40 and the stored sector colours of item 41's company chart. Neither changes who decides an item or what a tree reader may see.
+
+| Table or column | Holds | Written by |
+| --- | --- | --- |
+| `review_assignments.receiving_subsidiary_id` | the company whose reviewers receive a submission attempt, apart from the owning company (`subsidiary_id`, which the record and package keys keep). Nullable: null on every row written before the release and by the current writer. The composite key `(receiving_subsidiary_id, organisation_id)` → `subsidiaries(id, organisation_id)` (`ON DELETE NO ACTION`) keeps the receiver in the owner's organisation and keeps a receiver from being deleted while it holds another company's routing history. `review_assignments_receiver_queue_check` allows a receiver only on the `company_super_admins` queue | no writer yet; PR 2 (item 40) stores explicit receivers. The runtime role inserts assignments and never updates them, so a receiver is immutable |
+| `chart_sector_colours` | per organisation, one row per sector key: `palette_slot` (0–11) and `active` (an active, unretired company uses the sector). Primary key `(organisation_id, label)`; deleted with the organisation | the `subsidiaries_chart_sectors` trigger alone (`AFTER INSERT OR DELETE OR UPDATE OF sector, legal_name, trading_name, node_type, parent_id, organisation_id, retired_at, reporting_status`, a definer, enabled always), so either application revision keeps colours current. The migration allocated colours for every organisation |
+
+**A company's sector.** The display name of the nearest enclosing sector group; otherwise the company's own sector with surrounding spaces trimmed. Holdings, sub-holdings and companies with neither have none. Colours are kept per sector key, `chart_sector_key(label)`: the trimmed, Unicode-normalised name in lower case, with `I`, `İ`, `ı` and `i` treated as one letter. Other accents and punctuation stay significant, and the displayed name stays as entered ([D-20261209-01](../decisions/log/2026-12.md#d-20261209-01)).
+
+**Allocation.** `allocate_chart_sectors` reconciles an organisation's colours with its current tree under one advisory lock per organisation (`tonyai.chart_sector_colours`) and in the writer's transaction:
+
+- Sectors used by an active company are placed first and keep their slot. A sector that was already active wins a contested slot over one that becomes active again.
+- A new sector takes the least-used slot, the lowest first. With more than twelve active sectors, slots are shared.
+- A sector with no active company (an empty sector group, retired companies only) keeps its slot only where no active sector needs it. A sector no longer in the tree is released, and its slot becomes free.
+- A rename of a sector group carries its colour to the new name, unless the old name is still used elsewhere (a split, which gives the new name a colour of its own) or the new name already has one (a merge, which takes it).
+
+Every change is audited as an `update` of the `organisation` with no actor and the diff `{ chartSectorColour: 'assigned' | 'released', paletteSlot, label, active }`. The audit trail is read by masterkeys and auditors only. The table is API-only: RLS is on (never `FORCE`), the runtime role reads it and executes `chart_sector_key`, and no client role reads it.
+
+**Upgrade.** The application can roll back to the previous image with the schema in place: the previous writer leaves the receiver null, and the trigger keeps colours current. A pending company-queue assignment reads its owning company as its receiver. The pre-cutover rehearsal template is `apps/api/test/upgrade/pre-cutover/round6-foundation.fixture.ts.template`.
+
 ## Roles (RBAC)
 
 The four roles of INC-2.6 §1 and §6 (OpenSpec `inc26-roles-approval-chain`). Every account holds exactly one; the canonical list is `USER_ROLES` in `@tonyai/shared-types`, the same four as Prisma's `UserRole` and the `"UserRole"` enum.
