@@ -10,6 +10,7 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261209-02](log/2026-12.md#d-20261209-02) | 2026-12-09 | The company chart says "konum" (location count, search); "{count} gizli" for a folded branch, retired locations in the count and "Kullanımdan kaldır" accepted as built (owner; Round 6 item 41, PR #434) |  |
 | [D-20261209-01](log/2026-12.md#d-20261209-01) | 2026-12-09 | Chart sector colours are organisation-wide (one colour per sector across views, renames, case and Turkish I); the tree discloses sector metadata for authorised companies only; the indirect inference by a scoped super_admin creating a child company is accepted (owner; Round 6 item 41, PR #428) |  |
 | [D-20261207-02](log/2026-12.md#d-20261207-02) | 2026-12-07 | Issued reports count approved and locked records only from dataset schema 8; submitted and under-review records are listed as awaiting approval and keep their gaps; earlier captures unchanged; live screens keep the counted statuses (owner; Round 4 item 33, K1, PR #426) |  |
 | [D-20261207-01](log/2026-12.md#d-20261207-01) | 2026-12-07 | A bulk fuel package counts in totals and the pending indicator only on approval; manual records keep their counted statuses (owner; Round 5 item 37.5, PR #423) |  |

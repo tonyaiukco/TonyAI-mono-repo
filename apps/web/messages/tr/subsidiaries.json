@@ -409,12 +409,12 @@
     "switchCompany": "Şirket değiştir"
   },
   "chart": {
-    "search": "Şirket veya lokasyon ara",
+    "search": "Şirket veya konum ara",
     "noResults": "Eşleşme bulunamadı",
     "fit": "Sığdır",
     "zoomIn": "Yakınlaştır",
     "zoomOut": "Uzaklaştır",
-    "locations": "{count} lokasyon",
+    "locations": "{count} konum",
     "hidden": "{count} gizli",
     "close": "Paneli kapat",
     "children": "Alt şirketler",

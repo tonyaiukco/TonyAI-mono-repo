@@ -396,6 +396,13 @@ describe("the dashboard and Emissions vocabularies (LP4-04 slice 2 PR B)", () =>
     expect(en.common.entity.unnamedSite).toBe(UNNAMED_SITE_ENTITY_LABEL.replace('Facility', 'Location'));
   });
 
+  it("the company chart names a location \"konum\" in Turkish, as the side panel does (owner decision D-20261209-02)", () => {
+    const chart = MESSAGES.tr.subsidiaries.chart;
+    expect(chart.locations).toBe("{count} konum");
+    expect(chart.search).toBe("Şirket veya konum ara");
+    expect(JSON.stringify(chart)).not.toMatch(/lokasyon/i);
+  });
+
   it.each(SUPPORTED_LOCALES)("%s: a short matrix header and a label per category", (locale) => {
     expect(Object.keys(MESSAGES[locale].dashboard.matrix.short).sort()).toEqual([...CATEGORIES].sort());
   });
