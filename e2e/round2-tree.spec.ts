@@ -418,7 +418,8 @@ test('large mock hierarchy fits and navigates by company and location on both ho
     const card = await owner.boundingBox();
     await page.mouse.move(card!.x + 15, card!.y + 10);
     await page.mouse.down();
-    await page.mouse.move(card!.x + 50, card!.y + 30, { steps: 3 });
+    // End outside the button so releasing the drag cannot also activate the card.
+    await page.mouse.move(card!.x + card!.width + 10, card!.y + 30, { steps: 3 });
     await page.mouse.up();
     expect(await transform()).toBe(centered);
     // Tab into another branch at reading zoom. The chart camera brings focus

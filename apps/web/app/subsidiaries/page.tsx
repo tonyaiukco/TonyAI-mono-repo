@@ -3,7 +3,7 @@
 import { sectorLabel } from "@/lib/vocabulary";
 import { useLocale, useTranslations } from "use-intl";
 import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Sidebar } from "@/components/dashboard/sidebar";
 import { SignOutButton } from "@/components/dashboard/sign-out-button";
@@ -113,6 +113,7 @@ export default function SubsidiariesPage() {
   const [loading, setLoading] = useState(true);
   const [addOpen, setAddOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [formNodes, setFormNodes] = useState<SubsidiaryDTO[]>([]);
   const [form, setForm] = useState<CompanyFormValues>(EMPTY_COMPANY_FORM);
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [initialForm, setInitialForm] = useState(EMPTY_COMPANY_FORM);
@@ -184,19 +185,32 @@ export default function SubsidiariesPage() {
   const showsTree = mayBrowseTree(user);
   const shownView: CompaniesView = showsTree ? view : "list";
   const creator = mayCreateOrganisation(user);
-  const sectorOptions = sectorChoices(subsidiaries, (key) => tOnboarding(`sectorGroups.suggestions.${key}`));
+  const sectorOptions = sectorChoices(formNodes, (key) => tOnboarding(`sectorGroups.suggestions.${key}`));
   const locCount = (subsidiaryId: string) => locations.filter((l) => l.subsidiaryId === subsidiaryId).length;
 
   // Coverage read after the dialog opened: its geography default, once known.
   useEffect(() => {
     if (!addOpen || form.geographyCode !== "" || pricedGeos.priced === null) return;
-    const parent = subsidiaries.find((s) => s.id === form.parentId);
-    setInitialForm(f => f.geographyCode === "" ? { ...f, geographyCode: pricedGeos.defaultFor(subsidiaries.find(s => s.id === f.parentId)?.geographyCode) } : f);
+    const parent = formNodes.find((s) => s.id === form.parentId);
+    setInitialForm(f => f.geographyCode === "" ? { ...f, geographyCode: pricedGeos.defaultFor(formNodes.find(s => s.id === f.parentId)?.geographyCode) } : f);
     setForm((f) => (f.geographyCode === "" ? { ...f, geographyCode: pricedGeos.defaultFor(parent?.geographyCode) } : f));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [addOpen, pricedGeos.priced]);
 
-  function openAdd(parentId?: string | null, nodes = subsidiaries) {
+  const addRequest = useRef(0);
+  async function openAdd(parentId?: string | null) {
+    const request = ++addRequest.current;
+    const selection = useReportingContextStore.getState().membership;
+    const current = () => request === addRequest.current && useReportingContextStore.getState().membership === selection;
+    let nodes: SubsidiaryDTO[];
+    try {
+      nodes = await api.listSubsidiaries();
+    } catch (error) {
+      if (current()) companyWriteError(error);
+      return;
+    }
+    if (!current()) return;
+    setFormNodes(nodes);
     // The parent company is the tree's chosen company, else preset to the
     // organisation's root (a masterkey), or the first company a super_admin
     // may place a child company under.
@@ -234,7 +248,7 @@ export default function SubsidiariesPage() {
   async function handleSave() {
     const selection = useReportingContextStore.getState().membership;
     const current = () => useReportingContextStore.getState().membership === selection;
-    const made = companyCreateBody(form, subsidiaries, sectorOptions);
+    const made = companyCreateBody(form, formNodes, sectorOptions);
     if (made.refusal) {
       toast.error(t(`form.${made.refusal}`));
       return;
@@ -356,17 +370,7 @@ export default function SubsidiariesPage() {
             </div>
           )}
 
-          {shownView === "tree" && <CompanyTree onAddCompany={async parentId => {
-            const selection = useReportingContextStore.getState().membership;
-            try {
-              const nodes = await api.listSubsidiaries();
-              if (useReportingContextStore.getState().membership !== selection) return;
-              setSubsidiaries(nodes);
-              openAdd(parentId, nodes);
-            } catch (error) {
-              if (useReportingContextStore.getState().membership === selection) companyWriteError(error);
-            }
-          }} key={treeVersion} />}
+          {shownView === "tree" && <CompanyTree onAddCompany={openAdd} key={treeVersion} />}
 
           {shownView === "list" && (
           <Card>
@@ -471,7 +475,7 @@ export default function SubsidiariesPage() {
             form={form}
             onChange={setForm}
             sectors={sectorOptions}
-            parents={parents}
+            parents={parentCompanyChoices(formNodes, canManage)}
             geographyChoices={(preferred) => pricedGeos.choices(undefined, preferred)}
             geographyFailed={pricedGeos.failed}
             logoFile={logoFile}

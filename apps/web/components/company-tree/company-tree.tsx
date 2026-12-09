@@ -113,7 +113,9 @@ function ScopedCompanyTree({ variant = "companies", onAddCompany, onManagePeople
     ++epoch.current;
     accept(next);
   }, [accept]);
-  const reload = useCallback(() => setAttempt((n) => n + 1), []);
+  const reload = useCallback(() => {
+    if (current()) setAttempt(n => n + 1);
+  }, [current]);
 
   const feedback = useMemo(() => ({ current, recheck: () => {
     ++epoch.current;

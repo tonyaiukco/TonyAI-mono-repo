@@ -221,13 +221,12 @@ function CreateSectorGroup({ parentId, onChanged }: { parentId: string; onChange
     setBusy(true);
     try {
       await api.createSubsidiary({ legalName: name.trim(), nodeType: "sector_group", parentId, locations: [] });
-      if (!current()) return;
-      setName("");
       onChanged();
+      if (current()) setName("");
     } catch (error) {
       showError(error);
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   }}>
     <Label htmlFor="chart-group-name">{t("chart.groupName")}</Label>

@@ -528,19 +528,64 @@ test('a holding panel creates and renames an empty sector group and adds a compa
   const name = 'E2E Test Co Group ' + Date.now().toString(36);
   const renamed = name + ' renamed';
   const made: string[] = [];
+  let releaseRegister!: () => void;
+  const registerDelay = new Promise<void>(resolve => { releaseRegister = resolve; });
   try {
     await login(page, ADMIN_EMAIL);
+    await page.route('**/api/v1/locations?includeRetired=true', async route => {
+      await registerDelay;
+      await route.continue();
+    });
+    const initialList = page.waitForResponse(r => r.url().endsWith('/subsidiaries') && r.request().method() === 'GET');
     await page.goto('/subsidiaries');
+    await initialList;
     await page.getByTestId('tree-node-' + root.id).click();
     await page.getByLabel(enSubsidiaries.chart.groupName).fill(name);
-    const creation = page.waitForResponse(r => r.url().endsWith('/subsidiaries') && r.request().method() === 'POST');
-    await page.getByRole('button', { name: enSubsidiaries.chart.addGroup }).click();
-    const response = await creation;
-    expect(response.status()).toBe(201);
-    const group: SubsidiaryDTO = await response.json();
-    made.push(group.id);
-    await expect(page.getByTestId('tree-node-' + group.id)).toHaveCount(0);
-    await page.getByTestId('panel-node-' + group.id).click();
+    // Hold the real POST response until the originating form is unmounted.
+    let release!: () => void;
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/api/v1/subsidiaries', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      const response = await route.fetch();
+      expect(response.status()).toBe(201);
+      const group: SubsidiaryDTO = await response.json();
+      made.push(group.id);
+      await delayed;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    try {
+      await page.getByRole('button', { name: enSubsidiaries.chart.addGroup }).click();
+      await expect.poll(() => made.length).toBe(1);
+      await page.getByTestId('tree-node-' + SUB.energy).click();
+      await expect(page.getByLabel(enSubsidiaries.chart.groupName)).toHaveCount(0);
+    } finally {
+      release();
+    }
+    const groupId = made[0];
+    await page.getByTestId('tree-node-' + root.id).click();
+    await expect(page.getByTestId('tree-node-' + groupId)).toHaveCount(0);
+    await expect(page.getByTestId('panel-node-' + groupId)).toHaveText(name);
+
+    // Let the older register refresh complete while the new group's form is open.
+    await page.getByTestId('panel-node-' + groupId).click();
+    await page.getByTestId('tree-action-add_company').click();
+    const firstDialog = page.getByRole('dialog');
+    const chosenSector = firstDialog.getByRole('combobox', { name: enSubsidiaries.form.sector });
+    await expect(chosenSector).toHaveText(name);
+    const topButton = page.locator('button').filter({ hasText: enSubsidiaries.list.add });
+    await expect(topButton).toBeDisabled();
+    releaseRegister();
+    await expect(topButton).toBeEnabled();
+    await expect(chosenSector).toHaveText(name);
+    await firstDialog.getByRole('button', { name: 'Cancel' }).click();
+
+    await topButton.click();
+    const topDialog = page.getByRole('dialog');
+    await topDialog.getByRole('combobox', { name: enSubsidiaries.form.sector }).click();
+    await expect(page.getByRole('option', { name, exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await topDialog.getByRole('button', { name: 'Cancel' }).click();
+
     await page.getByTestId('tree-action-rename').click();
     await page.locator('#tree-rename-legal').fill(renamed);
     await page.getByRole('button', { name: enSubsidiaries.companyTree.rename.submit }).click();
@@ -556,7 +601,7 @@ test('a holding panel creates and renames an empty sector group and adds a compa
     expect(result.status()).toBe(201);
     const child: SubsidiaryDTO = await result.json();
     made.push(child.id);
-    expect(child.parentId).toBe(group.id);
+    expect(child.parentId).toBe(groupId);
     await page.waitForURL(url => url.pathname === '/subsidiaries/' + child.id);
     for (const path of ['/subsidiaries', '/users?view=tree']) {
       await page.goto(path);
@@ -564,6 +609,7 @@ test('a holding panel creates and renames an empty sector group and adds a compa
       await expect(page.getByTestId('chart-legend').getByText(renamed, { exact: true })).toBeVisible();
     }
   } finally {
+    releaseRegister();
     await teardown(request, admin, made);
   }
 });
