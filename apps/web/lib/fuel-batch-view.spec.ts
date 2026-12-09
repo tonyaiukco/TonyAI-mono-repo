@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { canApproveRecord, shouldStartReviewOnOpen } from "./record-lifecycle-view";
 import { fuelBatchCursor, type FuelBatchDTO, type FuelPackageDTO } from "@/lib/types";
 import {
   EMPTY_PACKAGE_ROW_FILTERS,
@@ -68,6 +69,34 @@ describe("which action each status and role is offered", () => {
     expect(batchActions(batch({ status: "submitted", createdBy: "other-masterkey", approver: "masterkey" }), MASTERKEY).decide).toBe(true);
     expect(batchActions(batch({ status: "approved", approver: null }), SUPER).decide).toBe(false);
   });
+
+  it.each([["receiver", true], ["higher-ancestor", false]] as const)(
+    "uses the selected membership %s for package and member review controls",
+    (selectedMembership, allowed) => {
+      const viewer = { id: SUPER.id, role: "super_admin" as const, selectedMembership };
+      const assignment = {
+        id: "package-assignment", organisationId: "org", subsidiaryId: "owner",
+        receivingSubsidiaryId: "receiver", subject: "package", activityRecordId: null,
+        fuelBatchId: "b1", packageAssignmentId: null, submissionCount: 1,
+        submittedAt: "2026-12-09T00:00:00Z", submittedBy: AUTHOR.id,
+        queue: "company_super_admins", reason: "company_super_admin",
+      } as const;
+      const pending = batch({
+        subsidiaryId: "owner", status: "submitted", approver: "super_admin",
+        routing: { kind: "assigned", assignment },
+      });
+      const member = {
+        ...pending, routing: { kind: "assigned", assignment: {
+          ...assignment, id: "member-assignment", subject: "record",
+          activityRecordId: "member", packageAssignmentId: assignment.id,
+        } },
+      } as const;
+      expect(batchActions(pending, viewer).decide).toBe(allowed);
+      expect(takesIntoReview(pending, viewer, new Set())).toBe(allowed);
+      expect(canApproveRecord(viewer, member)).toBe(allowed);
+      expect(shouldStartReviewOnOpen(viewer, member)).toBe(allowed);
+    },
+  );
 
   it("offers nothing to no viewer", () => {
     expect(Object.values(batchActions(batch(), null)).some(Boolean)).toBe(false);

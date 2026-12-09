@@ -1121,7 +1121,16 @@ describe("a central reporter's record is decided by its company's super_admin, e
       }));
       return runtime.reviewAssignment.findUniqueOrThrow({ where: { id } });
     };
+    const foreign = await createTenant();
     try {
+      await owner.organisationMembership.create({ data: {
+        profileId: reporter.id, organisationId: foreign.organisationId,
+        role: 'super_admin', acceptedAt: new Date(), acceptance: 'direct',
+      } });
+      await owner.userSubsidiaryAccess.create({ data: {
+        userId: reporter.id, organisationId: foreign.organisationId,
+        subsidiaryId: foreign.subsidiaryId, kind: 'assigned', role: 'super_admin', categories: [],
+      } });
       vi.stubEnv('REVIEW_ANCESTOR_ROUTING', undefined);
       expect(await save(1)).toMatchObject({ queue: 'organisation_masterkeys', receivingSubsidiaryId: null });
       vi.stubEnv('REVIEW_ANCESTOR_ROUTING', 'true');
@@ -1137,6 +1146,7 @@ describe("a central reporter's record is decided by its company's super_admin, e
       expect(await save(2)).toEqual(branch);
     } finally {
       vi.unstubAllEnvs();
+      await foreign.cleanup();
     }
   });
 
