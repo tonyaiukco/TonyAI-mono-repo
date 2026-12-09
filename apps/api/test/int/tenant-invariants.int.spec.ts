@@ -376,11 +376,46 @@ describe('RLS: the four roles over two companies of one organisation (INC-2.6, t
     // are the standard user's), every other row of its company.
     expect(seen.superAdmin).toEqual({
       own: { ...everyTable(1), import_batches: 0 },
-      other: { ...everyTable(0), subsidiaries: 1, locations: 1, activity_records: 1, evidence: 1, activity_record_evidence: 1 },
+      other: { ...everyTable(1), import_batches: 0 },
     });
     // The other company's batch is the standard user's upload, but it names a
     // company the standard user is not granted: invisible.
     expect(seen.standardUser).toEqual({ own: everyTable(1), other: everyTable(0) });
+  });
+
+  it('reads an open boundary header before a branch is declared and requires a visible declaration once frozen', async () => {
+    await withRollback(owner, async (tx) => {
+      const reviewer = await addMember(tx as unknown as PrismaService, a, UserRole.super_admin, { grants: [a.otherSubsidiaryId] });
+      const readParent = () => visibleAs(tx, reviewer.id, a, dataA);
+      const open = await readParent();
+      expect(open.inventory_boundaries).toBe(1);
+      expect(open.inventory_boundary_subsidiaries).toBe(0);
+      expect(open.inventory_sources).toBe(0);
+      await tx.inventoryBoundary.update({ where: { id: dataA.boundaryId }, data: { frozenAt: new Date() } });
+      expect((await readParent()).inventory_boundaries).toBe(0);
+      const child = { ...a, subsidiaryId: a.otherSubsidiaryId };
+      const declared = await createTenantData(tx as unknown as PrismaService, child, { boundaryVersion: 2 });
+      await tx.inventoryBoundary.update({ where: { id: declared.boundaryId }, data: { frozenAt: new Date() } });
+      expect((await visibleAs(tx, a.users.superAdmin.id, child, declared)).inventory_boundaries).toBe(1);
+    });
+  });
+
+  it('reads an uploader-owned import only when every named company is in scope', async () => {
+    await withRollback(owner, async (tx) => {
+      const actor = a.users.superAdmin.id;
+      const childReviewer = await addMember(tx as unknown as PrismaService, a, UserRole.super_admin, { grants: [a.otherSubsidiaryId] });
+      for (const [uploader, companies, expected] of [
+        [actor, [a.subsidiaryId, a.otherSubsidiaryId], 1], [actor, [a.otherSubsidiaryId, b.subsidiaryId], 0],
+        [childReviewer.id, [a.otherSubsidiaryId, a.subsidiaryId], 0], [actor, [], 0],
+      ] as const) {
+        const batch = await tx.importBatch.create({ data: {
+          organisationId: a.organisationId, uploadedBy: uploader, subsidiaryIds: [...companies],
+          fileName: 'branch.csv', fileFormat: 'csv', sizeBytes: 1, sha256: '0'.repeat(64), totalRows: 1,
+        } });
+        const result = await visibleAs(tx, uploader, a, { ...dataA, importBatchId: batch.id });
+        expect(result.import_batches).toBe(expected);
+      }
+    });
   });
 
   // `evidence_select_scoped` (owner ruling, 412f99fe): a standard user sees a

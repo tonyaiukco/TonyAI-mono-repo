@@ -350,6 +350,8 @@ async function cleanupTreeProbe() {
   await owner.activityRecordEvidence.deleteMany({ where: { subsidiaryId: PROBE_CHILD_ID } });
   await owner.evidence.deleteMany({ where: { subsidiaryId: PROBE_CHILD_ID } });
   await owner.activityRecord.deleteMany({ where: { subsidiaryId: PROBE_CHILD_ID } });
+  await owner.networkGasComposition.deleteMany({ where: { subsidiaryId: PROBE_CHILD_ID } });
+  await owner.subsidiaryLogo.deleteMany({ where: { subsidiaryId: PROBE_CHILD_ID } });
   await owner.location.deleteMany({ where: { subsidiaryId: PROBE_CHILD_ID } });
   await owner.subsidiary.deleteMany({ where: { id: PROBE_CHILD_ID } });
   await owner.subsidiary.deleteMany({ where: { id: PROBE_PARENT_ID } });
@@ -1948,12 +1950,21 @@ async function probeDescendantAccess() {
     } });
     await seedFuelProbe(subjectOf(reporterToken), PROBE_CHILD_ID);
     await seedBulkProbe(subjectOf(reporterToken), PROBE_CHILD_ID);
+    const composition = await owner.networkGasComposition.create({ data: {
+      organisationId: orgId, subsidiaryId: PROBE_CHILD_ID, reportingYear: GAS_COMPOSITION_PROBE_YEAR,
+      densityKgPerSm3: 0.75, methaneShare: 0.96, createdBy: admin.id, updatedBy: admin.id,
+    } });
+    await owner.subsidiaryLogo.create({ data: {
+      subsidiaryId: PROBE_CHILD_ID, storagePath: `rls-probe/${PROBE_CHILD_ID}.png`,
+      fileName: 'branch.png', mimeType: 'image/png', sizeBytes: 1, sha256: '0'.repeat(64), uploadedBy: admin.id,
+    } });
     const checkData = async (token, expected, label) => {
       for (const [table, column, id] of [
         ['activity_records', 'id', record.id], ['evidence', 'id', file.id],
         ['activity_record_evidence', 'activity_record_id', record.id], ['fuel_batches', 'id', FUEL_PROBE.batchEnergyFuel],
         ['fuel_rows', 'id', FUEL_PROBE.rowEnergyFuel], ['fuel_rows', 'id', FUEL_PROBE.rowInAdminEnergyFuelBatch],
-        ['bulk_rows', 'id', BULK_PROBE.rowEnergyAdmin],
+        ['bulk_rows', 'id', BULK_PROBE.rowEnergyAdmin], ['fuel_accounts', 'id', FUEL_PROBE.accEnergy],
+        ['network_gas_compositions', 'id', composition.id], ['subsidiary_logos', 'subsidiary_id', PROBE_CHILD_ID],
       ]) {
         const row = await count(table, { token, query: `select=${column}&${column}=eq.${id}` });
         check(`${label}: ${table} ${id}`, !row.error && row.total === expected, row.error ?? row.total);
