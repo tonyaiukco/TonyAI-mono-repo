@@ -287,7 +287,7 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   await expect(page.getByTestId('company-tree')).toBeVisible();
   // A node is named by its short name.
   for (const shortName of ['E2E Company', 'E2E Second']) {
-    await expect(page.getByRole('tree').getByRole('button').filter({ hasText: shortName })).toHaveCount(1);
+    await expect(page.getByTestId('chart-viewport').getByRole('button').filter({ hasText: shortName })).toHaveCount(1);
   }
   await page.getByTestId('companies-view-list').click();
   await expect(page.locator('[data-testid^="register-row-"]')).toHaveCount(3);

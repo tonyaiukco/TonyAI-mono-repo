@@ -95,6 +95,7 @@ import {
   reloadAfterAccessSave,
 } from "@/lib/users-view";
 import { USERS_VIEWS, isUsersView, membershipFilterFor, withdrawnCompanies, type MembershipFilter, type UsersView } from "@/lib/membership-rows-view";
+import { mayBrowseTree } from "@/lib/company-tree-view";
 import { CompanyTree, type NodePeopleActions } from "@/components/company-tree";
 import { cn } from "@/lib/utils";
 import { CentralReporterDialog } from "@/components/users/central-reporter-dialog";
@@ -180,6 +181,7 @@ export default function UsersPage() {
   // With one company selected, that company alone (second owner review).
   const assignable = useMemo(() => assignableHere(user, subsidiaries), [user, subsidiaries]);
   const inviteRoles = invitableRoles(user);
+  const showsTree = mayBrowseTree(user);
   const knownIds = useMemo(() => new Set(users.map((u) => u.id)), [users]);
   const mayAssignReporter = can(user?.role, "central_reporter.grant");
   // With one company selected a grant is read-only: it spans companies (owner decision 2026-12-01).
@@ -445,7 +447,7 @@ export default function UsersPage() {
               }}
             >
               <TabsList aria-label={t("views.label")}>
-                {USERS_VIEWS.map((v) => (
+                {USERS_VIEWS.filter((v) => v !== "tree" || showsTree).map((v) => (
                   <TabsTrigger key={v} value={v} data-testid={`users-view-${v}`}>
                     {t(`views.${v}`)}
                   </TabsTrigger>
@@ -475,7 +477,7 @@ export default function UsersPage() {
               filter={membershipFilter}
               onClearFilter={() => setMembershipFilter(null)}
             />
-          ) : view === "tree" ? (
+          ) : view === "tree" && showsTree ? (
             <CompanyTree
               variant="people"
               initialNodeId={treeNode}

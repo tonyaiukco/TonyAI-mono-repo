@@ -1,3 +1,4 @@
+import enUsers from '../apps/web/messages/en/users.json';
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import type { CompanyTreeDTO, CompanyTreeNodeDTO, SubsidiaryDTO } from '@tonyai/shared-types';
 import enSubsidiaries from '../apps/web/messages/en/subsidiaries.json';
@@ -481,6 +482,7 @@ test('a standard user has no chart entry point on either host', async ({ page })
   await expect(page.getByTestId('register-row-' + SUB.energy)).toBeVisible();
   await expect(page.getByTestId('companies-view-tree')).toHaveCount(0);
   await page.goto('/users?view=tree');
+  await expect(page.getByText(enUsers.forbiddenTitle, { exact: true })).toBeVisible();
   await expect(page.getByTestId('users-view-tree')).toHaveCount(0);
   await expect(page.getByTestId('chart-viewport')).toHaveCount(0);
   expect(chartReads).toBe(0);

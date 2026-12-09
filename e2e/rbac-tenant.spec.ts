@@ -36,7 +36,7 @@ import {
  * per company: a person works under ONE membership at a time — a company role,
  * or the central reporter grant — chosen on the company picker and sent as
  * `X-TonyAI-Membership`. Under a company role the person reads and acts in
- * that company alone, with the role held there; the masterkey and the auditor
+ * that company, including descendants for a super admin; the masterkey and the auditor
  * read the whole organisation. Company and period-lock writes stay the
  * masterkey's alone, gated in the UI and a hard 403 at the API even if the UI
  * is bypassed. Read-only: nothing is written.
@@ -79,15 +79,17 @@ test('a standard user: scoped reads per membership + period-lock write gated in 
   await expect(subsidiaryRows(page).filter({ hasText: 'TonyAI Logistics' })).toHaveCount(1);
 });
 
-test('a super admin sees the selected company and may add only a child company; an auditor sees the whole tree and writes none', async ({ page }) => {
+test('a super admin sees the selected branch and may add only a child company; an auditor sees the whole tree and writes none', async ({ page }) => {
   await login(page, APPROVER_EMAIL, { membership: SUB.energy });
   // A super_admin holds the company tree (PR2, task 3.3); the register is its List view.
   await page.goto('/subsidiaries');
   await expect(page.getByRole('heading', { name: 'Subsidiaries' })).toBeVisible();
   await expect(page.getByTestId('company-tree')).toBeVisible();
   await page.goto(COMPANY_REGISTER_PATH);
-  // Under its TonyAI Energy role: Energy alone, never TonyAI Trading (the fallback company).
-  await expect(subsidiaryRows(page)).toHaveCount(1);
+  // The selected branch includes Energy Services. Other grants do not extend it.
+  await expect(page.getByTestId('register-row-' + SUB.energy)).toBeVisible();
+  await expect(page.getByTestId('register-row-' + SUB.childCompany)).toBeVisible();
+  await expect(subsidiaryRows(page)).toHaveCount(2);
   await expect(subsidiaryRows(page).filter({ hasText: 'TonyAI Trading' })).toHaveCount(0);
   // A super_admin creates child companies under its own (inc26-group-tree, R6),
   // and changes or deletes none.
