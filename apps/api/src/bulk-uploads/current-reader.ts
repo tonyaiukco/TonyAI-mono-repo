@@ -12,7 +12,7 @@ import type { PrismaService } from '../prisma/prisma.service';
  * WP9 PR B).
  */
 export async function currentReader(
-  prisma: Pick<PrismaService, 'profile' | 'subsidiary' | 'userSubsidiaryAccess' | 'organisationMembership'>,
+  prisma: Pick<PrismaService, 'profile' | 'subsidiary' | 'userSubsidiaryAccess' | 'organisationMembership' | '$queryRaw'>,
   user: RequestUser,
 ): Promise<RequestUser> {
   // phase3-round2-foundation: the membership of the organisation the request

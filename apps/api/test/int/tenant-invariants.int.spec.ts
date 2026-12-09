@@ -328,13 +328,13 @@ describe("the API's guard on a real database: a grant counts only inside the use
   });
 
   it.each(['masterkey', 'superAdmin', 'auditor', 'standardUser'] as const)(
-    "A's %s, on the runtime role: its companies of A — every one for an organisation-wide role, its grant for a scoped one — never B's",
+    "A's %s, on the runtime role: its selected company scope is bounded by A",
     async (role) => {
       const user = await guardUser(runtime, a.users[role].id);
       expect(user.organisationId).toBe(a.organisationId);
-      const organisationWide = role === 'masterkey' || role === 'auditor';
+      const readsChild = role !== 'standardUser';
       expect([...user.accessibleSubsidiaryIds].sort()).toEqual(
-        (organisationWide ? [a.subsidiaryId, a.otherSubsidiaryId] : [a.subsidiaryId]).sort(),
+        (readsChild ? [a.subsidiaryId, a.otherSubsidiaryId] : [a.subsidiaryId]).sort(),
       );
       // Categories ride on a standard user's grant only (INC-2.6 §1).
       expect(Object.keys(user.categoryGrants ?? {})).toEqual(role === 'standardUser' ? [a.subsidiaryId] : []);
