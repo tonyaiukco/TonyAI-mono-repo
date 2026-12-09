@@ -36,6 +36,7 @@ CREATE TABLE "platform_staff" (
 CREATE TABLE "platform_organisation_events" (
     "id" UUID NOT NULL,
     "organisation_id" UUID NOT NULL,
+    "organisation_name" TEXT NOT NULL,
     "actor_id" UUID NOT NULL,
     "action" TEXT NOT NULL,
     "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
