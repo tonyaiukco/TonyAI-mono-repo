@@ -354,7 +354,8 @@ describe('a Mobile Combustion card file, from upload to approval (bulk-upload, f
     } });
     expect(await exclusionsFor(tenant.users.auditor, otherView.id)).toEqual([]);
     const siblingReviewer = await addMember(owner, tenant, UserRole.super_admin, { grants: [otherView.id] });
-    expect(await exclusionsFor(siblingReviewer, otherView.id)).toEqual([]);
+    const outsideSummary = await http.call(siblingReviewer.id, 'GET', root + '/summary', undefined, otherView.id);
+    expect(outsideSummary).toMatchObject({ status: 404, json: { code: 'bulk_upload_not_found' } });
     const central = await addMember(owner, tenant, UserRole.standard_user);
     await owner.userSubsidiaryAccess.createMany({ data: [
       { userId: central.id, subsidiaryId: S, organisationId: tenant.organisationId, kind: 'central_reporter', role: UserRole.standard_user, categories: [MC] },
@@ -1162,8 +1163,12 @@ describe('the yearly-beside-monthly note, and a central reporter’s rows outsid
 describe("the upload's membership (security review 11.3, F2)", () => {
   it('updates upload mapping targets as a company enters and leaves the selected reviewer branch', async () => {
     const reviewer = await addMember(owner, tenant, UserRole.super_admin, { grants: [T] });
+    const sibling = await owner.subsidiary.create({ data: {
+      organisationId: tenant.organisationId, parentId: S, legalName: 'Sibling operator', geographyCode: 'TR',
+    } });
     const moving = await owner.subsidiary.create({ data: {
-      organisationId: tenant.organisationId, parentId: S, legalName: 'Moving station operator', geographyCode: 'TR',
+      organisationId: tenant.organisationId, parentId: sibling.id, nodeType: 'child_company',
+      legalName: 'Moving station operator', geographyCode: 'TR',
     } });
     const bytes = await cardWorkbook([
       row(ENERJI, '34 ABC 101', 'MOTORİN', at(2025, 3, 3, 8, 0), '100,00'),
@@ -1175,7 +1180,7 @@ describe("the upload's membership (security review 11.3, F2)", () => {
     expect((await values()).entityValues).toContainEqual(expect.objectContaining(outside));
     await owner.subsidiary.update({ where: { id: moving.id }, data: { parentId: T } });
     expect((await values()).entities).toContainEqual(expect.objectContaining({ subsidiaryId: moving.id }));
-    await owner.subsidiary.update({ where: { id: moving.id }, data: { parentId: S } });
+    await owner.subsidiary.update({ where: { id: moving.id }, data: { parentId: sibling.id } });
     const after = await values();
     expect(after.entities).not.toContainEqual(expect.objectContaining({ subsidiaryId: moving.id }));
     expect(after.entityValues).toContainEqual(expect.objectContaining(outside));

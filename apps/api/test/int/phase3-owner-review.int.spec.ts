@@ -89,7 +89,7 @@ describe('P2: the users list tells the role held where the reader looks', () => 
   /** A child company of the tenant's first company: one a masterkey's picker offers. */
   async function childCompany(): Promise<string> {
     const row = await owner.subsidiary.create({
-      data: { organisationId: tenant.organisationId, parentId: tenant.subsidiaryId, legalName: `Int-test child ${randomUUID().slice(0, 8)}`, geographyCode: 'UK' },
+      data: { organisationId: tenant.organisationId, parentId: tenant.subsidiaryId, nodeType: 'child_company', legalName: `Int-test child ${randomUUID().slice(0, 8)}`, geographyCode: 'UK' },
       select: { id: true },
     });
     return row.id;

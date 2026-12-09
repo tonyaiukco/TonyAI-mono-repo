@@ -18,7 +18,7 @@ import { SignJWT } from 'jose';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { RequestUser } from '../../src/auth/auth.types';
 import { PrismaService } from '../../src/prisma/prisma.service';
-import { apiTokenIssuer, attachEvidence, connectOwner, createRecord, type Tenant } from './db';
+import { addMember, apiTokenIssuer, attachEvidence, connectOwner, createRecord, type Tenant } from './db';
 
 const JWT_SECRET = randomBytes(32).toString('hex');
 let app: INestApplication;
@@ -279,13 +279,16 @@ describe('WP5 — a record\'s audit trail over HTTP', () => {
     ['a standard user', 'standardUser', 'standardUser'],
     ['a super_admin', 'superAdmin', 'masterkey'],
   ] as const)('refuses %s a record in a company without a grant exactly as its read is', async (_label, reader, author) => {
+    const actor = reader === 'superAdmin'
+      ? await addMember(owner, A, 'super_admin', { grants: [A.otherSubsidiaryId] })
+      : A.users[reader];
     const ungranted = await createRecord(owner, A, {
-      subsidiaryId: A.otherSubsidiaryId,
+      subsidiaryId: reader === 'superAdmin' ? A.subsidiaryId : A.otherSubsidiaryId,
       createdBy: A.users[author].id,
       periodValue: 'April',
     });
-    const read = await call(A.users[reader], 'GET', `/activity-records/${ungranted.id}`);
-    const trail = await trailOf(A.users[reader], ungranted.id);
+    const read = await call(actor, 'GET', `/activity-records/${ungranted.id}`);
+    const trail = await trailOf(actor, ungranted.id);
     expect(read.status).toBe(404);
     expect(trail).toEqual(read);
     // The control: the masterkey reads the same trail.
