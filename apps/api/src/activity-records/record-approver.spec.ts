@@ -1019,6 +1019,21 @@ describe('the stored route of the current attempt decides (PR2, task 4.2)', () =
     packageAssignmentId: null, submissionCount: 2, submittedAt: new Date('2026-12-01T00:00:00Z'), submittedBy: STD,
     queue: 'company_super_admins', reason: 'company_super_admin', ...over,
   });
+  it('projects the effective receiver for package, linked and standalone attempts', () => {
+    const stored = {
+      id: 'as-1', organisationId: 'org-1', subsidiaryId: 'child', subject: 'record',
+      activityRecordId: 'rec', fuelBatchId: null, packageAssignmentId: null, submissionCount: 1,
+      submittedAt: new Date(), submittedBy: STD, queue: 'company_super_admins', reason: 'company_super_admin',
+      receivingSubsidiaryId: null,
+    };
+    expect(routingOf(stored)).toMatchObject({ assignment: { receivingSubsidiaryId: 'child' } });
+    expect(routingOf({ ...stored, subject: 'package', activityRecordId: null, fuelBatchId: 'batch',
+      receivingSubsidiaryId: 'parent' })).toMatchObject({ assignment: { receivingSubsidiaryId: 'parent' } });
+    expect(routingOf({ ...stored, packageAssignmentId: 'pkg', receivingSubsidiaryId: 'parent' }))
+      .toMatchObject({ assignment: { receivingSubsidiaryId: 'parent', packageAssignmentId: 'pkg' } });
+    expect(routingOf({ ...stored, queue: 'organisation_masterkeys' })).toMatchObject({ assignment: { receivingSubsidiaryId: null } });
+  });
+
   const pending = { id: 'r1', status: 'submitted', createdBy: STD, subsidiaryId: 'sub-a', submissionCount: 2 };
 
   it("a reporter's record keeps the company queue it was given, even after the author became the company's super_admin", async () => {

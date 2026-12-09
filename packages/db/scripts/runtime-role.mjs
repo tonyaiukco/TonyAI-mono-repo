@@ -193,6 +193,7 @@ export const RUNTIME_TABLE_PRIVILEGES = Object.freeze({
   // A submission attempt's queue, inserted in the submit transaction; never
   // updated or deleted by the runtime role.
   review_assignments: ['SELECT', 'INSERT'],
+  chart_sector_colours: ['SELECT'],
   // Current declarations use table grants below plus column-level writes for the API.
   boundary_declarations: ['SELECT'],
   boundary_declaration_entities: ['SELECT', 'INSERT'],
@@ -974,6 +975,8 @@ const CLIENT_ROLES = Object.freeze(['anon', 'authenticated', 'service_role', 'au
  * here says who calls it and why.
  */
 export const CLIENT_CALLABLE_FUNCTIONS = Object.freeze({
+  // Pure sector-name normalisation for the API's company tree query.
+  'chart_sector_key(text)': Object.freeze([RUNTIME_ROLE]),
   // phase3 review F3: the closed-category mask (design D7) the SELECT policies
   // apply to a company's own standard users. The policies call it as the
   // reading role, so `authenticated` executes it; it answers only a caller
@@ -1248,6 +1251,8 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
   // to the two columns.
   { table: 'organisation_memberships', trigger: 'organisation_memberships_role_holder', fn: 'organisation_memberships_role_holder', type: ROW | BEFORE | ON.insert | ON.update, columns: ['role'] },
   { table: 'profiles', trigger: 'profiles_home_membership', fn: 'profiles_home_membership', type: ROW | ON.insert | ON.update, columns: ['organisation_id', 'role'], definer: true },
+  { table: 'subsidiaries', trigger: 'subsidiaries_chart_sectors', fn: 'subsidiary_chart_sectors', type: ROW | ON.insert | ON.update | ON.delete,
+    columns: ['sector', 'legal_name', 'trading_name', 'node_type', 'parent_id', 'organisation_id', 'retired_at', 'reporting_status'], definer: true },
   // Every access-row delete keeps what it withdrew (a definer: the runtime
   // role holds no write grant on the removals).
   { table: 'user_subsidiary_access', trigger: 'user_subsidiary_access_removed', fn: 'user_subsidiary_access_removed', type: ROW | ON.delete, definer: true },

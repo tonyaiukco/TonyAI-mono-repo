@@ -33,6 +33,8 @@ export interface CompanyTreeNodeDTO {
   /** Whether it, or (for a company) anything under it, holds a record: a move is refused then. */
   holdsRecords: boolean;
   actions: TreeAction[];
+  /** Presentation metadata for an accessible company. A neutral company has no sector. */
+  chartSector?: { label: string; paletteSlot: number } | null;
 }
 
 /** A person shown at a node of the Users tree: masterkeys at the organisation, others at their companies. */
@@ -58,6 +60,8 @@ export interface CompanyTreePersonDTO {
 /** `GET /company-tree` (PR2): the selected organisation's tree, as the caller may see it. */
 export interface CompanyTreeDTO {
   organisationId: string;
+  /** Topmost authorised company branches, excluding context ancestors. */
+  chartRootIds?: string[];
   nodes: CompanyTreeNodeDTO[];
   /** People and roles in the caller's scope only; empty for a reader that administers nobody (an auditor). */
   people: CompanyTreePersonDTO[];

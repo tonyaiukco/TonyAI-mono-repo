@@ -49,6 +49,8 @@ export interface ReviewAssignmentDTO {
   id: string;
   organisationId: string;
   subsidiaryId: string;
+  /** Effective company destination. Older API versions omit this field. */
+  receivingSubsidiaryId?: string | null;
   subject: 'record' | 'package';
   activityRecordId: string | null;
   fuelBatchId: string | null;

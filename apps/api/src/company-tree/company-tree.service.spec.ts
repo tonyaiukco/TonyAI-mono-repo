@@ -38,20 +38,18 @@ function serviceWith(records: Held[], rows: unknown[] = []) {
   });
   const prisma = {
     organisation: { findUniqueOrThrow: vi.fn(async () => ({ legalName: 'Org', tradingName: null })) },
-    subsidiary: {
-      findMany: vi.fn(async () => [
-        { id: HOLD, legalName: 'Hold', tradingName: null, parentId: null, nodeType: 'company', reportingStatus: 'active', retiredAt: null },
-        { id: A, legalName: 'A', tradingName: null, parentId: HOLD, nodeType: 'company', reportingStatus: 'active', retiredAt: null },
-        { id: B, legalName: 'B', tradingName: null, parentId: HOLD, nodeType: 'company', reportingStatus: 'active', retiredAt: null },
-      ]),
-    },
     location: {
       findMany: vi.fn(async () => [
         { id: 'loc-a', name: 'LA', subsidiaryId: A, retiredAt: null },
         { id: 'loc-b', name: 'LB', subsidiaryId: B, retiredAt: null },
       ]),
     },
-    $queryRaw: queryRaw,
+    $queryRaw: (strings: TemplateStringsArray, ...values: unknown[]) =>
+      strings.join('?').includes('chart_sector_colours') ? Promise.resolve([
+        { id: HOLD, legalName: 'Hold', tradingName: null, parentId: null, nodeType: 'company', reportingStatus: 'active', retiredAt: null },
+        { id: A, legalName: 'A', tradingName: null, parentId: HOLD, nodeType: 'company', reportingStatus: 'active', retiredAt: null },
+        { id: B, legalName: 'B', tradingName: null, parentId: HOLD, nodeType: 'company', reportingStatus: 'active', retiredAt: null },
+      ]) : queryRaw(strings, ...values),
   };
   const users = { treeRows: vi.fn(async () => rows) };
   const service = new CompanyTreeService(prisma as never, {} as never, users as never, {} as never);
@@ -64,6 +62,20 @@ const holds = async (service: CompanyTreeService, user: RequestUser) =>
 describe('CompanyTreeService.read — holdsRecords discloses nothing outside the reader\'s records (PR2 review)', () => {
   const saOfA = makeSuperAdmin({ organisationId: ORG, accessibleSubsidiaryIds: [A], membership: { kind: 'company', subsidiaryId: A } as never });
   const inB: Held[] = [{ subsidiaryId: B, locationId: 'loc-b' }];
+
+  it('projects chart roots from scope while preserving ancestor context and read-only roots', async () => {
+    const { service } = serviceWith([]);
+    for (const [scope, roots] of [
+      [[A], [A]], [[A, B], [A, B]], [[HOLD, A, B], [HOLD]],
+    ]) {
+      const tree = await service.read({ ...saOfA, accessibleSubsidiaryIds: scope });
+      expect(tree.chartRootIds).toEqual(roots);
+      if (!scope.includes(HOLD)) expect(tree.nodes.find(n => n.id === HOLD)?.actions).toEqual([]);
+    }
+    const auditor = await service.read(makeAuditor({ organisationId: ORG }));
+    expect(auditor.chartRootIds).toEqual([HOLD]);
+    expect(auditor.nodes.every(n => n.actions.length === 0)).toBe(true);
+  });
 
   it('a super_admin of an empty company sees holdsRecords false everywhere, before and after a sibling it cannot read gets a record', async () => {
     const before = await holds(serviceWith([]).service, saOfA);

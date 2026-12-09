@@ -1,0 +1,85 @@
+// Copy to test/int/round6-upgrade.int.spec.ts in the immediate predecessor checkout.
+// Use an isolated, seeded local stack. ROUND6_WORKTREE names the foundation checkout.
+import { execFileSync } from 'node:child_process';
+import { ActivityRecordStatus, type Prisma } from '@tonyai/db';
+import { expect, it } from 'vitest';
+import { awaitingDecisionWhere, approversFor } from '../../src/activity-records/record-approver';
+import { AuditService } from '../../src/audit/audit.service';
+import { FuelBatchesService } from '../../src/fuel-batches/fuel-batches.service';
+import { attachEvidence, connect, connectOwner, createRecord, createTenant } from './db';
+import { declareEntryCategories } from './entry-declaration-fixture';
+import { formedBatchRecord } from './fuel-batch-fixture';
+import { lifecycleServices } from './services';
+import { loadTrReleases } from './tr-releases';
+
+it('preserves pending attempts and the old writer across the foundation migration', async () => {
+  const worktree = process.env.ROUND6_WORKTREE;
+  if (!worktree) throw new Error('Set ROUND6_WORKTREE to the foundation checkout');
+  const owner = connectOwner(2);
+  const runtime = connect(4);
+  const tenant = await createTenant();
+  const { organisationId, subsidiaryId, users } = tenant;
+  const { records, evidence } = lifecycleServices(runtime);
+  const batches = new FuelBatchesService(runtime, new AuditService(runtime), records, evidence);
+  const submit = async (author: typeof users.standardUser, periodValue: string) => {
+    const record = await createRecord(runtime, tenant, {
+      createdBy: author.id, periodValue, varianceReason: 'Verified against the rehearsal invoice',
+    }, { priced: true });
+    await attachEvidence(runtime, tenant, [record.id]);
+    return records.submit(author, record.id);
+  };
+  const snapshot = async () => {
+    const where = { subsidiaryId };
+    const items = await runtime.activityRecord.findMany({ where, orderBy: { id: 'asc' } });
+    const packages = await runtime.fuelBatch.findMany({ where, orderBy: { id: 'asc' } });
+    const queues = await Promise.all(Object.values(users).map(async user => {
+      const rec = await awaitingDecisionWhere(runtime, user, 'record');
+      const pkg = await awaitingDecisionWhere(runtime, user, 'package');
+      return {
+        records: rec && await runtime.activityRecord.findMany({ where: { AND: [where, rec] }, select: { id: true }, orderBy: { id: 'asc' } }),
+        packages: pkg && await runtime.fuelBatch.findMany({ where: { AND: [where, pkg as Prisma.FuelBatchWhereInput] }, select: { id: true }, orderBy: { id: 'asc' } }),
+      };
+    }));
+    return {
+      items, packages, queues,
+      recordDeciders: [...await approversFor(runtime, items, organisationId)],
+      packageDeciders: [...await approversFor(runtime, packages, organisationId, 'package')],
+      assignments: await runtime.reviewAssignment.findMany({ where, orderBy: { id: 'asc' } }),
+      audits: await owner.auditLog.findMany({ where: { organisationId }, orderBy: { id: 'asc' } }),
+    };
+  };
+
+  try {
+    const [latest] = await owner.$queryRaw<{ name: string }[]>`
+      SELECT max(migration_name) AS name FROM _prisma_migrations
+      WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`;
+    expect(latest.name).toBe('20261207160000_approved_issued_totals');
+    await loadTrReleases();
+    await declareEntryCategories(owner, tenant, [2025, 2026], ['Electricity', 'Mobile Combustion']);
+    await submit(users.standardUser, 'January');
+    await submit(users.masterkey, 'February');
+    await createRecord(owner, tenant, {
+      periodValue: 'March', createdBy: users.standardUser.id,
+      status: ActivityRecordStatus.submitted, submittedAt: new Date(), submissionCount: 1,
+    }, { priced: true });
+    await owner.subsidiary.update({ where: { id: subsidiaryId }, data: { geographyCode: 'TR' } });
+    const { batchId } = await formedBatchRecord(owner, tenant);
+    const linked = await owner.activityRecord.findMany({ where: { fuelBatchId: batchId }, select: { id: true } });
+    await attachEvidence(runtime, tenant, linked.map(row => row.id));
+    const companies = await owner.subsidiary.findMany({ where: { organisationId }, select: { id: true } });
+    await batches.submit({ ...users.masterkey, accessibleSubsidiaryIds: companies.map(row => row.id) }, batchId, undefined);
+
+    const before = await snapshot();
+    execFileSync('pnpm', ['db:deploy'], { cwd: worktree, stdio: 'inherit',
+      env: { ...process.env, DIRECT_URL: process.env.INT_OWNER_DATABASE_URL, DATABASE_URL: process.env.INT_RUNTIME_DATABASE_URL } });
+    const after = await snapshot();
+    const existingAudits = new Set(before.audits.map(row => row.id));
+    expect({ ...after, audits: after.audits.filter(row => existingAudits.has(row.id)) }).toEqual(before);
+    const oldWriter = await submit(users.standardUser, 'April');
+    expect(await runtime.reviewAssignment.findFirst({ where: { activityRecordId: oldWriter.id } }))
+      .toMatchObject({ subsidiaryId, queue: 'company_super_admins' });
+  } finally {
+    await tenant.cleanup();
+    await Promise.all([owner.$disconnect(), runtime.$disconnect()]);
+  }
+}, 120_000);

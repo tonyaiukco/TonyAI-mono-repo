@@ -179,6 +179,7 @@ model Organisation {
   geographyCode         String                   @map("geography_code")
   sector                String?
   reportingCurrency     String                   @default("EUR") @map("reporting_currency")
+  chartSectorColours   ChartSectorColour[]
   subsidiaries          Subsidiary[]
   profiles              Profile[]
   importBatches         ImportBatch[]
@@ -305,6 +306,17 @@ enum InvitationStatus {
   revoked
 }
 
+model ChartSectorColour {
+  organisationId String       @map("organisation_id") @db.Uuid
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  label          String
+  paletteSlot    Int          @map("palette_slot")
+  active         Boolean
+
+  @@id([organisationId, label])
+  @@map("chart_sector_colours")
+}
+
 model Subsidiary {
   id                     String                          @id @default(uuid()) @db.Uuid
   organisationId         String                          @map("organisation_id") @db.Uuid
@@ -364,7 +376,8 @@ model Subsidiary {
   bulkMappings           BulkMapping[]
   periodLocks            PeriodLock[]
   accessRemovals         MembershipAccessRemoval[]
-  reviewAssignments      ReviewAssignment[]
+  reviewAssignments      ReviewAssignment[] @relation("AssignmentOwner")
+  receivedReviewAssignments ReviewAssignment[] @relation("AssignmentReceiver")
   declarationEntities    BoundaryDeclarationEntity[]
   declarationPolicies    BoundaryDeclarationPolicy[]
   declarationCells       BoundaryDeclarationCell[]
@@ -1911,7 +1924,9 @@ model ReviewAssignment {
   organisationId      String             @map("organisation_id") @db.Uuid
   organisation        Organisation       @relation(fields: [organisationId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   subsidiaryId        String             @map("subsidiary_id") @db.Uuid
-  subsidiary          Subsidiary         @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  subsidiary          Subsidiary         @relation("AssignmentOwner", fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  receivingSubsidiaryId String? @map("receiving_subsidiary_id") @db.Uuid
+  receivingSubsidiary Subsidiary? @relation("AssignmentReceiver", fields: [receivingSubsidiaryId, organisationId], references: [id, organisationId], onDelete: NoAction, onUpdate: NoAction, map: "review_assignments_receiver_fkey")
   /// `record` | `package` (CHECK, with exactly the matching id set).
   subject             String
   activityRecordId    String?            @map("activity_record_id") @db.Uuid

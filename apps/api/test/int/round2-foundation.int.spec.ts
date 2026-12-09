@@ -652,8 +652,29 @@ describe('review assignments of each submission attempt (tasks 3.1, 3.2)', () =>
     return { record, submitted: await s().records.submit(author, record.id) };
   }
 
+  it('accepts a distinct same-organisation receiver only on a company queue', async () => {
+    const record = await createRecord(runtime, A, { subsidiaryId: A.otherSubsidiaryId, createdBy: A.users.standardUser.id });
+    const attempt = {
+      organisationId: A.organisationId, subsidiaryId: A.otherSubsidiaryId, subject: 'record',
+      activityRecordId: record.id, submissionCount: 1, submittedBy: A.users.standardUser.id,
+      submittedAt: new Date(), queue: 'company_super_admins', reason: 'company_super_admin',
+    };
+    await expect(runtime.reviewAssignment.create({ data: {
+      ...attempt, receivingSubsidiaryId: B.subsidiaryId,
+    } })).rejects.toMatchObject({ code: 'P2003' });
+    await expect(runtime.reviewAssignment.create({ data: {
+      ...attempt, receivingSubsidiaryId: A.subsidiaryId,
+      queue: 'organisation_masterkeys', reason: 'no_active_company_super_admin',
+    } })).rejects.toThrow(/review_assignments_receiver_queue_check/);
+    const stored = await runtime.reviewAssignment.create({ data: {
+      ...attempt, receivingSubsidiaryId: A.subsidiaryId,
+    } });
+    expect(stored).toMatchObject({ subsidiaryId: A.otherSubsidiaryId, receivingSubsidiaryId: A.subsidiaryId });
+  });
+
   it("routes a standard user's record to its company's super_admins and a masterkey's to the masterkeys", async () => {
     const { record: own } = await submittedBy(A.users.standardUser);
+    expect((await s().records.get(A.users.masterkey, own.id)).routing).toMatchObject({ assignment: { receivingSubsidiaryId: A.subsidiaryId } });
     expect(await assignments({ activityRecordId: own.id })).toEqual([{
       subject: 'record', queue: 'company_super_admins', reason: 'company_super_admin', submissionCount: 1, packageAssignmentId: null,
       subsidiaryId: A.subsidiaryId, organisationId: A.organisationId,
@@ -708,6 +729,8 @@ describe('review assignments of each submission attempt (tasks 3.1, 3.2)', () =>
   it("a package and its records share one attempt's routing: the records point at the package's row", async () => {
     const { batchId, recordId, batches, author } = await formedPackage();
     await batches.submit(author, batchId, undefined);
+    expect((await batches.detail(author, batchId)).routing).toMatchObject({ assignment: { receivingSubsidiaryId: null } });
+    expect((await s().records.get(author, recordId)).routing).toMatchObject({ assignment: { receivingSubsidiaryId: null } });
     const [pkg] = await assignments({ fuelBatchId: batchId });
     expect(pkg).toMatchObject({ subject: 'package', queue: 'organisation_masterkeys', reason: 'author_is_organisation_reviewer', submissionCount: 1 });
     const recs = await owner.reviewAssignment.findMany({ where: { activityRecordId: recordId } });

@@ -61,11 +61,21 @@ export class CompanyTreeService {
     const readable = orgWide ? Prisma.sql`TRUE` : recordScopeSql(user, 'r');
     const [organisation, companies, locations, held] = await Promise.all([
       this.prisma.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { legalName: true, tradingName: true } }),
-      this.prisma.subsidiary.findMany({
-        where: { organisationId },
-        select: { id: true, legalName: true, tradingName: true, parentId: true, nodeType: true, reportingStatus: true, retiredAt: true },
-        orderBy: [{ legalName: 'asc' }, { id: 'asc' }],
-      }),
+      // A rename can release a slot. Read the source label and its current
+      // colour in one snapshot, using the allocator's database case folding.
+      this.prisma.$queryRaw<{
+        id: string; legalName: string; tradingName: string | null; parentId: string | null;
+        nodeType: NodeType; reportingStatus: string; retiredAt: Date | null; label: string | null; paletteSlot: number | null;
+      }[]>`
+        SELECT s.id, s.legal_name AS "legalName", s.trading_name AS "tradingName", s.parent_id AS "parentId",
+               s.node_type::text AS "nodeType", s.reporting_status::text AS "reportingStatus", s.retired_at AS "retiredAt",
+               source.label, colour.palette_slot AS "paletteSlot"
+        FROM subsidiaries s
+        CROSS JOIN LATERAL (SELECT CASE WHEN s.node_type = 'sector_group'
+          THEN coalesce(nullif(s.trading_name, ''), s.legal_name) ELSE nullif(btrim(s.sector), '') END AS label) source
+        LEFT JOIN chart_sector_colours colour ON colour.organisation_id = s.organisation_id
+          AND colour.label = public.chart_sector_key(source.label)
+        WHERE s.organisation_id = ${organisationId}::uuid ORDER BY s.legal_name, s.id`,
       this.prisma.location.findMany({
         where: { subsidiary: { organisationId } },
         select: { id: true, name: true, subsidiaryId: true, retiredAt: true },
@@ -91,6 +101,7 @@ export class CompanyTreeService {
         for (let c: string | null | undefined = id; c && !visible.has(c); c = parentOf.get(c)) visible.add(c);
       }
     }
+    const byId = new Map(companies.map(company => [company.id, company]));
     const actor = { role: user.role, companyIds: user.accessibleSubsidiaryIds };
     const organisationNode: CompanyTreeNodeDTO = {
       kind: 'organisation',
@@ -120,6 +131,19 @@ export class CompanyTreeService {
         holdsRecords: inScope && holding.has(c.id),
         actions: [],
       };
+      if (inScope) {
+        node.chartSector = null;
+        if (c.nodeType === 'company' || c.nodeType === 'child_company') {
+          let source = c;
+          for (let parent = byId.get(c.parentId ?? ''); parent; parent = byId.get(parent.parentId ?? '')) {
+            if (parent.nodeType === 'sector_group') {
+              source = parent;
+              break;
+            }
+          }
+          if (source.label && source.paletteSlot != null) node.chartSector = { label: source.label, paletteSlot: source.paletteSlot };
+        }
+      }
       // A retired company takes no further action; one outside a scoped
       // reader's companies is context only.
       node.actions = c.retiredAt === null && inScope ? treeActionsFor(actor, node) : [];
@@ -155,7 +179,15 @@ export class CompanyTreeService {
             state: r.state,
           }))
       : [];
-    return { organisationId, nodes, people };
+    const authorised = orgWide ? new Set(parentOf.keys()) : new Set(user.accessibleSubsidiaryIds);
+    const chartRootIds = companies.filter((company) => {
+      if (!authorised.has(company.id)) return false;
+      for (let parent = company.parentId; parent; parent = parentOf.get(parent) ?? null) {
+        if (authorised.has(parent)) return false;
+      }
+      return true;
+    }).map((company) => company.id);
+    return { organisationId, nodes, people, chartRootIds };
   }
 
   async move(user: RequestUser, input: MoveTreeNodeRequest): Promise<CompanyTreeDTO> {

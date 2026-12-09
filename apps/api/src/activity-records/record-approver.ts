@@ -121,7 +121,7 @@ export type ReviewSubject = 'record' | 'package';
 /** A stored route as the queues read it (PR2, task 4.2). */
 export type CurrentAssignment = Pick<
   ReviewAssignment,
-  'id' | 'organisationId' | 'subsidiaryId' | 'subject' | 'activityRecordId' | 'fuelBatchId' | 'packageAssignmentId' | 'submissionCount' | 'submittedAt' | 'submittedBy' | 'queue' | 'reason'
+  'id' | 'organisationId' | 'subsidiaryId' | 'receivingSubsidiaryId' | 'subject' | 'activityRecordId' | 'fuelBatchId' | 'packageAssignmentId' | 'submissionCount' | 'submittedAt' | 'submittedBy' | 'queue' | 'reason'
 >;
 
 /**
@@ -142,7 +142,7 @@ export async function currentAssignments(
   const rows = await db.reviewAssignment.findMany({
     where: subject === 'record' ? { activityRecordId: { in: ids } } : { fuelBatchId: { in: ids }, subject: 'package' },
     select: {
-      id: true, organisationId: true, subsidiaryId: true, subject: true, activityRecordId: true, fuelBatchId: true,
+      id: true, organisationId: true, subsidiaryId: true, receivingSubsidiaryId: true, subject: true, activityRecordId: true, fuelBatchId: true,
       packageAssignmentId: true, submissionCount: true, submittedAt: true, submittedBy: true, queue: true, reason: true,
     },
   });
@@ -175,6 +175,7 @@ export function routingOf(assignment: CurrentAssignment | undefined): PendingRou
       id: assignment.id,
       organisationId: assignment.organisationId,
       subsidiaryId: assignment.subsidiaryId,
+      receivingSubsidiaryId: assignment.queue === 'company_super_admins' ? assignment.receivingSubsidiaryId ?? assignment.subsidiaryId : null,
       subject: assignment.subject === 'package' ? 'package' : 'record',
       activityRecordId: assignment.activityRecordId,
       fuelBatchId: assignment.fuelBatchId,
