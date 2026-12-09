@@ -139,6 +139,12 @@ BEGIN
       public.platform_organisation_events, public.issued_organisation_ids FROM anon, authenticated, service_role;
     REVOKE ALL ON FUNCTION public.claim_organisation_identity(), public.organisation_identity_fixed() FROM anon, authenticated, service_role;
     GRANT SELECT ON public.hidden_companies, public.hidden_organisations TO authenticated;
+    CREATE POLICY reviewed_notice_access ON public.hidden_companies AS RESTRICTIVE FOR ALL TO authenticated
+      USING ((SELECT public.current_identity_has_reviewed_notices()))
+      WITH CHECK ((SELECT public.current_identity_has_reviewed_notices()));
+    CREATE POLICY reviewed_notice_access ON public.hidden_organisations AS RESTRICTIVE FOR ALL TO authenticated
+      USING ((SELECT public.current_identity_has_reviewed_notices()))
+      WITH CHECK ((SELECT public.current_identity_has_reviewed_notices()));
     CREATE POLICY hidden_companies_self ON public.hidden_companies FOR SELECT TO authenticated
       USING (user_id = (SELECT auth.uid()));
     CREATE POLICY hidden_organisations_self ON public.hidden_organisations FOR SELECT TO authenticated
