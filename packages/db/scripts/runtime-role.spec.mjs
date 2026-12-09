@@ -255,7 +255,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     // of the six version tables. PR2 retires the issuance bridge and adds the
     // home-role mirror and the frozen legacy invitations' guard; its review
     // adds three final-state guards and a retired parent's refusal.
-    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2 + 1 + 4 + 2 + 1);
+    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2 + 1 + 4 + 2 + 1 + 1);
     // inc28-fuel-bulk (D9): TA028 on update; TA029 on every write event.
     for (const [trigger, type] of [
       ['activity_records_fuel_batch_fixed', 1 | 2 | 16],
@@ -301,7 +301,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
       'report_datasets_guard', 'report_issuances_guard', 'unit_conversions_record_delete', 'unit_conversions_record_insert',
       'advance_reporting_year_revision', ...Array(5).fill('guard_declaration_year'), 'guard_evidence_reporting_year',
       'guard_gas_reporting_year', 'guard_package_reporting_year', ...Array(2).fill('guard_packaged_row_reporting_year'), 'guard_record_reporting_year', 'guard_year_exclusion_insert',
-      'organisation_memberships_home_mirror', 'profiles_home_membership', 'reporting_year_closure_exclusions_in_scope', 'user_subsidiary_access_removed', 'user_subsidiary_access_role_holder',
+      'organisation_memberships_home_mirror', 'profiles_home_membership', 'reporting_year_closure_exclusions_in_scope', 'subsidiaries_chart_sectors', 'user_subsidiary_access_removed', 'user_subsidiary_access_role_holder',
     ].sort());
     expect(INTEGRITY_TRIGGERS.find((t) => t.trigger === 'inventory_sources_before_truncate')).toMatchObject({
       fn: 'inventory_boundary_before_truncate',

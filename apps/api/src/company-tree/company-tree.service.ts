@@ -63,7 +63,7 @@ export class CompanyTreeService {
       this.prisma.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { legalName: true, tradingName: true } }),
       this.prisma.subsidiary.findMany({
         where: { organisationId },
-        select: { id: true, legalName: true, tradingName: true, parentId: true, nodeType: true, reportingStatus: true, retiredAt: true },
+        select: { id: true, legalName: true, tradingName: true, parentId: true, nodeType: true, sector: true, reportingStatus: true, retiredAt: true },
         orderBy: [{ legalName: 'asc' }, { id: 'asc' }],
       }),
       this.prisma.location.findMany({
@@ -91,6 +91,27 @@ export class CompanyTreeService {
         for (let c: string | null | undefined = id; c && !visible.has(c); c = parentOf.get(c)) visible.add(c);
       }
     }
+    const byId = new Map(companies.map(company => [company.id, company]));
+    const sectorByCompany = new Map<string, string>();
+    for (const company of companies) {
+      if (!orgWide && !user.accessibleSubsidiaryIds.includes(company.id)) continue;
+      if (company.nodeType !== 'company' && company.nodeType !== 'child_company') continue;
+      let label = company.sector?.replace(/^ +| +$/g, '');
+      for (let parent = byId.get(company.parentId ?? ''); parent; parent = byId.get(parent.parentId ?? '')) {
+        if (parent.nodeType === 'sector_group') {
+          label = parent.tradingName || parent.legalName;
+          break;
+        }
+      }
+      if (label) sectorByCompany.set(company.id, label);
+    }
+    // Read after the tree: each observed label was allocated in its writer's
+    // transaction, and its ordinal survives subsequent renames and moves.
+    const labels = [...new Set(sectorByCompany.values())];
+    const ordinals = labels.length ? await this.prisma.chartSectorOrdinal.findMany({
+      where: { organisationId, label: { in: labels } }, select: { label: true, ordinal: true },
+    }) : [];
+    const sectors = new Map(ordinals.map(({ label, ordinal }) => [label, { label, paletteSlot: ordinal % 12 }]));
     const actor = { role: user.role, companyIds: user.accessibleSubsidiaryIds };
     const organisationNode: CompanyTreeNodeDTO = {
       kind: 'organisation',
@@ -120,6 +141,10 @@ export class CompanyTreeService {
         holdsRecords: inScope && holding.has(c.id),
         actions: [],
       };
+      if (inScope) {
+        const label = sectorByCompany.get(c.id);
+        node.chartSector = label ? sectors.get(label) ?? null : null;
+      }
       // A retired company takes no further action; one outside a scoped
       // reader's companies is context only.
       node.actions = c.retiredAt === null && inScope ? treeActionsFor(actor, node) : [];
@@ -155,7 +180,15 @@ export class CompanyTreeService {
             state: r.state,
           }))
       : [];
-    return { organisationId, nodes, people };
+    const authorised = orgWide ? new Set(parentOf.keys()) : new Set(user.accessibleSubsidiaryIds);
+    const chartRootIds = companies.filter((company) => {
+      if (!authorised.has(company.id)) return false;
+      for (let parent = company.parentId; parent; parent = parentOf.get(parent) ?? null) {
+        if (authorised.has(parent)) return false;
+      }
+      return true;
+    }).map((company) => company.id);
+    return { organisationId, nodes, people, chartRootIds };
   }
 
   async move(user: RequestUser, input: MoveTreeNodeRequest): Promise<CompanyTreeDTO> {

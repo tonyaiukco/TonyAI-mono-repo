@@ -326,6 +326,78 @@ describe('3.3/3.4 the company tree', () => {
     expect(ok(await tree(A.users.masterkey)).nodes.find((n: { id: string }) => n.id === Y)).toMatchObject({ active: false, holdsRecords: true, actions: [] });
   });
 
+  it('keeps chart sectors stable across scoped reads, concurrent introductions, edits and palette wrap', async () => {
+    const group = await owner.subsidiary.create({ data: {
+      organisationId: A.organisationId, legalName: 'Energy', geographyCode: 'UK', nodeType: 'sector_group', parentId: H(),
+    } });
+    const parent = await node('company', group.id, 'Parent');
+    const child = await node('child_company', parent, 'Child');
+    await owner.subsidiary.update({ where: { id: child }, data: { sector: 'Unused fallback' } });
+    await owner.userSubsidiaryAccess.create({ data: {
+      userId: A.users.superAdmin.id, subsidiaryId: child, organisationId: A.organisationId, role: UserRole.super_admin,
+    } });
+    const create = (name: string, sector: string) => runtime.subsidiary.create({ data: {
+      organisationId: A.organisationId, parentId: H(), legalName: name, geographyCode: 'UK', sector,
+    } });
+    await Promise.all([create('One', 'Private A'), create('Two', 'Private B'), create('Three', 'Private A')]);
+    const edit = (sector: string) => runtime.subsidiary.update({ where: { id: O() }, data: { sector } });
+    for (let i = 3; i <= 12; i++) await edit('Sector ' + i);
+
+    const full = ok(await tree(A.users.auditor));
+    const scoped = ok(await tree(A.users.superAdmin, child));
+    expect(full.chartRootIds).toEqual([H()]);
+    expect(scoped.chartRootIds).toEqual([child]);
+    const inherited = { label: 'Energy', paletteSlot: 0 };
+    for (const result of [full, scoped]) {
+      expect(result.nodes.find((n: { id: string }) => n.id === child).chartSector).toEqual(inherited);
+    }
+    expect(full.nodes.find((n: { id: string }) => n.id === H()).chartSector).toBeNull();
+    expect(full.nodes.find((n: { id: string }) => n.id === O()).chartSector).toEqual({ label: 'Sector 12', paletteSlot: 0 });
+    expect(scoped.nodes.find((n: { id: string }) => n.id === parent)).not.toHaveProperty('chartSector');
+    expect(JSON.stringify(scoped)).not.toMatch(/Private [AB]|Sector 12|Unused fallback/);
+    const slots = await runtime.chartSectorOrdinal.findMany({ where: { organisationId: A.organisationId }, orderBy: { ordinal: 'asc' } });
+    expect(slots.map(s => s.ordinal)).toEqual(Array.from({ length: 13 }, (_, i) => i));
+    expect(slots.slice(1, 3).map(s => s.label).sort()).toEqual(['Private A', 'Private B']);
+    expect(await owner.auditLog.count({ where: { organisationId: A.organisationId, entity: 'organisation',
+      diff: { path: ['chartSectorOrdinal'], gte: 0 } } })).toBe(13);
+    await runtime.subsidiary.update({ where: { id: group.id }, data: { tradingName: 'Renamed group' } });
+    const renamed = ok(await tree(A.users.superAdmin, child));
+    expect(renamed.nodes.find((n: { id: string }) => n.id === child).chartSector)
+      .toEqual({ label: 'Renamed group', paletteSlot: 1 });
+    ok(await move(A.users.masterkey, { kind: 'company', id: parent }, H()));
+    const moved = ok(await tree(A.users.superAdmin, child));
+    expect(moved.nodes.find((n: { id: string }) => n.id === child).chartSector)
+      .toEqual({ label: 'Unused fallback', paletteSlot: 2 });
+  });
+
+  it('serialises two sector edits before assigning the next ordinal', async () => {
+    const sibling = await node('company', H(), 'Concurrent edit');
+    const held = deferred();
+    const release = deferred();
+    const first = runtime.$transaction(async tx => {
+      await tx.subsidiary.update({ where: { id: sibling }, data: { sector: 'First' } });
+      held.resolve();
+      await release.promise;
+    }, { timeout: 20_000 });
+    await held.promise;
+    const second = runtime.subsidiary.update({ where: { id: O() }, data: { sector: 'Second' } }).then(row => row.id);
+    try {
+      await vi.waitFor(async () => {
+        const [wait] = await owner.$queryRaw<{ waiting: boolean }[]>`
+          SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+            AND classid = hashtext('tonyai.chart_sector_ordinals')::oid
+            AND objid = hashtext(${A.organisationId})::oid) AS waiting`;
+        expect(wait.waiting).toBe(true);
+      }, { timeout: 5000 });
+    } finally {
+      release.resolve();
+      await Promise.all([first, second]);
+    }
+    const rows = await runtime.chartSectorOrdinal.findMany({ where: { organisationId: A.organisationId },
+      select: { label: true, ordinal: true }, orderBy: { ordinal: 'asc' } });
+    expect(rows).toEqual([{ label: 'First', ordinal: 0 }, { label: 'Second', ordinal: 1 }]);
+  });
+
   const waitQueued = async () => {
     const deadline = Date.now() + 10_000;
     while (Date.now() < deadline) {

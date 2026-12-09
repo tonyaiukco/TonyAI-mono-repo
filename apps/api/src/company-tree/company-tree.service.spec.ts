@@ -65,6 +65,20 @@ describe('CompanyTreeService.read — holdsRecords discloses nothing outside the
   const saOfA = makeSuperAdmin({ organisationId: ORG, accessibleSubsidiaryIds: [A], membership: { kind: 'company', subsidiaryId: A } as never });
   const inB: Held[] = [{ subsidiaryId: B, locationId: 'loc-b' }];
 
+  it('projects chart roots from scope while preserving ancestor context and read-only roots', async () => {
+    const { service } = serviceWith([]);
+    for (const [scope, roots] of [
+      [[A], [A]], [[A, B], [A, B]], [[HOLD, A, B], [HOLD]],
+    ]) {
+      const tree = await service.read({ ...saOfA, accessibleSubsidiaryIds: scope });
+      expect(tree.chartRootIds).toEqual(roots);
+      if (!scope.includes(HOLD)) expect(tree.nodes.find(n => n.id === HOLD)?.actions).toEqual([]);
+    }
+    const auditor = await service.read(makeAuditor({ organisationId: ORG }));
+    expect(auditor.chartRootIds).toEqual([HOLD]);
+    expect(auditor.nodes.every(n => n.actions.length === 0)).toBe(true);
+  });
+
   it('a super_admin of an empty company sees holdsRecords false everywhere, before and after a sibling it cannot read gets a record', async () => {
     const before = await holds(serviceWith([]).service, saOfA);
     const after = await holds(serviceWith(inB).service, saOfA);
