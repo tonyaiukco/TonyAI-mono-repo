@@ -206,6 +206,8 @@ Each package has a `.env.example`; `pnpm setup` writes the real files. Never com
 The root `.env.example` is a cloud reference for Key Vault bindings only; local setup
 does not use it. Limits and tuning keys are documented in `apps/api/.env.example`.
 
+The API setting `REVIEW_ANCESTOR_ROUTING` defaults to `false`. Set it to `true` only after all active QA readers honor stored destinations. It applies to new submissions. Existing attempts keep their assigned receiver. For hosted QA, use the release setting `review_ancestor_routing` as described in the [hosted QA runbook](infra/runbooks/11-qa-hosted.md).
+
 ### Testing
 
 | Layer | Command |

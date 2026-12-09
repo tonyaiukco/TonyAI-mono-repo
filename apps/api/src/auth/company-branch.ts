@@ -34,7 +34,7 @@ export async function lockHierarchy(db: Pick<PrismaService, '$queryRaw'>, organi
 }
 
 /** Recheck selected branch authority on an already scoped record or evidence write. */
-export async function lockSelectedReviewerAccess(db: Pick<PrismaService, '$queryRaw'>, user: RequestUser, target: string) {
+export async function lockSelectedBranchWriteAccess(db: Pick<PrismaService, '$queryRaw'>, user: RequestUser, target: string) {
   if (user.role !== 'super_admin' || user.membership?.kind !== 'company') return;
   const root = user.membership.subsidiaryId;
   if (!user.organisationId) throw new ResourceNotFoundError('subsidiary_not_found');

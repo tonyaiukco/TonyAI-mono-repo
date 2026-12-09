@@ -428,7 +428,7 @@ describe('LocationsService', () => {
       prisma.txClient.location.update.mockResolvedValue({ ...existing, city: 'Konya' });
       prisma.txClient.location.delete.mockResolvedValue(existing);
 
-      await expect(service.update(superAdmin, existing.id, { name: 'New' })).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(service.update(superAdmin, existing.id, { name: 'New' })).rejects.toMatchObject({ response: { code: 'forbidden' } });
       expect(prisma.txClient.location.update).not.toHaveBeenCalled();
       expect(audit.record).not.toHaveBeenCalled();
       expect((await service.update(superAdmin, existing.id, { name: 'Old', city: 'Konya' })).city).toBe('Konya');

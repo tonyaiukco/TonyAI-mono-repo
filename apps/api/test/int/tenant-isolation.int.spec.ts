@@ -1176,7 +1176,7 @@ describe('inside one organisation: a standard user reaches only what it is grant
 });
 
 /**
- * Task 5.5 (INC-2.6 §1): the selected super admin's branch excludes a sibling company. A's second company (the fixture's, granted to nobody)
+ * Task 5.5 (INC-2.6 §1): the selected super admin's branch excludes a sibling company. A's second company (a sibling outside the selected branch)
  * holds a row in every subsidiary-scoped table and an approved figure; as A's
  * super_admin, granted only the first, every read by id, every list, every
  * total, every report export and every evidence read of it answers exactly as

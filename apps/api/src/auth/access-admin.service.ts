@@ -1585,6 +1585,7 @@ async function mapAccessRefusals<T>(write: Promise<T>): Promise<T> {
 const TENANT_ADMIN_LOCK_NAMESPACE = 0x5441444d;
 
 export async function lockReviewAuthority(tx: Prisma.TransactionClient, organisationId: string) {
+  // Masterkey fallback also depends on receiver staffing until the decision commits.
   // A decision already holds the subject. Avoid waiting behind an administrator
   // who needs that same subject while holding the tenant lock.
   const [lock] = await tx.$queryRaw<{ held: boolean }[]>`

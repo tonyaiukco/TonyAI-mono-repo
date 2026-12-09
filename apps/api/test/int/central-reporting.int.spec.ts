@@ -1150,6 +1150,64 @@ describe("a central reporter's record is decided by its company's super_admin, e
     }
   });
 
+  describe('ancestor routing enabled on new attempts', () => {
+    beforeEach(() => { vi.stubEnv('REVIEW_ANCESTOR_ROUTING', 'true'); });
+    afterEach(() => { vi.unstubAllEnvs(); });
+
+    it('routes a reviewer entering as a central reporter outside their branch to masterkeys', async () => {
+      const reviewer = await reportingSuperAdmin();
+      await grantRow(reviewer.id, ['Electricity'], S());
+      const reporter = await asReporter(reviewer.id, { [S()]: ['Electricity'] });
+      const draft = await decisions().create(reporter, {
+        subsidiaryId: S(), reportingYear: 2026, reportingPeriod: 'monthly', periodValue: 'January',
+        category: 'Electricity', activityValue: 100, activityUnit: 'kWh',
+      });
+      expect(draft.entryParty).toBe('central_reporter');
+      await attachEvidence(runtime, tenant, [draft.id]);
+      const submitted = await decisions().submit(reporter, draft.id);
+      expect(submitted.routing).toMatchObject({ kind: 'assigned', assignment: {
+        queue: 'organisation_masterkeys', reason: 'author_is_organisation_reviewer',
+        subsidiaryId: S(), receivingSubsidiaryId: null,
+      } });
+    });
+
+    it('selects a grandparent and falls back when its last reviewer becomes disabled', async () => {
+      const leaf = await owner.subsidiary.create({ data: {
+        organisationId: tenant.organisationId, parentId: T(), nodeType: 'child_company',
+        legalName: 'Enerya Denizli', geographyCode: 'TR',
+      } });
+      const reporter = await addMember(owner, tenant, UserRole.standard_user, { grants: [leaf.id], categories: ['Electricity'] });
+      await addMember(owner, tenant, UserRole.super_admin, { grants: [T()], invitation: 'pending' });
+      const centralOnly = await addMember(owner, tenant, UserRole.standard_user);
+      await grantRow(centralOnly.id, ['Water'], leaf.id);
+      const masterkey = { ...tenant.users.masterkey, accessibleSubsidiaryIds: [S(), T(), leaf.id] };
+      await declareReporterBoundary(runtime, masterkey, [{ subsidiaryId: leaf.id, categories: ['Electricity'] }], 2026);
+      const author = { ...reporter, membership: { kind: 'company' as const, subsidiaryId: leaf.id } };
+      const attempt = async (periodValue: string) => {
+        const draft = await decisions().create(author, {
+          subsidiaryId: leaf.id, reportingYear: 2026, reportingPeriod: 'monthly', periodValue,
+          category: 'Electricity', activityValue: 100, activityUnit: 'kWh',
+        });
+        await attachEvidence(runtime, { ...tenant, subsidiaryId: leaf.id }, [draft.id]);
+        const record = await decisions().submit(author, draft.id);
+        const assignment = await owner.reviewAssignment.findFirstOrThrow({
+          where: { activityRecordId: draft.id, submissionCount: record.submissionCount },
+        });
+        return { record, assignment, seen: record.submittedAt! };
+      };
+      const first = await attempt('March');
+      expect(first.assignment).toMatchObject({ queue: 'company_super_admins', receivingSubsidiaryId: S(), subsidiaryId: leaf.id });
+      const queue = async () => (await decisions().listPage(masterkey, { awaitingMyDecision: true } as never)).items.map(item => item.id);
+      expect(await queue()).not.toContain(first.record.id);
+      await owner.profile.update({ where: { id: tenant.users.superAdmin.id }, data: { disabledAt: new Date() } });
+      expect(await queue()).toContain(first.record.id);
+      expect(await decisions().approve(masterkey, first.record.id, first.seen)).toMatchObject({ status: 'approved' });
+      expect(await owner.reviewAssignment.findUniqueOrThrow({ where: { id: first.assignment.id } })).toEqual(first.assignment);
+      const next = await attempt('April');
+      expect(next.assignment).toMatchObject({ queue: 'organisation_masterkeys', reason: 'no_active_company_super_admin', receivingSubsidiaryId: null });
+    });
+  });
+
   it('keeps an ancestor assignment actionable only under the receiving membership after the owner gains a reviewer', async () => {
     const reporter = await addMember(owner, tenant, UserRole.standard_user, { grants: [T()], categories: ['Electricity'] });
     const submittedAt = new Date();
