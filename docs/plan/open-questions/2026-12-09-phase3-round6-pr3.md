@@ -4,6 +4,8 @@
 
 ## Differences from the Round 6 brief
 
+**Ruled 2026-12-09 ([D-20261209-02](../../decisions/log/2026-12.md#d-20261209-02)):** the location wording is fixed, the chart now says "konum"; the other three are accepted as built.
+
 - **Location wording.** A card reads "{count} lokasyon"; the side panel and the brief say "konum".
 - **Folded branch.** A folded card reads "{count} gizli" (every hidden descendant company); the brief shows "+5".
 - **Retired locations counted.** The card's count includes retired locations, because `GET /company-tree` returns them; the brief asks for the company's own locations.
