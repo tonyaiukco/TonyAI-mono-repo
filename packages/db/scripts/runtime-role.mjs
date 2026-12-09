@@ -977,6 +977,8 @@ const CLIENT_ROLES = Object.freeze(['anon', 'authenticated', 'service_role', 'au
 export const CLIENT_CALLABLE_FUNCTIONS = Object.freeze({
   // Pure sector-name normalisation for the API's company tree query.
   'chart_sector_key(text)': Object.freeze([RUNTIME_ROLE]),
+  'company_branch(uuid, uuid)': Object.freeze([RUNTIME_ROLE]),
+  'current_company_branches()': Object.freeze(['authenticated']),
   // phase3 review F3: the closed-category mask (design D7) the SELECT policies
   // apply to a company's own standard users. The policies call it as the
   // reading role, so `authenticated` executes it; it answers only a caller

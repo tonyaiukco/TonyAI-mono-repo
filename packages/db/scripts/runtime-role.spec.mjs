@@ -754,6 +754,8 @@ describe('checkFunctionExecutors — only the owner may EXECUTE a function in pu
     // phase3-round2-foundation: the caller's one active membership, which every client read policy reads.
     expect(CLIENT_CALLABLE_FUNCTIONS).toEqual({
       'chart_sector_key(text)': ['tonyai_runtime'],
+      'company_branch(uuid, uuid)': ['tonyai_runtime'],
+      'current_company_branches()': ['authenticated'],
       'category_entered_by_central_reporter(uuid, text)': ['authenticated'],
       'current_identity_has_reviewed_notices()': ['authenticated'],
       'tenant_principal()': ['authenticated'],

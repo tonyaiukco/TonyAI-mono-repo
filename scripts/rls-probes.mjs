@@ -115,8 +115,9 @@ const SEED_CHILD_COMPANY = '22222222-2222-2222-2222-222222220007';
 const SEED_ASSOCIATE = '22222222-2222-2222-2222-222222220008';
 const SUPER_ADMIN_SUBS = [ENERGY, GAS, '22222222-2222-2222-2222-222222220003', LOGISTICS, SEED_CHILD_COMPANY];
 // A child company the probe creates under Gas, which approver@ is granted, and
-// does NOT grant: a grant covers the node it names, never one beneath it.
+// does not grant explicitly, so only the current branch can authorise it.
 const PROBE_CHILD_ID = '22222222-2222-2222-2222-2222222200f1';
+const PROBE_PARENT_ID = '22222222-2222-2222-2222-2222222200f2';
 
 // Service-role query that counts ONLY the rows belonging to entry's accessible
 // tenants — the exact set entry must see.
@@ -346,7 +347,14 @@ async function seedForeignSubsidiary() {
 async function cleanupTreeProbe() {
   const owner = await ownerDb();
   await owner.userSubsidiaryAccess.deleteMany({ where: { subsidiaryId: { in: [PROBE_CHILD_ID, SEED_ASSOCIATE] } } });
+  await owner.activityRecordEvidence.deleteMany({ where: { subsidiaryId: PROBE_CHILD_ID } });
+  await owner.evidence.deleteMany({ where: { subsidiaryId: PROBE_CHILD_ID } });
+  await owner.activityRecord.deleteMany({ where: { subsidiaryId: PROBE_CHILD_ID } });
+  await owner.networkGasComposition.deleteMany({ where: { subsidiaryId: PROBE_CHILD_ID } });
+  await owner.subsidiaryLogo.deleteMany({ where: { subsidiaryId: PROBE_CHILD_ID } });
+  await owner.location.deleteMany({ where: { subsidiaryId: PROBE_CHILD_ID } });
   await owner.subsidiary.deleteMany({ where: { id: PROBE_CHILD_ID } });
+  await owner.subsidiary.deleteMany({ where: { id: PROBE_PARENT_ID } });
 }
 
 async function cleanupForeignSubsidiary() {
@@ -1076,7 +1084,7 @@ async function cleanupFuelProbe() {
   await owner.importBatch.deleteMany({ where: { id: { in: ids('imp') } } });
 }
 
-async function seedFuelProbe(entryId) {
+async function seedFuelProbe(entryId, energyCompany = ENERGY) {
   // Narrowing entry@'s Energy grant is the caller's step (probeFuelTables).
   const owner = await ownerDb();
   const admin = await profileByEmail(ADMIN_EMAIL);
@@ -1089,7 +1097,7 @@ async function seedFuelProbe(entryId) {
   });
   await owner.fuelAccount.createMany({
     data: [
-      confirmed(FUEL_PROBE.accEnergy, org, ENERGY, 'RLS-PROBE-ENERGY'),
+      confirmed(FUEL_PROBE.accEnergy, org, energyCompany, 'RLS-PROBE-ENERGY'),
       confirmed(FUEL_PROBE.accTrading, org, TRADING, 'RLS-PROBE-TRADING'),
       { id: FUEL_PROBE.accUnmatched, organisationId: org, source: 'petrol_ofisi', code: 'RLS-PROBE-UNMATCHED', name: 'RLS probe unmatched', createdBy: admin.id },
       confirmed(FUEL_PROBE.accForeign, FOREIGN_ORG, FOREIGN_SUB_ID, 'RLS-PROBE-FOREIGN'),
@@ -1109,11 +1117,11 @@ async function seedFuelProbe(entryId) {
     data: [
       batch(FUEL_PROBE.batchLogistics, org, LOGISTICS, LOGISTICS_ACCOUNT, 'on_road'),
       batch(FUEL_PROBE.batchTrading, org, TRADING, FUEL_PROBE.accTrading, 'on_road'),
-      batch(FUEL_PROBE.batchEnergyFuel, org, ENERGY, FUEL_PROBE.accEnergy, 'stationary'),
-      batch(FUEL_PROBE.batchEnergyMobile, org, ENERGY, FUEL_PROBE.accEnergy, 'on_road'),
+      batch(FUEL_PROBE.batchEnergyFuel, org, energyCompany, FUEL_PROBE.accEnergy, 'stationary'),
+      batch(FUEL_PROBE.batchEnergyMobile, org, energyCompany, FUEL_PROBE.accEnergy, 'on_road'),
       batch(FUEL_PROBE.batchForeign, FOREIGN_ORG, FOREIGN_SUB_ID, FUEL_PROBE.accForeign, 'on_road'),
       batch(FUEL_PROBE.batchEntryTrading, org, TRADING, FUEL_PROBE.accTrading, 'on_road', entryId),
-      batch(FUEL_PROBE.batchEntryEnergyFuel, org, ENERGY, FUEL_PROBE.accEnergy, 'stationary', entryId),
+      batch(FUEL_PROBE.batchEntryEnergyFuel, org, energyCompany, FUEL_PROBE.accEnergy, 'stationary', entryId),
     ],
   });
   const row = (id, n, organisationId, importBatchId, fuelAccountId, subsidiaryId, usage, holderId, extra = {}) => ({
@@ -1129,8 +1137,8 @@ async function seedFuelProbe(entryId) {
       row(FUEL_PROBE.rowTrading, 3, org, FUEL_PROBE.imp, FUEL_PROBE.accTrading, TRADING, 'on_road', admin.id),
       row(FUEL_PROBE.rowNoCompanyAdmin, 4, org, FUEL_PROBE.imp, FUEL_PROBE.accUnmatched, null, 'on_road', admin.id),
       row(FUEL_PROBE.rowNoCompanyEntry, 5, org, FUEL_PROBE.imp, FUEL_PROBE.accUnmatched, null, 'on_road', entryId),
-      row(FUEL_PROBE.rowEnergyMobile, 6, org, FUEL_PROBE.imp, FUEL_PROBE.accEnergy, ENERGY, 'on_road', admin.id),
-      row(FUEL_PROBE.rowEnergyFuel, 7, org, FUEL_PROBE.imp, FUEL_PROBE.accEnergy, ENERGY, 'stationary', admin.id),
+      row(FUEL_PROBE.rowEnergyMobile, 6, org, FUEL_PROBE.imp, FUEL_PROBE.accEnergy, energyCompany, 'on_road', admin.id),
+      row(FUEL_PROBE.rowEnergyFuel, 7, org, FUEL_PROBE.imp, FUEL_PROBE.accEnergy, energyCompany, 'stationary', admin.id),
       row(FUEL_PROBE.rowForeign, 8, FOREIGN_ORG, FUEL_PROBE.impForeign, FUEL_PROBE.accForeign, FOREIGN_SUB_ID, 'on_road', admin.id),
       row(FUEL_PROBE.rowEntryHeldTrading, 9, org, FUEL_PROBE.imp, FUEL_PROBE.accTrading, TRADING, 'on_road', entryId,
         { state: 'held', holdReason: 'fuel_out_of_scope' }),
@@ -1138,9 +1146,9 @@ async function seedFuelProbe(entryId) {
         { state: 'assigned', fuelBatchId: FUEL_PROBE.batchEntryTrading, invoiceRef: `RLS-${FUEL_PROBE.batchEntryTrading.slice(-2)}` }),
       row(FUEL_PROBE.rowSuperAdminHeldTrading, 11, org, FUEL_PROBE.imp, FUEL_PROBE.accTrading, TRADING, 'on_road', superAdmin.id,
         { state: 'held', holdReason: 'fuel_out_of_scope' }),
-      row(FUEL_PROBE.rowInEntryEnergyFuelBatch, 12, org, FUEL_PROBE.imp, FUEL_PROBE.accEnergy, ENERGY, 'stationary', entryId,
+      row(FUEL_PROBE.rowInEntryEnergyFuelBatch, 12, org, FUEL_PROBE.imp, FUEL_PROBE.accEnergy, energyCompany, 'stationary', entryId,
         { state: 'assigned', fuelBatchId: FUEL_PROBE.batchEntryEnergyFuel, invoiceRef: `RLS-${FUEL_PROBE.batchEntryEnergyFuel.slice(-2)}` }),
-      row(FUEL_PROBE.rowInAdminEnergyFuelBatch, 13, org, FUEL_PROBE.imp, FUEL_PROBE.accEnergy, ENERGY, 'stationary', admin.id,
+      row(FUEL_PROBE.rowInAdminEnergyFuelBatch, 13, org, FUEL_PROBE.imp, FUEL_PROBE.accEnergy, energyCompany, 'stationary', admin.id,
         { state: 'assigned', fuelBatchId: FUEL_PROBE.batchEnergyFuel, invoiceRef: `RLS-${FUEL_PROBE.batchEnergyFuel.slice(-2)}` }),
     ],
   });
@@ -1290,7 +1298,7 @@ async function cleanupBulkProbe() {
   await owner.importBatch.deleteMany({ where: { id: { in: ids('imp') } } });
 }
 
-async function seedBulkProbe(entryId) {
+async function seedBulkProbe(entryId, stagedCompany = ENERGY) {
   const owner = await ownerDb();
   const admin = await profileByEmail(ADMIN_EMAIL);
   const org = admin.organisation_id;
@@ -1314,7 +1322,7 @@ async function seedBulkProbe(entryId) {
   });
   await owner.bulkRow.createMany({
     data: [
-      staged(P.rowEnergyAdmin, org, P.impAdmin, admin.id, ENERGY),
+      staged(P.rowEnergyAdmin, org, P.impAdmin, admin.id, stagedCompany),
       staged(P.rowEnergyEntry, org, P.impEntry, entryId, ENERGY),
       staged(P.rowLogisticsAdmin, org, P.impAdmin, admin.id, LOGISTICS),
       staged(P.rowTradingAdmin, org, P.impAdmin, admin.id, TRADING),
@@ -1890,6 +1898,113 @@ async function probeTwoOrganisations() {
   }
 }
 
+async function probeDescendantAccess() {
+  // Reparent a record-free branch and read with the same authenticated tokens.
+  try {
+    const owner = await ownerDb();
+    const orgId = (await profileByEmail(ADMIN_EMAIL)).organisation_id;
+    await owner.subsidiary.create({ data: {
+      id: PROBE_PARENT_ID, organisationId: orgId, parentId: GAS, nodeType: 'child_company',
+      legalName: 'RLS probe intermediate', geographyCode: 'UK',
+    } });
+    await owner.subsidiary.create({
+      data: {
+        id: PROBE_CHILD_ID, organisationId: orgId, parentId: GAS, nodeType: 'child_company',
+        legalName: 'RLS probe child company', geographyCode: 'UK',
+      },
+    });
+    const saToken = await getToken(SUPER_ADMIN_EMAIL);
+    const reporterToken = await getToken(ENTRY_EMAIL);
+    const auditorToken = await getToken(AUDITOR_EMAIL);
+    const location = await owner.location.create({ data: {
+      subsidiaryId: PROBE_CHILD_ID, name: 'RLS branch location', geographyCode: 'UK',
+    } });
+    const readBranch = async (token) => Promise.all([
+      count('subsidiaries', { token, query: `select=id&id=eq.${PROBE_CHILD_ID}` }),
+      count('locations', { token, query: `select=id&id=eq.${location.id}` }),
+    ]);
+    for (const [parentId, visible] of [[GAS, 1], [TRADING, 0], [PROBE_PARENT_ID, 1]]) {
+      await owner.subsidiary.update({ where: { id: PROBE_CHILD_ID }, data: { parentId } });
+      for (const [role, token, expected] of [
+        ['assigned super admin', saToken, visible], ['reporter', reporterToken, 0], ['auditor', auditorToken, 1],
+      ]) {
+        const rows = await readBranch(token);
+        check(`branch under ${parentId}: ${role} reads ${expected} company and location`,
+          rows.every(row => !row.error && row.total === expected),
+          rows.map(row => row.error ?? row.total).join(', '));
+      }
+    }
+    const approverId = (await profileByEmail(SUPER_ADMIN_EMAIL)).id;
+    const admin = await profileByEmail(ADMIN_EMAIL);
+    const record = await owner.activityRecord.create({ data: {
+      subsidiaryId: PROBE_CHILD_ID, reportingYear: 2018, reportingPeriod: 'monthly', periodValue: 'March',
+      category: 'Fuel', scope: 1, activityValue: 1, activityUnit: 'litres', activityType: 'diesel',
+      calculation: { tCo2e: 0, factorId: 'rls-probe-placeholder' }, createdBy: admin.id,
+    } });
+    const file = await owner.evidence.create({ data: {
+      subsidiaryId: PROBE_CHILD_ID, storagePath: `rls-probe/${record.id}.pdf`, fileName: 'branch.pdf',
+      mimeType: 'application/pdf', sizeBytes: 1, uploadedBy: admin.id,
+    } });
+    await owner.activityRecordEvidence.create({ data: {
+      subsidiaryId: PROBE_CHILD_ID, activityRecordId: record.id, evidenceId: file.id, linkedBy: admin.id,
+    } });
+    await seedFuelProbe(subjectOf(reporterToken), PROBE_CHILD_ID);
+    await seedBulkProbe(subjectOf(reporterToken), PROBE_CHILD_ID);
+    const composition = await owner.networkGasComposition.create({ data: {
+      organisationId: orgId, subsidiaryId: PROBE_CHILD_ID, reportingYear: GAS_COMPOSITION_PROBE_YEAR,
+      densityKgPerSm3: 0.75, methaneShare: 0.96, createdBy: admin.id, updatedBy: admin.id,
+    } });
+    await owner.subsidiaryLogo.create({ data: {
+      subsidiaryId: PROBE_CHILD_ID, storagePath: `rls-probe/${PROBE_CHILD_ID}.png`,
+      fileName: 'branch.png', mimeType: 'image/png', sizeBytes: 1, sha256: '0'.repeat(64), uploadedBy: admin.id,
+    } });
+    const checkData = async (token, expected, label) => {
+      for (const [table, column, id] of [
+        ['activity_records', 'id', record.id], ['evidence', 'id', file.id],
+        ['activity_record_evidence', 'activity_record_id', record.id], ['fuel_batches', 'id', FUEL_PROBE.batchEnergyFuel],
+        ['fuel_rows', 'id', FUEL_PROBE.rowEnergyFuel], ['fuel_rows', 'id', FUEL_PROBE.rowInAdminEnergyFuelBatch],
+        ['bulk_rows', 'id', BULK_PROBE.rowEnergyAdmin], ['fuel_accounts', 'id', FUEL_PROBE.accEnergy],
+        ['network_gas_compositions', 'id', composition.id], ['subsidiary_logos', 'subsidiary_id', PROBE_CHILD_ID],
+      ]) {
+        const row = await count(table, { token, query: `select=${column}&${column}=eq.${id}` });
+        check(`${label}: ${table} ${id}`, !row.error && row.total === expected, row.error ?? row.total);
+      }
+    };
+    await checkData(saToken, 1, 'two-level inherited access');
+    await checkData(reporterToken, 0, 'reporter outside branch');
+    await owner.organisationMembership.create({ data: {
+      profileId: approverId, organisationId: FOREIGN_ORG, role: 'standard_user',
+      acceptedAt: new Date(), acceptance: 'direct',
+    } });
+    try {
+      await checkData(saToken, 0, 'ambiguous organisation');
+      const projection = await count('rpc/current_company_branches', { token: saToken, query: 'select=subsidiary_id' });
+      check('ambiguous organisation returns an empty branch projection', !projection.error && projection.total === 0,
+        projection.error ?? projection.total);
+    } finally {
+      await owner.organisationMembership.deleteMany({ where: { profileId: approverId, organisationId: FOREIGN_ORG } });
+    }
+    const grant = await fetch(`${URL_}/rest/v1/user_subsidiary_access`, {
+      method: 'POST',
+      headers: { apikey: SERVICE, Authorization: `Bearer ${SERVICE}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      body: JSON.stringify({ user_id: approverId, subsidiary_id: SEED_ASSOCIATE, organisation_id: orgId }),
+    });
+    const refusal = grant.ok ? null : await grant.json();
+    const held = await count('user_subsidiary_access', { token: SERVICE, key: SERVICE, query: `select=user_id&subsidiary_id=eq.${SEED_ASSOCIATE}` });
+    check(
+      'user_subsidiary_access: a grant naming an associate is refused at the database (TA020), even for the service role',
+      !grant.ok && refusal?.code === 'TA020' && held.total === 0,
+      `status=${grant.status}, code=${refusal?.code ?? 'none'}, held=${held.total}`,
+    );
+  } catch (e) {
+    check('the group-tree probes could run', false, e.message);
+  } finally {
+    await cleanupFuelProbe();
+    await cleanupBulkProbe();
+    await cleanupTreeProbe();
+  }
+}
+
 // --- run ---------------------------------------------------------------------
 const failures = [];
 function check(name, ok, detail) {
@@ -1904,6 +2019,8 @@ async function main() {
   await cleanupImportBatches(); // in case a previous run aborted
 
   await cleanupBoundaries(); // in case a previous run aborted; before the subsidiaries they declare
+  await cleanupFuelProbe();
+  await cleanupBulkProbe();
   await cleanupForeignSubsidiary(); // in case a previous run aborted
   await cleanupTreeProbe(); // in case a previous run aborted
   await cleanupCategoryProbe(subjectOf(token)); // in case a previous run aborted: entry's loop needs its full grant
@@ -2092,6 +2209,7 @@ async function main() {
     await probeClosedCategory(token);
     await probeFuelTables(token);
     await probeBulkTables(token);
+    await probeDescendantAccess();
     await probeNetworkGasCompositions(token);
   } finally {
     await cleanupPeriodLocks();
@@ -2848,48 +2966,6 @@ async function main() {
     }
   } catch (e) {
     check('runtime role check could run', false, e.message);
-  }
-
-  // inc26-group-tree: scope does not inherit down the tree, and a closed node
-  // takes no grant — at the database, past the API.
-  try {
-    const owner = await ownerDb();
-    const orgId = (await profileByEmail(ADMIN_EMAIL)).organisation_id;
-    await owner.subsidiary.create({
-      data: {
-        id: PROBE_CHILD_ID, organisationId: orgId, parentId: GAS, nodeType: 'child_company',
-        legalName: 'RLS probe child company', geographyCode: 'UK',
-      },
-    });
-    const saToken = await getToken(SUPER_ADMIN_EMAIL);
-    const query = `select=id&id=eq.${PROBE_CHILD_ID}`;
-    const [seen, exists, parent] = await Promise.all([
-      count('subsidiaries', { token: saToken, query }),
-      count('subsidiaries', { token: SERVICE, key: SERVICE, query }),
-      count('subsidiaries', { token: saToken, query: `select=id&id=eq.${GAS}` }),
-    ]);
-    check(
-      'subsidiaries: a super_admin granted a parent reads none of its ungranted child through PostgREST',
-      seen.total === 0 && exists.total === 1 && parent.total === 1,
-      `child seen ${seen.error ?? seen.total}/${exists.total}, parent seen ${parent.total}`,
-    );
-    const approverId = (await profileByEmail(SUPER_ADMIN_EMAIL)).id;
-    const grant = await fetch(`${URL_}/rest/v1/user_subsidiary_access`, {
-      method: 'POST',
-      headers: { apikey: SERVICE, Authorization: `Bearer ${SERVICE}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-      body: JSON.stringify({ user_id: approverId, subsidiary_id: SEED_ASSOCIATE, organisation_id: orgId }),
-    });
-    const refusal = grant.ok ? null : await grant.json();
-    const held = await count('user_subsidiary_access', { token: SERVICE, key: SERVICE, query: `select=user_id&subsidiary_id=eq.${SEED_ASSOCIATE}` });
-    check(
-      'user_subsidiary_access: a grant naming an associate is refused at the database (TA020), even for the service role',
-      !grant.ok && refusal?.code === 'TA020' && held.total === 0,
-      `status=${grant.status}, code=${refusal?.code ?? 'none'}, held=${held.total}`,
-    );
-  } catch (e) {
-    check('the group-tree probes could run', false, e.message);
-  } finally {
-    await cleanupTreeProbe();
   }
 
   await ownerClient?.$disconnect();

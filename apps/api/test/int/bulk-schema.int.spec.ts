@@ -1336,7 +1336,8 @@ describe('RLS on bulk_rows and bulk_mappings: a direct client reads its scope on
     try {
       expect(await visibleAs(tenant.users.masterkey.id)).toEqual({ rows: [101, 102, 201, 202, 203], mappings: 1 });
       expect(await visibleAs(tenant.users.auditor.id)).toEqual({ rows: [101, 102, 201, 202, 203], mappings: 1 });
-      expect(await visibleAs(tenant.users.superAdmin.id)).toEqual({ rows: [101, 203], mappings: 0 });
+      // Row 201 belongs to the child of the selected super-admin company.
+      expect(await visibleAs(tenant.users.superAdmin.id)).toEqual({ rows: [101, 201, 203], mappings: 0 });
       // The category is now closed for the company's own standard user (design
       // D7, review F3): its own upload's rows only, as the API reads them.
       expect(await visibleAs(entry.id)).toEqual({ rows: [101, 102], mappings: 0 });
