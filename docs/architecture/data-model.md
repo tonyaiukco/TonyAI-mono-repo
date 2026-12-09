@@ -197,6 +197,23 @@ Every change is audited as an `update` of the `organisation` with no actor and t
 
 **Review routing cutover.** Deploy the receiver-aware API and web with the API environment setting `REVIEW_ANCESTOR_ROUTING` absent or `false`. Fresh submissions use owner-based routing. Verify queues, counts and decisions before the owner enables `review_ancestor_routing` in the hosted release binding. Only the exact API value `true` enables nearest-ancestor routing for fresh attempts. Disabling the switch restores owner-based writes while the deployed reader continues to honour previously stored receivers. Once a distinct receiver exists, recover using a receiver-aware image. The previous owner-only image can assign a pending decision to the wrong reviewer.
 
+### Round 7 foundation (`round7-contracts-and-schema`)
+
+Migration `20261210100000_round7_foundation` (Phase 3 Round 7, items 42 and 45; PR #438), additive: the previous application keeps writing without the new columns, and an application rollback keeps the migration and everything written under it. Nothing in this release writes the new tables from a route; PR 3 adds the writers ([D-20261210-01](../decisions/log/2026-12.md#d-20261210-01)).
+
+| Table or column | Holds | Written by |
+| --- | --- | --- |
+| `organisations.archived_at` | when TonyAI personnel archived the organisation; null is active (every existing row) | PR 3's staff archive and restore; the runtime role may update this column |
+| `subsidiaries.creator_id`, `locations.creator_id` | the individual who opened the node, or null when unknown. No foreign key, so the identity outlives the account | the migration back-filled it only where exactly one `create` audit row of that entity, in the node's own organisation, names a user; several rows, a system creation (the default root company) or no row leave it null. The creator role is never evidence. PR 3 sets it on creation and resolves the rollout window |
+| `hidden_organisations`, `hidden_companies` | one person's selector preferences: primary keys `(user_id, organisation_id)` and `(user_id, subsidiary_id)`; a hidden company's composite key `(subsidiary_id, organisation_id)` → `subsidiaries(id, organisation_id)` binds it to its real organisation. Deleted with the person, the organisation or the company | PR 3's `PUT /me/selector-preferences` |
+| `platform_staff` | the TonyAI personnel identities (`user_id` → `profiles`), empty after the migration. No membership or role implies a row | the database owner only |
+| `platform_organisation_events` | the staff history: `organisation_id`, `organisation_name` (the legal name when the event was written, [D-20261210-02](../decisions/log/2026-12.md#d-20261210-02)), `actor_id`, `action` (`create`, `archive`, `restore`, `delete`; CHECK) and `created_at`. No foreign key, so a row outlives its organisation and actor | PR 3's staff operations, in the transaction of each operation |
+| `issued_organisation_ids` | every organisation id ever issued: back-filled from current organisations and every organisation id in `audit_log`. No foreign key, so a deleted organisation's id stays reserved | the `claim_organisation_identity` trigger alone |
+
+**Organisation identity.** `claim_organisation_identity` (`AFTER INSERT` on `organisations`, a definer, enabled always) claims the new id in `issued_organisation_ids` and raises SQLSTATE `TA035` (`organisation_id_retired`) when it was issued before, so a deleted organisation's id never names a new tenant attached to its retained history. `organisation_identity_fixed` (`BEFORE UPDATE OF id`, enabled always) refuses any change of an organisation's id with `TA035`. A retry of a live id still meets the primary key first and answers the same organisation. The `organisations_delete_owner_only` guard is unchanged.
+
+**Category presentation.** `CATEGORY_PRESENTATION` in `@tonyai/shared-types` groups the thirteen stored categories for display: Scope 1 is stationary combustion (Natural Gas, Fuel), mobile combustion, process emissions (a disabled heading with no category) and fugitive emissions (Refrigerants, Fire Suppression, Fugitive Gas); Scope 2 is Electricity; Scope 3 keeps its six categories. Headings are display keys outside the `Category` union, so no record, boundary decision or factor can name one; stored identifiers, forms and factors are unchanged.
+
 ## Roles (RBAC)
 
 The four roles of INC-2.6 §1 and §6 (OpenSpec `inc26-roles-approval-chain`). Every account holds exactly one; the canonical list is `USER_ROLES` in `@tonyai/shared-types`, the same four as Prisma's `UserRole` and the `"UserRole"` enum.
