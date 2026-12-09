@@ -4,7 +4,7 @@
 
 ## Activation
 
-- **The routing switch is off on QA.** `ci165-2` serves the receiver-aware readers with `review_ancestor_routing` unset, so fresh attempts still go to the owner company. The owner turns it on with a fresh release ID after QA has checked a queue, a badge and a decision on a pending owner assignment ([runbook](../../../infra/runbooks/11-qa-hosted.md)). After that, every rollback image must read stored receivers, even with the switch off again.
+- **The routing switch is off on QA.** `ci165-2` serves the receiver-aware readers with `review_ancestor_routing` unset, so fresh attempts still go to the owner company. The owner turns it on with a fresh release ID after QA has checked a queue, a badge and a decision on a pending owner assignment ([runbook](../../../infra/runbooks/11-qa-hosted.md)). After that, every rollback image must read stored receivers, even with the switch off again. **Done (2026-12-09):** the owner turned it on; the active API revision `ci167-1` carries `REVIEW_ANCESTOR_ROUTING=true`.
 - **Browser flows outside CI.** The Chromium flows for the Ahlatcı fixture, the selected reviewer's approval, the API refusal of other deciders and the masterkey queue ran locally only (#432's description); `e2e.yml` is dispatched by hand and has not run on `4de1c048`.
 
 ## API
