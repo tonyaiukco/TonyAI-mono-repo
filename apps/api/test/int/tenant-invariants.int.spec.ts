@@ -367,14 +367,17 @@ describe('RLS: the four roles over two companies of one organisation (INC-2.6, t
     });
   }
 
-  it('the masterkey and the auditor see both companies; the super_admin and the standard user their granted one alone', async () => {
+  it('organisation readers see both companies and only the super admin inherits branch reads from its assigned root', async () => {
     const seen = await seenByRole();
     for (const role of ['masterkey', 'auditor']) {
       expect(seen[role], role).toEqual({ own: everyTable(1), other: everyTable(1) });
     }
     // A super_admin sees import batches it uploaded itself (the batches here
     // are the standard user's), every other row of its company.
-    expect(seen.superAdmin).toEqual({ own: { ...everyTable(1), import_batches: 0 }, other: everyTable(0) });
+    expect(seen.superAdmin).toEqual({
+      own: { ...everyTable(1), import_batches: 0 },
+      other: { ...everyTable(0), subsidiaries: 1, locations: 1, activity_records: 1, evidence: 1, activity_record_evidence: 1 },
+    });
     // The other company's batch is the standard user's upload, but it names a
     // company the standard user is not granted: invisible.
     expect(seen.standardUser).toEqual({ own: everyTable(1), other: everyTable(0) });
