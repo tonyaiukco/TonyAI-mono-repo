@@ -54,6 +54,8 @@ for (const [locale, words] of [['en', en], ['tr', tr]] as const) {
       await expect(page).toHaveURL(url => url.pathname === '/');
       expect(dialogs).toHaveLength(2);
     } finally {
+      // The last navigation can still be reading its intercepted summary.
+      await page.unrouteAll({ behavior: 'wait' });
       await request.patch(`${API_BASE}/me/preferences`, { headers, data: { language: 'en' } });
     }
   });
