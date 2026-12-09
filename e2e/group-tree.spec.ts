@@ -440,8 +440,9 @@ test('the gas reviewer follows companies and locations into and out of the selec
   const admin = await getAccessToken(request, ADMIN_EMAIL);
   const token = await getAccessToken(request, APPROVER_EMAIL);
   const made: string[] = [];
+  const run = Date.now().toString(36);
   const child = async (legalName: string, parentId: string) => {
-    const created = await node(request, admin, { legalName, parentId, nodeType: 'child_company' });
+    const created = await node(request, admin, { legalName: `${legalName} ${run}`, parentId, nodeType: 'child_company' });
     made.push(created.id);
     return created.id;
   };
@@ -466,6 +467,10 @@ test('the gas reviewer follows companies and locations into and out of the selec
     for (const id of [gas, enerya, cedas, denizli, konya, kargaz, surmeli, corum]) {
       await expect(page.getByTestId('tree-node-' + id)).toBeVisible();
     }
+    await page.goto('/users');
+    await page.getByTestId('users-view-tree').click();
+    await expect(page.getByTestId('tree-node-' + kargaz)).toBeVisible();
+    await expect(page.getByTestId('tree-node-' + moving)).toHaveCount(0);
     await page.goto(COMPANY_REGISTER_PATH);
     for (const id of [gas, enerya, cedas, denizli, konya, kargaz, surmeli, corum]) {
       await expect(page.getByTestId('register-row-' + id)).toBeVisible();
@@ -482,7 +487,7 @@ test('the gas reviewer follows companies and locations into and out of the selec
     const companyPicker = page.locator('div.space-y-2').filter({ has: page.getByText('Subsidiary', { exact: true }) }).last().getByRole('combobox');
     await companyPicker.click();
     for (const name of ['Enerya', 'ÇEDAŞ', 'Enerya Konya', 'Enerya Denizli', 'Kargaz', 'Sürmeligaz', 'Çorumgaz']) {
-      await expect(page.getByRole('option', { name: name + ' (TR)', exact: true })).toBeVisible();
+      await expect(page.getByRole('option', { name: `${name} ${run} (TR)`, exact: true })).toBeVisible();
     }
     await page.keyboard.press('Escape');
     const locationPicker = page.locator('div.space-y-2').filter({ has: page.getByText('Location', { exact: true }) }).last().getByRole('combobox');

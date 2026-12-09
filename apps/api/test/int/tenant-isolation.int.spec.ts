@@ -869,9 +869,9 @@ describe("every list and aggregate, unfiltered, as each of A's roles: no trace o
     for (const role of ROLES) {
       const res = await call(role, 'GET', '/kpi');
       expect(res.status, `${role} GET /kpi`).toBe(200);
-      // The organisation-wide roles count A's two companies (the second has no
-      // site); the granted roles their one company (INC-2.6 fixture).
-      const companies = role === 'masterkey' || role === 'auditor' ? 2 : 1;
+      // Organisation-wide roles see the holding and both sibling companies.
+      // A company membership sees only its own branch.
+      const companies = role === 'masterkey' || role === 'auditor' ? 3 : 1;
       expect(JSON.parse(res.text), `${role} GET /kpi`).toMatchObject({ totalSubsidiaries: companies, totalLocations: 1 });
     }
   });
