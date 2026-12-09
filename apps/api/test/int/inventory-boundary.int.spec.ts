@@ -760,11 +760,11 @@ describe('RLS and the client roles', () => {
     return seen;
   }
 
-  it('shows a granted user (standard user, super_admin) a version only through a declared subsidiary it is granted (W3)', async () => {
+  it('shows the explicitly granted company to its standard user and both root and child to the branch reviewer', async () => {
     const seen = await withRollback(owner, async (tx) => {
       const declared = await createBoundary(tx, a, { locationId: siteA });
-      // A second subsidiary of A's, granted to neither A's standard user nor its super_admin, alone in its own version.
-      const other = await tx.subsidiary.create({ data: { organisationId: a.organisationId, legalName: 'Int-test other subsidiary', geographyCode: 'UK' } });
+      // The child has its own version and no explicit grant.
+      const other = await tx.subsidiary.create({ data: { organisationId: a.organisationId, legalName: 'Int-test other subsidiary', parentId: a.subsidiaryId, geographyCode: 'UK' } });
       const otherSite = await tx.location.create({ data: { subsidiaryId: other.id, name: 'Int-test other site', geographyCode: 'UK' } });
       const undeclared = await createBoundary(tx, { ...a, subsidiaryId: other.id }, { locationId: otherSite.id, version: 2 });
       return {
@@ -781,17 +781,17 @@ describe('RLS and the client roles', () => {
       entryDeclared: [1, 1, 1, 1, 1, 1],
       entryOther: [0, 0, 0, 0, 0, 0],
       superAdminDeclared: [1, 1, 1, 1, 1, 1],
-      superAdminOther: [0, 0, 0, 0, 0, 0],
+      superAdminOther: [1, 1, 1, 1, 1, 1],
       auditorOther: [1, 1, 1, 1, 1, 1],
       foreignAdmin: [0, 0, 0, 0, 0, 0],
       anon: [0, 0, 0, 0, 0, 0],
     });
   });
 
-  it('shows a granted user only its granted subsidiary\'s rows of a version that also declares another (security-rls P3-4)', async () => {
+  it('filters the declarations in a shared version by the reader’s company scope', async () => {
     const seen = await withRollback(owner, async (tx) => {
       const { boundaryId } = await createBoundary(tx, a, { locationId: siteA });
-      const other = await tx.subsidiary.create({ data: { organisationId: a.organisationId, legalName: 'Int-test ungranted subsidiary', geographyCode: 'UK' } });
+      const other = await tx.subsidiary.create({ data: { organisationId: a.organisationId, legalName: 'Int-test ungranted subsidiary', parentId: a.subsidiaryId, geographyCode: 'UK' } });
       const otherSite = await tx.location.create({ data: { subsidiaryId: other.id, name: 'Int-test ungranted site', geographyCode: 'UK' } });
       await createRows(tx, boundaryId, a.organisationId, other.id, otherSite.id);
       return {
@@ -801,7 +801,7 @@ describe('RLS and the client roles', () => {
       };
     });
     expect(seen.entry).toEqual([1, 1, 1, 1, 1, 1]);
-    expect(seen.superAdmin).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(seen.superAdmin).toEqual([1, 2, 2, 2, 2, 2]);
     expect(seen.auditor).toEqual([1, 2, 2, 2, 2, 2]);
   });
 
