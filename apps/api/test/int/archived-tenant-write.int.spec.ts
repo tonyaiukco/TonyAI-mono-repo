@@ -215,6 +215,46 @@ it('returns a retryable delete conflict if an in-flight writer already holds the
   expect(await owner.organisation.count({ where: { id } })).toBe(1);
 });
 
+it.each(['ReadCommitted', 'RepeatableRead'] as const)('refuses a pending upload when deletion wins under %s', async isolationLevel => {
+  const { id } = await owner.organisation.create({ data: { legalName: 'Retiring upload tenant', country: 'TR', geographyCode: 'TR' } });
+  const snapshot = deferred();
+  const deleted = deferred();
+  const release = deferred();
+  const upload = worker.$transaction(async tx => {
+    await tx.organisation.findUniqueOrThrow({ where: { id } });
+    snapshot.resolve();
+    await deleted.promise;
+    await tx.storageIntent.create({ data: {
+      kind: 'upload', bucket: 'company-logos', objectPath: `${id}/late-upload`, reason: 'logo.upload', organisationId: id,
+    } });
+  }, { isolationLevel, timeout: 15_000 });
+  await Promise.race([snapshot.promise, upload]);
+  const deleting = staff.$transaction(async tx => {
+    await tx.$executeRaw`SELECT public.delete_setup_organisation(${actor}::uuid, ${id}::uuid)`;
+    deleted.resolve();
+    await release.promise;
+  }, { timeout: 15_000 });
+  try {
+    await Promise.race([deleted.promise, deleting]);
+    expect(await settledOrBlocked(upload, workerPid, owner)).toBe('blocked');
+  } finally {
+    release.resolve();
+    await deleting;
+  }
+  await expect(upload).rejects.toMatchObject({ code: isolationLevel === 'ReadCommitted' ? 'P2003' : 'P2034' });
+  expect(await owner.storageIntent.count({ where: { organisationId: id } })).toBe(0);
+});
+
+it('returns a retryable archive conflict when a tenant transaction already renamed its organisation', async () => {
+  const id = tenant.organisationId;
+  await withRollback(worker, async tx => {
+    await tx.organisation.update({ where: { id }, data: { tradingName: 'Pending rename' } });
+    await expect(archive(true)).rejects.toThrow(/40001|write conflict/);
+    await tx.auditLog.create({ data: { organisationId: id, userId: actor, entity: 'organisation', action: 'update', entityId: id } });
+  });
+  expect((await owner.organisation.findUniqueOrThrow({ where: { id } })).archivedAt).toBeNull();
+});
+
 it('permits authorised deletion of an archived setup-only tenant without recording a restore', async () => {
   const id = tenant.organisationId;
   await archive(true);

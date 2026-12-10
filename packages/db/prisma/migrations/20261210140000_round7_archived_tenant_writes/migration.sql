@@ -11,6 +11,7 @@ DECLARE
   old_explicit_org uuid;
   new_explicit_org uuid;
   found_new_org boolean := false;
+  found_explicit_org boolean := false;
   old_company uuid;
   new_company uuid;
   company record;
@@ -39,6 +40,11 @@ BEGIN
         UPDATE public.issued_organisation_ids SET id = id WHERE id = NEW.id;
         IF NOT FOUND THEN RAISE EXCEPTION 'Missing permanent organisation ID reservation'; END IF;
       END IF;
+    END IF;
+    IF TG_OP = 'DELETE' THEN
+      -- A pre-deletion repeatable-read snapshot must not authorise a late
+      -- upload for a tenant whose active row only survives in that snapshot.
+      UPDATE public.issued_organisation_ids SET id = id WHERE id = OLD.id;
     END IF;
     -- INSERT creates the tenant and DELETE has the independent owner gate.
     RETURN COALESCE(NEW, OLD);
@@ -101,7 +107,10 @@ BEGIN
     -- A separate statement sees the committed transition after a lock wait
     -- at READ COMMITTED. Retired IDs may still own audit and cleanup rows.
     SELECT archived_at INTO tenant_archived_at FROM public.organisations WHERE id = tenant_id;
-    IF FOUND AND tenant_id = new_org THEN found_new_org := true; END IF;
+    IF FOUND THEN
+      IF tenant_id = new_org THEN found_new_org := true; END IF;
+      IF tenant_id = new_explicit_org THEN found_explicit_org := true; END IF;
+    END IF;
     IF tenant_archived_at IS NOT NULL THEN
       RAISE EXCEPTION USING ERRCODE = 'TA036', MESSAGE = 'organisation_archived';
     END IF;
@@ -110,10 +119,13 @@ BEGIN
   -- write must already have inspected and locked the new parent, never
   -- rely on an FK that will only resolve after this trigger has returned.
   IF new_org IS NOT NULL AND NOT found_new_org THEN
-    -- Cleanup/audit rows can legitimately outlive their tenant and have no FK.
-    IF TG_TABLE_NAME NOT IN ('audit_log', 'storage_intents') THEN
+    -- Historical audit rows can legitimately outlive their tenant.
+    IF TG_TABLE_NAME <> 'audit_log' THEN
       RAISE EXCEPTION USING ERRCODE = '23503', MESSAGE = 'Tenant write requires an existing organisation';
     END IF;
+  END IF;
+  IF new_explicit_org IS NOT NULL AND NOT found_explicit_org THEN
+    RAISE EXCEPTION USING ERRCODE = '23503', MESSAGE = 'Tenant upload requires an existing organisation';
   END IF;
   RETURN COALESCE(NEW, OLD);
 END
