@@ -87,6 +87,7 @@ export function createPrismaMock() {
       count: vi.fn(),
     },
     auditLog: {
+      findFirst: vi.fn(),
       findMany: vi.fn().mockResolvedValue([]),
       create: vi.fn(),
     },

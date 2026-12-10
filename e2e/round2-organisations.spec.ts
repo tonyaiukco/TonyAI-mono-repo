@@ -168,8 +168,10 @@ test('personnel invite a separate customer, who accepts and retains read access 
   expect(((await foreign.json()) as { code: string }).code).toBe('organisation_not_found');
 });
 
-test('tenant roles cannot create independent organisations', async ({ page, request }) => {
-  for (const [who, membership] of [[APPROVER_EMAIL, SUB.energy], [AUDITOR_EMAIL, undefined], [ADMIN_EMAIL, undefined]] as const) {
+for (const [role, who, membership] of [
+  ['super admin', APPROVER_EMAIL, SUB.energy], ['auditor', AUDITOR_EMAIL, undefined], ['masterkey', ADMIN_EMAIL, undefined],
+] as const) {
+  test(`the customer ${role} cannot create independent organisations`, async ({ page, request }) => {
     await login(page, who, membership ? { membership } : {});
     await page.goto('/select-company');
     await expect(page.getByTestId('select-company-title')).toBeVisible();
@@ -178,8 +180,6 @@ test('tenant roles cannot create independent organisations', async ({ page, requ
     await page.goto('/subsidiaries');
     await expect(page.getByTestId('company-tree')).toBeVisible();
     await expect(page.getByTestId('companies-add-organisation')).toHaveCount(0);
-    await page.getByTestId('sign-out').click();
-    await page.waitForURL('**/login');
 
     const refusedName = `${E2E_REGISTRATION_PREFIX}refused-${run}`;
     const refused = await request.post(`${API_BASE}/organisations`, {
@@ -188,6 +188,5 @@ test('tenant roles cannot create independent organisations', async ({ page, requ
     });
     expect(refused.status(), who).toBe(403);
     expect(await organisationsNamed(refusedName)).toBe(0);
-  }
-
-});
+  });
+}
