@@ -8,6 +8,7 @@ import {
   type SubsidiaryDTO,
 } from '@tonyai/shared-types';
 import enCompanySelection from '../apps/web/messages/en/companySelection.json';
+import trCompanySelection from '../apps/web/messages/tr/companySelection.json';
 import enGeography from '../apps/web/messages/en/geography.json';
 import {
   ADMIN_EMAIL,
@@ -103,6 +104,16 @@ test('personnel invite a separate customer, who accepts and retains read access 
   await dialog.getByTestId('add-organisation-submit').click();
   const entry = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: secondName, exact: true }) });
   await expect(entry).toBeVisible();
+  const staffLanguage = async (language: 'en' | 'tr') => {
+    const changed = await request.patch(`${API_BASE}/me/preferences`, { headers: inOrganisation(token, firstOrg), data: { language } });
+    expect(changed.status()).toBe(200);
+    await page.reload();
+  };
+  await expect(entry.getByRole('button', { name: enCompanySelection.staff.resend })).toBeVisible();
+  await staffLanguage('tr');
+  await expect(entry.getByRole('button', { name: trCompanySelection.staff.resend })).toBeVisible();
+  await expect(entry.getByRole('button', { name: trCompanySelection.staff.archive })).toBeVisible();
+  await staffLanguage('en');
   const customer = await browser.newContext();
   try {
     const invite = await registrationInvitePath(request, customerEmail);
@@ -122,8 +133,7 @@ test('personnel invite a separate customer, who accepts and retains read access 
     await company.getByRole('button', { name: enCompanySelection.visibility.hide }).click();
     await expect(company).toHaveCount(0);
     await customerPage.getByRole('button', { name: enCompanySelection.visibility.hidden }).click();
-    await company.locator('summary').click();
-    await company.getByRole('button', { name: enCompanySelection.visibility.restore }).click();
+    await expect(company).toBeVisible();
     expect((await rootCompanyOf(request, customerToken, second.id)).legalName).toBe(secondName);
     expect((await request.get(`${API_BASE}/subsidiaries`, { headers: inOrganisation(token, second.id) })).status()).toBe(404);
     await entry.getByRole('button', { name: enCompanySelection.staff.archive }).click();
@@ -142,10 +152,16 @@ test('personnel invite a separate customer, who accepts and retains read access 
     await entry.getByRole('button', { name: enCompanySelection.staff.restore }).click();
     await expect(entry.getByRole('button', { name: enCompanySelection.staff.archive })).toBeVisible();
     await customerPage.reload();
+    await expect(company).toHaveCount(0);
+    await customerPage.getByRole('button', { name: enCompanySelection.visibility.hidden }).click();
+    await company.locator('summary').click();
+    await company.getByRole('button', { name: enCompanySelection.visibility.restore }).click();
+    await customerPage.getByRole('button', { name: enCompanySelection.visibility.visible }).click();
     await expect(company).toBeVisible();
     await entry.getByRole('button', { name: enCompanySelection.deletion.remove }).click();
     const confirmation = page.getByRole('dialog');
     await expect(confirmation).toContainText(enCompanySelection.deletion.confirmation);
+    await expect(confirmation.getByText(enCompanySelection.deletion.assignments)).toBeVisible();
     const removed = page.waitForResponse(response => response.request().method() === 'DELETE'
       && response.url().endsWith('/staff/organisations/' + second.id));
     await confirmation.getByRole('button', { name: enCompanySelection.deletion.remove }).click();
