@@ -29,7 +29,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { ArrowLeft, Building2, Lock, MapPin, ShieldAlert } from "lucide-react";
+import { ArrowLeft, Building2, Lock, MapPin } from "lucide-react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
 import { useAuthStore } from "@/lib/store";
@@ -47,7 +47,7 @@ import { CompanyUsersCard } from "@/components/subsidiaries/company-users-card";
 import { CompanyBoundaryCard } from "@/components/inventory-boundary/company-boundary-card";
 import { showErrorToast, useDescribeError } from "@/lib/i18n/hooks";
 import { formatNumber } from "@/lib/i18n/number";
-import { blockerLines, deletableNote, subsidiaryError } from "@/lib/subsidiaries-view";
+import { subsidiaryError } from "@/lib/subsidiaries-view";
 import { GroupTreeCard } from "@/components/subsidiaries/group-tree-card";
 import { geographyLabel, sectorLabel } from "@/lib/vocabulary";
 
@@ -572,23 +572,6 @@ function DependentsCard({ summary }: { summary: SubsidiarySummaryDTO }) {
             </div>
           ))}
         </dl>
-        {summary.hasBlockingDependents ? (
-          <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3">
-            <p className="flex items-center gap-2 text-sm font-medium text-amber-700">
-              <ShieldAlert className="h-4 w-4" />
-              {t("dependents.blocked")}
-            </p>
-            <ul className="list-inside list-disc space-y-1 text-sm text-muted-foreground">
-              {blockerLines(summary, { t, locale }).map((b) => (
-                <li key={b}>{b}</li>
-              ))}
-            </ul>
-          </div>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            {deletableNote({ t, locale })}
-          </p>
-        )}
       </CardContent>
     </Card>
   );

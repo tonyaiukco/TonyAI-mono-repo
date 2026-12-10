@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { LocationsService, TrustedParent } from './locations.service';
 import { Prisma } from '@tonyai/db';
 import { PrismaService } from '../prisma/prisma.service';
@@ -42,6 +42,11 @@ describe('LocationsService', () => {
 
     audit.record.mockClear();
     prisma = createPrismaMock();
+    prisma.txClient.subsidiary.findFirst.mockImplementation((query) =>
+      query.select?.creatorId ? { creatorId: null } : undefined);
+    prisma.txClient.location.findFirst.mockResolvedValue({ creatorId: null });
+    prisma.txClient.auditLog.findMany.mockResolvedValue([]);
+
     // A site's delete counts its records and versions inside the write, after
     // its actor is re-read (owner's sixth review of WP7): the same rows the
     // root client's stubs describe.
@@ -385,26 +390,14 @@ describe('LocationsService', () => {
       expect(audit.record).not.toHaveBeenCalled();
     });
 
-    it("answers a delete refused by a record filed meanwhile with no count once its grant is gone too (owner's seventh review, P2)", async () => {
+    it('reveals no inventory after a concurrent grant withdrawal', async () => {
       const loc = makeLocation({ id: 'loc-r', subsidiaryId: 'sub-2' });
       prisma.location.findUnique.mockResolvedValue(loc);
-      prisma.activityRecord.count.mockResolvedValue(0);
-      prisma.txClient.location.delete.mockRejectedValue(
-        new Prisma.PrismaClientKnownRequestError('fk', { code: 'P2003', clientVersion: 'test' }),
-      );
-      // Granted while the delete ran; withdrawn by the time the refusal is answered.
-      const granted = {
-        role: 'super_admin', organisationId: 'org-1', disabledAt: null, organisation: { offboardedAt: null },
-        subsidiaryAccess: [{ subsidiaryId: 'sub-1' }, { subsidiaryId: 'sub-2' }],
-      };
-      prisma.txClient.profile.findUnique
-        .mockImplementationOnce(actorStub(granted))
-        .mockImplementationOnce(actorStub({ ...granted, subsidiaryAccess: [{ subsidiaryId: 'sub-1' }] }));
-      prisma.activityRecord.count.mockResolvedValueOnce(0).mockResolvedValue(4);
-      const answer = (await service.remove(superAdmin, 'loc-r').catch((e: unknown) => e)) as { response?: { code?: string; params?: unknown } };
-      expect(answer.response?.code).toBe('subsidiary_not_found');
-      expect(answer.response?.params).toBeUndefined();
-      expect(JSON.stringify(answer.response)).not.toMatch(/activity record/);
+      prisma.txClient.profile.findUnique.mockImplementation(actorStub({
+        role: 'super_admin', organisationId: 'org-1', disabledAt: null, subsidiaryAccess: [{ subsidiaryId: 'sub-1' }],
+      }));
+      await expect(service.remove(superAdmin, loc.id)).rejects.toMatchObject({ response: { code: 'location_not_found' } });
+      expect(prisma.txClient.activityRecord.findFirst).not.toHaveBeenCalled();
     });
 
     it('creates a location in a granted company, audited as itself in the same transaction', async () => {
@@ -433,6 +426,7 @@ describe('LocationsService', () => {
       expect(prisma.txClient.location.update).not.toHaveBeenCalled();
       expect(audit.record).not.toHaveBeenCalled();
       expect((await service.update(superAdmin, existing.id, { name: 'Old', city: 'Konya' })).city).toBe('Konya');
+      prisma.txClient.location.findFirst.mockResolvedValue({ creatorId: superAdmin.id });
       await service.remove(superAdmin, existing.id);
 
       expect(audit.record.mock.calls.map(([, entry]) => (entry as { action: string }).action)).toEqual(['update', 'delete']);
@@ -481,17 +475,11 @@ describe('LocationsService', () => {
     it.each([
       ['a standard_user', makeStandardUser()],
       ['an auditor', makeAuditor()],
-    ])('rejects %s updates and deletes with 403, before reading the location', async (_who, user) => {
+    ])('rejects %s updates and in-scope deletes with 403', async (_who, user) => {
       prisma.location.findUnique.mockResolvedValue(makeLocation({ subsidiaryId: 'sub-1' }));
-      for (const write of [
-        () => service.update(user, 'loc-1', { name: 'New name' }),
-        () => service.remove(user, 'loc-1'),
-      ]) {
-        const e = await write().catch((err: unknown) => err);
-        expect(e).toBeInstanceOf(ForbiddenException);
-        expect((e as Error).message).toBe('Only a masterkey or a super_admin may modify locations');
-      }
-      expect(prisma.location.findUnique).not.toHaveBeenCalled();
+      await expect(service.update(user, 'loc-1', { name: 'New name' })).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(service.remove(user, 'loc-1')).rejects.toMatchObject({ response: { code: 'deletion_forbidden' } });
+      expect(prisma.txClient.activityRecord.findFirst).not.toHaveBeenCalled();
       expect(prisma.$transaction).not.toHaveBeenCalled();
       expect(audit.record).not.toHaveBeenCalled();
     });
@@ -568,21 +556,6 @@ describe('LocationsService', () => {
       );
     });
 
-    it('answers a record filed between the check and the delete with the same 409, not a 500 (LP4-01)', async () => {
-      // The site's key is RESTRICT since LP4-01: the race the check cannot
-      // close (it runs before the transaction) now fails the DELETE with
-      // P2003 instead of re-filing the newcomer at company level.
-      const user = makeMasterkey();
-      const existing = makeLocation({ subsidiaryId: 'sub-1' });
-      prisma.location.findUnique.mockResolvedValue(existing);
-      prisma.activityRecord.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
-      prisma.txClient.location.delete.mockRejectedValue(
-        new Prisma.PrismaClientKnownRequestError('Foreign key constraint violated', { code: 'P2003', clientVersion: 'test' }),
-      );
-
-      await expect(service.remove(user, existing.id)).rejects.toThrow(/1 activity record/);
-    });
-
     it('answers 404, not a 500, when a concurrent delete removed the site first (pre-pilot defects)', async () => {
       const user = makeMasterkey();
       const existing = makeLocation({ subsidiaryId: 'sub-1' });
@@ -637,119 +610,21 @@ describe('LocationsService', () => {
       prisma.txClient.location.delete.mockRejectedValue(failure);
 
       await expect(service.remove(user, existing.id)).rejects.toBe(failure);
-      expect(prisma.activityRecord.count).toHaveBeenCalledTimes(1);
+      expect(prisma.txClient.activityRecord.findFirst).toHaveBeenCalledTimes(1);
     });
 
-    it('refuses to delete a site declared in an inventory boundary version, and deletes nothing (W9)', async () => {
-      const user = makeMasterkey();
-      const existing = makeLocation({ subsidiaryId: 'sub-1' });
-      prisma.location.findUnique.mockResolvedValue(existing);
-      prisma.inventoryBoundarySite.count.mockResolvedValue(2);
-
-      await expect(service.remove(user, existing.id)).rejects.toThrow(/listed in 2 retained inventory declaration\(s\)/);
-      await expect(service.remove(user, existing.id)).rejects.toMatchObject({
-        response: { code: 'location_in_boundary', params: { count: 2 } },
+    it.each([
+      ['activityRecord', 'activity'], ['bulkRow', 'bulkPackage'], ['fuelBatch', 'bulkPackage'],
+      ['reviewAssignment', 'approvalDecision'], ['evidence', 'evidence'],
+      ['reportDataset', 'calculation'], ['reportIssuance', 'publishedReport'],
+    ] as const)('retains a site referenced by %s', async (model, kind) => {
+      const site = makeLocation({ subsidiaryId: 'sub-1' });
+      prisma.location.findUnique.mockResolvedValue(site);
+      prisma.txClient[model].findFirst.mockResolvedValue({ id: 'retained' });
+      expect((await service.deletionPreview(makeMasterkey(), site.id)).decision).toEqual({
+        allowed: false, reason: 'deletion_has_inventory', protected: [kind],
       });
-      prisma.inventoryBoundarySite.count.mockResolvedValue(7);
-      await expect(service.remove(user, existing.id)).rejects.toMatchObject({
-        response: { code: 'location_in_boundary', params: { count: 7 } },
-      });
-      // Counted inside the write, after the actor is re-read — and nothing deleted.
-      expect(prisma.txClient.location.delete).not.toHaveBeenCalled();
-      expect(prisma.txClient.profile.findUnique.mock.invocationCallOrder[0])
-        .toBeLessThan(prisma.txClient.inventoryBoundarySite.count.mock.invocationCallOrder[0]);
-    });
-
-    it("tells a caller whose grant was withdrawn meanwhile nothing of what depends on the site (owner's sixth review, P2)", async () => {
-      const existing = makeLocation({ subsidiaryId: 'sub-2' });
-      prisma.location.findUnique.mockResolvedValue(existing);
-      prisma.activityRecord.count.mockResolvedValue(3);
-      prisma.inventoryBoundarySite.count.mockResolvedValue(2);
-      prisma.txClient.profile.findUnique.mockImplementation(actorStub({
-        role: 'super_admin', organisationId: 'org-1', disabledAt: null, organisation: { offboardedAt: null }, subsidiaryAccess: [{ subsidiaryId: 'sub-1' }],
-      }));
-      await expect(service.remove(makeSuperAdmin(), existing.id)).rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
-      expect(prisma.txClient.activityRecord.count).not.toHaveBeenCalled();
-      expect(prisma.txClient.inventoryBoundarySite.count).not.toHaveBeenCalled();
-    });
-
-    it("audits the row the delete removed, not the read before the transaction (owner's sixth review, P2)", async () => {
-      prisma.location.findUnique.mockResolvedValue(makeLocation({ id: 'loc-9', subsidiaryId: 'sub-1', name: 'Before' }));
-      prisma.txClient.location.delete.mockResolvedValue(makeLocation({ id: 'loc-9', subsidiaryId: 'sub-1', name: 'Renamed meanwhile', locationType: 'warehouse' }));
-      await service.remove(makeMasterkey(), 'loc-9');
-      expect(audit.record.mock.calls.at(-1)![1].diff.before).toMatchObject({ name: 'Renamed meanwhile', locationType: 'warehouse' });
-    });
-
-    it('answers a version declaring the site between the check and the delete with the same 409, not a 500 (W9)', async () => {
-      // The boundary's guard refuses the cascade (TA014) — the race the check
-      // cannot close. Prisma reports a trigger's RAISE on a model query as an
-      // unknown request error carrying the PostgreSQL code.
-      const user = makeMasterkey();
-      const existing = makeLocation({ subsidiaryId: 'sub-1' });
-      prisma.location.findUnique.mockResolvedValue(existing);
-      prisma.inventoryBoundarySite.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
-      prisma.txClient.location.delete.mockRejectedValue(
-        new Prisma.PrismaClientUnknownRequestError(
-          'Error occurred during query execution: ConnectorError(ConnectorError { user_facing_error: None, kind: QueryError(PostgresError { code: "TA014", message: "site is declared in inventory boundary", severity: "ERROR", detail: None, column: None, hint: None }), transient: false })',
-          { clientVersion: 'test' },
-        ),
-      );
-
-      await expect(service.remove(user, existing.id)).rejects.toThrow(/listed in 1 retained inventory declaration\(s\)/);
-    });
-
-    it('answers 409 once the guard refused, even if the declaring version is gone by the recount (Codex B9 P2-2)', async () => {
-      // The guard's TA014 means a version declared the site when the delete
-      // ran; a recount after that version's removal finds none — the delete
-      // still did not happen, and the answer is still the conflict, never 500.
-      const user = makeMasterkey();
-      const existing = makeLocation({ subsidiaryId: 'sub-1' });
-      prisma.location.findUnique.mockResolvedValue(existing);
-      prisma.inventoryBoundarySite.count.mockResolvedValue(0);
-      prisma.txClient.location.delete.mockRejectedValue(
-        new Prisma.PrismaClientUnknownRequestError(
-          'Error occurred during query execution: ConnectorError(ConnectorError { user_facing_error: None, kind: QueryError(PostgresError { code: "TA014", message: "site is declared in inventory boundary", severity: "ERROR", detail: None, column: None, hint: None }), transient: false })',
-          { clientVersion: 'test' },
-        ),
-      );
-
-      const refusal = await service.remove(user, existing.id).catch((e: unknown) => e);
-      expect(refusal).toBeInstanceOf(ConflictException);
-      expect((refusal as Error).message).toMatch(/inventory declaration referenced this location/);
-      expect((refusal as ConflictException).getResponse()).toMatchObject({ code: 'location_declared_during_delete' });
-    });
-
-    it('refuses to delete a location that records are attached to', async () => {
-      // The FK was ON DELETE SET NULL (RESTRICT since LP4-01), so this used to succeed and leave every
-      // referencing record claiming the SUBSIDIARY's geography while its frozen
-      // snapshot was computed from the LOCATION's — measured live: subsidiary
-      // TR, location UK, record detached with 'UK' still in the snapshot.
-      const user = makeMasterkey();
-      const existing = makeLocation({ subsidiaryId: 'sub-1' });
-      prisma.location.findUnique.mockResolvedValue(existing);
-      prisma.activityRecord.count.mockResolvedValue(3);
-
-      await expect(service.remove(user, existing.id)).rejects.toThrow(/3 activity record/);
-      await expect(service.remove(user, existing.id)).rejects.toMatchObject({
-        response: { code: 'location_has_records', params: { count: 3 } },
-      });
-      expect(prisma.txClient.location.delete).not.toHaveBeenCalled();
-      expect(audit.record).not.toHaveBeenCalled();
-    });
-
-    it('refuses to delete a location a bulk upload\'s rows or a package name: a 409, not the foreign key\'s 500 (phase3 D9)', async () => {
-      const user = makeMasterkey();
-      const existing = makeLocation({ subsidiaryId: 'sub-1' });
-      prisma.location.findUnique.mockResolvedValue(existing);
-      prisma.activityRecord.count.mockResolvedValue(0);
-      for (const db of [prisma, prisma.txClient]) {
-        db.bulkRow.count.mockResolvedValue(4);
-        db.fuelBatch.count.mockResolvedValue(1);
-      }
-
-      await expect(service.remove(user, existing.id)).rejects.toMatchObject({
-        response: { code: 'location_has_uploaded_rows', params: { count: 5 } },
-      });
+      await expect(service.remove(makeMasterkey(), site.id)).rejects.toMatchObject({ response: { code: 'deletion_has_inventory' } });
       expect(prisma.txClient.location.delete).not.toHaveBeenCalled();
       expect(audit.record).not.toHaveBeenCalled();
     });

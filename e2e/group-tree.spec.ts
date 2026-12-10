@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import type { SubsidiaryDTO, UserSummaryDTO } from '@tonyai/shared-types';
+import enSelection from '../apps/web/messages/en/companySelection.json';
 import enUsers from '../apps/web/messages/en/users.json';
 import enSubsidiaries from '../apps/web/messages/en/subsidiaries.json';
 import enOnboarding from '../apps/web/messages/en/onboarding.json';
@@ -142,8 +143,7 @@ test('a masterkey builds a branch; the register lists its companies with their s
     const cycle = await api<{ code: string }>(request, token, 'patch', `/subsidiaries/${subHolding.id}`, { parentId: beneath.id });
     expect([cycle.status, cycle.json.code]).toEqual([409, 'tree_cycle']);
     const del = await api<{ code: string; message: string }>(request, token, 'delete', `/subsidiaries/${company.id}`);
-    expect([del.status, del.json.code]).toEqual([409, 'subsidiary_in_use']);
-    expect(del.json.message).toMatch(/1 company\(ies\) beneath it/);
+    expect([del.status, del.json.code]).toEqual([409, 'deletion_has_children']);
   } finally {
     await teardown(request, token, made);
   }
@@ -418,8 +418,10 @@ test("a deleted associate leaves the exclusions note at once, even when the list
     await expect(note).toContainText('E2E Tree Short-lived Associate');
     // The company list's own re-read fails after the delete (its facilities read answers 503).
     await page.route('**/api/v1/locations**', (route) => route.fulfill({ status: 503, contentType: 'application/json', body: '{"statusCode":503,"code":"internal_error","message":"unavailable"}' }));
-    await page.getByTestId(`register-row-${associate.id}`).getByRole('button', { name: enSubsidiaries.list.delete }).click();
-    await page.getByRole('button', { name: enSubsidiaries.list.deleteConfirm, exact: true }).click();
+    const row = page.getByTestId(`register-row-${associate.id}`);
+    await row.locator('summary').click();
+    await row.getByRole('button', { name: enSelection.deletion.remove, exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: enSelection.deletion.remove, exact: true }).click();
     await expect(page.getByText(enSubsidiaries.list.deleted)).toBeVisible();
     // Gone from the register at once too (owner's sixth review, P2).
     await expect(page.getByTestId(`register-row-${associate.id}`)).toHaveCount(0);

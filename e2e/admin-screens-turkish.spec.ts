@@ -1,6 +1,6 @@
 import { test, expect, request as playwrightRequest } from '@playwright/test';
 import trAudit from '../apps/web/messages/tr/audit.json';
-import trErrors from '../apps/web/messages/tr/errors.json';
+import trSelection from '../apps/web/messages/tr/companySelection.json';
 import trNav from '../apps/web/messages/tr/nav.json';
 import trPeriods from '../apps/web/messages/tr/periods.json';
 import trReview from '../apps/web/messages/tr/review.json';
@@ -96,7 +96,7 @@ test('Subsidiaries, Review and Audit speak Turkish', async ({ page }) => {
   await expect(page.getByRole('heading', { name: enSubsidiaries.list.title })).toBeVisible();
 });
 
-test('a coded refusal is worded in Turkish, the English detail beneath it', async ({ page, request }) => {
+test('the deletion preview explains a blocked company in Turkish', async ({ page, request }) => {
   // The API refuses this delete: the seeded subsidiary holds approved records.
   // Checked before trying, so this spec can never delete seed data.
   const token = await getAccessToken(request, ADMIN_EMAIL);
@@ -104,20 +104,21 @@ test('a coded refusal is worded in Turkish, the English detail beneath it', asyn
   expect(res.status()).toBe(200);
   const summary = (await res.json()) as SubsidiarySummaryDTO;
   expect(summary.hasBlockingDependents).toBe(true);
-  expect(summary.blockerCounts.map((b) => b.kind)).toEqual(['terminalRecords']);
+  expect(summary.blockerCounts.map((b) => b.kind)).toContain('terminalRecords');
 
   await setLanguage('tr');
   await login(page, ADMIN_EMAIL);
   await page.goto(COMPANY_REGISTER_PATH);
-  await page.getByTestId(`register-row-${SUB.energy}`).getByRole('button', { name: trSubsidiaries.list.delete }).click();
-  await expect(page.getByRole('alertdialog')).toContainText(trSubsidiaries.list.deleteTitle);
-  await page.getByRole('alertdialog').getByRole('button', { name: trSubsidiaries.list.deleteConfirm, exact: true }).click();
-
-  // `subsidiary_in_use`: the catalogue's Turkish sentence, the server's English
-  // (which names each dependent) beneath it.
-  const toast = page.locator('[data-sonner-toast]').filter({ hasText: trErrors.codes.subsidiary_in_use });
-  await expect(toast).toBeVisible();
-  await expect(toast).toContainText('approved, locked or voided activity record(s)');
+  const row = page.getByTestId(`register-row-${SUB.energy}`);
+  await row.locator('summary').click();
+  await row.getByRole('button', { name: trSelection.deletion.remove, exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const reason = summary.children || summary.locations
+    ? trSelection.deletion.children.replace('{companies}', String(summary.children)).replace('{locations}', String(summary.locations))
+    : trSelection.deletion.inventory;
+  await expect(dialog).toContainText(reason);
+  await expect(dialog.getByRole('button', { name: trSelection.deletion.remove, exact: true })).toHaveCount(0);
+  await dialog.getByRole('button', { name: trSelection.deletion.cancel }).click();
   // Still there.
   await expect(page.getByTestId(`register-row-${SUB.energy}`)).toBeVisible();
 });

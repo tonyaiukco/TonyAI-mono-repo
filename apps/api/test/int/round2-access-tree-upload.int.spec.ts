@@ -350,13 +350,30 @@ describe('independent organisation creation and customer handover', () => {
       }), 201)).toEqual(created);
       expect(await owner.invitationIssuance.count({ where: { organisationId: id, isBootstrap: true } })).toBe(1);
       expect((await http.call(otherStaffId, 'POST', '/organisations', body)).status).toBe(404);
-      for (const who of Object.values(A.users)) {
-        expect((await http.call(who.id, 'GET', '/staff/organisations')).json?.code).toBe('staff_required');
-        expect((await http.call(who.id, 'GET', `/staff/organisations/${id}/deletion-preview`)).json?.code).toBe('staff_required');
-        expect((await http.call(who.id, 'DELETE', `/staff/organisations/${id}`)).json?.code).toBe('staff_required');
-        expect((await http.call(who.id, 'PUT', `/staff/organisations/${id}/archive`, { archived: true })).json?.code).toBe('staff_required');
-        expect((await http.call(who.id, 'POST', `/staff/organisations/${id}/first-customer-invitation/resend`)).json?.code).toBe('staff_required');
+      const routes: [string, string, unknown?][] = [
+        ['GET', '/staff/organisations'], ['POST', '/organisations', body],
+        ['GET', `/staff/organisations/${id}/deletion-preview`], ['DELETE', `/staff/organisations/${id}`],
+        ['PUT', `/staff/organisations/${id}/archive`, { archived: true }],
+        ['PUT', `/staff/organisations/${id}/archive`, { archived: false }],
+        ['POST', `/staff/organisations/${id}/first-customer-invitation/resend`],
+      ];
+      for (const [method, path, payload] of routes) {
+        expect((await fetch(http.base + path, { method, headers: { 'content-type': 'application/json' },
+          body: payload === undefined ? undefined : JSON.stringify(payload) })).status).toBe(401);
+        for (const who of Object.values(A.users)) {
+          expect((await http.call(who.id, method, path, payload)).json?.code).toBe('staff_required');
+        }
       }
+      await owner.profile.update({ where: { id: otherStaffId }, data: { disabledAt: new Date() } });
+      for (const [method, path, payload] of routes) {
+        expect((await http.call(otherStaffId, method, path, payload)).json?.code).toBe('account_disabled');
+      }
+      await owner.profile.update({ where: { id: otherStaffId }, data: { disabledAt: null } });
+      await owner.platformStaff.delete({ where: { userId: otherStaffId } });
+      for (const [method, path, payload] of routes) {
+        expect((await http.call(otherStaffId, method, path, payload)).json?.code).toBe('staff_required');
+      }
+      await owner.platformStaff.create({ data: { userId: otherStaffId } });
       const preview = ok(await http.call(staffId, 'GET', `/staff/organisations/${id}/deletion-preview`));
       expect(preview).toMatchObject({ decision: { allowed: true }, creatorId: staffId,
         counts: { companies: 1, locations: 0, invitations: 1, reductionTargets: 0, intensityDenominators: 0, periodLocks: 0 } });
@@ -384,6 +401,35 @@ describe('independent organisation creation and customer handover', () => {
 });
 
 // ── 3.3/3.4 The company tree ─────────────────────────────────────────────────
+
+it('keeps selector preferences personal, revocable and separate from tenant access and audit', async () => {
+  const endpoint = '/me/selector-preferences';
+  const person = A.users.standardUser.id;
+  const other = A.users.masterkey.id;
+  const organisationId = A.organisationId;
+  const subsidiaryId = A.subsidiaryId;
+  const company = { kind: 'company', organisationId, subsidiaryId };
+  const set = (target: object, hidden: boolean) => http.call(person, 'PUT', endpoint, { target, hidden }, undefined, organisationId);
+  const grant = await owner.userSubsidiaryAccess.findFirstOrThrow({ where: { userId: person, subsidiaryId } });
+  const countAudit = () => owner.auditLog.count({ where: { organisationId } });
+  const before = await countAudit();
+  try {
+    expect((await set({ kind: 'organisation', organisationId }, true)).json.code).toBe('current_organisation_hide_forbidden');
+    expect((await set({ ...company, subsidiaryId: B.subsidiaryId }, true)).status).toBe(404);
+    for (let n = 0; n < 2; n++) expect(ok(await set(company, true)).hidden).toEqual([company]);
+    expect(ok(await http.call(other, 'GET', endpoint)).hidden).toEqual([]);
+    expect(await owner.userSubsidiaryAccess.findFirst({ where: { userId: person, subsidiaryId } })).toEqual(grant);
+    expect(await countAudit()).toBe(before);
+    expect(ok(await set(company, false)).hidden).toEqual([]);
+    ok(await set(company, true));
+    await owner.userSubsidiaryAccess.deleteMany({ where: { userId: person, subsidiaryId } });
+    expect(ok(await http.call(person, 'GET', endpoint)).hidden).toEqual([]);
+    expect((await set(company, true)).status).toBe(404);
+  } finally {
+    await owner.hiddenCompany.deleteMany({ where: { userId: person, subsidiaryId } });
+    await owner.userSubsidiaryAccess.createMany({ data: [grant], skipDuplicates: true });
+  }
+});
 
 it('requires current scope and unambiguous creator evidence for a super admin deleting a location', async () => {
   const { organisationId, subsidiaryId, users } = A;

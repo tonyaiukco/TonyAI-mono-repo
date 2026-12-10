@@ -40,7 +40,7 @@ async function makeSubsidiary(request: import('@playwright/test').APIRequestCont
   return res.json();
 }
 
-test('a location with records cannot be deleted, and says how many', async ({ request }) => {
+test('a location with records cannot be deleted, and returns the inventory refusal', async ({ request }) => {
   const token = await getAccessToken(request, ADMIN_EMAIL);
   const sub = await makeSubsidiary(request, token, 'E2E Test Co Loc Guard');
   try {
@@ -70,7 +70,7 @@ test('a location with records cannot be deleted, and says how many', async ({ re
 
     const refused = await request.delete(`${API_BASE}/locations/${loc2.id}`, { headers: bearer(token) });
     expect(refused.status()).toBe(409);
-    expect((await refused.json()).message).toMatch(/1 activity record/);
+    expect(await refused.json()).toMatchObject({ code: 'deletion_has_inventory' });
 
     // …and the record is untouched: still attached, still UK.
     const after = await (await request.get(`${API_BASE}/activity-records/${rec.id}`, { headers: bearer(token) })).json();
@@ -108,13 +108,13 @@ test('a subsidiary holding committed records cannot be deleted', async ({ reques
   expect(refused.status()).toBe(409);
   // The advice has to be one the user can follow: an approved record cannot be
   // deleted at all, so "delete the records first" would be a dead end.
-  expect((await refused.json()).message).toMatch(/inactive/);
+  expect(await refused.json()).toMatchObject({ code: 'deletion_has_inventory' });
 
   const still = await request.get(`${API_BASE}/activity-records/${rec.id}`, { headers: bearer(token) });
   expect(still.status(), 'the approved record must survive the refused delete').toBe(200);
 });
 
-test('a record awaiting review blocks the delete WITHOUT calling it permanent', async ({ request }) => {
+test('a stored review decision protects the company after the returned record is removed', async ({ request }) => {
   // `submitted` and `under_review` look terminal and are not — a reviewer sends
   // the record back and it becomes deletable, and so does the subsidiary. The
   // first cut of this guard lumped them in with `approved` and told the caller
@@ -136,18 +136,14 @@ test('a record awaiting review blocks the delete WITHOUT calling it permanent', 
 
   const blocked = await request.delete(`${API_BASE}/subsidiaries/${sub.id}`, { headers: bearer(token) });
   expect(blocked.status()).toBe(409);
-  const message = (await blocked.json()).message as string;
-  expect(message).toMatch(/1 record\(s\) awaiting review/);
-  expect(message).toMatch(/returned by a reviewer/);
-  expect(message).not.toMatch(/inactive/);
+  expect(await blocked.json()).toMatchObject({ code: 'deletion_has_inventory' });
 
-  // Follow it: a reviewer sends the record back, and the subsidiary really does
-  // become disposable. This is the assertion the old copy contradicted.
+  // The rejection stays in history after the returned record is removed.
   expect((await request.post(`${API_BASE}/activity-records/${rec.id}/reject`, {
     headers: bearer(token), data: { varianceReason: 'E2E: sent back', seenSubmittedAt: await seenSubmittedAt(request, token, rec.id) },
   })).status()).toBe(200);
   expect((await request.delete(`${API_BASE}/activity-records/${rec.id}`, { headers: bearer(token) })).status()).toBe(200);
-  expect((await request.delete(`${API_BASE}/subsidiaries/${sub.id}`, { headers: bearer(token) })).status()).toBe(200);
+  expect((await request.delete(`${API_BASE}/subsidiaries/${sub.id}`, { headers: bearer(token) })).status()).toBe(409);
 });
 
 test('a company with record-free facilities is not deleted: each facility goes first, audited, then the company (inc26-group-tree, RD9)', async ({ request }) => {
@@ -175,7 +171,7 @@ test('a company with record-free facilities is not deleted: each facility goes f
 
   const refused = await request.delete(`${API_BASE}/subsidiaries/${sub.id}`, { headers: bearer(token) });
   expect(refused.status()).toBe(409);
-  expect((await refused.json()).message).toMatch(/2 location\(s\)/);
+  expect(await refused.json()).toMatchObject({ code: 'deletion_has_children' });
   for (const loc of made) {
     expect((await request.get(`${API_BASE}/locations/${loc.id}`, { headers: bearer(token) })).status(), 'the facility stays').toBe(200);
   }
@@ -208,22 +204,20 @@ test('a facility holding a record blocks through the record and as a facility', 
 
   const refused = await request.delete(`${API_BASE}/subsidiaries/${sub.id}`, { headers: bearer(token) });
   expect(refused.status()).toBe(409);
-  const message = (await refused.json()).message as string;
-  expect(message).toMatch(/1 draft or returned record/);
-  expect(message).toMatch(/1 location\(s\)/);
+  expect(await refused.json()).toMatchObject({ code: 'deletion_has_children' });
   expect((await request.get(`${API_BASE}/locations/${loc.id}`, { headers: bearer(token) })).status(), 'the location must survive the refused delete').toBe(200);
 
-  // Clear the record: the facility still blocks; delete it, then the company goes.
+  // The stored calculation remains evidence for the facility and its company.
   const { items: records } = await (await request.get(
     `${API_BASE}/activity-records?subsidiaryId=${sub.id}`, { headers: bearer(token) },
   )).json();
   await request.delete(`${API_BASE}/activity-records/${records[0].id}`, { headers: bearer(token) });
   expect((await request.delete(`${API_BASE}/subsidiaries/${sub.id}`, { headers: bearer(token) })).status()).toBe(409);
-  expect((await request.delete(`${API_BASE}/locations/${loc.id}`, { headers: bearer(token) })).status()).toBe(200);
-  expect((await request.delete(`${API_BASE}/subsidiaries/${sub.id}`, { headers: bearer(token) })).status()).toBe(200);
+  expect((await request.delete(`${API_BASE}/locations/${loc.id}`, { headers: bearer(token) })).status()).toBe(409);
+  expect((await request.delete(`${API_BASE}/subsidiaries/${sub.id}`, { headers: bearer(token) })).status()).toBe(409);
 });
 
-test('a disposable subsidiary can still be emptied and deleted', async ({ request }) => {
+test('a priced draft protects its site and company after removal', async ({ request }) => {
   // Walk the whole path: block, clear, delete — the advice can be followed.
   const token = await getAccessToken(request, ADMIN_EMAIL);
   const sub = await makeSubsidiary(request, token, 'E2E Test Co Empty Guard');
@@ -242,16 +236,13 @@ test('a disposable subsidiary can still be emptied and deleted', async ({ reques
 
   const blocked = await request.delete(`${API_BASE}/subsidiaries/${sub.id}`, { headers: bearer(token) });
   expect(blocked.status()).toBe(409);
-  const message = (await blocked.json()).message as string;
-  expect(message).toMatch(/1 draft or returned record\(s\)/);
-  // Nothing here is committed, so "retire it as inactive" would be the wrong
-  // advice — this subsidiary really can go.
-  expect(message).not.toMatch(/inactive/);
+  expect(await blocked.json()).toMatchObject({ code: 'deletion_has_children' });
 
+  expect(draft.calculation.tCo2e).toEqual(expect.any(Number));
   expect((await request.delete(`${API_BASE}/activity-records/${draft.id}`, { headers: bearer(token) })).status()).toBe(200);
-  expect((await request.delete(`${API_BASE}/locations/${loc.id}`, { headers: bearer(token) })).status()).toBe(200);
-  expect((await request.delete(`${API_BASE}/subsidiaries/${sub.id}`, { headers: bearer(token) })).status()).toBe(200);
-  expect((await request.get(`${API_BASE}/subsidiaries/${sub.id}`, { headers: bearer(token) })).status()).toBe(404);
+  expect((await request.delete(`${API_BASE}/locations/${loc.id}`, { headers: bearer(token) })).status()).toBe(409);
+  expect((await request.delete(`${API_BASE}/subsidiaries/${sub.id}`, { headers: bearer(token) })).status()).toBe(409);
+  expect((await request.get(`${API_BASE}/subsidiaries/${sub.id}`, { headers: bearer(token) })).status()).toBe(200);
 });
 
 test('locationName is a read-time field and never enters the audit trail', async ({ request }) => {

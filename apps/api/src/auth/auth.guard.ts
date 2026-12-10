@@ -125,7 +125,8 @@ export class SupabaseAuthGuard implements CanActivate {
     // one an incomplete offboarding missed; a member of another organisation
     // too keeps that one (phase3-round2-foundation).
     const staffOnly = this.reflector.getAllAndOverride<boolean>(STAFF_ONLY_KEY, [context.getHandler(), context.getClass()]);
-    const memberships = staffOnly ? [] : await activeMemberships(this.prisma, profile.id);
+    const orgHeader = request.headers[ORGANISATION_HEADER.toLowerCase()] as string | string[] | undefined;
+    const memberships = staffOnly ? [] : await activeMemberships(this.prisma, profile.id, !(typeof orgHeader === 'string' && orgHeader.trim()));
     if (profile.disabledAt || (!staffOnly && profile.organisation?.offboardedAt && memberships.length === 0)) {
       throw new AccountDisabledError();
     }
@@ -149,7 +150,6 @@ export class SupabaseAuthGuard implements CanActivate {
     // key inside it, with that membership's role and that organisation's rows
     // only. An offboarded organisation's members are refused as before (K6)
     // when it was their only one.
-    const orgHeader = request.headers[ORGANISATION_HEADER.toLowerCase()] as string | string[] | undefined;
     const organisation = staffOnly ? null : resolveOrganisation(
       memberships,
       typeof orgHeader === 'string' ? orgHeader : undefined,

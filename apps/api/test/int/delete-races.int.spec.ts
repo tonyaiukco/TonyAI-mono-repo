@@ -73,9 +73,9 @@ afterEach(async () => {
 const auditRows = (entityId: string) => owner.auditLog.findMany({ where: { entityId, action: 'delete' }, select: { entity: true } });
 
 describe('a company with facilities (RD9)', () => {
-  it('is refused as in use, naming its facilities, and neither it nor a facility goes', async () => {
+  it('refuses deletion with the child-node code and keeps the company and both facilities', async () => {
     await expect(services(runtime).subsidiaries.remove(admin, subsidiaryId)).rejects.toMatchObject({
-      response: expect.objectContaining({ code: 'subsidiary_in_use', message: expect.stringMatching(/2 location\(s\)/) }),
+      response: expect.objectContaining({ code: 'deletion_has_children' }),
     });
     expect(await owner.subsidiary.count({ where: { id: subsidiaryId } })).toBe(1);
     expect(await owner.location.count({ where: { id: { in: sites } } })).toBe(2);

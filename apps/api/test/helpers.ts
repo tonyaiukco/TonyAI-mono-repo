@@ -78,6 +78,7 @@ export function createPrismaMock() {
       delete: vi.fn(),
     },
     location: {
+      findFirst: vi.fn(),
       findMany: vi.fn(),
       findUnique: vi.fn(),
       create: vi.fn(),
@@ -86,12 +87,14 @@ export function createPrismaMock() {
       count: vi.fn(),
     },
     auditLog: {
+      findMany: vi.fn().mockResolvedValue([]),
       create: vi.fn(),
     },
     // Present so specs can assert a service did NOT reach into records. Without
     // the namespace an accidental access throws a TypeError, which reads as a
     // broken test rather than the finding it actually is.
     activityRecord: {
+      findFirst: vi.fn(),
       findMany: vi.fn(),
       update: vi.fn(),
       updateMany: vi.fn(),
@@ -116,11 +119,16 @@ export function createPrismaMock() {
     inventoryBoundary: { findFirst: vi.fn() },
     // inc28-fuel-bulk: a company's fuel rows, batches and accounts keep the
     // delete from reaching their RESTRICT keys (subsidiary_in_use, not a 500).
-    fuelRow: { count: vi.fn() },
-    fuelBatch: { count: vi.fn() },
+    reportDataset: { findFirst: vi.fn() },
+    reportIssuance: { findFirst: vi.fn() },
+    evidence: { findFirst: vi.fn() },
+    importBatch: { findFirst: vi.fn() },
+    reviewAssignment: { findFirst: vi.fn() },
+    fuelRow: { count: vi.fn(), findFirst: vi.fn() },
+    fuelBatch: { count: vi.fn(), findFirst: vi.fn() },
     fuelAccount: { count: vi.fn() },
     // phase3 D9: a bulk upload's rows naming the company hold it the same way.
-    bulkRow: { count: vi.fn() },
+    bulkRow: { count: vi.fn(), findFirst: vi.fn() },
     // Phase 3 (item 08): a company delete removes its logo row itself, with the
     // object's delete intent; none by default.
     subsidiaryLogo: { findUnique: vi.fn().mockResolvedValue(null), delete: vi.fn() },
@@ -133,7 +141,7 @@ export function createPrismaMock() {
     // A company's delete removes its grants with `DELETE … RETURNING` (WP7):
     // none unless a spec says so.
     $queryRaw: vi.fn(async (sql: TemplateStringsArray) =>
-      (Array.isArray(sql) && sql.join('?').includes('DELETE FROM user_subsidiary_access') ? [] : [{ id: 'locked' }])),
+      (Array.isArray(sql) && /DELETE FROM user_subsidiary_access|UPDATE fuel_accounts/.test(sql.join('?')) ? [] : [{ id: 'locked' }])),
     // inc26-group-tree: a move or a control tick takes the organisation's tree
     // lock (`pg_advisory_xact_lock`) before it locks the node.
     $executeRaw: vi.fn().mockResolvedValue(1),

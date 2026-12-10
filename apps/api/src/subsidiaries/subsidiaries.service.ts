@@ -1,4 +1,4 @@
-import { inspectNode } from '../organisation/node-deletion-preview';
+import { inspectNode, nodeCreator, nodeDeletionPreview } from '../organisation/node-deletion-preview';
 import { assertCompanyNamesUnregistered } from './company-names';
 import {
   BadRequestException,
@@ -18,7 +18,6 @@ import type {
   ControlKind,
   NodeType,
   SubsidiaryBlockerCount,
-  SubsidiaryBlockerKind,
   SubsidiaryDTO,
   SubsidiarySummaryDTO,
 } from '@tonyai/shared-types';
@@ -46,74 +45,6 @@ import { UpdateSubsidiaryDto } from './dto/update-subsidiary.dto';
 
 function requireCompanyField(field: string, value: unknown): void {
   if (typeof value !== 'string' || !value.trim()) throw new BadRequestException(`${field} must be a nonblank string`);
-}
-
-/**
- * The counts, on their own. Named as its own type rather than derived from the
- * summary DTO so that adding an INFORMATIONAL field to the DTO later cannot
- * silently enrol it as a delete blocker.
- *
- * There used to be a `BLOCKING_DEPENDENTS` array beside this, listing which of
- * these actually stop a delete. It is gone: `describeBlockers` is now the only
- * thing that decides, and `hasBlockingDependents` is simply "did it refuse".
- * A list that has to be kept in sync with a function is strictly worse than
- * having no second list at all.
- */
-interface SubsidiaryDependentCounts {
-  terminalRecords: number;
-  /**
-   * inc26-central-reporter-onboarding: records of OTHER companies that name
-   * this company as their reporting entity (C6), and central reporters whose
-   * main company this is (B2). Counted for a delete and for an
-   * organisation-wide reader's panel only — the records belong to companies a
-   * company-scoped reader may not read — and never added to the company's own
-   * record counts. Neither is in the panel's DTO: the blockers say so.
-   */
-  reportedRecords: number;
-  centralReporters: number;
-  /**
-   * inc28-fuel-bulk: the company's fuel rows (stored, never deleted: C14) and
-   * its fuel batches, and the fuel accounts mapped or proposed to it. Their
-   * keys RESTRICT the delete; counted for a delete and for an
-   * organisation-wide reader's panel only, like the two above.
-   */
-  fuelRows: number;
-  fuelAccounts: number;
-  /**
-   * Inventory boundary versions declaring the subsidiary (LP3-04 W9): frozen
-   * ones — confirmed or captured, never changed — keep it for good; an open
-   * one can drop it. Neither is in the panel's DTO: the blockers say so.
-   */
-  frozenBoundaryVersions: number;
-  openBoundaryVersions: number;
-  reviewRecords: number;
-  openRecords: number;
-  /** A blocker since inc26-group-tree (RD9): a company with a facility is not
-   *  deleted, and a delete no longer removes facilities. */
-  locations: number;
-  /** Child nodes in the group tree; the database's RESTRICT key holds it too. */
-  children: number;
-  /**
-   * Locations of this subsidiary holding a record that belongs to a DIFFERENT
-   * subsidiary — an integrity alarm, not a dependency anyone manages.
-   *
-   * It should be impossible: `computeSnapshot` refuses to attach a record to a
-   * location outside its own subsidiary. But there is no composite FK or CHECK
-   * behind that rule, PR 1's security review said so in as many words, and this
-   * is the one place where trusting it would silently detach another
-   * subsidiary's record.
-   *
-   * Counted with `subsidiaryId: { not: id }` deliberately. Counting ALL records
-   * at the location — which is what this did first — double-reports the
-   * subsidiary's own records, since those are already in the three tiers above.
-   * It produced a 409 that told the user to remove a location AND that the
-   * location would stay, and neither was true: deleting just the record made
-   * the delete succeed with the location swept.
-   */
-  locationsHoldingForeignRecords: number;
-  periodLocks: number;
-  targets: number;
-  denominators: number;
 }
 
 @Injectable()
@@ -652,7 +583,7 @@ export class SubsidiariesService {
     /** Whether to count the two central reporting blockers: a delete always
      *  does, the panel only for an organisation-wide reader. */
     countReporting = true,
-  ): Promise<SubsidiaryDependentCounts> {
+  ) {
     // Annotated, not inferred: assignability is what catches a status that no
     // longer exists in the Prisma enum, and it names the bad one. The same trap
     // period-locks.service.ts documents — an index-lookup form would only be
@@ -672,18 +603,13 @@ export class SubsidiariesService {
       reviewRecords,
       openRecords,
       locations,
-      locationsHoldingForeignRecords,
       periodLocks,
       targets,
       denominators,
-      frozenBoundaryVersions,
-      openBoundaryVersions,
       children,
       reportedRecords,
-      centralReporters,
       fuelRows,
       fuelBatches,
-      fuelAccounts,
       reportedBatches,
       bulkRows,
     ] =
@@ -698,29 +624,15 @@ export class SubsidiariesService {
           where: { subsidiaryId: id, status: { in: editable }, AND: [recordScope] },
         }),
         db.location.count({ where: { subsidiaryId: id } }),
-        db.location.count({
-          where: {
-            subsidiaryId: id,
-            activityRecords: { some: { subsidiaryId: { not: id } } },
-          },
-        }),
         db.periodLock.count({ where: { subsidiaryId: id } }),
         db.target.count({ where: { subsidiaryId: id } }),
         db.subsidiaryDenominator.count({ where: { subsidiaryId: id } }),
-        db.inventoryBoundarySubsidiary.count({ where: { subsidiaryId: id, boundary: { frozenAt: { not: null } } } }),
-        db.inventoryBoundarySubsidiary.count({ where: { subsidiaryId: id, boundary: { frozenAt: null } } }),
         db.subsidiary.count({ where: { parentId: id, ...(childScope ? { id: { in: [...childScope] } } : {}) } }),
         countReporting
           ? db.activityRecord.count({ where: { reportedBySubsidiaryId: id, subsidiaryId: { not: id } } })
           : Promise.resolve(0),
-        // A central reporter's main company no longer blocks a delete (phase3:
-        // organisation-hierarchy "The main company of a central reporter is not
-        // deleted" is removed; a grant needs no main company). Kept at zero so
-        // the counts' shape is unchanged.
-        Promise.resolve(0),
         countReporting ? db.fuelRow.count({ where: { subsidiaryId: id } }) : Promise.resolve(0),
         countReporting ? db.fuelBatch.count({ where: { subsidiaryId: id } }) : Promise.resolve(0),
-        countReporting ? db.fuelAccount.count({ where: { subsidiaryId: id } }) : Promise.resolve(0),
         // Fuel batches this company reported for another (a withdrawn one too, whose records are gone):
         // their header keeps the company (`fuel_batches.reported_by_subsidiary_id`; fifth review of WP9 PR B).
         countReporting
@@ -734,18 +646,13 @@ export class SubsidiariesService {
       terminalRecords,
       // Records, and fuel batches, it reported for another company: either keeps it.
       reportedRecords: reportedRecords + reportedBatches,
-      centralReporters,
       // A batch always holds rows; its own count only keeps the delete from
       // reaching a foreign key should one ever stand alone.
       fuelRows: fuelRows + bulkRows > 0 ? fuelRows + bulkRows : fuelBatches,
-      fuelAccounts,
-      frozenBoundaryVersions,
-      openBoundaryVersions,
       reviewRecords,
       openRecords,
       locations,
       children,
-      locationsHoldingForeignRecords,
       periodLocks,
       targets,
       denominators,
@@ -767,199 +674,49 @@ export class SubsidiariesService {
     // READ, read only): a transfer between the check and the counts would
     // otherwise answer another organisation's numbers (owner's seventh review
     // of WP7, P2).
-    const counts = await this.prisma.$transaction(
-      async (tx) => {
-        const row = await tx.subsidiary.findUnique({ where: { id } });
-        if (!row || row.organisationId !== user.organisationId) throw new ResourceNotFoundError('subsidiary_not_found');
-        return this.countDependents(tx, id, recordScopeWhere(user), user.accessibleSubsidiaryIds, can(user.role, 'scope.organisation'));
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15_000 },
-    );
-    const refusal = SubsidiariesService.describeBlockers(counts);
-    const {
-      locationsHoldingForeignRecords: _alarm,
-      frozenBoundaryVersions: _frozen,
-      openBoundaryVersions: _open,
-      reportedRecords: _reported,
-      centralReporters: _reporters,
-      fuelRows: _fuelRows,
-      fuelAccounts: _fuelAccounts,
-      ...reportable
-    } = counts;
-    void _alarm;
-    void _frozen;
-    void _open;
-    void _reported;
-    void _reporters;
-    void _fuelRows;
-    void _fuelAccounts;
-    return {
-      subsidiaryId: id,
-      ...reportable,
-      // The guard's own sentences, not a second set written for the UI.
-      blockers: refusal?.blockers ?? [],
-      blockerCounts: refusal?.counts ?? [],
-      // Named explicitly rather than `Object.values(counts).every(...)`. That
-      // form made the dependency run backwards: because `counts` was typed off
-      // the DTO, every future summary field would have been forced into the
-      // blocking computation, so adding an informational count (evidence files,
-      // records this year) would silently turn it into a delete blocker.
-      hasBlockingDependents: refusal !== null,
-    };
-  }
-
-  /**
-   * A subsidiary may only be deleted once nothing is left under it.
-   *
-   * EVERY child relation is `onDelete: Cascade` (schema.prisma:101, 189, 210,
-   * 235), so a delete never detached anything — it destroyed it, and the FK does
-   * that below the application, so the whole lot went unaudited behind a single
-   * "delete subsidiary" row. Two measurements:
-   *
-   * - a record taken through draft → evidence → submit → approve was a 404
-   *   immediately after one DELETE, with nothing recorded about the approved
-   *   emissions figures that went with it;
-   * - a period lock erased by cascade left its `lock` audit row with no matching
-   *   `unlock`, i.e. a closed reporting period reopened with no trace, while
-   *   `DELETE /period-locks/:id` writes that `unlock` row properly.
-   *
-   * Hence "empty it first" rather than "records only". Every dependent counted
-   * here has its own endpoint that deletes it with an audit row, so the advice
-   * can actually be followed.
-   *
-   * Records are graded in three tiers, not two, because only TWO statuses are
-   * genuinely terminal. `approved` and `locked` can never be deleted, so the
-   * honest answer there is that the subsidiary stays and `reportingStatus:
-   * 'inactive'` is how an entity gets retired. But `submitted`/`under_review`
-   * look terminal and are not: a reviewer rejects the record, and it becomes
-   * deletable — measured, delete then went through with 200. Lumping those in
-   * with `approved` told a masterkey that a mistyped subsidiary was
-   * permanently in the register, which forecloses an action the API grants. It
-   * is the same error as promising a delete that cannot happen, pointing the
-   * other way.
-   */
-  /**
-   * Compose the refusal from a set of counts — the ONE place the wording lives.
-   *
-   * Returns `null` when nothing blocks. Both consumers read it: the guard turns
-   * it into the 409, and `summary()` returns the same sentences so a control
-   * panel can explain the refusal without attempting it. Splitting them would
-   * reintroduce, at the level of prose, exactly the drift that extracting
-   * `countDependents` removed at the level of numbers — and prose drift is
-   * worse, because two slightly different explanations of the same rule read
-   * like two different rules.
-   */
-  private static describeBlockers(c: SubsidiaryDependentCounts): {
-    message: string;
-    blockers: string[];
-    /** The same dependents as facts, in `blockers`' order (LP4-04 PR C). */
-    counts: SubsidiaryBlockerCount[];
-  } | null {
-    if (c.terminalRecords > 0) {
-      const message =
-        `${c.terminalRecords} approved, locked or voided activity record(s) belong to this ` +
-        'subsidiary, and deleting it would permanently destroy them along with ' +
-        'their evidence. Those records cannot be deleted at any point, so a ' +
-        'subsidiary that has reported data stays. Set its status to "inactive" ' +
-        'to retire it instead.';
-      return { message, blockers: [message], counts: [{ kind: 'terminalRecords', count: c.terminalRecords }] };
-    }
-    if (c.frozenBoundaryVersions > 0) {
-      const message =
-        `This subsidiary is listed in ${c.frozenBoundaryVersions} retained inventory snapshot(s). Its reporting history requires keeping the subsidiary. Set its status to "inactive" to retire it.`;
+    return this.prisma.$transaction(async tx => {
+      const row = await tx.subsidiary.findUnique({ where: { id } });
+      if (!row || row.organisationId !== user.organisationId) throw new ResourceNotFoundError('subsidiary_not_found');
+      const whole = can(user.role, 'scope.organisation');
+      const counts = await this.countDependents(tx, id, recordScopeWhere(user), user.accessibleSubsidiaryIds, whole);
+      const { terminalRecords, reviewRecords, openRecords, children, locations, targets, denominators, periodLocks } = counts;
+      // Preserve the existing role-scoped reporting fields. Older consumers can
+      // display the subset of protected dependencies their contract recognises.
+      const blockerCounts: SubsidiaryBlockerCount[] = [];
+      for (const kind of ['children', 'locations', 'terminalRecords', 'reviewRecords', 'openRecords', 'reportedRecords', 'fuelRows'] as const) {
+        if (counts[kind] > 0) blockerCounts.push({ kind, count: counts[kind] });
+      }
+      const target = { kind: 'company' as const, organisationId: row.organisationId, subsidiaryId: row.id };
+      const own = user.role === 'super_admin' && await nodeCreator(tx, target, row.creatorId) === user.id;
+      const hasBlockingDependents = whole || own
+        ? !(await nodeDeletionPreview(tx, target, row.creatorId, true)).decision.allowed
+        : blockerCounts.length > 0;
       return {
-        message,
-        blockers: [message],
-        counts: [{ kind: 'frozenBoundaryVersions', count: c.frozenBoundaryVersions }],
+        subsidiaryId: id, terminalRecords, reviewRecords, openRecords, children, locations, targets, denominators, periodLocks,
+        hasBlockingDependents, blockerCounts,
+        blockers: hasBlockingDependents ? ['This company has child nodes or protected inventory.'] : [],
       };
-    }
-    if (c.fuelRows > 0) {
-      const message =
-        `${c.fuelRows} row(s) of uploaded fuel files belong to this subsidiary. Fuel rows are ` +
-        'never deleted, so a subsidiary that holds them stays. Set its status to "inactive" to retire it instead.';
-      return { message, blockers: [message], counts: [{ kind: 'fuelRows', count: c.fuelRows }] };
-    }
-
-    // Nothing terminal — so everything below IS removable, and the message
-    // should say how rather than send the user to "inactive" for a subsidiary
-    // that is genuinely disposable (a typo in the create form, most often).
-    const blockers: string[] = [];
-    const counts: SubsidiaryBlockerCount[] = [];
-    const add = (kind: SubsidiaryBlockerKind, phrase: string): void => {
-      blockers.push(phrase);
-      counts.push({ kind, count: c[kind] });
-    };
-    // A child node and any facility block (inc26-group-tree, RD9): the tree
-    // lists a facility as a node, and a node with a child or a facility is
-    // not deleted. A delete no longer removes facilities.
-    if (c.children > 0) add('children', `${c.children} company(ies) beneath it`);
-    if (c.locations > 0) add('locations', `${c.locations} location(s)`);
-    if (c.reviewRecords > 0) add('reviewRecords', `${c.reviewRecords} record(s) awaiting review`);
-    if (c.openRecords > 0) add('openRecords', `${c.openRecords} draft or returned record(s)`);
-    if (c.locationsHoldingForeignRecords > 0) {
-      add(
-        'locationsHoldingForeignRecords',
-        `${c.locationsHoldingForeignRecords} location(s) holding a record that belongs to another subsidiary`,
-      );
-    }
-    if (c.periodLocks > 0) add('periodLocks', `${c.periodLocks} closed reporting period(s)`);
-    if (c.targets > 0) add('targets', `${c.targets} reduction target(s)`);
-    if (c.denominators > 0) add('denominators', `${c.denominators} intensity denominator(s)`);
-    if (c.openBoundaryVersions > 0) {
-      add('openBoundaryVersions', `${c.openBoundaryVersions} historical inventory declaration(s) referencing this subsidiary`);
-    }
-    // inc26-central-reporter-onboarding: the trace of another company's
-    // records (C6), and a central reporter's one main company (B2).
-    if (c.reportedRecords > 0) {
-      add('reportedRecords', `${c.reportedRecords} record(s) of other companies naming it as their reporting company`);
-    }
-    if (c.centralReporters > 0) {
-      add('centralReporters', `${c.centralReporters} central reporter(s) whose main company it is`);
-    }
-    // inc28-fuel-bulk: an account's mapping or the tool's proposal names it.
-    if (c.fuelAccounts > 0) add('fuelAccounts', `${c.fuelAccounts} fuel account(s) mapped or proposed to it`);
-    if (blockers.length === 0) return null;
-
-    return {
-      blockers,
-      counts,
-      message:
-        `This subsidiary still holds ${blockers.join(', ')}. Deleting it would ` +
-        'destroy them without an audit entry for each. Remove them first ' +
-        '(move or delete each child company, delete each location, ' +
-        'reopen any closed period rather than deleting its lock' +
-        (c.locationsHoldingForeignRecords > 0
-          ? '; a facility holding another subsidiary\'s record cannot be swept up, because that figure was calculated with its geography — the record has to move or go first'
-          : '') +
-        (c.reviewRecords > 0
-          ? '; a record awaiting review must be returned by a reviewer before it can be removed'
-          : '') +
-        (c.reportedRecords > 0
-          ? '; a record another company owns names this one as the company that reported it, a trace that never changes, so those records have to go first'
-          : '') +
-        (c.centralReporters > 0
-          ? '; a central reporter keeps one main company, so move the reporter to another main company or withdraw the grant first'
-          : '') +
-        (c.fuelAccounts > 0 ? '; a masterkey changes or withdraws each fuel account\'s mapping first' : '') +
-        '), then delete the subsidiary.',
-    };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15_000 });
   }
 
   async deletionPreview(user: RequestUser, id: string) {
     const company = await this.loadScoped(user, id);
     return this.prisma.$transaction(async tx => (await inspectNode(tx, user, {
-      kind: 'company', organisationId: company.organisationId, subsidiaryId: id,
+      kind: 'company', organisationId: company.organisationId, subsidiaryId: company.id,
     }, false)).preview, { isolationLevel: 'RepeatableRead' });
   }
 
   async remove(user: RequestUser, id: string): Promise<{ id: string; deleted: true }> {
     const company = await this.loadScoped(user, id);
+    if (user.role !== 'masterkey' && user.role !== 'super_admin') {
+      throw new ForbiddenException(errorBody('deletion_forbidden', 'You cannot delete this item.'));
+    }
     // Delete + audit in one transaction: the row is gone afterwards, so a
     // failed audit insert would leave a deletion with no trail at all.
     // Stated, not inherited — the same argument the create path makes.
     const retired = await this.prisma.$transaction(async (tx) => {
       const { actor } = await inspectNode(tx, user, {
-        kind: 'company', organisationId: company.organisationId, subsidiaryId: id,
+        kind: 'company', organisationId: company.organisationId, subsidiaryId: company.id,
       }, true);
       // A provider account is reusable setup. Its imported rows and packages
       // have already been checked separately as protected inventory.
@@ -1021,7 +778,7 @@ export class SubsidiariesService {
    * tenant (the project-wide rule, documented in permissions_and_roles.md §6.2).
    */
   private async loadScoped(user: RequestUser, id: string): Promise<Subsidiary> {
-    if (!user.accessibleSubsidiaryIds.includes(id)) {
+    if (!user.accessibleSubsidiaryIds.includes(id.toLowerCase())) {
       throw new ResourceNotFoundError('subsidiary_not_found');
     }
     const row = await this.prisma.subsidiary.findUnique({ where: { id } });

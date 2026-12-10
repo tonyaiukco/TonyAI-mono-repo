@@ -6,10 +6,8 @@
  * capture snapshot the reader and the one factor lookup share — an erratum
  * committed by another session does not reach a capture already reading.
  */
-import type { StorageIntentsService } from '../../src/storage/storage-intents.service';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ConflictException } from '@nestjs/common';
 import { Prisma } from '@tonyai/db';
 import { directCalorificBasisFor, scope2MethodFor } from '@tonyai/shared-types';
 import { AuditService } from '../../src/audit/audit.service';
@@ -20,8 +18,6 @@ import { readBoundaryRows, readVersionRows } from '../../src/inventory-boundary/
 import { buildBoundarySnapshot } from '../../src/inventory-boundary/boundary-snapshot';
 import { LocationsService } from '../../src/locations/locations.service';
 import type { PrismaService } from '../../src/prisma/prisma.service';
-import { SubsidiariesService } from '../../src/subsidiaries/subsidiaries.service';
-import { AccessAdminService } from '../../src/auth/access-admin.service';
 import {
   backendPid,
   connect,
@@ -29,7 +25,6 @@ import {
   createBoundary,
   createTenant,
   deferred,
-  holdBefore,
   INT_FACTOR_POLICY,
   settledOrBlocked,
   withRollback,
@@ -757,50 +752,17 @@ describe('live node deletion and boundary history', () => {
     expect(left).toEqual({ afterOpen: 0, rows: [0, 0, 0, 0] });
   });
 
-  it('answers the API 409, not 500, for a declared site or subsidiary — and removes an open declaration created after the check', async () => {
+  it('removes open site setup and preserves the frozen site snapshot when the live site is deleted', async () => {
     const audit = new AuditService(runtime);
-    const calculations = new CalculationsService(runtime, INT_FACTOR_POLICY);
-    const locations = new LocationsService(runtime, audit, calculations);
-    const subsidiaries = new SubsidiariesService(runtime, audit, locations, new AccessAdminService(runtime, audit), calculations, { enqueueDeletes: async () => {}, runNow: async () => {} } as unknown as StorageIntentsService);
-    const site = (await owner.location.create({ data: { subsidiaryId: a.subsidiaryId, name: 'Int-test declared site', geographyCode: 'UK' } })).id;
-    const open = await createBoundary(owner, a, { locationId: site, version: 20 });
-    try {
-      const siteRefusal = await failure(locations.remove(a.users.masterkey, site));
-      expect(siteRefusal).toBeInstanceOf(ConflictException);
-      expect((siteRefusal as Error).message).toMatch(/listed in 1 retained inventory declaration\(s\)/);
-    } finally {
-      await owner.inventoryBoundary.delete({ where: { id: open.boundaryId } });
-    }
-    const openB = await createBoundary(owner, b, { locationId: siteB, version: 20 });
-    try {
-      const refusal = await failure(subsidiaries.remove(b.users.masterkey, b.subsidiaryId));
-      expect(refusal).toBeInstanceOf(ConflictException);
-      expect((refusal as Error).message).toMatch(/1 historical inventory declaration\(s\) referencing this subsidiary/);
-    } finally {
-      await owner.inventoryBoundary.delete({ where: { id: openB.boundaryId } });
-    }
-    // A frozen version keeps its subsidiary for good (deleted with the
-    // organisation in afterAll).
-    await createBoundary(owner, a, { locationId: siteA, version: 22, frozen: true });
-    const kept = await failure(subsidiaries.remove(a.users.masterkey, a.subsidiaryId));
-    expect(kept).toBeInstanceOf(ConflictException);
-    expect((kept as Error).message).toMatch(/listed in \d+ retained inventory snapshot\(s\)[\s\S]*"inactive"/);
+    const locations = new LocationsService(runtime, audit, new CalculationsService(runtime, INT_FACTOR_POLICY));
+    const site = await owner.location.create({ data: { subsidiaryId: a.subsidiaryId, name: 'Int-test declared site', geographyCode: 'UK' } });
+    const open = await createBoundary(owner, a, { locationId: site.id, version: 20 });
+    const frozen = await createBoundary(owner, a, { locationId: site.id, version: 21, frozen: true });
 
-    // The race: the check passes, then a version declares the site before
-    // the delete runs — the node deletion removes the new open setup.
-    const hold = holdBefore(runtime, 'Location', 'delete');
-    const raced = new LocationsService(hold.client, new AuditService(hold.client), new CalculationsService(hold.client, INT_FACTOR_POLICY)).remove(a.users.masterkey, site);
-    let late: { boundaryId: string } | undefined;
-    try {
-      await hold.reached();
-      late = await createBoundary(owner, a, { locationId: site, version: 21 });
-    } finally {
-      hold.release();
-    }
-    await raced;
-    expect(await owner.inventoryBoundarySite.count({ where: { boundaryId: late!.boundaryId, locationId: site } })).toBe(0);
-    await owner.inventoryBoundary.delete({ where: { id: late!.boundaryId } });
-    expect(await owner.location.count({ where: { id: site } })).toBe(0);
+    await expect(locations.remove(a.users.masterkey, site.id)).resolves.toEqual({ id: site.id, deleted: true });
+    expect(await owner.location.count({ where: { id: site.id } })).toBe(0);
+    expect(await owner.inventoryBoundarySite.count({ where: { boundaryId: open.boundaryId, locationId: site.id } })).toBe(0);
+    expect(await owner.inventoryBoundarySite.count({ where: { boundaryId: frozen.boundaryId, locationId: site.id } })).toBe(1);
   });
 });
 

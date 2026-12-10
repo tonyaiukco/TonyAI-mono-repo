@@ -228,3 +228,10 @@ The API permits invitation acceptance, password completion, account preferences 
 ### Reviewed notice publication and API revisions
 
 Before the first counsel-approved notice is published, retire API revisions that predate the first-access gate from all traffic and rollback targets. Those revisions use the runtime database role and cannot enforce the published edition. After publication, a rollback must retain the edition and receipt checks on protected routes.
+
+
+### Organisation lifecycle
+
+Personnel authority comes from an enabled profile and a current platform staff assignment. Opening a customer organisation issues a separate first-customer invitation. Acceptance establishes customer access. A staff session needs no customer membership to administer an organisation.
+
+An archive excludes the organisation from default selection and personal lists. A session that explicitly names an archived organisation retains its authorised reads. Database write guards serialize mutations with archive and restore. Staff deletion serializes with retained audit evidence, including a calculated result written after a draft has been removed. Personal visibility changes affect only the actor’s selector preference.

@@ -12,9 +12,9 @@ import { SubsidiariesService } from './subsidiaries.service';
 const intents = { enqueueDeletes: vi.fn(), runNow: vi.fn() };
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  actorStub,
   createPrismaMock,
   stubRead,
-  makeLocation,
   makeSubsidiary,
   makeAuditor,
   makeMasterkey,
@@ -50,21 +50,6 @@ const accessAdmin = {
  */
 const audit = { record: vi.fn() };
 const auditMock = () => audit as unknown as AuditService;
-
-/**
- * Await a call that must be refused and hand back its message. A plain
- * `.catch(e => e)` types as "error OR the success value", and a guard that
- * stopped throwing would then be asserted against an object with no `message`
- * at all — green by accident.
- */
-async function refusal(call: Promise<unknown>): Promise<string> {
-  try {
-    await call;
-  } catch (e) {
-    return (e as Error).message;
-  }
-  throw new Error('expected this call to be refused, but it succeeded');
-}
 
 /**
  * Give the subsidiary a real set of record statuses, and let each of the guard's
@@ -121,6 +106,7 @@ function countRecords(prisma: PrismaMock, statuses: string[], reportedElsewhere 
   };
   prisma.activityRecord.count.mockImplementation(impl);
   prisma.txClient.activityRecord.count.mockImplementation(impl);
+  prisma.txClient.activityRecord.findFirst.mockResolvedValue(statuses.length || reportedElsewhere ? { id: 'record-1' } : null);
 }
 
 describe('SubsidiariesService', () => {
@@ -142,6 +128,12 @@ describe('SubsidiariesService', () => {
 
     audit.record.mockClear();
     prisma = createPrismaMock();
+    prisma.txClient.subsidiary.findFirst.mockImplementation((query) =>
+      query.select?.creatorId ? { creatorId: null } : undefined);
+    prisma.txClient.location.findFirst.mockResolvedValue({ creatorId: null });
+    prisma.txClient.auditLog.findMany.mockResolvedValue([]);
+    prisma.txClient.subsidiary.delete.mockResolvedValue(makeSubsidiary());
+
     // Direct instantiation with the mock — the service only depends on the
     // narrow PrismaService surface, so no Nest container / DB is needed.
     locations = {
@@ -820,8 +812,10 @@ describe('SubsidiariesService', () => {
       prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
       countRecords(prisma, [], 40);
       const e = await service.remove(makeMasterkey(), 'sub-1').catch((err: unknown) => err);
-      expect(e).toMatchObject({ response: { code: 'subsidiary_in_use' } });
-      expect((e as Error).message).toMatch(/40 record\(s\) of other companies naming it as their reporting company/);
+      expect(e).toMatchObject({ response: { code: 'deletion_has_inventory' } });
+      expect(prisma.txClient.activityRecord.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+        where: { OR: [{ subsidiaryId: 'sub-1' }, { reportedBySubsidiaryId: 'sub-1' }] },
+      }));
       expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
     });
 
@@ -860,74 +854,23 @@ describe('SubsidiariesService', () => {
   });
 
   describe('fuel blockers (inc28-fuel-bulk: their keys RESTRICT the delete)', () => {
-    const fuel = (prisma: PrismaMock, counts: { rows?: number; bulkRows?: number; batches?: number; accounts?: number }) => {
-      for (const db of [prisma, prisma.txClient]) {
-        db.fuelRow.count.mockResolvedValue(counts.rows ?? 0);
-        db.bulkRow.count.mockResolvedValue(counts.bulkRows ?? 0);
-        db.fuelBatch.count.mockResolvedValue(counts.batches ?? 0);
-        db.fuelAccount.count.mockResolvedValue(counts.accounts ?? 0);
-      }
-    };
-
-    it('keeps a company that holds fuel rows, which are never deleted: a 409, not the foreign key\'s 500', async () => {
+    it.each(['fuelRow', 'bulkRow', 'fuelBatch'] as const)('retains a company referenced by %s', async model => {
       prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, []);
-      fuel(prisma, { rows: 25, batches: 2, accounts: 1 });
-      const e = await service.remove(makeMasterkey(), 'sub-1').catch((err: unknown) => err);
-      expect(e).toMatchObject({ response: { code: 'subsidiary_in_use' } });
-      expect((e as Error).message).toMatch(/25 row\(s\) of uploaded fuel files belong to this subsidiary/);
+      prisma.txClient[model].findFirst.mockResolvedValue({ id: 'batch-row' });
+      const preview = await service.deletionPreview(makeMasterkey(), 'sub-1');
+      expect(preview.decision).toEqual({ allowed: false, reason: 'deletion_has_inventory', protected: ['bulkPackage'] });
+      await expect(service.remove(makeMasterkey(), 'sub-1')).rejects.toMatchObject({ response: { code: 'deletion_has_inventory' } });
       expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
+      if (model === 'fuelBatch') expect(prisma.txClient.fuelBatch.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+        where: { organisationId: 'org-1', OR: [{ subsidiaryId: 'sub-1' }, { reportedBySubsidiaryId: 'sub-1' }] },
+      }));
     });
 
-    it('keeps a company that only a bulk upload\'s rows name (skipped or staged, no package): a 409, not the foreign key\'s 500 (phase3 D9)', async () => {
+    it('allows a reusable account mapping when no import refers to the company', async () => {
       prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, []);
-      fuel(prisma, { bulkRows: 3 });
-      const e = await service.remove(makeMasterkey(), 'sub-1').catch((err: unknown) => err);
-      expect(e).toMatchObject({ response: { code: 'subsidiary_in_use' } });
-      expect((e as Error).message).toMatch(/3 row\(s\) of uploaded fuel files belong to this subsidiary/);
-      expect(prisma.txClient.bulkRow.count).toHaveBeenCalledWith({ where: { subsidiaryId: 'sub-1' } });
-      expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
-    });
-
-    it('refuses the delete of a company that reported a fuel batch for another, its records gone (fifth review of WP9 PR B, P2)', async () => {
-      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, []);
-      fuel(prisma, {});
-      // Only a withdrawn batch of another company names it as its reporting company.
-      for (const db of [prisma, prisma.txClient]) {
-        db.fuelBatch.count.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => (where.reportedBySubsidiaryId !== undefined ? 1 : 0));
-      }
-      const e = await service.remove(makeMasterkey(), 'sub-1').catch((err: unknown) => err);
-      expect(e).toMatchObject({ response: { code: 'subsidiary_in_use' } });
-      expect((e as Error).message).toMatch(/1 record\(s\) of other companies/);
-      expect(prisma.txClient.fuelBatch.count).toHaveBeenCalledWith({ where: { reportedBySubsidiaryId: 'sub-1', subsidiaryId: { not: 'sub-1' } } });
-      expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
-    });
-
-    it('refuses the delete of a company a fuel account is mapped or proposed to, until the mapping goes', async () => {
-      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, []);
-      fuel(prisma, { accounts: 2 });
-      const e = await service.remove(makeMasterkey(), 'sub-1').catch((err: unknown) => err);
-      expect(e).toMatchObject({ response: { code: 'subsidiary_in_use' } });
-      expect((e as Error).message).toMatch(/2 fuel account\(s\) mapped or proposed to it/);
-      expect(prisma.txClient.fuelAccount.count).toHaveBeenCalledWith({ where: { subsidiaryId: 'sub-1' } });
-      fuel(prisma, {});
-      prisma.txClient.subsidiary.delete.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      await service.remove(makeMasterkey(), 'sub-1');
-      expect(prisma.txClient.subsidiary.delete).toHaveBeenCalledTimes(1);
-    });
-
-    it('names them to an organisation-wide reader only, and adds no field to the panel', async () => {
-      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, []);
-      fuel(prisma, { accounts: 1 });
-      const org = await service.summary(makeMasterkey(), 'sub-1');
-      expect(org.blockerCounts).toEqual([{ kind: 'fuelAccounts', count: 1 }]);
-      expect(org).not.toHaveProperty('fuelAccounts');
-      const scoped = await service.summary(makeSuperAdmin({ accessibleSubsidiaryIds: ['sub-1'] }), 'sub-1');
-      expect(scoped.blockerCounts).toEqual([]);
+      stubRead(prisma, c => c.fuelAccount.count, 1);
+      expect((await service.summary(makeMasterkey(), 'sub-1')).blockerCounts).toEqual([]);
+      await expect(service.remove(makeMasterkey(), 'sub-1')).resolves.toEqual({ id: 'sub-1', deleted: true });
     });
   });
 
@@ -954,18 +897,9 @@ describe('SubsidiariesService', () => {
         targets: 3,
         denominators: 4,
         hasBlockingDependents: true,
-        // Two approved/locked records are present, so the terminal branch wins
-        // and the answer is one sentence rather than a list of things to clear.
-        // The counts are still all reported — the panel shows them; only the
-        // ADVICE collapses, because nothing the caller clears would help.
-        blockers: [
-          '2 approved, locked or voided activity record(s) belong to this subsidiary, and ' +
-            'deleting it would permanently destroy them along with their evidence. ' +
-            'Those records cannot be deleted at any point, so a subsidiary that has ' +
-            'reported data stays. Set its status to "inactive" to retire it instead.',
-        ],
-        // The same refusal as facts (LP4-04 PR C): the terminal one stands alone.
-        blockerCounts: [{ kind: 'terminalRecords', count: 2 }],
+        blockers: ['This company has child nodes or protected inventory.'],
+        blockerCounts: [{ kind: 'locations', count: 2 }, { kind: 'terminalRecords', count: 2 },
+          { kind: 'reviewRecords', count: 1 }, { kind: 'openRecords', count: 2 }],
       });
     });
 
@@ -1004,8 +938,7 @@ describe('SubsidiariesService', () => {
 
       const e = await service.remove(user, 'sub-1').catch((err: unknown) => err);
       expect(e).toBeInstanceOf(ConflictException);
-      expect(e).toMatchObject({ response: { code: 'subsidiary_in_use' } });
-      expect((e as Error).message).toMatch(/1 location\(s\)/);
+      expect(e).toMatchObject({ response: { code: 'deletion_has_children' } });
       expect(locations.deleteLocationForTrustedParent).not.toHaveBeenCalled();
       expect(prisma.txClient.location.findMany).not.toHaveBeenCalled();
       expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
@@ -1018,9 +951,7 @@ describe('SubsidiariesService', () => {
       stubRead(prisma, (c) => c.subsidiary.count, 1);
 
       const e = await service.remove(user, 'sub-1').catch((err: unknown) => err);
-      expect(e).toMatchObject({ response: { code: 'subsidiary_in_use' } });
-      expect((e as Error).message).toMatch(/1 company\(ies\) beneath it/);
-      expect(prisma.txClient.subsidiary.count).toHaveBeenCalledWith({ where: { parentId: 'sub-1' } });
+      expect(e).toMatchObject({ response: { code: 'deletion_has_children' } });
       expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
       const s = await service.summary(user, 'sub-1');
       expect(s.children).toBe(1);
@@ -1039,67 +970,14 @@ describe('SubsidiariesService', () => {
       expect(locations.deleteLocationForTrustedParent).not.toHaveBeenCalled();
     });
 
-    it('a location holding ANOTHER subsidiary\'s record blocks', async () => {
-      // Not the audit reason — the geography one, and only for the invariant
-      // violation. Counting every record at the location instead double-counted
-      // this subsidiary's own (already in the three tiers) and produced advice
-      // that contradicted itself: remove the location, and the location stays.
-      const user = makeMasterkey();
-      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, []);
-      countLocations(prisma, { total: 1 });
-      // The invariant says this cannot happen while the record counts are zero.
-      // There is no composite FK enforcing it, so the delete checks anyway.
-      countLocations(prisma, { total: 1, holdingForeign: 1 });
-      // The location must actually be IN the list the clear would walk —
-      // otherwise "clear before guard" and "guard before clear" behave
-      // identically and the ordering is untested. Swapping the two lines
-      // survived the whole suite until this stub existed.
-      prisma.txClient.location.findMany.mockResolvedValue([
-        makeLocation({ id: 'loc-held', subsidiaryId: 'sub-1' }),
-      ]);
-
-      const message = await refusal(service.remove(user, 'sub-1'));
-      expect(message).toMatch(/1 location\(s\) holding a record that belongs to another subsidiary/);
-      expect(message).toMatch(/the record has to move or go first/);
-      expect(locations.deleteLocationForTrustedParent).not.toHaveBeenCalled();
-      expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
-    });
-
-    it.each([
-      'terminalRecords', 'reviewRecords', 'openRecords',
-      // inc26-group-tree (RD9): any facility and any child node block.
-      'locations', 'children',
-      'periodLocks', 'targets', 'denominators',
-    ] as const)('%s alone blocks the delete, so it belongs in the blocker list', async (key) => {
-      // `describeBlockers` is now the only thing that decides, so this pins the
-      // summary and the guard to it by setting each dependent to 1 ON ITS OWN
-      // and asserting both answers. (It replaced a `BLOCKING_DEPENDENTS` array
-      // that had to be kept in sync by hand — the array is gone, this is not.)
-      const user = makeMasterkey();
-      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, []);
-      const byKey: Record<string, () => void> = {
-        terminalRecords: () => countRecords(prisma, ['approved']),
-        reviewRecords: () => countRecords(prisma, ['submitted']),
-        openRecords: () => countRecords(prisma, ['draft']),
-        locations: () => countLocations(prisma, { total: 1 }),
-        children: () => stubRead(prisma, (c) => c.subsidiary.count, 1),
-        periodLocks: () => stubRead(prisma, (c) => c.periodLock.count, 1),
-        targets: () => stubRead(prisma, (c) => c.target.count, 1),
-        denominators: () => stubRead(prisma, (c) => c.subsidiaryDenominator.count, 1),
-      };
-      byKey[key]();
-
-      const summary = await service.summary(user, 'sub-1');
-      expect(summary.hasBlockingDependents).toBe(true);
-      // The facts name the same dependent, with its count (LP4-04 PR C).
-      expect(summary.blockerCounts).toEqual([{ kind: key, count: 1 }]);
-      await expect(service.remove(user, 'sub-1')).rejects.toBeInstanceOf(ConflictException);
-      // Coded, so a screen words it; the English sentence is unchanged.
-      await expect(service.remove(user, 'sub-1')).rejects.toMatchObject({ response: { code: 'subsidiary_in_use' } });
-      expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
-    });
+    it.each(['approved', 'locked', 'voided', 'submitted', 'under_review', 'draft', 'rejected'])(
+      'retains activity with status %s', async status => {
+        prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
+        countRecords(prisma, [status]);
+        expect((await service.summary(makeMasterkey(), 'sub-1')).hasBlockingDependents).toBe(true);
+        await expect(service.remove(makeMasterkey(), 'sub-1')).rejects.toMatchObject({ response: { code: 'deletion_has_inventory' } });
+        expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
+      });
 
     it('scopes EVERY count to this subsidiary, not just the record ones', async () => {
       // `countRecords` only ever inspected `where.status`, and the other six
@@ -1145,55 +1023,13 @@ describe('SubsidiariesService', () => {
 
       await service.summary(user, 'sub-1');
 
-      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+      expect(prisma.$queryRaw.mock.calls.some(([parts]) => parts.join('?').includes('FOR UPDATE'))).toBe(false);
       // One read-only snapshot for the organisation check and the counts —
       // REPEATABLE READ, no lock (owner's seventh review of WP7, P2).
       expect(prisma.$transaction).toHaveBeenCalledWith(
         expect.any(Function),
         expect.objectContaining({ isolationLevel: 'RepeatableRead' }),
       );
-    });
-
-    it('reports the SAME sentences the 409 uses — they cannot diverge', async () => {
-      // The reason `describeBlockers` exists. If the panel's explanation and
-      // the endpoint's refusal were written separately, two slightly different
-      // accounts of one rule would read like two rules — prose drift, which is
-      // worse than the numeric drift `countDependents` was extracted to stop,
-      // because nothing typechecks a sentence.
-      const user = makeMasterkey();
-      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, ['submitted', 'draft']);
-      countLocations(prisma, { total: 1 });
-      stubRead(prisma, (c) => c.periodLock.count, 1);
-
-      const { blockers } = await service.summary(user, 'sub-1');
-      const message = await refusal(service.remove(user, 'sub-1'));
-
-      expect(blockers.length).toBeGreaterThan(0);
-      for (const phrase of blockers) {
-        expect(message, `the 409 must contain "${phrase}"`).toContain(phrase);
-      }
-      // …and the ordering advice the counts alone cannot carry.
-      expect(message).toMatch(/reopen any closed period rather than deleting its lock/);
-      expect(message).toMatch(/returned by a reviewer/);
-    });
-
-    it('gives the terminal refusal as one sentence, not a shopping list', async () => {
-      // An approved record is not an item to clear — the answer is that the
-      // subsidiary stays. Splitting it into a phrase like the others would
-      // invite a UI to render it as a to-do.
-      const user = makeMasterkey();
-      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, ['approved', 'locked']);
-      stubRead(prisma, (c) => c.location.count, 3);
-
-      const { blockers } = await service.summary(user, 'sub-1');
-      expect(blockers).toHaveLength(1);
-      expect(blockers[0]).toMatch(/2 approved, locked or voided activity record\(s\)/);
-      expect(blockers[0]).toMatch(/"inactive"/);
-      // The locations are real but irrelevant: nothing the caller clears will
-      // make this subsidiary deletable, so listing them would be a false lead.
-      expect(blockers[0]).not.toMatch(/location/);
     });
 
     it('is empty when nothing blocks', async () => {
@@ -1228,6 +1064,7 @@ describe('SubsidiariesService', () => {
 
   describe('remove — RBAC + audit', () => {
     it('throws Forbidden for a non-masterkey and deletes nothing', async () => {
+      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
       const user = makeStandardUser();
 
       await expect(service.remove(user, 'sub-1')).rejects.toBeInstanceOf(ForbiddenException);
@@ -1239,9 +1076,12 @@ describe('SubsidiariesService', () => {
       ['a scoped super_admin, even in its granted company', makeSuperAdmin()],
       ['an auditor', makeAuditor()],
     ])('refuses %s with 403 — nothing deleted or audited', async (_who, user) => {
+      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
+      prisma.txClient.profile.findUnique.mockImplementation(actorStub({
+        role: user.role, organisationId: 'org-1', subsidiaryAccess: [{ subsidiaryId: 'sub-1' }],
+      }));
       const e = await service.remove(user, 'sub-1').catch((err: unknown) => err);
-      expect(e).toBeInstanceOf(ForbiddenException);
-      expect((e as Error).message).toBe('Only a masterkey may modify subsidiaries');
+      expect(e).toMatchObject({ response: { code: 'deletion_forbidden' } });
       expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
       expect(audit.record).not.toHaveBeenCalled();
     });
@@ -1269,7 +1109,7 @@ describe('SubsidiariesService', () => {
       const user = makeMasterkey();
       prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
       // The other request committed its delete: the lock reads back no row.
-      prisma.$queryRaw.mockResolvedValueOnce([]);
+      prisma.$queryRaw.mockResolvedValueOnce([{ id: 'org-1' }]).mockResolvedValueOnce([]);
 
       await expect(service.remove(user, 'sub-1')).rejects.toMatchObject({
         response: expect.objectContaining({ code: 'subsidiary_not_found' }),
@@ -1278,203 +1118,23 @@ describe('SubsidiariesService', () => {
       expect(audit.record).not.toHaveBeenCalled();
     });
 
-    it('does NOT tell the caller a reviewable record is permanent', async () => {
-      // `submitted`/`under_review` look terminal and are not: a reviewer
-      // rejects the record, it becomes deletable, and so does the subsidiary —
-      // measured live, the delete then went through with 200. Sending that
-      // caller to "inactive" forecloses an action the API actually grants, the
-      // same error as promising a delete that cannot happen, inverted.
-      const user = makeMasterkey();
+    it('counts removable setup in the confirmation and permits deletion', async () => {
       prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, ['submitted', 'under_review']);
-
-      const message = await refusal(service.remove(user, 'sub-1'));
-      expect(message).toMatch(/2 record\(s\) awaiting review/);
-      expect(message).toMatch(/returned by a reviewer/);
-      expect(message).not.toMatch(/"inactive"/);
-      expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
-    });
-
-    it('counts the subsidiary row BEFORE anything can be added to it', async () => {
-      // The counts are a time-of-check read. Inserting any child takes a
-      // FOR KEY SHARE lock on the parent row, so locking it FOR UPDATE first
-      // serialises the guard against a concurrent create — and the loser of
-      // that race is not an error, it is a row the FK cascades away silently.
-      const user = makeMasterkey();
-      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      prisma.txClient.subsidiary.delete.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-
-      await service.remove(user, 'sub-1');
-
-      // The row lock, then (after the counts) the grants' removal (WP7).
-      expect(prisma.$queryRaw).toHaveBeenCalledTimes(2);
-      const [fragments] = prisma.$queryRaw.mock.calls[0] as [string[]];
-      expect(fragments.join('?')).toMatch(/FOR UPDATE/);
-      expect((prisma.$queryRaw.mock.calls[1] as [string[]])[0].join('?')).toMatch(/DELETE FROM user_subsidiary_access/);
-      // The organisation's admin lock comes before the row lock (owner review
-      // of WP7): a grant change holds it and share-locks this row.
-      expect((prisma.$executeRaw.mock.calls[0] as [string[]])[0].join('?')).toMatch(/pg_advisory_xact_lock/);
-      expect(prisma.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(prisma.$queryRaw.mock.invocationCallOrder[0]);
-      expect(prisma.$queryRaw.mock.invocationCallOrder[1]).toBeGreaterThan(prisma.txClient.activityRecord.count.mock.invocationCallOrder[0]);
-      // Order is the invariant, not mere presence: a lock taken AFTER the
-      // counts protects nothing at all.
-      const order = (fn: { mock: { invocationCallOrder: number[] } }) =>
-        fn.mock.invocationCallOrder[0];
-      expect(order(prisma.$transaction)).toBeLessThan(order(prisma.$queryRaw));
-      // The counts happen on the TRANSACTION's client — naming it here is the
-      // assertion, not an implementation detail: counting on the default client
-      // would be a read outside the lock, which is the race this pins.
-      expect(order(prisma.$queryRaw)).toBeLessThan(
-        order(prisma.txClient.activityRecord.count),
-      );
-      // Transaction MEMBERSHIP is not assertable here and this test does not
-      // pretend otherwise: `$transaction` hands the callback the same mock
-      // object, by design, so `tx.x` and `prisma.x` are one spy. That the
-      // counts run on `tx` is structural, and was verified against a live API.
-    });
-
-    it('refuses to delete a subsidiary whose only records were VOIDED', async () => {
-      const user = makeMasterkey();
-      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, ['voided']);
-
-    // A voided record contributes to no total, so "it counts towards nothing"
-    // could easily have been read as "it is disposable". It is not: the row is
-    // the only trace that a figure was withdrawn and why, and deleting the
-    // subsidiary would cascade it away along with the restatement it records.
-    // Same answer as approved and locked — a subsidiary that has reported data
-    // is retired, not deleted.
-      await expect(service.remove(user, 'sub-1')).rejects.toThrow(
-        /1 approved, locked or voided/,
-      );
-    });
-
-  it('lists the removable dependents as facts in the order the sentence names them', async () => {
-      const user = makeMasterkey();
-      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, ['submitted', 'draft', 'draft']);
-      countLocations(prisma, { total: 2, holdingForeign: 1 });
-      stubRead(prisma, (c) => c.periodLock.count, 3);
-      stubRead(prisma, (c) => c.target.count, 4);
-      stubRead(prisma, (c) => c.subsidiaryDenominator.count, 5);
-      countBoundaryVersions(prisma, { open: 6 });
-
-      const s = await service.summary(user, 'sub-1');
-      expect(s.blockerCounts).toEqual([
-        { kind: 'locations', count: 2 },
-        { kind: 'reviewRecords', count: 1 },
-        { kind: 'openRecords', count: 2 },
-        { kind: 'locationsHoldingForeignRecords', count: 1 },
-        { kind: 'periodLocks', count: 3 },
-        { kind: 'targets', count: 4 },
-        { kind: 'denominators', count: 5 },
-        { kind: 'openBoundaryVersions', count: 6 },
-      ]);
-      expect(s.blockers).toHaveLength(s.blockerCounts.length);
-      s.blockerCounts.forEach(({ count }, i) => expect(s.blockers[i].startsWith(`${count} `)).toBe(true));
-    });
-
-  it('refuses to delete a subsidiary that still holds terminal records', async () => {
-      // `ActivityRecord.subsidiary` is ON DELETE CASCADE, so a delete did not
-      // detach those records — it DESTROYED them with their evidence, targets
-      // and period locks. Measured: a record taken through submit AND approve
-      // was a 404 immediately after one DELETE, leaving one "delete subsidiary"
-      // audit row and nothing about the approved figures that went with it.
-      const user = makeMasterkey();
-      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, Array(101).fill('approved').concat('locked'));
-
-      await expect(service.remove(user, 'sub-1')).rejects.toThrow(
-        /102 approved, locked or voided/,
-      );
-      // Committed records cannot be deleted at all, so "inactive" is the only
-      // thing the caller can actually do — the message must say so.
-      await expect(service.remove(user, 'sub-1')).rejects.toThrow(/"inactive"/);
-      expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
-    });
-
-    it('keeps a subsidiary declared in a frozen inventory boundary version, and says "inactive" (W9)', async () => {
-      // A confirmed or captured version records the inventory a report was
-      // issued from and never changes, so nothing the caller clears unblocks
-      // this: the same advice as committed records.
-      const user = makeMasterkey();
-      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, []);
-      countBoundaryVersions(prisma, { frozen: 2, open: 1 });
-
-      const message = await refusal(service.remove(user, 'sub-1'));
-      expect(message).toMatch(/listed in 2 retained inventory snapshot\(s\)/);
-      expect(message).toMatch(/"inactive"/);
-      // The same refusal as facts, standing alone as its sentence does.
-      expect((await service.summary(user, 'sub-1')).blockerCounts).toEqual([{ kind: 'frozenBoundaryVersions', count: 2 }]);
-      expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
-    });
-
-    it('blocks on an open inventory boundary version that declares it, and says how to clear it (W9)', async () => {
-      const user = makeMasterkey();
-      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, []);
-      countBoundaryVersions(prisma, { open: 2 });
-
-      const message = await refusal(service.remove(user, 'sub-1'));
-      expect(message).toMatch(/2 historical inventory declaration\(s\) referencing this subsidiary/);
-      expect(message).not.toMatch(/"inactive"/);
-      expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
-    });
-
-    it('the panel agrees with the guard on boundary versions, and the summary DTO gains no field', async () => {
-      const user = makeMasterkey();
-      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, []);
-      countBoundaryVersions(prisma, { open: 1 });
-
-      const s = await service.summary(user, 'sub-1');
-      expect(s.hasBlockingDependents).toBe(true);
-      expect(s.blockers).toEqual(['1 historical inventory declaration(s) referencing this subsidiary']);
-      expect(s.blockerCounts).toEqual([{ kind: 'openBoundaryVersions', count: 1 }]);
-      expect(Object.keys(s).sort()).toEqual([
-        'blockerCounts', 'blockers', 'children', 'denominators', 'hasBlockingDependents', 'locations', 'openRecords',
-        'periodLocks', 'reviewRecords', 'subsidiaryId', 'targets', 'terminalRecords',
-      ]);
-    });
-
-    it('blocks on drafts, but tells the caller they can be removed', async () => {
-      // A drafts-only subsidiary is fully recoverable — the drafts delete
-      // through their own endpoint. Sending that caller to `inactive` would be
-      // the mirror image of unfollowable advice: telling someone not to bother
-      // with the one action that would work.
-      const user = makeMasterkey();
-      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, ['draft', 'draft', 'rejected']);
-
-      const message = await refusal(service.remove(user, 'sub-1'));
-      expect(message).toMatch(/3 draft or returned record\(s\)/);
-      expect(message).not.toMatch(/"inactive"/);
-      expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
-    });
-
-    it('blocks on a closed period, and on locations/targets/denominators', async () => {
-      // The cascade erases a period lock WITHOUT the `unlock` audit row that
-      // `DELETE /period-locks/:id` writes — a closed reporting period reopened
-      // with no trace. Same for targets and denominators: compliance artifacts
-      // that would vanish behind one "delete subsidiary" row.
-      const user = makeMasterkey();
-      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-1' }));
-      countRecords(prisma, []);
-      stubRead(prisma, (c) => c.periodLock.count, 1);
-      countLocations(prisma, { total: 2 });
-      stubRead(prisma, (c) => c.target.count, 1);
-      stubRead(prisma, (c) => c.subsidiaryDenominator.count, 1);
-
-      const message = await refusal(service.remove(user, 'sub-1'));
-      // A location blocks the delete since inc26-group-tree (RD9): named with
-      // the rest. (The earlier `not.toMatch` passed only because its pattern
-      // never met the old "facility(ies)" wording.)
-      expect(message).toMatch(/2 location\(s\)/);
-      expect(message).toMatch(/1 closed reporting period\(s\)/);
-      expect(message).toMatch(/1 reduction target\(s\)/);
-      expect(message).toMatch(/1 intensity denominator\(s\)/);
-      expect(prisma.txClient.subsidiary.delete).not.toHaveBeenCalled();
+      stubRead(prisma, c => c.periodLock.count, 3);
+      stubRead(prisma, c => c.target.count, 4);
+      stubRead(prisma, c => c.subsidiaryDenominator.count, 5);
+      countBoundaryVersions(prisma, { frozen: 1, open: 1 });
+      expect(await service.deletionPreview(makeMasterkey(), 'sub-1')).toMatchObject({
+        decision: { allowed: true }, counts: { periodLocks: 3, reductionTargets: 4, intensityDenominators: 5 },
+      });
+      expect((await service.summary(makeMasterkey(), 'sub-1')).hasBlockingDependents).toBe(false);
+      await expect(service.remove(makeMasterkey(), 'sub-1')).resolves.toEqual({ id: 'sub-1', deleted: true });
+      const inventoryRead = prisma.txClient.activityRecord.findFirst.mock.invocationCallOrder.at(-1)!;
+      const sql = prisma.$queryRaw.mock.calls.map(([parts]) => parts.join('?'));
+      const companyLock = sql.findIndex(query => /FROM subsidiaries[\s\S]*FOR UPDATE/.test(query));
+      expect(companyLock).toBeGreaterThanOrEqual(0);
+      expect(prisma.$queryRaw.mock.invocationCallOrder[companyLock]).toBeLessThan(inventoryRead);
+      expect(prisma.txClient.subsidiary.delete.mock.invocationCallOrder[0]).toBeGreaterThan(inventoryRead);
     });
 
     it('deletes and audits with the before snapshot for masterkey', async () => {

@@ -60,3 +60,44 @@ it('retains the site of a historical decision after a draft move and deletion', 
     expect((await preview(b.id)).decision).toEqual({ allowed: false, reason: 'deletion_has_inventory', protected: ['approvalDecision'] });
   });
 });
+
+
+it('attributes retained calculations to the location of the result, including a zero-valued repricing', async () => {
+  await withRollback(owner, async tx => {
+    const { organisationId, subsidiaryId } = tenant;
+    const makeSite = (name: string) => tx.location.create({ data: { name, geographyCode: 'UK', subsidiaryId } });
+    const original = await makeSite('Priced site');
+    const moved = await makeSite('Unpriced site');
+    const entityId = randomUUID();
+    const events = [
+      { action: 'create', diff: { after: { subsidiaryId, locationId: original.id } } },
+      { action: 'reprice', diff: { before: { tCo2e: 0 }, after: { tCo2e: null } } },
+      { action: 'update', diff: { before: { locationId: original.id }, after: { locationId: moved.id } } },
+      { action: 'delete', diff: { before: { subsidiaryId, locationId: moved.id, calculation: { factorId: null, tCo2e: null } } } },
+    ];
+    for (const [i, event] of events.entries()) {
+      await tx.auditLog.create({ data: { ...event, organisationId, entityId, entity: 'activity_record',
+        createdAt: new Date(Date.UTC(2026, 1, 1, 0, i)), userId: tenant.users.masterkey.id } });
+    }
+    const preview = (locationId: string) => nodeDeletionPreview(tx, { kind: 'location', organisationId, subsidiaryId, locationId }, null, true);
+    expect((await preview(original.id)).decision).toMatchObject({ allowed: false, protected: ['calculation'] });
+    expect((await preview(moved.id)).decision).toEqual({ allowed: true });
+  });
+});
+
+
+it('recognises a priced audit image at its own location and company', async () => {
+  await withRollback(owner, async tx => {
+    const { organisationId, subsidiaryId } = tenant;
+    const priced = randomUUID();
+    const unpriced = randomUUID();
+    await tx.auditLog.create({ data: { organisationId, entity: 'activity_record', entityId: randomUUID(), action: 'update',
+      diff: { before: { subsidiaryId, locationId: priced, calculation: { factorId: 'fixture-factor', tCo2e: 0 } },
+        after: { subsidiaryId, locationId: unpriced, calculation: { factorId: '', tCo2e: 0 } } },
+    } });
+    const site = (locationId: string) => nodeDeletionPreview(tx, { kind: 'location', organisationId, subsidiaryId, locationId }, null, true);
+    expect((await site(priced)).decision).toMatchObject({ protected: ['calculation'] });
+    expect((await site(unpriced)).decision).toEqual({ allowed: true });
+    expect((await nodeDeletionPreview(tx, { kind: 'company', organisationId, subsidiaryId }, null, true)).decision).toMatchObject({ protected: ['calculation'] });
+  });
+});

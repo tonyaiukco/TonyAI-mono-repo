@@ -6,11 +6,12 @@ import { useTranslations } from "use-intl";
 import { Building2, Check, Leaf, Loader2, Network, ShieldQuestion } from "lucide-react";
 import { useGateAccount } from "@/components/auth/onboarding-gate";
 import Link from "next/link";
+import { Button } from "@/components/ui/button";
 import { SignOutButton } from "@/components/dashboard/sign-out-button";
 import { LanguageSwitcher } from "@/components/i18n/language-switcher";
 import { Badge } from "@/components/ui/badge";
 import { api } from "@/lib/api";
-import { useErrorToast } from "@/lib/i18n/hooks";
+import { useStableErrorToast } from "@/lib/i18n/hooks";
 import {
   crossesOrganisation,
   membershipAfterOrganisation,
@@ -46,7 +47,7 @@ export default function SelectCompanyPage() {
   const tUsers = useTranslations("users");
   const router = useRouter();
   const signOut = useSignOut();
-  const showError = useErrorToast();
+  const showError = useStableErrorToast();
   const stored = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
   const gateAccount = useGateAccount();
@@ -54,25 +55,36 @@ export default function SelectCompanyPage() {
   const [opening, setOpening] = useState<string | null>(null);
   const [staffId, setStaffId] = useState<string | null>(null);
   const accountId = account?.id;
+  const staffRead = useRef<{ id: string; promise: ReturnType<typeof api.listStaffOrganisations> } | null>(null);
   useEffect(() => {
     if (!accountId) return;
     let active = true;
-    api.listStaffOrganisations().then(() => { if (active) setStaffId(accountId); }, () => { if (active) setStaffId(null); });
+    if (staffRead.current?.id !== accountId) {
+      staffRead.current = { id: accountId, promise: api.listStaffOrganisations() };
+    }
+    staffRead.current.promise.then(() => { if (active) setStaffId(accountId); }, () => { if (active) setStaffId(null); });
     return () => { active = false; };
   }, [accountId]);
   const [preferences, setPreferences] = useState<{ userId: string; hidden: SelectorTarget[] } | null>(null);
+  const [preferenceError, setPreferenceError] = useState<string | null>(null);
+  const [preferenceAttempt, setPreferenceAttempt] = useState(0);
   const [hiddenViewUser, setHiddenViewUser] = useState<string | null>(null);
   const showHidden = !!accountId && hiddenViewUser === accountId;
   const [saving, setSaving] = useState(false);
+  const preferenceRead = useRef<{ id: string; attempt: number; promise: ReturnType<typeof api.listSelectorPreferences> } | null>(null);
   useEffect(() => {
     if (!accountId) return;
     let active = true;
-    api.listSelectorPreferences().then(
+    setPreferenceError(null);
+    if (preferenceRead.current?.id !== accountId || preferenceRead.current.attempt !== preferenceAttempt) {
+      preferenceRead.current = { id: accountId, attempt: preferenceAttempt, promise: api.listSelectorPreferences() };
+    }
+    preferenceRead.current.promise.then(
       ({ hidden }) => { if (active) setPreferences({ userId: accountId, hidden }); },
-      error => { if (active) showError(error); },
+      error => { if (active) { setPreferenceError(accountId); showError(error); } },
     );
     return () => { active = false; };
-  }, [accountId, account?.selectedOrganisationId, showError]);
+  }, [accountId, preferenceAttempt, showError]);
 
   function isHidden(target: SelectorTarget) {
     return preferences?.userId === accountId && preferences?.hidden.some(item =>
@@ -232,7 +244,9 @@ export default function SelectCompanyPage() {
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">{t("subtitle")}</p>
 
-        {!account ? (
+        {account && preferenceError === account.id ? (
+          <Button variant="outline" onClick={() => setPreferenceAttempt(n => n + 1)}>{t("deletion.retry")}</Button>
+        ) : !account || preferences?.userId !== account.id ? (
           <p className="mt-8 flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
             {t("opening")}

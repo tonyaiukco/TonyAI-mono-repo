@@ -44,7 +44,7 @@ export async function hasClosedYear(tx: Prisma.TransactionClient, target: NodeTa
   return row!.found;
 }
 
-async function retainedNodeDecision(tx: Prisma.TransactionClient, target: NodeTarget): Promise<boolean> {
+async function retainedNodeEvidence(tx: Prisma.TransactionClient, target: NodeTarget) {
   const location = target.kind === 'location';
   const fields = location ? ['locationId'] : ['subsidiaryId', 'reportedBySubsidiaryId'];
   const key = location ? target.locationId : target.subsidiaryId;
@@ -54,7 +54,7 @@ async function retainedNodeDecision(tx: Prisma.TransactionClient, target: NodeTa
       OR: fields.flatMap(field => [[field], ['before', field], ['after', field]].map(path => ({ diff: { path, equals: key } }))) },
     select: { entity: true, entityId: true }, distinct: ['entity', 'entityId'],
   });
-  if (!snapshots.length) return false;
+  if (!snapshots.length) return { decision: false, repriced: false };
   const subjects = ['activity_record', 'fuel_batch'].map(entity => ({
     entity, entityId: { in: snapshots.filter(row => row.entity === entity).flatMap(row => row.entityId ? [row.entityId] : []) },
   }));
@@ -68,7 +68,7 @@ async function retainedNodeDecision(tx: Prisma.TransactionClient, target: NodeTa
   function value(json: Prisma.JsonValue | undefined, field: string): Prisma.JsonValue | undefined {
     if (json && typeof json === 'object' && !Array.isArray(json)) return json[field];
   }
-  function protects(history: Event[], field: string) {
+  function protects(history: Event[], field: string, kind: 'decision' | 'reprice') {
     let scope: Prisma.JsonValue | undefined;
     let unresolvedDecision = false;
     for (const event of history) {
@@ -86,8 +86,11 @@ async function retainedNodeDecision(tx: Prisma.TransactionClient, target: NodeTa
         unresolvedDecision = false;
       }
       const transition = value(value(event.diff, 'transition'), 'to');
-      if (['approve', 'self_approve', 'reject'].includes(event.action) ||
-          (event.entity === 'activity_record' && event.action === 'update' && (transition === 'approved' || transition === 'rejected'))) {
+      const priced = event.action === 'reprice' && ['before', 'after'].some(side =>
+        typeof value(value(event.diff, side), 'tCo2e') === 'number');
+      const decided = ['approve', 'self_approve', 'reject'].includes(event.action) ||
+          (event.entity === 'activity_record' && event.action === 'update' && (transition === 'approved' || transition === 'rejected'));
+      if (kind === 'decision' ? decided : priced) {
         if (scope === key) return true;
         if (scope === undefined) unresolvedDecision = true;
       }
@@ -101,20 +104,25 @@ async function retainedNodeDecision(tx: Prisma.TransactionClient, target: NodeTa
     if (history) history.push(event);
     else histories.set(subject, [event]);
   }
-  return [...histories.values()].some(history => fields.some(field => protects(history, field)));
+  const any = (kind: 'decision' | 'reprice') => [...histories.values()].some(history => fields.some(field => protects(history, field, kind)));
+  return { decision: any('decision'), repriced: any('reprice') };
 }
 
 export async function nodeDeletionPreview(tx: Prisma.TransactionClient, target: NodeTarget, creatorId: string | null, authorised: boolean): Promise<DeletionPreviewDTO> {
+  if (!authorised) return {
+    target, creatorId: null, counts: { companies: 0, locations: 0, assignments: 0, invitations: 0, reductionTargets: 0, intensityDenominators: 0, periodLocks: 0 },
+    decision: { allowed: false, reason: 'deletion_forbidden' },
+  };
   const { organisationId, subsidiaryId } = target;
   const site = target.kind === 'location' ? target.locationId : null;
   const companyOwner = { OR: [{ subsidiaryId }, { reportedBySubsidiaryId: subsidiaryId }] };
-  const activities = site ? { subsidiaryId, locationId: site } : companyOwner;
+  const activities = site ? { locationId: site } : companyOwner;
   const batches = site ? { organisationId, locationId: site } : { organisationId, ...companyOwner };
   const datasetScope = site
-    ? { boundary: { subsidiaries: { some: { subsidiaryId, sites: { some: { locationId: site } } } } } }
+    ? { content: { contains: '"locationId":' + JSON.stringify(site) } }
     : { referencedSubsidiaryIds: { has: subsidiaryId } };
   const [companies, locations, assignments, reductionTargets, intensityDenominators, periodLocks,
-    activity, batch, bulkRows, fuelRows, imports, evidence, review, dataset, publication, closed, retainedDecision, calculated] = await Promise.all([
+    activity, batch, bulkRows, fuelRows, imports, evidence, review, dataset, publication, closed, historical, calculated] = await Promise.all([
     site ? 0 : tx.subsidiary.count({ where: { organisationId, parentId: subsidiaryId } }),
     site ? 0 : tx.location.count({ where: { subsidiaryId } }),
     site ? 0 : tx.userSubsidiaryAccess.count({ where: { organisationId, subsidiaryId } }),
@@ -136,21 +144,33 @@ export async function nodeDeletionPreview(tx: Prisma.TransactionClient, target: 
     ] }, select: { id: true } }),
     tx.reportDataset.findFirst({ where: { organisationId, ...datasetScope }, select: { id: true } }),
     tx.reportIssuance.findFirst({ where: { organisationId, dataset: datasetScope }, select: { id: true } }),
-    hasClosedYear(tx, target), retainedNodeDecision(tx, target), hasStoredCalculation(tx, target),
+    hasClosedYear(tx, target), retainedNodeEvidence(tx, target), hasStoredCalculation(tx, target),
   ]);
   const inventory: ProtectedInventoryKind[] = [];
   if (activity) inventory.push('activity');
   if (batch || bulkRows || fuelRows || imports) inventory.push('bulkPackage');
   if (evidence) inventory.push('evidence');
-  if (review || retainedDecision) inventory.push('approvalDecision');
-  if (calculated || dataset) inventory.push('calculation');
+  if (review || historical.decision) inventory.push('approvalDecision');
+  if (calculated || historical.repriced || dataset) inventory.push('calculation');
   if (publication) inventory.push('publishedReport');
   if (closed) inventory.push('closedYear');
   const counts = { companies, locations, assignments, invitations: 0, reductionTargets, intensityDenominators, periodLocks };
-  if (!authorised) return { target, creatorId, counts, decision: { allowed: false, reason: 'deletion_forbidden' } };
   if (companies || locations) return { target, creatorId, counts, decision: { allowed: false, reason: 'deletion_has_children' } };
   return { target, creatorId, counts, decision: inventory.length
     ? { allowed: false, reason: 'deletion_has_inventory', protected: inventory } : { allowed: true } };
+}
+
+export async function nodeCreator(tx: Prisma.TransactionClient, target: NodeTarget, creatorId: string | null) {
+
+  if (creatorId) return creatorId;
+  const evidence = await tx.auditLog.findMany({
+    where: {
+      organisationId: target.organisationId, entity: target.kind === 'company' ? 'subsidiary' : 'location',
+      entityId: target.kind === 'company' ? target.subsidiaryId : target.locationId, action: 'create',
+    },
+    select: { userId: true }, take: 2,
+  });
+  return evidence.length === 1 ? evidence[0]!.userId : null;
 }
 
 /** Scope and authorship are read together for the preview and the destructive request. */
@@ -158,6 +178,9 @@ export async function inspectNode(tx: Prisma.TransactionClient, user: RequestUse
   const actor = await lockAndReadSelectorActor(tx, user, target.organisationId);
   const missing = target.kind === 'company' ? 'subsidiary_not_found' : 'location_not_found';
   if (actor.scope && !actor.scope.has(target.subsidiaryId)) throw new ResourceNotFoundError(missing);
+  if (deleting && actor.role !== 'masterkey' && actor.role !== 'super_admin') {
+    throw new ForbiddenException(errorBody('deletion_forbidden', 'You cannot delete this item.'));
+  }
   if (deleting) {
     // Serialise tenant FK writers (closures, reports, imports) as well as direct node FK writers.
     await tx.$queryRaw`SELECT id FROM organisations WHERE id = ${target.organisationId}::uuid FOR UPDATE`;
@@ -171,14 +194,7 @@ export async function inspectNode(tx: Prisma.TransactionClient, user: RequestUse
     ? await tx.subsidiary.findFirst({ where: { id: target.subsidiaryId, organisationId: target.organisationId }, select: { creatorId: true } })
     : await tx.location.findFirst({ where: { id: target.locationId, subsidiaryId: target.subsidiaryId, subsidiary: { organisationId: target.organisationId } }, select: { creatorId: true } });
   if (!node) throw new ResourceNotFoundError(missing);
-  let creatorId = node.creatorId;
-  if (!creatorId) {
-    const evidence = await tx.auditLog.findMany({ where: {
-      organisationId: target.organisationId, entity: target.kind === 'company' ? 'subsidiary' : 'location',
-      entityId: target.kind === 'company' ? target.subsidiaryId : target.locationId, action: 'create',
-    }, select: { userId: true }, take: 2 });
-    if (evidence.length === 1) creatorId = evidence[0]!.userId;
-  }
+  const creatorId = await nodeCreator(tx, target, node.creatorId);
   const authorised = actor.role === 'masterkey' || (actor.role === 'super_admin' && actor.id === creatorId);
   if (deleting && !authorised) throw new ForbiddenException(errorBody('deletion_forbidden', 'You cannot delete this item.'));
   const preview = await nodeDeletionPreview(tx, target, creatorId, authorised);

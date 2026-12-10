@@ -31,7 +31,7 @@ describe('staff organisation deletion preview', () => {
     ['reportDataset', ['calculation']], ['reportIssuance', ['publishedReport']], ['reportingYearClosure', ['closedYear']],
   ] as const)('blocks evidence from %s independently', async (model, kinds) => {
     const db = data();
-    db[model].findFirst.mockResolvedValue({ id: 'protected' });
+    db[model].findFirst.mockResolvedValueOnce({ id: 'protected' });
     const result = await organisationDeletionPreview(db as unknown as Prisma.TransactionClient, 'org');
     expect(result.decision).toEqual({ allowed: false, reason: 'deletion_has_inventory', protected: kinds });
   });

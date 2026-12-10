@@ -363,15 +363,18 @@ export class LocationsService {
   async deletionPreview(user: RequestUser, id: string) {
     const location = await this.loadScoped(user, id);
     return this.prisma.$transaction(async tx => (await inspectNode(tx, user, {
-      kind: 'location', organisationId: user.organisationId!, subsidiaryId: location.subsidiaryId, locationId: id,
+      kind: 'location', organisationId: user.organisationId!, subsidiaryId: location.subsidiaryId, locationId: location.id,
     }, false)).preview, { isolationLevel: 'RepeatableRead' });
   }
 
   async remove(user: RequestUser, id: string): Promise<{ id: string; deleted: true }> {
     const location = await this.loadScoped(user, id);
+    if (user.role !== 'masterkey' && user.role !== 'super_admin') {
+      throw new ForbiddenException(errorBody('deletion_forbidden', 'You cannot delete this item.'));
+    }
     await this.prisma.$transaction(async tx => {
       const { actor } = await inspectNode(tx, user, {
-        kind: 'location', organisationId: user.organisationId!, subsidiaryId: location.subsidiaryId, locationId: id,
+        kind: 'location', organisationId: user.organisationId!, subsidiaryId: location.subsidiaryId, locationId: location.id,
       }, true);
       if (!await this.deleteLocationForTrustedParent(tx, actor, location)) throw new ResourceNotFoundError('location_not_found');
     });

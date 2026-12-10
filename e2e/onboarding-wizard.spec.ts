@@ -277,9 +277,9 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   // before the picker, the picker before the company register.
   await page.getByRole('button', { name: enOnboarding.finish.submit }).click();
   await page.waitForURL((url) => url.pathname === '/select-company');
-  // A tile per company, and — a masterkey — "Add company" beside them (PR2, task 3.2).
+  // Each company is selectable by the customer masterkey.
   await expect(page.getByTestId('select-company-tiles').locator('button[data-testid^="membership-tile-"]')).toHaveCount(3);
-  await expect(page.getByTestId('add-organisation-tile')).toBeVisible();
+  await expect(page.getByTestId('add-organisation-tile')).toHaveCount(0);
   await membershipTile(page, ROOT_MEMBERSHIP).click();
   await expect(page).toHaveURL(/\/subsidiaries$/);
   // Companies opens on the company tree (PR2, task 3.3): the three companies

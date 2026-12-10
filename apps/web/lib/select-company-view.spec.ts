@@ -10,7 +10,6 @@ import {
   companiesInView,
   companySelectionRedirect,
   crossesOrganisation,
-  mayCreateOrganisation,
   maySwitchCompany,
   membershipAfterOrganisation,
   membershipTiles,
@@ -55,7 +54,7 @@ describe('who meets the picker', () => {
     expect(companySelectionRedirect(one, '/')).toBeNull();
     expect(companySelectionRedirect(one, '/data-entry')).toBeNull();
     // The picker's own address leads to the dashboard: it is never shown.
-    expect(companySelectionRedirect(one, SELECT_COMPANY_PATH)).toBe('/');
+    expect(companySelectionRedirect(one, SELECT_COMPANY_PATH)).toBeNull();
     expect(automaticMembership(one, null)).toBe('a');
     expect(automaticMembership(one, 'a')).toBeNull();
   });
@@ -75,7 +74,7 @@ describe('who meets the picker', () => {
 
   it('no membership at all never shows the picker', () => {
     expect(companySelectionRedirect(account([]), '/')).toBeNull();
-    expect(companySelectionRedirect(account([]), SELECT_COMPANY_PATH)).toBe('/');
+    expect(companySelectionRedirect(account([]), SELECT_COMPANY_PATH)).toBeNull();
     expect(automaticMembership(account([]), null)).toBeNull();
   });
 
@@ -130,9 +129,9 @@ describe('the tiles', () => {
 });
 
 describe('"Şirket değiştir" in the top menu', () => {
-  it('only for a person with more than one membership', () => {
+  it('allows a single membership to manage its personal visibility', () => {
     expect(maySwitchCompany(two)).toBe(true);
-    expect(maySwitchCompany(account([company('a', 'Alpha', 'standard_user')], 'a'))).toBe(false);
+    expect(maySwitchCompany(account([company('a', 'Alpha', 'standard_user')], 'a'))).toBe(true);
     expect(maySwitchCompany(null)).toBe(false);
     expect(MESSAGES.en.nav.switchCompany).toBe('Switch company');
     expect(MESSAGES.tr.nav.switchCompany).toBe('Şirket değiştir');
@@ -212,7 +211,7 @@ describe('several organisations (phase3-round2 task 3.1)', () => {
   it('after choosing an organisation: its only membership opens, unless the person may create there', () => {
     expect(membershipAfterOrganisation(multi('B', [company('m', 'Metal', 'standard_user')]))?.key).toBe('m');
     expect(membershipAfterOrganisation(multi('B', [company('m', 'Metal', 'standard_user'), reporter]))).toBeNull();
-    expect(membershipAfterOrganisation(multi('A', [company('h', 'Holding', 'masterkey', { root: true })], null, 'masterkey'))).toBeNull();
+    expect(membershipAfterOrganisation(multi('A', [company('h', 'Holding', 'masterkey', { root: true })], null, 'masterkey'))?.key).toBe('h');
   });
 
   it('leaving for another organisation crosses it: the screen opens from a clean page', () => {
@@ -239,22 +238,14 @@ describe('where a chosen tile leads', () => {
   });
 });
 
-describe('"Add company" is a masterkey\'s (task 3.2)', () => {
+describe('customer selection and the staff creation form', () => {
   const masterkey = { ...account([company('h', 'Holding', 'masterkey', { root: true })], null), role: 'masterkey' as const, organisations: [org('A', 'Alpha', 'masterkey', true)], selectedOrganisationId: 'A' };
 
-  it('only a masterkey may create; super_admin, standard user and auditor never see it', () => {
-    expect(mayCreateOrganisation(masterkey)).toBe(true);
-    for (const role of ['super_admin', 'standard_user', 'auditor'] as const) {
-      expect(mayCreateOrganisation({ ...masterkey, role })).toBe(false);
-    }
-    expect(mayCreateOrganisation(null)).toBe(false);
-  });
-
-  it('a sole masterkey membership meets the picker once per sign-in (its tile and "Add company"), never on the wizard', () => {
-    expect(companySelectionRedirect(masterkey, '/', null)).toBe(SELECT_COMPANY_PATH);
+  it('auto-selects a sole customer membership and keeps the personal picker accessible', () => {
+    expect(companySelectionRedirect(masterkey, '/', null)).toBeNull();
     expect(companySelectionRedirect(masterkey, '/', 'h')).toBeNull();
     expect(companySelectionRedirect(masterkey, SELECT_COMPANY_PATH, 'h')).toBeNull();
-    expect(automaticMembership(masterkey, null, '/')).toBeNull();
+    expect(automaticMembership(masterkey, null, '/')).toBe('h');
     expect(automaticMembership(masterkey, null, '/onboarding')).toBe('h');
     expect(companySelectionRedirect(masterkey, '/onboarding', null)).toBeNull();
     expect(maySwitchCompany(masterkey)).toBe(true);
@@ -262,7 +253,7 @@ describe('"Add company" is a masterkey\'s (task 3.2)', () => {
     const ordinary = { ...masterkey, role: 'super_admin' as const, memberships: [company('a', 'Alpha', 'super_admin')] };
     expect(companySelectionRedirect(ordinary, '/', null)).toBeNull();
     expect(automaticMembership(ordinary, null, '/')).toBe('a');
-    expect(maySwitchCompany(ordinary)).toBe(false);
+    expect(maySwitchCompany(ordinary)).toBe(true);
   });
 
   it('the form sends what the API validates, with the form\'s own request id', () => {
@@ -302,7 +293,7 @@ describe('the empty state: ask an administrator', () => {
     expect(companySelectionRedirect(bare, '/')).toBe(SELECT_COMPANY_PATH);
     expect(companySelectionRedirect(bare, SELECT_COMPANY_PATH)).toBeNull();
     expect(pickerIsEmpty(bare)).toBe(true);
-    expect(pickerIsEmpty({ ...bare, role: 'masterkey' as const })).toBe(false);
+    expect(pickerIsEmpty({ ...bare, role: 'masterkey' as const })).toBe(true);
     expect(pickerIsEmpty(two)).toBe(false);
     // Several organisations and none chosen yet: there is a choice to make.
     expect(pickerIsEmpty({ ...multi(null), memberships: [] })).toBe(false);
@@ -317,7 +308,7 @@ describe('a retired company (phase3-round2 PR2): /me omits its tile, a stale sto
     };
     expect(companySelectionRedirect(user, '/')).toBeNull();
     expect(companySelectionRedirect(user, '/reports')).toBeNull();
-    expect(companySelectionRedirect(user, SELECT_COMPANY_PATH)).toBe('/');
+    expect(companySelectionRedirect(user, SELECT_COMPANY_PATH)).toBeNull();
     expect(pickerIsEmpty(user)).toBe(false);
   });
 
@@ -337,4 +328,11 @@ describe('a retired company (phase3-round2 PR2): /me omits its tile, a stale sto
     expect(automaticMembership(left, 'retired')).toBeNull();
     expect(tiles(left).map((tile) => tile.key)).toEqual(['a', 'b']);
   });
+});
+
+
+it('keeps the read-only view for an explicitly selected archived organisation', () => {
+  const archived = { ...multi('A', [company('s', 'Holding', 'masterkey')]), organisations: [] };
+  expect(companySelectionRedirect(archived, '/reports')).toBeNull();
+  expect(pickerIsEmpty(archived)).toBe(true);
 });
