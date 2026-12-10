@@ -214,6 +214,8 @@ Migration `20261210100000_round7_foundation` (Phase 3 Round 7, items 42 and 45; 
 
 **First customer invitation.** Migration `20261210110000_round7_bootstrap_invitation` adds `invitation_issuances.is_bootstrap`. A partial unique index on the organisation allows one marked generation. Its composite membership foreign key identifies the original recipient. Each linked resend names the preceding generation of that same membership. Existing issuances and ordinary new invitations default to false. Legacy organisations require no backfill.
 
+Activity audit images retain a calculation after the live record is removed. A priced image holds a nonempty factor ID and a numeric result, including zero. System repricing logs retain numeric before/after totals. Deletion previews attribute those results to the recorded company and location at the time of the calculation. Unpriced images and ordinary setup history leave a node eligible for deletion.
+
 **Category presentation.** `CATEGORY_PRESENTATION` in `@tonyai/shared-types` groups the thirteen stored categories for display: Scope 1 is stationary combustion (Natural Gas, Fuel), mobile combustion, process emissions (a disabled heading with no category) and fugitive emissions (Refrigerants, Fire Suppression, Fugitive Gas); Scope 2 is Electricity; Scope 3 keeps its six categories. Headings are display keys outside the `Category` union, so no record, boundary decision or factor can name one; stored identifiers, forms and factors are unchanged.
 
 ## Roles (RBAC)

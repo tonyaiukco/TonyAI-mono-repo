@@ -3,17 +3,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "use-intl";
-import { Building2, Check, Leaf, Loader2, Network, Plus, ShieldQuestion } from "lucide-react";
+import { Building2, Check, Leaf, Loader2, Network, ShieldQuestion } from "lucide-react";
 import { useGateAccount } from "@/components/auth/onboarding-gate";
-import { AddOrganisationDialog } from "@/components/company-selection/add-organisation-dialog";
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
 import { SignOutButton } from "@/components/dashboard/sign-out-button";
 import { LanguageSwitcher } from "@/components/i18n/language-switcher";
 import { Badge } from "@/components/ui/badge";
 import { api } from "@/lib/api";
-import { useErrorToast } from "@/lib/i18n/hooks";
+import { useStableErrorToast } from "@/lib/i18n/hooks";
 import {
   crossesOrganisation,
-  mayCreateOrganisation,
   membershipAfterOrganisation,
   membershipTiles,
   organisationGroups,
@@ -23,7 +23,7 @@ import {
   type OrganisationGroup,
 } from "@/lib/select-company-view";
 import { isCurrentOrganisationGeneration, organisationGeneration, useAuthStore, useReportingContextStore } from "@/lib/store";
-import type { AuthUser } from "@/lib/types";
+import type { AuthUser, SelectorTarget } from "@/lib/types";
 import { useSignOut } from "@/lib/use-sign-out";
 import { cn } from "@/lib/utils";
 
@@ -34,7 +34,7 @@ import { cn } from "@/lib/utils";
  * short name and the role held there; the central reporter membership as its
  * own tile. phase3-round2 (task 3.1): with several organisations the tiles are
  * grouped by organisation; another organisation is one tile that selects it
- * and reads its companies. A masterkey also finds "Add company" (task 3.2).
+ * and reads its companies.
  * Choosing a tile stores it for this session, reads the account again under it
  * and opens its screen — Companies for an administrator or auditor, the
  * dashboard for a standard user, data entry for the central reporter. Leaving
@@ -47,13 +47,76 @@ export default function SelectCompanyPage() {
   const tUsers = useTranslations("users");
   const router = useRouter();
   const signOut = useSignOut();
-  const showError = useErrorToast();
+  const showError = useStableErrorToast();
   const stored = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
   const gateAccount = useGateAccount();
   const account = stored ?? gateAccount;
   const [opening, setOpening] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [staffId, setStaffId] = useState<string | null>(null);
+  const accountId = account?.id;
+  const staffRead = useRef<{ id: string; promise: ReturnType<typeof api.listStaffOrganisations> } | null>(null);
+  useEffect(() => {
+    if (!accountId) return;
+    let active = true;
+    if (staffRead.current?.id !== accountId) {
+      staffRead.current = { id: accountId, promise: api.listStaffOrganisations() };
+    }
+    staffRead.current.promise.then(() => { if (active) setStaffId(accountId); }, () => { if (active) setStaffId(null); });
+    return () => { active = false; };
+  }, [accountId]);
+  const [preferences, setPreferences] = useState<{ userId: string; hidden: SelectorTarget[] } | null>(null);
+  const [preferenceError, setPreferenceError] = useState<string | null>(null);
+  const [preferenceAttempt, setPreferenceAttempt] = useState(0);
+  const [hiddenViewUser, setHiddenViewUser] = useState<string | null>(null);
+  const showHidden = !!accountId && hiddenViewUser === accountId;
+  const [saving, setSaving] = useState(false);
+  const preferenceRead = useRef<{ id: string; attempt: number; promise: ReturnType<typeof api.listSelectorPreferences> } | null>(null);
+  useEffect(() => {
+    if (!accountId) return;
+    let active = true;
+    setPreferenceError(null);
+    if (preferenceRead.current?.id !== accountId || preferenceRead.current.attempt !== preferenceAttempt) {
+      preferenceRead.current = { id: accountId, attempt: preferenceAttempt, promise: api.listSelectorPreferences() };
+    }
+    preferenceRead.current.promise.then(
+      ({ hidden }) => { if (active) setPreferences({ userId: accountId, hidden }); },
+      error => { if (active) { setPreferenceError(accountId); showError(error); } },
+    );
+    return () => { active = false; };
+  }, [accountId, preferenceAttempt, showError]);
+
+  function isHidden(target: SelectorTarget) {
+    return preferences?.userId === accountId && preferences?.hidden.some(item =>
+      item.organisationId === target.organisationId && item.kind === target.kind &&
+      (target.kind === "organisation" || (item.kind === "company" && item.subsidiaryId === target.subsidiaryId)));
+  }
+
+  async function changeVisibility(target: SelectorTarget, hidden: boolean) {
+    if (!accountId || saving) return;
+    setSaving(true);
+    try {
+      const result = await api.setSelectorVisibility(target, hidden);
+      setPreferences({ userId: accountId, hidden: result.hidden });
+    } catch (error) {
+      showError(error);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function visibilityMenu(target: SelectorTarget, name: string) {
+    if (preferences?.userId !== accountId || !accountId) return null;
+    return (
+      <details className="text-sm">
+        <summary className="cursor-pointer" aria-label={t("visibility.actions", { name })}>•••</summary>
+        <button type="button" className="p-2 underline" disabled={saving}
+          onClick={() => void changeVisibility(target, !isHidden(target))}>
+          {t(isHidden(target) ? "visibility.restore" : "visibility.hide")}
+        </button>
+      </details>
+    );
+  }
   // The organisation the session worked in when the picker opened: leaving
   // for another one reloads the page from scratch.
   const startedIn = useRef<string | null | undefined>(undefined);
@@ -64,8 +127,12 @@ export default function SelectCompanyPage() {
   const roleLabel = useMemo(() => (role: AuthUser["role"]) => tUsers(`roles.${role}`), [tUsers]);
   const groups = useMemo(() => (account ? organisationGroups(account, roleLabel, { t }) : null), [account, roleLabel, t]);
   const tiles = useMemo(() => (account && !groups ? membershipTiles(account, roleLabel, { t }) : []), [account, groups, roleLabel, t]);
-  const creator = mayCreateOrganisation(account);
   const empty = account ? pickerIsEmpty(account) : false;
+
+  const selectedId = account?.selectedOrganisationId;
+  const selectedTiles = groups?.find(group => group.current)?.tiles ?? tiles;
+  const hasHiddenEntry = groups?.some(group => !group.current && isHidden({ kind: "organisation", organisationId: group.organisationId }))
+    || selectedId && selectedTiles.some(tile => tile.subsidiaryId && isHidden({ kind: "company", organisationId: selectedId, subsidiaryId: tile.subsidiaryId }));
 
   function open(destination: string, organisationId: string | null | undefined) {
     if (crossesOrganisation(startedIn.current, organisationId)) window.location.assign(destination);
@@ -125,9 +192,13 @@ export default function SelectCompanyPage() {
     }
   }
 
-  const tileList = (list: MembershipTile[], testId: string) => (
+  const tileList = (list: MembershipTile[], testId: string, organisationId = account?.selectedOrganisationId) => (
     <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" data-testid={testId}>
-      {list.map((tile) => (
+      {list.map((tile) => {
+        const target: SelectorTarget | null = organisationId && tile.subsidiaryId
+          ? { kind: "company", organisationId, subsidiaryId: tile.subsidiaryId } : null;
+        if (Boolean(target && isHidden(target)) !== showHidden) return null;
+        return (
         <li key={tile.key}>
           <TileButton
             onClick={() => void choose(tile)}
@@ -142,31 +213,10 @@ export default function SelectCompanyPage() {
             openingLabel={t("opening")}
             currentLabel={t("current")}
           />
+          {target && visibilityMenu(target, tile.name)}
         </li>
-      ))}
-      {creator && (
-        <li>
-          <button
-            type="button"
-            onClick={() => setAdding(true)}
-            disabled={opening !== null}
-            data-testid="add-organisation-tile"
-            className={cn(
-              "flex h-full min-h-[88px] w-full items-center gap-4 rounded-xl border border-dashed bg-card/50 p-4 text-left transition-all",
-              "hover:border-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              "disabled:cursor-not-allowed disabled:opacity-60",
-            )}
-          >
-            <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-dashed border-primary/40 text-primary">
-              <Plus className="h-6 w-6" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block font-semibold text-foreground">{t("addCompany.action")}</span>
-              <span className="mt-1 block text-xs text-muted-foreground">{t("addCompany.hint")}</span>
-            </span>
-          </button>
-        </li>
-      )}
+        );
+      })}
     </ul>
   );
 
@@ -183,6 +233,7 @@ export default function SelectCompanyPage() {
           <div className="w-44">
             <LanguageSwitcher collapsed={false} />
           </div>
+          {account && staffId === account.id && <Link href="/staff/organisations" className="text-sm underline">{t("staff.title")}</Link>}
           <SignOutButton onClick={() => void signOut()} />
         </div>
       </header>
@@ -193,12 +244,14 @@ export default function SelectCompanyPage() {
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">{t("subtitle")}</p>
 
-        {!account ? (
+        {account && preferenceError === account.id ? (
+          <Button variant="outline" onClick={() => setPreferenceAttempt(n => n + 1)}>{t("deletion.retry")}</Button>
+        ) : !account || preferences?.userId !== account.id ? (
           <p className="mt-8 flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
             {t("opening")}
           </p>
-        ) : empty && !creator ? (
+        ) : empty ? (
           <div className="mt-8 flex items-start gap-4 rounded-xl border border-dashed bg-card p-6" data-testid="select-company-empty">
             <ShieldQuestion className="mt-0.5 h-6 w-6 shrink-0 text-muted-foreground" />
             <div>
@@ -206,14 +259,17 @@ export default function SelectCompanyPage() {
               <p className="mt-1 text-sm text-muted-foreground">{t("empty.body")}</p>
             </div>
           </div>
+        ) : showHidden && !hasHiddenEntry ? (
+          <p className="mt-8 text-sm text-muted-foreground">{t("visibility.empty")}</p>
         ) : groups ? (
           <div className="mt-8 space-y-8" data-testid="select-company-organisations">
-            {groups.map((group) => (
+            {groups.filter(group => group.current || Boolean(isHidden({ kind: "organisation", organisationId: group.organisationId })) === showHidden).map((group) => (
               <section key={group.organisationId} data-testid={`organisation-group-${group.organisationId}`} aria-label={group.name}>
                 <div className="mb-3 flex items-center gap-2">
                   <Building2 className="h-4 w-4 text-muted-foreground" />
                   <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">{group.name}</h2>
                   <Badge variant="outline" className="font-medium">{group.role}</Badge>
+                  {!group.current && visibilityMenu({ kind: "organisation", organisationId: group.organisationId }, group.name)}
                   {group.current && (
                     <span className="flex items-center gap-1 text-xs font-medium text-primary">
                       <Check className="h-3.5 w-3.5" />
@@ -222,7 +278,7 @@ export default function SelectCompanyPage() {
                   )}
                 </div>
                 {group.tiles ? (
-                  group.tiles.length > 0 || creator ? (
+                  group.tiles.length > 0 ? (
                     tileList(group.tiles, group.current ? "select-company-tiles" : `organisation-tiles-${group.organisationId}`)
                   ) : (
                     <p className="text-sm text-muted-foreground" data-testid="select-company-empty">{t("empty.body")}</p>
@@ -256,9 +312,13 @@ export default function SelectCompanyPage() {
         ) : (
           <div className="mt-8">{tileList(tiles, "select-company-tiles")}</div>
         )}
+        {account && preferences?.userId === account.id && (
+          <button type="button" className="mt-4 text-sm underline" onClick={() => setHiddenViewUser(showHidden ? null : account.id)}>
+            {t(showHidden ? "visibility.visible" : "visibility.hidden")}
+          </button>
+        )}
       </main>
 
-      {account && creator && <AddOrganisationDialog open={adding} onOpenChange={setAdding} userId={account.id} />}
     </div>
   );
 }

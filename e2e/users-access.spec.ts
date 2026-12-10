@@ -280,7 +280,7 @@ test(`item 01: an existing ${existing} member adds an ordinary membership and si
     await page.locator('#password').press('Enter');
     await page.waitForURL(url => url.pathname === '/');
     await expect(page.getByTestId('dashboard-title')).toBeVisible();
-    await expect(page.getByTestId('switch-company')).toHaveCount(0);
+    await expect(page.getByTestId('switch-company')).toHaveAttribute('href', '/select-company');
     await page.getByTestId('sign-out').click();
     await page.waitForURL('**/login');
   }
@@ -328,7 +328,7 @@ test(`item 01: an existing ${existing} member adds an ordinary membership and si
   await page.locator('#password').fill(PASSWORD);
   await page.locator('#password').press('Enter');
   await page.waitForURL((url) => url.pathname === '/select-company');
-  await expect(page.getByTestId('select-company-tiles').getByRole('button')).toHaveCount(2);
+  await expect(page.getByTestId('select-company-tiles').getByRole('listitem')).toHaveCount(2);
   await expect(page.getByTestId(`membership-tile-${SUB.energy}`).getByTestId('membership-tile-role')).toHaveText(enUsers.roles.standard_user);
   if (existing === 'ordinary') {
     await expect(page.getByTestId(`membership-tile-${SUB.gas}`).getByTestId('membership-tile-role')).toHaveText(enUsers.roles.super_admin);

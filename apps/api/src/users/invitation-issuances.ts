@@ -1,6 +1,17 @@
 import { createHash, randomBytes } from 'node:crypto';
-import type { Prisma } from '@tonyai/db';
+import { Prisma } from '@tonyai/db';
 import { INVITATION_VALIDITY_DAYS, type InvitationAudience } from '@tonyai/shared-types';
+
+/** Follow this specific issuance through resends to its original invitation. */
+export function isBootstrapGeneration(id: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`EXISTS (
+    WITH RECURSIVE lineage(id, predecessor, bootstrap) AS (
+      SELECT id, supersedes_id, is_bootstrap FROM invitation_issuances WHERE id = ${id}
+      UNION
+      SELECT p.id, p.supersedes_id, p.is_bootstrap FROM invitation_issuances p
+        JOIN lineage child ON child.predecessor = p.id
+    ) SELECT FROM lineage WHERE bootstrap)`;
+}
 
 /**
  * phase3-round2-access-tree-and-upload (design Decision 3, tasks 1.3 and
@@ -34,6 +45,7 @@ export interface OpenGenerationInput {
   /** The inviter's own spelling of the invited person's name (shown until acceptance). */
   invitedName?: string | null;
   origin: GenerationOrigin;
+  isBootstrap?: boolean;
   /** The generation a resend replaces (closed by the caller in the same transaction). */
   supersedesId?: string | null;
 }
@@ -79,11 +91,11 @@ export async function openGeneration(tx: Prisma.TransactionClient, input: OpenGe
   const [row] = await tx.$queryRaw<{ id: string; expiresAt: Date }[]>`
     INSERT INTO invitation_issuances
       (profile_id, organisation_id, recipient_email, issued_by, issued_at, expiry_basis, expires_at,
-       origin, supersedes_id, open_key, audience, language, invited_name)
+       origin, supersedes_id, open_key, audience, language, invited_name, is_bootstrap)
     VALUES (${input.profileId}::uuid, ${input.organisationId}::uuid, ${input.recipientEmail}, ${input.issuedBy}::uuid,
             transaction_timestamp(), 'issuance', transaction_timestamp() + make_interval(days => ${INVITATION_VALIDITY_DAYS}::int),
             ${input.origin}, ${input.supersedesId ?? null}::uuid, ${openKeyOf(input.profileId, input.organisationId)},
-            ${input.audience}, ${input.language}, ${input.invitedName ?? null})
+            ${input.audience}, ${input.language}, ${input.invitedName ?? null}, ${input.isBootstrap ?? false})
     RETURNING id::text AS id, expires_at AS "expiresAt"`;
   return row!;
 }

@@ -659,9 +659,10 @@ export const ROLE_CAPABILITIES = Object.freeze({
   'company.create_child': ['masterkey', 'super_admin'],
   /** The organisation's consolidation approach (§3). */
   'consolidation.write': ['masterkey'],
-  /** phase3-round2-foundation (Round 2 item 23): open a new, independent
-   *  organisation with its own root company; its opener is its masterkey. */
-  'organisation.create': ['masterkey'],
+  /** Delete an eligible node under the transaction's scope and creator checks. */
+  'organisation_node.delete': ['masterkey', 'super_admin'],
+  /** Delete an eligible node created by another actor. */
+  'organisation_node.delete_any': ['masterkey'],
   /** phase3-round2-foundation (item 26): move or retire a company or a
    *  location in the live tree (a move only where nothing holds a record). */
   'tree.restructure': ['masterkey'],

@@ -1,5 +1,4 @@
 import {
-  can,
   GEOGRAPHY_CODES,
   SUBSIDIARY_TEXT_MAX_LENGTH,
   type AuthUser,
@@ -43,57 +42,20 @@ export function organisationsOf(user: MembershipAccount | null | undefined): Org
   return user?.organisations ?? [];
 }
 
-/**
- * Whether the person may open an independent organisation ("Add company",
- * `organisation.create`): a masterkey in the selected organisation. The API
- * refuses everyone else; this only decides what is offered.
- */
-export function mayCreateOrganisation(user: MembershipAccount | null | undefined): boolean {
-  return !!user?.role && can(user.role, 'organisation.create');
-}
-
-/**
- * Whether the picker has anything to offer the person: several memberships,
- * several organisations, "Add company" (a masterkey), or — once `/me` lists
- * organisations — none at all (it then says to ask an administrator).
- */
-function pickerOffered(user: MembershipAccount): boolean {
-  const organisations = user.organisations;
-  return (
-    user.memberships.length > 1 ||
-    (organisations?.length ?? 0) > 1 ||
-    mayCreateOrganisation(user) ||
-    (organisations !== undefined && organisations.length === 0)
-  );
-}
-
-/**
- * Where the gate sends a signed-in account after the wizard's check (D4;
- * phase3-round2 task 3.1). The picker, from any address (a direct link
- * included) and before any tenant data, when:
- *  - several organisations and none selected;
- *  - several memberships in the selected one and none selected;
- *  - a sole membership of a masterkey who can create an organisation and has
- *    chosen nothing in this tab yet (`storedKey === null`; spec "A person with
- *    one membership goes straight to its dashboard" — unless they can create);
- *  - no organisation at all (the picker's empty state).
- * Otherwise never: a sole ordinary membership goes straight through, and the
- * picker's own address leads to the dashboard. Null to stay. The wizard's own
- * path is left to the wizard's rule, which runs first. `storedKey`: the tab's
- * selected key — `undefined` when the caller does not know it.
- */
-export function companySelectionRedirect(user: MembershipAccount | null, pathname: string, storedKey?: string | null): string | null {
+/** Signed-in users can visit the picker to manage their personal list. */
+export function companySelectionRedirect(user: MembershipAccount | null, pathname: string, _storedKey?: string | null): string | null {
   if (!user || isWizardPath(pathname)) return null;
+  // An explicitly selected archived organisation is readable but absent from the selector.
+  if (user.selectedOrganisationId && user.organisations && !user.organisations.some(org => org.organisationId === user.selectedOrganisationId)) return null;
   // Retired companies lose their picker tiles but remain readable through /me.
   if (user.organisations !== undefined && user.memberships.length === 0 && user.accessibleSubsidiaryIds.length === 0) {
     return isSelectCompanyPath(pathname) ? null : SELECT_COMPANY_PATH;
   }
-  if (isSelectCompanyPath(pathname)) return pickerOffered(user) ? null : '/';
+  if (isSelectCompanyPath(pathname)) return null;
   const organisations = user.organisations;
   if (organisations !== undefined && organisations.length === 0) return SELECT_COMPANY_PATH;
   if ((organisations?.length ?? 0) > 1 && !user.selectedOrganisationId) return SELECT_COMPANY_PATH;
   if (user.memberships.length > 1 && !user.selectedMembership) return SELECT_COMPANY_PATH;
-  if (user.memberships.length === 1 && mayCreateOrganisation(user) && storedKey === null) return SELECT_COMPANY_PATH;
   return null;
 }
 
@@ -131,16 +93,9 @@ export function afterCompanySelection(after: string | null): string {
   return after === 'onboarding' ? '/subsidiaries' : '/';
 }
 
-/**
- * The membership selected for the person without asking: their only one, when
- * the tab does not hold it yet (spec "A person with one membership goes
- * straight to its dashboard"). Null when there is nothing to store. A
- * masterkey who can create an organisation chooses on the picker instead —
- * except on the setup wizard (`pathname`), which works in the only company.
- */
-export function automaticMembership(user: MembershipAccount | null, storedKey: string | null, pathname?: string): string | null {
+/** Select the sole membership in this tab while keeping the personal selector available. */
+export function automaticMembership(user: MembershipAccount | null, storedKey: string | null, _pathname?: string): string | null {
   if (!user || user.memberships.length !== 1) return null;
-  if (mayCreateOrganisation(user) && pathname !== undefined && !isWizardPath(pathname)) return null;
   const only = user.memberships[0]!.key;
   return storedKey === only ? null : only;
 }
@@ -177,7 +132,7 @@ export function companiesInView<S extends { id: string }>(companies: readonly S[
  */
 export function maySwitchCompany(user: MembershipAccount | null | undefined): boolean {
   if (!user) return false;
-  return user.memberships.length > 1 || organisationsOf(user).length > 1 || mayCreateOrganisation(user);
+  return user.memberships.length > 0 || organisationsOf(user).length > 0;
 }
 
 export type SelectCompanyKey = 'centralReporter' | 'wholeOrganisation';
@@ -254,7 +209,7 @@ export function organisationGroups(
   copy: Pick<ViewCopy<SelectCompanyKey>, 't'>,
 ): OrganisationGroup[] | null {
   const organisations = organisationsOf(user);
-  if (organisations.length <= 1) return null;
+  if (!organisations.length || (organisations.length === 1 && organisations[0]!.organisationId === user.selectedOrganisationId)) return null;
   const selectedId = user.selectedOrganisationId ?? null;
   return organisations.map((o) => {
     const name = o.tradingName?.trim() || o.legalName.trim() || '—';
@@ -277,9 +232,9 @@ export function organisationGroups(
  */
 export function pickerIsEmpty(user: MembershipAccount): boolean {
   const organisations = organisationsOf(user);
-  if (organisations.length > 1 && !user.selectedOrganisationId) return false;
+  if (organisations.some(org => org.organisationId !== user.selectedOrganisationId)) return false;
   if (user.organisations !== undefined && organisations.length === 0) return true;
-  return user.memberships.length === 0 && user.accessibleSubsidiaryIds.length === 0 && !mayCreateOrganisation(user) && organisations.length <= 1;
+  return user.memberships.length === 0 && user.accessibleSubsidiaryIds.length === 0 && organisations.length <= 1;
 }
 
 /**
@@ -289,7 +244,7 @@ export function pickerIsEmpty(user: MembershipAccount): boolean {
  * tiles. `null`: stay on the picker.
  */
 export function membershipAfterOrganisation(user: MembershipAccount): MembershipDTO | null {
-  if (user.memberships.length !== 1 || mayCreateOrganisation(user)) return null;
+  if (user.memberships.length !== 1) return null;
   return user.memberships[0]!;
 }
 

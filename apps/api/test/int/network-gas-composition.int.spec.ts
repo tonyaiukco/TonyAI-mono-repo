@@ -136,7 +136,7 @@ describe('retained company gas composition', () => {
     const closure = await owner.reportingYearClosure.create({ data: { organisationId: tenant.organisationId, reportingYear: year,
       scope: 'organisation', closedBy: masterkey().id, openKey: tenant.organisationId + ':' + year + ':organisation' } });
     await expect(compositions.remove(masterkey(), id, year)).rejects.toBeInstanceOf(ConflictException);
-    await owner.reportingYearClosure.update({ where: { id: closure.id }, data: { reopenedAt: new Date(), reopenedBy: masterkey().id, reopenReason: 'Fixture reopened', openKey: null } });
+    await owner.reportingYearClosure.update({ where: { id: closure.id }, data: { reopenedAt: new Date(Math.max(Date.now(), closure.closedAt.getTime() + 1)), reopenedBy: masterkey().id, reopenReason: 'Fixture reopened', openKey: null } });
     await compositions.remove(masterkey(), id, year);
     expect(await owner.networkGasComposition.findUnique({ where: { id: row.id } })).toMatchObject({ active: false, ...values });
     expect(snapshotOf(await leakageDraft(id, year, 'March')).kgCo2e).toBeCloseTo(kgOf(0.7409, 0.92), 9);

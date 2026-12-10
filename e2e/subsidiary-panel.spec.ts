@@ -173,13 +173,13 @@ test('the contact section round-trips, and says what it is for', async ({ page, 
   expect(blanked.designatedPerson, 'a cleared contact must be null, not ""').toBeNull();
 });
 
-test('the panel explains a refused delete in the API\'s own words', async ({ page, request }) => {
+test('the panel counts the location and draft retained after a refused delete', async ({ page, request }) => {
   const token = await getAccessToken(request, ADMIN_EMAIL);
   const sub = await makeSubsidiary(request, token, `E2E Test Co Blockers ${Date.now()}`);
 
   await login(page, ADMIN_EMAIL);
   await page.goto(`/subsidiaries/${sub.id}`);
-  await expect(page.getByText(/Nothing depends on this subsidiary/)).toBeVisible();
+  await expect(page.locator('dt').filter({ hasText: /^Locations$/ }).locator('..').locator('dd')).toHaveText('0');
 
   // Type into the detail form FIRST and leave it unsaved. Adding a location
   // refetches, and the refetch must not reset this form — `load(false)` exists
@@ -205,15 +205,8 @@ test('the panel explains a refused delete in the API\'s own words', async ({ pag
     'adding a location must not discard an unsaved detail edit',
   ).toHaveValue('Unsaved While Adding');
 
-  // A facility blocks the delete since the group tree (inc26-group-tree, RD9):
-  // the panel says so in the API's own words.
-  await expect(page.getByText('This subsidiary cannot be deleted')).toBeVisible();
-  await expect(page.getByText('1 location(s)', { exact: false })).toBeVisible();
+  await expect(page.locator('dt').filter({ hasText: /^Locations$/ }).locator('..').locator('dd')).toHaveText('1');
 
-  // Add a draft record, and now something DOES block — in the API's own words,
-  // not a sentence the UI wrote.
-  const subs = await (await request.get(`${API_BASE}/subsidiaries`, { headers: bearer(token) })).json();
-  void subs;
   await setTestCategory(request, bearer(token), sub.id, E2E_YEAR, 'Electricity');
   await request.post(`${API_BASE}/activity-records`, {
     headers: bearer(token),
@@ -222,19 +215,10 @@ test('the panel explains a refused delete in the API\'s own words', async ({ pag
       activityValue: 9, activityUnit: 'kWh', varianceReason: null, input: null },
   });
   await page.reload();
-  await expect(page.getByText('This subsidiary cannot be deleted')).toBeVisible();
-
-  const blockers = await (await request.get(`${API_BASE}/subsidiaries/${sub.id}/summary`, {
-    headers: bearer(token),
-  })).json();
-  expect(blockers.blockers).toContain('1 draft or returned record(s)');
-  await expect(page.getByText('1 draft or returned record(s)', { exact: false })).toBeVisible();
-
+  await expect(page.locator('dt').filter({ hasText: /^Draft or returned records$/ }).locator('..').locator('dd')).toHaveText('1');
   const refused = await request.delete(`${API_BASE}/subsidiaries/${sub.id}`, { headers: bearer(token) });
   expect(refused.status()).toBe(409);
-  for (const phrase of blockers.blockers as string[]) {
-    expect((await refused.json()).message).toContain(phrase);
-  }
+  expect(await refused.json()).toMatchObject({ code: 'deletion_has_children' });
 });
 
 test('a standard user can read the panel but change nothing', async ({ page, request }) => {

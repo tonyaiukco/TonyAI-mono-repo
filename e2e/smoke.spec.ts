@@ -1,3 +1,4 @@
+import enCompanySelection from '../apps/web/messages/en/companySelection.json';
 import enSubsidiaries from '../apps/web/messages/en/subsidiaries.json';
 import { test, expect } from '@playwright/test';
 import {
@@ -143,9 +144,6 @@ test.describe('Milestone-1 slice', () => {
     // now edited on its own page, not in a dialog on the register. What stays
     // here is the register's own job — create, list, delete.
 
-    // DELETE: one step again. The subsidiary's own record-free locations go
-    // with it, each with its own audit row — so the "typo in the create form"
-    // the guard's message names is undone in one action, not six.
     // A company with a facility is not deleted (inc26-group-tree, RD9): the
     // facility goes first, through its own endpoint and audit row.
     const token = await getAccessToken(page.request, ADMIN_EMAIL);
@@ -155,9 +153,26 @@ test.describe('Milestone-1 slice', () => {
     }
     await page.reload();
     const newRow = page.locator('tr', { hasText: uniqueName });
-    await newRow.getByRole('button', { name: 'Delete subsidiary' }).click();
-    const alert = page.getByRole('alertdialog');
-    await expect(alert.getByText('Delete subsidiary?')).toBeVisible();
+    await newRow.locator('summary').click();
+    await newRow.getByRole('button', { name: 'Delete', exact: true }).click();
+    const alert = page.getByRole('dialog');
+    await expect(alert.getByRole('heading')).toContainText(uniqueName);
+    const confirm = alert.getByRole('button', { name: 'Delete', exact: true });
+    await expect(confirm).toBeVisible();
+    const added = await page.request.post(`${API_BASE}/locations`, {
+      headers: bearer(token), data: { subsidiaryId: createdId, name: 'Late smoke site', geographyCode: 'UK', locationType: 'office' },
+    });
+    expect(added.ok()).toBe(true);
+    const lateSite = await added.json() as { id: string };
+    const conflict = page.waitForResponse(response => response.request().method() === 'DELETE' && response.url().endsWith(createdId));
+    await confirm.click();
+    expect((await conflict).status()).toBe(409);
+    const children = enCompanySelection.deletion.children.replace('{companies}', '0').replace('{locations}', '1');
+    await expect(alert.getByText(children, { exact: true })).toBeVisible();
+    await expect(confirm).toHaveCount(0);
+    await alert.getByRole('button', { name: enCompanySelection.deletion.cancel }).click();
+    expect((await page.request.delete(`${API_BASE}/locations/${lateSite.id}`, { headers: bearer(token) })).ok()).toBe(true);
+    await newRow.getByRole('button', { name: 'Delete', exact: true }).click();
     await alert.getByRole('button', { name: 'Delete' }).click();
 
     // The row is gone and the count returns to the seed's.

@@ -132,12 +132,13 @@ export function OnboardingGate({ path, children }: { path: string; children: Rea
   // with one company still meets the picker (it offers "Add company").
   const storedKey = useReportingContextStore((s) => membershipKeyFor(s.membership, user?.id));
   const pending = user?.pendingNotices;
-  const target = pending?.length ? null : setupOrCompanyRedirect(user, path, finishedInThisTab, storedKey);
+  const staffPage = path === "/staff/organisations";
+  const target = pending?.length || staffPage ? null : setupOrCompanyRedirect(user, path, finishedInThisTab, storedKey);
   useEffect(() => {
     if (target) router.replace(target);
   }, [target, router]);
 
-  const onlyKey = automaticMembership(user, storedKey, path);
+  const onlyKey = staffPage ? null : automaticMembership(user, storedKey, path);
   // The membership is selected inside the organisation `/me` was read in, so
   // a person in several organisations keeps naming it.
   const organisationId = user?.selectedOrganisationId ?? undefined;

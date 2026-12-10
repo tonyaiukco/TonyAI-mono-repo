@@ -4,17 +4,18 @@ import { NOTICE_BOOTSTRAP_KEY } from './public.decorator';
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { PrismaService } from '../prisma/prisma.service';
-import { ALLOW_UNSELECTED_KEY, IS_PUBLIC_KEY } from './public.decorator';
+import { ALLOW_UNSELECTED_KEY, IS_PUBLIC_KEY, STAFF_ONLY_KEY } from './public.decorator';
 import { activeMemberships, resolveOrganisation, type ActiveMembership } from './organisation-membership';
 import { tokenVerifier, TokenVerificationError } from './token-verifier';
 import { AccountDisabledError, CompanySelectionRequiredError, SessionRevokedError } from './access-errors';
-import { ResourceNotFoundError } from '../common/api-error';
+import { errorBody, ResourceNotFoundError } from '../common/api-error';
 import {
   CENTRAL_REPORTER_MEMBERSHIP,
   MEMBERSHIP_HEADER,
@@ -123,8 +124,10 @@ export class SupabaseAuthGuard implements CanActivate {
     // whose only organisation was offboarded is refused the same way (K6), even
     // one an incomplete offboarding missed; a member of another organisation
     // too keeps that one (phase3-round2-foundation).
-    const memberships = await activeMemberships(this.prisma, profile.id);
-    if (profile.disabledAt || (profile.organisation?.offboardedAt && memberships.length === 0)) {
+    const staffOnly = this.reflector.getAllAndOverride<boolean>(STAFF_ONLY_KEY, [context.getHandler(), context.getClass()]);
+    const orgHeader = request.headers[ORGANISATION_HEADER.toLowerCase()] as string | string[] | undefined;
+    const memberships = staffOnly ? [] : await activeMemberships(this.prisma, profile.id, !(typeof orgHeader === 'string' && orgHeader.trim()));
+    if (profile.disabledAt || (!staffOnly && profile.organisation?.offboardedAt && memberships.length === 0)) {
       throw new AccountDisabledError();
     }
     // A session that began before the account's sessions were revoked (a
@@ -135,6 +138,9 @@ export class SupabaseAuthGuard implements CanActivate {
       throw new SessionRevokedError();
     }
 
+    if (staffOnly && !await this.prisma.platformStaff.findUnique({ where: { userId: userId }, select: { userId: true } })) {
+      throw new ForbiddenException(errorBody('staff_required', 'TonyAI personnel access is required.'));
+    }
     const allowUnselected = this.reflector.getAllAndOverride<boolean>(ALLOW_UNSELECTED_KEY, [
       context.getHandler(),
       context.getClass(),
@@ -144,8 +150,7 @@ export class SupabaseAuthGuard implements CanActivate {
     // key inside it, with that membership's role and that organisation's rows
     // only. An offboarded organisation's members are refused as before (K6)
     // when it was their only one.
-    const orgHeader = request.headers[ORGANISATION_HEADER.toLowerCase()] as string | string[] | undefined;
-    const organisation = resolveOrganisation(
+    const organisation = staffOnly ? null : resolveOrganisation(
       memberships,
       typeof orgHeader === 'string' ? orgHeader : undefined,
       { allowUnselected: !!allowUnselected, homeOffboarded: !!profile.organisation?.offboardedAt },

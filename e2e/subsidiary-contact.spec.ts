@@ -163,19 +163,23 @@ test('summary counts every dependent, and agrees with the delete guard', async (
   })).json();
   expect(neighbour.periodLocks, 'a lock on one subsidiary is not a lock on another').toBe(0);
   expect(neighbour.hasBlockingDependents).toBe(false);
-  await deleteCompanyWithFacilities(request, token, other.id);
+  expect(await deleteCompanyWithFacilities(request, token, other.id)).toBe(200);
 
-  // Clear it the way the 409 tells you to, and the two answers flip together.
-  // The facility is on that list since the group tree (RD9): it goes first.
+  // Removing the live record clears the open tier. Its calculation remains in the audit history.
   expect((await request.delete(`${API_BASE}/period-locks/${lockId}`, { headers: bearer(token) })).status()).toBe(200);
-  await request.delete(`${API_BASE}/activity-records/${rec.id}`, { headers: bearer(token) });
+  expect((await request.delete(`${API_BASE}/activity-records/${rec.id}`, { headers: bearer(token) })).status()).toBe(200);
   s = await read();
   expect(s.blockerCounts).toEqual([{ kind: 'locations', count: 1 }]);
   expect(await deleteStatus()).toBe(409);
-  expect((await request.delete(`${API_BASE}/locations/${loc.id}`, { headers: bearer(token) })).status()).toBe(200);
-  s = await read();
-  expect(s.hasBlockingDependents).toBe(false);
-  expect(await deleteStatus()).toBe(200);
+  const site = `${API_BASE}/locations/${loc.id}`;
+  const preview = await request.get(`${site}/deletion-preview`, { headers: bearer(token) });
+  expect(preview.status()).toBe(200);
+  expect((await preview.json()).decision).toMatchObject({
+    allowed: false, reason: 'deletion_has_inventory', protected: expect.arrayContaining(['calculation']),
+  });
+  const refused = await request.delete(site, { headers: bearer(token) });
+  expect(refused.status()).toBe(409);
+  expect(await refused.json()).toMatchObject({ code: 'deletion_has_inventory' });
 });
 
 test('summary tells a non-admin nothing they could not already count themselves', async ({ request }) => {

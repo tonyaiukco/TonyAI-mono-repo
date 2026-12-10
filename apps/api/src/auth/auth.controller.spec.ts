@@ -310,7 +310,7 @@ describe('GET /me — the selectable organisations (phase3-round2-foundation)', 
     const prisma = prismaFor(caller);
     const body = await new AuthController(prisma as never, {} as PreferencesService).me(caller);
     expect(prisma.organisationMembership.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { profileId: caller.id, acceptedAt: { not: null }, removedAt: null, organisation: { offboardedAt: null } },
+      where: { profileId: caller.id, acceptedAt: { not: null }, removedAt: null, organisation: { offboardedAt: null, archivedAt: null } },
     }));
     expect(body.organisations).toEqual([{ organisationId: caller.organisationId, legalName: 'Org One', tradingName: null, role: 'masterkey', selected: true }]);
     expect(body.selectedOrganisationId).toBe(caller.organisationId);

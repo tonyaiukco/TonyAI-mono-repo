@@ -65,6 +65,11 @@ export class SubsidiariesController {
     return this.service.update(user, id, dto);
   }
 
+  @Get(':id/deletion-preview')
+  preview(@CurrentUser() user: RequestUser, @Param('id', ParseUuidParamPipe) id: string) {
+    return this.service.deletionPreview(user, id);
+  }
+
   @Delete(':id')
   remove(@CurrentUser() user: RequestUser, @Param('id', ParseUuidParamPipe) id: string) {
     return this.service.remove(user, id);

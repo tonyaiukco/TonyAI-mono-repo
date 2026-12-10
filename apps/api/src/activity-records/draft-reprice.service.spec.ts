@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { ActivityRecordStatus, type ActivityRecord } from '@tonyai/db';
+import { Prisma, ActivityRecordStatus, type ActivityRecord } from '@tonyai/db';
 import type { CalculationResultV3 } from '@tonyai/shared-types';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuditService } from '../audit/audit.service';
@@ -73,6 +73,16 @@ describe('the operator draft reprice service', () => {
     expect(h.db.$transaction).not.toHaveBeenCalled();
     expect(h.tx.activityRecord.update).not.toHaveBeenCalled();
     expect(h.audit.recordSystem).not.toHaveBeenCalled();
+  });
+
+  it('continues after a tenant archives between the scan and the write', async () => {
+    const h = harness([row('archiving'), row('active')]);
+    const archived = new Prisma.PrismaClientKnownRequestError('archived', { code: 'P2010', clientVersion: 'test', meta: { code: 'TA036', message: 'archived' } });
+    h.db.$transaction.mockRejectedValueOnce(archived);
+    const report = await h.service.run(true);
+    expect(h.db.activityRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ subsidiary: { organisation: { archivedAt: null } } }) }));
+    expect(report.records).toMatchObject([{ id: 'archiving', outcome: 'skipped', reason: 'organisation_archived' }, { id: 'active', outcome: 'repriced' }]);
+    expect(h.audit.recordSystem).toHaveBeenCalledTimes(1);
   });
 
   it('writes only allowed columns and one tenant-scoped system audit per open or rejected record', async () => {

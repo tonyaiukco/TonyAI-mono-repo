@@ -99,6 +99,8 @@ describe('SubsidiariesService — the group tree', () => {
     accessAdmin.grantChildCompanyCreator.mockReset().mockResolvedValue(undefined);
     locations.writeLocationForTrustedParent.mockReset();
     prisma = createPrismaMock();
+    prisma.txClient.subsidiary.findFirst.mockImplementation(query => query.select?.creatorId ? { creatorId: null } : null);
+    prisma.txClient.auditLog.findMany.mockResolvedValue([]);
     service = new SubsidiariesService(
       prisma as unknown as PrismaService,
       audit as unknown as AuditService,
@@ -146,7 +148,7 @@ describe('SubsidiariesService — the group tree', () => {
       echoCreate(prisma);
       const dto = await service.create(masterkey(), { legalName: 'Plain', tradingName: 'Plain', sector: 'Energy', geographyCode: 'TR' });
       expect(prisma.txClient.subsidiary.create.mock.calls[0][0].data).toMatchObject({
-        parentId: 'sub-root', nodeType: 'company', control: 'controlled', createdByRole: 'masterkey',
+        parentId: 'sub-root', nodeType: 'company', control: 'controlled', createdByRole: 'masterkey', creatorId: masterkey().id,
         naceCode: null, reportingStatus: 'active',
       });
       expect(dto.parentId).toBe('sub-root');
@@ -607,8 +609,9 @@ describe('SubsidiariesService — the group tree', () => {
       const reader = makeSuperAdmin({ accessibleSubsidiaryIds: ['sub-2'] });
       await service.summary(reader, 'sub-2');
       expect(prisma.txClient.subsidiary.count).toHaveBeenCalledWith({ where: { parentId: 'sub-2', id: { in: ['sub-2'] } } });
-      await service.remove(masterkey(), 'sub-2').catch(() => undefined);
-      expect(prisma.txClient.subsidiary.count).toHaveBeenCalledWith({ where: { parentId: 'sub-2' } });
+      prisma.txClient.subsidiary.count.mockResolvedValue(1);
+      await expect(service.remove(masterkey(), 'sub-2')).rejects.toMatchObject({ response: { code: 'deletion_has_children' } });
+      expect(prisma.txClient.subsidiary.count).toHaveBeenCalledWith({ where: { organisationId: 'org-1', parentId: 'sub-2' } });
     });
 
     it('a delete audits each grant its cascade removes', async () => {
@@ -625,7 +628,7 @@ describe('SubsidiariesService — the group tree', () => {
               { userId: 'u-r', kind: 'central_reporter', categories: ['Mobile Combustion', 'Electricity'] },
             ]
             : [])
-          : [{ id: 'locked' }]) as never);
+          : sql.join('?').includes('UPDATE fuel_accounts') ? [] : [{ id: 'locked' }]) as never);
       await service.remove(masterkey(), 'sub-2');
       expect(prisma.txClient.$queryRaw.mock.calls.map((c) => (c[0] as unknown as string[]).join('?')).find((q) => q.includes('DELETE')))
         .toMatch(/DELETE FROM user_subsidiary_access WHERE subsidiary_id = \?::uuid RETURNING/);

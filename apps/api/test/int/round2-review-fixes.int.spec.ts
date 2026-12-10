@@ -169,11 +169,25 @@ describe('2. a cancelled pre-PR2 invitation', () => {
     expect((await owner.profile.findUniqueOrThrow({ where: { id: cancelled.id } })).recoverySentAt).toBeNull();
 
     const open = await pendingProfile(A, { open: true });
-    const accepted = await http.call(open.id, 'POST', '/invitations/accept', {});
-    expect([accepted.status, accepted.json]).toEqual([200, { organisationId: A.organisationId }]);
-    expect(await membership(open.id, A.organisationId)).toMatchObject({ acceptedAt: expect.any(Date), acceptance: 'invitation' });
-    expect(await owner.invitationIssuance.findMany({ where: { profileId: open.id }, select: { openKey: true, usedAt: true } }))
-      .toEqual([{ openKey: null, usedAt: expect.any(Date) }]);
+    // The same recipient also holds an open legacy invitation in an archived tenant.
+    await owner.organisationMembership.create({ data: { profileId: open.id, organisationId: B.organisationId, role: 'auditor' } });
+    await owner.invitationIssuance.create({ data: { profileId: open.id, organisationId: B.organisationId, recipientEmail: open.email,
+      issuedAt: new Date(), issuedBy: B.users.masterkey.id, expiryBasis: 'auth_link', origin: 'migration', audience: 'existing_identity', openKey: `${open.id}:${B.organisationId}` } });
+    const staff = B.users.masterkey.id;
+    await owner.platformStaff.create({ data: { userId: staff } });
+    const archive = (value: boolean) => runtime.$executeRaw`SELECT public.set_organisation_archive(${staff}::uuid, ${B.organisationId}::uuid, ${value})`;
+    try {
+      await archive(true);
+      const accepted = await http.call(open.id, 'POST', '/invitations/accept', {});
+      expect([accepted.status, accepted.json]).toEqual([200, { organisationId: A.organisationId }]);
+      expect(await membership(open.id, A.organisationId)).toMatchObject({ acceptedAt: expect.any(Date), acceptance: 'invitation' });
+      expect(await owner.invitationIssuance.findMany({ where: { profileId: open.id, organisationId: A.organisationId }, select: { openKey: true, usedAt: true } }))
+        .toEqual([{ openKey: null, usedAt: expect.any(Date) }]);
+      expect(await membership(open.id, B.organisationId)).toMatchObject({ acceptedAt: null });
+    } finally {
+      await archive(false);
+      await owner.platformStaff.delete({ where: { userId: staff } });
+    }
   });
 });
 

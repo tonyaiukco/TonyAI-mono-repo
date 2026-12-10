@@ -3,19 +3,21 @@ import { test, expect, type APIRequestContext } from '@playwright/test';
 import {
   ORGANISATION_HEADER,
   REGISTRATION_CONSENT_VERSION,
-  type AuthUser,
+
   type CompanyTreeDTO,
   type SubsidiaryDTO,
 } from '@tonyai/shared-types';
 import enCompanySelection from '../apps/web/messages/en/companySelection.json';
+import trCompanySelection from '../apps/web/messages/tr/companySelection.json';
 import enGeography from '../apps/web/messages/en/geography.json';
-import enOnboarding from '../apps/web/messages/en/onboarding.json';
 import {
   ADMIN_EMAIL,
   API_BASE,
   APPROVER_EMAIL,
   AUDITOR_EMAIL,
   E2E_REGISTRATION_PREFIX,
+  E2E_INVITED_PREFIX,
+  removeE2EInvitedAccounts,
   SUB,
   acceptInvitationAsNewAccount,
   bearer,
@@ -26,25 +28,8 @@ import {
   organisationsNamed,
   registeredAccount,
   registrationInvitePath,
-  rootMembershipTile,
+  designateRegistrationFixtureAsStaff,
 } from './helpers';
-
-/**
- * "One picker creates and switches independent organisations" (phase3-round2
- * PR2, task 3.2; item 23). A masterkey — a freshly registered one, so the
- * seed organisation is never touched — meets the company picker at sign-in
- * even with one membership: its tile and "Add company". "Add company" opens
- * an independent organisation with its own root company, selects it and
- * starts its setup wizard at step one; once set up, Companies opens on the new
- * organisation's tree. The picker then groups both organisations, and the
- * first one's tree is exactly as it was. A super_admin and an auditor are
- * offered no "Add company", and the API refuses them (`organisation.create`).
- *
- * Both organisations carry the `E2E Registration ` sentinel, so
- * `cleanupE2ERegistrations` removes them (and the account) before and after.
- * One registration: the endpoint's quota is shared with `registration.spec.ts`
- * and `onboarding-wizard.spec.ts` (see `AUTH_EMAIL_PER_IP_PER_MINUTE`).
- */
 
 const run = Date.now().toString(36);
 const firstName = `${E2E_REGISTRATION_PREFIX}orgs-${run}`;
@@ -55,7 +40,10 @@ const password = `orgs-${run}-pass`;
 
 test.describe.configure({ mode: 'serial' });
 test.beforeAll(async ({ request }) => cleanupE2ERegistrations(request));
-test.afterAll(async ({ request }) => cleanupE2ERegistrations(request));
+test.afterAll(async ({ request }) => {
+  await cleanupE2ERegistrations(request);
+  await removeE2EInvitedAccounts(request);
+});
 
 /** A request as `token`'s person inside one organisation (`ORGANISATION_HEADER`), no company named. */
 function inOrganisation(token: string, organisationId: string): Record<string, string> {
@@ -81,7 +69,7 @@ async function rootCompanyOf(request: APIRequestContext, token: string, organisa
   return roots[0];
 }
 
-test('a masterkey adds an independent organisation from the picker, sets it up and switches back to an unchanged first one', async ({ page, request, browser }) => {
+test('personnel invite a separate customer, who accepts and retains read access during archive', async ({ page, request, browser }) => {
   test.setTimeout(240_000);
   // Arrange: a registered masterkey whose setup is finished (as onboarding-wizard.spec does).
   const registered = await request.post(`${API_BASE}/auth/registration`, {
@@ -98,95 +86,92 @@ test('a masterkey adds an independent organisation from the picker, sets it up a
   await page.waitForURL((url) => url.pathname === '/onboarding');
   await finishOnboarding(request, email, password);
   const token = await getAccessToken(request, email, password);
-  const firstRoot = await rootCompanyOf(request, token, firstOrg);
   const firstTreeBefore = await treeShape(request, token, firstOrg);
 
-  // A new sign-in, in a browser of its own: a masterkey with ONE membership
-  // meets the picker — its tile and "Add company" — and no organisation groups.
-  const context = await browser.newContext();
+  await designateRegistrationFixtureAsStaff(account.profileId, firstName);
+  await page.goto('/staff/organisations');
+  await page.getByRole('button', { name: enCompanySelection.addCompany.title }).click();
+  const dialog = page.getByTestId('add-organisation-dialog');
+  const customerEmail = `${E2E_INVITED_PREFIX}orgs-customer-${run}@tonyai.local`;
+  await dialog.locator('#first-customer-name').fill('First Customer');
+  await dialog.locator('#first-customer-email').fill(customerEmail);
+  await dialog.locator('#first-customer-language').selectOption('en');
+  await dialog.getByTestId('add-organisation-legal-name').fill(secondName);
+  await dialog.getByTestId('add-organisation-trading-name').fill(secondShort);
+  await dialog.getByTestId('add-organisation-country').fill('TR');
+  await dialog.getByTestId('add-organisation-geography').click();
+  await page.getByRole('option', { name: enGeography.TR, exact: true }).click();
+  await dialog.getByTestId('add-organisation-submit').click();
+  const entry = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: secondName, exact: true }) });
+  await expect(entry).toBeVisible();
+  const staffLanguage = async (language: 'en' | 'tr') => {
+    const changed = await request.patch(`${API_BASE}/me/preferences`, { headers: inOrganisation(token, firstOrg), data: { language } });
+    expect(changed.status()).toBe(200);
+    await page.context().addCookies([{ name: 'tonyai-locale', value: language, url: new URL(page.url()).origin }]);
+    await page.reload();
+  };
+  await expect(entry.getByRole('button', { name: enCompanySelection.staff.resend })).toBeVisible();
+  await staffLanguage('tr');
+  await expect(entry.getByRole('button', { name: trCompanySelection.staff.resend })).toBeVisible();
+  await expect(entry.getByRole('button', { name: trCompanySelection.staff.archive })).toBeVisible();
+  await staffLanguage('en');
+  const customer = await browser.newContext();
   try {
-    const mk = await context.newPage();
-    await mk.goto('/login');
-    await mk.locator('#email').fill(email);
-    await mk.locator('#password').fill(password);
-    await mk.locator('#password').press('Enter');
-    await mk.waitForURL((url) => url.pathname === '/select-company');
-    await expect(mk.getByTestId('select-company-title')).toHaveText(enCompanySelection.title);
-    await expect(mk.getByTestId('select-company-organisations')).toHaveCount(0);
-    await expect(mk.getByTestId(`membership-tile-${firstRoot.id}`)).toBeVisible();
-    const addTile = mk.getByTestId('add-organisation-tile');
-    await expect(addTile).toContainText(enCompanySelection.addCompany.action);
-
-    // "Add company": the form refuses an empty name, and nothing is created.
-    await addTile.click();
-    const dialog = mk.getByTestId('add-organisation-dialog');
-    await expect(dialog).toBeVisible();
-    await dialog.getByTestId('add-organisation-submit').click();
-    await expect(mk.getByText(enCompanySelection.addCompany.legalNameMissing)).toBeVisible();
-    await dialog.getByTestId('add-organisation-legal-name').fill(secondName);
-    await dialog.getByTestId('add-organisation-trading-name').fill(secondShort);
-    await dialog.getByTestId('add-organisation-country').fill('tr');
-    await expect(dialog.getByTestId('add-organisation-country')).toHaveValue('TR');
-    await dialog.getByTestId('add-organisation-submit').click();
-    await expect(mk.getByText(enCompanySelection.addCompany.geographyMissing)).toBeVisible();
-    expect(await organisationsNamed(secondName)).toBe(0);
-    await dialog.getByTestId('add-organisation-geography').click();
-    await mk.getByRole('option', { name: enGeography.TR, exact: true }).click();
-    await dialog.getByTestId('add-organisation-submit').click();
-
-    // Selected at once, its setup wizard at step one, with its own name.
-    await mk.waitForURL((url) => url.pathname === '/onboarding');
-    await expect(mk.getByTestId('onboarding-step-title')).toHaveText(enOnboarding.steps.organisation);
-    await expect(mk.getByTestId('onboarding-legal-name')).toHaveValue(secondName);
-    expect(await organisationsNamed(secondName)).toBe(1);
-    expect(await organisationsNamed(firstName)).toBe(1);
-
-    // The account now belongs to both, as their masterkey; nothing else moved.
-    const me = (await (await request.get(`${API_BASE}/me`, { headers: bearer(token, null) })).json()) as AuthUser;
-    const organisations = me.organisations ?? [];
-    expect(organisations.map((o) => o.legalName).sort()).toEqual([firstName, secondName].sort());
-    expect(organisations.every((o) => o.role === 'masterkey')).toBe(true);
-    const secondOrg = organisations.find((o) => o.legalName === secondName)!.organisationId;
-    expect(secondOrg).not.toBe(firstOrg);
-    const secondRoot = await rootCompanyOf(request, token, secondOrg);
-    expect(secondRoot.id).not.toBe(firstRoot.id);
-
-    // Its setup is finished (through the API, as `finishOnboarding` does) and
-    // Companies opens on ITS tree: its organisation and root, nothing of the first.
-    const finished = await request.post(`${API_BASE}/organisation/onboarding/complete`, { headers: inOrganisation(token, secondOrg) });
-    expect(finished.status(), await finished.text()).toBe(200);
-    await mk.goto('/subsidiaries');
-    await expect(mk.getByTestId('company-tree')).toBeVisible();
-    // The organisation's node is named by its short name, else its legal name.
-    await expect(mk.getByTestId(`tree-node-${secondOrg}`)).toContainText(new RegExp(`${secondShort}|${secondName}`));
-    await expect(mk.getByTestId(`tree-node-${secondRoot.id}`)).toBeVisible();
-    await expect(mk.getByTestId(`tree-node-${firstOrg}`)).toHaveCount(0);
-    await expect(mk.getByTestId(`tree-node-${firstRoot.id}`)).toHaveCount(0);
-
-    // The picker groups both organisations: the selected one with its tiles
-    // and "Add company", the other as one tile.
-    await mk.goto('/select-company');
-    await expect(mk.getByTestId('select-company-organisations')).toBeVisible();
-    const secondGroup = mk.getByTestId(`organisation-group-${secondOrg}`);
-    const firstGroup = mk.getByTestId(`organisation-group-${firstOrg}`);
-    await expect(secondGroup).toContainText(enCompanySelection.currentOrganisation);
-    await expect(secondGroup.getByTestId(`membership-tile-${secondRoot.id}`)).toBeVisible();
-    await expect(secondGroup.getByTestId('add-organisation-tile')).toBeVisible();
-    await expect(firstGroup.getByTestId(`organisation-tile-${firstOrg}`)).toBeVisible();
-    await expect(firstGroup.getByTestId(`membership-tile-${firstRoot.id}`)).toHaveCount(0);
-
-    // Back to the first: its own tiles (a masterkey still chooses), then its tree.
-    await firstGroup.getByTestId(`organisation-tile-${firstOrg}`).click();
-    await expect(firstGroup.getByTestId(`membership-tile-${firstRoot.id}`)).toBeVisible();
-    await expect(firstGroup).toContainText(enCompanySelection.currentOrganisation);
-    await rootMembershipTile(mk).click();
-    await mk.waitForURL((url) => url.pathname === '/subsidiaries');
-    await expect(mk.getByTestId('company-tree')).toBeVisible();
-    await expect(mk.getByTestId(`tree-node-${firstRoot.id}`)).toBeVisible();
-    await expect(mk.getByTestId(`tree-node-${secondRoot.id}`)).toHaveCount(0);
-    await expect(mk.getByTestId(`tree-node-${secondOrg}`)).toHaveCount(0);
+    const invite = await registrationInvitePath(request, customerEmail);
+    const customerPage = await customer.newPage();
+    await acceptInvitationAsNewAccount(customerPage, invite.path, password);
+    await customerPage.waitForURL(url => url.pathname === '/onboarding');
+    await finishOnboarding(request, customerEmail, password);
+    const customerToken = await getAccessToken(request, customerEmail, password);
+    const rows = await request.get(`${API_BASE}/staff/organisations`, { headers: bearer(token, null) });
+    expect(rows.status()).toBe(200);
+    const second = (await rows.json() as { id: string; legalName: string }[]).find(row => row.legalName === secondName)!;
+    await customerPage.goto('/select-company');
+    const picker = customerPage.getByTestId('select-company-tiles');
+    const root = await rootCompanyOf(request, customerToken, second.id);
+    const company = picker.locator('li').filter({ has: customerPage.getByTestId(`membership-tile-${root.id}`) });
+    await company.locator('summary').click();
+    await company.getByRole('button', { name: enCompanySelection.visibility.hide }).click();
+    await expect(company).toHaveCount(0);
+    await customerPage.getByRole('button', { name: enCompanySelection.visibility.hidden }).click();
+    await expect(company).toBeVisible();
+    expect((await rootCompanyOf(request, customerToken, second.id)).legalName).toBe(secondName);
+    expect((await request.get(`${API_BASE}/subsidiaries`, { headers: inOrganisation(token, second.id) })).status()).toBe(404);
+    await entry.getByRole('button', { name: enCompanySelection.staff.archive }).click();
+    await expect(entry.getByRole('button', { name: enCompanySelection.staff.restore })).toBeVisible();
+    expect((await rootCompanyOf(request, customerToken, second.id)).legalName).toBe(secondName);
+    await customerPage.reload();
+    await expect(customerPage.getByTestId('select-company-empty')).toBeVisible();
+    await expect(company).toHaveCount(0);
+    await customerPage.getByRole('button', { name: enCompanySelection.visibility.hidden }).click();
+    await expect(company).toHaveCount(0);
+    const write = await request.patch(`${API_BASE}/subsidiaries/${root.id}`, {
+      headers: inOrganisation(customerToken, second.id), data: { legalName: secondName + ' archived edit' },
+    });
+    expect(write.status()).toBe(409);
+    expect(await write.json()).toMatchObject({ code: 'organisation_archived' });
+    await entry.getByRole('button', { name: enCompanySelection.staff.restore }).click();
+    await expect(entry.getByRole('button', { name: enCompanySelection.staff.archive })).toBeVisible();
+    await customerPage.reload();
+    await expect(company).toHaveCount(0);
+    await customerPage.getByRole('button', { name: enCompanySelection.visibility.hidden }).click();
+    await company.locator('summary').click();
+    await company.getByRole('button', { name: enCompanySelection.visibility.restore }).click();
+    await customerPage.getByRole('button', { name: enCompanySelection.visibility.visible }).click();
+    await expect(company).toBeVisible();
+    await entry.getByRole('button', { name: enCompanySelection.deletion.remove }).click();
+    const confirmation = page.getByRole('dialog');
+    await expect(confirmation).toContainText(enCompanySelection.deletion.confirmation);
+    await expect(confirmation.getByText(enCompanySelection.deletion.assignments)).toBeVisible();
+    const removed = page.waitForResponse(response => response.request().method() === 'DELETE'
+      && response.url().endsWith('/staff/organisations/' + second.id));
+    await confirmation.getByRole('button', { name: enCompanySelection.deletion.remove }).click();
+    expect((await removed).status()).toBe(200);
+    await expect(confirmation).not.toBeVisible();
+    await expect(entry).toHaveCount(0);
+    expect((await request.get(`${API_BASE}/subsidiaries`, { headers: inOrganisation(customerToken, second.id) })).status()).toBe(404);
   } finally {
-    await context.close();
+    await customer.close();
   }
 
   // The first organisation's tree is exactly as it was.
@@ -198,14 +183,12 @@ test('a masterkey adds an independent organisation from the picker, sets it up a
   const foreign = await request.get(`${API_BASE}/subsidiaries`, { headers: { ...bearer(token, null), [ORGANISATION_HEADER]: randomUUID() } });
   expect(foreign.status()).toBe(404);
   expect(((await foreign.json()) as { code: string }).code).toBe('organisation_not_found');
-  // With two organisations and none named, a tenant read asks for one.
-  const unnamed = await request.get(`${API_BASE}/subsidiaries`, { headers: bearer(token, null) });
-  expect(unnamed.status()).toBe(409);
-  expect(((await unnamed.json()) as { code: string }).code).toBe('organisation_selection_required');
 });
 
-test('a super admin and an auditor are offered no "Add company", and the API refuses them; the seed masterkey is offered it', async ({ page, request }) => {
-  for (const [who, membership] of [[APPROVER_EMAIL, SUB.energy], [AUDITOR_EMAIL, undefined]] as const) {
+for (const [role, who, membership] of [
+  ['super admin', APPROVER_EMAIL, SUB.energy], ['auditor', AUDITOR_EMAIL, undefined], ['masterkey', ADMIN_EMAIL, undefined],
+] as const) {
+  test(`the customer ${role} cannot create independent organisations`, async ({ page, request }) => {
     await login(page, who, membership ? { membership } : {});
     await page.goto('/select-company');
     await expect(page.getByTestId('select-company-title')).toBeVisible();
@@ -214,8 +197,6 @@ test('a super admin and an auditor are offered no "Add company", and the API ref
     await page.goto('/subsidiaries');
     await expect(page.getByTestId('company-tree')).toBeVisible();
     await expect(page.getByTestId('companies-add-organisation')).toHaveCount(0);
-    await page.getByTestId('sign-out').click();
-    await page.waitForURL('**/login');
 
     const refusedName = `${E2E_REGISTRATION_PREFIX}refused-${run}`;
     const refused = await request.post(`${API_BASE}/organisations`, {
@@ -224,12 +205,5 @@ test('a super admin and an auditor are offered no "Add company", and the API ref
     });
     expect(refused.status(), who).toBe(403);
     expect(await organisationsNamed(refusedName)).toBe(0);
-  }
-
-  // The positive anchor: the seed's masterkey is offered it on both screens.
-  await login(page, ADMIN_EMAIL);
-  await page.goto('/select-company');
-  await expect(page.getByTestId('add-organisation-tile')).toBeVisible();
-  await page.goto('/subsidiaries');
-  await expect(page.getByTestId('companies-add-organisation')).toBeVisible();
-});
+  });
+}

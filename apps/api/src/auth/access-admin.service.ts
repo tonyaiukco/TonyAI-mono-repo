@@ -1742,6 +1742,12 @@ export async function lockAndReadActor(
   organisationId: string,
   capability: Capability,
 ): Promise<AdminActor> {
+  return lockAndReadSelectorActor(tx, actor, organisationId, capability);
+}
+
+export async function lockAndReadSelectorActor(
+  tx: Prisma.TransactionClient, actor: RequestUser, organisationId: string, capability?: Capability,
+): Promise<AdminActor> {
   await lockTenantAdmin(tx, organisationId, actor.id);
   const current = await tx.profile.findUnique({
     where: { id: actor.id },
@@ -1762,11 +1768,11 @@ export async function lockAndReadActor(
   // rather than acting once more.
   if (current?.disabledAt || membership?.organisation.offboardedAt) throw new AccountDisabledError();
   if (!current || !membership || !membership.acceptedAt || membership.removedAt) {
-    throw new ForbiddenException(REFUSAL[capability] ?? 'Your role may not manage accounts.');
+    throw new ForbiddenException((capability && REFUSAL[capability]) ?? 'Your role cannot perform this operation.');
   }
   const { role, scope } = actingRole({ role: membership.role, subsidiaryAccess: current.subsidiaryAccess }, actor.membership);
-  if (!role || !can(role, capability)) {
-    throw new ForbiddenException(REFUSAL[capability] ?? 'Your role may not manage accounts.');
+  if (!role || (capability && !can(role, capability))) {
+    throw new ForbiddenException((capability && REFUSAL[capability]) ?? 'Your role cannot perform this operation.');
   }
   if (role === 'super_admin' && actor.membership?.kind === 'company') {
     const ids = await lockedCompanyBranch(tx, organisationId, actor.membership.subsidiaryId);

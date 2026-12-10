@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { api } from "@/lib/api";
 import { useErrorToast } from "@/lib/i18n/hooks";
 import { EMPTY_ORGANISATION_FORM, organisationCreateBody, type OrganisationForm } from "@/lib/select-company-view";
-import { useReportingContextStore } from "@/lib/store";
+import type { Locale } from "@/lib/types";
 import { GEOGRAPHY_CODES } from "@/lib/types";
 
 /** A fresh id for one creation; a retry of the same form sends it again. */
@@ -20,32 +20,17 @@ function newRequestId(): string {
   return crypto.randomUUID();
 }
 
-/**
- * "Add company" (phase3-round2 task 3.2; spec "One picker creates and
- * switches independent organisations"): a masterkey opens an independent
- * organisation with its own root company. The form's `requestId` is chosen
- * once and kept until the organisation exists, so a retry after a lost answer
- * creates nothing more. The new organisation is then selected and its setup
- * wizard opens at step one, with a full navigation: nothing read in the
- * previous organisation is carried into it. Offered only to a masterkey; the
- * API refuses everyone else (`organisation.create`).
- */
-export function AddOrganisationDialog({
-  open,
-  onOpenChange,
-  userId,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  userId: string;
+export function AddOrganisationDialog({ open, onOpenChange, onCreated }: {
+  open: boolean; onOpenChange: (open: boolean) => void; onCreated: () => void;
 }) {
   const t = useTranslations("companySelection");
   const tGeo = useTranslations("geography");
   const tCommon = useTranslations("common");
   const showError = useErrorToast();
   const [form, setForm] = useState<OrganisationForm>(EMPTY_ORGANISATION_FORM);
+  const [customer, setCustomer] = useState({ fullName: "", email: "", language: "tr" as Locale });
   const [saving, setSaving] = useState(false);
-  useDashboardDirtyForm(open && JSON.stringify(form) !== JSON.stringify(EMPTY_ORGANISATION_FORM));
+  useDashboardDirtyForm(open && (!!customer.fullName || !!customer.email || JSON.stringify(form) !== JSON.stringify(EMPTY_ORGANISATION_FORM)));
   const requestId = useRef<string | null>(null);
 
   useEffect(() => {
@@ -61,14 +46,14 @@ export function AddOrganisationDialog({
     }
     setSaving(true);
     try {
-      const created = await api.createOrganisation(made.body);
+      await api.createOrganisation({ ...made.body, firstCustomer: customer });
       requestId.current = null;
-      useReportingContextStore.getState().selectMembership(userId, created.rootSubsidiaryId, created.organisationId);
       toast.success(t("addCompany.created"));
-      // The wizard of the new organisation, from a clean page.
-      window.location.assign("/onboarding");
+      onOpenChange(false);
+      onCreated();
     } catch (e) {
       showError(e);
+    } finally {
       setSaving(false);
     }
   }
@@ -131,12 +116,25 @@ export function AddOrganisationDialog({
               </Select>
             </div>
           </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="first-customer-name">{t("staff.customerName")}</Label>
+            <Input id="first-customer-name" value={customer.fullName} maxLength={200}
+              onChange={e => setCustomer({ ...customer, fullName: e.target.value })} />
+            <Label htmlFor="first-customer-email">{t("staff.customerEmail")}</Label>
+            <Input id="first-customer-email" type="email" value={customer.email} maxLength={254}
+              onChange={e => setCustomer({ ...customer, email: e.target.value })} />
+            <Label htmlFor="first-customer-language">{t("staff.language")}</Label>
+            <select id="first-customer-language" className="h-10 rounded-md border bg-background px-3" value={customer.language}
+              onChange={e => setCustomer({ ...customer, language: e.target.value === "en" ? "en" : "tr" })}>
+              <option value="tr">{t("staff.turkish")}</option><option value="en">{t("staff.english")}</option>
+            </select>
+          </div>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
             {tCommon("cancel")}
           </Button>
-          <Button onClick={() => void submit()} disabled={saving} data-testid="add-organisation-submit">
+          <Button onClick={() => void submit()} disabled={saving || !customer.fullName.trim() || !customer.email.trim()} data-testid="add-organisation-submit">
             {saving ? tCommon("saving") : t("addCompany.submit")}
           </Button>
         </DialogFooter>

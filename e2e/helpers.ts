@@ -1112,6 +1112,15 @@ export interface RegisteredAccount {
 
 /** The registered account of `email`, or null — the registration's work runs
  *  after the API's 202, so a spec polls this. */
+export async function designateRegistrationFixtureAsStaff(profileId: string, organisationName: string) {
+  if (!organisationName.startsWith(E2E_REGISTRATION_PREFIX)) throw new Error('Expected an E2E registration fixture');
+  const changed = await withOwner(db => db.$executeRawUnsafe(
+    `INSERT INTO platform_staff (user_id) SELECT p.id FROM profiles p JOIN organisations o ON p.organisation_id = o.id
+      WHERE p.id = $1::uuid AND o.legal_name = $2`, profileId, organisationName,
+  ));
+  expect(changed).toBe(1);
+}
+
 export async function registeredAccount(email: string): Promise<RegisteredAccount | null> {
   const rows = await withOwner((prisma) =>
     prisma.$queryRawUnsafe<RegisteredAccount[]>(
@@ -1351,6 +1360,15 @@ export async function cleanupE2ERegistrations(request: APIRequestContext): Promi
   const service = process.env.E2E_SUPABASE_SERVICE_KEY;
   if (!service) throw new Error('E2E_SUPABASE_SERVICE_KEY not set (see playwright.config.ts env loader).');
   const like = `${E2E_REGISTRATION_PREFIX}%`;
+  // A stopped staff-lifecycle test can leave its synthetic organisation archived.
+  // Restore via its own fixture staff account before cleaning the registration.
+  await withOwner(db => db.$queryRawUnsafe(
+    `SELECT public.set_organisation_archive(e.actor_id, o.id, false)::text
+       FROM organisations o JOIN platform_organisation_events e ON e.organisation_id = o.id AND e.action = 'create'
+       JOIN platform_staff staff ON staff.user_id = e.actor_id
+       JOIN profiles p ON p.id = staff.user_id JOIN organisations home ON home.id = p.organisation_id
+      WHERE o.archived_at IS NOT NULL AND o.legal_name LIKE $1 AND home.legal_name LIKE $1`, like,
+  ));
   const profiles = await withOwner((prisma) =>
     prisma.$queryRawUnsafe<{ id: string }[]>(
       `SELECT p.id::text AS id FROM profiles p JOIN organisations o ON o.id = p.organisation_id WHERE o.legal_name LIKE $1`,
@@ -1640,7 +1658,7 @@ export async function cleanupQuarterly(request: APIRequestContext): Promise<void
  * one stray row). The `E2E Test Co` prefix is the sentinel; the seed's five
  * legal names cannot match it.
  */
-export async function cleanupE2ESubsidiaries(request: APIRequestContext): Promise<void> {
+export async function cleanupE2ESubsidiaries(request: APIRequestContext, subsidiaryId?: string): Promise<void> {
   const { url } = supabaseEnv();
   assertLocalTarget(url);
   // The evidence files are still read and removed with the service key.
@@ -1652,9 +1670,10 @@ export async function cleanupE2ESubsidiaries(request: APIRequestContext): Promis
   const files = await evidenceFilesFor(
     request,
     'select=id,storage_path,subsidiaries!inner(legal_name)' +
-      '&subsidiaries.legal_name=like.E2E%20Test%20Co*',
+      '&subsidiaries.legal_name=like.E2E%20Test%20Co*' +
+      (subsidiaryId ? `&subsidiary_id=eq.${encodeURIComponent(subsidiaryId)}` : ''),
   );
-  const e2e = { legalName: { startsWith: 'E2E Test Co' } };
+  const e2e = { id: subsidiaryId, legalName: { startsWith: 'E2E Test Co' } };
   reportCleanup([
     await removeEvidenceObjects(request, files.map((f) => f.storage_path)),
     // Records, then the facilities, then the subsidiaries, as the owner

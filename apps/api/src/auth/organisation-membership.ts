@@ -27,9 +27,9 @@ type MembershipReader = Pick<PrismaService, 'organisationMembership'> | Pick<Pri
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The identity's active memberships, in a stable order. */
-export async function activeMemberships(prisma: MembershipReader, profileId: string): Promise<ActiveMembership[]> {
+export async function activeMemberships(prisma: MembershipReader, profileId: string, selectableOnly = false): Promise<ActiveMembership[]> {
   const rows = await prisma.organisationMembership.findMany({
-    where: { profileId, acceptedAt: { not: null }, removedAt: null, organisation: { offboardedAt: null } },
+    where: { profileId, acceptedAt: { not: null }, removedAt: null, organisation: { offboardedAt: null, ...(selectableOnly && { archivedAt: null }) } },
     select: { organisationId: true, role: true },
     orderBy: { organisationId: 'asc' },
   });

@@ -32,6 +32,9 @@ export interface DeletionCountsDTO {
   intensityDenominators: number;
   /** Period locks are distinct from protected reporting-year closures. */
   periodLocks: number;
+  boundaryRows: number;
+  networkGasCompositions: number;
+  bulkMappings: number;
 }
 
 export type DeletionDecision =
