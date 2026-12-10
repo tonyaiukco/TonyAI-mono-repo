@@ -2,13 +2,11 @@
 
 > **Temporary document — the hosted phase.** For roughly the next two to three
 > months QA and the pilot run the database, Auth and Storage on **Supabase Cloud
-> (Pro)** and the web and API on **Azure Container Apps**. After the pilot launch
-> the Supabase side moves to Azure (the self-hosted route, paused today, resumes
-> on the owner's word), the Supabase Cloud projects are closed and this folder is
-> deleted (section 9). After the production launch, on-premises preparation
+> (Pro)** and the web and API on **Azure Container Apps**. The self-hosted route that
+> was to take over the Supabase side after the pilot launch was retired by
+> [D-20261210-03](../decisions/log/2026-12.md#d-20261210-03) (sections 6 and 9). After the production launch, on-premises preparation
 > follows. The status lives in `docs/status/STATUS.md`, the plan in `docs/plan/`
-> and the decisions in `docs/decisions/README.md` (ledger row LP2-HQ). The paused
-> self-hosted plan is [`Azure_roadmap_plan.md`](../paused/selfhost/Azure_roadmap_plan.md).
+> and the decisions in `docs/decisions/README.md` (ledger row LP2-HQ).
 
 | | |
 |---|---|
@@ -16,25 +14,22 @@
 | Runs it | Claude Code orchestrates and plans; Codex implements tasks handed to it at the owner's request; the owner runs or approves every live operation, the automatic QA deploy on merge (#268) aside ([D-20261107-02](../decisions/log/2026-11.md#d-20261107-02)) |
 | Starting point | Built from scratch; L1–L8 completed for controlled synthetic QA. L9 synthetic onboarding COMPLETE from combined provisioning/delivery/readback/owner5 role evidence. Residual ci4-1 acceptance/L10 and full LP4-01 remain OPEN; no more L9 live test needed |
 | Database + Auth + Storage | **Supabase Cloud, Pro** (bought by the owner), region **North EU — Stockholm, Sweden (`eu-north-1`)** — decided 2026-10-28. PostgreSQL 17 expected; the version and project ref are read back at L4a, after script creation |
-| Web + API | **Azure Container Apps**, **Sweden Central (`swedencentral`)** — decided 2026-10-28; the same subscription as the paused self-hosted resources, fenced into its own groups |
+| Web + API | **Azure Container Apps**, **Sweden Central (`swedencentral`)** — decided 2026-10-28; fenced into its own groups |
 | Email | Azure Communication Services Email over SMTP (decided 2026-10-27) |
-| Data | QA: synthetic only. Pilot production: the pilot holding's real data from G5 — which is why the later move to Azure is a real data migration (section 9) |
-| Targets | Set by the owner, not written here. G2 met 2026-11-08; migration to self-hosted Azure: after the pilot launch, on the owner's word |
+| Data | QA: synthetic only. Pilot production: the pilot holding's real data from G5 |
+| Targets | Set by the owner, not written here. G2 met 2026-11-08 |
 
 > **Release/source distinction:** Owner selected/deployed r004 from7d3e2e9; exact-source main CI/E2E/Integration run metadata verified. Helperc8ca4af and preparation main 88b80b4 change tools/documentation only, with identical Terraform; neither is the deployed app source. PR #268 (`3395b50`) adds QA auto-deploy; push run 41732758007 skipped build/migrate/rollout. First manual41734140157 failed in migrate at engine download before secret/DB access; #269 (`bdf7646`) fixes User-Agent. Second manual41738446426 succeeded at exact source `bdf7646230cc194ab984cac01a48164a819552c3`, suffix `ci4-1`, artifact `qa-candidate-4-1`; API `sha256:efbbe12f092ab11c472e6e07751853491df412e7c731ebda11de78b0ec515c01`, web `sha256:73b68708a1ef1e8628ae7ffe7eaf0c1600c0399e4e7e946752f9a68c15bbbbff`. Zero migrations applied; owner-check PASS with ten platform-default findings, smoke PASS, no rollback. API outage ~2 min35 s; old/new overlap ended by2026-11-03 23:29:01UTC. These detailed outcomes are owner-reported; GitHub run/source/success verified. Hosted sign-in/records/uploads/email/log-alert/rollback acceptance remains open; foundation storage-verify stays on the r004 API digest. Canonical foundation input is `~/tonyai-evidence-backup/qa-autodeploy/foundation-deployer.json`; the older hosted-qa-preflight input must not be applied (central Open questions). Preserve r004 receipts; bind residual L10 acceptance to the exact ci4-1 source/digests above, reconfirming the live binding before execution. Staging/production WP-6 remains deferred.
 
 ## 1. What changed on 2026-10-28, and what does not
 
 - **Hosted for QA and the pilot.** The bridge was a QA stopgap; it now carries the
-  pilot too, so it needs a production project as well (section 7) and a planned
-  exit (section 9).
-- **The self-hosted route is paused, not removed.** R3, R4, the self-hosted
-  application path (runbook 08 Units 0–8), the clean replacement (runbooks
-  09/10), their code, workflows, runbooks, Terraform roots and Azure resources
-  all stay. Nothing is deleted. Only their CI runs on every change stopped
-  (section 3). They resume when the owner says so — after the pilot launch, to
-  move the Supabase side to Azure, then towards on-premises servers after the
-  production launch.
+  pilot too, so it needs a production project as well (section 7). Its planned
+  exit was later withdrawn (section 9).
+- **The self-hosted route was paused, and is now retired.** On 2026-10-28 R3, R4,
+  the self-hosted application path, the clean replacement and their Azure
+  resources stayed and only their CI runs on every change stopped (section 3).
+  [D-20261210-03](../decisions/log/2026-12.md#d-20261210-03) retired the route on 2026-12-10 (section 6).
 - **Who runs it.** Claude Code orchestrates and plans; Codex implements tasks
   handed to it at the owner's request; the owner runs or approves every live
   operation ([D-20261107-02](../decisions/log/2026-11.md#d-20261107-02)).
@@ -46,11 +41,8 @@
   factor-release loader, no secret in git, chat, Terraform state or logs.
   `ALLOW_INSECURE_LOCAL_AUTH` and `ALLOW_PLACEHOLDER_FACTORS` are never set in the
   cloud (the API refuses the latter off loopback — `factor-policy.ts`), so under K3 the
-  cloud prices **only authoritative** factor releases. Hosted QA prices with the authoritative TR releases loaded through the factor-release loader; placeholders are never accepted in the cloud ([D-20261106-01](../decisions/log/2026-11.md#d-20261106-01), [D-20261105-01](../decisions/log/2026-11.md#d-20261105-01)). **`infra/config/deployment-policy.json` is not edited** — its sha256 is
-  bound into the self-hosted QA receipts that resume later — and
-  `deployment_policy.py:9` stays verbatim (a mutation test pins it). Nothing here
-  touches the self-hosted resources, their VNet/subnets (including the delegated
-  `10.80.2.0/23`), NSGs, private DNS, backend storage account or Terraform state.
+  cloud prices **only authoritative** factor releases. Hosted QA prices with the authoritative TR releases loaded through the factor-release loader; placeholders are never accepted in the cloud ([D-20261106-01](../decisions/log/2026-11.md#d-20261106-01), [D-20261105-01](../decisions/log/2026-11.md#d-20261105-01)). **`infra/config/deployment-policy.json` is not edited** and
+  `deployment_policy.py:9` stays verbatim (a mutation test pins it).
 
 ## 2. Target architecture
 
@@ -72,17 +64,13 @@ Azure, Sweden Central, same subscription — hosted-phase resources only:
 Supabase Cloud: the QA project now; a separate pilot production project at LP2-04
 ```
 
-- **Separate Terraform backend.** The self-hosted backend account must not get the
-  hosted roots' state (`qa_network.py` forbids extra blobs there) and
-  `bootstrap_backend.py` would otherwise adopt any `purpose=terraform-state`
+- **Separate Terraform backend.** `bootstrap_backend.py` would otherwise adopt any `purpose=terraform-state`
   account and rewrite its firewall, so the hosted phase bootstraps its own backend
   group and account, and a guard pins `bootstrap_backend.py` to exactly that pair.
 - **No VNet**, private endpoint or self-hosted runner: every dependency is a
-  public, TLS-authenticated endpoint. `selfhost_app_network.py` refuses only
-  environments on the QA subnet or in `tonyai-staging-apps`, so a non-VNet
-  environment in another group passes.
+  public, TLS-authenticated endpoint.
 - **Names (D1, 2026-10-27):** groups `tonyai-qatmp-tfstate` / `tonyai-qatmp-apps`,
-  prefix `tonyaiqt` — never `tonyai` (the self-hosted application's). The path
+  prefix `tonyaiqt` — never `tonyai` (the retired self-hosted application's). The path
   fixes the environment name `staging` and the apps `<prefix>-staging-api` /
   `<prefix>-staging-web`.
 - **Database connections go through the Supavisor pooler**: ACA egress is IPv4 and
@@ -100,12 +88,12 @@ Supabase Cloud: the QA project now; a separate pilot production project at LP2-0
 
 | Fence | Rule |
 |---|---|
-| Resource groups | `tonyai-qatmp-tfstate` and `tonyai-qatmp-apps`. Never `tonyai-staging-apps` or `tonyai-staging-data*` |
+| Resource groups | `tonyai-qatmp-tfstate` and `tonyai-qatmp-apps`. Never a `tonyai-staging-*` group (the retired self-hosted route's; `tonyai-staging-data` and `tonyai-staging-state` were deleted on 2026-12-10) |
 | Name prefix | `tonyaiqt` — never `tonyai`; ACR and Key Vault names globally unique |
-| Terraform state | The hosted phase's own backend account; the self-hosted account is never written or adopted |
+| Terraform state | The hosted phase's own backend account; no other account is written or adopted |
 | Network | No VNet, subnet, NSG, route table, private endpoint or private DNS zone |
 | Role assignments | Scoped to the hosted groups and their resources; never at subscription scope |
-| Subscription gate | **Narrowed by a new file**, `infra/config/hosted-qa-exception.json` (`subscription`, `resource_group`, `prefix`, `backend_resource_group`, `backend_storage_account`). `require_hosted_target(subscription, resource_group, prefix)` keeps line 9 verbatim and admits the listed subscription only on an exact match, never for the `tonyai-staging-*` groups or the `tonyai` prefix; the two legacy `variables.tf` validations mirror it; negative tests prove the self-hosted targets are still refused |
+| Subscription gate | **Narrowed by a new file**, `infra/config/hosted-qa-exception.json` (`subscription`, `resource_group`, `prefix`, `backend_resource_group`, `backend_storage_account`). `require_hosted_target(subscription, resource_group, prefix)` keeps line 9 verbatim and admits the listed subscription only on an exact match, never for the `tonyai-staging-*` groups or the `tonyai` prefix; the two legacy `variables.tf` validations mirror it; negative tests prove the former self-hosted targets are still refused |
 | Cost | A subscription budget alert covering the hosted phase |
 
 ## 3. CI review and the pause (2026-10-28)
@@ -120,30 +108,21 @@ request, and `build`, `docker-build`, `rls-probe` and `migration-diff` must pass
 **The unnecessary runs were the self-hosted gates firing on every
 infrastructure change**: `infra.yml`'s four R3 mutation shards (up to 20 minutes
 each — they ran even on the docs-only #249), its self-hosted steps, and the whole
-`qa-infra.yml`. **Done in the 2026-10-28 change, nothing deleted:**
+`qa-infra.yml`. **Done in the 2026-10-28 change** (the self-hosted workflows were
+later deleted with the route, [D-20261210-03](../decisions/log/2026-12.md#d-20261210-03)):
 
 | Workflow | Before | Now |
 |---|---|---|
 | `infra.yml` | every `infra/**`, `.github/**`, Dockerfile change: unit tests, hosted and self-hosted Terraform, self-host mutations, 4 R3 mutation shards | same triggers, **hosted checks only**: unit tests, `check_mutations.py`, Terraform policy, the `foundation` and `application` roots, runtime/grant mutations, Docker context. The `infra` aggregator name is kept |
-| `selfhost-checks.yml` *(new)* | — | **dispatch only**: the self-hosted steps and the R3 mutation shards moved unchanged from `infra.yml`, with their own aggregator |
-| `qa-infra.yml` | every `infra/**` change | **dispatch only**; the old triggers are kept in a comment |
-| `qa-candidate.yml`, five `r3-*.yml` | dispatch only | unchanged |
+| `selfhost-checks.yml` *(new)* | — | **dispatch only**: the self-hosted steps and the R3 mutation shards moved from `infra.yml`; deleted on 2026-12-10 |
+| `qa-infra.yml` | every `infra/**` change | **dispatch only**; deleted on 2026-12-10 |
+| `qa-candidate.yml`, five `r3-*.yml` | dispatch only | unchanged; deleted on 2026-12-10 |
 | `ci.yml`, `integration.yml`, `e2e.yml`, `candidate.yml`, `deploy-staging.yml` | — | unchanged (the last two change in WP-6); `candidate.yml` and `deploy-staging.yml` were deleted unused on 2026-11-30 ([D-20261130-05](../decisions/log/2026-11.md#d-20261130-05)) |
 
-`infra/tests/test_ci_durations.py` pins the pause: both paused workflows are
-dispatch-only, every check that left `infra.yml` is in `selfhost-checks.yml`, and
-`infra.yml` keeps its hosted checks and runs no self-hosted step. **While paused,
-run `selfhost-checks.yml` and `qa-infra.yml` by hand** (Actions → Run workflow, on
-the PR's branch) before merging any change to `infra/scripts/**`, `infra/tests/**`, `infra/terraform/**`, `infra/config/**`, `infra/selfhost/**` or these two workflows —
-the self-hosted scripts import most hosted modules (`pooler`, `bootstrap_backend`, …),
-so WP-2 and WP-3 dispatch both. App-only and docs-only PRs do not. The selfhost
-root's `terraform fmt` and its `check_terraform_policy.py` lane still run in
-`infra.yml`. **To resume:** move the jobs back into `infra.yml`, restore
-`qa-infra.yml`'s triggers from its comment, update that test, and add
-`selfhost-checks.yml` to the bound sources in `infra/scripts/replacement_bundle.py`
-(it hashes `infra.yml`, so a bundle bound before 2026-10-28 is stale).
+`infra/tests/test_ci_durations.py` pins that `infra.yml` keeps its hosted checks and
+that the retired workflows stay absent.
 
-The CI database image pin stays in `infra/selfhost/database-image-policy.json`
+The CI database image pin stays in `infra/config/database-image-policy.json`
 (read by `.github/actions/supabase-stack/action.yml`,
 `infra/scripts/ci_database_image.py` and `integration.yml`'s paths); its
 PostgreSQL major should match the Supabase Cloud project's (O1).
@@ -157,15 +136,15 @@ independent fresh-eyes pass of section 8 before the PR opens.
 | WP | Branch | Scope | Review | Size |
 |---|---|---|---|---|
 | **WP-0** | `docs/supabase-cloud-codex-handover` | This re-scope; the CI pause (section 3); single-tool mode, the decision and the ledger in the status file; `CLAUDE.md`, `AGENTS.md`, `README.md`, `infra/README.md` pointers; "paused" banners on the self-hosted plan and runbooks 07–10. *Claude Code's last PR* | — | done in this change |
-| **WP-2** | `feat/hosted-qa-retarget` | Dispatch `selfhost-checks.yml` + `qa-infra.yml` before merge (section 3). The bridge's PR-T1: regions to `eu-north-1` / `swedencentral` wherever the code still pins `eu-central-1` / `germanywestcentral` (inventory on `1063104`, outside the paused self-hosted files: `infra/scripts/{bootstrap_backend,candidate,check_browser_key,pooler,runtime_urls,session_resources,supabase_auth,supabase_project,supabase_setup,terraform_run}.py`, `loader-identity.mjs`, `smoke-contract.mjs`; `infra/terraform/{foundation,application}/{variables.tf,security.tftest.hcl}`, `application/main.tf`; `infra/config/{application,supabase}.example.json` (their `*.germanywestcentral.azurecontainerapps.io` origins are validated by `application/variables.tf` and read by `test_candidate_path.py` / `test_review_boundaries.py`); 27 files under `infra/tests/` — re-run `git grep -E 'eu-central-1|germanywestcentral|Frankfurt'` to confirm none is left); the hosted-QA exception file, `require_hosted_target`, the mirrored `variables.tf` validations, the `bootstrap_backend.py` pin, negative tests (self-hosted subscription without the exception, `tonyai-staging-*` groups, `tonyai` prefix, the self-hosted backend account — all refused; the line-9 mutant still killed); the ACS Email AzAPI resources in the foundation root (inputs: Entra client ID, service-principal object ID, tenant ID, optional custom domain; outputs: SMTP username, sender address) with their policy allow-list entries and `security.tftest.hcl` cases (data location Europe, nothing secret in state or outputs, the role scoped to the Communication Services resource); hosted-phase example inputs — `infra/config/hosted-qa-exception.example.json`, and backend/foundation/application/supabase examples carrying `tonyai-qatmp-tfstate` / `tonyai-qatmp-apps`, prefix `tonyaiqt`, `location: swedencentral`, the `tonyaiqt-staging-web` origin and the ACS mail block (`smtp.azurecomm.net`, `587`, `secure: false`, `<ACS SMTP Username>`); no project-adoption path (O1: `supabase_setup.py` creates the project; runbook 02) | **review** (deployment gate, auth, secrets) | 1–1.5 days |
-| **WP-3** | `feat/hosted-qa-handover` | Dispatch `selfhost-checks.yml` + `qa-infra.yml` before merge (section 3). The `report-artifacts` bucket (20 MiB, PDF only) in `cloud_ops.py` with tests; the hosted `staging` smoke fixtures re-checked against the current schema (`smoke-fixtures.mjs` / `smoke-contract.mjs` are shared with the paused Sweden adapter — keep its `qa-sweden` target intact); runbooks 00–06 re-read for the new regions; the ACS Email owner steps written into runbooks 01/03 (L1b: Entra application + service principal before foundation; L7: client secret ≤ 90 days into the existing Key Vault as `smtp-password`; the domain's sender address; custom-domain DNS at Namecheap); new `infra/runbooks/11-qa-hosted.md` (URLs, account issuance, known limitations, reset policy, bug reporting) | review (storage) | 0.5–1 day |
+| **WP-2** | `feat/hosted-qa-retarget` | The bridge's PR-T1: regions to `eu-north-1` / `swedencentral` wherever the code still pins `eu-central-1` / `germanywestcentral` (inventory on `1063104`, outside the paused self-hosted files: `infra/scripts/{bootstrap_backend,candidate,check_browser_key,pooler,runtime_urls,session_resources,supabase_auth,supabase_project,supabase_setup,terraform_run}.py`, `loader-identity.mjs`, `smoke-contract.mjs`; `infra/terraform/{foundation,application}/{variables.tf,security.tftest.hcl}`, `application/main.tf`; `infra/config/{application,supabase}.example.json` (their `*.germanywestcentral.azurecontainerapps.io` origins are validated by `application/variables.tf` and read by `test_candidate_path.py` / `test_review_boundaries.py`); 27 files under `infra/tests/` — re-run `git grep -E 'eu-central-1|germanywestcentral|Frankfurt'` to confirm none is left); the hosted-QA exception file, `require_hosted_target`, the mirrored `variables.tf` validations, the `bootstrap_backend.py` pin, negative tests (self-hosted subscription without the exception, `tonyai-staging-*` groups, `tonyai` prefix, the self-hosted backend account — all refused; the line-9 mutant still killed); the ACS Email AzAPI resources in the foundation root (inputs: Entra client ID, service-principal object ID, tenant ID, optional custom domain; outputs: SMTP username, sender address) with their policy allow-list entries and `security.tftest.hcl` cases (data location Europe, nothing secret in state or outputs, the role scoped to the Communication Services resource); hosted-phase example inputs — `infra/config/hosted-qa-exception.example.json`, and backend/foundation/application/supabase examples carrying `tonyai-qatmp-tfstate` / `tonyai-qatmp-apps`, prefix `tonyaiqt`, `location: swedencentral`, the `tonyaiqt-staging-web` origin and the ACS mail block (`smtp.azurecomm.net`, `587`, `secure: false`, `<ACS SMTP Username>`); no project-adoption path (O1: `supabase_setup.py` creates the project; runbook 02) | **review** (deployment gate, auth, secrets) | 1–1.5 days |
+| **WP-3** | `feat/hosted-qa-handover` | The `report-artifacts` bucket (20 MiB, PDF only) in `cloud_ops.py` with tests; the hosted `staging` smoke fixtures re-checked against the current schema (`smoke-fixtures.mjs` / `smoke-contract.mjs` were shared with the Sweden adapter, since retired — its `qa-sweden` target was removed on 2026-12-10); runbooks 00–06 re-read for the new regions; the ACS Email owner steps written into runbooks 01/03 (L1b: Entra application + service principal before foundation; L7: client secret ≤ 90 days into the existing Key Vault as `smtp-password`; the domain's sender address; custom-domain DNS at Namecheap); new `infra/runbooks/11-qa-hosted.md` (URLs, account issuance, known limitations, reset policy, bug reporting) | review (storage) | 0.5–1 day |
 | **WP-4** | — | **Not needed (O6):** QA follows K3: hosted QA prices with the authoritative TR releases loaded through the factor-release loader (dry run, then `--apply` as `tonyai_factor_loader`); placeholders are never accepted in the cloud. D3's placeholder release is superseded | — | 0 |
 | *Live* | — | Section 5, L1–L10 — owner-run, Claude Code prepares each command and reads the output with the owner | — | 2–3 days |
 | **WP-5** | `fix/hosted-qa-*` | Fixes found during the live steps, if any | as the fix needs | — |
 | **WP-6** | `feat/ci-deploy-oidc` | Later deploys from CI: GitHub OIDC federated credential (no client secret), the protected `staging` environment, `candidate.yml` and `deploy-staging.yml` able to run on a GitHub-hosted runner (both deleted unused on 2026-11-30, [D-20261130-05](../decisions/log/2026-11.md#d-20261130-05); QA deploys through `deploy-qa.yml`), `release_checks.py` still requiring green `ci.yml` / `e2e.yml` / `integration.yml` at the exact SHA; Log Analytics alerts on API 5xx and restarts | **review** | 1 day |
 | **WP-8** | LP2-04 | Pilot production on the hosted route (section 7) | **review** | 2–3 days |
 
-*(WP-1 — the CI pause — was done in WP-0. There is no WP-7: nothing is retired.)*
+*(WP-1 — the CI pause — was done in WP-0. There is no WP-7.)*
 
 ## 5. Live operations — QA (owner-run, each approved)
 
@@ -181,7 +160,7 @@ chat and never stores one in the repository.
 | L2 | Terraform backend bootstrap (`bootstrap_backend.py`, `location: swedencentral`, the hosted backend pair, the owner's /32) | backend pinned to the hosted pair |
 | L3 | Foundation plan + apply (`runtime_secrets_ready=false`), ACS Email included — read the plan first | only hosted-phase resources in the plan |
 | L4 | `supabase_setup.py`: create a fresh project from its journaled intent (resume only that creation; no dashboard adoption), Key Vault entries, `direct-url`, the three buckets, Auth policy (public sign-up off), ES256 signing key | completed creation journal and public project ref |
-| L4a | **After L4, before L5/L6 or deployment:** read back `eu-north-1`, project ref and PostgreSQL 17 version; compare CI's `infra/selfhost/database-image-policy.json` pin and record any minor-version gap. Read the exact `aws-<n>-eu-north-1.pooler.supabase.com` host from Connect, verify the bundled CA through owner-psql, then run runbook 05's `rolcreaterole` / `rolbypassrls`, owner Storage USAGE/SELECT and rolled-back `CREATE ROLE lp1_probe BYPASSRLS` probe | **Mandatory go/no-go.** On failure stop and resolve with Supabase support; never weaken RLS, tenant guards or migration privileges |
+| L4a | **After L4, before L5/L6 or deployment:** read back `eu-north-1`, project ref and PostgreSQL 17 version; compare CI's `infra/config/database-image-policy.json` pin and record any minor-version gap. Read the exact `aws-<n>-eu-north-1.pooler.supabase.com` host from Connect, verify the bundled CA through owner-psql, then run runbook 05's `rolcreaterole` / `rolbypassrls`, owner Storage USAGE/SELECT and rolled-back `CREATE ROLE lp1_probe BYPASSRLS` probe | **Mandatory go/no-go.** On failure stop and resolve with Supabase support; never weaken RLS, tenant guards or migration privileges |
 | L5 | Runtime secret (`openssl rand -hex 32`, `release_secrets.py store`), images (`build-images.sh`, local Supabase stack stopped first on the 16 GB machine; `az acr build` if too slow), `candidate.py`, release manifest with `storage_cleanup_hold: true` | — |
 | L6 | `hosted_migrate.py verify` with separate helper/application SHAs; separately approved `probe`, then `migrate`; owner reconciliation, saved-password `\password tonyai_runtime` / LOGIN and runtime checks are separate approvals | Strict TLS, exact migration history and owner/runtime checks pass |
 | L7 | With the L3 vault and valid L5 release manifest present, owner creates the Entra client secret (expiry ≤ 90 days) and transfers it directly to `smtp-password` without exposing the value; select the exact returned vault version and public ACS username/sender in a new release manifest (runbooks 01/03). Separately approve the runtime-grant PLAN (exactly two creates), then its APPLY; separately approve the SMTP-grant PLAN (one create), then its APPLY. Keep `apps_ready=false` | Exact plan deltas accepted; no automatic readiness transition or app rollout |
@@ -1251,23 +1230,17 @@ Never use historical all-false foundation inputs to revert applied grants.
 WP-6 is not needed for the initial owner-run deployment; its CI adaptation
 remains a later package.
 
-## 6. The paused self-hosted route
+## 6. The retired self-hosted route
 
-- Its code, tests, workflows, Terraform roots, runbooks 07–10, the plan
-  [`Azure_roadmap_plan.md`](../paused/selfhost/Azure_roadmap_plan.md) and the
-  continuation checkpoint [`Azure_roadmap_to_qa.md`](../paused/selfhost/Azure_roadmap_to_qa.md)
-  stay as they are, marked paused. R3 and CL-P2-3 stay OPEN; no gate is waived.
-- No R3/R4 work, dispatch or apply runs while paused. A change to the
-  self-hosted files during the pause runs `selfhost-checks.yml` and `qa-infra.yml`
-  by hand before merge.
-- The Azure resources it created (the deallocated old QA VM, the R2 replacement
-  generation of 2026-10-18 with its disks, network, recovery vault, Key Vault
-  escrow and locks) stay. Stopping their compute spend for the months of the pause
-  — for example deallocating a VM, which keeps its disks — is the owner's call
-  (O3); nothing is deleted.
-- The private R3 evidence outside the repository (`/private/tmp`,
-  `~/.codex/worktrees`) is kept — `/private/tmp` does not survive a reboot, so
-  the owner may want it copied somewhere durable (O3).
+- Paused on 2026-10-28 and retired on 2026-12-10 by [D-20261210-03](../decisions/log/2026-12.md#d-20261210-03): its Azure groups
+  `tonyai-staging-data` and `tonyai-staging-state` were deleted without a backup,
+  and its code, tests, workflows, Terraform roots, runbooks 07–10, the self-hosted
+  plan and its continuation checkpoint were removed. History is in git.
+- R3 and CL-P2-3 are closed as abandoned.
+- Kept: `qa_autodeploy.py` (hosted deploy and rollback) and the CI database
+  image policy, now `infra/config/database-image-policy.json`. The `qa-sweden`
+  smoke mode and its helpers (`qa_smoke_database.py`, `qa_contract.py`,
+  `qa_database_url.py`, `smoke-browser-route.mjs`) were removed with it.
 
 ## 7. Pilot production (LP2-04, feeds G5)
 
@@ -1295,8 +1268,6 @@ remains a later package.
   are approved.
 - **Sizing and spend (O7):** compute size, spend cap and backup retention per project
   (Pro includes daily backups kept 7 days; PITR is an add-on).
-- **Design for the exit (section 9):** nothing in the pilot may depend on a
-  Supabase-Cloud-only feature that the self-hosted stack lacks.
 
 ## 8. How agents work here
 
@@ -1318,24 +1289,13 @@ remains a later package.
 - **Live cloud operations** are owner-run or owner-approved per operation. A
   merged PR or a passing mock never authorizes an apply, a deploy or a deletion.
 
-## 9. Exit — moving the Supabase side to Azure (after the pilot launch)
+## 9. Exit — withdrawn
 
-Starts only on the owner's word. Then:
-
-1. Resume the self-hosted route where it paused (R3 → R4 → the application path),
-   with `selfhost-checks.yml` and `qa-infra.yml` back on every change and
-   `replacement_bundle.py`'s bound sources updated (section 3).
-2. Plan the **data migration** from the Supabase Cloud pilot project to the
-   self-hosted stack — real pilot data by then: the database (schema, data,
-   `_prisma_migrations`, roles and grants), Auth users with their password hashes
-   and identities, Storage objects with their metadata and the storage intents,
-   the JWT signing-key continuity (or a planned forced re-login), and a
-   maintenance window with a verified rollback. Proven first on a copy.
-3. Cut over, verify, keep the Supabase Cloud project read-only for the agreed
-   period, then close the projects; revoke the Management API token; remove the
-   hosted-QA exception file and the hosted-phase resources; delete this folder and
-   its pointers (`CLAUDE.md`, `README.md`, `infra/README.md`).
-4. After the production launch: on-premises preparation (a separate plan).
+The planned exit — resume the self-hosted route after the pilot launch and
+migrate the Supabase side to Azure — was withdrawn by [D-20261210-03](../decisions/log/2026-12.md#d-20261210-03): QA and the pilot
+stay on Supabase Cloud. Moving the database off Supabase Cloud later would be a
+new decision and a new design. After the production launch: on-premises
+preparation (a separate plan).
 
 ## 10. Owner decisions
 
@@ -1347,7 +1307,7 @@ All decided. **O1–O7 as recommended (owner, in chat, 2026-10-28).**
 | D3 | 2026-10-27: a labelled placeholder release for QA — **superseded by O6**, because the cloud API prices only authoritative releases (K3) |
 | O1 | Supabase `eu-north-1` (Stockholm) + Azure `swedencentral`. **`supabase_setup.py` creates the project from scratch** in `eu-north-1`; a project already made in the dashboard, if empty, is deleted by the owner first (no adoption path is built) |
 | O2 | Pilot production's Azure names are chosen in LP2-04, in the same pattern (e.g. `tonyai-pilottmp-*`, prefix `tonyaipt`) |
-| O3 | The paused self-hosted Azure resources and the private R3 evidence are **kept**. The owner may deallocate the self-hosted VMs for the pause (disks stay) and copies the `/private/tmp` R3 evidence somewhere durable |
+| O3 | The paused self-hosted Azure resources and the private R3 evidence are **kept**. The owner may deallocate the self-hosted VMs for the pause (disks stay) and copies the `/private/tmp` R3 evidence somewhere durable — **superseded by [D-20261210-03](../decisions/log/2026-12.md#d-20261210-03)**: the resources were deleted on 2026-12-10 |
 | O4 | Claude Code has no role by default; a review seat only when the owner opens one — **superseded by [D-20261107-02](../decisions/log/2026-11.md#d-20261107-02)**: Claude Code orchestrates and plans; Codex implements tasks handed to it at the owner's request |
 | O5 | Pilot production's PITR add-on is decided in LP2-04 against LP5-03's recovery target |
 | O6 | **QA calculates no figure until LP4-02's authoritative UK/TR release is loaded** (K3 unchanged; no placeholder exception, no WP-4 code). Until then entries answer `no_factor` / "Not calculated"; the release is loaded through the factor-release loader the moment it exists — **superseded by [D-20261106-01](../decisions/log/2026-11.md#d-20261106-01)** (the TR load) **and [D-20261105-01](../decisions/log/2026-11.md#d-20261105-01)** (UK out): hosted QA prices with the authoritative TR releases loaded through the factor-release loader |

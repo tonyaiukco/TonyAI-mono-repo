@@ -34,8 +34,6 @@ const IGNORES = [
   '**/.worktrees/**',
   'worktrees/**',
   'packages/db/generated/**',
-  // Pinned Prisma generator output for the R3 DB candidate (hash-locked; never hand-edited).
-  'infra/selfhost/r3-db-candidate-client/**',
   'coverage/**',
   'playwright-report/**',
   'test-results/**',

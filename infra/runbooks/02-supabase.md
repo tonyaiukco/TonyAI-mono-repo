@@ -3,7 +3,7 @@
 > **The QA and pilot deployment route (owner decision 2026-10-28).** The hosted phase
 > builds this path **from scratch**: Supabase Cloud (Pro) in **North EU — Stockholm
 > (`eu-north-1`)** and Azure Container Apps in **Sweden Central (`swedencentral`)**, in the
-> paused self-hosted QA's subscription but in its own resource groups (`tonyai-qatmp-*`),
+> reviewed subscription, in its own resource groups (`tonyai-qatmp-*`),
 > prefix (`tonyaiqt`) and Terraform backend. Order and approvals:
 > [`docs/plan/hosted-roadmap.md`](../../docs/plan/hosted-roadmap.md)
 > section 5. WP-2 merged as #253; WP-3 prepares this procedure. Each live
@@ -80,7 +80,7 @@ resolution; do not delete or adopt it automatically.
 **L4a go/no-go, after creation:** restore public project variables using runbook 00.
 Read back the project ref, Stockholm region, PostgreSQL 17 version and exact
 `aws-<n>-eu-north-1.pooler.supabase.com` host from Connect; compare with CI's
-`infra/selfhost/database-image-policy.json` pin and record any minor-version gap.
+`infra/config/database-image-policy.json` pin and record any minor-version gap.
 Use runbook 05's owner-psql session to prove the bundled CA and rolled-back
 privilege probe. These are not pre-creation facts. Failure stops L5–L10; resolve
 with Supabase support, never weaken RLS, runtime isolation or migration guards. Keep foundation

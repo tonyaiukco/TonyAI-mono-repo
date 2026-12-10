@@ -1,0 +1,8 @@
+# Open questions — self-hosted route retirement
+
+**Self-hosted route retirement follow-ups (2026-12-10; [D-20261210-03](../../decisions/log/2026-12.md#d-20261210-03), branch `chore/retire-selfhost-route`; raised by the pre-PR `security-rls`, `qa-auditor` and `devops-cloud` reviews; filed per the pre-pilot rule).** The reviews found one test deleted by the `test_qa_*` glob and a dead `qa-sweden` smoke mode that still accepted the deleted r02 host's DNS name; the `qa-auditor` review found that the hosted subscription fence's only mutant lived in a deleted checker. All three were resolved in the same change (the database URL helpers and the mode removed with a refusal test added; the fence mutant moved into `check_mutations.py`). What follows is not a defect.
+
+## Naming and dead code
+
+- **The hosted QA fence key is named for the retired route.** `selfhost_sweden_subscriptions` in `infra/config/deployment-policy.json` (hash-bound), read by `infra/scripts/deployment_policy.py` and `infra/scripts/hosted_target.py`, is now the subscription fence that routes hosted QA into the `hosted-qa-exception.json` check. Its name and the "paused self-hosted" wording around it invite a later cleanup to delete it, which would turn `require_hosted_backend` into a no-op for a backend outside the `tonyai-qatmp` / `tonyaiqt` names. Rename it, with the policy hash, in a change of its own; never delete it.
+- **A dead optional secret mount in the API image.** `apps/api/Dockerfile` keeps the optional `qa_db_ca` build-secret block that only the removed self-hosted image build supplied. It does nothing when the mount is absent. Remove it with the next Dockerfile change that rebuilds and smokes the image.

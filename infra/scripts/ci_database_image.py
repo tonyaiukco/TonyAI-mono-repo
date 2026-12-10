@@ -10,7 +10,7 @@ import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
-POLICY = ROOT / 'infra/selfhost/database-image-policy.json'
+POLICY = ROOT / 'infra/config/database-image-policy.json'
 REGISTRY = 'ghcr.io'
 
 

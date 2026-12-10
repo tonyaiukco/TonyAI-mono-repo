@@ -11,10 +11,6 @@ concurrency:
 
 permissions:
   contents: read
-# The self-hosted Supabase checks (selfhost root, its mutations and the R3
-# mutation shards) are paused while QA and the pilot run on Supabase Cloud
-# (owner decision 2026-10-28). They moved, unchanged, to the dispatch-only
-# selfhost-checks.yml; move them back here when the self-hosted work resumes.
 jobs:
   validation:
     runs-on: ubuntu-latest

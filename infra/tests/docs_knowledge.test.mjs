@@ -30,7 +30,7 @@ const STATUS_MAX_BYTES = 6000;
 const STATUS_MAX_LINE_CHARS = 300;
 const STATUS_SECTIONS = ['Release', 'In flight', 'Owed', 'Next', 'Sequence', 'Where to look'];
 
-const CLASSES = ['living', 'source record', 'archive', 'paused'];
+const CLASSES = ['living', 'source record', 'archive'];
 
 // Paths stored in sealed factor releases, seed rows or a test. They never move.
 const FROZEN_PATHS = [

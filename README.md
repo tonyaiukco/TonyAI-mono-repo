@@ -132,8 +132,8 @@ Infrastructure and runbooks: [`infra/README.md`](infra/README.md).
 
 - Node.js ≥ 22.13 and pnpm (`corepack enable` uses the pinned version)
 - Docker Desktop, running
-- Supabase CLI with a qualified database image
-  ([image gate](infra/runbooks/10-qa-clean-replacement.md#database-image-qualification-before-r2))
+- Supabase CLI; CI runs the reviewed database image and CLI pin in
+  [`infra/config/database-image-policy.json`](infra/config/database-image-policy.json)
 
 #### Set up and run
 

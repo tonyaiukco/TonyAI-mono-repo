@@ -6,7 +6,7 @@
 
 ### Prerequisites
 
-- **Node ≥ 22.13** (the API's invoice reader uses `pdfjs-dist`, whose engines floor is 22.13 — WP10; before it, the email catalogue's `intl-messageformat`, an ES module the CommonJS build `require`s, set 22.12; CI and the images run the newest 22), **pnpm** (enable Corepack so the pinned version is used: `corepack enable`), **Docker Desktop** (running), **Supabase CLI with an owner-qualified database image** ([image gate and proposed CLI pin](../../infra/runbooks/10-qa-clean-replacement.md#database-image-qualification-before-r2)); installation alone does not qualify the bundled database. The shared local stack belongs to Claude Code; obtain its owner's upgrade window before changing it.
+- **Node ≥ 22.13** (the API's invoice reader uses `pdfjs-dist`, whose engines floor is 22.13 — WP10; before it, the email catalogue's `intl-messageformat`, an ES module the CommonJS build `require`s, set 22.12; CI and the images run the newest 22), **pnpm** (enable Corepack so the pinned version is used: `corepack enable`), **Docker Desktop** (running), **Supabase CLI** (CI runs the reviewed database image and CLI pin in [`infra/config/database-image-policy.json`](../../infra/config/database-image-policy.json); installation alone does not qualify the bundled database). The shared local stack belongs to Claude Code; obtain its owner's upgrade window before changing it.
 
 `pnpm setup` enforces the CLI floor and finishes with a login smoke check that prints how your project signs tokens (`HS256` shared secret or asymmetric via JWKS) — both are supported, so a newer CLI is fine.
 

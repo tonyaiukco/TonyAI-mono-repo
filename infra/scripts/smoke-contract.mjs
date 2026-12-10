@@ -15,23 +15,16 @@ export function validateSmoke(target) {
     }
     return target;
   }
-  const sweden = target.mode === 'qa-sweden';
   const hosted = target.mode === 'staging' && /^[a-z]{20}$/.test(target.projectRef)
       && (/^https:\/\/[a-z0-9]{3,12}-staging-web\.[a-z0-9-]+\.swedencentral\.azurecontainerapps\.io$/.test(target.web)
         || isPublicOrigin(target.web))
       && target.supabase === `https://${target.projectRef}.supabase.co`;
-  const qa = sweden && !Object.hasOwn(target, 'projectRef')
-      && /^https:\/\/tonyai-staging-web\.[a-z0-9-]+\.swedencentral\.azurecontainerapps\.io$/.test(target.web)
-      && /^https:\/\/tonyai-staging-cb7efc2f-r02\.[a-z0-9-]+\.swedencentral\.cloudapp\.azure\.com$/.test(target.supabase)
-      && /^[a-z][a-z0-9-]{0,29}$/.test(target.releaseId)
-      && /^sha256:[a-f0-9]{64}$/.test(target.apiDigest) && /^sha256:[a-f0-9]{64}$/.test(target.webDigest)
-      && /^[a-f0-9]{64}$/.test(target.dbCaSha256);
   // A bound pair of public hosts has no name relation; generated origins keep theirs.
   const pair = isPublicOrigin(target.web)
     ? hosted && typeof target.api === 'string' && target.api.endsWith('/api/v1')
       && isPublicOrigin(target.api.slice(0, -'/api/v1'.length)) && target.api !== target.web + '/api/v1'
     : target.api === target.web.replace('-staging-web.', '-staging-api.') + '/api/v1';
-  if ((!hosted && !qa) || !pair
+  if (!hosted || !pair
       || !/^[a-f0-9]{40}$/.test(target.sourceSha)
       || !Array.isArray(target.tenants) || target.tenants.length !== 2) {
     throw new Error('Invalid staging smoke target');

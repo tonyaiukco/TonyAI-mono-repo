@@ -62,9 +62,9 @@ class HostedTargetTests(unittest.TestCase):
             with self.subTest(field=field, value=value), self.assertRaises(SafeFailure):
                 require_hosted_backend({**backend, field: value})
 
-    def test_paused_backend_shape_validation_stays_available_but_hosted_writer_refuses_it(self):
+    def test_a_well_formed_backend_outside_the_hosted_fence_is_refused_by_the_hosted_writer(self):
         backend = {**config(), 'subscription_id': SUBSCRIPTION, 'location': 'swedencentral'}
-        validate(backend)  # replacement_bundle imports only this non-writing function.
+        validate(backend)  # the shape is valid; only the hosted fence refuses it.
         with self.assertRaises(SafeFailure): require_hosted_backend(backend)
 
     def test_bootstrap_rejects_paused_account_before_even_reading_arm(self):

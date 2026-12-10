@@ -2,7 +2,6 @@
 /** Actual-image/browser smoke; no local E2E setup, seed, storageState or trace. */
 import { chromium } from '@playwright/test';
 import { validateSmoke } from './smoke-contract.mjs';
-import { routeSweden } from './smoke-browser-route.mjs';
 
 const requireThat = (condition) => { if (!condition) throw new Error('Smoke assertion failed'); };
 const request = async (url, options = {}) => fetch(url, {
@@ -78,14 +77,13 @@ async function main() {
     for (const [index, tenant] of target.tenants.entries()) {
       const password = process.env[`SMOKE_PASSWORD_${index + 1}`];
       requireThat(password && (target.mode === 'ci-local' || (password.length >= 20 && password !== 'TonyAI!2026')));
-      const context = await browser.newContext({ acceptDownloads: true,
-        ...(target.mode === 'qa-sweden' ? { serviceWorkers: 'block' } : {}) });
+      const context = await browser.newContext({ acceptDownloads: true });
       let token;
       try {
         // Block unexpected origins before sending credentials; no third-party telemetry.
         const origins = new Set([target.web, new URL(target.api).origin, target.supabase]);
-        await context.route('**/*', (route) => target.mode === 'qa-sweden' ? routeSweden(route, origins)
-          : origins.has(new URL(route.request().url()).origin) ? route.continue() : route.abort());
+        await context.route('**/*', (route) =>
+          origins.has(new URL(route.request().url()).origin) ? route.continue() : route.abort());
         const page = await context.newPage();
         await page.goto(`${target.web}/login`);
         await page.getByLabel('Email', { exact: true }).fill(tenant.email);
