@@ -175,12 +175,12 @@ describe.each<Locale>(['en', 'tr'])('a saved record reads the same in the record
 describe('the labels the specification names', () => {
   it('shows a legacy unspecified activity by the locale\'s legacy label, in any category, never the raw value', () => {
     const en = renderTable('en', [RECORDS.legacyFuel, RECORDS.legacyWaste]);
-    expect(en).toContain(ariaLabel(recordName('en', 'Stationary combustion (Not specified (entered before fuels were tracked))')));
+    expect(en).toContain(ariaLabel(recordName('en', 'Other fuels (Not specified (entered before fuels were tracked))')));
     expect(en).toContain(ariaLabel(recordName('en', 'Waste (Not specified (entered before fuels were tracked))')));
     expect(en).not.toContain('(unspecified)');
 
     const tr = renderTable('tr', [RECORDS.legacyFuel]);
-    expect(tr).toContain(ariaLabel(recordName('tr', 'Sabit yanma (Belirtilmemiş (yakıt türleri izlenmeden önce girilmiş))')));
+    expect(tr).toContain(ariaLabel(recordName('tr', 'Diğer yakıtlar (Belirtilmemiş (yakıt türleri izlenmeden önce girilmiş))')));
     expect(tr).not.toContain('(unspecified)');
   });
 

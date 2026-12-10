@@ -108,7 +108,7 @@ export function reportVocabulary(locale: Locale): ReportVocabulary {
     label: (english) => keyed(`label ${english}`, english),
     number: new Intl.NumberFormat(locale === 'en' ? 'en-GB' : tag, { maximumFractionDigits: 1 }),
     // English prints the stored word, as it always has; Turkish its catalogue's.
-    category: (c) => locale === 'en' && c !== 'Fuel' ? c : issuedLabel(`category ${c}`, c),
+    category: (c) => keyed(`category ${c}`, locale === 'en' ? c : issuedLabel(`category ${c}`, c)),
     period: (v) => (locale === 'en' ? v : issuedLabel(`period ${v}`, v)),
     reportingPeriod: (p) => keyed(`reportingPeriod ${p}`, p),
     recordStatus: (s) => keyed(`status ${s}`, s),

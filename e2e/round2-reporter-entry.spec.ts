@@ -61,7 +61,7 @@ const field = (page: Page, label: string) =>
 async function optionsOf(page: Page, label: string): Promise<string[]> {
   await field(page, label).click();
   await expect(page.getByRole('option').first()).toBeVisible();
-  const names = (await page.getByRole('option').allTextContents()).map((t) => t.trim()).sort();
+  const names = (await page.getByRole('option', { disabled: false }).allTextContents()).map((t) => t.trim()).sort();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('listbox')).toHaveCount(0);
   return names;

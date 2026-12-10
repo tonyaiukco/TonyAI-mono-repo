@@ -491,7 +491,8 @@ test('a standard user granted one category sees no other category\'s record or f
   await page.goto(`/data-entry?subsidiaryId=${SUB.energy}`);
   const categoryField = page.locator('div.space-y-2', { has: page.getByText(enDataEntry.category, { exact: true }) });
   await categoryField.getByRole('combobox').click();
-  await expect(page.getByRole('option')).toHaveText([enCategories.Electricity]);
+  await expect(page.getByRole('option', { disabled: false })).toHaveText([enCategories.Electricity]);
+  await expect(page.getByRole('option', { disabled: true })).toHaveText([enDataEntry.presentation.processEmissions]);
   await page.keyboard.press('Escape');
   const records = page.getByTestId('previous-submissions');
   await expect(records.getByRole('row').filter({ hasText: enCategories.Electricity }).first()).toBeVisible();

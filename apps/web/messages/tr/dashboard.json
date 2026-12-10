@@ -84,22 +84,7 @@
     "allYears": "Tüm raporlama yılları birlikte gösteriliyor — bir hücre yılları karıştırır, bu yüzden durumu hiçbir yılı tanımlamaz.",
     "subsidiary": "Bağlı şirket",
     "perLocationOne": "konum bazında · {count} konum",
-    "perLocationMany": "konum bazında · {count} konum",
-    "short": {
-      "Electricity": "Elek",
-      "Natural Gas": "Gaz",
-      "Fuel": "Sabit yanma",
-      "Mobile Combustion": "Mobil",
-      "Refrigerants": "Soğut",
-      "Fire Suppression": "Yangın",
-      "Fugitive Gas": "Kaçak",
-      "Purchased Goods": "Mal",
-      "Waste": "Atık",
-      "Water": "Su",
-      "Business Travel": "Seyahat",
-      "Commuting": "İşe gidiş",
-      "Logistics": "Lojist"
-    }
+    "perLocationMany": "konum bazında · {count} konum"
   },
   "cell": {
     "invoicesOf": "{required} faturanın {covered} tanesi",

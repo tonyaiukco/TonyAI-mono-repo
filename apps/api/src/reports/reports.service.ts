@@ -1,3 +1,4 @@
+import { categorySummaryRows } from './category-summary';
 import { declaredRecords } from '../inventory-boundary/declared-records';
 import { viewedSubsidiaryIds } from '../common/page-filters';
 import { readRuntimeConfig } from '../common/runtime-config';
@@ -876,9 +877,10 @@ export class ReportsService {
         ...(s3.recordCount > 0 ? [v.text('scope3Recorded', { count: s3.recordCount, tonnes: v.fullFigure(s3.calculatedTCo2e) })] : [])],
       [],
       [v.label('Category'), v.label('Scope'), v.label('tCO₂e'), v.label('% of total'), v.label('Records')],
-      ...data.summary.byCategory.map((c) => [
-        v.category(c.category), c.scope, c.tCo2e, c.percentOfTotal, c.recordCount,
-      ]),
+      ...categorySummaryRows(data, v).map(row => row.kind === 'leaf'
+        ? [row.label, row.value.scope, row.value.tCo2e, row.value.percentOfTotal, row.value.recordCount]
+        : row.kind === 'process' ? [row.label, null, '—'] : [row.label]),
+      ...(data.summary.byCategory.length ? [] : [[v.text('noCommittedData')]]),
       [],
       [v.label('Subsidiary'), v.label('tCO₂e'), v.label('% of total'), v.label('Records')],
       ...data.summary.bySubsidiary.map((r) => [

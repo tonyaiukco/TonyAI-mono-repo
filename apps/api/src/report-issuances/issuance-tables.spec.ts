@@ -236,8 +236,9 @@ describe('the issued workbook', () => {
     const summary = rowsOf((await load(doc(dataset))).getWorksheet('Summary')!);
     expect(summary).toContainEqual(['Issuance', ISSUANCE_ID]);
     expect(summary).toContainEqual(['Dataset', dataset.datasetId]);
+    expect(summary).toContainEqual(['Dataset schema version', dataset.schemaVersion]);
     expect(summary).toContainEqual(['Dataset fingerprint', `sha256:${dataset.fingerprint.hex}`, 'tonyai-report-dataset-v1']);
-    expect(ISSUED_TABLES_RENDERER).toBe('tonyai-issuance-tables-v11');
+    expect(ISSUED_TABLES_RENDERER).toBe('tonyai-issuance-tables-v12');
     expect(summary).toContainEqual(['Tables renderer', ISSUED_TABLES_RENDERER]);
     expect(summary).not.toContainEqual(['Scope 3', 'Scope 3 is not covered by this inventory.']);
   });
@@ -249,6 +250,7 @@ describe('the issued workbook', () => {
       expect(releases.length).toBeGreaterThan(0);
       const document = doc(dataset, { language, includeMethodologyNotes: true });
       const workbook = await load(document);
+      expect(rowsOf(workbook.worksheets[0])).toContainEqual([language === 'en' ? 'Dataset schema version' : 'Veri seti şema sürümü', schemaVersion]);
       const methods = rowsOf(workbook.worksheets.at(-1)!);
       const pdf = buildIssuanceHtml({ ...document, options: { includeMethodologyNotes: true, includeEvidenceSummary: false } });
       for (const release of releases) {
@@ -260,14 +262,14 @@ describe('the issued workbook', () => {
   });
 
   it.each([
-    ['en', 'Fuel', 'Stationary combustion'], ['tr', 'Yakıt', 'Sabit yanma'],
+    ['en', 'Fuel', 'Other fuels'], ['tr', 'Yakıt', 'Diğer yakıtlar'],
   ] as const)('preserves the original fuel label in retained %s workbooks', async (language, previous, current) => {
     const boundary = frozenBoundary({ ...complete(), sites: [], sources: [],
       policies: [policy('Fuel', 'company')], cells: [cell(null, 'Fuel')] });
     const dataset = datasetOf({ boundary, records: [record('stationary', {
       locationId: null, category: 'Fuel', scope: 1, reportingPeriod: 'annual', periodValue: 'Annual',
     })] });
-    for (const [version, expected] of [[11, previous], [12, current]] as const) {
+    for (const [version, expected] of [[11, previous], [12, language === 'en' ? 'Stationary combustion' : 'Sabit yanma'], [14, current]] as const) {
       const document = doc(dataset, { language, ...issuedTableOptions(`tonyai-issuance-pdf-v${version}`) });
       const rows = (await load(document)).worksheets.flatMap(rowsOf);
       expect(rows.find(r => r[0] === 'stationary')).toContain(expected);
@@ -332,9 +334,12 @@ describe('the issued workbook', () => {
   });
 
   it('selects the table generation by the historical PDF version', () => {
-    expect([10, 11, 12, 13].map((version) => issuedTableOptions(`tonyai-issuance-pdf-v${version} (Chromium)`))).toEqual([
-      { legacyTables: true, legacyFuelLabel: true }, { legacyTables: false, legacyFuelLabel: true }, { legacyTables: false, legacyFuelLabel: false },
-      { legacyTables: false, legacyFuelLabel: false },
+    expect([10, 11, 12, 13, 14].map((version) => issuedTableOptions(`tonyai-issuance-pdf-v${version} (Chromium)`))).toEqual([
+      { legacyTables: true, legacyFuelLabel: true, previousCategoryLabels: true },
+      { legacyTables: false, legacyFuelLabel: true, previousCategoryLabels: true },
+      { legacyTables: false, legacyFuelLabel: false, previousCategoryLabels: true },
+      { legacyTables: false, legacyFuelLabel: false, previousCategoryLabels: true },
+      { legacyTables: false, legacyFuelLabel: false, previousCategoryLabels: false },
     ]);
   });
 

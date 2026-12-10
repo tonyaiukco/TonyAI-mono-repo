@@ -25,7 +25,7 @@ The page reads in a fixed order (UAT round 2, BUG-R2-05):
   4. `Additional context`, collapsed until opened; it opens by itself for a record that holds a context value, and when a save is refused for one of its fields;
   5. the anomaly note, the Edit-mode band and the action bar (§8);
   6. on a category that offers it (Mobile Combustion in this phase), the choice between `Manual entry` and `Bulk upload`; `Bulk upload` takes the form's place with the four-step upload (§9.1).
-- **Side column**: the calculation preview, `Data collection status` and the inventory boundary. On wide screens it stays in view while the form scrolls.
+- **Side column**: the calculation preview and the inventory boundary. On wide screens it stays in view while the form scrolls.
 - **Bottom, full width**: `Entered records` (§9.2), every record of the selected subsidiary as one table.
 
 ### Responsive Behaviour

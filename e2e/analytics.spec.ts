@@ -156,9 +156,9 @@ test('a matrix cell opens Data Entry for THAT subsidiary and category', async ({
   // The form arrives on that category rather than the page default — read off
   // the control itself, not any text on the page.
   await expect(page.getByRole('heading', { name: 'Data Entry' })).toBeVisible();
-  await expect(
-    page.locator('div.space-y-2').filter({ hasText: 'Category' }).getByRole('combobox'),
-  ).toContainText('Natural Gas');
+  const picker = page.getByTestId('entry-category-picker');
+  await expect(picker.getByRole('combobox', { name: 'Category' })).toHaveText('Stationary combustion');
+  await expect(picker.getByRole('combobox', { name: 'Type' })).toHaveText('Natural Gas');
 });
 
 test('a matrix cell opens its ledger on Emissions, History tab, filtered to the pair', async ({

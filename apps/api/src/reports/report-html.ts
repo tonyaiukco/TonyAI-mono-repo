@@ -1,3 +1,4 @@
+import { categorySummaryRows } from './category-summary';
 import { contextLabels } from './context-labels';
 import type { ReportData, ReportFactorRow } from './report-data';
 import { CATEGORY_SCOPE_MAP, recordActivityTypesFor } from '@tonyai/shared-types';
@@ -59,13 +60,14 @@ export function buildReportHtml(data: ReportData): string {
   const scope3Only = selectsScope3Only(data.context);
   const tonnes = (n: number) => `${v.number.format(n)} tCO₂e`;
 
-  const categoryRows = data.summary.byCategory
-    .map(
-      (c) => `<tr><td>${esc(v.category(c.category))}</td><td>${esc(v.text('tileScope', { scope: c.scope }))}</td>
-        <td class="num">${v.number.format(c.tCo2e)}</td><td class="num">${v.number.format(c.percentOfTotal)}%</td>
-        <td class="num">${c.recordCount}</td></tr>`,
-    )
-    .join('');
+  const categoryRows = categorySummaryRows(data, v).map(row => {
+    if (row.kind === 'heading') return `<tr><th colspan="5">${esc(row.label)}</th></tr>`;
+    if (row.kind === 'process') return `<tr><td>${esc(row.label)}</td><td></td><td class="num">—</td><td></td><td></td></tr>`;
+    const c = row.value;
+    return `<tr><td>${esc(row.label)}</td><td>${esc(v.text('tileScope', { scope: c.scope }))}</td>
+      <td class="num">${v.number.format(c.tCo2e)}</td><td class="num">${v.number.format(c.percentOfTotal)}%</td>
+      <td class="num">${c.recordCount}</td></tr>`;
+  }).join('') + (data.summary.byCategory.length ? '' : `<tr><td colspan="5">${v.html('noCommittedData')}</td></tr>`);
 
   const subsidiaryRows = data.summary.bySubsidiary
     .map(
@@ -212,7 +214,7 @@ export function buildReportHtml(data: ReportData): string {
 
   <h2>${v.html('categoryHeading')}</h2>
   <table><thead><tr>${th('Category')}${th('Scope')}${th('tCO₂e', true)}${th('% of total', true)}${th('Records', true)}</tr></thead>
-  <tbody>${categoryRows || `<tr><td colspan="5">${v.html('noCommittedData')}</td></tr>`}</tbody></table>
+  <tbody>${categoryRows}</tbody></table>
 
   <h2>${v.html('subsidiaryHeading')}</h2>
   <table><thead><tr>${th('Subsidiary')}${th('tCO₂e', true)}${th('% of total', true)}${th('Records', true)}</tr></thead>

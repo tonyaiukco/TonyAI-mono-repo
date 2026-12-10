@@ -84,22 +84,7 @@
     "allYears": "Showing every reporting year at once — a cell mixes years, so its status describes none of them.",
     "subsidiary": "Subsidiary",
     "perLocationOne": "per location · {count} location",
-    "perLocationMany": "per location · {count} locations",
-    "short": {
-      "Electricity": "Elec",
-      "Natural Gas": "Gas",
-      "Fuel": "Stationary combustion",
-      "Mobile Combustion": "Mobile",
-      "Refrigerants": "Refrig",
-      "Fire Suppression": "Fire",
-      "Fugitive Gas": "Fugitive",
-      "Purchased Goods": "Goods",
-      "Waste": "Waste",
-      "Water": "Water",
-      "Business Travel": "Travel",
-      "Commuting": "Commute",
-      "Logistics": "Logist"
-    }
+    "perLocationMany": "per location · {count} locations"
   },
   "cell": {
     "invoicesOf": "{covered} of {required} invoices",

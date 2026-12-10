@@ -51,7 +51,7 @@ function issuedTonnesOptions(value: number): Intl.NumberFormatOptions {
   return value !== 0 && Math.abs(value) < 0.001 ? { maximumSignificantDigits: 3 } : { maximumFractionDigits: 3 };
 }
 
-export const ISSUANCE_RENDERER = 'tonyai-issuance-pdf-v13';
+export const ISSUANCE_RENDERER = 'tonyai-issuance-pdf-v14';
 
 export interface IssuanceDocument {
   issuanceId: string;

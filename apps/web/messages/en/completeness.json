@@ -28,31 +28,5 @@
     "entriesMany": "{count} entries awaiting review"
   },
   "duplicateOne": "{list} is recorded both at a location and for the whole subsidiary, so that month is already counted twice in the emissions total. Removing one of each pair is the only way to resolve it.",
-  "duplicateMany": "{list} are recorded both at a location and for the whole subsidiary, so those months are already counted twice in the emissions total. Removing one of each pair is the only way to resolve it.",
-  "warn": {
-    "siteAfterYear": "This location is not part of {year}'s {required} invoices — it was created after that year ended.",
-    "wholeCompany": "This entry is recorded for the whole subsidiary, so it closes none of the {required} location invoices tracked here.",
-    "notMonthlyQuarterly": "A quarterly entry closes no invoice slot — the rule counts one invoice per month.",
-    "notMonthlyAnnual": "An annual entry closes no invoice slot — the rule counts one invoice per month.",
-    "companyHoldsMonth": "{period} {year} is already recorded for the whole subsidiary. Keying a location invoice for it as well would count that month twice — both rows feed the emissions total.",
-    "sitesHoldMonth": "{period} {year} is already recorded at {sites}. A whole-subsidiary entry for the same month would count it twice — both rows feed the emissions total."
-  },
-  "headline": "{covered} of {required} invoices keyed in",
-  "panel": {
-    "title": "Data collection status",
-    "sessionExpired": "Your session has expired — sign in again to see the collection status.",
-    "loadFailed": "Could not load the collection status.",
-    "wholeCompany": "This subsidiary is measured as a whole, so there are no per-location invoice targets to complete.",
-    "noLocations": "No location of this subsidiary existed at the end of {year}, so there are no invoices to track for that year.",
-    "notTracked": "{category} is not tracked by invoice. Only {tracked} are counted one invoice per location per month.",
-    "acceptedLine": "{accepted} of those approved.",
-    "acceptedLineAwaiting": "{accepted} of those approved, {awaiting} waiting for review.",
-    "monthsGroup": "{location} — invoices by month",
-    "slotLabel": "{month}: {description}",
-    "status": {
-      "complete": "Complete",
-      "incomplete": "Partial",
-      "missing": "Missing"
-    }
-  }
+  "duplicateMany": "{list} are recorded both at a location and for the whole subsidiary, so those months are already counted twice in the emissions total. Removing one of each pair is the only way to resolve it."
 }

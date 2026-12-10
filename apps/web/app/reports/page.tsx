@@ -1,5 +1,6 @@
 'use client';
 
+import { CategorySummaryRows } from "@/components/category-summary-rows";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
 import { useSearchParams } from 'next/navigation';
@@ -492,7 +493,7 @@ function ReportsPageInner() {
                           </tr>
                         </thead>
                         <tbody>
-                          {(summary?.byCategory ?? []).map((c) => (
+                          <CategorySummaryRows rows={summary?.byCategory ?? []} context={shown}>{c => (
                             <tr key={`${c.category}-${c.scope}`} className="border-b border-border/60">
                               <td className="py-2 font-medium">{tCategory(c.category)}</td>
                               <td className="py-2">{t('scopeValue', { scope: c.scope })}</td>
@@ -500,7 +501,7 @@ function ReportsPageInner() {
                               <td className="py-2 text-right tabular-nums">{fmt(c.percentOfTotal)}%</td>
                               <td className="py-2 text-right tabular-nums">{fmt(c.recordCount)}</td>
                             </tr>
-                          ))}
+                          )}</CategorySummaryRows>
                           {(summary?.byCategory ?? []).length === 0 && (
                             <tr><td colSpan={5} className="py-6 text-center text-muted-foreground">{scope3Only ? t('scope3.noInventoryFigures') : t('noCommittedData')}</td></tr>
                           )}

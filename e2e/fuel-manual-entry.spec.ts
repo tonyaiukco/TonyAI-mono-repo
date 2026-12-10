@@ -139,7 +139,7 @@ test('the usage is mandatory, and generator diesel is saved as a Fuel record in 
   // ── Generator diesel: the form says it is filed under stationary combustion; the record is Fuel, diesel, litres.
   await expect(page.getByTestId('fuel-pair-missing')).toHaveCount(0);
   await expect(page.getByTestId('fuel-pair-stationary')).toHaveText(enFuel.entry.stationaryLine);
-  await expect(page.locator('div.space-y-2', { has: page.getByText(en.category, { exact: true }) }).getByRole('combobox')).toHaveText(enCategories.Fuel);
+  await expect(page.getByTestId('entry-category-picker').getByRole('combobox', {name: en.presentation.type})).toHaveText(enCategories.Fuel);
   await expect(unitSelect(page)).toHaveText(enUnits.label.litres);
   await quantity(page).fill('120');
   await save(page);

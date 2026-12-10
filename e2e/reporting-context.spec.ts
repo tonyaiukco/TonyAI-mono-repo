@@ -371,7 +371,7 @@ test('Data Entry refuses a link with an invalid year instead of opening the defa
   await login(page, ENTRY_EMAIL);
   await page.goto(`/data-entry?subsidiaryId=${SUB.energy}&category=Natural%20Gas&year=02027`);
   await expect(page.getByText("This link's reporting year is not valid, so the link was not applied.")).toBeVisible();
-  await expect(page.locator('div.space-y-2').filter({ hasText: 'Category' }).getByRole('combobox')).not.toContainText('Natural Gas');
+  await expect(page.getByTestId('entry-category-picker')).not.toContainText('Natural Gas');
 });
 
 test.describe('in Turkish', () => {

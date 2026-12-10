@@ -140,7 +140,7 @@ test('a masterkey withdraws an approved figure, and the record agrees', async ({
   // first live use of the void endpoint withdraw the wrong half of a pair.
   await expect(confirm).toContainText('TonyAI Logistics');
   await expect(confirm).toContainText('Whole subsidiary');
-  await expect(confirm).toContainText('Stationary combustion');
+  await expect(confirm).toContainText('Other fuels');
   await confirm.getByRole('button', { name: 'Withdraw', exact: true }).click();
 
   // The toast says how far the inventory moved.

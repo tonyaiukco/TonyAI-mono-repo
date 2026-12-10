@@ -1,11 +1,11 @@
 {
   "Electricity": "Electricity",
   "Natural Gas": "Natural Gas",
-  "Fuel": "Stationary combustion",
+  "Fuel": "Other fuels",
   "Mobile Combustion": "Mobile Combustion",
   "Refrigerants": "Refrigerants",
   "Fire Suppression": "Fire Suppression",
-  "Fugitive Gas": "Fugitive Gas",
+  "Fugitive Gas": "Network natural gas leakage",
   "Purchased Goods": "Purchased Goods",
   "Waste": "Waste",
   "Water": "Water",
