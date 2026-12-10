@@ -1,8 +1,10 @@
+import { removableSetupCounts } from './removable-setup-counts';
 import { hasStoredCalculation } from './deletion-calculations';
 import type { Prisma } from '@tonyai/db';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { errorBody, ResourceNotFoundError } from '../common/api-error';
 import { lockAndReadSelectorActor } from '../auth/access-admin.service';
+import { can } from '@tonyai/shared-types';
 import type { RequestUser } from '../auth/auth.types';
 import type { DeletionPreviewDTO, DeletionTarget, ProtectedInventoryKind } from '@tonyai/shared-types';
 
@@ -110,7 +112,7 @@ async function retainedNodeEvidence(tx: Prisma.TransactionClient, target: NodeTa
 
 export async function nodeDeletionPreview(tx: Prisma.TransactionClient, target: NodeTarget, creatorId: string | null, authorised: boolean): Promise<DeletionPreviewDTO> {
   if (!authorised) return {
-    target, creatorId: null, counts: { companies: 0, locations: 0, assignments: 0, invitations: 0, reductionTargets: 0, intensityDenominators: 0, periodLocks: 0 },
+    target, creatorId: null, counts: { companies: 0, locations: 0, assignments: 0, invitations: 0, reductionTargets: 0, intensityDenominators: 0, periodLocks: 0, boundaryRows: 0, networkGasCompositions: 0, bulkMappings: 0 },
     decision: { allowed: false, reason: 'deletion_forbidden' },
   };
   const { organisationId, subsidiaryId } = target;
@@ -154,7 +156,7 @@ export async function nodeDeletionPreview(tx: Prisma.TransactionClient, target: 
   if (calculated || historical.repriced || dataset) inventory.push('calculation');
   if (publication) inventory.push('publishedReport');
   if (closed) inventory.push('closedYear');
-  const counts = { companies, locations, assignments, invitations: 0, reductionTargets, intensityDenominators, periodLocks };
+  const counts = { companies, locations, assignments, invitations: 0, reductionTargets, intensityDenominators, periodLocks, ...await removableSetupCounts(tx, target) };
   if (companies || locations) return { target, creatorId, counts, decision: { allowed: false, reason: 'deletion_has_children' } };
   return { target, creatorId, counts, decision: inventory.length
     ? { allowed: false, reason: 'deletion_has_inventory', protected: inventory } : { allowed: true } };
@@ -178,7 +180,7 @@ export async function inspectNode(tx: Prisma.TransactionClient, user: RequestUse
   const actor = await lockAndReadSelectorActor(tx, user, target.organisationId);
   const missing = target.kind === 'company' ? 'subsidiary_not_found' : 'location_not_found';
   if (actor.scope && !actor.scope.has(target.subsidiaryId)) throw new ResourceNotFoundError(missing);
-  if (deleting && actor.role !== 'masterkey' && actor.role !== 'super_admin') {
+  if (deleting && !can(actor.role, 'organisation_node.delete')) {
     throw new ForbiddenException(errorBody('deletion_forbidden', 'You cannot delete this item.'));
   }
   if (deleting) {
@@ -195,9 +197,14 @@ export async function inspectNode(tx: Prisma.TransactionClient, user: RequestUse
     : await tx.location.findFirst({ where: { id: target.locationId, subsidiaryId: target.subsidiaryId, subsidiary: { organisationId: target.organisationId } }, select: { creatorId: true } });
   if (!node) throw new ResourceNotFoundError(missing);
   const creatorId = await nodeCreator(tx, target, node.creatorId);
-  const authorised = actor.role === 'masterkey' || (actor.role === 'super_admin' && actor.id === creatorId);
+  const authorised = can(actor.role, 'organisation_node.delete') && (actor.role === 'masterkey' || actor.id === creatorId);
   if (deleting && !authorised) throw new ForbiddenException(errorBody('deletion_forbidden', 'You cannot delete this item.'));
   const preview = await nodeDeletionPreview(tx, target, creatorId, authorised);
   if (deleting && !preview.decision.allowed) throw new ConflictException(errorBody(preview.decision.reason, 'This item has dependent rows.'));
+  if (deleting) {
+    // lockAndReadSelectorActor set the actor ID in this transaction. The parent
+    // DELETE trigger uses the freshly resolved role when auditing removed setup.
+    await tx.$executeRaw`SELECT set_config('tonyai.node_delete_role', ${actor.role}, true)`;
+  }
   return { preview, actor };
 }

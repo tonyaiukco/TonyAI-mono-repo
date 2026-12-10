@@ -54,7 +54,7 @@ test('a standard user: scoped reads per membership + period-lock write gated in 
   // masterkey-only write controls are hidden for a standard user (the API also 403s).
   // Admin visibility of these is covered by smoke.spec's create/delete flow.
   await expect(page.getByRole('button', { name: 'Add Subsidiary' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+  await expect(subsidiaryRows(page).locator('summary')).toHaveCount(0);
   // Whether a standard user can change a company is answered against the
   // company page in `subsidiary-panel.spec.ts`; the register opens that page
   // for every reader since Phase 3 (item 10).
@@ -94,7 +94,11 @@ test('a super admin sees the selected branch and may add only a child company; a
   // A super_admin creates child companies under its own (inc26-group-tree, R6),
   // and changes or deletes none.
   await expect(page.getByRole('button', { name: 'Add Subsidiary' })).toHaveCount(1);
-  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+  const energy = page.getByTestId('register-row-' + SUB.energy);
+  const preview = page.waitForResponse(response => response.url().endsWith('/subsidiaries/' + SUB.energy + '/deletion-preview'));
+  await energy.locator('summary').click();
+  expect(await (await preview).json()).toMatchObject({ decision: { allowed: false, reason: 'deletion_forbidden' } });
+  await expect(energy.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
 
   await page.getByTestId('sign-out').click();
   await page.waitForURL('**/login');
@@ -104,7 +108,7 @@ test('a super admin sees the selected branch and may add only a child company; a
   await expect(subsidiaryRows(page).filter({ hasText: 'TonyAI Trading' })).toHaveCount(1);
   await expect(subsidiaryRows(page)).toHaveCount(SEED_REGISTER_COUNT);
   await expect(page.getByRole('button', { name: 'Add Subsidiary' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+  await expect(subsidiaryRows(page).locator('summary')).toHaveCount(0);
 });
 
 test('only a masterkey locks a period: the standard user, the super admin and the auditor are refused at the API (403)', async ({ request }) => {
@@ -437,7 +441,7 @@ test('switching company replaces dashboard figures and action items and applies 
   } finally { await resetSeedAccess(request); }
 });
 
-test('a person with one membership never sees the picker', async ({ page }) => {
+test('a single membership is selected at sign-in and the personal selector remains available', async ({ page }) => {
   await page.goto('/login');
   await page.locator('#email').fill(REPORTER_EMAIL);
   await page.locator('#password').fill(PASSWORD);
@@ -445,13 +449,10 @@ test('a person with one membership never sees the picker', async ({ page }) => {
   await page.waitForURL((url) => url.pathname === '/');
   await expect(page.getByTestId('dashboard-title')).toBeVisible();
   await expect(page.getByTestId('select-company-title')).toHaveCount(0);
-  // Its only membership is chosen without asking, and nothing offers to switch.
   await expect.poll(async () => (await storedMembership(page))?.key).toBe(CENTRAL_REPORTER_MEMBERSHIP);
-  await expect(page.getByTestId('switch-company')).toHaveCount(0);
-  // A direct visit to the picker goes to the dashboard.
-  await page.goto('/select-company');
-  await page.waitForURL((url) => url.pathname === '/');
-  await expect(page.getByTestId('dashboard-title')).toBeVisible();
+  await page.getByTestId('switch-company').click();
+  await expect(page.getByTestId('select-company-title')).toBeVisible();
+  await expect(page.getByTestId(`membership-tile-${CENTRAL_REPORTER_MEMBERSHIP}`)).toBeVisible();
 });
 
 test('a 409 company_selection_required takes the screen to the picker and drops the stored selection', async ({ page }) => {

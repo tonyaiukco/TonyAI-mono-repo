@@ -106,6 +106,15 @@ export function createPrismaMock() {
     // of it. Present here for the same reason as
     // activityRecord above: an unmocked namespace throws a TypeError, which
     // reads as a broken test instead of the missing guard it actually is.
+    boundaryDeclarationSource: { count: vi.fn() },
+    boundaryDeclarationPolicy: { count: vi.fn() },
+    boundaryDeclarationCell: { count: vi.fn() },
+    boundaryDeclarationEntity: { count: vi.fn() },
+    networkGasComposition: { count: vi.fn() },
+    bulkMapping: { count: vi.fn() },
+    inventorySource: { count: vi.fn() },
+    inventoryApplicabilityCell: { count: vi.fn() },
+    inventoryAttributionPolicy: { count: vi.fn() },
     periodLock: { count: vi.fn() },
     target: { count: vi.fn() },
     subsidiaryDenominator: { count: vi.fn() },
@@ -164,6 +173,15 @@ export function createPrismaMock() {
     for (const model of [
       client.location,
       client.activityRecord,
+      client.boundaryDeclarationSource,
+      client.boundaryDeclarationPolicy,
+      client.boundaryDeclarationCell,
+      client.boundaryDeclarationEntity,
+      client.networkGasComposition,
+      client.bulkMapping,
+      client.inventorySource,
+      client.inventoryApplicabilityCell,
+      client.inventoryAttributionPolicy,
       client.periodLock,
       client.target,
       client.subsidiaryDenominator,

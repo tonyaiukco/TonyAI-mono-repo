@@ -12,6 +12,14 @@ import { organisationDeletionPreview, protectedDecision } from './organisation-d
 import { reissue } from '../users/invitation-issuances';
 import { lockCustomerRecipient, requireStaff } from './staff-authority';
 
+function concurrentChange(error: unknown) {
+  return triggerRaise(error, ['40001']) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034');
+}
+
+function retryConflict() {
+  return new ConflictException(errorBody('record_changed', 'The organisation changed. Refresh and try again.'));
+}
+
 const listing = {
   id: true, legalName: true, archivedAt: true,
   memberships: {
@@ -37,8 +45,10 @@ function originalInvitation(row: StaffOrganisationRow) {
 
 function dto(row: StaffOrganisationRow): StaffOrganisationDTO {
   const original = originalInvitation(row);
+  const invitation = invitationState(original && { ...original.member, acceptedAt: original.issue.usedAt, invitationIssuances: [original.issue] });
+  if (invitation && original?.member.removedAt) invitation.status = 'revoked';
   return { id: row.id, legalName: row.legalName, archivedAt: row.archivedAt?.toISOString() ?? null,
-    firstCustomerInvitation: invitationState(original && { ...original.member, acceptedAt: original.issue.usedAt, invitationIssuances: [original.issue] }) };
+    firstCustomerInvitation: invitation };
 }
 
 @Injectable()
@@ -74,7 +84,8 @@ export class StaffOrganisationsService {
         const refusal = triggerRaise(err, ['P0001'])?.message;
         if (refusal === 'organisation_not_found') throw new ResourceNotFoundError('organisation_not_found');
         if (refusal === 'deletion_has_inventory') throw new ConflictException(errorBody('deletion_has_inventory', 'This organisation has protected inventory.'));
-        if (!triggerRaise(err, ['40001']) || attempt >= 3) throw err;
+        if (!concurrentChange(err)) throw err;
+        if (attempt >= 3) throw retryConflict();
       }
     }
   }
@@ -86,10 +97,13 @@ export class StaffOrganisationsService {
         await tx.$executeRaw`SELECT public.set_organisation_archive(${actor}::uuid, ${id}::uuid, ${archived})`;
       } catch (err) {
         if (triggerRaise(err, ['P0001'])?.message === 'organisation_not_found') throw new ResourceNotFoundError('organisation_not_found');
-        if (triggerRaise(err, ['40001'])) throw new ConflictException('A concurrent change prevented the archive transition. Try again.');
+        if (concurrentChange(err)) throw retryConflict();
         throw err;
       }
       return dto(await tx.organisation.findUniqueOrThrow({ where: { id }, select: listing }));
+    }).catch(error => {
+      if (concurrentChange(error)) throw retryConflict();
+      throw error;
     });
   }
 

@@ -71,10 +71,8 @@ test('Subsidiaries, Review and Audit speak Turkish', async ({ page }) => {
   await page.goto(`/subsidiaries/${SUB.energy}`);
   await expect(page.getByText(trSubsidiaries.detail.details, { exact: true })).toBeVisible();
   await expect(page.getByText(trSubsidiaries.dependents.title, { exact: true })).toBeVisible();
-  await expect(page.getByText(trSubsidiaries.dependents.blocked, { exact: true })).toBeVisible();
-  // The blocker sentence itself (past the count), not the counter's label.
-  const terminal = trSubsidiaries.blockers.terminalRecords.split('{count}')[1].trim().slice(0, 60);
-  await expect(page.getByRole('listitem').filter({ hasText: terminal })).toBeVisible();
+  const terminalCount = page.locator('dl > div').filter({ has: page.getByText(trSubsidiaries.dependents.terminalRecords, { exact: true }) });
+  await expect(terminalCount.locator('dd')).toHaveText(/[1-9]/);
 
   // The review queue.
   await page.goto('/review');

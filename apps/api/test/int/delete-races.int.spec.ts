@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { StorageIntentsService } from '../../src/storage/storage-intents.service';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AuditService } from '../../src/audit/audit.service';
@@ -135,4 +136,41 @@ describe('facility deletion rechecks data and access after the request starts', 
       expect(await auditRows(site.id)).toEqual([]);
     });
   }
+});
+
+it('counts and audits each removed setup row in the company deletion transaction', async () => {
+  for (const site of sites) await services(runtime).locations.remove(admin, site);
+  const { organisationId } = tenant;
+  const by = admin.id;
+  const company = { subsidiaryId, organisationId };
+  await owner.periodLock.create({ data: { subsidiaryId, reportingYear: 2026, reportingPeriod: 'monthly', periodValue: 'January', lockedBy: by } });
+  await owner.target.create({ data: { subsidiaryId, name: 'Reduction', basis: 'science_based', scope: 'all', baselineYear: 2025, targetYear: 2026, targetTCo2e: 0, baselineTCo2e: 10, createdBy: by } });
+  await owner.subsidiaryDenominator.create({ data: { subsidiaryId, year: 2026, metric: 'revenue', value: 10, unit: 'TRY', createdBy: by } });
+  await owner.networkGasComposition.create({ data: { ...company, reportingYear: 2026, densityKgPerSm3: 0.8, methaneShare: 0.9, createdBy: by, updatedBy: by } });
+  await owner.bulkMapping.create({ data: { ...company, category: 'Mobile Combustion', kind: 'entity', foldedKey: 'depot', savedBy: by } });
+  const { id: declarationId } = await owner.boundaryDeclaration.create({ data: { organisationId, reportingYear: 2026 } });
+  const row = { ...company, declarationId };
+  const locationKey = '00000000-0000-0000-0000-000000000000';
+  await owner.boundaryDeclarationEntity.create({ data: { ...row, locationKey, firstMonth: 1, lastMonth: 12 } });
+  await owner.boundaryDeclarationPolicy.create({ data: { ...row, category: 'fuel', level: 'company', reportingPeriod: 'monthly' } });
+  await owner.boundaryDeclarationCell.create({ data: { ...row, locationKey, category: 'fuel', applicability: 'included' } });
+  await owner.boundaryDeclarationSource.create({ data: { ...row, locationKey, sourceKey: randomUUID(), name: 'Fixture', scope: 1, category: 'fuel', mapping: 'mapped', applicability: 'included' } });
+  for (const [idx, frozen] of [false, true].entries()) {
+    const version = await owner.inventoryBoundary.create({ data: { organisationId, reportingYear: 2026, version: idx + 1, createdBy: by } });
+    await owner.inventoryBoundarySubsidiary.create({ data: { boundaryId: version.id, ...company, firstMonth: 1, lastMonth: 12 } });
+    if (frozen) await owner.inventoryBoundary.update({ where: { id: version.id }, data: { frozenAt: new Date() } });
+  }
+  const svc = services(runtime).subsidiaries;
+  expect(await svc.deletionPreview(admin, subsidiaryId)).toMatchObject({ decision: { allowed: true }, counts: {
+    boundaryRows: 5, bulkMappings: 1, networkGasCompositions: 1, reductionTargets: 1, intensityDenominators: 1, periodLocks: 1,
+  } });
+  await expect(runtime.subsidiary.delete({ where: { id: subsidiaryId } })).rejects.toThrow();
+  await svc.remove(admin, subsidiaryId);
+  expect(await owner.inventoryBoundarySubsidiary.count({ where: { subsidiaryId, boundary: { frozenAt: { not: null } } } })).toBe(1);
+  const audit = await owner.auditLog.findMany({ where: { organisationId, userId: by, role: 'masterkey', diff: { path: ['reason'], equals: 'company deleted' } } });
+  expect(audit.map(r => [r.entity, r.action]).sort()).toEqual([
+    ['period_lock', 'unlock'], ['target', 'delete'], ['denominator', 'delete'], ['network_gas_composition', 'delete'], ['bulk_mapping', 'delete'],
+    ...Array.from({ length: 5 }, () => ['inventory_boundary', 'delete']),
+  ].sort());
+  for (const event of audit) expect(event.diff).toMatchObject({ before: { subsidiary_id: subsidiaryId } });
 });

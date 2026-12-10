@@ -49,7 +49,8 @@
     "failed": "Delivery failed",
     "empty": "No organisations",
     "back": "Return to company selection",
-    "revoked": "Invitation revoked"
+    "revoked": "Invitation revoked",
+    "expired": "Invitation expired"
   },
   "visibility": {
     "hidden": "Show hidden entries",
@@ -66,7 +67,7 @@
     "children": "Remove the child companies ({companies}) and locations ({locations}) first.",
     "forbidden": "You do not have permission to delete this item.",
     "inventory": "Inventory or historical evidence prevents deletion.",
-    "closeLocation": "This location has inventory or historical evidence. Use Close location if it is no longer in use.",
+    "closeLocation": "This location has records. A masterkey can use Retire in the company tree.",
     "cancel": "Cancel",
     "remove": "Delete",
     "companies": "Companies",
@@ -77,6 +78,18 @@
     "intensityDenominators": "Annual intensity values",
     "periodLocks": "Period locks",
     "unavailable": "The deletion preview could not be loaded.",
-    "retry": "Try again"
+    "retry": "Try again",
+    "boundaryRows": "Boundary declaration entries",
+    "networkGasCompositions": "Network gas compositions",
+    "bulkMappings": "Saved import mappings",
+    "kinds": {
+      "activity": "Activity records",
+      "bulkPackage": "Upload packages",
+      "evidence": "Evidence",
+      "approvalDecision": "Review decisions",
+      "calculation": "Calculated results",
+      "publishedReport": "Published reports",
+      "closedYear": "Closed years"
+    }
   }
 }

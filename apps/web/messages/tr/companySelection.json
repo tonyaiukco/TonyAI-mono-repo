@@ -49,7 +49,8 @@
     "failed": "Davet iletilemedi",
     "empty": "Kuruluş yok",
     "back": "Şirket seçimine dön",
-    "revoked": "Davet iptal edildi"
+    "revoked": "Davet iptal edildi",
+    "expired": "Davetin süresi doldu"
   },
   "visibility": {
     "hidden": "Gizlenenleri göster",
@@ -66,7 +67,7 @@
     "children": "Önce bağlı şirketleri ({companies}) ve konumları ({locations}) silin.",
     "forbidden": "Bu öğeyi silme yetkiniz yok.",
     "inventory": "Envanter kaydı veya geçmişe ait kanıt bulunduğu için silinemez.",
-    "closeLocation": "Bu konumun kaydı veya kanıtı var. Artık kullanılmıyorsa “Konumu kapat” işlemini kullanın.",
+    "closeLocation": "Bu konumun kayıtları var. Masterkey, şirket ağacındaki Kullanımdan kaldır işlemini kullanabilir.",
     "cancel": "Vazgeç",
     "remove": "Sil",
     "companies": "Şirketler",
@@ -77,6 +78,18 @@
     "intensityDenominators": "Yıllık yoğunluk değerleri",
     "periodLocks": "Dönem kilitleri",
     "unavailable": "Silme önizlemesi yüklenemedi.",
-    "retry": "Yeniden dene"
+    "retry": "Yeniden dene",
+    "boundaryRows": "Sınır beyanı satırları",
+    "networkGasCompositions": "Şebeke gazı bileşimleri",
+    "bulkMappings": "Kaydedilmiş içe aktarma eşlemeleri",
+    "kinds": {
+      "activity": "Veri kayıtları",
+      "bulkPackage": "Yükleme paketleri",
+      "evidence": "Kanıt belgeleri",
+      "approvalDecision": "Onay ve ret kararları",
+      "calculation": "Hesaplanmış sonuçlar",
+      "publishedReport": "Yayımlanmış raporlar",
+      "closedYear": "Kapatılmış yıllar"
+    }
   }
 }

@@ -49,7 +49,7 @@ export default function StaffOrganisationsPage() {
         return <li key={row.id} className="flex flex-wrap items-center justify-between gap-4 p-4">
           <div><h2 className="font-semibold">{row.legalName}</h2>
             <p className="text-sm text-muted-foreground">{t(row.archivedAt ? "staff.archived" : "staff.active")}
-              {invite && <> · {t(invite.status === "accepted" ? "staff.accepted" : invite.status === "revoked" ? "staff.revoked" : invite.lastErrorCode ? "staff.failed" : invite.status === "sent" ? "staff.sent" : "staff.pending")}</>}
+              {invite && <> · {t(invite.status === "accepted" ? "staff.accepted" : invite.status === "revoked" ? "staff.revoked" : invite.issuanceState === "expired" ? "staff.expired" : invite.lastErrorCode ? "staff.failed" : invite.status === "sent" ? "staff.sent" : "staff.pending")}</>}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">

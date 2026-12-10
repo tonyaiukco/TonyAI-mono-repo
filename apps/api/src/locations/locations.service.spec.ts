@@ -599,18 +599,16 @@ describe('LocationsService', () => {
       });
     });
 
-    it('passes any other failure through unchanged, even with a record now at the site', async () => {
-      // Only the key's refusal means "a record arrived": an audit-insert or
-      // connection failure must surface as itself, not as a 409 about records.
+    it('propagates an audit failure after the location delete', async () => {
       const user = makeMasterkey();
       const existing = makeLocation({ subsidiaryId: 'sub-1' });
       prisma.location.findUnique.mockResolvedValue(existing);
-      prisma.activityRecord.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+      prisma.txClient.location.delete.mockResolvedValue(existing);
       const failure = new Error('audit insert failed');
-      prisma.txClient.location.delete.mockRejectedValue(failure);
+      audit.record.mockRejectedValueOnce(failure);
 
       await expect(service.remove(user, existing.id)).rejects.toBe(failure);
-      expect(prisma.txClient.activityRecord.findFirst).toHaveBeenCalledTimes(1);
+      expect(prisma.txClient.location.delete).toHaveBeenCalledWith({ where: { id: existing.id } });
     });
 
     it.each([

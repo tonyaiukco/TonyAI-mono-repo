@@ -15,6 +15,8 @@ import { randomUUID } from 'node:crypto';
 import { ActivityRecordStatus, UserRole } from '@tonyai/db';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient } from '@supabase/supabase-js';
+import { BulkUploadsService } from '../../src/bulk-uploads/bulk-uploads.service';
+import { MailService } from '../../src/mail/mail.service';
 import { AuthAdminService } from '../../src/users/auth-admin.service';
 import { PasswordResetService } from '../../src/users/password-reset.service';
 import { InvitationAcceptanceService } from '../../src/users/invitation-acceptance.service';
@@ -319,6 +321,9 @@ describe('independent organisation creation and customer handover', () => {
     const staffId = randomUUID();
     const otherStaffId = randomUUID();
     const personnel = [staffId, otherStaffId];
+    const mail = http.app.get(MailService);
+    const links = vi.spyOn(mail, 'invitationLink').mockImplementation(secret => 'https://example.test/invitation#' + secret);
+    const send = vi.spyOn(mail, 'send').mockResolvedValueOnce({ ok: false, code: 'smtp_failed' }).mockResolvedValue({ ok: true });
     try {
       for (const userId of personnel) {
         await owner.profile.create({ data: { id: userId, email: `int-${userId}@tonyai.test`, fullName: 'Personnel fixture' } });
@@ -348,7 +353,7 @@ describe('independent organisation creation and customer handover', () => {
       expect(ok(await http.call(staffId, 'POST', '/organisations', {
         ...body, firstCustomer: { ...body.firstCustomer, email: 'changed@example.test' },
       }), 201)).toEqual(created);
-      expect(await owner.invitationIssuance.count({ where: { organisationId: id, isBootstrap: true } })).toBe(1);
+      expect(await owner.invitationIssuance.count({ where: { organisationId: id } })).toBe(1);
       expect((await http.call(otherStaffId, 'POST', '/organisations', body)).status).toBe(404);
       const routes: [string, string, unknown?][] = [
         ['GET', '/staff/organisations'], ['POST', '/organisations', body],
@@ -378,7 +383,7 @@ describe('independent organisation creation and customer handover', () => {
       expect(preview).toMatchObject({ decision: { allowed: true }, creatorId: staffId,
         counts: { companies: 1, locations: 0, invitations: 1, reductionTargets: 0, intensityDenominators: 0, periodLocks: 0 } });
       const listed = ok(await http.call(staffId, 'GET', '/staff/organisations'));
-      expect(listed).toContainEqual(expect.objectContaining({ id, firstCustomerInvitation: expect.objectContaining({ attempts: 1 }) }));
+      expect(listed).toContainEqual(expect.objectContaining({ id, firstCustomerInvitation: expect.objectContaining({ attempts: 1, lastErrorCode: 'smtp_failed', lastErrorStep: 'email' }) }));
       const archiveName = 'Persisted archive name';
       await owner.organisation.update({ where: { id }, data: { legalName: archiveName } });
       const archived = ok(await http.call(staffId, 'PUT', `/staff/organisations/${id}/archive`, { archived: true }));
@@ -389,6 +394,15 @@ describe('independent organisation creation and customer handover', () => {
       expect(ok(await http.call(staffId, 'PUT', `/staff/organisations/${id}/archive`, { archived: false })).archivedAt).toBeNull();
       expect(ok(await http.call(staffId, 'POST', `/staff/organisations/${id}/first-customer-invitation/resend`)).firstCustomerInvitation.attempts).toBe(1);
       expect(await owner.invitationIssuance.count({ where: { organisationId: id, openKey: { not: null } } })).toBe(1);
+      expect(send).toHaveBeenCalledTimes(2);
+      const token = links.mock.calls[1]![0];
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(ok(await http.call(customer.id, 'POST', '/invitations/accept', { token }))).toEqual({ organisationId: id });
+      }
+      expect(await owner.auditLog.count({ where: { organisationId: id, entity: 'invitation', action: 'accept' } })).toBe(1);
+      const closed = await http.call(staffId, 'POST', `/staff/organisations/${id}/first-customer-invitation/resend`);
+      expect([closed.status, closed.json?.code]).toEqual([409, 'invitation_closed']);
+      expect(await owner.invitationIssuance.count({ where: { organisationId: id } })).toBe(2);
       const renamed = 'Changed legal name';
       await owner.organisation.update({ where: { id }, data: { legalName: renamed } });
       expect(ok(await http.call(staffId, 'DELETE', `/staff/organisations/${id}`))).toEqual({ id, deleted: true });
@@ -399,6 +413,8 @@ describe('independent organisation creation and customer handover', () => {
       })).toEqual([{ action: 'archive', organisationName: archiveName }, { action: 'create', organisationName: body.legalName },
         { action: 'delete', organisationName: renamed }, { action: 'restore', organisationName: archiveName }]);
     } finally {
+      send.mockRestore();
+      links.mockRestore();
       await owner.profile.deleteMany({ where: { id: { in: personnel } } });
     }
   });
@@ -1063,6 +1079,27 @@ describe('5.1/5.2 the bulk upload intake', () => {
       const kept = await owner.importBatch.findUniqueOrThrow({ where: { id }, select: { state: true, storagePath: true } });
       expect(kept.state, id).toBe('intake');
       expect(await objectExists(runtime, 'import-sources', kept.storagePath!)).toBe(true);
+    }
+    // With no upload in either tenant, the hourly pass keeps archived B's file,
+    // still cleans active A, and resumes B on the first pass after restore.
+    const staff = A.users.masterkey.id;
+    await owner.platformStaff.create({ data: { userId: staff } });
+    const archive = (value: boolean) => runtime.$executeRaw`SELECT public.set_organisation_archive(${staff}::uuid, ${B.organisationId}::uuid, ${value})`;
+    const sweep = http.app.get(BulkUploadsService);
+    try {
+      await archive(true);
+      await owner.$executeRaw`UPDATE import_batches SET created_at = now() - interval '25 hours', updated_at = now() - interval '25 hours' WHERE id = ${fresh.id}::uuid`;
+      await sweep.expireIntakes();
+      expect((await owner.importBatch.findUniqueOrThrow({ where: { id: fresh.id } })).state).toBe('discarded');
+      const kept = await owner.importBatch.findUniqueOrThrow({ where: { id: elsewhere.id } });
+      expect(await objectExists(runtime, 'import-sources', kept.storagePath!)).toBe(true);
+      await archive(false);
+      await sweep.expireIntakes();
+      expect((await owner.importBatch.findUniqueOrThrow({ where: { id: elsewhere.id } })).state).toBe('discarded');
+      expect(await objectExists(runtime, 'import-sources', kept.storagePath!)).toBe(false);
+    } finally {
+      await archive(false);
+      await owner.platformStaff.delete({ where: { userId: staff } });
     }
   });
 });

@@ -17,26 +17,27 @@ import { InvitationAcceptanceService } from './invitation-acceptance.service';
 const SECRET = 'A'.repeat(43);
 const PROFILE = '0a0a0a0a-0000-4000-8000-00000000000a';
 
-function harness(found: boolean, inUse: boolean, previouslyAccepted = false) {
+function harness(found: boolean, inUse: boolean, previouslyAccepted = false, bootstrap = false) {
   const queryRaw = vi.fn(async (strings: TemplateStringsArray) => {
     const sql = strings.join('?');
     if (sql.includes('FROM invitation_issuances x')) {
       // The stored audience is not read: it said existing_identity here.
       expect(sql).not.toMatch(/x\.audience/);
       return found
-        ? [{ profileId: PROFILE, email: 'p@x.io', expiresAt: new Date('2026-12-13T00:00:00.000Z'), legalName: 'Org B Ltd', tradingName: 'Org B' }]
+        ? [{ bootstrap, profileId: PROFILE, email: 'p@x.io', expiresAt: new Date('2026-12-13T00:00:00.000Z'), legalName: 'Org B Ltd', tradingName: 'Org B' }]
         : [];
     }
     if (sql.includes('accepted_at IS NOT NULL')) return [{ inUse }];
     throw new Error(`unexpected SQL: ${sql}`);
   });
+  const hasVerifiedEmail = vi.fn(async () => false);
   const handoffToken = vi.fn(async () => ({ tokenHash: 'hash', type: 'invite' as const }));
   const service = new InvitationAcceptanceService(
     { $queryRaw: queryRaw, auditLog: { findFirst: vi.fn(async () => previouslyAccepted ? { id: 1 } : null) } } as unknown as PrismaService,
-    { handoffToken } as unknown as AuthAdminService,
+    { handoffToken, hasVerifiedEmail } as unknown as AuthAdminService,
     {} as AuditService,
   );
-  return { service, handoffToken, queryRaw };
+  return { service, handoffToken, queryRaw, hasVerifiedEmail };
 }
 
 describe('InvitationAcceptanceService.open — the audience is decided by the identity now (PR2 review, item 19)', () => {
@@ -66,6 +67,13 @@ describe('InvitationAcceptanceService.open — the audience is decided by the id
     await expect(service.open(SECRET)).rejects.toBeInstanceOf(InvitationNoLongerValidError);
     await expect(service.open('short')).rejects.toBeInstanceOf(InvitationNoLongerValidError);
     expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(handoffToken).not.toHaveBeenCalled();
+  });
+
+  it('returns 503 if the Auth provider cannot verify a detached identity', async () => {
+    const { service, hasVerifiedEmail, handoffToken } = harness(true, false, false, true);
+    hasVerifiedEmail.mockRejectedValueOnce(new Error('unavailable'));
+    await expect(service.open(SECRET)).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(handoffToken).not.toHaveBeenCalled();
   });
 

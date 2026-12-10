@@ -91,6 +91,7 @@ const MATRIX: Record<Capability, string> = {
   'consolidation.write': 'M...',
   // phase3-round2-foundation: a new independent organisation (item 23); the live tree's moves and retirements (item 26).
   'organisation.create': 'M...',
+  'organisation_node.delete': 'MS..',
   'tree.restructure': 'M...',
   'location.write': 'MS..',
   'period_lock.write': 'M...',

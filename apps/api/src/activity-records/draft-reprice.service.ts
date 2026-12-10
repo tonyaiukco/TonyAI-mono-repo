@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { isDeepStrictEqual } from 'node:util';
 import { ActivityRecordStatus, Prisma, type ActivityRecord } from '@tonyai/db';
 import { EDITABLE_RECORD_STATUSES, isCalculated, usesTrCalculationRules, type ActivityCalculationSnapshot } from '@tonyai/shared-types';
+import { triggerRaise } from '../common/trigger-raise';
 import { AuditService } from '../audit/audit.service';
 import { CalculationsService } from '../calculations/calculations.service';
 import { compareSnapshots } from '../calculations/snapshot-staleness';
@@ -89,7 +90,7 @@ export class DraftRepriceService {
    */
   async run(apply: boolean): Promise<DraftRepriceReport> {
     const rows = await this.prisma.activityRecord.findMany({
-      where: { status: { in: [...OPEN, ...REVIEW] } },
+      where: { status: { in: [...OPEN, ...REVIEW] }, subsidiary: { organisation: { archivedAt: null } } },
       orderBy: { id: 'asc' },
     });
     const report: DraftRepriceReport = {
@@ -134,7 +135,12 @@ export class DraftRepriceService {
     if (!priced.ok) return result(row, 'refused', undefined, priced.refusal);
     if (!compareSnapshots(row.calculation, priced.calculation).stale) return result(row, 'up_to_date');
     if (!apply) return result(row, 'would_reprice', priced.calculation);
-    return this.write(row, priced.calculation);
+    try {
+      return await this.write(row, priced.calculation);
+    } catch (error) {
+      if (triggerRaise(error, ['TA036'])) return result(row, 'skipped', undefined, 'organisation_archived');
+      throw error;
+    }
   }
 
   private async periodLocked(row: ActivityRecord, client: Pick<Prisma.TransactionClient, 'periodLock'>): Promise<boolean> {

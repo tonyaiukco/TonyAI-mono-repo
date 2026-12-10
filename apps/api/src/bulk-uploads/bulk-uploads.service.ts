@@ -917,6 +917,8 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     const stale = await this.prisma.importBatch.findMany({
       where: {
         ...(organisationId ? { organisationId } : {}),
+        organisation: { archivedAt: null },
+        storagePath: { not: null },
         source: 'bulk',
         state: 'intake',
         ...idle,
@@ -929,25 +931,29 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     for (const s of stale) {
       if (!s.storagePath) continue;
       const ref: ObjectRef = { bucket: IMPORT_SOURCES_BUCKET, path: s.storagePath };
-      const done = await this.prisma.$transaction(async (tx) => {
-        // The age is asked again at the discard (PR2 review, N4): a promotion
-        // and demotion between the read and here renews `updatedAt`, and that
-        // intake — and its file — stays; so does one whose file changed.
-        const { count } = await tx.importBatch.updateMany({
-          where: { id: s.id, state: 'intake', storagePath: s.storagePath, ...idle },
-          data: { state: 'discarded', storagePath: null },
+      try {
+        const done = await this.prisma.$transaction(async (tx) => {
+          // The age is asked again at the discard (PR2 review, N4): a promotion
+          // and demotion between the read and here renews `updatedAt`, and that
+          // intake — and its file — stays; so does one whose file changed.
+          const { count } = await tx.importBatch.updateMany({
+            where: { id: s.id, state: 'intake', storagePath: s.storagePath, organisation: { archivedAt: null }, ...idle },
+            data: { state: 'discarded', storagePath: null },
+          });
+          if (count !== 1) return false;
+          await this.audit.recordSystem(
+            { organisationId: s.organisationId, action: 'delete', entity: 'import_batch', entityId: s.id, diff: { bulk: { state: { before: 'intake', after: 'discarded' }, fileRemoved: true, reason: 'intake_expired' } } },
+            tx,
+          );
+          await this.intents.enqueueDeletes(tx, [ref], { reason: 'bulk_upload.discard', organisationId: s.organisationId });
+          return true;
         });
-        if (count !== 1) return false;
-        await this.audit.recordSystem(
-          { organisationId: s.organisationId, action: 'delete', entity: 'import_batch', entityId: s.id, diff: { bulk: { state: { before: 'intake', after: 'discarded' }, fileRemoved: true, reason: 'intake_expired' } } },
-          tx,
-        );
-        await this.intents.enqueueDeletes(tx, [ref], { reason: 'bulk_upload.discard', organisationId: s.organisationId });
-        return true;
-      });
-      if (done) {
-        expired += 1;
-        await this.intents.runNow([ref]);
+        if (done) {
+          expired += 1;
+          await this.intents.runNow([ref]);
+        }
+      } catch (error) {
+        this.logger.warn(`Intake expiry failed for ${s.id}: ${(error as Error).name}`);
       }
     }
     return expired;

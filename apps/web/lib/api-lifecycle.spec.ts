@@ -21,7 +21,7 @@ it('sends lifecycle operations and reads their responses', async () => {
   const resent = { ...org, firstCustomerInvitation: { ...org.firstCustomerInvitation, status: 'sent', attempts: 2,
     lastAttemptAt: '2026-12-10T10:00:00Z', sentAt: '2026-12-10T10:00:00Z', lastErrorStep: null, lastErrorCode: null } };
   const preview = { target: company, creatorId: null, decision: { allowed: true },
-    counts: { companies: 0, locations: 0, assignments: 2, invitations: 0, reductionTargets: 0, intensityDenominators: 0, periodLocks: 0 } } satisfies DeletionPreviewDTO;
+    counts: { companies: 0, locations: 0, assignments: 2, invitations: 0, reductionTargets: 0, intensityDenominators: 0, periodLocks: 0, boundaryRows: 0, networkGasCompositions: 0, bulkMappings: 0 } } satisfies DeletionPreviewDTO;
   const deleted = { id: 'org', deleted: true };
   const create = { legalName: 'Holding', geographyCode: 'TR', country: 'TR' };
   const firstCustomer = { fullName: 'First Customer', email: 'customer@example.test', language: 'tr' } as const;

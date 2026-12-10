@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useAuthStore } from "@/lib/store";
 import { api } from "@/lib/api";
 import { useErrorToast } from "@/lib/i18n/hooks";
+import { can } from "@/lib/types";
 import type { DeletionPreviewDTO, DeletionTarget } from "@/lib/types";
 
 function preview(target: DeletionTarget) {
@@ -51,14 +52,14 @@ export function DeletionDialog({ target, name, onClose, onDeleted }: {
     } finally { setBusy(false); }
   }
 
-  const counts = ["companies", "locations", "assignments", "invitations", "reductionTargets", "intensityDenominators", "periodLocks"] as const;
+  const counts = ["companies", "locations", "assignments", "invitations", "reductionTargets", "intensityDenominators", "periodLocks", "boundaryRows", "networkGasCompositions", "bulkMappings"] as const;
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <DialogContent>
       <DialogHeader>
         <DialogTitle>{t("title", { name })}</DialogTitle>
         <DialogDescription>{!data ? t(failed ? "unavailable" : "loading") : data.decision.allowed ? t("confirmation")
           : data.decision.reason === "deletion_has_children" ? t("children", { companies: data.counts.companies, locations: data.counts.locations })
-          : data.decision.reason === "deletion_forbidden" ? t("forbidden") : t(target.kind === "location" ? "closeLocation" : "inventory")}</DialogDescription>
+          : data.decision.reason === "deletion_has_inventory" ? t(target.kind === "location" ? "closeLocation" : "inventory") + " " + data.decision.protected.map(kind => t(`kinds.${kind}`)).join(", ") : t("forbidden")}</DialogDescription>
       </DialogHeader>
       {data?.decision.allowed && <dl className="space-y-1">{counts.map(key => <div key={key} className="flex justify-between gap-4">
         <dt>{t(key)}</dt><dd>{data.counts[key]}</dd>
@@ -92,7 +93,7 @@ export function NodeDeletionMenu({ subsidiaryId, locationId, name, onDeleted }: 
     }, error => { if (active) showError(error); });
     return () => { active = false; };
   }, [open, organisationId, locationId, subsidiaryId, showError]);
-  if (!organisationId || (user?.role !== "masterkey" && user?.role !== "super_admin")) return null;
+  if (!organisationId || !user || !can(user.role, "organisation_node.delete")) return null;
   return <>
     <details onToggle={event => { setPermitted(false); setOpen(event.currentTarget.open); }}>
       <summary aria-label={t("visibility.actions", { name })} className="cursor-pointer p-2">•••</summary>

@@ -58,6 +58,7 @@ interface Db {
 function matches(row: Row, where: Row = {}): boolean {
   return Object.entries(where).every(([k, v]) => {
     if (v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date)) {
+      if (k === 'organisation') return matches(row.organisation ?? { archivedAt: null }, v);
       if ('in' in v) return (v.in as unknown[]).includes(row[k]);
       if ('not' in v) return row[k] !== v.not;
       if ('notIn' in v) return !(v.notIn as unknown[]).includes(row[k]);
@@ -1517,7 +1518,7 @@ describe('the intake lifecycle in full (PR2, item 29; qa-auditor review)', () =>
     const [[scoped], [global]] = prisma.importBatch.findMany.mock.calls as [{ where: Row; take: number; orderBy: Row }][];
     expect(scoped).toMatchObject({ where: { organisationId: 'org-x', source: 'bulk', state: 'intake', createdAt: { lt: new Date('2026-12-05T12:00:00.000Z') }, updatedAt: { lt: new Date('2026-12-05T12:00:00.000Z') } }, take: 20, orderBy: { createdAt: 'asc' } });
     expect(global.where).not.toHaveProperty('organisationId');
-    expect(global.where).toMatchObject({ createdAt: { lt: new Date('2026-12-05T12:00:00.000Z') }, updatedAt: { lt: new Date('2026-12-05T12:00:00.000Z') } });
+    expect(global.where).toMatchObject({ organisation: { archivedAt: null }, storagePath: { not: null }, createdAt: { lt: new Date('2026-12-05T12:00:00.000Z') }, updatedAt: { lt: new Date('2026-12-05T12:00:00.000Z') } });
   });
 
   it('expiry asks the age again at the discard: an intake renewed after it was read keeps its row and file (PR2 review, N4)', async () => {

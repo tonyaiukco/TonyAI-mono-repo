@@ -687,7 +687,7 @@ export class SubsidiariesService {
         if (counts[kind] > 0) blockerCounts.push({ kind, count: counts[kind] });
       }
       const target = { kind: 'company' as const, organisationId: row.organisationId, subsidiaryId: row.id };
-      const own = user.role === 'super_admin' && await nodeCreator(tx, target, row.creatorId) === user.id;
+      const own = can(user.role, 'organisation_node.delete') && !whole && await nodeCreator(tx, target, row.creatorId) === user.id;
       const hasBlockingDependents = whole || own
         ? !(await nodeDeletionPreview(tx, target, row.creatorId, true)).decision.allowed
         : blockerCounts.length > 0;
@@ -708,7 +708,7 @@ export class SubsidiariesService {
 
   async remove(user: RequestUser, id: string): Promise<{ id: string; deleted: true }> {
     const company = await this.loadScoped(user, id);
-    if (user.role !== 'masterkey' && user.role !== 'super_admin') {
+    if (!can(user.role, 'organisation_node.delete')) {
       throw new ForbiddenException(errorBody('deletion_forbidden', 'You cannot delete this item.'));
     }
     // Delete + audit in one transaction: the row is gone afterwards, so a
@@ -743,7 +743,7 @@ export class SubsidiariesService {
       const refs: ObjectRef[] = logo ? [{ bucket: COMPANY_LOGOS_BUCKET, path: logo.storagePath }] : [];
       if (logo) {
         await tx.subsidiaryLogo.delete({ where: { subsidiaryId: id } });
-        await this.audit.record(user, {
+        await this.audit.record(actor, {
           action: 'delete', entity: 'subsidiary_logo', entityId: id,
           diff: { before: { fileName: logo.fileName, mimeType: logo.mimeType, sizeBytes: logo.sizeBytes, sha256: logo.sha256 }, after: null, reason: 'company deleted' },
         }, tx);

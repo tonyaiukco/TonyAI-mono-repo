@@ -1,3 +1,4 @@
+import { removableSetupCounts } from './removable-setup-counts';
 import { hasStoredCalculation } from './deletion-calculations';
 import type { Prisma } from '@tonyai/db';
 import type { DeletionPreviewDTO, ProtectedInventoryKind } from '@tonyai/shared-types';
@@ -15,14 +16,13 @@ export async function organisationDeletionPreview(tx: Prisma.TransactionClient, 
   const org = await tx.organisation.findUnique({ where: { id: organisationId }, select: { id: true } });
   if (!org) throw new ResourceNotFoundError('organisation_not_found');
   const company = { subsidiary: { organisationId } };
-  const organisationRoles: Prisma.EnumUserRoleFilter = { in: ['masterkey', 'auditor'] };
   const tenant = { organisationId };
   const [companies, locations, grants, memberships, invitations, reductionTargets, intensityDenominators, periodLocks,
     activity, fuel, imports, evidence, reviews, decisions, datasets, reports, closures, creation, calculated] = await Promise.all([
     tx.subsidiary.count({ where: tenant }),
     tx.location.count({ where: company }),
     tx.userSubsidiaryAccess.count({ where: tenant }),
-    tx.organisationMembership.count({ where: { organisationId, removedAt: null, acceptedAt: { not: null }, role: organisationRoles } }),
+    tx.organisationMembership.count({ where: { organisationId, removedAt: null, acceptedAt: { not: null } } }),
     tx.organisationMembership.count({ where: { organisationId, removedAt: null, acceptedAt: null, invitationIssuances: { some: { openKey: { not: null } } } } }),
     tx.target.count({ where: company }), tx.subsidiaryDenominator.count({ where: company }), tx.periodLock.count({ where: company }),
     tx.activityRecord.findFirst({ where: company, select: { id: true } }),
@@ -48,7 +48,7 @@ export async function organisationDeletionPreview(tx: Prisma.TransactionClient, 
   return {
     target: { kind: 'organisation', organisationId },
     creatorId: creation?.actorId ?? null,
-    counts: { companies, locations, assignments: grants + memberships, invitations, reductionTargets, intensityDenominators, periodLocks },
+    counts: { companies, locations, assignments: grants + memberships, invitations, reductionTargets, intensityDenominators, periodLocks, ...await removableSetupCounts(tx, { kind: 'organisation', organisationId }) },
     decision: inventory.length ? { allowed: false, reason: 'deletion_has_inventory', protected: inventory } : { allowed: true },
   };
 }

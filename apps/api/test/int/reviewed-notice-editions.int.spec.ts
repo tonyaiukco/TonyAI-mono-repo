@@ -28,6 +28,7 @@ it('gates an auditor by edition, preserves an independent receipt on revision an
       const rows = await tx.subsidiary.findMany({ where: { id: tenant.subsidiaryId }, select: { id: true } });
       expect(await tx.hiddenCompany.count({ where: { subsidiaryId: tenant.subsidiaryId } })).toBe(rows.length);
       expect(await tx.hiddenOrganisation.count({ where: { organisationId: tenant.organisationId } })).toBe(rows.length);
+      expect(await tx.$queryRaw`SELECT public.can_read_selector_preference(${tenant.organisationId}::uuid, ${tenant.subsidiaryId}::uuid) AS allowed`).toEqual([{ allowed: rows.length > 0 }]);
       await tx.$executeRawUnsafe('RESET ROLE');
       return rows.length;
     };

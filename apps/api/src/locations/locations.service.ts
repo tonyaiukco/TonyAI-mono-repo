@@ -369,7 +369,7 @@ export class LocationsService {
 
   async remove(user: RequestUser, id: string): Promise<{ id: string; deleted: true }> {
     const location = await this.loadScoped(user, id);
-    if (user.role !== 'masterkey' && user.role !== 'super_admin') {
+    if (!can(user.role, 'organisation_node.delete')) {
       throw new ForbiddenException(errorBody('deletion_forbidden', 'You cannot delete this item.'));
     }
     await this.prisma.$transaction(async tx => {
