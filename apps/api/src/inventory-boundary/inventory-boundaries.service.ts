@@ -42,8 +42,7 @@ import {
  * with the version's header locked FOR UPDATE as its first statement (W8, PR
  * B's (6)). Every rule the guard holds is checked here first: the version
  * open, a key never changed (rows are deleted and inserted, never updated),
- * a site within its subsidiary's months (the DTOs), no declared subsidiary or
- * site deleted (W9 — their own delete paths). So a TA014 that still arrives is
+ * and a site within its subsidiary's months (the DTOs). So a TA014 that still arrives is
  * a defect: logged and answered as an internal error, never as "frozen" (E7).
  * Each write's audit row is written in that write's transaction.
  */
@@ -151,9 +150,34 @@ export class InventoryBoundariesService {
       // An associate or a sector group is outside the boundary (D6, TA022): a
       // copy of a version declaring one, from before it was ticked, leaves it
       // out, and its audit row says so.
-      const leftOut =
-        copy === null ? [] : (await lockCompanies(tx, copy.subsidiaries.map((s) => s.subsidiaryId))).filter((c) => !holdsRecords(c)).map((c) => c.id);
-      if (copy !== null && leftOut.length > 0) copy = withoutSubsidiaries(copy, new Set(leftOut));
+      const closedCompanies: string[] = [];
+      const retiredCompanies: string[] = [];
+      const retiredSites: string[] = [];
+      if (copy !== null) {
+        const companies = await lockCompanies(tx, copy.subsidiaries.map(s => s.subsidiaryId));
+        const current = new Map(companies.filter(c => c.organisationId === organisationId).map(c => [c.id, c]));
+        for (const { subsidiaryId } of copy.subsidiaries) {
+          const company = current.get(subsidiaryId);
+          if (!company) retiredCompanies.push(subsidiaryId);
+          else if (!holdsRecords(company)) closedCompanies.push(subsidiaryId);
+        }
+        const omitted = new Set([...retiredCompanies, ...closedCompanies]);
+        if (omitted.size) copy = withoutSubsidiaries(copy, omitted);
+        if (copy.sites.length) {
+          const ids = copy.sites.map(s => s.locationId).sort();
+          const live = await tx.$queryRaw<{ id: string }[]>`
+            SELECT l.id::text AS id FROM locations l JOIN subsidiaries s ON s.id = l.subsidiary_id
+            WHERE s.organisation_id = ${organisationId}::uuid AND l.id = ANY(${ids}::uuid[])
+            ORDER BY l.id FOR KEY SHARE OF l`;
+          const surviving = new Set(live.map(l => l.id));
+          retiredSites.push(...ids.filter(id => !surviving.has(id)));
+          copy = { ...copy,
+            sites: copy.sites.filter(s => surviving.has(s.locationId)),
+            cells: copy.cells.filter(c => c.locationId === null || surviving.has(c.locationId)),
+            sources: copy.sources.filter(s => s.locationId === null || surviving.has(s.locationId)),
+          };
+        }
+      }
       const newest = await tx.inventoryBoundary.findFirst({
         where: { organisationId, reportingYear: dto.reportingYear },
         orderBy: { version: 'desc' },
@@ -174,7 +198,9 @@ export class InventoryBoundariesService {
             reportingYear: header.reportingYear,
             version: header.version,
             ...(dto.copyOf !== undefined ? { copyOf: dto.copyOf } : {}),
-            ...(leftOut.length > 0 ? { leftOutClosedSubsidiaries: [...leftOut].sort() } : {}),
+            ...(retiredSites.length ? { leftOutRetiredLocations: retiredSites } : {}),
+            ...(retiredCompanies.length ? { leftOutRetiredSubsidiaries: retiredCompanies.sort() } : {}),
+            ...(closedCompanies.length ? { leftOutClosedSubsidiaries: closedCompanies.sort() } : {}),
           },
         },
         tx,
@@ -233,7 +259,7 @@ export class InventoryBoundariesService {
     }, declaredParentGone);
   }
 
-  /** Removes a subsidiary from an open version — the blocker W9's 409 asks to clear. */
+  /** Removes a subsidiary and its dependent setup from one open version. */
   async deleteSubsidiary(user: RequestUser, id: string, subsidiaryId: string): Promise<InventoryBoundaryVersionDTO> {
     const organisationId = this.declarationWriterOrganisation(user, subsidiaryId);
     return this.write('delete_subsidiary', id, async (tx) => {

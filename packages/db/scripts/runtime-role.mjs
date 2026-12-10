@@ -458,7 +458,7 @@ export const RUNTIME_COLUMN_UPDATES = Object.freeze({
   // The consolidation approach (inc26-group-tree, D8) and the row's version;
   // never the organisation's name, country, geography or offboarding.
   // inc26-central-reporter-onboarding (D8): the wizard's finish, set once.
-  organisations: ['consolidation_approach', 'updated_at', 'onboarding_completed_at', 'archived_at'],
+  organisations: ['consolidation_approach', 'updated_at', 'onboarding_completed_at'],
   // What `confirm` writes — and PR C's capture, which freezes unconfirmed —
   // the four columns the guard lets change (TA014); never the organisation,
   // year, version or author.
@@ -500,7 +500,8 @@ export const FACTOR_LOADER_COLUMN_UPDATES = Object.freeze({
 
 const STAFF_DELETE_SIGNATURE = 'delete_setup_organisation(uuid, uuid)';
 const STAFF_DELETER = 'tonyai_organisation_deleter';
-const RUNTIME_DEFINERS = Object.freeze([...RUNTIME_CATALOGUE_READERS, STAFF_DELETE_SIGNATURE]);
+const RUNTIME_DEFINERS = Object.freeze([...RUNTIME_CATALOGUE_READERS, STAFF_DELETE_SIGNATURE,
+  'require_enabled_staff(uuid)', 'set_organisation_archive(uuid, uuid, boolean)']);
 
 const RUNTIME_SPEC = Object.freeze({
   role: RUNTIME_ROLE,
@@ -725,7 +726,7 @@ async function checkRole(query, spec) {
          LEFT JOIN pg_catalog.pg_proc p
            ON p.pronamespace = 'public'::regnamespace
           AND p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')' = x.signature
-        WHERE x.signature = '${STAFF_DELETE_SIGNATURE}' OR EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE x.signature NOT IN (${sqlList(RUNTIME_CATALOGUE_READERS)}) OR EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                        WHERE n.nspname = 'storage' AND c.relname = 'objects')
         ORDER BY 1`,
     );
@@ -1120,6 +1121,7 @@ export async function checkFunctionExecutors(query, clientCallable = CLIENT_CALL
     ...executors
       .filter((e) => !(Object.hasOwn(clientCallable, e.signature) && clientCallable[e.signature].includes(e.grantee)))
       .filter((e) => !(e.grantee === RUNTIME_ROLE && !e.trigger && RUNTIME_DEFINERS.includes(e.signature)))
+      .filter((e) => !(e.grantee === STAFF_DELETER && e.signature === 'lock_organisation_lifecycle(uuid)' && !e.trigger))
       .map(
         (e) =>
           `${e.grantee} may EXECUTE public.${e.fn}(${e.args ?? ''}) — ${e.trigger ? 'attach it to a table of its own' : 'call it, through /rpc too'}; only its owner may`,
@@ -1176,6 +1178,19 @@ const INVENTORY_BOUNDARY_ROW_TABLES = Object.freeze([
   'inventory_sources',
 ]);
 export const INTEGRITY_TRIGGERS = Object.freeze([
+  ...[
+    'organisations', 'profiles', 'subsidiaries', 'locations', 'activity_records', 'import_batches', 'evidence',
+    'subsidiary_logos', 'evidence_readings', 'activity_record_evidence', 'period_locks', 'targets',
+    'subsidiary_denominators', 'network_gas_compositions', 'user_subsidiary_access', 'audit_log', 'storage_intents',
+    'inventory_boundaries', 'inventory_boundary_subsidiaries', 'inventory_boundary_sites', 'inventory_attribution_policies',
+    'inventory_applicability_cells', 'inventory_sources', 'report_datasets', 'report_issuances', 'fuel_accounts',
+    'fuel_batches', 'fuel_dedupe_keys', 'fuel_rows', 'bulk_rows', 'bulk_mappings', 'membership_notices',
+    'organisation_memberships', 'membership_access_removals', 'invitation_issuances', 'review_assignments',
+    'boundary_declarations', 'boundary_declaration_entities', 'boundary_declaration_policies', 'boundary_declaration_cells',
+    'boundary_declaration_sources', 'reporting_year_closures', 'reporting_year_closure_exclusions',
+    'reporting_year_revisions', 'chart_sector_colours'
+  ].map(table => ({ table, trigger: 'guard_archived_tenant_write', fn: 'guard_archived_tenant_write',
+    type: ROW | ON.insert | ON.update | ON.delete, definer: true })),
   { table: 'activity_records', trigger: 'activity_records_snapshot_immutable', fn: 'activity_records_snapshot_immutable', type: ROW | BEFORE | ON.update },
   { table: 'activity_records', trigger: 'activity_records_slot_kind', fn: 'activity_records_slot_kind', type: ROW | BEFORE | ON.insert | ON.update },
   { table: 'activity_records', trigger: 'activity_records_committed_delete', fn: 'activity_records_committed_delete', type: ROW | BEFORE | ON.delete },
@@ -1226,10 +1241,18 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
   { table: 'organisations', trigger: 'organisation_identity_fixed', fn: 'organisation_identity_fixed', type: ROW | BEFORE | ON.update, columns: ['id'] },
   { table: 'organisations', trigger: 'claim_organisation_identity', fn: 'claim_organisation_identity', type: ROW | ON.insert, definer: true },
   { table: 'organisations', trigger: 'organisations_delete_owner_only', fn: 'organisations_delete_owner_only', type: ROW | BEFORE | ON.delete },
+  { table: 'organisations', trigger: 'guard_organisation_archive_state', fn: 'guard_organisation_archive_state', type: ROW | BEFORE | ON.insert | ON.update },
   { table: 'subsidiaries', trigger: 'subsidiaries_stay_in_organisation', fn: 'subsidiaries_stay_in_organisation', type: ROW | BEFORE | ON.update },
   // LP4-02: a release left unsealed by its loading transaction is refused at
   // the commit — a constraint trigger, DEFERRABLE INITIALLY DEFERRED.
   { table: 'factor_releases', trigger: 'factor_releases_sealed_at_commit', fn: 'factor_releases_sealed_at_commit', type: ROW | ON.insert, deferred: true },
+  ...['inventory_boundary_subsidiaries', 'inventory_boundary_sites'].map(table => ({
+    table, trigger: 'boundary_require_live_node', fn: 'boundary_require_live_node', type: ROW | BEFORE | ON.insert, definer: true,
+  })),
+  ...['subsidiaries', 'locations'].flatMap(table => [
+    { table, trigger: 'boundary_remove_open_node', fn: 'boundary_remove_open_node', type: ROW | BEFORE | ON.delete, definer: true },
+    { table, trigger: 'boundary_preserve_node_identity', fn: 'boundary_preserve_node_identity', type: ROW | ON.insert | ON.update, definer: true },
+  ]),
   // LP3-04 PR B: a frozen inventory boundary version takes no change, the
   // owner's included (TA014) — SECURITY DEFINER, to read its header FOR SHARE
   // and copy the names in as it freezes.
@@ -1341,6 +1364,33 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
  * fails until it does).
  */
 export const INTEGRITY_CHECKS = Object.freeze([
+  // Existing constraints on tables now protected by the archive trigger.
+  ['bulk_mappings', 'bulk_mappings_category_check', 'a075935c2f3130215a7fd46d25f8b52c'],
+  ['bulk_mappings', 'bulk_mappings_kind_check', 'd804bcfd404042075355b0e7dc0e94e2'],
+  ['bulk_mappings', 'bulk_mappings_updated_check', '8c3de1941e15b24ae45dec96cd136306'],
+  ['chart_sector_colours', 'chart_sector_colours_palette_slot_check', '1d25e3c82ffaba66fd29afb1dea1e0e9'],
+  ['evidence', 'evidence_sha256_hex', 'c294edbecbbf522ce8f57ec2f6dfa160'],
+  ['evidence', 'evidence_source_check', '2f3034d0c0289ebcbe825c606d1f9745'],
+  ['evidence_readings', 'evidence_readings_invoices_check', '302c5b3e1b05b3ed45df72fc1947fe3f'],
+  ['evidence_readings', 'evidence_readings_page_count_check', '09330dfe301fad9f5cc1bdfa58f05b1d'],
+  ['evidence_readings', 'evidence_readings_status_check', 'da0f07d49da31239d8650fbc16ae57d3'],
+  ['evidence_readings', 'evidence_readings_version_check', '789ad159aeddbe05f042ad81fe04f37b'],
+  ['fuel_accounts', 'fuel_accounts_code_check', 'f330db32ca84d28c4749a96bfb6328e4'],
+  ['fuel_accounts', 'fuel_accounts_source_check', '03f5dd8380d367e2b4870626aa8e211b'],
+  ['fuel_accounts', 'fuel_accounts_state_check', 'f7700d52ca0f456d6b90b2bbd7c65bba'],
+  ['fuel_dedupe_keys', 'fuel_dedupe_keys_secret_check', 'ad9d518c84060d5edbe48db54c640e3f'],
+  ['membership_notices', 'membership_notices_companies_check', 'c240d791bf17f81990341c153273a2fa'],
+  ['membership_notices', 'membership_notices_status_check', '2b6c7237f2e3cf72d778feeccd800c6d'],
+  ['review_assignments', 'review_assignments_queue_check', '9e44c1c50ce6d3f10b74e3095a48151e'],
+  ['review_assignments', 'review_assignments_reason_check', '191c306d5fdd8c436adf27773aa76625'],
+  ['review_assignments', 'review_assignments_receiver_queue_check', 'cce6db5f586e0eac3dd4909663c75822'],
+  ['review_assignments', 'review_assignments_subject_check', 'b27c2e2cf994dee402846b8e343d0999'],
+  ['review_assignments', 'review_assignments_submission_count_check', 'bcdf6d0e8979923fcd7c6561ea7d61df'],
+  ['subsidiary_logos', 'subsidiary_logos_file_name_check', 'b7caf79b1b80ab289cb97eb3c59a63ad'],
+  ['subsidiary_logos', 'subsidiary_logos_mime_type_check', 'adf98ae24d2dacffd40213e65a568f9d'],
+  ['subsidiary_logos', 'subsidiary_logos_sha256_check', 'c294edbecbbf522ce8f57ec2f6dfa160'],
+  ['subsidiary_logos', 'subsidiary_logos_size_check', '9f56084108a1d730c8f57c9087fd41ac'],
+  ['subsidiary_logos', 'subsidiary_logos_storage_path_check', 'a6f8c54bfd31f72cf9852b79002be097'],
   ['network_gas_compositions', 'network_gas_compositions_values_check', '4f92625a5b16d1df855d89c684eee441'],
   ['bulk_rows', 'bulk_rows_period_check', '40f9aa108188fc23b8bd7a772c200576'],
   ['bulk_rows', 'bulk_rows_skip_reason_check', '708c3b24145280c663f7c33f1ac42af6'],

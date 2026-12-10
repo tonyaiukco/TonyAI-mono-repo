@@ -368,7 +368,6 @@ model Subsidiary {
   // carried over from before the tree. Never updated by the runtime role.
   createdByRole          UserRole?                       @map("created_by_role")
   locations              Location[]
-  inventoryBoundaries    InventoryBoundarySubsidiary[]
   access                 UserSubsidiaryAccess[]
   activityRecords        ActivityRecord[]
   /// Records of other companies this company entered as a central reporter's
@@ -433,7 +432,8 @@ model Location {
   retiredBy           String?                     @map("retired_by") @db.Uuid
   activityRecords     ActivityRecord[]
   declarationEntities BoundaryDeclarationEntity[]
-  inventoryBoundaries InventoryBoundarySite[]
+  declarationCells    BoundaryDeclarationCell[]
+  declarationSources  BoundaryDeclarationSource[]
   fuelBatches         FuelBatch[]
   bulkRows            BulkRow[]
   bulkMappings        BulkMapping[]
@@ -1238,14 +1238,7 @@ model InventoryBoundarySubsidiary {
   organisationId String                       @map("organisation_id") @db.Uuid
   subsidiaryId   String                       @map("subsidiary_id") @db.Uuid
   boundary       InventoryBoundary            @relation(fields: [boundaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
-  // CASCADE, and the guard refuses it while the version stands (W9): a
-  // subsidiary named in a boundary is not deleted. Not NO ACTION: when the
-  // organisation is deleted, its subsidiaries' and its boundaries' cascades run
-  // in trigger order, and a NO ACTION check queued by the first could run
-  // before the second removes these rows (the order LP1-03 measured for
-  // `user_subsidiary_access`). The guard admits the cascade once the version
-  // itself is gone — the organisation's deletion (W10).
-  subsidiary     Subsidiary                   @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  // Snapshot identity: inserts require a live company in this organisation.
   // Inclusive operating months of the reporting year (W6).
   firstMonth     Int                          @map("first_month")
   lastMonth      Int                          @map("last_month")
@@ -1267,9 +1260,7 @@ model InventoryBoundarySite {
   subsidiaryId  String                       @map("subsidiary_id") @db.Uuid
   locationId    String                       @map("location_id") @db.Uuid
   subsidiary    InventoryBoundarySubsidiary  @relation(fields: [boundaryId, subsidiaryId], references: [boundaryId, subsidiaryId], onDelete: Cascade, onUpdate: NoAction)
-  // The site's own subsidiary (LP4-01's key); CASCADE refused by the guard,
-  // as the subsidiary's above (W9, W10).
-  location      Location                     @relation(fields: [locationId, subsidiaryId], references: [id, subsidiaryId], onDelete: Cascade, onUpdate: NoAction)
+  // Snapshot identity: inserts require a live location in this company.
   firstMonth    Int                          @map("first_month")
   lastMonth     Int                          @map("last_month")
   locationName  String?                      @map("location_name")
@@ -2042,6 +2033,7 @@ model BoundaryDeclarationCell {
   subsidiary     Subsidiary          @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
   locationKey    String              @map("location_key") @db.Uuid
   locationId     String?             @map("location_id") @db.Uuid
+  location                Location?           @relation(fields: [locationId, subsidiaryId], references: [id, subsidiaryId], onDelete: Cascade, onUpdate: NoAction)
   category       String
   applicability  String
   reason         String?
@@ -2061,6 +2053,7 @@ model BoundaryDeclarationSource {
   subsidiaryId            String              @map("subsidiary_id") @db.Uuid
   subsidiary              Subsidiary          @relation(fields: [subsidiaryId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)
   locationId              String?             @map("location_id") @db.Uuid
+  location                Location?           @relation(fields: [locationId, subsidiaryId], references: [id, subsidiaryId], onDelete: Cascade, onUpdate: NoAction)
   locationKey             String              @map("location_key") @db.Uuid
   name                    String
   scope                   Int

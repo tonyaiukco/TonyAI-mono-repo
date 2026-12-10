@@ -136,7 +136,7 @@ async function pastCooldown(profileId: string): Promise<void> {
 
 const organisationsNamed = (legalName: string) => owner.organisation.count({ where: { legalName } });
 const subsidiariesOf = (organisationId: string) =>
-  owner.subsidiary.findMany({ where: { organisationId }, include: { locations: true, access: true, inventoryBoundaries: true } });
+  owner.subsidiary.findMany({ where: { organisationId }, include: { locations: true, access: true } });
 
 beforeAll(async () => {
   tag = randomUUID().slice(0, 8);
@@ -209,8 +209,8 @@ describe('a new address — the organisation, its default subsidiary, its first 
       parentId: null,
       locations: [],
       access: [],
-      inventoryBoundaries: [],
     });
+    expect(await owner.inventoryBoundarySubsidiary.count({ where: { organisationId: profile.organisationId! } })).toBe(0);
     // PR2: the first administrator's membership is pending until its link is accepted; one generation, issued by nobody.
     expect(await membershipOf(profile.id)).toMatchObject({ organisationId: profile.organisationId, role: 'masterkey', acceptedAt: null });
     expect(await generationsOf(profile.id)).toEqual([expect.objectContaining({

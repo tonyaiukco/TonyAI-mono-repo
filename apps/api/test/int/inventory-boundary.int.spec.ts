@@ -1,8 +1,8 @@
 /**
  * LP3-04 PR B — the declared inventory boundary on the real database
  * (Decisions 2026-10-15 (second), W1–W13): its keys and CHECKs, the freeze
- * guard (TA014) against every writer, the owner included, the deletions it
- * refuses (W9) and the one it admits (W10), RLS and the client roles, and the
+ * guard (TA014) against every writer, the owner included, live-node deletion
+ * and frozen history, organisation deletion (W10), RLS and the client roles, and the
  * capture snapshot the reader and the one factor lookup share — an erratum
  * committed by another session does not reach a capture already reading.
  */
@@ -16,6 +16,8 @@ import { AuditService } from '../../src/audit/audit.service';
 import { CalculationsService } from '../../src/calculations/calculations.service';
 import { CaptureSnapshot, CaptureSnapshotError } from '../../src/common/capture-snapshot';
 import { readInventoryBoundary } from '../../src/inventory-boundary/boundary-reader';
+import { readBoundaryRows, readVersionRows } from '../../src/inventory-boundary/boundary-rows';
+import { buildBoundarySnapshot } from '../../src/inventory-boundary/boundary-snapshot';
 import { LocationsService } from '../../src/locations/locations.service';
 import type { PrismaService } from '../../src/prisma/prisma.service';
 import { SubsidiariesService } from '../../src/subsidiaries/subsidiaries.service';
@@ -635,41 +637,105 @@ describe('a frozen version takes no change (TA014)', () => {
   });
 });
 
-describe('deletion: a declared subsidiary or site stays (W9); the organisation takes its versions (W10)', () => {
-  it('refuses the owner deleting a declared site or subsidiary, open version or frozen', async () => {
-    for (const frozen of [false, true]) {
-      expect(
-        await refusedAsOwner(async (tx) => {
-          await createBoundary(tx, a, { locationId: siteA, frozen });
-          await tx.location.delete({ where: { id: siteA } });
-        }),
-        `site, frozen ${frozen}`,
-      ).toBe('TA014');
-      // A subsidiary with a site is refused first for holding a facility
-      // (inc26-group-tree, RD9, TA023); the company-only case below is where
-      // the declaration's own check (TA014) answers.
-      expect(
-        await refusedAsOwner(async (tx) => {
-          await createBoundary(tx, a, { locationId: siteA, frozen });
-          await tx.subsidiary.delete({ where: { id: a.subsidiaryId } });
-        }),
-        `subsidiary, frozen ${frozen}`,
-      ).toBe('TA023');
-      // Declared at company level alone — no site of it in the version, so
-      // the subsidiary's own check, not a site's, is what refuses.
-      expect(
-        await refusedAsOwner(async (tx) => {
-          const bare = await tx.subsidiary.create({ data: { organisationId: a.organisationId, legalName: 'Int-test company-only subsidiary', geographyCode: 'UK' } });
-          const { id } = await tx.inventoryBoundary.create({ data: header(a, { version: 50 }) });
-          await tx.inventoryBoundarySubsidiary.create({
-            data: { boundaryId: id, organisationId: a.organisationId, subsidiaryId: bare.id, firstMonth: 1, lastMonth: 12 },
-          });
-          if (frozen) await tx.inventoryBoundary.update({ where: { id }, data: { frozenAt: new Date() } });
-          await tx.subsidiary.delete({ where: { id: bare.id } });
-        }),
-        `company-only subsidiary, frozen ${frozen}`,
-      ).toBe('TA014');
+describe('live node deletion and boundary history', () => {
+  it('cleans up open setup and preserves the complete frozen snapshot after site and company deletion', async () => {
+    const isolated = await createTenant();
+    try {
+      const company = await owner.subsidiary.create({ data: { organisationId: isolated.organisationId, legalName: 'Boundary history', geographyCode: 'UK' } });
+      const site = await owner.location.create({ data: { subsidiaryId: company.id, name: 'Boundary history site', geographyCode: 'UK' } });
+      const tenant = { ...isolated, subsidiaryId: company.id };
+      const frozen = await createBoundary(owner, tenant, { locationId: site.id, frozen: true, version: 80 });
+      const open = await createBoundary(owner, tenant, { locationId: site.id, version: 81 });
+      const siblingSite = await owner.location.create({ data: { subsidiaryId: isolated.subsidiaryId, name: 'Other site', geographyCode: 'UK' } });
+      await createRows(owner, open.boundaryId, isolated.organisationId, isolated.subsidiaryId, siblingSite.id);
+      const version = await owner.inventoryBoundary.findUniqueOrThrow({ where: { id: frozen.boundaryId } });
+      const before = await readVersionRows(owner, version.id);
+      const snapshot = buildBoundarySnapshot(await readBoundaryRows(owner, version));
+      const declaration = await owner.boundaryDeclaration.create({ data: { organisationId: isolated.organisationId, reportingYear: 2026 } });
+      const siteRow = { declarationId: declaration.id, organisationId: isolated.organisationId, subsidiaryId: company.id, locationId: site.id, locationKey: site.id };
+      await owner.boundaryDeclarationCell.create({ data: { ...siteRow, category: 'Electricity', applicability: 'included' } });
+      await owner.boundaryDeclarationSource.create({ data: { ...siteRow, sourceKey: randomUUID(), name: 'Annual meter', scope: 2, mapping: 'mapped', applicability: 'included' } });
+      const foreignSite = { ...siteRow, locationId: siteB, locationKey: siteB };
+      expect(FK).toContain(sqlstateOf(await failure(owner.boundaryDeclarationCell.create({
+        data: { ...foreignSite, category: 'Electricity', applicability: 'included' },
+      }))));
+      expect(FK).toContain(sqlstateOf(await failure(owner.boundaryDeclarationSource.create({
+        data: { ...foreignSite, sourceKey: randomUUID(), name: 'Wrong site', scope: 2, mapping: 'mapped', applicability: 'included' },
+      }))));
+      await owner.location.delete({ where: { id: site.id } });
+      expect(await owner.boundaryDeclarationCell.count({ where: siteRow })).toBe(0);
+      expect(await owner.boundaryDeclarationSource.count({ where: siteRow })).toBe(0);
+      const openRows = await readVersionRows(owner, open.boundaryId);
+      expect(openRows.subsidiaries).toHaveLength(2);
+      expect(openRows.sites.map(s => s.locationId)).toEqual([siblingSite.id]);
+      expect(openRows.cells.filter(c => c.locationId === site.id)).toHaveLength(0);
+      expect(openRows.sources.filter(s => s.locationId === site.id)).toHaveLength(0);
+      await owner.subsidiary.delete({ where: { id: company.id } });
+      const survivingRows = await readVersionRows(owner, open.boundaryId);
+      for (const rows of Object.values(survivingRows)) {
+        expect(rows).toMatchObject([{ subsidiaryId: isolated.subsidiaryId }]);
+      }
+      expect(await readVersionRows(owner, version.id)).toEqual(before);
+      expect(buildBoundarySnapshot(await readBoundaryRows(owner, version))).toEqual(snapshot);
+    } finally {
+      await isolated.cleanup();
     }
+  });
+
+  it('admits the owner replaying declaration rows before their header and live nodes', async () => {
+    await withRollback(owner, async tx => {
+      const companyId = randomUUID();
+      const locationId = randomUUID();
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+      const versionId = randomUUID();
+      await tx.inventoryBoundarySubsidiary.create({ data: { boundaryId: versionId, organisationId: a.organisationId,
+        subsidiaryId: companyId, firstMonth: 1, lastMonth: 12, subsidiaryName: 'Historical company', geographyCode: 'TR' } });
+      await tx.inventoryBoundarySite.create({ data: { boundaryId: versionId, subsidiaryId: companyId, locationId,
+        firstMonth: 2, lastMonth: 10, locationName: 'Historical site', geographyCode: 'TR' } });
+      expect((await readVersionRows(tx, versionId)).sites).toMatchObject([{ locationId, locationName: 'Historical site' }]);
+    });
+  });
+
+  it('rejects reusing a retained site UUID in the same or a different tenant', async () => {
+    for (const target of [a, b]) {
+      expect(FK).toContain(await refusedAsOwner(async tx => {
+        await createBoundary(tx, a, { locationId: siteA, frozen: true, version: 82 });
+        await tx.location.delete({ where: { id: siteA } });
+        await tx.location.create({ data: { id: siteA, subsidiaryId: target.subsidiaryId, name: 'Reused', geographyCode: 'UK' } });
+      }));
+    }
+  });
+
+  it('reserves a retired company UUID for its frozen declaration across tenants', async () => {
+    for (const target of [a, b]) {
+      expect(FK).toContain(await refusedAsOwner(async tx => {
+        const company = await tx.subsidiary.create({ data: { organisationId: a.organisationId, legalName: 'History owner', geographyCode: 'UK' } });
+        const boundary = await tx.inventoryBoundary.create({ data: header(a, { version: 86 }) });
+        await tx.inventoryBoundarySubsidiary.create({ data: { boundaryId: boundary.id, organisationId: a.organisationId, subsidiaryId: company.id, firstMonth: 1, lastMonth: 12 } });
+        await tx.inventoryBoundary.update({ where: { id: boundary.id }, data: { frozenAt: new Date() } });
+        await tx.subsidiary.delete({ where: { id: company.id } });
+        await tx.subsidiary.create({ data: { id: company.id, organisationId: target.organisationId, legalName: 'Reused', geographyCode: 'UK' } });
+      }));
+    }
+  });
+
+  it('refuses moving a live site with a declaration to another company, even in its own tenant', async () => {
+    for (const target of [a.otherSubsidiaryId, b.subsidiaryId]) {
+      expect(FK).toContain(await refusedAsOwner(async tx => {
+        await createBoundary(tx, a, { locationId: siteA, frozen: true, version: 87 });
+        await tx.$queryRaw`SELECT set_config('tonyai.location_move', ${siteA}, true)`;
+        await tx.location.update({ where: { id: siteA }, data: { subsidiaryId: target } });
+      }));
+    }
+  });
+
+  it('refuses moving a declared live company to another tenant', async () => {
+    expect(FK).toContain(await refusedAsOwner(async tx => {
+      const company = await tx.subsidiary.create({ data: { organisationId: a.organisationId, legalName: 'Declared company', geographyCode: 'UK' } });
+      const boundary = await tx.inventoryBoundary.create({ data: header(a, { version: 88 }) });
+      await tx.inventoryBoundarySubsidiary.create({ data: { boundaryId: boundary.id, organisationId: a.organisationId, subsidiaryId: company.id, firstMonth: 1, lastMonth: 12 } });
+      await tx.subsidiary.update({ where: { id: company.id }, data: { organisationId: b.organisationId } });
+    }));
   });
 
   it('deletes an open version whole, and its organisation with its frozen versions — whatever order the cascades run in', async () => {
@@ -691,7 +757,7 @@ describe('deletion: a declared subsidiary or site stays (W9); the organisation t
     expect(left).toEqual({ afterOpen: 0, rows: [0, 0, 0, 0] });
   });
 
-  it('answers the API 409, not 500, for a declared site or subsidiary — and for a version declaring the site after the check', async () => {
+  it('answers the API 409, not 500, for a declared site or subsidiary — and removes an open declaration created after the check', async () => {
     const audit = new AuditService(runtime);
     const calculations = new CalculationsService(runtime, INT_FACTOR_POLICY);
     const locations = new LocationsService(runtime, audit, calculations);
@@ -721,7 +787,7 @@ describe('deletion: a declared subsidiary or site stays (W9); the organisation t
     expect((kept as Error).message).toMatch(/listed in \d+ retained inventory snapshot\(s\)[\s\S]*"inactive"/);
 
     // The race: the check passes, then a version declares the site before
-    // the delete runs — the guard's TA014 answers the same 409.
+    // the delete runs — the node deletion removes the new open setup.
     const hold = holdBefore(runtime, 'Location', 'delete');
     const raced = new LocationsService(hold.client, new AuditService(hold.client), new CalculationsService(hold.client, INT_FACTOR_POLICY)).remove(a.users.masterkey, site);
     let late: { boundaryId: string } | undefined;
@@ -731,12 +797,10 @@ describe('deletion: a declared subsidiary or site stays (W9); the organisation t
     } finally {
       hold.release();
     }
-    const racedRefusal = await failure(raced);
-    expect(racedRefusal).toBeInstanceOf(ConflictException);
-    expect((racedRefusal as Error).message).toMatch(/listed in 1 retained inventory declaration\(s\)/);
+    await raced;
+    expect(await owner.inventoryBoundarySite.count({ where: { boundaryId: late!.boundaryId, locationId: site } })).toBe(0);
     await owner.inventoryBoundary.delete({ where: { id: late!.boundaryId } });
-    expect(await owner.location.count({ where: { id: site } })).toBe(1);
-    await owner.location.delete({ where: { id: site } });
+    expect(await owner.location.count({ where: { id: site } })).toBe(0);
   });
 });
 
