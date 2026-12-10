@@ -7,7 +7,7 @@ import type { CalculationsService } from '../../src/calculations/calculations.se
 import { LocationsService } from '../../src/locations/locations.service';
 import type { PrismaService } from '../../src/prisma/prisma.service';
 import { SubsidiariesService } from '../../src/subsidiaries/subsidiaries.service';
-import { connect, connectOwner, createTenant, holdBefore, type Tenant } from './db';
+import { connect, connectOwner, createTenant, holdBefore, recordInput, type Tenant } from './db';
 
 /**
  * A company with a facility is not deleted (inc26-group-tree, RD9): the delete
@@ -106,4 +106,33 @@ describe('a facility added while its company is being deleted', () => {
     expect(await owner.location.count({ where: { subsidiaryId } })).toBe(0);
     expect(await owner.auditLog.count({ where: { entity: 'location', action: 'create', diff: { path: ['after', 'name'], equals: 'Int late site' } } })).toBe(0);
   });
+});
+
+describe('facility deletion rechecks data and access after the request starts', () => {
+  for (const change of ['record', 'withdrawal'] as const) {
+    it(`preserves the site after a concurrent ${change}`, async () => {
+      const actor = tenant.users.superAdmin;
+      const site = await owner.location.create({ data: {
+        subsidiaryId: tenant.subsidiaryId, creatorId: actor.id, name: 'Concurrent edit', geographyCode: 'UK',
+      } });
+      const hold = holdBefore(runtime, 'Location', 'findUnique');
+      const deleting = services(hold.client).locations.remove(actor, site.id);
+      const result = expect(deleting).rejects.toMatchObject({
+        response: expect.objectContaining({ code: change === 'record' ? 'deletion_has_inventory' : 'location_not_found' }),
+      });
+      try {
+        await hold.reached();
+        if (change === 'record') {
+          await owner.activityRecord.create({ data: recordInput(tenant, { locationId: site.id }) });
+        } else {
+          await owner.userSubsidiaryAccess.deleteMany({ where: { userId: actor.id, subsidiaryId: tenant.subsidiaryId } });
+        }
+      } finally {
+        hold.release();
+      }
+      await result;
+      expect(await owner.location.count({ where: { id: site.id } })).toBe(1);
+      expect(await auditRows(site.id)).toEqual([]);
+    });
+  }
 });

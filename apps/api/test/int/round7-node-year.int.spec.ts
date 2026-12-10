@@ -88,7 +88,10 @@ it('attributes retained calculations to the location of the result, including a 
 
 it('recognises a priced audit image at its own location and company', async () => {
   await withRollback(owner, async tx => {
-    const { organisationId, subsidiaryId } = tenant;
+    const { organisationId } = tenant;
+    const { id: subsidiaryId } = await tx.subsidiary.create({
+      data: { organisationId, parentId: tenant.subsidiaryId, legalName: 'Historical result only', geographyCode: 'UK' },
+    });
     const priced = randomUUID();
     const unpriced = randomUUID();
     await tx.auditLog.create({ data: { organisationId, entity: 'activity_record', entityId: randomUUID(), action: 'update',

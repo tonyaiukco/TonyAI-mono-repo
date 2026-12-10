@@ -107,6 +107,7 @@ test('personnel invite a separate customer, who accepts and retains read access 
   const staffLanguage = async (language: 'en' | 'tr') => {
     const changed = await request.patch(`${API_BASE}/me/preferences`, { headers: inOrganisation(token, firstOrg), data: { language } });
     expect(changed.status()).toBe(200);
+    await page.context().addCookies([{ name: 'tonyai-locale', value: language, url: new URL(page.url()).origin }]);
     await page.reload();
   };
   await expect(entry.getByRole('button', { name: enCompanySelection.staff.resend })).toBeVisible();
