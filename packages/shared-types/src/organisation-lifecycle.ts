@@ -27,6 +27,11 @@ export interface DeletionCountsDTO {
   locations: number;
   assignments: number;
   invitations: number;
+  /** Setup rows removed with the target, counted independently of eligibility. */
+  reductionTargets: number;
+  intensityDenominators: number;
+  /** Period locks are distinct from protected reporting-year closures. */
+  periodLocks: number;
 }
 
 export type DeletionDecision =
