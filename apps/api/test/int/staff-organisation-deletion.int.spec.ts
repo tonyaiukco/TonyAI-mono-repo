@@ -101,6 +101,32 @@ it('preserves a tenant with a closed year and permits deletion after reopening',
   }
 });
 
+it.each(['approved', 'rejected'])('preserves a legacy %s decision after its record disappeared', async status => {
+  const decision = await owner.auditLog.create({
+    data: { organisationId: target, userId: actor, entity: 'activity_record', entityId: randomUUID(),
+      action: 'update', diff: { transition: { from: 'submitted', to: status } } },
+  });
+  try {
+    await expect(runtime.$executeRaw`SELECT public.delete_setup_organisation(${actor}::uuid, ${target}::uuid)`).rejects.toThrow(/deletion_has_inventory/);
+    expect(await owner.organisation.count({ where: { id: target } })).toBe(1);
+    expect(await owner.hiddenCompany.count({ where: { organisationId: target } })).toBe(1);
+    expect(await owner.platformOrganisationEvent.count({ where: { organisationId: target } })).toBe(0);
+  } finally {
+    await owner.auditLog.delete({ where: { id: decision.id } });
+  }
+});
+
+it('does not block setup deletion for a submission or a decision of another tenant', async () => {
+  await withRollback(runtime, async tx => {
+    await tx.auditLog.createMany({ data: [
+      { organisationId: target, userId: actor, entity: 'activity_record', entityId: randomUUID(), action: 'update', diff: { transition: { to: 'submitted' } } },
+      { organisationId: home.organisationId, userId: actor, entity: 'activity_record', entityId: randomUUID(), action: 'update', diff: { transition: { to: 'rejected' } } },
+    ] });
+    await tx.$executeRaw`SELECT public.delete_setup_organisation(${actor}::uuid, ${target}::uuid)`;
+    expect(await tx.organisation.count({ where: { id: target } })).toBe(0);
+  });
+});
+
 it('rolls back a completed deletion together with its history, then commits it once', async () => {
   await withRollback(runtime, async tx => {
     await tx.$executeRaw`SELECT public.delete_setup_organisation(${actor}::uuid, ${target}::uuid)`;
@@ -128,4 +154,9 @@ it('rolls back a completed deletion together with its history, then commits it o
   expect(await owner.platformOrganisationEvent.findMany({ where: { organisationId: target } })).toMatchObject([
     { actorId: actor, organisationName: name, action: 'delete' },
   ]);
+  await expect(runtime.auditLog.create({ data: {
+    organisationId: target, userId: actor, entity: 'activity_record', entityId: randomUUID(), action: 'update',
+    diff: { transition: { from: 'submitted', to: 'rejected' } },
+  } })).rejects.toThrow(/23503|foreign key/i);
+
 });
