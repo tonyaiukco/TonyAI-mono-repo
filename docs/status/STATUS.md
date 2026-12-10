@@ -4,7 +4,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Release
 
-- Hosted QA serves `main` at #440 as `ci173-1` (Round 7 PR 2; routing switch on). There is no production environment yet (LP2-04's production part).
+- Hosted QA serves `main` at #448 as `ci181-1` (Round 7 PR 3; routing switch on). There is no production environment yet (LP2-04's production part).
 - Factor library on QA: the TR erratum (IPCC ordinal 4) and the fire-suppression erratum (IPCC ordinal 5) are live and sealed beside ETKB ordinal 1 and IPCC ordinal 2 (MGO); IPCC ordinals 1 and 3 are withdrawn. Loaded on `ci110-1` (#374).
 - Twelve records in review are `calculation_stale` after the errata: refused at approval until the approver returns them and the author saves again.
 
@@ -14,20 +14,20 @@ Where the project stands, read at the start of every session. The orchestrator r
 - QA's real-file acceptance: A1–A15 with the real fuel files and the reader's gate on the 27 golden invoices plus a shared one; no result recorded yet. Checklist: [`docs/uat/v4_qa_handover.md`](../uat/v4_qa_handover.md).
 - Bug Report v5, LP4-09: #379 and #381 (items 01–17) live; T1–T9 owed ([follow-ups](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)). Its groups A (#383) and B (#388) are live, the rest of B closed (D-20261202-02); item 27 waits for the owner (Owed).
 - Phase 3 Fixes v3, the QA team's 17 items ([D-20261204-01](../decisions/log/2026-12.md#d-20261204-01)): merged as #400–#407; [follow-ups](../plan/open-questions/2026-12-04-phase3-fixes-v3.md).
-- Phase 3 Round 2 (items 18–29; 24 deferred): #411, #412, #414 live; rulings D-20261206-01 to -04. Follow-ups: [PR2](../plan/open-questions/2026-12-06-phase3-round2-pr2.md), [PR3](../plan/open-questions/2026-12-06-phase3-round2-pr3.md).
+- Phase 3 Round 2 (items 18–29; 24 deferred): #411, #412, #414 live; D-20261206-01 to -04. Follow-ups: [PR2](../plan/open-questions/2026-12-06-phase3-round2-pr2.md), [PR3](../plan/open-questions/2026-12-06-phase3-round2-pr3.md).
 - Phase 3 Round 3 (items 20–23, 26, 28, 30): #416, #419, #418 live; [D-20261206-05](../decisions/log/2026-12.md#d-20261206-05); [follow-ups](../plan/open-questions/2026-12-06-phase3-round3.md).
-- Phase 3 Rounds 4 and 5 (items 31–39): #423, #425, #426 live; rulings D-20261207-01 and -02; follow-ups: [PR 1](../plan/open-questions/2026-12-07-phase3-round5-pr1.md), [PR 2](../plan/open-questions/2026-12-08-phase3-round4-round5-pr2.md).
-- Phase 3 Round 6: #428–#434, #437 live; rulings D-20261209-01 to -03; follow-ups: [PR 1](../plan/open-questions/2026-12-09-phase3-round6-pr1.md), [PR 2](../plan/open-questions/2026-12-09-phase3-round6-pr2.md), [PR 3](../plan/open-questions/2026-12-09-phase3-round6-pr3.md).
-- Phase 3 Round 7 (items 42–45): #438, #440 live (PRs 1 and 2 of 3); D-20261210-01, -02; [follow-ups](../plan/open-questions/2026-12-10-phase3-round7-pr1.md).
+- Phase 3 Rounds 4 and 5 (items 31–39): #423, #425, #426 live; D-20261207-01 and -02; follow-ups: [PR 1](../plan/open-questions/2026-12-07-phase3-round5-pr1.md), [PR 2](../plan/open-questions/2026-12-08-phase3-round4-round5-pr2.md).
+- Phase 3 Round 6: #428–#434, #437 live; D-20261209-01 to -03; follow-ups: [PR 1](../plan/open-questions/2026-12-09-phase3-round6-pr1.md), [PR 2](../plan/open-questions/2026-12-09-phase3-round6-pr2.md), [PR 3](../plan/open-questions/2026-12-09-phase3-round6-pr3.md).
+- Phase 3 Round 7 (items 42–45): #438, #440, #442–#445, #447, #448 live; D-20261210-01, -02, -04; follow-ups: [PR 1](../plan/open-questions/2026-12-10-phase3-round7-pr1.md), [PR 3](../plan/open-questions/2026-12-10-phase3-round7-pr3.md).
 - Cards in progress: LP4-09 (Bug Report v5), LP4-08 (the v4 sprint: merged, QA acceptance open), LP2-04 (production part owed), LP3-04, LP4-05, LP0-02. Rows: [backlog](../plan/backlog.md).
 
 ## Owed
 
-- **QA:** the T1–T9 round with the real 2025 fuel files (held outside the repository) on `ci142-2`.
+- **QA:** the T1–T9 round with the real 2025 fuel files on `ci142-2`.
 - **QA:** Round 3's retest of items 20, 21, 22, 23, 26, 28 and 30 from #418's checklist; S7 stays open.
 - **QA:** Rounds 4 and 5's retest (items 31–39), once the owner settles the company declarations (entry is refused outside a year's declaration); #425's four owner checks are in its [follow-ups](../plan/open-questions/2026-12-08-phase3-round4-round5-pr2.md).
-- **QA:** the retest of Round 6 (items 40, 41) and Round 7 (42–44) on `ci173-1`.
-- **Owner:** before Round 7 PR 3, the first customer masterkey of a personnel-created organisation ([F4](../plan/open-questions/2026-12-10-phase3-round7-pr1.md)).
+- **QA:** the retest of Round 6 (items 40, 41) and Round 7 (42–45) on `ci181-1`.
+- **Owner:** on QA, a personnel row for the staff screen, then the test organisation's deletion after a fresh preview (item 45.6).
 - **Owner/QA:** Round 2 S7, S9, S11 answered from QA data in #412; S11's legacy items: run `pnpm onboarding routing` as a dry run on QA (owner-authorised) before any reconciliation.
 - **Owner:** phase3 follow-up 27 (a disabled central reporter's records), after talking with the team: who receives a draft, which records move, whether a grant withdrawal counts ([open question](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)).
 - **Owner:** when LP5-02 (the external penetration test and the lawyer) is planned ([D-20261130-04](../decisions/log/2026-11.md#d-20261130-04)).
