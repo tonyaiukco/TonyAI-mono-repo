@@ -1,5 +1,6 @@
 "use client";
 
+import { NodeDeletionMenu } from "@/components/company-selection/deletion-dialog";
 import { sectorLabel } from "@/lib/vocabulary";
 import { useLocale, useTranslations } from "use-intl";
 import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
@@ -32,18 +33,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import Link from "next/link";
-import { ArrowLeftRight, Building2, CheckCircle2, ChevronRight, Clock, Globe, List, Network, Plus, Trash2 } from "lucide-react";
+import { ArrowLeftRight, Building2, CheckCircle2, ChevronRight, Clock, Globe, List, Network, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
 import { useAuthStore, useReportingContextStore } from "@/lib/store";
@@ -117,7 +108,6 @@ export default function SubsidiariesPage() {
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [initialForm, setInitialForm] = useState(EMPTY_COMPANY_FORM);
   useDashboardDirtyForm(addOpen && (!!logoFile || JSON.stringify(initialForm) !== JSON.stringify(form)));
-  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [sector, setSector] = useState<string>(ALL_SECTORS);
   const [listVersion, setListVersion] = useState(0);
   // The exclusions note is read again at once after a delete, whatever the
@@ -277,21 +267,12 @@ export default function SubsidiariesPage() {
     }
   }
 
-  async function confirmDelete() {
-    if (!deletingId) return;
-    try {
-      await api.deleteSubsidiary(deletingId);
-      toast.success(t("list.deleted"));
-      const gone = deletingId;
-      setSubsidiaries((list) => list.filter((s) => s.id !== gone));
-      setExclusionsVersion((v) => v + 1);
-      setTreeVersion((v) => v + 1);
-      await refresh();
-    } catch (e) {
-      showError(e);
-    } finally {
-      setDeletingId(null);
-    }
+  async function afterDeletion(id: string) {
+    toast.success(t("list.deleted"));
+    setSubsidiaries(list => list.filter(s => s.id !== id));
+    setExclusionsVersion(v => v + 1);
+    setTreeVersion(v => v + 1);
+    await refresh();
   }
 
   return (
@@ -437,11 +418,7 @@ export default function SubsidiariesPage() {
                             >
                               <ChevronRight className="h-4 w-4 text-muted-foreground" />
                             </Button>
-                            {canManage && (
-                              <Button variant="ghost" size="icon" onClick={() => setDeletingId(s.id)} aria-label={t("list.delete")}>
-                                <Trash2 className="h-4 w-4 text-muted-foreground" />
-                              </Button>
-                            )}
+                            <NodeDeletionMenu subsidiaryId={s.id} name={s.legalName} onDeleted={() => void afterDeletion(s.id)} />
                           </div>
                         </TableCell>
                       </TableRow>
@@ -486,23 +463,6 @@ export default function SubsidiariesPage() {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={!!deletingId} onOpenChange={() => setDeletingId(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("list.deleteTitle")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("list.deleteBody")}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{tCommon("cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={confirmDelete}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {t("list.deleteConfirm")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }

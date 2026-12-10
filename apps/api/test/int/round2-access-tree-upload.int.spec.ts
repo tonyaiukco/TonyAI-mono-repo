@@ -352,9 +352,14 @@ describe('independent organisation creation and customer handover', () => {
       expect((await http.call(otherStaffId, 'POST', '/organisations', body)).status).toBe(404);
       for (const who of Object.values(A.users)) {
         expect((await http.call(who.id, 'GET', '/staff/organisations')).json?.code).toBe('staff_required');
+        expect((await http.call(who.id, 'GET', `/staff/organisations/${id}/deletion-preview`)).json?.code).toBe('staff_required');
+        expect((await http.call(who.id, 'DELETE', `/staff/organisations/${id}`)).json?.code).toBe('staff_required');
         expect((await http.call(who.id, 'PUT', `/staff/organisations/${id}/archive`, { archived: true })).json?.code).toBe('staff_required');
         expect((await http.call(who.id, 'POST', `/staff/organisations/${id}/first-customer-invitation/resend`)).json?.code).toBe('staff_required');
       }
+      const preview = ok(await http.call(staffId, 'GET', `/staff/organisations/${id}/deletion-preview`));
+      expect(preview).toMatchObject({ decision: { allowed: true }, creatorId: staffId,
+        counts: { companies: 1, locations: 0, invitations: 1, reductionTargets: 0, intensityDenominators: 0, periodLocks: 0 } });
       const listed = ok(await http.call(staffId, 'GET', '/staff/organisations'));
       expect(listed).toContainEqual(expect.objectContaining({ id, firstCustomerInvitation: expect.objectContaining({ attempts: 1 }) }));
       const archived = ok(await http.call(staffId, 'PUT', `/staff/organisations/${id}/archive`, { archived: true }));
@@ -365,7 +370,7 @@ describe('independent organisation creation and customer handover', () => {
       expect(await owner.invitationIssuance.count({ where: { organisationId: id, openKey: { not: null } } })).toBe(1);
       const renamed = 'Changed legal name';
       await owner.organisation.update({ where: { id }, data: { legalName: renamed } });
-      await runtime.$executeRaw`SELECT public.delete_setup_organisation(${staffId}::uuid, ${id}::uuid)`;
+      expect(ok(await http.call(staffId, 'DELETE', `/staff/organisations/${id}`))).toEqual({ id, deleted: true });
       expect((await http.call(staffId, 'POST', '/organisations', body)).json?.code).toBe('organisation_id_retired');
       expect((await http.call(otherStaffId, 'POST', '/organisations', body)).status).toBe(404);
       expect(await owner.platformOrganisationEvent.findMany({
@@ -379,6 +384,55 @@ describe('independent organisation creation and customer handover', () => {
 });
 
 // ── 3.3/3.4 The company tree ─────────────────────────────────────────────────
+
+it('requires current scope and unambiguous creator evidence for a super admin deleting a location', async () => {
+  const { organisationId, subsidiaryId, users } = A;
+  const who = users.superAdmin.id;
+  const create = (name: string, creatorId: string | null) => owner.location.create({ data: {
+    name, subsidiaryId, creatorId, geographyCode: 'UK',
+  } });
+  const gone = await create('Proven author', null);
+  const other = await create('Different author', users.masterkey.id);
+  const unknown = await create('Conflicting legacy author', null);
+  for (const [id, actor] of [[gone.id, who], [unknown.id, who], [unknown.id, users.masterkey.id]] as const) {
+    await owner.auditLog.create({ data: { organisationId, userId: actor, action: 'create', entity: 'location', entityId: id } });
+  }
+  const remove = (actor: string, id: string) => http.call(actor, 'DELETE', `/locations/${id}`, undefined, subsidiaryId);
+  for (const id of [other.id, unknown.id]) expect((await remove(who, id)).json?.code).toBe('deletion_forbidden');
+  expect((await http.call(users.auditor.id, 'DELETE', `/locations/${gone.id}`)).json?.code).toBe('deletion_forbidden');
+  expect((await remove(users.standardUser.id, gone.id)).json?.code).toBe('deletion_forbidden');
+  expect(ok(await remove(who, gone.id))).toEqual({ id: gone.id, deleted: true });
+  expect(ok(await http.call(users.masterkey.id, 'DELETE', `/locations/${unknown.id}`)).deleted).toBe(true);
+});
+
+it('uses closed-year participation for both the node preview and the actual deletion', async () => {
+  const { organisationId, subsidiaryId } = A;
+  const actor = A.users.masterkey.id;
+  const year = 2042;
+  const site = await owner.location.create({ data: { subsidiaryId, name: 'Declared site', geographyCode: 'UK' } });
+  const declaration = await owner.boundaryDeclaration.create({ data: { organisationId, reportingYear: year } });
+  await owner.boundaryDeclarationEntity.create({ data: { organisationId, declarationId: declaration.id, subsidiaryId,
+    locationId: site.id, locationKey: site.id, firstMonth: 1, lastMonth: 12 } });
+  const closure = await owner.reportingYearClosure.create({ data: { organisationId, scope: 'organisation', reportingYear: year,
+    closedBy: actor, openKey: `${organisationId}:${year}:organisation` } });
+  try {
+    const newCompany = await owner.subsidiary.create({ data: { organisationId, parentId: subsidiaryId, legalName: 'Empty company', geographyCode: 'UK' } });
+    const newSite = await owner.location.create({ data: { subsidiaryId: newCompany.id, name: 'New site', geographyCode: 'UK' } });
+    const blocked = ok(await http.call(actor, 'GET', `/locations/${site.id}/deletion-preview`));
+    expect(blocked.decision).toEqual({ allowed: false, reason: 'deletion_has_inventory', protected: ['closedYear'] });
+    expect((await http.call(actor, 'DELETE', `/locations/${site.id}`)).json?.code).toBe('deletion_has_inventory');
+    expect(ok(await http.call(actor, 'GET', `/subsidiaries/${newCompany.id}/deletion-preview`)).decision.reason).toBe('deletion_has_children');
+    for (const path of [`/locations/${newSite.id}`, `/subsidiaries/${newCompany.id}`]) {
+      expect(ok(await http.call(actor, 'GET', `${path}/deletion-preview`)).decision).toEqual({ allowed: true });
+      expect(ok(await http.call(actor, 'DELETE', path)).deleted).toBe(true);
+    }
+    expect(await owner.reportingYearClosure.count({ where: { id: closure.id, reopenedAt: null } })).toBe(1);
+    expect(await owner.location.count({ where: { id: site.id } })).toBe(1);
+  } finally {
+    await owner.reportingYearClosure.update({ where: { id: closure.id }, data: { reopenedAt: new Date(), reopenedBy: actor, reopenReason: 'Test cleanup', openKey: null } });
+    await owner.boundaryDeclaration.delete({ where: { id: declaration.id } });
+  }
+});
 
 describe('3.3/3.4 the company tree', () => {
   /** A company node of A, written by the owner (A's first company is the holding). */

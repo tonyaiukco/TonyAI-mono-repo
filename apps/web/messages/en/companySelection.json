@@ -48,7 +48,8 @@
     "pending": "Invitation pending",
     "failed": "Delivery failed",
     "empty": "No organisations",
-    "back": "Return to company selection"
+    "back": "Return to company selection",
+    "revoked": "Invitation revoked"
   },
   "visibility": {
     "hidden": "Show hidden entries",
@@ -57,5 +58,25 @@
     "restore": "Restore to my list",
     "actions": "Actions for {name}",
     "empty": "There are no hidden entries in this view."
+  },
+  "deletion": {
+    "title": "Delete {name}?",
+    "loading": "Loading deletion preview…",
+    "confirmation": "Deleting this item also removes the following entries.",
+    "children": "Remove the child companies ({companies}) and locations ({locations}) first.",
+    "forbidden": "You do not have permission to delete this item.",
+    "inventory": "Inventory or historical evidence prevents deletion.",
+    "closeLocation": "This location has inventory or historical evidence. Use Close location if it is no longer in use.",
+    "cancel": "Cancel",
+    "remove": "Delete",
+    "companies": "Companies",
+    "locations": "Locations",
+    "assignments": "Role assignments",
+    "invitations": "Pending invitations",
+    "reductionTargets": "Reduction targets",
+    "intensityDenominators": "Annual intensity values",
+    "periodLocks": "Period locks",
+    "unavailable": "The deletion preview could not be loaded.",
+    "retry": "Try again"
   }
 }

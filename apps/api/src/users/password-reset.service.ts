@@ -1,6 +1,7 @@
+import { isBootstrapGeneration } from './invitation-issuances';
 import { Injectable, Logger } from '@nestjs/common';
 import { DEFAULT_LOCALE, isLocale } from '@tonyai/shared-types';
-import type { Prisma } from '@tonyai/db';
+import { Prisma } from '@tonyai/db';
 import { AuditService } from '../audit/audit.service';
 import { normaliseEmail, REGISTRATION_CONSENT_KIND } from '../auth/access-admin.service';
 import { RuntimeLimits } from '../common/runtime-limits';
@@ -167,9 +168,9 @@ export class PasswordResetService {
               SELECT FROM organisation_memberships m JOIN organisations o ON o.id = m.organisation_id
                WHERE m.profile_id = profiles.id AND m.role = 'masterkey' AND m.accepted_at IS NULL AND m.removed_at IS NULL
                  AND o.archived_at IS NULL AND o.offboarded_at IS NULL
-                 AND EXISTS (SELECT FROM invitation_issuances b WHERE b.organisation_id = o.id AND b.profile_id = profiles.id AND b.is_bootstrap)
                  AND EXISTS (SELECT FROM invitation_issuances x WHERE x.organisation_id = o.id AND x.profile_id = profiles.id
-                              AND x.recipient_email = profiles.email AND x.open_key IS NOT NULL AND x.expires_at > now())))
+                              AND x.recipient_email = profiles.email AND x.open_key IS NOT NULL AND x.expires_at > now()
+                              AND ${isBootstrapGeneration(Prisma.sql`x.id`)})))
           AND (recovery_sent_at IS NULL OR recovery_sent_at <= now() - make_interval(secs => ${RESET_COOLDOWN_SECONDS}))`;
       if (count !== 1) return false;
       // An identity event (PR2, task 1.7): requested with no organisation

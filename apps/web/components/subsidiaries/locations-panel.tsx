@@ -1,5 +1,6 @@
 'use client';
 
+import { NodeDeletionMenu } from "@/components/company-selection/deletion-dialog";
 import { useAuthStore } from "@/lib/store";
 import { can } from "@/lib/types";
 import { useEffect, useState } from 'react';
@@ -17,17 +18,7 @@ import { OFFERED_LOCATION_TYPES, type OfferedLocationType } from '@/lib/types';
 import { useTranslations } from 'use-intl';
 import { historyNodeLabel } from '@/lib/retired-nodes';
 import { useErrorToast } from '@/lib/i18n/hooks';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Pencil, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import type { LocationDTO, SubsidiaryDTO } from '@/lib/types';
@@ -69,7 +60,6 @@ export function LocationsPanel({
   const [form, setForm] = useState<LocationForm>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // Reset the form whenever the panel targets another company.
   useEffect(() => {
@@ -112,19 +102,11 @@ export function LocationsPanel({
     }
   }
 
-  async function confirmDelete() {
-    if (!deletingId) return;
-    try {
-      await api.deleteLocation(deletingId);
-      if (feedback && !feedback.current()) return;
-      toast.success(t('locations.deleted'));
-      if (editingId === deletingId) cancelEdit();
-      await onChanged();
-    } catch (e) {
-      showError(e);
-    } finally {
-      setDeletingId(null);
-    }
+  async function afterDeletion(id: string) {
+    if (feedback && !feedback.current()) return;
+    toast.success(t('locations.deleted'));
+    if (editingId === id) cancelEdit();
+    await onChanged();
   }
 
   // A stored location without a type keeps "no type" until one is chosen; a
@@ -159,9 +141,8 @@ export function LocationsPanel({
                       .join(' · ')}
                   </p>
                 </div>
-                {canManage && (
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button
+                <div className="flex shrink-0 items-center gap-1">
+                  {canManage && (<Button
                       variant="ghost"
                       size="icon"
                       className="h-8 w-8"
@@ -169,18 +150,9 @@ export function LocationsPanel({
                       aria-label={t('locations.edit')}
                     >
                       <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8"
-                      onClick={() => setDeletingId(loc.id)}
-                      aria-label={t('locations.delete')}
-                    >
-                      <Trash2 className="h-3.5 w-3.5 text-muted-foreground" />
-                    </Button>
-                  </div>
-                )}
+                    </Button>)}
+                  <NodeDeletionMenu subsidiaryId={subsidiary.id} locationId={loc.id} name={loc.name} onDeleted={() => void afterDeletion(loc.id)} />
+                </div>
               </div>
             ))}
           </div>
@@ -260,23 +232,6 @@ export function LocationsPanel({
         )}
       </div>
 
-      <AlertDialog open={!!deletingId} onOpenChange={() => setDeletingId(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('locations.deleteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('locations.deleteBody')}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{tCommon('cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={confirmDelete}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {t('locations.deleteConfirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </>
   );
 }

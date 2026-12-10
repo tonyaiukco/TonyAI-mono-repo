@@ -1,3 +1,5 @@
+import { Prisma } from '@tonyai/db';
+import { isBootstrapGeneration } from './invitation-issuances';
 import { Injectable, Logger } from '@nestjs/common';
 import type { PrismaClient } from '@tonyai/db';
 import { isLocale, DEFAULT_LOCALE } from '@tonyai/shared-types';
@@ -87,7 +89,8 @@ export class InvitationDeliveryService {
 
     // A previously invited profile can exist before its Auth provisioning
     // succeeds. Bootstrap recovery provisions that same ID on every retry.
-    const bootstrap = Boolean(membership.invitationIssuances?.length);
+    const bootstrap = Boolean(membership.invitationIssuances?.length) &&
+      (await db.$queryRaw<{ linked: boolean }[]>`SELECT ${isBootstrapGeneration(Prisma.sql`${generationId}::uuid`)} AS linked`)[0]?.linked;
     if (bootstrap && await db.platformStaff.findUnique({ where: { userId: profileId } })) return { delivered: false, skipped: 'disabled' };
     if (generation.audience === 'new_account' || (bootstrap && !membership.profile.disabledAt)) {
       try {

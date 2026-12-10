@@ -8,6 +8,7 @@ import { InvitationClosedError } from '../auth/access-errors';
 import { AuditService } from '../audit/audit.service';
 import { invitationState } from '../users/users-query.service';
 import { InvitationDeliveryService } from '../users/invitation-delivery.service';
+import { organisationDeletionPreview, protectedDecision } from './organisation-deletion-preview';
 import { reissue } from '../users/invitation-issuances';
 import { lockCustomerRecipient, requireStaff } from './staff-authority';
 
@@ -16,13 +17,28 @@ const listing = {
   memberships: {
     where: { invitationIssuances: { some: { isBootstrap: true } } },
     take: 1,
-    include: { invitationIssuances: { orderBy: [{ issuedAt: 'desc' }, { createdAt: 'desc' }], take: 1 } },
+    include: { invitationIssuances: true },
   },
 } satisfies Prisma.OrganisationSelect;
 
-function dto(row: Prisma.OrganisationGetPayload<{ select: typeof listing }>): StaffOrganisationDTO {
+type StaffOrganisationRow = Prisma.OrganisationGetPayload<{ select: typeof listing }>;
+
+function originalInvitation(row: StaffOrganisationRow) {
+  const member = row.memberships[0];
+  if (!member) return undefined;
+  const generations = member.invitationIssuances;
+  const original = generations.find(issue => issue.isBootstrap);
+  if (!original) return undefined;
+  const successors = new Map(generations.map(issue => [issue.supersedesId, issue]));
+  let current = original;
+  while (successors.has(current.id)) current = successors.get(current.id)!;
+  return { member, issue: current };
+}
+
+function dto(row: StaffOrganisationRow): StaffOrganisationDTO {
+  const original = originalInvitation(row);
   return { id: row.id, legalName: row.legalName, archivedAt: row.archivedAt?.toISOString() ?? null,
-    firstCustomerInvitation: invitationState(row.memberships[0]) };
+    firstCustomerInvitation: invitationState(original && { ...original.member, acceptedAt: original.issue.usedAt, invitationIssuances: [original.issue] }) };
 }
 
 @Injectable()
@@ -34,6 +50,33 @@ export class StaffOrganisationsService {
       await requireStaff(tx, actor);
       return (await tx.organisation.findMany({ select: listing, orderBy: [{ legalName: 'asc' }, { id: 'asc' }] })).map(dto);
     });
+  }
+
+  async preview(actor: string, id: string) {
+    return this.db.$transaction(async tx => {
+      await requireStaff(tx, actor);
+      return organisationDeletionPreview(tx, id);
+    }, { isolationLevel: 'RepeatableRead' });
+  }
+
+  async remove(actor: string, id: string) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.db.$transaction(async tx => {
+          await requireStaff(tx, actor);
+          if (await protectedDecision(tx, id)) {
+            throw new ConflictException(errorBody('deletion_has_inventory', 'This organisation has retained review decisions.'));
+          }
+          await tx.$executeRaw`SELECT public.delete_setup_organisation(${actor}::uuid, ${id}::uuid)`;
+        }, { isolationLevel: 'ReadCommitted' });
+        return { id, deleted: true as const };
+      } catch (err) {
+        const refusal = triggerRaise(err, ['P0001'])?.message;
+        if (refusal === 'organisation_not_found') throw new ResourceNotFoundError('organisation_not_found');
+        if (refusal === 'deletion_has_inventory') throw new ConflictException(errorBody('deletion_has_inventory', 'This organisation has protected inventory.'));
+        if (!triggerRaise(err, ['40001']) || attempt >= 3) throw err;
+      }
+    }
   }
 
   async archive(actor: string, id: string, archived: boolean): Promise<StaffOrganisationDTO> {
@@ -56,14 +99,16 @@ export class StaffOrganisationsService {
       const org = await tx.organisation.findUnique({ where: { id }, select: listing });
       if (!org) throw new ResourceNotFoundError('organisation_not_found');
       if (org.archivedAt) throw new ConflictException(errorBody('organisation_archived', 'This organisation is archived.'));
-      const member = org.memberships[0];
-      const latest = member?.invitationIssuances[0];
-      if (!member || !latest || member.acceptedAt || member.removedAt) throw new InvitationClosedError();
+      const original = originalInvitation(org);
+      if (!original || !original.issue.openKey) throw new InvitationClosedError();
+      const { member, issue: latest } = original;
       if (await lockCustomerRecipient(tx, latest.recipientEmail) !== member.profileId) throw new InvitationClosedError();
       const [standing] = await tx.$queryRaw<{ pending: boolean }[]>`
-        SELECT accepted_at IS NULL AND removed_at IS NULL AS pending FROM organisation_memberships
+        SELECT role = 'masterkey' AND accepted_at IS NULL AND removed_at IS NULL AS pending FROM organisation_memberships
         WHERE profile_id = ${member.profileId}::uuid AND organisation_id = ${id}::uuid FOR UPDATE`;
       if (!standing?.pending) throw new InvitationClosedError();
+      const locked = await tx.invitationIssuance.findUnique({ where: { id: latest.id } });
+      if (!locked?.openKey) throw new InvitationClosedError();
       const next = await reissue(tx, { organisationId: id, profileId: member.profileId, issuedBy: actor,
         recipientEmail: latest.recipientEmail, audience: latest.audience === 'new_account' ? 'new_account' : 'existing_identity',
         language: latest.language ?? 'en', invitedName: latest.invitedName });

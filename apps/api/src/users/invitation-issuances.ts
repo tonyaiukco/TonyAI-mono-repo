@@ -1,6 +1,17 @@
 import { createHash, randomBytes } from 'node:crypto';
-import type { Prisma } from '@tonyai/db';
+import { Prisma } from '@tonyai/db';
 import { INVITATION_VALIDITY_DAYS, type InvitationAudience } from '@tonyai/shared-types';
+
+/** Follow this specific issuance through resends to its original invitation. */
+export function isBootstrapGeneration(id: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`EXISTS (
+    WITH RECURSIVE lineage(id, predecessor, bootstrap) AS (
+      SELECT id, supersedes_id, is_bootstrap FROM invitation_issuances WHERE id = ${id}
+      UNION
+      SELECT p.id, p.supersedes_id, p.is_bootstrap FROM invitation_issuances p
+        JOIN lineage child ON child.predecessor = p.id
+    ) SELECT FROM lineage WHERE bootstrap)`;
+}
 
 /**
  * phase3-round2-access-tree-and-upload (design Decision 3, tasks 1.3 and

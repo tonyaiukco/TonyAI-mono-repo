@@ -1,0 +1,62 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { nodeDeletionPreview } from '../../src/organisation/node-deletion-preview';
+import { connectOwner, createTenant, withRollback, type Tenant } from './db';
+
+const owner = connectOwner();
+let tenant: Tenant;
+beforeAll(async () => { tenant = await createTenant(); });
+afterAll(async () => { try { await tenant?.cleanup(); } finally { await owner.$disconnect(); } });
+
+it('protects the declared location and leaves unreferenced locations and companies eligible during closure', async () => {
+  await withRollback(owner, async tx => {
+    const { organisationId, subsidiaryId } = tenant;
+    const makeSite = (name: string) => tx.location.create({ data: { name, geographyCode: 'UK', subsidiaryId } });
+    const declared = await makeSite('Declared site');
+    const earlier = await makeSite('Pre-existing unrelated site');
+    const declaration = await tx.boundaryDeclaration.create({ data: { organisationId, reportingYear: 2026 } });
+    await tx.boundaryDeclarationEntity.create({ data: { organisationId, declarationId: declaration.id, subsidiaryId,
+      locationId: declared.id, locationKey: declared.id, firstMonth: 1, lastMonth: 12 } });
+    const cellOnly = await makeSite('Site named only by a cell');
+    const otherYear = await makeSite('Site declared for a different year');
+    await tx.boundaryDeclarationCell.create({ data: { organisationId, declarationId: declaration.id, subsidiaryId,
+      locationId: cellOnly.id, locationKey: cellOnly.id, category: 'fuel', applicability: 'included' } });
+    const nextYear = await tx.boundaryDeclaration.create({ data: { organisationId, reportingYear: 2027 } });
+    await tx.boundaryDeclarationEntity.create({ data: { organisationId, declarationId: nextYear.id, subsidiaryId,
+      locationId: otherYear.id, locationKey: otherYear.id, firstMonth: 1, lastMonth: 12 } });
+    const closure = await tx.reportingYearClosure.create({ data: { organisationId, scope: 'organisation', reportingYear: 2026,
+      closedBy: tenant.users.masterkey.id, openKey: `${organisationId}:2026:organisation` } });
+    const later = await makeSite('New unrelated site');
+    const company = await tx.subsidiary.create({ data: { organisationId, parentId: subsidiaryId, legalName: 'Unrelated company', geographyCode: 'UK' } });
+    const previewSite = (locationId: string) => nodeDeletionPreview(tx, { kind: 'location', organisationId, subsidiaryId, locationId }, null, true);
+    expect((await previewSite(declared.id)).decision).toEqual({ allowed: false, reason: 'deletion_has_inventory', protected: ['closedYear'] });
+    expect((await previewSite(cellOnly.id)).decision).toMatchObject({ allowed: false, protected: ['closedYear'] });
+    for (const site of [earlier, later, otherYear]) expect((await previewSite(site.id)).decision).toEqual({ allowed: true });
+    expect((await nodeDeletionPreview(tx, { kind: 'company', organisationId, subsidiaryId: company.id }, null, true)).decision).toEqual({ allowed: true });
+    await tx.reportingYearClosure.update({ where: { id: closure.id }, data: { reopenedAt: new Date(), reopenedBy: tenant.users.masterkey.id, reopenReason: 'Fixture reopened', openKey: null } });
+    expect((await previewSite(declared.id)).decision).toEqual({ allowed: true });
+  });
+});
+
+it('retains the site of a historical decision after a draft move and deletion', async () => {
+  await withRollback(owner, async tx => {
+    const { organisationId, subsidiaryId } = tenant;
+    const create = (name: string) => tx.location.create({ data: { name, geographyCode: 'UK', subsidiaryId } });
+    const a = await create('Draft site');
+    const b = await create('Reviewed site');
+    const entityId = randomUUID();
+    const entries = [
+      { action: 'create', diff: { after: { subsidiaryId, locationId: a.id } } },
+      { action: 'update', diff: { before: { locationId: a.id }, after: { locationId: b.id } } },
+      { action: 'update', diff: { transition: { to: 'rejected' } } },
+      { action: 'delete', diff: { before: { subsidiaryId, locationId: b.id } } },
+    ];
+    for (const [n, entry] of entries.entries()) {
+      await tx.auditLog.create({ data: { ...entry, entityId, entity: 'activity_record', organisationId,
+        createdAt: new Date(Date.UTC(2026, 0, 1, 0, n)), userId: tenant.users.masterkey.id } });
+    }
+    const preview = (locationId: string) => nodeDeletionPreview(tx, { kind: 'location', organisationId, subsidiaryId, locationId }, null, true);
+    expect((await preview(a.id)).decision).toEqual({ allowed: true });
+    expect((await preview(b.id)).decision).toEqual({ allowed: false, reason: 'deletion_has_inventory', protected: ['approvalDecision'] });
+  });
+});

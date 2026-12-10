@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put } from '@nestjs/common';
 import { IsBoolean } from 'class-validator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { StaffOnly } from '../auth/public.decorator';
@@ -19,6 +19,16 @@ export class StaffOrganisationsController {
   @Get()
   list(@CurrentUser() actor: RequestUser) {
     return this.service.list(actor.id);
+  }
+
+  @Get(':id/deletion-preview')
+  preview(@CurrentUser() actor: RequestUser, @Param('id', CanonicalIdPipe) id: string) {
+    return this.service.preview(actor.id, id);
+  }
+
+  @Delete(':id')
+  remove(@CurrentUser() actor: RequestUser, @Param('id', CanonicalIdPipe) id: string) {
+    return this.service.remove(actor.id, id);
   }
 
   @Put(':id/archive')

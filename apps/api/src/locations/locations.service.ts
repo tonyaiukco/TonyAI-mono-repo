@@ -1,5 +1,5 @@
+import { inspectNode } from '../organisation/node-deletion-preview';
 import {
-  ConflictException,
   ForbiddenException,
   Injectable,
 } from '@nestjs/common';
@@ -8,7 +8,6 @@ import type { LocationDTO } from '@tonyai/shared-types';
 import { PrismaService } from '../prisma/prisma.service';
 import type { RequestUser } from '../auth/auth.types';
 import { AuditService } from '../audit/audit.service';
-import { boundaryGuardRefused } from '../inventory-boundary/errors';
 import { errorBody, ResourceNotFoundError } from '../common/api-error';
 import { lockAndReadActor } from '../auth/access-admin.service';
 // `CreateSubsidiaryLocationDto` is the base of `CreateLocationDto` and is what
@@ -252,23 +251,6 @@ export class LocationsService {
   }
 
   /**
-   * A count a refused delete answers with, read only once its caller is
-   * re-authorised (a fresh write transaction, the actor and company re-read):
-   * a caller whose grant was withdrawn after the delete's own check learns no
-   * count — the company answers as unknown (owner's seventh review of WP7, P2).
-   */
-  private async recountAuthorised(
-    user: RequestUser,
-    subsidiaryId: string,
-    count: (tx: Prisma.TransactionClient) => Promise<void>,
-  ): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
-      await this.lockWritableParent(tx, user, subsidiaryId);
-      await count(tx);
-    });
-  }
-
-  /**
    * The facility writer and its company as they stand, inside the write (owner's
    * fifth review of WP7, P2): the actor re-read under the organisation's
    * administrative lock — a super_admin whose grant on the company was
@@ -350,105 +332,6 @@ export class LocationsService {
     return this.toDTO(updated);
   }
 
-  /**
-   * A site declared in an inventory boundary version is not deleted (LP3-04
-   * W9): the version records which sites the inventory covers and the months
-   * each operated. An open version can drop it; a frozen one keeps it, and so
-   * the site stays.
-   */
-  private async assertNotDeclared(locationId: string, db: Prisma.TransactionClient | PrismaService = this.prisma): Promise<void> {
-    const versions = await db.inventoryBoundarySite.count({ where: { locationId } });
-    if (versions > 0) {
-      throw new ConflictException(
-        errorBody(
-          'location_in_boundary',
-          `This location is listed in ${versions} retained inventory declaration(s). Its reporting history requires keeping the location.`,
-          { count: versions },
-        ),
-      );
-    }
-  }
-
-  /**
-   * Refuse to delete something that committed data still points at.
-   *
-   * The FK was `ON DELETE SET NULL` (RESTRICT since LP4-01, which makes the
-   * database refuse it too), so a delete used to succeed silently and
-   * leave every referencing record claiming the SUBSIDIARY's geography while its
-   * frozen calculation snapshot was computed from the LOCATION's — measured:
-   * subsidiary TR, location UK, record detached with `geographyCode: 'UK'` still
-   * in the snapshot. Nothing recorded that per record, so the divergence was
-   * undiscoverable from the audit trail.
-   *
-   * The count is part of the message because "you cannot delete this" without a
-   * number leaves the user with no idea what to do next.
-   */
-  /**
-   * A bulk upload's rows and packages name a site by RESTRICT keys and are
-   * never deleted (phase3 D9): a site they name stays — a 409, not the
-   * foreign key's 500.
-   */
-  private async assertNoUploadedRows(locationId: string, db: Prisma.TransactionClient | PrismaService = this.prisma): Promise<void> {
-    const [rows, packages] = await Promise.all([
-      db.bulkRow.count({ where: { locationId } }),
-      db.fuelBatch.count({ where: { locationId } }),
-    ]);
-    const count = rows + packages;
-    if (count > 0) {
-      throw new ConflictException(
-        errorBody(
-          'location_has_uploaded_rows',
-          `${count} bulk upload row(s) or package(s) name this location. Uploaded rows are never ` +
-            'deleted, so a location they name stays.',
-          { count },
-        ),
-      );
-    }
-  }
-
-  private async assertNoRecords(locationId: string, db: Prisma.TransactionClient | PrismaService = this.prisma): Promise<void> {
-    const count = await db.activityRecord.count({
-      where: { locationId },
-    });
-    if (count > 0) {
-      // Draft and rejected records can be re-targeted; committed ones cannot be
-      // moved OR deleted, so for those the honest answer is that the location
-      // stays — it is part of what the reported figures mean.
-      throw new ConflictException(
-        errorBody(
-          'location_has_records',
-          `${count} activity record(s) are recorded at this location. Deleting it ` +
-            'would leave them showing a different geography than the one they ' +
-            'were calculated with. Re-target any draft records to another ' +
-            'location first; a location with committed records stays, because it ' +
-            'is part of what those figures mean.',
-          { count },
-        ),
-      );
-    }
-  }
-
-  /**
-   * Delete one location row and write its audit entry, for a caller that has
-   * already established the right to remove it AND that it holds no records.
-   *
-   * The mirror of `writeLocationForTrustedParent`, and here for the same
-   * reason: a location cleared while its subsidiary is being deleted must leave
-   * exactly the row `DELETE /locations/:id` leaves. Otherwise the audit trail
-   * would say something different about the same event depending on which
-   * endpoint the user happened to reach for — the defect WP16 PR 1 fixed for
-   * the geography confirmation, and PR 3 for location creation.
-   *
-   * Performs no authorisation and no record check: both callers do them first,
-   * with different reasons and different messages.
-   *
-   * Answers false, writing no audit row, when the row is already gone: a
-   * concurrent `DELETE /locations/:id` removed it first. Prisma reports that
-   * as P2025 on the client side, with no SQL error, so the caller's
-   * transaction carries on. The standalone delete turns false into a 404; the
-   * subsidiary sweep counts the site as cleared (pre-pilot defects, Codex
-   * review of #350 P2).
-   */
   async deleteLocationForTrustedParent(
     db: Prisma.TransactionClient,
     user: RequestUser,
@@ -477,55 +360,21 @@ export class LocationsService {
     return true;
   }
 
-  async remove(
-    user: RequestUser,
-    id: string,
-  ): Promise<{ id: string; deleted: true }> {
-    this.assertCanWrite(user);
-    const existing = await this.loadScoped(user, id);
-    // Delete + audit in one transaction (see subsidiaries.remove).
-    try {
-      await this.prisma.$transaction(async (tx) => {
-        // The actor and the company as they stand (owner's fifth review of WP7, P2).
-        const writer = await this.lockWritableParent(tx, user, existing.subsidiaryId);
-        // Only then what depends on the site: a caller whose grant was
-        // withdrawn meanwhile learns no count of its records or versions
-        // (owner's sixth review of WP7, P2).
-        await this.assertNoRecords(id, tx);
-        await this.assertNoUploadedRows(id, tx);
-        await this.assertNotDeclared(id, tx);
-        // Deleted by a concurrent request since it was read: the answer it
-        // would get now, not a 500 (pre-pilot defects).
-        if (!(await this.deleteLocationForTrustedParent(tx, writer, existing))) {
-          throw new ResourceNotFoundError('location_not_found');
-        }
-      });
-    } catch (err) {
-      // A record filed here after the check above: the site's key is RESTRICT
-      // (LP4-01), so the delete is refused rather than re-filing it at company
-      // level. The same 409 as the check, with the count as it is now.
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003') {
-        await this.recountAuthorised(user, existing.subsidiaryId, async (tx) => {
-          await this.assertNoRecords(id, tx);
-          await this.assertNoUploadedRows(id, tx);
-        });
-      }
-      // A boundary version declaring the site since the check: its guard
-      // refuses the cascade (TA014, W9). The same 409 as the check — and a 409
-      // still if that version is gone by the recount: the delete did not
-      // happen either way (Codex's B9 review).
-      if (boundaryGuardRefused(err)) {
-        await this.recountAuthorised(user, existing.subsidiaryId, (tx) => this.assertNotDeclared(id, tx));
-        throw new ConflictException(
-          errorBody(
-            'location_declared_during_delete',
-            'An inventory declaration referenced this location during deletion. Its reporting history requires keeping the location.',
-          ),
-        );
-      }
-      throw err;
-    }
-    return { id, deleted: true };
+  async deletionPreview(user: RequestUser, id: string) {
+    const location = await this.loadScoped(user, id);
+    return this.prisma.$transaction(async tx => (await inspectNode(tx, user, {
+      kind: 'location', organisationId: user.organisationId!, subsidiaryId: location.subsidiaryId, locationId: id,
+    }, false)).preview, { isolationLevel: 'RepeatableRead' });
   }
 
+  async remove(user: RequestUser, id: string): Promise<{ id: string; deleted: true }> {
+    const location = await this.loadScoped(user, id);
+    await this.prisma.$transaction(async tx => {
+      const { actor } = await inspectNode(tx, user, {
+        kind: 'location', organisationId: user.organisationId!, subsidiaryId: location.subsidiaryId, locationId: id,
+      }, true);
+      if (!await this.deleteLocationForTrustedParent(tx, actor, location)) throw new ResourceNotFoundError('location_not_found');
+    });
+    return { id, deleted: true };
+  }
 }

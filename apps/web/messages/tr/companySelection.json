@@ -48,7 +48,8 @@
     "pending": "Davet bekliyor",
     "failed": "Davet iletilemedi",
     "empty": "Kuruluş yok",
-    "back": "Şirket seçimine dön"
+    "back": "Şirket seçimine dön",
+    "revoked": "Davet iptal edildi"
   },
   "visibility": {
     "hidden": "Gizlenenleri göster",
@@ -57,5 +58,25 @@
     "restore": "Listeme geri al",
     "actions": "{name} için işlemler",
     "empty": "Bu görünümde gizlenmiş bir kayıt yok."
+  },
+  "deletion": {
+    "title": "{name} silinsin mi?",
+    "loading": "Silme önizlemesi yükleniyor…",
+    "confirmation": "Silme işlemiyle birlikte aşağıdaki kayıtlar da kaldırılacak.",
+    "children": "Önce bağlı şirketleri ({companies}) ve konumları ({locations}) silin.",
+    "forbidden": "Bu öğeyi silme yetkiniz yok.",
+    "inventory": "Envanter kaydı veya geçmişe ait kanıt bulunduğu için silinemez.",
+    "closeLocation": "Bu konumun kaydı veya kanıtı var. Artık kullanılmıyorsa “Konumu kapat” işlemini kullanın.",
+    "cancel": "Vazgeç",
+    "remove": "Sil",
+    "companies": "Şirketler",
+    "locations": "Konumlar",
+    "assignments": "Rol atamaları",
+    "invitations": "Bekleyen davetler",
+    "reductionTargets": "Azaltım hedefleri",
+    "intensityDenominators": "Yıllık yoğunluk değerleri",
+    "periodLocks": "Dönem kilitleri",
+    "unavailable": "Silme önizlemesi yüklenemedi.",
+    "retry": "Yeniden dene"
   }
 }

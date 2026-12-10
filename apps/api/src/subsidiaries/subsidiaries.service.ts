@@ -1,7 +1,7 @@
+import { inspectNode } from '../organisation/node-deletion-preview';
 import { assertCompanyNamesUnregistered } from './company-names';
 import {
   BadRequestException,
-  ConflictException,
   ForbiddenException,
   Injectable,
 } from '@nestjs/common';
@@ -945,47 +945,32 @@ export class SubsidiariesService {
     };
   }
 
-  private async assertDeletable(
-    db: Prisma.TransactionClient,
-    id: string,
-  ): Promise<void> {
-    const refusal = SubsidiariesService.describeBlockers(
-      await this.countDependents(db, id),
-    );
-    if (refusal) throw new ConflictException(errorBody('subsidiary_in_use', refusal.message));
+  async deletionPreview(user: RequestUser, id: string) {
+    const company = await this.loadScoped(user, id);
+    return this.prisma.$transaction(async tx => (await inspectNode(tx, user, {
+      kind: 'company', organisationId: company.organisationId, subsidiaryId: id,
+    }, false)).preview, { isolationLevel: 'RepeatableRead' });
   }
 
   async remove(user: RequestUser, id: string): Promise<{ id: string; deleted: true }> {
-    this.assertCanWrite(user);
-    // The tenant check; the row is locked, in the actor's organisation, below.
-    await this.loadScoped(user, id);
+    const company = await this.loadScoped(user, id);
     // Delete + audit in one transaction: the row is gone afterwards, so a
     // failed audit insert would leave a deletion with no trail at all.
     // Stated, not inherited — the same argument the create path makes.
     const retired = await this.prisma.$transaction(async (tx) => {
-      // The organisation's administrative lock first — a grant change holds
-      // it while it reads and removes grants — so the grants this delete
-      // removes are not also removed, and audited, by a concurrent access
-      // change (owner review of WP7, P2). Before the row lock: a grant change
-      // holding the admin lock inserts grants, which share-lock this row.
-      // …and the actor as it stands under it: a masterkey disabled or demoted
-      // while this request waited deletes nothing (owner review of WP7, P2).
-      // In the actor's own organisation (owner's fourth review of WP7, P2).
-      await lockAndReadActor(tx, user, user.organisationId as string, 'company.write');
-      // Lock the parent row BEFORE counting. Inserting any child takes a
-      // FOR KEY SHARE lock on the row it references, so FOR UPDATE here
-      // serialises against a record/location/target/lock being created while
-      // the counts run. Without it the guard is a time-of-check read, and the
-      // loser is not an error — the FK cascades the newcomer away silently,
-      // which is the exact loss this whole guard exists to prevent.
-      const [locked] = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM subsidiaries WHERE id = ${id}::uuid AND organisation_id = ${user.organisationId as string}::uuid FOR UPDATE`;
-      // Deleted by a concurrent request while this one waited for the lock:
-      // the answer it would get now, not a 500 (pre-pilot defects).
-      if (!locked) throw new ResourceNotFoundError('subsidiary_not_found');
-      // The guard refuses on anything left beneath the company — a child
-      // node and a facility included (RD9) — so nothing cascades.
-      await this.assertDeletable(tx, id);
+      const { actor } = await inspectNode(tx, user, {
+        kind: 'company', organisationId: company.organisationId, subsidiaryId: id,
+      }, true);
+      // A provider account is reusable setup. Its imported rows and packages
+      // have already been checked separately as protected inventory.
+      const mappings = await tx.$queryRaw<{ id: string }[]>`
+        UPDATE fuel_accounts SET subsidiary_id = NULL, state = 'unmatched', confirmed_by = NULL,
+          confirmed_at = NULL, updated_at = now()
+        WHERE organisation_id = ${company.organisationId}::uuid AND subsidiary_id = ${id}::uuid RETURNING id`;
+      for (const mapping of mappings) {
+        await this.audit.record(actor, { action: 'update', entity: 'fuel_account', entityId: mapping.id,
+          diff: { before: { subsidiaryId: id }, after: { subsidiaryId: null, state: 'unmatched' } } }, tx);
+      }
       // Its grants go first, removed here rather than by the key's cascade,
       // and each removal is audited as a grant's removal is anywhere else
       // (security review, WP7) — only the rows this statement removed (owner
@@ -1011,7 +996,7 @@ export class SubsidiariesService {
       // before the transaction, which a move or rename may have overtaken.
       const deleted = await tx.subsidiary.delete({ where: { id } });
       await this.audit.record(
-        user,
+        actor,
         { action: 'delete', entity: 'subsidiary', entityId: id, diff: { before: this.toDTO(deleted) } },
         tx,
       );
@@ -1021,7 +1006,7 @@ export class SubsidiariesService {
         const diff = kind === 'central_reporter'
           ? { subsidiaryId: id, reason: 'company deleted', kind, categories: [...categories].sort() }
           : { subsidiaryId: id, reason: 'company deleted' };
-        await this.audit.record(user, { action: 'delete', entity: 'subsidiary_access', entityId: userId, diff }, tx);
+        await this.audit.record(actor, { action: 'delete', entity: 'subsidiary_access', entityId: userId, diff }, tx);
       }
       return refs;
     }, { timeout: 15_000 });
