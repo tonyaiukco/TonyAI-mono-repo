@@ -540,8 +540,8 @@ authenticated PDF/XLSX/CSV bytes, own-tenant positive reads and foreign-tenant
 negative reads via **both API and PostgREST**. The PDF starts Chromium inside the
 actual API image. The web exercise tests its compiled project/API URLs and CORS.
 This is smoke coverage, not the complete table-by-table RLS or lifecycle suite.
-Hosted fixture geographies use `UK`, in the current `UK/TR/EU` vocabulary;
-the `qa-sweden` mode left from the retired self-hosted route is unchanged. Both profiles are active
+Hosted fixture geographies use `UK`, in the current `UK/TR/EU` vocabulary.
+Both profiles are active
 English-language super_admin users, not the QA team's role accounts. Empty-tenant
 exports exercise the current report query/byte contract, not factorless record
 content or retained report-artifact storage. Runbook 06's Water / Electricity

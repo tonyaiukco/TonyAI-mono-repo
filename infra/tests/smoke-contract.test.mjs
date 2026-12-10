@@ -37,6 +37,16 @@ test('accepts dedicated disjoint staging tenants; rejects production, redirects 
   assert.throws(() => validateSmoke(wrongEmail));
 });
 
+test('the retired self-hosted QA mode and its r02 database host are refused (D-20261210-03)', () => {
+  const retired = { ...fixture(), mode: 'qa-sweden', releaseId: 'qa001', apiDigest: `sha256:${'b'.repeat(64)}`,
+    webDigest: `sha256:${'c'.repeat(64)}`, dbCaSha256: 'd'.repeat(64),
+    supabase: 'https://tonyai-staging-cb7efc2f-r02.swedencentral.cloudapp.azure.com' };
+  delete retired.projectRef;
+  assert.throws(() => validateSmoke(retired), /Invalid staging smoke target/);
+  assert.throws(() => validateSmoke({ ...retired, mode: 'staging', projectRef: 'abcdefghijklmnopqrst' }),
+    /Invalid staging smoke target/);
+});
+
 test('local demo mode requires CI and three exact loopback origins', () => {
   const target = { mode: 'ci-local', web: 'http://localhost:3000', api: 'http://localhost:3001/api/v1', supabase: 'http://localhost:54321' };
   const previous = process.env.CI;

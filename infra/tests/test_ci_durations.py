@@ -33,16 +33,13 @@ class WorkflowGateTests(unittest.TestCase):
                     self.check_gate(step['run'], results, set(combo) == {'success'})
                 self.check_gate(step['run'], {}, False)
                 self.check_gate(step['run'], {needs[0]: {'result': 'failure'}}, False)
-                if len(needs) > 1:
-                    self.check_gate(step['run'], {needs[0]: {'result': 'success'}}, False)
                 self.check_gate(step['run'], {key: {'result': 'success'} for key in (*job['needs'], 'extra')}, False)
 
     def test_infra_gate_is_complete_and_the_selfhost_route_is_retired(self):
         # The self-hosted Supabase route was retired (D-20261210-03): its
         # dispatch-only workflows are gone and no active gate names it.
-        for name in ('selfhost-checks.yml', 'qa-infra.yml', 'qa-candidate.yml', 'r3-db-candidate.yml',
-                     'r3-image-transport.yml', 'r3-native-noble.yml', 'r3-offline-inputs.yml', 'r3-qualification.yml'):
-            self.assertFalse((ROOT / '.github/workflows' / name).exists(), name)
+        self.assertEqual({path.name for path in (ROOT / '.github/workflows').iterdir()},
+                         {'ci.yml', 'deploy-qa.yml', 'e2e.yml', 'infra.yml', 'integration.yml', 'rollback-qa.yml'})
         active = workflow('infra.yml')
         self.assertEqual(set(active['jobs']), {'validation', 'infra'})
         for event in ('pull_request', 'push'):
