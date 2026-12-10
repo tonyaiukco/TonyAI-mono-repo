@@ -6,6 +6,8 @@ import type { BoundaryHeaderRow, BoundaryRows } from './boundary-snapshot';
  * capture's snapshot (`CaptureSnapshot.txOf`). */
 export type BoundaryRowsReader = Pick<
   Prisma.TransactionClient,
+  | 'subsidiary'
+  | 'location'
   | 'inventoryBoundary'
   | 'inventoryBoundarySubsidiary'
   | 'inventoryBoundarySite'
@@ -18,20 +20,26 @@ export type BoundaryRowsReader = Pick<
  * A version's rows as `buildBoundarySnapshot` takes them — the one reading
  * both readers share: the capture's (`readInventoryBoundary`, whole or
  * nothing) and the routes' (`boundary-version.ts`, a data_entry user's part
- * included). Names and geography are read live beside the frozen copies, the
- * builder choosing by the version's freeze (W7). Sequential, so a caller's
+ * included). Open versions read current names and geography. A frozen
+ * version reads its own copies, including for deleted live nodes. Sequential, so a caller's
  * one connection serves it.
  */
 export async function readBoundaryRows(db: BoundaryRowsReader, header: BoundaryHeaderRow): Promise<BoundaryRows> {
   const where = { boundaryId: header.id };
-  const subsidiaries = await db.inventoryBoundarySubsidiary.findMany({
-    where,
-    include: { subsidiary: { select: { legalName: true, tradingName: true, geographyCode: true } } },
-  });
-  const sites = await db.inventoryBoundarySite.findMany({
-    where,
-    include: { location: { select: { name: true, geographyCode: true } } },
-  });
+  const subsidiaries = await db.inventoryBoundarySubsidiary.findMany({ where });
+  const sites = await db.inventoryBoundarySite.findMany({ where });
+  const companies = header.frozenAt === null && subsidiaries.length > 0
+    ? await db.subsidiary.findMany({
+      where: { organisationId: header.organisationId, id: { in: subsidiaries.map(s => s.subsidiaryId) } },
+      select: { id: true, tradingName: true, legalName: true, geographyCode: true },
+    }) : [];
+  const locations = header.frozenAt === null && sites.length > 0
+    ? await db.location.findMany({
+      where: { subsidiary: { organisationId: header.organisationId }, id: { in: sites.map(s => s.locationId) } },
+      select: { id: true, name: true, geographyCode: true },
+    }) : [];
+  const liveCompanies = new Map(companies.map(c => [c.id, c]));
+  const liveSites = new Map(locations.map(l => [l.id, l]));
   const policies = await db.inventoryAttributionPolicy.findMany({ where });
   const cells = await db.inventoryApplicabilityCell.findMany({ where });
   const sources = await db.inventorySource.findMany({ where });
@@ -45,8 +53,8 @@ export async function readBoundaryRows(db: BoundaryRowsReader, header: BoundaryH
       frozenName: s.subsidiaryName,
       frozenGeographyCode: s.geographyCode,
       // The name reports use: trading, else legal — as the freeze copies it.
-      liveName: s.subsidiary.tradingName || s.subsidiary.legalName,
-      liveGeographyCode: s.subsidiary.geographyCode,
+      liveName: liveCompanies.get(s.subsidiaryId)?.tradingName || liveCompanies.get(s.subsidiaryId)?.legalName || null,
+      liveGeographyCode: liveCompanies.get(s.subsidiaryId)?.geographyCode ?? null,
     })),
     sites: sites.map((s) => ({
       subsidiaryId: s.subsidiaryId,
@@ -55,8 +63,8 @@ export async function readBoundaryRows(db: BoundaryRowsReader, header: BoundaryH
       lastMonth: s.lastMonth,
       frozenName: s.locationName,
       frozenGeographyCode: s.geographyCode,
-      liveName: s.location.name,
-      liveGeographyCode: s.location.geographyCode,
+      liveName: liveSites.get(s.locationId)?.name ?? null,
+      liveGeographyCode: liveSites.get(s.locationId)?.geographyCode ?? null,
     })),
     policies,
     cells,

@@ -1360,7 +1360,7 @@ describe('the operator CLI (D18, K3, K6) — on the owner login', () => {
     // Its first administrator is a masterkey (INC-2.6: the organisation-wide role).
     expect((await owner.profile.findUniqueOrThrow({ where: { id: first.admin.id! } })).role).toBe(UserRole.masterkey);
     // K1: born with its one subsidiary — the company itself — so a facility can be added at once.
-    const subsidiaries = await owner.subsidiary.findMany({ where: { organisationId: orgId }, include: { locations: true, access: true, inventoryBoundaries: true } });
+    const subsidiaries = await owner.subsidiary.findMany({ where: { organisationId: orgId }, include: { locations: true, access: true } });
     expect(subsidiaries).toHaveLength(1);
     expect(subsidiaries[0]).toMatchObject({
       id: first.subsidiary.id,
@@ -1377,8 +1377,8 @@ describe('the operator CLI (D18, K3, K6) — on the owner login', () => {
       parentId: null,
       locations: [],
       access: [],
-      inventoryBoundaries: [],
     });
+    expect(await owner.inventoryBoundarySubsidiary.count({ where: { organisationId: orgId } })).toBe(0);
     expect(sent).toHaveLength(1);
     expect(sent[0].text).toContain("TonyAI'dan yeni bir davet");
     const rows = await owner.auditLog.findMany({ where: { organisationId: orgId }, orderBy: [{ action: 'asc' }, { entity: 'asc' }] });

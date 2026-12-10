@@ -248,13 +248,14 @@ COMMITTED only (a stricter writer's snapshot could miss another writer's site,
 as records' TA003); and every row keeps its key
 (its version and entity, a policy's or cell's category too; a source its id and
 entity) — a change of one is a delete and an add, so a policy is never re-keyed
-under its sources. **A declared subsidiary or
-site is not deleted while its version stands** (W9): the guard refuses the
-cascade, and `DELETE /subsidiaries/:id` and `DELETE /locations/:id` count the
-versions first and answer 409 — a frozen one keeps the subsidiary for good
-("set it inactive"), an open one is a blocker to clear; the panel's summary
-agrees (no new DTO field). The one delete a frozen version admits is its
-organisation's own, the owner's alone (W10). RLS is on (never FORCE) with
+under its sources. Deleting a live subsidiary or site removes its open declarations and their
+dependent setup. Frozen versions retain the original UUIDs, names, geography,
+months, policies, cells and sources. Those UUIDs remain reserved while a
+declaration uses them. Annual declaration cells and sources follow the live site's company-scoped
+key. If legacy site references are already detached, the migration preserves
+those rows and enforces the key on future writes. Copying to a new version includes only surviving,
+reportable companies and their surviving sites. The organisation's own
+deletion removes its versions (W10). RLS is on (never FORCE) with
 SELECT-only policies — a row with its subsidiary (LP1-03's predicate), the
 header for its organisation's org-wide readers or a user granted a subsidiary
 it declares (W3) — and the client roles, the service role included, hold
@@ -302,7 +303,7 @@ the screen's `api.ts` functions came with LP4-03 (the list in PR B, the rest in 
 | `GET` | `/inventory-boundaries/:id` | A version: its snapshot, its `boundaryGaps` and its `view` |
 | `POST` | `/inventory-boundaries` | A new open version, empty or a copy (`copyOf`, any year — a rollover starts from last year's) |
 | `PUT` | `/inventory-boundaries/:id/subsidiaries/:subsidiaryId` | One subsidiary's whole declaration — months, sites, policies, cells, sources — replacing the stored one |
-| `DELETE` | `/inventory-boundaries/:id/subsidiaries/:subsidiaryId` | Removes it from an open version — the blocker W9's 409 asks to clear |
+| `DELETE` | `/inventory-boundaries/:id/subsidiaries/:subsidiaryId` | Removes its declaration and dependent rows from an open version |
 | `POST` | `/inventory-boundaries/:id/confirm` | Confirms and freezes it |
 | `DELETE` | `/inventory-boundaries/:id` | An open version only |
 
@@ -363,7 +364,7 @@ declaration (`boundary-declaration.ts` derives the company entity's key, a
 mapped source's scope and cadence and its claim key, by the CHECKs' own rules);
 nothing is ever updated, so no key changes and no policy carries its sources
 along. The guard's other rules are the DTOs' (a site within its subsidiary's
-months) and the subsidiary and site delete paths' (W9). Two creates of a year's
+months). Two creates of a year's
 next version are decided by its key — the loser answers `conflict` — as is a
 subsidiary or site deleted between the check and the write (`conflict`, by the
 key that broke; any other key's failure is a defect). `boundaryGaps(snapshot)`

@@ -213,8 +213,8 @@ describe('InventoryBoundariesService', () => {
     it('a version with a gap (a named source still undecided): boundary_incomplete, and nothing written', async () => {
       db.tx.inventoryBoundarySubsidiary.findMany.mockResolvedValue([{
         boundaryId: ID, organisationId: 'org-1', subsidiaryId: SUB_ID, firstMonth: 1, lastMonth: 12, subsidiaryName: null, geographyCode: null,
-        subsidiary: { legalName: 'Alpha Ltd', tradingName: null, geographyCode: 'GB' },
       }]);
+      db.tx.subsidiary.findMany.mockResolvedValue([{ id: SUB_ID, legalName: 'Alpha Ltd', tradingName: null, geographyCode: 'GB' }]);
       db.tx.inventorySource.findMany.mockResolvedValue([{
         id: 'src-1', boundaryId: ID, organisationId: 'org-1', subsidiaryId: SUB_ID, locationId: null, locationKey: '00000000-0000-0000-0000-000000000000',
         name: 'Meter', scope: 1, mapping: 'mapped', category: 'Natural Gas', activityType: null, unsupportedReason: null,
@@ -227,8 +227,8 @@ describe('InventoryBoundariesService', () => {
     it('a version declaring a company by ticks alone confirms (Phase 3, item 17)', async () => {
       db.tx.inventoryBoundarySubsidiary.findMany.mockResolvedValue([{
         boundaryId: ID, organisationId: 'org-1', subsidiaryId: SUB_ID, firstMonth: 1, lastMonth: 12, subsidiaryName: null, geographyCode: null,
-        subsidiary: { legalName: 'Alpha Ltd', tradingName: null, geographyCode: 'GB' },
       }]);
+      db.tx.subsidiary.findMany.mockResolvedValue([{ id: SUB_ID, legalName: 'Alpha Ltd', tradingName: null, geographyCode: 'GB' }]);
       db.tx.inventoryBoundary.update.mockResolvedValue(header({ decision: 'confirmed', decidedBy: 'u', decidedAt: new Date(), frozenAt: new Date() }));
       const outcome = await service.confirm(admin, ID).then(() => 'confirmed', (e: unknown) => errorCodeOf(e) ?? String(e));
       expect(outcome).not.toBe('boundary_incomplete');
@@ -323,11 +323,14 @@ describe('InventoryBoundariesService', () => {
       const own = makeSuperAdmin({ accessibleSubsidiaryIds: [SUB_ID, OTHER] });
       db.tx.subsidiary.findFirst.mockResolvedValue({ id: SUB_ID });
       db.tx.inventoryBoundarySubsidiary.findUnique.mockResolvedValue(null);
-      const declared = (subsidiaryId: string, legalName: string) => ({
+      const declared = (subsidiaryId: string) => ({
         boundaryId: ID, organisationId: 'org-1', subsidiaryId, firstMonth: 1, lastMonth: 12, subsidiaryName: null, geographyCode: null,
-        subsidiary: { legalName, tradingName: null, geographyCode: 'TR' },
       });
-      db.tx.inventoryBoundarySubsidiary.findMany.mockResolvedValue([declared(SUB_ID, 'Alpha Ltd'), declared(OTHER, 'Withdrawn Co')]);
+      db.tx.inventoryBoundarySubsidiary.findMany.mockResolvedValue([declared(SUB_ID), declared(OTHER)]);
+      db.tx.subsidiary.findMany.mockResolvedValue([
+        { id: SUB_ID, legalName: 'Alpha Ltd', tradingName: null, geographyCode: 'TR' },
+        { id: OTHER, legalName: 'Withdrawn Co', tradingName: null, geographyCode: 'TR' },
+      ]);
       for (const write of [() => service.putSubsidiary(own, ID, SUB_ID, BODY), () => service.deleteSubsidiary(own, ID, SUB_ID)]) {
         if (write === undefined) continue;
         db.tx.inventoryBoundarySubsidiary.findUnique.mockResolvedValue(null);
@@ -353,20 +356,21 @@ describe('InventoryBoundariesService', () => {
     it('a confirm with an associate still declared: boundary_subsidiary_not_reportable, nothing frozen', async () => {
       db.tx.inventoryBoundarySubsidiary.findMany.mockResolvedValue([{
         boundaryId: ID, organisationId: 'org-1', subsidiaryId: SUB_ID, firstMonth: 1, lastMonth: 12, subsidiaryName: null, geographyCode: null,
-        subsidiary: { legalName: 'Alpha Ltd', tradingName: null, geographyCode: 'GB' },
       }]);
+      db.tx.subsidiary.findMany.mockResolvedValue([{ id: SUB_ID, legalName: 'Alpha Ltd', tradingName: null, geographyCode: 'GB' }]);
       db.tx.subsidiary.findFirst.mockResolvedValue({ id: SUB_ID, control: 'associate' });
       await expect(service.confirm(admin, ID)).rejects.toSatisfy((e) => errorCodeOf(e) === 'boundary_subsidiary_not_reportable');
       expect(db.tx.inventoryBoundary.update).not.toHaveBeenCalled();
       expect(db.tx.auditLog.create).not.toHaveBeenCalled();
     });
 
-    it('a copy leaves a company now closed out of every row, and its audit row names it', async () => {
+    it('a copy skips closed and retired companies and retired sites and audits the omitted identities', async () => {
       const CLOSED = '5b000000-0000-4000-8000-000000000002';
       const sub = (subsidiaryId: string) => ({ boundaryId: 'src', organisationId: 'org-1', subsidiaryId, firstMonth: 1, lastMonth: 12, subsidiaryName: 'n', geographyCode: 'TR' });
-      db.tx.inventoryBoundarySubsidiary.findMany.mockResolvedValue([sub(SUB_ID), sub(CLOSED)]);
+      db.tx.inventoryBoundarySubsidiary.findMany.mockResolvedValue([sub(SUB_ID), sub(CLOSED), sub('retired-company')]);
       db.tx.inventoryBoundarySite.findMany.mockResolvedValue([
         { boundaryId: 'src', subsidiaryId: SUB_ID, locationId: 'l1', firstMonth: 1, lastMonth: 12, locationName: 'a', geographyCode: 'TR' },
+        { boundaryId: 'src', subsidiaryId: SUB_ID, locationId: 'retired-site', firstMonth: 1, lastMonth: 12, locationName: 'c', geographyCode: 'TR' },
         { boundaryId: 'src', subsidiaryId: CLOSED, locationId: 'l2', firstMonth: 1, lastMonth: 12, locationName: 'b', geographyCode: 'TR' },
       ]);
       db.tx.$queryRaw.mockImplementation(async (sql: TemplateStringsArray) =>
@@ -375,7 +379,7 @@ describe('InventoryBoundariesService', () => {
               { id: SUB_ID, organisationId: 'org-1', nodeType: 'company', control: 'controlled' },
               { id: CLOSED, organisationId: 'org-1', nodeType: 'company', control: 'associate' },
             ]
-          : [{ id: ID }]);
+          : sql.join('?').includes('FROM locations') ? [{ id: 'l1' }] : [{ id: ID }]);
       db.tx.inventoryBoundary.findFirst.mockResolvedValue(null);
       db.tx.inventoryBoundary.create.mockResolvedValue(header({ id: 'new' }));
       await service.create(admin, { reportingYear: 2026, copyOf: ID }).catch(() => undefined);
@@ -388,8 +392,11 @@ describe('InventoryBoundariesService', () => {
       expect(inserted.length).toBeGreaterThan(0);
       expect(JSON.stringify(inserted)).toContain(SUB_ID);
       expect(JSON.stringify(inserted)).not.toContain(CLOSED);
+      expect(JSON.stringify(inserted)).not.toContain('retired-site');
+      expect(JSON.stringify(inserted)).not.toContain('retired-company');
+      expect(JSON.stringify(inserted)).toContain('l1');
       expect(db.tx.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
-        data: expect.objectContaining({ entity: 'inventory_boundary', action: 'create', diff: expect.objectContaining({ leftOutClosedSubsidiaries: [CLOSED] }) }),
+        data: expect.objectContaining({ entity: 'inventory_boundary', action: 'create', diff: expect.objectContaining({ leftOutClosedSubsidiaries: [CLOSED], leftOutRetiredSubsidiaries: ['retired-company'], leftOutRetiredLocations: ['retired-site'] }) }),
       }));
     });
 

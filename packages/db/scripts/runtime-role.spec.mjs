@@ -256,7 +256,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     // of the six version tables. PR2 retires the issuance bridge and adds the
     // home-role mirror and the frozen legacy invitations' guard; its review
     // adds three final-state guards and a retired parent's refusal.
-    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2 + 1 + 4 + 2 + 1 + 1 + 2 + 1);
+    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2 + 1 + 4 + 2 + 1 + 1 + 2 + 1 + 1 + 45 + 6);
     // inc28-fuel-bulk (D9): TA028 on update; TA029 on every write event.
     for (const [trigger, type] of [
       ['activity_records_fuel_batch_fixed', 1 | 2 | 16],
@@ -295,7 +295,8 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
       });
     }
     expect(INTEGRITY_TRIGGERS.filter((t) => t.definer).map((t) => t.trigger).sort()).toEqual([
-      'lock_review_audit_organisation', 'claim_organisation_identity', 'emission_factors_record_delete', 'emission_factors_record_insert',
+      ...Array(2).fill('boundary_require_live_node'), ...Array(2).fill('boundary_remove_open_node'),
+      ...Array(2).fill('boundary_preserve_node_identity'), ...Array(45).fill('guard_archived_tenant_write'), 'lock_review_audit_organisation', 'claim_organisation_identity', 'emission_factors_record_delete', 'emission_factors_record_insert',
       'factor_parameters_record_delete', 'factor_parameters_record_insert', 'factor_releases_record_event',
       'inventory_applicability_cells_frozen', 'inventory_attribution_policies_frozen', 'inventory_boundaries_frozen',
       'inventory_boundary_sites_frozen', 'inventory_boundary_subsidiaries_frozen', 'inventory_sources_frozen',
@@ -429,7 +430,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
   });
 
   it('reports anything else hooked into a guarded table — a later trigger, a rule', async () => {
-    const extra = { ...allTriggers[0], trigger: 'zz_undo', fn: 'zz_undo' };
+    const extra = { ...allTriggers.find(t => t.table === 'activity_records'), trigger: 'zz_undo', fn: 'zz_undo' };
     expect(await check([...allTriggers, extra])).toEqual(['unexpected trigger zz_undo on activity_records']);
     expect(await check(allTriggers, allChecks, [{ table: 'emission_factors', rule: 'keep_old' }])).toEqual([
       'unexpected rule keep_old on emission_factors',
@@ -438,13 +439,22 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     expect(await check([...allTriggers, { ...extra, table: 'organisations' }])).toEqual([]);
   });
 
+  it('classifies every runtime table for archive enforcement', () => {
+    const guarded = new Set(INTEGRITY_TRIGGERS.filter(t => t.trigger === 'guard_archived_tenant_write').map(t => t.table));
+    expect(Object.keys(RUNTIME_TABLE_PRIVILEGES).filter(table => !guarded.has(table)).sort()).toEqual([
+      '_prisma_migrations', 'consents', 'emission_factors', 'factor_parameters', 'factor_release_events', 'factor_releases',
+      'hidden_companies', 'hidden_organisations', 'invitations', 'issued_organisation_ids', 'platform_organisation_events',
+      'platform_staff', 'reviewed_notices', 'unit_conversions',
+    ]);
+  });
+
   it('watches for rules and stray triggers on every guarded table, not just one', async () => {
     // `organisations` carries a registered trigger but is not guarded: LP1-03's
     // access-removal trigger lives there too (Open questions, "LP3-03 PR B" (20)).
     // Nor is `profiles`, whose one registered trigger is TA030's profile half
     // (phase3 review F6): it is pinned, the table is not watched for others.
     // Nor `invitations`, whose one registered trigger is `invitations_retired` (PR2; the issuance bridge before it).
-    const guarded = [...new Set(INTEGRITY_TRIGGERS.map((t) => t.table))].filter((t) => t !== 'organisations' && t !== 'profiles' && t !== 'invitations' && !['activity_record_evidence', 'fuel_batches', 'bulk_rows', 'fuel_rows'].includes(t)).sort();
+    const guarded = [...new Set(INTEGRITY_TRIGGERS.filter((t) => t.trigger !== 'guard_archived_tenant_write').map((t) => t.table))].filter((t) => t !== 'organisations' && t !== 'profiles' && t !== 'invitations' && !['activity_record_evidence', 'fuel_batches', 'bulk_rows', 'fuel_rows'].includes(t)).sort();
     expect(guarded).toEqual([
       'activity_records', 'audit_log', 'boundary_declaration_cells', 'boundary_declaration_entities', 'boundary_declaration_policies', 'boundary_declaration_sources', 'boundary_declarations', 'emission_factors', 'factor_parameters', 'factor_release_events', 'factor_releases', 'import_batches',
       'inventory_applicability_cells', 'inventory_attribution_policies', 'inventory_boundaries', 'inventory_boundary_sites',
@@ -503,7 +513,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     expect(INTEGRITY_TRIGGERS.find((t) => t.trigger === 'organisations_delete_owner_only')).toEqual({
       table: 'organisations', trigger: 'organisations_delete_owner_only', fn: 'organisations_delete_owner_only', type: 1 | 2 | 8,
     });
-    expect(INTEGRITY_TRIGGERS.find((t) => t.table === 'subsidiaries')).toEqual({
+    expect(INTEGRITY_TRIGGERS.find((t) => t.trigger === 'subsidiaries_stay_in_organisation')).toEqual({
       table: 'subsidiaries', trigger: 'subsidiaries_stay_in_organisation', fn: 'subsidiaries_stay_in_organisation', type: 1 | 2 | 16,
     });
     expect(INTEGRITY_TRIGGERS.find((t) => t.trigger === 'activity_records_lifecycle_writer')).toEqual({
@@ -991,6 +1001,7 @@ describe("the runtime role's inventory boundary grants (LP3-04's write path)", (
     expect(RUNTIME_COLUMN_INSERTS.report_datasets).toBeUndefined();
     expect(RUNTIME_COLUMN_UPDATES.report_datasets).toBeUndefined();
     expect(INTEGRITY_TRIGGERS.filter((t) => t.table === 'report_datasets')).toEqual([
+      { table: 'report_datasets', trigger: 'guard_archived_tenant_write', fn: 'guard_archived_tenant_write', type: 29, definer: true },
       { table: 'report_datasets', trigger: 'report_datasets_guard', fn: 'report_datasets_guard', type: 1 | 2 | 4 | 8 | 16, definer: true },
       { table: 'report_datasets', trigger: 'report_datasets_before_truncate', fn: 'report_datasets_before_truncate', type: 2 | 32 },
     ]);
@@ -1001,6 +1012,7 @@ describe("the runtime role's inventory boundary grants (LP3-04's write path)", (
     expect(RUNTIME_COLUMN_INSERTS.report_issuances).toBeUndefined();
     expect(RUNTIME_COLUMN_UPDATES.report_issuances).toBeUndefined();
     expect(INTEGRITY_TRIGGERS.filter((t) => t.table === 'report_issuances')).toEqual([
+      { table: 'report_issuances', trigger: 'guard_archived_tenant_write', fn: 'guard_archived_tenant_write', type: 29, definer: true },
       { table: 'report_issuances', trigger: 'report_issuances_guard', fn: 'report_issuances_guard', type: 1 | 2 | 4 | 8 | 16, definer: true },
       { table: 'report_issuances', trigger: 'report_issuances_before_truncate', fn: 'report_issuances_before_truncate', type: 2 | 32 },
     ]);

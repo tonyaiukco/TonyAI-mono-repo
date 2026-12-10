@@ -46,8 +46,8 @@ export interface BoundaryHeaderRow {
 interface Named {
   frozenName: string | null;
   frozenGeographyCode: string | null;
-  liveName: string;
-  liveGeographyCode: string;
+  liveName: string | null;
+  liveGeographyCode: string | null;
 }
 
 export interface BoundarySubsidiaryRow extends Named {
@@ -159,7 +159,10 @@ export function obligationsFor(
 
 /** A frozen version's copy, or the live name of one still open (W7). */
 function named(row: Named, frozen: boolean, what: string): { name: string; geographyCode: string } {
-  if (!frozen) return { name: row.liveName, geographyCode: row.liveGeographyCode };
+  if (!frozen) {
+    if (row.liveName === null || row.liveGeographyCode === null) throw new BoundaryRowsDefect(`${what} of an open inventory boundary has no live node`);
+    return { name: row.liveName, geographyCode: row.liveGeographyCode };
+  }
   if (row.frozenName === null || row.frozenGeographyCode === null) {
     throw new BoundaryRowsDefect(`${what} of a frozen inventory boundary has no frozen name`);
   }
