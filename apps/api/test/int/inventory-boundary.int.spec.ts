@@ -723,6 +723,7 @@ describe('live node deletion and boundary history', () => {
     for (const target of [a.otherSubsidiaryId, b.subsidiaryId]) {
       expect(FK).toContain(await refusedAsOwner(async tx => {
         await createBoundary(tx, a, { locationId: siteA, frozen: true, version: 87 });
+        await tx.$queryRaw`SELECT set_config('tonyai.location_move', ${siteA}, true)`;
         await tx.location.update({ where: { id: siteA }, data: { subsidiaryId: target } });
       }));
     }
