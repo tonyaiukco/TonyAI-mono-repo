@@ -91,7 +91,7 @@ function Body({ answer, copy }: { answer: Exclude<Answer, { kind: "loading" }>; 
           return (
             <li key={line.fuel} className="space-y-1" data-testid={`evidence-assistant-line-${line.fuel}`}>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-xs">{lineText(line, invoice, copy)}</span>
+                <span className="tabular-nums text-xs">{lineText(line, invoice, copy)}</span>
                 <Badge
                   variant="outline"
                   className={chip.tone === "consistent" ? "border-emerald-500/40 text-emerald-700" : "border-amber-500/40 text-amber-700"}>

@@ -54,7 +54,7 @@ export function TrackingMatrix({ rows, reportingYear, onSubsidiaryClick, cellLin
       <CardHeader className="pb-0 pt-5 px-6">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-bold text-[#1D1D1F]">
+            <h2 className="text-lg font-semibold text-foreground">
               {t('kpi.collection')}
               {reportingYear ? (
                 <span className="ml-2 text-base font-semibold text-[#6E6E73]">
@@ -134,7 +134,7 @@ export function TrackingMatrix({ rows, reportingYear, onSubsidiaryClick, cellLin
                       </span>
                       <div className="flex items-center gap-2 mt-1">
                         <span className={cn(
-                          'text-sm font-bold tabular-nums font-mono',
+                          'text-sm font-bold tabular-nums',
                           // A row with no category the reader may see is neutral, not 0 %.
                           completionRate(row) === null ? 'text-[#8E8E93]' : getCompletionColor(completionRate(row)!)
                         )}>

@@ -669,7 +669,7 @@ function EmissionsAnalysisPageInner() {
           {/* Page Header */}
           <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
             <div>
-              <h1 className="text-2xl font-bold text-foreground">{t('title')}</h1>
+              <h1 className="text-2xl font-semibold text-foreground">{t('title')}</h1>
               <p className="text-sm text-muted-foreground">
                 {t('subtitle')}
                 {user ? ` · ${user.fullName} (${tRoles(`roles.${user.role}`)})` : ''}
@@ -1116,7 +1116,7 @@ function EmissionsAnalysisPageInner() {
                             <TableCell className="text-sm text-muted-foreground">
                               {periodYear(record.periodValue, record.reportingYear)}
                             </TableCell>
-                            <TableCell className="text-right font-mono">
+                            <TableCell className="text-right tabular-nums">
                               {fixed(record.activityValue, locale)}
                             </TableCell>
                             <TableCell className="text-muted-foreground">{unitSymbol(record.activityUnit)}</TableCell>

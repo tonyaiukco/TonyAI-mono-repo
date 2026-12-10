@@ -856,7 +856,7 @@ describe('the input fields as rendered', () => {
   it('totals 0.1 g as 0.0001 kg, never 0 (PR #360 review)', () => {
     const html = render('en', EquipmentLines, equipment([fireLine({ capacity: 0.1 })], 'Fire Suppression'));
     expect(html).toContain('= 0.0001 kg');
-    expect(html).toMatch(/<span class="font-mono">0\.0001<\/span>/);
+    expect(html).toMatch(/<span class="tabular-nums">0\.0001<\/span>/);
   });
 
   it('offers separate capacity and refill selectors on a refrigerant line and omits redundant kilogram conversions', () => {

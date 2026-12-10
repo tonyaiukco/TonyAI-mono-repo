@@ -259,7 +259,7 @@ export function PackagesPanel({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{names(p.subsidiaryId, p.locationId)}</p>
-                    <p className="font-mono text-xs tabular-nums text-muted-foreground">
+                    <p className="text-xs tabular-nums text-muted-foreground">
                       {t("values.rows", { count: formatNumber(p.rows, locale) })} · {amount(p.quantity)}
                     </p>
                   </div>

@@ -74,7 +74,7 @@ export function EmissionsCharts({ subsidiaries, notCovered = false }: EmissionsC
       return (
         <div className="rounded-xl border border-border bg-white p-3 shadow-lg">
           <p className="text-sm font-medium text-foreground">{label || payload[0].payload.fullName || payload[0].payload.name}</p>
-          <p className="text-sm text-muted-foreground font-mono">
+          <p className="text-sm text-muted-foreground tabular-nums">
             {t('tonnes', { value: formatNumber(payload[0].value, locale, { maximumFractionDigits: 0 }) })}
           </p>
         </div>
@@ -154,7 +154,7 @@ export function EmissionsCharts({ subsidiaries, notCovered = false }: EmissionsC
               {/* Center label */}
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                 <div className="text-center">
-                  <span className="text-2xl font-bold text-foreground font-mono">{formatNumber(total, locale)}</span>
+                  <span className="text-2xl font-bold text-foreground tabular-nums">{formatNumber(total, locale)}</span>
                   <span className="block text-xs text-muted-foreground">{t('charts.categories')}</span>
                 </div>
               </div>
@@ -165,7 +165,7 @@ export function EmissionsCharts({ subsidiaries, notCovered = false }: EmissionsC
                 <div key={item.key} className="flex items-center gap-1.5">
                   <div className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: item.color }} />
                   <span className="text-xs text-muted-foreground">
-                    {item.name} <span className="font-medium text-foreground font-mono">{t('percent', { value: item.percent })}</span>
+                    {item.name} <span className="font-medium text-foreground tabular-nums">{t('percent', { value: item.percent })}</span>
                   </span>
                 </div>
               ))}

@@ -346,7 +346,7 @@ function NotTakenDetails({
             {reasons.map((r) => (
               <li key={r.reason} className="flex justify-between gap-4">
                 <span>{t(`skipReasons.${r.reason}`)}</span>
-                <span className="font-mono tabular-nums">{n(r.rows)}</span>
+                <span className="tabular-nums">{n(r.rows)}</span>
               </li>
             ))}
           </ul>

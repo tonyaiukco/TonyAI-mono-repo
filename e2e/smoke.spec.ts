@@ -90,13 +90,13 @@ test.describe('Milestone-1 slice', () => {
 
     // Dashboard KPI: the live "Total Subsidiaries" card shows 5 for the
     // masterkey (sees all org subsidiaries). The value lives in a
-    // font-mono/tabular-nums div within the card; scope to that card's value to
+    // tabular-nums div within the card; scope to that card's value to
     // avoid matching unrelated "5"s in the demo section below.
     const totalCard = page
       .locator('.rounded-\\[18px\\]')
       .filter({ has: page.getByText('Total Subsidiaries', { exact: true }) })
       .first();
-    await expect(totalCard.locator('.font-mono')).toHaveText(String(SEED_REPORTING_COUNT));
+    await expect(totalCard.locator('.tabular-nums')).toHaveText(String(SEED_REPORTING_COUNT));
 
     // Companies opens on the company tree for a masterkey (PR2, task 3.3);
     // the register is its List view.

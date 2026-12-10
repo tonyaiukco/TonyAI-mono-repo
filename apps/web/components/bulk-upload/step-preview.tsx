@@ -156,7 +156,7 @@ export function StepPreview({
         ].map((s) => (
           <div key={s.id} className="rounded-lg border p-3">
             <p className="text-xs text-muted-foreground">{s.label}</p>
-            <p className="font-mono text-xl font-semibold tabular-nums" data-testid={`bulk-rows-${s.id}`}>{count(s.value)}</p>
+            <p className="text-xl font-semibold tabular-nums" data-testid={`bulk-rows-${s.id}`}>{count(s.value)}</p>
           </div>
         ))}
       </div>
@@ -165,11 +165,11 @@ export function StepPreview({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" data-testid="bulk-totals">
         <div className="rounded-lg border p-3">
           <p className="text-xs text-muted-foreground">{t("preview.fileTotal")}</p>
-          <p className="font-mono text-lg font-semibold tabular-nums" data-testid="bulk-file-total">{amount(preview.fileTotal)}</p>
+          <p className="text-lg font-semibold tabular-nums" data-testid="bulk-file-total">{amount(preview.fileTotal)}</p>
         </div>
         <div className="rounded-lg border border-emerald-300 bg-emerald-50/50 p-3">
           <p className="text-xs text-emerald-800">{t("preview.totalToSend")}</p>
-          <p className="font-mono text-lg font-semibold tabular-nums text-emerald-900" data-testid="bulk-total-to-send">{amount(preview.totalToSend)}</p>
+          <p className="text-lg font-semibold tabular-nums text-emerald-900" data-testid="bulk-total-to-send">{amount(preview.totalToSend)}</p>
         </div>
       </div>
 
@@ -225,8 +225,8 @@ export function StepPreview({
               {reasons.map((r) => (
                 <TableRow key={r} data-testid={`bulk-reason-${r}`}>
                   <TableCell>{t(`skipReasons.${r}`)}</TableCell>
-                  <TableCell className="text-right font-mono tabular-nums">{count(preview.byReason[r]!.rows)}</TableCell>
-                  <TableCell className="text-right font-mono tabular-nums">{amount(preview.byReason[r]!.quantity)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{count(preview.byReason[r]!.rows)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{amount(preview.byReason[r]!.quantity)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -240,7 +240,7 @@ export function StepPreview({
             <ul className="mt-2 space-y-1 text-xs" data-testid="bulk-skipped-rows">
               {preview.skipped.slice(0, shownSkipped).map((r) => (
                 <li key={r.row}>
-                  <span className="font-mono">{t("preview.row", { row: count(r.row) })}</span> · {reasonText(r)}
+                  <span className="tabular-nums">{t("preview.row", { row: count(r.row) })}</span> · {reasonText(r)}
                 </li>
               ))}
             </ul>
@@ -318,7 +318,7 @@ export function StepPreview({
               <div key={key} className="space-y-2 p-3" data-testid="bulk-package">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <span className="text-sm font-medium">{p.name || t("unknownEntity")}</span>
-                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                  <span className="text-xs tabular-nums text-muted-foreground">
                     {t("values.rows", { count: count(p.rows) })} · {amount(p.quantity)}
                   </span>
                 </div>

@@ -62,7 +62,7 @@ function EmissionsCard({ label, value, trend, description, highlight = false, sc
           ) : (
             <div className="flex items-baseline gap-2 mt-3">
               <span className={cn(
-                'text-4xl font-bold font-mono tabular-nums tracking-tight',
+                'text-4xl font-bold tabular-nums tracking-tight',
                 highlight ? 'text-primary' : 'text-[#1D1D1F]'
               )}>
                 {compactTonnes(value, { t, locale })}
@@ -133,7 +133,7 @@ function DataStatusCard({ complete, partial, missing, subsidiaries, locations, c
           ) : null}
         </p>
         <span className={cn(
-          'text-base font-bold font-mono tabular-nums',
+          'text-base font-bold tabular-nums',
           completionRate === null ? 'text-[#6E6E73]'
             : completionRate >= 70 ? 'text-[#1D7A5F]' : completionRate >= 40 ? 'text-[#92400E]' : 'text-[#B91C1C]'
         )}>

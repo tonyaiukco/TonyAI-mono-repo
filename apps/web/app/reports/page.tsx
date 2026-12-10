@@ -295,7 +295,7 @@ function ReportsPageInner() {
           <div className="flex items-start justify-between">
             <div>
               <h1 className="text-2xl font-semibold text-foreground">{t('title')}</h1>
-              <p className="mt-1 text-muted-foreground">
+              <p className="mt-1 text-sm text-muted-foreground">
                 {user ? t('subtitleUser', { name: user.fullName, role: tRoles(`roles.${user.role}`) }) : t('subtitle')}
               </p>
             </div>

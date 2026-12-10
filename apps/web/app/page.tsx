@@ -343,7 +343,7 @@ function CarbonDashboardInner() {
         <header className="sticky top-0 z-30 h-16 border-b border-[#D8D8DC] bg-[#EBEBF0]">
           <div className="flex h-16 items-center justify-between px-6">
             <div className="flex items-center gap-4">
-              <h1 className="text-xl font-bold text-[#1D1D1F]" data-testid="dashboard-title">{tDashboard('title')}</h1>
+              <h1 className="text-2xl font-semibold text-foreground" data-testid="dashboard-title">{tDashboard('title')}</h1>
               {user && (
                 <span className="hidden text-sm font-medium text-[#6E6E73] md:inline">
                   {user.fullName} · {tRoles(`roles.${user.role}`)}
@@ -465,7 +465,7 @@ function CarbonDashboardInner() {
           {/* LIVE: Emissions Overview from /emissions/summary + /emissions/tracking-matrix */}
           <section className="space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-[#1D1D1F]">{tDashboard('overview.title')}</h2>
+              <h2 className="text-lg font-semibold text-foreground">{tDashboard('overview.title')}</h2>
               {/* The badge is a claim. Once background refreshes keep failing
                   it stops being true, and a green "Live data" beside stale
                   figures is worse than no badge at all. */}
@@ -595,7 +595,7 @@ function LiveKpiStrip({ kpi, loading }: { kpi: DashboardKpi | null; loading: boo
             {c.icon}
           </CardHeader>
           <CardContent>
-            <div className="font-mono text-3xl font-bold tabular-nums text-foreground">
+            <div className="text-3xl font-bold tabular-nums text-foreground">
               {loading ? '—' : formatNumber(c.value, locale)}
             </div>
             <p className="mt-1 text-xs text-muted-foreground">{c.hint}</p>
@@ -613,7 +613,7 @@ function LiveKpiStrip({ kpi, loading }: { kpi: DashboardKpi | null; loading: boo
         </CardHeader>
         <CardContent>
           {loading ? (
-            <div className="font-mono text-3xl font-bold tabular-nums text-foreground">—</div>
+            <div className="text-3xl font-bold tabular-nums text-foreground">—</div>
           ) : kpi && kpi.geographyBreakdown.length > 0 ? (
             <div className="flex flex-wrap items-center gap-1.5">
               {kpi.geographyBreakdown.map((g) => (

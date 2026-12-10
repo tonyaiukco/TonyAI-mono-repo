@@ -102,7 +102,7 @@ export default function OnboardingPage() {
     <div className="min-h-screen bg-background">
       <header className="flex items-center justify-between border-b px-8 py-4">
         <div>
-          <h1 className="text-xl font-semibold" data-testid="onboarding-title">{t("title")}</h1>
+          <h1 className="text-2xl font-semibold" data-testid="onboarding-title">{t("title")}</h1>
           <p className="text-sm text-muted-foreground" data-testid="onboarding-step-count">
             {t("stepOf", { current: index + 1, total: ONBOARDING_STEPS.length })}
           </p>

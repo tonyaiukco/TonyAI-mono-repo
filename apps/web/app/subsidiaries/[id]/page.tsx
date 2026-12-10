@@ -568,7 +568,7 @@ function DependentsCard({ summary }: { summary: SubsidiarySummaryDTO }) {
           {rows.map(([label, n]) => (
             <div key={label} className="flex justify-between border-b border-border/60 py-1">
               <dt className="text-sm text-muted-foreground">{label}</dt>
-              <dd className="font-mono text-sm">{formatNumber(n, locale)}</dd>
+              <dd className="tabular-nums text-sm">{formatNumber(n, locale)}</dd>
             </div>
           ))}
         </dl>
