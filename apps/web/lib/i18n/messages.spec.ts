@@ -402,7 +402,12 @@ describe("the dashboard and Emissions vocabularies (LP4-04 slice 2 PR B)", () =>
     expect(JSON.stringify(chart)).not.toMatch(/lokasyon/i);
   });
 
-
+  it("no Turkish screen says \"lokasyon\"; every one says \"konum\" (owner decision D-20261209-03)", () => {
+    for (const [namespace, copy] of Object.entries(MESSAGES.tr)) {
+      expect(JSON.stringify(copy), namespace).not.toMatch(/lokasyon/i);
+    }
+    expect(MESSAGES.tr.bulkFlow.preview.entity).toBe("Şirket ya da konum");
+  });
 });
 
 describe("rich text (LP4-04 slice 2 PR B)", () => {
