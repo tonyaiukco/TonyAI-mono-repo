@@ -939,7 +939,7 @@ describe('ReportsService', () => {
         cellsByCategory.set(String(row.getCell(3).value), row.getCell(8).value);
       });
 
-      expect(cellsByCategory.get('Stationary combustion')).toBe('Not calculated');
+      expect(cellsByCategory.get('Other fuels')).toBe('Not calculated');
       // The one that was silently broken: `?? 0` here writes a literal 0 into
       // an audit spreadsheet, and `?? ''` leaves a blank that SUMs as zero.
       expect(cellsByCategory.get('Electricity')).toBe(0.44);
@@ -2386,7 +2386,7 @@ describe('ReportsService — activity types and factor standing (LP3-03)', () =>
     // PDF: the ledger's Category cell, with no appendix to borrow the text from.
     const data = await service.assemble(admin, noNotes);
     const html = buildReportHtml(data);
-    expect(html).toContain('<td>Stationary combustion (Diesel)</td>');
+    expect(html).toContain('<td>Other fuels (Diesel)</td>');
     // No appendix, so the note does not point at one.
     expect(html).not.toContain('1 of 2 calculated figures is computed from emission factors or unit conversions that are NOT authoritative');
     expect(html).not.toContain('standing is in the appendix');
@@ -2397,7 +2397,7 @@ describe('ReportsService — activity types and factor standing (LP3-03)', () =>
     const html = buildReportHtml(await service.assemble(admin, q));
     expect(html).toContain('<td>TonyAI prototype 2026.1 (2026.1)</td><td></td>');
     // The appendix row names the activity too (Category, then Geography).
-    expect(html).toContain('<tr><td>Stationary combustion (Diesel)</td><td>UK</td>');
+    expect(html).toContain('<tr><td>Other fuels (Diesel)</td><td>UK</td>');
     expect(html).not.toContain('Each factor’s standing is in the appendix.');
     // An implicit category's own activity adds nothing to the label.
     stubRecords(prisma, [makeRecord({ calculation: v2({ factorId: 'f-el', activityType: 'grid_electricity' }) })]);
@@ -2405,7 +2405,7 @@ describe('ReportsService — activity types and factor standing (LP3-03)', () =>
     expect(buildReportHtml(await service.assemble(admin, q))).toMatch(/<tr><td>Electricity<\/td><td>UK<\/td>/);
     // No calculated figure at all.
     stubRecords(prisma, [makeRecord({ calculation: { reasonCode: 'no_emission_factor', reason: 'r', snapshotSchema: 1 } })]);
-    expect(buildReportHtml(await service.assemble(admin, q))).not.toContain('<tr><td>Stationary combustion (Diesel)</td>');
+    expect(buildReportHtml(await service.assemble(admin, q))).not.toContain('<tr><td>Other fuels (Diesel)</td>');
   });
 
   it('retains the source citation and demo designation of historical seed calculations', async () => {

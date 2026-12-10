@@ -1,5 +1,7 @@
 "use client";
 
+import { CategoryPicker } from "@/components/data-entry/category-picker";
+import type { GroupKey } from "@/lib/category-presentation";
 import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { EquipmentMassTrace } from "@/components/data-entry/equipment-mass-trace";
 import { AnnualEditor } from "@/components/data-entry/annual-gas-editor";
@@ -155,7 +157,6 @@ import { useGateAccount } from "@/components/auth/onboarding-gate";
 import { companiesInView, viewedCompanyId } from "@/lib/select-company-view";
 import { parseReportingYearParam } from "@/lib/reporting-context-url";
 import { EvidenceVault } from "@/components/data-entry/evidence-vault";
-import { CoveragePanel } from "@/components/data-entry/coverage-panel";
 import { BulkUploadBox } from "@/components/bulk-upload/bulk-upload-box";
 import { effectiveEntryMode, entryModesForSession, type EntryMode } from "@/lib/bulk-flow-view";
 import { EntriesJump } from "@/components/data-entry/entries-jump";
@@ -168,6 +169,7 @@ import {
   ACTIVITY_UNITS,
   ACTIVITY_VALUE_MAX,
   CATEGORY_ACTIVITY_TYPES,
+  CATEGORY_PRESENTATION,
   type EntryCategoriesDTO,
   type BoundaryDeclarationDTO,
   CATEGORIES,
@@ -332,6 +334,7 @@ function DataEntryPageInner() {
   const [reportingPeriod, setReportingPeriod] =
     useState<ReportingPeriod>("quarterly");
   const [periodValue, setPeriodValue] = useState("Q1");
+  const [pendingGroup, setPendingGroup] = useState<GroupKey | null>(null);
   const [category, setCategory] = useState<Category>("Electricity");
   // The category a link asked for (inc26-roles-approval-chain): one not ticked
   // on a standard user's grant for the company opens the not-assigned message,
@@ -463,12 +466,10 @@ function DataEntryPageInner() {
   // The records table's filters (BUG-R2-05), kept per subsidiary; the year
   // follows the form's reporting year until the user picks one.
   const [recordsFilterState, setRecordsFilterState] = useState(() => blankRecordsFilter(""));
-  /** Bumped whenever records are refetched, so `CoveragePanel` re-reads the
-   *  completeness endpoint after a save, a submit or a subsidiary switch. */
-  const [coverageKey, setCoverageKey] = useState(0);
   // The reporting entity the loaded record belongs to. Kept so that moving the
   // form off that tuple can stop targeting it — see the effect below.
   const [editingTuple, setEditingTuple] = useState<{
+    subsidiaryId: string;
     category: string;
     reportingYear: number;
     reportingPeriod: ReportingPeriod;
@@ -554,6 +555,7 @@ function DataEntryPageInner() {
   const [failedUploads, setFailedUploads] = useState<{ recordId: string; files: File[] } | null>(null);
   /** Begin a form session: the form has a new subject, so held files go. */
   function beginFormSession(): number {
+    setPendingGroup(null);
     setFormBaseline(null);
     setAmountBaseline(null);
     setHeldFiles([]);
@@ -595,13 +597,14 @@ function DataEntryPageInner() {
   // What the form offers a new record, by the TR rules where they apply
   // (LP4-02 PR4, D11); an opened record keeps its own type and unit listed,
   // so its select never goes blank.
-  const activityTypes = useMemo(() => {
+  const typesForForm = useCallback((category: Category) => {
     const offered = offeredActivityTypes(category, effectiveGeography);
     const own = editingTuple?.category === category ? editingTuple.activityType : null;
     if (!own || offered.some((type) => type.value === own)) return offered;
     const spec = CATEGORY_ACTIVITY_TYPES[category]?.types.find((type) => type.value === own);
     return spec ? [...offered, spec] : offered;
-  }, [category, effectiveGeography, editingTuple]);
+  }, [effectiveGeography, editingTuple]);
+  const activityTypes = useMemo(() => typesForForm(category), [typesForForm, category]);
   const isTypedCategory = activityTypes.length > 0;
   // An opened record still on its own category and type keeps its own unit
   // listed; once its type is changed it is narrowed like a new record, so a
@@ -619,10 +622,11 @@ function DataEntryPageInner() {
   const [failedEligibility, setFailedEligibility] = useState<string | null>(null);
   const [eligibilityAttempt, setEligibilityAttempt] = useState(0);
   const eligibilityKey = user && mayAuthorRecords(user) && subsidiaryId
-    ? JSON.stringify([user.id, user.organisationId, user.selectedMembership, subsidiaryId, reportingYear]) : null;
+    ? JSON.stringify([user.id, user.organisationId, user.selectedMembership, subsidiaryId, reportingYear, user.access, user.closedCategories]) : null;
   useEffect(() => {
     let active = true;
     setEligible(null);
+    setPendingGroup(null);
     setFailedEligibility(null);
     if (eligibilityKey) {
       api.entryCategories(subsidiaryId, reportingYear).then(result => {
@@ -781,7 +785,17 @@ function DataEntryPageInner() {
   // it is read, so no figure is priced, or cleared, under the wrong geography.
   const geographyKnown =
     effectiveGeography !== null && (locationId === "" || selectedLocation !== null);
+  const keepsHistoricCategory = editingId && eligible?.key === eligibilityKey &&
+    editingTuple?.category === category && editingTuple.subsidiaryId === subsidiaryId &&
+    editingTuple.reportingYear === reportingYear && offeredCategories(user, subsidiaryId).includes(category);
+  const categoryChoice = categoryGate(
+    user, subsidiaryId, linkedCategory ?? (editingId || copying ? category : null), category,
+    keepsHistoricCategory && !pairCategories.includes(category) ? [...pairCategories, category] : pairCategories,
+  );
+  const closedHere = closedCategories(user, subsidiaryId);
+  const leafSelected = pendingGroup === null && categoryChoice.kind === "open" && categoryChoice.categories.includes(category);
   const hasValidInput =
+    leafSelected && eligible?.key === eligibilityKey &&
     geographyKnown &&
     !!selectedSubsidiary &&
     !!category &&
@@ -987,11 +1001,6 @@ function DataEntryPageInner() {
       setRecordsFetchedFor(subId);
       // Which query these rows answer: the refrigerant shortcut waits for its own.
       setRecordsFetchedQuery(JSON.stringify(recordsQueryRef.current));
-      // Every write path already funnels through here, so the collection-status
-      // panel refetches with the record list rather than needing its own hook on
-      // each of them. A panel that kept the pre-save fraction would be wrong at
-      // the one moment a user looks straight at it for confirmation.
-      setCoverageKey((n) => n + 1);
     } catch (e) {
       if (mine !== recordsSeq.current) return;
       // Cleared, not kept. Leaving the previous subsidiary's rows on screen
@@ -1647,6 +1656,7 @@ function DataEntryPageInner() {
 
   function tupleOf(rec: ActivityRecordDTO) {
     return {
+      subsidiaryId: rec.subsidiaryId,
       category: rec.category,
       reportingYear: rec.reportingYear,
       reportingPeriod: rec.reportingPeriod,
@@ -2190,6 +2200,7 @@ function DataEntryPageInner() {
 
   /** The picker's choice: the form's category and everything read by category. */
   function chooseCategory(next: Category) {
+    setPendingGroup(null);
     alignReporterCompany(next);
     setLinkedCategory(null);
     setFuelPair(EMPTY_FUEL_PAIR);
@@ -2265,9 +2276,6 @@ function DataEntryPageInner() {
   // 6): a standard user only those ticked on their grant for the company.
   // A category a central reporter enters for the company is closed for its
   // own standard user (phase3 design D7): the notice in place of the form.
-  const categoryChoice = categoryGate(user, subsidiaryId, linkedCategory ?? (editingId || copying ? category : null), category, editingId && editingTuple?.category === category && offeredCategories(user, subsidiaryId).includes(category)
-    ? Array.from(new Set([...pairCategories, category])) : pairCategories);
-  const closedHere = closedCategories(user, subsidiaryId);
   // The grant's companies, whatever the category: choosing one sets the categories (task 4.1).
   // A retired company is offered to no new record; an opened record keeps its own listed.
   const selectableCompanies = entryNodes(grantCompaniesInView(subsidiaries, user ?? gateAccount), editingId ? subsidiaryId : null);
@@ -2288,7 +2296,11 @@ function DataEntryPageInner() {
   // category is the record's.
   const categoryFallback = editingId || copying || eligible?.key !== eligibilityKey ? null : fallbackCategory(categoryChoice, category, closedHere);
   useEffect(() => {
-    if (categoryFallback) chooseCategory(categoryFallback);
+    if (!categoryFallback || pendingGroup) return;
+    const parent = CATEGORY_PRESENTATION[0].nodes.find(node =>
+      node.kind === "group" && node.children.some(child => child === categoryFallback));
+    if (parent?.kind === "group") setPendingGroup(parent.key);
+    else chooseCategory(categoryFallback);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the fallback itself re-runs it
   }, [categoryFallback]);
 
@@ -2300,7 +2312,7 @@ function DataEntryPageInner() {
   // owning company (phase3-round2 PR2, task 4.1; item 27): its granted
   // categories alone, and Bulk upload only where it grants Mobile Combustion.
   const entryModes =
-    categoryGateText === null && !editingId && !copying
+    categoryGateText === null && leafSelected && !editingId && !copying
       ? entryModesForSession(category, mayAuthorRecords(user), user, subsidiaryId)
       : (["manual"] as EntryMode[]);
   const bulkMode = effectiveEntryMode(entryMode, entryModes) === "bulk";
@@ -2450,30 +2462,39 @@ function DataEntryPageInner() {
                   </Field>
                   )}
 
+                  <Field label={t("reportingYear")}>
+                    <Select
+                      value={String(reportingYear)}
+                      onValueChange={(v) => setReportingYear(Number(v))}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {selectableReportingYears(reportingYear).map((y) => (
+                          <SelectItem key={y} value={String(y)}>
+                            {y}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+
                   <Field label={t("category")}>
-                    {categoryChoice.kind === "none" ? (
+                    {waitingForCategories || eligibilityFailed ? null : categoryChoice.kind === "none" ? (
                       // Nothing ticked for this company: no picker to offer.
                       <p className="text-sm text-muted-foreground" data-testid="category-none-assigned">
                         {t("categoryGate.noneShort")}
                       </p>
                     ) : (
-                    <Select
-                      // A link's ungranted category is not shown as chosen:
-                      // the picker offers only what may be entered.
-                      value={categoryChoice.kind === "not_granted" ? "" : category}
-                      onValueChange={(v) => chooseCategory(v as Category)}
-                    >
-                      <SelectTrigger>
-                        <SelectValue placeholder={t("chooseOne")} />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {categoryChoice.categories.map((c) => (
-                          <SelectItem key={c} value={c}>
-                            {tCategories(c)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <CategoryPicker
+                      categories={categoryChoice.categories}
+                      category={categoryChoice.kind === "not_granted" || !categoryChoice.categories.includes(category) ? null : category}
+                      pending={pendingGroup}
+                      onGroup={setPendingGroup}
+                      onCategory={chooseCategory}
+                      fuels={typesForForm("Fuel").map(type => t(`activityTypes.${type.value}` as ActivityTypeKey))}
+                    />
                     )}
                     {selfGenerationRemovalNotice(editMode, openedWithSelfGeneration, category) && (
                       <p
@@ -2487,7 +2508,7 @@ function DataEntryPageInner() {
                     )}
                   </Field>
 
-                  {categoryGateText === null && !bulkMode && (<>
+                  {categoryGateText === null && leafSelected && !bulkMode && (<>
                   {pairUi && (
                     <>
                       <Field label={tFuel("entry.fuel")}>
@@ -2591,24 +2612,6 @@ function DataEntryPageInner() {
                         </DialogContent>
                       </Dialog>
                     )}
-
-                  <Field label={t("reportingYear")}>
-                    <Select
-                      value={String(reportingYear)}
-                      onValueChange={(v) => setReportingYear(Number(v))}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {selectableReportingYears(reportingYear).map((y) => (
-                          <SelectItem key={y} value={String(y)}>
-                            {y}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </Field>
 
                   <div className="grid grid-cols-2 gap-4">
                     <Field label={t("period")}>
@@ -2736,7 +2739,7 @@ function DataEntryPageInner() {
                 </Card>
               )}
 
-              {categoryGateText === null && !bulkMode && (<>
+              {categoryGateText === null && leafSelected && !bulkMode && (<>
               {/* Activity value — the calc driver */}
               <Card>
                 <CardHeader>
@@ -3229,15 +3232,14 @@ function DataEntryPageInner() {
                   user={user}
                   onSent={() => {
                     // A package's records exist once formed: the selected
-                    // company's list and coverage are read again.
+                    // company's records are read again.
                     if (subsidiaryId) void refreshRecords(subsidiaryId);
                   }}
                 />
               )}
             </div>
 
-            {/* Right: what the entry will calculate to, and what the year still
-                lacks. Kept in view beside a long form on wide screens
+            {/* Right: the live calculation preview. Kept in view beside a long form on wide screens
                 (BUG-R2-05); below it on narrow ones. */}
             {!bulkMode && (
             <div className="space-y-6 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto">
@@ -3250,27 +3252,6 @@ function DataEntryPageInner() {
                 sealDates={sealDates}
               />
 
-              {/* Round-1 DE-2: whether this subsidiary's year is actually
-                  finished, as opposed to whether this one record saved. */}
-              <CoveragePanel
-                subsidiaryId={subsidiaryId}
-                reportingYear={reportingYear}
-                category={category}
-                locationId={locationId}
-                reportingPeriod={reportingPeriod}
-                periodValue={periodValue}
-                // The panel's warnings all say "this entry"; none of them is
-                // true before one exists. `resetForm()` runs before the refetch
-                // after a submit, so an ungated panel announced "this entry is
-                // recorded for the whole company" at the exact confirmation
-                // moment for a site invoice that had just been filed.
-                hasEntry={hasValidInput || editingId !== null}
-                // A pending move is not a second row: without this the panel
-                // warns that the record about to LEAVE the whole-company slot
-                // would double-count the month it is leaving.
-                movingFrom={movingTo ? (editingTuple?.locationId ?? null) : null}
-                refreshKey={coverageKey}
-              />
             </div>
             )}
           </div>
@@ -3420,15 +3401,6 @@ function PreviewCard({
               />
               {geographyCode && <Row label={t("preview.geography")} value={geographyCode} />}
             </dl>
-            {/* "It counts towards data completeness" was the first wording, cut
-                because the completeness engine had not shipped. It has now — and
-                the claim is true only under the whole rule, not merely because
-                the category is invoice-tracked. A slot closes on a MONTHLY entry
-                for a SITE of a location-measured subsidiary, so gating on the
-                category alone put this card's promise directly above the status
-                panel's "closes none of the 24 site invoices" for the screen's
-                own default form state. Two adjacent cards, opposite claims.
-                Stated conditionally instead, which is true in every case. */}
             <p className="text-xs text-muted-foreground">
               {t("preview.invoiceRequired")}
               {isInvoiceTracked(preview.category) ? ` ${t("preview.invoiceCompleteness")}` : ""}

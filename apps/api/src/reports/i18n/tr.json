@@ -206,5 +206,10 @@
   "inputsEquipment_portable_air_conditioner": "taşınabilir klima",
   "label Calculation inputs": "Hesaplama girdileri",
   "label Scope 2 market-based": "Kapsam 2 piyasa bazlı",
-  "excelScope2Market": "Kapsam 2, piyasa bazlı"
+  "excelScope2Market": "Kapsam 2, piyasa bazlı",
+  "stationaryCombustion": "Sabit yanma",
+  "fugitiveEmissions": "Kaçak emisyonlar",
+  "processEmissions": "Proses emisyonları",
+  "category Fuel": "Diğer yakıtlar",
+  "category Fugitive Gas": "Şebeke doğal gaz kaçağı"
 }

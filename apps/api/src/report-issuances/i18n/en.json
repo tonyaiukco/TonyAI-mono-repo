@@ -100,11 +100,11 @@
   "category Electricity": "Electricity",
   "category Natural Gas": "Natural Gas",
   "legacyFuelCategory": "Fuel",
-  "category Fuel": "Stationary combustion",
+  "category Fuel": "Other fuels",
   "category Mobile Combustion": "Mobile Combustion",
   "category Refrigerants": "Refrigerants",
   "category Fire Suppression": "Fire Suppression",
-  "category Fugitive Gas": "Fugitive Gas",
+  "category Fugitive Gas": "Network natural gas leakage",
   "period January": "January",
   "period February": "February",
   "period March": "March",
@@ -191,5 +191,7 @@
   "yearClosed": "Reporting year closed at capture",
   "yearOpen": "Reporting year open at capture",
   "yearOpenGap": "Reporting year is open",
-  "finalClosedYear": "The reporting year was closed at capture. Each included obligation is recorded and evidenced. Counted records are approved and period-locked, and every figure uses authoritative factors with one GWP set."
+  "finalClosedYear": "The reporting year was closed at capture. Each included obligation is recorded and evidenced. Counted records are approved and period-locked, and every figure uses authoritative factors with one GWP set.",
+  "previous category Fuel": "Stationary combustion",
+  "previous category Fugitive Gas": "Fugitive Gas"
 }

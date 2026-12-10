@@ -1,5 +1,6 @@
 "use client";
 
+import { presentationColumns } from "@/lib/category-presentation";
 import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
@@ -89,6 +90,8 @@ export function DeclarationEditor({
   onSave: (request: PutInventoryBoundarySubsidiaryRequest) => void;
 }) {
   const t = useTranslations("boundary");
+  const display = presentationColumns(INVENTORY_CATEGORIES);
+  const labels = useTranslations("dataEntry.presentation");
   const tCategories = useTranslations("categories");
   const tPeriods = useTranslations("periods");
   const tActivity = useTranslations("dataEntry");
@@ -235,13 +238,16 @@ export function DeclarationEditor({
         <section className="space-y-3">
           <h3 className="text-sm font-semibold">{t("editor.categories")}</h3>
           {!readOnly && <p className="text-xs text-muted-foreground">{t("editor.categoriesHint")}</p>}
-          {INVENTORY_CATEGORIES.map((c) => {
+          {display.map(({key: c, group, scope}, i) => {
+            if (c === "processEmissions") return <p key={c} className="rounded bg-muted p-3 text-muted-foreground">{labels(c)}</p>;
             const policy = draft.attribution[c];
             const entities: (string | null)[] = [null, ...declaredSites];
             const selected = (locationId: string | null) =>
               policy === undefined ? true : policy.level === "company" ? locationId === null : locationId !== null;
             return (
               <div key={c} className="space-y-2 rounded-md border border-border p-3" data-testid={`declaration-category-${c}`}>
+                {display[i-1]?.scope !== scope && <h4>{labels("scope", {scope})}</h4>}
+                {group && display[i-1]?.group !== group && <h5>{labels(group)}</h5>}
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="min-w-[160px] font-medium">{category(c)}</span>
                   <Select

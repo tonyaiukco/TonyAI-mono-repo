@@ -57,7 +57,7 @@
   "saveFailedServer": "Kaydedilemedi — sunucu bu kaydı işleyemedi. Yeniden deneyin; sürerse bildirin.",
   "recordChanged": "Bu kayıt, bu form açıldıktan sonra değiştirildi; bu yüzden değişiklikleriniz kaydedilmedi. Form kaydı yeniden okuyor.",
   "previewTitle": "Canlı emisyon önizlemesi",
-  "previewPrompt": "Canlı tCO₂e tahmini görmek için bir bağlı şirket ve kategori seçip faaliyet değerini girin.",
+  "previewPrompt": "Canlı tCO₂e değerini görmek için bir bağlı şirket ve kategori seçip faaliyet değerini girin.",
   "activityTypes": {
     "grid_electricity": "Şebeke elektriği",
     "natural_gas": "Doğal gaz",
@@ -166,7 +166,7 @@
       "ncv_and_gcv": "Alt ısıl değer ya da faturadaki üst ısıl değer girin; ikisini birden değil."
     },
     "equipmentTitle": "Bu gazı içeren ekipmanlar",
-    "equipmentHelp": "Yılın tamamı için her ekipman türüne bir satır girin. Her satır, kurulu kapasite × kaçak oranı artı dolum miktarı üzerinden hesaplanır. Dolum miktarı tamamıyla sayılır: tahmine eklenir, kaçak oranıyla hiçbir zaman çarpılmaz.",
+    "equipmentHelp": "Yılın tamamı için her ekipman türüne bir satır girin. Her satır, kurulu kapasite × kaçak oranı artı dolum miktarı üzerinden hesaplanır. Dolum miktarı tamamıyla sayılır: hesaplanan kaçağa eklenir, kaçak oranıyla hiçbir zaman çarpılmaz.",
     "equipmentType": "Ekipman türü",
     "chooseEquipment": "Ekipman seçin",
     "capacity": "Kurulu kapasite (kg)",
@@ -596,5 +596,30 @@
     "manualHint": "Her seferinde bir kayıt, kanıtıyla birlikte.",
     "bulk": "Toplu yükleme",
     "bulkHint": "Bir tablodan çok sayıda satır, incelemeye paketler hâlinde gönderilir."
+  },
+  "presentation": {
+    "scope": "Kapsam {scope}",
+    "type": "Tür",
+    "stationaryCombustion": "Sabit yanma",
+    "fugitiveEmissions": "Kaçak emisyonlar",
+    "processEmissions": "Proses emisyonları",
+    "outsideBoundary": "Sınır dışı",
+    "hint": {
+      "scope1": "Şirketin sahip olduğu ya da kontrol ettiği kaynaklardan doğrudan emisyonlar.",
+      "stationaryCombustion": "Kazan, ısıtıcı, fırın ve jeneratör gibi sabit ekipmanlarda yakılan yakıtlar: {types}.",
+      "Fuel": "Doğal gaz dışındaki yakıtlar: {fuels}.",
+      "Mobile Combustion": "Şirketin araçlarında ve iş makinelerinde yakılan yakıtlar.",
+      "processEmissions": "Bu kategori için hesaplama henüz hazır değil.",
+      "fugitiveEmissions": "Ekipmandan ya da şebekeden kaçan gazlar: {types}.",
+      "scope2": "Satın alınan enerjiden dolaylı emisyonlar.",
+      "Electricity": "Satın alınan elektrik tüketimi.",
+      "scope3": "Değer zincirindeki (tedarikçilerden müşterilere) diğer dolaylı emisyonlar.",
+      "Purchased Goods": "Satın alınan mal ve hizmetlerin üretiminden kaynaklanan emisyonlar.",
+      "Waste": "Faaliyetlerden çıkan atıkların bertarafı.",
+      "Water": "Kullanılan şebeke suyunun temini ve arıtımı.",
+      "Business Travel": "Çalışanların iş için yaptığı seyahatler (uçak, tren, araç).",
+      "Commuting": "Çalışanların ev ile iş yeri arasındaki yolculukları.",
+      "Logistics": "Satın alınan taşıma ve dağıtım hizmetleri."
+    }
   }
 }

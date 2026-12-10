@@ -206,5 +206,10 @@
   "inputsEquipment_portable_air_conditioner": "portable air conditioner",
   "label Calculation inputs": "Calculation inputs",
   "label Scope 2 market-based": "Scope 2 market-based",
-  "excelScope2Market": "Scope 2, market-based"
+  "excelScope2Market": "Scope 2, market-based",
+  "stationaryCombustion": "Stationary combustion",
+  "fugitiveEmissions": "Fugitive emissions",
+  "processEmissions": "Process emissions",
+  "category Fuel": "Other fuels",
+  "category Fugitive Gas": "Network natural gas leakage"
 }

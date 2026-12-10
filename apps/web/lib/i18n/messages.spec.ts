@@ -131,7 +131,6 @@ describe("the catalogues", () => {
       'users.roles.masterkey',
       // The root's type name, alike in both languages (INC-2.6 §2: "Holding").
       'subsidiaries.tree.types.holding',
-      'completeness.panel.slotLabel',
       'dataEntry.preview.sourceValue',
       // A unit with no words (BUG-R2-05's records table).
       'dataEntry.records.columns.emissions',
@@ -267,7 +266,7 @@ describe("the canonical vocabularies", () => {
   });
 
   it("English labels are the canonical values themselves — the screen reads as it did", () => {
-    for (const c of CATEGORIES) expect(MESSAGES.en.categories[c]).toBe(c === "Fuel" ? "Stationary combustion" : c);
+    for (const c of CATEGORIES) expect(MESSAGES.en.categories[c]).toBe(c === "Fuel" ? "Other fuels" : c === "Fugitive Gas" ? "Network natural gas leakage" : c);
     for (const v of Object.values(PERIOD_VALUES).flat()) {
       expect(MESSAGES.en.periods.values[v as keyof typeof MESSAGES.en.periods.values]).toBe(v);
     }

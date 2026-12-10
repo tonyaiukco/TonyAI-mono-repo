@@ -1,5 +1,7 @@
 'use client';
 
+import { CategoryFilterOptions } from "@/components/category-filter-options";
+import { CategorySummaryRows } from "@/components/category-summary-rows";
 import { EquipmentMassTrace } from "@/components/data-entry/equipment-mass-trace";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
@@ -804,9 +806,9 @@ function EmissionsAnalysisPageInner() {
 
               {summaryLoading ? (
                 <Skeleton className="h-[360px] w-full" />
-              ) : totals.total === 0 && totals.scope3 === 0 ? (
+              ) : !summary?.calculatedRecordCount ? (
                 <EmptyState message={t('summary.empty')} />
-              ) : totals.total === 0 && !scope3Only ? (
+              ) : summary.calculatedRecordCount === summary.scope3Records.calculatedRecordCount && !scope3Only ? (
                 <EmptyState message={t('summary.onlyScope3')} />
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -936,10 +938,9 @@ function EmissionsAnalysisPageInner() {
             <TabsContent value="breakdown" className="space-y-6">
               {summaryLoading ? (
                 <Skeleton className="h-[300px] w-full" />
-              ) : byCategory.length === 0 ? (
-                <EmptyState message={t('breakdown.empty')} />
               ) : (
                 <>
+                  {byCategory.length === 0 ? <EmptyState message={t('breakdown.empty')} /> : (
                   <Card className="border-border bg-card">
                     <CardHeader>
                       <CardTitle className="text-base">{t('breakdown.scale')}</CardTitle>
@@ -988,7 +989,7 @@ function EmissionsAnalysisPageInner() {
                         </ResponsiveContainer>
                       </div>
                     </CardContent>
-                  </Card>
+                  </Card>)}
 
                   <Card className="border-border bg-card">
                     <CardHeader>
@@ -1006,7 +1007,7 @@ function EmissionsAnalysisPageInner() {
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {byCategory.map((category) => (
+                          <CategorySummaryRows rows={byCategory} context={context}>{category => (
                             <TableRow
                               key={category.category}
                               className="cursor-pointer hover:bg-muted/50"
@@ -1035,7 +1036,7 @@ function EmissionsAnalysisPageInner() {
                               <TableCell className="text-right">{category.scope === 3 ? t('breakdown.outsideTotal') : percent(category.percentOfTotal)}</TableCell>
                               <TableCell className="text-right text-muted-foreground">{fixed(category.recordCount, locale)}</TableCell>
                             </TableRow>
-                          ))}
+                          )}</CategorySummaryRows>
                         </TableBody>
                       </Table>
                       <p className="text-xs text-muted-foreground mt-4">
@@ -1066,11 +1067,7 @@ function EmissionsAnalysisPageInner() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">{t('history.allCategories')}</SelectItem>
-                    {CATEGORIES.map((cat) => (
-                      <SelectItem key={cat} value={cat}>
-                        {words.category(cat)}
-                      </SelectItem>
-                    ))}
+                    <CategoryFilterOptions categories={CATEGORIES} />
                   </SelectContent>
                 </Select>
               </div>

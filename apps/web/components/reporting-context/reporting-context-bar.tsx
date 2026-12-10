@@ -1,5 +1,6 @@
 "use client";
 
+import { CategoryFilterOptions } from "@/components/category-filter-options";
 import { useTranslations } from "use-intl";
 import { historyNodeLabel } from "@/lib/retired-nodes";
 import { AlertTriangle, RotateCcw } from "lucide-react";
@@ -49,7 +50,6 @@ export function ReportingContextBar({
   disabled?: boolean;
 }) {
   const t = useTranslations("reportingContext");
-  const tCategory = useTranslations("categories");
   // A retired company keeps its place in the history filter, marked inactive (phase3-round2 PR2).
   const tCommon = useTranslations("common");
   // The reporting set (inc26-group-tree): a sector group or an associate holds
@@ -134,9 +134,7 @@ export function ReportingContextBar({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={ALL}>{t("allCategories")}</SelectItem>
-              {categories.map((c) => (
-                <SelectItem key={c} value={c}>{tCategory(c)}</SelectItem>
-              ))}
+              <CategoryFilterOptions categories={categories} />
             </SelectContent>
           </Select>
         )}

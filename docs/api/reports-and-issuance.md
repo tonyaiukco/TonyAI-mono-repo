@@ -147,6 +147,7 @@ Previously issued PDFs retain their original bytes. The workbook download uses t
 | v11 | `tonyai-issuance-tables-v9` | Fuel / Yakıt |
 | v12, or v13 with dataset schemas 1–7 | `tonyai-issuance-tables-v10` | Stationary combustion / Sabit yanma |
 | v13 with dataset schema 8 | `tonyai-issuance-tables-v11` | Stationary combustion / Sabit yanma |
+| v14 | `tonyai-issuance-tables-v12` | Other fuels / Diğer yakıtlar |
 
 The CSV uses the stored category code `Fuel` in every generation.
 
@@ -157,7 +158,7 @@ project the issuance's RETAINED dataset — re-read, re-verified as an issue
 verifies it (fingerprint, assessments, frozen version), and bound to the
 issuance by its fingerprint — exactly as its PDF does: the scopes' counted
 records, the same figures, gaps, exclusions and withdrawals
-(`report-issuances/issuance-tables.ts`, renderer `tonyai-issuance-tables-v11` for schema 8 captures).
+(`report-issuances/issuance-tables.ts`, renderer `tonyai-issuance-tables-v12` for new issuances).
 Written on request and never stored (no migration, no new bucket); the same
 issuance always yields the same rows and figures under one renderer, which the
 tables name, so an issuance made under v1 now downloads with v2's two trailing
@@ -223,7 +224,7 @@ the badge, the coverage, the language (not for CSV), `recordCount` and
 `voidedCount`, so what an artifact disclosed is recoverable after the records
 move. A `masterkey` and an `auditor` read it on `/audit` (`audit.read`).
 
-The dashboard tracks data entry progress. Its inventory total, chart and company drawer include Scope 1 and 2. The Scope 3 tile stays separate. The inventory boundary is available from navigation. Data Entry retains invoice completeness and actionable entry validation. The Reports screen's copy is in the
+The dashboard tracks data entry progress. Its inventory total, chart and company drawer include Scope 1 and 2. The Scope 3 tile stays separate. The inventory boundary is available from navigation. Data Entry shows the calculation preview, evidence and actionable entry validation. The Reports screen's copy is in the
 `reports` catalogue (TR/EN), the dashboard's changed words in `dashboard`;
 the client calls are `api.listInventoryBoundaries`, `listReportDatasets`,
 `captureReportDataset`, `previewIssuance`, `issueReport`,

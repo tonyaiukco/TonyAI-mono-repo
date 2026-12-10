@@ -184,7 +184,7 @@ test('a masterkey assigns a standard user two categories for five companies in t
   // The entities are the grant's companies alone.
   await page.locator('div.space-y-2', { has: page.getByText(enDataEntry.subsidiary, { exact: true }) }).getByRole('combobox').click();
   await expect(page.getByRole('option')).toHaveCount(5);
-  expect((await page.getByRole('option').allTextContents()).sort()).toEqual(
+  expect((await page.getByRole('option', { disabled: false }).allTextContents()).sort()).toEqual(
     ['TonyAI Energy (TR)', 'TonyAI Gas (UK)', 'TonyAI Logistics (TR)', 'TonyAI Mfg (EU)', 'TonyAI Trading (UK)'].sort(),
   );
   await page.keyboard.press('Escape');
@@ -217,7 +217,7 @@ test("a company's own standard user finds the grant's categories closed, with th
   // The picker offers the other categories, never the two closed ones.
   await pickByFieldLabel(page, enDataEntry.category, enCategories.Water);
   await expect(closed).toHaveCount(0);
-  await page.locator('div.space-y-2', { has: page.getByText(enDataEntry.category, { exact: true }) }).getByRole('combobox').click();
+  await page.getByTestId('entry-category-picker').getByRole('combobox', { name: enDataEntry.category }).click();
   await expect(page.getByRole('option', { name: enCategories.Water, exact: true })).toBeVisible();
   for (const c of GRANT_CATEGORIES) await expect(page.getByRole('option', { name: enCategories[c], exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
@@ -295,9 +295,9 @@ test('the same grant can be given to a super admin, invited by email on the same
 
 /** The categories the Data Entry Category field offers, sorted; the list is closed again. */
 async function categoryOptions(page: Page): Promise<string[]> {
-  await page.locator('div.space-y-2', { has: page.getByText(enDataEntry.category, { exact: true }) }).getByRole('combobox').click();
+  await page.getByTestId('entry-category-picker').getByRole('combobox', { name: enDataEntry.category }).click();
   await expect(page.getByRole('option').first()).toBeVisible();
-  const names = (await page.getByRole('option').allTextContents()).map((t) => t.trim()).sort();
+  const names = (await page.getByRole('option', { disabled: false }).allTextContents()).map((t) => t.trim()).sort();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('listbox')).toHaveCount(0);
   return names;

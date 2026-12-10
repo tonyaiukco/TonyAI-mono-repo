@@ -1,6 +1,5 @@
 import { test, expect, request as playwrightRequest } from '@playwright/test';
 import trCategories from '../apps/web/messages/tr/categories.json';
-import trCompleteness from '../apps/web/messages/tr/completeness.json';
 import trEntry from '../apps/web/messages/tr/dataEntry.json';
 import trNav from '../apps/web/messages/tr/nav.json';
 import trNumbers from '../apps/web/messages/tr/numbers.json';
@@ -61,7 +60,7 @@ test('Data Entry speaks Turkish, and 1.234,5 typed in Turkish is saved as 1234.5
   await expect(page.getByTestId('sign-out')).toHaveText('Çıkış yap');
 
   await pickByFieldLabel(page, trEntry.subsidiary, 'TonyAI Logistics (TR)');
-  await expect(page.getByText(trCompleteness.panel.title, { exact: true })).toBeVisible();
+  await expect(page.getByText('Veri toplama durumu', { exact: true })).toHaveCount(0);
   await pickByFieldLabel(page, trEntry.category, trCategories.Water);
   await pickByFieldLabel(page, trEntry.periodValue, trPeriods.values.Q2);
 

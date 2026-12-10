@@ -100,7 +100,7 @@
   "category Electricity": "Elektrik",
   "category Natural Gas": "Doğal gaz",
   "legacyFuelCategory": "Yakıt",
-  "category Fuel": "Sabit yanma",
+  "category Fuel": "Diğer yakıtlar",
   "category Mobile Combustion": "Hareketli yanma",
   "category Refrigerants": "Soğutucu akışkanlar",
   "category Fire Suppression": "Yangın söndürme",
@@ -191,5 +191,7 @@
   "yearClosed": "Raporlama yılı kayıt anında kapalıydı",
   "yearOpen": "Raporlama yılı kayıt anında açıktı",
   "yearOpenGap": "Raporlama yılı açık",
-  "finalClosedYear": "Raporlama yılı kayıt anında kapalıydı. Dahil edilen her yükümlülük kayda alınmış ve belgelenmiştir. Toplama giren kayıtlar onaylanmış, dönemleri kilitlenmiştir. Her rakam tek bir KIP setine ait yetkili faktörlere dayanır."
+  "finalClosedYear": "Raporlama yılı kayıt anında kapalıydı. Dahil edilen her yükümlülük kayda alınmış ve belgelenmiştir. Toplama giren kayıtlar onaylanmış, dönemleri kilitlenmiştir. Her rakam tek bir KIP setine ait yetkili faktörlere dayanır.",
+  "previous category Fuel": "Sabit yanma",
+  "previous category Fugitive Gas": "Şebeke doğal gaz kaçağı"
 }

@@ -2,6 +2,7 @@
 
 import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { headingSpans, presentationColumns } from "@/lib/category-presentation";
 import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -43,6 +44,7 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
 }>(function BoundaryTable({ year, companies, declaration, coverage, mayWrite, onWritten, showSave = false }, ref) {
   const t = useTranslations("boundary");
   const tCategories = useTranslations("categories");
+  const labels = useTranslations("dataEntry.presentation");
   const locale = useLocale();
   const showError = useErrorToast();
   const stored = useMemo<Ticks>(() => new Map(companies.map(company => [company.id, new Set(
@@ -63,6 +65,7 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
   const offeredColumns = tableColumns(companies, coverage, year);
   const unresolved = (id: string, category: InventoryCategory) => declarationSelection(declaration, id, category) === "undetermined";
   const columns = INVENTORY_CATEGORIES.filter(category => offeredColumns.includes(category) || companies.some(company => unresolved(company.id, category)));
+  const display = presentationColumns(columns);
   const writable = (id: string) => mayWrite(id) && !declaration.closures.some(closure => !closure.reopened);
 
   function summaryLine(current: Ticks): string {
@@ -123,7 +126,7 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
     </p>
   );
   // Nothing to tick still says what going on means (review P2).
-  if (companies.length === 0 || columns.length === 0) {
+  if (companies.length === 0) {
     return (
       <div className="space-y-3" data-testid="boundary-table">
         <p className="text-sm text-muted-foreground">{companies.length === 0 ? t("table.noCompanies") : t("table.none", { year })}</p>
@@ -142,9 +145,21 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
       <div className="overflow-x-auto rounded-md border">
         <table className="w-full text-sm">
           <thead className="bg-muted/40">
+            <tr><th aria-hidden />
+              {headingSpans(display, c => c.scope).map(span =>
+                <th key={span.key} scope="colgroup" colSpan={span.count} className="border-l px-2 py-1">{labels("scope", {scope: span.key})}</th>)}
+              {anyWritable && <th aria-hidden />}
+            </tr>
+            <tr><th aria-hidden />
+              {headingSpans(display, c => c.group).map((span, i) =>
+                <th key={i} scope="colgroup" colSpan={span.count} className="px-2 py-1">{span.key && labels(span.key)}</th>)}
+              {anyWritable && <th aria-hidden />}
+            </tr>
             <tr>
               <th className="p-2 text-left font-medium">{t("table.company")}</th>
-              {columns.map((category) => (
+              {display.map(({key: category}) => category === "processEmissions" ? (
+                <th key={category} className="p-2 text-muted-foreground">{labels(category)}</th>
+              ) : (
                 <th key={category} className="p-2 text-center font-medium">
                   <div className="flex flex-col items-center gap-1">
                     <span>{tCategories(category)}</span>
@@ -173,7 +188,9 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
               return (
                 <tr key={company.id} className="border-t" data-testid="boundary-table-row">
                   <td className="p-2 font-medium">{company.legalName}</td>
-                  {columns.map((category) => (
+                  {display.map(({key: category}) => category === "processEmissions" ? (
+                    <td key={category} className="bg-muted text-center text-muted-foreground">—</td>
+                  ) : (
                     <td key={category} className="p-2 text-center">
                       {cellOffered(company, category, coverage, year) || unresolved(company.id, category) ? (
                         <><Checkbox

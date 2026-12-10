@@ -1,3 +1,8 @@
+import enEntry from '../apps/web/messages/en/dataEntry.json';
+import trEntry from '../apps/web/messages/tr/dataEntry.json';
+import enCategories from '../apps/web/messages/en/categories.json';
+import trCategories from '../apps/web/messages/tr/categories.json';
+import { CATEGORY_PRESENTATION } from '@tonyai/shared-types';
 import { expect, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -488,6 +493,23 @@ export function subsidiaryRows(page: Page) {
  * control by the option it currently displays instead.
  */
 export async function pickByFieldLabel(page: Page, fieldLabel: string, optionName: string): Promise<void> {
+  if (fieldLabel === enEntry.category || fieldLabel === trEntry.category) {
+    const picker = page.getByTestId('entry-category-picker');
+    if (new URL(page.url()).pathname === '/data-entry') {
+      const entry = fieldLabel === enEntry.category ? enEntry : trEntry;
+      const names = fieldLabel === enEntry.category ? enCategories : trCategories;
+      const group = CATEGORY_PRESENTATION[0].nodes.find(node =>
+        node.kind === 'group' && node.children.some(c => names[c] === optionName));
+      await picker.getByRole('combobox', {name: fieldLabel, exact: true}).click();
+      if (group?.kind === 'group') {
+        await page.getByRole('option', {name:entry.presentation[group.key], exact:true}).click();
+        await picker.getByRole('combobox', {name:entry.presentation.type, exact:true}).click();
+      }
+      await page.getByRole('option', {name:optionName, exact:true}).click();
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      return;
+    }
+  }
   const field = page.locator('div.space-y-2', { has: page.getByText(fieldLabel, { exact: true }) });
   await field.getByRole('combobox').click();
   await page.getByRole('option', { name: optionName, exact: true }).click();
