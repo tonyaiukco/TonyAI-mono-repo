@@ -30,13 +30,6 @@ these resources: the provider's state-move path can flatten the entire body.
 | Vault ARM GET | Metadata only; no `/secrets` data-plane calls from Terraform |
 | Container Apps GET | Reference metadata only; no `listSecrets`; all configured secrets use versioned `keyVaultUrl`, never `value` |
 | Identity/RBAC/group/diagnostic GET | IDs, tags and permissions only |
-| Selfhost network, NSG, NIC and public IP GET | Nonsecret configuration; bounded IP output |
-| Selfhost VM and disk GET | Public SSH key and image/disk metadata; no passwords, custom data, extensions, disk access grants or SAS retrieval |
-
-The owner-only `selfhost` root exports host identifiers and a managed identity
-principal ID. State lives at `foundation/<environment>-selfhost.tfstate`; the
-application deployer receives no access. Do not add out-of-band VM secrets or
-extensions: the same provider refresh assumptions apply to this new surface.
 
 The owner must confirm these assumptions on the first real plan/apply and verify
 state locally without uploading raw state or running secret-revealing CLI commands.

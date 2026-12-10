@@ -3,13 +3,13 @@
 > **The QA and pilot deployment route (owner decision 2026-10-28).** The hosted phase
 > builds this path **from scratch**: Supabase Cloud (Pro) in **North EU — Stockholm
 > (`eu-north-1`)** and Azure Container Apps in **Sweden Central (`swedencentral`)**, in the
-> paused self-hosted QA's subscription but in its own resource groups (`tonyai-qatmp-*`),
+> reviewed subscription, in its own resource groups (`tonyai-qatmp-*`),
 > prefix (`tonyaiqt`) and Terraform backend. Order and approvals:
 > [`docs/plan/hosted-roadmap.md`](../../docs/plan/hosted-roadmap.md)
 > section 5. WP-2 merged as #253; WP-3 merged as #254. Each live
 > operation still needs its own owner approval. WP-6 CI deployment is deferred.
 > **Section 1.1 here bootstraps the hosted phase's own backend** (`tonyai-qatmp-tfstate`,
-> pinned by WP-2) — never the paused self-hosted backend account.
+> pinned by WP-2) — never another backend account.
 
 The owner approves subscription, Sweden capacity, budget/alerts and billing
 before provisioning. No budget ceiling or provisioning approval is implied.
@@ -20,7 +20,7 @@ the real subscription, `tonyai-qatmp-apps`, prefix `tonyaiqt`, environment
 `staging`, `tonyai-qatmp-tfstate` and its dedicated globally unique backend
 account. The foundation and application writers use separate state containers;
 the application consumes only `application_contract`, never foundation state.
-Placeholders must fail closed. Never use the paused backend or alter
+Placeholders must fail closed. Never use another backend or alter
 `deployment-policy.json` / the frozen subscription refusal to make a target pass.
 
 ## 1.1 Bootstrap the Entra-only backend

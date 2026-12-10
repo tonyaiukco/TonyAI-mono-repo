@@ -132,9 +132,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(users, {('deploy-qa.yml', 'deploy'), ('rollback-qa.yml', 'rollback')})
 
     def test_staging_environment_and_oidc_tokens_stay_with_the_known_jobs(self):
-        # The staging lane is retired (D-20261130-05), but the `staging` environment
-        # and its Azure federation outlive it until the owner removes them: only the
-        # paused qa-candidate job may name it, and no new job may request a token.
+        # The staging lane (D-20261130-05) and the self-hosted route that last named
+        # the `staging` environment (D-20261210-03) are retired: no job may name it,
+        # and no new job may request a token.
         staging, oidc = set(), set()
         for path in [*(ROOT / '.github/workflows').glob('*.yml'), *(ROOT / '.github/workflows').glob('*.yaml')]:
             doc = workflow(path.name)
@@ -145,8 +145,8 @@ class WorkflowTests(unittest.TestCase):
                 permissions = job['permissions'] if 'permissions' in job else doc.get('permissions')
                 if permissions == 'write-all' or (isinstance(permissions, dict) and permissions.get('id-token') == 'write'):
                     oidc.add((path.name, name))
-        self.assertEqual(staging, {('qa-candidate.yml', 'candidate')})
-        self.assertEqual(oidc, {('deploy-qa.yml', 'deploy'), ('rollback-qa.yml', 'rollback'), ('qa-candidate.yml', 'candidate')})
+        self.assertEqual(staging, set())
+        self.assertEqual(oidc, {('deploy-qa.yml', 'deploy'), ('rollback-qa.yml', 'rollback')})
 
     def test_guard_changes_trigger_infra_and_integration_can_be_dispatched(self):
         doc = workflow('infra.yml')

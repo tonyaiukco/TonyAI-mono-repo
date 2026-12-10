@@ -22,8 +22,7 @@ on:
       - '.github/actions/supabase-stack/**'
       - 'infra/scripts/ci_database_image.py'
       - 'infra/scripts/ci_supabase_start.py'
-      - 'infra/selfhost/database-image-policy.json'
-      - 'infra/selfhost/images.qa.lock.json'
+      - 'infra/config/database-image-policy.json'
       - '.github/workflows/integration.yml'
   pull_request:
     paths:
@@ -37,8 +36,7 @@ on:
       - '.github/actions/supabase-stack/**'
       - 'infra/scripts/ci_database_image.py'
       - 'infra/scripts/ci_supabase_start.py'
-      - 'infra/selfhost/database-image-policy.json'
-      - 'infra/selfhost/images.qa.lock.json'
+      - 'infra/config/database-image-policy.json'
       - '.github/workflows/integration.yml'
 
 concurrency:

@@ -1,5 +1,4 @@
 """CI parallelism must preserve complete mutation and actual-image gates."""
-import copy
 import importlib.util
 import itertools
 import json
@@ -7,15 +6,11 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
-import types
 import unittest
-from unittest.mock import Mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'infra/scripts'))
-import ci_mutation_shard as shard
 import ci_ubuntu_mirror as mirror
 
 
@@ -23,49 +18,9 @@ def workflow(name):
     return yaml.load((ROOT / '.github/workflows' / name).read_text(), Loader=yaml.BaseLoader)
 
 
-def registry():
-    spec = importlib.util.spec_from_file_location('duration_r3', ROOT / 'infra/tests/r3_mutations.py')
-    runner = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(runner)
-    return runner.MUTATIONS
-
-
-class MutationShardTests(unittest.TestCase):
-    def test_real_workflow_partitions_entire_registry_exactly_once(self):
-        # Paused with the self-hosted work (2026-10-28): the shards run only
-        # from the dispatch-only selfhost-checks.yml, still complete.
-        jobs = workflow('selfhost-checks.yml')['jobs']
-        matrix = jobs['mutation-shards']
-        self.assertNotIn('if', matrix)
-        self.assertNotIn('continue-on-error', matrix)
-        self.assertEqual(matrix['strategy']['fail-fast'], 'false')
-        self.assertEqual(set(matrix['strategy']), {'matrix', 'fail-fast'})
-        indices = [int(i) for i in matrix['strategy']['matrix']['shard']]
-        self.assertEqual(indices, list(range(shard.SHARDS)))
-        mutations = registry()
-        partitions = [shard.select(mutations, i) for i in indices]
-        flattened = [item for part in partitions for item in part]
-        self.assertCountEqual(flattened, mutations)
-        self.assertEqual(len({(item[0], item[1]) for item in flattened}), len(mutations))
-        self.assertLessEqual(max(map(len, partitions)) - min(map(len, partitions)), 1)
-        step = matrix['steps'][-1]
-        self.assertEqual(step['env'], {'MUTATION_SHARD': '${{ matrix.shard }}'})
-        self.assertEqual(step['run'], 'python3 infra/scripts/ci_mutation_shard.py --shard "$MUTATION_SHARD" --output "$RUNNER_TEMP/r3-mutations.json"')
-        for job in (matrix, jobs['selfhost-validation'], workflow('infra.yml')['jobs']['validation']):
-            for step in job['steps']:
-                self.assertNotIn('continue-on-error', step)
-                self.assertNotIn('if', step)
-        for index in (-1, 4, True, '0'):
-            with self.assertRaises(ValueError):
-                shard.select(mutations, index)
-        with self.assertRaises(ValueError):
-            shard.select(mutations + [mutations[0]], 0)
-        with self.assertRaises(ValueError):
-            shard.select([], 0)
-
+class WorkflowGateTests(unittest.TestCase):
     def test_required_gate_rejects_every_partial_result(self):
-        for name, gate, needs in (('infra.yml', 'infra', ('validation',)),
-                                  ('selfhost-checks.yml', 'selfhost-checks', ('selfhost-validation', 'mutation-shards'))):
+        for name, gate, needs in (('infra.yml', 'infra', ('validation',)),):
             with self.subTest(workflow=name):
                 job = workflow(name)['jobs'][gate]
                 self.assertEqual(job['if'], '${{ always() }}')
@@ -82,24 +37,12 @@ class MutationShardTests(unittest.TestCase):
                     self.check_gate(step['run'], {needs[0]: {'result': 'success'}}, False)
                 self.check_gate(step['run'], {key: {'result': 'success'} for key in (*job['needs'], 'extra')}, False)
 
-    def test_paused_selfhost_gates_are_kept_whole_and_run_only_by_hand(self):
-        # Pausing must not lose a gate: every self-hosted check that left
-        # infra.yml is in selfhost-checks.yml, and neither paused workflow
-        # runs on pull requests or pushes.
-        for name in ('selfhost-checks.yml', 'qa-infra.yml'):
-            self.assertEqual(set(workflow(name)['on']), {'workflow_dispatch'})
-        paused = '\n'.join(step.get('run', '') for job in workflow('selfhost-checks.yml')['jobs'].values()
-                           for step in job['steps'])
-        for command in ('node --test infra/tests/selfhost_init_entry.test.mjs infra/tests/selfhost_init.test.mjs infra/tests/selfhost_smoke_expectations.test.mjs',
-                        'python3 infra/tests/check_selfhost_runtime_mutations.py',
-                        'terraform -chdir=infra/terraform/selfhost validate -no-color',
-                        'terraform -chdir=infra/terraform/selfhost test -no-color',
-                        'python3 infra/tests/check_replacement_plan_policy.py',
-                        'python3 infra/tests/check_selfhost_mutations.py',
-                        'python3 infra/scripts/ci_mutation_shard.py'):
-            self.assertIn(command, paused)
-        self.assertEqual(set(workflow('selfhost-checks.yml')['jobs']),
-                         {'selfhost-validation', 'mutation-shards', 'selfhost-checks'})
+    def test_infra_gate_is_complete_and_the_selfhost_route_is_retired(self):
+        # The self-hosted Supabase route was retired (D-20261210-03): its
+        # dispatch-only workflows are gone and no active gate names it.
+        for name in ('selfhost-checks.yml', 'qa-infra.yml', 'qa-candidate.yml', 'r3-db-candidate.yml',
+                     'r3-image-transport.yml', 'r3-native-noble.yml', 'r3-offline-inputs.yml', 'r3-qualification.yml'):
+            self.assertFalse((ROOT / '.github/workflows' / name).exists(), name)
         active = workflow('infra.yml')
         self.assertEqual(set(active['jobs']), {'validation', 'infra'})
         for event in ('pull_request', 'push'):
@@ -123,48 +66,13 @@ class MutationShardTests(unittest.TestCase):
                         'python3 infra/tests/check_grant_mutations.py', 'python3 infra/tests/check_docker_context.py'):
             self.assertIn(command, commands)
         everything = '\n'.join(step.get('run', '') for job in active['jobs'].values() for step in job['steps'])
-        for paused in ('selfhost', 'ci_mutation_shard', 'replacement'):
-            self.assertNotIn(paused, everything)
+        for retired in ('selfhost', 'ci_mutation_shard', 'replacement'):
+            self.assertNotIn(retired, everything)
 
     def check_gate(self, command, results, success):
         completed = subprocess.run(['bash', '-eu', '-c', command], capture_output=True,
             env={**os.environ, 'RESULTS': json.dumps(results)}, text=True)
         self.assertEqual(completed.returncode == 0, success, completed.stderr)
-
-    def test_runner_delegation_and_refusal_of_incomplete_reports(self):
-        mutations = [('file.py', f'mutation-{i}', 'old', 'new') for i in range(8)]
-        selected = shard.select(mutations, 1)
-        report = {'baseline': 'PASS', 'node_baseline': 'PASS', 'source_unchanged': True,
-                  'invalid': 0, 'survived': [], 'killed': len(selected),
-                  'source_sha256': {'file.py': 'a' * 64},
-                  'mutations': [{'file': m[0], 'name': m[1], 'result': 'KILLED'} for m in selected]}
-        with tempfile.TemporaryDirectory() as temp:
-            output = Path(temp) / 'report.json'
-            output.write_text(json.dumps(report))
-            runner = types.SimpleNamespace(MUTATIONS=mutations, install_sigterm=Mock(), main=Mock(return_value=False))
-            shard.run(runner, 1, output)
-            runner.install_sigterm.assert_called_once_with()
-            runner.main.assert_called_once_with(output, mutations=selected)
-            runner.main.return_value = True
-            with self.assertRaises(ValueError):
-                shard.run(runner, 1, output)
-            runner.main.return_value = False
-            output.unlink()
-            with self.assertRaises(FileNotFoundError):
-                shard.run(runner, 1, output)
-        for key, value in [('baseline', 'FAIL'), ('node_baseline', 'FAIL'),
-                           ('source_unchanged', False), ('invalid', 1), ('survived', ['one']),
-                           ('killed', 1), ('source_sha256', {}), ('mutations', [])]:
-            with self.subTest(key=key), self.assertRaises(ValueError):
-                shard.verify({**report, key: value}, selected)
-        for field, value in [('file', 'other.py'), ('name', 'other'), ('result', 'SURVIVED')]:
-            bad = copy.deepcopy(report)
-            bad['mutations'][0][field] = value
-            with self.assertRaises(ValueError):
-                shard.verify(bad, selected)
-        for entries in (report['mutations'][::-1], [report['mutations'][0]] * 2):
-            with self.assertRaises(ValueError):
-                shard.verify({**report, 'mutations': entries}, selected)
 
 
 class BrowserDependencyTests(unittest.TestCase):

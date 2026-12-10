@@ -39,14 +39,14 @@ runs:
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ runner.temp }}/supabase-db-image.tar
-        key: supabase-db-image-v1-${{ runner.os }}-${{ hashFiles('infra/selfhost/database-image-policy.json') }}
+        key: supabase-db-image-v1-${{ runner.os }}-${{ hashFiles('infra/config/database-image-policy.json') }}
 
     - name: Load the cached database image
       if: steps.image-cache.outputs.cache-hit == 'true'
       shell: bash
       run: |
         archive="$RUNNER_TEMP/supabase-db-image.tar"
-        expected="ghcr.io/$(python3 -c 'import json; print(json.load(open("infra/selfhost/database-image-policy.json"))["image_tag"])')"
+        expected="ghcr.io/$(python3 -c 'import json; print(json.load(open("infra/config/database-image-policy.json"))["image_tag"])')"
         images() { docker image ls --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' | sort; }
         before="$(images)"
         docker load --quiet --input "$archive" >/dev/null \
@@ -92,7 +92,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        tag="ghcr.io/$(python3 -c 'import json; print(json.load(open("infra/selfhost/database-image-policy.json"))["image_tag"])')"
+        tag="ghcr.io/$(python3 -c 'import json; print(json.load(open("infra/config/database-image-policy.json"))["image_tag"])')"
         docker save --output "$RUNNER_TEMP/supabase-db-image.partial" "$tag"
         mv "$RUNNER_TEMP/supabase-db-image.partial" "$RUNNER_TEMP/supabase-db-image.tar"
 

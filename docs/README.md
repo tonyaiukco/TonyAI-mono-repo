@@ -2,7 +2,7 @@
 
 Every document under `docs/`, what it is for and its class. Start with [`status/STATUS.md`](status/STATUS.md) — the only planning document read at the start of a session — and open anything else only when the task needs it. Setup and commands for contributors are in the repository's [`README.md`](../README.md); repository rules are in [`CLAUDE.md`](../CLAUDE.md).
 
-**Classes.** *living* — describes the system or the plan as it is, and is kept current; *source record* — an original input that is cited and stays unchanged (a correction is a new edition); *archive* — a finished round or plan kept for the record; *paused* — belongs to a route the owner paused ([`infra/PAUSED.md`](../infra/PAUSED.md)).
+**Classes.** *living* — describes the system or the plan as it is, and is kept current; *source record* — an original input that is cited and stays unchanged (a correction is a new edition); *archive* — a finished round or plan kept for the record.
 
 ## Where planning knowledge lives
 
@@ -71,8 +71,6 @@ Every document under `docs/`, what it is for and its class. Start with [`status/
 | [`uat/archive/uat_round3.md`](uat/archive/uat_round3.md) | archive | UAT round 3. |
 | [`uat/archive/uat_round3_results.md`](uat/archive/uat_round3_results.md) | archive | UAT round 3 results. |
 | [`uat/archive/l10_hosted_acceptance.md`](uat/archive/l10_hosted_acceptance.md) | archive | L10 hosted acceptance on QA. |
-| [`paused/selfhost/Azure_roadmap_plan.md`](paused/selfhost/Azure_roadmap_plan.md) | paused | The self-hosted Supabase on Azure plan; paused, never deleted ([`infra/PAUSED.md`](../infra/PAUSED.md)). |
-| [`paused/selfhost/Azure_roadmap_to_qa.md`](paused/selfhost/Azure_roadmap_to_qa.md) | paused | The self-hosted route's path to QA; paused, never deleted. |
 
 `md_docs/` keeps its name because two paths in it are data: `md_docs/Revision MD.md` is stored in sealed factor-release files and printed in issued reports, and `md_docs/calculation_logic.md` is the placeholder seed's `source`. The third frozen path is the v2.1 specification, which a factor-release test reads from disk. The two signed sources are pinned by SHA-256 in the documentation test.
 

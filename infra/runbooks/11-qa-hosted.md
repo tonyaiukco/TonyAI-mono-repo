@@ -4,7 +4,8 @@ This runbook is for the owner and assigned QA team. It prepares QA on Supabase
 Cloud Pro, Stockholm (`eu-north-1`), and Azure Container Apps, Sweden Central
 (`swedencentral`). It does not record a deployment or authorize a cloud action.
 Use the [hosted plan](../../docs/plan/hosted-roadmap.md)
-L1–L10 and runbooks 00–06. The paused self-hosted route is not a fallback to run.
+L1–L10 and runbooks 00–06. The self-hosted route is retired
+([D-20261210-03](../../docs/decisions/log/2026-12.md#d-20261210-03)); there is no fallback route.
 
 ## Access and URLs
 
@@ -1301,8 +1302,7 @@ release binding, accepted limits, operator, defect reporting and evidence links;
 never create another status/roadmap/handoff file. Preserve approximately2m40s
 prior rollout outage/40s overlap and migration compatibility allowances. Existing
 diagnostics destination=null, vault networkAcls absence, Outlook spam, A4D1
-metadata/audit provenance and paused qa_* findings remain open without repair.
-The paused self-hosted route/resources/workflows are not resumed or deleted.
+metadata/audit provenance findings remain open without repair.
 
 ### Local verification and review (not hosted acceptance)
 
@@ -1345,8 +1345,8 @@ The full offline Python infrastructure baseline was subsequently run and passed
 for the test-only follow-up; the two updated identity mutants were killed.
 The full129mutant run remains CI work, not claimed from that targeted result. The focused
 source/helper checks above do not substitute for CI/manual checks at publication.
-Both `selfhost-checks.yml` and `qa-infra.yml` must be dispatched on the newly
-published branch before merge, even though the live self-hosted route is paused.
+At the time, both `selfhost-checks.yml` and `qa-infra.yml` (since retired) had to be
+dispatched on the newly published branch before merge.
 Owner approval was received and cfb75e6 published in PR266; clean committed
 runtime qualification passed. Required manual workflows at that source passed:
 [selfhost41513559838](https://github.com/tonyaiukco/TonyAI-mono-repo/actions/runs/41513559838)

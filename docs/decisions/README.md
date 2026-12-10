@@ -10,6 +10,7 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261210-03](log/2026-12.md#d-20261210-03) | 2026-12-10 | The self-hosted Supabase route is retired: `tonyai-staging-data` and `tonyai-staging-state` deleted by hand without a backup; its code, workflows and runbooks removed; replaces D-20261028-01's "paused, nothing deleted" (owner) |  |
 | [D-20261210-02](log/2026-12.md#d-20261210-02) | 2026-12-10 | Platform organisation history keeps the event-time legal name beside the UUID; staff-only, D20 unchanged for tenant audit (owner, F1 option A; Round 7 item 45, PR #438) |  |
 | [D-20261210-01](log/2026-12.md#d-20261210-01) | 2026-12-10 | Round 7 organisation lifecycle: personnel open independent organisations, archive and delete them; setup audit survives deletion; issued ids reserved forever, retry refused 409 `organisation_id_retired`; creator only from unambiguous evidence (owner; item 45, PR #438) |  |
 | [D-20261209-03](log/2026-12.md#d-20261209-03) | 2026-12-09 | Every Turkish screen says "konum", never "lokasyon": the bulk upload's seven strings follow the chart (owner) |  |

@@ -243,7 +243,7 @@ class DatabaseImageTests(unittest.TestCase):
         self.assertLess(verify, index['Save the database image for later runs'])
         self.assertLess(index['Cache the database image'], migrate)
         self.assertEqual(restore['with']['key'],
-                         "supabase-db-image-v1-${{ runner.os }}-${{ hashFiles('infra/selfhost/database-image-policy.json') }}")
+                         "supabase-db-image-v1-${{ runner.os }}-${{ hashFiles('infra/config/database-image-policy.json') }}")
         self.assertEqual(set(restore['with']), {'path', 'key'})  # no restore-keys, no fail-on-cache-miss
         for path in re.findall(r"hashFiles\('([^']+)'\)", restore['with']['key']):
             self.assertTrue((ROOT / path).is_file(), path)  # hashFiles silently ignores a missing path
@@ -266,8 +266,8 @@ class DatabaseImageTests(unittest.TestCase):
         script = next(step for step in action['runs']['steps'] if step.get('name') == 'Load the cached database image')['run']
         temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
         bin_dir, runner, work = Path(temp.name) / 'bin', Path(temp.name) / 'runner', Path(temp.name) / 'work'
-        bin_dir.mkdir(); runner.mkdir(); (work / 'infra/selfhost').mkdir(parents=True)
-        (work / 'infra/selfhost/database-image-policy.json').write_text(json.dumps(self.policy))
+        bin_dir.mkdir(); runner.mkdir(); (work / 'infra/config').mkdir(parents=True)
+        (work / 'infra/config/database-image-policy.json').write_text(json.dumps(self.policy))
         (runner / 'supabase-db-image.tar').write_bytes(b'archive')
         reviewed = image.REGISTRY + '/' + self.policy['image_tag'] + ' ' + self.policy['config_digest']
         after = [line for line in before if line not in after_drop] + ([reviewed] if load_status == 0 else []) + list(after_extra)
@@ -313,8 +313,8 @@ class DatabaseImageTests(unittest.TestCase):
             with self.subTest(save_status=save_status), tempfile.TemporaryDirectory() as temp:
                 bin_dir, runner, work = Path(temp) / 'bin', Path(temp) / 'runner', Path(temp) / 'work'
                 bin_dir.mkdir(); runner.mkdir()
-                (work / 'infra/selfhost').mkdir(parents=True)
-                (work / 'infra/selfhost/database-image-policy.json').write_text(json.dumps(self.policy))
+                (work / 'infra/config').mkdir(parents=True)
+                (work / 'infra/config/database-image-policy.json').write_text(json.dumps(self.policy))
                 fake = bin_dir / 'docker'
                 fake.write_text('#!/bin/bash\nif [ "$1" = save ]; then echo "$@" > "$RUNNER_TEMP/saved"; printf partial > "$3"; '
                                 'exit "$FAKE_SAVE"; fi\nexit 9\n')
@@ -339,13 +339,11 @@ class DatabaseImageTests(unittest.TestCase):
         self.assertGreaterEqual(minimum, 12)
         self.assertGreaterEqual(len(match[1]), minimum)
 
-    def test_candidate_qa_lock_and_ci_trigger_coverage(self):
-        lock = json.loads((ROOT / 'infra/selfhost/images.qa.lock.json').read_text())
-        self.assertEqual(lock['services']['db'], {'image': self.policy['image'], 'platform': self.policy['platform']})
+    def test_ci_trigger_coverage(self):
         workflow = yaml.load((ROOT / '.github/workflows/integration.yml').read_text(), Loader=yaml.BaseLoader)
         for event in ('push', 'pull_request'):
-            for path in ('infra/scripts/ci_database_image.py', 'infra/selfhost/database-image-policy.json',
-                         'infra/selfhost/images.qa.lock.json', '.github/actions/supabase-stack/**'):
+            for path in ('infra/scripts/ci_database_image.py', 'infra/config/database-image-policy.json',
+                         '.github/actions/supabase-stack/**'):
                 self.assertIn(path, workflow['on'][event]['paths'])
 
 
