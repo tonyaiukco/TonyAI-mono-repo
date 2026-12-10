@@ -13,8 +13,9 @@ The interface must convey trust, precision, and control. It is designed for data
 - Default border: `Slate 200` `#E2E8F0`
 
 ### Typography
-- Primary font: `Inter`
-- Monospace font for values and calculation displays: `JetBrains Mono` or `Roboto Mono`
+- One font for every page: `Inter`, for headings, text and figures alike. Figures use tabular numerals (`tabular-nums`) so columns of numbers align.
+- Monospace (`JetBrains Mono`) only for machine identifiers and raw source text: record IDs, invoice, plate and account numbers, country and geography codes, error digests, language codes and values quoted as spelled in an uploaded file.
+- Page title: `text-2xl font-semibold`; the line beneath it: `mt-1 text-sm text-muted-foreground`; a section heading: `text-lg font-semibold`. Headings use the `foreground` colour token, never a fixed hex.
 
 ### Action Colors
 - Primary and success: `Emerald 600` `#059669`
@@ -151,7 +152,7 @@ Use for:
 - Use medium to high information density on enterprise pages
 - Avoid excessive whitespace in tables and reporting views
 - Keep visual hierarchy clear with spacing, headings, and card grouping
-- Use monospace only for values, formulas, and calculation outputs where helpful
+- Use monospace only for identifiers and raw source text, never for figures or the text beneath a heading
 
 ## 9. Iconography
 - Use `Lucide React` exclusively

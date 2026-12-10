@@ -536,7 +536,7 @@ export function EquipmentLines({
           {t("addLine")}
         </Button>
         <p className="text-xs text-muted-foreground">
-          {t("total")}: <span className="font-mono">{formatNumber(equipmentTotal(lines), locale, KG_DISPLAY)}</span>
+          {t("total")}: <span className="tabular-nums">{formatNumber(equipmentTotal(lines), locale, KG_DISPLAY)}</span>
         </p>
       </div>
       <p className="text-xs text-muted-foreground">{category === "Fire Suppression" ? t("fireSuppression.annualOnly") : t("annualOnly")}</p>

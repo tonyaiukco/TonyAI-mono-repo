@@ -169,7 +169,7 @@ export function InvoiceCoverageGrid({
               )}
             >
               {words.category(c.category)}{' '}
-              <span className="font-mono tabular-nums">
+              <span className="tabular-nums">
                 {c.covered}/{c.required}
               </span>
             </button>

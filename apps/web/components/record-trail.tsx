@@ -323,10 +323,10 @@ function TrailDialog({
                                 <th scope="row" className="pr-2 text-left font-medium align-top">
                                   {trailFieldLabel(change.field, tt)}
                                 </th>
-                                <td className="pr-2 font-mono align-top line-through decoration-muted-foreground/50">
+                                <td className="pr-2 tabular-nums align-top line-through decoration-muted-foreground/50">
                                   {shown.before}
                                 </td>
-                                <td className="font-mono align-top">{shown.after}</td>
+                                <td className="tabular-nums align-top">{shown.after}</td>
                               </tr>
                             );
                           })}

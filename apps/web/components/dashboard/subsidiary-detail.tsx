@@ -149,7 +149,7 @@ export function SubsidiaryDetail({ row, reportingYear, open, onClose, canEnter =
               <div className="flex items-center justify-between">
                 <span className="text-sm font-medium text-foreground">{tDashboard('drawer.overall')}</span>
                 <span 
-                  className="text-sm font-semibold font-mono"
+                  className="text-sm font-semibold tabular-nums"
                   style={rate === null ? undefined : { color: getCompletionColor(rate) }}
                 >
                   {rate === null ? '—' : tDashboard('percent', { value: rate })}
@@ -170,7 +170,7 @@ export function SubsidiaryDetail({ row, reportingYear, open, onClose, canEnter =
                     {tDashboard('notCovered')}
                   </p>
                 ) : (
-                  <p className="mt-1.5 text-lg font-semibold text-foreground font-mono">
+                  <p className="mt-1.5 text-lg font-semibold text-foreground tabular-nums">
                     {formatNumber(total, locale, { maximumFractionDigits: 0 })}
                     <span className="ml-1 text-xs font-normal text-muted-foreground font-sans">{tCommon('tco2e')}</span>
                   </p>
@@ -181,7 +181,7 @@ export function SubsidiaryDetail({ row, reportingYear, open, onClose, canEnter =
                   <CheckCircle2 className="h-4 w-4" />
                   <span className="text-xs">{tDashboard('drawer.calculated')}</span>
                 </div>
-                <p className="mt-1.5 text-lg font-semibold text-foreground font-mono">
+                <p className="mt-1.5 text-lg font-semibold text-foreground tabular-nums">
                   {count(totalCalculated)}
                   <span className="ml-1 text-xs font-normal text-muted-foreground font-sans">
                     {tDashboard('drawer.ofCategories', { count: count(row.categoryCount) })}
@@ -235,14 +235,14 @@ export function SubsidiaryDetail({ row, reportingYear, open, onClose, canEnter =
                       <div className="text-right">
                         {cat.coverage ? (
                           <div>
-                            <p className="text-sm font-semibold text-foreground font-mono tabular-nums">
+                            <p className="text-sm font-semibold text-foreground tabular-nums">
                               {count(cat.coverage.covered)}/{count(cat.coverage.required)}
                             </p>
                             <p className="text-[10px] text-muted-foreground">{tDashboard('drawer.invoices')}</p>
                           </div>
                         ) : cat.tCo2e !== null ? (
                           <div>
-                            <p className="text-sm font-semibold text-primary font-mono">
+                            <p className="text-sm font-semibold text-primary tabular-nums">
                               {formatNumber(Math.round(cat.tCo2e), locale)}
                             </p>
                             <p className="text-[10px] text-muted-foreground">{tCommon('tco2e')}</p>

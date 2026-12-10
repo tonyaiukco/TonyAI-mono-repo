@@ -187,7 +187,7 @@ export function StatusCell({
           >
             {faceText !== null ? (
               <span className={cn(
-                'font-mono font-bold tabular-nums',
+                'font-bold tabular-nums',
                 config.text,
                 compact ? 'text-sm' : 'text-base'
               )}>
@@ -232,7 +232,7 @@ export function StatusCell({
             {coverage && (
               <div className="flex items-baseline justify-between">
                 <span className="font-medium text-[#6E6E73]">{t('cell.invoices')}</span>
-                <span className="font-bold text-[#1D1D1F] font-mono text-base">
+                <span className="font-bold text-[#1D1D1F] tabular-nums text-base">
                   {count(coverage.covered)}
                   <span className="text-[#6E6E73] text-xs font-medium">
                     {' '}{t('cell.ofRequired', { required: count(coverage.required) })}
@@ -244,7 +244,7 @@ export function StatusCell({
             {hasEmission && (
               <div className="flex items-baseline justify-between">
                 <span className="font-medium text-[#6E6E73]">{t('cell.emissions')}</span>
-                <span className="font-bold text-[#1D1D1F] font-mono text-base">
+                <span className="font-bold text-[#1D1D1F] tabular-nums text-base">
                   {formatNumber(emission!, locale, { maximumFractionDigits: 0 })} <span className="text-[#6E6E73] text-xs font-medium">{tCommon('tco2e')}</span>
                 </span>
               </div>

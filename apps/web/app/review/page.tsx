@@ -830,11 +830,11 @@ function ReviewQueuePage() {
                                 )}
                               </span>
                             </TableCell>
-                            <TableCell className="text-right text-sm font-mono">
+                            <TableCell className="text-right text-sm tabular-nums">
                               {formatNumber(row.activityValue, locale)}{" "}
                               {unitSymbol(row.activityUnit)}
                             </TableCell>
-                            <TableCell className="text-right text-sm font-mono">
+                            <TableCell className="text-right text-sm tabular-nums">
                               {formatTCo2e(
                                 row.calculation,
                                 (v) => formatNumber(v, locale, tonnesDisplayOptions(v)),
@@ -1007,7 +1007,7 @@ function ReviewQueuePage() {
                 <span className="text-muted-foreground">{t("sheet.entity")}</span>
                 <span className="col-span-2">{entityLabel(selected, entityWords)}</span>
                 <span className="text-muted-foreground">{t("sheet.activity")}</span>
-                <span className="col-span-2 font-mono">
+                <span className="col-span-2 tabular-nums">
                   {formatNumber(selected.activityValue, locale)}{" "}
                   {unitSymbol(selected.activityUnit)}
                 </span>
@@ -1054,24 +1054,24 @@ function ReviewQueuePage() {
                         {t(`sheet.selfGeneration.sources.${own.source}`)}
                       </span>
                       <span className="text-muted-foreground">{t("sheet.selfGeneration.generated")}</span>
-                      <span className="col-span-2 font-mono" data-testid="review-self-generation-generated">{kwh(own.generatedKwh)}</span>
+                      <span className="col-span-2 tabular-nums" data-testid="review-self-generation-generated">{kwh(own.generatedKwh)}</span>
                       {own.exportedKwh !== null && (
                         <>
                           <span className="text-muted-foreground">{t("sheet.selfGeneration.exported")}</span>
-                          <span className="col-span-2 font-mono" data-testid="review-self-generation-exported">{kwh(own.exportedKwh)}</span>
+                          <span className="col-span-2 tabular-nums" data-testid="review-self-generation-exported">{kwh(own.exportedKwh)}</span>
                         </>
                       )}
                       {own.facilityKwh !== null && (
                         <>
                           <span className="text-muted-foreground">{t("sheet.selfGeneration.facility")}</span>
-                          <span className="col-span-2 font-mono" data-testid="review-self-generation-facility">{kwh(own.facilityKwh)}</span>
+                          <span className="col-span-2 tabular-nums" data-testid="review-self-generation-facility">{kwh(own.facilityKwh)}</span>
                         </>
                       )}
                     </>
                   );
                 })()}
                 <span className="text-muted-foreground">{t("sheet.emissions")}</span>
-                <span className="col-span-2 font-mono">
+                <span className="col-span-2 tabular-nums">
                   {isCalculated(selected.calculation) ? (
                     t("tonnes", { value: formatNumber(selected.calculation.tCo2e, locale, tonnesDisplayOptions(selected.calculation.tCo2e)) })
                   ) : (
