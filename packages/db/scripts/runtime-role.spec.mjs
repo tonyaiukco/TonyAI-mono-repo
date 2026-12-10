@@ -196,7 +196,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
   const md5 = (t) => createHash('md5').update(t, 'utf8').digest('hex');
   const bodies = new Map(INTEGRITY_TRIGGERS.map((t) => [t.fn, `\nBEGIN /* ${t.fn} */ END\n`]));
   const allTriggers = INTEGRITY_TRIGGERS.map((t) => ({
-    table: t.table, trigger: t.trigger, enabled: 'A', type: t.type, unconditional: true, allColumns: !t.columns, columns: [...(t.columns ?? [])].sort(),
+    table: t.table, trigger: t.trigger, enabled: 'A', type: t.type, unconditional: !t.whenClause, whenClause: t.whenClause, allColumns: !t.columns, columns: [...(t.columns ?? [])].sort(),
     fnSchema: 'public', fn: t.fn, bodyMd5: md5(bodies.get(t.fn)), definer: Boolean(t.definer), config: expectedFunctionConfig(), language: 'plpgsql',
     deferrable: Boolean(t.deferred), initiallyDeferred: Boolean(t.deferred),
   }));
@@ -256,7 +256,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     // of the six version tables. PR2 retires the issuance bridge and adds the
     // home-role mirror and the frozen legacy invitations' guard; its review
     // adds three final-state guards and a retired parent's refusal.
-    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2 + 1 + 4 + 2 + 1 + 1 + 2 + 1 + 1 + 45 + 6);
+    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2 + 1 + 4 + 2 + 1 + 1 + 2 + 1 + 1 + 45 + 6 + 2);
     // inc28-fuel-bulk (D9): TA028 on update; TA029 on every write event.
     for (const [trigger, type] of [
       ['activity_records_fuel_batch_fixed', 1 | 2 | 16],
@@ -295,7 +295,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
       });
     }
     expect(INTEGRITY_TRIGGERS.filter((t) => t.definer).map((t) => t.trigger).sort()).toEqual([
-      ...Array(2).fill('boundary_require_live_node'), ...Array(2).fill('boundary_remove_open_node'),
+      ...Array(2).fill('audit_removed_setup'), ...Array(2).fill('boundary_require_live_node'), ...Array(2).fill('boundary_remove_open_node'),
       ...Array(2).fill('boundary_preserve_node_identity'), ...Array(45).fill('guard_archived_tenant_write'), 'lock_review_audit_organisation', 'claim_organisation_identity', 'emission_factors_record_delete', 'emission_factors_record_insert',
       'factor_parameters_record_delete', 'factor_parameters_record_insert', 'factor_releases_record_event',
       'inventory_applicability_cells_frozen', 'inventory_attribution_policies_frozen', 'inventory_boundaries_frozen',
@@ -370,6 +370,13 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     expect(await check(tweak('activity_records_snapshot_immutable', { bodyMd5: md5('\nBEGIN RETURN NEW; END\n') }))).toEqual([
       'function public.activity_records_snapshot_immutable() differs from its migration\'s definition',
     ]);
+  });
+
+  it('requires the exact execution role on each node setup audit trigger', async () => {
+    const changed = allTriggers.map(t => t.trigger === 'audit_removed_setup' ? { ...t, whenClause: 'false' } : t);
+    const issues = await checkIntegrityTriggers(fake(changed, allChecks), bodies);
+    expect(issues).toEqual(expect.arrayContaining(['locations', 'subsidiaries'].map(table =>
+      `trigger audit_removed_setup on ${table} must have its exact runtime-role condition`)));
   });
 
   it('reports a trigger narrowed by WHEN or UPDATE OF — K5 off without disabling it', async () => {
@@ -773,6 +780,7 @@ describe('checkFunctionExecutors — only the owner may EXECUTE a function in pu
       'chart_sector_key(text)': ['tonyai_runtime'],
       'company_branch(uuid, uuid)': ['tonyai_runtime'],
       'current_company_branches()': ['authenticated'],
+      'can_read_selector_preference(uuid, uuid)': ['authenticated'],
       'category_entered_by_central_reporter(uuid, text)': ['authenticated'],
       'current_identity_has_reviewed_notices()': ['authenticated'],
       'tenant_principal()': ['authenticated'],

@@ -2,8 +2,8 @@ BEGIN;
 
 -- Explicitly remove setup under the parent DELETE's lock. Runtime keeps its
 -- existing table grants. This function can only run as a trigger on OLD.
-CREATE FUNCTION public.audit_removed_node_setup() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+CREATE FUNCTION "public"."audit_removed_node_setup"() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
 DECLARE
   actor uuid := NULLIF(current_setting('tonyai.actor_id', true), '')::uuid;
   actor_role text := NULLIF(current_setting('tonyai.node_delete_role', true), '');
@@ -15,8 +15,6 @@ DECLARE
   affected bigint;
   constraint_sql text;
 BEGIN
-  -- Organisation-wide removal has a separate privileged routine and ledger.
-
   IF TG_TABLE_NAME = 'locations' THEN
     SELECT organisation_id INTO STRICT tenant FROM public.subsidiaries WHERE id = OLD.subsidiary_id;
     company := OLD.subsidiary_id;
@@ -73,12 +71,16 @@ BEGIN
     END IF;
   END LOOP;
   RETURN OLD;
-END $$;
+END
+$fn$;
 REVOKE ALL ON FUNCTION public.audit_removed_node_setup() FROM PUBLIC, tonyai_runtime;
 CREATE TRIGGER audit_removed_setup BEFORE DELETE ON public.subsidiaries
   FOR EACH ROW WHEN (current_user = 'tonyai_runtime') EXECUTE FUNCTION public.audit_removed_node_setup();
 CREATE TRIGGER audit_removed_setup BEFORE DELETE ON public.locations
   FOR EACH ROW WHEN (current_user = 'tonyai_runtime') EXECUTE FUNCTION public.audit_removed_node_setup();
+
+ALTER TABLE public.subsidiaries ENABLE ALWAYS TRIGGER audit_removed_setup;
+ALTER TABLE public.locations ENABLE ALWAYS TRIGGER audit_removed_setup;
 
 -- Selector preferences survive loss of access and archive for future restoration.
 -- Direct reads must check the current caller's selectable target as the API does.
@@ -86,7 +88,7 @@ DO $migration$
 BEGIN
   IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN
     CREATE FUNCTION public.can_read_selector_preference(org uuid, company uuid) RETURNS boolean
-    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $body$
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $body$
       SELECT EXISTS (
         SELECT FROM public.organisation_memberships m
         JOIN public.profiles p ON p.id = m.profile_id

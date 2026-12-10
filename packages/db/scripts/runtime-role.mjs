@@ -1016,6 +1016,8 @@ export const CLIENT_CALLABLE_FUNCTIONS = Object.freeze({
   'chart_sector_key(text)': Object.freeze([RUNTIME_ROLE]),
   'company_branch(uuid, uuid)': Object.freeze([RUNTIME_ROLE]),
   'current_company_branches()': Object.freeze(['authenticated']),
+  // Personal selector reads check the notice gate and the caller's live target.
+  'can_read_selector_preference(uuid, uuid)': Object.freeze(['authenticated']),
   // phase3 review F3: the closed-category mask (design D7) the SELECT policies
   // apply to a company's own standard users. The policies call it as the
   // reading role, so `authenticated` executes it; it answers only a caller
@@ -1250,6 +1252,8 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
     table, trigger: 'boundary_require_live_node', fn: 'boundary_require_live_node', type: ROW | BEFORE | ON.insert, definer: true,
   })),
   ...['subsidiaries', 'locations'].flatMap(table => [
+    { table, trigger: 'audit_removed_setup', fn: 'audit_removed_node_setup', type: ROW | BEFORE | ON.delete,
+      definer: true, whenClause: "((CURRENT_USER = 'tonyai_runtime'::name))" },
     { table, trigger: 'boundary_remove_open_node', fn: 'boundary_remove_open_node', type: ROW | BEFORE | ON.delete, definer: true },
     { table, trigger: 'boundary_preserve_node_identity', fn: 'boundary_preserve_node_identity', type: ROW | ON.insert | ON.update, definer: true },
   ]),
@@ -1824,7 +1828,9 @@ const GUARDED_TABLES = Object.freeze([
 export async function checkIntegrityTriggers(query, expectedBodies = expectedTriggerFunctionBodies()) {
   const triggers = await query(
     `SELECT c.relname AS "table", t.tgname AS "trigger", t.tgenabled AS "enabled", t.tgtype::int AS "type",
-            t.tgqual IS NULL AS "unconditional", cardinality(t.tgattr::int2[]) = 0 AS "allColumns",
+            t.tgqual IS NULL AS "unconditional",
+            substring(pg_catalog.pg_get_triggerdef(t.oid) from ' FOR EACH ROW WHEN (.*) EXECUTE FUNCTION ') AS "whenClause",
+            cardinality(t.tgattr::int2[]) = 0 AS "allColumns",
             ARRAY(SELECT a.attname::text FROM unnest(t.tgattr::int2[]) k(n)
                     JOIN pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = k.n ORDER BY 1) AS "columns",
             pn.nspname AS "fnSchema", p.proname AS "fn", md5(p.prosrc) AS "bodyMd5",
@@ -1914,6 +1920,10 @@ export async function checkIntegrityTriggers(query, expectedBodies = expectedTri
           `trigger ${want.trigger} on ${want.table} is not unconditional on UPDATE OF ${wanted.join(', ')} ` +
             `(columns ${JSON.stringify(found.columns ?? [])}${found.unconditional ? '' : ', a WHEN condition'})`,
         );
+      }
+    } else if (want.whenClause) {
+      if (found.unconditional || !found.allColumns || found.whenClause !== want.whenClause) {
+        problems.push(`trigger ${want.trigger} on ${want.table} must have its exact runtime-role condition`);
       }
     } else if (!found.unconditional || !found.allColumns) {
       problems.push(`trigger ${want.trigger} on ${want.table} is narrowed (a WHEN condition or an UPDATE OF column list)`);
