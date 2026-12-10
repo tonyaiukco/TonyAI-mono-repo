@@ -9,7 +9,7 @@
  */
 import type { NodeType } from './group-tree';
 import type { MembershipState } from './organisations';
-import { can, type UserRole } from './index';
+import { can, type InviteUserRequest, type UserRole } from './index';
 
 /** An organisation (the tree's top), a company, or a location of a company. */
 export type TreeNodeKind = 'organisation' | 'company' | 'location';
@@ -123,8 +123,10 @@ export function treeActionsFor(actor: TreeActor, node: Pick<CompanyTreeNodeDTO, 
   return out;
 }
 
-/** `POST /organisations` (PR2, item 23): a new independent organisation with its own root company; capability `organisation.create`. */
+/** Creates an independent organisation and its root company. */
 export interface CreateOrganisationRequest {
+  /** Required by the staff handler. Optional during the transition from the customer selector. */
+  firstCustomer?: Pick<InviteUserRequest, 'fullName' | 'email' | 'language'>;
   legalName: string;
   tradingName?: string | null;
   /** ISO 3166-1 alpha-2, as registration takes it. */
@@ -138,7 +140,7 @@ export interface CreateOrganisationRequest {
   requestId?: string;
 }
 
-/** Its answer: the opener is its masterkey; the client selects it with `ORGANISATION_HEADER` and starts the setup wizard. */
+/** The two identifiers remain stable on a retry by the original creator. */
 export interface CreateOrganisationResponse {
   organisationId: string;
   rootSubsidiaryId: string;

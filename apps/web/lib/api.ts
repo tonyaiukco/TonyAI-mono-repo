@@ -800,6 +800,8 @@ export const api = {
   previewSubsidiaryDeletion: (id: string) => apiFetch<DeletionPreviewDTO>(`/subsidiaries/${id}/deletion-preview`),
   previewLocationDeletion: (id: string) => apiFetch<DeletionPreviewDTO>(`/locations/${id}/deletion-preview`),
   listStaffOrganisations: () => apiFetch<StaffOrganisationDTO[]>("/staff/organisations"),
+  resendFirstCustomerInvitation: (id: string) =>
+    apiFetch<StaffOrganisationDTO>(`/staff/organisations/${id}/first-customer-invitation/resend`, { method: "POST" }),
   setOrganisationArchive: (id: string, archived: boolean) =>
     apiFetch<StaffOrganisationDTO>(`/staff/organisations/${id}/archive`, {
       method: "PUT", body: JSON.stringify({ archived }),

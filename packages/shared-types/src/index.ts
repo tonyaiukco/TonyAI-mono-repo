@@ -3424,6 +3424,7 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
    *  alike. No params. */
   current_organisation_hide_forbidden: 409,
   staff_required: 403,
+  first_customer_self_invitation_forbidden: 403,
   organisation_archived: 409,
   organisation_id_retired: 409,
   deletion_forbidden: 403,

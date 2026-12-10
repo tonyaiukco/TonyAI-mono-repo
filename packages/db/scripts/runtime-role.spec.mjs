@@ -39,6 +39,7 @@ import {
   provisionLocalFactorLoaderLogin,
   checkLibraryWriters,
   checkFactorLoaderRole,
+  checkStaffDeletionRole,
   checkAll,
 } from './runtime-role.mjs';
 
@@ -255,7 +256,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     // of the six version tables. PR2 retires the issuance bridge and adds the
     // home-role mirror and the frozen legacy invitations' guard; its review
     // adds three final-state guards and a retired parent's refusal.
-    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2 + 1 + 4 + 2 + 1 + 1 + 2);
+    expect(INTEGRITY_TRIGGERS).toHaveLength(3 + 4 * 4 + 1 + 3 * 2 + 4 + 3 + 1 + 6 * 2 + 2 + 2 + 2 + 8 + 4 + 2 + 1 + 1 + 4 + 3 * 6 + 2 + 1 + 4 + 2 + 1 + 1 + 2 + 1);
     // inc28-fuel-bulk (D9): TA028 on update; TA029 on every write event.
     for (const [trigger, type] of [
       ['activity_records_fuel_batch_fixed', 1 | 2 | 16],
@@ -294,7 +295,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
       });
     }
     expect(INTEGRITY_TRIGGERS.filter((t) => t.definer).map((t) => t.trigger).sort()).toEqual([
-      'claim_organisation_identity', 'emission_factors_record_delete', 'emission_factors_record_insert',
+      'lock_review_audit_organisation', 'claim_organisation_identity', 'emission_factors_record_delete', 'emission_factors_record_insert',
       'factor_parameters_record_delete', 'factor_parameters_record_insert', 'factor_releases_record_event',
       'inventory_applicability_cells_frozen', 'inventory_attribution_policies_frozen', 'inventory_boundaries_frozen',
       'inventory_boundary_sites_frozen', 'inventory_boundary_subsidiaries_frozen', 'inventory_sources_frozen',
@@ -445,7 +446,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
     // Nor `invitations`, whose one registered trigger is `invitations_retired` (PR2; the issuance bridge before it).
     const guarded = [...new Set(INTEGRITY_TRIGGERS.map((t) => t.table))].filter((t) => t !== 'organisations' && t !== 'profiles' && t !== 'invitations' && !['activity_record_evidence', 'fuel_batches', 'bulk_rows', 'fuel_rows'].includes(t)).sort();
     expect(guarded).toEqual([
-      'activity_records', 'boundary_declaration_cells', 'boundary_declaration_entities', 'boundary_declaration_policies', 'boundary_declaration_sources', 'boundary_declarations', 'emission_factors', 'factor_parameters', 'factor_release_events', 'factor_releases', 'import_batches',
+      'activity_records', 'audit_log', 'boundary_declaration_cells', 'boundary_declaration_entities', 'boundary_declaration_policies', 'boundary_declaration_sources', 'boundary_declarations', 'emission_factors', 'factor_parameters', 'factor_release_events', 'factor_releases', 'import_batches',
       'inventory_applicability_cells', 'inventory_attribution_policies', 'inventory_boundaries', 'inventory_boundary_sites',
       'inventory_boundary_subsidiaries', 'inventory_sources', 'invitation_issuances', 'locations', 'membership_access_removals', 'network_gas_compositions', 'organisation_memberships',
       'report_datasets', 'report_issuances', 'reporting_year_closure_exclusions', 'reporting_year_closures', 'reviewed_notices',
@@ -518,7 +519,7 @@ describe('checkIntegrityTriggers (LP3-03)', () => {
       "function public.organisations_delete_owner_only() differs from its migration's definition",
     ]);
     const real = expectedTriggerFunctionBodies();
-    expect(real.get('organisations_delete_owner_only')).toMatch(/IF session_user <> \(SELECT pg_catalog\.pg_get_userbyid/);
+    expect(real.get('organisations_delete_owner_only')).toMatch(/IF current_user <> 'tonyai_organisation_deleter' AND session_user <>\s+\(SELECT pg_get_userbyid/);
     // Moving a subsidiary: its id or organisation, by anyone but the owner's session.
     expect(real.get('subsidiaries_stay_in_organisation')).toMatch(
       /IF \(NEW\."id" IS DISTINCT FROM OLD\."id" OR NEW\."organisation_id" IS DISTINCT FROM OLD\."organisation_id"\)\s+AND session_user <> \(SELECT/,
@@ -790,6 +791,7 @@ describe('checkFunctionExecutors — only the owner may EXECUTE a function in pu
       await checkFunctionExecutors(
         fake(
           [
+            reader('delete_setup_organisation(uuid, uuid)', RUNTIME_ROLE),
             reader('storage_catalogue_has(text, text)', RUNTIME_ROLE),
             reader('storage_catalogue_page(text, text, text, timestamp with time zone, integer)', RUNTIME_ROLE),
             reader('storage_catalogue_has(text, text)', 'service_role'),
@@ -1137,6 +1139,35 @@ describe('checkLibraryWriters — the factor library has two writers: its loader
   });
 });
 
+describe('checkStaffDeletionRole', () => {
+  const deleter = 'tonyai_organisation_deleter';
+  const owner = { member: 'postgres', granted_role: deleter, table_owner: true, admin_option: true, inherit_option: false, set_option: false };
+  const query = (attrs, memberships) => async sql => sql.includes('pg_auth_members') ? memberships : attrs;
+
+  it('permits only the table owner’s administrative creator grant', async () => {
+    expect(await checkStaffDeletionRole(query([{ owns_routine: true }], [owner]))).toEqual([]);
+    for (const grant of [
+      { ...owner, inherit_option: true }, { ...owner, set_option: true },
+      { ...owner, member: 'other_login', table_owner: false },
+      { ...owner, member: deleter, granted_role: 'other_role', table_owner: false },
+    ]) {
+      expect(await checkStaffDeletionRole(query([{ owns_routine: true }], [grant]))).toEqual([
+        `unexpected role membership: ${grant.member} is a member of ${grant.granted_role}`,
+      ]);
+    }
+  });
+
+  it('requires the restricted role and its routine ownership', async () => {
+    expect(await checkStaffDeletionRole(query([], []))).toEqual([`role ${deleter} does not exist`]);
+    for (const attr of ['rolcanlogin', 'rolinherit', 'rolbypassrls', 'rolsuper', 'rolcreaterole', 'rolcreatedb', 'rolreplication']) {
+      expect(await checkStaffDeletionRole(query([{ [attr]: true, owns_routine: true }], []))).toEqual([`${deleter} has ${attr}`]);
+    }
+    expect(await checkStaffDeletionRole(query([{ owns_routine: false }], []))).toEqual([
+      `${deleter} must own public.delete_setup_organisation(uuid, uuid)`,
+    ]);
+  });
+});
+
 describe('checkAll — the one list `runtime-role.mjs check` runs', () => {
   it('runs every check: both roles, the library writers, the data, the table verbs, the executors, the triggers, the library', async () => {
     const seen = [];
@@ -1153,6 +1184,7 @@ describe('checkAll — the one list `runtime-role.mjs check` runs', () => {
     const asked = seen.join('\n');
     for (const [check, sql] of [
       ['checkRuntimeRole', "has_schema_privilege('tonyai_runtime', 'public', 'USAGE')"],
+      ['checkStaffDeletionRole', "WHERE rolname = 'tonyai_organisation_deleter'"],
       ['checkFactorLoaderRole', "has_parameter_privilege('tonyai_factor_loader', 'session_replication_role', 'SET')"],
       ['checkLibraryWriters', "k.confrelid = 'public.factor_releases'::pg_catalog.regclass"],
       ['checkTenantInvariants', 'FROM user_subsidiary_access usa'],

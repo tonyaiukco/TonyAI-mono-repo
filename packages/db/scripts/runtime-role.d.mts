@@ -16,6 +16,7 @@ export declare const FACTOR_LOADER_TABLE_PRIVILEGES: Readonly<Record<string, rea
 export declare const FACTOR_LOADER_COLUMN_UPDATES: Readonly<Record<string, readonly string[]>>;
 export declare function checkRuntimeRole(query: Query): Promise<string[]>;
 export declare function checkFactorLoaderRole(query: Query): Promise<string[]>;
+export declare function checkStaffDeletionRole(query: Query): Promise<string[]>;
 export declare function checkLibraryWriters(query: Query): Promise<string[]>;
 export declare function runtimeRoleExposures(query: Query): Promise<string[]>;
 export declare function factorLoaderExposures(query: Query): Promise<string[]>;

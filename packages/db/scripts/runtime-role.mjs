@@ -305,7 +305,7 @@ export const RUNTIME_COLUMN_INSERTS = Object.freeze({
   // inviter's spelling of the name (PR2 review).
   invitation_issuances: [
     'id', 'profile_id', 'organisation_id', 'recipient_email', 'issued_by', 'issued_at', 'expiry_basis', 'expires_at',
-    'used_at', 'supersedes_id', 'origin', 'open_key', 'audience', 'verifier_digest', 'language', 'invited_name',
+    'used_at', 'supersedes_id', 'origin', 'open_key', 'audience', 'verifier_digest', 'language', 'invited_name', 'is_bootstrap',
   ],
   // Registration creates the organisation: its name, country, geography and
   // currency — never `offboarded_at`, so an organisation is born active.
@@ -498,6 +498,10 @@ export const FACTOR_LOADER_COLUMN_UPDATES = Object.freeze({
   factor_releases: ['sealed_at', 'status', 'withdrawn_at', 'withdrawn_by', 'withdrawal_reason'],
 });
 
+const STAFF_DELETE_SIGNATURE = 'delete_setup_organisation(uuid, uuid)';
+const STAFF_DELETER = 'tonyai_organisation_deleter';
+const RUNTIME_DEFINERS = Object.freeze([...RUNTIME_CATALOGUE_READERS, STAFF_DELETE_SIGNATURE]);
+
 const RUNTIME_SPEC = Object.freeze({
   role: RUNTIME_ROLE,
   migration: 'LP1-03',
@@ -507,7 +511,7 @@ const RUNTIME_SPEC = Object.freeze({
   columnInserts: RUNTIME_COLUMN_INSERTS,
   columnUpdates: RUNTIME_COLUMN_UPDATES,
   outside: {},
-  definers: RUNTIME_CATALOGUE_READERS,
+  definers: RUNTIME_DEFINERS,
 });
 
 const FACTOR_LOADER_SPEC = Object.freeze({
@@ -546,6 +550,33 @@ export async function checkFactorLoaderRole(query) {
   );
   if (replica) {
     problems.push(`${FACTOR_LOADER_ROLE} may SET session_replication_role — replica mode turns the library's load-time triggers off`);
+  }
+  return problems;
+}
+
+/** Only the deletion routine may run with this role's effective identity. */
+export async function checkStaffDeletionRole(query) {
+  const [role] = await query(
+    `SELECT rolcanlogin, rolinherit, rolbypassrls, rolsuper, rolcreaterole, rolcreatedb, rolreplication,
+            oid = (SELECT proowner FROM pg_catalog.pg_proc WHERE oid = to_regprocedure('public.${STAFF_DELETE_SIGNATURE}')) AS owns_routine
+       FROM pg_catalog.pg_roles WHERE rolname = '${STAFF_DELETER}'`,
+  );
+  if (!role) return [`role ${STAFF_DELETER} does not exist`];
+  const problems = [];
+  for (const attr of ['rolcanlogin', 'rolinherit', 'rolbypassrls', 'rolsuper', 'rolcreaterole', 'rolcreatedb', 'rolreplication']) {
+    if (role[attr]) problems.push(`${STAFF_DELETER} has ${attr}`);
+  }
+  if (!role.owns_routine) problems.push(`${STAFF_DELETER} must own public.${STAFF_DELETE_SIGNATURE}`);
+  const memberships = await query(
+    `SELECT pg_get_userbyid(member) AS member, pg_get_userbyid(roleid) AS granted_role,
+            member = (SELECT relowner FROM pg_catalog.pg_class WHERE oid = 'public.organisations'::regclass) AS table_owner,
+            admin_option, inherit_option, set_option
+       FROM pg_catalog.pg_auth_members
+      WHERE member = '${STAFF_DELETER}'::regrole OR roleid = '${STAFF_DELETER}'::regrole`,
+  );
+  for (const m of memberships) {
+    if (m.granted_role === STAFF_DELETER && m.table_owner && m.admin_option && !m.inherit_option && !m.set_option) continue;
+    problems.push(`unexpected role membership: ${m.member} is a member of ${m.granted_role}`);
   }
   return problems;
 }
@@ -694,13 +725,13 @@ async function checkRole(query, spec) {
          LEFT JOIN pg_catalog.pg_proc p
            ON p.pronamespace = 'public'::regnamespace
           AND p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')' = x.signature
-        WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE x.signature = '${STAFF_DELETE_SIGNATURE}' OR EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                        WHERE n.nspname = 'storage' AND c.relname = 'objects')
         ORDER BY 1`,
     );
     for (const { signature, present, definer, executes } of readers) {
-      if (!present) problems.push(`public.${signature} is missing — ${role} reads Storage's catalogue through it`);
-      else if (!definer) problems.push(`public.${signature} is not SECURITY DEFINER — ${role}, which holds no USAGE on storage, cannot read through it`);
+      if (!present) problems.push(`public.${signature} is missing — ${role} requires it`);
+      else if (!definer) problems.push(`public.${signature} is not SECURITY DEFINER`);
       else if (!executes) problems.push(`${role} lacks EXECUTE on public.${signature}`);
     }
   }
@@ -1042,6 +1073,8 @@ export async function checkFunctionExecutors(query, clientCallable = CLIENT_CALL
        FROM pg_catalog.pg_proc p
        JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname = 'public' AND p.proowner <> ${OWNER_OF_OUR_TABLES}
+        AND NOT (p.oid = 'public.delete_setup_organisation(uuid, uuid)'::regprocedure
+                 AND p.proowner = 'tonyai_organisation_deleter'::regrole)
       ORDER BY 1, 2`,
   );
   const actsAs = await query(
@@ -1086,7 +1119,7 @@ export async function checkFunctionExecutors(query, clientCallable = CLIENT_CALL
     ),
     ...executors
       .filter((e) => !(Object.hasOwn(clientCallable, e.signature) && clientCallable[e.signature].includes(e.grantee)))
-      .filter((e) => !(e.grantee === RUNTIME_ROLE && !e.trigger && RUNTIME_CATALOGUE_READERS.includes(e.signature)))
+      .filter((e) => !(e.grantee === RUNTIME_ROLE && !e.trigger && RUNTIME_DEFINERS.includes(e.signature)))
       .map(
         (e) =>
           `${e.grantee} may EXECUTE public.${e.fn}(${e.args ?? ''}) — ${e.trigger ? 'attach it to a table of its own' : 'call it, through /rpc too'}; only its owner may`,
@@ -1146,6 +1179,7 @@ export const INTEGRITY_TRIGGERS = Object.freeze([
   { table: 'activity_records', trigger: 'activity_records_snapshot_immutable', fn: 'activity_records_snapshot_immutable', type: ROW | BEFORE | ON.update },
   { table: 'activity_records', trigger: 'activity_records_slot_kind', fn: 'activity_records_slot_kind', type: ROW | BEFORE | ON.insert | ON.update },
   { table: 'activity_records', trigger: 'activity_records_committed_delete', fn: 'activity_records_committed_delete', type: ROW | BEFORE | ON.delete },
+  { table: 'audit_log', trigger: 'lock_review_audit_organisation', fn: 'lock_review_audit_organisation', type: ROW | BEFORE | ON.insert, definer: true },
   ...['factor_releases', 'emission_factors', 'unit_conversions', 'factor_parameters'].flatMap((table) => {
     const rows = table === 'factor_releases' ? 'factor_releases' : 'factor_rows';
     return [
@@ -1335,6 +1369,7 @@ export const INTEGRITY_CHECKS = Object.freeze([
   // final-state guards (TA032), so every CHECK of theirs is pinned beside them.
   ['invitation_issuances', 'invitation_issuances_attempts_check', '57637e3c603a1daa1df1cf72d8847a65'],
   ['invitation_issuances', 'invitation_issuances_audience_check', 'bd05265ae652db8e4e8f87d5d2517144'],
+  ['invitation_issuances', 'invitation_issuances_bootstrap_origin_check', '243a4900f2542db828c85cad3ff81b95'],
   ['invitation_issuances', 'invitation_issuances_error_pair_check', 'b2db8da1799c6131405f27f2552fcdaa'],
   ['invitation_issuances', 'invitation_issuances_error_step_check', '0c5626e78ddf5329e6fa8158a8e4b8b0'],
   ['invitation_issuances', 'invitation_issuances_expiry_check', '1fe4f87e1b06456c9bcee854ad04a642'],
@@ -1712,6 +1747,7 @@ function pinsPgTempLast(config) {
 
 /** The tables the integrity triggers guard: nothing else may hook into them. */
 const GUARDED_TABLES = Object.freeze([
+  'audit_log',
   'network_gas_compositions',
   'boundary_declarations', 'boundary_declaration_cells', 'boundary_declaration_entities', 'boundary_declaration_sources', 'boundary_declaration_policies',
   'reviewed_notices',
@@ -2045,6 +2081,7 @@ export async function checkAll(query) {
     problems: [
       ...(await checkRuntimeRole(query)),
       ...(await checkFactorLoaderRole(query)),
+      ...(await checkStaffDeletionRole(query)),
       ...(await checkLibraryWriters(query)),
       ...(await checkTenantInvariants(query)),
       ...(await checkTableLevelGrants(query)),

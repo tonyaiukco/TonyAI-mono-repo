@@ -27,6 +27,17 @@ describe("a code the catalogue knows", () => {
     },
   );
 
+  it.each([
+    [403, "staff_required"], [403, "first_customer_self_invitation_forbidden"],
+    [404, "organisation_not_found"], [409, "organisation_id_retired"],
+    [404, "invitation_not_found"], [409, "invitation_closed"], [429, "rate_limited"],
+  ] as const)("localises the staff invitation refusal %i %s", (status, code) => {
+    for (const locale of ["en", "tr"] as const) {
+      expect(describe_(new ApiError("Server wording", status, code), locale))
+        .toEqual({ title: MESSAGES[locale].errors.codes[code] });
+    }
+  });
+
   it("fills its params, period and category in the user's language and the year ungrouped", () => {
     const locked = new ApiError("Reporting period March 2025 is locked", 409, "period_locked", { period: "March", year: 2025 });
     expect(describe_(locked, "tr").title).toBe(

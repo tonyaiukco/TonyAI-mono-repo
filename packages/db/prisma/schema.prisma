@@ -1868,6 +1868,8 @@ model InvitationIssuance {
   profileId      String                 @map("profile_id") @db.Uuid
   organisationId String                 @map("organisation_id") @db.Uuid
   membership     OrganisationMembership @relation(fields: [profileId, organisationId], references: [profileId, organisationId], onDelete: Cascade, onUpdate: NoAction)
+  /// Initial customer invitation. A partial unique index permits one per organisation.
+  isBootstrap    Boolean                @default(false) @map("is_bootstrap")
   recipientEmail String                 @map("recipient_email")
   /// Null when the operator provisioned (D18), as `invitations.invited_by`.
   issuedBy       String?                @map("issued_by") @db.Uuid
