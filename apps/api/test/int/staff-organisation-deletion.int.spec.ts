@@ -101,6 +101,32 @@ it('preserves a tenant with a closed year and permits deletion after reopening',
   }
 });
 
+it.each(['before', 'after'])('retains a calculation stored only in the %s audit image', async image => {
+  const result = await owner.auditLog.create({ data: {
+    organisationId: target, userId: actor, entity: 'activity_record', entityId: randomUUID(), action: 'update',
+    diff: { [image]: { calculation: { factorId: 'fixture-factor', tCo2e: 0 } } },
+  } });
+  try {
+    await expect(runtime.$executeRaw`SELECT public.delete_setup_organisation(${actor}::uuid, ${target}::uuid)`).rejects.toThrow(/deletion_has_inventory/);
+    expect(await owner.organisation.count({ where: { id: target } })).toBe(1);
+    expect(await owner.platformOrganisationEvent.count({ where: { organisationId: target } })).toBe(0);
+  } finally {
+    await owner.auditLog.delete({ where: { id: result.id } });
+  }
+});
+
+it('protects a numeric repricing result after the original record disappears', async () => {
+  const result = await owner.auditLog.create({ data: {
+    organisationId: target, entity: 'activity_record', entityId: randomUUID(), action: 'reprice',
+    diff: { before: { tCo2e: 0 }, after: { tCo2e: null } },
+  } });
+  try {
+    await expect(runtime.$executeRaw`SELECT public.delete_setup_organisation(${actor}::uuid, ${target}::uuid)`).rejects.toThrow(/deletion_has_inventory/);
+  } finally {
+    await owner.auditLog.delete({ where: { id: result.id } });
+  }
+});
+
 it.each(['approved', 'rejected'])('preserves a legacy %s decision after its record disappeared', async status => {
   const decision = await owner.auditLog.create({
     data: { organisationId: target, userId: actor, entity: 'activity_record', entityId: randomUUID(),
@@ -119,6 +145,8 @@ it.each(['approved', 'rejected'])('preserves a legacy %s decision after its reco
 it('does not block setup deletion for a submission or a decision of another tenant', async () => {
   await withRollback(runtime, async tx => {
     await tx.auditLog.createMany({ data: [
+      { organisationId: target, userId: actor, entity: 'activity_record', entityId: randomUUID(), action: 'delete',
+        diff: { before: { calculation: { factorId: null, tCo2e: null } } } },
       { organisationId: target, userId: actor, entity: 'activity_record', entityId: randomUUID(), action: 'update', diff: { transition: { to: 'submitted' } } },
       { organisationId: home.organisationId, userId: actor, entity: 'activity_record', entityId: randomUUID(), action: 'update', diff: { transition: { to: 'rejected' } } },
     ] });
@@ -157,6 +185,10 @@ it('rolls back a completed deletion together with its history, then commits it o
   await expect(runtime.auditLog.create({ data: {
     organisationId: target, userId: actor, entity: 'activity_record', entityId: randomUUID(), action: 'update',
     diff: { transition: { from: 'submitted', to: 'rejected' } },
+  } })).rejects.toThrow(/23503|foreign key/i);
+  await expect(runtime.auditLog.create({ data: {
+    organisationId: target, userId: actor, entity: 'activity_record', entityId: randomUUID(), action: 'update',
+    diff: { after: { calculation: { factorId: 'fixture-factor', tCo2e: 0 } } },
   } })).rejects.toThrow(/23503|foreign key/i);
 
 });

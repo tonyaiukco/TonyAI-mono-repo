@@ -54,7 +54,7 @@ import { unreadableWorkbook } from './zip-reader';
 
 /** The parser child's V8 heap, in MiB: past it the child ends and the file is refused. */
 // The API container has 1 GiB and the API's own isolate a 768 MB heap cap
-// (NODE_OPTIONS, infra/terraform/application/qa). The child is a separate
+// (NODE_OPTIONS, infra/terraform/application). The child is a separate
 // process, so its abort is never the API's; its caps are what keep the two
 // together under the container's memory: the child stays under
 // `XLS_WORKER_RSS_MB` resident, the evidence reader's child's own cap.

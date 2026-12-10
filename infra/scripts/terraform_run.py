@@ -11,7 +11,6 @@ import tempfile
 from pooler import SafeFailure
 from bootstrap_backend import validate as validate_backend
 from foundation_contract import validate_foundation
-from selfhost_contract import validate_selfhost
 from deployment_policy import require_hosted_target
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -73,27 +72,22 @@ def validate_release(inputs):
 
 
 def invoke(lane, backend_path, inputs_path, action, before_apply=None):
-    if lane not in ('foundation', 'application', 'selfhost') or action not in ('plan', 'apply', 'output', 'approved-apply'):
+    if lane not in ('foundation', 'application') or action not in ('plan', 'apply', 'output', 'approved-apply'):
         raise SafeFailure('Unsupported Terraform root or action.')
     if action == 'approved-apply' and lane != 'application':
         raise SafeFailure('Unattended apply is restricted to the application root.')
-    if lane == 'selfhost' and action in ('plan', 'apply'):
-        raise SafeFailure('Legacy selfhost plan/apply is closed; use replacement_run.py with a separately approved saved plan.')
     env = clean_environment()
     backend = json.loads(Path(backend_path).read_text())
     validate_backend(backend)
     inputs = json.loads(Path(inputs_path).read_text())
     if lane == 'application':
         target, _ = validate_release(inputs)
-    elif lane == 'selfhost':
-        target = validate_selfhost(inputs)
     else:
         target = validate_foundation(inputs)
     if any(target[k] != backend[k] for k in ('subscription_id', 'tenant_id', 'environment')):
         raise SafeFailure('Backend and infrastructure environment identities differ.')
-    if lane != 'selfhost':
-        from hosted_target import require_hosted_backend
-        require_hosted_backend(backend)
+    from hosted_target import require_hosted_backend
+    require_hosted_backend(backend)
     folder = ROOT / 'infra' / 'terraform' / lane
     # Never load .auto.tfvars, override files or environment settings from another session.
     if any(folder.glob('*.auto.tfvars*')) or any(folder.glob('*override.tf*')) or any((folder / name).exists() for name in ('terraform.tfvars', 'terraform.tfvars.json')):
@@ -108,10 +102,10 @@ def invoke(lane, backend_path, inputs_path, action, before_apply=None):
           '-backend-config=tenant_id=' + target['tenant_id'],
           '-backend-config=subscription_id=' + target['subscription_id'],
           '-backend-config=storage_account_name=' + backend['storage_account'],
-          '-backend-config=container_name=' + ('foundation' if lane == 'selfhost' else lane),
-          '-backend-config=key=' + target['environment'] + ('-selfhost' if lane == 'selfhost' else '') + '.tfstate'])
+          '-backend-config=container_name=' + lane,
+          '-backend-config=key=' + target['environment'] + '.tfstate'])
     if action == 'output':
-        call(['output', '-json', 'selfhost_contract' if lane == 'selfhost' else 'application_contract'])
+        call(['output', '-json', 'application_contract'])
         if lane == 'foundation':
             call(['output', '-json', 'dns_contract'])  # LP2-04: nonsecret records the owner enters
         return
@@ -136,7 +130,7 @@ def invoke(lane, backend_path, inputs_path, action, before_apply=None):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('lane', choices=['foundation', 'application', 'selfhost'])
+    parser.add_argument('lane', choices=['foundation', 'application'])
     parser.add_argument('action', choices=['plan', 'apply', 'output'])
     parser.add_argument('--backend', required=True)
     parser.add_argument('--inputs', required=True)

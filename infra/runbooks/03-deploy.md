@@ -3,7 +3,7 @@
 > **The QA and pilot deployment route (owner decision 2026-10-28).** The hosted phase
 > builds this path **from scratch**: Supabase Cloud (Pro) in **North EU — Stockholm
 > (`eu-north-1`)** and Azure Container Apps in **Sweden Central (`swedencentral`)**, in the
-> paused self-hosted QA's subscription but in its own resource groups (`tonyai-qatmp-*`),
+> reviewed subscription, in its own resource groups (`tonyai-qatmp-*`),
 > prefix (`tonyaiqt`) and Terraform backend. Order and approvals:
 > [`docs/plan/hosted-roadmap.md`](../../docs/plan/hosted-roadmap.md)
 > section 5. WP-2 merged as #253; WP-3 prepares this procedure. Each live
@@ -413,8 +413,7 @@ LP2-02/03's actual image/login/export and readiness acceptance before release.
 > ([D-20261130-05](../../docs/decisions/log/2026-11.md#d-20261130-05)); the
 > hosted QA environment deploys and rolls back as [runbook 11](11-qa-hosted.md)
 > describes. The setup, qualification and rollback notes below stay as the record
-> of the staging design and still describe the `staging` environment the paused
-> `qa-candidate.yml` uses.
+> of the staging design and still describe the `staging` environment.
 
 **No other E2E during a release.** Reserve the E2E window with the owner; avoid
 the nightly schedule and do not dispatch another branch/PR run until release
@@ -500,8 +499,7 @@ remains open. LP2-02 is not DONE until the exact deployed candidate passes below
   `STAGING_ACR_NAME`, `STAGING_RESOURCE_GROUP`, `STAGING_SUPABASE_PROJECT_REF`,
   `STAGING_SUPABASE_PUBLIC_KEY` (publishable/anon only), `STAGING_BACKEND_JSON`
   (the validated backend config, identifiers and IPs only). This workflow binds
-  Supabase `eu-north-1` (Stockholm) and Azure Sweden Central (WP-2 merged; WP-6 must qualify the runner/deployment adaptation). The paused
-  self-hosted route's `qa-candidate.yml` is not used. No backend key, DB URL, password,
+  Supabase `eu-north-1` (Stockholm) and Azure Sweden Central (WP-2 merged; WP-6 must qualify the runner/deployment adaptation). No backend key, DB URL, password,
   refresh token or Terraform state belongs in a workflow input/variable/artifact.
 
 ### Candidate → migration → approval → deployment (retired)
@@ -542,8 +540,8 @@ authenticated PDF/XLSX/CSV bytes, own-tenant positive reads and foreign-tenant
 negative reads via **both API and PostgREST**. The PDF starts Chromium inside the
 actual API image. The web exercise tests its compiled project/API URLs and CORS.
 This is smoke coverage, not the complete table-by-table RLS or lifecycle suite.
-Hosted fixture geographies use `UK`, in the current `UK/TR/EU` vocabulary;
-the paused `qa-sweden` fixture remains unchanged. Both profiles are active
+Hosted fixture geographies use `UK`, in the current `UK/TR/EU` vocabulary.
+Both profiles are active
 English-language super_admin users, not the QA team's role accounts. Empty-tenant
 exports exercise the current report query/byte contract, not factorless record
 content or retained report-artifact storage. Runbook 06's Water / Electricity

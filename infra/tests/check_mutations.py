@@ -12,6 +12,7 @@ import time
 
 INFRA = Path(__file__).resolve().parents[1]
 MUTANTS = [
+    ('hosted fence allows the wrong subscription', 'deployment_policy.py', "    if str(subscription).lower() in policy['selfhost_sweden_subscriptions']:", '    if False:'),
     ('CI advisory floor bypassed', 'ci_database_image.py', "    if version(policy['minimum_supautils']) < (3, 4, 2) or version(policy['supautils']) < version(policy['minimum_supautils']):", '    if False:'),
     ('CI registry guard bypassed', 'ci_database_image.py', "    if os.environ.get('SUPABASE_INTERNAL_IMAGE_REGISTRY') != REGISTRY:", '    if False:'),
     ('CI engine guard bypassed', 'ci_database_image.py', "    if (config['db']['major_version'] != 17 or config['db'].get('orioledb_version')\n            or config.get('experimental', {}).get('orioledb_version')):", '    if False:'),
@@ -262,7 +263,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix='tonyai-infra-mutant-') as directory:
             target = Path(directory) / 'infra'
             target.mkdir()
-            for folder in ('scripts', 'tests', 'terraform', 'config', 'selfhost'):
+            for folder in ('scripts', 'tests', 'terraform', 'config'):
                 shutil.copytree(INFRA / folder, target / folder, ignore=shutil.ignore_patterns('__pycache__', '.terraform'))
             # New provenance tests read the actual migration/lockfile inputs; the
             # local-only guard test executes its copied script, never the original.
@@ -289,6 +290,7 @@ def main():
                         'cloud_ops.py':'test_security_failures.py',
                         'hosted_migrate.py':'test_hosted_migration.py',
                         'qa_autodeploy.py':'test_qa_autodeploy.py',
+                        'deployment_policy.py':'test_hosted_target.py',
                         'monitoring_readback.py':'test_monitoring_readback.py',
                         'supabase_auth.py':'test_auth_lifecycle_settings.py',
                         'supabase_setup.py':'test_setup_orchestration.py',

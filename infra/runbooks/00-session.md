@@ -3,7 +3,7 @@
 > **The QA and pilot deployment route (owner decision 2026-10-28).** The hosted phase
 > builds this path **from scratch**: Supabase Cloud (Pro) in **North EU — Stockholm
 > (`eu-north-1`)** and Azure Container Apps in **Sweden Central (`swedencentral`)**, in the
-> paused self-hosted QA's subscription but in its own resource groups (`tonyai-qatmp-*`),
+> reviewed subscription, in its own resource groups (`tonyai-qatmp-*`),
 > prefix (`tonyaiqt`) and Terraform backend. Order and approvals:
 > [`docs/plan/hosted-roadmap.md`](../../docs/plan/hosted-roadmap.md)
 > section 5. WP-2 merged as #253; WP-3 merged as #254. Each live
