@@ -122,6 +122,21 @@ it('serializes a previously opened writer with a concurrent archive and reads th
   expect(await owner.activityRecord.count({ where: { subsidiaryId: tenant.subsidiaryId } })).toBe(0);
 });
 
+it('rejects a repeatable-read write whose snapshot predates an archive', async () => {
+  const organisationId = tenant.organisationId;
+  const where = { organisationId, entity: 'organisation', entityId: organisationId, action: 'update' };
+  const before = await owner.auditLog.count({ where });
+  await expect(worker.$transaction(async tx => {
+    const state = await tx.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { archivedAt: true } });
+    expect(state.archivedAt).toBeNull();
+    await archive(true);
+    // This audit has no tenant FK. Only the archive lifecycle lock can
+    // reject a write made against the now-stale, still-active snapshot.
+    await tx.auditLog.create({ data: { ...where, userId: tenant.users.masterkey.id } });
+  }, { isolationLevel: 'RepeatableRead' })).rejects.toMatchObject({ code: 'P2034' });
+  expect(await owner.auditLog.count({ where })).toBe(before);
+});
+
 it('checks both old and new owning companies when a row changes parent', async () => {
   const makeTarget = (t: Tenant) => owner.target.create({ data: {
     subsidiaryId: t.subsidiaryId, name: 'Archive guard fixture', scope: 'all', basis: 'internal_annual',
@@ -144,6 +159,11 @@ it('waits for a write already admitted before committing archive', async () => {
     await tx.subsidiary.update({ where: { id: tenant.subsidiaryId }, data: { legalName: name } });
     acquired.resolve();
     await release.promise;
+    // The archive is waiting. An already-admitted transaction can still
+    // acquire the tenant FK lock it needs for its next write.
+    await tx.subsidiary.create({ data: {
+      organisationId: tenant.organisationId, legalName: 'Second admitted write', geographyCode: 'TR',
+    } });
   }, { timeout: 15_000 });
   await Promise.race([acquired.promise, writing]);
   const archiving = archive(true).then(result => result);
@@ -154,6 +174,45 @@ it('waits for a write already admitted before committing archive', async () => {
     await Promise.all([writing, archiving]);
   }
   expect((await owner.subsidiary.findUniqueOrThrow({ where: { id: tenant.subsidiaryId } })).legalName).toBe(name);
+});
+
+it('waits for an admitted no-FK review decision before checking staff deletion eligibility', async () => {
+  const id = tenant.organisationId;
+  const acquired = deferred();
+  const release = deferred();
+  const staffPid = await backendPid(staff);
+  const decision = worker.$transaction(async tx => {
+    const row = await tx.auditLog.create({ data: {
+      organisationId: id, userId: actor, entity: 'activity_record', entityId: id, action: 'approve',
+    } });
+    acquired.resolve();
+    await release.promise;
+    return row.id;
+  }, { timeout: 15_000 });
+  await Promise.race([acquired.promise, decision]);
+  const deleting = staff.$executeRaw`SELECT public.delete_setup_organisation(${actor}::uuid, ${id}::uuid)`;
+  try {
+    expect(await settledOrBlocked(deleting, staffPid, owner)).toBe('blocked');
+  } finally {
+    release.resolve();
+  }
+  const auditId = await decision;
+  try {
+    await expect(deleting).rejects.toThrow(/deletion_has_inventory/);
+    expect(await owner.organisation.count({ where: { id } })).toBe(1);
+  } finally {
+    await owner.auditLog.delete({ where: { id: auditId } });
+  }
+});
+
+it('returns a retryable delete conflict if an in-flight writer already holds the company row', async () => {
+  const id = tenant.organisationId;
+  await owner.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM public.subsidiaries WHERE id = ${tenant.subsidiaryId}::uuid FOR UPDATE`;
+    await expect(staff.$executeRaw`SELECT public.delete_setup_organisation(${actor}::uuid, ${id}::uuid)`)
+      .rejects.toThrow(/40001|write conflict/);
+  });
+  expect(await owner.organisation.count({ where: { id } })).toBe(1);
 });
 
 it('permits authorised deletion of an archived setup-only tenant without recording a restore', async () => {

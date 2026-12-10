@@ -1121,6 +1121,7 @@ export async function checkFunctionExecutors(query, clientCallable = CLIENT_CALL
     ...executors
       .filter((e) => !(Object.hasOwn(clientCallable, e.signature) && clientCallable[e.signature].includes(e.grantee)))
       .filter((e) => !(e.grantee === RUNTIME_ROLE && !e.trigger && RUNTIME_DEFINERS.includes(e.signature)))
+      .filter((e) => !(e.grantee === STAFF_DELETER && e.signature === 'lock_organisation_lifecycle(uuid)' && !e.trigger))
       .map(
         (e) =>
           `${e.grantee} may EXECUTE public.${e.fn}(${e.args ?? ''}) — ${e.trigger ? 'attach it to a table of its own' : 'call it, through /rpc too'}; only its owner may`,

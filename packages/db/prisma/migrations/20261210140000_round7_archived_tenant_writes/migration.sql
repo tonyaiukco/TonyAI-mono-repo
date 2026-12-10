@@ -1,8 +1,8 @@
 BEGIN;
 
--- The archive UPDATE and every tenant write conflict on the same organisation
--- tuple. A writer admitted first keeps its share lock to commit. A writer
--- admitted after archive sees the committed timestamp under READ COMMITTED.
+-- Only lifecycle transitions advance the version of the permanent identity
+-- reservation. Tenant writers lock it without contending on ordinary edits to
+-- the organisation, including renames during a repeatable-read report capture.
 CREATE FUNCTION "public"."guard_archived_tenant_write"() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
 DECLARE
@@ -14,7 +14,8 @@ DECLARE
   old_company uuid;
   new_company uuid;
   company record;
-  tenant record;
+  tenant_id uuid;
+  tenant_archived_at timestamptz;
 BEGIN
   -- Owner data-only restores replay rows in dump order, including immutable
   -- history from organisations that no longer exist.
@@ -27,12 +28,17 @@ BEGIN
     -- UPDATE already holds this tuple's exclusive writer lock. The separate
     -- archive transition guard restricts which effective roles may change
     -- archived_at. Restoring must not carry unrelated business changes.
-    IF TG_OP = 'UPDATE' AND OLD.archived_at IS NOT NULL THEN
-      IF NEW.archived_at IS NULL AND
-         (to_jsonb(NEW) - 'archived_at' - 'updated_at') = (to_jsonb(OLD) - 'archived_at' - 'updated_at') THEN
-        RETURN NEW;
+    IF TG_OP = 'UPDATE' THEN
+      IF OLD.archived_at IS NOT NULL AND (NEW.archived_at IS NOT NULL OR
+         (to_jsonb(NEW) - 'archived_at' - 'updated_at') <> (to_jsonb(OLD) - 'archived_at' - 'updated_at')) THEN
+        RAISE EXCEPTION USING ERRCODE = 'TA036', MESSAGE = 'organisation_archived';
       END IF;
-      RAISE EXCEPTION USING ERRCODE = 'TA036', MESSAGE = 'organisation_archived';
+      IF NEW.archived_at IS DISTINCT FROM OLD.archived_at THEN
+        -- A new MVCC version, even when the id itself is unchanged. A
+        -- repeatable reader with a pre-transition snapshot must retry.
+        UPDATE public.issued_organisation_ids SET id = id WHERE id = NEW.id;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Missing permanent organisation ID reservation'; END IF;
+      END IF;
     END IF;
     -- INSERT creates the tenant and DELETE has the independent owner gate.
     RETURN COALESCE(NEW, OLD);
@@ -90,10 +96,13 @@ BEGIN
     new_org := NEW.organisation_id;
   END IF;
 
-  FOR tenant IN SELECT id, archived_at FROM public.organisations
+  FOR tenant_id IN SELECT id FROM public.issued_organisation_ids
       WHERE id IN (old_org, new_org, old_explicit_org, new_explicit_org) ORDER BY id FOR SHARE LOOP
-    IF tenant.id = new_org THEN found_new_org := true; END IF;
-    IF tenant.archived_at IS NOT NULL THEN
+    -- A separate statement sees the committed transition after a lock wait
+    -- at READ COMMITTED. Retired IDs may still own audit and cleanup rows.
+    SELECT archived_at INTO tenant_archived_at FROM public.organisations WHERE id = tenant_id;
+    IF FOUND AND tenant_id = new_org THEN found_new_org := true; END IF;
+    IF tenant_archived_at IS NOT NULL THEN
       RAISE EXCEPTION USING ERRCODE = 'TA036', MESSAGE = 'organisation_archived';
     END IF;
   END LOOP;
@@ -175,14 +184,17 @@ BEGIN
     WHERE s.user_id = p_actor_id AND p.disabled_at IS NULL FOR SHARE OF s, p;
   IF NOT FOUND THEN RAISE EXCEPTION 'staff_required'; END IF;
 
-  SELECT legal_name INTO event_name FROM public.organisations WHERE id = p_organisation_id FOR UPDATE;
+  -- A writer may already hold an FK or company lock when its AFTER trigger
+  -- reaches the lifecycle fence. If so, release the fence through a retry.
+  PERFORM public.lock_organisation_lifecycle(p_organisation_id);
+  SELECT legal_name INTO event_name FROM public.organisations WHERE id = p_organisation_id FOR UPDATE NOWAIT;
   IF NOT FOUND THEN RAISE EXCEPTION 'organisation_not_found'; END IF;
   IF NOT EXISTS (SELECT FROM public.issued_organisation_ids WHERE id = p_organisation_id) THEN
     RAISE EXCEPTION 'Missing permanent organisation ID reservation';
   END IF;
-  PERFORM FROM public.subsidiaries WHERE organisation_id = p_organisation_id ORDER BY id FOR UPDATE;
+  PERFORM FROM public.subsidiaries WHERE organisation_id = p_organisation_id ORDER BY id FOR UPDATE NOWAIT;
   PERFORM FROM public.subsidiary_logos l JOIN public.subsidiaries s ON s.id = l.subsidiary_id
-    WHERE s.organisation_id = p_organisation_id ORDER BY s.id FOR UPDATE OF l;
+    WHERE s.organisation_id = p_organisation_id ORDER BY s.id FOR UPDATE OF l NOWAIT;
 
   IF EXISTS (SELECT FROM public.activity_records a JOIN public.subsidiaries s ON s.id = a.subsidiary_id WHERE s.organisation_id = p_organisation_id)
     OR EXISTS (SELECT FROM public.evidence e JOIN public.subsidiaries s ON s.id = e.subsidiary_id WHERE s.organisation_id = p_organisation_id)
@@ -235,6 +247,8 @@ BEGIN
   INSERT INTO public.platform_organisation_events(id, actor_id, organisation_id, organisation_name, action)
     VALUES (gen_random_uuid(), p_actor_id, p_organisation_id, event_name, 'delete');
   DELETE FROM public.organisations WHERE id = p_organisation_id;
+EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
+  RAISE EXCEPTION USING ERRCODE = '40001', MESSAGE = 'Organisation deletion conflicted with a concurrent write';
 END
 $fn$;
 RESET ROLE;
