@@ -245,10 +245,10 @@ it.each(['ReadCommitted', 'RepeatableRead'] as const)('refuses a pending upload 
   expect(await owner.storageIntent.count({ where: { organisationId: id } })).toBe(0);
 });
 
-it('returns a retryable archive conflict when a tenant transaction already renamed its organisation', async () => {
+it('returns a retryable archive conflict while a tenant transaction updates onboarding', async () => {
   const id = tenant.organisationId;
   await withRollback(worker, async tx => {
-    await tx.organisation.update({ where: { id }, data: { tradingName: 'Pending rename' } });
+    await tx.organisation.update({ where: { id }, data: { onboardingCompletedAt: new Date() } });
     await expect(archive(true)).rejects.toThrow(/40001|write conflict/);
     await tx.auditLog.create({ data: { organisationId: id, userId: actor, entity: 'organisation', action: 'update', entityId: id } });
   });
