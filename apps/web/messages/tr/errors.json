@@ -39,6 +39,7 @@
     "self_review_forbidden": "Kendi oluşturduğunuz bir kaydı incelemeye alamazsınız. Bu kayda bir Masterkey karar verir.",
     "subsidiary_not_found": "Bağlı şirket bulunamadı.",
     "current_organisation_hide_forbidden": "Bu kuruluşu gizlemeden önce başka bir kuruluşa geçin.",
+    "first_customer_self_invitation_forbidden": "Müşterinin e-posta adresini girin. Kendinizi ilk Masterkey olarak davet edemezsiniz.",
     "staff_required": "Bu işlem TonyAI personel yetkisi gerektirir.",
     "organisation_archived": "Bu kuruluş arşivlenmiştir ve salt okunurdur.",
     "organisation_id_retired": "Bu kuruluş silinmiştir. Yeni bir kuruluş oluşturma isteği başlatın.",

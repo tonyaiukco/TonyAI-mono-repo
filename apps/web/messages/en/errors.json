@@ -38,6 +38,7 @@
     "self_review_forbidden": "You cannot take a record you created into review. A Masterkey decides it.",
     "subsidiary_not_found": "Subsidiary not found.",
     "current_organisation_hide_forbidden": "Switch organisations before hiding this one.",
+    "first_customer_self_invitation_forbidden": "Enter the customer’s email address. You cannot invite yourself as the first Masterkey.",
     "staff_required": "This operation requires TonyAI staff access.",
     "organisation_archived": "This organisation is archived and read-only.",
     "organisation_id_retired": "This organisation was deleted. Start a new creation request.",

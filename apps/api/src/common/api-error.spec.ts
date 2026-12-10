@@ -288,6 +288,7 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   geography_without_factors: () => geographyWithoutFactors('UK'),
   company_selection_required: () => new CompanySelectionRequiredError(),
   organisation_selection_required: () => new OrganisationSelectionRequiredError(),
+  first_customer_self_invitation_forbidden: () => new ForbiddenException(errorBody('first_customer_self_invitation_forbidden', 'x')),
   staff_required: () => new ForbiddenException(errorBody('staff_required', 'x')),
   current_organisation_hide_forbidden: () => new ConflictException(errorBody('current_organisation_hide_forbidden', 'x')),
   organisation_archived: () => new ConflictException(errorBody('organisation_archived', 'x')),

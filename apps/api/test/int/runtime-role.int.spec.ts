@@ -188,15 +188,15 @@ describe('the runtime role', () => {
         return checkRuntimeRole((q) => tx.$queryRawUnsafe(q));
       });
     expect(await changed('DROP FUNCTION storage_catalogue_has(text, text)')).toContain(
-      "public.storage_catalogue_has(text, text) is missing — tonyai_runtime reads Storage's catalogue through it",
+      'public.storage_catalogue_has(text, text) is missing — tonyai_runtime requires it',
     );
     expect(await changed('ALTER FUNCTION storage_catalogue_has(text, text) SECURITY INVOKER')).toContain(
-      'public.storage_catalogue_has(text, text) is not SECURITY DEFINER — tonyai_runtime, which holds no USAGE on storage, cannot read through it',
+      'public.storage_catalogue_has(text, text) is not SECURITY DEFINER',
     );
     expect(
       await changed('REVOKE EXECUTE ON FUNCTION storage_catalogue_page(text, text, text, timestamptz, integer) FROM tonyai_runtime'),
     ).toContain('tonyai_runtime lacks EXECUTE on public.storage_catalogue_page(text, text, text, timestamp with time zone, integer)');
-    // Its two readers, and no other definer in public, are its to run.
+    // The runtime login may call only its explicitly registered definers.
     expect(
       await changed('GRANT EXECUTE ON FUNCTION public.report_datasets_guard() TO tonyai_runtime'),
     ).toContain('tonyai_runtime was granted EXECUTE on SECURITY DEFINER public.report_datasets_guard()');
