@@ -176,14 +176,14 @@ it('waits for a write already admitted before committing archive', async () => {
   expect((await owner.subsidiary.findUniqueOrThrow({ where: { id: tenant.subsidiaryId } })).legalName).toBe(name);
 });
 
-it('waits for an admitted no-FK review decision before checking staff deletion eligibility', async () => {
+it.each(['approve', 'update'])('waits for an admitted no-FK %s review decision before staff deletion', async action => {
   const id = tenant.organisationId;
   const acquired = deferred();
   const release = deferred();
   const staffPid = await backendPid(staff);
   const decision = worker.$transaction(async tx => {
     const row = await tx.auditLog.create({ data: {
-      organisationId: id, userId: actor, entity: 'activity_record', entityId: id, action: 'approve',
+      organisationId: id, userId: actor, entity: 'activity_record', entityId: id, action, diff: action === 'update' ? { transition: { from: 'submitted', to: 'rejected' } } : {},
     } });
     acquired.resolve();
     await release.promise;
