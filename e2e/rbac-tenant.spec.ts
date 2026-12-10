@@ -54,7 +54,7 @@ test('a standard user: scoped reads per membership + period-lock write gated in 
   // masterkey-only write controls are hidden for a standard user (the API also 403s).
   // Admin visibility of these is covered by smoke.spec's create/delete flow.
   await expect(page.getByRole('button', { name: 'Add Subsidiary' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Delete subsidiary' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
   // Whether a standard user can change a company is answered against the
   // company page in `subsidiary-panel.spec.ts`; the register opens that page
   // for every reader since Phase 3 (item 10).
@@ -94,7 +94,7 @@ test('a super admin sees the selected branch and may add only a child company; a
   // A super_admin creates child companies under its own (inc26-group-tree, R6),
   // and changes or deletes none.
   await expect(page.getByRole('button', { name: 'Add Subsidiary' })).toHaveCount(1);
-  await expect(page.getByRole('button', { name: 'Delete subsidiary' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
 
   await page.getByTestId('sign-out').click();
   await page.waitForURL('**/login');
@@ -104,7 +104,7 @@ test('a super admin sees the selected branch and may add only a child company; a
   await expect(subsidiaryRows(page).filter({ hasText: 'TonyAI Trading' })).toHaveCount(1);
   await expect(subsidiaryRows(page)).toHaveCount(SEED_REGISTER_COUNT);
   await expect(page.getByRole('button', { name: 'Add Subsidiary' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Delete subsidiary' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
 });
 
 test('only a masterkey locks a period: the standard user, the super admin and the auditor are refused at the API (403)', async ({ request }) => {

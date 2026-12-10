@@ -93,13 +93,7 @@ export function afterCompanySelection(after: string | null): string {
   return after === 'onboarding' ? '/subsidiaries' : '/';
 }
 
-/**
- * The membership selected for the person without asking: their only one, when
- * the tab does not hold it yet (spec "A person with one membership goes
- * straight to its dashboard"). Null when there is nothing to store. A
- * masterkey who can create an organisation chooses on the picker instead —
- * except on the setup wizard (`pathname`), which works in the only company.
- */
+/** Select the sole membership in this tab while keeping the personal selector available. */
 export function automaticMembership(user: MembershipAccount | null, storedKey: string | null, _pathname?: string): string | null {
   if (!user || user.memberships.length !== 1) return null;
   const only = user.memberships[0]!.key;

@@ -155,9 +155,10 @@ test.describe('Milestone-1 slice', () => {
     }
     await page.reload();
     const newRow = page.locator('tr', { hasText: uniqueName });
-    await newRow.getByRole('button', { name: 'Delete subsidiary' }).click();
-    const alert = page.getByRole('alertdialog');
-    await expect(alert.getByText('Delete subsidiary?')).toBeVisible();
+    await newRow.locator('summary').click();
+    await newRow.getByRole('button', { name: 'Delete', exact: true }).click();
+    const alert = page.getByRole('dialog');
+    await expect(alert.getByRole('heading')).toContainText(uniqueName);
     await alert.getByRole('button', { name: 'Delete' }).click();
 
     // The row is gone and the count returns to the seed's.

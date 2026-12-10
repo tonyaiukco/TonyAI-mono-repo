@@ -379,9 +379,13 @@ describe('independent organisation creation and customer handover', () => {
         counts: { companies: 1, locations: 0, invitations: 1, reductionTargets: 0, intensityDenominators: 0, periodLocks: 0 } });
       const listed = ok(await http.call(staffId, 'GET', '/staff/organisations'));
       expect(listed).toContainEqual(expect.objectContaining({ id, firstCustomerInvitation: expect.objectContaining({ attempts: 1 }) }));
+      const archiveName = 'Persisted archive name';
+      await owner.organisation.update({ where: { id }, data: { legalName: archiveName } });
       const archived = ok(await http.call(staffId, 'PUT', `/staff/organisations/${id}/archive`, { archived: true }));
       expect(archived.archivedAt).toEqual(expect.any(String));
+      expect(ok(await http.call(staffId, 'PUT', `/staff/organisations/${id}/archive`, { archived: true })).archivedAt).toBe(archived.archivedAt);
       expect((await http.call(staffId, 'POST', `/staff/organisations/${id}/first-customer-invitation/resend`)).json?.code).toBe('organisation_archived');
+      expect(ok(await http.call(staffId, 'PUT', `/staff/organisations/${id}/archive`, { archived: false })).archivedAt).toBeNull();
       expect(ok(await http.call(staffId, 'PUT', `/staff/organisations/${id}/archive`, { archived: false })).archivedAt).toBeNull();
       expect(ok(await http.call(staffId, 'POST', `/staff/organisations/${id}/first-customer-invitation/resend`)).firstCustomerInvitation.attempts).toBe(1);
       expect(await owner.invitationIssuance.count({ where: { organisationId: id, openKey: { not: null } } })).toBe(1);
@@ -392,8 +396,8 @@ describe('independent organisation creation and customer handover', () => {
       expect((await http.call(otherStaffId, 'POST', '/organisations', body)).status).toBe(404);
       expect(await owner.platformOrganisationEvent.findMany({
         where: { organisationId: id }, select: { action: true, organisationName: true }, orderBy: { action: 'asc' },
-      })).toEqual([{ action: 'archive', organisationName: body.legalName }, { action: 'create', organisationName: body.legalName },
-        { action: 'delete', organisationName: renamed }, { action: 'restore', organisationName: body.legalName }]);
+      })).toEqual([{ action: 'archive', organisationName: archiveName }, { action: 'create', organisationName: body.legalName },
+        { action: 'delete', organisationName: renamed }, { action: 'restore', organisationName: archiveName }]);
     } finally {
       await owner.profile.deleteMany({ where: { id: { in: personnel } } });
     }
@@ -440,11 +444,16 @@ it('requires current scope and unambiguous creator evidence for a super admin de
   const gone = await create('Proven author', null);
   const other = await create('Different author', users.masterkey.id);
   const unknown = await create('Conflicting legacy author', null);
+  const missing = await create('Missing legacy author', null);
+  const system = await create('System creation', null);
+  const foreign = await create('Foreign tenant creation evidence', null);
+  await owner.auditLog.create({ data: { organisationId, userId: null, action: 'create', entity: 'location', entityId: system.id } });
+  await owner.auditLog.create({ data: { organisationId: B.organisationId, userId: who, action: 'create', entity: 'location', entityId: foreign.id } });
   for (const [id, actor] of [[gone.id, who], [unknown.id, who], [unknown.id, users.masterkey.id]] as const) {
     await owner.auditLog.create({ data: { organisationId, userId: actor, action: 'create', entity: 'location', entityId: id } });
   }
   const remove = (actor: string, id: string) => http.call(actor, 'DELETE', `/locations/${id}`, undefined, subsidiaryId);
-  for (const id of [other.id, unknown.id]) expect((await remove(who, id)).json?.code).toBe('deletion_forbidden');
+  for (const id of [other.id, unknown.id, missing.id, system.id, foreign.id]) expect((await remove(who, id)).json?.code).toBe('deletion_forbidden');
   expect((await http.call(users.auditor.id, 'DELETE', `/locations/${gone.id}`)).json?.code).toBe('deletion_forbidden');
   expect((await remove(users.standardUser.id, gone.id)).json?.code).toBe('deletion_forbidden');
   expect(ok(await remove(who, gone.id))).toEqual({ id: gone.id, deleted: true });
