@@ -15,8 +15,8 @@
   "addCompany": {
     "action": "Şirket ekle",
     "hint": "Kendi kurulumu olan yeni, bağımsız bir kuruluş açın",
-    "title": "Şirket ekle",
-    "description": "Bu işlem yeni, bağımsız bir kuruluş açar. Bu kuruluşun Masterkey'i siz olursunuz ve kurulumu birinci adımdan başlar. Mevcut kuruluşunuz olduğu gibi kalır.",
+    "title": "Kuruluş oluştur",
+    "description": "İlk müşterinin bilgilerini girin. Tüm TonyAI personel hesaplarından ayrı bir müşteri e-posta adresi kullanın.",
     "legalName": "Ticari unvan",
     "tradingName": "Kısa ad",
     "optional": "İsteğe bağlı",
@@ -24,11 +24,38 @@
     "countryPlaceholder": "TR",
     "geography": "Raporlama coğrafyası",
     "geographyPlaceholder": "Bir coğrafya seçin",
-    "submit": "Oluştur ve kurulumu başlat",
-    "created": "Yeni kuruluş hazır. Kurulumu şimdi başlıyor.",
+    "submit": "Oluştur ve davet et",
+    "created": "Kuruluş oluşturuldu.",
     "legalNameMissing": "Ticari unvanı girin (en az iki karakter).",
     "nameTooLong": "Bir ad en fazla 200 karakter olabilir.",
     "countryInvalid": "Ülkeyi iki harfli koduyla girin, örneğin TR veya GB.",
     "geographyMissing": "Raporlama coğrafyasını seçin."
+  },
+  "staff": {
+    "title": "Kuruluş yönetimi",
+    "customerName": "İlk müşterinin adı",
+    "customerEmail": "Müşteri e-postası",
+    "language": "Davet dili",
+    "turkish": "Türkçe",
+    "english": "İngilizce",
+    "archive": "Arşivle",
+    "restore": "Arşivden çıkar",
+    "resend": "Daveti yeniden gönder",
+    "archived": "Arşivde",
+    "active": "Etkin",
+    "accepted": "Davet kabul edildi",
+    "sent": "Davet gönderildi",
+    "pending": "Davet bekliyor",
+    "failed": "Davet iletilemedi",
+    "empty": "Kuruluş yok",
+    "back": "Şirket seçimine dön"
+  },
+  "visibility": {
+    "hidden": "Gizlenenleri göster",
+    "visible": "Görünenleri göster",
+    "hide": "Listemden gizle",
+    "restore": "Listeme geri al",
+    "actions": "{name} için işlemler",
+    "empty": "Bu görünümde gizlenmiş bir kayıt yok."
   }
 }

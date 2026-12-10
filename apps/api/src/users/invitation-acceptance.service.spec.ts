@@ -17,7 +17,7 @@ import { InvitationAcceptanceService } from './invitation-acceptance.service';
 const SECRET = 'A'.repeat(43);
 const PROFILE = '0a0a0a0a-0000-4000-8000-00000000000a';
 
-function harness(found: boolean, inUse: boolean) {
+function harness(found: boolean, inUse: boolean, previouslyAccepted = false) {
   const queryRaw = vi.fn(async (strings: TemplateStringsArray) => {
     const sql = strings.join('?');
     if (sql.includes('FROM invitation_issuances x')) {
@@ -32,7 +32,7 @@ function harness(found: boolean, inUse: boolean) {
   });
   const handoffToken = vi.fn(async () => ({ tokenHash: 'hash', type: 'invite' as const }));
   const service = new InvitationAcceptanceService(
-    { $queryRaw: queryRaw } as unknown as PrismaService,
+    { $queryRaw: queryRaw, auditLog: { findFirst: vi.fn(async () => previouslyAccepted ? { id: 1 } : null) } } as unknown as PrismaService,
     { handoffToken } as unknown as AuthAdminService,
     {} as AuditService,
   );
@@ -40,6 +40,12 @@ function harness(found: boolean, inUse: boolean) {
 }
 
 describe('InvitationAcceptanceService.open — the audience is decided by the identity now (PR2 review, item 19)', () => {
+  it('keeps a former customer with retained acceptance evidence on the sign-in path', async () => {
+    const { service, handoffToken } = harness(true, false, true);
+    expect(await service.open(SECRET)).toMatchObject({ audience: 'existing_identity', handoff: null });
+    expect(handoffToken).not.toHaveBeenCalled();
+  });
+
   it('an identity with no accepted membership anywhere is handed off as a new account', async () => {
     const { service, handoffToken } = harness(true, false);
     expect(await service.open(SECRET)).toEqual({

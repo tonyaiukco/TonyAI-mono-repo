@@ -146,7 +146,7 @@ describe('SubsidiariesService — the group tree', () => {
       echoCreate(prisma);
       const dto = await service.create(masterkey(), { legalName: 'Plain', tradingName: 'Plain', sector: 'Energy', geographyCode: 'TR' });
       expect(prisma.txClient.subsidiary.create.mock.calls[0][0].data).toMatchObject({
-        parentId: 'sub-root', nodeType: 'company', control: 'controlled', createdByRole: 'masterkey',
+        parentId: 'sub-root', nodeType: 'company', control: 'controlled', createdByRole: 'masterkey', creatorId: masterkey().id,
         naceCode: null, reportingStatus: 'active',
       });
       expect(dto.parentId).toBe('sub-root');

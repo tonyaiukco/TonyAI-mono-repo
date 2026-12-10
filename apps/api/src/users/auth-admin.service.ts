@@ -75,6 +75,13 @@ export class AuthAdminService {
     throw new AuthAdminError('email_unavailable');
   }
 
+  async hasVerifiedEmail(profileId: string, email: string): Promise<boolean> {
+    const { data, error } = await this.admin().getUserById(profileId);
+    if (error && error.code !== 'user_not_found') throw new AuthAdminError('auth_unavailable');
+    const user = data.user;
+    return Boolean(user && user.id === profileId && user.email_confirmed_at && user.email?.toLowerCase() === email);
+  }
+
   /** A fresh invitation token for `email` (voids the last one). */
   async inviteToken(profileId: string, email: string): Promise<string> {
     return this.token('invite', profileId, email);

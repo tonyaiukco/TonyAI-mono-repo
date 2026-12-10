@@ -15,8 +15,8 @@
   "addCompany": {
     "action": "Add company",
     "hint": "Open a new, independent organisation with its own setup",
-    "title": "Add company",
-    "description": "This opens a new, independent organisation. You become its Masterkey and its setup starts at step one. Your current organisation stays as it is.",
+    "title": "Create organisation",
+    "description": "Enter the first customer’s details. Use a customer email address separate from all TonyAI personnel accounts.",
     "legalName": "Legal name",
     "tradingName": "Short name",
     "optional": "Optional",
@@ -24,11 +24,38 @@
     "countryPlaceholder": "GB",
     "geography": "Reporting geography",
     "geographyPlaceholder": "Choose a geography",
-    "submit": "Create and start setup",
-    "created": "The new organisation is ready. Its setup starts now.",
+    "submit": "Create and invite",
+    "created": "Organisation created.",
     "legalNameMissing": "Enter the legal name (at least two characters).",
     "nameTooLong": "A name may be at most 200 characters long.",
     "countryInvalid": "Enter the country as its two-letter code, for example GB or TR.",
     "geographyMissing": "Choose the reporting geography."
+  },
+  "staff": {
+    "title": "Organisation administration",
+    "customerName": "First customer name",
+    "customerEmail": "Customer email",
+    "language": "Invitation language",
+    "turkish": "Turkish",
+    "english": "English",
+    "archive": "Archive",
+    "restore": "Restore",
+    "resend": "Resend invitation",
+    "archived": "Archived",
+    "active": "Active",
+    "accepted": "Invitation accepted",
+    "sent": "Invitation sent",
+    "pending": "Invitation pending",
+    "failed": "Delivery failed",
+    "empty": "No organisations",
+    "back": "Return to company selection"
+  },
+  "visibility": {
+    "hidden": "Show hidden entries",
+    "visible": "Show visible entries",
+    "hide": "Hide from my list",
+    "restore": "Restore to my list",
+    "actions": "Actions for {name}",
+    "empty": "There are no hidden entries in this view."
   }
 }

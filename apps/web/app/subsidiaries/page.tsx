@@ -47,10 +47,9 @@ import { ArrowLeftRight, Building2, CheckCircle2, ChevronRight, Clock, Globe, Li
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
 import { useAuthStore, useReportingContextStore } from "@/lib/store";
-import { mayCreateOrganisation, maySwitchCompany, SELECT_COMPANY_PATH } from "@/lib/select-company-view";
+import { maySwitchCompany, SELECT_COMPANY_PATH } from "@/lib/select-company-view";
 import { mayBrowseTree } from "@/lib/company-tree-view";
 import { CompanyTree } from "@/components/company-tree";
-import { AddOrganisationDialog } from "@/components/company-selection/add-organisation-dialog";
 import { can } from "@/lib/types";
 import type { LocationDTO, SubsidiaryDTO } from "@/lib/types";
 import { ConsolidationCard } from "@/components/subsidiaries/consolidation-card";
@@ -126,7 +125,6 @@ export default function SubsidiariesPage() {
   const [exclusionsVersion, setExclusionsVersion] = useState(0);
   const [view, setView] = useState<CompaniesView>("tree");
   const [treeVersion, setTreeVersion] = useState(0);
-  const [addingOrganisation, setAddingOrganisation] = useState(false);
   // `?add=<company>` (the tree's "Add company" from another screen) opens the
   // create dialog under that company once the list is read; `?view=list` the register.
   const [pendingAdd, setPendingAdd] = useState<string | null>(null);
@@ -184,7 +182,6 @@ export default function SubsidiariesPage() {
   // (or the central reporter) keeps the register alone.
   const showsTree = mayBrowseTree(user);
   const shownView: CompaniesView = showsTree ? view : "list";
-  const creator = mayCreateOrganisation(user);
   const sectorOptions = sectorChoices(formNodes, (key) => tOnboarding(`sectorGroups.suggestions.${key}`));
   const locCount = (subsidiaryId: string) => locations.filter((l) => l.subsidiaryId === subsidiaryId).length;
 
@@ -318,12 +315,6 @@ export default function SubsidiariesPage() {
                     <ArrowLeftRight className="h-4 w-4" />
                     {t("view.switchCompany")}
                   </Link>
-                </Button>
-              )}
-              {creator && (
-                <Button variant="outline" onClick={() => setAddingOrganisation(true)} className="gap-2" data-testid="companies-add-organisation">
-                  <Building2 className="h-4 w-4" />
-                  {t("view.addCompany")}
                 </Button>
               )}
               {canCreate && (
@@ -464,7 +455,6 @@ export default function SubsidiariesPage() {
         </div>
       </main>
 
-      {user && creator && <AddOrganisationDialog open={addingOrganisation} onOpenChange={setAddingOrganisation} userId={user.id} />}
 
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">

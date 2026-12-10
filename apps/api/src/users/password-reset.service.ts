@@ -1,11 +1,20 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DEFAULT_LOCALE, isLocale } from '@tonyai/shared-types';
+import type { Prisma } from '@tonyai/db';
 import { AuditService } from '../audit/audit.service';
 import { normaliseEmail, REGISTRATION_CONSENT_KIND } from '../auth/access-admin.service';
 import { RuntimeLimits } from '../common/runtime-limits';
 import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthAdminService } from './auth-admin.service';
+
+function pendingBootstrapMembership(email: string): Prisma.OrganisationMembershipWhereInput {
+  return {
+    role: 'masterkey', acceptedAt: null, removedAt: null, organisation: { archivedAt: null, offboardedAt: null },
+    AND: [{ invitationIssuances: { some: { isBootstrap: true } } },
+      { invitationIssuances: { some: { recipientEmail: email, openKey: { not: null }, expiresAt: { gt: new Date() } } } }],
+  };
+}
 
 /** The durable per-address cooldown (decision S5): one link per five minutes. */
 export const RESET_COOLDOWN_SECONDS = 300;
@@ -94,7 +103,7 @@ export class PasswordResetService {
   /** The job itself; exported for the integration suite, which awaits it. */
   async run(rawEmail: string): Promise<'sent' | 'skipped' | 'failed'> {
     const email = normaliseEmail(rawEmail);
-    const profile = await this.prisma.profile.findFirst({
+    let profile = await this.prisma.profile.findFirst({
       where: {
         // Exact equality on the stored spelling — never a pattern a caller's
         // `%` or `_` could widen to someone else's account.
@@ -126,19 +135,41 @@ export class PasswordResetService {
         consents: { where: { OR: [{ kind: REGISTRATION_CONSENT_KIND }, { registrationOrigin: true }] }, select: { id: true }, take: 1 },
       },
     });
-    if (!profile) return 'skipped';
+    const bootstrapRecovery = !profile;
+    if (!profile) {
+      // Only the original first customer's membership qualifies. Its current
+      // open issuance may be a resend of the immutable bootstrap generation.
+      profile = await this.prisma.profile.findFirst({
+        where: { email, disabledAt: null, staffIdentity: null, organisationMemberships: { some: {
+          ...pendingBootstrapMembership(email),
+        } } },
+        select: { id: true, email: true, fullName: true, language: true,
+          organisationMemberships: { where: { acceptedAt: { not: null } }, select: { organisationId: true }, take: 1 },
+          consents: { select: { id: true }, take: 1 } },
+      });
+      if (!profile || !await this.authAdmin.hasVerifiedEmail(profile.id, email)) return 'skipped';
+    }
     // A self-registered account nobody has accepted yet: its name came from
     // the public form, typed by whoever held the registration code — not
     // necessarily the address's owner. It stays out of this email, as it does
     // out of the invitation (review of 8c9bcf0, finding 1): a registration
     // followed by a reset request must not carry typed text to the address.
-    const nameUnvouched = profile.consents.length > 0 && profile.organisationMemberships.length === 0;
+    const nameUnvouched = bootstrapRecovery || profile.consents.length > 0 && profile.organisationMemberships.length === 0;
 
     // One statement claims the cooldown, so two requests at once send one email.
     const claimed = await this.prisma.$transaction(async (tx) => {
       const count = await tx.$executeRaw`
         UPDATE profiles SET recovery_sent_at = now()
-        WHERE id = ${profile.id}::uuid
+        WHERE id = ${profile.id}::uuid AND email = ${email} AND disabled_at IS NULL
+          AND (NOT ${bootstrapRecovery} OR
+            NOT EXISTS (SELECT FROM platform_staff WHERE user_id = profiles.id)
+            AND EXISTS (
+              SELECT FROM organisation_memberships m JOIN organisations o ON o.id = m.organisation_id
+               WHERE m.profile_id = profiles.id AND m.role = 'masterkey' AND m.accepted_at IS NULL AND m.removed_at IS NULL
+                 AND o.archived_at IS NULL AND o.offboarded_at IS NULL
+                 AND EXISTS (SELECT FROM invitation_issuances b WHERE b.organisation_id = o.id AND b.profile_id = profiles.id AND b.is_bootstrap)
+                 AND EXISTS (SELECT FROM invitation_issuances x WHERE x.organisation_id = o.id AND x.profile_id = profiles.id
+                              AND x.recipient_email = profiles.email AND x.open_key IS NOT NULL AND x.expires_at > now())))
           AND (recovery_sent_at IS NULL OR recovery_sent_at <= now() - make_interval(secs => ${RESET_COOLDOWN_SECONDS}))`;
       if (count !== 1) return false;
       // An identity event (PR2, task 1.7): requested with no organisation

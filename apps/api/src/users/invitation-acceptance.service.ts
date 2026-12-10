@@ -44,13 +44,17 @@ export class InvitationAcceptanceService {
     if (!isInvitationSecret(secret)) throw new InvitationNoLongerValidError();
     const [g] = await this.prisma.$queryRaw<{
       profileId: string;
+      bootstrap: boolean;
+      detached: boolean;
       email: string;
       expiresAt: Date;
       legalName: string;
       tradingName: string | null;
     }[]>`
       SELECT x.profile_id::text AS "profileId", x.recipient_email AS email, x.expires_at AS "expiresAt",
-             o.legal_name AS "legalName", o.trading_name AS "tradingName"
+             o.legal_name AS "legalName", o.trading_name AS "tradingName", p.organisation_id IS NULL AS detached,
+             EXISTS (SELECT FROM invitation_issuances b WHERE b.is_bootstrap AND b.profile_id = x.profile_id
+                     AND b.organisation_id = x.organisation_id) AS bootstrap
         FROM invitation_issuances x
         JOIN organisation_memberships m ON m.profile_id = x.profile_id AND m.organisation_id = x.organisation_id
         JOIN organisations o ON o.id = x.organisation_id
@@ -58,7 +62,10 @@ export class InvitationAcceptanceService {
        WHERE x.verifier_digest = ${invitationDigest(secret)}
          AND x.open_key IS NOT NULL AND x.expiry_basis = 'issuance' AND x.expires_at > now()
          AND m.accepted_at IS NULL AND m.removed_at IS NULL
-         AND o.offboarded_at IS NULL AND p.disabled_at IS NULL`;
+         AND o.offboarded_at IS NULL AND p.disabled_at IS NULL
+         AND NOT (EXISTS (SELECT FROM public.platform_staff WHERE user_id = x.profile_id)
+              AND EXISTS (SELECT FROM invitation_issuances b WHERE b.is_bootstrap
+                          AND b.profile_id = x.profile_id AND b.organisation_id = x.organisation_id))`;
     if (!g) throw new InvitationNoLongerValidError();
     // The audience is decided now, by the identity, never by what the
     // generation said when it was issued:
@@ -73,8 +80,16 @@ export class InvitationAcceptanceService {
     //    guard, `/me` and `tenant_principal()` read accepted ones only), and
     //    the other organisation's closed generation stays closed.
     const [{ inUse }] = await this.prisma.$queryRaw<{ inUse: boolean }[]>`
-      SELECT EXISTS (SELECT 1 FROM organisation_memberships WHERE profile_id = ${g.profileId}::uuid AND accepted_at IS NOT NULL) AS "inUse"`;
-    const audience: InvitationAudience = inUse ? 'existing_identity' : 'new_account';
+      SELECT EXISTS (SELECT FROM public.platform_staff WHERE user_id = ${g.profileId}::uuid)
+          OR EXISTS (SELECT FROM public.organisation_memberships WHERE profile_id = ${g.profileId}::uuid AND accepted_at IS NOT NULL) AS "inUse"`;
+    const identityHistory = !inUse && await this.prisma.auditLog.findFirst({
+      where: { userId: g.profileId, OR: [{ entity: 'invitation', action: 'accept' }, { action: 'password_set' }] },
+      select: { id: true },
+    });
+    // A detached account can predate the retained acceptance evidence.
+    // Confirmed identities sign in or recover their own password.
+    const existing = inUse || !!identityHistory || ((g.bootstrap || g.detached) && await this.authAdmin.hasVerifiedEmail(g.profileId, g.email));
+    const audience: InvitationAudience = existing ? 'existing_identity' : 'new_account';
     let handoff: InvitationOpenDTO['handoff'] = null;
     if (audience === 'new_account') {
       try {
@@ -107,7 +122,7 @@ export class InvitationAcceptanceService {
       // Every access write's order — the profile, the membership, then the
       // generation (as a resend or a cancel takes them) — so the two never
       // deadlock (security-rls review P3-2).
-      await tx.$executeRaw`SELECT 1 FROM profiles WHERE id = ${user.id}::uuid FOR NO KEY UPDATE`;
+      await tx.$executeRaw`SELECT 1 FROM profiles WHERE id = ${user.id}::uuid FOR UPDATE`;
       const [m] = await tx.$queryRaw<{ role: string; accepted: boolean; standing: boolean; disabled: boolean }[]>`
         SELECT m.role::text AS role, (m.accepted_at IS NOT NULL) AS accepted,
                (m.removed_at IS NULL AND o.offboarded_at IS NULL) AS standing,
@@ -127,6 +142,12 @@ export class InvitationAcceptanceService {
            FOR UPDATE`;
       if (!g || g.profileId !== user.id || g.organisationId !== named.organisationId) throw new InvitationNoLongerValidError();
       if (!m || m.disabled || !m.standing) throw new InvitationNoLongerValidError();
+      if (!m.accepted && await tx.platformStaff.findUnique({ where: { userId: user.id }, select: { userId: true } })) {
+        const bootstrap = await tx.invitationIssuance.findFirst({
+          where: { organisationId: g.organisationId, profileId: user.id, isBootstrap: true }, select: { id: true },
+        });
+        if (bootstrap) throw new InvitationNoLongerValidError();
+      }
       // The same link accepted before: the same answer, nothing written.
       if (g.used && m.accepted) return { organisationId: g.organisationId };
       if (!g.open || !g.live || m.accepted) throw new InvitationNoLongerValidError();

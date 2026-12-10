@@ -328,6 +328,7 @@ export class SubsidiariesService {
           control,
           naceCode: dto.naceCode ?? null,
           createdByRole: user.role,
+          creatorId: user.id,
         },
       });
     } catch (e) {

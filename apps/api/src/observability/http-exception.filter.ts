@@ -2,13 +2,14 @@ import {
   ArgumentsHost,
   Catch,
   ExceptionFilter,
+  ConflictException,
   HttpException,
   GoneException,
   HttpStatus,
 } from '@nestjs/common';
 import { triggerRaise } from '../common/trigger-raise';
 import { ReportingYearClosedError } from '../inventory-boundary/errors';
-import { toErrorBody } from '../common/api-error';
+import { errorBody, toErrorBody } from '../common/api-error';
 import { JsonLogger } from './json-logger';
 import { currentRequestContext } from './request-context';
 import { captureException } from './sentry';
@@ -46,6 +47,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
       && ['P2024', 'P2028'].includes((exception as { code?: string })?.code ?? '')) exception = new CapacityError();
     if (triggerRaise(exception, ['TA033'])) exception = new ReportingYearClosedError();
     if (triggerRaise(exception, ['TA034'])) exception = new GoneException('Edit the current reporting-year declaration.');
+    if (triggerRaise(exception, ['TA036'])) {
+      exception = new ConflictException(errorBody('organisation_archived', 'This organisation is archived.'));
+    }
     const httpError = exception instanceof HttpException ? exception : undefined;
     const parserType = typeof exception === 'object' && exception !== null
       ? (exception as { type?: string }).type : undefined;

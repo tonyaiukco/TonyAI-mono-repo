@@ -74,6 +74,13 @@ export class AuditService {
     });
   }
 
+  /** Personnel act on an organisation independently of every customer role. */
+  async recordPersonnel(actorId: string, organisationId: string, entry: {
+    action: AuditAction; entity: AuditEntity; entityId: string; diff: Prisma.InputJsonObject;
+  }, tx: Writer): Promise<void> {
+    await tx.auditLog.create({ data: { userId: actorId, role: null, organisationId, ...entry } });
+  }
+
   /**
    * A row no person performed (LP4-01): the operator CLI's provisioning and
    * offboarding — the operator named in `diff.operator` — and a password reset

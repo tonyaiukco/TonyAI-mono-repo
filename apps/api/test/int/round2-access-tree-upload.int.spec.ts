@@ -4,7 +4,7 @@ import { createApprovalTenant } from './tr-releases';
  * the services on the RUNTIME role and the routes through the real
  * application:
  *  - 2.2 restoring a kept withdrawal, and the memberships rows that offer it;
- *  - 3.2 a masterkey opens an independent organisation (POST /organisations);
+ *  - 3.2 personnel open an independent organisation (POST /organisations);
  *  - 3.3/3.4 the company tree: who reads it, moves and retirement;
  *  - 4.2 stored review routes drive the queues; 4.3 the operator's routing
  *    reconciliation of legacy pending items;
@@ -14,6 +14,11 @@ import { createApprovalTenant } from './tr-releases';
 import { randomUUID } from 'node:crypto';
 import { ActivityRecordStatus, UserRole } from '@tonyai/db';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createClient } from '@supabase/supabase-js';
+import { AuthAdminService } from '../../src/users/auth-admin.service';
+import { PasswordResetService } from '../../src/users/password-reset.service';
+import { InvitationAcceptanceService } from '../../src/users/invitation-acceptance.service';
+import { invitationDigest, newInvitationSecret } from '../../src/users/invitation-issuances';
 import { AuditService } from '../../src/audit/audit.service';
 import { AccessAdminService } from '../../src/auth/access-admin.service';
 import type { RequestUser } from '../../src/auth/auth.types';
@@ -41,13 +46,28 @@ let A: Tenant;
 let B: Tenant;
 /** Organisations a test opened through POST /organisations, removed after it. */
 const opened: string[] = [];
+const authUsers: string[] = [];
+function localAuthAdmin() {
+  const url = new URL(process.env.SUPABASE_URL ?? '');
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) throw new Error('Expected local Auth');
+  return createClient(url.toString(), process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  }).auth.admin;
+}
 
 beforeAll(async () => {
   await loadTrReleases();
   runtime = connect(4);
   owner = connectOwner(2);
   storage = localStorage();
-  http = await startHttpApp();
+  // Model two admitted writes as on separate replicas, so the create test
+  // reaches the database's idempotence check with both requests.
+  vi.stubEnv('MUTATION_USER_CONCURRENCY', '2');
+  try {
+    http = await startHttpApp();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 }, 120_000);
 
 afterAll(async () => {
@@ -61,6 +81,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  for (const id of authUsers.splice(0)) await localAuthAdmin().deleteUser(id);
   for (const id of opened.splice(0)) {
     await owner.auditLog.deleteMany({ where: { organisationId: id } });
     await owner.organisation.delete({ where: { id } }).catch(() => undefined);
@@ -240,73 +261,120 @@ describe('2.1/2.2 the memberships rows', () => {
 
 // ── 3.2 New organisation ─────────────────────────────────────────────────────
 
-describe('3.2 a masterkey opens an independent organisation', () => {
-  it('the creator is its accepted masterkey and its root holding is created; a retry answers the same; others are refused; nothing crosses', async () => {
-    const requestId = randomUUID();
-    const body = { legalName: `${TENANT_ORG_PREFIX}opened ${requestId.slice(0, 8)}`, tradingName: 'Opened Trading', country: 'tr', geographyCode: 'TR', requestId };
-    const companiesBefore = await owner.subsidiary.findMany({ where: { organisationId: A.organisationId }, select: { id: true, parentId: true, nodeType: true }, orderBy: { id: 'asc' } });
-    for (const who of [A.users.auditor, A.users.superAdmin, A.users.standardUser]) {
-      expect((await http.call(who.id, 'POST', '/organisations', body)).status, who.role).toBe(403);
+describe('independent organisation creation and customer handover', () => {
+  it('recovers an existing customer with only an open bootstrap invitation; acceptance remains separate', async () => {
+    const person = A.users.standardUser;
+    const staff = B.users.masterkey;
+    const id = randomUUID();
+    await owner.platformStaff.create({ data: { userId: staff.id } });
+    const legalName = `${TENANT_ORG_PREFIX}recovery ${id}`;
+    const customer = { email: person.email, fullName: 'Returning customer', language: 'tr' };
+    ok(await http.call(staff.id, 'POST', '/organisations', { requestId: id, legalName, country: 'TR', geographyCode: 'TR', firstCustomer: customer }), 201);
+    opened.push(id);
+    // The previous customer's organisation is gone. Their profile and the
+    // invitation from the new organisation survive.
+    await owner.organisationMembership.deleteMany({ where: { profileId: person.id, organisationId: A.organisationId } });
+    await owner.profile.update({ where: { id: person.id }, data: { organisationId: null } });
+    const issuance = await owner.invitationIssuance.findFirstOrThrow({ where: { profileId: person.id, organisationId: id, isBootstrap: true } });
+    const { secret } = newInvitationSecret();
+    await owner.invitationIssuance.update({ where: { id: issuance.id }, data: { verifierDigest: invitationDigest(secret) } });
+    const auth = new AuthAdminService();
+    const recoveryToken = vi.spyOn(auth, 'recoveryToken');
+    authUsers.push(person.id);
+    const mail = { config: {}, confirmLink: () => 'https://example.test/recover', send: vi.fn().mockResolvedValue({ ok: true }) };
+    const audit = new AuditService(runtime);
+    const reset = new PasswordResetService(runtime, auth as never, mail as never, audit, {} as never);
+    expect(await reset.run(person.email)).toBe('skipped');
+    expect(recoveryToken).not.toHaveBeenCalled();
+    // The post-commit invitation delivery provisioned the exact Auth UUID.
+    const confirmed = await localAuthAdmin().updateUserById(person.id, { email_confirm: true });
+    expect(confirmed.error).toBeNull();
+    expect(await reset.run(person.email)).toBe('sent');
+    expect(recoveryToken).toHaveBeenCalledWith(person.id, person.email);
+    expect(mail.send).toHaveBeenCalledTimes(1);
+    const token = await recoveryToken.mock.results[0]!.value;
+    const browser = createClient(process.env.SUPABASE_URL!, process.env.E2E_SUPABASE_ANON_KEY!, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+    const recovery = await browser.auth.verifyOtp({ type: 'recovery', token_hash: token });
+    expect(recovery.error).toBeNull();
+    expect(recovery.data.user?.id).toBe(person.id);
+    expect((await browser.auth.updateUser({ password: randomUUID() + 'Aa1!' })).error).toBeNull();
+    const accept = new InvitationAcceptanceService(runtime, auth as never, audit);
+    expect(await accept.open(secret)).toMatchObject({ audience: 'existing_identity', handoff: null });
+    expect((await http.call(person.id, 'GET', '/subsidiaries', undefined, undefined, id)).status).toBe(404);
+    expect(await accept.accept(person, secret)).toEqual({ organisationId: id });
+    expect((await http.call(person.id, 'GET', '/subsidiaries', undefined, undefined, id)).status).toBe(200);
+  });
+
+  it('refuses every customer role and personnel recipient, and preserves the original customer on a staff retry', async () => {
+    const id = randomUUID();
+    const customer = A.users.masterkey;
+    const recipient = await owner.profile.findUniqueOrThrow({ where: { id: customer.id } });
+    const body = { requestId: id, legalName: `${TENANT_ORG_PREFIX}opened ${id}`, country: 'tr', geographyCode: 'TR',
+      firstCustomer: { email: recipient.email, fullName: recipient.fullName, language: 'tr' } };
+    for (const who of Object.values(A.users)) {
+      expect((await http.call(who.id, 'POST', '/organisations', body)).json?.code).toBe('staff_required');
     }
-    expect(await owner.organisation.count({ where: { id: requestId } })).toBe(0);
-
-    const created = ok(await http.call(A.users.masterkey.id, 'POST', '/organisations', body), 201);
-    opened.push(created.organisationId);
-    expect(created).toEqual({ organisationId: requestId, rootSubsidiaryId: expect.any(String) });
-    expect(await owner.organisation.findUniqueOrThrow({ where: { id: requestId } })).toMatchObject({ tradingName: 'Opened Trading', country: 'TR', reportingCurrency: 'TRY', onboardingCompletedAt: null });
-    expect(await owner.organisationMembership.findMany({ where: { organisationId: requestId } })).toEqual([
-      expect.objectContaining({ profileId: A.users.masterkey.id, role: 'masterkey', acceptedAt: expect.any(Date), acceptance: 'direct', removedAt: null }),
-    ]);
-    expect(await owner.subsidiary.findMany({ where: { organisationId: requestId }, select: { id: true, parentId: true, nodeType: true } }))
-      .toEqual([{ id: created.rootSubsidiaryId, parentId: null, nodeType: 'holding' }]);
-    const audits = await owner.auditLog.count({ where: { organisationId: requestId } });
-    expect(audits).toBeGreaterThan(0);
-
-    // A retry: the same ids, nothing more written.
-    expect(ok(await http.call(A.users.masterkey.id, 'POST', '/organisations', body, undefined, A.organisationId), 201)).toEqual(created);
-    expect(await owner.subsidiary.count({ where: { organisationId: requestId } })).toBe(1);
-    expect(await owner.auditLog.count({ where: { organisationId: requestId } })).toBe(audits);
-    // Another masterkey's retry of that id is not its organisation.
-    const other = await addMember(owner, A, UserRole.masterkey);
-    expect((await http.call(other.id, 'POST', '/organisations', body)).status).toBe(404);
-
-    // The old organisation's tree is untouched; the new one sees none of its people or records.
-    expect(await owner.subsidiary.findMany({ where: { organisationId: A.organisationId }, select: { id: true, parentId: true, nodeType: true }, orderBy: { id: 'asc' } }))
-      .toEqual(companiesBefore);
-    await createRecord(runtime, A, { createdBy: A.users.masterkey.id });
-    const people = ok(await http.call(A.users.masterkey.id, 'GET', '/users?limit=100', undefined, undefined, requestId));
-    expect(people.items.map((u: { id: string }) => u.id)).toEqual([A.users.masterkey.id]);
-    const records = ok(await http.call(A.users.masterkey.id, 'GET', '/activity-records?limit=50', undefined, undefined, requestId));
-    expect(records.items).toEqual([]);
-    // Two active organisations now: a request names one.
-    expect((await http.call(A.users.masterkey.id, 'GET', '/subsidiaries')).json?.code).toBe('organisation_selection_required');
-
-    // Simulate the later owner-authorised deletion. Retry must not attach a
-    // new tenant to retained history or disclose the deleted ID to a stranger.
-    const target = await runtime.organisation.findUniqueOrThrow({ where: { id: requestId } });
-    await runtime.platformOrganisationEvent.create({
-      data: { organisationId: target.id, organisationName: target.legalName, actorId: A.users.masterkey.id, action: 'create' },
-    });
-    const renamed = body.legalName + ' renamed';
-    await owner.organisation.update({ where: { id: requestId }, data: { legalName: renamed } });
-    await owner.$transaction(async tx => {
-      const deleted = await tx.organisation.delete({ where: { id: requestId } });
-      await tx.platformOrganisationEvent.create({
-        data: { organisationId: deleted.id, organisationName: deleted.legalName, actorId: A.users.masterkey.id, action: 'delete' },
-      });
-    });
-    const replay = await http.call(A.users.masterkey.id, 'POST', '/organisations', body);
-    expect([replay.status, replay.json?.code]).toEqual([409, 'organisation_id_retired']);
-    expect((await http.call(other.id, 'POST', '/organisations', body)).status).toBe(404);
-    expect(await owner.organisation.count({ where: { id: requestId } })).toBe(0);
-    expect(await owner.profile.count({ where: { id: A.users.masterkey.id } })).toBe(1);
-    expect(await owner.auditLog.count({ where: { organisationId: requestId } })).toBe(audits);
-    expect(await runtime.platformOrganisationEvent.findMany({
-      where: { organisationId: requestId }, select: { action: true, organisationName: true }, orderBy: { action: 'asc' },
-    })).toEqual([
-      { action: 'create', organisationName: body.legalName },
-      { action: 'delete', organisationName: renamed },
-    ]);
+    const staffId = randomUUID();
+    const otherStaffId = randomUUID();
+    const personnel = [staffId, otherStaffId];
+    try {
+      for (const userId of personnel) {
+        await owner.profile.create({ data: { id: userId, email: `int-${userId}@tonyai.test`, fullName: 'Personnel fixture' } });
+        await owner.platformStaff.create({ data: { userId } });
+      }
+      for (const userId of personnel) {
+        const response = await http.call(staffId, 'POST', '/organisations', {
+          ...body, firstCustomer: { ...body.firstCustomer, email: `INT-${userId}@tonyai.test` },
+        });
+        expect([response.status, response.json?.code]).toEqual(userId === staffId
+          ? [403, 'first_customer_self_invitation_forbidden'] : [409, 'email_unavailable']);
+      }
+      expect(await owner.organisation.count({ where: { id } })).toBe(0);
+      authUsers.push(customer.id);
+      const [first, duplicate] = await Promise.all([
+        http.call(staffId, 'POST', '/organisations', body),
+        http.call(staffId, 'POST', '/organisations', body),
+      ]);
+      opened.push(id);
+      const created = ok(first, 201);
+      expect(ok(duplicate, 201)).toEqual(created);
+      expect(created).toEqual({ organisationId: id, rootSubsidiaryId: expect.any(String) });
+      expect(await owner.organisationMembership.findMany({ where: { organisationId: id } })).toEqual([
+        expect.objectContaining({ profileId: customer.id, role: 'masterkey', acceptedAt: null }),
+      ]);
+      expect((await http.call(customer.id, 'GET', '/subsidiaries', undefined, undefined, id)).status).toBe(404);
+      expect(ok(await http.call(staffId, 'POST', '/organisations', {
+        ...body, firstCustomer: { ...body.firstCustomer, email: 'changed@example.test' },
+      }), 201)).toEqual(created);
+      expect(await owner.invitationIssuance.count({ where: { organisationId: id, isBootstrap: true } })).toBe(1);
+      expect((await http.call(otherStaffId, 'POST', '/organisations', body)).status).toBe(404);
+      for (const who of Object.values(A.users)) {
+        expect((await http.call(who.id, 'GET', '/staff/organisations')).json?.code).toBe('staff_required');
+        expect((await http.call(who.id, 'PUT', `/staff/organisations/${id}/archive`, { archived: true })).json?.code).toBe('staff_required');
+        expect((await http.call(who.id, 'POST', `/staff/organisations/${id}/first-customer-invitation/resend`)).json?.code).toBe('staff_required');
+      }
+      const listed = ok(await http.call(staffId, 'GET', '/staff/organisations'));
+      expect(listed).toContainEqual(expect.objectContaining({ id, firstCustomerInvitation: expect.objectContaining({ attempts: 1 }) }));
+      const archived = ok(await http.call(staffId, 'PUT', `/staff/organisations/${id}/archive`, { archived: true }));
+      expect(archived.archivedAt).toEqual(expect.any(String));
+      expect((await http.call(staffId, 'POST', `/staff/organisations/${id}/first-customer-invitation/resend`)).json?.code).toBe('organisation_archived');
+      expect(ok(await http.call(staffId, 'PUT', `/staff/organisations/${id}/archive`, { archived: false })).archivedAt).toBeNull();
+      expect(ok(await http.call(staffId, 'POST', `/staff/organisations/${id}/first-customer-invitation/resend`)).firstCustomerInvitation.attempts).toBe(1);
+      expect(await owner.invitationIssuance.count({ where: { organisationId: id, openKey: { not: null } } })).toBe(1);
+      const renamed = 'Changed legal name';
+      await owner.organisation.update({ where: { id }, data: { legalName: renamed } });
+      await runtime.$executeRaw`SELECT public.delete_setup_organisation(${staffId}::uuid, ${id}::uuid)`;
+      expect((await http.call(staffId, 'POST', '/organisations', body)).json?.code).toBe('organisation_id_retired');
+      expect((await http.call(otherStaffId, 'POST', '/organisations', body)).status).toBe(404);
+      expect(await owner.platformOrganisationEvent.findMany({
+        where: { organisationId: id }, select: { action: true, organisationName: true }, orderBy: { action: 'asc' },
+      })).toEqual([{ action: 'archive', organisationName: body.legalName }, { action: 'create', organisationName: body.legalName },
+        { action: 'delete', organisationName: renamed }, { action: 'restore', organisationName: body.legalName }]);
+    } finally {
+      await owner.profile.deleteMany({ where: { id: { in: personnel } } });
+    }
   });
 });
 

@@ -46,6 +46,6 @@ import { RuntimeLimitsModule } from '../common/runtime-limits.module';
     UsersQueryService,
   ],
   // PR2: the company tree shows the people the caller administers.
-  exports: [UsersQueryService],
+  exports: [UsersQueryService, InvitationDeliveryService],
 })
 export class UsersModule {}

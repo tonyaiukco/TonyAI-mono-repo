@@ -1,19 +1,22 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { Prisma } from '@tonyai/db';
+import { randomUUID } from 'node:crypto';
 import {
-  can,
+  isLocale,
   GEOGRAPHY_CODES,
   SUBSIDIARY_TEXT_MAX_LENGTH,
   type CreateOrganisationRequest,
   type CreateOrganisationResponse,
 } from '@tonyai/shared-types';
 import { AuditService } from '../audit/audit.service';
-import { lockAndReadActor } from '../auth/access-admin.service';
+import { normaliseEmail } from '../auth/access-admin.service';
 import type { RequestUser } from '../auth/auth.types';
 import { triggerRaise } from '../common/trigger-raise';
 import { errorBody, ResourceNotFoundError } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
+import { requireStaff, lockCustomerRecipient } from './staff-authority';
+import { InvitationDeliveryService } from '../users/invitation-delivery.service';
+import { markNextMembershipPending, openGeneration } from '../users/invitation-issuances';
 import { createDefaultSubsidiary } from '../subsidiaries/default-subsidiary';
 
 /** A new organisation's reporting currency, from its country (the operator's and registration's defaults). */
@@ -24,31 +27,15 @@ const SOURCE = 'organisation.create';
 
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/**
- * phase3-round2-access-tree-and-upload (item 23, task 3.2): a masterkey opens
- * an INDEPENDENT organisation — its own record-holding root company and the
- * creator's accepted masterkey membership — in one transaction. Nothing of
- * the selected organisation changes: its tree, people and data stay as they
- * are, and the new organisation sees none of them. The caller then selects
- * it (`X-TonyAI-Organisation`) and its setup wizard starts at step one
- * (`onboardingCompletedAt` is null). A retry with the same `requestId`
- * answers the same organisation; public registration is untouched.
- *
- * The audit rows are the new organisation's: who created it, its country,
- * geography and currency — never its name (D20).
- */
 @Injectable()
 export class OrganisationCreationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly delivery: InvitationDeliveryService,
   ) {}
 
   async create(actor: RequestUser, input: CreateOrganisationRequest): Promise<CreateOrganisationResponse> {
-    if (!actor.organisationId || !can(actor.role, 'organisation.create')) {
-      throw new ForbiddenException('Only a masterkey opens a new organisation.');
-    }
-    const selected = actor.organisationId;
     const legalName = input.legalName?.trim() ?? '';
     const tradingName = input.tradingName?.trim() || null;
     const country = input.country?.trim().toUpperCase() ?? '';
@@ -60,64 +47,72 @@ export class OrganisationCreationService {
     if (input.requestId !== undefined && !UUID_SHAPE.test(input.requestId)) throw new BadRequestException('The request id is a UUID.');
     const organisationId = (input.requestId ?? randomUUID()).toLowerCase();
     const reportingCurrency = CURRENCY_BY_COUNTRY[country] ?? 'EUR';
-    try {
-      return await this.prisma.$transaction(async (tx) => {
-        // The creator acts as a masterkey of the selected organisation now.
-        const admin = await lockAndReadActor(tx, actor, selected, 'organisation.create');
-        const again = await this.existing(tx, organisationId, actor.id);
-        if (again) return again;
-        await tx.organisation.create({
-          data: { id: organisationId, legalName, tradingName, country, geographyCode, reportingCurrency },
-          select: { id: true },
-        });
-        await tx.organisationMembership.create({
-          data: { profileId: actor.id, organisationId, role: 'masterkey', acceptedAt: new Date(), acceptance: 'direct' },
-        });
-        const inNew = { ...admin, organisationId, role: 'masterkey' as const };
-        await this.audit.record(
-          inNew,
-          { action: 'create', entity: 'organisation', entityId: organisationId, diff: { source: SOURCE, country, geographyCode, reportingCurrency } },
-          tx,
-        );
-        const root = await createDefaultSubsidiary(tx, this.audit, {
-          organisationId,
-          legalName,
-          tradingName,
-          geographyCode,
-          source: { source: SOURCE },
-        });
-        return { organisationId, rootSubsidiaryId: root.id };
+    const customer = input.firstCustomer;
+    if (!customer?.fullName?.trim() || !isLocale(customer.language)) throw new BadRequestException('The first customer and invitation language are required.');
+    const email = normaliseEmail(customer.email);
+    const fullName = customer.fullName.trim();
+    const create = () => this.prisma.$transaction(async tx => {
+      await requireStaff(tx, actor.id);
+      // Serialize retries before distinguishing a retired id from a live one.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${organisationId}, 7))`;
+      const previous = await tx.platformOrganisationEvent.findFirst({
+        where: { organisationId, action: 'create' }, select: { actorId: true },
       });
-    } catch (err) {
-      if (triggerRaise(err, ['TA035'])) {
-        const creation = await this.prisma.auditLog.findFirst({
-          where: { organisationId, userId: actor.id, action: 'create', entity: 'organisation', entityId: organisationId },
-          select: { id: true },
+      const original = previous ?? await tx.auditLog.findFirst({
+        where: { organisationId, action: 'create', entity: 'organisation', entityId: organisationId,
+          diff: { path: ['source'], equals: SOURCE } }, select: { userId: true },
+      }).then(row => row && ({ actorId: row.userId }));
+      const existing = await tx.organisation.findUnique({ where: { id: organisationId }, select: { id: true } });
+      if (original || existing) {
+        if (original?.actorId !== actor.id) throw new ResourceNotFoundError('organisation_not_found');
+        if (!existing) throw new ConflictException(errorBody('organisation_id_retired', 'This organisation was deleted. Start a new creation request.'));
+        // A root can be removed or replaced. Only its original creation row
+        // identifies the second ID in the response to this request.
+        const root = await tx.auditLog.findFirst({
+          where: { organisationId, action: 'create', entity: 'subsidiary', diff: { path: ['source'], equals: SOURCE } },
+          select: { entityId: true }, orderBy: { createdAt: 'asc' },
         });
-        if (!creation) throw new ResourceNotFoundError('organisation_not_found');
-        throw new ConflictException(errorBody('organisation_id_retired', 'This organisation was deleted. Start a new creation request.'));
+        if (!root?.entityId) throw new ResourceNotFoundError('organisation_not_found');
+        return { rootSubsidiaryId: root.entityId, generationId: null };
       }
-      // The same request committed by an overlapping retry: answer it.
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-        const again = await this.existing(this.prisma, organisationId, actor.id);
-        if (again) return again;
-        throw new ResourceNotFoundError('organisation_not_found');
+      // Concurrent bootstrap requests for one new address must share one identity.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${email}, 8))`;
+      const existingProfile = await lockCustomerRecipient(tx, email, actor.id);
+      try {
+        await tx.organisation.create({ data: { id: organisationId, legalName, tradingName, country, geographyCode, reportingCurrency } });
+      } catch (err) {
+        if (triggerRaise(err, ['TA035'])) throw new ResourceNotFoundError('organisation_not_found');
+        throw err;
       }
-      throw err;
-    }
-  }
-
-  /** An organisation of that id the actor already created (its masterkey), with its root; else null — another's is 404. */
-  private async existing(db: Pick<Prisma.TransactionClient, 'organisation'>, id: string, actorId: string): Promise<CreateOrganisationResponse | null> {
-    const found = await db.organisation.findUnique({
-      where: { id },
-      select: {
-        memberships: { where: { profileId: actorId, role: 'masterkey', removedAt: null }, select: { profileId: true } },
-        subsidiaries: { where: { parentId: null, nodeType: 'holding' }, select: { id: true }, take: 1 },
-      },
+      const root = await createDefaultSubsidiary(tx, this.audit, {
+        organisationId, legalName, tradingName, geographyCode, personnelId: actor.id, source: { source: SOURCE },
+      });
+      const profileId = existingProfile ?? randomUUID();
+      if (existingProfile) {
+        await tx.organisationMembership.create({ data: { organisationId, profileId, role: 'masterkey' } });
+      } else {
+        await markNextMembershipPending(tx);
+        await tx.profile.create({ data: { id: profileId, email, fullName, organisationId, role: 'masterkey', language: customer.language } });
+      }
+      const generation = await openGeneration(tx, {
+        organisationId, profileId, recipientEmail: email, issuedBy: actor.id, audience: existingProfile ? 'existing_identity' : 'new_account',
+        origin: 'invitation', isBootstrap: true, language: customer.language, invitedName: fullName,
+      });
+      await this.audit.recordPersonnel(actor.id, organisationId, {
+        action: 'create', entity: 'organisation', entityId: organisationId, diff: { source: SOURCE, country, geographyCode, reportingCurrency },
+      }, tx);
+      await this.audit.recordPersonnel(actor.id, organisationId, {
+        action: 'invite', entity: 'invitation', entityId: profileId, diff: { role: 'masterkey', language: customer.language, generationId: generation.id },
+      }, tx);
+      await tx.platformOrganisationEvent.create({ data: { actorId: actor.id, organisationId, organisationName: legalName, action: 'create' } });
+      return { rootSubsidiaryId: root.id, generationId: generation.id };
     });
-    if (!found) return null;
-    if (found.memberships.length === 0 || found.subsidiaries.length === 0) throw new ResourceNotFoundError('organisation_not_found');
-    return { organisationId: id, rootSubsidiaryId: found.subsidiaries[0]!.id };
+    const result = await create().catch(err => {
+      const target = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002' ? err.meta?.target : null;
+      if (Array.isArray(target) && target.includes('email')) return create();
+      throw err;
+    });
+    if (result.generationId) await this.delivery.deliver(this.prisma, result.generationId);
+    return { organisationId, rootSubsidiaryId: result.rootSubsidiaryId };
   }
 }

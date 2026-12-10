@@ -207,6 +207,7 @@ export class LocationsService {
       created = await db.location.create({
         data: {
           subsidiaryId: parent.subsidiaryId,
+          creatorId: user.id,
           name: input.name,
           geographyCode,
           address: input.address ?? null,

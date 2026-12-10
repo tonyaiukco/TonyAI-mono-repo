@@ -22,6 +22,7 @@ export const DEFAULT_SUBSIDIARY_SETTINGS = Object.freeze({
 
 export interface DefaultSubsidiaryInput {
   organisationId: string;
+  personnelId?: string;
   /** The organisation's legal name: the subsidiary represents the company itself. */
   legalName: string;
   tradingName?: string | null;
@@ -48,12 +49,13 @@ export interface DefaultSubsidiaryInput {
  */
 export async function createDefaultSubsidiary(
   tx: Pick<Prisma.TransactionClient, 'subsidiary' | 'auditLog'>,
-  audit: Pick<AuditService, 'recordSystem'>,
+  audit: Pick<AuditService, 'recordSystem' | 'recordPersonnel'>,
   input: DefaultSubsidiaryInput,
 ): Promise<{ id: string }> {
   const created = await tx.subsidiary.create({
     data: {
       organisationId: input.organisationId,
+      ...(input.personnelId ? { creatorId: input.personnelId } : {}),
       legalName: input.legalName,
       tradingName: input.tradingName ?? null,
       sector: input.sector ?? null,
@@ -71,11 +73,9 @@ export async function createDefaultSubsidiary(
     },
     select: { id: true },
   });
-  await audit.recordSystem(
-    {
-      organisationId: input.organisationId,
-      action: 'create',
-      entity: 'subsidiary',
+  const entry = {
+      action: 'create' as const,
+      entity: 'subsidiary' as const,
       entityId: created.id,
       diff: {
         source: input.source.source,
@@ -88,8 +88,8 @@ export async function createDefaultSubsidiary(
         nodeType: DEFAULT_SUBSIDIARY_SETTINGS.nodeType,
         control: DEFAULT_SUBSIDIARY_SETTINGS.control,
       },
-    },
-    tx,
-  );
+    };
+  if (input.personnelId) await audit.recordPersonnel(input.personnelId, input.organisationId, entry, tx);
+  else await audit.recordSystem({ ...entry, organisationId: input.organisationId }, tx);
   return { id: created.id };
 }

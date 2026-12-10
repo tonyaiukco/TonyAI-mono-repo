@@ -14,3 +14,6 @@ export const AllowUnselected = () => SetMetadata(ALLOW_UNSELECTED_KEY, true);
 
 export const NOTICE_BOOTSTRAP_KEY = 'allowPendingNotice';
 export const NoticeBootstrap = () => SetMetadata(NOTICE_BOOTSTRAP_KEY, true);
+
+export const STAFF_ONLY_KEY = 'staffOnly';
+export const StaffOnly = () => SetMetadata(STAFF_ONLY_KEY, true);

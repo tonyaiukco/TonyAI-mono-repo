@@ -251,6 +251,7 @@ describe('LocationsService', () => {
       expect(prisma.txClient.location.create).toHaveBeenCalledWith({
         data: {
           subsidiaryId: 'sub-1',
+          creatorId: user.id,
           name: 'Istanbul HQ',
           geographyCode: 'TR',
           address: 'Levent, Istanbul',

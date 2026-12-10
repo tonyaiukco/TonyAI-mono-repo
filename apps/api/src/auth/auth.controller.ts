@@ -36,7 +36,7 @@ export class AuthController {
     // not the profile's, decides the company picker and the setup wizard.
     const contexts = await this.prisma.organisationMembership.findMany({
       // PR2: an accepted membership only — a pending invitation is not selectable.
-      where: { profileId: user.id, acceptedAt: { not: null }, removedAt: null, organisation: { offboardedAt: null } },
+      where: { profileId: user.id, acceptedAt: { not: null }, removedAt: null, organisation: { offboardedAt: null, archivedAt: null } },
       select: { organisationId: true, role: true, organisation: { select: { legalName: true, tradingName: true, onboardingCompletedAt: true } } },
       orderBy: [{ organisation: { legalName: 'asc' } }, { organisationId: 'asc' }],
     });
