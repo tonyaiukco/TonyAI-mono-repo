@@ -92,6 +92,7 @@
   "none": "Yok",
   "identityHeading": "Kimlik",
   "identityIssuance": "Kesinleştirme",
+  "identityDatasetSchema": "Veri seti şema sürümü",
   "identityDataset": "Veri seti",
   "identityFingerprint": "Veri seti parmak izi",
   "identityCaptured": "Yakalanma",

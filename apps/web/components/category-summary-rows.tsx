@@ -10,6 +10,7 @@ export function CategorySummaryRows({ rows, context, children }: {
   children: (row: EmissionsByCategory) => ReactNode;
 }) {
   const labels = useTranslations('dataEntry.presentation');
+  if (rows.length === 0) return null;
   const values = new Map(rows.map(row => [row.category, row]));
   const columns = presentationColumns([...values.keys()], context);
   return columns.map(({ scope, group, key }, index) => (

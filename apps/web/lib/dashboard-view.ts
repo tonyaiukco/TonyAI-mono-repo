@@ -195,16 +195,6 @@ export function matrixColumns(rows: readonly TrackingMatrixRow[]): Category[] {
   return CATEGORIES.filter((category) => held.has(category));
 }
 
-/** A row's cell under each column, or null where the row holds none (a category
- *  the reader may not see in that company). */
-export function cellsByColumn(
-  row: TrackingMatrixRow,
-  columns: readonly Category[],
-): (TrackingMatrixRow["cells"][number] | null)[] {
-  const byCategory = new Map(row.cells.map((cell) => [cell.category as string, cell]));
-  return columns.map((category) => byCategory.get(category) ?? null);
-}
-
 /**
  * A row's completion as a whole percentage, or null when the row holds no
  * category to complete — a standard user granted a company with no category

@@ -215,6 +215,8 @@ export async function issuedWorkbook(doc: IssuedTablesDocument): Promise<Buffer>
     [t('identityHeading')],
     [t('identityIssuance'), doc.issuanceId],
     [t('identityDataset'), dataset.datasetId],
+    ...(!doc.previousCategoryLabels && !doc.legacyTables && !doc.legacyFuelLabel
+      ? [[t('identityDatasetSchema'), dataset.schemaVersion]] : []),
     [t('identityFingerprint'), `${dataset.fingerprint.algorithm}:${dataset.fingerprint.hex}`, dataset.fingerprint.canonicalization],
     [t('identityCaptured'), dataset.capturedAt],
     [t('identityIssued'), doc.issuedAt],

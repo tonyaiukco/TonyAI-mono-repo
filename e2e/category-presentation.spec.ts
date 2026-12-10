@@ -23,6 +23,10 @@ test('all five screens share category order and keep Process outside data and de
     await page.goto('/?year=' + year);
     if (locale === 'tr') await page.getByRole('button', {name: enNav.languages.tr, exact: true}).click();
     await expect(page.getByText(labels.outsideBoundary, {exact:true}).first()).toBeVisible();
+    const longHeading = page.locator('[title]').filter({hasText:names['Fugitive Gas']}).first();
+    await expect(longHeading).toHaveText(names['Fugitive Gas']);
+    const fits = await longHeading.evaluate(el => el.scrollWidth <= el.clientWidth && getComputedStyle(el).textTransform !== 'uppercase');
+    expect(fits).toBe(true);
     await page.goto('/inventory-boundary?year=' + year);
     const boundary = page.getByTestId('boundary-table').first();
     await expect(boundary.getByRole('columnheader', {name: labels.processEmissions})).toBeVisible();

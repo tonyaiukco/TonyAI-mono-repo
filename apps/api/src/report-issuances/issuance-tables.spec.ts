@@ -236,6 +236,7 @@ describe('the issued workbook', () => {
     const summary = rowsOf((await load(doc(dataset))).getWorksheet('Summary')!);
     expect(summary).toContainEqual(['Issuance', ISSUANCE_ID]);
     expect(summary).toContainEqual(['Dataset', dataset.datasetId]);
+    expect(summary).toContainEqual(['Dataset schema version', dataset.schemaVersion]);
     expect(summary).toContainEqual(['Dataset fingerprint', `sha256:${dataset.fingerprint.hex}`, 'tonyai-report-dataset-v1']);
     expect(ISSUED_TABLES_RENDERER).toBe('tonyai-issuance-tables-v12');
     expect(summary).toContainEqual(['Tables renderer', ISSUED_TABLES_RENDERER]);
@@ -249,6 +250,7 @@ describe('the issued workbook', () => {
       expect(releases.length).toBeGreaterThan(0);
       const document = doc(dataset, { language, includeMethodologyNotes: true });
       const workbook = await load(document);
+      expect(rowsOf(workbook.worksheets[0])).toContainEqual([language === 'en' ? 'Dataset schema version' : 'Veri seti şema sürümü', schemaVersion]);
       const methods = rowsOf(workbook.worksheets.at(-1)!);
       const pdf = buildIssuanceHtml({ ...document, options: { includeMethodologyNotes: true, includeEvidenceSummary: false } });
       for (const release of releases) {

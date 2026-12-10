@@ -880,6 +880,7 @@ export class ReportsService {
       ...categorySummaryRows(data, v).map(row => row.kind === 'leaf'
         ? [row.label, row.value.scope, row.value.tCo2e, row.value.percentOfTotal, row.value.recordCount]
         : row.kind === 'process' ? [row.label, null, '—'] : [row.label]),
+      ...(data.summary.byCategory.length ? [] : [[v.text('noCommittedData')]]),
       [],
       [v.label('Subsidiary'), v.label('tCO₂e'), v.label('% of total'), v.label('Records')],
       ...data.summary.bySubsidiary.map((r) => [

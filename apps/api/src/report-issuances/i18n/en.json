@@ -92,6 +92,7 @@
   "none": "None",
   "identityHeading": "Identity",
   "identityIssuance": "Issuance",
+  "identityDatasetSchema": "Dataset schema version",
   "identityDataset": "Dataset",
   "identityFingerprint": "Dataset fingerprint",
   "identityCaptured": "Captured",

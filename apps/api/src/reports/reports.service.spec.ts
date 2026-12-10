@@ -842,6 +842,59 @@ describe('ReportsService', () => {
     });
   });
 
+  describe('category summaries in PDF HTML and workbooks', () => {
+    const summaryFor = async (query: ReportQueryDto) => {
+      const html = buildReportHtml(await service.assemble(admin, query));
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(await service.generateExcel(admin, query) as unknown as ArrayBuffer);
+      const rows: ExcelJS.CellValue[][] = [];
+      workbook.worksheets[0].eachRow(row => rows.push([1, 2, 3].map(column => row.getCell(column).value)));
+      return { html, rows };
+    };
+
+    it('orders scope and family headings, preserves numeric zero and gives Process a text dash', async () => {
+      const electricity = makeRecord();
+      stubRecords(prisma, [
+        { ...electricity, calculation: { ...electricity.calculation, tCo2e: 0 } },
+        makeRecord({ id: 'fuel', category: 'Fuel', scope: 1 }),
+      ]);
+      const { html, rows } = await summaryFor(q);
+      const sequence = ['Scope 1', 'Stationary combustion', 'Other fuels', 'Process emissions', 'Scope 2', 'Electricity'];
+      const categoryTable = html.slice(html.indexOf('<tr><th colspan="5">Scope 1'));
+      let offset = 0;
+      for (const label of sequence) {
+        const tag = ['Scope 1', 'Scope 2', 'Stationary combustion'].includes(label)
+          ? `<th colspan="5">${label}</th>` : `<td>${label}</td>`;
+        const next = categoryTable.indexOf(tag, offset);
+        expect(next).toBeGreaterThanOrEqual(offset);
+        offset = next + tag.length;
+      }
+      expect(html).toContain('<td>Process emissions</td><td></td><td class="num">—</td>');
+      const first = rows.findIndex(row => row[0] === 'Stationary combustion');
+      expect(rows.slice(first - 1, first + 5).map(row => row[0])).toEqual(sequence);
+      expect(rows).toContainEqual(['Process emissions', null, '—']);
+      expect(rows).toContainEqual(['Other fuels', 1, 0.44]);
+      expect(rows).toContainEqual(['Electricity', 2, 0]);
+    });
+
+    it.each([{ scope: 2 }, { category: 'Electricity' }] as const)('omits Process for %o', async filter => {
+      stubRecords(prisma, [makeRecord()]);
+      const { html, rows } = await summaryFor({ ...q, ...filter });
+      expect(html).not.toContain('<td>Process emissions</td>');
+      expect(rows.some(row => row[0] === 'Process emissions')).toBe(false);
+      expect(rows).toContainEqual(['Electricity', 2, 0.44]);
+    });
+
+    it('shows the empty-state message without a Process-only table', async () => {
+      stubRecords(prisma, []);
+      const { html, rows } = await summaryFor(q);
+      expect(html).toContain('No committed data for this selection.');
+      expect(html).not.toContain('<td>Process emissions</td>');
+      expect(rows).toContainEqual(['No committed data for this selection.', null, null]);
+      expect(rows.some(row => row[0] === 'Process emissions')).toBe(false);
+    });
+  });
+
   it('generateExcel builds the three audit sheets', async () => {
     stubRecords(prisma, [makeRecord()]);
     const buffer = await service.generateExcel(admin, q);

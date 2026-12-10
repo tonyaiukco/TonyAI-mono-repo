@@ -794,6 +794,21 @@ test('the section reads decimals in the user\'s language', async ({ page, reques
   }
 });
 
+test('cancel restores the stored draft while a category group is waiting for a type', async ({ page, request }) => {
+  const token = await getAccessToken(request, ADMIN_EMAIL);
+  await draftWithBlock(request, token);
+  await openDraft(page);
+  const picker = page.getByTestId('entry-category-picker');
+  const category = picker.getByRole('combobox', {name:enDataEntry.category, exact:true});
+  await category.click();
+  await page.getByRole('option', {name:enDataEntry.presentation.stationaryCombustion}).click();
+  await expect(saveDraftButton(page)).toHaveCount(0);
+  await page.getByTestId('edit-mode-band').getByRole('button', {name:enDataEntry.editMode.cancel}).click();
+  await expect(page.getByTestId('edit-mode-band')).toHaveCount(0);
+  await expect(category).toHaveText(enCategories.Electricity);
+  await expect(exported(page)).toHaveValue('500');
+});
+
 test('a figure the form could not read survives a category change and back, and holds the save', async ({ page, request }) => {
   const token = await getAccessToken(request, ADMIN_EMAIL);
   const id = await draftWithBlock(request, token);

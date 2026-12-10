@@ -938,9 +938,8 @@ function EmissionsAnalysisPageInner() {
             <TabsContent value="breakdown" className="space-y-6">
               {summaryLoading ? (
                 <Skeleton className="h-[300px] w-full" />
-              ) : (
+              ) : byCategory.length === 0 ? <EmptyState message={t('breakdown.empty')} /> : (
                 <>
-                  {byCategory.length === 0 ? <EmptyState message={t('breakdown.empty')} /> : (
                   <Card className="border-border bg-card">
                     <CardHeader>
                       <CardTitle className="text-base">{t('breakdown.scale')}</CardTitle>
@@ -989,7 +988,7 @@ function EmissionsAnalysisPageInner() {
                         </ResponsiveContainer>
                       </div>
                     </CardContent>
-                  </Card>)}
+                  </Card>
 
                   <Card className="border-border bg-card">
                     <CardHeader>

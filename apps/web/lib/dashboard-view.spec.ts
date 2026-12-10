@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { reportingCompanies, axisThousands, buildKpiData, cellsByColumn, compactTonnes, completionRate, emptyInvoiceGridKey, matrixCellLinks, matrixColumns, matrixToAlerts, matrixToSubsidiaries, scope12Total } from './dashboard-view';
+import { reportingCompanies, axisThousands, buildKpiData, compactTonnes, completionRate, emptyInvoiceGridKey, matrixCellLinks, matrixColumns, matrixToAlerts, matrixToSubsidiaries, scope12Total } from './dashboard-view';
 import { CATEGORIES } from '@/lib/types';
 import { initialEmissionsTab } from './emissions-view';
 import { copyFor } from '@/lib/i18n/testing';
@@ -256,7 +256,7 @@ describe('matrixCellLinks (BUG-R2-06)', () => {
   });
 });
 
-describe("matrixColumns and cellsByColumn (inc26: a standard user's rows hold only the categories it may see)", () => {
+describe("matrixColumns (inc26: a standard user's rows hold only the categories it may see)", () => {
   const cell = (category: string) => ({ category }) as unknown as TrackingMatrixRow["cells"][number];
   const row = (id: string, categories: string[]) =>
     ({ subsidiaryId: id, cells: categories.map(cell) }) as unknown as TrackingMatrixRow;
@@ -269,11 +269,7 @@ describe("matrixColumns and cellsByColumn (inc26: a standard user's rows hold on
     expect(matrixColumns([])).toEqual([...CATEGORIES]);
   });
 
-  it("places each cell under its column and leaves a hidden category blank", () => {
-    const columns = matrixColumns([row("a", ["Electricity"]), row("b", ["Fuel"])]);
-    expect(cellsByColumn(row("a", ["Electricity"]), columns).map((c) => c?.category ?? null)).toEqual(["Electricity", null]);
-    expect(cellsByColumn(row("b", ["Fuel"]), columns).map((c) => c?.category ?? null)).toEqual([null, "Fuel"]);
-  });
+
 });
 
 describe("completionRate (owner's review: no NaN % for a company with no visible category)", () => {

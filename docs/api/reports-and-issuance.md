@@ -147,7 +147,7 @@ Previously issued PDFs retain their original bytes. The workbook download uses t
 | v11 | `tonyai-issuance-tables-v9` | Fuel / Yakıt |
 | v12, or v13 with dataset schemas 1–7 | `tonyai-issuance-tables-v10` | Stationary combustion / Sabit yanma |
 | v13 with dataset schema 8 | `tonyai-issuance-tables-v11` | Stationary combustion / Sabit yanma |
-| v14 | `tonyai-issuance-tables-v12` | Other fuels / Diğer yakıtlar |
+| v14, all supported dataset schemas (the workbook identity section also lists the captured schema version) | `tonyai-issuance-tables-v12` | Other fuels / Diğer yakıtlar |
 
 The CSV uses the stored category code `Fuel` in every generation.
 

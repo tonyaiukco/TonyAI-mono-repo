@@ -48,7 +48,7 @@ export function TrackingMatrix({ rows, reportingYear, onSubsidiaryClick, cellLin
   const words = useRecordWords();
   const columns = presentationColumns(matrixColumns(rows));
   const labels = useTranslations("dataEntry.presentation");
-  const gridTemplate = `200px repeat(${Math.max(columns.length, 1)}, minmax(0, 1fr)) 40px`;
+  const gridTemplate = `200px repeat(${Math.max(columns.length, 1)}, minmax(6rem, 1fr)) 40px`;
   return (
     <Card className="border-[#D2D2D7] bg-white rounded-xl shadow-sm overflow-hidden">
       <CardHeader className="pb-0 pt-5 px-6">
@@ -84,7 +84,7 @@ export function TrackingMatrix({ rows, reportingYear, onSubsidiaryClick, cellLin
       </CardHeader>
       <CardContent className="p-0 mt-4">
         <ScrollArea className="w-full">
-          <div className="min-w-[1000px]">
+          <div style={{minWidth: `max(1000px, ${20 + columns.length * 6.5}rem)`}}>
             <div className="grid gap-x-2 px-6 py-2 text-center text-xs font-semibold" style={{gridTemplateColumns: gridTemplate}}>
               <span />
               {headingSpans(columns, c => c.scope).map(span =>
@@ -104,7 +104,7 @@ export function TrackingMatrix({ rows, reportingYear, onSubsidiaryClick, cellLin
               {columns.map(({key:cat}) => (
                 <div 
                   key={cat} 
-                  className="text-center text-xs font-bold text-[#6E6E73] uppercase tracking-wider"
+                  className="break-words text-center text-xs font-semibold text-[#6E6E73]"
                   title={cat === "processEmissions" ? labels(cat) : words.category(cat)}
                 >
                   {cat === "processEmissions" ? labels(cat) : words.category(cat)}

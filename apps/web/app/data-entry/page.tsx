@@ -2316,6 +2316,7 @@ function DataEntryPageInner() {
       ? entryModesForSession(category, mayAuthorRecords(user), user, subsidiaryId)
       : (["manual"] as EntryMode[]);
   const bulkMode = effectiveEntryMode(entryMode, entryModes) === "bulk";
+  const showEntryForm = categoryGateText === null && leafSelected && !bulkMode;
 
   // The refusal's code says WHICH gap it is — no factor, a placeholder
   // refused, a conversion not loaded (LP3-03) — and is worded here, in the
@@ -2739,13 +2740,13 @@ function DataEntryPageInner() {
                 </Card>
               )}
 
-              {categoryGateText === null && leafSelected && !bulkMode && (<>
               {/* Activity value — the calc driver */}
-              <Card>
+              <Card hidden={!showEntryForm} className={!showEntryForm ? "hidden" : undefined}>
                 <CardHeader>
                   <CardTitle className="text-base">{t("activityData")}</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-4">
+                  {showEntryForm && (<>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_220px]">
                     <Field label={refrigerantMode ? t("inputs.total") : t("activityValue")}>
                       {refrigerantMode ? (
@@ -2873,6 +2874,7 @@ function DataEntryPageInner() {
                       onRemove={(id) => setEquipment((prev) => prev.filter((line) => line.id !== id))}
                     />
                   )}
+                  </>)}
                   {/* Hidden, not unmounted, off Electricity: its fields keep their text (design 8). */}
                   <div hidden={recordParameterShape(category) !== "electricity"}>
                     <SelfGenerationInputs
@@ -2896,6 +2898,7 @@ function DataEntryPageInner() {
                 </CardContent>
               </Card>
 
+              {showEntryForm && (<>
               {/* Evidence document (BUG-R2-05): always shown. A saved record's
                   vault uploads to it; on a record not saved yet the files are
                   held and the save that creates the record uploads them. For
@@ -3091,6 +3094,8 @@ function DataEntryPageInner() {
                   </Card>
                 )}
 
+              </>)}
+
               {/* Edit mode (BUG-R2-03): what the save will change, said before
                   it happens, and what becomes of the record's files. */}
               {editMode && editingId && (
@@ -3110,14 +3115,14 @@ function DataEntryPageInner() {
                         {t("editMode.cancel")}
                       </Button>
                     </div>
-                    {editLines.length > 0 && (
+                    {showEntryForm && editLines.length > 0 && (
                       <ul role="status" className="list-disc space-y-1 pl-6 text-foreground">
                         {editLines.map((line) => (
                           <li key={line}>{line}</li>
                         ))}
                       </ul>
                     )}
-                    {plan.mode === "removeAll" && (
+                    {showEntryForm && plan.mode === "removeAll" && (
                       <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50/60 p-3 text-amber-900">
                         <p className="font-medium">{t("editMode.evidence.removeAllTitle", { count: editFiles.length })}</p>
                         <ul className="list-disc pl-6">
@@ -3136,7 +3141,7 @@ function DataEntryPageInner() {
                         </label>
                       </div>
                     )}
-                    {plan.mode === "choose" && (
+                    {showEntryForm && plan.mode === "choose" && (
                       <div className="space-y-2 rounded-md border border-border bg-background p-3">
                         <p className="font-medium text-foreground">{t("editMode.evidence.chooseTitle")}</p>
                         <p className="text-muted-foreground">{t("editMode.evidence.deletionWarning")}</p>
@@ -3163,6 +3168,7 @@ function DataEntryPageInner() {
                 </Card>
               )}
 
+              {showEntryForm && (<>
               {/* Actions */}
               <div className="flex items-center justify-end gap-2">
                 {editingId && (

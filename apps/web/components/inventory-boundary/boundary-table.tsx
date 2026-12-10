@@ -126,7 +126,7 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
     </p>
   );
   // Nothing to tick still says what going on means (review P2).
-  if (companies.length === 0) {
+  if (companies.length === 0 || columns.length === 0) {
     return (
       <div className="space-y-3" data-testid="boundary-table">
         <p className="text-sm text-muted-foreground">{companies.length === 0 ? t("table.noCompanies") : t("table.none", { year })}</p>

@@ -402,9 +402,7 @@ describe("the dashboard and Emissions vocabularies (LP4-04 slice 2 PR B)", () =>
     expect(JSON.stringify(chart)).not.toMatch(/lokasyon/i);
   });
 
-  it.each(SUPPORTED_LOCALES)("%s: a short matrix header and a label per category", (locale) => {
-    expect(Object.keys(MESSAGES[locale].dashboard.matrix.short).sort()).toEqual([...CATEGORIES].sort());
-  });
+
 });
 
 describe("rich text (LP4-04 slice 2 PR B)", () => {

@@ -7,6 +7,7 @@ type SummaryRow = { kind: 'heading'; label: string } | { kind: 'process'; label:
 };
 
 export function categorySummaryRows(data: ReportData, words: ReportVocabulary): SummaryRow[] {
+  if (data.summary.byCategory.length === 0) return [];
   const values = new Map(data.summary.byCategory.map(row => [row.category, row]));
   const rows: SummaryRow[] = [];
   for (const {scope, nodes} of projectCategoryPresentation([...values.keys()])) {
