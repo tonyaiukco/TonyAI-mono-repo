@@ -197,7 +197,7 @@ export async function inspectNode(tx: Prisma.TransactionClient, user: RequestUse
     : await tx.location.findFirst({ where: { id: target.locationId, subsidiaryId: target.subsidiaryId, subsidiary: { organisationId: target.organisationId } }, select: { creatorId: true } });
   if (!node) throw new ResourceNotFoundError(missing);
   const creatorId = await nodeCreator(tx, target, node.creatorId);
-  const authorised = can(actor.role, 'organisation_node.delete') && (actor.role === 'masterkey' || actor.id === creatorId);
+  const authorised = can(actor.role, 'organisation_node.delete') && (can(actor.role, 'organisation_node.delete_any') || actor.id === creatorId);
   if (deleting && !authorised) throw new ForbiddenException(errorBody('deletion_forbidden', 'You cannot delete this item.'));
   const preview = await nodeDeletionPreview(tx, target, creatorId, authorised);
   if (deleting && !preview.decision.allowed) throw new ConflictException(errorBody(preview.decision.reason, 'This item has dependent rows.'));
