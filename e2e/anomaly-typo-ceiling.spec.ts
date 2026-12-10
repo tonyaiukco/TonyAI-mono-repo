@@ -13,7 +13,7 @@ import {
   seedTrInputsFixture,
   cleanupTrInputsFixture,
   E2E_TR_INPUTS_YEAR,
-  deleteCompanyWithFacilities, declareTestCategories, restoreTestCategories,
+  cleanupE2ESubsidiaries, declareTestCategories, restoreTestCategories,
 } from './helpers';
 
 /**
@@ -28,7 +28,8 @@ import {
  *
  * Lane: a subsidiary created by this test (TR), so every series in it is a
  * first period no other spec can give history to. Its records are deleted
- * through the service role and the subsidiary through the API in `finally`.
+ * with the local fixture cleanup in `finally`, including the company whose
+ * retained calculation history prevents deletion through the application.
  *
  * Electricity is in the seed's year. Natural Gas is in `E2E_TR_INPUTS_YEAR`,
  * on the TR inputs fixture: TR prices gas on the net basis, so it is entered
@@ -63,7 +64,7 @@ test('a first period above its ceiling is flagged, gated and stated; one below i
   request,
 }) => {
   const token = await getAccessToken(request, ADMIN_EMAIL);
-  const name = `E2E Ceiling ${Date.now()}`;
+  const name = `E2E Test Co Ceiling ${Date.now()}`;
   const created = await request.post(`${API_BASE}/subsidiaries`, {
     headers: bearer(token),
     data: { legalName: name, tradingName: name, sector: 'E2E', geographyCode: 'TR', reportingStatus: 'active' },
@@ -173,10 +174,7 @@ test('a first period above its ceiling is flagged, gated and stated; one below i
   } finally {
     await setReviewerLanguage('en');
     await deleteRecordsAsService(request, ids);
-    // Its facilities first: a company with one is not deleted (inc26-group-tree, RD9).
     await restoreTestCategories();
-    const removed = await deleteCompanyWithFacilities(request, token, subsidiaryId);
-    // Checked, so a subsidiary left behind fails here rather than in a later spec.
-    expect(removed, `subsidiary cleanup: ${removed}`).toBe(200);
+    await cleanupE2ESubsidiaries(request, subsidiaryId);
   }
 });

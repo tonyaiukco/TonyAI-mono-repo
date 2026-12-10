@@ -1658,7 +1658,7 @@ export async function cleanupQuarterly(request: APIRequestContext): Promise<void
  * one stray row). The `E2E Test Co` prefix is the sentinel; the seed's five
  * legal names cannot match it.
  */
-export async function cleanupE2ESubsidiaries(request: APIRequestContext): Promise<void> {
+export async function cleanupE2ESubsidiaries(request: APIRequestContext, subsidiaryId?: string): Promise<void> {
   const { url } = supabaseEnv();
   assertLocalTarget(url);
   // The evidence files are still read and removed with the service key.
@@ -1670,9 +1670,10 @@ export async function cleanupE2ESubsidiaries(request: APIRequestContext): Promis
   const files = await evidenceFilesFor(
     request,
     'select=id,storage_path,subsidiaries!inner(legal_name)' +
-      '&subsidiaries.legal_name=like.E2E%20Test%20Co*',
+      '&subsidiaries.legal_name=like.E2E%20Test%20Co*' +
+      (subsidiaryId ? `&subsidiary_id=eq.${encodeURIComponent(subsidiaryId)}` : ''),
   );
-  const e2e = { legalName: { startsWith: 'E2E Test Co' } };
+  const e2e = { id: subsidiaryId, legalName: { startsWith: 'E2E Test Co' } };
   reportCleanup([
     await removeEvidenceObjects(request, files.map((f) => f.storage_path)),
     // Records, then the facilities, then the subsidiaries, as the owner
