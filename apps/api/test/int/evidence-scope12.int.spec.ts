@@ -2,7 +2,8 @@ import { declareEntryCategories } from './entry-declaration-fixture';
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ActivityRecordStatus } from '@tonyai/db';
-import { evidenceReadyWhere } from '../../src/activity-records/activity-records.service';
+import { dashboardCredit } from '../../src/emissions/dashboard-credit';
+import { evidenceReady } from '../../src/activity-records/activity-records.service';
 import { ApprovalEvidenceMissingError, EvidenceRequiredError } from '../../src/activity-records/errors';
 import type { PrismaService } from '../../src/prisma/prisma.service';
 import { attachEvidence, connect, connectOwner, createRecord, createTenant, type Tenant } from './db';
@@ -11,7 +12,7 @@ import { loadTrReleases } from './tr-releases';
 
 /**
  * K3 (owner, 2026-11-10; QA BUG-R2-02; OpenSpec `uat2-evidence-scope12`)
- * against real PostgreSQL: every Scope 1–2 category needs a file before it is
+ * against real PostgreSQL: every nonzero Scope 1–2 record needs a file before it is
  * committed. A Mobile Combustion record is refused at submit until a file is
  * linked; one that reached `submitted` without a file — as records did before
  * the rule — is refused at approve until the reviewer returns it and its author
@@ -38,7 +39,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   tenant = await createTenant();
-  await declareEntryCategories(owner, tenant, [2025], ['Mobile Combustion', 'Refrigerants']);
+  await declareEntryCategories(owner, tenant, [2025], ['Mobile Combustion', 'Refrigerants', 'Fuel']);
 });
 
 afterEach(async () => {
@@ -46,7 +47,7 @@ afterEach(async () => {
 });
 
 /** A priced TR marine gas oil record: the MGO edition covers 2024–2026. */
-async function mgoRecord(status: ActivityRecordStatus = ActivityRecordStatus.draft) {
+async function mgoRecord(status: ActivityRecordStatus = ActivityRecordStatus.draft, activityValue = 1000) {
   const location = await owner.location.create({
     data: { subsidiaryId: tenant.subsidiaryId, name: `K3 TR ${randomUUID().slice(0, 8)}`, geographyCode: 'TR' },
   });
@@ -56,11 +57,11 @@ async function mgoRecord(status: ActivityRecordStatus = ActivityRecordStatus.dra
     {
       locationId: location.id,
       reportingYear: 2025,
-      reportingPeriod: 'annual',
-      periodValue: 'Annual',
+      reportingPeriod: activityValue === 0 ? 'monthly' : 'annual',
+      periodValue: activityValue === 0 ? 'January' : 'Annual',
       category: 'Mobile Combustion',
       activityType: 'marine_gas_oil',
-      activityValue: 1000,
+      activityValue,
       activityUnit: 'kg',
       status,
     },
@@ -77,6 +78,43 @@ async function auditCount(id: string) {
 }
 
 describe('K3 — submit', () => {
+  it('keeps separate monthly Fuel records for one annual obligation', async () => {
+    for (const periodValue of ['January', 'February']) {
+      const row = await createRecord(runtime, tenant, {
+        category: 'Fuel', activityType: 'diesel', activityUnit: 'litres', reportingYear: 2025,
+        reportingPeriod: 'monthly', periodValue, activityValue: 10,
+      });
+      await attachEvidence(runtime, tenant, [row.id]);
+    }
+    expect(await runtime.activityRecord.count({
+      where: { subsidiaryId: tenant.subsidiaryId, reportingYear: 2025, category: 'Fuel' },
+    })).toBe(2);
+  });
+
+  it('takes a pre-opening zero through review, approval and lock without a file', async () => {
+    const record = await mgoRecord(ActivityRecordStatus.draft, 0);
+    const user = tenant.users.superAdmin;
+    const verify = async (status: ActivityRecordStatus, credit: boolean) => {
+      const current = await runtime.activityRecord.findUniqueOrThrow({
+        where: { id: record.id }, include: { _count: { select: { evidenceLinks: true } } },
+      });
+      expect(current.status).toBe(status);
+      expect(dashboardCredit(current)).toBe(credit);
+    };
+    await verify('draft', false);
+    await s.records.submit(tenant.users.standardUser, record.id);
+    await verify('submitted', false);
+    await s.records.startReview(user, record.id);
+    await verify('under_review', false);
+    await s.records.approve(user, record.id);
+    await verify('approved', true);
+    await s.periodLocks.lock(tenant.users.masterkey, {
+      subsidiaryId: tenant.subsidiaryId, reportingYear: 2025, reportingPeriod: 'monthly', periodValue: 'January',
+    });
+    await verify('locked', true);
+    expect(await runtime.activityRecordEvidence.count({ where: { activityRecordId: record.id } })).toBe(0);
+  });
+
   it('refuses a Mobile Combustion draft with no file, then submits it once one is linked', async () => {
     const record = await mgoRecord();
     const before = await auditCount(record.id);
@@ -136,10 +174,10 @@ describe('K3 — the batch "send drafts" query', () => {
     const ready = async () =>
       (
         await runtime.activityRecord.findMany({
-          where: { id: { in: [refrigerant.id, waste.id] }, ...evidenceReadyWhere() },
-          select: { id: true },
+          where: { id: { in: [refrigerant.id, waste.id] } },
+          select: { id: true, category: true, activityValue: true, parameters: true, _count: { select: { evidenceLinks: true } } },
         })
-      ).map((r) => r.id);
+      ).filter(r => evidenceReady(r, r._count.evidenceLinks)).map((r) => r.id);
 
     expect(await ready()).toEqual([waste.id]);
 

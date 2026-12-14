@@ -12,7 +12,7 @@ import {
 import type { RequestUser } from '../auth/auth.types';
 import { recordScopeWhere } from '../activity-records/record-scope';
 import { actorDisplayName, resolveProfiles } from '../common/resolve-profiles';
-import { evidenceReadyWhere } from '../activity-records/activity-records.service';
+import { evidenceReady } from '../activity-records/activity-records.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { errorBody, ResourceNotFoundError } from '../common/api-error';
 import { StorageObjectMissingError, StorageService } from '../storage/storage.service';
@@ -150,15 +150,31 @@ export class ImportBatchesService {
     await this.visibleBatch(user, id);
     // Only drafts that are not waiting for an evidence file: the button said
     // how many would go, and sending the others would only report them back.
-    const drafts = await this.prisma.activityRecord.findMany({
-      where: { ...this.submittableWhere(user, [id]), ...evidenceReadyWhere() },
-      select: { id: true },
-    });
-    return this.bulkSubmit.submitIds(
-      user,
-      drafts.map((d) => d.id),
-      { batchId: id },
-    );
+    const ids: string[] = [];
+    for await (const draft of this.drafts(user, [id])) {
+      if (draft.ready) ids.push(draft.id);
+    }
+    return this.bulkSubmit.submitIds(user, ids, { batchId: id });
+  }
+
+  /** Bound parameter reads even when listing many batches. No files or calculations are loaded. */
+  private async *drafts(user: RequestUser, batchIds: string[]) {
+    const take = 500;
+    let after: string | undefined;
+    for (;;) {
+      const rows = await this.prisma.activityRecord.findMany({
+        where: { ...this.submittableWhere(user, batchIds), ...(after ? { id: { gt: after } } : {}) },
+        select: { id: true, importBatchId: true, category: true, activityValue: true, parameters: true,
+          _count: { select: { evidenceLinks: true } } },
+        orderBy: { id: 'asc' },
+        take,
+      });
+      for (const row of rows) {
+        yield { id: row.id, batch: row.importBatchId, ready: evidenceReady(row, row._count.evidenceLinks) };
+      }
+      if (rows.length < take) return;
+      after = rows[rows.length - 1].id;
+    }
   }
 
   // -- helpers -----------------------------------------------------------------
@@ -208,23 +224,10 @@ export class ImportBatchesService {
     const draftCount = new Map<string, number>();
     const readyCount = new Map<string, number>();
     if (mayAuthorRecords(user)) {
-      const [drafts, ready] = await Promise.all([
-        this.prisma.activityRecord.groupBy({
-          by: ['importBatchId'],
-          where: this.submittableWhere(user, ids),
-          _count: { _all: true },
-        }),
-        this.prisma.activityRecord.groupBy({
-          by: ['importBatchId'],
-          where: { ...this.submittableWhere(user, ids), ...evidenceReadyWhere() },
-          _count: { _all: true },
-        }),
-      ]);
-      for (const d of drafts) {
-        if (d.importBatchId) draftCount.set(d.importBatchId, d._count._all);
-      }
-      for (const d of ready) {
-        if (d.importBatchId) readyCount.set(d.importBatchId, d._count._all);
+      for await (const { batch, ready } of this.drafts(user, ids)) {
+        if (!batch) continue;
+        draftCount.set(batch, (draftCount.get(batch) ?? 0) + 1);
+        if (ready) readyCount.set(batch, (readyCount.get(batch) ?? 0) + 1);
       }
     }
     return batches.map((b) => ({

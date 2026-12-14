@@ -67,7 +67,11 @@ const company = async (name: string) =>
 const site = async (subsidiaryId: string, name: string) =>
   (await owner.location.create({ data: { subsidiaryId, name: `Int-test ${name}`, geographyCode: 'UK' }, select: { id: true } })).id;
 const retire = async (kind: 'company' | 'location', id: string) =>
-  ok(await http.call(A.users.masterkey.id, 'POST', '/company-tree/retire', { target: { kind, id } }));
+  kind === 'company'
+    ? ok(await http.call(A.users.masterkey.id, 'POST', '/company-tree/retire', { target: { kind, id } }))
+    : ok(await http.call(A.users.masterkey.id, 'POST', `/locations/${id}/close`, {
+      lastOperatingMonth: new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', timeZone: 'Europe/Istanbul' }).format(new Date()),
+    }));
 const keys = (me: { memberships: { key: string }[] }) => me.memberships.map((m) => m.key);
 
 describe('GET /me offers a retired company no more; a stale selection still reads', () => {

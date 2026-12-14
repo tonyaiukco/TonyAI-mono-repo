@@ -65,6 +65,7 @@ describe('LocationsService', () => {
 
       expect(prisma.location.findMany).toHaveBeenCalledWith({
         where: { subsidiaryId: { in: ['sub-1', 'sub-2'] }, retiredAt: null, subsidiary: { organisationId: 'org-1', retiredAt: null } },
+        include: { subsidiary: { select: { retiredAt: true, reportingStatus: true } } },
         orderBy: { createdAt: 'asc' },
       });
     });
@@ -88,6 +89,7 @@ describe('LocationsService', () => {
 
       expect(prisma.location.findMany).toHaveBeenCalledWith({
         where: { subsidiaryId: 'sub-2', retiredAt: null, subsidiary: { organisationId: 'org-1', retiredAt: null } },
+        include: { subsidiary: { select: { retiredAt: true, reportingStatus: true } } },
         orderBy: { createdAt: 'asc' },
       });
       expect(rows[0]).toMatchObject({ subsidiaryId: 'sub-2', name: 'Plant A' });
@@ -109,6 +111,7 @@ describe('LocationsService', () => {
         await service.list(user, undefined, { includeRetired: true });
         expect(prisma.location.findMany).toHaveBeenCalledWith({
           where: { subsidiaryId: { in: ['sub-1', 'sub-2'] }, subsidiary: { organisationId: 'org-1' } },
+          include: { subsidiary: { select: { retiredAt: true, reportingStatus: true } } },
           orderBy: { createdAt: 'asc' },
         });
       });
@@ -463,6 +466,7 @@ describe('LocationsService', () => {
       await service.list(superAdmin);
       expect(prisma.location.findMany).toHaveBeenCalledWith({
         where: { subsidiaryId: { in: ['sub-1', 'sub-2'] }, retiredAt: null, subsidiary: { organisationId: 'org-1', retiredAt: null } },
+        include: { subsidiary: { select: { retiredAt: true, reportingStatus: true } } },
         orderBy: { createdAt: 'asc' },
       });
       prisma.location.findMany.mockClear();

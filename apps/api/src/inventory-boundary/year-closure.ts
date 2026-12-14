@@ -47,7 +47,13 @@ export function closureDTO(row: Closure): YearClosureDTO {
 }
 
 /** The same transaction lock as the write guards in PostgreSQL. */
-export async function lockReportingYear(tx: Prisma.TransactionClient, org: string, year: number): Promise<void> {
+export async function lockReportingYear(tx: Prisma.TransactionClient, org: string, year: number, through = year): Promise<void> {
+  if (through > year) {
+    // Use the same two-part lock in ascending order, without a round trip per year.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('tonyai.year:' || ${org}::text), y)
+      FROM (SELECT generate_series(${year}::integer, ${through}::integer) AS y ORDER BY y) years`;
+    return;
+  }
   await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext('tonyai.year:' || ${org}::text), ${year}::integer)`;
 }
 

@@ -354,7 +354,12 @@ describe('a capture over HTTP', () => {
     const id = await freeze();
     const where = { declarationId: legacy.id, subsidiaryId: S, locationId: null };
     for (const waterSelected of [true, false]) {
-      expect(await runtime.boundaryDeclarationEntity.updateMany({ where, data: { waterSelected } })).toEqual({ count: 1 });
+      const edit = await call(admin(), 'PUT', `/boundary-declarations/${YEAR}/companies/${S}/water`, {
+        selected: waterSelected, expectedSelected: waterSelected ? null : true,
+      });
+      expect(edit.status, edit.text).toBe(200);
+      expect(JSON.parse(edit.text)).toMatchObject({ status: 'applied', selected: waterSelected });
+      expect((await runtime.boundaryDeclarationEntity.findFirstOrThrow({ where })).waterSelected).toBe(waterSelected);
       expect(await freeze()).toBe(id);
     }
     const events = (await audits('inventory_boundary')).filter(row => row.action === 'freeze');

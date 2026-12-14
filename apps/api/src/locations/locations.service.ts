@@ -1,3 +1,4 @@
+import { closureOf } from './location-closure';
 import { inspectNode } from '../organisation/node-deletion-preview';
 import {
   ForbiddenException,
@@ -95,10 +96,10 @@ export class LocationsService {
    * Load a location and enforce tenant isolation: ids whose parent subsidiary
    * is outside the caller's accessible set are treated as not found.
    */
-  private async loadScoped(user: RequestUser, id: string): Promise<Location> {
+  private async loadScoped(user: RequestUser, id: string) {
     const location = await this.prisma.location.findUnique({
       where: { id },
-      include: { subsidiary: { select: { organisationId: true } } },
+      include: { subsidiary: { select: { organisationId: true, retiredAt: true, reportingStatus: true } } },
     });
     if (
       !location ||
@@ -109,8 +110,7 @@ export class LocationsService {
     ) {
       throw new ResourceNotFoundError('location_not_found');
     }
-    const { subsidiary: _company, ...row } = location;
-    return row;
+    return location;
   }
 
   /**
@@ -144,14 +144,15 @@ export class LocationsService {
       where: options.includeRetired
         ? { subsidiaryId: subsidiaryFilter, subsidiary: { organisationId: user.organisationId ?? undefined } }
         : { subsidiaryId: subsidiaryFilter, retiredAt: null, subsidiary: { organisationId: user.organisationId ?? undefined, retiredAt: null } },
+      include: { subsidiary: { select: { retiredAt: true, reportingStatus: true } } },
       orderBy: { createdAt: 'asc' },
     });
-    return rows.map((l) => this.toDTO(l));
+    return rows.map(l => ({ ...this.toDTO(l), closure: closureOf(l, can(user.role, 'tree.restructure') && !l.subsidiary.retiredAt && l.subsidiary.reportingStatus === 'active') }));
   }
 
   async get(user: RequestUser, id: string): Promise<LocationDTO> {
     const location = await this.loadScoped(user, id);
-    return this.toDTO(location);
+    return { ...this.toDTO(location), closure: closureOf(location, can(user.role, 'tree.restructure') && !location.subsidiary.retiredAt && location.subsidiary.reportingStatus === 'active') };
   }
 
   /**
