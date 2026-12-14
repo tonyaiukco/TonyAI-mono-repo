@@ -188,10 +188,12 @@ function matchesSum(total: DashboardCounts, parts: DashboardCounts[]) {
 
 /** Validate each group against its direct children. Only company rows contribute to the KPI. */
 export function validDashboardRollup(rows: DashboardRow[], totals: DashboardCounts): boolean {
+  if (!Array.isArray(rows)) return false;
   const companies = new Set<string>();
   const groups = new Set<string>();
   const children = new Map<string, DashboardRow[]>();
   for (const row of rows) {
+    if (!row || !Array.isArray(row.cells) || row.cells.some(cell => !cell)) return false;
     if (row.rowKind === 'group') {
       if (groups.has(row.rowId)) return false;
       groups.add(row.rowId);
@@ -235,7 +237,7 @@ export function validDashboardRollup(rows: DashboardRow[], totals: DashboardCoun
 }
 
 export function validDashboardSummary(data: DashboardSummary, context: ReportingContext): boolean {
-  return data.reportingYear === context.year && isIsoDate(data.asOf)
+  return !!data && data.reportingYear === context.year && isIsoDate(data.asOf)
     && Array.isArray(data.rows)
     && data.rows.every(row => row && ['company', 'group'].includes(row.rowKind)
       && present(row.rowId) && present(row.name) && Array.isArray(row.cells)

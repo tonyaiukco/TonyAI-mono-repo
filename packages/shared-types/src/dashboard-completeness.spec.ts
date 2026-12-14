@@ -182,6 +182,16 @@ it.each(['completedDue', 'due', 'completedYear', 'expectedYear'] as const)(
     expect(validDashboardRollup([rollupRow('group', 'a', baseCounts), child], baseCounts)).toBe(true);
   });
 
+it('requires every direct child category on its group even with no expectations', () => {
+  for (const totals of [baseCounts, zero]) {
+    const child = rollupRow('company', 'b', totals, parentKey);
+    if (!totals.expectedYear) child.cells[0].state = 'not_applicable';
+    const group: DashboardRow = { ...child, rowKind: 'group', rowId: 'a', parent: null };
+    expect(validDashboardRollup([group, child], totals)).toBe(true);
+    expect(validDashboardRollup([{ ...group, cells: [], totals: zero }, child], totals)).toBe(false);
+  }
+});
+
 it('isolates duplicate group keys and unreachable groups without changing any sums', () => {
   const group: DashboardRow = { rowKind: 'group', rowId: 'a', parent: null, name: 'A', totals: zero, cells: [] };
   expect(validDashboardRollup([group, { ...group, rowId: 'b' }], zero)).toBe(true);
@@ -226,6 +236,18 @@ it('distinguishes source identities and rejects malformed pages', () => {
   for (const change of [{ subsidiaryId: 'b' }, { locationId: 't' }, { period: 'February' }] as const) {
     expect(valid({ ...page, missing: [item, { ...item, ...change }] })).toBe(true);
   }
+  const draft = { ...item, reason: 'draft', recordId: 'r' } as const;
+  for (const change of [{ recordId: 'other' }, { entry: 'read_only' }, { activityType: 'other' }] as const) {
+    expect(dashboardObligationKey(draft)).toBe(dashboardObligationKey({ ...draft, ...change }));
+  }
+  for (const delimiter of ['|', ':', ',', '/', '']) {
+    const left = { ...item, subsidiaryId: 'a' + delimiter + 'b', locationId: 'c' };
+    const right = { ...item, subsidiaryId: 'a', locationId: 'b' + delimiter + 'c' };
+    expect(valid({ ...page, missing: [left, right] })).toBe(true);
+  }
+  expect(valid({ ...page, missing: [null as never] })).toBe(false);
+  expect(valid({ ...page, pending: [null as never] })).toBe(false);
+  expect(valid(null as never)).toBe(false);
   // Changing only the category changes the display cell. Test the key independently of the page selector.
   expect(dashboardObligationKey(item)).not.toBe(dashboardObligationKey({ ...item, category: 'Water' }));
   const gas = { ...page, displayCategory: 'Natural Gas', missing: [{ ...item, category: 'Natural Gas' }, leakage] } satisfies DashboardDetails;
@@ -238,9 +260,19 @@ it('distinguishes source identities and rejects malformed pages', () => {
     { ...selector, displayCategory: 'Mobile Combustion' })).toBe(false);
 });
 
-it('represents all sites closed before the year without a fallback obligation', () => {
+it('accepts not_applicable and rejects missing for a site category with zero expectations', () => {
   const cell: DashboardCell = { ...zero, displayCategory: 'Electricity', state: 'not_applicable' };
   const row: DashboardRow = { rowKind: 'company', rowId: 'a', name: 'Plant', parent: null, cells: [cell], totals: zero };
   expect(validDashboardSummary({ ...empty.data, rows: [row] }, empty.context)).toBe(true);
   expect(validDashboardCell({ ...cell, state: 'missing' }, empty.data.asOf, 2026)).toBe(false);
+});
+
+it('rejects null summary structures without throwing', () => {
+  const row = rollupRow('company', 'a', baseCounts);
+  expect(validDashboardCell(null as never, '2026-01-01', 2026)).toBe(false);
+  expect(validDashboardSummary(null as never, empty.context)).toBe(false);
+  for (const rows of [null, [null], [{ ...row, cells: [null] }]]) {
+    expect(validDashboardRollup(rows as never, baseCounts)).toBe(false);
+    expect(validDashboardSummary({ ...empty.data, rows: rows as never, totals: baseCounts }, empty.context)).toBe(false);
+  }
 });

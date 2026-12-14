@@ -74,6 +74,8 @@ it('isolates annual Water choices and applies declaration guards to runtime writ
   await expect(changeControl(declared.id)).rejects.toThrow(/control_change_blocked/);
   await expect(owner.subsidiary.update({ where: { id: declared.id }, data: { nodeType: 'sector_group' } }))
     .rejects.toThrow(/node_type_fixed/);
+  await expect(runtime.$executeRaw`UPDATE boundary_declaration_entities SET subsidiary_id = subsidiary_id WHERE false`)
+    .rejects.toThrow(/42501|permission denied/i);
   // Use the owner to reach the UPDATE trigger. The runtime cannot update subsidiary_id.
   await expect(owner.boundaryDeclarationEntity.updateMany({ where: declaredKey, data: { subsidiaryId: associate.id } }))
     .rejects.toThrow(/TA022/);

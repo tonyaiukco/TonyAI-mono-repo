@@ -180,7 +180,7 @@ it('rejects invalid display filters and malformed or misdirected entry targets',
   await expect(api.dashboardDetails(context, { ...selection, displayCategory: 'Fuel' })).rejects.toMatchObject({ status: 400 });
   expect(fetchMock).not.toHaveBeenCalled();
   const selector = { ...selection, rowKind: 'company', rowId: 'sub-a' } as const;
-  for (const change of [{ reportingYear: 2026 }, { subsidiaryId: 'other' }, { subsidiaryName: ' ' }, { category: 'Water' },
+  for (const change of [{ subsidiaryId: ' ' }, { reportingYear: 2026 }, { subsidiaryId: 'other' }, { subsidiaryName: ' ' }, { category: 'Water' },
     { kind: 'company_month' }, { period: 'Q1' }, { locationId: 's' }, { locationName: 'Site' }, { entry: 'unknown' },
     { entry: 'reopen_required' }, { activityType: '' }, { reason: 'unknown' }, { recordId: '' },
     { reason: 'no_record', recordId: 'r' }]) {
@@ -258,10 +258,10 @@ it.each([null, '2026-03'])('preserves the expected reopen month %s even on confl
 
 it.each([undefined, {}, { expectedLastOperatingMonth: '2026-13' }, { expectedLastOperatingMonth: false }])(
   'rejects an omitted or invalid reopen month %j before sending', async body => {
-  await expect(api.reopenLocation('s', body as Parameters<typeof api.reopenLocation>[1]))
-    .rejects.toMatchObject({ status: 400, code: 'location_operating_month_invalid' });
-  expect(fetchMock).not.toHaveBeenCalled();
-});
+    await expect(api.reopenLocation('s', body as Parameters<typeof api.reopenLocation>[1]))
+      .rejects.toMatchObject({ status: 400, code: 'location_operating_month_invalid' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 
 const closedSite = { state: 'closed', lastOperatingMonth: '2026-03', retiredAt: '2026-05-01T00:00:00Z',
   retiredBy: 'operator', actions: ['reopen'] };
@@ -269,7 +269,7 @@ const openSite = { state: 'open', lastOperatingMonth: null, retiredAt: null, ret
 
 it.each([
   ['state', 'open'], ['lastOperatingMonth', '2026-02'], ['retiredAt', null], ['retiredBy', null],
-  ['actions', ['close']], ['actions', 'reopen'],
+  ['actions', ['close']], ['actions', 'reopen'], ['retiredBy', ' '], ['retiredAt', ' '],
 ] as const)('rejects a close result with only %s wrong', async (field, value) => {
   respond({ locationId: 's', closure: { ...closedSite, [field]: value } });
   await expect(api.closeLocation('s', { lastOperatingMonth: '2026-03' })).rejects.toMatchObject({ status: 502 });
@@ -284,7 +284,7 @@ it.each([
 });
 
 it.each([
-  [1999, true, null], [2101, true, null], [2026.5, true, null], [2026, 'true', null],
+  [2026, undefined, null], [2026, false, 1], [1999, true, null], [2101, true, null], [2026.5, true, null], [2026, 'true', null],
   [2026, null, false], [2026, true, 'false'], [2026, true, undefined], [2026, true, 0],
 ] as const)('rejects invalid Water inputs (%s, %s, %s) before sending', async (year, selected, expectedSelected) => {
   const edit = { selected, expectedSelected } as Parameters<typeof api.setAnnualWater>[2];
@@ -292,7 +292,7 @@ it.each([
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it.each([{ reportingYear: 2025 }, { selected: false }, { selected: 'true' }])(
+it.each([{ status: 'unknown' }, { subsidiaryId: ' ' }, { reportingYear: 2025 }, { selected: false }, { selected: 'true' }])(
   'rejects a Water result with one changed field %j', async change => {
     respond({ status: 'applied', subsidiaryId: 'a', reportingYear: 2026, selected: true, ...change });
     await expect(api.setAnnualWater(2026, 'a', { selected: true, expectedSelected: null })).rejects.toMatchObject({ status: 502 });
@@ -318,4 +318,15 @@ it.each([{ rowKind: 'other' }, { rowId: '' }, { cursor: ' ' }, { cursor: null }]
     const params = { ...selection, ...change } as Parameters<typeof api.dashboardDetails>[1];
     await expect(api.dashboardDetails(context, params)).rejects.toMatchObject({ status: 400 });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+it.each([0, 1.5, '1', null, undefined])('rejects one invalid affected record count %j', async affectedRecords => {
+  respond({ status: 'confirmation_required', subsidiaryId: 'a', reportingYear: 2026, selected: false, affectedRecords });
+  await expect(api.setAnnualWater(2026, 'a', { selected: false, expectedSelected: true })).rejects.toMatchObject({ status: 502 });
+});
+
+it.each([{ rows: null }, { unconfirmedLocations: null }, { unconfirmedLocations: [null] }, { asOf: '2027-02-29' }])(
+  'rejects one malformed summary field %j', async change => {
+    respond({ context, data: { ...summary, ...change } });
+    await expect(api.dashboardCompleteness(context)).rejects.toMatchObject({ status: 502 });
   });
