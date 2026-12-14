@@ -233,6 +233,8 @@ it('distinguishes source identities and rejects malformed pages', () => {
   const selector = { rowKind: 'group', rowId: 'g', displayCategory: 'Electricity' } as const;
   const page: DashboardDetails = { ...selector, reportingYear: 2026, missing: [item], pending: [], nextCursor: null };
   const valid = (data: DashboardDetails) => validDashboardDetails(data, { year: 2026 }, selector);
+  expect(valid(page)).toBe(true);
+  expect(valid({ ...page, missing: [{ ...item, subsidiaryId: ' ' }] })).toBe(false);
   for (const change of [{ subsidiaryId: 'b' }, { locationId: 't' }, { period: 'February' }] as const) {
     expect(valid({ ...page, missing: [item, { ...item, ...change }] })).toBe(true);
   }
@@ -265,6 +267,17 @@ it('accepts not_applicable and rejects missing for a site category with zero exp
   const row: DashboardRow = { rowKind: 'company', rowId: 'a', name: 'Plant', parent: null, cells: [cell], totals: zero };
   expect(validDashboardSummary({ ...empty.data, rows: [row] }, empty.context)).toBe(true);
   expect(validDashboardCell({ ...cell, state: 'missing' }, empty.data.asOf, 2026)).toBe(false);
+});
+
+it('checks the date on empty summaries and row kind even when all totals are zero', () => {
+  const valid = (data: DashboardResponse['data']) => validDashboardSummary(data, empty.context);
+  expect(valid(empty.data)).toBe(true);
+  expect(valid({ ...empty.data, asOf: '2026-02-29' })).toBe(false);
+  const row: DashboardRow = { rowKind: 'company', rowId: 'a', name: 'Plant', parent: null, cells: [], totals: zero };
+  expect(valid({ ...empty.data, rows: [row] })).toBe(true);
+  expect(valid({ ...empty.data, rows: [{ ...row, rowKind: 'other' as never }] })).toBe(false);
+  expect(validDashboardRollup([row], zero)).toBe(true);
+  expect(validDashboardRollup([{ ...row, cells: null as never }], zero)).toBe(false);
 });
 
 it('rejects null summary structures without throwing', () => {

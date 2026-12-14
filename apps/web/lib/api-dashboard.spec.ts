@@ -330,3 +330,17 @@ it.each([{ rows: null }, { unconfirmedLocations: null }, { unconfirmedLocations:
     respond({ context, data: { ...summary, ...change } });
     await expect(api.dashboardCompleteness(context)).rejects.toMatchObject({ status: 502 });
   });
+
+it('rejects confirmation_required when selecting Water', async () => {
+  respond({ status: 'confirmation_required', subsidiaryId: 'a', reportingYear: 2026, selected: true, affectedRecords: 1 });
+  await expect(api.setAnnualWater(2026, 'a', { selected: true, expectedSelected: null })).rejects.toMatchObject({ status: 502 });
+});
+
+it.each([
+  ['close', api.closeLocation],
+  ['confirm', api.confirmLocationClosure],
+] as const)('rejects a null month for %s without sending a request', async (_, call) => {
+  await expect(call('s', { lastOperatingMonth: null as never }))
+    .rejects.toMatchObject({ status: 400, code: 'location_operating_month_invalid' });
+  expect(fetchMock).not.toHaveBeenCalled();
+});
