@@ -10,7 +10,7 @@ import { errorBody, ResourceNotFoundError } from '../common/api-error';
 import { codedConstraint } from '../common/coded-validation.pipe';
 import { ParseUuidParamPipe } from '../common/parse-uuid-param.pipe';
 import { ReportingYearClosedError } from '../inventory-boundary/errors';
-import { lockReportingYear } from '../inventory-boundary/year-closure';
+import { lockReportingYear, lockSiteYears, withYearLockTimeout } from '../inventory-boundary/year-closure';
 import { PrismaService } from '../prisma/prisma.service';
 
 const calendar = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit' });
@@ -54,32 +54,38 @@ function closureOf(site: Site, allowed: boolean): LocationClosure {
 type PhysicalSite = Pick<Location, 'createdAt'> & Partial<Pick<Location, 'retiredAt' | 'lastOperatingMonth'>>;
 const localYear = (instant: Date) => Number(istanbulMonth(instant).slice(0, 4));
 
-/** Call under the tenant admin lock and year locks or the organisation deletion lock.
- * A retired physical site still suppresses the no-site company fallback. */
+/** A retired site still suppresses the no-site company fallback. An open
+ * year, even a historic one, can inherit a newly registered site. Closing a
+ * year freezes those inherited sites at its earliest active closure. */
 export async function locationAffectsClosedYear(tx: Prisma.TransactionClient, organisationId: string, subsidiaryId: string,
   site: PhysicalSite, transition?: { id: string; cutoffYear: number | null }): Promise<boolean> {
   const retiredYear = site.retiredAt && !site.lastOperatingMonth ? localYear(site.retiredAt) : null;
-  // An unconfirmed site still counts through its retirement year. Reopening
-  // restores inherited coverage only in subsequent years.
   const from = transition?.cutoffYear === null && retiredYear !== null
-    ? retiredYear + 1 : transition?.cutoffYear ?? localYear(site.createdAt);
+    ? retiredYear + 1 : transition?.cutoffYear ?? REPORTING_YEAR_MIN;
   const closed = await tx.reportingYearClosure.findMany({
     where: { organisationId, reopenedAt: null, reportingYear: { gte: from }, OR: [{ subsidiaryId: null }, { subsidiaryId }] },
-    select: { reportingYear: true },
+    select: { reportingYear: true, closedAt: true },
   });
-  const years = closed.map(c => c.reportingYear);
-  if (!years.length) return false;
-  if (transition?.cutoffYear && years.includes(transition.cutoffYear)) return true;
-  const scope = { organisationId, subsidiaryId };
-  // Confirming a legacy cutoff cannot remove inherited coverage after
-  // retirement a second time. Explicit annual site declarations are separate.
+  if (!closed.length) return false;
+  const earliest = new Map<number, Date>();
+  for (const { reportingYear, closedAt } of closed) {
+    const previous = earliest.get(reportingYear);
+    if (!previous || closedAt < previous) earliest.set(reportingYear, closedAt);
+  }
+  // Confirming an old retirement cannot remove inherited coverage twice.
   const confirming = transition?.cutoffYear != null && retiredYear !== null;
-  const inherited = confirming ? years.filter(y => y <= retiredYear) : years;
+  const inherited = [...earliest].filter(([year, at]) =>
+    site.createdAt <= at && (!confirming || year <= retiredYear)).map(([year]) => year);
+  if (transition?.cutoffYear && inherited.includes(transition.cutoffYear)) return true;
+  if (!transition && !inherited.length) return false;
+  const scope = { organisationId, subsidiaryId };
+  // Explicit annual site declarations remain protected even for a site
+  // registered after the earliest closure.
+  const company = { locationId: null, declaration: { reportingYear: { in: inherited } } };
   const affected = await tx.boundaryDeclarationEntity.findMany({
     where: { ...scope, ...(transition ? { OR: [
-      { locationId: transition.id }, { locationId: null, ...(confirming ? { declaration: { reportingYear: { in: inherited } } } : {}) },
-    ] } : { locationId: null }),
-      declaration: { reportingYear: { in: years } } },
+      { locationId: transition.id, declaration: { reportingYear: { in: [...earliest.keys()] } } }, company,
+    ] } : company) },
     select: { locationId: true, waterSelected: true, declaration: { select: {
       cells: { where: scope, select: { subsidiaryId: true, locationId: true, category: true, applicability: true } },
       sources: { where: scope, select: { subsidiaryId: true, mapping: true, category: true, applicability: true } },
@@ -118,25 +124,30 @@ export class LocationClosureController {
     value: string | null): Promise<LocationClosureResult> {
     const organisationId = user.organisationId;
     if (!organisationId || !can(user.role, 'tree.restructure')) throw new ForbiddenException();
-    return this.prisma.$transaction(async tx => {
+    return withYearLockTimeout(this.prisma, async tx => {
       const actor = await lockAndReadActor(tx, user, organisationId, 'tree.restructure');
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('tonyai.subsidiary_tree'), hashtext(${organisationId}))`;
       const where = { id, subsidiaryId: { in: user.accessibleSubsidiaryIds }, subsidiary: { organisationId } };
-      const observed = await tx.location.findFirst({ where, select: { subsidiaryId: true } });
+      const observed = await tx.location.findFirst({ where, select: { subsidiaryId: true, retiredAt: true } });
       if (!observed) throw new ResourceNotFoundError('location_not_found');
       const { subsidiaryId } = observed;
       const year = value ? Number(value.slice(0, 4)) : null;
-      // A cutoff can remove expectations in every later year. Lock in ascending order before site rows.
-      // Reopening an unconfirmed retirement can also restore inherited obligations.
-      await lockReportingYear(tx, organisationId, year ?? REPORTING_YEAR_MIN, REPORTING_YEAR_MAX);
+      // A legacy site still counted through its retirement year. Reopening
+      // restores only subsequent years, a confirmed cutoff includes its own.
+      if (action === 'reopen') {
+        if (year === null && !observed.retiredAt) throw closureConflict();
+        await lockSiteYears(tx, organisationId, year ?? localYear(observed.retiredAt!) + 1);
+      } else {
+        await lockReportingYear(tx, organisationId, year!, REPORTING_YEAR_MAX);
+      }
       await tx.$queryRaw`SELECT id FROM subsidiaries WHERE id = ${subsidiaryId}::uuid AND organisation_id = ${organisationId}::uuid FOR SHARE`;
-      // A direct entry can already hold a shared site lock while waiting on the year.
-      // Never wait on that site with the exclusive year lock held.
+      // Never wait on a busy site while holding year locks.
       const held = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM locations WHERE id = ${id}::uuid AND subsidiary_id = ${subsidiaryId}::uuid FOR UPDATE SKIP LOCKED`;
       if (!held.length) throw closureConflict();
       const site = await tx.location.findFirst({ where: { ...where, subsidiaryId }, include: { subsidiary: true } });
       if (!site) throw new ResourceNotFoundError('location_not_found');
+      if (year === null && observed.retiredAt?.getTime() !== site.retiredAt?.getTime()) throw closureConflict();
       const parent = site.subsidiary;
       if (parent.retiredAt || parent.reportingStatus !== 'active' || !holdsRecords(parent)) throw closureConflict();
       const before = closureOf(site, false);

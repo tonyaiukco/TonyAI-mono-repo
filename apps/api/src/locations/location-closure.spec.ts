@@ -103,7 +103,7 @@ describe('location closure', () => {
 
   it.each(['Electricity', 'Natural Gas', 'Water'])('protects an inherited %s window without an explicit site entity', async category => {
     const { controller, tx, audit } = setup();
-    tx.reportingYearClosure.findMany.mockResolvedValue([{ reportingYear: 2026 }]);
+    tx.reportingYearClosure.findMany.mockResolvedValue([{ reportingYear: 2026, closedAt: new Date('2026-04-01') }]);
     tx.boundaryDeclarationEntity.findMany.mockResolvedValue([{ locationId: null, waterSelected: category === 'Water',
       declaration: { cells: [{ subsidiaryId: 'sub-1', locationId: null, category, applicability: 'included' }], sources: [] },
     }]);
@@ -111,8 +111,9 @@ describe('location closure', () => {
       response: { code: 'reporting_year_closed' },
     });
     expect(tx.boundaryDeclarationEntity.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
-      organisationId: 'org-1', subsidiaryId: 'sub-1', declaration: { reportingYear: { in: [2026] } },
-      OR: [{ locationId: 'site' }, { locationId: null }],
+      organisationId: 'org-1', subsidiaryId: 'sub-1',
+      OR: [{ locationId: 'site', declaration: { reportingYear: { in: [2026] } } },
+        { locationId: null, declaration: { reportingYear: { in: [2026] } } }],
     } }));
     expect(tx.location.update).not.toHaveBeenCalled();
     expect(audit.record).not.toHaveBeenCalled();
@@ -126,21 +127,49 @@ describe('location closure', () => {
     expect(tx.reportingYearClosure.findMany.mock.calls[0][0].where.reportingYear).toEqual({ gte: 2026 });
   });
 
+  it.each([
+    { retiredAt: new Date('2024-12-31T21:00:00Z'), lastOperatingMonth: null, year: 2026, expected: null },
+    { ...closed, year: 2025, expected: '2025-03' },
+  ])('takes shared locks for reopening starting at $year', async ({ year, expected, ...site }) => {
+    const { controller, tx } = setup({ ...site, createdAt: new Date('2024-01-01') });
+    await controller.reopen(user, 'site', { expectedLastOperatingMonth: expected });
+    const shared = tx.$executeRaw.mock.calls.find(([sql]) => sql.join('?').includes('pg_advisory_xact_lock_shared'));
+    expect(shared?.slice(1)).toEqual(['org-1', year, 2100]);
+    expect(shared?.[0].join('?')).toContain('ORDER BY y');
+    expect(tx.reportingYearClosure.findMany.mock.calls[0][0].where.reportingYear).toEqual({ gte: year });
+  });
+
+  it.each([true, false])('guards only explicit declarations after the earliest cutoff (explicit = %s)', async explicit => {
+    const { controller, tx } = setup();
+    tx.reportingYearClosure.findMany.mockResolvedValue([
+      { reportingYear: 2025, closedAt: new Date('2025-01-01') },
+      { reportingYear: 2025, closedAt: new Date('2025-05-01') },
+    ]);
+    tx.boundaryDeclarationEntity.findMany.mockResolvedValue(explicit ? [{ locationId: 'site' }] : []);
+    const close = controller.close(user, 'site', { lastOperatingMonth: '2025-03' });
+    if (explicit) await expect(close).rejects.toMatchObject({ response: { code: 'reporting_year_closed' } });
+    else await expect(close).resolves.toMatchObject({ closure: { state: 'closed' } });
+    expect(tx.boundaryDeclarationEntity.findMany.mock.calls[0][0].where.OR).toEqual([
+      { locationId: 'site', declaration: { reportingYear: { in: [2025] } } },
+      { locationId: null, declaration: { reportingYear: { in: [] } } },
+    ]);
+  });
+
   it('limits confirmation checks after retirement to explicit site declarations', async () => {
     const { controller, tx } = setup(legacy);
-    tx.reportingYearClosure.findMany.mockResolvedValue([{ reportingYear: 2026 }]);
+    tx.reportingYearClosure.findMany.mockResolvedValue([{ reportingYear: 2026, closedAt: new Date('2026-04-01') }]);
     tx.boundaryDeclarationEntity.findMany.mockResolvedValue([]);
     await expect(controller.confirm(user, 'site', { lastOperatingMonth: '2025-03' })).resolves.toMatchObject({
       closure: { state: 'closed' },
     });
     expect(tx.boundaryDeclarationEntity.findMany.mock.calls[0][0].where.OR).toEqual([
-      { locationId: 'site' }, { locationId: null, declaration: { reportingYear: { in: [] } } },
+      { locationId: 'site', declaration: { reportingYear: { in: [2026] } } }, { locationId: null, declaration: { reportingYear: { in: [] } } },
     ]);
   });
 
   it('protects a later inherited year when an unconfirmed legacy site reopens', async () => {
     const { controller, tx } = setup(legacy);
-    tx.reportingYearClosure.findMany.mockResolvedValue([{ reportingYear: 2026 }]);
+    tx.reportingYearClosure.findMany.mockResolvedValue([{ reportingYear: 2026, closedAt: new Date('2026-04-01') }]);
     tx.boundaryDeclarationEntity.findMany.mockResolvedValue([{ locationId: null, waterSelected: true }]);
     await expect(controller.reopen(user, 'site', { expectedLastOperatingMonth: null })).rejects.toMatchObject({
       response: { code: 'reporting_year_closed' },
@@ -150,7 +179,7 @@ describe('location closure', () => {
 
   it('does not block a closure for a later closed year with only company obligations', async () => {
     const { controller, tx } = setup();
-    tx.reportingYearClosure.findMany.mockResolvedValue([{ reportingYear: 2026 }]);
+    tx.reportingYearClosure.findMany.mockResolvedValue([{ reportingYear: 2026, closedAt: new Date('2026-04-01') }]);
     tx.boundaryDeclarationEntity.findMany.mockResolvedValue([{ locationId: null, waterSelected: false, declaration: {
       cells: [{ subsidiaryId: 'sub-1', locationId: null, category: 'Electricity', applicability: 'excluded' },
         { subsidiaryId: 'sub-1', locationId: null, category: 'Fuel', applicability: 'included' }],
@@ -163,7 +192,7 @@ describe('location closure', () => {
 
   it.each([2025, 2026])('protects closed year %i affected by the cutoff', async reportingYear => {
     const { controller, tx, audit } = setup();
-    tx.reportingYearClosure.findMany.mockResolvedValue([{ reportingYear }]);
+    tx.reportingYearClosure.findMany.mockResolvedValue([{ reportingYear, closedAt: new Date('2026-04-01') }]);
     tx.boundaryDeclarationEntity.findMany.mockResolvedValue([{ locationId: 'site' }]);
     await expect(controller.close(user, 'site', { lastOperatingMonth: '2025-03' })).rejects.toMatchObject({
       response: { code: 'reporting_year_closed' },

@@ -3,7 +3,7 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma } from '@tonyai/db';
 import {
   can,
-  treeActionsFor, REPORTING_YEAR_MIN, REPORTING_YEAR_MAX,
+  treeActionsFor,
   type CompanyTreeDTO,
   type CompanyTreeNodeDTO,
   type CompanyTreePersonDTO,
@@ -16,6 +16,7 @@ import { lockAndReadActor } from '../auth/access-admin.service';
 import type { RequestUser } from '../auth/auth.types';
 import { recordScopeSql } from '../activity-records/record-scope';
 import { ResourceNotFoundError } from '../common/api-error';
+import { lockSiteYears, withYearLockTimeout } from '../inventory-boundary/year-closure';
 import { PrismaService } from '../prisma/prisma.service';
 import { SubsidiariesService } from '../subsidiaries/subsidiaries.service';
 import { nodeMoveBlocked, nodePlacementInvalid, treeTriggerRefusal } from '../subsidiaries/tree-errors';
@@ -200,13 +201,12 @@ export class CompanyTreeService {
       await this.subsidiaries.update(user, targetId, { parentId });
       return this.read(user);
     }
-    await this.prisma.$transaction(async (tx) => {
+    await withYearLockTimeout(this.prisma, async (tx) => {
       const admin = await lockAndReadActor(tx, user, organisationId, 'tree.restructure');
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('tonyai.subsidiary_tree'), hashtext(${organisationId}))`;
       // Exclude year closure but allow a record writer holding the site to
       // finish its shared year check before we recheck references below.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext('tonyai.year:' || ${organisationId}::text), y)
-        FROM (SELECT generate_series(${REPORTING_YEAR_MIN}::integer, ${REPORTING_YEAR_MAX}::integer) AS y ORDER BY y) years`;
+      await lockSiteYears(tx, organisationId);
       const [location] = await tx.$queryRaw<{ subsidiaryId: string; retiredAt: Date | null; createdAt: Date }[]>`
         SELECT l.subsidiary_id::text AS "subsidiaryId", l.retired_at AS "retiredAt", l.created_at AS "createdAt"
           FROM locations l JOIN subsidiaries s ON s.id = l.subsidiary_id

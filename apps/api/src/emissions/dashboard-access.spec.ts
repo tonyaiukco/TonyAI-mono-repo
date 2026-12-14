@@ -28,7 +28,7 @@ function build(closures: Array<{ subsidiaryId: string | null }> = []) {
       cells: ['Electricity', 'Fuel'].map(category => ({ category, subsidiaryId, locationId: null, applicability: 'included' })) }) },
     location: { findMany: async () => [] },
     periodLock: { findMany: async () => [] },
-    reportingYearClosure: { findMany: async () => closures },
+    reportingYearClosure: { findMany: async () => closures.map(c => ({ ...c, closedAt: new Date() })) },
     $queryRaw: vi.fn().mockResolvedValue([]),
   };
   const prisma = { $transaction: vi.fn(fn => fn(tx)) };

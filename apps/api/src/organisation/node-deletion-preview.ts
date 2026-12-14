@@ -3,6 +3,7 @@ import { hasStoredCalculation } from './deletion-calculations';
 import type { Prisma } from '@tonyai/db';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { errorBody, ResourceNotFoundError } from '../common/api-error';
+import { lockSiteYears } from '../inventory-boundary/year-closure';
 import { lockAndReadSelectorActor } from '../auth/access-admin.service';
 import { can } from '@tonyai/shared-types';
 import type { RequestUser } from '../auth/auth.types';
@@ -184,6 +185,8 @@ export async function inspectNode(tx: Prisma.TransactionClient, user: RequestUse
     throw new ForbiddenException(errorBody('deletion_forbidden', 'You cannot delete this item.'));
   }
   if (deleting) {
+    // Match closure lock order before taking any tenant or site row lock.
+    if (target.kind === 'location') await lockSiteYears(tx, target.organisationId);
     // Serialise tenant FK writers (closures, reports, imports) as well as direct node FK writers.
     await tx.$queryRaw`SELECT id FROM organisations WHERE id = ${target.organisationId}::uuid FOR UPDATE`;
     const company = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM subsidiaries

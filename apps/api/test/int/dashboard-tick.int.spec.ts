@@ -1,3 +1,4 @@
+import { MONTH_NAMES } from '@tonyai/shared-types';
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { DashboardClock } from '../../src/emissions/dashboard-evaluation';
@@ -51,7 +52,7 @@ it('counts all thirteen physical sites after a company tick and credits only the
   }
 }, 90000);
 
-it('filters inherited sites at Istanbul year boundaries and keeps explicit historic site windows', async () => {
+it('keeps inherited sites added after year end in open years and respects explicit windows', async () => {
   const tenant = await createTenant();
   const owner = connectOwner();
   const runtime = connect();
@@ -74,14 +75,15 @@ it('filters inherited sites at Istanbul year boundaries and keeps explicit histo
     } });
     const context = { subsidiaryId, year: 2025, category: 'Electricity' } as const;
     const { summary } = await service.read(users.masterkey, context);
-    expect(summary.totals).toMatchObject({ expectedYear: 18, due: 18 });
+    expect(summary.totals).toMatchObject({ expectedYear: 30, due: 30 });
     expect(summary.unconfirmedLocations).toEqual([]);
     const { details } = await service.read(users.masterkey, context,
       { rowId: subsidiaryId, rowKind: 'company', displayCategory: context.category });
     expect(details!.missing.filter(r => r.locationId === last.id)).toHaveLength(12);
     expect(details!.missing.filter(r => r.locationId === historic.id).map(r => r.period))
       .toEqual(['July', 'August', 'September', 'October', 'November', 'December']);
-    expect(details!.missing).toHaveLength(18);
+    expect(details!.missing.filter(r => r.locationId === future.id)).toHaveLength(12);
+    expect(details!.missing).toHaveLength(30);
   } finally {
     await tenant.cleanup();
     await Promise.all([owner.$disconnect(), runtime.$disconnect()]);
@@ -150,3 +152,56 @@ it('ranks annual Fuel candidates only after restricting credits to the declared 
     await Promise.all([owner.$disconnect(), runtime.$disconnect()]);
   }
 });
+
+it('credits a historic company tick at both physical sites and preserves it after closure', async () => {
+  const http = await startHttpApp();
+  const clock = vi.spyOn(http.app.get(DashboardClock), 'today').mockReturnValue('2026-12-14');
+  const db = connectOwner();
+  const tenant = await createTenant();
+  const { subsidiaryId, organisationId, users } = tenant;
+  const admin = users.masterkey.id;
+  try {
+    const sites = await db.location.createManyAndReturn({ data: [1, 2].map(i => ({
+      name: 'Historic ' + i, subsidiaryId, geographyCode: 'UK', createdAt: new Date('2026-03-01'),
+    })) });
+    const category = 'Electricity';
+    const tick = await http.call(admin, 'PUT', '/boundary-declarations/2025/cells',
+      { subsidiaryId, locationId: null, category, applicability: 'included' });
+    expect(tick.status, tick.text).toBe(200);
+    const path = '/emissions/context/dashboard-completeness';
+    const details = async () => (await http.call(admin, 'GET',
+      path + '/details?year=2025&rowKind=company&rowId=' + subsidiaryId + '&displayCategory=Electricity')).json.data;
+    const cell = async () => {
+      const response = await http.call(admin, 'GET', path + '?year=2025&category=Electricity&subsidiaryId=' + subsidiaryId);
+      expect(response.status, response.text).toBe(200);
+      return response.json.data.rows.find((row: { rowKind: string }) => row.rowKind === 'company').cells[0];
+    };
+    const missing = (await details()).missing;
+    expect(missing).toHaveLength(24);
+    for (const site of sites) {
+      expect(missing.filter((item: { locationId: string }) => item.locationId === site.id))
+        .toEqual(MONTH_NAMES.map(period => expect.objectContaining({ period, requiredInput: 'site_month' })));
+    }
+    const ids: string[] = [];
+    for (const { id: locationId } of sites) for (const periodValue of MONTH_NAMES) {
+      const record = await createRecord(db, tenant, { category, reportingYear: 2025, locationId,
+        periodValue, status: 'approved', activityValue: 10 });
+      ids.push(record.id);
+    }
+    await attachEvidence(db, tenant, ids);
+    const complete = await cell();
+    expect(complete).toMatchObject({ expectedYear: 24, completedYear: 24, due: 24, completedDue: 24, state: 'complete' });
+    expect(await details()).toMatchObject({ missing: [], pending: [] });
+    await db.reportingYearClosure.create({ data: { organisationId, reportingYear: 2025, scope: 'organisation',
+      closedAt: new Date('2026-04-01'), closedBy: admin, openKey: organisationId + ':2025:organisation' } });
+    const added = await http.call(admin, 'POST', '/locations', { subsidiaryId, name: 'After closure', locationType: 'office' });
+    expect(added.status, added.text).toBe(201);
+    expect(await cell()).toEqual(complete);
+    expect((await details()).missing).toEqual([]);
+  } finally {
+    clock.mockRestore();
+    await tenant.cleanup();
+    await db.$disconnect();
+    await http.close();
+  }
+}, 90000);

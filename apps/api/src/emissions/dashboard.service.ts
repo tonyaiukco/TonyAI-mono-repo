@@ -73,18 +73,15 @@ export class DashboardService {
       const ids = companies.map(n => n.id);
       if (!ids.length) return finish();
       const filters = selection ? [selection.displayCategory] : displays;
-      const [declaration, locks, closed] = await Promise.all([
+      const [declaration, locks] = await Promise.all([
         readDashboardDeclaration(tx, organisationId, reportingYear, ids),
         selection ? tx.periodLock.findMany({ where: { reportingYear, subsidiaryId: { in: ids } },
           select: { subsidiaryId: true, periodValue: true } }) : [],
-        selection ? tx.reportingYearClosure.findMany({ where: { organisationId, reportingYear, reopenedAt: null,
-          OR: [{ subsidiaryId: null }, { subsidiaryId: { in: ids } }] }, select: { subsidiaryId: true } }) : [],
       ]);
       const locked = new Set(locks.map(l => l.subsidiaryId + '/' + l.periodValue));
-      const closedYears = new Set(closed.map(c => c.subsidiaryId));
       const warnings = new Map<string, DashboardLocation>();
       const plans = companies.map(node => {
-        const editable = mayAuthorRecords(user) && !node.retiredAt && !closedYears.has(null) && !closedYears.has(node.id);
+        const editable = mayAuthorRecords(user) && !node.retiredAt && !declaration?.closedCompanies.has(node.id);
         const items = filters.flatMap(display => {
           const categories = permitted(user, node.id, display, context);
           if (!categories.length) return [];

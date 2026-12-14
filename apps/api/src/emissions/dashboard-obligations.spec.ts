@@ -1,8 +1,8 @@
 import { outstanding } from './dashboard-details';
 import { DashboardClock, evaluateCell } from './dashboard-evaluation';
 import { indexDashboardRecords, type DashboardRecord } from './dashboard-credit';
-import { expect, it } from 'vitest';
-import { generateObligations, type DashboardDeclaration } from './dashboard-obligations';
+import { expect, it, vi } from 'vitest';
+import { generateObligations, readDashboardDeclaration, type DashboardDeclaration } from './dashboard-obligations';
 
 const company = { id: 'a', name: 'Plant' };
 const own = { subsidiaryId: 'a', location: null, locationId: null, firstMonth: 1, lastMonth: 12, waterSelected: true };
@@ -13,7 +13,7 @@ const site = (locationId: string, month?: string | null) => ({
 const policy = { subsidiaryId: 'a', category: 'Electricity', level: 'sites' };
 const cell = { subsidiaryId: 'a', category: 'Electricity', locationId: null, applicability: 'included' };
 const base: NonNullable<DashboardDeclaration> & { policies: typeof policy[] } = {
-  reportingYear: 2025, inactiveSites: new Set(), entities: [own, site('s'), site('t')], cells: [cell], policies: [policy], sources: [],
+  reportingYear: 2025, closedCompanies: new Set(), inactiveSites: new Set(), entities: [own, site('s'), site('t')], cells: [cell], policies: [policy], sources: [],
 };
 const read = (change: Partial<typeof base>) => generateObligations({ ...base, ...change }, company, ['Electricity'], true).obligations;
 
@@ -211,4 +211,55 @@ it('makes a locked quarter or year read-only for the corresponding site months',
   for (const [period, entry] of [['Q1', 'read_only'], ['Annual', 'read_only'], ['Q2', 'eligible']]) {
     expect(outstanding(rows[0], [], '2025-12-01', value => value === period)?.item.entry).toBe(entry);
   }
+});
+
+async function readSites(closures: { subsidiaryId: string | null; closedAt: Date }[], retiredAt: Date | null = null) {
+  const tx = {
+    boundaryDeclaration: { findUnique: vi.fn().mockResolvedValue({ ...base, entities: [own] }) },
+    reportingYearClosure: { findMany: vi.fn().mockResolvedValue(closures) },
+    location: { findMany: vi.fn().mockResolvedValue([1, 2, 3].map(day => ({
+      id: String(day), subsidiaryId: 'a', name: 'Site ' + day, createdAt: new Date(Date.UTC(2026, 2, day)),
+      retiredAt, lastOperatingMonth: null,
+    }))) },
+  };
+  const declaration = await readDashboardDeclaration(tx as unknown as Parameters<typeof readDashboardDeclaration>[0], 'org', 2025, ['a']);
+  expect(tx.reportingYearClosure.findMany).toHaveBeenCalledWith(expect.objectContaining({
+    where: { organisationId: 'org', reportingYear: 2025, reopenedAt: null,
+      OR: [{ subsidiaryId: null }, { subsidiaryId: { in: ['a'] } }] },
+  }));
+  return generateObligations(declaration, company, ['Electricity'], true);
+}
+
+it.each([null, 'a'])('uses the earliest active closure (%s), including sites created exactly at the cutoff', async scope => {
+  const later = { subsidiaryId: scope === null ? 'a' : null, closedAt: new Date('2026-03-03') };
+  const first = { subsidiaryId: scope, closedAt: new Date('2026-03-02') };
+  for (const closures of [[later, first], [first, later]]) {
+    const { obligations } = await readSites(closures);
+    expect(obligations).toHaveLength(24);
+    expect(new Set(obligations.map(row => row.target.locationId))).toEqual(new Set(['1', '2']));
+  }
+  expect((await readSites([])).obligations).toHaveLength(36);
+});
+
+it('reports legacy sites when they are the only sites without generating a company fallback', async () => {
+  const result = await readSites([], new Date('2024-11-01'));
+  expect(result.obligations).toEqual([]);
+  expect([...result.unconfirmed.keys()]).toEqual(['1', '2', '3']);
+});
+
+it('explains missing site and company months but never requests monthly input for an annual obligation', () => {
+  const gap = (row: ReturnType<typeof read>[number]) => outstanding(row, [], '2026-02-01', () => false)?.item;
+  expect(gap(read({})[0])).toMatchObject({ requiredInput: 'site_month', locationId: 's' });
+  expect(gap(read({ entities: [own] })[0])).toMatchObject({ requiredInput: 'month', locationId: null });
+  const fuel = generateObligations({ ...base, cells: [{ ...cell, category: 'Fuel' }] }, company, ['Fuel'], true);
+  expect(gap(fuel.obligations[0])).not.toHaveProperty('requiredInput');
+});
+
+it('keeps a legacy warning when all other sites closed before the year', () => {
+  const legacy = site('legacy', null);
+  legacy.location.retiredAt = new Date('2024-11-01');
+  const result = generateObligations({ ...base, inactiveSites: new Set(['legacy']),
+    entities: [own, legacy, site('confirmed', '2024-12')] }, company, ['Electricity'], true);
+  expect(result.obligations).toEqual([]);
+  expect([...result.unconfirmed.keys()]).toEqual(['legacy']);
 });
