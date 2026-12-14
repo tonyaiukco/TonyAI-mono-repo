@@ -13,10 +13,10 @@ const runtime = new PrismaService({
   datasourceUrl: process.env.INT_RUNTIME_DATABASE_URL,
   log: [{ level: 'query', emit: 'event' }],
 });
-const queries: Pick<Prisma.QueryEvent, 'query' | 'duration'>[] = [];
+const events: Pick<Prisma.QueryEvent, 'query' | 'duration'>[] = [];
 // PrismaService's inherited generic defaults omit log events even when enabled.
 runtime.$on('query' as never, (event: Prisma.QueryEvent) => {
-  if (/^\s*(SELECT|WITH)\b/i.test(event.query)) queries.push({ query: event.query, duration: event.duration });
+  events.push({ query: event.query.trim(), duration: event.duration });
 });
 afterAll(async () => { await runtime.$disconnect(); });
 
@@ -56,8 +56,14 @@ it.each(['Mobile Combustion', 'Electricity'] as const)(
     await createRecord(owner, tenant, { ...input, locationId: sites[0].id, status: 'approved', activityValue: 0 });
     const pending = await createRecord(owner, tenant, { ...input, locationId: sites[0].id, status: 'submitted', periodValue: 'February' });
     const read = async (details: boolean, records = 2) => {
-      queries.length = 0;
+      events.length = 0;
       const result = await service.read(tenant.users.masterkey, context, details ? selection : undefined);
+      // Prisma may check an idle connection with SELECT 1 before BEGIN.
+      // Ignore only that preflight, counting every other read, even outside the transaction.
+      const begin = events.findIndex(e => e.query === 'BEGIN');
+      expect(begin).toBeGreaterThanOrEqual(0);
+      const queries = events.filter(({ query }, index) =>
+        /^(SELECT|WITH)\b/i.test(query) && !(index < begin && query === 'SELECT 1'));
       const activity = queries.filter(q => /\bactivity_records\b/.test(q.query));
       expect(activity).toHaveLength(1);
       if (records > 5000) {
