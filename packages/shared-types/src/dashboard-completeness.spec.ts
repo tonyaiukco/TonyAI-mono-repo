@@ -232,3 +232,10 @@ it('distinguishes source identities and rejects malformed pages', () => {
   expect(validDashboardTarget(atSite as unknown as DashboardObligation, { year: 2026 },
     { ...selector, displayCategory: 'Mobile Combustion' })).toBe(false);
 });
+
+it('represents all sites closed before the year without a fallback obligation', () => {
+  const cell: DashboardCell = { ...zero, displayCategory: 'Electricity', state: 'not_applicable' };
+  const row: DashboardRow = { rowKind: 'company', rowId: 'a', name: 'Plant', parent: null, cells: [cell], totals: zero };
+  expect(validDashboardSummary({ ...empty.data, rows: [row] }, empty.context)).toBe(true);
+  expect(validDashboardCell({ ...cell, state: 'missing' }, empty.data.asOf, 2026)).toBe(false);
+});

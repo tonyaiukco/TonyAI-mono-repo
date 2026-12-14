@@ -367,7 +367,7 @@ Close and confirm reject a missing, malformed or out-of-range month with 400 `lo
 
 ### Annual reads
 
-Both GETs use the authenticated selected membership, the existing reporting context and an exact context echo. The year is required. Optional filters are `subsidiaryId`, `category` and `scope`. Apply company, record ownership and category grants before grouping. An inaccessible selection returns no rows and zero counts with a null rate. Auditors have read-only targets. Neither a gap nor a visible descendant grants write authority.
+Both GETs use the authenticated selected membership, the existing reporting context and an exact context echo. The year is required. Optional filters are `subsidiaryId`, `category` and `scope`. Apply company and category grants before grouping. Only granted categories generate gaps. Visibility of a user's own records creates no additional gaps. All credit and every returned `recordId` use the selected membership's record scope (`recordScopeWhere` or `recordScopeSql`). An inaccessible selection returns no rows and zero counts with a null rate. Auditors have read-only targets. Neither a gap nor a visible descendant grants write authority.
 
 `GET /emissions/context/dashboard-completeness?year=2026&category=Electricity` returns a DashboardResponse. For example, thirteen sites have ten months due on December 14. Repeated qualifying records for the same month at the same site earn one credit.
 
@@ -388,17 +388,17 @@ Both GETs use the authenticated selected membership, the existing reporting cont
 
 A row key is the pair of `rowKind` and `rowId`. A visible group's own company row and its immediate children reference that group with `parent`, for example `{"rowKind":"group","rowId":"a"}`. A visible root has `parent: null`. Never return an inaccessible ancestor's name or ID. Row keys and display categories within a row are unique. Row counts sum their cells. Group cells sum their direct children by category. Overall totals sum company rows once. Divide completed due by due, using null for zero due.
 
-The server supplies `asOf` as a calendar date. Consumers compare that date without converting time zones. December 31 is still within the year. Annual obligations are due from year start. A month becomes due on the 15th of the following month, including January 15 for December. Unconfirmed locations carry company and location IDs and names.
+The server supplies `asOf` as a calendar date in `Europe/Istanbul`. All deadlines and year boundaries use that zone. Consumers compare that date without converting time zones. December 31 is still within the year. Annual obligations are due from year start. A month becomes due on the 15th of the following month, including January 15 for December. Unconfirmed locations carry company and location IDs and names.
 
 | State | Condition |
 | --- | --- |
-| `not_applicable` | No annual obligation |
+| `not_applicable` | Nothing expected for the year. PR 3 uses a neutral label. |
 | `missing` | An obligation exists and either no period has credit or none of the due periods has credit despite a positive due count |
 | `incomplete` | Some but fewer than all due periods have credit |
 | `current` | Credit exists and all due periods are covered, including the January grace period for an outstanding December |
 | `complete` | The year has ended and all annual expectations are covered. This takes precedence over current |
 
-For example, on March 10 a missing January and an early approved February give zero of one due and one of twelve annual periods. The cell is `missing`. Full annual coverage is `current` on December 31 and `complete` on January 1.
+For example, on March 10 a missing January and an early approved February give zero of one due and one of twelve annual periods. The cell is `missing`. Full annual coverage is `current` on December 31 and `complete` on January 1. With only December outstanding, the prior year stays `current` from January 1 through 14 and becomes `incomplete` on January 15.
 
 `GET /emissions/context/dashboard-completeness/details?year=2026&category=Electricity&rowKind=group&rowId=a&displayCategory=Electricity` returns a DashboardDetailResponse. Repeat the same selection with the URL-encoded opaque `cursor` from `nextCursor` until null. Each bounded page separates missing credit from pending approvals, oldest first with ties resolved by company, location and source category. The summary is independent of paging.
 
@@ -412,7 +412,7 @@ For example, on March 10 a missing January and an early approved February give z
 }
 ```
 
-Location-month electricity, gas and selected Water use null location fields for a company without sites. Mobile uses a known month and `company_month`. Fuel, refrigerants, fire suppression and separately declared network leakage use `company_year` and `Annual`. The dashboard filter `Natural Gas` combines the authorised consumption and network leakage sources. A `Fugitive Gas` source filter narrows that cell to leakage. Intersect the sources with the caller's grants before counting or returning details. On leakage targets `gas_network_leakage` identifies the obligation. Prefill Fugitive Gas and omit its implicit type from the record write.
+Location-month electricity, gas and selected Water use a single company fallback with null location fields only when the company has no location rows. If every site closed before the year, these sources contribute no expectations. A cell with no other obligations is `not_applicable`. Mobile uses a known month and `company_month`. Fuel, refrigerants, fire suppression and separately declared network leakage use `company_year` and `Annual`. The dashboard filter `Natural Gas` combines the authorised consumption and network leakage sources. A `Fugitive Gas` source filter narrows that cell to leakage. Apply the annual read access rule above to each source before combining them. On leakage targets `gas_network_leakage` identifies the obligation. Prefill Fugitive Gas and omit its implicit type from the record write.
 
 An `eligible` target can open the entry context for the actual company, location, category and period. It grants no right to create a duplicate. An unknown activity type stays null.
 
