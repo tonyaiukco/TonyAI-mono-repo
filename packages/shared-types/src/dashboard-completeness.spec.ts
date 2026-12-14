@@ -1,5 +1,7 @@
 import { expect, expectTypeOf, it } from 'vitest';
 import {
+  dashboardObligationKey, validDashboardDetails, validDashboardDisplay, validDashboardRollup,
+  type DashboardCounts, type DashboardDetails, type DashboardRow, type DashboardCategory,
   validDashboardCounts, validDashboardSummary, validDashboardTarget, validDashboardCell, type DashboardCell, type DashboardObligation, INVENTORY_CATEGORIES, REPORTING_CONTEXT_KEYS, type DashboardDetailResponse, type DashboardResponse, type DataStatus,
   type SubsidiaryCompletenessDTO, type TrackingMatrixDTO,
 } from './index';
@@ -57,6 +59,7 @@ it('accepts exactly one state for each count and date combination', () => {
   const cases: [string, DashboardCell][] = [
     ['2026-01-01', { ...partial, ...zero, state: 'not_applicable' }],
     ['2026-01-01', { ...partial, ...zero, expectedYear: 12, state: 'missing' }],
+    ['2026-01-10', { ...partial, ...zero, completedYear: 1, expectedYear: 12, state: 'current' }],
     ['2026-03-10', { ...partial, expectedYear: 12, due: 1, completedDue: 0, rate: 0, state: 'missing' }],
     ['2026-12-14', partial], ['2026-12-31', annual],
     ['2027-01-01', { ...annual, state: 'complete' }],
@@ -131,13 +134,7 @@ it('counts the parent and child once across a nested group and preserves an empt
   const check = (data: DashboardResponse['data']) => validDashboardSummary(data, branch.context);
   expect(check(branch.data)).toBe(true);
   const [root, parent, middle, leaf] = branch.data.rows;
-  for (const rows of [
-    [root, parent, middle, leaf, leaf], [root, parent, middle, middle, leaf],
-    [root, { ...parent, parent: null }, middle, leaf], [root, parent, leaf], [root, parent, { ...middle, parent: leaf.parent }, leaf],
-    [{ ...root, totals: child, cells: [child] }, parent, middle, leaf],
-    [root, parent, middle, { ...leaf, totals: annual }],
-    [root, parent, middle, { ...leaf, cells: [child, child] }],
-  ]) expect(check({ ...branch.data, rows })).toBe(false);
+  expect(check({ ...branch.data, rows: [root, parent, { ...middle, parent: leaf.parent }, leaf] })).toBe(false);
   expect(check({ ...branch.data, totals: child })).toBe(false);
   const central: DashboardResponse = { context: { year: 2026, category: 'Mobile Combustion' },
     data: { ...branch.data, rows: [{ ...own[1], parent: null }], totals: child } };
@@ -165,4 +162,73 @@ it('keeps ordered real targets, pending periods and continuation through JSON', 
   for (const target of [...auditor.data.missing, ...auditor.data.pending]) {
     expect(validDashboardTarget(target, auditor.context, auditor.data)).toBe(true);
   }
+});
+
+const baseCounts = { completedDue: 2, due: 4, completedYear: 3, expectedYear: 8, rate: 0.5 };
+const doubled = { completedDue: 4, due: 8, completedYear: 6, expectedYear: 16, rate: 0.5 };
+const parentKey = { rowKind: 'group', rowId: 'a' } as const;
+function rollupRow(rowKind: DashboardRow['rowKind'], rowId: string, totals: DashboardCounts,
+  parent: DashboardRow['parent'] = null): DashboardRow {
+  return { rowKind, rowId, parent, name: rowId, totals,
+    cells: [{ ...totals, displayCategory: 'Electricity', state: 'incomplete' }] };
+}
+
+it.each(['completedDue', 'due', 'completedYear', 'expectedYear'] as const)(
+  'rejects a group cell one above its child on %s even when row totals and rates agree', key => {
+    const child = rollupRow('company', 'b', baseCounts, parentKey);
+    const changed = { ...baseCounts, [key]: baseCounts[key] + 1 };
+    changed.rate = changed.completedDue / changed.due;
+    const group = rollupRow('group', 'a', changed);
+    expect(validDashboardCounts(changed)).toBe(true);
+    expect(validDashboardRollup([group, child], baseCounts)).toBe(false);
+    expect(validDashboardRollup([rollupRow('group', 'a', baseCounts), child], baseCounts)).toBe(true);
+  });
+
+it('isolates hierarchy and uniqueness errors with matching company and overall counts', () => {
+  const group = rollupRow('group', 'a', baseCounts);
+  const child = rollupRow('company', 'b', baseCounts, parentKey);
+  const own = rollupRow('company', 'a', baseCounts);
+  const doubleGroup = rollupRow('group', 'a', doubled);
+  const cases: [string, DashboardRow[], DashboardCounts][] = [
+    ['hidden parent', [{ ...child, parent: { rowKind: 'group', rowId: 'hidden' } }], baseCounts],
+    ['own company beside its group', [group, child, own], doubled],
+    ['duplicate company with doubled subtotal', [doubleGroup, child, { ...child }], doubled],
+    ['duplicate group key', [group, { ...group }, child], baseCounts],
+    ['parent kind is company', [group, { ...child, parent: { rowKind: 'company', rowId: 'a' } }], baseCounts],
+    ['row totals differ from cells', [{ ...own, totals: doubled }], doubled],
+    ['duplicate display category', [{ ...own, cells: [...own.cells, ...own.cells], totals: doubled }], doubled],
+    ['wrong row rate', [{ ...own, totals: { ...baseCounts, rate: 0.75 } }], baseCounts],
+    ['wrong overall rate', [own], { ...baseCounts, rate: 0.75 }],
+  ];
+  for (const [rule, rows, totals] of cases) expect(validDashboardRollup(rows, totals), rule).toBe(false);
+  expect(validDashboardRollup([doubleGroup, child, { ...own, parent: parentKey }], doubled)).toBe(true);
+});
+
+it('rejects non-display categories independently of scope and checks category-only filters', () => {
+  for (const display of ['Fugitive Gas', 'unknown']) {
+    expect(validDashboardDisplay(display as DashboardCategory, { year: 2026 })).toBe(false);
+    expect(validDashboardDisplay(display as DashboardCategory, { year: 2026, category: 'Electricity' })).toBe(false);
+  }
+  expect(validDashboardDisplay('Natural Gas', { year: 2026, category: 'Electricity' })).toBe(false);
+});
+
+it('distinguishes source identities and rejects malformed pages', () => {
+  const item = { ...company, kind: 'location_month', category: 'Electricity', period: 'January',
+    locationId: 's', locationName: 'Site' } as const;
+  const selector = { rowKind: 'group', rowId: 'g', displayCategory: 'Electricity' } as const;
+  const page: DashboardDetails = { ...selector, reportingYear: 2026, missing: [item], pending: [], nextCursor: null };
+  const valid = (data: DashboardDetails) => validDashboardDetails(data, { year: 2026 }, selector);
+  for (const change of [{ subsidiaryId: 'b' }, { locationId: 't' }, { period: 'February' }] as const) {
+    expect(valid({ ...page, missing: [item, { ...item, ...change }] })).toBe(true);
+  }
+  // Changing only the category changes the display cell. Test the key independently of the page selector.
+  expect(dashboardObligationKey(item)).not.toBe(dashboardObligationKey({ ...item, category: 'Water' }));
+  const gas = { ...page, displayCategory: 'Natural Gas', missing: [{ ...item, category: 'Natural Gas' }, leakage] } satisfies DashboardDetails;
+  expect(validDashboardDetails(gas, { year: 2026 }, gas)).toBe(true);
+  for (const invalid of [{ nextCursor: ' ' }, { missing: {} }, { pending: 'pending' }, { missing: null }, { pending: null }]) {
+    expect(valid({ ...page, ...invalid } as DashboardDetails)).toBe(false);
+  }
+  const atSite = { ...mobile, locationId: 's', locationName: 'Site' };
+  expect(validDashboardTarget(atSite as unknown as DashboardObligation, { year: 2026 },
+    { ...selector, displayCategory: 'Mobile Combustion' })).toBe(false);
 });

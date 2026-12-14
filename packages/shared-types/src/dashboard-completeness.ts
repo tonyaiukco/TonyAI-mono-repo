@@ -156,6 +156,11 @@ export function validDashboardTarget(item: DashboardObligation, context: Reporti
   return PERIOD_VALUES.monthly.includes(item.period) && (company || (item.kind === 'location_month' && site));
 }
 
+/** Source identity is independent of the display cell and entry permissions. */
+export function dashboardObligationKey(item: DashboardObligation): string {
+  return JSON.stringify([item.reportingYear, item.subsidiaryId, item.locationId, item.category, item.kind, item.period]);
+}
+
 export function validDashboardDetails(data: DashboardDetails, context: ReportingContext, selector: DashboardDetailSelector): boolean {
   if (!data || data.reportingYear !== context.year || data.rowKind !== selector.rowKind
     || data.rowId !== selector.rowId || data.displayCategory !== selector.displayCategory
@@ -164,7 +169,7 @@ export function validDashboardDetails(data: DashboardDetails, context: Reporting
   const seen = new Set<string>();
   function distinctTarget(item: DashboardObligation) {
     if (!validDashboardTarget(item, context, selector)) return false;
-    const key = JSON.stringify([item.reportingYear, item.subsidiaryId, item.locationId, item.category, item.kind, item.period]);
+    const key = dashboardObligationKey(item);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
