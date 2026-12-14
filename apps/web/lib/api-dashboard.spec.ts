@@ -231,3 +231,60 @@ it('accepts a voided-only gap without a record reference', async () => {
   respond({ context, data });
   expect(await api.dashboardDetails(context, selection)).toEqual({ context, data });
 });
+
+const closedSite = { state: 'closed', lastOperatingMonth: '2026-03', retiredAt: '2026-05-01T00:00:00Z',
+  retiredBy: 'operator', actions: ['reopen'] };
+const openSite = { state: 'open', lastOperatingMonth: null, retiredAt: null, retiredBy: null, actions: ['close'] };
+
+it.each([
+  ['state', 'open'], ['lastOperatingMonth', '2026-02'], ['retiredAt', null], ['retiredBy', null],
+  ['actions', ['close']], ['actions', 'reopen'],
+] as const)('rejects a close result with only %s wrong', async (field, value) => {
+  respond({ locationId: 's', closure: { ...closedSite, [field]: value } });
+  await expect(api.closeLocation('s', { lastOperatingMonth: '2026-03' })).rejects.toMatchObject({ status: 502 });
+});
+
+it.each([
+  ['state', 'closed'], ['lastOperatingMonth', '2026-03'], ['retiredAt', closedSite.retiredAt],
+  ['retiredBy', 'operator'], ['actions', ['reopen']], ['actions', null],
+] as const)('rejects a reopen result with only %s wrong', async (field, value) => {
+  respond({ locationId: 's', closure: { ...openSite, [field]: value } });
+  await expect(api.reopenLocation('s')).rejects.toMatchObject({ status: 502 });
+});
+
+it.each([
+  [1999, true, null], [2101, true, null], [2026.5, true, null], [2026, 'true', null],
+  [2026, null, false], [2026, true, 'false'], [2026, true, undefined], [2026, true, 0],
+] as const)('rejects invalid Water inputs (%s, %s, %s) before sending', async (year, selected, expectedSelected) => {
+  const edit = { selected, expectedSelected } as Parameters<typeof api.setAnnualWater>[2];
+  await expect(api.setAnnualWater(year, 'a', edit)).rejects.toMatchObject({ status: 400 });
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it.each([{ reportingYear: 2025 }, { selected: false }, { selected: 'true' }])(
+  'rejects a Water result with one changed field %j', async change => {
+    respond({ status: 'applied', subsidiaryId: 'a', reportingYear: 2026, selected: true, ...change });
+    await expect(api.setAnnualWater(2026, 'a', { selected: true, expectedSelected: null })).rejects.toMatchObject({ status: 502 });
+  });
+
+it.each([{ rowKind: 'unknown' }, { rowId: ' ' }, { name: '' }])('rejects one invalid row field %j', async change => {
+  respond({ context, data: { ...summary, rows: [{ ...row, ...change }] } });
+  await expect(api.dashboardCompleteness(context)).rejects.toMatchObject({ status: 502 });
+});
+
+it.each(['subsidiaryId', 'subsidiaryName', 'locationId', 'locationName'])(
+  'checks the unconfirmed location %s independently', async field => {
+    const site = { subsidiaryId: 'sub-a', subsidiaryName: 'Plant', locationId: 's', locationName: 'Site' };
+    const data = { ...summary, unconfirmedLocations: [site] };
+    respond({ context, data });
+    expect(await api.dashboardCompleteness(context)).toEqual({ context, data });
+    respond({ context, data: { ...data, unconfirmedLocations: [{ ...site, [field]: ' ' }] } });
+    await expect(api.dashboardCompleteness(context)).rejects.toMatchObject({ status: 502 });
+  });
+
+it.each([{ rowKind: 'other' }, { rowId: '' }, { cursor: ' ' }, { cursor: null }])(
+  'rejects one invalid detail input %j before sending', async change => {
+    const params = { ...selection, ...change } as Parameters<typeof api.dashboardDetails>[1];
+    await expect(api.dashboardDetails(context, params)).rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
