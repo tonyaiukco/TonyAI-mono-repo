@@ -369,6 +369,23 @@ Close, confirm and reopen reject a missing, malformed or out-of-range month with
 
 Both GETs use the authenticated selected membership, the existing reporting context and an exact context echo. The year is required. Optional filters are `subsidiaryId`, `category` and `scope`. Apply company and category grants before grouping. For `can(role, 'scope.categories')`, including central reporters, granted categories are the selected membership's `categoryGrants` for that company excluding `closedCategories`. Other roles retain applicable categories within company access and reporting filters. Generate obligations only for granted categories. Missing items, pending items and credit attach only to generated obligations. Visibility of a user's own records creates no additional gaps. All credit and every returned `recordId` use the selected membership's record scope (`recordScopeWhere` or `recordScopeSql`). An inaccessible selection returns no rows and zero counts with a null rate. Auditors have read-only targets. Neither a gap nor a visible descendant grants write authority.
 
+For each inventory category, generate obligations only where the reporting year's declaration includes that category for the company. The category policy selects the entity. Use the inclusive `firstMonth` through `lastMonth` of each matching declared entity. An undeclared year or an excluded category contributes no obligations. A cell with nothing expected is `not_applicable`.
+
+- At level `company`, a monthly category has one company obligation per declared month.
+- At level `sites`, a monthly category has one obligation for each declared site in each of its declared months. No company fallback applies to a sites policy.
+- Water requires `waterSelected === true` on the company entity. Use the company's declared site entities and their month ranges. Only when the company declares no site entities for the year does Water use the company entity's months.
+- Apply site closures after selecting entities. Stop at the inclusive last operating month. Closing all declared sites before the year creates no fallback. A `confirmation_required` site retains every declared month until confirmed. Its entry targets use `reopen_required` subject to read-only restrictions. Limit `unconfirmedLocations` to visible sites applicable in the reporting year.
+
+A company-level record never credits a site obligation. A site record never credits a company obligation or another site. Match the reporting year, company, entity, source category and applicable period before counting. Electricity, gas consumption, selected Water and Mobile Combustion are monthly. Mobile requires a known month. Fuel, Refrigerants, Fire Suppression and separately declared network leakage keep one `Annual` obligation per applicable entity, without multiplying annual credit by month.
+
+PR 2 must extend the detail types and validators for site-level Mobile Combustion and annual targets before enabling those reads. The foundation client currently accepts only company targets for those categories.
+
+| Declaration example | Expected credit |
+| --- | --- |
+| The 2025 electricity baseline uses `sites` with two sites declared for months 1–12. | There are 24 site-month obligations. A January record for one site covers only its January obligation. |
+| A site is added in July. Electricity remains at `company` for months 1–12. | All 12 obligations stay at company level. A July site record cannot cover July for the company. |
+| A long-operating site is declared in October under `sites` for months 1–12. | January through December are expected. The declaration entry date does not shorten the range. |
+
 `GET /emissions/context/dashboard-completeness?year=2026&category=Electricity` returns a DashboardResponse. For example, thirteen sites have ten months due on December 14. Repeated qualifying records for the same month at the same site earn one credit.
 
 ```json
@@ -417,7 +434,7 @@ For example, on March 10 a missing January and an early approved February give z
 }
 ```
 
-Electricity, gas consumption and selected Water use location-month obligations. A site applies from January of its `createdAt` year. Enter pre-opening months as approved zeros (O7 §2.6). Use one company fallback with null location fields only if there are no sites or the reporting year precedes the first site year. If all sites closed before the reporting year, there is no fallback and no site obligation. A `confirmation_required` site expects every month of each applicable year until confirmed. Its entry targets use `reopen_required` subject to read-only restrictions. Filter `unconfirmedLocations` to sites applicable in the reporting year. A cell with no other obligations is `not_applicable`. Mobile uses a known month and `company_month`. Fuel, refrigerants, fire suppression and separately declared network leakage use `company_year` and `Annual`. The dashboard filter `Natural Gas` combines the authorised consumption and network leakage sources. A `Fugitive Gas` source filter narrows that cell to leakage. Apply the annual read access rule above to each source before combining them. On leakage targets `gas_network_leakage` identifies the obligation. Prefill Fugitive Gas and omit its implicit type from the record write.
+The dashboard filter `Natural Gas` combines the authorised consumption and network leakage sources. A `Fugitive Gas` source filter narrows that cell to leakage. Apply the annual read access rule above to each source before combining them. On leakage targets `gas_network_leakage` identifies the obligation. Prefill Fugitive Gas and omit its implicit type from the record write.
 
 An `eligible` target can open the entry context for the actual company, location, category and period. It grants no right to create a duplicate. An unknown activity type stays null.
 
