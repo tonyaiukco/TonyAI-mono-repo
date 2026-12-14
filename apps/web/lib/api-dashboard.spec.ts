@@ -78,7 +78,7 @@ it('sends only the closure month and reopens without a body', async () => {
   const closed = { state: 'closed', ...body, retiredAt: '2026-05-01T00:00:00Z', retiredBy: 'a', actions: ['reopen'] };
   const open = { state: 'open', lastOperatingMonth: null, retiredAt: null, retiredBy: null, actions: ['close'] };
   for (const [action, call, closure] of [
-    ['close', api.closeLocation, closed], ['confirm-closure', api.confirmLocationClosure, closed], ['reopen', api.reopenLocation, open],
+    ['close', api.closeLocation, closed], ['confirm-closure', api.confirmLocationClosure, closed], ['reopen', (id: string) => api.reopenLocation(id), open],
   ] as const) {
     const result = { locationId: 's/1', closure };
     respond(result);
@@ -195,7 +195,7 @@ it('rejects invalid display filters and malformed or misdirected entry targets',
 it('rejects a different operating month, an unsuccessful reopen and confirmation on inclusion', async () => {
   const closure = { state: 'closed', lastOperatingMonth: '2026-04', retiredAt: '2026-05-01T00:00:00Z',
     retiredBy: 'a', actions: ['reopen'] };
-  for (const call of [api.closeLocation, api.confirmLocationClosure, api.reopenLocation]) {
+  for (const call of [api.closeLocation, api.confirmLocationClosure, (id: string) => api.reopenLocation(id)]) {
     respond({ locationId: 's', closure });
     await expect(call('s', { lastOperatingMonth: '2026-03' })).rejects.toMatchObject({ status: 502 });
   }
@@ -230,6 +230,17 @@ it('accepts a voided-only gap without a record reference', async () => {
   const data = { ...details, missing: [{ ...gap, reason: 'no_record' }] };
   respond({ context, data });
   expect(await api.dashboardDetails(context, selection)).toEqual({ context, data });
+});
+
+it.each([null, '2026-03'])('preserves the expected reopen month %s even on conflict', async (expectedLastOperatingMonth) => {
+  respond({ code: 'location_closure_conflict' }, 409);
+  await expect(api.reopenLocation('s', { expectedLastOperatingMonth })).rejects.toMatchObject({ status: 409 });
+  expect(fetchMock.mock.calls.at(-1)![1].body).toBe(JSON.stringify({ expectedLastOperatingMonth }));
+});
+
+it('rejects an invalid expected reopen month before sending', async () => {
+  await expect(api.reopenLocation('s', { expectedLastOperatingMonth: '2026-13' })).rejects.toMatchObject({ status: 400 });
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 const closedSite = { state: 'closed', lastOperatingMonth: '2026-03', retiredAt: '2026-05-01T00:00:00Z',

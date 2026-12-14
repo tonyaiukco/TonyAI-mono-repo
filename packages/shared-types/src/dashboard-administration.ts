@@ -5,6 +5,7 @@ export function isOperatingMonth(value: unknown): value is string {
 
 export interface CloseLocationRequest { lastOperatingMonth: string }
 export type ConfirmLocationClosureRequest = CloseLocationRequest;
+export interface ReopenLocationRequest { expectedLastOperatingMonth?: string | null }
 /** Historical retirements may lack an actor. Confirmation preserves that null. */
 export type LocationClosure =
   | { state: 'open'; lastOperatingMonth: null; retiredAt: null; retiredBy: null; actions: 'close'[] }

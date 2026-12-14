@@ -428,11 +428,13 @@ Only a masterkey with `tree.restructure` can perform these operations. Existing 
 | --- | --- | --- |
 | POST `/locations/s/close` | `{"lastOperatingMonth":"2026-03"}` | Closed result below, with the new retirement actor and instant |
 | POST `/locations/s/confirm-closure` | `{"lastOperatingMonth":"2026-03"}` | Closed result below, retaining the original actor (possibly null) and instant |
-| POST `/locations/s/reopen` | No body | `{"locationId":"s","closure":{"state":"open","lastOperatingMonth":null,"retiredAt":null,"retiredBy":null,"actions":["close"]}}` |
+| POST `/locations/s/reopen` | Optional `{"expectedLastOperatingMonth":"2026-03"}` or `{"expectedLastOperatingMonth":null}` | `{"locationId":"s","closure":{"state":"open","lastOperatingMonth":null,"retiredAt":null,"retiredBy":null,"actions":["close"]}}` |
 
 ```json
 {"locationId":"s","closure":{"state":"closed","lastOperatingMonth":"2026-03","retiredAt":"2026-05-01T00:00:00Z","retiredBy":"a","actions":["reopen"]}}
 ```
+
+On reopen, compare a supplied `expectedLastOperatingMonth` under lock. Null expects an unconfirmed closure. A mismatch returns 409 `location_closure_conflict` without a change. Omission skips the month comparison.
 
 Use calendar months from 2000-01 through 2100-12. Return only permitted transitions. Confirmation and reopening are available to authorised users on legacy closures. Company retirement keeps its existing request. When enabled, the site workflow must require a month even for legacy callers.
 

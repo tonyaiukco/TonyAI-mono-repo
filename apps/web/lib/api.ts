@@ -1,5 +1,5 @@
 import {
-  isOperatingMonth, isReportingYear, type LocationClosureResult, type CloseLocationRequest,
+  isOperatingMonth, isReportingYear, type LocationClosureResult, type CloseLocationRequest, type ReopenLocationRequest,
   type ConfirmLocationClosureRequest, type SetAnnualWaterRequest, type AnnualWaterResult,
   validDashboardDisplay, validDashboardSummary, validDashboardDetails,
   type DashboardDetailParams, type DashboardDetailResponse,
@@ -473,12 +473,15 @@ async function dashboardDetails(params: ReportingContext, selection: DashboardDe
   return result;
 }
 
-async function changeClosure(locationId: string, action: "close" | "confirm-closure" | "reopen", month?: string) {
-  if (action !== "reopen" && !isOperatingMonth(month)) {
+async function changeClosure(locationId: string, action: "close" | "confirm-closure" | "reopen", month?: string | null) {
+  const reopen = action === "reopen";
+  if (!(reopen && (month === null || month === undefined)) && !isOperatingMonth(month)) {
     throw new ApiError("Invalid operating month.", 400, "location_operating_month_invalid");
   }
   const result = await apiFetch<LocationClosureResult>(`/locations/${encodeURIComponent(locationId)}/${action}`, {
-    method: "POST", body: action === "reopen" ? undefined : JSON.stringify({ lastOperatingMonth: month }),
+    method: "POST", body: month === undefined ? undefined : JSON.stringify(
+      reopen ? { expectedLastOperatingMonth: month } : { lastOperatingMonth: month },
+    ),
   });
   const closure = result?.closure;
   if (!closure || result.locationId !== locationId || !Array.isArray(closure.actions)
@@ -651,7 +654,7 @@ export const api = {
   dashboardDetails,
   closeLocation: (id: string, body: CloseLocationRequest) => changeClosure(id, "close", body.lastOperatingMonth),
   confirmLocationClosure: (id: string, body: ConfirmLocationClosureRequest) => changeClosure(id, "confirm-closure", body.lastOperatingMonth),
-  reopenLocation: (id: string) => changeClosure(id, "reopen"),
+  reopenLocation: (id: string, body?: ReopenLocationRequest) => changeClosure(id, "reopen", body?.expectedLastOperatingMonth),
   setAnnualWater,
   reportingMatrix: async (params: ReportingContext) => {
     const result = await apiReporting<TrackingMatrixDTO>(REPORTING_CONTEXT_API_PATHS.matrix, params);
