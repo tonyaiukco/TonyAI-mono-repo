@@ -133,8 +133,6 @@ it('counts the parent and child once across a nested group and preserves an empt
   const own = branch.data.rows.filter(row => row.rowKind === 'company');
   const check = (data: DashboardResponse['data']) => validDashboardSummary(data, branch.context);
   expect(check(branch.data)).toBe(true);
-  const [root, parent, middle, leaf] = branch.data.rows;
-  expect(check({ ...branch.data, rows: [root, parent, { ...middle, parent: leaf.parent }, leaf] })).toBe(false);
   expect(check({ ...branch.data, totals: child })).toBe(false);
   const central: DashboardResponse = { context: { year: 2026, category: 'Mobile Combustion' },
     data: { ...branch.data, rows: [{ ...own[1], parent: null }], totals: child } };
@@ -184,6 +182,14 @@ it.each(['completedDue', 'due', 'completedYear', 'expectedYear'] as const)(
     expect(validDashboardRollup([rollupRow('group', 'a', baseCounts), child], baseCounts)).toBe(true);
   });
 
+it('isolates duplicate group keys and unreachable groups without changing any sums', () => {
+  const group: DashboardRow = { rowKind: 'group', rowId: 'a', parent: null, name: 'A', totals: zero, cells: [] };
+  expect(validDashboardRollup([group, { ...group, rowId: 'b' }], zero)).toBe(true);
+  expect(validDashboardRollup([group, { ...group }], zero)).toBe(false);
+  expect(validDashboardRollup([group], zero)).toBe(true);
+  expect(validDashboardRollup([{ ...group, parent: parentKey }], zero)).toBe(false);
+});
+
 it('isolates hierarchy and uniqueness errors with matching company and overall counts', () => {
   const group = rollupRow('group', 'a', baseCounts);
   const child = rollupRow('company', 'b', baseCounts, parentKey);
@@ -193,7 +199,6 @@ it('isolates hierarchy and uniqueness errors with matching company and overall c
     ['hidden parent', [{ ...child, parent: { rowKind: 'group', rowId: 'hidden' } }], baseCounts],
     ['own company beside its group', [group, child, own], doubled],
     ['duplicate company with doubled subtotal', [doubleGroup, child, { ...child }], doubled],
-    ['duplicate group key', [group, { ...group }, child], baseCounts],
     ['parent kind is company', [group, { ...child, parent: { rowKind: 'company', rowId: 'a' } }], baseCounts],
     ['row totals differ from cells', [{ ...own, totals: doubled }], doubled],
     ['duplicate display category', [{ ...own, cells: [...own.cells, ...own.cells], totals: doubled }], doubled],
