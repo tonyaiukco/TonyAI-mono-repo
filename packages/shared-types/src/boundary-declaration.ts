@@ -28,7 +28,9 @@ export interface BoundaryDeclarationDTO {
   reportingYear: number;
   /** The legacy source, or null for a year without a legacy version. */
   source: { boundaryId: string; version: number; decision: 'unconfirmed' | 'confirmed' } | null;
-  entities: Array<{ subsidiaryId: string; locationId: string | null; firstMonth: number; lastMonth: number }>;
+  /** On company rows only. Absent on legacy responses, null for no decision. */
+  entities: Array<{ subsidiaryId: string; locationId: string | null; firstMonth: number; lastMonth: number;
+    waterSelected?: boolean | null }>;
   /** Each company × category's attribution level and cadence. */
   policies: Array<{ subsidiaryId: string; category: InventoryCategory; level: 'company' | 'sites'; reportingPeriod: string }>;
   cells: DeclarationCellDTO[];

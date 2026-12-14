@@ -430,6 +430,8 @@ model Location {
   /// its id, company and records; PR2's tree workflow sets it.
   retiredAt           DateTime?                   @map("retired_at") @db.Timestamptz(6)
   retiredBy           String?                     @map("retired_by") @db.Uuid
+  /// Inclusive first of month. Null on a retired site requires confirmation.
+  lastOperatingMonth  DateTime?                   @map("last_operating_month") @db.Date
   activityRecords     ActivityRecord[]
   declarationEntities BoundaryDeclarationEntity[]
   declarationCells    BoundaryDeclarationCell[]
@@ -1990,6 +1992,8 @@ model BoundaryDeclaration {
 
 /// A declared company (`locationKey` the nil uuid) or site, with its months.
 model BoundaryDeclarationEntity {
+  /// Company-only annual choice, independent of the report inventory.
+  waterSelected  Boolean?            @map("water_selected")
   declarationId  String              @map("declaration_id") @db.Uuid
   organisationId String              @map("organisation_id") @db.Uuid
   declaration    BoundaryDeclaration @relation(fields: [declarationId, organisationId], references: [id, organisationId], onDelete: Cascade, onUpdate: NoAction)

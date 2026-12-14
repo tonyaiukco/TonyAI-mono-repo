@@ -1054,3 +1054,19 @@ describe('the runtime role updates only the columns the API writes (phase3-follo
     });
   });
 });
+
+it('permits only the Water column update on declaration entities', async () => {
+  expect(await attempt('UPDATE boundary_declaration_entities SET water_selected = false WHERE false')).toBeNull();
+  expect(await attempt('UPDATE boundary_declaration_entities SET first_month = 1 WHERE false')).toMatch(DENIED);
+});
+
+it('keeps scoped locations and private declaration entities under RLS without FORCE', async () => {
+  const tables = await owner.$queryRaw`
+    SELECT relname::text AS name, relrowsecurity AND NOT relforcerowsecurity AS scoped
+    FROM pg_class WHERE relnamespace = 'public'::regnamespace
+      AND relname IN ('locations', 'boundary_declaration_entities') ORDER BY relname`;
+  expect(tables).toEqual([
+    { name: 'boundary_declaration_entities', scoped: true },
+    { name: 'locations', scoped: true },
+  ]);
+});

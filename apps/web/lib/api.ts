@@ -1,3 +1,10 @@
+import {
+  isIsoDate, isOperatingMonth, isReportingYear, type LocationClosureResult, type CloseLocationRequest,
+  type ConfirmLocationClosureRequest, type SetAnnualWaterRequest, type AnnualWaterResult,
+  CATEGORY_SCOPE_MAP, INVENTORY_CATEGORIES, PERIOD_VALUES, validDashboardCell, validDashboardCounts,
+  type DashboardCategory, type DashboardDetailParams, type DashboardDetailResponse,
+  type DashboardObligation, type DashboardSummary,
+} from "@/lib/types";
 import type {
   SelectorTarget,
   SelectorPreferencesDTO,
@@ -447,6 +454,115 @@ function validReportingIntensity(data: ReportingIntensityData, context: Reportin
   return true;
 }
 
+const dashboardPath = "/emissions/context/dashboard-completeness";
+const present = (s: unknown): s is string => typeof s === "string" && s.trim().length > 0;
+const displayFor = (category: string) => category === "Fugitive Gas" ? "Natural Gas" : category;
+
+function validDisplay(category: DashboardCategory, context: ReportingContext) {
+  return (category === "Water" || INVENTORY_CATEGORIES.includes(category))
+    && displayFor(category) === category
+    && (!context.category || category === displayFor(context.category))
+    && (!context.scope || CATEGORY_SCOPE_MAP[category] === context.scope);
+}
+
+function validDashboard(data: DashboardSummary, context: ReportingContext) {
+  const yearEnd = `${context.year}-12-31`;
+  return data.reportingYear === context.year && isIsoDate(data.asOf)
+    && validDashboardCounts(data.totals) && Array.isArray(data.rows)
+    && data.rows.every(row => row && ["company", "group"].includes(row.rowKind)
+      && present(row.rowId) && present(row.name) && (row.parentId === null || present(row.parentId))
+      && validDashboardCounts(row.totals) && Array.isArray(row.cells)
+      && row.cells.every(cell => validDashboardCell(cell) && validDisplay(cell.displayCategory, context)
+        && (cell.state !== "complete" || data.asOf >= yearEnd)
+        && (cell.state !== "current" || data.asOf < yearEnd || cell.completedYear < cell.expectedYear)))
+    && Array.isArray(data.unconfirmedLocations) && data.unconfirmedLocations.every(site => site
+      && present(site.subsidiaryId) && present(site.subsidiaryName) && present(site.locationId) && present(site.locationName));
+}
+
+function validTarget(item: DashboardObligation, context: ReportingContext, selector: DashboardDetailParams) {
+  if (!item || item.reportingYear !== context.year || !present(item.subsidiaryId) || !present(item.subsidiaryName)
+    || (selector.rowKind === "company" && selector.rowId !== item.subsidiaryId)
+    || displayFor(item.category) !== selector.displayCategory || (context.category && item.category !== context.category)
+    || !["eligible", "read_only", "reopen_required"].includes(item.entry)
+    || !(item.activityType === null || present(item.activityType))) return false;
+  const company = item.locationId === null && item.locationName === null;
+  const site = present(item.locationId) && present(item.locationName);
+  if (!site && item.entry === "reopen_required") return false;
+  if (item.kind === "company_year") {
+    return company && item.period === "Annual" && (item.category === "Fugitive Gas"
+      ? item.activityType === "gas_network_leakage" : ["Fuel", "Refrigerants", "Fire Suppression"].includes(item.category));
+  }
+  return PERIOD_VALUES.monthly.includes(item.period) && (
+    (item.kind === "company_month" && company && item.category === "Mobile Combustion")
+    || (item.kind === "location_month" && (site || company) && ["Water", "Electricity", "Natural Gas"].includes(item.category)));
+}
+
+async function dashboardDetails(params: ReportingContext, selection: DashboardDetailParams) {
+  const context = reportingContext(params);
+  const { rowKind, rowId, displayCategory, cursor } = selection;
+  const selector = { rowKind, rowId, displayCategory, cursor };
+  if (!["company", "group"].includes(rowKind) || !present(rowId) || !validDisplay(displayCategory, context)
+    || (cursor !== undefined && !present(cursor))) {
+    throw new ApiError("Invalid dashboard selection.", 400, "validation_failed");
+  }
+  const query = boundedQuery({ ...context, ...selector }, [...REPORTING_CONTEXT_KEYS, "rowKind", "rowId", "displayCategory", "cursor"]);
+  const result = await apiFetch<DashboardDetailResponse>(dashboardPath + "/details" + query);
+  const data = result?.data;
+  const seen = new Set<string>();
+  function distinctTarget(item: DashboardObligation) {
+    if (!validTarget(item, context, selector)) return false;
+    const key = JSON.stringify([item.reportingYear, item.subsidiaryId, item.locationId, item.category, item.kind, item.period]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }
+  if (!data || !matchesReportingContext(result.context, context) || data.reportingYear !== context.year
+    || data.rowKind !== rowKind || data.rowId !== rowId || data.displayCategory !== displayCategory
+    || !(data.nextCursor === null || present(data.nextCursor))
+    || ![data.missing, data.pending].every(list => Array.isArray(list) && list.every(distinctTarget))) {
+    throw new ApiError("Incompatible dashboard detail.", 502, "internal_error");
+  }
+  return result;
+}
+
+async function changeClosure(locationId: string, action: "close" | "confirm-closure" | "reopen", month?: string) {
+  if (action !== "reopen" && !isOperatingMonth(month)) {
+    throw new ApiError("Invalid operating month.", 400, "location_operating_month_invalid");
+  }
+  const result = await apiFetch<LocationClosureResult>(`/locations/${encodeURIComponent(locationId)}/${action}`, {
+    method: "POST", body: action === "reopen" ? undefined : JSON.stringify({ lastOperatingMonth: month }),
+  });
+  const closure = result?.closure;
+  if (!closure || result.locationId !== locationId || !Array.isArray(closure.actions)
+    || (action === "reopen"
+      ? closure.state !== "open" || closure.lastOperatingMonth !== null || closure.retiredAt !== null || closure.retiredBy !== null
+        || !closure.actions.every(value => value === "close")
+      : closure.state !== "closed" || closure.lastOperatingMonth !== month || !present(closure.retiredAt)
+        || !(present(closure.retiredBy) || (action === "confirm-closure" && closure.retiredBy === null))
+        || !closure.actions.every(value => value === "reopen"))) {
+    throw new ApiError("Incompatible closure result.", 502, "internal_error");
+  }
+  return result;
+}
+
+async function setAnnualWater(year: number, subsidiaryId: string, input: SetAnnualWaterRequest) {
+  const { selected, expectedSelected, confirmAffectedRecords } = input;
+  if (!isReportingYear(year) || typeof selected !== "boolean" || !(expectedSelected === null || typeof expectedSelected === "boolean")
+    || (confirmAffectedRecords !== undefined && (selected || !Number.isSafeInteger(confirmAffectedRecords) || confirmAffectedRecords < 1))) {
+    throw new ApiError("Invalid annual Water request.", 400, "validation_failed");
+  }
+  const result = await apiFetch<AnnualWaterResult>(
+    `/boundary-declarations/${year}/companies/${encodeURIComponent(subsidiaryId)}/water`,
+    { method: "PUT", body: JSON.stringify({ selected, expectedSelected, confirmAffectedRecords }) },
+  );
+  if (!result || result.subsidiaryId !== subsidiaryId || result.reportingYear !== year || result.selected !== selected
+    || !(result.status === "applied" || (result.status === "confirmation_required" && !selected
+      && Number.isSafeInteger(result.affectedRecords) && result.affectedRecords > 0))) {
+    throw new ApiError("Incompatible Water result.", 502, "internal_error");
+  }
+  return result;
+}
+
 /** Cheap context invariants, not a replacement for server aggregation tests. */
 function validReportingMatrix(data: TrackingMatrixDTO, context: ReportingContext): boolean {
   if (data.reportingYear !== context.year || !Array.isArray(data.rows)) return false;
@@ -579,6 +695,16 @@ export const api = {
   // and export through these, with the URL's one reporting context (N1).
   reportingSummary: (params: ReportingContext) =>
     apiReporting<EmissionsSummary>(REPORTING_CONTEXT_API_PATHS.summary, params),
+  dashboardCompleteness: async (params: ReportingContext) => {
+    const result = await apiReporting<DashboardSummary>(dashboardPath, params);
+    if (!validDashboard(result.data, result.context)) throw new ApiError("Incompatible dashboard summary.", 502, "internal_error");
+    return result;
+  },
+  dashboardDetails,
+  closeLocation: (id: string, body: CloseLocationRequest) => changeClosure(id, "close", body.lastOperatingMonth),
+  confirmLocationClosure: (id: string, body: ConfirmLocationClosureRequest) => changeClosure(id, "confirm-closure", body.lastOperatingMonth),
+  reopenLocation: (id: string) => changeClosure(id, "reopen"),
+  setAnnualWater,
   reportingMatrix: async (params: ReportingContext) => {
     const result = await apiReporting<TrackingMatrixDTO>(REPORTING_CONTEXT_API_PATHS.matrix, params);
     if (!validReportingMatrix(result.data, result.context)) {

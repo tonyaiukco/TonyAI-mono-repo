@@ -2395,6 +2395,7 @@ export interface SubsidiarySummaryDTO {
 
 /** An operational location as returned/accepted by the API. */
 export interface LocationDTO {
+  closure?: import("./dashboard-administration").LocationClosure;
   id: string;
   subsidiaryId: string;
   name: string;
@@ -3432,6 +3433,8 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   deletion_has_children: 409,
   deletion_has_inventory: 409,
   organisation_not_found: 404,
+  location_operating_month_invalid: 400,
+  location_closure_conflict: 409,
   location_not_found: 404,
   record_not_found: 404,
   evidence_not_found: 404,
@@ -4999,7 +5002,7 @@ function isBaseUnit(unit: unknown): boolean {
   return dimension !== undefined && DIMENSION_BASE_UNIT[dimension] === unit;
 }
 
-function isIsoDate(value: unknown): value is string {
+export function isIsoDate(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
@@ -8767,3 +8770,5 @@ export function otherFuelDescriptionOptions(geographyCode: string | null): reado
   return offeredActivityTypes('Fuel', geographyCode);
 }
 export type * from './organisation-lifecycle';
+export * from './dashboard-completeness';
+export * from './dashboard-administration';

@@ -13,10 +13,15 @@ it('protects the declared location and leaves unreferenced locations and compani
     const { organisationId, subsidiaryId } = tenant;
     const makeSite = (name: string) => tx.location.create({ data: { name, geographyCode: 'UK', subsidiaryId } });
     const declared = await makeSite('Declared site');
+    await tx.location.update({ where: { id: declared.id }, data: {
+      retiredBy: tenant.users.masterkey.id, retiredAt: new Date(), lastOperatingMonth: new Date('2026-03-01'),
+    } });
     const earlier = await makeSite('Pre-existing unrelated site');
     const declaration = await tx.boundaryDeclaration.create({ data: { organisationId, reportingYear: 2026 } });
     await tx.boundaryDeclarationEntity.create({ data: { organisationId, declarationId: declaration.id, subsidiaryId,
       locationId: declared.id, locationKey: declared.id, firstMonth: 1, lastMonth: 12 } });
+    await tx.boundaryDeclarationEntity.create({ data: { organisationId, declarationId: declaration.id, subsidiaryId,
+      locationKey: '00000000-0000-0000-0000-000000000000', firstMonth: 1, lastMonth: 12, waterSelected: true } });
     const cellOnly = await makeSite('Site named only by a cell');
     const otherYear = await makeSite('Site declared for a different year');
     await tx.boundaryDeclarationCell.create({ data: { organisationId, declarationId: declaration.id, subsidiaryId,
