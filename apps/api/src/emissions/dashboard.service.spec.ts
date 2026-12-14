@@ -73,7 +73,7 @@ it('rejects cycles and duplicate nodes and skips reads outside the selected view
 });
 
 it('applies both record scope and category grants before aggregating', async () => {
-  const { db, service } = build();
+  const { db, service, prisma } = build();
   const actor: RequestUser = { ...user, role: 'standard_user', categoryGrants: { a: ['Electricity'] } };
   await service.read(actor, { year: 2025 });
   expect(db.$queryRaw).toHaveBeenCalledOnce();
@@ -81,6 +81,8 @@ it('applies both record scope and category grants before aggregating', async () 
   const scope = recordScopeSql(actor, 'a');
   expect(values).toContainEqual(scope);
   expect(parts.join(' ')).toContain('bool_or');
-  expect(values).toContain(JSON.stringify([{ company: 'a', site: null, category: 'Electricity',
-    kind: 'location_month', first_month: 1, last_month: 1 }]));
+  expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'RepeatableRead', timeout: 15000 });
+  const start = parts.findIndex((part: string) => part.includes('JOIN unnest('));
+  expect(start).toBeGreaterThanOrEqual(0);
+  expect(values.slice(start, start + 6)).toEqual([['a'], [''], ['Electricity'], ['location_month'], [1], [1]]);
 });

@@ -13,10 +13,10 @@ const runtime = new PrismaService({
   datasourceUrl: process.env.INT_RUNTIME_DATABASE_URL,
   log: [{ level: 'query', emit: 'event' }],
 });
-const queries: string[] = [];
+const queries: Pick<Prisma.QueryEvent, 'query' | 'duration'>[] = [];
 // PrismaService's inherited generic defaults omit log events even when enabled.
 runtime.$on('query' as never, (event: Prisma.QueryEvent) => {
-  if (/^\s*(SELECT|WITH)\b/i.test(event.query)) queries.push(event.query);
+  if (/^\s*(SELECT|WITH)\b/i.test(event.query)) queries.push({ query: event.query, duration: event.duration });
 });
 afterAll(async () => { await runtime.$disconnect(); });
 
@@ -55,10 +55,17 @@ it.each(['Mobile Combustion', 'Electricity'] as const)(
     const input = { reportingYear: context.year, category, ...(bySite ? {} : { activityType: 'on_road_diesel', activityUnit: 'litres' }) };
     await createRecord(owner, tenant, { ...input, locationId: sites[0].id, status: 'approved', activityValue: 0 });
     const pending = await createRecord(owner, tenant, { ...input, locationId: sites[0].id, status: 'submitted', periodValue: 'February' });
-    const read = async (details: boolean) => {
+    const read = async (details: boolean, records = 2) => {
       queries.length = 0;
       const result = await service.read(tenant.users.masterkey, context, details ? selection : undefined);
-      expect(queries.filter(q => /\bactivity_records\b/.test(q))).toHaveLength(1);
+      const activity = queries.filter(q => /\bactivity_records\b/.test(q.query));
+      expect(activity).toHaveLength(1);
+      if (records > 5000) {
+        const budgetMs = 5000;
+        const duration = activity[0].duration;
+        process.stdout.write(`Dashboard ${category} ${details ? 'details' : 'summary'}: ${records} records, ${queries.length} reads, activity SQL ${duration} ms (budget < ${budgetMs} ms)\n`);
+        expect(duration).toBeLessThan(budgetMs);
+      }
       expect(queries.length).toBeLessThanOrEqual(12);
       return { count: queries.length, ...result };
     };
@@ -70,11 +77,11 @@ it.each(['Mobile Combustion', 'Electricity'] as const)(
     for (let i = 0; i < drafts.length; i += 500) {
       await owner.activityRecord.createMany({ data: drafts.slice(i, i + 500) });
     }
-    const full = await read(false);
+    const full = await read(false, drafts.length + 2);
     expect(full.count).toBe(baseline.count);
     const expected = bySite ? sites.length * 12 : 12;
     expect(full.summary.totals).toMatchObject({ completedYear: 1, expectedYear: expected, completedDue: 1, due: expected });
-    const { count, details } = await read(true);
+    const { count, details } = await read(true, drafts.length + 2);
     expect(count).toBe(page.count);
     if (bySite) {
       expect(details?.missing).toHaveLength(50);

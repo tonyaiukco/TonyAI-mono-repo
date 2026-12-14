@@ -132,6 +132,6 @@ export class DashboardService {
       summary.totals = sumCounts([...own.values()].map(r => r.totals));
       summary.unconfirmedLocations = [...warnings.values()];
       return finish();
-    }, { isolationLevel: 'RepeatableRead' });
+    }, { isolationLevel: 'RepeatableRead', timeout: 15000 });
   }
 }
