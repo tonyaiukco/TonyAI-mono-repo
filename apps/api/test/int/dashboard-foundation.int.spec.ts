@@ -62,13 +62,22 @@ it('isolates annual Water choices and applies declaration guards to runtime writ
   const associate = await owner.subsidiary.create({ data: { organisationId, parentId: subsidiaryId,
     legalName: 'Associate', geographyCode: 'UK', control: 'associate' } });
   await expect(entity.create({ data: { ...company, subsidiaryId: associate.id, waterSelected: true } })).rejects.toThrow(/TA022/);
-  // The tree guard prevents an existing declaration from becoming non-reportable.
-  const controlled = await owner.subsidiary.create({ data: { organisationId, parentId: subsidiaryId,
-    legalName: 'Declared', geographyCode: 'UK', nodeType: 'company' } });
-  await entity.create({ data: { ...company, subsidiaryId: controlled.id, waterSelected: true } });
-  for (const data of [{ control: 'associate' }, { nodeType: 'sector_group' }] as const) {
-    await expect(owner.subsidiary.update({ where: { id: controlled.id }, data })).rejects.toThrow(/TA018/);
-  }
+  const makeCompany = (legalName: string) => owner.subsidiary.create({ data: {
+    organisationId, parentId: subsidiaryId, legalName, geographyCode: 'UK', nodeType: 'company',
+  } });
+  const declared = await makeCompany('Declared');
+  const undeclared = await makeCompany('Undeclared');
+  const declaredKey = { ...company, subsidiaryId: declared.id };
+  await entity.create({ data: { ...declaredKey, waterSelected: true } });
+  const changeControl = (id: string) => owner.subsidiary.update({ where: { id }, data: { control: 'associate' } });
+  expect(await changeControl(undeclared.id)).toMatchObject({ control: 'associate' });
+  await expect(changeControl(declared.id)).rejects.toThrow(/control_change_blocked/);
+  await expect(owner.subsidiary.update({ where: { id: declared.id }, data: { nodeType: 'sector_group' } }))
+    .rejects.toThrow(/node_type_fixed/);
+  // Use the owner to reach the UPDATE trigger. The runtime cannot update subsidiary_id.
+  await expect(owner.boundaryDeclarationEntity.updateMany({ where: declaredKey, data: { subsidiaryId: associate.id } }))
+    .rejects.toThrow(/TA022/);
+  expect(await entity.findFirstOrThrow({ where: declaredKey })).toMatchObject({ waterSelected: true });
   const outside = await createTenant();
   try {
     await expect(entity.create({ data: { ...company, subsidiaryId: outside.subsidiaryId, waterSelected: true } })).rejects.toThrow(/TA022/);
