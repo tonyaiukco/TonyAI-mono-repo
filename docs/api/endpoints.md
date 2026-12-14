@@ -367,7 +367,7 @@ Close, confirm and reopen reject a missing, malformed or out-of-range month with
 
 ### Annual reads
 
-Both GETs use the authenticated selected membership, the existing reporting context and an exact context echo. The year is required. Optional filters are `subsidiaryId`, `category` and `scope`. Apply company and category grants before grouping. Only granted categories generate gaps. Visibility of a user's own records creates no additional gaps. All credit and every returned `recordId` use the selected membership's record scope (`recordScopeWhere` or `recordScopeSql`). An inaccessible selection returns no rows and zero counts with a null rate. Auditors have read-only targets. Neither a gap nor a visible descendant grants write authority.
+Both GETs use the authenticated selected membership, the existing reporting context and an exact context echo. The year is required. Optional filters are `subsidiaryId`, `category` and `scope`. Apply company and category grants before grouping. Granted categories are the selected membership's `categoryGrants` for that company excluding `closedCategories`. Generate obligations only for granted categories. Missing items, pending items and credit attach only to generated obligations. Visibility of a user's own records creates no additional gaps. All credit and every returned `recordId` use the selected membership's record scope (`recordScopeWhere` or `recordScopeSql`). An inaccessible selection returns no rows and zero counts with a null rate. Auditors have read-only targets. Neither a gap nor a visible descendant grants write authority.
 
 `GET /emissions/context/dashboard-completeness?year=2026&category=Electricity` returns a DashboardResponse. For example, thirteen sites have ten months due on December 14. Repeated qualifying records for the same month at the same site earn one credit.
 
@@ -377,7 +377,11 @@ Both GETs use the authenticated selected membership, the existing reporting cont
   "data": {
     "reportingYear":2026, "asOf":"2026-12-14", "unconfirmedLocations":[],
     "rows":[{
-      "rowKind":"company","rowId":"a","parent":null,"name":"Plant",
+      "rowKind":"group","rowId":"a","parent":null,"name":"Group",
+      "cells":[{"displayCategory":"Electricity","state":"incomplete","completedDue":1,"due":130,"completedYear":1,"expectedYear":156,"rate":0.007692307692307693}],
+      "totals":{"completedDue":1,"due":130,"completedYear":1,"expectedYear":156,"rate":0.007692307692307693}
+    },{
+      "rowKind":"company","rowId":"c","parent":{"rowKind":"group","rowId":"a"},"name":"Child",
       "cells":[{"displayCategory":"Electricity","state":"incomplete","completedDue":1,"due":130,"completedYear":1,"expectedYear":156,"rate":0.007692307692307693}],
       "totals":{"completedDue":1,"due":130,"completedYear":1,"expectedYear":156,"rate":0.007692307692307693}
     }],
@@ -386,7 +390,7 @@ Both GETs use the authenticated selected membership, the existing reporting cont
 }
 ```
 
-A row key is the pair of `rowKind` and `rowId`. A visible group's own company row and its immediate children reference that group with `parent`, for example `{"rowKind":"group","rowId":"a"}`. A visible root has `parent: null`. Never return an inaccessible ancestor's name or ID. Row keys and display categories within a row are unique. Row counts sum their cells. Group cells sum their direct children by category. Overall totals sum company rows once. Divide completed due by due, using null for zero due.
+A row key is the pair of `rowKind` and `rowId`. A visible group's own company row and its immediate children reference that group with `parent`, for example `{"rowKind":"group","rowId":"a"}`. A visible root has `parent: null`. Never return an inaccessible ancestor's name or ID. Row keys and display categories within a row are unique. Row counts sum their cells. A group carries a cell for every category present on any direct child, including all-zero cells. Each cell sums its direct children for that category. Overall totals sum company rows once. Divide completed due by due, using null for zero due.
 
 The server supplies `asOf` as a calendar date in `Europe/Istanbul`. All deadlines and year boundaries use that zone. Consumers compare that date without converting time zones. December 31 is still within the year. Annual obligations are due from year start. A month becomes due on the 15th of the following month, including January 15 for December. Unconfirmed locations carry company and location IDs and names.
 
@@ -413,13 +417,13 @@ For example, on March 10 a missing January and an early approved February give z
 }
 ```
 
-Location-month electricity, gas and selected Water use a single company fallback with null location fields only when the company has no location rows. If every site closed before the year, these sources contribute no expectations. A cell with no other obligations is `not_applicable`. Mobile uses a known month and `company_month`. Fuel, refrigerants, fire suppression and separately declared network leakage use `company_year` and `Annual`. The dashboard filter `Natural Gas` combines the authorised consumption and network leakage sources. A `Fugitive Gas` source filter narrows that cell to leakage. Apply the annual read access rule above to each source before combining them. On leakage targets `gas_network_leakage` identifies the obligation. Prefill Fugitive Gas and omit its implicit type from the record write.
+Electricity, gas consumption and selected Water use location-month obligations. A site applies from January of its `createdAt` year. Enter pre-opening months as approved zeros (O7 §2.6). Use one company fallback with null location fields only if there are no sites or the reporting year precedes the first site year. If all sites closed before the reporting year, there is no fallback and no site obligation. A `confirmation_required` site expects every month of each applicable year until confirmed. Its entry targets use `reopen_required` subject to read-only restrictions. Filter `unconfirmedLocations` to sites applicable in the reporting year. A cell with no other obligations is `not_applicable`. Mobile uses a known month and `company_month`. Fuel, refrigerants, fire suppression and separately declared network leakage use `company_year` and `Annual`. The dashboard filter `Natural Gas` combines the authorised consumption and network leakage sources. A `Fugitive Gas` source filter narrows that cell to leakage. Apply the annual read access rule above to each source before combining them. On leakage targets `gas_network_leakage` identifies the obligation. Prefill Fugitive Gas and omit its implicit type from the record write.
 
 An `eligible` target can open the entry context for the actual company, location, category and period. It grants no right to create a duplicate. An unknown activity type stays null.
 
 Every missing item requires a `reason`. If no record exists or all records are voided, use `no_record` and omit `recordId`. For `draft`, `rejected` or `evidence_missing`, supply a nonblank `recordId` visible to the selected membership. Every pending item (`submitted` or `under_review`) requires a visible, nonblank `recordId`. Its only optional reason is `evidence_missing`. Pending records earn no credit.
 
-Approved or locked records require at least one evidence document of any kind except for true zero. True zero requires an activity value of zero **and** zero refill on every refrigerant equipment line. A refill-only record can store an activity value of zero while its refill is positive. PR 2 introduces one shared `isTrueZero` predicate in `@tonyai/shared-types` for both submission and counting. Zero still requires approval, including a pre-opening month.
+Approved or locked records require at least one evidence document of any kind except for true zero. True zero requires activity value 0. For `isCapacityMethodCategory` (Refrigerants and Fire Suppression), every equipment line must also satisfy `refillKg === 0`. A refill-only record can store activity value 0 with positive refill. For Electricity, there must be no self-generation block. Zero imports with `facilityConsumptionKwh > 0` represent real consumption. PR 2 introduces one shared `isTrueZero` predicate in `@tonyai/shared-types` for both submission and counting. Zero still requires approval, including a pre-opening month.
 
 ### Location transitions
 
