@@ -37,11 +37,15 @@ const calculationsMock = () => calculations as unknown as CalculationsService;
 describe('LocationsService', () => {
   let prisma: PrismaMock;
   let service: LocationsService;
+  const closedYears = vi.fn();
+  const entities = vi.fn();
 
   beforeEach(() => {
 
     audit.record.mockClear();
     prisma = createPrismaMock();
+    Object.assign(prisma.txClient, { reportingYearClosure: { findMany: closedYears.mockReset().mockResolvedValue([]) } });
+    Object.assign(prisma.txClient.boundaryDeclarationEntity, { findMany: entities.mockReset().mockResolvedValue([]) });
     prisma.txClient.subsidiary.findFirst.mockImplementation((query) =>
       query.select?.creatorId ? { creatorId: null } : undefined);
     prisma.txClient.location.findFirst.mockResolvedValue({ creatorId: null });
@@ -132,12 +136,13 @@ describe('LocationsService', () => {
         const rows = await service.list(user, 'sub-1', { includeRetired: true });
         expect(rows.map((r) => [r.id, r.retiredAt])).toEqual([['loc-a', null], ['loc-r', '2026-12-01T09:30:00.000Z']]);
         expect(rows[1]).not.toHaveProperty('retiredBy');
+        expect(rows[1].closure).toMatchObject({ retiredBy: null, actions: [] });
       });
 
       it('the detail answers a retired location with its retiredAt (history reads it)', async () => {
         const user = makeStandardUser({ accessibleSubsidiaryIds: ['sub-1'] });
-        prisma.location.findUnique.mockResolvedValue(makeLocation({ id: 'loc-r', subsidiaryId: 'sub-1', retiredAt: new Date('2026-12-01T00:00:00.000Z') }));
-        await expect(service.get(user, 'loc-r')).resolves.toMatchObject({ id: 'loc-r', retiredAt: '2026-12-01T00:00:00.000Z' });
+        prisma.location.findUnique.mockResolvedValue(makeLocation({ id: 'loc-r', subsidiaryId: 'sub-1', retiredBy: 'u-1', retiredAt: new Date('2026-12-01T00:00:00.000Z') }));
+        await expect(service.get(user, 'loc-r')).resolves.toMatchObject({ id: 'loc-r', retiredAt: '2026-12-01T00:00:00.000Z', closure: { retiredBy: null, actions: [] } });
       });
     });
   });
@@ -472,6 +477,36 @@ describe('LocationsService', () => {
       prisma.location.findMany.mockClear();
       expect(await service.list(superAdmin, 'sub-3')).toEqual([]);
       expect(prisma.location.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('closed years inherited from a company declaration', () => {
+    beforeEach(() => {
+      closedYears.mockResolvedValue([{ reportingYear: 2026 }]);
+      entities.mockResolvedValue([{ locationId: null, waterSelected: true }]);
+    });
+
+    it('checks the database creation year in Istanbul before inserting a location', async () => {
+      prisma.txClient.$queryRaw.mockResolvedValueOnce([{ createdAt: new Date('2025-12-31T21:00:00Z') }] as never);
+      await expect(service.create(makeMasterkey(), { subsidiaryId: 'sub-1', name: 'HQ', locationType: 'office' }))
+        .rejects.toMatchObject({ response: { code: 'reporting_year_closed' } });
+      expect(closedYears).toHaveBeenCalledWith(expect.objectContaining({ where: {
+        organisationId: 'org-1', reopenedAt: null, reportingYear: { gte: 2026 },
+        OR: [{ subsidiaryId: null }, { subsidiaryId: 'sub-1' }],
+      } }));
+      expect(prisma.txClient.location.create).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+    });
+
+    it('protects the no-site fallback on preview and removal even for a retired physical site', async () => {
+      const site = makeLocation({ createdAt: new Date('2024-10-01'), retiredAt: new Date('2025-03-01'), lastOperatingMonth: null });
+      prisma.location.findUnique.mockResolvedValue(site);
+      expect((await service.deletionPreview(makeMasterkey(), site.id)).decision).toEqual({
+        allowed: false, reason: 'deletion_has_inventory', protected: ['closedYear'],
+      });
+      await expect(service.remove(makeMasterkey(), site.id)).rejects.toMatchObject({ response: { code: 'reporting_year_closed' } });
+      expect(prisma.txClient.location.delete).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
     });
   });
 

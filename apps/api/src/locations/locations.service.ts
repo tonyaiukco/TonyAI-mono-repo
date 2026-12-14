@@ -1,4 +1,4 @@
-import { closureOf } from './location-closure';
+import { assertLocationYearsOpen, closureFor, locationAffectsClosedYear } from './location-closure';
 import { inspectNode } from '../organisation/node-deletion-preview';
 import {
   ForbiddenException,
@@ -20,7 +20,8 @@ import {
   CreateSubsidiaryLocationDto,
 } from './dto/create-location.dto';
 import { UpdateLocationDto } from './dto/update-location.dto';
-import { can } from '@tonyai/shared-types';
+import { can, REPORTING_YEAR_MAX, REPORTING_YEAR_MIN } from '@tonyai/shared-types';
+import { lockReportingYear } from '../inventory-boundary/year-closure';
 import { CalculationsService } from '../calculations/calculations.service';
 import { assertPricedGeography } from '../common/priced-geography';
 import { nodePlacementInvalid, treeTriggerRefusal } from '../subsidiaries/tree-errors';
@@ -147,12 +148,12 @@ export class LocationsService {
       include: { subsidiary: { select: { retiredAt: true, reportingStatus: true } } },
       orderBy: { createdAt: 'asc' },
     });
-    return rows.map(l => ({ ...this.toDTO(l), closure: closureOf(l, can(user.role, 'tree.restructure') && !l.subsidiary.retiredAt && l.subsidiary.reportingStatus === 'active') }));
+    return rows.map(l => ({ ...this.toDTO(l), closure: closureFor(user, l, l.subsidiary) }));
   }
 
   async get(user: RequestUser, id: string): Promise<LocationDTO> {
     const location = await this.loadScoped(user, id);
-    return { ...this.toDTO(location), closure: closureOf(location, can(user.role, 'tree.restructure') && !location.subsidiary.retiredAt && location.subsidiary.reportingStatus === 'active') };
+    return { ...this.toDTO(location), closure: closureFor(user, location, location.subsidiary) };
   }
 
   /**
@@ -265,9 +266,15 @@ export class LocationsService {
     const organisationId = user.organisationId as string;
     const actor = await lockAndReadActor(tx, user, organisationId, 'location.write');
     if (actor.scope !== null && !actor.scope.has(subsidiaryId)) throw new ResourceNotFoundError('subsidiary_not_found');
-    const [held] = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM subsidiaries WHERE id = ${subsidiaryId}::uuid AND organisation_id = ${organisationId}::uuid FOR SHARE`;
+    // The nested writer creates a new company with no prior declaration. Only
+    // this standalone path can change an existing company's inherited sites.
+    await lockReportingYear(tx, organisationId, REPORTING_YEAR_MIN, REPORTING_YEAR_MAX);
+    // Use the same transaction timestamp as locations.created_at, including at New Year.
+    const [held] = await tx.$queryRaw<{ createdAt: Date }[]>`
+      SELECT now() AS "createdAt" FROM subsidiaries
+      WHERE id = ${subsidiaryId}::uuid AND organisation_id = ${organisationId}::uuid FOR SHARE`;
     if (!held) throw new ResourceNotFoundError('subsidiary_not_found');
+    await assertLocationYearsOpen(tx, organisationId, subsidiaryId, held);
     return { ...user, role: actor.role };
   }
 
@@ -363,9 +370,15 @@ export class LocationsService {
 
   async deletionPreview(user: RequestUser, id: string) {
     const location = await this.loadScoped(user, id);
-    return this.prisma.$transaction(async tx => (await inspectNode(tx, user, {
-      kind: 'location', organisationId: user.organisationId!, subsidiaryId: location.subsidiaryId, locationId: location.id,
-    }, false)).preview, { isolationLevel: 'RepeatableRead' });
+    return this.prisma.$transaction(async tx => {
+      const { preview } = await inspectNode(tx, user, {
+        kind: 'location', organisationId: user.organisationId!, subsidiaryId: location.subsidiaryId, locationId: location.id,
+      }, false);
+      if (preview.decision.allowed && await locationAffectsClosedYear(tx, user.organisationId!, location.subsidiaryId, location)) {
+        preview.decision = { allowed: false, reason: 'deletion_has_inventory', protected: ['closedYear'] };
+      }
+      return preview;
+    }, { isolationLevel: 'RepeatableRead' });
   }
 
   async remove(user: RequestUser, id: string): Promise<{ id: string; deleted: true }> {
@@ -377,6 +390,10 @@ export class LocationsService {
       const { actor } = await inspectNode(tx, user, {
         kind: 'location', organisationId: user.organisationId!, subsidiaryId: location.subsidiaryId, locationId: location.id,
       }, true);
+      // inspectNode locked the actor, organisation, company and site. The
+      // organisation FOR UPDATE blocks closure inserts through their FK. Do
+      // not wait on an advisory year lock after acquiring these row locks.
+      await assertLocationYearsOpen(tx, actor.organisationId!, location.subsidiaryId, location);
       if (!await this.deleteLocationForTrustedParent(tx, actor, location)) throw new ResourceNotFoundError('location_not_found');
     });
     return { id, deleted: true };

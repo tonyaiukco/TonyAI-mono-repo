@@ -7,17 +7,25 @@ export type DashboardCandidate = Pick<ActivityRecord, 'status' | 'category' | 'a
   _count: { evidenceLinks: number };
 };
 
-export function dashboardCredit(record: DashboardCandidate): boolean {
-  return (record.status === 'approved' || record.status === 'locked')
-    && (record._count.evidenceLinks > 0 || isTrueZero(record));
+type DashboardAggregate = Pick<ActivityRecord, 'status' | 'category'> & { credited: boolean; documented: boolean };
+
+export function dashboardDocumented(record: DashboardCandidate | DashboardAggregate): boolean {
+  return 'documented' in record ? record.documented : record._count.evidenceLinks > 0 || isTrueZero(record);
 }
 
-export type DashboardRecord = DashboardCandidate & Pick<ActivityRecord,
+export function dashboardCredit(record: DashboardCandidate | DashboardAggregate): boolean {
+  if ('credited' in record) return record.credited;
+  return (record.status === 'approved' || record.status === 'locked')
+    && dashboardDocumented(record);
+}
+
+export type DashboardRecord = (DashboardCandidate | DashboardAggregate) & Pick<ActivityRecord,
   'id' | 'subsidiaryId' | 'locationId' | 'reportingYear' | 'reportingPeriod' | 'periodValue' | 'activityType'>;
 
 type EntitySource = Pick<DashboardRecord, 'reportingYear' | 'subsidiaryId' | 'locationId' | 'category'>;
 function recordKey(row: EntitySource, period: string) {
-  return JSON.stringify([row.reportingYear, row.subsidiaryId, row.locationId, row.category, period]);
+  const kind = DASHBOARD_OBLIGATION_KINDS[row.category as DashboardObligation['category']];
+  return JSON.stringify([row.reportingYear, row.subsidiaryId, kind === 'location_month' ? row.locationId : null, row.category, period]);
 }
 
 /** Build only from records already scoped to the selected membership. */

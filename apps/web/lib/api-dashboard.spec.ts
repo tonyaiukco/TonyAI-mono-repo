@@ -351,17 +351,17 @@ it.each([
   ['Refrigerants', 'company_year', 'Annual'],
   ['Fire Suppression', 'company_year', 'Annual'],
   ['Fugitive Gas', 'company_year', 'Annual'],
-] as const)('keeps company and site targets distinct for %s', async (category, kind, period) => {
+] as const)('requires company targets for %s', async (category, kind, period) => {
   const filters = { year: 2027, category };
   const selector = { ...selection, displayCategory: category === 'Fugitive Gas' ? 'Natural Gas' as const : category };
   const company = { ...gap, kind, category, period, activityType: category === 'Fugitive Gas' ? 'gas_network_leakage' : null };
-  const site = { ...company, locationId: 's', locationName: 'Site' };
-  const data = { ...details, ...selector, missing: [company, site] };
+  const data = { ...details, ...selector, missing: [company] };
   respond({ context: filters, data });
   expect(await api.dashboardDetails(filters, selector)).toEqual({ context: filters, data });
-  for (const change of [{ locationId: null }, { locationName: null }, { period: period === 'Annual' ? 'January' : 'Annual' },
+  for (const change of [{ locationId: 's', locationName: 'Site' }, { locationId: 's' }, { locationName: 'Site' },
+    { period: period === 'Annual' ? 'January' : 'Annual' },
     { activityType: 'unsupported' }, { reportingYear: 2026 }]) {
-    respond({ context: filters, data: { ...data, missing: [{ ...site, ...change }] } });
+    respond({ context: filters, data: { ...data, missing: [{ ...company, ...change }] } });
     await expect(api.dashboardDetails(filters, selector)).rejects.toMatchObject({ status: 502 });
   }
 });

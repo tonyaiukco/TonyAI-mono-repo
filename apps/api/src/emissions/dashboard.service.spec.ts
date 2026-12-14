@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { validDashboardSummary } from '@tonyai/shared-types';
+import { recordScopeSql } from '../activity-records/record-scope';
 import type { RequestUser } from '../auth/auth.types';
 import type { PrismaService } from '../prisma/prisma.service';
 import { DashboardClock } from './dashboard-evaluation';
@@ -12,19 +13,20 @@ const node = (id: string, parentId: string | null) => ({ id, parentId, legalName
 const nodes = [node('root', null), node('a', 'root'), node('b', 'a')];
 
 function build(tree = nodes, count = 0) {
-  const policies = ['a', 'b'].map(subsidiaryId => ({ subsidiaryId, category: 'Electricity', level: count ? 'sites' : 'company' }));
-  const entities = policies.flatMap(({ subsidiaryId }) => Array.from({ length: count || 1 }, (_, i) => ({
+  const sources = ['a', 'b'].map(subsidiaryId => ({ subsidiaryId, category: 'Electricity' }));
+  const entities = sources.flatMap(({ subsidiaryId }) => Array.from({ length: count || 1 }, (_, i) => ({
     subsidiaryId, locationId: count ? subsidiaryId + i : null, location: count ? { name: 'Plant' } : null,
     firstMonth: 1, lastMonth: count ? 12 : subsidiaryId === 'a' ? 1 : 3,
   })));
-  const declaration = { reportingYear: 2025, entities, policies, sources: [],
-    cells: policies.map(p => ({ ...p, locationId: null, applicability: 'included' })) };
-  const records = policies.map(p => ({ ...p, id: p.subsidiaryId, locationId: null, reportingYear: 2025, reportingPeriod: 'monthly',
-    periodValue: 'January', status: 'approved', activityValue: 0, _count: { evidenceLinks: 0 } }));
+  const declaration = { reportingYear: 2025, entities, sources: [],
+    cells: sources.map(p => ({ ...p, locationId: null, applicability: 'included' })) };
+  const records = sources.map(p => ({ ...p, id: p.subsidiaryId, locationId: null, reportingYear: 2025, reportingPeriod: 'monthly',
+    periodValue: 'January', status: 'approved', documented: true, credited: true }));
   const db = {
     subsidiary: { findMany: vi.fn().mockResolvedValue(tree) },
     boundaryDeclaration: { findUnique: vi.fn().mockResolvedValue(declaration) },
-    activityRecord: { findMany: vi.fn().mockResolvedValue(records) },
+    location: { findMany: vi.fn().mockResolvedValue([]) },
+    $queryRaw: vi.fn().mockResolvedValue(records),
     periodLock: { findMany: vi.fn().mockResolvedValue([]) },
     reportingYearClosure: { findMany: vi.fn().mockResolvedValue([]) },
   };
@@ -46,7 +48,7 @@ it('folds a nested own 1/1 and child 1/3 into 2/4 once, including zero categorie
   }
 });
 
-it('uses five reads for each page even with 2400 outstanding obligations', async () => {
+it('uses six Prisma reads for each page even with 2400 outstanding obligations', async () => {
   const { service, db } = build(nodes, 100);
   const selector = { rowId: 'root', rowKind: 'group', displayCategory: 'Electricity' } as const;
   const context = { year: 2025 };
@@ -56,7 +58,7 @@ it('uses five reads for each page even with 2400 outstanding obligations', async
   const cursor = first.nextCursor!;
   const second = (await service.read(user, context, { ...selector, cursor })).details!;
   expect(second.missing).toHaveLength(50);
-  for (const table of Object.values(db)) expect(Object.values(table)[0]).toHaveBeenCalledTimes(2);
+  for (const table of Object.values(db)) expect(typeof table === 'function' ? table : Object.values(table)[0]).toHaveBeenCalledTimes(2);
   await expect(service.read(user, context, { ...selector, cursor: 'bad' })).rejects.toMatchObject({ status: 400 });
   await expect(service.read(user, context, { ...selector, rowId: 'a', cursor })).rejects.toMatchObject({ status: 400 });
 });
@@ -70,8 +72,15 @@ it('rejects cycles and duplicate nodes and skips reads outside the selected view
   expect(prisma.$transaction).not.toHaveBeenCalled();
 });
 
-it('refuses a broad record read instead of presenting partial totals', async () => {
+it('applies both record scope and category grants before aggregating', async () => {
   const { db, service } = build();
-  db.activityRecord.findMany.mockImplementation(async ({ take }) => Array(take).fill({}));
-  await expect(service.read(user, { year: 2025 })).rejects.toMatchObject({ status: 422 });
+  const actor: RequestUser = { ...user, role: 'standard_user', categoryGrants: { a: ['Electricity'] } };
+  await service.read(actor, { year: 2025 });
+  expect(db.$queryRaw).toHaveBeenCalledOnce();
+  const [parts, ...values] = db.$queryRaw.mock.calls[0];
+  const scope = recordScopeSql(actor, 'a');
+  expect(values).toContainEqual(scope);
+  expect(parts.join(' ')).toContain('bool_or');
+  expect(values).toContain(JSON.stringify([{ company: 'a', site: null, category: 'Electricity',
+    kind: 'location_month', first_month: 1, last_month: 1 }]));
 });

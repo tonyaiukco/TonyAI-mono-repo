@@ -1,9 +1,9 @@
-import { closureOf, invalidMonth } from '../locations/location-closure';
+import { assertLocationYearsOpen, closureFor, invalidMonth } from '../locations/location-closure';
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma } from '@tonyai/db';
 import {
   can,
-  treeActionsFor,
+  treeActionsFor, REPORTING_YEAR_MIN, REPORTING_YEAR_MAX,
   type CompanyTreeDTO,
   type CompanyTreeNodeDTO,
   type CompanyTreePersonDTO,
@@ -160,7 +160,7 @@ export class CompanyTreeService {
         name: l.name,
         nodeType: null,
         active: l.retiredAt === null,
-        closure: closureOf(l, can(user.role, 'tree.restructure') && !byId.get(l.subsidiaryId)?.retiredAt && byId.get(l.subsidiaryId)?.reportingStatus === 'active'),
+        closure: closureFor(user, l, byId.get(l.subsidiaryId)!),
         holdsRecords: locationsHolding.has(l.id),
         actions: [],
       };
@@ -203,8 +203,12 @@ export class CompanyTreeService {
     await this.prisma.$transaction(async (tx) => {
       const admin = await lockAndReadActor(tx, user, organisationId, 'tree.restructure');
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('tonyai.subsidiary_tree'), hashtext(${organisationId}))`;
-      const [location] = await tx.$queryRaw<{ subsidiaryId: string; retiredAt: Date | null }[]>`
-        SELECT l.subsidiary_id::text AS "subsidiaryId", l.retired_at AS "retiredAt"
+      // Exclude year closure but allow a record writer holding the site to
+      // finish its shared year check before we recheck references below.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext('tonyai.year:' || ${organisationId}::text), y)
+        FROM (SELECT generate_series(${REPORTING_YEAR_MIN}::integer, ${REPORTING_YEAR_MAX}::integer) AS y ORDER BY y) years`;
+      const [location] = await tx.$queryRaw<{ subsidiaryId: string; retiredAt: Date | null; createdAt: Date }[]>`
+        SELECT l.subsidiary_id::text AS "subsidiaryId", l.retired_at AS "retiredAt", l.created_at AS "createdAt"
           FROM locations l JOIN subsidiaries s ON s.id = l.subsidiary_id
          WHERE l.id = ${targetId}::uuid AND s.organisation_id = ${organisationId}::uuid
            FOR UPDATE OF l`;
@@ -227,6 +231,8 @@ export class CompanyTreeService {
              OR EXISTS (SELECT 1 FROM inventory_sources WHERE location_id = ${targetId}::uuid)
              OR EXISTS (SELECT 1 FROM boundary_declaration_entities WHERE location_id = ${targetId}::uuid)) AS refers`;
       if (refers) throw nodeMoveBlocked();
+      await assertLocationYearsOpen(tx, organisationId, location.subsidiaryId, location);
+      await assertLocationYearsOpen(tx, organisationId, parent.id, location);
       // TA021 admits this one facility's move for this transaction only.
       await tx.$executeRaw`SELECT set_config('tonyai.location_move', ${targetId}, true)`;
       try {

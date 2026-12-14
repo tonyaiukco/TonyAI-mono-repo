@@ -4,14 +4,15 @@ import {
   type DashboardLocation, type DashboardObligation,
 } from '@tonyai/shared-types';
 
-export function readDashboardDeclaration(tx: Pick<Prisma.TransactionClient, 'boundaryDeclaration'>,
+const yearInIstanbul = new Intl.DateTimeFormat('en', { timeZone: 'Europe/Istanbul', year: 'numeric' });
+
+export async function readDashboardDeclaration(tx: Pick<Prisma.TransactionClient, 'boundaryDeclaration' | 'location'>,
   organisationId: string, reportingYear: number, companies: string[]) {
   const where = { organisationId, subsidiaryId: { in: companies } };
-  return tx.boundaryDeclaration.findUnique({
+  const declaration = await tx.boundaryDeclaration.findUnique({
     where: { organisationId_reportingYear: { organisationId, reportingYear } },
     select: {
       reportingYear: true,
-      policies: { where, select: { subsidiaryId: true, category: true, level: true } },
       cells: { where, select: { subsidiaryId: true, locationId: true, category: true, applicability: true } },
       sources: { where, select: { subsidiaryId: true, category: true, mapping: true, applicability: true } },
       entities: { where, select: {
@@ -20,6 +21,29 @@ export function readDashboardDeclaration(tx: Pick<Prisma.TransactionClient, 'bou
       } },
     },
   });
+  if (!declaration) return null;
+  // A checkbox declaration creates only a company entity. Its sites inherit
+  // the declared window unless a site has its own explicit months.
+  const windows = new Map(declaration.entities.filter(e => !e.locationId).map(e => [e.subsidiaryId, e]));
+  const declared = new Set(declaration.entities.map(e => e.locationId));
+  const sites = await tx.location.findMany({
+    where: { subsidiaryId: { in: [...windows.keys()] }, subsidiary: { organisationId } },
+    select: { id: true, subsidiaryId: true, createdAt: true, name: true, retiredAt: true, lastOperatingMonth: true },
+  });
+  const inactiveSites = new Set<string>();
+  for (const { id, subsidiaryId, createdAt, ...location } of sites) {
+    if (declared.has(id) || Number(yearInIstanbul.format(createdAt)) > reportingYear) continue;
+    // A previously retired site is not a site-less company. Keep it out of
+    // the count and warnings without creating a replacement company target.
+    if (!location.lastOperatingMonth && location.retiredAt && Number(yearInIstanbul.format(location.retiredAt)) < reportingYear) {
+      inactiveSites.add(id);
+    }
+    const company = windows.get(subsidiaryId);
+    if (company) declaration.entities.push({
+      ...company, locationId: id, location, waterSelected: null,
+    });
+  }
+  return { ...declaration, inactiveSites };
 }
 
 export type DashboardDeclaration = Awaited<ReturnType<typeof readDashboardDeclaration>>;
@@ -32,7 +56,7 @@ export interface Obligation {
 
 /** Only the supplied, authorised sources may generate obligations or site warnings. */
 export function generateObligations(declaration: DashboardDeclaration, company: { id: string; name: string },
-  sources: readonly Source[], editable: boolean) {
+  sources: readonly Source[], editable: boolean, canReopen = false) {
   const obligations: Obligation[] = [];
   const unconfirmed = new Map<string, DashboardLocation>();
   if (!declaration) return { obligations, unconfirmed };
@@ -41,17 +65,13 @@ export function generateObligations(declaration: DashboardDeclaration, company: 
   const own = entities.filter(e => e.locationId === null);
   const sites = entities.filter(e => e.locationId !== null);
   for (const category of sources) {
-    let selected: typeof entities;
-    if (category === 'Water') {
-      if (own[0]?.waterSelected !== true) continue;
-      selected = sites.length ? sites : own;
-    } else {
-      if (declarationSelection(declaration, company.id, category) !== 'included') continue;
-      const policy = declaration.policies.find(p => p.subsidiaryId === company.id && p.category === category);
-      selected = policy?.level === 'sites' ? sites : policy?.level === 'company' ? own : [];
-    }
+    if (category === 'Water' ? own[0]?.waterSelected !== true
+      : declarationSelection(declaration, company.id, category) !== 'included') continue;
+    const selected = DASHBOARD_OBLIGATION_KINDS[category] === 'location_month' && sites.length ? sites : own;
+    const excluded = new Set(declaration.cells.filter(c => c.subsidiaryId === company.id
+      && c.category === category && c.applicability === 'excluded').map(c => c.locationId));
     for (const { locationId, location, firstMonth, lastMonth } of selected) {
-      if (locationId && !location) continue;
+      if (locationId && (!location || declaration.inactiveSites.has(locationId) || excluded.has(locationId))) continue;
       const cutoff = location?.lastOperatingMonth;
       const end = cutoff ? Math.min(lastMonth, (cutoff.getUTCFullYear() - reportingYear) * 12 + cutoff.getUTCMonth() + 1) : lastMonth;
       if (end < firstMonth) continue;
@@ -59,17 +79,17 @@ export function generateObligations(declaration: DashboardDeclaration, company: 
       if (locationId && location?.retiredAt && !cutoff) {
         unconfirmed.set(locationId, { ...parent, locationId, locationName: location.name });
       }
-      const entry = !editable ? 'read_only' : location?.retiredAt ? 'reopen_required' : 'eligible';
+      const entry = !editable || (location?.retiredAt && !canReopen) ? 'read_only' : location?.retiredAt ? 'reopen_required' : 'eligible';
       const base = { ...parent, reportingYear, entry, reason: 'no_record',
         ...(locationId && location ? { locationId, locationName: location.name } : { locationId: null, locationName: null }) } as const;
       if (category === 'Fuel' || category === 'Refrigerants' || category === 'Fire Suppression' || category === 'Fugitive Gas') {
-        const target = { ...base, kind: 'company_year', period: 'Annual',
+        const target = { ...base, locationId: null, locationName: null, kind: 'company_year', period: 'Annual',
           ...(category === 'Fugitive Gas' ? { category, activityType: 'gas_network_leakage' } as const : { category, activityType: null }) } as const;
         obligations.push({ target, firstMonth, lastMonth: end });
       } else {
         for (const period of PERIOD_VALUES.monthly.slice(firstMonth - 1, end)) {
           const target = { ...base, activityType: null, period,
-            ...(category === 'Mobile Combustion' ? { category, kind: DASHBOARD_OBLIGATION_KINDS[category] } as const
+            ...(category === 'Mobile Combustion' ? { category, locationId: null, locationName: null, kind: DASHBOARD_OBLIGATION_KINDS[category] } as const
               : { category, kind: DASHBOARD_OBLIGATION_KINDS[category] } as const) };
           obligations.push({ target, firstMonth, lastMonth: end });
         }

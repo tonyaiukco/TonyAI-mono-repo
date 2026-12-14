@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { BadRequestException } from '@nestjs/common';
 import {
-  CATEGORY_ACTIVITY_TYPES, dashboardObligationKey, isTrueZero, DEFAULT_PAGE_LIMIT,
+  PERIOD_VALUES, CATEGORY_ACTIVITY_TYPES, dashboardObligationKey, DEFAULT_PAGE_LIMIT,
   type DashboardDetailParams, type DashboardDetails, type ReportingContext,
 } from '@tonyai/shared-types';
 import { errorBody } from '../common/api-error';
 import type { RequestUser } from '../auth/auth.types';
-import { dashboardCredit, type DashboardRecord } from './dashboard-credit';
+import { dashboardCredit, dashboardDocumented, type DashboardRecord } from './dashboard-credit';
 import { dueDate } from './dashboard-evaluation';
 import type { Obligation } from './dashboard-obligations';
 
@@ -15,19 +15,30 @@ export type Outstanding = { date: string } & (
   | { item: DashboardDetails['missing'][number]; pending: false }
 );
 const pending = (r: DashboardRecord) => r.status === 'submitted' || r.status === 'under_review';
-const undocumented = (r: DashboardRecord) => !r._count.evidenceLinks && !isTrueZero(r);
+const undocumented = (r: DashboardRecord) => !dashboardDocumented(r);
+
+export const staleCursor = () => new BadRequestException(errorBody('dashboard_cursor_stale', 'Restart dashboard pagination.'));
+
+function periodLocked(period: string, locked: (value: string) => boolean) {
+  const month = PERIOD_VALUES.monthly.findIndex(value => value === period);
+  return locked(period) || (period !== 'Annual' && locked('Annual'))
+    || (month >= 0 && locked(PERIOD_VALUES.quarterly[Math.floor(month / 3)]));
+}
 
 export function outstanding(obligation: Obligation, candidates: DashboardRecord[], asOf: string, locked: (period: string) => boolean): Outstanding | null {
   if (candidates.some(dashboardCredit)) return null;
   const date = dueDate(obligation);
-  const visible = candidates.filter(r => r.status !== 'voided').sort((a, b) =>
-    Number(pending(b)) - Number(pending(a)) || a.id.localeCompare(b.id));
-  const record = visible[0];
+  // SQL returns one representative per slot, preferring pending records.
+  const record = candidates.find(r => r.status !== 'voided');
   const waiting = !!record && pending(record);
   if (date > asOf && !waiting) return null;
   const { target } = obligation;
-  const base = { ...target, entry: locked(target.period) || (record && locked(record.periodValue)) ? 'read_only' as const : target.entry };
-  if (!record) return { date, item: base, pending: false };
+  const base = { ...target, entry: periodLocked(target.period, locked) || (record && periodLocked(record.periodValue, locked)) ? 'read_only' as const : target.entry };
+  if (!record) {
+    if (target.period === 'Annual') return { date, item: base, pending: false };
+    const requiredInput = target.locationId ? 'site_month' : 'month';
+    return { date, item: { ...base, requiredInput }, pending: false };
+  }
   const activityType = CATEGORY_ACTIVITY_TYPES[target.category]?.types.find(t => t.value === record.activityType)?.value ?? null;
   const hinted = base.category === 'Fugitive Gas' ? base : { ...base, activityType };
   if (waiting) {
@@ -47,7 +58,7 @@ export function detailPage(user: RequestUser, context: ReportingContext, selecti
   // Only an anchor still present in this authorised result can resume a page.
   const anchor = (key: string) => createHash('sha256').update(binding).update(key).digest('base64url');
   const start = cursor === undefined ? 0 : ordered.findIndex(row => anchor(row.key) === cursor) + 1;
-  if (cursor !== undefined && start === 0) throw new BadRequestException(errorBody('validation_failed', 'Invalid dashboard cursor.'));
+  if (cursor !== undefined && start === 0) throw staleCursor();
   const page = ordered.slice(start, start + DEFAULT_PAGE_LIMIT);
   const result: DashboardDetails = { ...selector, reportingYear: context.year, missing: [], pending: [],
     nextCursor: start + page.length < ordered.length ? anchor(page[page.length - 1].key) : null };

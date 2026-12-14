@@ -1,7 +1,7 @@
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, HttpCode, Param, Post } from '@nestjs/common';
 import { Validate, ValidatorConstraint, type ValidationArguments, type ValidatorConstraintInterface } from 'class-validator';
-import type { Location } from '@tonyai/db';
-import { can, holdsRecords, isOperatingMonth, REPORTING_YEAR_MAX, type LocationClosure, type LocationClosureResult } from '@tonyai/shared-types';
+import type { Location, Prisma } from '@tonyai/db';
+import { can, declarationSelection, holdsRecords, isOperatingMonth, REPORTING_YEAR_MAX, REPORTING_YEAR_MIN, type LocationClosure, type LocationClosureResult } from '@tonyai/shared-types';
 import { AuditService } from '../audit/audit.service';
 import { lockAndReadActor } from '../auth/access-admin.service';
 import type { RequestUser } from '../auth/auth.types';
@@ -36,13 +36,63 @@ class CloseBody { @month() declare lastOperatingMonth: string }
 class ReopenBody { @month() declare expectedLastOperatingMonth: string | null }
 
 type Site = Pick<Location, 'retiredAt' | 'retiredBy' | 'lastOperatingMonth'>;
-export function closureOf(site: Site, allowed: boolean): LocationClosure {
+/** Keep the full actor in audit snapshots, even when no actions are offered. */
+export function closureFor(user: RequestUser, site: Site, parent: { retiredAt: Date | null; reportingStatus: string }): LocationClosure {
+  if (!can(user.role, 'tree.restructure')) return closureOf({ ...site, retiredBy: null }, false);
+  return closureOf(site, !parent.retiredAt && parent.reportingStatus === 'active');
+}
+
+function closureOf(site: Site, allowed: boolean): LocationClosure {
   if (!site.retiredAt) return { state: 'open', retiredAt: null, retiredBy: null, lastOperatingMonth: null, actions: allowed ? ['close'] : [] };
   const history = { retiredAt: site.retiredAt.toISOString(), retiredBy: site.retiredBy };
   const lastOperatingMonth = storedMonth(site.lastOperatingMonth);
   return lastOperatingMonth
     ? { ...history, state: 'closed', lastOperatingMonth, actions: allowed ? ['reopen'] : [] }
     : { ...history, state: 'confirmation_required', lastOperatingMonth: null, actions: allowed ? ['confirm', 'reopen'] : [] };
+}
+
+type PhysicalSite = Pick<Location, 'createdAt'> & Partial<Pick<Location, 'retiredAt' | 'lastOperatingMonth'>>;
+const localYear = (instant: Date) => Number(istanbulMonth(instant).slice(0, 4));
+
+/** Call under the tenant admin lock and year locks or the organisation deletion lock.
+ * A retired physical site still suppresses the no-site company fallback. */
+export async function locationAffectsClosedYear(tx: Prisma.TransactionClient, organisationId: string, subsidiaryId: string,
+  site: PhysicalSite, transition?: { id: string; cutoffYear: number | null }): Promise<boolean> {
+  const retiredYear = site.retiredAt && !site.lastOperatingMonth ? localYear(site.retiredAt) : null;
+  // An unconfirmed site still counts through its retirement year. Reopening
+  // restores inherited coverage only in subsequent years.
+  const from = transition?.cutoffYear === null && retiredYear !== null
+    ? retiredYear + 1 : transition?.cutoffYear ?? localYear(site.createdAt);
+  const closed = await tx.reportingYearClosure.findMany({
+    where: { organisationId, reopenedAt: null, reportingYear: { gte: from }, OR: [{ subsidiaryId: null }, { subsidiaryId }] },
+    select: { reportingYear: true },
+  });
+  const years = closed.map(c => c.reportingYear);
+  if (!years.length) return false;
+  if (transition?.cutoffYear && years.includes(transition.cutoffYear)) return true;
+  const scope = { organisationId, subsidiaryId };
+  // Confirming a legacy cutoff cannot remove inherited coverage after
+  // retirement a second time. Explicit annual site declarations are separate.
+  const confirming = transition?.cutoffYear != null && retiredYear !== null;
+  const inherited = confirming ? years.filter(y => y <= retiredYear) : years;
+  const affected = await tx.boundaryDeclarationEntity.findMany({
+    where: { ...scope, ...(transition ? { OR: [
+      { locationId: transition.id }, { locationId: null, ...(confirming ? { declaration: { reportingYear: { in: inherited } } } : {}) },
+    ] } : { locationId: null }),
+      declaration: { reportingYear: { in: years } } },
+    select: { locationId: true, waterSelected: true, declaration: { select: {
+      cells: { where: scope, select: { subsidiaryId: true, locationId: true, category: true, applicability: true } },
+      sources: { where: scope, select: { subsidiaryId: true, mapping: true, category: true, applicability: true } },
+    } } },
+  });
+  return affected.some(row => row.locationId !== null || row.waterSelected
+    || declarationSelection(row.declaration, subsidiaryId, 'Electricity') === 'included'
+    || declarationSelection(row.declaration, subsidiaryId, 'Natural Gas') === 'included');
+}
+
+export async function assertLocationYearsOpen(tx: Prisma.TransactionClient, organisationId: string, subsidiaryId: string,
+  site: PhysicalSite, transition?: { id: string; cutoffYear: number | null }): Promise<void> {
+  if (await locationAffectsClosedYear(tx, organisationId, subsidiaryId, site, transition)) throw new ReportingYearClosedError();
 }
 
 @Controller('locations')
@@ -77,9 +127,8 @@ export class LocationClosureController {
       const { subsidiaryId } = observed;
       const year = value ? Number(value.slice(0, 4)) : null;
       // A cutoff can remove expectations in every later year. Lock in ascending order before site rows.
-      if (year) {
-        await lockReportingYear(tx, organisationId, year, REPORTING_YEAR_MAX);
-      }
+      // Reopening an unconfirmed retirement can also restore inherited obligations.
+      await lockReportingYear(tx, organisationId, year ?? REPORTING_YEAR_MIN, REPORTING_YEAR_MAX);
       await tx.$queryRaw`SELECT id FROM subsidiaries WHERE id = ${subsidiaryId}::uuid AND organisation_id = ${organisationId}::uuid FOR SHARE`;
       // A direct entry can already hold a shared site lock while waiting on the year.
       // Never wait on that site with the exclusive year lock held.
@@ -96,16 +145,7 @@ export class LocationClosureController {
       const now = new Date();
       if (value && action !== 'reopen' && (value < istanbulMonth(site.createdAt) || value > istanbulMonth(now)
         || (site.retiredAt && value > istanbulMonth(site.retiredAt)))) throw invalidMonth();
-      if (year) {
-        const closed = await tx.reportingYearClosure.findMany({
-          where: { organisationId, reopenedAt: null, reportingYear: { gte: year }, OR: [{ subsidiaryId: null }, { subsidiaryId }] },
-          select: { reportingYear: true },
-        });
-        const years = closed.map(c => c.reportingYear);
-        if (years.includes(year) || (years.length && await tx.boundaryDeclarationEntity.findFirst({
-          where: { organisationId, subsidiaryId, locationId: id, declaration: { reportingYear: { in: years } } },
-        }))) throw new ReportingYearClosedError();
-      }
+      await assertLocationYearsOpen(tx, organisationId, subsidiaryId, site, { id, cutoffYear: year });
       const data = action === 'reopen' ? { retiredAt: null, retiredBy: null, lastOperatingMonth: null }
         : { lastOperatingMonth: new Date(value + '-01T00:00:00Z'), ...(action === 'close' ? { retiredAt: now, retiredBy: actor.id } : {}) };
       const updated = await tx.location.update({ where: { id }, data });

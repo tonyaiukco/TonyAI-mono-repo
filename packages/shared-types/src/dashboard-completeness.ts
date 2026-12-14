@@ -56,18 +56,18 @@ type DashboardTarget = {
   subsidiaryName: string;
   /** Opens the appropriate entry context. Does not confer create permission. */
   entry: 'eligible' | 'read_only' | 'reopen_required';
-} & (SiteTarget | CompanyTarget) & (
-  | { kind: 'location_month'; category: 'Electricity' | 'Natural Gas' | 'Water'; period: Month;
-       activityType: string | null }
-  | { kind: 'company_month'; category: 'Mobile Combustion'; period: Month; activityType: string | null }
-  | ({ kind: 'company_year'; period: 'Annual' } & (
+} & (
+  | ({ kind: 'location_month'; category: 'Electricity' | 'Natural Gas' | 'Water'; period: Month;
+       activityType: string | null } & (SiteTarget | CompanyTarget))
+  | ({ kind: 'company_month'; category: 'Mobile Combustion'; period: Month; activityType: string | null } & CompanyTarget)
+  | ({ kind: 'company_year'; period: 'Annual' } & CompanyTarget & (
       | { category: 'Fuel' | 'Refrigerants' | 'Fire Suppression'; activityType: string | null }
       | { category: 'Fugitive Gas'; activityType: 'gas_network_leakage' }
     ))
 );
 
 export type MissingDashboardObligation = DashboardTarget & (
-  | { reason: 'no_record'; recordId?: never }
+  | { reason: 'no_record'; recordId?: never; requiredInput?: 'site_month' | 'month' }
   | { reason: 'draft' | 'rejected' | 'evidence_missing'; recordId: string }
 );
 export type PendingDashboardObligation = DashboardTarget & { recordId: string; reason?: 'evidence_missing' };
@@ -153,8 +153,11 @@ export function validDashboardTarget(item: DashboardObligation, context: Reporti
     || (item.reason === 'no_record'
       ? item.recordId !== undefined
       : !present(item.recordId) || (item.reason !== undefined && !['draft', 'rejected', 'evidence_missing'].includes(item.reason)))) return false;
+  if ('requiredInput' in item && (item.reason !== 'no_record' || item.kind === 'company_year'
+    || item.requiredInput !== (item.locationId ? 'site_month' : 'month'))) return false;
   const company = item.locationId === null && item.locationName === null;
   const site = present(item.locationId) && present(item.locationName);
+  if (site && item.kind !== 'location_month') return false;
   if (!site && (!company || item.entry === 'reopen_required')) return false;
   if (item.kind === 'company_year') {
     return item.period === 'Annual'

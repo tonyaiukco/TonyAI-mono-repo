@@ -1,3 +1,4 @@
+import { staleCursor } from '../emissions/dashboard-details';
 import { invalidMonth, closureConflict } from '../locations/location-closure';
 import { GasCompositionOutsideBoundaryError } from '../inventory-boundary/errors';
 import { pendingNoticeError, changedNoticeError } from '../auth/reviewed-notices';
@@ -173,6 +174,7 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   category_not_granted: () => new CategoryNotGrantedError('Electricity'),
   category_entered_by_central_reporter: () => new CategoryEnteredByCentralReporterError('Mobile Combustion'),
   subsidiary_not_found: () => new ResourceNotFoundError('subsidiary_not_found'),
+  dashboard_cursor_stale: staleCursor,
   location_operating_month_invalid: invalidMonth,
   location_closure_conflict: closureConflict,
   location_not_found: () => new ResourceNotFoundError('location_not_found'),

@@ -85,6 +85,12 @@ it('checks source and period on company fallback, mobile and annual targets', ()
   const key = { rowKind: 'company', rowId: 'a' } as const;
   for (const category of ['Electricity', 'Natural Gas', 'Water'] as const) {
     const fallback: DashboardObligation = { ...company, kind: 'location_month', category, period: 'January' };
+    const selector = { ...key, displayCategory: category };
+    expect(validDashboardTarget({ ...fallback, requiredInput: 'month' as const }, { year: 2026 }, selector)).toBe(true);
+    expect(validDashboardTarget({ ...fallback, requiredInput: 'site_month' as const }, { year: 2026 }, selector)).toBe(false);
+    const site = { ...fallback, locationId: 'plant', locationName: 'Plant' };
+    expect(validDashboardTarget({ ...site, requiredInput: 'site_month' as const }, { year: 2026 }, selector)).toBe(true);
+    expect(validDashboardTarget({ ...site, requiredInput: 'month' as const }, { year: 2026 }, selector)).toBe(false);
     expect(validDashboardTarget(fallback, { year: 2026 }, { ...key, displayCategory: category })).toBe(true);
   }
   for (const category of ['Fuel', 'Refrigerants', 'Fire Suppression'] as const) {
@@ -259,11 +265,9 @@ it('distinguishes source identities and rejects malformed pages', () => {
     expect(valid({ ...page, ...invalid } as DashboardDetails)).toBe(false);
   }
   for (const target of [mobile, leakage, { ...company, category: 'Fuel', kind: 'company_year', period: 'Annual' } as const]) {
-    const atSite = { ...target, locationId: 's', locationName: 'Site' } satisfies DashboardObligation;
+    const atSite = { ...target, locationId: 's', locationName: 'Site' } as unknown as DashboardObligation;
     const displayCategory = target.category === 'Fugitive Gas' ? 'Natural Gas' : target.category;
-    expect(validDashboardTarget(atSite, { year: 2026 }, { ...selector, displayCategory })).toBe(true);
-    expect(dashboardObligationKey(atSite)).not.toBe(dashboardObligationKey(target));
-    expect(dashboardObligationKey(atSite)).not.toBe(dashboardObligationKey({ ...atSite, locationId: 't' }));
+    expect(validDashboardTarget(atSite, { year: 2026 }, { ...selector, displayCategory })).toBe(false);
   }
 });
 

@@ -12,8 +12,8 @@ const site = (locationId: string, month?: string | null) => ({
 });
 const policy = { subsidiaryId: 'a', category: 'Electricity', level: 'sites' };
 const cell = { subsidiaryId: 'a', category: 'Electricity', locationId: null, applicability: 'included' };
-const base: NonNullable<DashboardDeclaration> = {
-  reportingYear: 2025, entities: [own, site('s'), site('t')], cells: [cell], policies: [policy], sources: [],
+const base: NonNullable<DashboardDeclaration> & { policies: typeof policy[] } = {
+  reportingYear: 2025, inactiveSites: new Set(), entities: [own, site('s'), site('t')], cells: [cell], policies: [policy], sources: [],
 };
 const read = (change: Partial<typeof base>) => generateObligations({ ...base, ...change }, company, ['Electricity'], true).obligations;
 
@@ -25,8 +25,8 @@ it('uses company overrides, mapped sources and undetermined legacy cells', () =>
   for (const applicability of ['undetermined', 'excluded']) {
     expect(read({ cells: [{ ...cell, applicability }], sources })).toHaveLength(0);
   }
-  expect(read({ policies: [] })).toHaveLength(0);
-  expect(read({ entities: [own] })).toHaveLength(0);
+  expect(read({ policies: [] })).toHaveLength(24);
+  expect(read({ entities: [own] })).toHaveLength(12);
   expect(read({ entities: [{ ...site('s'), firstMonth: 7 }, { ...site('t'), lastMonth: 2 }] })).toHaveLength(8);
 });
 
@@ -35,16 +35,17 @@ it('uses the declared months regardless of creation or declaration timestamps', 
   expect(read({ entities: [own, late, site('t')] })).toHaveLength(24);
   const policies = [{ ...policy, level: 'company' }];
   const rows = read({ policies, entities: [own, { ...site('s'), firstMonth: 7 }] });
-  expect(rows).toHaveLength(12);
-  expect(rows.every(r => r.target.locationId === null)).toBe(true);
+  expect(rows).toHaveLength(6);
+  expect(rows.every(r => r.target.locationId === 's')).toBe(true);
   expect(read({ policies, entities: [{ ...own, firstMonth: 7 }] }).map(r => r.target.period))
     .toEqual(['July', 'August', 'September', 'October', 'November', 'December']);
 });
 
 it('clips inclusively and retains unconfirmed sites for the declared year only', () => {
   const entities = [own, site('s', '2025-03'), site('t', null), site('old', '2024-12'), site('later', '2026-01')];
-  const result = generateObligations({ ...base, entities }, company, ['Electricity', 'Water'], true);
+  const result = generateObligations({ ...base, entities }, company, ['Electricity', 'Water'], true, true);
   expect(result.obligations).toHaveLength(2 * (3 + 12 + 12));
+  expect(read({ entities }).filter(r => r.target.locationId === 't').every(r => r.target.entry === 'read_only')).toBe(true);
   expect([...result.unconfirmed.keys()]).toEqual(['t']);
   expect(result.obligations.every(r => r.target.entry === 'reopen_required')).toBe(true);
   expect(read({ entities: [own, site('old', '2024-12')] })).toHaveLength(0);
@@ -81,6 +82,18 @@ it('never transfers credit between sites, companies or levels or outside declare
   expect(read({ entities: [own, site('s', '2025-03')] }).flatMap(match)).toEqual([]);
 });
 
+it.each(['Electricity', 'Natural Gas', 'Water', 'Mobile Combustion'] as const)(
+  'keeps %s monthly even when the declaration or activity has a different cadence', category => {
+    for (const reportingPeriod of ['quarterly', 'annual']) {
+      const declaration = { ...base, cells: [{ ...cell, category }], policies: [{ ...policy, category, reportingPeriod }] };
+      const rows = generateObligations(declaration, company, [category], true).obligations;
+      expect(rows).toHaveLength(category === 'Mobile Combustion' ? 12 : 24);
+      const periodValue = reportingPeriod === 'quarterly' ? 'Q3' : 'Annual';
+      expect(rows.flatMap(indexDashboardRecords([{ ...record, category, reportingPeriod, periodValue }]))).toEqual([]);
+      expect(rows.flatMap(indexDashboardRecords([{ ...record, category }]))).toHaveLength(1);
+    }
+  });
+
 it('gives excluded categories and undeclared years no denominator', () => {
   for (const rows of [read({ cells: [{ ...cell, applicability: 'excluded' }] }),
     generateObligations(null, company, ['Electricity'], true).obligations]) {
@@ -99,12 +112,14 @@ it.each(['Fuel', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas', 'Mobile Com
       evaluateCell(display, 2025, date, targets, indexDashboardRecords(rows));
     const monthly = { ...record, category };
     const annual = { ...monthly, reportingPeriod: 'annual', periodValue: 'Annual' };
-    expect(count([])).toMatchObject({ expectedYear: mobile ? 24 : 2, due: mobile ? 0 : 2, state: 'missing' });
+    expect(count([])).toMatchObject({ expectedYear: mobile ? 12 : 1, due: mobile ? 0 : 1, state: 'missing' });
     expect(count([annual, { ...annual, id: 'r2' }]).completedYear).toBe(mobile ? 0 : 1);
     expect(count([monthly, { ...monthly, id: 'r2' }, { ...monthly, periodValue: 'August' }]).completedYear).toBe(mobile ? 2 : 1);
     expect(count([{ ...monthly, periodValue: 'unknown' }]).completedYear).toBe(0);
     expect(count([{ ...monthly, reportingPeriod: 'quarterly', periodValue: 'Q3' }]).completedYear).toBe(mobile ? 0 : 1);
-    for (const change of [{ locationId: null }, { locationId: 'other' }, { subsidiaryId: 'b' }, { reportingYear: 2024 }, { category: 'Water' }]) {
+    expect(targets.every(r => r.target.locationId === null)).toBe(true);
+    expect(count([monthly, { ...monthly, locationId: 't' }, { ...monthly, locationId: null }]).completedYear).toBe(1);
+    for (const change of [{ subsidiaryId: 'b' }, { reportingYear: 2024 }, { category: 'Water' }]) {
       expect(count([{ ...monthly, ...change }]).completedYear).toBe(0);
     }
     const both = [annual, { ...annual, locationId: 't' }];
@@ -163,7 +178,7 @@ it('keeps uncovered annual leakage in a cell with fully covered consumption', ()
 
 it('chooses credit before pending, then one due gap with only its own metadata', () => {
   const row = read({})[0];
-  const draft = { ...record, status: 'draft' as const };
+  const draft = { ...record, status: 'draft' as const, id: 'a' };
   const waiting = { ...record, status: 'submitted' as const, id: 'pending' };
   const missing = { ...record, _count: { evidenceLinks: 0 } };
   const resolve = (rows: DashboardRecord[], date = '2025-02-15') => outstanding(row, rows, date, () => false);
@@ -175,8 +190,8 @@ it('chooses credit before pending, then one due gap with only its own metadata',
   expect(resolve([missing])?.item).toMatchObject({ reason: 'evidence_missing', recordId: 'r' });
   for (const status of ['submitted', 'under_review'] as const) {
     const pending = { ...waiting, status };
-    expect(resolve([draft, pending], '2025-01-01')).toMatchObject({ pending: true, item: { recordId: 'pending' } });
-    expect(resolve([draft, pending])?.item.reason).toBeUndefined();
+    expect(resolve([pending], '2025-01-01')).toMatchObject({ pending: true, item: { recordId: 'pending' } });
+    expect(resolve([pending])?.item.reason).toBeUndefined();
     expect(resolve([{ ...missing, status }])?.item.reason).toBe('evidence_missing');
     for (const credit of ['approved', 'locked'] as const) expect(resolve([draft, pending, { ...record, status: credit }])).toBeNull();
   }
@@ -189,4 +204,11 @@ it('respects a linked monthly Fuel record lock on an annual target', () => {
   const [fuel] = generateObligations(declaration, company, ['Fuel'], true).obligations;
   const draft = { ...record, category: 'Fuel', status: 'draft' as const };
   expect(outstanding(fuel, [draft], '2025-03-01', period => period === 'July')?.item.entry).toBe('read_only');
+});
+
+it('makes a locked quarter or year read-only for the corresponding site months', () => {
+  const rows = read({});
+  for (const [period, entry] of [['Q1', 'read_only'], ['Annual', 'read_only'], ['Q2', 'eligible']]) {
+    expect(outstanding(rows[0], [], '2025-12-01', value => value === period)?.item.entry).toBe(entry);
+  }
 });

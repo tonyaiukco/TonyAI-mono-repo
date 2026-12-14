@@ -58,7 +58,7 @@ export class AnnualWaterController {
       const result = { subsidiaryId, reportingYear, status: 'applied', selected } as const;
       if (before === selected) return result;
       if (!selected) {
-        const affectedRecords = await tx.activityRecord.count({ where: { subsidiaryId, reportingYear, category: 'Water',
+        const affectedRecords = await tx.activityRecord.count({ where: { subsidiaryId, reportingYear, category: 'Water', status: { not: 'voided' },
           subsidiary: { organisationId }, AND: [recordScopeWhere(user)] } });
         if (affectedRecords && affectedRecords !== confirmAffectedRecords) {
           return { status: 'confirmation_required', selected, subsidiaryId, reportingYear, affectedRecords };

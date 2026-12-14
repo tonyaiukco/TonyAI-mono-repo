@@ -41,7 +41,7 @@ function serviceWith(records: Held[], rows: unknown[] = []) {
     location: {
       findMany: vi.fn(async () => [
         { id: 'loc-a', name: 'LA', subsidiaryId: A, retiredAt: null },
-        { id: 'loc-b', name: 'LB', subsidiaryId: B, retiredAt: null },
+        { id: 'loc-b', name: 'LB', subsidiaryId: B, retiredAt: new Date('2025-02-10'), retiredBy: 'operator', lastOperatingMonth: new Date('2025-01-01') },
       ]),
     },
     $queryRaw: (strings: TemplateStringsArray, ...values: unknown[]) =>
@@ -62,6 +62,22 @@ const holds = async (service: CompanyTreeService, user: RequestUser) =>
 describe('CompanyTreeService.read — holdsRecords discloses nothing outside the reader\'s records (PR2 review)', () => {
   const saOfA = makeSuperAdmin({ organisationId: ORG, accessibleSubsidiaryIds: [A], membership: { kind: 'company', subsidiaryId: A } as never });
   const inB: Held[] = [{ subsidiaryId: B, locationId: 'loc-b' }];
+
+  it('offers close in place of location retirement and only shows the operator to a masterkey', async () => {
+    const { service } = serviceWith([]);
+    const { nodes } = await service.read(makeMasterkey({ organisationId: ORG }));
+    expect(nodes.find(n => n.id === A)?.actions).toContain('retire');
+    expect(nodes.find(n => n.id === 'loc-a')).toMatchObject({
+      actions: ['rename', 'move'], closure: { state: 'open', actions: ['close'] },
+    });
+    expect(nodes.find(n => n.id === 'loc-b')).toMatchObject({
+      actions: [], closure: { state: 'closed', actions: ['reopen'], retiredBy: 'operator' },
+    });
+    const auditor = await service.read(makeAuditor({ organisationId: ORG }));
+    expect(auditor.nodes.find(n => n.id === 'loc-b')?.closure).toMatchObject({
+      state: 'closed', lastOperatingMonth: '2025-01', actions: [], retiredBy: null,
+    });
+  });
 
   it('projects chart roots from scope while preserving ancestor context and read-only roots', async () => {
     const { service } = serviceWith([]);

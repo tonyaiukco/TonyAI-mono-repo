@@ -4,16 +4,16 @@ import {
   type DashboardCategory, type DashboardDetailParams, type DashboardLocation, type DashboardRow, type DashboardSummary,
   type ReportingContext,
 } from '@tonyai/shared-types';
-import { grantedCategories, recordScopeWhere } from '../activity-records/record-scope';
+import { grantedCategories } from '../activity-records/record-scope';
 import type { RequestUser } from '../auth/auth.types';
-import { readRuntimeConfig } from '../common/runtime-config';
-import { errorBody, QueryTooBroadError } from '../common/api-error';
+import { errorBody } from '../common/api-error';
 import { viewedSubsidiaryIds } from '../common/page-filters';
 import { PrismaService } from '../prisma/prisma.service';
 import { indexDashboardRecords } from './dashboard-credit';
 import { detailPage, outstanding, type Outstanding } from './dashboard-details';
 import { DashboardClock, evaluateCell, sumCounts } from './dashboard-evaluation';
 import { generateObligations, readDashboardDeclaration } from './dashboard-obligations';
+import { readDashboardRecords } from './dashboard-records.sql';
 
 const displays: DashboardCategory[] = [...INVENTORY_CATEGORIES.filter(c => c !== 'Fugitive Gas'), 'Water'];
 
@@ -26,8 +26,6 @@ function permitted(user: RequestUser, id: string, display: DashboardCategory, co
 
 @Injectable()
 export class DashboardService {
-  private readonly recordLimit = readRuntimeConfig().REPORT_RECORD_LIMIT;
-
   constructor(private readonly prisma: PrismaService, private readonly clock: DashboardClock) {}
 
   async read(user: RequestUser, context: ReportingContext, selection?: DashboardDetailParams) {
@@ -75,37 +73,35 @@ export class DashboardService {
       const ids = companies.map(n => n.id);
       if (!ids.length) return finish();
       const filters = selection ? [selection.displayCategory] : displays;
-      const sources = companies.map(n => ({ subsidiaryId: n.id, category: { in: filters.flatMap(d => permitted(user, n.id, d, context)) } }));
-      const [declaration, records, locks, closed] = await Promise.all([
+      const [declaration, locks, closed] = await Promise.all([
         readDashboardDeclaration(tx, organisationId, reportingYear, ids),
-        tx.activityRecord.findMany({
-          take: this.recordLimit + 1,
-          where: { reportingYear, subsidiary: { organisationId }, status: { not: 'voided' },
-            AND: [recordScopeWhere(user), { OR: sources }] },
-          select: { id: true, subsidiaryId: true, locationId: true, reportingYear: true, reportingPeriod: true,
-            periodValue: true, status: true, category: true, activityType: true, activityValue: true,
-            parameters: true, _count: { select: { evidenceLinks: true } } },
-        }),
         selection ? tx.periodLock.findMany({ where: { reportingYear, subsidiaryId: { in: ids } },
           select: { subsidiaryId: true, periodValue: true } }) : [],
         selection ? tx.reportingYearClosure.findMany({ where: { organisationId, reportingYear, reopenedAt: null,
           OR: [{ subsidiaryId: null }, { subsidiaryId: { in: ids } }] }, select: { subsidiaryId: true } }) : [],
       ]);
-      if (records.length > this.recordLimit) throw new QueryTooBroadError();
-      const candidates = indexDashboardRecords(records);
       const locked = new Set(locks.map(l => l.subsidiaryId + '/' + l.periodValue));
       const closedYears = new Set(closed.map(c => c.subsidiaryId));
       const warnings = new Map<string, DashboardLocation>();
+      const plans = companies.map(node => {
+        const editable = mayAuthorRecords(user) && !node.retiredAt && !closedYears.has(null) && !closedYears.has(node.id);
+        const items = filters.flatMap(display => {
+          const categories = permitted(user, node.id, display, context);
+          if (!categories.length) return [];
+          const { obligations, unconfirmed } = generateObligations(declaration, { id: node.id, name: node.legalName },
+            categories, editable, can(user.role, 'tree.restructure'));
+          for (const [id, site] of unconfirmed) warnings.set(id, site);
+          return [{ display, obligations }];
+        });
+        return { node, items };
+      });
+      const targets = plans.flatMap(plan => plan.items.flatMap(item => item.obligations));
+      const candidates = indexDashboardRecords(await readDashboardRecords(tx, user, reportingYear, targets));
       const own = new Map<string, DashboardRow>();
-      for (const node of companies) {
+      for (const { node, items } of plans) {
         const name = node.legalName;
         const cells: DashboardRow['cells'] = [];
-        const editable = mayAuthorRecords(user) && !node.retiredAt && !closedYears.has(null) && !closedYears.has(node.id);
-        for (const display of filters) {
-          const categories = permitted(user, node.id, display, context);
-          if (!categories.length) continue;
-          const { obligations, unconfirmed } = generateObligations(declaration, { id: node.id, name }, categories, editable);
-          for (const [id, site] of unconfirmed) warnings.set(id, site);
+        for (const { display, obligations } of items) {
           if (selection) {
             for (const row of obligations) {
               const gap = outstanding(row, candidates(row), asOf, period => locked.has(node.id + '/' + period));

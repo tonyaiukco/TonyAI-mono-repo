@@ -2,9 +2,10 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { dashboardObligationKey, validDashboardDetails, validDashboardSummary, type DashboardObligation } from '@tonyai/shared-types';
+import { declareFuelBatchStep } from '../../src/activity-records/lifecycle-lock';
 import { DashboardClock } from '../../src/emissions/dashboard-evaluation';
 import { startHttpApp, type HttpApp } from './http-app';
-import { addMember, connectOwner, createRecord, createTenant, type Tenant } from './db';
+import { addMember, attachEvidence, connectOwner, createRecord, createTenant, recordInput, type Tenant } from './db';
 import { declareEntryCategories } from './entry-declaration-fixture';
 
 let http: HttpApp;
@@ -70,12 +71,14 @@ async function pageSites() {
   const organisationId = tenant.organisationId;
   const declaration = await db.boundaryDeclaration.findUniqueOrThrow({ where: { organisationId_reportingYear: { organisationId, reportingYear: 2025 } } });
   const key = { declarationId: declaration.id, subsidiaryId: id, organisationId };
-  const sites = Array.from({ length: 13 }, (_, i) => ({ id: randomUUID(), name: 'Site ' + i, geographyCode: 'UK', subsidiaryId: id }));
+  // Explicit site declarations also cover locations entered after the historic year.
+  const sites = Array.from({ length: 13 }, (_, i) => ({ id: randomUUID(), name: 'Site ' + i, geographyCode: 'UK',
+    subsidiaryId: id, createdAt: new Date(i === 0 ? '2025-01-01' : '2026-01-01') }));
+  await db.subsidiary.update({ where: { id }, data: { trackingGranularity: 'location' } });
   await db.location.createMany({ data: sites });
   await db.boundaryDeclarationEntity.createMany({ data: sites.map(s => ({
     ...key, locationId: s.id, locationKey: s.id, firstMonth: 1, lastMonth: 12,
   })) });
-  await db.boundaryDeclarationPolicy.updateMany({ where: { ...key, category: { in: ['Electricity', 'Mobile Combustion', 'Fuel'] } }, data: { level: 'sites' } });
   await createRecord(db, tenant, { reportingYear: 2025, locationId: sites[0].id, activityValue: 0, status: 'approved' });
   const auditor = tenant.users.auditor.id;
   const url = summary + '&category=Electricity&subsidiaryId=' + id;
@@ -97,17 +100,68 @@ async function pageSites() {
       seen.add(identity);
     }
     cursor = data.nextCursor;
-    if (cursor) expect((await http.call(admin, 'GET', details(id) + '&cursor=' + cursor)).status).toBe(400);
+    if (cursor) {
+      const stale = await http.call(admin, 'GET', details(id) + '&cursor=' + cursor);
+      expect(stale.status).toBe(400);
+      expect(stale.json.code).toBe('dashboard_cursor_stale');
+    }
   } while (cursor);
   expect(seen.size).toBe(129);
   expect((await http.call(auditor, 'GET', url)).json).toEqual(first.json);
   for (const display of ['Mobile Combustion', 'Fuel']) {
     const { json } = await http.call(admin, 'GET', details(id, display));
     expect(validDashboardDetails(json.data, json.context, json.data)).toBe(true);
-    expect(json.data.missing[0].locationId).toBeTruthy();
+    expect(json.data.missing).toHaveLength(display === 'Fuel' ? 1 : 10);
+    for (const row of json.data.missing) expect(row).toMatchObject({ locationId: null, locationName: null });
   }
   today = '2025-12-15';
   expect((await http.call(auditor, 'GET', url)).json.data.totals.due).toBe(143);
+}
+
+// The dashboard counts all declared site months and accepts a true zero. The existing
+// invoice views count contemporaneous sites and require a file. Reports assess a single tick.
+async function checkExistingCoverage() {
+  const query = '?year=2025&subsidiaryId=' + id;
+  const selection = query + '&category=Electricity';
+  const coverage = { required: 12, covered: 0, missingEvidenceRecords: 1 };
+  const matrix = await http.call(admin, 'GET', '/emissions/context/tracking-matrix' + selection);
+  expect(matrix.json.data.rows).toMatchObject([{ cells: [{ category: 'Electricity', status: 'incomplete', coverage }] }]);
+  const invoices = await http.call(admin, 'GET', '/emissions/completeness' + query);
+  expect(invoices.json.locationCount).toBe(1);
+  expect(invoices.json.categories).toContainEqual(expect.objectContaining({ category: 'Electricity', status: 'incomplete', ...coverage }));
+  const report = await http.call(admin, 'GET', '/reports/context/meta' + selection);
+  expect(report.json.data.coverage).toMatchObject({ state: 'assessed', obligationCount: 1, satisfiedObligationCount: 1 });
+}
+
+// A materialised batch record is a company-month, even when the company has sites.
+async function checkMobilePackage() {
+  const { organisationId, subsidiaryId } = tenant;
+  const source = 'petrol_ofisi';
+  const account = await db.fuelAccount.create({ data: { organisationId, subsidiaryId, source, code: 'PO-1',
+    name: 'Fleet', state: 'confirmed', confirmedBy: admin, confirmedAt: new Date(), createdBy: admin } });
+  const category = 'Mobile Combustion';
+  const batch = await db.fuelBatch.create({ data: { organisationId, subsidiaryId, source, category, fuelAccountId: account.id,
+    invoiceRef: 'INV-1', sequence: 1, usage: 'on_road', createdBy: admin } });
+  const record = await db.$transaction(async tx => {
+    await declareFuelBatchStep(tx, batch.id);
+    return tx.activityRecord.create({ data: recordInput(tenant, { category, activityType: 'on_road_diesel', activityUnit: 'litres',
+      reportingYear: 2025, periodValue: 'March', fuelBatchId: batch.id, createdBy: admin }) });
+  });
+  await attachEvidence(db, tenant, [record.id]);
+  await db.$transaction(async tx => {
+    await declareFuelBatchStep(tx, batch.id);
+    for (const status of ['submitted', 'approved'] as const) {
+      await tx.activityRecord.update({ where: { id: record.id }, data: { status } });
+      await tx.fuelBatch.update({ where: { id: batch.id }, data: status === 'submitted'
+        ? { status, submittedAt: new Date(), submissionCount: 1 }
+        : { status, reviewedAt: new Date(), reviewedBy: tenant.users.superAdmin.id } });
+    }
+  });
+  const data = (await http.call(admin, 'GET', summary + '&category=Mobile%20Combustion&subsidiaryId=' + id)).json.data;
+  expect(data.totals).toMatchObject({ expectedYear: 12, completedYear: 1, due: 11, completedDue: 1 });
+  const gaps = (await http.call(admin, 'GET', details(id, category))).json.data.missing;
+  expect(gaps).toHaveLength(10);
+  expect(gaps).not.toContainEqual(expect.objectContaining({ period: 'March' }));
 }
 
 // keeps own ungranted and centrally assigned sources outside the company membership.
@@ -122,7 +176,9 @@ async function switchMembership() {
   const own = await read(gas);
   expect(own.status, own.text).toBe(200);
   expect(own.text).not.toContain(leakage.id);
-  expect(own.json.data.missing).toHaveLength(11);
+  expect(own.json.data.missing).toHaveLength(50);
+  expect(own.json.data.nextCursor).toBeTruthy();
+  expect((await read(summary + '&category=Natural%20Gas')).json.data.totals).toMatchObject({ due: 143, expectedYear: 156 });
   const combined = await http.call(admin, 'GET', gas);
   expect(combined.json.data.pending).toMatchObject([{ recordId: leakage.id, activityType: 'gas_network_leakage' }]);
   const narrow = await http.call(admin, 'GET', details(id, 'Natural Gas') + '&category=Fugitive%20Gas');
@@ -135,9 +191,9 @@ async function switchMembership() {
   expect(central.json.data.pending).toMatchObject([{ recordId: leakage.id }]);
   expect(central.json.data.missing).toEqual([]);
   expect((await read(details(id, 'Fuel'))).json.data.missing).toEqual([]);
-  expect((await read(details(id, 'Fuel'), 'central_reporter')).json.data.missing).toHaveLength(13);
+  expect((await read(details(id, 'Fuel'), 'central_reporter')).json.data.missing).toHaveLength(1);
   expect((await read(summary)).json.data.rows[0].cells.map((c: { displayCategory: string }) => c.displayCategory)).toEqual(['Natural Gas']);
-  expect((await read(summary, 'central_reporter')).json.data.totals.expectedYear).toBe(14);
+  expect((await read(summary, 'central_reporter')).json.data.totals.expectedYear).toBe(2);
 }
 
 // keeps visible hierarchy totals weighted and hidden ancestors out of branch reads.
@@ -163,17 +219,20 @@ async function checkHierarchy() {
 // applies early pending, prior-year grace, scoped site closures and period locks over HTTP.
 async function advanceCalendar() {
   const site = await db.location.findFirstOrThrow({ where: { subsidiaryId: id } });
-  const mobile = await createRecord(db, tenant, { reportingYear: 2025, category: 'Mobile Combustion', activityType: 'on_road_diesel',
-    activityUnit: 'litres', locationId: site.id, status: 'under_review', periodValue: 'December' });
+  const [draftId, pendingId] = [randomUUID(), randomUUID()].sort();
+  const december = { reportingYear: 2025, category: 'Mobile Combustion', activityUnit: 'litres', periodValue: 'December' };
+  await createRecord(db, tenant, { ...december, id: draftId, activityType: 'on_road_petrol' });
+  await attachEvidence(db, tenant, [draftId]);
+  const mobile = await createRecord(db, tenant, { ...december, id: pendingId, activityType: 'on_road_diesel', status: 'under_review' });
   today = '2025-01-01';
   const url = details(id, 'Mobile Combustion');
   const early = (await http.call(admin, 'GET', url)).json.data;
   expect(early.missing).toEqual([]);
-  expect(early.pending).toMatchObject([{ recordId: mobile.id, locationId: site.id, reason: 'evidence_missing', period: 'December' }]);
+  expect(early.pending).toMatchObject([{ recordId: mobile.id, locationId: null, reason: 'evidence_missing', period: 'December' }]);
   await db.periodLock.create({ data: { subsidiaryId: id, reportingYear: 2025, reportingPeriod: 'monthly', periodValue: 'January', lockedBy: admin } });
-  await db.location.update({ where: { id: site.id }, data: { retiredAt: new Date() } });
+  await db.location.update({ where: { id: site.id }, data: { retiredAt: new Date('2026-01-15') } });
   const other = await db.location.findFirstOrThrow({ where: { subsidiaryId: id, id: { not: site.id } } });
-  await db.location.update({ where: { id: other.id }, data: { retiredAt: new Date(), lastOperatingMonth: new Date('2025-03-01') } });
+  await db.location.update({ where: { id: other.id }, data: { retiredAt: new Date('2026-01-15'), lastOperatingMonth: new Date('2025-03-01') } });
   const electricity = summary + '&subsidiaryId=' + id + '&category=Electricity';
   for (const [day, due] of [['2025-02-14', 0], ['2025-02-15', 13], ['2026-01-14', 135], ['2026-01-15', 147]] as const) {
     today = day;
@@ -181,7 +240,8 @@ async function advanceCalendar() {
     expect(data.totals).toMatchObject({ due, expectedYear: 147 });
     expect(data.unconfirmedLocations).toMatchObject([{ locationId: site.id }]);
   }
-  const late = (await http.call(admin, 'GET', url)).json.data;
+  const late = (await http.call(admin, 'GET', details(id))).json.data;
+  expect(late.missing.filter((r: DashboardObligation) => r.period === 'January')).toHaveLength(12);
   expect(late.missing.filter((r: DashboardObligation) => r.period === 'January').every((r: DashboardObligation) => r.entry === 'read_only')).toBe(true);
   expect(late.missing.find((r: DashboardObligation) => r.period === 'February' && r.locationId === site.id)?.entry).toBe('reopen_required');
   expect((await http.call(admin, 'GET', path + '?year=2024')).json.data.unconfirmedLocations).toEqual([]);
@@ -221,7 +281,7 @@ async function checkLocationTransitions() {
   expect(await count()).toBe(1);
   expect((await post('reopen', legacy)).json.code).toBe('location_closure_conflict');
   const read = await http.call(tenant.users.auditor.id, 'GET', '/locations/' + site.id);
-  expect(read.json.closure).toMatchObject({ state: 'closed', ...body, actions: [] });
+  expect(read.json.closure).toMatchObject({ state: 'closed', ...body, retiredBy: null, actions: [] });
   expect((await post('reopen', observed)).json.closure).toMatchObject({ state: 'open', retiredBy: null, retiredAt: null, lastOperatingMonth: null });
   const retiredAt = new Date('2025-04-01T12:00:00Z');
   await db.location.update({ where: { id: site.id }, data: { retiredAt } });
@@ -237,6 +297,8 @@ async function checkLocationTransitions() {
   const race = await Promise.all([post('confirm-closure', body), post('reopen', legacy, second.id)]);
   expect(race.map(r => r.status).sort()).toEqual([200, 409]);
   expect(await count()).toBe(6);
+  // Leave the same site population for the Water scenario whichever request won.
+  if (race[0].status === 200) expect((await post('reopen', observed)).status).toBe(200);
 }
 
 // rolls back a failed audit and serialises site entry and later-year closure.
@@ -247,9 +309,8 @@ async function closeReportingYear() {
   const site = await db.location.create({ data: { subsidiaryId, name: 'Year race', geographyCode: 'UK',
     createdAt: new Date('2024-01-01') } });
   const record = await createRecord(db, tenant, { locationId: site.id, reportingYear: 2025, periodValue: 'March' });
-  const declaration = await db.boundaryDeclaration.findFirstOrThrow({ where: { organisationId, reportingYear: 2025 } });
-  await db.boundaryDeclarationEntity.create({ data: { declarationId: declaration.id, subsidiaryId, organisationId,
-    locationId: site.id, locationKey: site.id, firstMonth: 1, lastMonth: 12 } });
+  // No site entity. The closed year's company tick must still protect this window.
+  expect(await db.boundaryDeclarationEntity.count({ where: { locationId: site.id } })).toBe(0);
   const route = '/locations/' + site.id;
   const close = (lastOperatingMonth: string) => http.call(admin, 'POST', route + '/close', { lastOperatingMonth });
   const count = async () => (await http.call(admin, 'GET', summary + '&category=Electricity&subsidiaryId=' + id)).json.data.totals.expectedYear;
@@ -283,6 +344,8 @@ async function closeReportingYear() {
   expect(reopen.status).toBe(200);
   expect(await count()).toBe(before);
   expect(await db.activityRecord.findUnique({ where: { id: record.id } })).toEqual(record);
+  const mobile = async () => (await http.call(admin, 'GET', details(id, 'Mobile Combustion'))).json.data;
+  expect((await mobile()).missing).toContainEqual(expect.objectContaining({ period: 'February', entry: 'eligible' }));
   let inFlight!: ReturnType<typeof close>;
   await db.$transaction(async tx => {
     await lockReportingYear(tx, organisationId, 2025);
@@ -291,6 +354,9 @@ async function closeReportingYear() {
       closedBy: admin, openKey: organisationId + ':2025:organisation' } });
   });
   expect((await inFlight).json.code).toBe('reporting_year_closed');
+  const closed = await mobile();
+  expect(closed.missing).toContainEqual(expect.objectContaining({ period: 'February', entry: 'read_only' }));
+  expect(closed.pending).toMatchObject([{ period: 'December', entry: 'read_only' }]);
   expect((await close('2025-03')).json.code).toBe('reporting_year_closed');
   expect(await count()).toBe(before);
 }
@@ -349,13 +415,14 @@ async function selectWater() {
   expect(await water()).toBe(0);
   const applied = await put(include, tenant.users.superAdmin.id);
   expect(applied.status, applied.text).toBe(200);
-  expect(await water()).toBe(12);
+  // The 13 original sites plus two new sites, less one that closed in 2025.
+  expect(await water()).toBe(14 * 12);
   expect((await put(include)).status).toBe(409);
   expect((await put({ ...include, expectedSelected: true })).status).toBe(200);
   const input = { reportingYear: 2026, category: 'Water', activityUnit: 'm3' };
   await createRecord(db, tenant, input);
   expect((await put(exclude)).json).toMatchObject({ status: 'confirmation_required', affectedRecords: 1 });
-  const site = await db.location.create({ data: { subsidiaryId, name: 'Water', geographyCode: 'UK' } });
+  const site = await db.location.create({ data: { subsidiaryId, name: 'Water', geographyCode: 'UK', createdAt: new Date('2026-01-01') } });
   await createRecord(db, tenant, { ...input, locationId: site.id, periodValue: 'February' });
   expect((await put({ ...exclude, confirmAffectedRecords: 1 })).json).toMatchObject({ status: 'confirmation_required', affectedRecords: 2 });
   expect(await events()).toBe(1);
@@ -364,7 +431,7 @@ async function selectWater() {
   const audit = vi.spyOn(http.app.get(AuditService), 'record').mockRejectedValueOnce(new Error('test rollback'));
   expect((await put(confirmed)).status).toBe(500);
   audit.mockRestore();
-  expect(await water()).toBe(12);
+  expect(await water()).toBe(15 * 12);
   const race = await Promise.all([put(confirmed), put(confirmed, tenant.users.superAdmin.id)]);
   expect(race.map(r => r.status).sort()).toEqual([200, 409]);
   expect(await events()).toBe(2);
@@ -385,6 +452,8 @@ async function selectWater() {
 // One ordered scenario. Each step depends on the declaration, grants and locks established before it.
 it('follows a scoped dashboard through membership changes, site retirement, year close and Water selection', async () => {
   await pageSites();
+  await checkExistingCoverage();
+  await checkMobilePackage();
   await switchMembership();
   await checkHierarchy();
   await advanceCalendar();

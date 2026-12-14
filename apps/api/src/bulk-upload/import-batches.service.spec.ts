@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { EVIDENCE_REQUIRED_CATEGORIES } from '@tonyai/shared-types';
 import { Logger, NotFoundException } from '@nestjs/common';
 import { ImportBatchesService } from './import-batches.service';
 import type { BulkSubmitService } from './bulk-submit.service';
@@ -55,8 +56,8 @@ function build() {
     importBatch: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn() },
     activityRecord: {
       findMany: vi.fn().mockResolvedValue([]),
-      groupBy: vi.fn().mockResolvedValue([]),
     },
+    $queryRaw: vi.fn().mockResolvedValue([]),
     profile: { findMany: vi.fn().mockResolvedValue([]) },
   };
   const storage = { createSignedUrl: vi.fn().mockResolvedValue('https://signed') };
@@ -383,15 +384,25 @@ describe('ImportBatchesService — submitting a batch', () => {
     expect(bulkSubmit.submitIds).not.toHaveBeenCalled();
   });
 
-  it('counts the caller\'s drafts, and separately the ones that can go now', async () => {
+  it('aggregates only the author’s in-scope drafts per visible batch without reading individual records', async () => {
     const { prisma, service } = build();
-    prisma.importBatch.findMany.mockResolvedValue([batch()]);
-    prisma.activityRecord.findMany.mockResolvedValue(mixed);
-    const [dto] = await service.list(user());
-    expect(dto).toMatchObject({ draftCount: 5, submittableDraftCount: 2 });
-    expect(prisma.activityRecord.findMany.mock.calls[0][0]).toMatchObject({
-      where: { createdBy: 'user-entry', status: 'draft' }, take: 500,
-    });
+    prisma.importBatch.findMany.mockResolvedValue([batch(), batch({ id: 'empty' }), batch({ id: 'hidden', subsidiaryIds: [SUB_B] })]);
+    prisma.$queryRaw.mockResolvedValue([{ batchId: BATCH, draftCount: 5, submittableDraftCount: 2 }]);
+    expect(await service.list(user())).toMatchObject([
+      { id: BATCH, draftCount: 5, submittableDraftCount: 2 },
+      { id: 'empty', draftCount: 0, submittableDraftCount: 0 },
+    ]);
+    expect(prisma.activityRecord.findMany).not.toHaveBeenCalled();
+    expect(prisma.$queryRaw).toHaveBeenCalledOnce();
+    const [strings, categories, zero, org, ids, companies, author] = prisma.$queryRaw.mock.calls[0];
+    expect([categories, org, ids, author]).toEqual([EVIDENCE_REQUIRED_CATEGORIES, ORG, [BATCH, 'empty'], 'user-entry']);
+    expect(companies.values).toContain(SUB_A);
+    expect(zero.sql).toContain('a.activity_value');
+    const sql = strings.join('?');
+    expect(sql).toContain('activity_record_evidence');
+    expect(sql).toContain("a.status = 'draft'");
+    expect(sql).toContain('a.created_by = ?::uuid');
+    expect(sql).toContain('GROUP BY a.import_batch_id');
   });
 
   it('counts nothing for a role that may not submit', async () => {
@@ -401,6 +412,7 @@ describe('ImportBatchesService — submitting a batch', () => {
     const [dto] = await service.list(user({ id: 'u-c', role: 'auditor' }));
 
     expect(dto).toMatchObject({ draftCount: 0, submittableDraftCount: 0 });
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
     expect(prisma.activityRecord.findMany).not.toHaveBeenCalled();
   });
 });

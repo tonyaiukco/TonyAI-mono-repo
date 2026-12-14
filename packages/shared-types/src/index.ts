@@ -3433,6 +3433,7 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   deletion_has_children: 409,
   deletion_has_inventory: 409,
   organisation_not_found: 404,
+  dashboard_cursor_stale: 400,
   location_operating_month_invalid: 400,
   location_closure_conflict: 409,
   location_not_found: 404,
