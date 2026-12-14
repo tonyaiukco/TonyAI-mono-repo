@@ -17,6 +17,10 @@ it('supports old retirement, confirmation and reopen without changing priced his
   const month = (date: string) => runtime.location.update({ where, data: { lastOperatingMonth: new Date(date) } });
   const invalid = /locations_last_operating_month_check/;
   await expect(month('2026-03-01')).rejects.toThrow(invalid);
+  const legacy = { retiredAt: new Date(), retiredBy: null };
+  await runtime.location.update({ where, data: legacy });
+  expect(await month('2026-03-01')).toMatchObject({ ...legacy, lastOperatingMonth: new Date('2026-03-01') });
+  await runtime.location.update({ where, data: { retiredAt: null, lastOperatingMonth: null } });
   const retired = { retiredAt: new Date(), retiredBy: users.masterkey.id };
   expect(await runtime.location.update({ where, data: retired })).toMatchObject({ ...retired, lastOperatingMonth: null });
   for (const date of ['1999-12-01', '2026-03-02', '2101-01-01']) await expect(month(date)).rejects.toThrow(invalid);
@@ -58,6 +62,13 @@ it('isolates annual Water choices and applies declaration guards to runtime writ
   const associate = await owner.subsidiary.create({ data: { organisationId, parentId: subsidiaryId,
     legalName: 'Associate', geographyCode: 'UK', control: 'associate' } });
   await expect(entity.create({ data: { ...company, subsidiaryId: associate.id, waterSelected: true } })).rejects.toThrow(/TA022/);
+  // The tree guard prevents an existing declaration from becoming non-reportable.
+  const controlled = await owner.subsidiary.create({ data: { organisationId, parentId: subsidiaryId,
+    legalName: 'Declared', geographyCode: 'UK', nodeType: 'company' } });
+  await entity.create({ data: { ...company, subsidiaryId: controlled.id, waterSelected: true } });
+  for (const data of [{ control: 'associate' }, { nodeType: 'sector_group' }] as const) {
+    await expect(owner.subsidiary.update({ where: { id: controlled.id }, data })).rejects.toThrow(/TA018/);
+  }
   const outside = await createTenant();
   try {
     await expect(entity.create({ data: { ...company, subsidiaryId: outside.subsidiaryId, waterSelected: true } })).rejects.toThrow(/TA022/);
@@ -77,7 +88,8 @@ it('isolates annual Water choices and applies declaration guards to runtime writ
   await owner.reportingYearClosure.create({ data: { organisationId, scope: 'organisation', reportingYear: 2025,
     closedBy: staff, openKey: organisationId + ':2025:organisation' } });
   await expect(choose(false)).rejects.toThrow(/TA033/);
+  expect(await entity.updateMany({ where: next, data: { waterSelected: true } })).toEqual({ count: 1 });
   for (const where of [company, sibling, next]) {
-    expect((await entity.findFirstOrThrow({ where })).waterSelected).toBe(where === company);
+    expect((await entity.findFirstOrThrow({ where })).waterSelected).toBe(where !== sibling);
   }
 });

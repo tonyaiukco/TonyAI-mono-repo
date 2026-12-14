@@ -1,4 +1,5 @@
-import type { InventoryCategory, PERIOD_VALUES, ReportingContextResponse } from './index';
+import { CATEGORY_ACTIVITY_TYPES, CATEGORY_SCOPE_MAP, isIsoDate, PERIOD_VALUES, type ReportingContext, type ReportingContextResponse } from './index';
+import type { InventoryCategory } from './inventory-boundary';
 
 export interface DashboardCounts {
   completedDue: number;
@@ -22,7 +23,8 @@ export interface DashboardRowKey {
 }
 export interface DashboardRow extends DashboardRowKey {
   name: string;
-  parentId: string | null;
+  /** Only a visible group can be a parent. A scoped root has no parent. */
+  parent: DashboardRowKey | null;
   cells: DashboardCell[];
   totals: DashboardCounts;
 }
@@ -52,7 +54,10 @@ export type DashboardObligation = {
   reportingYear: number;
   subsidiaryId: string;
   subsidiaryName: string;
+  /** Opens the appropriate entry context. Does not confer create permission. */
   entry: 'eligible' | 'read_only' | 'reopen_required';
+  reason?: 'no_record' | 'evidence_missing';
+  recordId?: string;
 } & (
   | ({ kind: 'location_month'; category: 'Electricity' | 'Natural Gas' | 'Water'; period: Month;
        activityType: string | null } & (SiteTarget | CompanyTarget))
@@ -87,15 +92,145 @@ export function validDashboardCounts(counts: DashboardCounts): boolean {
     && rate === (due ? completedDue / due : null);
 }
 
-export function validDashboardCell(cell: DashboardCell): boolean {
-  if (!validDashboardCounts(cell)) return false;
+/** Compare the server's calendar date directly. December 31 is still in the year. */
+export function yearEnded(asOf: string, year: number): boolean {
+  return asOf > `${year}-12-31`;
+}
+
+export function validDashboardCell(cell: DashboardCell, asOf: string, year: number): boolean {
+  if (!validDashboardCounts(cell) || !isIsoDate(asOf)) return false;
   const { completedDue, due, completedYear, expectedYear } = cell;
-  switch (cell.state) {
-    case 'not_applicable': return expectedYear === 0;
-    case 'missing': return expectedYear > 0 && completedYear === 0;
-    case 'incomplete': return completedYear > 0 && completedDue < due;
-    case 'current': return completedYear > 0 && completedDue === due;
-    case 'complete': return expectedYear > 0 && completedYear === expectedYear;
-    default: return false;
+  if (!expectedYear) return cell.state === 'not_applicable';
+  if (!completedYear || (due > 0 && completedDue === 0)) return cell.state === 'missing';
+  if (completedDue < due) return cell.state === 'incomplete';
+  // December can still be outstanding during the January grace period.
+  if (completedYear === expectedYear && yearEnded(asOf, year)) return cell.state === 'complete';
+  return cell.state === 'current';
+}
+
+export const DASHBOARD_OBLIGATION_KINDS = {
+  Electricity: 'location_month', 'Natural Gas': 'location_month', Water: 'location_month',
+  'Mobile Combustion': 'company_month', Fuel: 'company_year', Refrigerants: 'company_year',
+  'Fire Suppression': 'company_year', 'Fugitive Gas': 'company_year',
+} as const satisfies Record<DashboardObligation['category'], DashboardObligation['kind']>;
+
+/** Intersect these source categories with the selected membership before aggregating. */
+export function dashboardSourceCategories(display: DashboardCategory, context: ReportingContext): DashboardObligation['category'][] {
+  if (typeof display !== 'string' || !Object.hasOwn(DASHBOARD_OBLIGATION_KINDS, display) || (display as string) === 'Fugitive Gas') return [];
+  if (context.scope && CATEGORY_SCOPE_MAP[display] !== context.scope) return [];
+  if (display === 'Natural Gas') {
+    if (context.category === 'Fugitive Gas') return ['Fugitive Gas'];
+    if (!context.category || context.category === display) return ['Natural Gas', 'Fugitive Gas'];
+    return [];
   }
+  return !context.category || context.category === display ? [display] : [];
+}
+
+export function validDashboardDisplay(display: DashboardCategory, context: ReportingContext): boolean {
+  return dashboardSourceCategories(display, context).length > 0;
+}
+
+const present = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+
+export function validDashboardTarget(item: DashboardObligation, context: ReportingContext, selector: DashboardDetailSelector) {
+  if (!item || item.reportingYear !== context.year || !present(item.subsidiaryId) || !present(item.subsidiaryName)
+    || (selector.rowKind === 'company' && selector.rowId !== item.subsidiaryId)
+    || !dashboardSourceCategories(selector.displayCategory, context).includes(item.category)
+    || DASHBOARD_OBLIGATION_KINDS[item.category] !== item.kind
+    || !['eligible', 'read_only', 'reopen_required'].includes(item.entry)
+    || (item.activityType !== null && !CATEGORY_ACTIVITY_TYPES[item.category]?.types.some(t => t.value === item.activityType))
+    || (item.recordId !== undefined && !present(item.recordId))
+    || (item.reason !== undefined && !['no_record', 'evidence_missing'].includes(item.reason))
+    || (item.reason === 'no_record' && item.recordId !== undefined)) return false;
+  const company = item.locationId === null && item.locationName === null;
+  const site = present(item.locationId) && present(item.locationName);
+  if (!site && item.entry === 'reopen_required') return false;
+  if (item.kind === 'company_year') {
+    return company && item.period === 'Annual'
+      && (item.category !== 'Fugitive Gas' || item.activityType === 'gas_network_leakage');
+  }
+  return PERIOD_VALUES.monthly.includes(item.period) && (company || (item.kind === 'location_month' && site));
+}
+
+export function validDashboardDetails(data: DashboardDetails, context: ReportingContext, selector: DashboardDetailSelector): boolean {
+  if (!data || data.reportingYear !== context.year || data.rowKind !== selector.rowKind
+    || data.rowId !== selector.rowId || data.displayCategory !== selector.displayCategory
+    || !(data.nextCursor === null || present(data.nextCursor))
+    || !Array.isArray(data.missing) || !Array.isArray(data.pending)) return false;
+  const seen = new Set<string>();
+  function distinctTarget(item: DashboardObligation) {
+    if (!validDashboardTarget(item, context, selector)) return false;
+    const key = JSON.stringify([item.reportingYear, item.subsidiaryId, item.locationId, item.category, item.kind, item.period]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }
+  return data.missing.every(distinctTarget)
+    && data.pending.every(item => distinctTarget(item) && item.reason !== 'no_record');
+}
+
+const countKeys = ['completedDue', 'due', 'completedYear', 'expectedYear'] as const;
+function matchesSum(total: DashboardCounts, parts: DashboardCounts[]) {
+  return validDashboardCounts(total) && countKeys.every(key =>
+    total[key] === parts.reduce((sum, part) => sum + part[key], 0));
+}
+
+/** Validate each group against its direct children. Only company rows contribute to the KPI. */
+export function validDashboardRollup(rows: DashboardRow[], totals: DashboardCounts): boolean {
+  const companies = new Set<string>();
+  const groups = new Set<string>();
+  const children = new Map<string, DashboardRow[]>();
+  for (const row of rows) {
+    if (row.rowKind === 'group') {
+      if (groups.has(row.rowId)) return false;
+      groups.add(row.rowId);
+    } else {
+      if (companies.has(row.rowId)) return false;
+      companies.add(row.rowId);
+    }
+    if (!matchesSum(row.totals, row.cells)
+      || new Set(row.cells.map(cell => cell.displayCategory)).size !== row.cells.length) return false;
+    if (row.parent !== null) {
+      if (row.parent?.rowKind !== 'group' || !present(row.parent.rowId)) return false;
+      const siblings = children.get(row.parent.rowId) ?? [];
+      siblings.push(row);
+      children.set(row.parent.rowId, siblings);
+    }
+  }
+  const own = rows.filter(row => row.rowKind === 'company');
+  if (own.some(row => groups.has(row.rowId) && row.parent?.rowId !== row.rowId)) return false;
+  if (!matchesSum(totals, own.map(row => row.totals))) return false;
+  // Visiting from visible roots also rejects cycles and references to hidden parents.
+  const queue = rows.filter(row => row.parent === null);
+  for (const group of queue) {
+    if (group.rowKind !== 'group') continue;
+    const direct = children.get(group.rowId) ?? [];
+    const sources = new Map<DashboardCategory, DashboardCounts[]>();
+    for (const child of direct) {
+      queue.push(child);
+      for (const cell of child.cells) {
+        const parts = sources.get(cell.displayCategory) ?? [];
+        parts.push(cell);
+        sources.set(cell.displayCategory, parts);
+      }
+    }
+    for (const cell of group.cells) {
+      if (!matchesSum(cell, sources.get(cell.displayCategory) ?? [])) return false;
+      sources.delete(cell.displayCategory);
+    }
+    if (sources.size) return false;
+  }
+  return queue.length === rows.length;
+}
+
+export function validDashboardSummary(data: DashboardSummary, context: ReportingContext): boolean {
+  return data.reportingYear === context.year && isIsoDate(data.asOf)
+    && Array.isArray(data.rows)
+    && data.rows.every(row => row && ['company', 'group'].includes(row.rowKind)
+      && present(row.rowId) && present(row.name) && Array.isArray(row.cells)
+      && row.cells.every(cell => validDashboardCell(cell, data.asOf, context.year)
+        && validDashboardDisplay(cell.displayCategory, context)))
+    && validDashboardRollup(data.rows, data.totals)
+    && Array.isArray(data.unconfirmedLocations) && data.unconfirmedLocations.every(site => site
+      && present(site.subsidiaryId) && present(site.subsidiaryName) && present(site.locationId) && present(site.locationName));
 }

@@ -1070,3 +1070,13 @@ it('keeps scoped locations and private declaration entities under RLS without FO
     { name: 'locations', scoped: true },
   ]);
 });
+
+it('denies direct client updates even without a SELECT predicate', async () => {
+  const grants = await owner.$queryRaw`
+    SELECT role_name AS role,
+      has_column_privilege(role_name, 'public.boundary_declaration_entities', 'water_selected', 'UPDATE') AS water,
+      has_any_column_privilege(role_name, 'public.boundary_declaration_entities', 'UPDATE') AS writable
+    FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) AS roles(role_name)
+    ORDER BY role_name`;
+  expect(grants).toEqual(['anon', 'authenticated', 'service_role'].map(role => ({ role, water: false, writable: false })));
+});

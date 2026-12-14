@@ -1,6 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest';
 import {
-  validDashboardCell, type DashboardCell, type DashboardObligation, INVENTORY_CATEGORIES, REPORTING_CONTEXT_KEYS, type DashboardDetailResponse, type DashboardResponse, type DataStatus,
+  validDashboardCounts, validDashboardSummary, validDashboardTarget, validDashboardCell, type DashboardCell, type DashboardObligation, INVENTORY_CATEGORIES, REPORTING_CONTEXT_KEYS, type DashboardDetailResponse, type DashboardResponse, type DataStatus,
   type SubsidiaryCompletenessDTO, type TrackingMatrixDTO,
 } from './index';
 
@@ -42,50 +42,76 @@ it('represents the monthly deadlines and year-end credit independently of the cl
     '2026-01-01': { ...partial, ...zero, expectedYear: 12, state: 'missing' },
     '2026-12-14': october,
     '2026-12-15': { ...october, due: 11, rate: 10 / 11, state: 'incomplete' },
-    '2026-12-31': { ...november, completedYear: 12, state: 'complete' },
+    '2026-12-31': { ...november, completedYear: 12, state: 'current' },
     '2027-01-01': november, '2027-01-14': november,
     '2027-01-15': { ...november, due: 12, rate: 11 / 12, state: 'incomplete' },
   };
-  for (const [date, cell] of Object.entries(examples)) expect(validDashboardCell(cell), date).toBe(true);
-  expect(validDashboardCell({ ...partial, ...zero, state: 'not_applicable' })).toBe(true);
-  expect(validDashboardCell(partial)).toBe(true);
-  for (const bad of [{ due: -1 }, { completedDue: 2 }, { completedYear: 28 }, { expectedYear: 129 },
-    { completedDue: 0.5 }, { rate: 1 }, { due: 0, completedDue: 0, rate: 0 }]) {
-    expect(validDashboardCell({ ...partial, ...bad })).toBe(false);
-  }
+  for (const [date, cell] of Object.entries(examples)) expect(validDashboardCell(cell, date, 2026), date).toBe(true);
+  expect(validDashboardCell(partial, '2026-12-14', 2026)).toBe(true);
   expectTypeOf<typeof mobile>().not.toMatchTypeOf<{ period: 'Annual' }>();
   expectTypeOf<typeof leakage>().not.toMatchTypeOf<{ period: 'January' }>();
 });
 
-it('represents company fallback, one mobile credit and separate leakage inside combined gas', () => {
-  for (const category of ['Electricity', 'Natural Gas', 'Water'] as const) {
-    const fallback: DashboardObligation = { ...company, kind: 'location_month', category, period: 'January' };
-    expect(fallback.locationId).toBeNull();
+it('accepts exactly one state for each count and date combination', () => {
+  const states = ['missing', 'incomplete', 'not_applicable', 'current', 'complete'] as const;
+  const cases: [string, DashboardCell][] = [
+    ['2026-01-01', { ...partial, ...zero, state: 'not_applicable' }],
+    ['2026-01-01', { ...partial, ...zero, expectedYear: 12, state: 'missing' }],
+    ['2026-03-10', { ...partial, expectedYear: 12, due: 1, completedDue: 0, rate: 0, state: 'missing' }],
+    ['2026-12-14', partial], ['2026-12-31', annual],
+    ['2027-01-01', { ...annual, state: 'complete' }],
+    ['2027-01-15', { ...partial, displayCategory: 'Natural Gas', expectedYear: 13,
+      completedYear: 12, due: 13, completedDue: 12, rate: 12 / 13 }],
+  ];
+  for (const [date, cell] of cases) {
+    expect(states.filter(state => validDashboardCell({ ...cell, state }, date, 2026))).toEqual([cell.state]);
   }
-  const mobileExample = { packageMonths: [mobile.period, mobile.period, null],
-    cell: { ...annual, displayCategory: 'Mobile Combustion', expectedYear: 12 } satisfies DashboardCell };
-  expect(validDashboardCell(mobileExample.cell)).toBe(true);
-  const gas: DashboardCell = { ...partial, displayCategory: 'Natural Gas', due: 13, completedDue: 12,
-    completedYear: 12, expectedYear: 13, rate: 12 / 13 };
-  expect(validDashboardCell(gas)).toBe(true);
-  expect(leakage.activityType).toBe('gas_network_leakage');
+  expect(validDashboardCell({ ...partial, state: 'unexpected' } as unknown as DashboardCell, '2026-03-10', 2026)).toBe(false);
 });
 
-it('records annual evidence examples without multiplying repeated approved credits', () => {
-  const missing: DashboardCell = { ...annual, completedDue: 0, completedYear: 0, state: 'missing', rate: 0 };
-  for (const displayCategory of ['Fuel', 'Refrigerants', 'Fire Suppression'] as const) {
-    const repeated = { entries: ['approved', 'locked'], beforeYearEnd: { ...annual, displayCategory },
-      afterYearEnd: { ...annual, displayCategory, state: 'complete' } as const };
-    expect(validDashboardCell(repeated.beforeYearEnd) && validDashboardCell(repeated.afterYearEnd)).toBe(true);
+it.each([
+  [-1, 1, 0, 2, -1], [0, -1, 0, 2, 0], [0, 1, -1, 2, 0],
+  [0.5, 1, 1, 2, 0.5], [1, 1.5, 1, 2, 1 / 1.5], [1, 1, 1.5, 2, 1], [1, 1, 1, 1.5, 1],
+  [2, 1, 2, 3, 2], [1, 2, 0, 2, 0.5], [1, 3, 1, 2, 1 / 3], [1, 2, 3, 3, 0.5],
+  [1, 2, 1, 2, 1], [0, 0, 0, 0, 0], [0, 1, 0, 1, null], [0, 0, 0, 2 ** 53, null],
+])('rejects impossible counts %s/%s and %s/%s at rate %s', (completedDue, due, completedYear, expectedYear, rate) => {
+  expect(validDashboardCounts({ completedDue, due, completedYear, expectedYear, rate })).toBe(false);
+});
+
+it('checks source and period on company fallback, mobile and annual targets', () => {
+  const key = { rowKind: 'company', rowId: 'a' } as const;
+  for (const category of ['Electricity', 'Natural Gas', 'Water'] as const) {
+    const fallback: DashboardObligation = { ...company, kind: 'location_month', category, period: 'January' };
+    expect(validDashboardTarget(fallback, { year: 2026 }, { ...key, displayCategory: category })).toBe(true);
   }
-  const examples = [
-    { status: 'approved', capacity: 0, refill: 0, evidence: false, cell: annual },
-    { status: 'approved', capacity: 0, refill: 2, evidence: false, cell: missing },
-    { status: 'locked', capacity: 0, refill: 2, evidence: true, cell: annual },
-    { status: 'pending', capacity: 0, refill: 0, evidence: true, cell: missing },
-  ];
-  for (const { cell } of examples) expect(validDashboardCell({ ...cell, displayCategory: 'Refrigerants' })).toBe(true);
-  expect(examples.map(e => e.cell.completedDue)).toEqual([1, 0, 1, 0]);
+  for (const category of ['Fuel', 'Refrigerants', 'Fire Suppression'] as const) {
+    const target: DashboardObligation = { ...company, kind: 'company_year', category, period: 'Annual' };
+    expect(validDashboardTarget(target, { year: 2026 }, { ...key, displayCategory: category })).toBe(true);
+  }
+  expect(validDashboardTarget(mobile, { year: 2026 }, { ...key, displayCategory: 'Mobile Combustion' })).toBe(true);
+  expect(validDashboardTarget(leakage, { year: 2026 }, { ...key, displayCategory: 'Natural Gas' })).toBe(true);
+});
+
+// Expected wire shapes only. The API suite in PR 2 must produce these from records.
+it('checks the response shapes for zero, evidence and repeated-entry scenarios', () => {
+  const noCredit: DashboardCell = { ...annual, displayCategory: 'Refrigerants',
+    completedDue: 0, completedYear: 0, rate: 0, state: 'missing' };
+  const examples: Record<string, DashboardCell> = {
+    'approved zero without evidence': { ...annual, displayCategory: 'Refrigerants' },
+    'zero capacity with positive refill and no evidence': noCredit,
+    'pending approval with evidence': noCredit,
+    'multiple qualifying fuel entries in one year': annual,
+    'two mobile entries for January and one unknown month': {
+      ...annual, displayCategory: 'Mobile Combustion', expectedYear: 12,
+    },
+    'annual package without known mobile months': {
+      ...noCredit, displayCategory: 'Mobile Combustion', expectedYear: 12,
+    },
+  };
+  for (const [scenario, cell] of Object.entries(examples)) {
+    expect(validDashboardCell(cell, '2026-02-15', 2026), scenario).toBe(true);
+    expect(validDashboardCell({ ...cell, state: 'complete' }, '2026-02-15', 2026), scenario).toBe(false);
+  }
 });
 
 it('counts the parent and child once across a nested group and preserves an empty selection', () => {
@@ -95,20 +121,30 @@ it('counts the parent and child once across a nested group and preserves an empt
   const branch: DashboardResponse = {
     context: { year: 2026, subsidiaryId: 'a' },
     data: { ...empty.data, asOf: '2026-04-15', totals: weighted, rows: [
-      { rowKind: 'group', rowId: 'a', name: 'Parent', parentId: null, cells: [annual, child], totals: weighted },
-      { rowKind: 'company', rowId: 'a', name: 'Parent', parentId: null, cells: [annual], totals: annual },
-      { rowKind: 'group', rowId: 'b', name: 'Branch', parentId: 'a', cells: [child], totals: child },
-      { rowKind: 'company', rowId: 'c', name: 'Child', parentId: 'b', cells: [child], totals: child },
+      { rowKind: 'group', rowId: 'a', name: 'Parent', parent: null, cells: [annual, child], totals: weighted },
+      { rowKind: 'company', rowId: 'a', name: 'Parent', parent: { rowKind: 'group', rowId: 'a' }, cells: [annual], totals: annual },
+      { rowKind: 'group', rowId: 'b', name: 'Branch', parent: { rowKind: 'group', rowId: 'a' }, cells: [child], totals: child },
+      { rowKind: 'company', rowId: 'c', name: 'Child', parent: { rowKind: 'group', rowId: 'b' }, cells: [child], totals: child },
     ] },
   };
   const own = branch.data.rows.filter(row => row.rowKind === 'company');
-  expect(own.reduce((sum, row) => sum + row.totals.due, 0)).toBe(4);
-  expect(branch.data.totals.rate).toBe(0.5);
+  const check = (data: DashboardResponse['data']) => validDashboardSummary(data, branch.context);
+  expect(check(branch.data)).toBe(true);
+  const [root, parent, middle, leaf] = branch.data.rows;
+  for (const rows of [
+    [root, parent, middle, leaf, leaf], [root, parent, middle, middle, leaf],
+    [root, { ...parent, parent: null }, middle, leaf], [root, parent, leaf], [root, parent, { ...middle, parent: leaf.parent }, leaf],
+    [{ ...root, totals: child, cells: [child] }, parent, middle, leaf],
+    [root, parent, middle, { ...leaf, totals: annual }],
+    [root, parent, middle, { ...leaf, cells: [child, child] }],
+  ]) expect(check({ ...branch.data, rows })).toBe(false);
+  expect(check({ ...branch.data, totals: child })).toBe(false);
   const central: DashboardResponse = { context: { year: 2026, category: 'Mobile Combustion' },
-    data: { ...branch.data, rows: [own[1]], totals: child } };
-  expect(central.data.rows.flatMap(row => row.cells.map(cell => cell.displayCategory))).toEqual(['Mobile Combustion']);
+    data: { ...branch.data, rows: [{ ...own[1], parent: null }], totals: child } };
+  expect(validDashboardSummary(central.data, central.context)).toBe(true);
+  expect(validDashboardSummary(branch.data, central.context)).toBe(false);
   const inaccessible: DashboardResponse = { ...empty, context: { year: 2026, subsidiaryId: 'hidden' } };
-  expect(inaccessible.data.rows).toEqual([]);
+  expect(validDashboardSummary(inaccessible.data, inaccessible.context)).toBe(true);
 });
 
 it('keeps ordered real targets, pending periods and continuation through JSON', () => {
@@ -126,5 +162,7 @@ it('keeps ordered real targets, pending periods and continuation through JSON', 
   expect(decoded.data.pending.map(item => item.period)).toEqual(['February']);
   const auditor: DashboardDetailResponse = { ...page, data: { ...page.data,
     missing: page.data.missing.map(item => ({ ...item, entry: 'read_only' })) } };
-  expect([...auditor.data.missing, ...auditor.data.pending].every(item => item.entry === 'read_only')).toBe(true);
+  for (const target of [...auditor.data.missing, ...auditor.data.pending]) {
+    expect(validDashboardTarget(target, auditor.context, auditor.data)).toBe(true);
+  }
 });

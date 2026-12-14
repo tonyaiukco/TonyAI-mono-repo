@@ -381,6 +381,8 @@ secret is created.
 
 ## On-demand rollback
 
+**Dashboard foundation compatibility.** After migration `20261214133609_dashboard_completeness_foundation`, the pre-foundation runtime checker rejects the column grant on `boundary_declaration_entities.water_selected`. Use a forward fix if the candidate lacks that grant in its runtime allowlist. Keep both nullable columns, the grant and existing data. Verify the candidate's runtime-role check against the migrated catalogue before choosing an image.
+
 `.github/workflows/rollback-qa.yml` (**QA rollback**, owner decision 2026-11-04)
 moves QA to the candidate an earlier **successful** QA deploy from `main`
 published, or redeploys the live release under a new suffix. It changes images

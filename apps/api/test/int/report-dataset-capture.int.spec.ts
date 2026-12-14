@@ -325,6 +325,23 @@ describe('a capture over HTTP', () => {
     expect(JSON.parse(list.text)).toEqual({ items: [summary], truncated: false });
   });
 
+  it('a Water update for an undeclared company cannot expand the frozen inventory', async () => {
+    const boundaryId = await openVersion();
+    const first = await capture(admin(), { boundaryId });
+    expect(first.status, first.text).toBe(201);
+    const id = summaryOf(first).boundary.id;
+    const where = { organisationId: t.organisationId, subsidiaryId: S2, locationId: null,
+      declaration: { reportingYear: YEAR } };
+    expect(await runtime.boundaryDeclarationEntity.updateMany({ where, data: { waterSelected: true } })).toEqual({ count: 0 });
+    expect(await owner.boundaryDeclarationEntity.count({ where })).toBe(0);
+    const again = await capture(admin(), { boundaryId });
+    expect(again.status, again.text).toBe(201);
+    expect(summaryOf(again).boundary.id).toBe(id);
+    expect(await owner.inventoryBoundarySubsidiary.findMany({ where: { boundaryId: id }, select: { subsidiaryId: true } }))
+      .toEqual([{ subsidiaryId: S }]);
+    expect((await audits('inventory_boundary')).filter(row => row.action === 'freeze')).toHaveLength(1);
+  });
+
   it('reuses the pre-Water freeze until an inventory label changes', async () => {
     const boundaryId = await twoSubsidiaryVersion();
     // Reproduce the original client projection independently, including scalar order.

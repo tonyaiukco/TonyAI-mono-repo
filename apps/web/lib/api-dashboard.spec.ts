@@ -19,7 +19,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(
 
 const totals = { completedDue: 1, due: 2, completedYear: 1, expectedYear: 12, rate: 0.5 };
 const cell = { ...totals, displayCategory: 'Electricity', state: 'incomplete' };
-const row = { rowKind: 'company', rowId: 'sub-a', name: 'Plant', parentId: null, cells: [cell], totals };
+const row = { rowKind: 'company', rowId: 'sub-a', name: 'Plant', parent: null, cells: [cell], totals };
 const summary = { reportingYear: 2027, asOf: '2027-03-15', totals, rows: [row], unconfirmedLocations: [] };
 const selection = { rowKind: 'group', rowId: 'a/b', displayCategory: 'Electricity' } as const;
 const gap = { reportingYear: 2027, subsidiaryId: 'sub-a', subsidiaryName: 'Plant', locationId: null, locationName: null,
@@ -56,7 +56,8 @@ it('rejects legacy, invalid count, state, context and detail responses', async (
     await expect(api.dashboardCompleteness(context)).rejects.toMatchObject({ status: 502 });
   }
   for (const change of [{ rowKind: 'company' }, { rowId: 'b' }, { displayCategory: 'Water' }, { reportingYear: 2028 },
-    { nextCursor: 2 }, { missing: [gap, gap] }, { pending: [gap] }, { pending: [{ ...gap, period: 'Annual' }] }]) {
+    { nextCursor: 2 }, { missing: [gap, gap] }, { pending: [gap] },
+    { missing: [], pending: [{ ...gap, reason: 'no_record' }] }, { pending: [{ ...gap, period: 'Annual' }] }]) {
     respond({ context, data: { ...details, ...change } });
     await expect(api.dashboardDetails(context, selection)).rejects.toMatchObject({ status: 502 });
   }
@@ -128,4 +129,81 @@ it('preserves the company retirement request', async () => {
   await api.retireTreeNode(body);
   expect(requested().pathname).toBe('/api/v1/company-tree/retire');
   expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST', body: JSON.stringify(body) });
+});
+
+it('keeps overdue gaps red even when a later month is already approved', async () => {
+  const counts = { ...totals, completedDue: 0, due: 1, rate: 0 };
+  for (const state of ['missing', 'incomplete']) {
+    const data = { ...summary, asOf: '2027-03-10', totals: counts,
+      rows: [{ ...row, totals: counts, cells: [{ ...cell, ...counts, state }] }] };
+    respond({ context, data });
+    if (state === 'missing') expect(await api.dashboardCompleteness(context)).toEqual({ context, data });
+    else await expect(api.dashboardCompleteness(context)).rejects.toMatchObject({ status: 502 });
+  }
+});
+
+it.each(['2027-12-30', '2027-12-31', '2028-01-01'])('uses the server calendar date %s for year end', async asOf => {
+  const counts = { completedDue: 11, due: 11, completedYear: 12, expectedYear: 12, rate: 1 };
+  for (const state of ['current', 'complete']) {
+    const data = { ...summary, asOf, totals: counts, rows: [{ ...row, totals: counts, cells: [{ ...cell, ...counts, state }] }] };
+    respond({ context, data });
+    if (state === (asOf === '2028-01-01' ? 'complete' : 'current')) {
+      expect(await api.dashboardCompleteness(context)).toEqual({ context, data });
+    } else await expect(api.dashboardCompleteness(context)).rejects.toMatchObject({ status: 502 });
+  }
+});
+
+it('keeps consumption and leakage in Natural Gas while respecting a narrower leakage filter', async () => {
+  const gas = { year: 2027, scope: 1, category: 'Natural Gas' } as const;
+  const selector = { ...selection, displayCategory: 'Natural Gas' } as const;
+  const consumption = { ...gap, category: 'Natural Gas', activityType: 'natural_gas' };
+  const leak = { ...gap, category: 'Fugitive Gas', activityType: 'gas_network_leakage', kind: 'company_year', period: 'Annual' };
+  const data = { ...details, ...selector, missing: [consumption, leak] };
+  respond({ context: gas, data });
+  expect(await api.dashboardDetails(gas, selector)).toEqual({ context: gas, data });
+  respond({ context: gas, data: { ...data, missing: [{ ...consumption, activityType: 'gas_network_leakage' }] } });
+  await expect(api.dashboardDetails(gas, selector)).rejects.toMatchObject({ status: 502 });
+  const narrow = { ...gas, category: 'Fugitive Gas' } as const;
+  respond({ context: narrow, data });
+  await expect(api.dashboardDetails(narrow, selector)).rejects.toMatchObject({ status: 502 });
+  for (const change of [{ activityType: null }, { period: 'January' }, { locationId: 's', locationName: 'Site' }]) {
+    respond({ context: narrow, data: { ...data, missing: [{ ...leak, ...change }] } });
+    await expect(api.dashboardDetails(narrow, selector)).rejects.toMatchObject({ status: 502 });
+  }
+});
+
+it('rejects invalid display filters and malformed or misdirected entry targets', async () => {
+  for (const displayCategory of ['Water', 'Fugitive Gas', 'Waste', 'unknown']) {
+    await expect(api.dashboardDetails({ year: 2027, scope: 2 },
+      { ...selection, displayCategory } as typeof selection)).rejects.toMatchObject({ status: 400 });
+  }
+  await expect(api.dashboardDetails(context, { ...selection, displayCategory: 'Fuel' })).rejects.toMatchObject({ status: 400 });
+  expect(fetchMock).not.toHaveBeenCalled();
+  const selector = { ...selection, rowKind: 'company', rowId: 'sub-a' } as const;
+  for (const change of [{ reportingYear: 2026 }, { subsidiaryId: 'other' }, { subsidiaryName: ' ' }, { category: 'Water' },
+    { kind: 'company_month' }, { period: 'Q1' }, { locationId: 's' }, { locationName: 'Site' }, { entry: 'unknown' },
+    { entry: 'reopen_required' }, { activityType: '' }, { reason: 'unknown' }, { recordId: '' },
+    { reason: 'no_record', recordId: 'r' }]) {
+    respond({ context, data: { ...details, ...selector, missing: [{ ...gap, ...change }] } });
+    await expect(api.dashboardDetails(context, selector)).rejects.toMatchObject({ status: 502 });
+  }
+  const data = { ...details, ...selector, missing: [{ ...gap, reason: 'evidence_missing', recordId: 'r' }] };
+  respond({ context, data });
+  expect(await api.dashboardDetails(context, selector)).toEqual({ context, data });
+});
+
+it('rejects a different operating month, an unsuccessful reopen and confirmation on inclusion', async () => {
+  const closure = { state: 'closed', lastOperatingMonth: '2026-04', retiredAt: '2026-05-01T00:00:00Z',
+    retiredBy: 'a', actions: ['reopen'] };
+  for (const call of [api.closeLocation, api.confirmLocationClosure, api.reopenLocation]) {
+    respond({ locationId: 's', closure });
+    await expect(call('s', { lastOperatingMonth: '2026-03' })).rejects.toMatchObject({ status: 502 });
+  }
+  await expect(api.setAnnualWater(2026, 'a', { selected: true, expectedSelected: null, confirmAffectedRecords: 2 }))
+    .rejects.toMatchObject({ status: 400 });
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  respond({ message: 'Boundary not found', code: 'boundary_not_found' }, 404);
+  await expect(api.setAnnualWater(2026, 'a', { selected: true, expectedSelected: null }))
+    .rejects.toMatchObject({ status: 404, code: 'boundary_not_found' });
+  expect(fetchMock).toHaveBeenCalledTimes(4);
 });

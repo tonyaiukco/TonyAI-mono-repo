@@ -1929,12 +1929,16 @@ async function probeDescendantAccess() {
     const saToken = await getToken(SUPER_ADMIN_EMAIL);
     const reporterToken = await getToken(ENTRY_EMAIL);
     const auditorToken = await getToken(AUDITOR_EMAIL);
+    const active = await owner.location.create({ data: {
+      subsidiaryId: PROBE_CHILD_ID, name: 'Active branch location', geographyCode: 'UK',
+    } });
     const location = await owner.location.create({ data: {
       subsidiaryId: PROBE_CHILD_ID, name: 'RLS branch location', geographyCode: 'UK',
       retiredAt: new Date(), retiredBy: (await profileByEmail(ADMIN_EMAIL)).id, lastOperatingMonth: new Date('2026-03-01'),
     } });
     const readBranch = async (token) => Promise.all([
       count('subsidiaries', { token, query: `select=id&id=eq.${PROBE_CHILD_ID}` }),
+      count('locations', { token, query: `select=id&id=eq.${active.id}` }),
       count('locations', { token, query: `select=id,last_operating_month&id=eq.${location.id}&last_operating_month=eq.2026-03-01` }),
     ]);
     for (const [parentId, visible] of [[GAS, 1], [TRADING, 0], [PROBE_PARENT_ID, 1]]) {

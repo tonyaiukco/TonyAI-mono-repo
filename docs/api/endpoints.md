@@ -377,7 +377,7 @@ Both GETs use the authenticated selected membership, the existing reporting cont
   "data": {
     "reportingYear":2026, "asOf":"2026-12-14", "unconfirmedLocations":[],
     "rows":[{
-      "rowKind":"company","rowId":"a","parentId":null,"name":"Plant",
+      "rowKind":"company","rowId":"a","parent":null,"name":"Plant",
       "cells":[{"displayCategory":"Electricity","state":"incomplete","completedDue":1,"due":130,"completedYear":1,"expectedYear":156,"rate":0.007692307692307693}],
       "totals":{"completedDue":1,"due":130,"completedYear":1,"expectedYear":156,"rate":0.007692307692307693}
     }],
@@ -386,7 +386,19 @@ Both GETs use the authenticated selected membership, the existing reporting cont
 }
 ```
 
-Company rows hold own obligations. Group rows include the visible subtree. Identify each row by kind and ID. Sum company counts once and divide completed due by due, using null for zero due. States are `not_applicable`, `missing`, `incomplete`, `current` and `complete`. Monthly obligations become due on the following month's 15th, including January 15 for December. Full-year coverage can be complete at year end. Annual obligations are due from year start. Unconfirmed locations carry company and location IDs and names.
+A row key is the pair of `rowKind` and `rowId`. A visible group's own company row and its immediate children reference that group with `parent`, for example `{"rowKind":"group","rowId":"a"}`. A visible root has `parent: null`. Never return an inaccessible ancestor's name or ID. Row keys and display categories within a row are unique. Row counts sum their cells. Group cells sum their direct children by category. Overall totals sum company rows once. Divide completed due by due, using null for zero due.
+
+The server supplies `asOf` as a calendar date. Consumers compare that date without converting time zones. December 31 is still within the year. Annual obligations are due from year start. A month becomes due on the 15th of the following month, including January 15 for December. Unconfirmed locations carry company and location IDs and names.
+
+| State | Condition |
+| --- | --- |
+| `not_applicable` | No annual obligation |
+| `missing` | An obligation exists and either no period has credit or none of the due periods has credit despite a positive due count |
+| `incomplete` | Some but fewer than all due periods have credit |
+| `current` | Credit exists and all due periods are covered, including the January grace period for an outstanding December |
+| `complete` | The year has ended and all annual expectations are covered. This takes precedence over current |
+
+For example, on March 10 a missing January and an early approved February give zero of one due and one of twelve annual periods. The cell is `missing`. Full annual coverage is `current` on December 31 and `complete` on January 1.
 
 `GET /emissions/context/dashboard-completeness/details?year=2026&category=Electricity&rowKind=group&rowId=a&displayCategory=Electricity` returns a DashboardDetailResponse. Repeat the same selection with the URL-encoded opaque `cursor` from `nextCursor` until null. Each bounded page separates empty gaps from pending approvals, oldest first with ties resolved by company, location and source category. The summary is independent of paging.
 
@@ -400,7 +412,9 @@ Company rows hold own obligations. Group rows include the visible subtree. Ident
 }
 ```
 
-Location-month electricity, gas and selected Water use null location fields for a company without sites. Mobile uses a known month and `company_month`. Fuel, refrigerants, fire suppression and separately declared network leakage use `company_year` and `Annual`. The Natural Gas display cell preserves Fugitive Gas and `gas_network_leakage` on leakage targets. Eligible entries have `entry: "eligible"`. An unknown activity type stays null. Pending approval earns no credit. Approved or locked records require evidence or confirmed true zero.
+Location-month electricity, gas and selected Water use null location fields for a company without sites. Mobile uses a known month and `company_month`. Fuel, refrigerants, fire suppression and separately declared network leakage use `company_year` and `Annual`. The dashboard filter `Natural Gas` combines the authorised consumption and network leakage sources. A `Fugitive Gas` source filter narrows that cell to leakage. Intersect the sources with the caller's grants before counting or returning details. On leakage targets `gas_network_leakage` identifies the obligation. Prefill Fugitive Gas and omit its implicit type from the record write.
+
+An `eligible` target can open the entry context for the actual company, location, category and period. It grants no right to create a duplicate. Optional `reason` distinguishes `no_record` and `evidence_missing`. Only expose `recordId` for an existing record visible to the caller. An unknown activity type stays null. Pending approval earns no credit. Approved or locked records require evidence of any kind unless activity is zero. Zero still requires approval, including a pre-opening month. The submission and counting paths must use the same zero rule.
 
 ### Location transitions
 
@@ -422,4 +436,4 @@ Use calendar months from 2000-01 through 2100-12. Return only permitted transiti
 
 `PUT /boundary-declarations/2026/companies/a/water` requires `boundary.write_granted` for this company in the selected membership (masterkey or in-scope super administrator). Send `{"selected":false,"expectedSelected":true}`. If exclusion affects records, return `{"subsidiaryId":"a","reportingYear":2026,"status":"confirmation_required","selected":false,"affectedRecords":2}` without changing the choice. After explicit confirmation send the same request with `"confirmAffectedRecords":2`. Recheck the count under lock and request confirmation again if a different positive count applies. Success returns `{"subsidiaryId":"a","reportingYear":2026,"status":"applied","selected":false}`.
 
-A company entity may expose `waterSelected`. Absence indicates an older response, null means unset, false excludes and true selects. A missing company row also means unset. Supply the observed choice including null. A stale value returns 409 `conflict`. A closed year returns 409 `reporting_year_closed`. No decision carries into another year or changes the frozen inventory. All mutations require tenant and permission checks under lock and one audit event per actual change. Unauthorised operations return 403 and inaccessible resources use their ordinary 404.
+A company entity may expose `waterSelected`. Absence indicates an older response, null means unset, false excludes and true selects. On reads, a missing company row also means unset. The PUT updates only an existing company entity in the requested annual declaration. If the declaration or its company row is absent, return 404 `boundary_not_found` without creating either row. Check the observed selection under lock. A Water edit must leave declaration timestamps, inventory membership and the freeze fingerprint intact. Supply the observed choice including null. A stale value returns 409 `conflict`. A closed year returns 409 `reporting_year_closed`. No decision carries into another year or changes the frozen inventory. All mutations require tenant and permission checks under lock and one audit event per actual change. Unauthorised operations return 403 and inaccessible resources use their ordinary 404.
