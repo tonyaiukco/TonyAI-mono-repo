@@ -358,3 +358,110 @@ The lifecycle routes below implement the Round 7 contracts in `@tonyai/shared-ty
 **Deletion preview.** `DeletionPreviewDTO` names its `target` (`organisation`, `company` or `location`, each with its organisation), the node's `creatorId` (null when unknown), `counts` (`companies`, `locations`, `assignments`, `invitations`, `reductionTargets`, `intensityDenominators`, `periodLocks`, `boundaryRows`, `networkGasCompositions` and `bulkMappings`, each counting rows the deletion removes) and `decision` (`{ allowed: true }` or a refusal). Protected inventory (`ProtectedInventoryKind`) is any activity record whatever its status, a bulk package, an evidence document, an approval or rejection, a calculated result, a published report or a closed year. Reduction targets, intensity denominators, monthly or quarterly period locks, structure, assignments, pending invitations, settings and setup audit rows do not block a deletion; they go with it, and a person's account stays. A priced audit image or numeric repricing event remains a calculated result when the source draft is removed. A closure in force protects its organisation. At company or location scope, a closure blocks deletion when evidence identifies the node in that year. This includes company-specific closures and exclusions, annual declaration entries, frozen boundaries at closure, and scoped activity. An otherwise empty node without such evidence can be deleted while the year remains closed.
 
 The lifecycle refusals are registered in `DOMAIN_ERROR_STATUS` with Turkish and English sentences in the `errors` catalogues.
+
+## Annual dashboard and location closure (reserved)
+
+These six contracts under `/api/v1` are reserved for the next API release. No controller or screen uses them in the foundation release. A missing route is an error. Clients must never substitute the tracking matrix, invoice completeness, report coverage or emissions totals.
+
+Close, confirm and reopen reject a missing, malformed or out-of-range month with 400 `location_operating_month_invalid`. All three location operations reject an incompatible current state with 409 `location_closure_conflict`. Refresh the location before retrying. A missing or inaccessible site returns 404 `location_not_found`.
+
+### Annual reads
+
+Both GETs use the authenticated selected membership, the existing reporting context and an exact context echo. The year is required. Optional filters are `subsidiaryId`, `category` and `scope`. Apply company and category grants before grouping. For `can(role, 'scope.categories')`, including central reporters, granted categories are the selected membership's `categoryGrants` for that company excluding `closedCategories`. Other roles retain applicable categories within company access and reporting filters. Generate obligations only for granted categories. Missing items, pending items and credit attach only to generated obligations. Visibility of a user's own records creates no additional gaps. All credit and every returned `recordId` use the selected membership's record scope (`recordScopeWhere` or `recordScopeSql`). An inaccessible selection returns no rows and zero counts with a null rate. Auditors have read-only targets. Neither a gap nor a visible descendant grants write authority.
+
+For each inventory category, generate obligations only where the reporting year's declaration includes that category for the company. The category policy selects the entity. Use the inclusive `firstMonth` through `lastMonth` of each matching declared entity. An undeclared year or an excluded category contributes no obligations. A cell with nothing expected is `not_applicable`.
+
+- At level `company`, a monthly category has one company obligation per declared month.
+- At level `sites`, a monthly category has one obligation for each declared site in each of its declared months. No company fallback applies to a sites policy.
+- Water requires `waterSelected === true` on the company entity. Use the company's declared site entities and their month ranges. Only when the company declares no site entities for the year does Water use the company entity's months.
+- Apply site closures after selecting entities. Stop at the inclusive last operating month. Closing all declared sites before the year creates no fallback. A `confirmation_required` site retains every declared month until confirmed. Its entry targets use `reopen_required` subject to read-only restrictions. Limit `unconfirmedLocations` to visible sites applicable in the reporting year.
+
+A company-level record never credits a site obligation. A site record never credits a company obligation or another site. Match the reporting year, company, entity, source category and applicable period before counting. Electricity, gas consumption, selected Water and Mobile Combustion are monthly. Mobile requires a known month. Fuel, Refrigerants, Fire Suppression and separately declared network leakage keep one `Annual` obligation per applicable entity, without multiplying annual credit by month.
+
+PR 2 must extend the detail types and validators for site-level Mobile Combustion and annual targets before enabling those reads. The foundation client currently accepts only company targets for those categories.
+
+| Declaration example | Expected credit |
+| --- | --- |
+| The 2025 electricity baseline uses `sites` with two sites declared for months 1–12. | There are 24 site-month obligations. A January record for one site covers only its January obligation. |
+| A site is added in July. Electricity remains at `company` for months 1–12. | All 12 obligations stay at company level. A July site record cannot cover July for the company. |
+| A long-operating site is declared in October under `sites` for months 1–12. | January through December are expected. The declaration entry date does not shorten the range. |
+
+`GET /emissions/context/dashboard-completeness?year=2026&category=Electricity` returns a DashboardResponse. For example, thirteen sites have ten months due on December 14. Repeated qualifying records for the same month at the same site earn one credit.
+
+```json
+{
+  "context": {"year":2026,"category":"Electricity"},
+  "data": {
+    "reportingYear":2026, "asOf":"2026-12-14", "unconfirmedLocations":[],
+    "rows":[{
+      "rowKind":"group","rowId":"a","parent":null,"name":"Group",
+      "cells":[{"displayCategory":"Electricity","state":"incomplete","completedDue":1,"due":130,"completedYear":1,"expectedYear":156,"rate":0.007692307692307693}],
+      "totals":{"completedDue":1,"due":130,"completedYear":1,"expectedYear":156,"rate":0.007692307692307693}
+    },{
+      "rowKind":"company","rowId":"c","parent":{"rowKind":"group","rowId":"a"},"name":"Child",
+      "cells":[{"displayCategory":"Electricity","state":"incomplete","completedDue":1,"due":130,"completedYear":1,"expectedYear":156,"rate":0.007692307692307693}],
+      "totals":{"completedDue":1,"due":130,"completedYear":1,"expectedYear":156,"rate":0.007692307692307693}
+    }],
+    "totals":{"completedDue":1,"due":130,"completedYear":1,"expectedYear":156,"rate":0.007692307692307693}
+  }
+}
+```
+
+A row key is the pair of `rowKind` and `rowId`. A visible group's own company row and its immediate children reference that group with `parent`, for example `{"rowKind":"group","rowId":"a"}`. A visible root has `parent: null`. Never return an inaccessible ancestor's name or ID. Row keys and display categories within a row are unique. Row counts sum their cells. A group carries a cell for every category present on any direct child, including all-zero cells. Each cell sums its direct children for that category. Overall totals sum company rows once. Divide completed due by due, using null for zero due.
+
+The server supplies `asOf` as a calendar date in `Europe/Istanbul`. All deadlines and year boundaries use that zone. Consumers compare that date without converting time zones. December 31 is still within the year. Annual obligations are due from year start. A month becomes due on the 15th of the following month, including January 15 for December. Unconfirmed locations carry company and location IDs and names.
+
+| State | Condition |
+| --- | --- |
+| `not_applicable` | Nothing expected for the year. PR 3 uses a neutral label. |
+| `missing` | An obligation exists and either no period has credit or none of the due periods has credit despite a positive due count |
+| `incomplete` | Some but fewer than all due periods have credit |
+| `current` | Credit exists and all due periods are covered, including the January grace period for an outstanding December |
+| `complete` | The year has ended and all annual expectations are covered. This takes precedence over current |
+
+For example, on March 10 a missing January and an early approved February give zero of one due and one of twelve annual periods. The cell is `missing`. Full annual coverage is `current` on December 31 and `complete` on January 1. With only December outstanding, the prior year stays `current` from January 1 through 14 and becomes `incomplete` on January 15.
+
+`GET /emissions/context/dashboard-completeness/details?year=2026&category=Electricity&rowKind=group&rowId=a&displayCategory=Electricity` returns a DashboardDetailResponse. Repeat the same selection with the URL-encoded opaque `cursor` from `nextCursor` until null. Each bounded page separates missing credit from pending approvals, oldest first with ties resolved by company, location and source category. The summary is independent of paging.
+
+```json
+{
+  "context":{"year":2026,"category":"Electricity"},
+  "data":{"reportingYear":2026,"rowKind":"group","rowId":"a","displayCategory":"Electricity",
+    "missing":[{"reportingYear":2026,"subsidiaryId":"c","subsidiaryName":"Child","locationId":"s","locationName":"Closed site","category":"Electricity","kind":"location_month","period":"January","activityType":null,"entry":"reopen_required","reason":"no_record"},
+      {"reportingYear":2026,"subsidiaryId":"c","subsidiaryName":"Child","locationId":"s","locationName":"Closed site","category":"Electricity","kind":"location_month","period":"March","activityType":null,"entry":"reopen_required","reason":"draft","recordId":"draft-march"}],
+    "pending":[{"reportingYear":2026,"subsidiaryId":"c","subsidiaryName":"Child","locationId":"s","locationName":"Closed site","category":"Electricity","kind":"location_month","period":"February","activityType":null,"entry":"read_only","recordId":"pending-february"}],
+    "nextCursor":"page/2+"}
+}
+```
+
+The dashboard filter `Natural Gas` combines the authorised consumption and network leakage sources. A `Fugitive Gas` source filter narrows that cell to leakage. Apply the annual read access rule above to each source before combining them. On leakage targets `gas_network_leakage` identifies the obligation. Prefill Fugitive Gas and omit its implicit type from the record write.
+
+An `eligible` target can open the entry context for the actual company, location, category and period. It grants no right to create a duplicate. An unknown activity type stays null.
+
+Every missing item requires a `reason`. If no record exists or all records are voided, use `no_record` and omit `recordId`. For `draft`, `rejected` or `evidence_missing`, supply a nonblank `recordId` visible to the selected membership. Every pending item (`submitted` or `under_review`) requires a visible, nonblank `recordId`. Its only optional reason is `evidence_missing`. Pending records earn no credit.
+
+Approved or locked records require at least one evidence document of any kind except for true zero. True zero requires activity value 0. For `isCapacityMethodCategory` (Refrigerants and Fire Suppression), every equipment line must also satisfy `refillKg === 0`. A refill-only record can store activity value 0 with positive refill. For Electricity, there must be no self-generation block. Zero imports with `facilityConsumptionKwh > 0` represent real consumption. PR 2 introduces one shared `isTrueZero` predicate in `@tonyai/shared-types` for both submission and counting. Zero still requires approval, including a pre-opening month.
+
+### Location transitions
+
+Only a masterkey with `tree.restructure` can perform these operations. Existing tree and location reads may add `closure`. An older server omits it. A retired site without a month has state `confirmation_required` and a null month. Keep historical gaps through the inclusive cutoff. Entry stays blocked until reopen and all other entry restrictions still apply.
+
+| Request | Body | Result |
+| --- | --- | --- |
+| POST `/locations/s/close` | `{"lastOperatingMonth":"2026-03"}` | Closed result below, with the new retirement actor and instant |
+| POST `/locations/s/confirm-closure` | `{"lastOperatingMonth":"2026-03"}` | Closed result below, retaining the original actor (possibly null) and instant |
+| POST `/locations/s/reopen` | Required `{"expectedLastOperatingMonth":"2026-03"}` or `{"expectedLastOperatingMonth":null}` | `{"locationId":"s","closure":{"state":"open","lastOperatingMonth":null,"retiredAt":null,"retiredBy":null,"actions":["close"]}}` |
+
+```json
+{"locationId":"s","closure":{"state":"closed","lastOperatingMonth":"2026-03","retiredAt":"2026-05-01T00:00:00Z","retiredBy":"a","actions":["reopen"]}}
+```
+
+On reopen, compare the required `expectedLastOperatingMonth` under lock. Null expects an unconfirmed closure. A mismatch returns 409 `location_closure_conflict` without a change. An absent field is invalid even for an unconfirmed closure.
+
+Use calendar months from 2000-01 through 2100-12. Return only permitted transitions. Confirmation and reopening are available to authorised users on legacy closures. Company retirement keeps its existing request. When enabled, the site workflow must require a month even for legacy callers.
+
+### Company Water selection
+
+`PUT /boundary-declarations/2026/companies/a/water` requires `boundary.write_granted` for this company in the selected membership (masterkey or in-scope super administrator). Send `{"selected":false,"expectedSelected":true}`. If exclusion affects records, return `{"subsidiaryId":"a","reportingYear":2026,"status":"confirmation_required","selected":false,"affectedRecords":2}` without changing the choice. After explicit confirmation send the same request with `"confirmAffectedRecords":2`. Recheck the count under lock and request confirmation again if a different positive count applies. Success returns `{"subsidiaryId":"a","reportingYear":2026,"status":"applied","selected":false}`.
+
+A company entity may expose `waterSelected`. Absence indicates an older response, null means unset, false excludes and true selects. On reads, a missing company row also means unset. The PUT updates only an existing company entity in the requested annual declaration. If the declaration or its company row is absent, return 404 `boundary_not_found` without creating either row. Check the observed selection under lock. A Water edit must leave declaration timestamps, inventory membership and the freeze fingerprint intact. Supply the observed choice including null. A stale value returns 409 `conflict`. A closed year returns 409 `reporting_year_closed`. No decision carries into another year or changes the frozen inventory. All mutations require tenant and permission checks under lock and one audit event per actual change. Unauthorised operations return 403 and inaccessible resources use their ordinary 404.

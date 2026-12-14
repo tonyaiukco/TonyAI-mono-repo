@@ -19,6 +19,8 @@ export const TREE_ACTIONS = ['add_company', 'add_location', 'rename', 'move', 'r
 export type TreeAction = (typeof TREE_ACTIONS)[number];
 
 export interface CompanyTreeNodeDTO {
+  /** Location nodes only. Absent on older servers. */
+  closure?: import("./dashboard-administration").LocationClosure;
   kind: TreeNodeKind;
   /** The organisation's, company's or location's own id: never re-issued by a move. */
   id: string;

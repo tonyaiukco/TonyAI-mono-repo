@@ -17,7 +17,7 @@ import { inheritDeclaration } from './inherited-declaration-fixture';
  * organisations, as not found.
  */
 import 'reflect-metadata';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { Prisma } from '@tonyai/db';
 import {
@@ -323,6 +323,44 @@ describe('a capture over HTTP', () => {
     expect(read.text).toBe(row.content);
     const list = await call(t.users.auditor, 'GET', `/report-datasets?year=${YEAR}`);
     expect(JSON.parse(list.text)).toEqual({ items: [summary], truncated: false });
+  });
+
+  it('reuses the pre-Water freeze until an inventory label changes', async () => {
+    const boundaryId = await twoSubsidiaryVersion();
+    // Reproduce the original client projection independently, including scalar order.
+    const legacy = await owner.boundaryDeclaration.findUniqueOrThrow({
+      where: { organisationId_reportingYear: { organisationId: t.organisationId, reportingYear: YEAR } },
+      include: {
+        entities: {
+          orderBy: [{ subsidiaryId: 'asc' }, { locationKey: 'asc' }],
+          select: {
+            declarationId: true, organisationId: true, subsidiaryId: true, locationId: true,
+            locationKey: true, firstMonth: true, lastMonth: true,
+            subsidiary: { select: { legalName: true, tradingName: true, geographyCode: true } },
+            location: { select: { name: true, geographyCode: true } },
+          },
+        },
+        policies: { orderBy: [{ subsidiaryId: 'asc' }, { category: 'asc' }] },
+        cells: { orderBy: [{ subsidiaryId: 'asc' }, { locationKey: 'asc' }, { category: 'asc' }] },
+        sources: { orderBy: { sourceKey: 'asc' } },
+      },
+    });
+    const original = createHash('sha256').update(JSON.stringify([legacy, null])).digest('hex');
+    const freeze = async () => {
+      const result = await capture(admin(), { boundaryId });
+      expect(result.status, result.text).toBe(201);
+      return summaryOf(result).boundary.id;
+    };
+    const id = await freeze();
+    const where = { declarationId: legacy.id, subsidiaryId: S, locationId: null };
+    for (const waterSelected of [true, false]) {
+      expect(await runtime.boundaryDeclarationEntity.updateMany({ where, data: { waterSelected } })).toEqual({ count: 1 });
+      expect(await freeze()).toBe(id);
+    }
+    const events = (await audits('inventory_boundary')).filter(row => row.action === 'freeze');
+    expect(events).toMatchObject([{ entityId: id, diff: { declarationFingerprint: original } }]);
+    await owner.location.update({ where: { id: L1 }, data: { name: 'Changed inventory label' } });
+    expect(await freeze()).not.toBe(id);
   });
 
   it('retries on the frozen version: no second freeze, the same facts the same fingerprint', async () => {

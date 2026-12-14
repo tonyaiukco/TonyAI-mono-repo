@@ -1054,3 +1054,29 @@ describe('the runtime role updates only the columns the API writes (phase3-follo
     });
   });
 });
+
+it('permits only the Water column update on declaration entities', async () => {
+  expect(await attempt('UPDATE boundary_declaration_entities SET water_selected = false WHERE false')).toBeNull();
+  expect(await attempt('UPDATE boundary_declaration_entities SET first_month = 1 WHERE false')).toMatch(DENIED);
+});
+
+it('keeps scoped locations and private declaration entities under RLS without FORCE', async () => {
+  const tables = await owner.$queryRaw`
+    SELECT relname::text AS name, relrowsecurity AND NOT relforcerowsecurity AS scoped
+    FROM pg_class WHERE relnamespace = 'public'::regnamespace
+      AND relname IN ('locations', 'boundary_declaration_entities') ORDER BY relname`;
+  expect(tables).toEqual([
+    { name: 'boundary_declaration_entities', scoped: true },
+    { name: 'locations', scoped: true },
+  ]);
+});
+
+it('denies direct client updates even without a SELECT predicate', async () => {
+  const grants = await owner.$queryRaw`
+    SELECT role_name AS role,
+      has_column_privilege(role_name, 'public.boundary_declaration_entities', 'water_selected', 'UPDATE') AS water,
+      has_any_column_privilege(role_name, 'public.boundary_declaration_entities', 'UPDATE') AS writable
+    FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) AS roles(role_name)
+    ORDER BY role_name`;
+  expect(grants).toEqual(['anon', 'authenticated', 'service_role'].map(role => ({ role, water: false, writable: false })));
+});

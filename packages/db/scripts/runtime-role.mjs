@@ -326,6 +326,7 @@ export const RUNTIME_COLUMN_INSERTS = Object.freeze({
 /** Column-level UPDATE grants on tables whose table-level UPDATE is withheld. */
 export const RUNTIME_COLUMN_UPDATES = Object.freeze({
   network_gas_compositions: ['active', 'density_kg_per_sm3', 'methane_share', 'updated_by', 'updated_at'],
+  boundary_declaration_entities: ['water_selected'],
   boundary_declaration_cells: ['applicability', 'reason'],
   boundary_declarations: ['synced_at'],
   reporting_year_closures: ['reopened_by', 'reopened_at', 'reopen_reason', 'open_key'],
@@ -1418,6 +1419,7 @@ export const INTEGRITY_CHECKS = Object.freeze([
   ['fuel_rows', 'fuel_rows_usage_check', 'cd20ff2dfc5511645f8810702083c3ab'],
   ['fuel_rows', 'fuel_rows_values_check', '036e2f6438518d186cacdfb6393d914c'],
   // phase3-round2-foundation (item 26): a retirement names its time before its actor.
+  ['locations', 'locations_last_operating_month_check', '58021e2bb189040667348cc7e52f45cd'],
   ['locations', 'locations_retired_check', 'af34449b5b951e9c15bcc31d913f66b1'],
   // PR2 review: `invitation_issuances` and `membership_access_removals` carry
   // final-state guards (TA032), so every CHECK of theirs is pinned beside them.
@@ -1454,6 +1456,7 @@ export const INTEGRITY_CHECKS = Object.freeze([
   ['boundary_declaration_cells', 'boundary_declaration_cells_applicability_check', 'ad6a4af0c5148644e3038fedcf2b838a'],
   ['boundary_declaration_cells', 'boundary_declaration_cells_location_key_check', 'f5a5a0a88234d2f1c8c09d476007706d'],
   ['boundary_declaration_entities', 'boundary_declaration_entities_location_key_check', 'f5a5a0a88234d2f1c8c09d476007706d'],
+  ['boundary_declaration_entities', 'boundary_declaration_entities_water_company_check', '8cd6f5f3281d281f502fb71817cff6a3'],
   ['boundary_declaration_entities', 'boundary_declaration_entities_months_check', '0cfb87cc9023eba104c2c2d6975c1f89'],
   ['boundary_declaration_policies', 'boundary_declaration_policies_level_check', '584fbf926f5623ee47e8d5e34cfbcf8a'],
   ['boundary_declaration_sources', 'boundary_declaration_sources_applicability_check', 'ad6a4af0c5148644e3038fedcf2b838a'],

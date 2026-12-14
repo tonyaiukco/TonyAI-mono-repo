@@ -46,6 +46,8 @@
     "deletion_has_children": "Remove the child locations and companies first.",
     "deletion_has_inventory": "Inventory records or evidence prevent deletion.",
     "organisation_not_found": "Organisation not found.",
+    "location_operating_month_invalid": "Enter the last operating month as YYYY-MM, from 2000-01 through 2100-12.",
+    "location_closure_conflict": "The location’s closure status has changed. Refresh and try again.",
     "location_not_found": "Location not found.",
     "record_not_found": "Activity record not found — it may have been deleted.",
     "evidence_not_found": "Evidence file not found.",

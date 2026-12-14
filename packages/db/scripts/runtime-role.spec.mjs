@@ -1219,3 +1219,8 @@ describe('checkAll — the one list `runtime-role.mjs check` runs', () => {
     }
   });
 });
+
+it('limits declaration entity updates to the annual Water choice', () => {
+  expect(RUNTIME_TABLE_PRIVILEGES.boundary_declaration_entities).toEqual(['SELECT', 'INSERT']);
+  expect(RUNTIME_COLUMN_UPDATES.boundary_declaration_entities).toEqual(['water_selected']);
+});

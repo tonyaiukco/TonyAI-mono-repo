@@ -13,6 +13,8 @@ function readDeclaration(tx: Prisma.TransactionClient, org: string, year: number
     where: { organisationId_reportingYear: { organisationId: org, reportingYear: year } },
     include: {
       entities: {
+        // Water is outside the frozen inventory. Preserve the original JSON fingerprint.
+        omit: { waterSelected: true },
         orderBy: [{ subsidiaryId: 'asc' }, { locationKey: 'asc' }],
         include: { subsidiary: { select: { legalName: true, tradingName: true, geographyCode: true } },
           location: { select: { name: true, geographyCode: true } } },

@@ -825,10 +825,19 @@ describe('3.3/3.4 the company tree', () => {
 
   it('retiring a company with records keeps its history and refuses its next record (TA019, runtime role); the holding is not retired', async () => {
     const Y = await node('child_company', O(), 'Y');
+    const organisationId = A.organisationId;
+    const { id: declarationId } = await owner.boundaryDeclaration.findFirstOrThrow({ where: { organisationId, reportingYear: 2026 } });
+    const entity = { organisationId, declarationId, subsidiaryId: Y, locationKey: '00000000-0000-0000-0000-000000000000' };
+    await owner.boundaryDeclarationEntity.create({ data: { ...entity, firstMonth: 1, lastMonth: 12, waterSelected: true } });
+    const lastOperatingMonth = new Date('2026-03-01');
+    const site = await owner.location.create({ data: { subsidiaryId: Y, name: 'Closed site', geographyCode: 'UK',
+      retiredAt: new Date(), retiredBy: A.users.masterkey.id, lastOperatingMonth } });
     const kept = await createRecord(runtime, A, { subsidiaryId: Y, createdBy: A.users.masterkey.id });
     const retire = (id: string) => http.call(A.users.masterkey.id, 'POST', '/company-tree/retire', { target: { kind: 'company', id } });
     expect((await http.call(A.users.superAdmin.id, 'POST', '/company-tree/retire', { target: { kind: 'company', id: Y } })).status).toBe(403);
     ok(await retire(Y));
+    expect(await owner.boundaryDeclarationEntity.findFirstOrThrow({ where: entity })).toMatchObject({ waterSelected: true });
+    expect(await owner.location.findUniqueOrThrow({ where: { id: site.id } })).toMatchObject({ lastOperatingMonth });
     expect(await owner.subsidiary.findUniqueOrThrow({ where: { id: Y } })).toMatchObject({ retiredAt: expect.any(Date), retiredBy: A.users.masterkey.id });
     expect(await owner.activityRecord.findUniqueOrThrow({ where: { id: kept.id } })).toMatchObject({ subsidiaryId: Y });
     expect(await owner.auditLog.count({ where: { entityId: Y, action: 'retire' } })).toBe(1);
