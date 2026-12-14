@@ -1,3 +1,5 @@
+import { staleCursor } from '../emissions/dashboard-details';
+import { invalidMonth, closureConflict } from '../locations/location-closure';
 import { GasCompositionOutsideBoundaryError } from '../inventory-boundary/errors';
 import { pendingNoticeError, changedNoticeError } from '../auth/reviewed-notices';
 import { companyLogoInvalid } from '../subsidiaries/company-logo-file';
@@ -172,8 +174,9 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   category_not_granted: () => new CategoryNotGrantedError('Electricity'),
   category_entered_by_central_reporter: () => new CategoryEnteredByCentralReporterError('Mobile Combustion'),
   subsidiary_not_found: () => new ResourceNotFoundError('subsidiary_not_found'),
-  location_operating_month_invalid: () => new BadRequestException(errorBody('location_operating_month_invalid', 'Invalid operating month')),
-  location_closure_conflict: () => new ConflictException(errorBody('location_closure_conflict', 'Location closure state changed')),
+  dashboard_cursor_stale: staleCursor,
+  location_operating_month_invalid: invalidMonth,
+  location_closure_conflict: closureConflict,
   location_not_found: () => new ResourceNotFoundError('location_not_found'),
   record_not_found: () => new ResourceNotFoundError('record_not_found'),
   evidence_not_found: () => new ResourceNotFoundError('evidence_not_found'),

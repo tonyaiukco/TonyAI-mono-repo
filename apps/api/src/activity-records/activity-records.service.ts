@@ -35,7 +35,6 @@ import {
   RecordInBatchError,
 } from './errors';
 import {
-  EVIDENCE_REQUIRED_CATEGORIES,
   holdsRecords,
   canonicalPeriodValue,
   CATEGORY_SCOPE_MAP,
@@ -221,22 +220,11 @@ const WRITTEN_RECORD_INCLUDE = {
   location: { select: { name: true } },
 } as const;
 
-/**
- * `needsEvidenceBeforeSubmit` (the submit gate below) as a Prisma `where`:
- * a record that is NOT waiting for an evidence file — its category needs
- * none, or one is attached. For callers that must count or select such
- * records in one query (the import batch's "Send N drafts"); the gate itself
- * still decides, per record, at submit. Kept here, beside that gate, so the
- * two cannot drift; `activity-records.service.spec.ts` pins them together.
- */
-export function evidenceReadyWhere() {
-  return {
-    OR: [
-      { category: { notIn: [...EVIDENCE_REQUIRED_CATEGORIES] as string[] } },
-      { evidenceLinks: { some: {} } },
-    ],
-  };
+/** A batch preview is advisory. Both locked transitions recheck the same inputs. */
+export function evidenceReady(row: Pick<ActivityRecord, 'category' | 'activityValue' | 'parameters'>, evidenceCount: number) {
+  return !needsEvidenceBeforeSubmit({ ...row, evidenceCount });
 }
+
 // Who may take a record into review, return it or approve it is
 // `can(role, 'record.decide')` — a masterkey or a super_admin (INC-2.6 §1.1)
 // — and, of those, only the record's approver (`recordApprover`). Every other
@@ -1846,7 +1834,7 @@ export class ActivityRecordsService {
     await lockSelectedBranchWriteAccess(tx, user, record.subsidiaryId);
     await this.assertPeriodNotLocked(periodOf(record), tx);
     // Evidence gate (FR §4.1 / §5.4): categories configured as evidence-required
-    // cannot be submitted without at least one supporting file.
+    // require a supporting file unless the persisted inputs prove zero.
     // The count is only worth a query when the category could need one, so the
     // short-circuit stays here; the RULE over the two values is the contract's,
     // shared with the checkbox the client offers, because it has already been
@@ -1856,7 +1844,7 @@ export class ActivityRecordsService {
     const evidenceCount = isEvidenceRequired(record.category)
       ? await tx.activityRecordEvidence.count({ where: { activityRecordId: record.id } })
       : 0;
-    if (needsEvidenceBeforeSubmit({ category: record.category, evidenceCount })) {
+    if (!evidenceReady(record, evidenceCount)) {
       throw new EvidenceRequiredError(record.category);
     }
     // C8: a typed category's record is committed only once it names its
@@ -2089,13 +2077,13 @@ export class ActivityRecordsService {
     // K3, as at submit and in the same place in the order: a record of an
     // evidence-required category submitted before its category needed a file
     // (Mobile Combustion, Refrigerants, Fugitive Gas until 2026-11-10) is not
-    // approved without one. No exemption by date or audit row — both are
+    // approved without one unless the inputs prove zero. Dates and audits are
     // forgeable (C8's decision). Counted under the row lock; a detach is
     // refused once the record is submitted, so the count holds.
     const evidenceCount = isEvidenceRequired(record.category)
       ? await tx.activityRecordEvidence.count({ where: { activityRecordId: record.id } })
       : 0;
-    if (needsEvidenceBeforeSubmit({ category: record.category, evidenceCount })) {
+    if (!evidenceReady(record, evidenceCount)) {
       throw new ApprovalEvidenceMissingError(record.category);
     }
     // C8, as at submit: an untyped record of a typed category — one

@@ -166,7 +166,7 @@ it('keeps consumption and leakage in Natural Gas while respecting a narrower lea
   const narrow = { ...gas, category: 'Fugitive Gas' } as const;
   respond({ context: narrow, data });
   await expect(api.dashboardDetails(narrow, selector)).rejects.toMatchObject({ status: 502 });
-  for (const change of [{ activityType: null }, { period: 'January' }, { locationId: 's', locationName: 'Site' }]) {
+  for (const change of [{ activityType: null }, { period: 'January' }, { locationId: 's' }, { locationName: 'Site' }]) {
     respond({ context: narrow, data: { ...data, missing: [{ ...leak, ...change }] } });
     await expect(api.dashboardDetails(narrow, selector)).rejects.toMatchObject({ status: 502 });
   }
@@ -343,4 +343,50 @@ it.each([
   await expect(call('s', { lastOperatingMonth: null as never }))
     .rejects.toMatchObject({ status: 400, code: 'location_operating_month_invalid' });
   expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['Mobile Combustion', 'company_month', 'January'],
+  ['Fuel', 'company_year', 'Annual'],
+  ['Refrigerants', 'company_year', 'Annual'],
+  ['Fire Suppression', 'company_year', 'Annual'],
+  ['Fugitive Gas', 'company_year', 'Annual'],
+] as const)('requires company targets for %s', async (category, kind, period) => {
+  const filters = { year: 2027, category };
+  const selector = { ...selection, displayCategory: category === 'Fugitive Gas' ? 'Natural Gas' as const : category };
+  const company = { ...gap, kind, category, period, activityType: category === 'Fugitive Gas' ? 'gas_network_leakage' : null };
+  const data = { ...details, ...selector, missing: [company] };
+  respond({ context: filters, data });
+  expect(await api.dashboardDetails(filters, selector)).toEqual({ context: filters, data });
+  for (const change of [{ locationId: 's', locationName: 'Site' }, { locationId: 's' }, { locationName: 'Site' },
+    { period: period === 'Annual' ? 'January' : 'Annual' },
+    { activityType: 'unsupported' }, { reportingYear: 2026 }]) {
+    respond({ context: filters, data: { ...data, missing: [{ ...company, ...change }] } });
+    await expect(api.dashboardDetails(filters, selector)).rejects.toMatchObject({ status: 502 });
+  }
+});
+
+it('discards both dashboard reads after a membership switch within one organisation', async () => {
+  const { selectMembership } = useReportingContextStore.getState();
+  for (const [read, data] of [[() => api.dashboardCompleteness(context), summary], [() => api.dashboardDetails(context, selection), details]] as const) {
+    selectMembership('user-a', 'sub-a', 'org');
+    fetchMock.mockImplementationOnce(async () => {
+      selectMembership('user-a', 'sub-b', 'org');
+      return new Response(JSON.stringify({ context, data }));
+    });
+    await expect(read()).rejects.toMatchObject({ status: 502 });
+  }
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it('rejects a different company even with a matching context echo and group selector', async () => {
+  for (const data of [
+    { ...summary, rows: [{ ...row, rowId: 'sub-b' }] },
+    { ...summary, unconfirmedLocations: [{ subsidiaryId: 'sub-b', subsidiaryName: 'Other', locationId: 'b', locationName: 'Other' }] },
+  ]) {
+    respond({ context, data });
+    await expect(api.dashboardCompleteness(context)).rejects.toMatchObject({ status: 502 });
+  }
+  respond({ context, data: { ...details, missing: [{ ...gap, subsidiaryId: 'sub-b' }] } });
+  await expect(api.dashboardDetails(context, selection)).rejects.toMatchObject({ status: 502 });
 });

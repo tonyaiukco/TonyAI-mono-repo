@@ -466,8 +466,10 @@ async function dashboardDetails(params: ReportingContext, selection: DashboardDe
     throw new ApiError("Invalid dashboard selection.", 400, "validation_failed");
   }
   const query = boundedQuery({ ...context, ...selector }, [...REPORTING_CONTEXT_KEYS, "rowKind", "rowId", "displayCategory", "cursor"]);
+  const membership = useReportingContextStore.getState().membership;
   const result = await apiFetch<DashboardDetailResponse>(dashboardPath + "/details" + query);
-  if (!result || !matchesReportingContext(result.context, context) || !validDashboardDetails(result.data, context, selector)) {
+  if (membership !== useReportingContextStore.getState().membership || !result
+    || !matchesReportingContext(result.context, context) || !validDashboardDetails(result.data, context, selector)) {
     throw new ApiError("Incompatible dashboard detail.", 502, "internal_error");
   }
   return result;
@@ -647,8 +649,10 @@ export const api = {
   reportingSummary: (params: ReportingContext) =>
     apiReporting<EmissionsSummary>(REPORTING_CONTEXT_API_PATHS.summary, params),
   dashboardCompleteness: async (params: ReportingContext) => {
+    const membership = useReportingContextStore.getState().membership;
     const result = await apiReporting<DashboardSummary>(dashboardPath, params);
-    if (!validDashboardSummary(result.data, result.context)) throw new ApiError("Incompatible dashboard summary.", 502, "internal_error");
+    if (membership !== useReportingContextStore.getState().membership
+      || !validDashboardSummary(result.data, result.context)) throw new ApiError("Incompatible dashboard summary.", 502, "internal_error");
     return result;
   },
   dashboardDetails,

@@ -1,3 +1,4 @@
+import { AnnualWaterController } from './annual-water';
 import { CurrentDeclarationController } from './current-declaration';
 import { DeclarationCellsController } from './declaration-cells';
 import { YearClosureController } from './year-closure';
@@ -9,7 +10,7 @@ import { InventoryBoundariesService } from './inventory-boundaries.service';
 /** LP3-04's write path: the boundary routes (W1, W13; E1–E9). */
 @Module({
   imports: [CalculationsModule],
-  controllers: [InventoryBoundariesController, CurrentDeclarationController, DeclarationCellsController, YearClosureController],
+  controllers: [AnnualWaterController, InventoryBoundariesController, CurrentDeclarationController, DeclarationCellsController, YearClosureController],
   providers: [InventoryBoundariesService],
 })
 export class InventoryBoundaryModule {}

@@ -69,7 +69,9 @@ export class CurrentDeclarationController {
         id: current?.id ?? null, organisationId, reportingYear: year,
         source: current?.sourceBoundaryId && current.sourceVersion !== null ? { boundaryId: current.sourceBoundaryId, version: current.sourceVersion,
           decision: current.sourceDecision as 'confirmed' | 'unconfirmed' } : null,
-        entities: (current?.entities ?? []).map(({ subsidiaryId, locationId, firstMonth, lastMonth }) => ({ subsidiaryId, locationId, firstMonth, lastMonth })),
+        entities: (current?.entities ?? []).map(({ subsidiaryId, locationId, firstMonth, lastMonth, waterSelected }) => ({
+          subsidiaryId, locationId, firstMonth, lastMonth, ...(locationId === null ? { waterSelected } : {}),
+        })),
         policies: (current?.policies ?? []).map(({ subsidiaryId, category, level, reportingPeriod }) => ({
           subsidiaryId, category: category as InventoryCategory, level: level as 'company' | 'sites', reportingPeriod,
         })),

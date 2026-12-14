@@ -26,7 +26,7 @@ import {
   EQUIPMENT_TYPES,
   canonicalPeriodValue,
   isCalculated,
-  isEvidenceRequired,
+  needsEvidenceBeforeSubmit,
   type ActivityCalculationSnapshot,
   type BulkImportAuditDiff,
   type BulkUploadAcceptedRow,
@@ -635,7 +635,7 @@ export class BulkUploadService {
     // `submit` refuses these categories without an attached file, and bulk
     // upload cannot attach one — so a user importing 500 electricity rows
     // would otherwise see no warnings at all and meet the wall later.
-    if (isEvidenceRequired(dto.category)) {
+    if (needsEvidenceBeforeSubmit({ ...dto, evidenceCount: 0 })) {
       rowWarnings.push({
         row,
         column: 'category',

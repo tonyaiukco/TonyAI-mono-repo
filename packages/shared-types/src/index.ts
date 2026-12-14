@@ -3433,6 +3433,7 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
   deletion_has_children: 409,
   deletion_has_inventory: 409,
   organisation_not_found: 404,
+  dashboard_cursor_stale: 400,
   location_operating_month_invalid: 400,
   location_closure_conflict: 409,
   location_not_found: 404,
@@ -4640,6 +4641,10 @@ export type SelfGenerationIssue =
   | { code: 'parameters_not_applicable' }
   | { code: 'record_parameters_invalid' };
 
+function hasSelfGeneration(parameters: object): boolean {
+  return SELF_GENERATION_KEYS.some(key => (parameters as ElectricityRecordParameters)[key] != null);
+}
+
 /**
  * The first problem with an Electricity record's self-generation block, or null
  * when there is none (`self-gen-model`, design 3). A null field is an absent
@@ -4651,8 +4656,7 @@ export function selfGenerationIssue(
   parameters: ElectricityRecordParameters | null | undefined,
 ): SelfGenerationIssue | null {
   if (parameters === null || parameters === undefined) return null;
-  const present = SELF_GENERATION_KEYS.filter((key) => parameters[key] !== null && parameters[key] !== undefined);
-  if (present.length === 0) return null;
+  if (!hasSelfGeneration(parameters)) return null;
   if (parameters.generationTopology == null) return { code: 'parameters_required', input: 'generationTopology' };
   if (parameters.selfGenerationSource == null) return { code: 'parameters_required', input: 'selfGenerationSource' };
   if (parameters.selfGeneratedKwh == null) return { code: 'parameters_required', input: 'selfGeneratedKwh' };
@@ -6795,26 +6799,29 @@ export function isEvidenceRequired(category: string): boolean {
   return (EVIDENCE_REQUIRED_CATEGORIES as string[]).includes(category);
 }
 
-/**
- * Does this record still need an evidence file before it can be submitted?
- *
- * Here, and not once per side, because it is a compliance rule and it has
- * already been copied wrongly once: the bulk importer held a row back on its
- * CATEGORY alone, which only looks like this rule because every imported row is
- * brand new and therefore has no files. A draft that has been sitting on the
- * record list with its invoice attached is submittable, and the category-only
- * copy refused it forever. The count is an INPUT — the API counts rows, the web
- * reads `ActivityRecordDTO.evidenceCount` — but the rule over those two values
- * is one rule.
- *
- * The refusal SENTENCE stays with the thrower (`EVIDENCE_REFUSAL_FRAGMENT`);
- * only the predicate lives here.
- */
-export function needsEvidenceBeforeSubmit(row: {
+type EvidenceInputs = {
   category: string;
-  evidenceCount: number;
-}): boolean {
-  return isEvidenceRequired(row.category) && row.evidenceCount === 0;
+  activityValue?: number;
+  parameters?: unknown;
+};
+
+/** Use canonical persisted masses. An absent activity value cannot prove zero. */
+export function isTrueZero({ category, activityValue, parameters }: EvidenceInputs): boolean {
+  if (activityValue !== 0) return false;
+  if (isCapacityMethodCategory(category)) {
+    if (!parameters || typeof parameters !== 'object' || !('equipment' in parameters)) return false;
+    const lines = parameters.equipment;
+    return Array.isArray(lines) && lines.length > 0 && lines.every(line => line?.refillKg === 0);
+  }
+  if (category === 'Electricity' && parameters != null) {
+    return typeof parameters === 'object' && !Array.isArray(parameters) && !hasSelfGeneration(parameters);
+  }
+  return true;
+}
+
+/** Count linked documents under the record lock. Older callers without activity inputs retain the gate. */
+export function needsEvidenceBeforeSubmit(row: EvidenceInputs & { evidenceCount: number }): boolean {
+  return isEvidenceRequired(row.category) && row.evidenceCount === 0 && !isTrueZero(row);
 }
 
 /**

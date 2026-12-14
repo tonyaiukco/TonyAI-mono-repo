@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { EVIDENCE_REQUIRED_CATEGORIES } from '@tonyai/shared-types';
 import { Logger, NotFoundException } from '@nestjs/common';
 import { ImportBatchesService } from './import-batches.service';
 import type { BulkSubmitService } from './bulk-submit.service';
@@ -55,8 +56,8 @@ function build() {
     importBatch: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn() },
     activityRecord: {
       findMany: vi.fn().mockResolvedValue([]),
-      groupBy: vi.fn().mockResolvedValue([]),
     },
+    $queryRaw: vi.fn().mockResolvedValue([]),
     profile: { findMany: vi.fn().mockResolvedValue([]) },
   };
   const storage = { createSignedUrl: vi.fn().mockResolvedValue('https://signed') };
@@ -163,7 +164,7 @@ describe('ImportBatchesService — what a read returns', () => {
 
     await service.detail(user({ categoryGrants: { [SUB_A]: ['Electricity'] } }), BATCH);
 
-    expect(prisma.activityRecord.findMany.mock.calls[0][0].where).toEqual({
+    expect(prisma.activityRecord.findMany.mock.calls.at(-1)![0].where).toEqual({
       importBatchId: BATCH,
       AND: [
         {
@@ -182,7 +183,7 @@ describe('ImportBatchesService — what a read returns', () => {
 
     await service.detail(user({ categoryGrants: undefined }), BATCH);
 
-    expect(prisma.activityRecord.findMany.mock.calls[0][0].where).toEqual({
+    expect(prisma.activityRecord.findMany.mock.calls.at(-1)![0].where).toEqual({
       importBatchId: BATCH,
       AND: [{ OR: [{ subsidiaryId: { in: [SUB_A] }, createdBy: 'user-entry' }] }],
     });
@@ -199,7 +200,7 @@ describe('ImportBatchesService — what a read returns', () => {
 
     await service.detail(caller, BATCH);
 
-    expect(prisma.activityRecord.findMany.mock.calls[0][0].where).toEqual({
+    expect(prisma.activityRecord.findMany.mock.calls.at(-1)![0].where).toEqual({
       importBatchId: BATCH,
       AND: [{ subsidiaryId: { in: caller.accessibleSubsidiaryIds } }],
     });
@@ -330,10 +331,19 @@ describe('ImportBatchesService — the source file', () => {
 });
 
 describe('ImportBatchesService — submitting a batch', () => {
+  const zero = { importBatchId: BATCH, category: 'Electricity', activityValue: 0, parameters: null, _count: { evidenceLinks: 0 } };
+  const mixed = [
+    { ...zero, id: 'r1' },
+    { ...zero, id: 'r2', activityValue: 1, _count: { evidenceLinks: 1 } },
+    { ...zero, id: 'r3', activityValue: 1 },
+    { ...zero, id: 'r4', parameters: { facilityConsumptionKwh: 10 } },
+    { ...zero, id: 'r5', category: 'Fire Suppression', parameters: { equipment: [{ refillKg: 1 }] } },
+  ];
+
   it("hands the bulk submit only the caller's own drafts of this batch, in their subsidiaries", async () => {
     const { prisma, bulkSubmit, service } = build();
     prisma.importBatch.findUnique.mockResolvedValue(batch());
-    prisma.activityRecord.findMany.mockResolvedValue([{ id: 'r1' }, { id: 'r2' }]);
+    prisma.activityRecord.findMany.mockResolvedValue(mixed);
 
     await service.submit(user(), BATCH);
 
@@ -342,11 +352,6 @@ describe('ImportBatchesService — submitting a batch', () => {
       status: 'draft',
       subsidiaryId: { in: [SUB_A] },
       createdBy: 'user-entry',
-      // Only drafts not waiting for an evidence file — what the button counted.
-      OR: [
-        { category: { notIn: ['Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion', 'Refrigerants', 'Fire Suppression', 'Fugitive Gas', 'Water'] } },
-        { evidenceLinks: { some: {} } },
-      ],
     });
     expect(bulkSubmit.submitIds).toHaveBeenCalledWith(user(), ['r1', 'r2'], { batchId: BATCH });
   });
@@ -379,22 +384,25 @@ describe('ImportBatchesService — submitting a batch', () => {
     expect(bulkSubmit.submitIds).not.toHaveBeenCalled();
   });
 
-  it('counts the caller\'s drafts, and separately the ones that can go now', async () => {
+  it('aggregates only the author’s in-scope drafts per visible batch without reading individual records', async () => {
     const { prisma, service } = build();
-    prisma.importBatch.findMany.mockResolvedValue([batch()]);
-    prisma.activityRecord.groupBy
-      .mockResolvedValueOnce([{ importBatchId: BATCH, _count: { _all: 2 } }])
-      .mockResolvedValueOnce([{ importBatchId: BATCH, _count: { _all: 1 } }]);
-
-    const [dto] = await service.list(user());
-
-    expect(dto).toMatchObject({ draftCount: 2, submittableDraftCount: 1 });
-    expect(prisma.activityRecord.groupBy.mock.calls[0][0].where).toMatchObject({
-      createdBy: 'user-entry',
-      status: 'draft',
-    });
-    expect(prisma.activityRecord.groupBy.mock.calls[0][0].where).not.toHaveProperty('OR');
-    expect(prisma.activityRecord.groupBy.mock.calls[1][0].where).toHaveProperty('OR');
+    prisma.importBatch.findMany.mockResolvedValue([batch(), batch({ id: 'empty' }), batch({ id: 'hidden', subsidiaryIds: [SUB_B] })]);
+    prisma.$queryRaw.mockResolvedValue([{ batchId: BATCH, draftCount: 5, submittableDraftCount: 2 }]);
+    expect(await service.list(user())).toMatchObject([
+      { id: BATCH, draftCount: 5, submittableDraftCount: 2 },
+      { id: 'empty', draftCount: 0, submittableDraftCount: 0 },
+    ]);
+    expect(prisma.activityRecord.findMany).not.toHaveBeenCalled();
+    expect(prisma.$queryRaw).toHaveBeenCalledOnce();
+    const [strings, categories, zero, org, ids, companies, author] = prisma.$queryRaw.mock.calls[0];
+    expect([categories, org, ids, author]).toEqual([EVIDENCE_REQUIRED_CATEGORIES, ORG, [BATCH, 'empty'], 'user-entry']);
+    expect(companies.values).toContain(SUB_A);
+    expect(zero.sql).toContain('a.activity_value');
+    const sql = strings.join('?');
+    expect(sql).toContain('activity_record_evidence');
+    expect(sql).toContain("a.status = 'draft'");
+    expect(sql).toContain('a.created_by = ?::uuid');
+    expect(sql).toContain('GROUP BY a.import_batch_id');
   });
 
   it('counts nothing for a role that may not submit', async () => {
@@ -404,6 +412,7 @@ describe('ImportBatchesService — submitting a batch', () => {
     const [dto] = await service.list(user({ id: 'u-c', role: 'auditor' }));
 
     expect(dto).toMatchObject({ draftCount: 0, submittableDraftCount: 0 });
-    expect(prisma.activityRecord.groupBy).not.toHaveBeenCalled();
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    expect(prisma.activityRecord.findMany).not.toHaveBeenCalled();
   });
 });

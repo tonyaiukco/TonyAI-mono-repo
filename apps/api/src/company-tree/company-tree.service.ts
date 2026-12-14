@@ -1,3 +1,4 @@
+import { assertLocationYearsOpen, closureFor, invalidMonth } from '../locations/location-closure';
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma } from '@tonyai/db';
 import {
@@ -15,6 +16,7 @@ import { lockAndReadActor } from '../auth/access-admin.service';
 import type { RequestUser } from '../auth/auth.types';
 import { recordScopeSql } from '../activity-records/record-scope';
 import { ResourceNotFoundError } from '../common/api-error';
+import { lockSiteYears, withYearLockTimeout } from '../inventory-boundary/year-closure';
 import { PrismaService } from '../prisma/prisma.service';
 import { SubsidiariesService } from '../subsidiaries/subsidiaries.service';
 import { nodeMoveBlocked, nodePlacementInvalid, treeTriggerRefusal } from '../subsidiaries/tree-errors';
@@ -78,7 +80,7 @@ export class CompanyTreeService {
         WHERE s.organisation_id = ${organisationId}::uuid ORDER BY s.legal_name, s.id`,
       this.prisma.location.findMany({
         where: { subsidiary: { organisationId } },
-        select: { id: true, name: true, subsidiaryId: true, retiredAt: true },
+        select: { id: true, name: true, subsidiaryId: true, retiredAt: true, retiredBy: true, lastOperatingMonth: true },
         orderBy: [{ name: 'asc' }, { id: 'asc' }],
       }),
       this.prisma.$queryRaw<{ subsidiaryId: string; locationId: string | null }[]>`
@@ -159,10 +161,11 @@ export class CompanyTreeService {
         name: l.name,
         nodeType: null,
         active: l.retiredAt === null,
+        closure: closureFor(user, l, byId.get(l.subsidiaryId)!),
         holdsRecords: locationsHolding.has(l.id),
         actions: [],
       };
-      node.actions = l.retiredAt === null ? treeActionsFor(actor, node) : [];
+      node.actions = l.retiredAt === null ? treeActionsFor(actor, node).filter(a => a !== 'retire') : [];
       nodes.push(node);
     }
     const people: CompanyTreePersonDTO[] = can(user.role, 'users.list')
@@ -198,11 +201,14 @@ export class CompanyTreeService {
       await this.subsidiaries.update(user, targetId, { parentId });
       return this.read(user);
     }
-    await this.prisma.$transaction(async (tx) => {
+    await withYearLockTimeout(this.prisma, async (tx) => {
       const admin = await lockAndReadActor(tx, user, organisationId, 'tree.restructure');
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('tonyai.subsidiary_tree'), hashtext(${organisationId}))`;
-      const [location] = await tx.$queryRaw<{ subsidiaryId: string; retiredAt: Date | null }[]>`
-        SELECT l.subsidiary_id::text AS "subsidiaryId", l.retired_at AS "retiredAt"
+      // Exclude year closure but allow a record writer holding the site to
+      // finish its shared year check before we recheck references below.
+      await lockSiteYears(tx, organisationId);
+      const [location] = await tx.$queryRaw<{ subsidiaryId: string; retiredAt: Date | null; createdAt: Date }[]>`
+        SELECT l.subsidiary_id::text AS "subsidiaryId", l.retired_at AS "retiredAt", l.created_at AS "createdAt"
           FROM locations l JOIN subsidiaries s ON s.id = l.subsidiary_id
          WHERE l.id = ${targetId}::uuid AND s.organisation_id = ${organisationId}::uuid
            FOR UPDATE OF l`;
@@ -225,6 +231,8 @@ export class CompanyTreeService {
              OR EXISTS (SELECT 1 FROM inventory_sources WHERE location_id = ${targetId}::uuid)
              OR EXISTS (SELECT 1 FROM boundary_declaration_entities WHERE location_id = ${targetId}::uuid)) AS refers`;
       if (refers) throw nodeMoveBlocked();
+      await assertLocationYearsOpen(tx, organisationId, location.subsidiaryId, location);
+      await assertLocationYearsOpen(tx, organisationId, parent.id, location);
       // TA021 admits this one facility's move for this transaction only.
       await tx.$executeRaw`SELECT set_config('tonyai.location_move', ${targetId}, true)`;
       try {
@@ -248,37 +256,24 @@ export class CompanyTreeService {
 
   async retire(user: RequestUser, input: RetireTreeNodeRequest): Promise<CompanyTreeDTO> {
     const organisationId = assertRestructurer(user);
+    if (input.target.kind === 'location') throw invalidMonth();
     const targetId = input.target.id.toLowerCase();
     await this.prisma.$transaction(async (tx) => {
       const admin = await lockAndReadActor(tx, user, organisationId, 'tree.restructure');
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('tonyai.subsidiary_tree'), hashtext(${organisationId}))`;
       const now = new Date();
-      if (input.target.kind === 'company') {
-        const [company] = await tx.$queryRaw<{ nodeType: string; retiredAt: Date | null }[]>`
-          SELECT node_type::text AS "nodeType", retired_at AS "retiredAt" FROM subsidiaries
-           WHERE id = ${targetId}::uuid AND organisation_id = ${organisationId}::uuid FOR NO KEY UPDATE`;
-        if (!company) throw new ResourceNotFoundError('subsidiary_not_found');
-        if (company.retiredAt) return;
-        if (company.nodeType === 'holding') throw nodePlacementInvalid('The holding is the root of the tree and is not retired.');
-        const active = await tx.subsidiary.count({ where: { parentId: targetId, organisationId, retiredAt: null } });
-        if (active > 0) throw nodePlacementInvalid('Retire the companies under it first.');
-        await tx.subsidiary.update({ where: { id: targetId }, data: { retiredAt: now, retiredBy: admin.id } });
-        await this.audit.record(
-          admin,
-          { action: 'retire', entity: 'subsidiary', entityId: targetId, diff: { before: { retiredAt: null }, after: { retiredAt: now.toISOString() } } },
-          tx,
-        );
-        return;
-      }
-      const [location] = await tx.$queryRaw<{ retiredAt: Date | null }[]>`
-        SELECT l.retired_at AS "retiredAt" FROM locations l JOIN subsidiaries s ON s.id = l.subsidiary_id
-         WHERE l.id = ${targetId}::uuid AND s.organisation_id = ${organisationId}::uuid FOR NO KEY UPDATE OF l`;
-      if (!location) throw new ResourceNotFoundError('location_not_found');
-      if (location.retiredAt) return;
-      await tx.location.update({ where: { id: targetId }, data: { retiredAt: now, retiredBy: admin.id } });
+      const [company] = await tx.$queryRaw<{ nodeType: string; retiredAt: Date | null }[]>`
+        SELECT node_type::text AS "nodeType", retired_at AS "retiredAt" FROM subsidiaries
+         WHERE id = ${targetId}::uuid AND organisation_id = ${organisationId}::uuid FOR NO KEY UPDATE`;
+      if (!company) throw new ResourceNotFoundError('subsidiary_not_found');
+      if (company.retiredAt) return;
+      if (company.nodeType === 'holding') throw nodePlacementInvalid('The holding is the root of the tree and is not retired.');
+      const active = await tx.subsidiary.count({ where: { parentId: targetId, organisationId, retiredAt: null } });
+      if (active > 0) throw nodePlacementInvalid('Retire the companies under it first.');
+      await tx.subsidiary.update({ where: { id: targetId }, data: { retiredAt: now, retiredBy: admin.id } });
       await this.audit.record(
         admin,
-        { action: 'retire', entity: 'location', entityId: targetId, diff: { before: { retiredAt: null }, after: { retiredAt: now.toISOString() } } },
+        { action: 'retire', entity: 'subsidiary', entityId: targetId, diff: { before: { retiredAt: null }, after: { retiredAt: now.toISOString() } } },
         tx,
       );
     });

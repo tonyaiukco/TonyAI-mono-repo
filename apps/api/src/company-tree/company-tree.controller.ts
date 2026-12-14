@@ -22,7 +22,7 @@ export class CompanyTreeController {
     return this.tree.move(user, dto);
   }
 
-  /** A masterkey retires a company or a location from future entry; answers the tree. */
+  /** A masterkey retires a company. Locations require an operating month. */
   @Post('retire')
   @HttpCode(200)
   retire(@CurrentUser() user: RequestUser, @Body() dto: RetireTreeNodeDto): Promise<CompanyTreeDTO> {

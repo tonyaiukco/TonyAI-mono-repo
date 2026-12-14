@@ -1,3 +1,4 @@
+import { assertLocationYearsOpen, closureFor, locationAffectsClosedYear } from './location-closure';
 import { inspectNode } from '../organisation/node-deletion-preview';
 import {
   ForbiddenException,
@@ -20,6 +21,7 @@ import {
 } from './dto/create-location.dto';
 import { UpdateLocationDto } from './dto/update-location.dto';
 import { can } from '@tonyai/shared-types';
+import { lockSiteYears, reportingChangeTime, withYearLockTimeout } from '../inventory-boundary/year-closure';
 import { CalculationsService } from '../calculations/calculations.service';
 import { assertPricedGeography } from '../common/priced-geography';
 import { nodePlacementInvalid, treeTriggerRefusal } from '../subsidiaries/tree-errors';
@@ -33,14 +35,14 @@ import { nodePlacementInvalid, treeTriggerRefusal } from '../subsidiaries/tree-e
  * `writeLocationForTrustedParent` was otherwise carried entirely by its name.
  */
 export class TrustedParent {
-  private constructor(readonly subsidiaryId: string) {}
+  private constructor(readonly subsidiaryId: string, readonly justCreated: boolean) {}
 
   /** The caller checked the role AND `accessibleSubsidiaryIds` first. */
   static becauseInAccessibleSet(user: RequestUser, subsidiaryId: string): TrustedParent {
     if (!user.accessibleSubsidiaryIds.includes(subsidiaryId)) {
       throw new ResourceNotFoundError('subsidiary_not_found');
     }
-    return new TrustedParent(subsidiaryId);
+    return new TrustedParent(subsidiaryId, false);
   }
 
   /**
@@ -54,7 +56,7 @@ export class TrustedParent {
    * reader sees `TrustedParent` and stops checking.
    */
   static becauseJustCreated(created: Subsidiary): TrustedParent {
-    return new TrustedParent(created.id);
+    return new TrustedParent(created.id, true);
   }
 }
 
@@ -95,10 +97,10 @@ export class LocationsService {
    * Load a location and enforce tenant isolation: ids whose parent subsidiary
    * is outside the caller's accessible set are treated as not found.
    */
-  private async loadScoped(user: RequestUser, id: string): Promise<Location> {
+  private async loadScoped(user: RequestUser, id: string) {
     const location = await this.prisma.location.findUnique({
       where: { id },
-      include: { subsidiary: { select: { organisationId: true } } },
+      include: { subsidiary: { select: { organisationId: true, retiredAt: true, reportingStatus: true } } },
     });
     if (
       !location ||
@@ -109,8 +111,7 @@ export class LocationsService {
     ) {
       throw new ResourceNotFoundError('location_not_found');
     }
-    const { subsidiary: _company, ...row } = location;
-    return row;
+    return location;
   }
 
   /**
@@ -144,14 +145,15 @@ export class LocationsService {
       where: options.includeRetired
         ? { subsidiaryId: subsidiaryFilter, subsidiary: { organisationId: user.organisationId ?? undefined } }
         : { subsidiaryId: subsidiaryFilter, retiredAt: null, subsidiary: { organisationId: user.organisationId ?? undefined, retiredAt: null } },
+      include: { subsidiary: { select: { retiredAt: true, reportingStatus: true } } },
       orderBy: { createdAt: 'asc' },
     });
-    return rows.map((l) => this.toDTO(l));
+    return rows.map(l => ({ ...this.toDTO(l), closure: closureFor(user, l, l.subsidiary) }));
   }
 
   async get(user: RequestUser, id: string): Promise<LocationDTO> {
     const location = await this.loadScoped(user, id);
-    return this.toDTO(location);
+    return { ...this.toDTO(location), closure: closureFor(user, location, location.subsidiary) };
   }
 
   /**
@@ -201,12 +203,17 @@ export class LocationsService {
     if (input.geographyCode !== undefined) await assertPricedGeography(this.calculations, input.geographyCode);
     const geographyCode = input.geographyCode ?? node?.geographyCode;
     if (!geographyCode) throw new ResourceNotFoundError('subsidiary_not_found');
+    const createdAt = await reportingChangeTime(db);
+    // A nested location has a new company and no pre-existing declaration.
+    // For an existing company use exactly the instant that will be persisted.
+    if (!parent.justCreated) await assertLocationYearsOpen(db, user.organisationId!, parent.subsidiaryId, { createdAt });
     let created: Location;
     try {
       created = await db.location.create({
         data: {
           subsidiaryId: parent.subsidiaryId,
           creatorId: user.id,
+          createdAt,
           name: input.name,
           geographyCode,
           address: input.address ?? null,
@@ -244,7 +251,7 @@ export class LocationsService {
     // rows and audit entries. Wrapped in a transaction here too — this endpoint
     // used to write its audit row outside the mutation, so a crash between them
     // left a location with no trail.
-    return this.prisma.$transaction(async (tx) => {
+    return withYearLockTimeout(this.prisma, async (tx) => {
       const writer = await this.lockWritableParent(tx, user, dto.subsidiaryId);
       return this.writeLocationForTrustedParent(tx, writer, parent, dto);
     });
@@ -264,6 +271,7 @@ export class LocationsService {
     const organisationId = user.organisationId as string;
     const actor = await lockAndReadActor(tx, user, organisationId, 'location.write');
     if (actor.scope !== null && !actor.scope.has(subsidiaryId)) throw new ResourceNotFoundError('subsidiary_not_found');
+    await lockSiteYears(tx, organisationId);
     const [held] = await tx.$queryRaw<{ id: string }[]>`
       SELECT id FROM subsidiaries WHERE id = ${subsidiaryId}::uuid AND organisation_id = ${organisationId}::uuid FOR SHARE`;
     if (!held) throw new ResourceNotFoundError('subsidiary_not_found');
@@ -362,9 +370,15 @@ export class LocationsService {
 
   async deletionPreview(user: RequestUser, id: string) {
     const location = await this.loadScoped(user, id);
-    return this.prisma.$transaction(async tx => (await inspectNode(tx, user, {
-      kind: 'location', organisationId: user.organisationId!, subsidiaryId: location.subsidiaryId, locationId: location.id,
-    }, false)).preview, { isolationLevel: 'RepeatableRead' });
+    return this.prisma.$transaction(async tx => {
+      const { preview } = await inspectNode(tx, user, {
+        kind: 'location', organisationId: user.organisationId!, subsidiaryId: location.subsidiaryId, locationId: location.id,
+      }, false);
+      if (preview.decision.allowed && await locationAffectsClosedYear(tx, user.organisationId!, location.subsidiaryId, location)) {
+        preview.decision = { allowed: false, reason: 'deletion_has_inventory', protected: ['closedYear'] };
+      }
+      return preview;
+    }, { isolationLevel: 'RepeatableRead' });
   }
 
   async remove(user: RequestUser, id: string): Promise<{ id: string; deleted: true }> {
@@ -372,10 +386,14 @@ export class LocationsService {
     if (!can(user.role, 'organisation_node.delete')) {
       throw new ForbiddenException(errorBody('deletion_forbidden', 'You cannot delete this item.'));
     }
-    await this.prisma.$transaction(async tx => {
+    await withYearLockTimeout(this.prisma, async tx => {
       const { actor } = await inspectNode(tx, user, {
         kind: 'location', organisationId: user.organisationId!, subsidiaryId: location.subsidiaryId, locationId: location.id,
       }, true);
+      // inspectNode took the actor and year locks, then locked the site and its parent.
+      const site = await tx.location.findUnique({ where: { id, subsidiaryId: location.subsidiaryId }, select: { createdAt: true } });
+      if (!site) throw new ResourceNotFoundError('location_not_found');
+      await assertLocationYearsOpen(tx, actor.organisationId!, location.subsidiaryId, site);
       if (!await this.deleteLocationForTrustedParent(tx, actor, location)) throw new ResourceNotFoundError('location_not_found');
     });
     return { id, deleted: true };

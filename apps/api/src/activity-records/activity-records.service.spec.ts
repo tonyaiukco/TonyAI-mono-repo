@@ -17,7 +17,7 @@ import { DEFAULT_PAGE_LIMIT, isCalculated, PENDING_REVIEW_STATUSES,
   mayEditRecord,
 } from '@tonyai/shared-types';
 import type { CalculationResult, CalculationResultV2, UncalculatedSnapshot } from '@tonyai/shared-types';
-import { ActivityRecordsService, SUBMISSION_NOT_NAMED, evidenceReadyWhere, inheritsQuantityElsewhere, submitRowsOf } from './activity-records.service';
+import { ActivityRecordsService, SUBMISSION_NOT_NAMED, evidenceReady, inheritsQuantityElsewhere, submitRowsOf } from './activity-records.service';
 import {
   CALCULATION_STALE_MESSAGE,
   CalculationStaleError,
@@ -5266,23 +5266,14 @@ describe('ActivityRecordsService — import provenance', () => {
   });
 });
 
-describe('evidenceReadyWhere — the submit gate as a query', () => {
-  // Evaluates the Prisma filter the way Postgres would, for every category and
-  // both evidence states, and demands the same answer as the gate. A category
-  // added to the evidence list, or a changed rule, fails here instead of
-  // silently mislabelling the import batch's "Send N drafts".
-  function matches(where: ReturnType<typeof evidenceReadyWhere>, row: { category: string; evidenceCount: number }) {
-    return where.OR.some((clause) =>
-      clause.category
-        ? !clause.category.notIn.includes(row.category)
-        : row.evidenceCount > 0,
-    );
-  }
-
-  it.each(CATEGORIES.flatMap((category) => [0, 1].map((evidenceCount) => ({ category, evidenceCount }))))(
+describe('evidenceReady — the batch and locked gates agree', () => {
+  it.each(CATEGORIES.flatMap(category => [0, 1].map(evidenceCount => ({ category, evidenceCount }))))(
     '$category with $evidenceCount file(s) agrees with needsEvidenceBeforeSubmit',
-    (row) => {
-      expect(matches(evidenceReadyWhere(), row)).toBe(!needsEvidenceBeforeSubmit(row));
+    ({ category, evidenceCount }) => {
+      for (const activityValue of [0, 1]) {
+        const row = { category, activityValue, parameters: null };
+        expect(evidenceReady(row, evidenceCount)).toBe(!needsEvidenceBeforeSubmit({ ...row, evidenceCount }));
+      }
     },
   );
 });

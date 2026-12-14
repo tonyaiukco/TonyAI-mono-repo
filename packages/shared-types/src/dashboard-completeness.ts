@@ -67,7 +67,7 @@ type DashboardTarget = {
 );
 
 export type MissingDashboardObligation = DashboardTarget & (
-  | { reason: 'no_record'; recordId?: never }
+  | { reason: 'no_record'; recordId?: never; requiredInput?: 'site_month' | 'month' }
   | { reason: 'draft' | 'rejected' | 'evidence_missing'; recordId: string }
 );
 export type PendingDashboardObligation = DashboardTarget & { recordId: string; reason?: 'evidence_missing' };
@@ -105,13 +105,17 @@ export function yearEnded(asOf: string, year: number): boolean {
 
 export function validDashboardCell(cell: DashboardCell, asOf: string, year: number): boolean {
   if (!validDashboardCounts(cell) || !isIsoDate(asOf)) return false;
-  const { completedDue, due, completedYear, expectedYear } = cell;
-  if (!expectedYear) return cell.state === 'not_applicable';
-  if (!completedYear || (due > 0 && completedDue === 0)) return cell.state === 'missing';
-  if (completedDue < due) return cell.state === 'incomplete';
+  return cell.state === dashboardState(cell, asOf, year);
+}
+
+export function dashboardState(counts: DashboardCounts, asOf: string, year: number): DashboardState {
+  const { completedDue, due, completedYear, expectedYear } = counts;
+  if (!expectedYear) return 'not_applicable';
+  if (!completedYear || (due > 0 && completedDue === 0)) return 'missing';
+  if (completedDue < due) return 'incomplete';
   // December can still be outstanding during the January grace period.
-  if (completedYear === expectedYear && yearEnded(asOf, year)) return cell.state === 'complete';
-  return cell.state === 'current';
+  if (completedYear === expectedYear && yearEnded(asOf, year)) return 'complete';
+  return 'current';
 }
 
 export const DASHBOARD_OBLIGATION_KINDS = {
@@ -140,6 +144,7 @@ const present = (value: unknown): value is string => typeof value === 'string' &
 
 export function validDashboardTarget(item: DashboardObligation, context: ReportingContext, selector: DashboardDetailSelector) {
   if (!item || item.reportingYear !== context.year || !present(item.subsidiaryId) || !present(item.subsidiaryName)
+    || (context.subsidiaryId !== undefined && context.subsidiaryId !== item.subsidiaryId)
     || (selector.rowKind === 'company' && selector.rowId !== item.subsidiaryId)
     || !dashboardSourceCategories(selector.displayCategory, context).includes(item.category)
     || DASHBOARD_OBLIGATION_KINDS[item.category] !== item.kind
@@ -148,14 +153,17 @@ export function validDashboardTarget(item: DashboardObligation, context: Reporti
     || (item.reason === 'no_record'
       ? item.recordId !== undefined
       : !present(item.recordId) || (item.reason !== undefined && !['draft', 'rejected', 'evidence_missing'].includes(item.reason)))) return false;
+  if ('requiredInput' in item && (item.reason !== 'no_record' || item.kind === 'company_year'
+    || item.requiredInput !== (item.locationId ? 'site_month' : 'month'))) return false;
   const company = item.locationId === null && item.locationName === null;
   const site = present(item.locationId) && present(item.locationName);
-  if (!site && item.entry === 'reopen_required') return false;
+  if (site && item.kind !== 'location_month') return false;
+  if (!site && (!company || item.entry === 'reopen_required')) return false;
   if (item.kind === 'company_year') {
-    return company && item.period === 'Annual'
+    return item.period === 'Annual'
       && (item.category !== 'Fugitive Gas' || item.activityType === 'gas_network_leakage');
   }
-  return PERIOD_VALUES.monthly.includes(item.period) && (company || (item.kind === 'location_month' && site));
+  return PERIOD_VALUES.monthly.includes(item.period);
 }
 
 /** Source identity is independent of the display cell and entry permissions. */
@@ -240,10 +248,12 @@ export function validDashboardSummary(data: DashboardSummary, context: Reporting
   return !!data && data.reportingYear === context.year && isIsoDate(data.asOf)
     && Array.isArray(data.rows)
     && data.rows.every(row => row && ['company', 'group'].includes(row.rowKind)
+      && (context.subsidiaryId === undefined || context.subsidiaryId === row.rowId)
       && present(row.rowId) && present(row.name) && Array.isArray(row.cells)
       && row.cells.every(cell => validDashboardCell(cell, data.asOf, context.year)
         && validDashboardDisplay(cell.displayCategory, context)))
     && validDashboardRollup(data.rows, data.totals)
     && Array.isArray(data.unconfirmedLocations) && data.unconfirmedLocations.every(site => site
+      && (context.subsidiaryId === undefined || context.subsidiaryId === site.subsidiaryId)
       && present(site.subsidiaryId) && present(site.subsidiaryName) && present(site.locationId) && present(site.locationName));
 }

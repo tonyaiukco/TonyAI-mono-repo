@@ -37,11 +37,18 @@ const calculationsMock = () => calculations as unknown as CalculationsService;
 describe('LocationsService', () => {
   let prisma: PrismaMock;
   let service: LocationsService;
+  const databaseTime = new Date('2026-01-02T03:04:05.678Z');
+  const closedYears = vi.fn();
+  const entities = vi.fn();
 
   beforeEach(() => {
 
     audit.record.mockClear();
     prisma = createPrismaMock();
+    prisma.txClient.$queryRaw.mockImplementation(async (sql: TemplateStringsArray) =>
+      sql.join('?').includes('clock_timestamp()') ? [{ instant: databaseTime }] as never : [{ id: 'locked' }]);
+    Object.assign(prisma.txClient, { reportingYearClosure: { findMany: closedYears.mockReset().mockResolvedValue([]) } });
+    Object.assign(prisma.txClient.boundaryDeclarationEntity, { findMany: entities.mockReset().mockResolvedValue([]) });
     prisma.txClient.subsidiary.findFirst.mockImplementation((query) =>
       query.select?.creatorId ? { creatorId: null } : undefined);
     prisma.txClient.location.findFirst.mockResolvedValue({ creatorId: null });
@@ -65,6 +72,7 @@ describe('LocationsService', () => {
 
       expect(prisma.location.findMany).toHaveBeenCalledWith({
         where: { subsidiaryId: { in: ['sub-1', 'sub-2'] }, retiredAt: null, subsidiary: { organisationId: 'org-1', retiredAt: null } },
+        include: { subsidiary: { select: { retiredAt: true, reportingStatus: true } } },
         orderBy: { createdAt: 'asc' },
       });
     });
@@ -88,6 +96,7 @@ describe('LocationsService', () => {
 
       expect(prisma.location.findMany).toHaveBeenCalledWith({
         where: { subsidiaryId: 'sub-2', retiredAt: null, subsidiary: { organisationId: 'org-1', retiredAt: null } },
+        include: { subsidiary: { select: { retiredAt: true, reportingStatus: true } } },
         orderBy: { createdAt: 'asc' },
       });
       expect(rows[0]).toMatchObject({ subsidiaryId: 'sub-2', name: 'Plant A' });
@@ -109,6 +118,7 @@ describe('LocationsService', () => {
         await service.list(user, undefined, { includeRetired: true });
         expect(prisma.location.findMany).toHaveBeenCalledWith({
           where: { subsidiaryId: { in: ['sub-1', 'sub-2'] }, subsidiary: { organisationId: 'org-1' } },
+          include: { subsidiary: { select: { retiredAt: true, reportingStatus: true } } },
           orderBy: { createdAt: 'asc' },
         });
       });
@@ -129,12 +139,13 @@ describe('LocationsService', () => {
         const rows = await service.list(user, 'sub-1', { includeRetired: true });
         expect(rows.map((r) => [r.id, r.retiredAt])).toEqual([['loc-a', null], ['loc-r', '2026-12-01T09:30:00.000Z']]);
         expect(rows[1]).not.toHaveProperty('retiredBy');
+        expect(rows[1].closure).toMatchObject({ retiredBy: null, actions: [] });
       });
 
       it('the detail answers a retired location with its retiredAt (history reads it)', async () => {
         const user = makeStandardUser({ accessibleSubsidiaryIds: ['sub-1'] });
-        prisma.location.findUnique.mockResolvedValue(makeLocation({ id: 'loc-r', subsidiaryId: 'sub-1', retiredAt: new Date('2026-12-01T00:00:00.000Z') }));
-        await expect(service.get(user, 'loc-r')).resolves.toMatchObject({ id: 'loc-r', retiredAt: '2026-12-01T00:00:00.000Z' });
+        prisma.location.findUnique.mockResolvedValue(makeLocation({ id: 'loc-r', subsidiaryId: 'sub-1', retiredBy: 'u-1', retiredAt: new Date('2026-12-01T00:00:00.000Z') }));
+        await expect(service.get(user, 'loc-r')).resolves.toMatchObject({ id: 'loc-r', retiredAt: '2026-12-01T00:00:00.000Z', closure: { retiredBy: null, actions: [] } });
       });
     });
   });
@@ -257,6 +268,7 @@ describe('LocationsService', () => {
         data: {
           subsidiaryId: 'sub-1',
           creatorId: user.id,
+          createdAt: databaseTime,
           name: 'Istanbul HQ',
           geographyCode: 'TR',
           address: 'Levent, Istanbul',
@@ -463,11 +475,81 @@ describe('LocationsService', () => {
       await service.list(superAdmin);
       expect(prisma.location.findMany).toHaveBeenCalledWith({
         where: { subsidiaryId: { in: ['sub-1', 'sub-2'] }, retiredAt: null, subsidiary: { organisationId: 'org-1', retiredAt: null } },
+        include: { subsidiary: { select: { retiredAt: true, reportingStatus: true } } },
         orderBy: { createdAt: 'asc' },
       });
       prisma.location.findMany.mockClear();
       expect(await service.list(superAdmin, 'sub-3')).toEqual([]);
       expect(prisma.location.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('closed years inherited from a company declaration', () => {
+    beforeEach(() => {
+      closedYears.mockResolvedValue([{ reportingYear: 2024, closedAt: databaseTime }]);
+      entities.mockResolvedValue([{ locationId: null, waterSelected: true }]);
+    });
+
+    it('protects an already closed historic year when creation falls exactly on its cutoff', async () => {
+      await expect(service.create(makeMasterkey(), { subsidiaryId: 'sub-1', name: 'HQ', geographyCode: 'UK', locationType: 'office' }))
+        .rejects.toMatchObject({ response: { code: 'reporting_year_closed' } });
+      expect(closedYears).toHaveBeenCalledWith(expect.objectContaining({ where: {
+        organisationId: 'org-1', reopenedAt: null, reportingYear: { gte: 2000 },
+        OR: [{ subsidiaryId: null }, { subsidiaryId: 'sub-1' }],
+      } }));
+      expect(prisma.txClient.location.create).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+    });
+
+    it('uses the post-lock database time and permits creation after the earliest active closure', async () => {
+      closedYears.mockResolvedValue([
+        { reportingYear: 2024, closedAt: new Date(databaseTime.getTime() + 1) },
+        { reportingYear: 2024, closedAt: new Date(databaseTime.getTime() - 1) },
+      ]);
+      const tx = prisma.txClient;
+      tx.location.create.mockResolvedValue(makeLocation({ createdAt: databaseTime }));
+      await service.create(makeMasterkey(), { subsidiaryId: 'sub-1', name: 'HQ', geographyCode: 'UK', locationType: 'office' });
+      expect(tx.location.create.mock.calls[0][0].data.createdAt).toEqual(databaseTime);
+      expect(entities).not.toHaveBeenCalled();
+      const locks = tx.$executeRaw.mock.calls.findIndex(([sql]) => sql.join('?').includes('pg_advisory_xact_lock_shared'));
+      const clock = tx.$queryRaw.mock.calls.findIndex(([sql]) => sql.join('?').includes('clock_timestamp()'));
+      expect(tx.$executeRaw.mock.invocationCallOrder[locks]).toBeLessThan(tx.$queryRaw.mock.invocationCallOrder[clock]);
+    });
+
+    it('takes ordered shared locks after actor verification and before deletion row locks', async () => {
+      const site = makeLocation({ createdAt: new Date(databaseTime.getTime() + 1) });
+      prisma.location.findUnique.mockResolvedValue(site);
+      const tx = prisma.txClient;
+      tx.location.delete.mockResolvedValue(site);
+      await service.remove(makeMasterkey(), site.id);
+      const locks = tx.$executeRaw.mock.calls.findIndex(([sql]) => sql.join('?').includes('pg_advisory_xact_lock_shared'));
+      const acquired = tx.$executeRaw.mock.invocationCallOrder[locks];
+      expect(tx.profile.findUnique.mock.invocationCallOrder[0]).toBeLessThan(acquired);
+      expect(acquired).toBeLessThan(tx.$queryRaw.mock.invocationCallOrder[0]);
+      expect(entities).not.toHaveBeenCalled();
+    });
+
+    it('maps lock timeout to a conflict without writing or auditing a site', async () => {
+      const tx = prisma.txClient;
+      tx.$queryRaw.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError('lock', {
+        code: 'P2010', clientVersion: 'test', meta: { code: '55P03', message: 'lock timeout' },
+      }));
+      await expect(service.create(makeMasterkey(), { subsidiaryId: 'sub-1', name: 'HQ', locationType: 'office' }))
+        .rejects.toMatchObject({ status: 409, response: { code: 'conflict' } });
+      expect(tx.$executeRaw.mock.calls[0][0].join('?')).toContain('SET LOCAL lock_timeout');
+      expect(tx.location.create).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+    });
+
+    it('protects the no-site fallback on preview and removal even for a retired physical site', async () => {
+      const site = makeLocation({ createdAt: new Date('2024-10-01'), retiredAt: new Date('2025-03-01'), lastOperatingMonth: null });
+      prisma.location.findUnique.mockResolvedValue(site);
+      expect((await service.deletionPreview(makeMasterkey(), site.id)).decision).toEqual({
+        allowed: false, reason: 'deletion_has_inventory', protected: ['closedYear'],
+      });
+      await expect(service.remove(makeMasterkey(), site.id)).rejects.toMatchObject({ response: { code: 'reporting_year_closed' } });
+      expect(prisma.txClient.location.delete).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
     });
   });
 

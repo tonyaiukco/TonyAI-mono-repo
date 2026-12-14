@@ -1143,6 +1143,15 @@ describe('BulkUploadService — warnings', () => {
     expect(report.warnings.map((w) => [w.row, w.code])).toEqual([[2, 'evidence_required']]);
   });
 
+  it('omits the evidence warning only for the true zero in a mixed preview', async () => {
+    const { service } = build();
+    const report = await service.import(standardUser(), csvFile([
+      row({ activityValue: '0' }), row({ periodValue: 'February' }),
+    ]), DRY);
+    expect(report.errors).toEqual([]);
+    expect(report.warnings.filter(w => w.code === 'evidence_required').map(w => w.row)).toEqual([3]);
+  });
+
   it('does not warn on a Waste row, which needs no evidence (Scope 3)', async () => {
     const { service } = build();
     const report = await service.import(

@@ -85,6 +85,12 @@ it('checks source and period on company fallback, mobile and annual targets', ()
   const key = { rowKind: 'company', rowId: 'a' } as const;
   for (const category of ['Electricity', 'Natural Gas', 'Water'] as const) {
     const fallback: DashboardObligation = { ...company, kind: 'location_month', category, period: 'January' };
+    const selector = { ...key, displayCategory: category };
+    expect(validDashboardTarget({ ...fallback, requiredInput: 'month' as const }, { year: 2026 }, selector)).toBe(true);
+    expect(validDashboardTarget({ ...fallback, requiredInput: 'site_month' as const }, { year: 2026 }, selector)).toBe(false);
+    const site = { ...fallback, locationId: 'plant', locationName: 'Plant' };
+    expect(validDashboardTarget({ ...site, requiredInput: 'site_month' as const }, { year: 2026 }, selector)).toBe(true);
+    expect(validDashboardTarget({ ...site, requiredInput: 'month' as const }, { year: 2026 }, selector)).toBe(false);
     expect(validDashboardTarget(fallback, { year: 2026 }, { ...key, displayCategory: category })).toBe(true);
   }
   for (const category of ['Fuel', 'Refrigerants', 'Fire Suppression'] as const) {
@@ -122,7 +128,7 @@ it('counts the parent and child once across a nested group and preserves an empt
     due: 3, rate: 1 / 3, state: 'incomplete' };
   const weighted = { completedDue: 2, due: 4, rate: 0.5, completedYear: 2, expectedYear: 13 };
   const branch: DashboardResponse = {
-    context: { year: 2026, subsidiaryId: 'a' },
+    context: { year: 2026 },
     data: { ...empty.data, asOf: '2026-04-15', totals: weighted, rows: [
       { rowKind: 'group', rowId: 'a', name: 'Parent', parent: null, cells: [annual, child], totals: weighted },
       { rowKind: 'company', rowId: 'a', name: 'Parent', parent: { rowKind: 'group', rowId: 'a' }, cells: [annual], totals: annual },
@@ -133,6 +139,7 @@ it('counts the parent and child once across a nested group and preserves an empt
   const own = branch.data.rows.filter(row => row.rowKind === 'company');
   const check = (data: DashboardResponse['data']) => validDashboardSummary(data, branch.context);
   expect(check(branch.data)).toBe(true);
+  expect(validDashboardSummary(branch.data, { ...branch.context, subsidiaryId: 'a' })).toBe(false);
   expect(check({ ...branch.data, totals: child })).toBe(false);
   const central: DashboardResponse = { context: { year: 2026, category: 'Mobile Combustion' },
     data: { ...branch.data, rows: [{ ...own[1], parent: null }], totals: child } };
@@ -257,9 +264,11 @@ it('distinguishes source identities and rejects malformed pages', () => {
   for (const invalid of [{ nextCursor: ' ' }, { missing: {} }, { pending: 'pending' }, { missing: null }, { pending: null }]) {
     expect(valid({ ...page, ...invalid } as DashboardDetails)).toBe(false);
   }
-  const atSite = { ...mobile, locationId: 's', locationName: 'Site' };
-  expect(validDashboardTarget(atSite as unknown as DashboardObligation, { year: 2026 },
-    { ...selector, displayCategory: 'Mobile Combustion' })).toBe(false);
+  for (const target of [mobile, leakage, { ...company, category: 'Fuel', kind: 'company_year', period: 'Annual' } as const]) {
+    const atSite = { ...target, locationId: 's', locationName: 'Site' } as unknown as DashboardObligation;
+    const displayCategory = target.category === 'Fugitive Gas' ? 'Natural Gas' : target.category;
+    expect(validDashboardTarget(atSite, { year: 2026 }, { ...selector, displayCategory })).toBe(false);
+  }
 });
 
 it('accepts not_applicable and rejects missing for a site category with zero expectations', () => {

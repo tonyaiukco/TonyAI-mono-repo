@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { ImportBatch } from '@tonyai/db';
 import {
+  EVIDENCE_REQUIRED_CATEGORIES,
   mayAuthorRecords,
   type BulkSubmitReportDTO,
   type EvidenceUrlDTO,
@@ -10,9 +11,10 @@ import {
   can,
 } from '@tonyai/shared-types';
 import type { RequestUser } from '../auth/auth.types';
-import { recordScopeWhere } from '../activity-records/record-scope';
+import { trueZero } from '../activity-records/true-zero.sql';
+import { recordScopeSql, recordScopeWhere } from '../activity-records/record-scope';
 import { actorDisplayName, resolveProfiles } from '../common/resolve-profiles';
-import { evidenceReadyWhere } from '../activity-records/activity-records.service';
+import { evidenceReady } from '../activity-records/activity-records.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { errorBody, ResourceNotFoundError } from '../common/api-error';
 import { StorageObjectMissingError, StorageService } from '../storage/storage.service';
@@ -150,15 +152,31 @@ export class ImportBatchesService {
     await this.visibleBatch(user, id);
     // Only drafts that are not waiting for an evidence file: the button said
     // how many would go, and sending the others would only report them back.
-    const drafts = await this.prisma.activityRecord.findMany({
-      where: { ...this.submittableWhere(user, [id]), ...evidenceReadyWhere() },
-      select: { id: true },
-    });
-    return this.bulkSubmit.submitIds(
-      user,
-      drafts.map((d) => d.id),
-      { batchId: id },
-    );
+    const ids: string[] = [];
+    for await (const draft of this.drafts(user, [id])) {
+      if (draft.ready) ids.push(draft.id);
+    }
+    return this.bulkSubmit.submitIds(user, ids, { batchId: id });
+  }
+
+  /** Page one batch's drafts for submission without loading files or calculations. */
+  private async *drafts(user: RequestUser, batchIds: string[]) {
+    const take = 500;
+    let after: string | undefined;
+    for (;;) {
+      const rows = await this.prisma.activityRecord.findMany({
+        where: { ...this.submittableWhere(user, batchIds), ...(after ? { id: { gt: after } } : {}) },
+        select: { id: true, category: true, activityValue: true, parameters: true,
+          _count: { select: { evidenceLinks: true } } },
+        orderBy: { id: 'asc' },
+        take,
+      });
+      for (const row of rows) {
+        yield { id: row.id, ready: evidenceReady(row, row._count.evidenceLinks) };
+      }
+      if (rows.length < take) return;
+      after = rows[rows.length - 1].id;
+    }
   }
 
   // -- helpers -----------------------------------------------------------------
@@ -205,28 +223,22 @@ export class ImportBatchesService {
     if (batches.length === 0) return [];
     const ids = batches.map((b) => b.id);
     const actors = await resolveProfiles(this.prisma, batches.map((b) => b.uploadedBy));
-    const draftCount = new Map<string, number>();
-    const readyCount = new Map<string, number>();
-    if (mayAuthorRecords(user)) {
-      const [drafts, ready] = await Promise.all([
-        this.prisma.activityRecord.groupBy({
-          by: ['importBatchId'],
-          where: this.submittableWhere(user, ids),
-          _count: { _all: true },
-        }),
-        this.prisma.activityRecord.groupBy({
-          by: ['importBatchId'],
-          where: { ...this.submittableWhere(user, ids), ...evidenceReadyWhere() },
-          _count: { _all: true },
-        }),
-      ]);
-      for (const d of drafts) {
-        if (d.importBatchId) draftCount.set(d.importBatchId, d._count._all);
-      }
-      for (const d of ready) {
-        if (d.importBatchId) readyCount.set(d.importBatchId, d._count._all);
-      }
-    }
+    // One row per visible batch. Match the author and company restrictions of
+    // submittableWhere and the submit gate without transferring draft JSON.
+    const counts = mayAuthorRecords(user) ? await this.prisma.$queryRaw<{
+      batchId: string; draftCount: number; submittableDraftCount: number;
+    }[]>`
+      SELECT a.import_batch_id AS "batchId", count(*)::int AS "draftCount",
+        count(*) FILTER (WHERE a.category <> ALL(${EVIDENCE_REQUIRED_CATEGORIES}::text[])
+          OR EXISTS (SELECT FROM activity_record_evidence e
+            WHERE e.activity_record_id = a.id AND e.subsidiary_id = a.subsidiary_id)
+          OR ${trueZero})::int AS "submittableDraftCount"
+      FROM activity_records a
+      JOIN subsidiaries s ON s.id = a.subsidiary_id AND s.organisation_id = ${user.organisationId}::uuid
+      WHERE a.import_batch_id = ANY(${ids}::uuid[]) AND a.status = 'draft'
+        AND ${recordScopeSql(user, 'a')} AND a.created_by = ${user.id}::uuid
+      GROUP BY a.import_batch_id` : [];
+    const byBatch = new Map(counts.map(row => [row.batchId, row]));
     return batches.map((b) => ({
       id: b.id,
       fileName: b.fileName,
@@ -241,8 +253,8 @@ export class ImportBatchesService {
       uploadedBy: b.uploadedBy,
       uploadedByName: actorDisplayName(b.uploadedBy, actors),
       hasSourceFile: b.storagePath !== null,
-      draftCount: draftCount.get(b.id) ?? 0,
-      submittableDraftCount: readyCount.get(b.id) ?? 0,
+      draftCount: byBatch.get(b.id)?.draftCount ?? 0,
+      submittableDraftCount: byBatch.get(b.id)?.submittableDraftCount ?? 0,
       createdAt: b.createdAt.toISOString(),
       completedAt: b.completedAt ? b.completedAt.toISOString() : null,
     }));
