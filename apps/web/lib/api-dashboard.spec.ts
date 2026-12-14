@@ -73,12 +73,12 @@ it('refuses a different context and never falls back on 404', async () => {
   expect(fetchMock).toHaveBeenCalledTimes(4);
 });
 
-it('sends only the closure month and reopens without a body', async () => {
+it('sends only the closure month and reopens with the observed month', async () => {
   const body = { lastOperatingMonth: '2026-03' };
   const closed = { state: 'closed', ...body, retiredAt: '2026-05-01T00:00:00Z', retiredBy: 'a', actions: ['reopen'] };
   const open = { state: 'open', lastOperatingMonth: null, retiredAt: null, retiredBy: null, actions: ['close'] };
   for (const [action, call, closure] of [
-    ['close', api.closeLocation, closed], ['confirm-closure', api.confirmLocationClosure, closed], ['reopen', (id: string) => api.reopenLocation(id), open],
+    ['close', api.closeLocation, closed], ['confirm-closure', api.confirmLocationClosure, closed], ['reopen', (id: string) => api.reopenLocation(id, { expectedLastOperatingMonth: '2026-03' }), open],
   ] as const) {
     const result = { locationId: 's/1', closure };
     respond(result);
@@ -86,7 +86,7 @@ it('sends only the closure month and reopens without a body', async () => {
     const [url, init] = fetchMock.mock.calls.at(-1)!;
     expect(new URL(url).pathname).toBe('/api/v1/locations/s%2F1/' + action);
     expect(init.method).toBe('POST');
-    expect(init.body).toBe(action === 'reopen' ? undefined : JSON.stringify(body));
+    expect(init.body).toBe(JSON.stringify(action === 'reopen' ? { expectedLastOperatingMonth: body.lastOperatingMonth } : body));
     respond({ ...result, locationId: 'other' });
     await expect(call('s/1', body)).rejects.toMatchObject({ status: 502 });
   }
@@ -97,7 +97,7 @@ it('sends only the closure month and reopens without a body', async () => {
   await expect(api.closeLocation('s', body)).rejects.toMatchObject({ status: 502 });
   await expect(api.closeLocation('s', { lastOperatingMonth: '2026-13' })).rejects.toMatchObject({ status: 400 });
   respond({ message: 'State changed', code: 'location_closure_conflict' }, 409);
-  await expect(api.reopenLocation('s')).rejects.toMatchObject({ status: 409, code: 'location_closure_conflict' });
+  await expect(api.reopenLocation('s', { expectedLastOperatingMonth: null })).rejects.toMatchObject({ status: 409, code: 'location_closure_conflict' });
 });
 
 it('requires an explicit second Water edit and checks company, year and decision', async () => {
@@ -195,7 +195,7 @@ it('rejects invalid display filters and malformed or misdirected entry targets',
 it('rejects a different operating month, an unsuccessful reopen and confirmation on inclusion', async () => {
   const closure = { state: 'closed', lastOperatingMonth: '2026-04', retiredAt: '2026-05-01T00:00:00Z',
     retiredBy: 'a', actions: ['reopen'] };
-  for (const call of [api.closeLocation, api.confirmLocationClosure, (id: string) => api.reopenLocation(id)]) {
+  for (const call of [api.closeLocation, api.confirmLocationClosure, (id: string) => api.reopenLocation(id, { expectedLastOperatingMonth: '2026-03' })]) {
     respond({ locationId: 's', closure });
     await expect(call('s', { lastOperatingMonth: '2026-03' })).rejects.toMatchObject({ status: 502 });
   }
@@ -256,8 +256,10 @@ it.each([null, '2026-03'])('preserves the expected reopen month %s even on confl
   expect(fetchMock.mock.calls.at(-1)![1].body).toBe(JSON.stringify({ expectedLastOperatingMonth }));
 });
 
-it('rejects an invalid expected reopen month before sending', async () => {
-  await expect(api.reopenLocation('s', { expectedLastOperatingMonth: '2026-13' })).rejects.toMatchObject({ status: 400 });
+it.each([undefined, {}, { expectedLastOperatingMonth: '2026-13' }, { expectedLastOperatingMonth: false }])(
+  'rejects an omitted or invalid reopen month %j before sending', async body => {
+  await expect(api.reopenLocation('s', body as Parameters<typeof api.reopenLocation>[1]))
+    .rejects.toMatchObject({ status: 400, code: 'location_operating_month_invalid' });
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
@@ -278,7 +280,7 @@ it.each([
   ['retiredBy', 'operator'], ['actions', ['reopen']], ['actions', null],
 ] as const)('rejects a reopen result with only %s wrong', async (field, value) => {
   respond({ locationId: 's', closure: { ...openSite, [field]: value } });
-  await expect(api.reopenLocation('s')).rejects.toMatchObject({ status: 502 });
+  await expect(api.reopenLocation('s', { expectedLastOperatingMonth: null })).rejects.toMatchObject({ status: 502 });
 });
 
 it.each([

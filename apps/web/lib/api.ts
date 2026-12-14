@@ -473,13 +473,13 @@ async function dashboardDetails(params: ReportingContext, selection: DashboardDe
   return result;
 }
 
-async function changeClosure(locationId: string, action: "close" | "confirm-closure" | "reopen", month?: string | null) {
+async function changeClosure(locationId: string, action: "close" | "confirm-closure" | "reopen", month: string | null) {
   const reopen = action === "reopen";
-  if (!(reopen && (month === null || month === undefined)) && !isOperatingMonth(month)) {
+  if (!(reopen && month === null) && !isOperatingMonth(month)) {
     throw new ApiError("Invalid operating month.", 400, "location_operating_month_invalid");
   }
   const result = await apiFetch<LocationClosureResult>(`/locations/${encodeURIComponent(locationId)}/${action}`, {
-    method: "POST", body: month === undefined ? undefined : JSON.stringify(
+    method: "POST", body: JSON.stringify(
       reopen ? { expectedLastOperatingMonth: month } : { lastOperatingMonth: month },
     ),
   });
@@ -654,7 +654,7 @@ export const api = {
   dashboardDetails,
   closeLocation: (id: string, body: CloseLocationRequest) => changeClosure(id, "close", body.lastOperatingMonth),
   confirmLocationClosure: (id: string, body: ConfirmLocationClosureRequest) => changeClosure(id, "confirm-closure", body.lastOperatingMonth),
-  reopenLocation: (id: string, body?: ReopenLocationRequest) => changeClosure(id, "reopen", body?.expectedLastOperatingMonth),
+  reopenLocation: (id: string, body: ReopenLocationRequest) => changeClosure(id, "reopen", body?.expectedLastOperatingMonth),
   setAnnualWater,
   reportingMatrix: async (params: ReportingContext) => {
     const result = await apiReporting<TrackingMatrixDTO>(REPORTING_CONTEXT_API_PATHS.matrix, params);
