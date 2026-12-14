@@ -22,7 +22,7 @@ const cell = { ...totals, displayCategory: 'Electricity', state: 'incomplete' };
 const row = { rowKind: 'company', rowId: 'sub-a', name: 'Plant', parent: null, cells: [cell], totals };
 const summary = { reportingYear: 2027, asOf: '2027-03-15', totals, rows: [row], unconfirmedLocations: [] };
 const selection = { rowKind: 'group', rowId: 'a/b', displayCategory: 'Electricity' } as const;
-const gap = { reportingYear: 2027, subsidiaryId: 'sub-a', subsidiaryName: 'Plant', locationId: null, locationName: null,
+const gap = { reason: 'no_record', reportingYear: 2027, subsidiaryId: 'sub-a', subsidiaryName: 'Plant', locationId: null, locationName: null,
   kind: 'location_month', period: 'January', category: 'Electricity', activityType: null, entry: 'eligible' };
 const details = { ...selection, reportingYear: 2027, missing: [gap], pending: [], nextCursor: 'page 3' };
 
@@ -206,6 +206,24 @@ it('rejects a different operating month, an unsuccessful reopen and confirmation
   await expect(api.setAnnualWater(2026, 'a', { selected: true, expectedSelected: null }))
     .rejects.toMatchObject({ status: 404, code: 'boundary_not_found' });
   expect(fetchMock).toHaveBeenCalledTimes(4);
+});
+
+it('requires a reason for missing items and a record ID for pending items', async () => {
+  const item = { ...gap, reason: undefined, recordId: 'r' };
+  const page = { ...details, missing: [], pending: [item] };
+  respond({ context, data: page });
+  expect(await api.dashboardDetails(context, selection)).toEqual({ context, data: page });
+  for (const change of [
+    { missing: [item], pending: [] },
+    { missing: [{ ...item, recordId: undefined }], pending: [] },
+    { pending: [{ ...item, recordId: undefined }] },
+    { pending: [{ ...item, recordId: ' ' }] },
+    { missing: [{ ...item, reason: 'unknown' }], pending: [] },
+    { missing: [gap] },
+  ]) {
+    respond({ context, data: { ...page, ...change } });
+    await expect(api.dashboardDetails(context, selection)).rejects.toMatchObject({ status: 502 });
+  }
 });
 
 it.each(['draft', 'rejected', 'evidence_missing'])('requires a visible record ID for %s', async reason => {

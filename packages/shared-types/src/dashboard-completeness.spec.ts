@@ -31,7 +31,7 @@ const partial: DashboardCell = {
 const annual: DashboardCell = {
   displayCategory: 'Fuel', state: 'current', completedDue: 1, due: 1, completedYear: 1, expectedYear: 1, rate: 1,
 };
-const company = { subsidiaryId: 'a', subsidiaryName: 'Plant', reportingYear: 2026,
+const company = { reason: 'no_record', subsidiaryId: 'a', subsidiaryName: 'Plant', reportingYear: 2026,
   locationId: null, locationName: null, entry: 'eligible', activityType: null } as const;
 const mobile: DashboardObligation = { ...company, kind: 'company_month', category: 'Mobile Combustion', period: 'January' };
 const leakage: DashboardObligation = { ...company, kind: 'company_year', period: 'Annual',
@@ -149,7 +149,7 @@ it('keeps ordered real targets, pending periods and continuation through JSON', 
     context: { year: 2026, category: 'Electricity' },
     data: { reportingYear: 2026, rowKind: 'group', rowId: 'a', displayCategory: 'Electricity',
       missing: [{ ...site, period: 'January' }, { ...site, period: 'March' }],
-      pending: [{ ...site, period: 'February', entry: 'read_only' }], nextCursor: 'page/2+' },
+      pending: [{ ...site, period: 'February', entry: 'read_only', reason: undefined, recordId: 'r' }], nextCursor: 'page/2+' },
   };
   const decoded: DashboardDetailResponse = JSON.parse(JSON.stringify(page));
   expect(decoded).toEqual(page);

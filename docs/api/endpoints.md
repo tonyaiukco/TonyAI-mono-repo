@@ -406,8 +406,9 @@ For example, on March 10 a missing January and an early approved February give z
 {
   "context":{"year":2026,"category":"Electricity"},
   "data":{"reportingYear":2026,"rowKind":"group","rowId":"a","displayCategory":"Electricity",
-    "missing":[{"reportingYear":2026,"subsidiaryId":"c","subsidiaryName":"Child","locationId":"s","locationName":"Closed site","category":"Electricity","kind":"location_month","period":"January","activityType":null,"entry":"reopen_required","reason":"no_record"}],
-    "pending":[{"reportingYear":2026,"subsidiaryId":"c","subsidiaryName":"Child","locationId":"s","locationName":"Closed site","category":"Electricity","kind":"location_month","period":"February","activityType":null,"entry":"read_only","recordId":"r"}],
+    "missing":[{"reportingYear":2026,"subsidiaryId":"c","subsidiaryName":"Child","locationId":"s","locationName":"Closed site","category":"Electricity","kind":"location_month","period":"January","activityType":null,"entry":"reopen_required","reason":"no_record"},
+      {"reportingYear":2026,"subsidiaryId":"c","subsidiaryName":"Child","locationId":"s","locationName":"Closed site","category":"Electricity","kind":"location_month","period":"March","activityType":null,"entry":"reopen_required","reason":"draft","recordId":"draft-march"}],
+    "pending":[{"reportingYear":2026,"subsidiaryId":"c","subsidiaryName":"Child","locationId":"s","locationName":"Closed site","category":"Electricity","kind":"location_month","period":"February","activityType":null,"entry":"read_only","recordId":"pending-february"}],
     "nextCursor":"page/2+"}
 }
 ```
@@ -416,7 +417,7 @@ Location-month electricity, gas and selected Water use a single company fallback
 
 An `eligible` target can open the entry context for the actual company, location, category and period. It grants no right to create a duplicate. An unknown activity type stays null.
 
-The optional `reason` distinguishes `no_record`, `draft`, `rejected` and `evidence_missing`. A period with only voided records uses `no_record` and omits `recordId`. Every other reason requires a nonblank `recordId` visible to the selected membership. The pending list covers `submitted` and `under_review` and never carries `no_record`, `draft` or `rejected`. Pending records earn no credit.
+Every missing item requires a `reason`. If no record exists or all records are voided, use `no_record` and omit `recordId`. For `draft`, `rejected` or `evidence_missing`, supply a nonblank `recordId` visible to the selected membership. Every pending item (`submitted` or `under_review`) requires a visible, nonblank `recordId`. Its only optional reason is `evidence_missing`. Pending records earn no credit.
 
 Approved or locked records require at least one evidence document of any kind except for true zero. True zero requires an activity value of zero **and** zero refill on every refrigerant equipment line. A refill-only record can store an activity value of zero while its refill is positive. PR 2 introduces one shared `isTrueZero` predicate in `@tonyai/shared-types` for both submission and counting. Zero still requires approval, including a pre-opening month.
 
