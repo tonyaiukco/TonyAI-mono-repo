@@ -400,21 +400,25 @@ The server supplies `asOf` as a calendar date. Consumers compare that date witho
 
 For example, on March 10 a missing January and an early approved February give zero of one due and one of twelve annual periods. The cell is `missing`. Full annual coverage is `current` on December 31 and `complete` on January 1.
 
-`GET /emissions/context/dashboard-completeness/details?year=2026&category=Electricity&rowKind=group&rowId=a&displayCategory=Electricity` returns a DashboardDetailResponse. Repeat the same selection with the URL-encoded opaque `cursor` from `nextCursor` until null. Each bounded page separates empty gaps from pending approvals, oldest first with ties resolved by company, location and source category. The summary is independent of paging.
+`GET /emissions/context/dashboard-completeness/details?year=2026&category=Electricity&rowKind=group&rowId=a&displayCategory=Electricity` returns a DashboardDetailResponse. Repeat the same selection with the URL-encoded opaque `cursor` from `nextCursor` until null. Each bounded page separates missing credit from pending approvals, oldest first with ties resolved by company, location and source category. The summary is independent of paging.
 
 ```json
 {
   "context":{"year":2026,"category":"Electricity"},
   "data":{"reportingYear":2026,"rowKind":"group","rowId":"a","displayCategory":"Electricity",
-    "missing":[{"reportingYear":2026,"subsidiaryId":"c","subsidiaryName":"Child","locationId":"s","locationName":"Closed site","category":"Electricity","kind":"location_month","period":"January","activityType":null,"entry":"reopen_required"}],
-    "pending":[{"reportingYear":2026,"subsidiaryId":"c","subsidiaryName":"Child","locationId":"s","locationName":"Closed site","category":"Electricity","kind":"location_month","period":"February","activityType":null,"entry":"read_only"}],
+    "missing":[{"reportingYear":2026,"subsidiaryId":"c","subsidiaryName":"Child","locationId":"s","locationName":"Closed site","category":"Electricity","kind":"location_month","period":"January","activityType":null,"entry":"reopen_required","reason":"no_record"}],
+    "pending":[{"reportingYear":2026,"subsidiaryId":"c","subsidiaryName":"Child","locationId":"s","locationName":"Closed site","category":"Electricity","kind":"location_month","period":"February","activityType":null,"entry":"read_only","recordId":"r"}],
     "nextCursor":"page/2+"}
 }
 ```
 
 Location-month electricity, gas and selected Water use null location fields for a company without sites. Mobile uses a known month and `company_month`. Fuel, refrigerants, fire suppression and separately declared network leakage use `company_year` and `Annual`. The dashboard filter `Natural Gas` combines the authorised consumption and network leakage sources. A `Fugitive Gas` source filter narrows that cell to leakage. Intersect the sources with the caller's grants before counting or returning details. On leakage targets `gas_network_leakage` identifies the obligation. Prefill Fugitive Gas and omit its implicit type from the record write.
 
-An `eligible` target can open the entry context for the actual company, location, category and period. It grants no right to create a duplicate. Optional `reason` distinguishes `no_record` and `evidence_missing`. Only expose `recordId` for an existing record visible to the caller. An unknown activity type stays null. Pending approval earns no credit. Approved or locked records require evidence of any kind unless activity is zero. Zero still requires approval, including a pre-opening month. The submission and counting paths must use the same zero rule.
+An `eligible` target can open the entry context for the actual company, location, category and period. It grants no right to create a duplicate. An unknown activity type stays null.
+
+The optional `reason` distinguishes `no_record`, `draft`, `rejected` and `evidence_missing`. A period with only voided records uses `no_record` and omits `recordId`. Every other reason requires a nonblank `recordId` visible to the selected membership. The pending list covers `submitted` and `under_review` and never carries `no_record`, `draft` or `rejected`. Pending records earn no credit.
+
+Approved or locked records require at least one evidence document of any kind except for true zero. True zero requires an activity value of zero **and** zero refill on every refrigerant equipment line. A refill-only record can store an activity value of zero while its refill is positive. PR 2 introduces one shared `isTrueZero` predicate in `@tonyai/shared-types` for both submission and counting. Zero still requires approval, including a pre-opening month.
 
 ### Location transitions
 

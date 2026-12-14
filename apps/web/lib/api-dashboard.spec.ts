@@ -207,3 +207,27 @@ it('rejects a different operating month, an unsuccessful reopen and confirmation
     .rejects.toMatchObject({ status: 404, code: 'boundary_not_found' });
   expect(fetchMock).toHaveBeenCalledTimes(4);
 });
+
+it.each(['draft', 'rejected', 'evidence_missing'])('requires a visible record ID for %s', async reason => {
+  const item = { ...gap, reason, recordId: 'r' };
+  const data = { ...details, missing: [item] };
+  respond({ context, data });
+  expect(await api.dashboardDetails(context, selection)).toEqual({ context, data });
+  for (const recordId of [undefined, null, ' ']) {
+    respond({ context, data: { ...data, missing: [{ ...item, recordId }] } });
+    await expect(api.dashboardDetails(context, selection)).rejects.toMatchObject({ status: 502 });
+  }
+  const pending = { ...details, missing: [], pending: [item] };
+  respond({ context, data: pending });
+  if (reason === 'evidence_missing') {
+    expect(await api.dashboardDetails(context, selection)).toEqual({ context, data: pending });
+  } else {
+    await expect(api.dashboardDetails(context, selection)).rejects.toMatchObject({ status: 502 });
+  }
+});
+
+it('accepts a voided-only gap without a record reference', async () => {
+  const data = { ...details, missing: [{ ...gap, reason: 'no_record' }] };
+  respond({ context, data });
+  expect(await api.dashboardDetails(context, selection)).toEqual({ context, data });
+});

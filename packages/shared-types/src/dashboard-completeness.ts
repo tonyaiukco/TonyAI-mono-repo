@@ -56,9 +56,11 @@ export type DashboardObligation = {
   subsidiaryName: string;
   /** Opens the appropriate entry context. Does not confer create permission. */
   entry: 'eligible' | 'read_only' | 'reopen_required';
-  reason?: 'no_record' | 'evidence_missing';
-  recordId?: string;
 } & (
+  | { reason?: undefined; recordId?: string }
+  | { reason: 'no_record'; recordId?: never }
+  | { reason: 'draft' | 'rejected' | 'evidence_missing'; recordId: string }
+) & (
   | ({ kind: 'location_month'; category: 'Electricity' | 'Natural Gas' | 'Water'; period: Month;
        activityType: string | null } & (SiteTarget | CompanyTarget))
   | ({ kind: 'company_month'; category: 'Mobile Combustion'; period: Month; activityType: string | null } & CompanyTarget)
@@ -78,7 +80,8 @@ export interface DashboardDetails extends DashboardDetailSelector {
   reportingYear: number;
   /** Disjoint lists, oldest first. One opaque cursor continues both lists. */
   missing: DashboardObligation[];
-  pending: DashboardObligation[];
+  /** Submitted and under-review records. */
+  pending: Array<DashboardObligation & { reason?: 'evidence_missing' }>;
   nextCursor: string | null;
 }
 export type DashboardDetailResponse = ReportingContextResponse<DashboardDetails>;
@@ -140,8 +143,9 @@ export function validDashboardTarget(item: DashboardObligation, context: Reporti
     || !['eligible', 'read_only', 'reopen_required'].includes(item.entry)
     || (item.activityType !== null && !CATEGORY_ACTIVITY_TYPES[item.category]?.types.some(t => t.value === item.activityType))
     || (item.recordId !== undefined && !present(item.recordId))
-    || (item.reason !== undefined && !['no_record', 'evidence_missing'].includes(item.reason))
-    || (item.reason === 'no_record' && item.recordId !== undefined)) return false;
+    || (item.reason !== undefined && (item.reason === 'no_record'
+      ? item.recordId !== undefined
+      : !['draft', 'rejected', 'evidence_missing'].includes(item.reason) || !present(item.recordId)))) return false;
   const company = item.locationId === null && item.locationName === null;
   const site = present(item.locationId) && present(item.locationName);
   if (!site && item.entry === 'reopen_required') return false;
@@ -166,7 +170,7 @@ export function validDashboardDetails(data: DashboardDetails, context: Reporting
     return true;
   }
   return data.missing.every(distinctTarget)
-    && data.pending.every(item => distinctTarget(item) && item.reason !== 'no_record');
+    && data.pending.every(item => distinctTarget(item) && (item.reason === undefined || item.reason === 'evidence_missing'));
 }
 
 const countKeys = ['completedDue', 'due', 'completedYear', 'expectedYear'] as const;
