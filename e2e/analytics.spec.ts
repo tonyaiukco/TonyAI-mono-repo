@@ -1,5 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
-import enCategories from '../apps/web/messages/en/categories.json';
+import { test, expect } from '@playwright/test';
 import type { DenominatorDTO, ReportingIntensityMetric } from '@tonyai/shared-types';
 import enEmissions from '../apps/web/messages/en/emissions.json';
 import enIntensity from '../apps/web/messages/en/intensity.json';
@@ -8,6 +7,7 @@ import enReportingContext from '../apps/web/messages/en/reportingContext.json';
 import {
   login,
 
+  disposableDashboardCompany,cleanupE2ESubsidiaries,setTestCategory,
   pickByFieldLabel,
   bearer,
   getAccessToken,
@@ -25,17 +25,6 @@ import {
  * P1 smoke: the two read-only analytics surfaces render live data for a
  * masterkey. Cheap guards against a regression that blanks the pages.
  */
-
-/**
- * A matrix cell opens its summary; the summary's links navigate (UAT round 2,
- * BUG-R2-06 — the old hover tooltip's "Click to view details" could not be
- * clicked). Selected by the cell's accessible-name prefix, as before.
- */
-async function openCell(page: Page, cell: string, link: 'Open in Data Entry' | 'View record history') {
-  await page.getByRole('button', { name: cell }).click();
-  await page.getByRole('link', { name: link }).click();
-}
-
 
 test('emissions analytics renders live tabs; intensity is gated', async ({ page }) => {
   await login(page, ADMIN_EMAIL);
@@ -134,140 +123,65 @@ test('dashboard renders the emissions overview + tracking matrix', async ({ page
   ).toContainText('2026');
 });
 
-test('a matrix cell opens Data Entry for THAT subsidiary and category', async ({
-  page,
-}) => {
-  // Round-1 UAT DASH-2: the cells said "click to view details" and every one of
-  // them opened the same subsidiary drawer, dropping the category entirely.
-  await login(page, ADMIN_EMAIL);
-  await expect(page.getByRole('heading', { name: 'Data Collection Status' })).toBeVisible();
-
-  // A NON-default category: `Electricity` is what the page already selects on
-  // its own (`useState<Category>("Electricity")`), so asserting it proves
-  // nothing — with the param ignored entirely the test still passed.
-  await openCell(page, 'TonyAI Energy Natural Gas', 'Open in Data Entry');
-
-  await page.waitForURL(/\/data-entry\?/);
-  const url = new URL(page.url());
-  expect(url.searchParams.get('category')).toBe('Natural Gas');
-  expect(url.searchParams.get('year')).toBe('2026');
-  expect(url.searchParams.get('subsidiaryId')).toBeTruthy();
-
-  // The form arrives on that category rather than the page default — read off
-  // the control itself, not any text on the page.
-  await expect(page.getByRole('heading', { name: 'Data Entry' })).toBeVisible();
-  const picker = page.getByTestId('entry-category-picker');
-  await expect(picker.getByRole('combobox', { name: 'Category' })).toHaveText('Stationary combustion');
-  await expect(picker.getByRole('combobox', { name: 'Type' })).toHaveText('Natural Gas');
-});
-
-test('a matrix cell opens its ledger on Emissions, History tab, filtered to the pair', async ({
-  page,
-}) => {
-  // UAT round 2, BUG-R2-06: the second link — every status of the pair's
-  // records, in the grid's year.
-  await login(page, ADMIN_EMAIL);
-  await expect(page.getByRole('heading', { name: 'Data Collection Status' })).toBeVisible();
-
-  await openCell(page, 'TonyAI Energy Natural Gas', 'View record history');
-
-  await page.waitForURL(/\/emissions\?/);
-  const url = new URL(page.url());
-  expect(url.searchParams.get('category')).toBe('Natural Gas');
-  expect(url.searchParams.get('year')).toBe('2026');
-  expect(url.searchParams.get('subsidiaryId')).toBe(SUB.energy);
-  expect(url.searchParams.get('tab')).toBe('history');
-
-  await expect(page.getByRole('tab', { name: 'History' })).toHaveAttribute('aria-selected', 'true');
-  // The ledger lists the pair's records only: the seed's Energy Natural Gas
-  // rows — not TonyAI Gas's Natural Gas, which a dropped subsidiary filter
-  // would let in.
-  const rows = page.locator('table tbody tr');
-  await expect(rows.first()).toContainText('Natural Gas');
-  for (const text of await rows.allInnerTexts()) {
-    expect(text).toContain('Natural Gas');
-    expect(text).toContain('TonyAI Energy');
-  }
-});
-
-test('a matrix cell opens and closes its summary from the keyboard', async ({ page }) => {
-  await login(page, ADMIN_EMAIL);
-  const cell = page.getByRole('button', { name: 'TonyAI Energy Natural Gas' });
-  await cell.focus();
-  await page.keyboard.press('Enter');
-  const dataEntry = page.getByRole('link', { name: 'Open in Data Entry' });
-  await expect(dataEntry).toBeVisible();
-  // The first action holds the focus, so one more Enter opens Data Entry.
-  await expect(dataEntry).toBeFocused();
-  await expect(page.getByRole('link', { name: 'View record history' })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(dataEntry).toHaveCount(0);
-  await expect(cell).toBeFocused();
-});
-
-test('a cell reopens the single record that already exists there', async ({
+test('annual gaps open only the exact Data Entry selection and restore keyboard focus', async ({
   page,
   request,
 }) => {
-  // The behaviour the deep link exists for, and the one a URL assertion cannot
-  // see: this only worked in the browser after the effect stopped firing before
-  // the records had loaded — an empty list read as "nothing exists" and burned
-  // the single shot the effect gets.
-  const token = await getAccessToken(request, ADMIN_EMAIL);
-  const created = await request.post(`${API_BASE}/activity-records`, {
-    headers: bearer(token),
-    // A DRAFT, deliberately not submitted: the point is that it can be continued.
-    data: {
-      subsidiaryId: SUB.trading,
-      locationId: null,
-      reportingYear: E2E_YEAR,
-      reportingPeriod: E2E_PERIOD,
-      periodValue: 'Q3',
-      category: 'Fuel',
-      // A new Fuel record names its fuel (LP3-03, activity_type_required).
-      activityType: e2eActivityTypeFor('Fuel'),
-      activityValue: 640,
-      activityUnit: 'litres',
-      varianceReason: null,
-      input: null,
-    },
-  });
-  expect(created.status()).toBe(201);
-
-  // The precondition is the whole test: "exactly one" is what makes the cell
-  // unambiguous. A stray MONTHLY Trading/Fuel/2026 row — which the quarterly
-  // teardown does not reclaim — would make this fail for a reason that has
-  // nothing to do with the code under test, so state it out loud.
-  const existing = await request.get(
-    `${API_BASE}/activity-records?subsidiaryId=${SUB.trading}&category=Fuel&year=${E2E_YEAR}`,
-    { headers: bearer(token) },
-  );
-  expect(
-    ((await existing.json()) as { items: unknown[] }).items.length,
-    'expected exactly one Trading/Fuel/2026 record — clear stray rows for this tuple',
-  ).toBe(1);
-
-  await login(page, ADMIN_EMAIL);
-  await openCell(page, `TonyAI Trading ${enCategories.Fuel}`, 'Open in Data Entry');
-  await page.waitForURL(/\/data-entry\?/);
-
-  // Loaded into the form, not offered as a blank duplicate that would 409.
-  await expect(page.getByText(/Editing draft/)).toBeVisible();
-  await expect(page.getByPlaceholder('e.g. 45000')).toHaveValue('640');
+  const { id, headers, name, guard } = await disposableDashboardCompany(request, 'UK');
+  try {
+    await guard();
+    const siteName = 'E2E Site ' + Date.now();
+    const res = await request.post(API_BASE + '/locations', {
+      headers,
+      data: { name: siteName, geographyCode: 'UK', locationType: 'office', subsidiaryId: id },
+    });
+    expect(res.status()).toBe(201);
+    const site = (await res.json()).id;
+    await guard();
+    await setTestCategory(request, headers, id, E2E_YEAR, 'Natural Gas');
+    await login(page, ADMIN_EMAIL);
+    await page.goto('/?year=' + E2E_YEAR + '&subsidiaryId=' + id);
+    const cell = page.getByRole('button', { name: name + ' · Natural Gas' });
+    await cell.press('Enter');
+    const sheet = page.getByRole('dialog');
+    await expect(sheet.getByRole('link', { name: 'View record history' })).toHaveCount(0);
+    await expect(sheet.getByRole('link').first()).toContainText('Enter the site and month');
+    await page.keyboard.press('Escape');
+    await expect(cell).toBeFocused();
+    await cell.press('Enter');
+    const writes: string[] = [];
+    page.on('request', (r) => {
+      if (r.url().includes('/activity-records') && r.method() !== 'GET') writes.push(r.method());
+    });
+    await sheet.getByRole('link').first().click();
+    await page.waitForURL(/data-entry\?/);
+    const query = new URL(page.url()).searchParams;
+    expect(Object.fromEntries(query)).toEqual({
+      from: 'dashboard-completeness',
+      category: 'Natural Gas',
+      subsidiaryId: id,
+      year: String(E2E_YEAR),
+      period: 'monthly',
+      locationId: site,
+      periodValue: 'January',
+    });
+    const field = (label: string) =>
+      page.locator('div.space-y-2').filter({ hasText: label }).getByRole('combobox');
+    await expect(field('Location')).toContainText(siteName);
+    await expect(field('Period')).toContainText('Monthly');
+    await expect(field('Value')).toContainText('January');
+    await expect(page.getByTestId('entry-category-picker')).toContainText('Natural Gas');
+    await expect(page.getByText(/Editing draft/)).toHaveCount(0);
+    expect(writes).toEqual([]);
+  } finally {
+    await cleanupE2ESubsidiaries(request, id);
+  }
 });
 
-test('a cell with several records that year guesses nothing', async ({ page }) => {
-  // The seed holds twelve monthly Electricity records for Energy in 2026, so
-  // the target is ambiguous. Opening the first would silently put the user in a
-  // period they did not ask for.
+test('a legacy category-only link still reports multiple records', async ({ page }) => {
   await login(page, ADMIN_EMAIL);
-  await openCell(page, 'TonyAI Energy Electricity', 'Open in Data Entry');
-  await page.waitForURL(/\/data-entry\?/);
-
-  await expect(
-    // A number, from the metadata count — "Several …" is the fallback when that count is refused.
-    page.getByText(/\b\d+ Electricity records exist for 2026/),
-  ).toBeVisible();
+  await page.goto('/data-entry?subsidiaryId=' + SUB.energy + '&category=Electricity&year=' + E2E_YEAR);
+  await expect(page.getByText(/\b\d+ Electricity records exist for 2026/)).toBeVisible();
   await expect(page.getByText(/Editing draft/)).toHaveCount(0);
 });
 

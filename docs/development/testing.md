@@ -212,3 +212,11 @@ The electricity, gas and Turkish input review retained all 56 cases in their exi
 | data-entry-turkish | 1 | Locale-specific text entry, language switching and the value actually saved. |
 
 A calculation assertion alone cannot observe a stale selection, a discarded raw input, a mislabeled option or a response applied to the wrong form. No equivalent replacement covering those observations was demonstrated.
+
+### Annual dashboard and location checks
+
+Run `pnpm exec playwright test --config=e2e/annual.config.ts --workers=1` on the local loopback stack with the test quotas from the E2E workflow. This focused configuration skips global seed changes and broad teardown. A disposable company starts with “E2E Test Co” and each new location starts with “E2E ”. Check the organisation year before writing. Use fresh IDs, filter audit reads by entity ID and call `cleanupE2ESubsidiaries(request, id)` in finally. The March cutoff test (§2.1–2.4) adjusts only the creation timestamp of its own new location before writing two drafts. Never use local setup helpers on hosted environments.
+
+**Run the full and focused suites separately when they share a local database.** Full global setup calls `cleanupAnnualDashboardFixtures` to remove abandoned releases named `0000-E2E-ANNUAL-<uuid>` or `0000-E2E-FUEL-<uuid>`. It selects only releases with status `fixture` from the fixture publisher and deletes child rows before their releases. Shared editions such as `0000-E2E-FUEL-BULK` and `0000-E2E-TR-INPUTS` retain their own cleanup. The sweep can also remove fixtures still in use by a concurrent `annual.config.ts` run.
+
+The §1.4 calendar render test supplies labelled annual responses in Chromium. It checks the face and accessible annual fraction independently of the API date. Pair this with the existing dashboard API and tick integration suites and the dashboard obligations unit suite. The latter covers early credit, repeated input, December 14–15 and January 1–15. Mobile uses general monthly boundary evidence. Its package coverage comes only from the dashboard API integration test. Rendered counts and local draft calculations cannot establish a live approval. For §1.2, the evidence integration suite covers true zero. It does not prove historical undocumented nonzero approval behaviour.

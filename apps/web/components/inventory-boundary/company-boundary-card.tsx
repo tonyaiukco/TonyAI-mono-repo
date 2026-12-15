@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import { ClipboardCheck } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@/lib/api";
-import { BoundaryTable } from "@/components/inventory-boundary/boundary-table";
+import { BoundaryTable, type BoundaryTableHandle } from "@/components/inventory-boundary/boundary-table";
 import { tableCompanies } from "@/lib/boundary-table";
 import {
   can,
@@ -31,7 +31,8 @@ export function CompanyBoundaryCard({ subsidiary, role }: { subsidiary: Subsidia
   const [coverage, setCoverage] = useState<FactorCoverageEntry[] | null>(null);
   const [loadedFor, setLoadedFor] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
-  const rows = tableCompanies([subsidiary], "en");
+  const table = useRef<BoundaryTableHandle>(null);
+  const rows = useMemo(() => tableCompanies([subsidiary], "en"), [subsidiary]);
   // A save answers after its year may have been left: a version of another
   // year than the one shown is never taken (review P1 — the next save would
   // write into it).
@@ -88,7 +89,7 @@ export function CompanyBoundaryCard({ subsidiary, role }: { subsidiary: Subsidia
         ) : loadedFor !== year || coverage === null || !declaration ? (
           <p className="text-sm text-muted-foreground">…</p>
         ) : (
-          <BoundaryTable
+          <BoundaryTable ref={table} enableAnnualWater
             year={year}
             companies={rows}
             declaration={declaration}

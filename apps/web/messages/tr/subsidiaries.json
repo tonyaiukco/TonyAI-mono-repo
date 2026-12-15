@@ -1,4 +1,11 @@
 {
+  "closure": {
+    "close": "Konumu kapat",
+    "question": "Son faaliyet ayı?",
+    "closed": "Kapandı",
+    "reopen": "Yeniden aç",
+    "move": "Kayıtları olan bu konum taşınamaz. Yeni girişleri durdurmak için konumu kapatın."
+  },
   "list": {
     "title": "Bağlı Şirketler",
     "subtitle": "TonyAI API'sinden canlı veri",
@@ -350,7 +357,7 @@
       "location": "Konum"
     },
     "active": "Aktif",
-    "retired": "Kullanımdan kaldırıldı",
+    "closed": "Kapandı",
     "inactive": "Aktif değil",
     "holdsRecords": "Kayıt içeriyor",
     "under": "Üst birim: {parent}",

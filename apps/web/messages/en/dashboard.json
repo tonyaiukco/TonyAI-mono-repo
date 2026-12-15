@@ -1,4 +1,39 @@
 {
+  "annual": {
+    "group": "Group",
+    "state": {
+      "not_applicable": "Out of boundary",
+      "missing": "No data",
+      "incomplete": "Incomplete",
+      "current": "Current",
+      "complete": "Complete"
+    },
+    "entry": {
+      "reopenRequired": "Reopening required",
+      "readOnly": "Read only"
+    },
+    "year": "Annual",
+    "due": "Due",
+    "empty": "No obligations",
+    "none": "No items",
+    "retry": "Retry",
+    "error": "Could not load this section.",
+    "more": "Load more",
+    "reset": "Results changed. Showing the first page.",
+    "gaps": "Missing periods",
+    "pending": "Awaiting approval",
+    "legend": "Months show the general due calendar. Site operating periods may differ. Natural Gas may include annual network leakage.",
+    "reason": {
+      "no_record": "No record",
+      "draft": "Draft",
+      "rejected": "Rejected",
+      "evidence_missing": "Required evidence missing"
+    },
+    "evidence": "Evidence missing",
+    "site_month": "Enter the site and month",
+    "month": "Enter the month",
+    "invalid": "This entry selection is unavailable."
+  },
   "entryProgress": "{rate}% data entry progress",
   "entryProgressNone": "— data entry progress (nothing to complete)",
   "entryNote": "Data entry progress counts categories whose data a reviewer has approved. Categories with records awaiting review count as partial.",
@@ -122,11 +157,11 @@
     "wholeCompany": "{name} is measured as a whole subsidiary, so there is no per-location invoice breakdown.",
     "noVisibleCategory": "None of the invoice-tracked categories is assigned to you for {name}, so there is no invoice breakdown to show. A super admin of the subsidiary assigns categories.",
     "accepted": "invoice attached and approved",
-    "open": "missing",
+    "open": "no invoice",
     "awaiting": "waiting for review",
     "company": "already recorded for the whole subsidiary",
     "oneInvoice": "One invoice per location per month.",
-    "clickMissing": "Click a missing month to enter it.",
+    "clickMissing": "Click a month with no invoice to enter it.",
     "companyMarked": "Months marked ◆ are already recorded for the whole subsidiary — entering them again per location would count that month twice."
   }
 }

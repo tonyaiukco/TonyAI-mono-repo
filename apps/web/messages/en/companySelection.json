@@ -67,7 +67,7 @@
     "children": "Remove the child companies ({companies}) and locations ({locations}) first.",
     "forbidden": "You do not have permission to delete this item.",
     "inventory": "Inventory or historical evidence prevents deletion.",
-    "closeLocation": "This location has records. A masterkey can use Retire in the company tree.",
+    "closeLocation": "This location has records. If authorised, close it from the location menu in the company tree.",
     "cancel": "Cancel",
     "remove": "Delete",
     "companies": "Companies",

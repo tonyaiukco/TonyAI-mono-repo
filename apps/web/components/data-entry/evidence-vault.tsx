@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { LoadMoreButton } from "@/components/ui/load-more-button";
 import { appendById, isStaleCursor } from "@/lib/cursor-pages";
 import { api, ApiError } from "@/lib/api";
-import { EVIDENCE_ALLOWED_MIME_TYPES, isEvidenceRequired } from "@/lib/types";
+import { EVIDENCE_ALLOWED_MIME_TYPES, isTrueZero, isEvidenceRequired } from "@/lib/types";
 import type { EvidenceDTO } from "@/lib/types";
 import {
   detachSuccessMessage,
@@ -372,7 +372,8 @@ function RecordVault({
   const [retrying, setRetrying] = useState<File | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const required = isEvidenceRequired(category);
+  const [zeroId, setZeroId] = useState<string | null>(null);
+  const required = zeroId !== recordId && isEvidenceRequired(category);
 
   // A refresh (an upload, a removal) starts a new chain; a "load more" still
   // in flight from the old one must not append its page to the new first page.
@@ -381,14 +382,15 @@ function RecordVault({
     const mine = ++loadSeq.current;
     setLoading(true);
     try {
-      const page = await readEvidencePage(recordId);
+      const [page, saved] = await Promise.all([readEvidencePage(recordId), api.getActivityRecord(recordId)]);
       // One page is the whole set only when it says so; past it, the count is
       // the record's own, never the loaded rows'.
       const total =
         page.nextCursor === null
           ? page.items.length
-          : (await api.getActivityRecord(recordId)).evidenceCount;
+          : saved.evidenceCount;
       if (mine !== loadSeq.current) return;
+      setZeroId(isTrueZero(saved) ? recordId : null);
       setFiles(page.items);
       setNextCursor(page.nextCursor);
       setCount(total);

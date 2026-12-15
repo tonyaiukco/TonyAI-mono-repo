@@ -52,7 +52,7 @@ test.beforeAll(async ({ request }) => {
   // ten-by-four boundary scenario also needs Mobile Combustion.
   await seedFuelFactorFixture();
 });
-test.afterAll(cleanupFuelFactorFixture);
+test.afterAll(async () => cleanupFuelFactorFixture());
 test.afterAll(async ({ request }) => cleanupE2ERegistrations(request));
 
 const step = (page: Page) => page.getByTestId('onboarding-step-title');
@@ -150,6 +150,7 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   // 4. One entity, one boundary row; going on shows the summary, then goes on.
   await expect(step(page)).toHaveText(enOnboarding.steps.boundaries);
   await expect(page.getByTestId('boundary-table-row')).toHaveCount(1);
+  await expect(page.getByRole('combobox', { name: / · Water$/ })).toHaveCount(0);
   // "All" on each column with one company too (review P2).
   expect(await page.locator('[data-testid^="boundary-all-column-"]').count()).toBeGreaterThan(0);
   await page.getByTestId('boundary-table-row').first().getByRole('checkbox').last().click();

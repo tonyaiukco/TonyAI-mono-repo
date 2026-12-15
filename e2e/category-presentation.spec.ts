@@ -22,11 +22,17 @@ test('all five screens share category order and keep Process outside data and de
     const names = locale === 'en' ? enNames : trNames;
     await page.goto('/?year=' + year);
     if (locale === 'tr') await page.getByRole('button', {name: enNav.languages.tr, exact: true}).click();
-    await expect(page.getByText(labels.outsideBoundary, {exact:true}).first()).toBeVisible();
-    const longHeading = page.locator('[title]').filter({hasText:names['Fugitive Gas']}).first();
-    await expect(longHeading).toHaveText(names['Fugitive Gas']);
-    const fits = await longHeading.evaluate(el => el.scrollWidth <= el.clientWidth && getComputedStyle(el).textTransform !== 'uppercase');
-    expect(fits).toBe(true);
+    await expect(page.getByRole('columnheader', { name: labels.processEmissions })).toBeVisible();
+    await expect(
+      page.getByText(locale === 'tr' ? 'Sınır dışı · —' : 'Out of boundary · —', { exact: true }).first(),
+    ).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: names['Fugitive Gas'] })).toHaveCount(0);
+    await expect(page.getByRole('columnheader', { name: names['Natural Gas'] })).toBeVisible();
+    const headings = page.getByTestId('annual-table').locator('thead tr:last-child th');
+    await expect(headings.first()).toBeVisible();
+    expect(await headings.evaluateAll((cells) => cells
+      .filter((cell) => cell.scrollWidth > cell.clientWidth || getComputedStyle(cell).textTransform === 'uppercase')
+      .map((cell) => cell.textContent))).toEqual([]);
     await page.goto('/inventory-boundary?year=' + year);
     const boundary = page.getByTestId('boundary-table').first();
     await expect(boundary.getByRole('columnheader', {name: labels.processEmissions})).toBeVisible();

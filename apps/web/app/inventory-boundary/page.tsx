@@ -95,7 +95,7 @@ function YearDeclaration({ year }: { year: number }) {
     } catch (error) { showError(error); } finally { setBusy(false); }
   }
   return <div className="space-y-4">
-    <BoundaryTable ref={table} year={year} companies={companies} coverage={coverage.entries} declaration={declaration}
+    <BoundaryTable enableAnnualWater ref={table} year={year} companies={companies} coverage={coverage.entries} declaration={declaration}
       mayWrite={() => !editingClosure && can(user?.role, "boundary.write_granted")}
       onWritten={next => setData(current => current && ({ ...current, declaration: next }))} showSave />
     {!viewedId && can(user?.role, "boundary.write") && (editingClosure ? <form className="space-y-3" onSubmit={e => { e.preventDefault(); void submit(); }}>

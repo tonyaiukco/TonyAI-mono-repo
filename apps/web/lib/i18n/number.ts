@@ -230,14 +230,14 @@ export function checkDecimal(parsed: DecimalParse, rule: DecimalRule, max?: numb
 export type ActivityValueCheck = DecimalCheck;
 
 /** Data Entry's rule for an activity value: a number in the user's locale,
- *  above zero and at most the API's `ACTIVITY_VALUE_MAX` (LP4-04). */
+ *  non-negative and at most the API's `ACTIVITY_VALUE_MAX` (LP4-04). */
 export function checkActivityValue(input: string, locale: Locale): ActivityValueCheck {
   return checkActivityParse(parseLocaleDecimal(input, locale));
 }
 
 /** `checkActivityValue` for a field already parsed (`useDecimalInput`). */
 export function checkActivityParse(parsed: DecimalParse): ActivityValueCheck {
-  return checkDecimal(parsed, "positive", ACTIVITY_VALUE_MAX);
+  return checkDecimal(parsed, "non_negative", ACTIVITY_VALUE_MAX);
 }
 
 /** A four-digit year as typed: digits only, in every locale — a separator in a

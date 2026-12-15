@@ -106,11 +106,7 @@ export function InvoiceCoverageGrid({
     );
   }
 
-  // Defensive, and deliberately terse: `SubsidiaryDetail` only mounts this for
-  // a location-measured subsidiary, so this branch is unreachable through the
-  // UI. An earlier version filled it with advice about switching granularity —
-  // naming a control that does not exist in the app and a precondition the API
-  // does not have. A dead branch that lies is worse than a dead branch.
+  // The annual drawer requests coverage independently of the legacy emissions row.
   // Two different empties (owner's review): a subsidiary measured as a whole
   // has no invoice breakdown at all; a location-measured one shown to a
   // standard user granted none of its invoice-tracked categories has one this

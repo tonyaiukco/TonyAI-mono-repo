@@ -7,7 +7,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useAuthStore } from "@/lib/store";
 import { api } from "@/lib/api";
 import { useErrorToast } from "@/lib/i18n/hooks";
-import { can } from "@/lib/types";
+import { LocationMenu } from "./location-menu";
+import { can, type LocationClosure } from "@/lib/types";
 import type { DeletionPreviewDTO, DeletionTarget } from "@/lib/types";
 
 function preview(target: DeletionTarget) {
@@ -74,35 +75,84 @@ export function DeletionDialog({ target, name, onClose, onDeleted }: {
 }
 
 /** The server checks current scope and authorship before presenting the action. */
-export function NodeDeletionMenu({ subsidiaryId, locationId, name, onDeleted }: {
-  subsidiaryId: string; locationId?: string; name: string; onDeleted: () => void;
+export function NodeDeletionMenu({ closure, onChanged, subsidiaryId, locationId, name, onDeleted }: {
+  closure?: LocationClosure;
+  onChanged?: () => void;
+  subsidiaryId: string;
+  locationId?: string;
+  name: string;
+  onDeleted: () => void;
 }) {
   const user = useAuthStore(state => state.user);
   const t = useTranslations("companySelection");
   const showError = useErrorToast();
   const [open, setOpen] = useState(false);
-  const [permitted, setPermitted] = useState(false);
+  const [permitted, setPermitted] = useState<boolean>();
   const [confirmation, setConfirmation] = useState<DeletionTarget | null>(null);
   const organisationId = user?.selectedOrganisationId ?? user?.organisationId;
+  const mayDelete = can(user?.role, "organisation_node.delete");
   useEffect(() => {
-    if (!open || !organisationId) return;
+    if (!open || !organisationId || !mayDelete) return;
     let active = true;
     const result = locationId ? api.previewLocationDeletion(locationId) : api.previewSubsidiaryDeletion(subsidiaryId);
     result.then(({ decision }) => {
       if (active) setPermitted(decision.allowed || decision.reason !== "deletion_forbidden");
     }, error => { if (active) showError(error); });
     return () => { active = false; };
-  }, [open, organisationId, locationId, subsidiaryId, showError]);
-  if (!organisationId || !user || !can(user.role, "organisation_node.delete")) return null;
-  return <>
-    <details onToggle={event => { setPermitted(false); setOpen(event.currentTarget.open); }}>
-      <summary aria-label={t("visibility.actions", { name })} className="cursor-pointer p-2">•••</summary>
-      {permitted && <Button variant="ghost" onClick={() => setConfirmation(locationId
-        ? { kind: "location", organisationId, subsidiaryId, locationId } : { kind: "company", organisationId, subsidiaryId })}>
-        {t("deletion.remove")}
-      </Button>}
-    </details>
-    {confirmation && <DeletionDialog target={confirmation} name={name} onClose={() => setConfirmation(null)}
-      onDeleted={() => { setConfirmation(null); onDeleted(); }} />}
-  </>;
+  }, [open, mayDelete, organisationId, locationId, subsidiaryId, showError]);
+  if (!organisationId || !user || (!mayDelete && !closure?.actions.length)) return null;
+  return (
+    <>
+      {locationId ? (
+        <LocationMenu
+          id={locationId}
+          name={name}
+          parent={subsidiaryId}
+          closure={closure}
+          canDelete={mayDelete}
+          deletionDenied={permitted === false}
+          onChanged={onChanged ?? onDeleted}
+          preview={(value) => {
+            setOpen(value);
+            setPermitted(undefined);
+          }}
+          onDelete={
+            mayDelete && permitted
+              ? () => setConfirmation({ kind: "location", organisationId, subsidiaryId, locationId })
+              : undefined
+          }
+        />
+      ) : (
+        <details
+          onToggle={(event) => {
+            setPermitted(undefined);
+            setOpen(event.currentTarget.open);
+          }}
+        >
+          <summary aria-label={t("visibility.actions", { name })} className="cursor-pointer p-2">
+            •••
+          </summary>
+          {permitted && (
+            <Button
+              variant="ghost"
+              onClick={() => setConfirmation({ kind: "company", organisationId, subsidiaryId })}
+            >
+              {t("deletion.remove")}
+            </Button>
+          )}
+        </details>
+      )}
+      {confirmation && (
+        <DeletionDialog
+          target={confirmation}
+          name={name}
+          onClose={() => setConfirmation(null)}
+          onDeleted={() => {
+            setConfirmation(null);
+            onDeleted();
+          }}
+        />
+      )}
+    </>
+  );
 }

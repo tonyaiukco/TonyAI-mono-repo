@@ -1,4 +1,11 @@
 {
+  "closure": {
+    "close": "Close location",
+    "question": "Last operating month?",
+    "closed": "Closed",
+    "reopen": "Reopen",
+    "move": "This location has records and cannot move. Close the location to stop future entries."
+  },
   "list": {
     "title": "Subsidiaries",
     "subtitle": "Live data from the TonyAI API",
@@ -350,7 +357,7 @@
       "location": "Location"
     },
     "active": "Active",
-    "retired": "Retired",
+    "closed": "Closed",
     "inactive": "Inactive",
     "holdsRecords": "Holds records",
     "under": "Under {parent}",

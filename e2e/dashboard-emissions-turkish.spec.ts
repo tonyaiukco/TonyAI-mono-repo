@@ -65,13 +65,13 @@ test('the dashboard and Emissions speak Turkish, and a total is the same number 
   await expect(page.getByText(trDashboard.alerts.title).first()).toBeVisible();
   await expect(page.getByText(trDashboard.matrix.subsidiary, { exact: true })).toBeVisible();
   // A cell names its category and status in Turkish (its identity stays the prefix).
-  const cell = page.getByRole('button', { name: `TonyAI Energy ${trCategories.Electricity}` }).first();
+  const cell = page.getByRole('button', { name: `TonyAI Energy A.Ş. · ${trCategories.Electricity}` }).first();
   await expect(cell).toBeVisible();
-  const statusWords = Object.values(trDashboard.status).join('|');
-  await expect(cell).toHaveAttribute('aria-label', new RegExp(`: (${statusWords})`));
+  const statusWords = Object.values(trDashboard.annual.state).join('|');
+  await expect(cell).toHaveAttribute('aria-label', new RegExp(`· (${statusWords}).*Yıllık · [0-9]+ / [0-9]+`));
 
   // The drill-down: Turkish copy and Turkish month headers.
-  await page.getByRole('button', { name: /TonyAI Energy.*konum bazında/s }).first().click();
+  await page.getByRole('button', { name: 'TonyAI Energy A.Ş.', exact: true }).first().click();
   await expect(page.getByText(trDashboard.drawer.invoiceGrid, { exact: true })).toBeVisible();
   await expect(page.getByText('Oca', { exact: true }).first()).toBeVisible();
   await page.keyboard.press('Escape');

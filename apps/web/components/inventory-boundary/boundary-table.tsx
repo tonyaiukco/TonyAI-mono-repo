@@ -24,6 +24,8 @@ import {
 } from "@/lib/boundary-table";
 import { declarationSelection, INVENTORY_CATEGORIES, type BoundaryDeclarationDTO, type FactorCoverageEntry, type InventoryCategory } from "@/lib/types";
 
+import { AnnualWater } from "./annual-water";
+
 export interface BoundaryTableHandle {
   /** Writes the changed rows (only those), and answers the summary line to show. */
   save(): Promise<string | null>;
@@ -41,12 +43,14 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
   onWritten: (declaration: BoundaryDeclarationDTO) => void;
   /** Show the table's own Save button (the company page); the wizard saves through the handle. */
   showSave?: boolean;
-}>(function BoundaryTable({ year, companies, declaration, coverage, mayWrite, onWritten, showSave = false }, ref) {
+  enableAnnualWater?: boolean;
+}>(function BoundaryTable({ year, companies, declaration, coverage, mayWrite, onWritten, enableAnnualWater = false, showSave = false }, ref) {
   const t = useTranslations("boundary");
   const tCategories = useTranslations("categories");
   const labels = useTranslations("dataEntry.presentation");
   const locale = useLocale();
   const showError = useErrorToast();
+  const waterGuard = useRef(false);
   const stored = useMemo<Ticks>(() => new Map(companies.map(company => [company.id, new Set(
     INVENTORY_CATEGORIES.filter(category => declarationSelection(declaration, company.id, category) === "included"),
   )])), [declaration, companies]);
@@ -57,9 +61,20 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
   const written = useRef<Map<string, ReadonlySet<InventoryCategory>>>(new Map());
   const savedStates = useRef(new Map<string, "included" | "excluded">());
   const baseline = () => overlayWritten(stored, written.current);
+  const dirty = excludeUnresolved.size > 0 || changedCompanies(baseline(), ticks).length > 0;
+  const previous = useRef(stored);
   useEffect(() => {
+    if (
+      enableAnnualWater &&
+      previous.current !== stored &&
+      (excludeUnresolved.size || changedCompanies(previous.current, ticks).length) &&
+      !saving
+    )
+      return;
+    previous.current = stored;
     setTicks(stored);
     setExcludeUnresolved(new Set());
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stored]);
 
   const offeredColumns = tableColumns(companies, coverage, year);
@@ -75,6 +90,7 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
   }
 
   async function save(): Promise<string | null> {
+    if (waterGuard.current || saving) return null;
     const changed = new Set(changedCompanies(baseline(), ticks).filter(writable));
     for (const id of companies.map(company => company.id).filter(writable)) {
       if (columns.some(category => excludeUnresolved.has(id + ":" + category))) changed.add(id);
@@ -118,8 +134,36 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
   }
 
   useDashboardDirtyForm(excludeUnresolved.size > 0 || changedCompanies(baseline(), ticks).some(writable));
-  useImperativeHandle(ref, () => ({ save, pending: () => excludeUnresolved.size > 0 || changedCompanies(baseline(), ticks).some(writable) }));
+  useImperativeHandle(ref, () => ({
+    save,
+    pending: () =>
+      waterGuard.current ||
+      saving ||
+      excludeUnresolved.size > 0 ||
+      changedCompanies(baseline(), ticks).some(writable),
+  }));
 
+  const water =
+    enableAnnualWater &&
+    companies
+      .filter((c) => writable(c.id))
+      .map((company) => {
+        const entity = declaration.entities.find(
+          (e) => e.subsidiaryId === company.id && e.locationId === null,
+        );
+        return (
+          <AnnualWater
+            key={year + company.id + String(entity?.waterSelected)}
+            id={company.id}
+            name={company.legalName}
+            year={year}
+            expected={entity?.waterSelected}
+            blocked={dirty || saving}
+            guard={waterGuard}
+            update={onWritten}
+          />
+        );
+      });
   const summaryNote = summary && (
     <p className="text-sm" role="status" data-testid="boundary-table-summary">
       {summary}
@@ -130,7 +174,8 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
     return (
       <div className="space-y-3" data-testid="boundary-table">
         <p className="text-sm text-muted-foreground">{companies.length === 0 ? t("table.noCompanies") : t("table.none", { year })}</p>
-        {summaryNote}
+        {water}
+      {summaryNote}
       </div>
     );
   }
@@ -225,6 +270,7 @@ export const BoundaryTable = forwardRef<BoundaryTableHandle, {
           </tbody>
         </table>
       </div>
+      {water}
       {summaryNote}
       {showSave && anyWritable && (
         <Button size="sm" onClick={() => void save()} disabled={saving} data-testid="boundary-table-save">

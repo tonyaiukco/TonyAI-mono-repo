@@ -5,7 +5,7 @@ import { KPIData } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { formatNumber } from '@/lib/i18n/number';
 import { compactTonnes } from '@/lib/dashboard-view';
-import { Building2, MapPin, ArrowUpRight, ArrowDownRight } from 'lucide-react';
+import { ArrowUpRight, ArrowDownRight } from 'lucide-react';
 
 interface KPICardsProps {
   data: KPIData;
@@ -95,127 +95,7 @@ function EmissionsCard({ label, value, trend, description, highlight = false, sc
   );
 }
 
-interface DataStatusCardProps {
-  complete: number;
-  partial: number;
-  missing: number;
-  subsidiaries: number;
-  /** null while the KPI endpoint hasn't loaded yet. */
-  locations: number | null;
-  /** Null: no category cell to complete (shown as not applicable). */
-  completionRate: number | null;
-  reportingYear?: number | null;
-  /** How many rows are measured by the invoice rule — the denominator behind
-   *  `completionRate` differs for those, and the card has to say so. */
-  byLocationCount: number;
-}
-
-function DataStatusCard({ complete, partial, missing, subsidiaries, locations, completionRate, reportingYear, byLocationCount }: DataStatusCardProps) {
-  const t = useTranslations('dashboard');
-  const locale = useLocale();
-  const count = (n: number) => formatNumber(n, locale);
-  const total = complete + partial + missing;
-  // `total === 0` happens on a tenant with no subsidiaries yet, and produced a
-  // literal `NaN%` bar width. Untested edge, so it survived until the matrix
-  // was rebuilt around it.
-  const completePercent = total > 0 ? (complete / total) * 100 : 0;
-  const partialPercent = total > 0 ? (partial / total) * 100 : 0;
-  
-  return (
-    <div className="rounded-xl border border-border bg-white p-5 shadow-sm">
-      <div className="flex items-center justify-between mb-4">
-        <p className="text-base font-semibold text-[#1D1D1F]">
-          {t('kpi.collection')}
-          {reportingYear ? (
-            <span className="ml-2 text-sm font-normal text-[#6E6E73]">
-              {reportingYear}
-            </span>
-          ) : null}
-        </p>
-        <span className={cn(
-          'text-base font-bold tabular-nums',
-          completionRate === null ? 'text-[#6E6E73]'
-            : completionRate >= 70 ? 'text-[#1D7A5F]' : completionRate >= 40 ? 'text-[#92400E]' : 'text-[#B91C1C]'
-        )}>
-          {completionRate === null ? t('entryProgressNone') : t('entryProgress', { rate: completionRate })}
-        </span>
-      </div>
-      
-      {/* Says what the percentage is a percentage OF. A subsidiary switched to
-          location-level tracking replaces one yes/no verdict with a count of
-          monthly invoices, so this figure can fall without any data changing —
-          and a number that drops on its own reads as a fault unless the screen
-          says otherwise. WP19 gave it a second way to move for the same
-          reason: the figure now answers "how much has been ACCEPTED", so
-          sending a year's data for review no longer completes anything. */}
-      <div className="-mt-2 mb-4 space-y-1">
-        {/* Entry progress, never coverage (LP4-03 K9): the boundary's coverage card sits below. */}
-        {byLocationCount > 0 && (
-          <p className="text-xs text-[#6E6E73]">
-            {byLocationCount === 1
-              ? t('kpi.byLocationOne')
-              : t('kpi.byLocationMany', { count: count(byLocationCount) })}
-          </p>
-        )}
-      </div>
-
-      {/* Progress bar */}
-      <div className="h-4 rounded-full bg-[#F5F5F7] overflow-hidden mb-5">
-        <div className="h-full flex">
-          <div 
-            className="transition-all duration-500" 
-            style={{ width: `${completePercent}%`, backgroundColor: '#34C759' }} 
-          />
-          <div 
-            className="transition-all duration-500" 
-            style={{ width: `${partialPercent}%`, backgroundColor: '#FF9500' }} 
-          />
-        </div>
-      </div>
-      
-      {/* Stats grid */}
-      <div className="grid grid-cols-5 gap-5">
-        <div className="flex items-center gap-3">
-          <div className="h-4 w-4 rounded-full" style={{ backgroundColor: '#34C759' }} />
-          <div>
-            <span className="text-2xl font-bold text-[#1D1D1F] tabular-nums">{count(complete)}</span>
-            <p className="text-sm font-medium text-[#6E6E73]">{t('status.complete')}</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="h-4 w-4 rounded-full" style={{ backgroundColor: '#FF9500' }} />
-          <div>
-            <span className="text-2xl font-bold text-[#1D1D1F] tabular-nums">{count(partial)}</span>
-            <p className="text-sm font-medium text-[#6E6E73]">{t('status.incomplete')}</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="h-4 w-4 rounded-full" style={{ backgroundColor: '#FF3B30' }} />
-          <div>
-            <span className="text-2xl font-bold text-[#1D1D1F] tabular-nums">{count(missing)}</span>
-            <p className="text-sm font-medium text-[#6E6E73]">{t('status.missing')}</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-3 pl-5 border-l border-border">
-          <Building2 className="h-5 w-5 text-[#6E6E73]" />
-          <div>
-            <span className="text-2xl font-bold text-[#1D1D1F] tabular-nums">{count(subsidiaries)}</span>
-            <p className="text-sm font-medium text-[#6E6E73]">{t('kpi.companies')}</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <MapPin className="h-5 w-5 text-[#6E6E73]" />
-          <div>
-            <span className="text-2xl font-bold text-[#1D1D1F] tabular-nums">{locations === null ? '—' : count(locations)}</span>
-            <p className="text-sm font-medium text-[#6E6E73]">{t('kpi.locations')}</p>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function KPICards({ data, reportingYear, byLocationCount = 0, scope3Only = false }: KPICardsProps) {
+export function KPICards({ data, scope3Only = false }: KPICardsProps) {
   const t = useTranslations('dashboard');
   return (
     <div className="space-y-5">
@@ -244,17 +124,6 @@ export function KPICards({ data, reportingYear, byLocationCount = 0, scope3Only 
         />
       </div>
       
-      {/* Data Status Bar */}
-      <DataStatusCard
-        complete={data.completedCategories}
-        partial={data.incompleteCategories}
-        missing={data.missingCategories}
-        subsidiaries={data.totalSubsidiaries}
-        locations={data.totalLocations}
-        completionRate={data.calculationCompletionRate}
-        reportingYear={reportingYear}
-        byLocationCount={byLocationCount}
-      />
     </div>
   );
 }

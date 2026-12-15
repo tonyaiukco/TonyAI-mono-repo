@@ -457,3 +457,32 @@ describe("a withdrawn record's wording (UAT round 2, BUG-R2-12)", () => {
     }
   });
 });
+
+import { slotDescription } from "../completeness-view";
+import { copyFor, recordWordsFor } from "./testing";
+
+it.each(["en", "tr"] as const)(
+  "keeps open invoice slots neutral and location actions specific in %s",
+  (locale) => {
+    const messages = MESSAGES[locale];
+    const copy = { ...copyFor("completeness", locale), words: recordWordsFor(locale) };
+    expect(slotDescription("open", copy)).toBe(messages.completeness.slot.open);
+    expect(messages.dashboard.grid.open).toBe(messages.completeness.slot.open);
+    expect(messages.dashboard.annual.entry.readOnly).toBe(locale === "tr" ? "Salt okunur" : "Read only");
+    const locationCopy = [
+      messages.subsidiaries.locations,
+      messages.subsidiaries.closure,
+      messages.companySelection.deletion.closeLocation,
+      messages.companySelection.visibility.actions,
+      messages.subsidiaries.companyTree.closed,
+      messages.subsidiaries.companyTree.actions.add_location,
+      messages.subsidiaries.companyTree.locationsTitle,
+      messages.subsidiaries.companyTree.holdsRecords,
+      messages.dashboard.annual.entry,
+      ...Object.entries(messages.errors.codes).filter(([key]) => key.startsWith("location_")).map(([, text]) => text),
+    ];
+    expect(JSON.stringify(locationCopy)).not.toMatch(
+      /pasif|kullanımdan kaldır|retir(e|ed|ement)|deactivat|inactive/i,
+    );
+  },
+);
