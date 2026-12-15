@@ -27,6 +27,7 @@ import {
   seedFuelFactorFixture,
   setTestCategory,
 } from './helpers';
+import { checkDeletionOnly, checkLocationCopy } from './location-copy';
 import { expect, test } from '@playwright/test';
 
 import {
@@ -34,7 +35,16 @@ import {
   type DashboardCategory,
   type DashboardState,
   type DashboardSummary,
+  type LocationDTO,
 } from '@tonyai/shared-types';
+
+function currentOperatingMonth() {
+  return new Intl.DateTimeFormat('sv-SE', {
+    year: 'numeric',
+    month: '2-digit',
+    timeZone: 'Europe/Istanbul',
+  }).format(new Date());
+}
 
 const path = '**/emissions/context/dashboard-completeness?**';
 test('render only: the annual drawer distinguishes loading from an absent emissions row', async ({
@@ -641,11 +651,7 @@ test('live §2 legacy closure uses the same question and retains retirement iden
   request,
 }) => {
   test.setTimeout(100000);
-  const month = new Intl.DateTimeFormat('sv-SE', {
-    year: 'numeric',
-    month: '2-digit',
-    timeZone: 'Europe/Istanbul',
-  }).format(new Date());
+  const month = currentOperatingMonth();
   const year = Number(month.slice(0, 4));
   const { headers, id, guard, organisationId } = await disposableDashboardCompany(request, 'UK', year);
   let actor: Awaited<ReturnType<typeof createBulkPrincipal>> | undefined;
@@ -869,6 +875,7 @@ test('live annual results isolate a company subtree and category grants', async 
     const { headers, id, guard } = company;
     await guard();
     await setTestCategory(request, headers, id, 2025, 'Electricity');
+    const sites: string[] = [];
     for (let i = 0; i < companies.length; i++) {
       await guard();
       const res = await request.post(API_BASE + '/locations', {
@@ -876,8 +883,9 @@ test('live annual results isolate a company subtree and category grants', async 
         data: { name: 'E2E Branch ' + i, geographyCode: 'UK', locationType: 'office', subsidiaryId: id },
       });
       expect(res.status(), await res.text()).toBe(201);
+      sites.push((await res.json()).id);
     }
-    return company;
+    return { ...company, sites };
   }
   try {
     const p = await create('sub_holding');
@@ -886,6 +894,15 @@ test('live annual results isolate a company subtree and category grants', async 
     const c = await create('child_company', a.id);
     await a.guard();
     await setTestCategory(request, a.headers, a.id, 2025, 'Natural Gas');
+    // A current closure retains the historical 2025 obligations.
+    const month = currentOperatingMonth();
+    await a.guard();
+    await assertDashboardYearOpen(a.organisationId, Number(month.slice(0, 4)));
+    const close = await request.post(API_BASE + '/locations/' + a.sites[0] + '/close', {
+      headers: a.headers,
+      data: { lastOperatingMonth: month },
+    });
+    expect(close.status(), await close.text()).toBe(200);
     for (const model of [ADMIN_EMAIL, AUDITOR_EMAIL, APPROVER_EMAIL, ENTRY_EMAIL]) {
       const limited = model === APPROVER_EMAIL || model === ENTRY_EMAIL;
       const entry = model === ENTRY_EMAIL;
@@ -909,7 +926,9 @@ test('live annual results isolate a company subtree and category grants', async 
           });
           expect(grant.status(), await grant.text()).toBe(200);
         }
-        const read = page.waitForResponse((r) => r.url().includes('/dashboard-completeness?year=2025&category=Electricity'));
+        const read = page.waitForResponse((r) =>
+          r.url().includes('/dashboard-completeness?year=2025&category=Electricity'),
+        );
         await login(page, principal?.email ?? model, {
           password: principal?.password,
           destination: '/?year=2025&category=Electricity',
@@ -917,11 +936,38 @@ test('live annual results isolate a company subtree and category grants', async 
         const summary: DashboardSummary = (await (await read).json()).data;
         const visible = summary.rows.filter((r) => r.rowKind === 'company');
         const ids = visible.map((r) => r.rowId);
-        if (limited) expect(ids.sort()).toEqual((entry ? [a.id] : [a.id, c.id]).sort());
-        else expect(ids).toEqual(expect.arrayContaining(companies.map((x) => x.id)));
-        const total = visible.reduce((sum, row) => sum + row.totals.due, 0);
-        expect(summary.totals.due).toBe(total);
-        await expect(page.getByTestId('annual-progress')).toContainText(' / ' + total);
+        if (limited) {
+          expect(ids.sort()).toEqual((entry ? [a.id] : [a.id, c.id]).sort());
+          const table = page.getByTestId('annual-table');
+          await expect(table).toContainText(a.name);
+          for (const hidden of [p, b]) {
+            expect(summary.rows.map((row) => row.rowId)).not.toContain(hidden.id);
+            await expect(table).not.toContainText(hidden.name);
+          }
+        } else expect(ids).toEqual(expect.arrayContaining(companies.map((x) => x.id)));
+        function compareCounts(totals: DashboardSummary['totals'], children: DashboardSummary['rows']) {
+          expect(children.length).toBeGreaterThan(0);
+          for (const key of ['due', 'completedDue', 'expectedYear', 'completedYear'] as const) {
+            expect(totals[key], key).toBe(children.reduce((sum, row) => sum + row.totals[key], 0));
+          }
+          expect(totals.rate).toBe(totals.due ? totals.completedDue / totals.due : null);
+        }
+        compareCounts(summary.totals, visible);
+        for (const parent of summary.rows.filter((r) => r.rowKind === 'group')) {
+          compareCounts(
+            parent.totals,
+            summary.rows.filter((r) => r.parent?.rowId === parent.rowId),
+          );
+        }
+        const card = page.getByTestId('annual-progress');
+        const { completedDue, due, completedYear, expectedYear, rate } = summary.totals;
+        await expect(card).toContainText(`Due · ${completedDue} / ${due}`);
+        await expect(card).toContainText(`Annual · ${completedYear} / ${expectedYear}`);
+        await expect(card.locator('strong').last()).toHaveText(
+          rate === null
+            ? '—'
+            : new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 1 }).format(rate),
+        );
         const group = summary.rows.find((r) => r.rowKind === 'group' && r.rowId === a.id);
         if (!entry) expect(group?.totals.due).toBe(72);
         const target = page.getByRole('button', {
@@ -944,7 +990,29 @@ test('live annual results isolate a company subtree and category grants', async 
                 other.id,
             );
             await expect(page.getByText('This entry selection is unavailable.')).toBeVisible();
+            await expect(page.getByRole('combobox').filter({ hasText: 'Select subsidiary' })).toBeVisible();
+            await expect(page.getByRole('combobox').filter({ hasText: 'Whole subsidiary' })).toBeDisabled();
+            await expect(page.getByTestId('records-table')).toHaveCount(0);
           }
+          await page.goto('/?year=2025&subsidiaryId=' + b.id);
+          await expect(page.getByTestId('context-unavailable')).toBeVisible();
+          const denied = page.getByTestId('annual-table');
+          await expect(denied).toBeVisible();
+          for (const company of companies) await expect(denied).not.toContainText(company.name);
+        }
+        if (model === AUDITOR_EMAIL) {
+          await page.goto('/subsidiaries');
+          const tree = page.getByTestId('company-tree');
+          await tree.getByRole('searchbox').fill(a.name);
+          await tree.getByRole('button', { name: new RegExp(a.name) }).first().click();
+          for (const id of a.sites) {
+            const row = page.getByTestId('panel-node-' + id);
+            await expect(row).toBeVisible();
+            await expect(row.locator('..').locator('[aria-haspopup=menu]')).toHaveCount(0);
+          }
+          await page.getByTestId('panel-node-' + a.sites[0]).click();
+          await expect(page.getByTestId('tree-panel-name')).toHaveText('E2E Branch 0');
+          await expect(page.getByTestId('tree-panel').locator('[aria-haspopup=menu]')).toHaveCount(0);
         }
         if (entry) {
           await page.goto('/?year=2025');
@@ -952,7 +1020,18 @@ test('live annual results isolate a company subtree and category grants', async 
           await expect(
             page.getByTestId('annual-table').getByRole('button', { name: /Natural Gas/ }),
           ).toHaveCount(0);
+          const filtered = page.waitForResponse((response) => {
+            const url = new URL(response.url());
+            return (
+              url.pathname.endsWith('/dashboard-completeness') &&
+              url.searchParams.get('category') === 'Natural Gas'
+            );
+          });
           await page.goto('/?year=2025&category=Natural%20Gas');
+          const gas = await filtered;
+          expect(gas.status()).toBe(200);
+          expect((await gas.json()).data.totals.expectedYear).toBe(0);
+          await expect(page.getByTestId('annual-table')).toBeVisible();
           await expect(page.getByRole('button', { name: a.name + ' · Natural Gas' })).toHaveCount(0);
         }
         await page.goto('/inventory-boundary?year=2025');
@@ -963,6 +1042,14 @@ test('live annual results isolate a company subtree and category grants', async 
         const headers = principal
           ? bearer(principal.token, a.id)
           : bearer(await getAccessToken(request, model), null);
+        if (entry) {
+          const details = await request.get(API_BASE + '/emissions/context/dashboard-completeness/details', {
+            headers,
+            params: { year: 2025, rowKind: 'company', rowId: a.id, displayCategory: 'Natural Gas' },
+          });
+          expect(details.status()).toBe(200);
+          expect((await details.json()).data).toMatchObject({ missing: [], pending: [], nextCursor: null });
+        }
         const put = async (company: string) => {
           await a.guard();
           return request.put(API_BASE + '/boundary-declarations/2025/companies/' + company + '/water', {
@@ -984,6 +1071,35 @@ test('live annual results isolate a company subtree and category grants', async 
         } else if (entry || model === AUDITOR_EMAIL) {
           expect((await put(a.id)).status()).toBe(403);
         }
+        const role =
+          model === ADMIN_EMAIL
+            ? 'masterkey'
+            : model === AUDITOR_EMAIL
+              ? 'auditor'
+              : entry
+                ? 'standard_user'
+                : 'super_admin';
+        for (const company of [a, b]) {
+          const list = await request.get(
+            API_BASE + '/locations?includeRetired=true&subsidiaryId=' + company.id,
+            { headers },
+          );
+          expect(list.status()).toBe(200);
+          const locations: LocationDTO[] = await list.json();
+          if (limited && company === b) {
+            expect(locations).toEqual([]);
+            continue;
+          }
+          expect(locations.map((site) => site.id).sort()).toEqual([...company.sites].sort());
+          for (const site of locations) {
+            const previous = treeActionsFor(
+              { role, companyIds: [a.id, c.id] },
+              { kind: 'location', id: site.id, parentId: company.id },
+            );
+            const action = site.id === a.sites[0] ? 'reopen' : 'close';
+            expect(site.closure?.actions).toEqual(previous.includes('retire') ? [action] : []);
+          }
+        }
         if (!entry) {
           const res = await request.get(API_BASE + '/company-tree', { headers });
           expect(res.status()).toBe(200);
@@ -994,11 +1110,11 @@ test('live annual results isolate a company subtree and category grants', async 
           expect(sites).toHaveLength(2);
           for (const site of sites) {
             // The tree omits the retired command from its wire actions. Compare the previous permission rule.
-            const role =
-              model === ADMIN_EMAIL ? 'masterkey' : model === AUDITOR_EMAIL ? 'auditor' : 'super_admin';
             const previous = treeActionsFor({ role, companyIds: [a.id, c.id] }, site);
             expect(site.actions).not.toContain('retire');
-            expect(site.closure.actions.includes('close')).toBe(previous.includes('retire'));
+            expect(site.closure.actions).toEqual(
+              previous.includes('retire') ? [site.id === a.sites[0] ? 'reopen' : 'close'] : [],
+            );
             if (model === AUDITOR_EMAIL) expect(site.closure.actions).toEqual([]);
           }
         }
@@ -1057,78 +1173,201 @@ test('live annual results keep the chosen year on refresh and reject invalid sel
   await expect(card).toContainText('2024');
 });
 
-test('live §2 restricts the lifecycle menu to Companies and labels closed sites in both languages', async ({
+test.describe('Location actions on touch screens', () => {
+  test.use({ hasTouch: true });
+  test('live §2 restricts the lifecycle menu to Companies and labels closed sites in both languages', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120000);
+    const month = currentOperatingMonth();
+    const { id, headers, guard } = await disposableDashboardCompany(request, 'UK', Number(month.slice(0, 4)));
+    try {
+      const name = 'E2E Menu ' + Date.now();
+      await guard();
+      const create = await request.post(API_BASE + '/locations', {
+        headers,
+        data: { subsidiaryId: id, name, locationType: 'office', geographyCode: 'UK' },
+      });
+      expect(create.status()).toBe(201);
+      const site = (await create.json()).id;
+      await guard();
+      const close = await request.post(API_BASE + '/locations/' + site + '/close', {
+        headers,
+        data: { lastOperatingMonth: month },
+      });
+      expect(close.status()).toBe(200);
+      await login(page, ADMIN_EMAIL);
+      const history = () =>
+        page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return (
+            url.pathname.endsWith('/locations') &&
+            url.searchParams.get('subsidiaryId') === id &&
+            url.searchParams.get('includeRetired') === 'true' &&
+            response.status() === 200
+          );
+        });
+      for (const [language, status, reopen] of [
+        ['en', 'Closed', 'Reopen'],
+        ['tr', 'Kapandı', 'Yeniden aç'],
+      ]) {
+        await page.goto('/subsidiaries/' + id);
+        if (language === 'tr') await page.getByRole('button', { name: 'Turkish', exact: true }).click();
+        const standalone = page.getByTestId('location-row').filter({ hasText: name });
+        await expect(standalone).toContainText(status);
+        await checkLocationCopy(standalone);
+        await expect(standalone.locator('[aria-haspopup=menu]')).toHaveCount(1);
+        await standalone.locator('[aria-haspopup=menu]').click();
+        await checkDeletionOnly(page.getByRole('menu'));
+        await page.keyboard.press('Escape');
+        for (const path of ['/subsidiaries', '/users?view=tree']) {
+          const permitted = path === '/subsidiaries';
+          await page.goto(path);
+          const tree = page.getByTestId('company-tree');
+          await tree.getByRole('searchbox').fill(name);
+          await tree
+            .getByRole('button', { name: new RegExp(name) })
+            .first()
+            .click();
+          const row = page.getByTestId('panel-node-' + site);
+          await expect(row).toContainText(status);
+          await checkLocationCopy(row.locator('..'));
+          const treeTrigger = row.locator('..').locator('[aria-haspopup=menu]');
+          await expect(treeTrigger).toHaveCount(permitted ? 1 : 0);
+          if (permitted) {
+            await treeTrigger.tap();
+            const menu = page.getByRole('menu');
+            await expect(menu.getByRole('menuitem')).toHaveText([reopen]);
+            await expect(menu).toBeInViewport({ ratio: 1 });
+            await checkLocationCopy(menu);
+            await page.keyboard.press('Escape');
+            await expect(treeTrigger).toBeFocused();
+          }
+          const initial = history();
+          await page.getByTestId('tree-action-add_location').click();
+          await initial;
+          const dialog = page.getByTestId('tree-locations-dialog');
+          const item = dialog.getByTestId('location-row').filter({ hasText: name });
+          await expect(item).toContainText(status);
+          await checkLocationCopy(dialog);
+          const trigger = item.locator('[aria-haspopup=menu]');
+          await expect(trigger).toHaveCount(1);
+          await trigger.click();
+          const action = page.getByRole('menuitem', { name: reopen, exact: true });
+          if (permitted) {
+            await action.click();
+            await expect(page.getByRole('dialog', { name: reopen, exact: true })).toBeVisible();
+            await page.keyboard.press('Escape');
+            await expect(trigger).toBeFocused();
+            if (language === 'en') {
+              await item.getByRole('button', { name: 'Edit location' }).click();
+              await dialog.getByLabel('City', { exact: true }).fill('London');
+              await guard();
+              const refreshed = history();
+              await dialog.getByRole('button', { name: 'Save location' }).click();
+              expect(await (await refreshed).json()).toContainEqual(
+                expect.objectContaining({ id: site, city: 'London' }),
+              );
+              await expect(item).toContainText(status);
+            }
+          } else {
+            await checkDeletionOnly(page.getByRole('menu'));
+            await expect(action).toHaveCount(0);
+            await page.keyboard.press('Escape');
+          }
+        }
+      }
+    } finally {
+      try {
+        await request.patch(API_BASE + '/me/preferences', { headers, data: { language: 'en' } });
+      } finally {
+        await cleanupE2ESubsidiaries(request, id);
+      }
+    }
+  });
+});
+
+test('live §2 location wording follows a saved site draft across screens in both languages', async ({
   page,
   request,
 }) => {
   test.setTimeout(120000);
-  const month = new Intl.DateTimeFormat('sv-SE', {
-    year: 'numeric',
-    month: '2-digit',
-    timeZone: 'Europe/Istanbul',
-  }).format(new Date());
-  const { id, headers, guard } = await disposableDashboardCompany(request, 'UK', Number(month.slice(0, 4)));
+  const { headers, id, name, guard } = await disposableDashboardCompany(request, 'UK', 2025);
+  const label = 'E2E Wording ' + Date.now();
   try {
-    const name = 'E2E Menu ' + Date.now();
     await guard();
     const create = await request.post(API_BASE + '/locations', {
       headers,
-      data: { subsidiaryId: id, name, locationType: 'office', geographyCode: 'UK' },
+      data: { subsidiaryId: id, name: label, locationType: 'office', geographyCode: 'UK' },
     });
     expect(create.status()).toBe(201);
     const site = (await create.json()).id;
     await guard();
-    const close = await request.post(API_BASE + '/locations/' + site + '/close', {
+    await setTestCategory(request, headers, id, 2025, 'Electricity');
+    await guard();
+    const draft = await request.post(API_BASE + '/activity-records', {
       headers,
-      data: { lastOperatingMonth: month },
+      data: {
+        subsidiaryId: id,
+        locationId: site,
+        reportingYear: 2025,
+        reportingPeriod: 'monthly',
+        periodValue: 'March',
+        category: 'Electricity',
+        activityValue: 42,
+        activityUnit: 'kWh',
+      },
     });
-    expect(close.status()).toBe(200);
+    expect(draft.status(), await draft.text()).toBe(201);
+    const record = (await draft.json()).id;
     await login(page, ADMIN_EMAIL);
-    const old = /retire|deactivate|\(inactive\)|kullanımdan|devre dışı|\(pasif\)/i;
-    for (const [language, status, reopen] of [
-      ['en', 'Closed', 'Reopen'],
-      ['tr', 'Kapandı', 'Yeniden aç'],
-    ]) {
+    for (const language of ['en', 'tr']) {
       await page.goto('/subsidiaries/' + id);
       if (language === 'tr') await page.getByRole('button', { name: 'Turkish', exact: true }).click();
-      const standalone = page.getByTestId('location-row').filter({ hasText: name });
-      await expect(standalone).toContainText(status);
-      await expect(standalone).not.toContainText(old);
-      await expect(standalone.locator('[aria-haspopup=menu]')).toHaveCount(1);
-      await standalone.locator('[aria-haspopup=menu]').click();
-      await expect(page.getByRole('menuitem', { name: reopen })).toHaveCount(0);
-      await page.keyboard.press('Escape');
-      for (const path of ['/subsidiaries', '/users?view=tree']) {
-        const permitted = path === '/subsidiaries';
-        await page.goto(path);
-        const tree = page.getByTestId('company-tree');
-        await tree.getByRole('searchbox').fill(name);
-        await tree
-          .getByRole('button', { name: new RegExp(name) })
-          .first()
-          .click();
-        const row = page.getByTestId('panel-node-' + site);
-        await expect(row).toContainText(status);
-        await expect(row).not.toContainText(old);
-        await expect(row.locator('..').locator('[aria-haspopup=menu]')).toHaveCount(permitted ? 1 : 0);
-        await page.getByTestId('tree-action-add_location').click();
-        const dialog = page.getByTestId('tree-locations-dialog');
-        const item = dialog.getByTestId('location-row').filter({ hasText: name });
-        await expect(item).toContainText(status);
-        const trigger = item.locator('[aria-haspopup=menu]');
-        await expect(trigger).toHaveCount(1);
-        await trigger.click();
-        const action = page.getByRole('menuitem', { name: reopen, exact: true });
-        if (permitted) {
-          await action.click();
-          await expect(page.getByRole('dialog', { name: reopen, exact: true })).toBeVisible();
-          await page.keyboard.press('Escape');
-          await expect(trigger).toBeFocused();
-        } else {
-          await expect(action).toHaveCount(0);
-          await page.keyboard.press('Escape');
-        }
-      }
+      const row = page.getByTestId('location-row').filter({ hasText: label });
+      await row.locator('[aria-haspopup=menu]').click();
+      await checkDeletionOnly(page.getByRole('menu'));
+      await page.getByRole('menuitem').click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toContainText(
+        language === 'en' ? 'This location has records' : 'Bu konumun kayıtları var',
+      );
+      await checkLocationCopy(dialog);
+      await page.goto('/subsidiaries');
+      const tree = page.getByTestId('company-tree');
+      await tree.getByRole('searchbox').fill(label);
+      await tree
+        .getByRole('button', { name: new RegExp(label) })
+        .first()
+        .click();
+      await page.getByTestId('panel-node-' + site).click();
+      await expect(page.getByTestId('tree-panel-name')).toHaveText(label);
+      await checkLocationCopy(page.getByTestId('tree-panel'));
+      await page.getByTestId('tree-action-move').click();
+      await expect(page.getByTestId('tree-move-holds-records')).toContainText(
+        language === 'en' ? 'Close the location' : 'konumu kapatın',
+      );
+      await checkLocationCopy(dialog);
+      await page.goto('/?year=2025&subsidiaryId=' + id + '&category=Electricity');
+      await page
+        .getByTestId('annual-table')
+        .getByRole('button', { name: new RegExp(name + ' · ') })
+        .first()
+        .click();
+      const link = dialog.locator('a[href*="recordId=' + record + '"]');
+      await expect(link).toContainText(label);
+      await checkLocationCopy(dialog);
+      await link.click();
+      const vault = page.getByTestId('evidence-vault');
+      await expect(vault).toHaveAttribute('data-mode', 'record');
+      await checkLocationCopy(vault);
+      await checkLocationCopy(page.getByTestId('records-table-row').filter({ hasText: label }));
+      const picker = page.getByRole('combobox').filter({ hasText: label });
+      await checkLocationCopy(picker);
+      await picker.click();
+      await expect(page.getByRole('listbox')).toContainText(label);
+      await checkLocationCopy(page.getByRole('listbox'));
     }
   } finally {
     try {

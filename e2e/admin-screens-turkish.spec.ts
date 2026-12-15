@@ -1,3 +1,4 @@
+import { checkDeletionOnly } from './location-copy';
 import { test, expect, request as playwrightRequest } from '@playwright/test';
 import trAudit from '../apps/web/messages/tr/audit.json';
 import trSelection from '../apps/web/messages/tr/companySelection.json';
@@ -59,6 +60,12 @@ test('Subsidiaries, Review and Audit speak Turkish', async ({ page }) => {
   // The company page: its locations under "Konum / Şube", its period locks.
   await page.goto(`/subsidiaries/${SUB.energy}`);
   await expect(page.getByText(trSubsidiaries.locations.heading, { exact: true })).toBeVisible();
+  const menuTrigger = page.getByTestId('location-row').filter({ hasText: 'Ankara Power Plant' }).locator('[aria-haspopup=menu]');
+  await expect(menuTrigger).toHaveCount(1);
+  await menuTrigger.click();
+  await checkDeletionOnly(page.getByRole('menu'));
+  await page.keyboard.press('Escape');
+  await expect(menuTrigger).toBeFocused();
   await page.getByRole('button', { name: trSubsidiaries.detail.periods }).click();
   await expect(page.getByRole('dialog').getByText(trSubsidiaries.locks.title, { exact: true })).toBeVisible();
   await expect(page.getByText(trSubsidiaries.locks.closeTitle, { exact: true })).toBeVisible();
