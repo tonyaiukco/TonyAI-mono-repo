@@ -494,6 +494,7 @@ function CarbonDashboardInner() {
       <SubsidiaryDetail
         row={selectedRow}
         annualCompany={company}
+        scope3Only={scope3Only}
         emissionsStatus={!emissions.source ? 'loading' : emissions.error ? 'error' : 'ready'}
         reportingYear={context?.year ?? null}
         open={!!company}

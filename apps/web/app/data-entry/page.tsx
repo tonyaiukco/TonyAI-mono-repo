@@ -501,12 +501,14 @@ function DataEntryPageInner() {
   } | null>(null);
   const deepLinkHandled = useRef(false);
   const [subsLoading, setSubsLoading] = useState(true);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  // The vault and edit guards share the record as opened or last saved.
+  const [editingRecord, setEditingRecord] = useState<ActivityRecordDTO | null>(null);
+  const editingId = editingRecord?.id ?? null;
   // The open record's `updatedAt` as this form read or last saved it, sent as
   // `seenUpdatedAt` with every edit: a record changed elsewhere since is
   // refused as `record_changed` rather than overwritten (self-gen-model review).
-  const [editingVersion, setEditingVersion] = useState<string | null>(null);
-  const [editingCreatedBy, setEditingCreatedBy] = useState<string | null>(null);
+  const editingVersion = editingRecord?.updatedAt ?? null;
+  const editingCreatedBy = editingRecord?.createdBy ?? null;
   const canSubmit = canSubmitEntry(user, editingId, editingCreatedBy);
   // Edit mode (BUG-R2-03): entered only by the Edit action. In it, a change of
   // category, type, year, period or location re-files the SAME record, and the
@@ -1584,9 +1586,7 @@ function DataEntryPageInner() {
   function fillForm(rec: ActivityRecordDTO) {
     clearEditChoices();
     setCopying(false);
-    setEditingId(rec.id);
-    setEditingVersion(rec.updatedAt);
-    setEditingCreatedBy(rec.createdBy);
+    setEditingRecord(rec);
     setSubsidiaryId(rec.subsidiaryId);
     setLocationId(rec.locationId ?? "");
     setReportingYear(rec.reportingYear);
@@ -1649,9 +1649,7 @@ function DataEntryPageInner() {
     // A new record now: answers still due for the record left behind (a save,
     // a submit) belong to it, not to this form (outside review of b8b0d78b).
     beginFormSession();
-    setEditingId(null);
-    setEditingVersion(null);
-    setEditingCreatedBy(null);
+    setEditingRecord(null);
     setEditingTuple(null);
     setOwnUnit(null);
     setOwnBasis(null);
@@ -1717,9 +1715,7 @@ function DataEntryPageInner() {
     resetInputs(null, null, category);
     setPreview(null);
     setPreviewError(null);
-    setEditingId(null);
-    setEditingVersion(null);
-    setEditingCreatedBy(null);
+    setEditingRecord(null);
     setEditingTuple(null);
     setLocationId("");
     setVerdict({
@@ -1952,11 +1948,9 @@ function DataEntryPageInner() {
       setCopying(false);
       const wasEditing = editMode;
       afterEditSaved();
-      setEditingId(rec.id);
-      setEditingVersion(rec.updatedAt);
+      setEditingRecord(rec);
       setFormBaseline(null);
     setAmountBaseline(null);
-      setEditingCreatedBy(rec.createdBy);
       setEditingTuple(tupleOf(rec));
       // The saved record is the open one again: its own unit is the one saved.
       setOwnUnit(rec.activityUnit);
@@ -2050,11 +2044,9 @@ function DataEntryPageInner() {
       afterEditSaved();
       // Keep the saved record "current" so that if submit is blocked (evidence
       // or anomaly gate), the vault + variance field stay visible to fix + retry.
-      setEditingId(rec.id);
-      setEditingVersion(rec.updatedAt);
+      setEditingRecord(rec);
       setFormBaseline(null);
     setAmountBaseline(null);
-      setEditingCreatedBy(rec.createdBy);
       setEditingTuple(tupleOf(rec));
       // The saved record is the open one again: its own unit is the one saved.
       setOwnUnit(rec.activityUnit);
@@ -2982,7 +2974,7 @@ function DataEntryPageInner() {
                   the record can be submitted (FR §4.1, K3). */}
               <EvidenceVault
                 key={editingId ? `${editingId}:${evidenceVersion}` : "held"}
-                recordId={editingId}
+                saved={editingRecord}
                 category={category}
                 onCountChange={handleEvidenceCountChange}
                 onShareWithYear={gasShortcut?.offered ? startShareWithYear : null}

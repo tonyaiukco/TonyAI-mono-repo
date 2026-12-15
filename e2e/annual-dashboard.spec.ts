@@ -66,31 +66,41 @@ test('render only: the annual drawer distinguishes loading from an absent emissi
   await expect(drawer).not.toContainText('Emissions data could not be loaded.');
 });
 
-test('live annual results use the authorised API selection', async ({ page }) => {
-  await login(page, ADMIN_EMAIL);
-  const response = page.waitForResponse((r) => r.url().includes('/dashboard-completeness?year=2025'));
-  await page.goto('/?year=2025');
-  const result = await response;
-  expect(result.status()).toBe(200);
-  const data: DashboardSummary = (await result.json()).data;
-  expect(data.rows.length).toBeGreaterThan(0);
-  const company = data.rows.find((r) => r.rowKind === 'company' && r.cells.some((c) => c.expectedYear > 0))!;
-  const cell = company.cells.find((c) => c.expectedYear > 0)!;
-  const row = page
-    .getByTestId('annual-table')
-    .locator('tbody tr[data-kind="company"]')
-    .filter({ has: page.getByRole('button', { name: company.name, exact: true }) });
-  await expect(row).toBeVisible();
-  const button = row.getByRole('button', {
-    name: company.name + ' · ' + enCategories[cell.displayCategory] + ' · ',
-  });
-  await expect(button).toHaveAccessibleName(
-    new RegExp('Annual · ' + cell.completedYear + ' / ' + cell.expectedYear + '$'),
-  );
-  await button.press('Enter');
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(button).toBeFocused();
+test('live annual results use the authorised API selection', async ({ page, request }) => {
+  const { id, headers, guard } = await disposableDashboardCompany(request, 'UK', 2025);
+  try {
+    await guard();
+    await setTestCategory(request, headers, id, 2025, 'Electricity');
+    await login(page, ADMIN_EMAIL);
+    const query = 'year=2025&subsidiaryId=' + id;
+    const response = page.waitForResponse((r) => r.url().includes('/dashboard-completeness?' + query));
+    await page.goto('/?' + query);
+    const result = await response;
+    expect(result.status()).toBe(200);
+    const data: DashboardSummary = (await result.json()).data;
+    const company = data.rows.find((r) => r.rowKind === 'company' && r.rowId === id);
+    if (!company) throw new Error('The selected company is missing from the annual response');
+    const cell = company.cells.find((c) => c.displayCategory === 'Electricity');
+    if (!cell) throw new Error('The declared Electricity cell is missing from the annual response');
+    expect(cell.expectedYear).toBe(12);
+    const row = page
+      .getByTestId('annual-table')
+      .locator('tbody tr[data-kind="company"]')
+      .filter({ has: page.getByRole('button', { name: company.name, exact: true }) });
+    await expect(row).toBeVisible();
+    const button = row.getByRole('button', {
+      name: company.name + ' · ' + enCategories[cell.displayCategory] + ' · ',
+    });
+    await expect(button).toHaveAccessibleName(
+      new RegExp('Annual · ' + cell.completedYear + ' / ' + cell.expectedYear + '$'),
+    );
+    await button.press('Enter');
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(button).toBeFocused();
+  } finally {
+    await cleanupE2ESubsidiaries(request, id);
+  }
 });
 
 test('live §2 AC2–3 retain both drafts across a March cutoff and reopening', async ({ page, request }) => {
@@ -1023,7 +1033,9 @@ test('live annual results keep the chosen year on refresh and reject invalid sel
   const result = page.waitForResponse((r) => r.url().includes('/dashboard-completeness?year=2025'));
   await page.goto('/?year=2025');
   const data: DashboardSummary = (await (await result).json()).data;
-  await expect(card).toContainText(data.totals.completedDue + ' / ' + data.totals.due);
+  const { completedDue, due, completedYear, expectedYear } = data.totals;
+  await expect(card).toContainText('Due · ' + (due ? completedDue + ' / ' + due : '—'));
+  await expect(card).toContainText('Annual · ' + (expectedYear ? completedYear + ' / ' + expectedYear : '—'));
   for (const event of ['focus', 'visibilitychange']) {
     const fresh = page.waitForResponse((r) => r.url().includes('/dashboard-completeness?year=2025'));
     await page.evaluate(

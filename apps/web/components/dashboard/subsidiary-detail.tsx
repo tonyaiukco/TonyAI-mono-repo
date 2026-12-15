@@ -34,6 +34,7 @@ import { cn } from '@/lib/utils';
 
 interface SubsidiaryDetailProps {
   emissionsStatus?: "loading" | "error" | "ready";
+  scope3Only?: boolean;
   annualCompany?: import("@/lib/types").DashboardRow;
   /** The matrix row, not the mock view model — the invoice grid needs
    *  `trackingGranularity` and the per-cell `coverage`, both of which
@@ -98,6 +99,7 @@ const statusConfig: Record<DataStatus, {
 
 export function SubsidiaryDetail({
   annualCompany,
+  scope3Only,
   emissionsStatus,
   row,
   reportingYear,
@@ -128,6 +130,10 @@ export function SubsidiaryDetail({
               <p role="status">{tCommon("loading")}</p>
             ) : emissionsStatus === "error" ? (
               <p role="alert">{tDashboard("overview.loadFailed")}</p>
+            ) : scope3Only ? (
+              <p className="text-muted-foreground" data-testid="drawer-not-covered">
+                {tDashboard("notCovered")}
+              </p>
             ) : row ? (
               row.cells.map((c) => (
                 <div key={c.category} className="flex justify-between">
