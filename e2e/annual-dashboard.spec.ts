@@ -147,8 +147,7 @@ test('live §2 AC2–3 retain both drafts across a March cutoff and reopening', 
     });
     expect(invalid.ok()).toBe(false);
     expect((await invalid.json()).code).toBe('location_operating_month_invalid');
-    await login(page, ADMIN_EMAIL);
-    await page.goto('/subsidiaries');
+    await login(page, ADMIN_EMAIL, { destination: '/subsidiaries' });
     await page.getByTestId('company-tree').getByRole('searchbox').fill(siteName);
     await page
       .getByTestId('company-tree')
@@ -910,9 +909,11 @@ test('live annual results isolate a company subtree and category grants', async 
           });
           expect(grant.status(), await grant.text()).toBe(200);
         }
-        await login(page, principal?.email ?? model, { password: principal?.password });
-        const read = page.waitForResponse((r) => r.url().includes('/dashboard-completeness?year=2025'));
-        await page.goto('/?year=2025&category=Electricity');
+        const read = page.waitForResponse((r) => r.url().includes('/dashboard-completeness?year=2025&category=Electricity'));
+        await login(page, principal?.email ?? model, {
+          password: principal?.password,
+          destination: '/?year=2025&category=Electricity',
+        });
         const summary: DashboardSummary = (await (await read).json()).data;
         const visible = summary.rows.filter((r) => r.rowKind === 'company');
         const ids = visible.map((r) => r.rowId);

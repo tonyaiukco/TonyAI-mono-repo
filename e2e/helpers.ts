@@ -187,6 +187,8 @@ export async function switchUser(page: Page, email: string, options: LoginOption
 }
 
 export interface LoginOptions {
+  /** For flows testing another screen, skip the extra dashboard round trip after tile selection. */
+  destination?: '/data-entry' | '/review' | '/users' | '/subsidiaries' | `/?${string}`;
   password?: string;
   /**
    * The tile to choose on the company picker (phase3 design D4): a company id,
@@ -200,18 +202,18 @@ export interface LoginOptions {
 
 /**
  * Logs in via the real Supabase-backed login form and waits to land on the
- * dashboard (middleware redirects unauthenticated users to /login). A person
+ * dashboard by default, or the requested destination. A person
  * with several memberships meets the company picker first; the tile chosen is
  * `options.membership` (see `LoginOptions`). A string third argument is the
  * password, as before memberships.
  */
 export async function login(page: Page, email: string, options: string | LoginOptions = {}): Promise<void> {
-  const { password = PASSWORD, membership } = typeof options === 'string' ? { password: options } : options;
+  const { password = PASSWORD, membership, destination } = typeof options === 'string' ? { password: options } : options;
   await page.goto('/login');
   await page.locator('#email').fill(email);
   await page.locator('#password').fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await landAfterSignIn(page, membership ?? DEFAULT_MEMBERSHIP[email]);
+  await landAfterSignIn(page, membership ?? DEFAULT_MEMBERSHIP[email], destination);
 }
 
 /**
@@ -220,10 +222,20 @@ export async function login(page: Page, email: string, options: string | LoginOp
  * Titles are found by test id, so a user whose profile language is Turkish
  * signs in the same way (LP4-04 slice 2 PR B).
  */
-export async function landAfterSignIn(page: Page, membership?: string): Promise<void> {
+export async function landAfterSignIn(
+  page: Page,
+  membership?: string,
+  destination?: LoginOptions['destination'],
+): Promise<void> {
   const dashboard = page.getByTestId('dashboard-title');
   const picker = page.getByTestId('select-company-title');
   await expect(dashboard.or(picker)).toBeVisible();
+  if (destination) {
+    if (await picker.isVisible()) await selectTile(page, membership);
+    const current = new URL(page.url());
+    if (current.pathname + current.search !== destination) await page.goto(destination);
+    return;
+  }
   if (await picker.isVisible()) await chooseMembership(page, membership);
   await page.waitForURL((url) => url.pathname === '/');
   await expect(dashboard).toBeVisible();
@@ -252,6 +264,12 @@ export function membershipTile(page: Page, membership: string) {
  * membership named, the root's tile when there is one, else the first.
  */
 export async function chooseMembership(page: Page, membership?: string): Promise<void> {
+  await selectTile(page, membership);
+  if (new URL(page.url()).pathname !== '/') await page.goto('/');
+  await expect(page.getByTestId('dashboard-title')).toBeVisible();
+}
+
+async function selectTile(page: Page, membership?: string): Promise<void> {
   await expect(page.getByTestId('select-company-title')).toBeVisible();
   const tiles = page.getByTestId('select-company-tiles').getByRole('button');
   await expect(tiles.first()).toBeVisible();
@@ -259,11 +277,8 @@ export async function chooseMembership(page: Page, membership?: string): Promise
   if (membership !== undefined) tile = membershipTile(page, membership);
   else tile = (await rootMembershipTile(page).count()) > 0 ? rootMembershipTile(page) : tiles.first();
   await tile.click();
-  // PR2: the tile's own destination first; the helpers' callers then start
-  // from the dashboard, as before.
+  // Wait for the real membership switch before opening another screen.
   await page.waitForURL((url) => (TILE_DESTINATIONS as readonly string[]).includes(url.pathname));
-  if (new URL(page.url()).pathname !== '/') await page.goto('/');
-  await expect(page.getByTestId('dashboard-title')).toBeVisible();
 }
 
 /** The tab's stored selection (`MEMBERSHIP_STORAGE_KEY` in `apps/web/lib/store.ts`): per tab, in sessionStorage. */

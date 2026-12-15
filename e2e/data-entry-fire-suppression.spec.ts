@@ -45,8 +45,7 @@ const fire = en.inputs.fireSuppression;
 const QUERY = { category: 'Fire Suppression', reportingPeriod: 'annual', periodValue: 'Annual' } as const;
 
 async function openForm(page: Page, category: keyof typeof enCategories): Promise<void> {
-  await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
-  await page.goto('/data-entry');
+  await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP, destination: '/data-entry' });
   await pickByFieldLabel(page, en.subsidiary, SUBSIDIARY);
   await pickByFieldLabel(page, en.category, enCategories[category]);
   await pickByFieldLabel(page, en.reportingYear, String(E2E_TR_INPUTS_YEAR));

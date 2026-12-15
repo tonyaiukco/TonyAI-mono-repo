@@ -325,29 +325,38 @@ test('a reports link naming another company: the header reads unavailable and th
   for (const button of exports) await expect(button).toBeEnabled();
 });
 
-/** Fails the next `count` reads of the subsidiary list with a 503, then lets them through. */
-async function failSubsidiaryList(page: Page, count: number) {
-  let failures = count;
-  await page.route(/\/api\/v1\/subsidiaries(\?|$)/, async (route) => {
-    if (route.request().method() === 'GET' && failures > 0) {
-      failures -= 1;
-      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'service_unavailable' }) });
-      return;
+// The dashboard can still fetch subsidiaries after login. Only fail reads
+// from the Reports document, including any duplicate mount reads, until retry.
+async function failReportsListUntilRetry(page: Page) {
+  const list = /\/api\/v1\/subsidiaries(\?|$)/;
+  await page.route(list, async (route) => {
+    const request = route.request();
+    if (request.method() !== 'GET' || new URL(request.frame().url()).pathname !== '/reports') {
+      return route.continue();
     }
-    await route.continue();
+    await route.fulfill({ status: 503, json: { code: 'service_unavailable' } });
   });
+  return async () => {
+    await expect(page.getByTestId('reports-subsidiaries-failed')).toBeVisible();
+    await page.unroute(list);
+    const restored = page.waitForResponse((response) =>
+      list.test(response.url()) && response.request().method() === 'GET' && response.ok(),
+    );
+    await page.getByTestId('reports-subsidiaries-retry').click();
+    await restored;
+    await expect(page.getByTestId('reports-subsidiaries-failed')).toHaveCount(0);
+  };
 }
 
 test('a reports company selection the failed subsidiary list could not check: exports off with the reason, enabled once a retry loads the list', async ({ page }) => {
   // Group B review: a failed list read must not leave the exports off for good.
   await login(page, AUDITOR_EMAIL, { membership: SUB.gas });
-  await failSubsidiaryList(page, 1);
+  const retry = await failReportsListUntilRetry(page);
   await page.goto(`/reports?year=${E2E_YEAR}&subsidiaryId=${SUB.gas}&scope=all&category=all`);
   const exports = ['Download PDF', 'Export Excel', 'Export CSV'].map((name) => page.getByRole('button', { name, exact: true }));
   await expect(page.getByTestId('reports-export-unchecked')).toBeVisible();
   for (const button of exports) await expect(button).toBeDisabled();
-  await page.getByTestId('reports-subsidiaries-retry').click();
-  await expect(page.getByTestId('reports-subsidiaries-failed')).toHaveCount(0);
+  await retry();
   await expect(page.getByTestId('reports-export-unchecked')).toHaveCount(0);
   await expect(page.getByTestId('report-preview-subtitle')).toContainText('TonyAI Gas');
   for (const button of exports) await expect(button).toBeEnabled();
@@ -356,12 +365,11 @@ test('a reports company selection the failed subsidiary list could not check: ex
 test('with "all" selected, a failed subsidiary list is retried beside the filter, which then offers the company again', async ({ page }) => {
   // The owner's review of group B: the retry does not depend on the selection.
   await login(page, AUDITOR_EMAIL, { membership: SUB.gas });
-  await failSubsidiaryList(page, 1);
+  const retry = await failReportsListUntilRetry(page);
   await page.goto(`/reports?${CANONICAL_DEFAULT}`);
   await expect(page.getByTestId('reports-subsidiaries-failed')).toBeVisible();
   await expect(page.getByTestId('reports-export-unchecked')).toHaveCount(0);
-  await page.getByTestId('reports-subsidiaries-retry').click();
-  await expect(page.getByTestId('reports-subsidiaries-failed')).toHaveCount(0);
+  await retry();
   await pick(page, 'context-subsidiary', 'TonyAI Gas (UK)');
   await expect(page).toHaveURL(new RegExp(`subsidiaryId=${SUB.gas}`));
   await expect(page.getByTestId('report-preview-subtitle')).toContainText('TonyAI Gas');

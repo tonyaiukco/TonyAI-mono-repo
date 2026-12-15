@@ -71,8 +71,7 @@ test('each routed super admin opens the reporter’s PDF from their own package'
       expect(batch?.status).toBe('submitted');
       const reviewerPage = await browser.newPage();
       try {
-        await login(reviewerPage, reviewer.email, { password: reviewer.password, membership: company });
-        await reviewerPage.goto('/review');
+        await login(reviewerPage, reviewer.email, { password: reviewer.password, membership: company, destination: '/review' });
         await reviewerPage.getByTestId('review-tab-batches').click();
         const card = reviewerPage.locator(`[data-testid="review-package-card"][data-package-id="${batch!.fuelBatchId}"]`);
         await expect(card).toBeVisible();
