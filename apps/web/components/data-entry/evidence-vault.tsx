@@ -20,8 +20,8 @@ import { Button } from "@/components/ui/button";
 import { LoadMoreButton } from "@/components/ui/load-more-button";
 import { appendById, isStaleCursor } from "@/lib/cursor-pages";
 import { api, ApiError } from "@/lib/api";
-import { EVIDENCE_ALLOWED_MIME_TYPES, isEvidenceRequired } from "@/lib/types";
-import type { EvidenceDTO } from "@/lib/types";
+import { EVIDENCE_ALLOWED_MIME_TYPES, isTrueZero, isEvidenceRequired } from "@/lib/types";
+import type { ActivityRecordDTO, EvidenceDTO } from "@/lib/types";
 import {
   detachSuccessMessage,
   readEvidencePage,
@@ -63,7 +63,7 @@ function formatSize(bytes: number, locale: Locale, t: (key: "size.mb" | "size.kb
 
 interface EvidenceVaultProps {
   /** The saved record, or null for a record not saved yet (BUG-R2-05). */
-  recordId: string | null;
+  saved: ActivityRecordDTO | null;
   category: string;
   canManage: boolean;
   onCountChange?: (count: number) => void;
@@ -89,10 +89,10 @@ interface EvidenceVaultProps {
  * browser (BUG-R2-05); the page uploads them to the record its save creates.
  */
 export function EvidenceVault(props: EvidenceVaultProps) {
-  return props.recordId === null ? (
+  return props.saved === null ? (
     <HeldVault {...props} />
   ) : (
-    <RecordVault {...props} recordId={props.recordId} />
+    <RecordVault {...props} saved={props.saved} />
   );
 }
 
@@ -347,14 +347,14 @@ function HeldVault({
 }
 
 function RecordVault({
-  recordId,
-  category,
+  saved,
   canManage,
   onCountChange,
   failedFiles = [],
   onFailedFileDone,
   onShareWithYear = null,
-}: EvidenceVaultProps & { recordId: string }) {
+}: EvidenceVaultProps & { saved: ActivityRecordDTO }) {
+  const { id: recordId, category } = saved;
   const t = useTranslations("evidence");
   const locale = useLocale();
   const words = useRecordWords();
@@ -372,7 +372,7 @@ function RecordVault({
   const [retrying, setRetrying] = useState<File | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const required = isEvidenceRequired(category);
+  const required = isEvidenceRequired(category) && !isTrueZero(saved);
 
   // A refresh (an upload, a removal) starts a new chain; a "load more" still
   // in flight from the old one must not append its page to the new first page.

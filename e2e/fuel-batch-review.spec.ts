@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import trFuel from '../apps/web/messages/tr/fuel.json';
-import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+import { test } from './bulk-fixtures';
 import { readFileSync } from 'node:fs';
 import enErrors from '../apps/web/messages/en/errors.json';
 import enFuel from '../apps/web/messages/en/fuel.json';
@@ -15,6 +16,7 @@ import {
   SUB,
   bearer,
   cleanupFuelData,
+  deleteBulkMappingsSince,
   createBulkUploadDraft,
   csvFile,
   getAccessToken,
@@ -45,6 +47,8 @@ import {
  * `afterAll` (`cleanupFuelData` takes recorded bulk uploads too).
  */
 test.describe.configure({ mode: 'serial' });
+// The disposable reporter uses Auth admin traffic.
+test.use({ trace: 'off' });
 
 const LITRES = 1168;
 const PLATE = '34 ABC 123';
@@ -167,11 +171,10 @@ async function uploadAsCentralReporter(request: APIRequestContext, headers: Reco
 
 /** Sign in and, for a person of several memberships, choose one on the company picker (phase3 design D4). */
 async function signInTo(page: Page, email: string, membership: string): Promise<void> {
-  await login(page, email, { membership });
+  await login(page, email, { membership, destination: '/review' });
 }
 
-async function openQueue(page: Page): Promise<void> {
-  await page.goto('/review');
+async function waitForQueue(page: Page): Promise<void> {
   await expect(page.getByTestId('review-tab-batches')).not.toContainText('—');
 }
 
@@ -207,7 +210,7 @@ test("a central reporter's package awaits the owning company's super_admin, and 
   expect(await pendingRecords(request, approver, null)).toBe(recordsBefore + 1);
 
   await signInTo(page, APPROVER_EMAIL, SUB.logistics);
-  await openQueue(page);
+  await waitForQueue(page);
   await expect(page.getByTestId('review-tab-records')).toHaveText(enFuel.review.recordsTab.replace('{count}', String(recordsBefore)));
   await expect(page.getByTestId('review-tab-batches')).toHaveText(enFuel.review.packagesTab.replace('{count}', '1'));
 
@@ -291,7 +294,8 @@ test("a central reporter's package awaits the owning company's super_admin, and 
   expect(await counted(request, approver)).toBeCloseTo(T0, 6);
 
   // The queue marks it revised.
-  await openQueue(page);
+  await page.goto('/review');
+  await waitForQueue(page);
   await expect(page.getByTestId('review-tab-batches')).toHaveText(enFuel.review.packagesTab.replace('{count}', '1'));
   await page.getByTestId('review-tab-batches').click();
   await expect(card).toContainText(enFuel.card.revised);
@@ -341,7 +345,7 @@ test("a central reporter's package awaits the owning company's super_admin, and 
   const second = await browser.newPage();
   try {
     await signInTo(second, APPROVER_EMAIL, SUB.logistics);
-    await openQueue(second);
+    await waitForQueue(second);
     await second.getByTestId('review-tab-batches').click();
     await second.getByTestId('review-package-open').click();
     const stale = second.getByRole('dialog');
@@ -358,9 +362,22 @@ test("a central reporter's package awaits the owning company's super_admin, and 
   await expect(page.getByTestId('review-tab-batches')).toHaveText(enFuel.review.packagesTab.replace('{count}', '0'));
 });
 
-test('a 6,000-row package opens on its summary in both languages and exports every filtered row', async ({ request, browser }) => {
+// The gas-bill cases import four files as entry@. Isolate this
+// upload from that user's five-per-minute budget even on fast runners.
+test('a 6,000-row package opens on its summary in both languages and exports every filtered row', async ({ request, browser, principal }) => {
   test.setTimeout(240_000);
-  const author = as(await getAccessToken(request, ENTRY_EMAIL), CENTRAL_REPORTER_MEMBERSHIP);
+  const startedAt = Date.now();
+  const reporter = await principal(ENTRY_EMAIL);
+  try {
+    await checkLargePackage(request, browser, as(reporter.token, CENTRAL_REPORTER_MEMBERSHIP));
+  } finally {
+    await cleanupFuelData(request);
+    const admin = bearer(await getAccessToken(request, ADMIN_EMAIL));
+    await deleteBulkMappingsSince(request, admin, startedAt, 'Mobile Combustion', reporter.id);
+  }
+});
+
+async function checkLargePackage(request: APIRequestContext, browser: Browser, author: Record<string, string>) {
   const approver = as(await getAccessToken(request, APPROVER_EMAIL), SUB.logistics);
   const file = csvFile('e2e-large-fuel-package.csv', [
     ['Company', 'Plate', 'Product', 'Litres', 'Date'],
@@ -380,7 +397,7 @@ test('a 6,000-row package opens on its summary in both languages and exports eve
         const requests: string[] = [];
         page.on('request', req => { if (req.url().startsWith(base)) requests.push(req.url()); });
         await signInTo(page, APPROVER_EMAIL, SUB.logistics);
-        await openQueue(page);
+        await waitForQueue(page);
         await page.getByTestId('review-tab-batches').click();
         await page.getByTestId('review-package-open').click();
         const sheet = page.getByRole('dialog');
@@ -417,4 +434,4 @@ test('a 6,000-row package opens on its summary in both languages and exports eve
   } finally {
     await request.patch(`${API_BASE}/me/preferences`, { headers: approver, data: { language: 'en' } });
   }
-});
+}

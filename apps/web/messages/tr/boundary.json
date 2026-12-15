@@ -1,4 +1,14 @@
 {
+  "water": {
+    "title": "Su",
+    "unset": "Seçilmedi",
+    "include": "Dahil et",
+    "exclude": "Hariç tut",
+    "confirm": "{year} yılında {name} için su hariç tutulsun mu? Etkilenen kayıt sayısı: {count}.",
+    "cancel": "Vazgeç",
+    "unavailable": "Şirkete erişilemiyor",
+    "missing": "Beyan bulunamadı"
+  },
   "title": "Envanter sınırı",
   "subtitle": "Bir yılın envanterinin kapsadığı bağlı şirketler, konumlar, kategoriler ve adlandırılmış kaynaklar",
   "readOnly": "Bir sınırı yalnızca bir Masterkey beyan edebilir, onaylayabilir ya da silebilir. Siz görüntüleyebilirsiniz.",

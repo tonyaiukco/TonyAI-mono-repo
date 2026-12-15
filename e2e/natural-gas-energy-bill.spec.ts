@@ -98,7 +98,7 @@ const SUBSIDIARY_OPTION = 'TonyAI Logistics (TR)';
 /** A request's headers in the lane: the membership through which the token's person reaches Logistics. */
 const lane = (token: string) => bearerFor(token, SUB.logistics);
 /** `entry@` signs in to the lane under its central reporter membership. */
-const LANE_LOGIN = { membership: CENTRAL_REPORTER_MEMBERSHIP };
+const LANE_LOGIN = { membership: CENTRAL_REPORTER_MEMBERSHIP, destination: '/data-entry' } as const;
 const LOGISTICS = 'TonyAI Logistics';
 const EXPECTED_KG = 1000 * (E2E_TR_INPUTS.referenceNcv / E2E_TR_INPUTS.referenceGcv) * E2E_TR_INPUTS.gasFactor;
 
@@ -146,7 +146,6 @@ const basis = (page: Page, value: 'net' | 'gross', unit: 'kWh' | 'MWh' = 'kWh') 
 /** A new Data Entry form on the lane's Natural Gas Q1, with the user's unit picked. */
 async function newBill(page: Page, unit: 'kWh' | 'MWh') {
   await login(page, ENTRY_EMAIL, LANE_LOGIN);
-  await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.category, enCategories['Natural Gas']);
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_TR_INPUTS_YEAR));
@@ -174,7 +173,6 @@ test('an imported gross kWh bill keeps its basis through an edit on Data Entry, 
 
   // Data Entry: the stored basis comes selected, with no volume field to edit.
   await login(page, ENTRY_EMAIL, LANE_LOGIN);
-  await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_TR_INPUTS_YEAR));
   await listOf(page).getByRole('button', { name: `Edit Q1 ${E2E_TR_INPUTS_YEAR} Natural Gas` }).click();
@@ -237,8 +235,7 @@ test('a voided net kWh bill is copied with its unit, quantity and basis, and mov
   await approveRecord(request, id);
   await post(request, token, `/activity-records/${id}/void`, { voidReason: 'e2e: copied to a new draft' });
 
-  await login(page, ADMIN_EMAIL);
-  await page.goto('/data-entry');
+  await login(page, ADMIN_EMAIL, { destination: '/data-entry' });
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(year));
   await listOf(page).getByRole('button', { name: `Copy Q2 ${year} Natural Gas to a new draft` }).click();
@@ -291,7 +288,6 @@ test('switching an imported net kWh bill to Sm³ clears its figure and basis; ba
   created.push(report.accepted[0].recordId as string);
 
   await login(page, ENTRY_EMAIL, LANE_LOGIN);
-  await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_TR_INPUTS_YEAR));
   await listOf(page).getByRole('button', { name: `Edit Q3 ${E2E_TR_INPUTS_YEAR} Natural Gas` }).click();
@@ -332,7 +328,6 @@ test('switching an imported net kWh bill to Sm³ clears its figure and basis; ba
 test('a net kWh draft on a site created and re-classified after the page loaded asks for the gross figure, once (ng-kwh-engine reviews)', async ({ page, request }) => {
   // The page loads its sites first; the site below does not exist yet.
   await login(page, ENTRY_EMAIL, LANE_LOGIN);
-  await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_TR_INPUTS_YEAR));
 
@@ -373,7 +368,6 @@ test('a net kWh draft on a site created and re-classified after the page loaded 
 
 test('a TR gas bill entered on the form in kWh comes with gross selected, shows its net figure, and is saved as gross with no click (BUG-11)', async ({ page, request }) => {
   await login(page, ENTRY_EMAIL, LANE_LOGIN);
-  await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.category, enCategories['Natural Gas']);
   // A new TR gas record still starts on m³, though the form opened on kWh (Decision 1), and
@@ -504,7 +498,6 @@ test('an imported net bill\'s basis is corrected to gross on Data Entry, the fig
   created.push(id);
 
   await login(page, ENTRY_EMAIL, LANE_LOGIN);
-  await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_TR_INPUTS_YEAR));
   await listOf(page).getByRole('button', { name: `Edit Q1 ${E2E_TR_INPUTS_YEAR} Natural Gas` }).click();
@@ -529,7 +522,6 @@ test('a stored net bill stays net through an unrelated edit, with no click on th
   expect(imported.calculation.kgCo2e).toBeCloseTo(1000 * E2E_TR_INPUTS.gasFactor, 9);
 
   await login(page, ENTRY_EMAIL, LANE_LOGIN);
-  await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_TR_INPUTS_YEAR));
   await listOf(page).getByRole('button', { name: `Edit Q2 ${E2E_TR_INPUTS_YEAR} Natural Gas` }).click();
@@ -590,7 +582,6 @@ test('an opened net bill carried to another period keeps its unit, figure and ba
   await createNetDraft(request, await getAccessToken(request, ENTRY_EMAIL), 'Q1');
 
   await login(page, ENTRY_EMAIL, LANE_LOGIN);
-  await page.goto('/data-entry');
   await pickByFieldLabel(page, enDataEntry.subsidiary, SUBSIDIARY_OPTION);
   await pickByFieldLabel(page, enDataEntry.reportingYear, String(E2E_TR_INPUTS_YEAR));
   // Opened by its row, not by Edit: changing its period enters a new record.

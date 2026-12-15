@@ -10,6 +10,7 @@ import {
   cleanupE2ELocations,
   cleanupE2ESubsidiaries,
   cleanupE2EFactors,
+  cleanupAnnualDashboardFixtures,
   cleanupE2ETargets,
   resetSeedAccess,
   resetSeedLanguages,
@@ -35,6 +36,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     await cleanupE2ESubsidiaries(ctx);
     await cleanupE2ELocations(ctx);
     await cleanupE2EFactors(ctx);
+    await cleanupAnnualDashboardFixtures();
     // Preference requests use each user's default seed membership. Restore it
     // first if a company-switch or role test stopped before its cleanup.
     await resetSeedAccess(ctx);

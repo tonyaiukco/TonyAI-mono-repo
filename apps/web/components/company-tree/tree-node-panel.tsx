@@ -3,7 +3,9 @@
 import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useTranslations } from "use-intl";
+import { LocationMenu } from "@/components/company-selection/location-menu";
+import { closureLabel } from "@/lib/location-closure";
+import { useLocale, useTranslations } from "use-intl";
 import { toast } from "sonner";
 import { ArrowRightLeft, Archive, Building2, Loader2, MapPin, MousePointerClick, Pencil, Plus, Users } from "lucide-react";
 import {
@@ -88,6 +90,7 @@ export function TreeNodePanel({
   /** Users: Change role and Edit access on each person of the selected company. */
   peopleActions?: NodePeopleActions;
 }) {
+  const locale = useLocale();
   const t = useTranslations("subsidiaries");
   const [open, setOpen] = useState<Open>(null);
   const canCreateCompany = useAuthStore(state => can(state.user?.role, "company.write"));
@@ -109,6 +112,7 @@ export function TreeNodePanel({
   }
 
   const actions = panelActions(node).filter(action => {
+    if (action === "retire" && node.kind === "location") return false;
     if (action === "add_location") return node.nodeType !== "sector_group";
     if (action === "add_company" && !canCreateCompany) {
       return node.nodeType !== null && allowedChildTypes(node.nodeType).includes("child_company");
@@ -136,7 +140,9 @@ export function TreeNodePanel({
             variant="outline"
             className={node.active ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-700" : "border-zinc-400/40 bg-zinc-500/10 text-zinc-600"}
           >
-            {t(`companyTree.${nodeStatus(node)}`)}
+            {node.kind === "location" && !node.active
+              ? closureLabel(t("closure.closed"), node.closure?.lastOperatingMonth, locale)
+              : t(`companyTree.${nodeStatus(node)}`)}
           </Badge>
           {node.holdsRecords && node.kind !== "organisation" && (
             <Badge variant="outline" className="font-normal text-muted-foreground">{t("companyTree.holdsRecords")}</Badge>
@@ -153,8 +159,31 @@ export function TreeNodePanel({
           ["groups", (chart.direct.get(node.id) ?? []).filter(n => n.nodeType === "sector_group" && chart.authorised.has(n.id))],
         ] as const).map(([key, list]) => list.length > 0 && <section key={key}>
           <h3 className="text-xs font-semibold uppercase">{key === "locationsTitle" ? t("companyTree.locationsTitle", { name: node.name }) : t(`chart.${key}`)}</h3>
-          <ul className="max-h-56 overflow-y-auto overscroll-contain">{list.map(child => <li key={child.id}><button type="button" id={`chart-panel-${child.id}`} aria-current={highlight?.id === child.id ? true : undefined} data-testid={`panel-node-${child.id}`} className={`w-full rounded px-2 py-1 text-left text-sm hover:bg-muted ${highlight?.id === child.id ? "bg-primary/15 ring-1 ring-primary" : ""}`} onClick={() => onSelect(child.id)}>{child.name}</button></li>)}</ul>
+          <ul className="max-h-56 overflow-y-auto overscroll-contain">
+            {list.map(child => (
+              <li className="flex items-center" key={child.id}>
+                <button
+                  type="button"
+                  id={`chart-panel-${child.id}`}
+                  aria-current={highlight?.id === child.id ? true : undefined}
+                  data-testid={`panel-node-${child.id}`}
+                  className={`w-full rounded px-2 py-1 text-left text-sm hover:bg-muted ${highlight?.id === child.id ? "bg-primary/15 ring-1 ring-primary" : ""}`}
+                  onClick={() => onSelect(child.id)}
+                >
+                  {child.name}
+                  {child.kind === "location" && !child.active &&
+                    " · " + closureLabel(t("closure.closed"), child.closure?.lastOperatingMonth, locale)}
+                </button>
+                {variant === "companies" && child.kind === "location" && (
+                  <LocationMenu parent={node.id} name={child.name} id={child.id} closure={child.closure} onChanged={onChanged} />
+                )}
+              </li>
+            ))}
+          </ul>
         </section>)}
+        {variant === "companies" && node.kind === "location" && node.parentId && (
+          <LocationMenu parent={node.parentId} name={node.name} id={node.id} closure={node.closure} onChanged={onChanged} />
+        )}
         <NodePeople tree={tree} node={node} actions={variant === "people" ? peopleActions : undefined} />
         {(node.nodeType === "holding" || node.nodeType === "sub_holding") && node.actions.includes("rename") && node.actions.includes("add_company") && <CreateSectorGroup parentId={node.id} onChanged={onChanged} />}
         {actions.length > 0 ? (
@@ -204,7 +233,7 @@ export function TreeNodePanel({
       {open === "move" && <MoveDialog tree={tree} node={node} onClose={close} onDone={onAnswered} />}
       {open === "retire" && <RetireDialog node={node} onClose={close} onDone={onAnswered} />}
       {open === "locations" && node.kind === "company" && (
-        <LocationsDialog companyId={node.id} name={node.name} onClose={close} onDone={onChanged} />
+        <LocationsDialog enableLocationClosure={variant === "companies"} companyId={node.id} name={node.name} onClose={close} onDone={onChanged} />
       )}
     </Card>
   );
@@ -386,7 +415,9 @@ function MoveDialog({
           <DialogDescription>{t("companyTree.move.description")}</DialogDescription>
         </DialogHeader>
         {targets.length === 0 ? (
-          <p className="text-sm text-muted-foreground" data-testid="tree-move-none">{t("companyTree.move.none")}</p>
+          <p className="text-sm text-muted-foreground" data-testid="tree-move-none">
+            {t("companyTree.move.none")}
+          </p>
         ) : (
           <div className="grid gap-3">
             <div className="grid gap-1.5">
@@ -405,17 +436,24 @@ function MoveDialog({
               </Select>
             </div>
             {parent && (
-              <p className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm" data-testid="tree-move-confirmation">
+              <p
+                className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm"
+                data-testid="tree-move-confirmation"
+              >
                 {t("companyTree.move.confirm", { name: node.name, parent: parent.name, count })}
               </p>
             )}
             {node.holdsRecords && (
-              <p className="text-xs text-amber-700" data-testid="tree-move-holds-records">{t("companyTree.move.holdsRecords")}</p>
+              <p className="text-xs text-amber-700" data-testid="tree-move-holds-records">
+                {t(node.kind === "location" ? "closure.move" : "companyTree.move.holdsRecords")}
+              </p>
             )}
           </div>
         )}
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={saving}>{tCommon("cancel")}</Button>
+          <Button variant="outline" onClick={onClose} disabled={saving}>
+            {tCommon("cancel")}
+          </Button>
           <Button onClick={() => void move()} disabled={saving || !parent} data-testid="tree-move-submit">
             {saving ? tCommon("saving") : t("companyTree.move.submit")}
           </Button>
@@ -476,7 +514,19 @@ function RetireDialog({ node, onClose, onDone }: { node: CompanyTreeNodeDTO; onC
 }
 
 /** Add location: the company's own locations panel (the company page's), in a dialog. */
-function LocationsDialog({ companyId, name, onClose, onDone }: { companyId: string; name: string; onClose: () => void; onDone: () => void }) {
+function LocationsDialog({
+  enableLocationClosure,
+  companyId,
+  name,
+  onClose,
+  onDone,
+}: {
+  enableLocationClosure: boolean;
+  companyId: string;
+  name: string;
+  onClose: () => void;
+  onDone: () => void;
+}) {
   const t = useTranslations("subsidiaries");
   const tCommon = useTranslations("common");
   const { current, showError } = useChartFeedback();
@@ -485,7 +535,7 @@ function LocationsDialog({ companyId, name, onClose, onDone }: { companyId: stri
 
   useEffect(() => {
     let live = true;
-    Promise.all([api.getSubsidiary(companyId), api.listLocations(companyId)]).then(
+    Promise.all([api.getSubsidiary(companyId), api.listLocations(companyId, { includeRetired: true })]).then(
       ([s, l]) => {
         if (!live) return;
         setCompany(s);
@@ -504,7 +554,7 @@ function LocationsDialog({ companyId, name, onClose, onDone }: { companyId: stri
 
   async function changed() {
     try {
-      setLocations(await api.listLocations(companyId));
+      setLocations(await api.listLocations(companyId, { includeRetired: true }));
     } catch (e) {
       showError(e);
     }
@@ -513,12 +563,22 @@ function LocationsDialog({ companyId, name, onClose, onDone }: { companyId: stri
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl" data-testid="tree-locations-dialog">
+      <DialogContent
+        className="max-h-[90vh] overflow-y-auto sm:max-w-2xl"
+        data-testid="tree-locations-dialog"
+      >
         <DialogHeader>
           <DialogTitle>{t("companyTree.locationsTitle", { name })}</DialogTitle>
         </DialogHeader>
         {company ? (
-          <LocationsPanel subsidiary={company} locations={locations} canManage onChanged={changed} feedback={{ current, showError }} />
+          <LocationsPanel
+            enableLocationClosure={enableLocationClosure}
+            subsidiary={company}
+            locations={locations}
+            canManage
+            onChanged={changed}
+            feedback={{ current, showError }}
+          />
         ) : (
           <p className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />

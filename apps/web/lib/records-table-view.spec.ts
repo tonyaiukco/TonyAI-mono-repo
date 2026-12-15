@@ -87,6 +87,11 @@ describe('isNarrowed', () => {
 });
 
 describe('evidenceCell', () => {
+  it('uses the saved zero and self-generation parameters', () => {
+    const row = { status: 'draft', category: 'Electricity', activityValue: 0, evidenceCount: 0 } as const;
+    expect(evidenceCell(row)).toEqual({ kind: 'count', count: 0 });
+    expect(evidenceCell({ ...row, parameters: { selfGeneratedKwh: 1 } })).toEqual({ kind: 'missing' });
+  });
   it('says missing for a required category with no file', () => {
     expect(evidenceCell({ category: 'Electricity', evidenceCount: 0, status: 'draft' })).toEqual({ kind: 'missing' });
   });

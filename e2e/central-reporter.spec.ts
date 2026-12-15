@@ -107,8 +107,7 @@ test('a masterkey assigns a standard user two categories for five companies in t
   expect(grantRows(dual)).toEqual([]);
 
   await openBoundary(request);
-  await login(page, ADMIN_EMAIL);
-  await page.goto('/users');
+  await login(page, ADMIN_EMAIL, { destination: '/users' });
   await page.getByTestId('assign-central-reporter').click();
   const dialog = page.getByTestId('central-reporter-dialog');
   await expect(dialog.getByRole('heading', { name: enUsers.grantDialog.title })).toBeVisible();
@@ -208,8 +207,7 @@ test("a company's own standard user finds the grant's categories closed, with th
   const dual = (await users(request)).find((u) => u.email === DUAL_EMAIL)!;
   expect(grantRows(dual).map((g) => g.subsidiaryId)).toContain(SUB.energy);
 
-  await login(page, ENTRY_EMAIL, { membership: SUB.energy });
-  await page.goto('/data-entry');
+  await login(page, ENTRY_EMAIL, { membership: SUB.energy, destination: '/data-entry' });
   await selectSubsidiary(page, 'TonyAI Energy (TR)');
   // Electricity, the form's first category, is the central reporter's here: no form, the notice.
   const closed = page.getByTestId('category-closed');
@@ -247,8 +245,7 @@ test("a company's own standard user finds the grant's categories closed, with th
 test('the same grant can be given to a super admin, invited by email on the same dialog', async ({ page, request }) => {
   await openBoundary(request);
   try {
-    await login(page, ADMIN_EMAIL);
-    await page.goto('/users');
+    await login(page, ADMIN_EMAIL, { destination: '/users' });
     await page.getByTestId('assign-central-reporter').click();
     const dialog = page.getByTestId('central-reporter-dialog');
     await dialog.getByTestId('grant-person-invite').click();
@@ -322,8 +319,7 @@ test('an existing grant is reviewed after a declaration changes and can be withd
   }
   await openBoundary(request);
   try {
-    await login(page, ADMIN_EMAIL);
-    await page.goto('/users');
+    await login(page, ADMIN_EMAIL, { destination: '/users' });
     await reopen();
     await dialog.getByTestId('grant-person-invite').click();
     await expect(dialog.getByTestId('grant-withdraw-note')).toHaveCount(0);
@@ -353,8 +349,7 @@ test('an existing grant is reviewed after a declaration changes and can be withd
     expect(grantRows((await users(request)).find(u => u.id === target.id)!).find(row => row.subsidiaryId === SUB.gas)?.categories).toEqual(['Mobile Combustion']);
     const reporterPage = await browser.newPage();
     try {
-      await login(reporterPage, DUAL_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
-      await reporterPage.goto('/data-entry');
+      await login(reporterPage, DUAL_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP, destination: '/data-entry' });
       // PR2 (task 4.1): the company select lists every company of the grant,
       // and the categories follow the company chosen — TonyAI Gas now grants
       // Mobile Combustion alone, so its Category field offers no Electricity.
@@ -461,8 +456,7 @@ test('disabling a central reporter withdraws the grant: the company\'s standard 
 test('only a masterkey assigns: a super admin is not offered the dialog and is refused by the API', async ({ page, request }) => {
   const dual = (await users(request)).find((u) => u.email === DUAL_EMAIL)!;
   // dual@ under its super_admin role in TonyAI Gas.
-  await login(page, DUAL_EMAIL, { membership: SUB.gas });
-  await page.goto('/users');
+  await login(page, DUAL_EMAIL, { membership: SUB.gas, destination: '/users' });
   await expect(page.getByTestId('assign-central-reporter')).toHaveCount(0);
   const token = await getAccessToken(request, DUAL_EMAIL);
   const refused = await request.put(`${API_BASE}/users/${dual.id}/central-reporter-grant`, {

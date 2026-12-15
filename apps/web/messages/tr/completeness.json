@@ -4,7 +4,7 @@
     "accepted": "fatura eklendi ve onaylandı",
     "awaiting": "fatura eklendi, inceleme bekliyor",
     "company": "bağlı şirketin tamamı için kaydedildi — bir konum faturası girmek bu ayı iki kez sayar",
-    "open": "eksik"
+    "open": "fatura yok"
   },
   "theReportedYear": "raporlanan yılın",
   "reason": {

@@ -1,5 +1,5 @@
-import { test, expect } from '@playwright/test';
-import { login, bearer, getAccessToken, ADMIN_EMAIL, API_BASE, SUB, deleteCompanyWithFacilities } from './helpers';
+import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
+import { login, bearer, getAccessToken, ADMIN_EMAIL, API_BASE, cleanupE2ESubsidiaries, disposableDashboardCompany, deleteCompanyWithFacilities } from './helpers';
 
 /**
  * WP15 slice (d) — round-1 DE-1 + DASH-1.
@@ -59,97 +59,74 @@ test('DE-1: a very long subsidiary name does not push the control over its neigh
   }
 });
 
-/**
- * Note what this can and cannot prove: Playwright keeps pages `visible`, so a
- * real alt-tab is not reproducible here. It asserts that `window.focus` is wired
- * to a silent refresh; the `visibilitychange` half is covered by the manual UAT
- * case, not by this.
- */
+async function openLocationCounter(page: Page) {
+  await login(page, ADMIN_EMAIL);
+  // Wait for both the annual read and the independent KPI read before the external write.
+  const locations = page.getByTestId('annual-progress').getByText(/^Locations · /);
+  await expect(locations).toHaveText(/^Locations · \d+$/);
+  const before = Number((await locations.innerText()).split(' · ')[1]);
+  return { locations, before };
+}
+
+async function addProbeSite(request: APIRequestContext, company: Awaited<ReturnType<typeof disposableDashboardCompany>>) {
+  await company.guard();
+  const created = await request.post(`${API_BASE}/locations`, {
+    headers: company.headers,
+    data: { subsidiaryId: company.id, name: 'E2E Focus Probe Site', geographyCode: 'TR', locationType: 'office' },
+  });
+  expect(created.status()).toBe(201);
+}
+
+// Playwright keeps the page visible. Exercise the focus handler directly
+// and check visibilitychange separately in the annual dashboard spec.
 test('DASH-1: the dashboard picks up a location added elsewhere when the tab regains focus', async ({
   page,
   request,
 }) => {
-  const token = await getAccessToken(request, ADMIN_EMAIL);
-  const locations = page.getByText('Locations', { exact: true }).locator('..');
-
-  await login(page, ADMIN_EMAIL);
-  const before = (await locations.textContent())?.replace(/\D/g, '');
-
-  const created = await request.post(`${API_BASE}/locations`, {
-    headers: bearer(token),
-    data: { subsidiaryId: SUB.energy, name: 'E2E Focus Probe Site', geographyCode: 'TR', locationType: 'office' },
-  });
-  expect(created.status()).toBe(201);
-  const loc = await created.json();
-
+  const company = await disposableDashboardCompany(request, 'TR');
   try {
-    // Still stale: nothing on this page knows the write happened.
-    await page.waitForTimeout(500);
-    expect((await locations.textContent())?.replace(/\D/g, '')).toBe(before);
-
-    // Coming back to the tab is what refreshes it.
-    // The background refresh must NOT blank the page into skeletons — that is
-    // the whole point of `silent`, and nothing else asserts it.
+    const { locations, before } = await openLocationCounter(page);
+    await addProbeSite(request, company);
+    await expect(locations).toHaveText(`Locations · ${before}`);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await expect(locations).toHaveText(`${Number(before) + 1}Locations`);
+    await expect(locations).toHaveText(`Locations · ${before + 1}`);
   } finally {
-    await request.delete(`${API_BASE}/locations/${loc.id}`, { headers: bearer(token) });
+    await cleanupE2ESubsidiaries(request, company.id);
   }
 });
 
-test('DASH-1: a background refresh neither blanks the page nor stampedes', async ({
-  page,
-  request,
-}) => {
-  // Both of these needed controlled timing to test at all — asserting after the
-  // fetch has already resolved proves nothing, which is how the first attempt at
-  // these guards passed against code that had neither behaviour.
-  const token = await getAccessToken(request, ADMIN_EMAIL);
-  const locations = page.getByText('Locations', { exact: true }).locator('..');
-  await login(page, ADMIN_EMAIL);
-  // The first load must have LANDED before the probe. `login` returns once the
-  // heading renders, while the first load may still be in flight — and the
-  // page's one-refresh-at-a-time guard folds a focus event that arrives then
-  // into that load, which read the counts before the probe location existed.
-  // Measured on CI (run 37698326685): the POST and the focus events landed
-  // 15 ms before the first load finished, and the tile stayed one short.
-  // `inFlight` is released in the same tick as the loading state.
-  await expect(page.getByText('Loading…')).toHaveCount(0);
-  await expect(locations).toHaveText(/^\d+Locations$/);
-  const before = Number((await locations.textContent())?.replace(/\D/g, ''));
-
+test('DASH-1: a background refresh neither blanks the page nor stampedes', async ({ page, request }) => {
+  const company = await disposableDashboardCompany(request, 'TR');
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   let kpiCalls = 0;
-  await page.route('**/api/v1/kpi', async (route) => {
-    kpiCalls += 1;
-    // Hold it open long enough to observe what the page does MEANWHILE.
-    await new Promise((r) => setTimeout(r, 1200));
-    await route.continue();
-  });
-
-  const created = await request.post(`${API_BASE}/locations`, {
-    headers: bearer(token),
-    data: { subsidiaryId: SUB.energy, name: 'E2E Stampede Probe', geographyCode: 'TR', locationType: 'office' },
-  });
-  expect(created.status()).toBe(201);
-  const loc = await created.json();
-
   try {
-    // Five focus events in quick succession: a real alt-tab already fires two
-    // (focus AND visibilitychange), so without coalescing one return reloaded
-    // the whole dashboard twice — eight requests.
+    const { locations, before } = await openLocationCounter(page);
+    const companyButton = page.getByTestId('annual-table').getByRole('button', { name: company.name, exact: true });
+    await expect(companyButton).toBeVisible();
+    await page.route('**/api/v1/kpi', async (route) => {
+      kpiCalls++;
+      await pending;
+      await route.continue();
+    });
+    await addProbeSite(request, company);
     await page.evaluate(() => {
       for (let i = 0; i < 5; i++) window.dispatchEvent(new Event('focus'));
     });
 
-    // While the refresh is in flight the page must still show its data.
-    await page.waitForTimeout(400);
-    expect(await page.getByText('Loading…').count(), 'a silent refresh blanked the page').toBe(0);
-    await expect(page.getByRole('cell', { name: 'TonyAI Energy A.Ş.', exact: true })).toBeVisible();
-
-    await expect(locations).toHaveText(`${before + 1}Locations`);
+    // Observe the stale count and table while the KPI response is still held.
+    await expect.poll(() => kpiCalls).toBe(1);
+    await expect(page.getByText('Loading…')).toHaveCount(0);
+    await expect(locations).toHaveText(`Locations · ${before}`);
+    await expect(companyButton).toBeVisible();
+    release();
+    await expect(locations).toHaveText(`Locations · ${before + 1}`);
     expect(kpiCalls, 'five focus events should coalesce into one refresh').toBe(1);
   } finally {
+    release();
     await page.unroute('**/api/v1/kpi');
-    await request.delete(`${API_BASE}/locations/${loc.id}`, { headers: bearer(token) });
+    await cleanupE2ESubsidiaries(request, company.id);
   }
 });

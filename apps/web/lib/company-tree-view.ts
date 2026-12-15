@@ -129,13 +129,13 @@ export function isRetired(node: Pick<CompanyTreeNodeDTO, 'active' | 'actions'>):
 }
 
 /**
- * The status a node shows: a location is active or retired; a company is
+ * The status a node shows: a location is active or closed; a company is
  * active or inactive (retired, or not reporting yet: the answer does not
  * tell them apart for a reader without actions).
  */
-export function nodeStatus(node: Pick<CompanyTreeNodeDTO, 'kind' | 'active'>): 'active' | 'retired' | 'inactive' {
+export function nodeStatus(node: Pick<CompanyTreeNodeDTO, 'kind' | 'active'>): 'active' | 'closed' | 'inactive' {
   if (node.active) return 'active';
-  return node.kind === 'location' ? 'retired' : 'inactive';
+  return node.kind === 'location' ? 'closed' : 'inactive';
 }
 
 /**

@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type Route } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Request, type Route } from '@playwright/test';
 import { DEFAULT_PAGE_LIMIT } from '../packages/shared-types/src/bounded-access';
 import anomalyEn from '../apps/web/messages/en/anomaly.json';
 import dataEntryEn from '../apps/web/messages/en/dataEntry.json';
@@ -206,27 +206,33 @@ test('a refrigerant record lists the evidence it accepts, and attaches one docum
     // Only the first read is slow, and slow on its way BACK: the server reads
     // the count before the upload, and the answer lands after it.
     let yearReads = 0;
-    let staleAnswered!: () => void;
-    const staleRead = new Promise<void>((resolve) => (staleAnswered = resolve));
+    let releaseYear!: () => void;
+    const heldYear = new Promise<void>((resolve) => { releaseYear = resolve; });
+    let staleRequest!: Request;
     const slowYearHandler = async (route: Route) => {
       if (!isYearRead(route.request().url()) || yearReads++ > 0) return route.continue();
       const response = await route.fetch();
-      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      staleRequest = route.request();
+      await heldYear;
       await route.fulfill({ response });
-      staleAnswered();
     };
     await page.route(slowYear, slowYearHandler);
-    await open(ISTANBUL_HQ);
-
-    // A file added to the open record while that read runs: the shortcut no
-    // longer ticks that record, only the other gas, even once the read lands.
-    await page.locator('[data-testid="evidence-vault-input"]').setInputFiles(EVIDENCE_FIXTURE);
-    await expect(page.getByText(evidenceEn.uploaded)).toBeVisible();
-    await staleRead;
-    await page.waitForTimeout(300);
+    try {
+      await open(ISTANBUL_HQ);
+      await expect.poll(() => !!staleRequest).toBe(true);
+      await page.locator('[data-testid="evidence-vault-input"]').setInputFiles(EVIDENCE_FIXTURE);
+      await expect(page.getByText(evidenceEn.uploaded)).toBeVisible();
+      await expect(page.getByTestId('evidence-share-with-year')).toBeVisible();
+    } finally {
+      releaseYear();
+    }
+    // Wait for the intercepted response to reach the browser before checking the shortcut.
+    const stale = await staleRequest.response();
+    expect(stale?.ok()).toBe(true);
+    await stale!.finished();
+    await page.unroute(slowYear, slowYearHandler);
     await page.getByTestId('evidence-share-with-year').click();
     await expect(page.getByTestId('evidence-attach-choose')).toHaveText(evidenceEn.attachOne.replace('{count}', '1'));
-    await page.unroute(slowYear, slowYearHandler);
     await page.getByTestId('evidence-attach-bar').getByRole('button', { name: 'Cancel' }).click();
     // ...and once it is removed again, both are ticked.
     await page.getByRole('button', { name: /^Remove.*: sample-invoice\.pdf$/ }).click();
@@ -243,6 +249,8 @@ test('a refrigerant record lists the evidence it accepts, and attaches one docum
     // cannot be chosen until every requested record is ticked (review
     // finding: an upload before the ticking finished).
     const tablePages = '**/api/v1/activity-records?*';
+    let releaseCursor!: () => void;
+    const heldCursor = new Promise<void>((resolve) => { releaseCursor = resolve; });
     const tablePagesHandler = async (route: Route) => {
       const url = new URL(route.request().url());
       const tablePage =
@@ -251,7 +259,7 @@ test('a refrigerant record lists the evidence it accepts, and attaches one docum
         !url.searchParams.has('limit');
       if (!tablePage) return route.continue();
       url.searchParams.set('limit', '1');
-      if (url.searchParams.has('cursor')) await new Promise((resolve) => setTimeout(resolve, 2_500));
+      if (url.searchParams.has('cursor')) await heldCursor;
       // Fetched from the test runner and handed back, so the browser's CORS
       // preflight still matches the URL it asked for.
       const response = await route.fetch({ url: url.toString() });
@@ -267,11 +275,20 @@ test('a refrigerant record lists the evidence it accepts, and attaches one docum
       });
     };
     await page.route(tablePages, tablePagesHandler);
-    await page.getByTestId('evidence-share-with-year').click();
-    const bar = page.getByTestId('evidence-attach-bar');
-    await expect(bar).toBeVisible();
-    await expect(page.getByTestId('evidence-preselect-loading')).toBeVisible();
-    await expect(page.getByTestId('evidence-attach-choose')).toBeDisabled();
+    try {
+      const cursor = page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return url.pathname.endsWith('/activity-records') && url.searchParams.has('cursor')
+          && url.searchParams.get('category') === 'Refrigerants';
+      });
+      await page.getByTestId('evidence-share-with-year').click();
+      await cursor;
+      await expect(page.getByTestId('evidence-attach-bar')).toBeVisible();
+      await expect(page.getByTestId('evidence-preselect-loading')).toBeVisible();
+      await expect(page.getByTestId('evidence-attach-choose')).toBeDisabled();
+    } finally {
+      releaseCursor();
+    }
     await expect(page.getByTestId('evidence-preselect-loading')).toHaveCount(0, { timeout: 15_000 });
     await expect(page.getByTestId('evidence-attach-choose')).toBeEnabled();
     await expect(page.getByTestId('evidence-attach-choose')).toContainText('2');

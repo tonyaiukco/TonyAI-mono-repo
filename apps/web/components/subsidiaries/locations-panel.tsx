@@ -16,7 +16,8 @@ import {
 } from '@/components/ui/select';
 import { OFFERED_LOCATION_TYPES, type OfferedLocationType } from '@/lib/types';
 import { useTranslations } from 'use-intl';
-import { historyNodeLabel } from '@/lib/retired-nodes';
+import { closureLabel } from "@/lib/location-closure";
+import { useLocale } from "use-intl";
 import { useErrorToast } from '@/lib/i18n/hooks';
 import { Pencil, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -30,6 +31,7 @@ interface LocationsPanelProps {
   subsidiary: SubsidiaryDTO;
   locations: LocationDTO[];
   /** A masterkey, or a super_admin of the company, adds, edits and deletes. */
+  enableLocationClosure?:boolean;
   canManage: boolean;
   feedback?: { current: () => boolean; showError: (error: unknown) => void };
   /** Called after any successful mutation so the parent can refetch. */
@@ -49,10 +51,12 @@ export function LocationsPanel({
   subsidiary,
   locations,
   canManage,
+  enableLocationClosure = false,
   onChanged,
   feedback,
 }: LocationsPanelProps) {
   const t = useTranslations('subsidiaries');
+  const locale = useLocale();
   const tCommon = useTranslations('common');
   const defaultError = useErrorToast();
   const showError = feedback?.showError ?? defaultError;
@@ -119,9 +123,7 @@ export function LocationsPanel({
       <div className="mt-6 space-y-6" data-testid="locations-panel">
         <h3 className="text-sm font-semibold text-foreground">{t('locations.heading')}</h3>
         {locations.length === 0 ? (
-          <p className="py-8 text-center text-sm text-muted-foreground">
-            {t('locations.empty')}
-          </p>
+          <p className="py-8 text-center text-sm text-muted-foreground">{t('locations.empty')}</p>
         ) : (
           <div className="space-y-2">
             {locations.map((loc) => (
@@ -133,7 +135,9 @@ export function LocationsPanel({
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium text-foreground">
                     {/* A retired location keeps its history here, marked inactive (phase3-round2 PR2). */}
-                    {historyNodeLabel(loc.name, loc, tCommon('inactive'))}
+                    {loc.name}
+                    {loc.retiredAt &&
+                      ' · ' + closureLabel(t('closure.closed'), loc.closure?.lastOperatingMonth, locale)}
                   </p>
                   <p className="truncate text-xs text-muted-foreground">
                     {[loc.locationType ? t(`locations.types.${loc.locationType}`) : null, loc.city]
@@ -142,7 +146,8 @@ export function LocationsPanel({
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  {canManage && (<Button
+                  {canManage && (
+                    <Button
                       variant="ghost"
                       size="icon"
                       className="h-8 w-8"
@@ -150,8 +155,16 @@ export function LocationsPanel({
                       aria-label={t('locations.edit')}
                     >
                       <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
-                    </Button>)}
-                  <NodeDeletionMenu subsidiaryId={subsidiary.id} locationId={loc.id} name={loc.name} onDeleted={() => void afterDeletion(loc.id)} />
+                    </Button>
+                  )}
+                  <NodeDeletionMenu
+                    closure={enableLocationClosure ? loc.closure : undefined}
+                    onChanged={onChanged}
+                    subsidiaryId={subsidiary.id}
+                    locationId={loc.id}
+                    name={loc.name}
+                    onDeleted={() => void afterDeletion(loc.id)}
+                  />
                 </div>
               </div>
             ))}
@@ -160,7 +173,10 @@ export function LocationsPanel({
 
         {/* Never for a sector group, which holds no location (TA021). */}
         {subsidiary.nodeType === 'sector_group' ? (
-          <p className="border-t border-border pt-4 text-xs text-muted-foreground" data-testid="sector-group-no-facility">
+          <p
+            className="border-t border-border pt-4 text-xs text-muted-foreground"
+            data-testid="sector-group-no-facility"
+          >
             {t('tree.noFacilitySectorGroup')}
           </p>
         ) : canManage ? (
@@ -231,7 +247,6 @@ export function LocationsPanel({
           </p>
         )}
       </div>
-
     </>
   );
 }

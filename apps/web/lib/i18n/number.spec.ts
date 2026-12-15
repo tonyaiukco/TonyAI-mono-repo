@@ -187,8 +187,14 @@ describe("checkActivityValue — Data Entry's rule", () => {
     expect(checkActivityValue("1,234.5", "en")).toEqual({ ok: true, value: 1234.5, grouped: true });
   });
 
-  it.each(["0", "-1", "-0,5", "0,0"])("refuses %j (tr) as not above zero", (input) => {
-    expect(checkActivityValue(input, "tr")).toEqual({ ok: false, reason: "not_positive" });
+  it.each([["tr", "0,0"], ["en", "0.0"]] as const)("accepts unsigned zero and normalises signed zero in %s", (locale, decimal) => {
+    for (const input of ["0", decimal, "-0"]) {
+      expect(checkActivityValue(input, locale)).toEqual({ ok: true, value: 0, grouped: false });
+    }
+  });
+
+  it.each(["-1", "-0,5"])("refuses %j (tr) as negative", (input) => {
+    expect(checkActivityValue(input, "tr")).toEqual({ ok: false, reason: "negative" });
   });
 
   it("refuses a value above ACTIVITY_VALUE_MAX as too_large, and takes the bound itself (LP4-04)", () => {
@@ -200,8 +206,8 @@ describe("checkActivityValue — Data Entry's rule", () => {
     expect(checkActivityParse(parseLocaleDecimal("1000000000001", "en"))).toEqual({ ok: false, reason: "too_large", max: ACTIVITY_VALUE_MAX });
   });
 
-  it("puts the range before the bound: a negative value is not_positive, never too_large", () => {
-    expect(checkActivityValue("-1000000000001", "en")).toEqual({ ok: false, reason: "not_positive" });
+  it("puts the range before the bound: a negative value is negative, never too_large", () => {
+    expect(checkActivityValue("-1000000000001", "en")).toEqual({ ok: false, reason: "negative" });
   });
 
   it("passes the parser's reasons through", () => {

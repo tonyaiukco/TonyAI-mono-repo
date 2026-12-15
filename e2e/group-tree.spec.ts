@@ -1,3 +1,4 @@
+import { checkDeletionOnly } from './location-copy';
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import type { SubsidiaryDTO, UserSummaryDTO } from '@tonyai/shared-types';
 import enSelection from '../apps/web/messages/en/companySelection.json';
@@ -295,6 +296,12 @@ test("a location states a type and a city; in Turkish the register names the ass
     await page.getByRole('button', { name: enSubsidiaries.locations.add }).click();
     await expect(page.getByText(enSubsidiaries.locations.added)).toBeVisible();
     await expect(page.getByTestId('location-row').filter({ hasText: 'E2E Tree Station' })).toContainText(`${enSubsidiaries.locations.types.station} · Konya`);
+    const menuTrigger = page.getByTestId('location-row').filter({ hasText: 'E2E Tree Station' }).locator('[aria-haspopup=menu]');
+    await expect(menuTrigger).toHaveCount(1);
+    await menuTrigger.click();
+    await checkDeletionOnly(page.getByRole('menu'));
+    await page.keyboard.press('Escape');
+    await expect(menuTrigger).toBeFocused();
     const [site] = (await api<{ id: string; locationType: string | null; city: string | null; geographyCode: string }[]>(request, admin, 'get', `/locations?subsidiaryId=${company.id}`)).json;
     expect(site).toMatchObject({ locationType: 'station', city: 'Konya', geographyCode: 'TR' });
     // A new location states a type: refused without one.

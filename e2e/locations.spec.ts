@@ -1,3 +1,4 @@
+import { checkDeletionOnly } from './location-copy';
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import {
@@ -318,6 +319,12 @@ test("editing a location on screen keeps its stored geography (Phase 3, item 09)
     expect(loc.geographyCode).toBe('UK');
     await login(page, ADMIN_EMAIL);
     await page.goto(`/subsidiaries/${sub.id}`);
+    const menuTrigger = page.getByTestId('location-row').filter({ hasText: 'E2E Keep Site' }).locator('[aria-haspopup=menu]');
+    await expect(menuTrigger).toHaveCount(1);
+    await menuTrigger.click();
+    await checkDeletionOnly(page.getByRole('menu'));
+    await page.keyboard.press('Escape');
+    await expect(menuTrigger).toBeFocused();
     await page.getByRole('button', { name: 'Edit' }).first().click();
     await page.getByLabel('City', { exact: true }).fill('Leeds');
     await page.getByRole('button', { name: 'Save location' }).first().click();

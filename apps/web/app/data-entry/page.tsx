@@ -152,6 +152,8 @@ const verdictOf = (rec: {
   parameters: rec.parameters,
 });
 import { cn } from "@/lib/utils";
+import { useWriteIdentity } from "@/lib/use-write-identity";
+import { matchesDashboardRecord, parseDashboardEntry } from "@/lib/dashboard-entry-link";
 import { useAuthStore } from "@/lib/store";
 import { useGateAccount } from "@/components/auth/onboarding-gate";
 import { companiesInView, viewedCompanyId } from "@/lib/select-company-view";
@@ -301,10 +303,12 @@ function DataEntryPageInner() {
   const tRoles = useTranslations("users");
   const signOut = useSignOut();
   const searchParams = useSearchParams();
+  const invalidEntry = useTranslations("dashboard")("annual.invalid");
   const { user, setUser } = useAuthStore();
   // phase3 (design D4): a company other than the root selected — the picker
   // offers that company alone. Read at mount: switching company reopens the page.
   const gateAccount = useGateAccount();
+  const stillCurrent = useWriteIdentity(gateAccount);
   const viewedId = viewedCompanyId(user ?? gateAccount);
   const t = useTranslations("dataEntry");
   const tFuel = useTranslations("fuel");
@@ -497,12 +501,14 @@ function DataEntryPageInner() {
   } | null>(null);
   const deepLinkHandled = useRef(false);
   const [subsLoading, setSubsLoading] = useState(true);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  // The vault and edit guards share the record as opened or last saved.
+  const [editingRecord, setEditingRecord] = useState<ActivityRecordDTO | null>(null);
+  const editingId = editingRecord?.id ?? null;
   // The open record's `updatedAt` as this form read or last saved it, sent as
   // `seenUpdatedAt` with every edit: a record changed elsewhere since is
   // refused as `record_changed` rather than overwritten (self-gen-model review).
-  const [editingVersion, setEditingVersion] = useState<string | null>(null);
-  const [editingCreatedBy, setEditingCreatedBy] = useState<string | null>(null);
+  const editingVersion = editingRecord?.updatedAt ?? null;
+  const editingCreatedBy = editingRecord?.createdBy ?? null;
   const canSubmit = canSubmitEntry(user, editingId, editingCreatedBy);
   // Edit mode (BUG-R2-03): entered only by the Edit action. In it, a change of
   // category, type, year, period or location re-files the SAME record, and the
@@ -729,10 +735,9 @@ function DataEntryPageInner() {
   // Save waits for the confirmation, and in Edit mode for the file list itself.
   const saveBlocked = plan.needsConfirmation || (editOriginal !== null && !editFilesReady);
 
-  // Sent as a JSON number (D15). Zero and below are not activity: the form has
-  // always asked for a value above zero. Above ACTIVITY_VALUE_MAX it is refused
-  // here, in the user's language, before the preview or the save would answer
-  // `activity_value_too_large` (LP4-04).
+  // Activity is a non-negative JSON number (D15). A true zero is valid.
+  // Above ACTIVITY_VALUE_MAX the form shows a localised error before
+  // preview or save would return `activity_value_too_large` (LP4-04).
   const valueCheck = checkActivityParse(activity.parsed);
   // A TR refrigerant record's quantity is its total installed capacity, the
   // sum of its lines (D7), and zero for a refill alone; the field shows it.
@@ -740,7 +745,7 @@ function DataEntryPageInner() {
   const numericValue = refrigerantMode ? equipmentTotal(equipment) : valueCheck.ok ? valueCheck.value : NaN;
   const quantityReady = refrigerantMode
     ? equipmentProblem === null && numericValue <= ACTIVITY_VALUE_MAX
-    : Number.isFinite(numericValue) && numericValue > 0;
+    : Number.isFinite(numericValue) && numericValue >= 0;
   const referenceRows = reference.status === "ready" ? reference.data.parameters : [];
   const defaultNcv = referenceValue(referenceRows, "reference_ncv");
   const gasProblem = inputMode === "natural_gas" ? gasInputsIssue(gasInputs, activityUnit, defaultNcv) : null;
@@ -1081,6 +1086,79 @@ function DataEntryPageInner() {
         // refuses the whole link, visibly: falling back to the default year
         // would open the form — and its "records already exist" check — on a
         // year the link never named.
+        if (searchParams.getAll("from").includes("dashboard-completeness")) {
+          const target = parseDashboardEntry(new URLSearchParams(searchParams.toString()));
+          const refuse = () => toast.error(invalidEntry);
+          if (
+            !target ||
+            !list.some((s) => s.id === target.subsidiaryId) ||
+            (target.locationId &&
+              !entryNodes(locs).some(
+                (l) => l.id === target.locationId && l.subsidiaryId === target.subsidiaryId,
+              ))
+          ) {
+            refuse();
+            return;
+          }
+          const { subsidiaryId: id, year, category: source, activityType: subtype } = target;
+          const geography =
+            locs.find((site) => site.id === target.locationId)?.geographyCode ??
+            list.find((company) => company.id === id)?.geographyCode ??
+            null;
+          if (
+            !target.recordId &&
+            subtype &&
+            source !== "Fugitive Gas" &&
+            !offeredActivityTypes(source, geography).some((type) => type.value === subtype)
+          ) {
+            refuse();
+            return;
+          }
+          const eligible = await api.entryCategories(id, year);
+          if (!live || !stillCurrent()) return;
+          if (
+            eligible.subsidiaryId !== id ||
+            eligible.reportingYear !== year ||
+            !eligible.categories.includes(source) ||
+            !offeredCategories(user ?? gateAccount, id).includes(source) ||
+            closedCategories(user ?? gateAccount, id).includes(source)
+          ) {
+            refuse();
+            return;
+          }
+          const rec = target.recordId ? await api.getActivityRecord(target.recordId) : null;
+          if (!live || !stillCurrent()) return;
+          if (rec && !matchesDashboardRecord(target, rec)) {
+            refuse();
+            return;
+          }
+          const locks = await api.listPeriodLockPage({
+            subsidiaryId: id,
+            year,
+            period: rec?.reportingPeriod ?? target.period,
+            periodValue: rec?.periodValue ?? target.periodValue,
+          });
+          if (!live || !stillCurrent()) return;
+          if (locks.items.length) {
+            refuse();
+            return;
+          }
+          if (rec) {
+            loadRecord({ ...rec, periodLocked: false });
+            return;
+          }
+          setSubsidiaryId(id);
+          setLinkedCategory(source);
+          setCategory(source);
+          resetInputs(null, null, source);
+          setLocationId(target.locationId ?? "");
+          setReportingYear(year);
+          setReportingPeriod(target.period);
+          setPeriodValue(target.periodValue);
+          setActivityType(source === "Fugitive Gas" ? "" : (subtype ?? ""));
+          if (subtype) openPair(source, subtype);
+          return;
+        }
         const yearParams = searchParams.getAll("year");
         const wantedYear =
           yearParams.length === 0 ? undefined
@@ -1478,7 +1556,7 @@ function DataEntryPageInner() {
     // only then 403. On a deep link this happens with no click at all — the
     // user would be looking at someone else's figures believing they were
     // their own.
-    if (user && !mayEditRecord(user, rec)) {
+    if (!mayEditRecord(user ?? gateAccount, rec)) {
       toast.info(t("notYourRecord"));
       return;
     }
@@ -1508,9 +1586,7 @@ function DataEntryPageInner() {
   function fillForm(rec: ActivityRecordDTO) {
     clearEditChoices();
     setCopying(false);
-    setEditingId(rec.id);
-    setEditingVersion(rec.updatedAt);
-    setEditingCreatedBy(rec.createdBy);
+    setEditingRecord(rec);
     setSubsidiaryId(rec.subsidiaryId);
     setLocationId(rec.locationId ?? "");
     setReportingYear(rec.reportingYear);
@@ -1573,9 +1649,7 @@ function DataEntryPageInner() {
     // A new record now: answers still due for the record left behind (a save,
     // a submit) belong to it, not to this form (outside review of b8b0d78b).
     beginFormSession();
-    setEditingId(null);
-    setEditingVersion(null);
-    setEditingCreatedBy(null);
+    setEditingRecord(null);
     setEditingTuple(null);
     setOwnUnit(null);
     setOwnBasis(null);
@@ -1641,9 +1715,7 @@ function DataEntryPageInner() {
     resetInputs(null, null, category);
     setPreview(null);
     setPreviewError(null);
-    setEditingId(null);
-    setEditingVersion(null);
-    setEditingCreatedBy(null);
+    setEditingRecord(null);
     setEditingTuple(null);
     setLocationId("");
     setVerdict({
@@ -1876,11 +1948,9 @@ function DataEntryPageInner() {
       setCopying(false);
       const wasEditing = editMode;
       afterEditSaved();
-      setEditingId(rec.id);
-      setEditingVersion(rec.updatedAt);
+      setEditingRecord(rec);
       setFormBaseline(null);
     setAmountBaseline(null);
-      setEditingCreatedBy(rec.createdBy);
       setEditingTuple(tupleOf(rec));
       // The saved record is the open one again: its own unit is the one saved.
       setOwnUnit(rec.activityUnit);
@@ -1974,11 +2044,9 @@ function DataEntryPageInner() {
       afterEditSaved();
       // Keep the saved record "current" so that if submit is blocked (evidence
       // or anomaly gate), the vault + variance field stay visible to fix + retry.
-      setEditingId(rec.id);
-      setEditingVersion(rec.updatedAt);
+      setEditingRecord(rec);
       setFormBaseline(null);
     setAmountBaseline(null);
-      setEditingCreatedBy(rec.createdBy);
       setEditingTuple(tupleOf(rec));
       // The saved record is the open one again: its own unit is the one saved.
       setOwnUnit(rec.activityUnit);
@@ -2906,7 +2974,7 @@ function DataEntryPageInner() {
                   the record can be submitted (FR §4.1, K3). */}
               <EvidenceVault
                 key={editingId ? `${editingId}:${evidenceVersion}` : "held"}
-                recordId={editingId}
+                saved={editingRecord}
                 category={category}
                 onCountChange={handleEvidenceCountChange}
                 onShareWithYear={gasShortcut?.offered ? startShareWithYear : null}

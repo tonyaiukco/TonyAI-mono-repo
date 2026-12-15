@@ -1,13 +1,16 @@
 'use client';
 
 import { sectorLabel } from '@/lib/vocabulary';
-import { Suspense, useCallback, useState, useMemo, useEffect, useRef } from 'react';
+import { Suspense, useCallback, useState, useMemo, useEffect } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
 import { useRouter } from 'next/navigation';
 import { Sidebar } from '@/components/dashboard/sidebar';
 import { SignOutButton } from '@/components/dashboard/sign-out-button';
 import { KPICards } from '@/components/dashboard/kpi-cards';
-import { TrackingMatrix } from '@/components/dashboard/tracking-matrix';
+import { TrackingMatrix, AnnualProgressCard } from '@/components/dashboard/annual-matrix';
+import { useDashboardRead } from '@/lib/use-dashboard-read';
+import { untilIstanbulMidnight } from '@/lib/dashboard-calendar';
+import { useReportingContextStore } from '@/lib/store';
 import { DASHBOARD_REFRESH } from '@/lib/dashboard-navigation';
 import { AlertsPanel } from '@/components/dashboard/alerts-panel';
 import { EmissionsCharts } from '@/components/dashboard/emissions-charts';
@@ -32,7 +35,7 @@ import {
   Globe,
   Search,
 } from 'lucide-react';
-import { api, ApiError } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useAuthStore } from '@/lib/store';
 import { useGateAccount } from '@/components/auth/onboarding-gate';
 import { companiesInView, viewedCompanyId } from '@/lib/select-company-view';
@@ -41,7 +44,6 @@ import { useStableErrorToast } from '@/lib/i18n/hooks';
 import { formatNumber } from '@/lib/i18n/number';
 import {
   buildKpiData,
-  matrixCellLinks,
   matrixToSubsidiaries,
   reportingCompanies,
 } from '@/lib/dashboard-view';
@@ -49,10 +51,7 @@ import { CATEGORY_SCOPE_MAP, mayAuthorRecords } from '@/lib/types';
 import type {
   Category,
   DashboardKpi,
-  EmissionsSummary,
-  TrackingMatrixRow,
-  SubsidiaryDTO,
-  TrackingMatrixDTO,
+  DashboardRow,
 } from '@/lib/types';
 import { useSignOut } from "@/lib/use-sign-out";
 
@@ -99,109 +98,71 @@ function CarbonDashboardInner() {
     [contextKey],
   );
 
-  // Live data (API: /me, /kpi, /subsidiaries, /emissions/summary, /emissions/tracking-matrix)
-  const [kpi, setKpi] = useState<DashboardKpi | null>(null);
-  const [subsidiaries, setSubsidiaries] = useState<SubsidiaryDTO[]>([]);
-  // Whether `subsidiaries` was ever answered: a failed load is not "none of
-  // them is yours", which the bar would say of a selected one.
-  const [subsidiariesKnown, setSubsidiariesKnown] = useState(false);
-  const [summary, setSummary] = useState<EmissionsSummary | null>(null);
-  const [matrix, setMatrix] = useState<TrackingMatrixDTO | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
-
-  // Drill-down detail sheet (view model mapped from the live tracking matrix)
-  // The matrix ROW, not the mock view model: the drawer needs `coverage`,
-  // `trackingGranularity` and `locationCount`, all of which
-  // `matrixToSubsidiaries` drops. Kept as the subsidiary and the selection it
-  // was opened in, and the row read from the matrix on screen: a stored row
-  // outlived its selection, so Back showed one year's figures beside another
-  // year's invoice grid (Codex B9 P2-3).
-  const [selected, setSelected] = useState<{ key: string | null; subsidiaryId: string } | null>(null);
-  const [detailOpen, setDetailOpen] = useState(false);
-  // A new selection — the bar, Back/Forward, a refused link — closes the drawer.
-  if (selected !== null && selected.key !== contextKey) {
-    setSelected(null);
-    setDetailOpen(false);
-  }
-  const [refreshFailures, setRefreshFailures] = useState(0);
-  const inFlight = useRef(false);
-
-  /**
-   * Load the dashboard's four sources together.
-   *
-   * `silent` skips the loading state so a background refresh does not blank the
-   * page under the reader — a refresh they did not ask for should look like the
-   * numbers changing, not like the page reloading.
-   */
-  // Sequence token: whichever request resolves LAST used to win, so a slow
-  // response carrying an older view could land after a newer one and stay on
-  // screen until the next focus. On a compliance dashboard a figure that is
-  // wrong and never self-corrects is the failure that matters.
-  const loadSeq = useRef(0);
-
-  const loadDashboard = useCallback(async (silent = false) => {
-    // One refresh at a time. A real alt-tab fires `focus` AND
-    // `visibilitychange`, so without this a single tab return issued two full
-    // reloads — eight requests — and rapid switching multiplied it.
-    if (silent && loadSeq.current !== 0 && inFlight.current) return;
-    const mine = ++loadSeq.current;
-    inFlight.current = true;
-    if (!silent) setLoading(true);
-    try {
-      const [kpiData, list, summaryData, matrixData] = await Promise.all([
-        api.kpi(),
-        api.listSubsidiaries(),
-        // ONE context for both: they feed one set of KPI cards (`buildKpiData`),
-        // so a total and a completeness bar of different years, subsidiaries or
-        // filters would sit in one row with neither labelled. An invalid link
-        // loads neither (LP3-02 N1).
-        context ? api.reportingSummary(context) : Promise.resolve(null),
-        // A year, not "everything": without one the endpoint folds every year
-        // into a single cell, so a subsidiary complete for 2023 and empty for
-        // 2024 read as complete.
-        context ? api.reportingMatrix(context) : Promise.resolve(null),
+  const membership = useReportingContextStore((state) => state.membership);
+  const identity = useMemo(
+    () => ({ membership, viewedId, id: user?.id, context }),
+    [membership, viewedId, user?.id, context],
+  );
+  // Counters are scoped by the active session, even though kpi has no parameters.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const counters = useDashboardRead(useCallback(() => api.kpi(), [identity]));
+  const register = useDashboardRead(
+    useCallback(
+      async () => companiesInView(reportingCompanies(await api.listSubsidiaries()), identity.viewedId),
+      [identity],
+    ),
+  );
+  const annual = useDashboardRead(
+    useCallback(
+      async () => (identity.context ? (await api.dashboardCompleteness(identity.context)).data : null),
+      [identity],
+    ),
+  );
+  const emissions = useDashboardRead(
+    useCallback(async () => {
+      if (!identity.context) return null;
+      const [summary, matrix] = await Promise.all([
+        api.reportingSummary(identity.context),
+        api.reportingMatrix(identity.context),
       ]);
-      // A response from a superseded request must not overwrite a newer one.
-      if (mine !== loadSeq.current) return;
-      setKpi(kpiData);
-      // The reporting set (inc26-group-tree): no sector group, no associate.
-      setSubsidiaries(companiesInView(reportingCompanies(list), viewedId));
-      setSubsidiariesKnown(true);
-      setSummary(summaryData?.data ?? null);
-      setMatrix(matrixData?.data ?? null);
-      setRefreshFailures(0);
-    } catch (e) {
-      // An expired session is the MOST likely failure on the focus path — it is
-      // the "came back after a while" path — so it cannot be swallowed: the
-      // page would keep showing authenticated figures to someone who is signed
-      // out, beside a green "Live data" badge.
-      if (e instanceof ApiError && e.status === 401) {
-        router.push('/login');
-        return;
-      }
-      // A newer request owns the screen now; this failure says nothing about it.
-      if (mine !== loadSeq.current) return;
-      if (!silent) {
-        // A load the user asked for — a new selection — that failed must not
-        // leave the previous selection's figures under the new bar (`qa-auditor` P2-1).
-        setSummary(null);
-        setMatrix(null);
-        showError(e);
-      } else {
-        // Swallowing one transient failure is right; swallowing them forever is
-        // not. After a few, say the numbers are not live any more.
-        setRefreshFailures((n) => n + 1);
-      }
-    } finally {
-      // Only the latest request ends the loading state: an older one finishing
-      // first would show its predecessor's figures under the newest selection.
-      if (mine === loadSeq.current) {
-        inFlight.current = false;
-        if (!silent) setLoading(false);
-      }
-    }
-  }, [router, context, showError, viewedId]);
+      return { summary: summary.data, matrix: matrix.data };
+    }, [identity]),
+  );
+  const kpi = counters.data ?? null;
+  const subsidiaries = useMemo(() => register.data ?? [], [register.data]);
+  const subsidiariesKnown = !!register.data;
+  const loading = !register.source;
+  const matrix = emissions.data?.matrix;
+  const summary = emissions.data?.summary;
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selected, setSelected] = useState<{ identity: typeof identity; id: string } | null>(null);
+  if (selected && selected.identity !== identity) setSelected(null);
+  const company = annual.data?.rows.find((row) => row.rowKind === 'company' && row.rowId === selected?.id);
+  const stale = [register, counters, annual, emissions].some((r) => r.error);
+  const feedback = (r: { source?: unknown; error?: boolean; load: () => void }) =>
+    r.error ? (
+      <p role="alert">
+        {tDashboard('annual.error')}{' '}
+        <button className="underline" onClick={() => r.load()}>
+          {tDashboard('annual.retry')}
+        </button>
+      </p>
+    ) : !r.source ? (
+      <p role="status">{tCommon('loading')}</p>
+    ) : null;
+  const { load: loadAnnual } = annual,
+    { load: loadRegister } = register,
+    { load: loadCounters } = counters,
+    { load: loadEmissions } = emissions;
+  const loadDashboard = useCallback(
+    (silent = false) => {
+      loadAnnual(silent);
+      loadRegister(silent);
+      loadCounters(silent);
+      loadEmissions(silent);
+    },
+    [loadAnnual, loadRegister, loadCounters, loadEmissions],
+  );
 
   useEffect(() => {
     api
@@ -210,13 +171,17 @@ function CarbonDashboardInner() {
       .catch(showError);
   }, [setUser, showError]);
 
-  // Again whenever the selection changes; the sequence token drops the older answer.
-  const requestedDashboard = useRef<typeof loadDashboard | null>(null);
   useEffect(() => {
-    if (requestedDashboard.current === loadDashboard && inFlight.current) return;
-    requestedDashboard.current = loadDashboard;
-    void loadDashboard();
-  }, [loadDashboard]);
+    let timer: ReturnType<typeof setTimeout>;
+    function schedule() {
+      timer = setTimeout(() => {
+        loadAnnual(true);
+        schedule();
+      }, untilIstanbulMidnight(new Date()));
+    }
+    schedule();
+    return () => clearTimeout(timer);
+  }, [loadAnnual]);
 
   /**
    * Refresh when the tab comes back into focus (round-1 DASH-1).
@@ -230,7 +195,7 @@ function CarbonDashboardInner() {
     const onFocus = () => {
       if (document.visibilityState === 'visible') void loadDashboard(true);
     };
-    const refresh = () => { void loadDashboard(); };
+    const refresh = () => { void loadDashboard(true); };
     window.addEventListener(DASHBOARD_REFRESH, refresh);
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
@@ -262,8 +227,8 @@ function CarbonDashboardInner() {
   // GET /kpi's total for every accessible subsidiary would sit beside
   // "1 company". Both count every location a subsidiary owns.
   const selectedLocations =
-    context?.subsidiaryId !== undefined && matrix
-      ? matrix.rows.reduce((n, row) => n + row.locationCount, 0)
+    context?.subsidiaryId !== undefined
+      ? (matrix?.rows.reduce((n, row) => n + row.locationCount, 0) ?? null)
       : (kpi?.totalLocations ?? null);
   const emissionsKpiData = useMemo(
     () =>
@@ -281,23 +246,8 @@ function CarbonDashboardInner() {
         .filter(Boolean)
         .join(' · ')
     : '';
-  const selectedRow = selected
-    ? (matrix?.rows.find((row) => row.subsidiaryId === selected.subsidiaryId) ?? null)
-    : null;
-  const handleMatrixSubsidiaryClick = (row: TrackingMatrixRow) => {
-    setSelected({ key: contextKey, subsidiaryId: row.subsidiaryId });
-    setDetailOpen(true);
-  };
-
-  // A cell is a (subsidiary, category) pair, so it leads where that pair is
-  // acted on rather than to the same subsidiary drawer as the row name
-  // (round-1 UAT DASH-2): its popover offers Data Entry and the pair's ledger
-  // (UAT round 2, BUG-R2-06). The year is the one the grid shows; with none,
-  // there is no single pair to open and the popover offers no link.
-  const matrixCellLinksFor = (row: TrackingMatrixRow, category: string) => {
-    const year = matrix?.reportingYear ?? context?.year;
-    return year == null ? null : matrixCellLinks(row.subsidiaryId, category, year);
-  };
+  const selectedRow=matrix?.rows.find(row=>row.subsidiaryId===company?.rowId)??null;
+  const handleMatrixSubsidiaryClick=(row:DashboardRow)=>setSelected({identity,id:row.rowId});
 
   /**
    * An open invoice slot names the location, the month and the category, so the
@@ -343,7 +293,9 @@ function CarbonDashboardInner() {
         <header className="sticky top-0 z-30 h-16 border-b border-[#D8D8DC] bg-[#EBEBF0]">
           <div className="flex h-16 items-center justify-between px-6">
             <div className="flex items-center gap-4">
-              <h1 className="text-2xl font-semibold text-foreground" data-testid="dashboard-title">{tDashboard('title')}</h1>
+              <h1 className="text-2xl font-semibold text-foreground" data-testid="dashboard-title">
+                {tDashboard('title')}
+              </h1>
               {user && (
                 <span className="hidden text-sm font-medium text-[#6E6E73] md:inline">
                   {user.fullName} · {tRoles(`roles.${user.role}`)}
@@ -361,14 +313,18 @@ function CarbonDashboardInner() {
                   className="h-9 w-56 rounded-lg border-[#D8D8DC] bg-[#EBEBF0] pl-9 text-sm font-medium text-[#1D1D1F] placeholder:text-[#8E8E93] focus:ring-[#1B5E3B]/40"
                 />
               </div>
-              <SignOutButton onClick={handleLogout} size="sm" className="h-9 rounded-lg border-[#D8D8DC] bg-[#EBEBF0] font-semibold text-[#1D1D1F] hover:bg-[#E0E0E5]" />
+              <SignOutButton
+                onClick={handleLogout}
+                size="sm"
+                className="h-9 rounded-lg border-[#D8D8DC] bg-[#EBEBF0] font-semibold text-[#1D1D1F] hover:bg-[#E0E0E5]"
+              />
             </div>
           </div>
         </header>
 
         <div className="space-y-6 p-6">
           {/* LIVE: KPI summary from /kpi */}
-          <LiveKpiStrip kpi={kpi} loading={loading} />
+          {feedback(counters) ?? <LiveKpiStrip kpi={kpi} loading={false} />}
 
           {/* LIVE: Subsidiary register from /subsidiaries */}
           <Card className="rounded-[18px] border-border bg-white shadow-sm">
@@ -379,7 +335,7 @@ function CarbonDashboardInner() {
               {/* The badge is a claim. Once background refreshes keep failing
                   it stops being true, and a green "Live data" beside stale
                   figures is worse than no badge at all. */}
-              {refreshFailures >= 3 ? (
+              {stale ? (
                 <Badge
                   variant="outline"
                   className="gap-1.5 rounded-lg border-amber-500/30 bg-amber-500/10 text-amber-700"
@@ -398,7 +354,9 @@ function CarbonDashboardInner() {
               )}
             </CardHeader>
             <CardContent className="p-0">
-              {loading ? (
+              {register.error ? (
+                feedback(register)
+              ) : loading ? (
                 <p className="py-12 text-center text-sm text-muted-foreground">{tCommon('loading')}</p>
               ) : subsidiaries.length === 0 ? (
                 <p className="py-12 text-center text-sm text-muted-foreground">
@@ -417,7 +375,9 @@ function CarbonDashboardInner() {
                       <TableHead>{tDashboard('register.columns.location')}</TableHead>
                       <TableHead>{tDashboard('register.columns.geography')}</TableHead>
                       <TableHead>{tDashboard('register.columns.sector')}</TableHead>
-                      <TableHead className="pr-6 text-right">{tDashboard('register.columns.status')}</TableHead>
+                      <TableHead className="pr-6 text-right">
+                        {tDashboard('register.columns.status')}
+                      </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -426,15 +386,9 @@ function CarbonDashboardInner() {
                         key={s.id}
                         className="border-border transition-colors duration-150 hover:bg-secondary/50"
                       >
-                        <TableCell className="pl-6 font-medium text-foreground">
-                          {s.legalName}
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          {s.tradingName ?? '—'}
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          {s.location ?? '—'}
-                        </TableCell>
+                        <TableCell className="pl-6 font-medium text-foreground">{s.legalName}</TableCell>
+                        <TableCell className="text-muted-foreground">{s.tradingName ?? '—'}</TableCell>
+                        <TableCell className="text-muted-foreground">{s.location ?? '—'}</TableCell>
                         <TableCell>
                           <Badge
                             variant="outline"
@@ -447,10 +401,7 @@ function CarbonDashboardInner() {
                           {sectorLabel(s.sector, otherSector)}
                         </TableCell>
                         <TableCell className="pr-6 text-right">
-                          <Badge
-                            variant="outline"
-                            className={statusClass[s.reportingStatus]}
-                          >
+                          <Badge variant="outline" className={statusClass[s.reportingStatus]}>
                             {tSubsidiaryStatus(s.reportingStatus)}
                           </Badge>
                         </TableCell>
@@ -469,7 +420,7 @@ function CarbonDashboardInner() {
               {/* The badge is a claim. Once background refreshes keep failing
                   it stops being true, and a green "Live data" beside stale
                   figures is worse than no badge at all. */}
-              {refreshFailures >= 3 ? (
+              {stale ? (
                 <Badge
                   variant="outline"
                   className="gap-1.5 rounded-lg border-amber-500/30 bg-amber-500/10 text-amber-700"
@@ -503,38 +454,33 @@ function CarbonDashboardInner() {
 
             {contextView.status === 'invalid' ? (
               <ReportingContextInvalid invalid={contextView.invalid} onReset={contextView.reset} />
-            ) : loading ? (
-              <p className="py-12 text-center text-sm text-muted-foreground">{tCommon('loading')}</p>
-            ) : !emissionsKpiData || !matrix ? (
-              <p className="py-12 text-center text-sm text-muted-foreground">
-                {tDashboard('overview.loadFailed')}
-              </p>
             ) : (
               <div className="space-y-6">
-                <KPICards
-                  data={emissionsKpiData}
-                  reportingYear={matrix?.reportingYear ?? null}
-                  scope3Only={scope3Only}
-                  byLocationCount={
-                    matrix?.rows.filter(
-                      (r) => r.trackingGranularity === 'location',
-                    ).length ?? 0
-                  }
-                />
-
-                <TrackingMatrix
-                  rows={matrix?.rows ?? []}
-                  reportingYear={matrix?.reportingYear ?? null}
-                  onSubsidiaryClick={handleMatrixSubsidiaryClick}
-                  cellLinks={matrixCellLinksFor}
-                />
-
+                {feedback(emissions) ??
+                  (emissionsKpiData && <KPICards data={emissionsKpiData} scope3Only={scope3Only} />)}
+                {feedback(annual)}
+                {annual.data && context && (
+                  <>
+                    <AnnualProgressCard
+                      summary={annual.data}
+                      companies={matrix?.rows.length}
+                      locations={selectedLocations}
+                    />
+                    <TrackingMatrix
+                      summary={annual.data}
+                      context={context}
+                      legacy={matrix?.rows}
+                      onCompany={handleMatrixSubsidiaryClick}
+                      refresh={loadAnnual}
+                    />
+                  </>
+                )}
                 <div className="grid gap-6 lg:grid-cols-3">
                   <div className="lg:col-span-1">
                     <AlertsPanel companyId={context?.subsidiaryId ?? viewedId ?? null} />
                   </div>
                   <div className="lg:col-span-2">
-                    <EmissionsCharts subsidiaries={matrixSubsidiaries} notCovered={scope3Only} />
+                    {matrix && <EmissionsCharts subsidiaries={matrixSubsidiaries} notCovered={scope3Only} />}
                   </div>
                 </div>
               </div>
@@ -547,9 +493,12 @@ function CarbonDashboardInner() {
           per-location invoice grid on open (round-1 DASH-3). */}
       <SubsidiaryDetail
         row={selectedRow}
-        reportingYear={matrix?.reportingYear ?? null}
-        open={detailOpen}
-        onClose={() => setDetailOpen(false)}
+        annualCompany={company}
+        scope3Only={scope3Only}
+        emissionsStatus={!emissions.source ? 'loading' : emissions.error ? 'error' : 'ready'}
+        reportingYear={context?.year ?? null}
+        open={!!company}
+        onClose={() => setSelected(null)}
         canEnter={mayAuthorRecords(user)}
         onSlotClick={handleSlotClick}
       />

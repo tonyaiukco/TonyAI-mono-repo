@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { entryNodes, historyNodeLabel, isRetired } from './retired-nodes';
 import { mappingEntityOptions } from './bulk-mappings-view';
+import { closureLabel } from './location-closure';
 import { MESSAGES } from '@/messages';
 
 /**
@@ -57,4 +58,9 @@ describe('the history and report filters', () => {
     expect(historyNodeLabel('Beta', node('B', RETIRED), MESSAGES.tr.common.inactive)).toBe('Beta (pasif)');
     expect(historyNodeLabel('Alpha', node('A'), MESSAGES.en.common.inactive)).toBe('Alpha');
   });
+});
+
+it('keeps operational closure labels separate from inactive history labels', () => {
+  expect(closureLabel(MESSAGES.tr.subsidiaries.closure.closed, '2026-03', 'tr')).toBe('Kapandı · Mart 2026');
+  expect(closureLabel(MESSAGES.en.subsidiaries.closure.closed, null, 'en')).toBe('Closed');
 });

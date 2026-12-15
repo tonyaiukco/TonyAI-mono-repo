@@ -1,4 +1,39 @@
 {
+  "annual": {
+    "group": "Grup",
+    "state": {
+      "not_applicable": "Sınır dışı",
+      "missing": "Veri yok",
+      "incomplete": "Eksik",
+      "current": "Güncel",
+      "complete": "Tamamlandı"
+    },
+    "entry": {
+      "reopenRequired": "Yeniden aç gerekir",
+      "readOnly": "Salt okunur"
+    },
+    "year": "Yıllık",
+    "due": "Zamanı gelen",
+    "empty": "Beklenen dönem yok",
+    "none": "Kayıt yok",
+    "retry": "Yeniden dene",
+    "error": "Bu bölüm yüklenemedi.",
+    "more": "Daha fazla göster",
+    "reset": "Sonuçlar değişti. İlk sayfa gösteriliyor.",
+    "gaps": "Eksik dönemler",
+    "pending": "Onay bekliyor",
+    "legend": "Aylar genel takvimi gösterir. Konumların faaliyet dönemleri farklı olabilir. Doğal gaz yıllık şebeke kaçağını da içerebilir.",
+    "reason": {
+      "no_record": "Kayıt yok",
+      "draft": "Taslak",
+      "rejected": "Reddedildi",
+      "evidence_missing": "Gerekli kanıt eksik"
+    },
+    "evidence": "Kanıt eksik",
+    "site_month": "Konum ve ayı girin",
+    "month": "Ayı girin",
+    "invalid": "Bu veri girişi seçimi kullanılamıyor."
+  },
   "entryProgress": "%{rate} veri girişi ilerlemesi",
   "entryProgressNone": "— veri girişi ilerlemesi (tamamlanacak kategori yok)",
   "entryNote": "Veri girişi ilerlemesi, verileri onaylanmış kategorileri sayar. İnceleme bekleyen kaydı olan kategoriler kısmen tamamlanmış sayılır.",
@@ -122,11 +157,11 @@
     "wholeCompany": "{name} bağlı şirketin tamamı olarak ölçülüyor; bu yüzden konum bazında fatura dökümü yok.",
     "noVisibleCategory": "Fatura ile izlenen kategorilerin hiçbiri {name} için size atanmadı, bu yüzden gösterilecek fatura dökümü yok. Kategorileri bağlı şirketin bir süper yöneticisi atar.",
     "accepted": "fatura eklendi ve onaylandı",
-    "open": "eksik",
+    "open": "fatura yok",
     "awaiting": "inceleme bekliyor",
     "company": "bağlı şirketin tamamı için zaten kayıtlı",
     "oneInvoice": "Her konum için her ay bir fatura.",
-    "clickMissing": "Girmek için eksik bir aya tıklayın.",
+    "clickMissing": "Girmek için faturası olmayan bir aya tıklayın.",
     "companyMarked": "◆ ile işaretli aylar bağlı şirketin tamamı için zaten kayıtlı — bunları konum bazında yeniden girmek o ayı iki kez sayar."
   }
 }

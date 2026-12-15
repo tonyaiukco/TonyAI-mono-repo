@@ -10,50 +10,32 @@ import { ADMIN_EMAIL, login } from './helpers';
  * legible on. Nothing here writes, so it needs no quarterly-space isolation.
  */
 
-test('an invoice-tracked cell shows its fraction, not a tonnage', async ({ page }) => {
+test('annual progress stays distinct from invoice fractions and emissions', async ({ page }) => {
   await login(page, ADMIN_EMAIL);
-
-  // The number on the cell face IS the answer for these categories. A cell
-  // showing "818" where the answer is "3 of 24 invoices" answers a question
-  // nobody asked.
-  const electricity = page.getByRole('button', {
-    name: 'TonyAI Energy Electricity',
-  });
-  await expect(electricity).toHaveAccessibleName(/3 of 24 invoices/);
-  await expect(electricity).toContainText('3/24');
-
-  // A subsidiary measured as a whole keeps the old reading, in the same table.
-  await expect(
-    page.getByRole('button', { name: 'TonyAI Gas Electricity' }),
-  ).toHaveAccessibleName(/tCO2e/);
-});
-
-test('a cell holding records is Partial, never Missing', async ({ page }) => {
-  await login(page, ADMIN_EMAIL);
-
-  // Natural Gas holds twelve approved, evidence-backed records worth real
-  // tonnes — they simply are not attributed to a site. Calling that "Missing"
-  // put a red cell displaying 198 tCO2e on the dashboard, which is the blocker
-  // two review seats caught in PR 2.
-  await expect(
-    page.getByRole('button', { name: 'TonyAI Energy Natural Gas' }),
-  ).toHaveAccessibleName(/Partial, 0 of 24 invoices/);
-
-  // Water genuinely has no records at all, so it IS missing.
-  await expect(
-    page.getByRole('button', { name: 'TonyAI Energy Water' }),
-  ).toHaveAccessibleName(/Missing, 0 of 24 invoices/);
+  const name = 'TonyAI Energy A.Ş.';
+  const cell = page
+    .getByRole('row')
+    .filter({ has: page.getByRole('button', { name, exact: true }) })
+    .getByRole('button', { name: name + ' · Electricity' });
+  await expect(cell).toHaveAccessibleName(/Annual · \d+ \/ 24$/);
+  await expect(cell).not.toContainText('tCO₂e');
+  await page.getByRole('button', { name, exact: true }).click();
+  const drawer = page.getByRole('dialog');
+  await expect(drawer.getByRole('button', { name: /Electricity.*3\/24/ })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: /Natural Gas.*0\/24/ })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: /Water.*0\/24/ })).toBeVisible();
+  await expect(drawer).toContainText('tCO₂e');
 });
 
 test('the drawer names every open month, and says why the count is short', async ({
   page,
 }) => {
   await login(page, ADMIN_EMAIL);
-  await page.getByRole('button', { name: /TonyAI Energy.*per location/s }).click();
+  await page.getByRole('button', { name:'TonyAI Energy A.Ş.',exact:true }).click();
 
   const drawer = page.getByRole('dialog');
   await expect(drawer.getByText('Invoices by location and month')).toBeVisible();
-  await expect(drawer.getByText('Measured per location · 2 locations')).toBeVisible();
+  await expect(drawer.getByRole('heading', { name: 'TonyAI Energy A.Ş.' })).toBeVisible();
 
   // The three seeded invoices, and the twenty-one that are not there.
   await expect(
@@ -88,7 +70,7 @@ test('the drawer names every open month, and says why the count is short', async
   // month the inventory had already counted twice.
   await expect(
     drawer.getByRole('button', {
-      name: /Ankara Power Plant February: missing/,
+      name: /Ankara Power Plant February: no invoice/,
     }),
   ).toBeEnabled();
 
@@ -112,7 +94,7 @@ test('the drawer names every open month, and says why the count is short', async
 
 test('clicking an open month opens Data Entry on that exact slot', async ({ page }) => {
   await login(page, ADMIN_EMAIL);
-  await page.getByRole('button', { name: /TonyAI Energy.*per location/s }).click();
+  await page.getByRole('button', { name:'TonyAI Energy A.Ş.',exact:true }).click();
 
   const drawer = page.getByRole('dialog');
   // Water: no records at any level, so every one of its slots is open and the
@@ -120,7 +102,7 @@ test('clicking an open month opens Data Entry on that exact slot', async ({ page
   // slots too (January–March, see the test above), but only some of them.
   await drawer.getByRole('button', { name: /^Water/ }).click();
   await drawer
-    .getByRole('button', { name: /Ankara Power Plant July: missing/ })
+    .getByRole('button', { name: /Ankara Power Plant July: no invoice/ })
     .click();
 
   await page.waitForURL(/\/data-entry\?/);

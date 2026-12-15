@@ -4,7 +4,7 @@
     "accepted": "invoice attached and approved",
     "awaiting": "invoice attached, waiting for review",
     "company": "recorded for the whole subsidiary — entering a location invoice would count this month twice",
-    "open": "missing"
+    "open": "no invoice"
   },
   "theReportedYear": "the reported year",
   "reason": {

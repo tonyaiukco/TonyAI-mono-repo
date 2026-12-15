@@ -67,7 +67,7 @@
     "children": "Önce bağlı şirketleri ({companies}) ve konumları ({locations}) silin.",
     "forbidden": "Bu öğeyi silme yetkiniz yok.",
     "inventory": "Envanter kaydı veya geçmişe ait kanıt bulunduğu için silinemez.",
-    "closeLocation": "Bu konumun kayıtları var. Masterkey, şirket ağacındaki Kullanımdan kaldır işlemini kullanabilir.",
+    "closeLocation": "Bu konumun kayıtları var. Yetkiniz varsa şirket ağacındaki konum menüsünden konumu kapatabilirsiniz.",
     "cancel": "Vazgeç",
     "remove": "Sil",
     "companies": "Şirketler",

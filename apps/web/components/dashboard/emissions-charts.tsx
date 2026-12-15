@@ -13,9 +13,6 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
 } from 'recharts';
 
 interface EmissionsChartsProps {
@@ -47,24 +44,6 @@ export function EmissionsCharts({ subsidiaries, notCovered = false }: EmissionsC
     fullName: sub.name,
   }));
 
-  // Status distribution data
-  const statusCounts = subsidiaries.reduce(
-    (acc, sub) => {
-      sub.categories.forEach((cat) => {
-        acc[cat.status]++;
-      });
-      return acc;
-    },
-    { complete: 0, incomplete: 0, missing: 0 }
-  );
-
-  const total = statusCounts.complete + statusCounts.incomplete + statusCounts.missing;
-
-  const statusDistribution = [
-    { key: 'complete', name: t('status.complete'), value: statusCounts.complete, color: COLORS.complete, percent: total > 0 ? Math.round((statusCounts.complete / total) * 100) : 0 },
-    { key: 'incomplete', name: t('status.incomplete'), value: statusCounts.incomplete, color: COLORS.incomplete, percent: total > 0 ? Math.round((statusCounts.incomplete / total) * 100) : 0 },
-    { key: 'missing', name: t('status.missing'), value: statusCounts.missing, color: COLORS.missing, percent: total > 0 ? Math.round((statusCounts.missing / total) * 100) : 0 },
-  ];
 
   // Recharts passes its tooltip render prop an internal payload shape that
   // its published types do not export in a usable form.
@@ -91,9 +70,9 @@ export function EmissionsCharts({ subsidiaries, notCovered = false }: EmissionsC
         </CardTitle>
       </CardHeader>
       <CardContent className="px-5 pb-5">
-        <div className="grid gap-6 lg:grid-cols-5">
+        <div className="grid gap-6 ">
           {/* Emissions by Subsidiary - Bar Chart */}
-          <div className="lg:col-span-3">
+          <div className="">
             <p className="text-xs text-muted-foreground mb-3">{t('charts.bySubsidiary')}</p>
             <div className="h-[200px]">
               {notCovered ? (
@@ -129,48 +108,6 @@ export function EmissionsCharts({ subsidiaries, notCovered = false }: EmissionsC
             </div>
           </div>
 
-          {/* Status Distribution - Donut */}
-          <div className="lg:col-span-2">
-            <p className="text-xs text-muted-foreground mb-3">{t('charts.dataStatus')}</p>
-            <div className="h-[200px] relative">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={statusDistribution}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={50}
-                    outerRadius={75}
-                    paddingAngle={3}
-                    dataKey="value"
-                    strokeWidth={0}
-                  >
-                    {statusDistribution.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.color} />
-                    ))}
-                  </Pie>
-                </PieChart>
-              </ResponsiveContainer>
-              {/* Center label */}
-              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                <div className="text-center">
-                  <span className="text-2xl font-bold text-foreground tabular-nums">{formatNumber(total, locale)}</span>
-                  <span className="block text-xs text-muted-foreground">{t('charts.categories')}</span>
-                </div>
-              </div>
-            </div>
-            {/* Legend */}
-            <div className="flex justify-center gap-4 mt-2">
-              {statusDistribution.map((item) => (
-                <div key={item.key} className="flex items-center gap-1.5">
-                  <div className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: item.color }} />
-                  <span className="text-xs text-muted-foreground">
-                    {item.name} <span className="font-medium text-foreground tabular-nums">{t('percent', { value: item.percent })}</span>
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
         </div>
       </CardContent>
     </Card>

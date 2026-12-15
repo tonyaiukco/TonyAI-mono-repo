@@ -1,4 +1,14 @@
 {
+  "water": {
+    "title": "Water",
+    "unset": "Not selected",
+    "include": "Include",
+    "exclude": "Exclude",
+    "confirm": "Exclude Water for {name} in {year}? Records affected: {count}.",
+    "cancel": "Cancel",
+    "unavailable": "Company unavailable",
+    "missing": "Declaration unavailable"
+  },
   "title": "Inventory boundary",
   "subtitle": "The subsidiaries, locations, categories and named sources a year's inventory covers",
   "readOnly": "Only a Masterkey can declare, confirm or delete a boundary. You can view it.",

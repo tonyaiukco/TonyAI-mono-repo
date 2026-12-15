@@ -59,8 +59,7 @@ test.afterAll(async () => cleanupTrInputsFixture());
 const SUBSIDIARY = 'TonyAI Logistics (TR)';
 
 async function openForm(page: Page, category: keyof typeof enCategories): Promise<void> {
-  await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
-  await page.goto('/data-entry');
+  await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP, destination: '/data-entry' });
   await pickByFieldLabel(page, en.subsidiary, SUBSIDIARY);
   await pickByFieldLabel(page, en.reportingYear, String(E2E_TR_INPUTS_YEAR));
   await pickByFieldLabel(page, en.category, enCategories[category]);
@@ -332,8 +331,7 @@ async function setLanguage(language: 'tr' | 'en'): Promise<void> {
 test('mobile combustion: a Turkish profile reads marine gas oil and its boundary in Turkish (UAT2 BUG-R2-11)', async ({ page }) => {
   await setLanguage('tr');
   try {
-    await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP });
-    await page.goto('/data-entry');
+    await login(page, ENTRY_EMAIL, { membership: CENTRAL_REPORTER_MEMBERSHIP, destination: '/data-entry' });
     await pickByFieldLabel(page, tr.subsidiary, SUBSIDIARY);
     await pickByFieldLabel(page, tr.reportingYear, String(E2E_TR_INPUTS_YEAR));
     await pickByFieldLabel(page, tr.category, trCategories['Mobile Combustion']);
@@ -432,8 +430,7 @@ test('evidence: a record submitted before K3 without a file is refused at approv
     await submitAsOwnerPastEvidenceGate(id);
 
     // Its approver: the standard user's record, so Logistics' super admin, under its role there.
-    await login(page, APPROVER_EMAIL, { membership: SUB.logistics });
-    await page.goto('/review');
+    await login(page, APPROVER_EMAIL, { membership: SUB.logistics, destination: '/review' });
     await page
       .locator('table tbody tr', { hasText: 'TonyAI Logistics' })
       .filter({ hasText: `Q2 ${E2E_TR_INPUTS_YEAR}` })

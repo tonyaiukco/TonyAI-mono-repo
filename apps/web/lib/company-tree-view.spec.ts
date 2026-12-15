@@ -155,7 +155,7 @@ describe('the side panel offers exactly the node\'s actions', () => {
     const pending = { ...withActions(masterkey, company('new', 'holding', 'company')), active: false };
     expect(isRetired(pending)).toBe(false);
     expect(nodeStatus(pending)).toBe('inactive');
-    expect(nodeStatus(location('gone', 'gas', { active: false }))).toBe('retired');
+    expect(nodeStatus(location('gone', 'gas', { active: false }))).toBe('closed');
     expect(nodeStatus(node('gas'))).toBe('active');
     expect(panelActions(pending)).toContain('move');
     const withPending: CompanyTreeDTO = { ...tree, nodes: [...nodes, { ...pending, nodeType: 'sector_group' }] };

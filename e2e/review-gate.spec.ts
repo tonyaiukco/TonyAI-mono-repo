@@ -1,88 +1,65 @@
 import { test, expect } from '@playwright/test';
 import {
   ADMIN_EMAIL,
-  SUB,
+  API_BASE,
   approveRecord,
-  createCommittedRecord,
-  getAccessToken,
+  attachEvidence,
+  cleanupE2ESubsidiaries,
+  disposableDashboardCompany,
   login,
+  setTestCategory,
 } from './helpers';
 
-/**
- * WP19 — the review gate on the branch that has no invoice denominator.
- *
- * The first E2E over such a cell, and it has to write its own data: the seed
- * hard-codes `approved` on every activity record, so the state this whole
- * package is about — keyed in, sent for review, seen by nobody — does not exist
- * on a fresh database. That is also why the behaviour survived WP17 unnoticed.
- *
- * `TonyAI Mfg` is measured for the whole company rather than per site, so even
- * Water — an invoice-tracked category — lands on the yes/no branch. That
- * is the shape the decision is really about: the strict rule needs
- * `location` granularity AND an invoice category AND a year, and four of the
- * five seeded subsidiaries fail the first condition. Most of the matrix was
- * turning green on submit, not just the eight non-utility categories.
- *
- * Tuple isolation, per this suite's convention: `Mfg · Water · Q3` is
- * written by no other spec — `gates.spec` holds Mfg·Electricity,
- * `void-record.spec` holds Mfg·Fuel, and `review-queue.spec` holds Water
- * on the other three subsidiaries — so there is no 409 on create and no shared
- * anomaly baseline.
- */
-
-const CELL = 'TonyAI Mfg Water';
-
-test('a cell stays amber until a human accepts the data, and says why', async ({
-  page,
-  request,
-}) => {
-  const token = await getAccessToken(request, ADMIN_EMAIL);
-
-  await login(page, ADMIN_EMAIL);
-
-  // Asserted, not assumed. If this pair already held something, the two
-  // transitions below would not prove what they claim to.
-  await expect(page.getByRole('button', { name: CELL })).toHaveAccessibleName(
-    /Missing/,
-  );
-
-  // Keyed in and sent for review — the exact act round-1 DE-2 complained about:
-  // "On submit for review, the data-collection status turns green immediately."
-  const id = await createCommittedRecord(request, token, {
-    subsidiaryId: SUB.mfg,
-    category: 'Water', activityUnit: 'cubic_metres',
-    periodValue: 'Q3',
-    activityValue: 41000,
-  });
-
-  await page.reload();
-  const submitted = page.getByRole('button', { name: CELL });
-  await expect(submitted).toHaveAccessibleName(/Partial/);
-  // The unit is part of the claim: this cell has no invoice denominator, so
-  // "1 awaiting review" beside a fraction counted in invoices would be read as
-  // one of those.
-  await expect(submitted).toHaveAccessibleName(/1 entry awaiting review/);
-
-  // And the reason is on screen, not only in the accessible name. This branch
-  // has no shortfall counters, so without this sentence the cell would be amber
-  // with nothing anywhere accounting for it — the failure WP17's own review
-  // caught on the invoice branch.
-  // The cell's summary opens on click (UAT round 2, BUG-R2-06: a popover with
-  // links, not a hover tooltip). Asserting inside the dialog keeps the claim
-  // ("this sentence is IN the cell's summary") rather than just "it exists on
-  // the page".
-  await submitted.click();
-  await expect(page.getByRole('dialog')).toContainText(
-    '1 entry is keyed in but nobody has reviewed it yet',
-  );
-  await page.keyboard.press('Escape');
-
-  // Accepting it is what finishes the category — by the record's approver
-  // (`recordApprover`).
-  await approveRecord(request, id);
-
-  await page.reload();
-  const approved = page.getByRole('button', { name: CELL });
-  await expect(approved).toHaveAccessibleName(/Complete/);
-  await expect(approved).not.toHaveAccessibleName(/awaiting review/);
+// Water has no calculation. The normal approval chain is sufficient for its monthly obligation.
+test('annual Water stays pending until approval', async ({ page, request }) => {
+  const { id, headers, name, guard, token } = await disposableDashboardCompany(request, 'TR');
+  try {
+    await guard();
+    await setTestCategory(request, headers, id, 2026, 'Electricity');
+    await guard();
+    const choice = await request.put(API_BASE + '/boundary-declarations/2026/companies/' + id + '/water', {
+      headers,
+      data: { selected: true, expectedSelected: null },
+    });
+    expect(choice.ok(), await choice.text()).toBe(true);
+    await guard();
+    const draft = await request.post(API_BASE + '/activity-records', {
+      headers,
+      data: {
+        subsidiaryId: id,
+        reportingYear: 2026,
+        reportingPeriod: 'monthly',
+        periodValue: 'January',
+        category: 'Water',
+        activityUnit: 'cubic_metres',
+        activityValue: 41,
+      },
+    });
+    expect(draft.status(), await draft.text()).toBe(201);
+    const record = (await draft.json()).id;
+    await guard();
+    await attachEvidence(request, token, record);
+    await guard();
+    await attachEvidence(request, token, record);
+    await guard();
+    const submit = await request.post(API_BASE + '/activity-records/' + record + '/submit', { headers });
+    expect(submit.ok(), await submit.text()).toBe(true);
+    await login(page, ADMIN_EMAIL);
+    await page.goto('/?year=2026&subsidiaryId=' + id + '&category=Water');
+    const cell = page.getByRole('button', { name: name + ' · Water' });
+    await expect(cell).toHaveAccessibleName(/Annual · 0 \/ 12/);
+    await cell.click();
+    const pending = page.getByRole('dialog').locator('section').last();
+    await expect(pending).toContainText('January');
+    await expect(pending.getByRole('link')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await guard();
+    await approveRecord(request, record);
+    await page.reload();
+    await expect(cell).toHaveAccessibleName(/Annual · 1 \/ 12/);
+    await cell.click();
+    await expect(pending).toContainText('No items');
+  } finally {
+    await cleanupE2ESubsidiaries(request, id);
+  }
 });

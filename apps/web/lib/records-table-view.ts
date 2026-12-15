@@ -6,7 +6,7 @@
  * the first and each Load more — honours them (LP4-05's contract: no client
  * filtering of a partial list).
  */
-import { isEvidenceRequired } from "@/lib/types";
+import { needsEvidenceBeforeSubmit } from "@/lib/types";
 import type { ActivityRecordPageFilters, ActivityRecordStatus, Category } from "@/lib/types";
 
 export type YearFilter = number | "all";
@@ -104,9 +104,11 @@ export type EvidenceCell = { kind: "count"; count: number } | { kind: "missing" 
 export function evidenceCell(row: {
   category: string;
   evidenceCount: number;
+  activityValue?: number;
+  parameters?: unknown;
   status: ActivityRecordStatus;
 }): EvidenceCell {
-  if (row.status !== "voided" && isEvidenceRequired(row.category) && row.evidenceCount === 0) {
+  if (row.status !== "voided" && needsEvidenceBeforeSubmit(row)) {
     return { kind: "missing" };
   }
   return { kind: "count", count: row.evidenceCount };

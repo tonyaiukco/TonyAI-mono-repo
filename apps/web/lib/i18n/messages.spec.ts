@@ -457,3 +457,52 @@ describe("a withdrawn record's wording (UAT round 2, BUG-R2-12)", () => {
     }
   });
 });
+
+import { slotDescription } from "../completeness-view";
+import { copyFor, recordWordsFor } from "./testing";
+
+it.each(["en", "tr"] as const)(
+  "keeps open invoice slots neutral and location actions specific in %s",
+  (locale) => {
+    const messages = MESSAGES[locale];
+    const copy = { ...copyFor("completeness", locale), words: recordWordsFor(locale) };
+    expect(slotDescription("open", copy)).toBe(messages.completeness.slot.open);
+    expect(messages.dashboard.grid.open).toBe(messages.completeness.slot.open);
+    expect(messages.dashboard.annual.entry.readOnly).toBe(locale === "tr" ? "Salt okunur" : "Read only");
+    const locationCopy = [
+      messages.subsidiaries.locations,
+      messages.subsidiaries.closure,
+      messages.companySelection.deletion,
+      messages.dataEntry,
+      messages.evidence,
+      messages.onboarding,
+      messages.dashboard.annual,
+      messages.companySelection.visibility.actions,
+      messages.common.entity.unnamedSite,
+      messages.completeness.slot.company,
+      messages.completeness.duplicateOne,
+      messages.completeness.duplicateMany,
+      ...Object.entries(messages.completeness.reason)
+        .filter(([key]) => /^(unattributed|outOfScope)/.test(key))
+        .map(([, text]) => text),
+      ...Object.entries(messages.bulkFlow.values)
+        .filter(([key]) => /^(fileEntity|fileEntityHint|noMatch|ambiguous|allEntities|uploadOnlyAnswers)$/.test(key))
+        .map(([, text]) => text),
+      messages.bulkFlow.preview.entity,
+      messages.bulkFlow.preview.packagesHint,
+      messages.recordTrail.fields.location,
+      // Company retirement and its move warning do not describe location actions.
+      ...Array.from(leaves(messages.subsidiaries))
+        .filter(([key]) => /location|site|facility/i.test(key) ||
+          (key.startsWith("companyTree.") && !/^companyTree\.(inactive|retire|actions\.retire|move\.holdsRecords)(\.|$)/.test(key)))
+        .map(([, text]) => text),
+      ...Object.entries(messages.errors.codes)
+        .filter(([key]) => /location|node_move|deletion_has_children/.test(key))
+        .map(([, text]) => text),
+    ];
+    if (locale === "en") expect(messages.errors.codes.location_operating_month_invalid).toContain("closure month");
+    expect(locationCopy.flatMap((copy) => Array.from(leaves(copy).values())).join("\n")).not.toMatch(
+      /pasif|kullanımdan|devre dışı|etkisizleştir|retir|deactivat|disabl|inactivat|inactive/i,
+    );
+  },
+);

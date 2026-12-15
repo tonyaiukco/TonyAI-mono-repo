@@ -187,6 +187,8 @@ export async function switchUser(page: Page, email: string, options: LoginOption
 }
 
 export interface LoginOptions {
+  /** For flows testing another screen, skip the extra dashboard round trip after tile selection. */
+  destination?: '/data-entry' | '/review' | '/users' | '/subsidiaries' | `/?${string}`;
   password?: string;
   /**
    * The tile to choose on the company picker (phase3 design D4): a company id,
@@ -200,18 +202,18 @@ export interface LoginOptions {
 
 /**
  * Logs in via the real Supabase-backed login form and waits to land on the
- * dashboard (middleware redirects unauthenticated users to /login). A person
+ * dashboard by default, or the requested destination. A person
  * with several memberships meets the company picker first; the tile chosen is
  * `options.membership` (see `LoginOptions`). A string third argument is the
  * password, as before memberships.
  */
 export async function login(page: Page, email: string, options: string | LoginOptions = {}): Promise<void> {
-  const { password = PASSWORD, membership } = typeof options === 'string' ? { password: options } : options;
+  const { password = PASSWORD, membership, destination } = typeof options === 'string' ? { password: options } : options;
   await page.goto('/login');
   await page.locator('#email').fill(email);
   await page.locator('#password').fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await landAfterSignIn(page, membership ?? DEFAULT_MEMBERSHIP[email]);
+  await landAfterSignIn(page, membership ?? DEFAULT_MEMBERSHIP[email], destination);
 }
 
 /**
@@ -220,10 +222,20 @@ export async function login(page: Page, email: string, options: string | LoginOp
  * Titles are found by test id, so a user whose profile language is Turkish
  * signs in the same way (LP4-04 slice 2 PR B).
  */
-export async function landAfterSignIn(page: Page, membership?: string): Promise<void> {
+export async function landAfterSignIn(
+  page: Page,
+  membership?: string,
+  destination?: LoginOptions['destination'],
+): Promise<void> {
   const dashboard = page.getByTestId('dashboard-title');
   const picker = page.getByTestId('select-company-title');
   await expect(dashboard.or(picker)).toBeVisible();
+  if (destination) {
+    if (await picker.isVisible()) await selectTile(page, membership);
+    const current = new URL(page.url());
+    if (current.pathname + current.search !== destination) await page.goto(destination);
+    return;
+  }
   if (await picker.isVisible()) await chooseMembership(page, membership);
   await page.waitForURL((url) => url.pathname === '/');
   await expect(dashboard).toBeVisible();
@@ -252,6 +264,12 @@ export function membershipTile(page: Page, membership: string) {
  * membership named, the root's tile when there is one, else the first.
  */
 export async function chooseMembership(page: Page, membership?: string): Promise<void> {
+  await selectTile(page, membership);
+  if (new URL(page.url()).pathname !== '/') await page.goto('/');
+  await expect(page.getByTestId('dashboard-title')).toBeVisible();
+}
+
+async function selectTile(page: Page, membership?: string): Promise<void> {
   await expect(page.getByTestId('select-company-title')).toBeVisible();
   const tiles = page.getByTestId('select-company-tiles').getByRole('button');
   await expect(tiles.first()).toBeVisible();
@@ -259,11 +277,8 @@ export async function chooseMembership(page: Page, membership?: string): Promise
   if (membership !== undefined) tile = membershipTile(page, membership);
   else tile = (await rootMembershipTile(page).count()) > 0 ? rootMembershipTile(page) : tiles.first();
   await tile.click();
-  // PR2: the tile's own destination first; the helpers' callers then start
-  // from the dashboard, as before.
+  // Wait for the real membership switch before opening another screen.
   await page.waitForURL((url) => (TILE_DESTINATIONS as readonly string[]).includes(url.pathname));
-  if (new URL(page.url()).pathname !== '/') await page.goto('/');
-  await expect(page.getByTestId('dashboard-title')).toBeVisible();
 }
 
 /** The tab's stored selection (`MEMBERSHIP_STORAGE_KEY` in `apps/web/lib/store.ts`): per tab, in sessionStorage. */
@@ -1983,6 +1998,19 @@ export const E2E_TR_INPUTS = {
 export async function seedTrInputsFixture(): Promise<void> {
   await cleanupTrInputsFixture();
   const year = E2E_TR_INPUTS_YEAR;
+  await writeTrInputsFixture(year, E2E_TR_INPUTS_EDITION);
+}
+
+const annualInputs = '0000-E2E-ANNUAL-' + randomUUID();
+export async function seedDashboardTrInputs2025() {
+  await writeTrInputsFixture(2025, annualInputs);
+}
+
+export async function cleanupDashboardTrInputs2025() {
+  await removeTrInputsFixture(annualInputs);
+}
+
+async function writeTrInputsFixture(year: number, edition: string) {
   const f = E2E_TR_INPUTS;
   const factors = [
     ['Natural Gas', 'natural_gas', 'net', f.gasFactor, 'kgCO2e/kWh', 'kWh'],
@@ -1990,7 +2018,14 @@ export async function seedTrInputsFixture(): Promise<void> {
     ['Refrigerants', f.secondRefrigerant, 'not_applicable', f.secondRefrigerantFactor, 'kgCO2e/kg', 'kg'],
     ['Mobile Combustion', f.mode, 'not_applicable', f.modeFactor, 'kgCO2e/litre', 'litres'],
     ['Mobile Combustion', f.marineGasOil, 'not_applicable', f.marineGasOilFactor, 'kgCO2e/kg', 'kg'],
-    ['Fugitive Gas', 'gas_network_leakage', 'not_applicable', f.leakageFactor, 'kgCO2e/Sm3', 'standard_cubic_metres'],
+    [
+      'Fugitive Gas',
+      'gas_network_leakage',
+      'not_applicable',
+      f.leakageFactor,
+      'kgCO2e/Sm3',
+      'standard_cubic_metres',
+    ],
     ['Fire Suppression', f.fireGas, 'not_applicable', f.fireGasFactor, 'kgCO2e/kg', 'kg'],
     ['Fire Suppression', f.fireNoGas, 'not_applicable', 0, 'kgCO2e/kg', 'kg'],
   ] as const;
@@ -2004,15 +2039,25 @@ export async function seedTrInputsFixture(): Promise<void> {
            FROM factor_releases WHERE publisher = $2`,
         id,
         E2E_FIXTURE_PUBLISHER,
-        E2E_TR_INPUTS_EDITION,
+        edition,
       );
       for (const [category, activityType, basis, value, factorUnit, normalizedUnit] of factors) {
+        if (edition === annualInputs && category === 'Mobile Combustion') continue;
         await tx.$executeRawUnsafe(
           `INSERT INTO emission_factors (id, release_id, category, activity_type, gas, gas_coverage, geography_code, reporting_year,
              data_year, scope, scope2_method, calorific_basis, factor_value, factor_unit, normalized_unit, methodology, source, version, updated_at)
            VALUES (gen_random_uuid(), $1::uuid, $2, $3, 'CO2e', 'all_ghg', 'TR', $4, $4, 1, 'not_applicable', $5, $6, $7, $8,
                    'E2E fixture — not a methodology', $9, $10, now())`,
-          id, category, activityType, year, basis, value, factorUnit, normalizedUnit, TR_INPUTS_SOURCE, E2E_TR_INPUTS_EDITION,
+          id,
+          category,
+          activityType,
+          year,
+          basis,
+          value,
+          factorUnit,
+          normalizedUnit,
+          TR_INPUTS_SOURCE,
+          edition,
         );
       }
       // The Sm³ conversion agrees with the fixture's own reference NCV, as the
@@ -2022,7 +2067,9 @@ export async function seedTrInputsFixture(): Promise<void> {
            multiplier, calorific_basis, basis)
          VALUES (gen_random_uuid(), $1::uuid, 'Natural Gas', 'natural_gas', 'TR', $2, $2, 'standard_cubic_metres', 'kWh', $3, 'net',
                  'E2E fixture — 9,000 kcal/Sm3 × 4.184 / 3,600')`,
-        id, year, (f.referenceNcv * 4.184) / 3600,
+        id,
+        year,
+        (f.referenceNcv * 4.184) / 3600,
       );
       const parameters = [
         ['reference_ncv', null, f.referenceNcv, 'kcal/Sm3', true],
@@ -2040,7 +2087,13 @@ export async function seedTrInputsFixture(): Promise<void> {
         await tx.$executeRawUnsafe(
           `INSERT INTO factor_parameters (id, release_id, key, subject, value, unit, is_default, source)
            VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, $5, $6, $7)`,
-          id, key, subject, value, unit, isDefault, TR_INPUTS_SOURCE,
+          id,
+          key,
+          subject,
+          value,
+          unit,
+          isDefault,
+          TR_INPUTS_SOURCE,
         );
       }
       await tx.$executeRawUnsafe('UPDATE factor_releases SET sealed_at = now() WHERE id = $1::uuid', id);
@@ -2050,12 +2103,23 @@ export async function seedTrInputsFixture(): Promise<void> {
 
 /** Remove the TR inputs fixture, children first: the release key RESTRICTs. */
 export async function cleanupTrInputsFixture(): Promise<void> {
+  await removeTrInputsFixture(E2E_TR_INPUTS_EDITION);
+}
+
+// Full setup only. Leave shared editions such as FUEL-BULK to their own cleanup.
+export async function cleanupAnnualDashboardFixtures() {
+  await removeTrInputsFixture(null);
+}
+
+async function removeTrInputsFixture(edition: string | null) {
   await withOwner((owner) =>
     owner.$transaction(async (tx) => {
       const releases = await tx.$queryRawUnsafe<Array<{ id: string }>>(
-        `SELECT id::text FROM factor_releases WHERE status = 'fixture' AND publisher = $1 AND edition = $2`,
+        `SELECT id::text FROM factor_releases WHERE status = 'fixture' AND publisher = $1 AND
+         (edition = $2::text OR ($2::text IS NULL AND
+          edition ~ '^0000-E2E-(ANNUAL|FUEL)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'))`,
         E2E_FIXTURE_PUBLISHER,
-        E2E_TR_INPUTS_EDITION,
+        edition,
       );
       for (const { id } of releases) {
         await tx.$executeRawUnsafe('DELETE FROM emission_factors WHERE release_id = $1::uuid', id);
@@ -2665,8 +2729,8 @@ export async function cleanupFuelData(request: APIRequestContext): Promise<void>
 export const E2E_FUEL_FACTOR_EDITION = '0000-E2E-FUEL-BULK';
 const FUEL_FIXTURE_SOURCE = 'E2E FIXTURE — not a real emission factor, not for reporting';
 
-export async function seedFuelFactorFixture(): Promise<void> {
-  await cleanupFuelFactorFixture();
+export async function seedFuelFactorFixture(edition = E2E_FUEL_FACTOR_EDITION): Promise<void> {
+  await cleanupFuelFactorFixture(edition);
   const rows = [
     ['Mobile Combustion', 'on_road_diesel', 3, 'kgCO2e/litre', 'litres'],
     ['Mobile Combustion', 'off_road_diesel', 4, 'kgCO2e/litre', 'litres'],
@@ -2688,7 +2752,7 @@ export async function seedFuelFactorFixture(): Promise<void> {
            FROM factor_releases WHERE publisher = $2`,
         id,
         E2E_FIXTURE_PUBLISHER,
-        E2E_FUEL_FACTOR_EDITION,
+        edition,
       );
       for (const year of [2025, E2E_YEAR]) {
         for (const [category, activityType, value, factorUnit, normalizedUnit] of rows) {
@@ -2697,7 +2761,15 @@ export async function seedFuelFactorFixture(): Promise<void> {
                data_year, scope, scope2_method, calorific_basis, factor_value, factor_unit, normalized_unit, methodology, source, version, updated_at)
              VALUES (gen_random_uuid(), $1::uuid, $2, $3, 'CO2e', 'all_ghg', 'TR', $4, $4, 1, 'not_applicable', 'not_applicable', $5, $6, $7,
                      'E2E fixture — not a methodology', $8, $9, now())`,
-            id, category, activityType, year, value, factorUnit, normalizedUnit, FUEL_FIXTURE_SOURCE, E2E_FUEL_FACTOR_EDITION,
+            id,
+            category,
+            activityType,
+            year,
+            value,
+            factorUnit,
+            normalizedUnit,
+            FUEL_FIXTURE_SOURCE,
+            edition,
           );
         }
       }
@@ -2707,13 +2779,13 @@ export async function seedFuelFactorFixture(): Promise<void> {
 }
 
 /** Remove the fuel fixture release, its factors first (the release key RESTRICTs). */
-export async function cleanupFuelFactorFixture(): Promise<void> {
+export async function cleanupFuelFactorFixture(edition = E2E_FUEL_FACTOR_EDITION): Promise<void> {
   await withOwner((owner) =>
     owner.$transaction(async (tx) => {
       const releases = await tx.$queryRawUnsafe<Array<{ id: string }>>(
         `SELECT id::text FROM factor_releases WHERE status = 'fixture' AND publisher = $1 AND edition = $2`,
         E2E_FIXTURE_PUBLISHER,
-        E2E_FUEL_FACTOR_EDITION,
+        edition,
       );
       for (const { id } of releases) {
         await tx.$executeRawUnsafe('DELETE FROM emission_factors WHERE release_id = $1::uuid', id);
@@ -2736,4 +2808,147 @@ export async function storeAssociate(subsidiaryId: string, sharePercent: number 
       sharePercent,
     ),
   );
+}
+
+// Local or CI loopback only. withOwner calls assertLocalDatabase before connecting.
+export async function assertDashboardYearOpen(organisationId: string, year: number) {
+  const closed = await withOwner((db) =>
+    db.$queryRawUnsafe<unknown[]>(
+      'SELECT id FROM reporting_year_closures WHERE organisation_id=$1::uuid AND reporting_year=$2 AND reopened_at IS NULL',
+      organisationId,
+      year,
+    ),
+  );
+  if (closed.length) throw new Error('Annual fixture requires an open year');
+}
+
+// Local or CI loopback only, L02. Both IDs come from the immediately preceding creates.
+export async function prepareMarchSite(organisation: string, company: string, site: string) {
+  await assertDashboardYearOpen(organisation, 2026);
+  const rows = await withOwner((db) =>
+    db.$queryRawUnsafe<{ id: string; subsidiary_id: string }[]>(
+      `UPDATE locations l SET created_at='2026-02-01T00:00:00Z' FROM subsidiaries s
+   WHERE l.id=$1::uuid AND l.subsidiary_id=$2::uuid AND s.id=l.subsidiary_id
+   AND s.organisation_id=$3::uuid AND s.legal_name LIKE 'E2E Test Co%' AND l.name LIKE 'E2E %'
+   RETURNING l.id,l.subsidiary_id`,
+      site,
+      company,
+      organisation,
+    ),
+  );
+  expect(rows).toEqual([{ id: site, subsidiary_id: company }]);
+}
+
+export async function disposableDashboardCompany(
+  request: APIRequestContext,
+  geographyCode: string,
+  year = E2E_YEAR,
+  parentId?: string,
+  nodeType?: string,
+) {
+  const token = await getAccessToken(request, ADMIN_EMAIL);
+  const headers = bearer(token);
+  const tree = await request.get(API_BASE + '/company-tree', { headers });
+  expect(tree.status()).toBe(200);
+  const { organisationId } = await tree.json();
+  expect(organisationId).toBeTruthy();
+  const guard = () => assertDashboardYearOpen(organisationId, year);
+  const name = 'E2E Test Co Annual ' + Date.now();
+  await guard();
+  const res = await request.post(API_BASE + '/subsidiaries', {
+    headers,
+    data: {
+      legalName: name,
+      tradingName: name,
+      sector: 'E2E',
+      geographyCode,
+      reportingStatus: 'active',
+      parentId,
+      nodeType,
+    },
+  });
+  expect(res.status(), await res.text()).toBe(201);
+  const { id } = await res.json();
+  expect(id).toBeTruthy();
+  return { token, headers, id, name, guard, organisationId };
+}
+// Local or CI loopback only. Keep both original retirement fields for the L04 comparison.
+export async function legacyDashboardSite(
+  organisation: string,
+  company: string,
+  site: string,
+  actor: string,
+  year: number,
+) {
+  await assertDashboardYearOpen(organisation, year);
+  const rows = await withOwner((db) =>
+    db.$queryRawUnsafe<{ id: string; retiredAt: Date; retiredBy: string }[]>(
+      `UPDATE locations l SET retired_at=now(),retired_by=p.id FROM subsidiaries s, profiles p
+   WHERE s.id=$1::uuid AND l.subsidiary_id=s.id AND l.id=$2::uuid AND p.id=$3::uuid
+   AND s.organisation_id=$4::uuid AND p.organisation_id=s.organisation_id
+   AND s.legal_name LIKE 'E2E Test Co%' AND l.name LIKE 'E2E %' AND p.email LIKE 'e2e-bulk-%@tonyai.local'
+   AND l.last_operating_month IS NULL AND l.retired_at IS NULL AND l.created_at<=now()
+   RETURNING l.id,l.retired_at AS "retiredAt",l.retired_by AS "retiredBy"`,
+      company,
+      site,
+      actor,
+      organisation,
+    ),
+  );
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ id: site, retiredBy: actor });
+  return { retiredAt: rows[0].retiredAt.toISOString(), retiredBy: actor };
+}
+
+// Supplemental local negative evidence only. withOwner checks assertLocalDatabase.
+export async function createHistoricalUndocumentedApproval(
+  request: APIRequestContext,
+  company: Awaited<ReturnType<typeof disposableDashboardCompany>>,
+  created: string[],
+) {
+  const { headers, id: subsidiaryId, guard, organisationId } = company;
+  await guard();
+  const draft = await request.post(API_BASE + '/activity-records', {
+    headers,
+    data: {
+      subsidiaryId,
+      reportingYear: 2025,
+      reportingPeriod: 'monthly',
+      periodValue: 'January',
+      category: 'Electricity',
+      activityValue: 10,
+      activityUnit: 'kWh',
+    },
+  });
+  expect(draft.status(), await draft.text()).toBe(201);
+  const { id } = await draft.json();
+  created.push(id);
+  await guard();
+  await withOwner((owner) =>
+    owner.$transaction(async (tx) => {
+      expect(
+        await tx.$executeRawUnsafe(
+          `UPDATE activity_records a SET status='submitted', submitted_at=now(), submission_count=1
+ FROM subsidiaries s WHERE a.id=$1::uuid AND a.subsidiary_id=$2::uuid
+ AND s.id=a.subsidiary_id AND s.organisation_id=$3::uuid
+ AND s.legal_name LIKE 'E2E Test Co%' AND a.status='draft'`,
+          id,
+          subsidiaryId,
+          organisationId,
+        ),
+      ).toBe(1);
+      expect(
+        await tx.$executeRawUnsafe(
+          `UPDATE activity_records a SET status='approved'
+ FROM subsidiaries s WHERE a.id=$1::uuid AND a.subsidiary_id=$2::uuid
+ AND s.id=a.subsidiary_id AND s.organisation_id=$3::uuid
+ AND s.legal_name LIKE 'E2E Test Co%' AND a.status='submitted'`,
+          id,
+          subsidiaryId,
+          organisationId,
+        ),
+      ).toBe(1);
+    }),
+  );
+  return id;
 }

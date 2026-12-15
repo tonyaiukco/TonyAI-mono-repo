@@ -205,3 +205,8 @@
 .transition-soft {
   transition: all 200ms cubic-bezier(0.25, 0.1, 0.25, 1);
 }
+
+@theme {
+  --color-annual-current: #d1fae5;
+  --color-annual-complete: #065f46;
+}
