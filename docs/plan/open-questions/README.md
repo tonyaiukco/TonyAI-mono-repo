@@ -6,6 +6,7 @@ Review follow-ups and findings that were not fixed in the change that raised the
 
 | Group | Filed | Package or pull request | Items | Launch-blocking |
 |---|---|---|---|---|
+| [O7 dashboard completeness follow-ups](2026-12-15-o7-dashboard-completeness.md) | 2026-12-15 | dashboard-completeness foundation, API and UI (#450–#452) | 16 | — |
 | [Phase 3 Round 7 PR 3 follow-ups](2026-12-10-phase3-round7-pr3.md) | 2026-12-10 | round7 organisation lifecycle (#442–#448) | 7 | — |
 | [Self-hosted route retirement follow-ups](2026-12-10-selfhost-retirement.md) | 2026-12-10 | chore/retire-selfhost-route (D-20261210-03) | 2 | — |
 | [Phase 3 Round 7 PR 1 follow-ups](2026-12-10-phase3-round7-pr1.md) | 2026-12-10 | round7-contracts-and-schema (#438) | 10 | — |
