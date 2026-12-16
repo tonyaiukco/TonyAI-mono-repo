@@ -105,6 +105,7 @@ class ProductionBackendTests(unittest.TestCase):
         self.backend.write_text(json.dumps(self.state))
         self.inputs.write_text(json.dumps({'config': self.foundation}))
 
+    @patch.dict(os.environ, {}, clear=True)
     def test_owner_only_containers_and_independent_terraform_metadata(self):
         records = {}
 
@@ -212,6 +213,7 @@ class ProductionBackendTests(unittest.TestCase):
                 if override:
                     az.assert_not_called()
 
+    @patch.dict(os.environ, {}, clear=True)
     def test_init_cannot_swap_validated_inputs(self):
         from subprocess import CompletedProcess
         account = {'id': self.state['subscription_id'], 'tenantId': self.state['tenant_id']}
