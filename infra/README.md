@@ -190,3 +190,26 @@ remote Docker endpoints. `verify` is offline; `probe`, `migrate`, `owner-check` 
 `runtime-check` each require separate live approval. Both checkers use the selected
 source inside a read-only transaction; platform-default findings need owner review. The legacy `cloud_ops.py migrate` refuses before secret
 access. No local proof authorizes hosted migration, runtime activation or deploy.
+
+## Empty production foundation
+
+Follow the owner procedures for the [Azure foundation](runbooks/12-production-foundation.md)
+and then the [Supabase project](runbooks/13-production-supabase.md).
+Both targets use the protected subscription and Sweden Central.
+
+| Target | Environment | Group / state group | Prefix | Web / API |
+| --- | --- | --- | --- | --- |
+| QA | staging | tonyai-qatmp-apps / tonyai-qatmp-tfstate | tonyaiqt | qa.tonyai.io / api.qa.tonyai.io |
+| Production | production | tonyai-prod-apps / tonyai-prod-tfstate | tonyaiprod | app.tonyai.io / api.tonyai.io |
+
+Leave the tracked QA exception and deployment policy intact. With a private
+umask (077), copy `infra/config/hosted-production.example.json` to
+`infra/config/hosted-production.local.json` from the repository root.
+Independently review subscription, tenant,
+owner user ID, organisation ID and slug, new project name and existing QA
+project reference against the owner's records. Select three distinct available
+Azure names starting with `tonyaiprod` plus 4–14 lowercase letters or digits.
+Replace every angle-bracket field. Missing or incomplete policy blocks production
+and leaves QA usable. Keep real backend, foundation, Supabase inputs and the
+journal under `.infra-local/production/`. Back up privately. Both directories
+are excluded from image builds. Never derive the policy from a deployment request.

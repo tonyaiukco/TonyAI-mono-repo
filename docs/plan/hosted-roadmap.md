@@ -142,7 +142,7 @@ independent fresh-eyes pass of section 8 before the PR opens.
 | *Live* | — | Section 5, L1–L10 — owner-run, Claude Code prepares each command and reads the output with the owner | — | 2–3 days |
 | **WP-5** | `fix/hosted-qa-*` | Fixes found during the live steps, if any | as the fix needs | — |
 | **WP-6** | `feat/ci-deploy-oidc` | Later deploys from CI: GitHub OIDC federated credential (no client secret), the protected `staging` environment, `candidate.yml` and `deploy-staging.yml` able to run on a GitHub-hosted runner (both deleted unused on 2026-11-30, [D-20261130-05](../decisions/log/2026-11.md#d-20261130-05); QA deploys through `deploy-qa.yml`), `release_checks.py` still requiring green `ci.yml` / `e2e.yml` / `integration.yml` at the exact SHA; Log Analytics alerts on API 5xx and restarts | **review** | 1 day |
-| **WP-8** | LP2-04 | Pilot production on the hosted route (section 7) | **review** | 2–3 days |
+| **WP-8** | LP2-04 | Pilot production on the hosted route (section 7), in two PRs ([D-20261216-01](../decisions/log/2026-12.md#d-20261216-01)): the empty foundation (`feat/hosted-production-foundation`), then the release and data copy | **review** | 2–3 days |
 
 *(WP-1 — the CI pause — was done in WP-0. There is no WP-7.)*
 
@@ -1255,9 +1255,11 @@ remains a later package.
   Azure-managed domain's 5/min and 10/h are QA-only), data location Europe; the
   DPAs and subprocessor entries (Supabase, Microsoft) recorded with the lawyer
   (long-lead 2).
-- Migrations and reviewed factor releases only — no demo tenants, users or
-  `DEMO_SOURCE` rows; the RLS probes run against production with dedicated
-  synthetic tenants.
+- A one-time full copy of QA's data at one agreed cutoff, beside the migrations
+  of the released revision ([D-20261216-01](../decisions/log/2026-12.md#d-20261216-01),
+  replacing "migrations and reviewed factor releases only"); still no demo
+  tenants, users or `DEMO_SOURCE` rows; the RLS probes run against production
+  with dedicated synthetic tenants.
 - Restore drill (LP5-03) on the production project's backups before G5.
 - **Residency and transfers:** both projects and every Azure resource stay in the EU
   (Stockholm, Sweden Central); ACS Email's data location is Europe. The pilot holding's

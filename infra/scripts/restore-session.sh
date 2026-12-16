@@ -7,6 +7,7 @@ _tonyai_restore_session() {
   unset WEB_ORIGIN API_ORIGIN AZURE_TENANT_ID SUPABASE_PROJECT_REF SUPABASE_URL
   unset AZURE_CLIENT_ID DEPLOYER_OBJECT_ID API_DIGEST WEB_DIGEST CANDIDATE_API_DIGEST CANDIDATE_WEB_DIGEST
   unset DATABASE_SECRET_VERSION BACKEND_SECRET_VERSION
+  unset WEB_HOST API_HOST HOSTS_BOUND
   if [[ -z "$subscription" || -z "$group" ]]; then
     printf '%s\n' 'Usage: source infra/scripts/restore-session.sh <subscription-id> <group> [supabase-journal.json]' >&2
     return 1
@@ -18,9 +19,9 @@ _tonyai_restore_session() {
 }
 foundation_output() {
   case "$1" in
-    vaultId) printf '%s\n' "${VAULT_ID:?Restore the staging session first}" ;;
-    apiIdentityId) printf '%s\n' "${API_IDENTITY_ID:?Restore the staging session first}" ;;
-    logsName) printf '%s\n' "${LOGS_NAME:?Restore the staging session first}" ;;
+    vaultId) printf '%s\n' "${VAULT_ID:?Restore the foundation session first}" ;;
+    apiIdentityId) printf '%s\n' "${API_IDENTITY_ID:?Restore the foundation session first}" ;;
+    logsName) printf '%s\n' "${LOGS_NAME:?Restore the foundation session first}" ;;
     *) printf '%s\n' 'Unsupported resource lookup' >&2; return 1 ;;
   esac
 }

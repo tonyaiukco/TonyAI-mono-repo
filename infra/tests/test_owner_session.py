@@ -68,7 +68,7 @@ foundation_output vaultId
         self.assertIn('ALIVE:1|unset|unset',result.stdout)
 
     def test_every_restored_variable_is_invalidated_before_failed_restore(self):
-        names = 'AZURE_SUBSCRIPTION_ID RESOURCE_GROUP GROUP_ID PREFIX RELEASE_SHA GITHUB_REPOSITORY ACR_NAME ACR_HOST VAULT_NAME VAULT_ID API_IDENTITY_ID LOGS_NAME ACA_DEFAULT_DOMAIN WEB_ORIGIN API_ORIGIN AZURE_TENANT_ID SUPABASE_PROJECT_REF SUPABASE_URL AZURE_CLIENT_ID DEPLOYER_OBJECT_ID API_DIGEST WEB_DIGEST CANDIDATE_API_DIGEST CANDIDATE_WEB_DIGEST DATABASE_SECRET_VERSION BACKEND_SECRET_VERSION'.split()
+        names = 'AZURE_SUBSCRIPTION_ID RESOURCE_GROUP GROUP_ID PREFIX RELEASE_SHA GITHUB_REPOSITORY ACR_NAME ACR_HOST VAULT_NAME VAULT_ID API_IDENTITY_ID LOGS_NAME ACA_DEFAULT_DOMAIN WEB_ORIGIN API_ORIGIN AZURE_TENANT_ID SUPABASE_PROJECT_REF SUPABASE_URL AZURE_CLIENT_ID DEPLOYER_OBJECT_ID API_DIGEST WEB_DIGEST CANDIDATE_API_DIGEST CANDIDATE_WEB_DIGEST DATABASE_SECRET_VERSION BACKEND_SECRET_VERSION WEB_HOST API_HOST HOSTS_BOUND'.split()
         env = {**os.environ, **dict.fromkeys(names, 'stale')}
         script = 'source "$1"; for name in '+ ' '.join(names) + '; do if [ "${!name+x}" = x ]; then echo "STALE:$name"; fi; done; echo ALIVE'
         result = subprocess.run(['bash','--noprofile','--norc','-c',script,'test',str(SCRIPTS/'restore-session.sh')],env=env,capture_output=True,text=True)
@@ -134,3 +134,74 @@ class FederationTests(unittest.TestCase):
         self.assertEqual(sum(call[:3]==('ad','sp','create') for call in calls),1)
         self.assertEqual(sum(call[:4]==('ad','app','federated-credential','create') for call in calls),1)
         self.assertEqual(state['credentials'][0]['subject'],'repo:owner/repo:environment:staging')
+
+
+class ProductionSessionTests(unittest.TestCase):
+    def setUp(self):
+        from test_hosted_target import PRODUCTION as policy
+        self.policy = policy
+        self.subscription = policy['subscription_id']
+        self.group = policy['resource_group']
+        base = '/subscriptions/' + self.subscription + '/resourceGroups/' + self.group
+        tags = dict(application='TonyAI', task='LP2-01', environment='production')
+        self.group_data = dict(id=base, location='swedencentral', tags=dict(
+            tags, tonyaiPrefix='tonyaiprod', githubRepository='owner/repo', releaseSha='b'*40))
+        self.resources = [
+            dict(type=kind, name=name, id=base + '/providers/' + kind + '/' + name,
+                 tags=tags.copy(), location='swedencentral')
+            for kind, name in [
+                ('Microsoft.ContainerRegistry/registries', policy['registry_name']),
+                ('Microsoft.KeyVault/vaults', policy['vault_name']),
+                ('Microsoft.App/managedEnvironments', 'tonyaiprod-production-env'),
+                ('Microsoft.ManagedIdentity/userAssignedIdentities', 'tonyaiprod-production-api'),
+                ('Microsoft.ManagedIdentity/userAssignedIdentities', 'tonyaiprod-production-web'),
+                ('Microsoft.OperationalInsights/workspaces', 'tonyaiprod-production-logs')]]
+        self.account = dict(id=self.subscription, tenantId=policy['tenant_id'])
+        self.live = dict(id=self.resources[2]['id'], properties={
+            'defaultDomain': 'prod.swedencentral.azurecontainerapps.io'})
+        replies = {'group': self.group_data, 'resource': self.resources, 'account': self.account,
+                   'acr': dict(id=self.resources[0]['id'], loginServer=policy['registry_name']+'.azurecr.io'),
+                   'containerapp': self.live, 'ad': dict(id=policy['owner_object_id'])}
+        for mock in (patch('session_resources.production_target', return_value=policy),
+                     patch('session_resources.az', side_effect=lambda command, *args: replies[command])):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def restore(self, path=None):
+        from session_resources import restore
+        return restore(self.subscription, self.group, path)
+
+    def test_restore_verified_production_journal(self):
+        from supabase_project import production_binding
+        env = self.restore()
+        self.assertEqual(env['WEB_ORIGIN'], 'https://tonyaiprod-production-web.prod.swedencentral.azurecontainerapps.io')
+        self.assertEqual(env['DEPLOYER_OBJECT_ID'], '')
+        with tempfile.TemporaryDirectory() as directory:
+            journal = Path(directory).resolve() / 'journal.json'
+            data = dict(target=production_binding(self.policy, env['WEB_ORIGIN']),
+                        project_pending=True, configured=True, project_ref='b'*20)
+            journal.write_text(json.dumps(data))
+            with patch('session_resources.PRODUCTION_JOURNAL', journal):
+                self.assertEqual(self.restore(journal)['SUPABASE_PROJECT_REF'], 'b'*20)
+                journal.write_text(json.dumps(dict(data, project_ref=self.policy['qa_project_ref'])))
+                with self.assertRaises(SafeFailure):
+                    self.restore(journal)
+
+    def test_readback_conflicts(self):
+        for obj, key in [(self.group_data, 'location'), (self.group_data['tags'], 'environment'),
+                         (self.group_data['tags'], 'githubPrincipalId'), (self.account, 'tenantId'),
+                         (self.live, 'id'), (self.resources[1], 'name'), (self.resources[3], 'id'),
+                         (self.resources[4], 'location'), (self.resources[5]['tags'], 'task')]:
+            with self.subTest(field=key), patch.dict(obj, {key: 'qa'}), self.assertRaises(SafeFailure):
+                self.restore()
+        self.resources.append(self.resources[0])
+        with self.assertRaises(SafeFailure):
+            self.restore()
+
+    def test_stale_staging_tag_cannot_enable_federation(self):
+        data = dict(tags=dict(environment='staging', githubRepository='owner/repo', tonyaiPrefix='tonyaiqt'))
+        with patch.object(oidc, 'az', return_value=data) as az, patch.object(oidc, 'verify_environment') as verify:
+            with self.assertRaises(SafeFailure):
+                oidc.configure(self.subscription, self.group, 'owner/repo')
+            verify.assert_not_called()
+            self.assertEqual(az.call_count, 1)

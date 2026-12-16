@@ -1,0 +1,7 @@
+{
+  "organization_id": "<reviewed-production-organization-id>",
+  "organization_slug": "<reviewed-production-organization-slug>",
+  "name": "tonyaiprod-production-<unique-id>",
+  "vault": "<verified-production-vault>",
+  "web_origin": "https://tonyaiprod-production-web.<environment-domain>.swedencentral.azurecontainerapps.io"
+}

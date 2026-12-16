@@ -4,7 +4,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Release
 
-- Hosted QA serves `main` at #452 as `ci185-1` (O7 PR 3; routing switch on). There is no production environment yet (LP2-04's production part).
+- Hosted QA serves `main` at #452 as `ci185-1` (O7 PR 3; routing switch on). No production environment yet.
 - Factor library on QA: the TR erratum (IPCC ordinal 4) and the fire-suppression erratum (IPCC ordinal 5) are live and sealed beside ETKB ordinal 1 and IPCC ordinal 2 (MGO); IPCC ordinals 1 and 3 are withdrawn. Loaded on `ci110-1` (#374).
 - Twelve records in review are `calculation_stale` after the errata: refused at approval until the approver returns them and the author saves again.
 
@@ -18,12 +18,13 @@ Where the project stands, read at the start of every session. The orchestrator r
 - Phase 3 Round 6: #428–#434, #437 live; D-20261209-01 to -03; follow-ups: [PR 1](../plan/open-questions/2026-12-09-phase3-round6-pr1.md), [PR 2](../plan/open-questions/2026-12-09-phase3-round6-pr2.md), [PR 3](../plan/open-questions/2026-12-09-phase3-round6-pr3.md).
 - Phase 3 Round 7 (items 42–45): #438, #440, #442–#445, #447, #448 live; D-20261210-01, -02, -04; follow-ups: [PR 1](../plan/open-questions/2026-12-10-phase3-round7-pr1.md), [PR 3](../plan/open-questions/2026-12-10-phase3-round7-pr3.md).
 - O7, dashboard completeness and location closure (brief sections 1–2): #450–#452 live; [D-20261215-01](../decisions/log/2026-12.md#d-20261215-01); [follow-ups](../plan/open-questions/2026-12-15-o7-dashboard-completeness.md). Section 3 (the assistant) waits for the provider and KVKK ruling.
-- Cards in progress: LP4-09 (Bug Report v5), LP4-08 (the v4 sprint: merged, QA acceptance open), LP2-04 (production part owed), LP3-04, LP4-05, LP0-02. Rows: [backlog](../plan/backlog.md).
+- LP2-04 production in two PRs ([D-20261216-01](../decisions/log/2026-12.md#d-20261216-01)): PR 1 (empty foundation) built and reviewed, not opened; PR 2: release and one-time QA data copy.
+- Cards in progress: LP4-09 (Bug Report v5), LP4-08 (the v4 sprint: merged, QA acceptance open), LP2-04, LP3-04, LP4-05, LP0-02. Rows: [backlog](../plan/backlog.md).
 
 ## Owed
 
 - **QA:** the T1–T9 round with the real 2025 fuel files on `ci142-2`.
-- **QA:** Round 3's retest of items 20, 21, 22, 23, 26, 28 and 30 from #418's checklist; S7 stays open.
+- **QA:** Round 3's retest of items 20–23, 26, 28 and 30 (#418's checklist); S7 stays open.
 - **QA:** Rounds 4 and 5's retest (items 31–39), once the owner settles the company declarations (entry is refused outside a year's declaration); #425's four owner checks are in its [follow-ups](../plan/open-questions/2026-12-08-phase3-round4-round5-pr2.md).
 - **QA:** the retest of Round 6 (items 40, 41) and Round 7 (42–45) on `ci185-1`.
 - **QA/Owner:** O7 acceptance on `ci185-1`; eight approval-dependent steps need the owner's written report.
@@ -31,7 +32,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 - **Owner/QA:** Round 2 S7, S9, S11 answered from QA data in #412; S11's legacy items: run `pnpm onboarding routing` as a dry run on QA (owner-authorised) before any reconciliation.
 - **Owner:** phase3 follow-up 27 (a disabled central reporter's records), after talking with the team: who receives a draft, which records move, whether a grant withdrawal counts ([open question](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)).
 - **Owner:** when LP5-02 (the external penetration test and the lawyer) is planned ([D-20261130-04](../decisions/log/2026-11.md#d-20261130-04)).
-- **Owner:** LP2-04's production part, which G5 requires: the production domain name, a separate Supabase Cloud project, verified-domain email, zero demo rows.
+- **Owner:** after LP2-04 PR 1 merges, the runbook 12 production steps, each approved separately.
 - **Owner:** a trial database-plus-Storage restore in an isolated Supabase project (LP5-03).
 - **Owner:** LP0-02's D20, D21 and D23 are provisional on legal review; D24 (the lawyer) and D08 (certificates) are open.
 - **Counsel:** item 18's approved TR/EN notice text and the ruling on a separate explicit consent; the notice gate stays closed until then.

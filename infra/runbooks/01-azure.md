@@ -8,8 +8,8 @@
 > [`docs/plan/hosted-roadmap.md`](../../docs/plan/hosted-roadmap.md)
 > section 5. WP-2 merged as #253; WP-3 merged as #254. Each live
 > operation still needs its own owner approval. WP-6 CI deployment is deferred.
-> **Section 1.1 here bootstraps the hosted phase's own backend** (`tonyai-qatmp-tfstate`,
-> pinned by WP-2) — never another backend account.
+> **Section 1.1 covers the existing QA backend.** Use section 1.1.1 for the
+> separate production backend. Sections 1.2 onward describe QA.
 
 The owner approves subscription, Sweden capacity, budget/alerts and billing
 before provisioning. No budget ceiling or provisioning approval is implied.
@@ -45,6 +45,31 @@ with the same config/IDs. The bootstrap checks ownership tags and readbacks;
 inspect inherited Azure roles and record least-privilege evidence separately.
 Do not use a shared production account. Storage RBAC propagation may take time;
 wait and rerun, never enable Shared Key as a workaround.
+
+### 1.1.1 Production state only
+
+After independent review of `infra/config/hosted-production.local.json`, copy
+`infra/config/backend.production.example.json` to `.infra-local/production/backend.json`.
+Enter the matching subscription, tenant, signed-in owner object ID and unique
+storage account. Set only the owner's current public IPv4 /32. Keep
+`production`, `swedencentral`, `tonyai-prod-tfstate` and an empty string for
+`application_object_id`. Check the Azure CLI tenant, subscription and owner.
+Stop on a name conflict, unexpected existing resource or inherited access by
+QA automation. With separate owner approval for this operation, run
+
+```bash
+python3 infra/scripts/bootstrap_backend.py --config .infra-local/production/backend.json
+```
+
+Verify the same firewall, recovery and lock settings as in section 1.1. Inspect
+effective RBAC at the subscription, group, account and both containers. Only
+the owner should have state access. Expect a Blob Data Contributor assignment
+for that user on each private container. The foundation uses
+`foundation/production.tfstate`. Keep `application` empty for the later
+`application/production.tfstate`. Never copy, move or unlock QA state.
+The production runner isolates its local Terraform metadata per invocation.
+Use `terraform_run.py foundation output` with both production input paths for
+readback. A direct `terraform output` may still point at QA.
 
 ## 1.2 Foundation apply
 

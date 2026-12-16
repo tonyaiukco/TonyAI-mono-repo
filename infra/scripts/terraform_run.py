@@ -11,7 +11,7 @@ import tempfile
 from pooler import SafeFailure
 from bootstrap_backend import validate as validate_backend
 from foundation_contract import validate_foundation
-from deployment_policy import require_hosted_target
+from deployment_policy import require_existing_target
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -28,8 +28,7 @@ def validate_release(inputs):
     if set(inputs) != {'foundation', 'release'}:
         raise SafeFailure('Application input must contain only foundation and release.')
     foundation, release = inputs['foundation'], inputs['release']
-    require_hosted_target(foundation.get('subscription_id'), foundation.get('resource_group'),
-                          foundation.get('prefix'), foundation.get('environment'))
+    require_existing_target(foundation)
     expected = {'subscription_id', 'tenant_id', 'environment', 'resource_group', 'prefix', 'registry_name', 'vault_name', 'default_domain'}
     if set(foundation) - {'public_hosts'} != expected or foundation['environment'] not in ('staging', 'production'):
         raise SafeFailure('Unexpected foundation contract.')
@@ -79,6 +78,8 @@ def invoke(lane, backend_path, inputs_path, action, before_apply=None):
     env = clean_environment()
     backend = json.loads(Path(backend_path).read_text())
     validate_backend(backend)
+    if lane == 'application' and backend['environment'] == 'production':
+        raise SafeFailure('Production application deployment is not enabled.')
     inputs = json.loads(Path(inputs_path).read_text())
     if lane == 'application':
         target, _ = validate_release(inputs)
@@ -88,6 +89,26 @@ def invoke(lane, backend_path, inputs_path, action, before_apply=None):
         raise SafeFailure('Backend and infrastructure environment identities differ.')
     from hosted_target import require_hosted_backend
     require_hosted_backend(backend)
+    if backend['resource_group'] == 'tonyai-prod-tfstate':
+        from configure_oidc import az
+        if any(k.startswith(('ARM_', 'AZURE_', 'AZAPI_')) and v for k, v in env.items()
+               if k not in ('AZURE_SUBSCRIPTION_ID', 'AZURE_TENANT_ID', 'AZURE_CONFIG_DIR')):
+            raise SafeFailure('Production requires a clean Azure CLI owner session without credential overrides.')
+        account = az('account', 'show')
+        if (account.get('id') != target['subscription_id'] or account.get('tenantId') != target['tenant_id']
+                or az('ad', 'signed-in-user', 'show').get('id') != target['owner_object_id']):
+            raise SafeFailure('Production requires the signed-in owner account.')
+    # Both tuples are valid Terraform inputs. Never reopen a mutable owner file
+    # after choosing the backend, even if it changes during init.
+    with tempfile.TemporaryDirectory(prefix='tonyai-terraform-') as directory:
+        snapshot = Path(directory) / 'validated.tfvars.json'
+        snapshot.write_text(json.dumps(inputs))
+        if backend['environment'] == 'production':
+            env['TF_DATA_DIR'] = str(Path(directory) / 'metadata')
+        return _run(lane, backend, target, snapshot, action, env, before_apply)
+
+
+def _run(lane, backend, target, inputs_path, action, env, before_apply):
     folder = ROOT / 'infra' / 'terraform' / lane
     # Never load .auto.tfvars, override files or environment settings from another session.
     if any(folder.glob('*.auto.tfvars*')) or any(folder.glob('*override.tf*')) or any((folder / name).exists() for name in ('terraform.tfvars', 'terraform.tfvars.json')):

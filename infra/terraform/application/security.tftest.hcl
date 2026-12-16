@@ -393,19 +393,20 @@ run "registration_allowance_off_is_explicit" {
   }
 }
 
-run "registration_production_without_placeholder_accepted" {
+run "production_refused_without_placeholder" {
   command = plan
   variables {
-    foundation = {
-      subscription_id = "00000000-0000-0000-0000-000000000001"
-      tenant_id       = "00000000-0000-0000-0000-000000000002"
-      environment     = "production"
-      resource_group  = "tonyai-production"
-      prefix          = "tonyai"
-      registry_name   = "tonyaiproduction"
-      vault_name      = "tonyai-production-kv"
-      default_domain  = "example.swedencentral.azurecontainerapps.io"
-    }
+    foundation = merge(var.foundation, { environment = "production" })
+    release = merge(var.release, {
+      registration = { code_secret_version = "dddddddddddddddddddddddddddddddd", allow_placeholder_consent = false }
+    })
+  }
+  expect_failures = [var.foundation]
+}
+
+run "registration_without_placeholder_secret_scope" {
+  command = plan
+  variables {
     release = {
       source_sha                     = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       release_id                     = "r001"
@@ -428,38 +429,21 @@ run "registration_production_without_placeholder_accepted" {
     error_message = "The placeholder allowance must reach the API exactly as released."
   }
   assert {
-    condition     = [for s in azapi_resource.app["api"].body.properties.configuration.secrets : s.keyVaultUrl if s.name == "registration-code"] == ["https://tonyai-production-kv.vault.azure.net/secrets/registration-code/dddddddddddddddddddddddddddddddd"] && alltrue([for s in azapi_resource.app["api"].body.properties.configuration.secrets : s.identity == local.identity_ids["api"] && !can(s.value)]) && alltrue([for e in azapi_resource.app["web"].body.properties.template.containers[0].env : !contains(["REGISTRATION_CODE", "REGISTRATION_ALLOW_PLACEHOLDER_CONSENT"], e.name)]) && length(azapi_resource.app["web"].body.properties.configuration.secrets) == 0
+    condition     = [for s in azapi_resource.app["api"].body.properties.configuration.secrets : s.keyVaultUrl if s.name == "registration-code"] == ["https://tonyai-staging-kv.vault.azure.net/secrets/registration-code/dddddddddddddddddddddddddddddddd"] && alltrue([for s in azapi_resource.app["api"].body.properties.configuration.secrets : s.identity == local.identity_ids["api"] && !can(s.value)]) && alltrue([for e in azapi_resource.app["web"].body.properties.template.containers[0].env : !contains(["REGISTRATION_CODE", "REGISTRATION_ALLOW_PLACEHOLDER_CONSENT"], e.name)]) && length(azapi_resource.app["web"].body.properties.configuration.secrets) == 0
     error_message = "The registration code stays scoped to the API identity and exact vault version, never the web."
   }
 }
 
-run "registration_placeholder_refused_outside_staging" {
+run "production_refused_with_placeholder" {
   command = plan
   variables {
-    foundation = {
-      subscription_id = "00000000-0000-0000-0000-000000000001"
-      tenant_id       = "00000000-0000-0000-0000-000000000002"
-      environment     = "production"
-      resource_group  = "tonyai-production"
-      prefix          = "tonyai"
-      registry_name   = "tonyaiproduction"
-      vault_name      = "tonyai-production-kv"
-      default_domain  = "example.swedencentral.azurecontainerapps.io"
-    }
-    release = {
-      source_sha                     = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      release_id                     = "r001"
-      supabase_project_ref           = "abcdefghijklmnopqrst"
-      api_digest                     = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      web_digest                     = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-      database_secret_version        = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      backend_secret_version         = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-      storage_cleanup_hold           = false
-      storage_sweep_interval_seconds = 300
-      registration                   = { code_secret_version = "dddddddddddddddddddddddddddddddd", allow_placeholder_consent = true }
-    }
+    foundation = merge(var.foundation, { environment = "production" })
+    release = merge(var.release, {
+      registration = { code_secret_version = "dddddddddddddddddddddddddddddddd", allow_placeholder_consent = true }
+    })
   }
-  expect_failures = [var.release]
+  # Foundation validation stops Terraform before it evaluates the release.
+  expect_failures = [var.foundation]
 }
 
 run "registration_version_refused" {

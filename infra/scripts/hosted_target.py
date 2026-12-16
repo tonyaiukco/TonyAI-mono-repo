@@ -39,6 +39,18 @@ def require_hosted_backend(config):
     subscription = config.get('subscription_id')
     policy_path = Path(__file__).resolve().parents[1] / 'config/deployment-policy.json'
     policy = json.loads(policy_path.read_text())
+    if (str(config.get('resource_group')).lower().startswith('tonyai-prod')
+            or str(config.get('storage_account')).lower().startswith('tonyaiprod')
+            or (str(subscription).lower() in policy['selfhost_sweden_subscriptions']
+                and config.get('environment') == 'production')):
+        target = production_target()
+        if (any(config.get(key) != target[key] for key in (
+                'subscription_id', 'tenant_id', 'owner_object_id', 'environment', 'location'))
+                or config.get('resource_group') != target['backend_resource_group']
+                or config.get('storage_account') != target['backend_storage_account']
+                or config.get('application_object_id') != ''):
+            raise SafeFailure('Production state requires the exact owner-only backend.')
+        return
     if (str(subscription).lower() not in policy['selfhost_sweden_subscriptions']
             and not str(config.get('resource_group', '')).lower().startswith('tonyai-qatmp')
             and not str(config.get('storage_account', '')).startswith('tonyaiqt')):
@@ -49,3 +61,35 @@ def require_hosted_backend(config):
             or config.get('storage_account') != exception['backend_storage_account']
             or config.get('location', 'swedencentral') != 'swedencentral'):
         raise SafeFailure('Hosted QA backend must match its dedicated group and account exactly.')
+
+
+PRODUCTION_PATH = EXCEPTION_PATH.with_name('hosted-production.local.json')
+PRODUCTION_FIXED = dict(environment='production', location='swedencentral', prefix='tonyaiprod',
+                        resource_group='tonyai-prod-apps', backend_resource_group='tonyai-prod-tfstate')
+AZURE_NAMES = ('registry_name', 'vault_name', 'backend_storage_account')
+
+
+def production_target():
+    """Read the independent owner allowlist only when selecting production."""
+    uuid = r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'
+    patterns = dict(tenant_id=uuid, owner_object_id=uuid, supabase_org=r'[A-Za-z0-9_-]+',
+                    supabase_slug=r'[A-Za-z0-9_-]+', supabase_name=r'tonyaiprod-production-[a-z0-9-]+',
+                    qa_project_ref=r'[a-z]{20}')
+    patterns.update(dict.fromkeys(AZURE_NAMES, r'tonyaiprod[a-z0-9]{4,14}'))
+    try:
+        record = json.loads(PRODUCTION_PATH.read_text())
+        protected = json.loads(Path(__file__).resolve().parents[1].joinpath('config', 'deployment-policy.json').read_text())
+        fixed = dict(PRODUCTION_FIXED, subscription_id=hosted_exception()['subscription'])
+        if (isinstance(record, dict) and record.keys() == fixed.keys() | patterns.keys()
+                and fixed['subscription_id'] in protected['selfhost_sweden_subscriptions']
+                and all(record[k] == v for k, v in fixed.items())
+                and all(isinstance(record[k], str) and re.fullmatch(pattern, record[k])
+                        and not re.search('placeholder|changeme|replace', record[k], re.I)
+                        for k, pattern in patterns.items())
+                and '00000000-0000-0000-0000-000000000000' not in record.values()
+                and len({record[k] for k in AZURE_NAMES}) == len(AZURE_NAMES)
+                and len({record[k] for k in ('subscription_id', 'tenant_id', 'owner_object_id')}) == 3):
+            return record
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    raise SafeFailure('Production needs the complete reviewed owner policy.')

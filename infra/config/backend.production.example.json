@@ -1,0 +1,13 @@
+{
+  "subscription_id": "<subscription-uuid>",
+  "tenant_id": "<tenant-uuid>",
+  "environment": "production",
+  "resource_group": "tonyai-prod-tfstate",
+  "storage_account": "<owner-confirmed-tonyaiprod-account>",
+  "owner_object_id": "<signed-in-owner-object-uuid>",
+  "application_object_id": "",
+  "allowed_ipv4": [
+    "<owner-public-ipv4>/32"
+  ],
+  "location": "swedencentral"
+}

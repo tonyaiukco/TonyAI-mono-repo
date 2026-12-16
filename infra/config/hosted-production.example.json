@@ -1,0 +1,17 @@
+{
+  "subscription_id": "<protected-subscription-uuid>",
+  "tenant_id": "<tenant-uuid>",
+  "owner_object_id": "<owner-uuid>",
+  "environment": "production",
+  "location": "swedencentral",
+  "prefix": "tonyaiprod",
+  "resource_group": "tonyai-prod-apps",
+  "backend_resource_group": "tonyai-prod-tfstate",
+  "backend_storage_account": "tonyaiprod<state-suffix>",
+  "registry_name": "tonyaiprod<registry-suffix>",
+  "vault_name": "tonyaiprod<vault-suffix>",
+  "supabase_org": "<organisation-id>",
+  "supabase_slug": "<organisation-slug>",
+  "supabase_name": "tonyaiprod-production-<suffix>",
+  "qa_project_ref": "<existing-qa-project-ref>"
+}

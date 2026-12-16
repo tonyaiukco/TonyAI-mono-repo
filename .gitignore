@@ -76,3 +76,4 @@ e2e/.fuel-e2e-ledger
 .claude/skills/openspec-*/
 .claude/worktrees/
 .code-review-graph/
+/infra/config/hosted-production.local.json
