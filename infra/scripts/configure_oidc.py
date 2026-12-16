@@ -28,6 +28,8 @@ def configure(subscription, group, repo):
         raise SafeFailure('Refusing a resource group not tagged staging.')
     if resource.get('tags', {}).get('githubRepository') != repo:
         raise SafeFailure('Repository differs from the foundation githubRepository tag.')
+    from deployment_policy import require_hosted_target
+    require_hosted_target(subscription, group, resource['tags'].get('tonyaiPrefix'), 'staging')
     verify_environment(repo)
     name = 'tonyai-staging-github-' + hashlib.sha256(resource['id'].lower().encode()).hexdigest()[:12]
     # Exact display name is deterministic per subscription/RG; ambiguity fails closed.

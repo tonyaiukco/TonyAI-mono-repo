@@ -45,13 +45,15 @@ def command(args, env=None):
     return result.stdout.strip()
 
 
-def secret(vault, name, version):
+def secret(vault, name, version, project=None):
     from secure_transport import Vault
     client = Vault(vault)
     record = client.get(name, version)
     if not record or record.get('attributes', {}).get('enabled') is not True or not record.get('value'):
         raise SafeFailure('Required enabled Key Vault secret is missing.')
     client.identifier(record, name, version)
+    if project and record.get('tags', {}).get('project') != project:
+        raise SafeFailure('Storage key project does not match the requested target.')
     return record['value']
 
 
@@ -210,6 +212,8 @@ def main():
         raise SafeFailure('Use the 20-letter hosted Supabase project ref, not a URL.')
     if not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9-]{1,22}[a-zA-Z0-9]', args.vault):
         raise SafeFailure('Invalid Key Vault name.')
+    if args.vault.lower().startswith('tonyaiprod'):
+        raise SafeFailure('Production vault access is restricted to initial setup.')
     if os.environ.get('ALLOW_INSECURE_LOCAL_AUTH'):
         raise SafeFailure('Start a clean shell without local-auth settings.')
     if args.operation == 'migrate':
@@ -239,7 +243,7 @@ def main():
         return
     # URL is derived from a strict project ref; credentials cannot be sent to an arbitrary host.
     base = 'https://' + args.project_ref + '.supabase.co/storage/v1'
-    key = secret(args.vault, 'supabase-service-role-key', args.secret_version)
+    key = secret(args.vault, 'supabase-service-role-key', args.secret_version, args.project_ref)
     if args.operation == 'buckets':
         provision_buckets(base, key)
     else:

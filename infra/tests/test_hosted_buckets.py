@@ -98,3 +98,20 @@ class HostedBucketTests(unittest.TestCase):
                     with self.assertRaises(SafeFailure): ops.probe_buckets(BASE, 'synthetic')
                 else: ops.probe_buckets(BASE, 'synthetic')
             self.assertEqual(deletes, [url.split('/report-artifacts/')[1] for url in uploads])
+
+
+class StorageBoundaryTests(unittest.TestCase):
+    def test_reserved_vault_refused_before_read(self):
+        for command in ('buckets', 'probe-storage'):
+            with patch('sys.argv', ['cloud_ops', command, '--vault', 'TonyAIprodVault',
+                                    '--project-ref', 'a'*20]), patch('cloud_ops.secret') as read:
+                with self.assertRaisesRegex(SafeFailure, 'Production vault'):
+                    ops.main()
+                read.assert_not_called()
+
+    def test_storage_key_must_be_tagged_for_the_requested_project(self):
+        with patch('secure_transport.Vault') as vault:
+            for tags in ({}, {'project': 'b'*20}):
+                vault.return_value.get.return_value = dict(attributes={'enabled': True}, value='test', tags=tags)
+                with self.assertRaisesRegex(SafeFailure, 'Storage key project'):
+                    ops.secret('vault', 'supabase-service-role-key', 'c'*32, 'a'*20)

@@ -386,3 +386,28 @@ run "acs_verified_custom_domain" {
     error_message = "Verified custom domain must be linked and become sender."
   }
 }
+
+run "owner_bootstrap_grants" {
+  command = plan
+  variables {
+    config = merge(var.config, {
+      deployer_object_id    = ""
+      apps_ready            = false
+      runtime_secrets_ready = false
+    })
+  }
+  assert {
+    condition = (
+      length(azapi_resource.join_grant) == 0 &&
+      toset(keys(azapi_resource.grant)) == toset(["owner_secrets", "pull-api", "pull-web"]) &&
+      azapi_resource.grant["owner_secrets"].body.properties.principalId == var.config.owner_object_id &&
+      azapi_resource.grant["owner_secrets"].parent_id == azapi_resource.vault.id &&
+      alltrue([for kind in ["api", "web"] :
+        azapi_resource.grant["pull-${kind}"].parent_id == azapi_resource.registry.id &&
+        azapi_resource.grant["pull-${kind}"].body.properties.principalId == azapi_resource.identity[kind].output.properties.principalId &&
+        basename(azapi_resource.grant["pull-${kind}"].body.properties.roleDefinitionId) == "7f951dda-4ed3-4680-a7ca-43fe172d538d"
+      ])
+    )
+    error_message = "Only the owner and the two environment-specific image pull identities may receive initial access."
+  }
+}

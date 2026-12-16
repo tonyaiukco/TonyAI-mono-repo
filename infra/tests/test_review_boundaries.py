@@ -105,7 +105,7 @@ class HelperGuardTests(unittest.TestCase):
             with self.subTest(sha=sha,dirty=dirty), patch.object(sys,'argv',argv), patch('cloud_ops.command',side_effect=git), patch('cloud_ops.secret',return_value='sb_secret_synthetic') as secret, patch('cloud_ops.request') as request, patch('cloud_ops.probe_buckets') as probe:
                 if sha==head and not dirty:
                     ops.main()
-                    secret.assert_called_once_with('vault','supabase-service-role-key','b'*32)
+                    secret.assert_called_once_with('vault','supabase-service-role-key','b'*32,REF)
                     probe.assert_called_once()
                 else:
                     with self.assertRaises(SafeFailure): ops.main()
@@ -146,4 +146,4 @@ class HelperGuardTests(unittest.TestCase):
                     with self.assertRaises(SafeFailure): ops.main()
                     secret.assert_not_called()
                 with patch.object(sys,'argv',argv+['--secret-version','b'*32]): ops.main()
-                secret.assert_called_once_with('vault','supabase-service-role-key','b'*32)
+                secret.assert_called_once_with('vault','supabase-service-role-key','b'*32,REF)

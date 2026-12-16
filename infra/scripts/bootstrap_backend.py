@@ -26,7 +26,7 @@ def validate(config):
             raise SafeFailure('Application identity must differ from the foundation owner.')
     if not re.fullmatch(r'[a-z0-9]{3,24}', config['storage_account']):
         raise SafeFailure('Invalid backend account name.')
-    if config['resource_group'] == 'tonyai-qatmp-tfstate':
+    if config['resource_group'] in ('tonyai-qatmp-tfstate', 'tonyai-prod-tfstate'):
         from hosted_target import require_hosted_backend
         require_hosted_backend(config)
     elif not re.fullmatch(r'[A-Za-z0-9_-]+', config['resource_group']) or config['environment'] not in config['resource_group']:
@@ -112,7 +112,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', required=True)
     args = parser.parse_args()
-    config = json.load(open(args.config))
+    with open(args.config) as source:
+        config = json.load(source)
     validate(config)
     from hosted_target import require_hosted_backend
     require_hosted_backend(config)
@@ -121,6 +122,9 @@ def main():
     account = az('account', 'show')
     if account.get('id') != config['subscription_id'] or account.get('tenantId') != config['tenant_id']:
         raise SafeFailure('Sign in and select the configured tenant/subscription first.')
+    if (config['resource_group'] == 'tonyai-prod-tfstate'
+            and az('ad', 'signed-in-user', 'show').get('id') != config['owner_object_id']):
+        raise SafeFailure('Production state bootstrap requires the reviewed owner account.')
     token = azure_token('https://management.azure.com/')
     def arm(path, version, method='GET', body=None, missing_ok=False):
         return json_request('https://management.azure.com' + path + '?api-version=' + version,

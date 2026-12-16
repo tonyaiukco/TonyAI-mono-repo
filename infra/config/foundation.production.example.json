@@ -1,0 +1,19 @@
+{
+  "config": {
+    "subscription_id": "<protected-subscription-uuid>",
+    "tenant_id": "<tenant-uuid>",
+    "environment": "production",
+    "prefix": "tonyaiprod",
+    "resource_group": "tonyai-prod-apps",
+    "registry_name": "tonyaiprod<registry-suffix>",
+    "vault_name": "tonyaiprod<vault-suffix>",
+    "repository": "tonyaiukco/TonyAI-mono-repo",
+    "release_sha": "<reviewed-infrastructure-commit-sha>",
+    "owner_object_id": "<owner-uuid>",
+    "deployer_object_id": "",
+    "runtime_secrets_ready": false,
+    "apps_ready": false,
+    "smtp_secret_ready": false,
+    "public_hosts": null
+  }
+}

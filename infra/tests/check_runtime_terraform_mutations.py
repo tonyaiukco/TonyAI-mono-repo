@@ -33,7 +33,7 @@ def main():
     for name, filename, before, after in MUTANTS:
         with tempfile.TemporaryDirectory(prefix='tonyai-runtime-mutant-') as directory:
             target = Path(directory) / 'terraform/application'; target.mkdir(parents=True)
-            shutil.copytree(INFRA / 'config', Path(directory) / 'config')
+            shutil.copytree(INFRA / 'config', Path(directory) / 'config', ignore=shutil.ignore_patterns('*.local.json'))
             for source in ROOT.iterdir():
                 if source.is_file() and source.suffix in ('.tf', '.hcl'): shutil.copy2(source, target / source.name)
             if check(target).returncode: raise SystemExit('FAIL: disposable control failed: ' + name)

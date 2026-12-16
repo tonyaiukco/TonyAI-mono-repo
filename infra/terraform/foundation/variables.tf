@@ -1,14 +1,30 @@
 variable "config" {
   validation {
     condition = (
-      !contains(jsondecode(file("${path.module}/../../config/deployment-policy.json")).selfhost_sweden_subscriptions, lower(var.config.subscription_id)) &&
-      !startswith(lower(var.config.resource_group), "tonyai-qatmp") && lower(var.config.prefix) != "tonyaiqt"
-      ) || (local.hosted_exception_valid && try(
-        var.config.subscription_id == local.hosted_exception.subscription &&
-        var.config.resource_group == local.hosted_exception.resource_group &&
-      var.config.prefix == local.hosted_exception.prefix && var.config.environment == "staging", false)
+      !startswith(lower(var.config.registry_name), "tonyaiprod") &&
+      !startswith(lower(var.config.vault_name), "tonyaiprod") &&
+      !startswith(lower(var.config.resource_group), "tonyai-prod") &&
+      !startswith(lower(var.config.prefix), "tonyaiprod") &&
+      (
+        (!contains(local.protected, lower(var.config.subscription_id)) &&
+          !startswith(lower(var.config.resource_group), "tonyai-qatmp") && lower(var.config.prefix) != "tonyaiqt"
+          ) || (local.hosted_exception_valid && try(
+            var.config.subscription_id == local.hosted_exception.subscription &&
+            var.config.resource_group == local.hosted_exception.resource_group &&
+        var.config.prefix == local.hosted_exception.prefix && var.config.environment == "staging", false))
+      )
+      ) || (local.hosted_exception_valid && local.production_valid && try(
+        alltrue([for key in ["subscription_id", "tenant_id", "environment", "resource_group", "prefix", "registry_name", "vault_name"] :
+          var.config[key] == local.production[key]
+        ]) &&
+        var.config.owner_object_id == local.production.owner_object_id &&
+        var.config.deployer_object_id == "" &&
+        !var.config.runtime_secrets_ready && !var.config.smtp_secret_ready &&
+        !var.config.registration_secret_ready && !var.config.apps_ready &&
+        !var.config.availability_tests && var.config.email == null && var.config.monitoring == null &&
+      !try(var.config.public_hosts.certificates, false), false)
     )
-    error_message = "Hosted QA requires the exact reviewed subscription, group, prefix and staging exception."
+    error_message = "Hosted resources require an exact reviewed target. Production bootstrap is owner-only."
   }
   description = "Nonsecret owner configuration. Use a distinct group and backend account per environment."
   validation {
@@ -72,6 +88,10 @@ variable "config" {
   validation {
     condition = var.config.public_hosts == null ? true : (
       var.config.public_hosts.web != var.config.public_hosts.api &&
+      (!contains(["tonyaiqt", "tonyaiprod"], var.config.prefix) || (
+        var.config.public_hosts.web == (var.config.environment == "staging" ? "qa.tonyai.io" : "app.tonyai.io") &&
+        var.config.public_hosts.api == (var.config.environment == "staging" ? "api.qa.tonyai.io" : "api.tonyai.io")
+      )) &&
       alltrue([for host in [var.config.public_hosts.web, var.config.public_hosts.api] :
         length(host) <= 253 && can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+${replace(jsondecode(file("${path.module}/../../config/public-hosts.json")).parent_domain, ".", "\\.")}$", host))
       ])

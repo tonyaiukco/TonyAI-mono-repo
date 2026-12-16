@@ -12,7 +12,8 @@ from pooler import SafeFailure
 from runtime_urls import transfer_urls
 from supabase_keys import select_keys
 from secure_transport import Vault, json_request
-from supabase_project import ensure_project
+from supabase_project import (PRODUCTION_JOURNAL, ensure_project, production_binding,
+                              validate_project, validate_production_journal)
 from auth_settings import auth_policy_digest
 from supabase_auth import configure_auth, ensure_signing_key
 
@@ -44,6 +45,18 @@ def run(args):
             or session['AZURE_TENANT_ID'] != foundation['tenant_id']):
         raise SafeFailure('Supabase target does not match the verified Azure foundation.')
     public_web_host = config.get('public_web_host')
+    policy = None
+    if foundation.get('environment') == 'production':
+        from hosted_target import production_target
+        policy = production_target()
+        if Path(args.journal).resolve() != PRODUCTION_JOURNAL:
+            raise SafeFailure('Use the independent production setup journal.')
+        if (not getattr(args, 'billing_approved', False) or public_web_host is not None
+                or {**config, 'qa_project_ref': policy['qa_project_ref']} != production_binding(policy, session['WEB_ORIGIN'])):
+            raise SafeFailure('Production requires billing approval, the reviewed project and generated web origin only.')
+        config['qa_project_ref'] = policy['qa_project_ref']
+    elif config['name'].lower().startswith('tonyaiprod') or Path(args.journal).resolve() == PRODUCTION_JOURNAL:
+        raise SafeFailure('Reserved production project or journal.')
     hosts = foundation.get('public_hosts') or {}
     # Before any key is revealed: only the foundation's certified web host may become the site URL.
     if public_web_host is not None and (not is_public_host(public_web_host) or public_web_host != hosts.get('web')
@@ -62,14 +75,22 @@ def run(args):
     # The journal stays bound to the original target; a later public host must not orphan it.
     journal = Journal(args.journal, {k: v for k, v in config.items() if k != 'public_web_host'})
     try:
+        if policy:
+            validate_production_journal(journal.data, policy, session['WEB_ORIGIN'])
+            org = json_request('https://api.supabase.com/v1/organizations/' + config['organization_slug'], 'GET', token)
+            if org.get('id') != config['organization_id'] or org.get('plan') != 'pro':
+                raise SafeFailure('Production needs the reviewed Pro organization.')
         reconcile_only = getattr(args, 'reconcile_auth_only', False)
         if reconcile_only and (journal.data.get('configured') is not True
                                or not re.fullmatch(r'[a-z]{20}', journal.data.get('project_ref') or '')):
             raise SafeFailure('Auth-only reconciliation requires a completed journal with its saved project reference.')
         ref = ensure_project(api, vault, journal)
         project = api('/v1/projects/' + ref)
+        if policy and validate_project(project, journal.data['target']) != ref:
+            raise SafeFailure('Production project changed before setup.')
         if project.get('status') != 'ACTIVE_HEALTHY':
             raise SafeFailure('Project is still provisioning; wait, then resume the same journal.')
+        digest_label = 'Production Auth policy digest: ' if policy else 'Auth policy digest (record as the QA variable QA_AUTH_POLICY_DIGEST): '
         if reconcile_only:
             public, _ = select_keys(api('/v1/projects/' + ref + '/api-keys?reveal=true'), ref)
             keys = api('/v1/projects/' + ref + '/config/auth/signing-keys')['keys']
@@ -80,7 +101,7 @@ def run(args):
             configure_auth(api, ref, config['web_origin'], public, active[0]['id'], public_web_host=config.get('public_web_host'))
             print('PASS: existing hosted Auth policy and public JWKS reconciled; no secret transfer or key rotation.')
             # Printed only after configure_auth's private readback passed (pre-g5-security-hardening).
-            print('Auth policy digest (record as the QA variable QA_AUTH_POLICY_DIGEST): ' + auth_policy_digest())
+            print(digest_label + auth_policy_digest())
             return
         if journal.data.get('configured'):
             print('PASS: initial setup already completed; use verification/rotation runbooks for subsequent changes.')
@@ -90,7 +111,7 @@ def run(args):
         configure_auth(api, ref, config['web_origin'], public, signing, public_web_host=config.get('public_web_host'))
         journal.set(versions=versions, configured=True)
         print('PASS: Stockholm project, private buckets, Auth/JWKS and vault bindings reconciled.')
-        print('Auth policy digest (record as the QA variable QA_AUTH_POLICY_DIGEST): ' + auth_policy_digest())
+        print(digest_label + auth_policy_digest())
         print('Project reference: ' + ref + '; version IDs are in the nonsecret journal.')
     finally:
         journal.close()

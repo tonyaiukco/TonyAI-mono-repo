@@ -14,7 +14,8 @@ def main():
         context.mkdir()
         shutil.copy2(ROOT / '.dockerignore', context / '.dockerignore')
         ca = 'infra/certs/prod-ca-2021.crt'
-        blocked = ['infra/certs/.env', 'infra/certs/terraform.tfstate', 'infra/certs/nested/saved.tfplan',
+        blocked = ['infra/config/hosted-production.local.json', '.infra-local/production/supabase-journal.json',
+                   '.infra-local/production/foundation.json', 'infra/certs/.env', 'infra/certs/terraform.tfstate', 'infra/certs/nested/saved.tfplan',
                    'infra/certs/other.crt', 'infra/config/owner.json', 'infra/.terraform/providers/mock',
                    'apps/api/.env', 'packages/db/terraform.tfstate', '.infra-local/release.json']
         kept = [ca, 'apps/api/src/main.ts', 'apps/web/package.json', 'packages/db/prisma/schema.prisma',

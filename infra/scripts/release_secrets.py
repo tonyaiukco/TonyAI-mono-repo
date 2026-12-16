@@ -55,6 +55,8 @@ def main():
                 or not re.fullmatch(r'[a-z]{20}', args.project_ref or '')):
             raise SafeFailure('Initial runtime storage needs only --foundation, --project-ref and --name database-url.')
         foundation = validate_foundation(json.loads(Path(args.foundation).read_text()))
+        from deployment_policy import require_existing_target
+        require_existing_target(foundation)
         project = args.project_ref
     else:
         if not args.inputs or args.project_ref:
