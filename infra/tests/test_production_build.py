@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -16,7 +17,27 @@ class Build(unittest.TestCase):
         self.owner.policy['subscription_id'] = 'sub'
         image = 'sha256:' + 'e' * 64
 
+        checked = dict(PATH='/bin', HOME='/synthetic', DOCKER_HOST='unix:///local.sock')
+        public = {'NEXT_PUBLIC_API_URL': b.API}
+        self.owner.policy['qa_project_ref'] = 'q' * 20
+        calls = []
+        cleanup_failure = False
+
         def command(argv, **kwargs):
+            if argv[0] in ('docker', 'az'):
+                calls.append(argv[1])
+                if argv[1] == 'logout' and cleanup_failure and kwargs.get('check'):
+                    raise b.subprocess.CalledProcessError(7, argv)
+                expected = {**checked, **public} if argv[1] == 'buildx' else checked
+                self.assertEqual(kwargs.get('env'), expected, argv[1])
+                if argv[1] == 'acr':
+                    self.assertEqual(argv[2], 'login')
+                if argv[1] == 'create':
+                    return Mock(stdout='f' * 64)
+                if argv[1] in ('pull', 'image'):
+                    self.assertTrue(argv[-1].endswith('@' + image))
+                if argv[1] == 'buildx':
+                    self.assertIn('--push', argv)
             if '--metadata-file' in argv:
                 Path(argv[argv.index('--metadata-file') + 1]).write_text(json.dumps({'containerimage.digest': image}))
             return Mock(stdout=json.dumps({
@@ -28,12 +49,22 @@ class Build(unittest.TestCase):
             tempfile.TemporaryDirectory() as folder,
             patch.object(b, 'PRIVATE', Path(folder)),
             patch.object(b, 'source_manifest', return_value=seal['source']),
-            patch.object(b, 'browser', return_value={}),
-            patch.object(b, 'docker_environment', return_value={}),
+            patch.dict(os.environ, DOCKER_CONFIG='/conflict'),
+            patch.object(b, 'browser', return_value=public),
+            patch.object(b, 'verify_assets') as scan,
+            patch.object(b, 'docker_environment', return_value=checked.copy()),
             patch.object(b.subprocess, 'run', side_effect=command) as run,
         ):
             self.assertEqual(b.build(self.owner, seal, Path.cwd(), 'web')['digest'], image, 'wrong web image')
-            self.assertEqual(run.call_args.args[0], ['docker', 'logout', seal['registry']], 'successful build retained login')
+            self.assertEqual(calls, ['acr', 'buildx', 'pull', 'image', 'create', 'cp', 'rm', 'logout'])
+            scan.assert_called_once()
+            self.assertEqual(run.call_args.args[0], ['docker', 'logout', seal['registry']])
+
+            cleanup_failure = True
+            with self.assertRaises(b.subprocess.CalledProcessError) as failure:
+                b.build(self.owner, seal, Path.cwd(), 'web')
+            self.assertEqual(failure.exception.cmd, ['docker', 'logout', seal['registry']])
+            self.assertEqual(failure.exception.returncode, 7)
 
     def test_web_logout_after_failed_archive(self):
         seal = dict(
@@ -46,8 +77,9 @@ class Build(unittest.TestCase):
             patch.object(b, 'docker_environment', return_value={}),
             patch.object(b.subprocess, 'run', side_effect=[None, SafeFailure('archive failed'), None]) as run,
         ):
-            with self.assertRaisesRegex(SafeFailure, 'archive failed'):
+            with self.assertRaisesRegex(SafeFailure, '^archive failed$'):
                 b.build(self.owner, seal, Path.cwd(), 'web')
+            self.assertEqual(run.call_count, 3)
             self.assertEqual(
                 run.call_args.args[0], ['docker', 'logout', seal['registry']], 'missing registry logout'
             )
@@ -59,6 +91,17 @@ class Build(unittest.TestCase):
             review={'database_secret_version': 'a' * 32},
             journal={'versions': {'direct_url_version': 'a' * 32}},
         )
+
+    def test_api_skips_login(self):
+        seal = dict(source=dict(source_sha='a' * 40), registry='tonyaiprodacr.azurecr.io', project_ref=self.owner.ref)
+        with (
+            patch.object(b, 'source_manifest', return_value=seal['source']),
+            patch.object(b, 'promote_api', return_value='promoted'),
+            patch.object(b, 'docker_environment', side_effect=AssertionError('API opened web session')),
+            patch.object(b.subprocess, 'run') as run,
+        ):
+            self.assertEqual(b.build(self.owner, seal, Path.cwd(), 'api'), 'promoted')
+            run.assert_not_called()
 
     @patch('production_build.azure')
     @patch('production_build.subprocess.run')
@@ -131,10 +174,13 @@ class Build(unittest.TestCase):
             patch.object(b, 'source_manifest', return_value=source),
             patch.object(b, 'browser', return_value={}),
             patch.object(b, 'docker_environment', return_value={}),
-            patch.object(b.subprocess, 'run', side_effect=failure),
+            patch.object(b.subprocess, 'run', side_effect=failure) as run,
         ):
-            with self.assertRaises(b.subprocess.CalledProcessError):
+            with self.assertRaises(b.subprocess.CalledProcessError) as caught:
                 b.build(self.owner, seal, work, 'web')
+            self.assertEqual(caught.exception.cmd[:3], ['docker', 'buildx', 'build'])
+            self.assertEqual([c.args[0] for c in run.call_args_list if c.args[0][:2] == ['docker', 'logout']],
+                             [['docker', 'logout', seal['registry']]])
             (log,) = Path(work).glob('web-build-*.log')
             self.assertEqual(log.stat().st_mode & 0o777, 0o600)
             self.assertEqual(log.read_bytes(), b'synthetic build failure')

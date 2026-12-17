@@ -7,6 +7,7 @@ all subprocess output on failure. Treat even a partial snapshot as sensitive.
 import json
 import re
 from collections import Counter
+from datetime import datetime, timedelta
 from functools import wraps
 from pathlib import Path
 from uuid import UUID
@@ -287,13 +288,86 @@ def _auth(tables):
             and users[profile['id']]['email'].casefold() == profile['email'].casefold(),
             'Missing Auth user or unsettled profile.',
         )
-    _require(
-        all(
-            row['open_key'] is None and any(row[k] for k in ('used_at', 'superseded_at', 'cancelled_at'))
-            for row in tables['public.invitation_issuances']
-        ),
-        'Outstanding QA invitations require disposition before capture.',
-    )
+
+
+def _instant(value):
+    # PostgreSQL timestamptz text under the snapshot's ISO, UTC settings.
+    if not isinstance(value, str) or not re.fullmatch(
+        r'\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00(?::00)?)', value
+    ):
+        raise ValueError
+    return datetime.fromisoformat(value)
+
+
+def _invitation(row, now):
+    issued = _instant(row['issued_at'])
+    if issued > now:
+        return 'unclassified'
+    if row['expiry_basis'] == 'auth_link' and row['expires_at'] is None:
+        state = 'legacy'
+    elif row['expiry_basis'] == 'issuance':
+        expiry = _instant(row['expires_at'])
+        if expiry <= issued:
+            return 'unclassified'
+        state = 'unexpired' if expiry > now else 'expired_open'
+    else:
+        return 'unclassified'
+    terminal = [row[k] for k in ('used_at', 'superseded_at', 'cancelled_at') if row[k] is not None]
+    if row['open_key'] is None:
+        if len(terminal) == 1 and issued <= _instant(terminal[0]) <= now:
+            return None
+        return 'unclassified'
+    if terminal or not row['profile_id'] or not row['organisation_id']:
+        return 'unclassified'
+    if row['open_key'] != row['profile_id'] + ':' + row['organisation_id']:
+        return 'unclassified'
+    return state
+
+
+def _storage(row, now):
+    created = _instant(row['created_at'])
+    due = _instant(row['next_attempt_at'])
+    attempts = row['attempts']
+    if created > now or due < created or not re.fullmatch(r'0|[1-9][0-9]*', attempts):
+        return 'unclassified'
+    if row['kind'] == 'upload':
+        if attempts != '0' or row['claimed_until'] is not None:
+            return 'unclassified'
+        return 'upload_grace' if now - created <= timedelta(minutes=15) else 'upload_stale'
+    if row['kind'] != 'delete':
+        return 'unclassified'
+    phase = 'initial' if attempts == '0' else 'retry'
+    if row['claimed_until'] is not None:
+        if attempts == '0':
+            return 'unclassified'
+        if _instant(row['claimed_until']) >= now:
+            return 'delete_leased'
+    return 'delete_' + phase + ('_due' if due <= now else '_waiting')
+
+
+def _counts(rows, classify, snapshot_at):
+    counts = Counter()
+    for row in rows:
+        try:
+            category = classify(row, _instant(snapshot_at))
+        except (ValueError, TypeError, KeyError):
+            category = 'unclassified'
+        if category is not None:
+            counts[category] += 1
+    return ', '.join(f'{key}={counts[key]}' for key in sorted(counts))
+
+
+def _pending(snapshot):
+    tables = snapshot['tables']
+    invitations = _counts(tables['public.invitation_issuances'], _invitation, snapshot['snapshot_at'])
+    storage = _counts(tables['public.storage_intents'], _storage, snapshot['snapshot_at'])
+    refusals = []
+    if invitations:
+        refusals.append('Outstanding QA invitations require disposition before capture. ' + invitations)
+    if storage:
+        refusals.append('Unsettled upload, cleanup or import. ' + storage)
+    if refusals:
+        raise SafeFailure(' | '.join(refusals))
 
 
 @_guard
@@ -320,9 +394,9 @@ def validate_source(snapshot):
                 if value is not None and snapshot['catalog']['columns'][table][col] in ('json', 'jsonb'):
                     _no_credentials(json.loads(value))
     _auth(tables)
+    _pending(snapshot)
     _require(
-        not tables['public.storage_intents']
-        and all(
+        all(
             r['status'] != 'processing'
             or (r['source'] == 'bulk' and r['state'] in ('draft', 'discarded', 'sent'))
             for r in tables['public.import_batches']

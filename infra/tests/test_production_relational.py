@@ -109,6 +109,184 @@ def restored(data):
 
 
 class Relational(unittest.TestCase):
+    def historical_refusal(self, data, target, reasons):
+        execute = Mock()
+        with self.assertRaises(SafeFailure) as failure:
+            rel.restore(data, target, execute)
+        self.assertEqual(str(failure.exception), 'Historical restore blocked by ' + ', '.join(sorted(reasons)) + '.')
+        execute.assert_not_called()
+
+    def test_reference_multisets(self):
+        for name, field in [
+            ('factor_releases', 'sealed_at'), ('factor_release_events', 'occurred_at'),
+            ('factor_parameters', 'id'), ('unit_conversions', 'id'), ('emission_factors', 'id'),
+            ('invitations', 'accepted_at'), ('reviewed_notices', 'published_at'),
+        ]:
+            table = 'public.' + name
+            with self.subTest(table=table):
+                data, target = source(), empty()
+                row = add(data, table, **{field: 'original'})
+                self.historical_refusal(data, target, [table])
+                target['tables'][table] = [deepcopy(row)]
+                rel.validate_target(data, target)
+                target['tables'][table].append(deepcopy(row))
+                self.historical_refusal(data, target, [table])
+                target['tables'][table].pop()
+                target['tables'][table][0][field] = 'changed'
+                self.historical_refusal(data, target, [table])
+
+    def test_historical_dependencies(self):
+        groups = [
+            ('report_issuances', dict(id='issue', dataset_id='data'), 'report_issuances_guard'),
+            ('report_datasets', dict(id='data', boundary_id='version'), 'report_datasets_guard'),
+            ('inventory_boundaries', dict(id='version', frozen_at='original'), 'inventory_boundaries_frozen'),
+        ]
+        for mask in range(1, 8):
+            data = source()
+            reasons = []
+            for bit, (table, attrs, reason) in enumerate(groups):
+                if mask & (1 << bit):
+                    add(data, 'public.' + table, **attrs)
+                    reasons.append(reason)
+            with self.subTest(mask=mask):
+                self.historical_refusal(data, empty(), reasons)
+
+    def test_historical_image(self):
+        data = source()
+        add(data, 'public.inventory_boundaries', id='version', frozen_at='freeze', decided_at='decision')
+        add(data, 'public.inventory_boundary_sites', boundary_id='version', location_name='historic')
+        add(data, 'public.inventory_boundary_subsidiaries', boundary_id='version', subsidiary_name='original')
+        add(data, 'public.boundary_declarations', id='declaration', source_boundary_id='version')
+        add(data, 'public.boundary_declaration_cells', declaration_id='declaration', applicability='included')
+        add(data, 'public.report_datasets', id='dataset', boundary_id='version', content='{"original":true}')
+        add(data, 'public.report_issuances', id='issue', dataset_id='dataset', issued_at='issued')
+        data['tables']['public.audit_log'][0].update(entity='report_issuance', entity_id='issue')
+        rel.reconcile(data, restored(data))
+        for name, fields in [
+            ('inventory_boundaries', 'id frozen_at decided_at'),
+            ('inventory_boundary_sites', 'location_name'),
+            ('inventory_boundary_subsidiaries', 'subsidiary_name'),
+            ('boundary_declarations', 'source_boundary_id'),
+            ('boundary_declaration_cells', 'applicability'),
+            ('report_datasets', 'boundary_id content'),
+            ('report_issuances', 'issued_at dataset_id'),
+            ('audit_log', 'entity_id'),
+        ]:
+            for field in fields.split():
+                actual = restored(data)
+                actual['tables']['public.' + name][0][field] = 'changed'
+                with self.subTest(name=name, field=field), self.assertRaisesRegex(
+                    SafeFailure, r'^Private row reconciliation failed\.$'
+                ):
+                    rel.reconcile(data, actual)
+
+    def test_invitation_disposition(self):
+        at = '2026-12-16 01:02:03.500000+00'
+        base = dict(issued_at='2026-12-15 01:02:03.500000+00', expiry_basis='issuance', expires_at=at,
+                    profile_id='private', organisation_id='tenant', open_key='private:tenant')
+        for change, category in [
+            ({}, 'expired_open'),
+            (dict(expires_at='2026-12-16 01:02:03.499999+00'), 'expired_open'),
+            (dict(expires_at='2026-12-16 01:02:03.500001+00'), 'unexpired'),
+            (dict(expiry_basis='auth_link', expires_at=None), 'legacy'),
+            (dict(issued_at='2026-12-16 01:02:03.500001+00', expires_at='2026-12-17 01:02:03+00'), 'unclassified'),
+            (dict(expiry_basis='auth_link'), 'unclassified'),
+            (dict(expires_at=None), 'unclassified'),
+            (dict(expires_at=base['issued_at']), 'unclassified'),
+            (dict(open_key=None), 'unclassified'),
+            (dict(open_key='other'), 'unclassified'),
+            (dict(used_at=at), 'unclassified'),
+            (dict(open_key=None, used_at=at, cancelled_at=at), 'unclassified'),
+            (dict(open_key=None, cancelled_at='bad'), 'unclassified'),
+            (dict(open_key=None, used_at='2026-12-17 01:02:03.500000+00'), 'unclassified'),
+            *[(dict(open_key=None, **{field: at}), None) for field in ('used_at', 'superseded_at', 'cancelled_at')],
+        ]:
+            data = source()
+            data['snapshot_at'] = at
+            add(data, 'public.invitation_issuances', **{**base, **change})
+            original = deepcopy(data)
+            with self.subTest(change=change):
+                if category:
+                    with self.assertRaises(SafeFailure) as failure:
+                        rel.validate_source(data)
+                    self.assertEqual(str(failure.exception),
+                                     'Outstanding QA invitations require disposition before capture. ' + category + '=1')
+                else:
+                    try:
+                        rel.validate_source(data)
+                    except SafeFailure as error:
+                        self.fail(str(error))
+                self.assertEqual(data, original)
+
+    def test_intent_disposition(self):
+        at = '2026-12-16 01:02:03.500000+00'
+        earlier = '2026-12-16 01:02:03.499999+00'
+        later = '2026-12-16 01:02:03.500001+00'
+        base = dict(kind='delete', attempts='1', next_attempt_at=at, created_at='2026-12-16 00:47:03.500000+00',
+                    object_path='private', claimed_until=None)
+        upload = dict(kind='upload', attempts='0')
+        for change, category in [
+            (upload, 'upload_grace'),
+            (dict(upload, created_at='2026-12-16 00:47:03.499999+00'), 'upload_stale'),
+            (dict(upload, created_at='2026-12-16 00:47:03.500001+00'), 'upload_grace'),
+            (dict(claimed_until=at), 'delete_leased'),
+            (dict(claimed_until=later), 'delete_leased'),
+            (dict(claimed_until=earlier), 'delete_retry_due'),
+            (dict(claimed_until=later, next_attempt_at=later), 'delete_leased'),
+            (dict(claimed_until=earlier, next_attempt_at=later), 'delete_retry_waiting'),
+            (dict(next_attempt_at=earlier), 'delete_retry_due'),
+            (dict(next_attempt_at=at), 'delete_retry_due'),
+            (dict(next_attempt_at=later), 'delete_retry_waiting'),
+            (dict(attempts='0'), 'delete_initial_due'),
+            (dict(attempts='0', next_attempt_at=later), 'delete_initial_waiting'),
+            (dict(attempts='-1'), 'unclassified'),
+            (dict(attempts='0', claimed_until=at), 'unclassified'),
+            (dict(upload, claimed_until=later), 'unclassified'),
+            (dict(next_attempt_at='2026-12-16 00:47:03.499999+00'), 'unclassified'),
+            (dict(kind='upload'), 'unclassified'),
+            (dict(claimed_until='bad'), 'unclassified'),
+            (dict(next_attempt_at=None), 'unclassified'),
+            (dict(created_at=later), 'unclassified'),
+            (dict(kind='private'), 'unclassified'),
+        ]:
+            data = source()
+            data['snapshot_at'] = at
+            add(data, 'public.storage_intents', **{**base, **change})
+            original = deepcopy(data)
+            with self.subTest(change=change):
+                with self.assertRaises(SafeFailure) as failure:
+                    rel.validate_source(data)
+                self.assertEqual(str(failure.exception), 'Unsettled upload, cleanup or import. ' + category + '=1')
+                self.assertEqual(data, original)
+
+    def test_mixed_pending(self):
+        data = source()
+        for state in ('draft', 'discarded', 'sent'):
+            add(data, 'public.import_batches', status='processing', source='bulk', state=state)
+        try:
+            rel.validate_source(data)
+        except SafeFailure as error:
+            self.fail(str(error))
+        add(data, 'public.import_batches', status='processing', source='other', state='draft')
+        with self.assertRaisesRegex(SafeFailure, r'^Unsettled upload, cleanup or import\.$'):
+            rel.validate_source(data)
+        for _ in range(2):
+            add(data, 'public.storage_intents', kind='unknown', object_path='private', last_error='private')
+        add(data, 'public.invitation_issuances', recipient_email='private', open_key='private')
+        add(data, 'public.invitation_issuances', issued_at=data['snapshot_at'], expiry_basis='auth_link',
+            profile_id='private', organisation_id='org', open_key='private:org')
+        query = Mock(return_value=data)
+        with self.assertRaises(SafeFailure) as failure:
+            rel.capture(query)
+        query.assert_called_once()
+        self.assertEqual(str(failure.exception),
+                         'Outstanding QA invitations require disposition before capture. legacy=1, unclassified=1'
+                         ' | Unsettled upload, cleanup or import. unclassified=2')
+        history = ' '.join((rel.HERE / 'production_history_check.sql').read_text().split())
+        self.assertIn('EXISTS (SELECT FROM public.invitation_issuances WHERE open_key IS NOT NULL '
+                      'OR (used_at IS NULL AND superseded_at IS NULL AND cancelled_at IS NULL)) '
+                      'AS outstanding_invitation, EXISTS (SELECT FROM public.storage_intents) AS unsettled_storage', history)
+
     def test_private_projection(self):
         query = Mock(return_value=source())
         rel.capture(query)

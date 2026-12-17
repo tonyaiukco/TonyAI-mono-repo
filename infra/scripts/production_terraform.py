@@ -12,6 +12,7 @@ from pathlib import Path
 
 from foundation_contract import _validate_config
 from hosted_target import production_target
+from pooler import SafeFailure
 from production_authority import (
     DIGEST,
     SHA,
@@ -444,37 +445,58 @@ def verify_changed_tokens(owner, plan):
             )
             owner.confirm('read fresh authoritative TXT for ' + host, [server, digest(token)])
             with tempfile.TemporaryDirectory() as home:
-                result = subprocess.run(
-                    [
-                        'dig',
-                        '@' + server,
-                        host + '.',
-                        'TXT',
-                        '+norecurse',
-                        '+noall',
-                        '+comments',
-                        '+answer',
-                        '+tries=1',
-                        '+time=5',
-                    ],
-                    env={'HOME': home, 'PATH': os.defpath, 'LC_ALL': 'C'},
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                    check=False,
-                )
-            answers = [
-                line.split() for line in result.stdout.splitlines() if line and not line.startswith(';')
-            ]
+                try:
+                    result = subprocess.run(
+                        [
+                            'dig',
+                            '@' + server,
+                            host + '.',
+                            'TXT',
+                            '+norecurse',
+                            '+noall',
+                            '+comments',
+                            '+answer',
+                            '+tries=1',
+                            '+time=5',
+                        ],
+                        env={'HOME': home, 'PATH': os.defpath, 'LC_ALL': 'C'},
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired:
+                    raise SafeFailure('Authoritative _dnsauth TXT lookup timed out.') from None
+            lines = result.stdout.splitlines()
+            records = [line for line in lines if line and not line.startswith(';')]
+            answers = [line.split() for line in records]
+            headers = [line for line in lines if line.startswith(';; ->>HEADER')]
+            flags = [line for line in lines if line.startswith(';; flags:')]
+            header = re.fullmatch(
+                r';; ->>HEADER<<- opcode: QUERY, status: (\w+), id: [0-9]+', headers[0]
+            ) if headers else None
+            counts = re.fullmatch(
+                r';; flags: ([a-z ]+);\s+QUERY: (\d+), ANSWER: (\d+), AUTHORITY: \d+, ADDITIONAL: \d+',
+                flags[0],
+            ) if flags else None
+            bits = counts[1].split() if counts else []
             require(
                 result.returncode == 0
-                and 'status: NOERROR,' in result.stdout
-                and re.search(r'^;; flags: [^;]*\baa\b', result.stdout, re.M)
-                and re.search(r'^;; flags: [^;]+;\s+QUERY: 1, ANSWER: 1,', result.stdout, re.M)
+                and len(headers) == 1 and header and header[1] == 'NOERROR'
+                and len(flags) == 1 and counts
+                and 'qr' in bits
+                and 'aa' in bits
+                and 'tc' not in bits
+                and counts[2] == '1'
+                and counts[3] == '1'
                 and len(answers) == 1
+                and lines.index(headers[0]) < lines.index(flags[0]) < lines.index(records[0])
                 and len(answers[0]) == 5
                 and answers[0][0].lower() == host + '.'
-                and answers[0][2:] == ['IN', 'TXT', '"' + token + '"'],
+                and re.fullmatch('[0-9]+', answers[0][1])
+                and answers[0][2] == 'IN'
+                and answers[0][3] == 'TXT'
+                and answers[0][4] == '"' + token + '"',
                 'Fresh authoritative _dnsauth TXT mismatch.',
             )
 

@@ -134,6 +134,7 @@ def build(owner, seal, source, kind):
             '--name',
             owner.policy['registry_name'],
         ],
+        env=env,
         capture_output=True,
         check=True,
         timeout=120,

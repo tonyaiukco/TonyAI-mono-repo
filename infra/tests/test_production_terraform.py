@@ -360,7 +360,11 @@ class ProductionTerraform(unittest.TestCase):
             home = Path(options.get('env', {}).get('HOME', 'missing'))
             self.assertEqual(options.get('env'), {'HOME': str(home), 'LC_ALL': 'C', 'PATH': os.defpath}, 'dig environment')
             self.assertTrue(home.is_dir() and not list(home.iterdir()), 'dig must start with an empty home')
+            self.assertEqual(options.get('timeout'), 10)
             homes.append(home)
+            self.assertEqual(confirm.call_count, len(homes))
+            self.assertEqual(confirm.call_args.args, ('read fresh authoritative TXT for ' + host[:-1],
+                                                       [servers[len(homes) - 1], tf.digest('fresh')]))
             self.assertEqual(argv, ['dig', '@' + servers[len(homes) - 1], host, 'TXT', '+norecurse',
                                     '+noall', '+comments', '+answer', '+tries=1', '+time=5'], 'dig arguments')
             return Mock(returncode=0, stdout=answer.replace('_dnsauth.app.tonyai.io.', host))
@@ -381,6 +385,17 @@ class ProductionTerraform(unittest.TestCase):
             good = answer.replace('_dnsauth.app.', '_dnsauth.api.')
             for reason, code, wrong in [
                 ('rcode', 0, good.replace('NOERROR', 'SERVFAIL')),
+                ('conflict', 0, good + good.splitlines()[1].replace('NOERROR', 'SERVFAIL') + '\n'),
+                ('flags', 0, good + good.splitlines()[2] + '\n'),
+                ('order', 0, '\n'.join(reversed(good.splitlines()))),
+                ('query', 0, good.replace('qr ', '')),
+                ('truncated', 0, good.replace('qr', 'qr tc')),
+                ('questions', 0, good.replace('QUERY: 1', 'QUERY: 2')),
+                ('class', 0, good.replace('IN', 'CH')),
+                ('type', 0, good.replace('TXT', 'CNAME')),
+                ('ttl', 0, good.replace('300', 'x')),
+                ('bare', 0, good.replace('"', '')),
+                ('split', 0, good.replace('fresh', 'fresh" "more')),
                 ('non-authoritative', 0, good.replace(' aa', '')),
                 ('no answers', 0, good.split('_dnsauth')[0].replace('ANSWER: 1', 'ANSWER: 0')),
                 ('answer count', 0, good.replace('ANSWER: 1', 'ANSWER: 2')),
@@ -392,9 +407,126 @@ class ProductionTerraform(unittest.TestCase):
                     patch.object(tf.subprocess, 'run', side_effect=[
                         Mock(returncode=0, stdout=good), Mock(returncode=code, stdout=wrong)
                     ]),
-                    self.assertRaisesRegex(SafeFailure, 'authoritative _dnsauth TXT mismatch'),
+                    self.assertRaisesRegex(SafeFailure, r'^Fresh authoritative _dnsauth TXT mismatch\.$'),
                 ):
                     tf.verify_changed_tokens(owner, plan)
+
+    def test_lookup_timeout(self):
+        *_, owner = self.prepare('monitored')
+        owner.review['dns_authorities'] = ['one.invalid', 'two.invalid']
+        change = {'after': {'output': {'properties': {'validationToken': 'private'}}}}
+        plan = dict(resource_drift=[dict(name='certificate', index='api', change=change)])
+        homes = []
+
+        def timeout(cmd, **kwargs):
+            homes.append(Path(kwargs['env']['HOME']))
+            raise tf.subprocess.TimeoutExpired(cmd, 10, output='private')
+
+        failure = None
+        with (
+            patch.object(owner, 'confirm') as confirm,
+            patch.object(tf.subprocess, 'run', side_effect=timeout) as run,
+            patch('builtins.print'),
+        ):
+            try:
+                tf.verify_changed_tokens(owner, plan)
+            except Exception as error:
+                failure = type(error), str(error)
+        self.assertEqual(failure, (SafeFailure, 'Authoritative _dnsauth TXT lookup timed out.'))
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.kwargs.get('timeout'), 10)
+        confirm.assert_called_once_with('read fresh authoritative TXT for _dnsauth.api.tonyai.io',
+                                        ['one.invalid', tf.digest('private')])
+        self.assertTrue(all(not home.exists() for home in homes))
+
+    def test_last_authority_stops_apply(self):
+        lane, backend, inputs, _, permit, owner = self.prepare('restricted')
+        owner.review['dns_authorities'] = ['one.invalid', 'two.invalid']
+        change = {'after': {'output': {'properties': {'validationToken': 'fresh'}}}}
+        plan = dict(resource_drift=[dict(name='certificate', index=k, change=change) for k in ('web', 'api')])
+        actions = []
+
+        def command(cmd, **kwargs):
+            if cmd[0] == 'dig':
+                actions.append(cmd[2])
+                return Mock(returncode=0, stdout=(
+                    ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1\n'
+                    ';; flags: qr aa; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1\n'
+                    + cmd[2] + ' 300 IN TXT ' + ('"stale"' if len(actions) == 7 else '"fresh"')
+                ))
+            actions.append(cmd[2])
+            if cmd[2] == 'plan':
+                Path(cmd[-1][5:]).write_bytes(b'plan')
+            return Mock(returncode=0, stdout=json.dumps(plan))
+
+        with (
+            patch.object(tf.subprocess, 'run', side_effect=command),
+            patch.object(tf, 'inspect_plan'), patch.object(tf, 'validate', return_value=permit),
+            patch.object(owner, 'confirm'),
+            patch('builtins.print'),
+            self.assertRaisesRegex(SafeFailure, r'^Fresh authoritative _dnsauth TXT mismatch\.$'),
+        ):
+            tf.invoke(lane, backend, inputs, 'apply', permit, owner=owner)
+        self.assertEqual(actions, ['init', 'plan', 'show'] +
+                         ['_dnsauth.app.tonyai.io.'] * 2 + ['_dnsauth.api.tonyai.io.'] * 2)
+
+    def foundation_apply(self, production, answer='yes', change=False):
+        import terraform_run
+
+        commands = []
+        plans = []
+
+        def command(argv, **kwargs):
+            commands.append(argv[2:])
+            if argv[2] == 'plan':
+                plans.append(Path(argv[-1].removeprefix('-out=')))
+                plans[-1].write_bytes(b'reviewed')
+            return Mock(returncode=0, stdout=b'{"complete":true,"resource_changes":[]}')
+
+        def approve(prompt):
+            if change:
+                plans[0].write_bytes(b'other')
+            return answer
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(terraform_run, 'ROOT', Path(folder)),
+            patch.object(terraform_run.subprocess, 'run', side_effect=command),
+            patch.object(sys.stdin, 'isatty', return_value=True),
+            patch('builtins.input', side_effect=approve) as prompt,
+        ):
+            backend = dict(resource_group='tonyai-prod-tfstate' if production else 'tonyai-qatmp-tfstate',
+                           storage_account='synthetic')
+            target = PRODUCTION if production else dict(PRODUCTION, environment='staging')
+            inputs = Path(folder).resolve() / 'validated.json'
+            failure = None
+            try:
+                terraform_run._run('foundation', backend, target, inputs, 'apply', {}, None)
+            except SafeFailure as error:
+                failure = str(error)
+            return commands, prompt.call_count, failure, str(inputs)
+
+    def test_staging_foundation(self):
+        commands, prompts, failure, inputs = self.foundation_apply(False)
+        self.assertEqual([cmd[0] for cmd in commands], ['init', 'apply'])
+        self.assertIn('-backend-config=key=staging.tfstate', commands[0])
+        self.assertIn('-backend-config=container_name=foundation', commands[0])
+        self.assertEqual(commands[1], ['apply', '-lock-timeout=60s', '-var-file=' + inputs])
+        self.assertEqual((prompts, failure), (0, None))
+
+    def test_initial_plan_binding(self):
+        for answer, change in [('yes', True), ('no', False), ('yes', False)]:
+            with self.subTest(answer=answer, change=change):
+                commands, prompts, failure, inputs = self.foundation_apply(True, answer, change)
+                accepted = answer == 'yes' and not change
+                self.assertEqual(failure, None if accepted else 'Initial plan changed or declined.')
+                self.assertEqual(prompts, 1)
+                self.assertEqual([c[0] for c in commands], ['init', 'plan', 'show'] + ['apply'] * accepted)
+                self.assertIn('-var-file=' + inputs, commands[1])
+                plan = commands[1][-1].removeprefix('-out=')
+                self.assertEqual(commands[2], ['show', '-json', plan])
+                if accepted:
+                    self.assertEqual(commands[3], ['apply', '-input=false', '-lock-timeout=60s', plan])
 
     def test_piped_bootstrap_confirmation(self):
         import terraform_run
@@ -412,7 +544,7 @@ class ProductionTerraform(unittest.TestCase):
             patch('builtins.input', return_value='yes') as prompt,
         ):
             backend = dict(resource_group='tonyai-prod-tfstate', storage_account='synthetic')
-            with self.assertRaisesRegex(SafeFailure, 'Initial plan changed or declined'):
+            with self.assertRaisesRegex(SafeFailure, r'^Initial plan changed or declined\.$'):
                 terraform_run._run('foundation', backend, PRODUCTION, Path(folder) / 'inputs', 'apply', {}, None)
             prompt.assert_not_called()
             self.assertEqual([call.args[0][2] for call in run.call_args_list], ['init', 'plan', 'show'], 'piped approval applied')
