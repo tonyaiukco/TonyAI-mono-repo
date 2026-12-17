@@ -37,10 +37,7 @@ def committed(root, sha, path):
     return git(root, 'show', sha + ':' + path)
 
 
-def prepare(source, inputs, candidate, destination):
-    foundation, release = validate_release(inputs)
-    sha = release['source_sha']
-    clean(source, sha)
+def migration_sources(source, sha):
     paths = git(source, 'ls-tree', '-r', '--name-only', sha, '--', MIGRATIONS).decode().splitlines()
     sql_paths = [p for p in paths if re.fullmatch(MIGRATIONS + r'/[a-z0-9_]+/migration\.sql', p)]
     if not sql_paths or set(paths) != set(sql_paths) | {MIGRATIONS + '/migration_lock.toml'}:
@@ -49,16 +46,10 @@ def prepare(source, inputs, candidate, destination):
     lock = committed(source, sha, 'pnpm-lock.yaml')
     if b'prisma@6.19.3:' not in lock or ENGINE_COMMIT.encode() not in lock:
         raise SafeFailure('This transport supports only the reviewed Prisma engine version.')
-    expected = {'schema': 1, 'environment': 'staging', 'source_sha': sha,
-                'api_digest': release['api_digest'], 'web_digest': release['web_digest'],
-                'registry': foundation['registry_name'] + '.azurecr.io',
-                'supabase_project_ref': release['supabase_project_ref'],
-                'lockfile_sha256': hashlib.sha256(lock).hexdigest(),
-                'migrations': [{'name': m['name'], 'sha256': hashlib.sha256(m['sql'].encode()).hexdigest()} for m in migrations]}
-    for kind, origin in public_origins(foundation).items():
-        expected[kind + '_origin'] = origin
-    if foundation['environment'] != 'staging' or candidate != expected:
-        raise SafeFailure('Candidate differs from the selected release, source, lockfile or migrations.')
+    return migrations, lock
+
+
+def write_bundle(source, sha, destination, migrations, lock):
     schema = committed(source, sha, SCHEMA_PATH).decode()
     bundle = {'schema': schema, 'lockfile': committed(source, sha, MIGRATIONS + '/migration_lock.toml').decode(),
               'migrations': migrations}
@@ -75,6 +66,23 @@ def prepare(source, inputs, candidate, destination):
         path.parent.mkdir(parents=True)
         path.write_text(migration['sql'])
 
+
+def prepare(source, inputs, candidate, destination):
+    foundation, release = validate_release(inputs)
+    sha = release['source_sha']
+    clean(source, sha)
+    migrations, lock = migration_sources(source, sha)
+    expected = {'schema': 1, 'environment': 'staging', 'source_sha': sha,
+                'api_digest': release['api_digest'], 'web_digest': release['web_digest'],
+                'registry': foundation['registry_name'] + '.azurecr.io',
+                'supabase_project_ref': release['supabase_project_ref'],
+                'lockfile_sha256': hashlib.sha256(lock).hexdigest(),
+                'migrations': [{'name': m['name'], 'sha256': hashlib.sha256(m['sql'].encode()).hexdigest()} for m in migrations]}
+    for kind, origin in public_origins(foundation).items():
+        expected[kind + '_origin'] = origin
+    if foundation['environment'] != 'staging' or candidate != expected:
+        raise SafeFailure('Candidate differs from the selected release, source, lockfile or migrations.')
+    write_bundle(source, sha, destination, migrations, lock)
     return foundation['registry_name'] + '.azurecr.io/tonyai/api@' + release['api_digest']
 
 

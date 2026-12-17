@@ -1,8 +1,19 @@
 variable "foundation" {
   # Keep the target contract below independent of the release gate.
   validation {
-    condition     = var.foundation.environment != "production"
-    error_message = "Production application deployment is closed until the manual release is enabled."
+    condition = var.foundation.environment != "production" || try(
+      local.permit.lane == "application" && var.foundation.prefix == "tonyaiprod" &&
+      local.permit.owner_object_id == local.production.owner_object_id &&
+      local.permit.inputs_sha256 == filesha256("${path.module}/release-inputs.json") &&
+      contains(["restricted", "bind", "tls", "open"], local.permit.stage) &&
+      local.permit.project_ref != local.production.qa_project_ref &&
+      local.permit.default_domain == var.foundation.default_domain &&
+      (local.permit.stage == "restricted") == (var.foundation.public_hosts == null) &&
+      contains(["tls", "open"], local.permit.stage) == try(var.foundation.public_hosts.bound, false) &&
+      length(local.permit.allowed_ips) > 0 &&
+      alltrue([for address in local.permit.allowed_ips : can(cidrnetmask(address)) && endswith(address, "/32")]), false
+    )
+    error_message = "Production requires a reviewed manual release stage and exact input binding."
   }
   validation {
     condition = (
@@ -22,7 +33,7 @@ variable "foundation" {
         alltrue([for key in ["subscription_id", "tenant_id", "environment", "resource_group", "prefix", "registry_name", "vault_name"] :
           var.foundation[key] == local.production[key]
         ]) &&
-      !try(var.foundation.public_hosts.bound, false), false)
+      (!try(var.foundation.public_hosts.bound, false) || can(local.permit.stage)), false)
     )
     error_message = "Hosted resources require an exact reviewed target. Production bootstrap is owner-only."
   }
@@ -52,6 +63,23 @@ variable "foundation" {
   }
 }
 variable "release" {
+  validation {
+    condition = var.foundation.environment != "production" || !can(local.permit.stage) || try(
+      local.permit.project_ref == var.release.supabase_project_ref &&
+      alltrue([for key in ["source_sha", "api_digest", "web_digest", "database_secret_version", "backend_secret_version"] :
+        local.permit[key] == var.release[key]
+      ]) &&
+      var.release.registration == null &&
+      (local.permit.stage == "open" || var.release.storage_cleanup_hold) &&
+      (contains(["tls", "open"], local.permit.stage) ? (
+        var.release.mail.host == "smtp.azurecomm.net" && var.release.mail.port == 587 &&
+        !var.release.mail.secure && var.release.mail.user == "tonyaiprod-production-smtp" &&
+        !contains(["qa.tonyai.io", "app.tonyai.io", "api.tonyai.io"], split("@", var.release.mail.from)[1]) &&
+        can(regex("^[^@]+@[a-z0-9-]+[.]tonyai[.]io$", var.release.mail.from))
+    ) : var.release.mail == null), false)
+    error_message = "The protected project, artifact digests, versions and SMTP settings must match the production stage."
+  }
+
   description = "Versioned, nonsecret release input; reused unchanged for rollback."
   type = object({
     source_sha              = string, release_id = string, supabase_project_ref = string,

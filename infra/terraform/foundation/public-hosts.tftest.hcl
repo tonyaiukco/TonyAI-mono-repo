@@ -90,7 +90,7 @@ run "unset_hosts_create_no_certificate_and_test_generated_origins" {
     error_message = "One API test only (owner option B), on the generated host until monitored."
   }
   assert {
-    condition     = alltrue([for test in azapi_resource.availability_test : test.body.kind == "standard" && test.body.properties.Enabled && test.body.properties.Frequency == 900 && length(test.body.properties.Locations) == 3 && test.body.properties.ValidationRules.ExpectedHttpStatusCode == 200 && test.body.properties.ValidationRules.SSLCheck && test.body.properties.Request.HttpVerb == "GET"])
+    condition     = alltrue([for test in azapi_resource.availability_test : test.body.kind == "standard" && test.body.properties.Enabled && test.body.properties.Frequency == 900 && length(test.body.properties.Locations) == 3 && test.body.properties.ValidationRules.ExpectedHttpStatusCode == 200 && test.body.properties.ValidationRules.SSLCheck && test.body.properties.ValidationRules.SSLCertRemainingLifetimeCheck == 7 && test.body.properties.Request.HttpVerb == "GET"])
     error_message = "Basic standard tests: enabled, 15 minutes, 3 locations, 200 over checked TLS."
   }
   assert {

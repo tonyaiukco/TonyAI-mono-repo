@@ -79,7 +79,7 @@ function wire(transport: MailTransport | null, db: PrismaService = runtime) {
   const mail = new MailService(transport ?? undefined, transport ? MAIL : null);
   const delivery = new InvitationDeliveryService(authAdmin, mail, authSync);
   const registrations = new RegistrationService(db, access, delivery, {} as never, CONFIG);
-  const lifecycle = new UserLifecycleService(db, access, delivery, new MembershipNoticeService(mail), authSync, new UsersQueryService(db));
+  const lifecycle = new UserLifecycleService(db, access, delivery, new MembershipNoticeService(mail, authAdmin), authSync, new UsersQueryService(db));
   const acceptance = new InvitationAcceptanceService(db, authAdmin, audit);
   return { registrations, access, delivery, lifecycle, audit, acceptance };
 }

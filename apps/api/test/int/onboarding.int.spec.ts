@@ -87,7 +87,7 @@ function services(transport: MailTransport | null, overrides: { authAdmin?: Auth
   const authSync = new AuthSyncService(authAdmin);
   const delivery = new InvitationDeliveryService(authAdmin, mail, authSync);
   const query = new UsersQueryService(db);
-  const notices = new MembershipNoticeService(mail);
+  const notices = new MembershipNoticeService(mail, authAdmin);
   const lifecycle = new UserLifecycleService(db, access, delivery, notices, authSync, query);
   const acceptance = new InvitationAcceptanceService(db, authAdmin, audit);
   return { audit, access, delivery, authSync, query, lifecycle, mail, authAdmin, notices, acceptance };
@@ -300,9 +300,15 @@ describe('an invitation — the database first, then Auth, then the email (K4, K
     // A tenant of its own: the pending member must not join A's list.
     const C = await createTenant();
     let freshId: string | null = null;
+    let existingAuthId: string | null = null;
     try {
       const { sent, transport } = inbox();
       const target = B.users.auditor;
+      // Tenant fixtures create profiles only. The ordinary existing identity must pass the real HOLD read.
+      const account = await admin.createUser({ id: target.id, email: target.email, email_confirm: true });
+      expect(account.error).toBeNull();
+      existingAuthId = account.data.user!.id;
+      expect(existingAuthId).toBe(target.id);
       const answer = await services(transport).lifecycle.invite(C.users.masterkey, {
         email: target.email.toUpperCase(), fullName: 'Ignored', role: UserRole.super_admin, language: 'en', access: [grant(C.subsidiaryId)],
       });
@@ -319,7 +325,7 @@ describe('an invitation — the database first, then Auth, then the email (K4, K
       expect((await owner.profile.findUniqueOrThrow({ where: { id: target.id } })).organisationId).toBe(B.organisationId);
       const [generation] = await generationsOf(target.id, C.organisationId);
       expect(generation).toMatchObject({ audience: 'existing_identity', issuedBy: C.users.masterkey.id, sentAt: expect.any(Date) });
-      // No Auth step for an existing identity; its email carries the link, naming no other organisation.
+      // Existing identities need a read only. The email names no other organisation.
       expect(sent).toHaveLength(1);
       expect(secretIn(sent[0])).toEqual(expect.any(String));
       expect(`${sent[0].subject}${sent[0].text}`).not.toContain(B.organisationId);
@@ -327,6 +333,7 @@ describe('an invitation — the database first, then Auth, then the email (K4, K
       // Nothing of B's is shown to C: the member's B role and B grants stay out of C's answer.
       expect(JSON.stringify(answer)).not.toContain(B.organisationId);
     } finally {
+      if (existingAuthId) await admin.deleteUser(existingAuthId);
       if (freshId) {
         await admin.deleteUser(freshId).catch(() => undefined);
         await owner.auditLog.deleteMany({ where: { OR: [{ entityId: freshId }, { userId: freshId }] } });
@@ -1719,6 +1726,11 @@ describe('through the HTTP API (guard, routes, public reset)', () => {
 });
 
 describe('a role added to a registered address is told by email (phase3 design D5, task 4.3)', () => {
+  const noticeAuthIds: string[] = [];
+  afterAll(async () => {
+    for (const id of noticeAuthIds) await admin.deleteUser(id);
+  });
+
   const addTo = async (transport: MailTransport) => {
     const company = await owner.subsidiary.create({
       data: { organisationId: A.organisationId, legalName: `Int-test Enerya ${tag} ${randomUUID().slice(0, 6)} A.Ş.`, tradingName: `Enerya ${randomUUID().slice(0, 6)}`, geographyCode: 'UK' },
@@ -1726,6 +1738,11 @@ describe('a role added to a registered address is told by email (phase3 design D
     const s = services(transport);
     const target = await addMember(owner, A, UserRole.standard_user, { grants: [A.subsidiaryId], categories: ['Electricity'] });
     const email = (await owner.profile.findUniqueOrThrow({ where: { id: target.id }, select: { email: true } })).email;
+    // addMember creates the profile only. Both delivery and retry read this real local Auth identity.
+    const account = await admin.createUser({ id: target.id, email, email_confirm: true });
+    expect(account.error).toBeNull();
+    noticeAuthIds.push(target.id);
+    expect(account.data.user?.id).toBe(target.id);
     const invitationsBefore = await owner.invitationIssuance.count({ where: { profileId: target.id } });
     await s.lifecycle.invite(A.users.masterkey, {
       email, fullName: 'Ignored For A Registered Address', role: UserRole.standard_user, language: 'en',

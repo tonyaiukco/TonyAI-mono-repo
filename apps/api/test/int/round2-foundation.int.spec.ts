@@ -423,7 +423,7 @@ describe('invitation generations are written by the API alone (task 2.6; PR2 ret
   const access = () => new AccessAdminService(runtime, new AuditService(runtime));
   const acceptance = () => new InvitationAcceptanceService(runtime, {} as never, new AuditService(runtime));
   /** A delivery with no Auth step (an existing identity's generation) through `transport`. */
-  const delivery = (transport: MailTransport) => new InvitationDeliveryService({} as never, new MailService(transport, MAIL), {} as never);
+  const delivery = (transport: MailTransport) => new InvitationDeliveryService({ isHeld: async () => false } as never, new MailService(transport, MAIL), {} as never);
   const generations = (profileId: string, organisationId = A.organisationId) =>
     owner.invitationIssuance.findMany({ where: { profileId, organisationId }, orderBy: [{ issuedAt: 'asc' }, { createdAt: 'asc' }] });
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Pinned Terraform entrypoint: explicit backend binding, no ambient TF inputs/debug logs."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,11 @@ def validate_release(inputs):
         raise SafeFailure('Application input must contain only foundation and release.')
     foundation, release = inputs['foundation'], inputs['release']
     require_existing_target(foundation)
+    return _validate_application(foundation, release)
+
+
+def _validate_application(foundation, release):
+    """Shape only. The caller must enforce its independent target policy first."""
     expected = {'subscription_id', 'tenant_id', 'environment', 'resource_group', 'prefix', 'registry_name', 'vault_name', 'default_domain'}
     if set(foundation) - {'public_hosts'} != expected or foundation['environment'] not in ('staging', 'production'):
         raise SafeFailure('Unexpected foundation contract.')
@@ -108,7 +114,25 @@ def invoke(lane, backend_path, inputs_path, action, before_apply=None):
         return _run(lane, backend, target, snapshot, action, env, before_apply)
 
 
+def check_bootstrap_plan(plan):
+    """An empty-foundation apply must never revert a subsequent release."""
+    if (plan.get('complete') is not True or plan.get('errored') or plan.get('resource_drift')
+            or plan.get('deferred_changes') or not isinstance(plan.get('resource_changes'), list)):
+        raise SafeFailure('Reconcile the incomplete or drifted production foundation first.')
+    for item in plan['resource_changes']:
+        change = item['change']
+        if (change['actions'] not in (['no-op'], ['create']) or change.get('importing')
+                or item.get('previous_address') or item['type'] != 'azapi_resource'
+                or item['name'] not in {'group', 'registry', 'logs', 'environment', 'vault',
+                                        'diagnostics', 'identity', 'join_role', 'grant'}
+                or (item['name'] == 'grant' and item['index'] not in {'pull-api', 'pull-web', 'owner_secrets'})):
+            raise SafeFailure('Production bootstrap permits only initial foundation creates. Stop and review.')
+
+
 def _run(lane, backend, target, inputs_path, action, env, before_apply):
+    infra = ROOT / 'infra'
+    if os.path.lexists(infra / 'production-permit.json') or any((infra / 'terraform').glob('*/release-inputs.json')):
+        raise SafeFailure('Stray release inputs or production permit. Stop for owner review.')
     folder = ROOT / 'infra' / 'terraform' / lane
     # Never load .auto.tfvars, override files or environment settings from another session.
     if any(folder.glob('*.auto.tfvars*')) or any(folder.glob('*override.tf*')) or any((folder / name).exists() for name in ('terraform.tfvars', 'terraform.tfvars.json')):
@@ -129,6 +153,21 @@ def _run(lane, backend, target, inputs_path, action, env, before_apply):
         call(['output', '-json', 'application_contract'])
         if lane == 'foundation':
             call(['output', '-json', 'dns_contract'])  # LP2-04: nonsecret records the owner enters
+        return
+    if lane == 'foundation' and backend['resource_group'] == 'tonyai-prod-tfstate' and action == 'apply':
+        with tempfile.TemporaryDirectory(prefix='tonyai-bootstrap-') as directory:
+            plan = Path(directory) / 'initial.tfplan'
+            call(['plan', '-input=false', '-lock-timeout=60s',
+                  '-var-file=' + str(Path(inputs_path).resolve()), '-out=' + str(plan)])
+            checksum = hashlib.sha256(plan.read_bytes()).digest()
+            result = subprocess.run(base + ['show', '-json', str(plan)], env=env, capture_output=True, check=False)
+            if result.returncode:
+                raise SafeFailure('Cannot inspect production bootstrap plan.')
+            check_bootstrap_plan(json.loads(result.stdout))
+            if (not sys.stdin.isatty() or input('Apply this exact initial foundation plan? Type yes: ') != 'yes'
+                    or checksum != hashlib.sha256(plan.read_bytes()).digest()):
+                raise SafeFailure('Initial plan changed or declined.')
+            call(['apply', '-input=false', '-lock-timeout=60s', str(plan)])
         return
     if action == 'approved-apply' or (action == 'apply' and before_apply):
         # The protected environment reviewer approves the release before this

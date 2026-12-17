@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma } from '@tonyai/db';
 import { DEFAULT_LOCALE, isLocale, isUserRole } from '@tonyai/shared-types';
 import { MailService } from '../mail/mail.service';
+import { AuthAdminService } from './auth-admin.service';
 
 type Db = Pick<Prisma.TransactionClient, 'membershipNotice' | 'profile' | 'subsidiary'>;
 
@@ -17,7 +18,7 @@ type Db = Pick<Prisma.TransactionClient, 'membershipNotice' | 'profile' | 'subsi
 export class MembershipNoticeService {
   private readonly logger = new Logger(MembershipNoticeService.name);
 
-  constructor(private readonly mail: MailService) {}
+  constructor(private readonly mail: MailService, private readonly authAdmin: AuthAdminService) {}
 
   async deliver(db: Db, noticeId: string): Promise<'sent' | 'failed' | 'skipped'> {
     const notice = await db.membershipNotice.findUnique({
@@ -38,6 +39,14 @@ export class MembershipNoticeService {
     ]);
     // A disabled account, or a company gone meanwhile: nothing to tell.
     if (!profile || profile.disabledAt || !company || !isUserRole(notice.role)) return this.fail(db, noticeId, 'recipient_unavailable');
+    // Recheck on every retry. A failed provider read has the same generic outcome as HOLD.
+    let held: boolean;
+    try {
+      held = await this.authAdmin.isHeld(notice.profileId);
+    } catch {
+      return this.fail(db, noticeId, 'recipient_unavailable');
+    }
+    if (held) return this.fail(db, noticeId, 'recipient_unavailable');
     const link = this.mail.signInLink();
     if (!link) return this.fail(db, noticeId, 'mail_not_configured');
     const sent = await this.mail.send(profile.email, {

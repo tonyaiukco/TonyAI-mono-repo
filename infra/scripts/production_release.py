@@ -1,0 +1,550 @@
+"""Owner-only release command. One explicit operation per invocation."""
+
+import argparse
+import getpass
+import json
+import re
+import sys
+import warnings
+from datetime import datetime, timezone
+from pathlib import Path
+
+from migration_binding import clean
+from pooler import ROOT, SafeFailure
+from production_authority import (
+    PRIVATE,
+    Owner,
+    digest,
+    load_private,
+    require,
+    save_private,
+    timestamp,
+)
+from production_build import build, migrate, read_vault, store_secret, verify_runtime
+from production_candidate import KINDS, accepted, bind_images, observe
+from production_capture import Archive, capture, load_capture, preflight
+from production_evidence import (
+    TRANSFER,
+    artifact,
+    attest,
+    db_gates,
+    db_receipt,
+    post_import_receipt,
+    verify_auth,
+    verify_post_import,
+    verify_probe,
+)
+from production_qualification import (
+    require_availability,
+    require_dns,
+    require_qualification,
+    require_smtp,
+)
+from production_receipt import Receipt, complete
+from production_rehearsal import rehearse
+from production_terraform import STAGES, invoke, verify_certificates
+from production_transfer import Database, destination_writers_stopped, restore
+
+ORDER = ('runtime', 'restricted', 'mail', 'bind', 'certificates', 'tls', 'monitored', 'open', 'availability')
+DB_ACTIONS = (
+    'probe',
+    'bucket-preflight',
+    'migrate',
+    'owner-check',
+    'runtime-check',
+    'post-import-owner-check',
+)
+ACTIONS = (
+    'seal',
+    'rehearse',
+    'build-web',
+    'build-api',
+    'bind-images',
+    'store-runtime',
+    'store-smtp',
+    'verify-runtime',
+    'plan',
+    'apply',
+    'capture',
+    'import',
+    'resume',
+    'verify-copy',
+    'release-lease',
+    'dispose',
+    'verify-disposal',
+    'activate',
+    *DB_ACTIONS,
+)
+
+
+def local(name):
+    return load_private(PRIVATE / (name + '.json'))
+
+
+def record(name, data):
+    save_private(PRIVATE / (name + '.json'), data)
+
+
+def check_release(owner, source, acceptance):
+    return accepted(owner, source, acceptance, observe(owner, acceptance))
+
+
+def candidate_for(owner, seal):
+    candidate = bind_images(seal, {k: local('build-' + k) for k in KINDS})
+    require(
+        candidate == local('candidate') and owner.review['candidate_sha256'] == digest(candidate),
+        'Candidate does not match the independent review.',
+    )
+    return candidate
+
+
+def binding_for(owner, candidate):
+    review = owner.review
+    return dict(
+        source=owner.policy['qa_project_ref'],
+        destination=owner.ref,
+        source_sha=candidate['source']['source_sha'],
+        candidate=digest(candidate),
+        migrations_sha256=digest([[m['name'], m['sha256']] for m in candidate['source']['migrations']]),
+        cutoff=review['cutoff'],
+        dispose_by=review['dispose_by'],
+    )
+
+
+def private_archive(binding):
+    value = getpass.getpass('Independent archive key (64 random hex digits): ')
+    require(re.fullmatch('[a-f0-9]{64}', value), 'Invalid archive key.')
+    return Archive(PRIVATE / ('capture-' + digest(binding)), bytes.fromhex(value), binding)
+
+
+def production_db(owner):
+    versions = owner.journal['versions']
+    return Database(
+        owner,
+        owner.ref,
+        read_vault(owner, 'direct-url', versions['direct_url_version']),
+        read_vault(owner, 'supabase-service-role-key', versions['backend_secret_version']),
+        True,
+    )
+
+
+MAIL_STOP = 'Hosted mail suppression is unapproved. Transfer, opening and activation are blocked.'
+
+
+def hosted_mail_suppressed():
+    # No operator flag or local GoTrue fixture can authorize hosted delivery.
+    raise SafeFailure(MAIL_STOP)
+
+
+def transfer(owner, candidate, operation, observe_again):
+    hosted_mail_suppressed()
+    binding = binding_for(owner, candidate)
+    review = owner.review
+    require(
+        review['transfer_sha256'] == digest(binding)
+        and review['access_closed'] is True
+        and timestamp(binding['cutoff']) <= datetime.now(timezone.utc) < timestamp(binding['dispose_by']),
+        'Missing legal, rehearsal, safety or cutoff evidence.',
+    )
+    for gate in TRANSFER:
+        artifact(PRIVATE, owner, candidate, gate)
+    db_gates(PRIVATE, owner, candidate)
+    require_stage('monitored', candidate)
+    if operation == 'capture':
+        preflight(binding, review)
+        require(datetime.now(timezone.utc) < timestamp(review['quiet_until']), 'Quiet window ended.')
+        owner.confirm('one-time QA cutoff', binding)
+        directory = PRIVATE / ('capture-' + digest(binding))
+        directory.mkdir(mode=0o700)
+        archive = private_archive(binding)
+
+        def checked():
+            observe_again()
+            require(datetime.now(timezone.utc) < timestamp(review['quiet_until']), 'Quiet window ended.')
+
+        qa = Database(
+            owner,
+            binding['source'],
+            getpass.getpass('Private QA owner session URL: '),
+            getpass.getpass('Private QA Storage key: '),
+            False,
+        )
+        manifest = capture(binding, review, qa, production_db(owner), archive, checked)
+        record('capture-receipt', dict(binding=digest(binding), manifest=manifest))
+        return
+    identity = transfer_identity(owner, binding)
+    require(not (PRIVATE / 'applied-open.json').exists(), 'Transfer window closed.')
+    owner.confirm('one-time production ' + operation, identity, paid=True)
+    result = restore(
+        private_archive(binding),
+        binding,
+        identity['manifest'],
+        production_db(owner),
+        Receipt(owner),
+        resume=operation == 'resume',
+        verify_only=operation == 'verify-copy',
+    )
+    if operation == 'verify-copy' and (PRIVATE / 'reconciled.json').exists():
+        require(result == local('reconciled'), 'Local receipt mismatch.')
+    else:
+        record('reconciled', result)
+
+
+def transfer_identity(owner, binding):
+    identity = dict(binding=digest(binding), manifest=owner.review['manifest_sha256'])
+    require(identity == local('capture-receipt'), 'Missing or altered capture receipt.')
+    return identity
+
+
+def disposal(owner, candidate, verify=False):
+    # Destroy only authenticated frames, never provider data or the terminal receipt.
+    binding = binding_for(owner, candidate)
+    identity = transfer_identity(owner, binding)
+    state = Receipt(owner).read()
+    complete(state, identity)
+    local_copy = local('reconciled')
+    require(
+        local_copy['identity'] == identity
+        and local_copy['proof'] == state['proof']
+        and local_copy['bans_sha256'] == digest(state['original_bans']),
+        'Missing retained account restrictions.',
+    )
+    directory = PRIVATE / ('capture-' + identity['binding'])
+    if verify:
+        receipt = local('disposed')
+        require(
+            not directory.is_symlink()
+            and not directory.exists()
+            and receipt['intent'] == local('disposal-started')
+            and receipt['intent']['identity'] == identity
+            and receipt['intent']['proof'] == state['proof']
+            and timestamp(receipt['completed_at']) <= datetime.now(timezone.utc),
+            'Missing or conflicting archive disposal evidence.',
+        )
+        require(
+            timestamp(receipt['completed_at']) <= timestamp(binding['dispose_by']),
+            'Archive disposal was overdue.',
+        )
+        return
+    require(
+        not (PRIVATE / 'disposed.json').exists() and not (PRIVATE / 'disposal-started.json').exists(),
+        'Disposal already started. Inspect the existing receipts.',
+    )
+    artifact(PRIVATE, owner, candidate, 'disposal_reviewed', identity)
+    archive = private_archive(binding)
+    source, index = load_capture(archive, binding, identity['manifest'])
+    require(
+        state['original_bans'] == {row['id']: row['banned_until'] for row in source['tables']['auth.users']},
+        'Missing original account restrictions.',
+    )
+    labels = {digest([identity['binding'], name]) for name in ['snapshot', 'objects', 'manifest', *index]}
+    require(
+        {f.name for f in directory.iterdir()} == labels
+        and all(f.is_file() and not f.is_symlink() and f.stat().st_nlink == 1 for f in directory.iterdir()),
+        'Unexpected archive contents. Stop for recovery.',
+    )
+    intent = dict(identity=identity, proof=state['proof'], frames=len(labels))
+    owner.confirm('permanently unlink authenticated local archive frames', intent)
+    record('disposal-started', intent)
+    for label in sorted(labels):
+        (directory / label).unlink()
+    directory.rmdir()
+    record('disposed', dict(intent=intent, completed_at=datetime.now(timezone.utc).isoformat()))
+
+
+def checked_opening(owner, candidate):
+    hosted_mail_suppressed()
+    binding = binding_for(owner, candidate)
+    identity = transfer_identity(owner, binding)
+    state = Receipt(owner).read()
+    complete(state, identity)
+    evidence = local('qualification')
+    target = evidence['target']
+    require(
+        local('reconciled')['proof'] == state['proof']
+        and local('reconciled')['identity'] == identity
+        and local('reconciled').get('bans_sha256') == digest(state.get('original_bans'))
+        and digest(evidence) == owner.review['qualification_sha256']
+        and target['qa_project'] == owner.policy['qa_project_ref']
+        and target['signing_key_id'] == owner.journal['signing_key_id']
+        and target['default_domain'] == owner.review['default_domain']
+        and target['verification_id'] == owner.review['verification_id'],
+        'Opening evidence belongs to a different transfer or target.',
+    )
+    require(
+        all(target[k + '_digest'] == candidate[k + '_digest'] for k in KINDS),
+        'Opening image digest mismatch.',
+    )
+    require_active_archive(binding)
+    # Revalidate the original private proof before opening and each activation.
+    # An operator's summary cannot substitute for a missing candidate receipt.
+    db_gates(PRIVATE, owner, candidate)
+    for gate in TRANSFER:
+        artifact(PRIVATE, owner, candidate, gate)
+    for gate, section in [
+        ('dns_chain', 'dns'),
+        ('alert_receipt', 'monitoring'),
+        ('restore_drill', 'recovery'),
+        ('mail_delivery', 'mail'),
+        ('origin_checks', 'origins'),
+        ('cleanup', 'probe'),
+        ('no_demo_loaded', 'after_load'),
+    ]:
+        artifact(PRIVATE, owner, candidate, gate, evidence[section])
+    verify_post_import(PRIVATE, owner, candidate, local('reconciled'))
+    attest(PRIVATE, owner, candidate, 'qualification', evidence)
+    verify_probe(PRIVATE, owner, evidence, production_db(owner))
+    verify_auth(owner, evidence['origins'])
+    return evidence, binding
+
+
+def require_active_archive(binding):
+    require(
+        datetime.now(timezone.utc) < timestamp(binding['dispose_by'])
+        and not any((PRIVATE / name).exists() for name in ('disposal-started.json', 'disposed.json')),
+        'Archive expired or disposal started.',
+    )
+
+
+def require_stage(stage, candidate):
+    receipt = local('applied-' + stage)
+    require(
+        receipt['candidate'] == digest(candidate) and receipt['stage'] == stage, 'Stage receipt mismatch.'
+    )
+
+
+def terraform(owner, candidate, stage, action):
+    if stage == 'open':
+        hosted_mail_suppressed()
+    review = owner.review
+    inputs = local('inputs-' + stage)
+    position = ORDER.index(stage)
+    require(
+        review['stage'] == stage
+        and review['inputs_sha256'] == digest(inputs)
+        and review['previous_stage_verified'] is True
+        and (
+            review.get('customers_held') is True
+            if stage == 'availability'
+            else review['access_closed'] is True
+        ),
+        'Stage or evidence mismatch.',
+    )
+    db_gates(PRIVATE, owner, candidate)
+    if stage == 'availability':
+        prior = local('inputs-monitored')
+        require(
+            local('applied-monitored')['inputs'] == digest(prior)
+            and inputs == {'config': dict(prior['config'], availability_tests=True)},
+            'Unapproved post-open drift.',
+        )
+    if stage in STAGES['application']:
+        for previous in STAGES['application'][: STAGES['application'].index(stage)]:
+            old = local('inputs-' + previous)
+            require(
+                local('applied-' + previous)['inputs'] == digest(old)
+                and old['release']['release_id'] != inputs['release']['release_id'],
+                'Reused or unverified revision suffix.',
+            )
+    if position:
+        require_stage(ORDER[position - 1], candidate)
+    require(not (PRIVATE / ('applied-' + stage + '.json')).exists(), 'Stage already recorded.')
+    (lane,) = [k for k, v in STAGES.items() if stage in v]
+    permit = dict(
+        owner_object_id=owner.policy['owner_object_id'],
+        project_ref=owner.ref,
+        stage=stage,
+        source_sha=candidate['source']['source_sha'],
+        default_domain=review['default_domain'],
+        web_digest=candidate['web_digest'],
+        api_digest=candidate['api_digest'],
+        backend_secret_version=owner.journal['versions']['backend_secret_version'],
+        database_secret_version=review['database_secret_version'],
+        inputs_sha256=digest(inputs),
+        operator_cidr=review['operator_cidr'],
+        monitor_cidrs=review.get('monitor_cidrs', []),
+    )
+    from production_terraform import validate
+
+    validate(lane, owner.backend, inputs, action, permit, owner)
+    dns_stage = {'bind': 'ownership', 'certificates': 'disabled', 'tls': 'certificates', 'monitored': 'bound'}
+    if stage in dns_stage:
+        dns = local('dns-' + stage)
+        require(review['dns_sha256'] == digest(dns), 'DNS evidence differs from review.')
+        attest(PRIVATE, owner, candidate, 'dns-' + stage, dns)
+        require_dns(
+            dns_stage[stage],
+            dns,
+            default_domain=review['default_domain'],
+            verification_id=review['verification_id'],
+        )
+    if stage in ('certificates', 'tls', 'open'):
+        smtp = local('smtp')
+        require(digest(smtp) == review['smtp_sha256'], 'Mail evidence changed.')
+        attest(PRIVATE, owner, candidate, 'smtp', smtp)
+        require_smtp(smtp, vault_name=owner.policy['vault_name'])
+        if stage != 'certificates':
+            require(smtp['mail'] == inputs['release']['mail'], 'Unexpected sender or version.')
+        else:
+            require(smtp['domain'] == inputs['config']['email']['custom_domain'], 'Unexpected sender domain.')
+    if stage == 'open':
+        evidence, binding = checked_opening(owner, candidate)
+        require(evidence['mail']['mail'] == inputs['release']['mail'], 'Mail drift before opening.')
+        require_qualification(
+            evidence,
+            project_ref=owner.ref,
+            source_sha=permit['source_sha'],
+            manifest_sha256=review['manifest_sha256'],
+            vault_name=owner.policy['vault_name'],
+            registry_name=owner.policy['registry_name'],
+            opening_approved=review.get('opening_reviewed') is True,
+        )
+        if action == 'apply':
+            owner.confirm('authorize customer access after qualification', digest(evidence))
+    verify_runtime(
+        owner, smtp['mail']['password_secret_version'] if stage in ('certificates', 'tls', 'open') else None
+    )
+    invoke(lane, owner.backend, inputs, action, permit, owner=owner)
+    if action == 'apply':
+        if stage == 'certificates':
+            verify_certificates(owner)
+        record('applied-' + stage, dict(stage=stage, candidate=digest(candidate), inputs=digest(inputs)))
+
+
+def activate(owner, candidate):
+    from production_qualification_activation import activate as release_hold
+
+    hosted_mail_suppressed()
+    require_stage('open', candidate)
+    require_stage('availability', candidate)
+    results = local('availability-results')
+    require_availability(results)
+    artifact(PRIVATE, owner, candidate, 'availability_verified', results)
+    attest(PRIVATE, owner, candidate, 'availability', results)
+    evidence, binding = checked_opening(owner, candidate)
+    require(datetime.now(timezone.utc) < timestamp(binding['dispose_by']), 'Archive retention expired.')
+    manifest = owner.review['manifest_sha256']
+    decision = local('activation')
+    require(
+        decision['target']
+        == dict(project_ref=owner.ref, source_sha=binding['source_sha'], manifest_sha256=manifest),
+        'Activation target mismatch.',
+    )
+    attest(PRIVATE, owner, candidate, 'activation-' + digest(decision), decision)
+    source, _ = load_capture(private_archive(binding), binding, manifest)
+    target = production_db(owner)
+    result = release_hold(
+        owner,
+        source,
+        evidence,
+        decision,
+        execute=target.execute,
+        readback=target.query,
+    )
+    record('activated-' + digest(decision), result)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('operation', choices=ACTIONS)
+    parser.add_argument('--source', type=Path, required=True)
+    parser.add_argument('--engine', type=Path)
+    parser.add_argument('--stage', choices=ORDER)
+    args = parser.parse_args()
+    op, source = args.operation, args.source.resolve()
+    require(
+        (op in ('plan', 'apply')) == bool(args.stage) and (op in DB_ACTIONS) == bool(args.engine),
+        'Inconsistent operation inputs.',
+    )
+    if op in ('capture', 'import', 'resume', 'verify-copy', 'activate') or args.stage == 'open':
+        hosted_mail_suppressed()
+    owner = Owner.load()
+    acceptance = local('acceptance')
+    clean(ROOT, owner.review['helper_sha'])
+    clean(source, acceptance['source_sha'])
+    require(owner.review['acceptance_sha256'] == digest(acceptance), 'Acceptance changed.')
+    if op != 'rehearse':
+        owner.verify()
+
+    def live():
+        return check_release(owner, source, acceptance)
+
+    if op == 'seal':
+        seal = live()
+        owner.confirm('seal accepted source', seal)
+        return record('seal', seal)
+    # After capture, later QA work must not alter this sealed release.
+    seal = accepted(owner, source, acceptance, (acceptance['ci'], acceptance['apps']))
+    require(local('seal') == seal, 'Source seal mismatch.')
+    if op.startswith('build-'):
+        return record(op, build(owner, seal, source, op.split('-')[1]))
+    if op == 'bind-images':
+        require(live() == seal, 'QA moved before final binding.')
+        return record('candidate', bind_images(seal, {kind: local('build-' + kind) for kind in KINDS}))
+    candidate = candidate_for(owner, seal)
+    if op == 'rehearse':
+        return rehearse(PRIVATE, owner, candidate, source)
+    if op == 'release-lease':
+        identity = transfer_identity(owner, binding_for(owner, candidate))
+        require(not (PRIVATE / 'applied-open.json').exists(), 'Transfer window closed.')
+        receipt = Receipt(owner)
+        lease = receipt.recorded(identity, owner.review.get('lease_record_sha256'))
+        artifact(PRIVATE, owner, candidate, 'no_active_writer', lease)
+        destination_writers_stopped(production_db(owner))
+        return receipt.release_recorded(identity, lease)
+    if op in ('dispose', 'verify-disposal'):
+        return disposal(owner, candidate, verify=op == 'verify-disposal')
+    if op in DB_ACTIONS:
+        if op == 'migrate':
+            db_gates(PRIVATE, owner, candidate, before_migration=True)
+            require(
+                owner.review['access_closed'] is True
+                and owner.review['migration_approved_sha'] == candidate['source']['source_sha'],
+                'Migration not authorized for this empty target.',
+            )
+        require(
+            not (PRIVATE / ('db-' + op + '.json')).exists(),
+            'Existing database receipt. Review outcome first.',
+        )
+        if op == 'post-import-owner-check':
+            reconciled = local('reconciled')
+            identity = transfer_identity(owner, binding_for(owner, candidate))
+            state = Receipt(owner).read()
+            complete(state, identity)
+            require(
+                reconciled['identity'] == identity
+                and reconciled['proof'] == state['proof']
+                and reconciled['bans_sha256'] == digest(state['original_bans']),
+                'Reconciliation mismatch.',
+            )
+            destination_writers_stopped(production_db(owner))
+            result = migrate(owner, candidate, source, args.engine, 'owner-check')
+            record('db-' + op, post_import_receipt(owner, candidate, reconciled, result))
+        else:
+            result = migrate(owner, candidate, source, args.engine, op)
+            record('db-' + op, db_receipt(owner, candidate, op, result))
+        print(json.dumps(result))
+    elif op in ('store-runtime', 'store-smtp'):
+        name = 'database-url' if op == 'store-runtime' else 'smtp-password'
+        record(name + '-version', dict(version=store_secret(owner, name)))
+    elif op == 'verify-runtime':
+        verify_runtime(owner)
+    elif op in ('plan', 'apply'):
+        terraform(owner, candidate, args.stage, op)
+    elif op == 'activate':
+        activate(owner, candidate)
+    else:
+        transfer(owner, candidate, op, live)
+
+
+if __name__ == '__main__':
+    warnings.simplefilter('error', getpass.GetPassWarning)
+    try:
+        main()
+        print('PASS: requested step completed. No further operation authorized.')
+    except SafeFailure as error:
+        if str(error) in {MAIL_STOP, 'PIM eligibility unavailable or not licensed. Stop for access review.'}:
+            sys.exit('STOP: ' + str(error))
+        sys.exit('STOP: production step refused. Review protected evidence.')
+    except (Exception, KeyboardInterrupt):
+        sys.exit('STOP: production step not confirmed. Inspect private evidence before any retry.')

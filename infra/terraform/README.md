@@ -39,7 +39,7 @@ blindly. Review sanitization and rotate any leaked credential before proceeding.
 [Azure Monitor log routing](https://learn.microsoft.com/en-us/azure/container-apps/log-options)
 replaces Bicep's Log Analytics shared-key path. Diagnostics target workspace ID and
 resource-specific `ContainerAppConsoleLogs` / `ContainerAppSystemLogs` tables.
-There is no Application Insights duplication: no SDK sends application telemetry. The one exception (LP2-04, owner decision 2026-11-09) is a workspace-based component, with local auth off, that only holds one standard availability test (`availability.tf`). Their results land in the same workspace.
+There is no Application Insights duplication: no SDK sends application telemetry. The one exception (LP2-04, owner decision 2026-11-09) is a workspace-based component, with local auth off, for standard availability tests (`availability.tf`). QA has one API readiness check. Production enables API health and web login checks only at the separately approved post-open availability stage. Results land in the corresponding environment workspace.
 
 The [Azure Blob backend](https://developer.hashicorp.com/terraform/language/backend/azurerm)
 uses `use_azuread_auth=true`, Blob leases for concurrent-write locking, no access
@@ -56,3 +56,52 @@ and inspect `terraform plan` before any apply. A prior state does not roll back
 cloud resources. Never force-unlock an active lease; verify the lock ID and dead
 writer, then use `terraform force-unlock <lock-id>` only after owner review. Never
 turn off locking or remove the recovery lock merely to clear an error.
+
+## Manual production stages
+
+The owner release command uses the same Terraform roots and independent
+production backend as bootstrap. It snapshots the reviewed source files,
+nonsecret inputs and per-stage permit in a private temporary module. Never
+create permit files in a checkout. The normal QA runner does not generate a
+permit. The original production bootstrap apply accepts initial creates and
+unchanged bootstrap resources only. It cannot undo release grants.
+
+Follow the release runbook for the owner, candidate and evidence checks.
+Keep `deployer_object_id` empty, `apps_ready` false and registration absent.
+In release stages set `config.release_sha` to the approved application SHA.
+Keep the separately reviewed infrastructure SHA in the owner review.
+Revalidate inherited access, resource IDs, state and the exact candidate
+before every stage. Inspect each saved plan. Init, plan and apply require
+separate approvals, including cost approval before apply. Stop on an unknown
+diff, incomplete plan, import, move, deletion or replacement. Drift stops
+the operation except for a change exclusively to the named production app's
+`output.properties.latestReadyRevisionName` or the production managed
+certificate's `output.properties.validationToken`. A token change requires
+a fresh authoritative `_dnsauth` TXT lookup. A retry requires fresh approval
+and a new plan. Before `open` the production API has a minimum of zero
+replicas. Opening restores a minimum of one. Keep QA at one throughout.
+The shared runner refuses stray production permits and release inputs in
+the source tree. Preserve unexpected files for private owner review.
+
+| Stage | Root | Expected changes and required checks |
+|---|---|---|
+| `runtime` | foundation | Update only the release SHA tag if necessary. Set `runtime_secrets_ready` and add API identity access to the two individual secrets `database-url` and `supabase-service-role-key`. No apps or owner URL grants. |
+| `restricted` | application | Create the digest-pinned app pair without custom hosts or mail. Keep `storage_cleanup_hold` true. Test denial from an unlisted address on both generated endpoints. |
+| `mail` | foundation | Add a separate Entra SMTP identity configuration and an isolated sender subdomain to `email`. Keep `custom_domain_verified` and `smtp_secret_ready` false. Check Europe's ACS resources and the communication-service-scoped role. Obtain DNS approval separately. |
+| `bind` | application | After approved ownership records, set `public_hosts` to `app.tonyai.io` and `api.tonyai.io`, with `bound` false. Confirm both bindings are Disabled and restricted. |
+| `certificates` | foundation | After independent domain verification and vault provisioning, set `email.custom_domain_verified`, `smtp_secret_ready` and `public_hosts.certificates` true. Expect the verified domain link, optional custom sender, API-only SMTP secret grant and two managed certificates using TXT validation. Publish the approved `dns_contract.hosts[kind].dnsauth` records under `_dnsauth`. QA retains CNAME validation. Stop unless both certificates succeed. |
+| `tls` | application | Set `bound` true. Verify SNI on both hosts and an approved `release.mail` with host `smtp.azurecomm.net`, port 587, `secure` false for STARTTLS, user `tonyaiprod-production-smtp`, verified `from` mailbox and exact `password_secret_version`. Require a fresh revision suffix for any template change. Keep IP restrictions and cleanup hold. |
+| `monitored` | foundation | Set `public_hosts.monitored` true and `availability_tests` false. Supply `monitoring` with the operator name and email, API digest, production project ref and both runtime secret versions. Inspect the scheduled storage job, action group, metric and log alerts and operator probes from the approved IP. Verify actual delivery and costs. |
+| `open` | application | Only after separate customer-access authorization and complete evidence. Inspect removal of ingress restrictions and the approved cleanup setting. Verify generated and custom host behavior. Keep transferred accounts held. |
+| `availability` | foundation | After `open`, enable only `availability_tests`. Check both hosts from three locations at 900 seconds, SSL and routed alerts before any activation. |
+
+Use a single approved public IPv4 `operator_cidr` ending in `/32`. The
+optional `monitor_cidrs` list accepts additional independently verified
+public IPv4 `/32` addresses only during `bind` and `tls`. ACA ingress rules
+affect **all paths** on generated and custom hosts. Treat each listed
+address as a trusted tester and obtain explicit approval. Remove temporary
+certificate validation addresses after issuance. Do not widen access for
+unverifiable issuer or monitor ranges. If certificate issuance, renewal
+or monitoring needs broader access, keep the release closed and obtain a
+reviewed alternative. These rules do not protect direct Supabase access.
+Verify that separately before importing any identities or data.

@@ -10,6 +10,11 @@ def validate_foundation(inputs):
         raise SafeFailure('Foundation input must contain only config.')
     config = inputs['config']
     require_foundation_target(config)
+    return _validate_config(config)
+
+
+def _validate_config(config):
+    """Shape only. The caller must enforce its independent target policy first."""
     required = {'subscription_id','tenant_id','environment','prefix','resource_group','registry_name',
                 'vault_name','repository','release_sha','owner_object_id'}
     optional = {'deployer_object_id','runtime_secrets_ready','smtp_secret_ready','registration_secret_ready','apps_ready','monitoring','email','public_hosts',

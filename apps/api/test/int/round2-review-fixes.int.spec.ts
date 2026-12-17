@@ -83,7 +83,7 @@ async function refusal(statement: Promise<unknown>): Promise<{ state: string | u
 async function deliver(generationId: string): Promise<string> {
   const texts: string[] = [];
   const transport: MailTransport = { sendMail: vi.fn(async (m: { text: string }) => { texts.push(m.text); return {} as never; }) as never };
-  const outcome = await new InvitationDeliveryService({} as never, new MailService(transport, MAIL), {} as never).deliver(runtime, generationId);
+  const outcome = await new InvitationDeliveryService({ isHeld: async () => false } as never, new MailService(transport, MAIL), {} as never).deliver(runtime, generationId);
   expect(outcome).toEqual({ delivered: true });
   return /\/invitation#token=([A-Za-z0-9_-]{43})/.exec(texts[0]!)![1]!;
 }
@@ -312,7 +312,7 @@ describe('5. an identity invited from another organisation discloses nothing', (
     const healthy = B.users.standardUser;
     await owner.profile.update({ where: { id: disabled.id }, data: { disabledAt: new Date() } });
     const transport: MailTransport = { sendMail: vi.fn(async () => ({}) as never) as never };
-    const delivery = new InvitationDeliveryService({} as never, new MailService(transport, MAIL), {} as never);
+    const delivery = new InvitationDeliveryService({ isHeld: async () => false } as never, new MailService(transport, MAIL), {} as never);
     for (const person of [disabled, healthy]) await delivery.deliver(runtime, await inviteInto(A, person, UserRole.auditor));
     const [a, b] = [await query().summary(A.users.masterkey, disabled.id), await query().summary(A.users.masterkey, healthy.id)];
     const shape = (u: typeof a) => ({ status: u.status, invitation: { status: u.invitation?.status, attempts: u.invitation?.attempts, lastErrorStep: u.invitation?.lastErrorStep } });

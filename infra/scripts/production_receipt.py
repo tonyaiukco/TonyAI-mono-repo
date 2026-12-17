@@ -1,0 +1,228 @@
+"""Destination lock and write-once transfer receipt, outside either Terraform state."""
+
+import json
+import re
+from contextlib import contextmanager
+from email.utils import formatdate
+from urllib.error import HTTPError
+from urllib.request import Request, build_opener
+from uuid import uuid4
+
+from production_authority import (
+    HASH,
+    PRIVATE,
+    azure,
+    canonical,
+    digest,
+    load_private,
+    require,
+    role_inventory,
+    save_private,
+)
+from secure_transport import NoRedirect, azure_token
+
+
+def verify_container_roles(owner):
+    p = owner.policy
+    scope = (
+        '/subscriptions/'
+        + p['subscription_id']
+        + '/resourceGroups/'
+        + p['backend_resource_group']
+        + '/providers/Microsoft.Storage/storageAccounts/'
+        + p['backend_storage_account']
+        + '/blobServices/default/containers/release-control'
+    )
+    owner.confirm('verify effective control container assignments', scope)
+    roles = role_inventory(
+        azure(
+            'rest',
+            '--method',
+            'get',
+            '--subscription',
+            p['subscription_id'],
+            '--url',
+            'https://management.azure.com'
+            + scope
+            + '/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&$filter=atScope()',
+        )
+    )
+    require(
+        roles == owner.review.get('control_assignments')
+        and all(
+            r['principalType'] == 'User'
+            and r['principalId'].lower() == p['owner_object_id'].lower()
+            and not r['delegatedManagedIdentityResourceId']
+            for r in roles
+        ),
+        'Control storage is not owner-only.',
+    )
+
+
+class Receipt:
+    """A fixed slot per production project. Never key the slot by run or manifest."""
+
+    def __init__(self, owner):
+        require(
+            owner.verified and owner.review['control_container_private'] is True,
+            'Private production control storage required.',
+        )
+        verify_container_roles(owner)
+        self.owner = owner
+        account = owner.policy['backend_storage_account']
+        container = 'https://' + account + '.blob.core.windows.net/release-control'
+        self.url = container + '/' + owner.ref + '/initial-transfer.json'
+        owner.confirm('obtain owner token for production control storage')
+        self.token = azure_token('https://storage.azure.com/')
+        self.lease = None
+        owner.confirm('verify private release-control container', container, paid=True)
+        req = Request(
+            container + '?restype=container',
+            method='HEAD',
+            headers={
+                'Authorization': 'Bearer ' + self.token,
+                'x-ms-version': '2023-11-03',
+                'x-ms-date': formatdate(usegmt=True),
+            },
+        )
+        with build_opener(NoRedirect).open(req, timeout=45) as response:
+            require(
+                response.status == 200 and not response.headers.get('x-ms-blob-public-access'),
+                'Private control container required.',
+            )
+
+    def request(self, label, method='GET', headers=None, body=None, lease=False, missing=False):
+        # Approve acquisition and release of this exact lease as a pair. Never
+        # challenge the operator while unwinding an interrupted session.
+        cleanup = (
+            self.lease
+            and lease
+            and method == 'PUT'
+            and body is None
+            and headers == {'x-ms-lease-action': 'release'}
+        )
+        if not cleanup:
+            self.owner.confirm(label, [self.url, method, headers, digest(body) if body else None], paid=True)
+        head = {
+            'Authorization': 'Bearer ' + self.token,
+            'x-ms-version': '2023-11-03',
+            'x-ms-date': formatdate(usegmt=True),
+            **(headers or {}),
+        }
+        if self.lease:
+            head['x-ms-lease-id'] = self.lease
+        url = self.url + ('?comp=lease' if lease else '')
+        data = None if method == 'GET' else (canonical(body) if body is not None else b'')
+        try:
+            with build_opener(NoRedirect).open(
+                Request(url, method=method, headers=head, data=data), timeout=45
+            ) as r:
+                return json.loads(r.read()) if method == 'GET' else None
+        except HTTPError as error:
+            if missing and error.code == 404 and error.headers.get('x-ms-error-code') == 'BlobNotFound':
+                return None
+            raise
+
+    def read(self, missing=False):
+        return self.request('read production initialization receipt', missing=missing)
+
+    def record(self, state):
+        require(self.lease, 'No destination lease.')
+        self.request(
+            'update leased production transfer journal',
+            'PUT',
+            {'x-ms-blob-type': 'BlockBlob', 'If-Match': '*'},
+            state,
+        )
+        require(self.read() == state, 'Uncertain journal outcome.')
+
+    def persist_lease(self, record):
+        save_private(PRIVATE / ('lease-' + digest(record) + '.json'), record)
+
+    def recorded(self, identity, pin):
+        require(isinstance(pin, str) and re.fullmatch(HASH, pin), 'Missing lease record pin.')
+        record = load_private(PRIVATE / ('lease-' + pin + '.json'))
+        require(
+            digest(record) == pin
+            and record.get('identity') == identity
+            and record.get('target') == digest(self.url)
+            and re.fullmatch(
+                r'[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}',
+                record.get('lease', ''),
+            ),
+            'Wrong recorded lease or transfer.',
+        )
+        return record
+
+    def release_recorded(self, identity, record):
+        require(self.recorded(identity, digest(record)) == record, 'Lease record changed.')
+        state = self.read()
+        require(
+            state and state.get('identity') == identity and state.get('status') in ('started', 'complete'),
+            'Wrong recovery journal.',
+        )
+        self.owner.confirm('release the recorded lease after verifying no writer', digest(record), paid=True)
+        self.lease = record['lease']
+        try:
+            self.request('release recorded lease', 'PUT', {'x-ms-lease-action': 'release'}, lease=True)
+        finally:
+            self.lease = None
+
+    @contextmanager
+    def locked(self, identity, resume):
+        initial = dict(identity=identity, status='started', units={})
+        before = self.read(missing=True)
+        if resume:
+            require(
+                before and before['identity'] == identity and before['status'] == 'started',
+                'Cannot resume missing, different or completed transfer.',
+            )
+        else:
+            require(before is None, 'Destination already initialized or pending.')
+            self.request(
+                'reserve unique production initialization',
+                'PUT',
+                {'x-ms-blob-type': 'BlockBlob', 'If-None-Match': '*'},
+                initial,
+            )
+        lease = str(uuid4())
+        self.persist_lease(dict(lease=lease, identity=identity, target=digest(self.url)))
+        self.request(
+            'acquire and automatically release this exclusive production transfer lease',
+            'PUT',
+            {'x-ms-lease-action': 'acquire', 'x-ms-lease-duration': '-1', 'x-ms-proposed-lease-id': lease},
+            lease=True,
+        )
+        self.lease = lease
+        try:
+            state = self.read()
+            require(state == (before if resume else initial), 'Transfer changed before lock.')
+            yield state
+        finally:
+
+            def release_own():
+                self.request(
+                    'release production transfer lease', 'PUT', {'x-ms-lease-action': 'release'}, lease=True
+                )
+
+            try:
+                release_own()
+            except KeyboardInterrupt:
+                # The service checks x-ms-lease-id. A repeated release cannot
+                # unlock a different writer even if the first reply was lost.
+                release_own()
+                raise
+            finally:
+                self.lease = None
+
+
+def complete(state, identity):
+    require(
+        state
+        and state['identity'] == identity
+        and state['status'] == 'complete'
+        and re.fullmatch(HASH, state['proof'])
+        and state['units'].get('relational') == 'verified'
+        and all(v == 'verified' for v in state['units'].values()),
+        'Sealed completion receipt required.',
+    )
