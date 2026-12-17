@@ -1,5 +1,11 @@
-# Open questions — LP2-04 production foundation (PR 1)
+# Open questions — LP2-04 hosted production (#454–#456)
 
 **PR 1 follow-ups (2026-12-16; the empty owner-only production foundation, branch `feat/hosted-production-foundation`, implemented by Codex and reviewed by Claude Code; filed per the pre-pilot rule).** The owner's ruling is [D-20261216-01](../../decisions/log/2026-12.md#d-20261216-01). Claude Code's review found no correctness, security or data-integrity defect. Its three smaller findings were fixed before the pull request was opened: a read-only SQL readback of the four empty private buckets in runbook 13, a production refusal in the Terraform application root itself, and the Supabase runbook renumbered to 13. What follows was not fixed in that change.
 
 - **Before production opens (owner, PR 2).** Whether the copied QA test organisations and accounts pass G5's no-demo check as written, and the lawyer's KVKK transfer basis before real data is loaded (both unchanged by D-20261216-01).
+
+**PR 2 and PR 3 follow-ups (2026-12-17; #455 the guarded manual release and one-time QA transfer, #456 its hardening; implemented by Codex and reviewed by Claude Code; filed per the pre-pilot rule).** The full findings register is in #455's description; #456 closed R-82 to R-85, R-87 and PR 2 items 3.6 and 3.7. What stays open:
+
+- **Before any production stage (owner).** R-08: owner-only reconciliation of the production state, then separate owner approval for every live read, change, retry and cost (runbooks 12–16).
+- **Before transfer, opening or activation (owner decisions).** R-30 keeps capture, import, resume, copy verification, opening and activation refused until hosted mail suppression is proven (D-05). Owed decisions: library and retired-invitation restore (D-01), immutable boundaries and reports (D-02), remaining historical classes (D-03), a lawful exact-snapshot rehearsal (D-04), activation re-review (D-06, with R-32's guard scope and R-46), legal notice classification (D-07), recovery and cost controls (D-08, with R-14, R-16, R-20 to R-22), continuous writer exclusion (D-09, with R-57 and R-75) and cross-organisation invitation parity (D-10, R-70). Claude Code's D-09 and D-10 proposals are recommendations only.
+- **Residual risks (#456).** Timestamp parsing on Python before 3.11, the mocked ACR login, and credential cleanup if the login itself times out; verify before operational use. R-86 (optional history controls) is excluded; R-67 belongs to separate disaster-recovery work.
