@@ -142,7 +142,7 @@ independent fresh-eyes pass of section 8 before the PR opens.
 | *Live* | — | Section 5, L1–L10 — owner-run, Claude Code prepares each command and reads the output with the owner | — | 2–3 days |
 | **WP-5** | `fix/hosted-qa-*` | Fixes found during the live steps, if any | as the fix needs | — |
 | **WP-6** | `feat/ci-deploy-oidc` | Later deploys from CI: GitHub OIDC federated credential (no client secret), the protected `staging` environment, `candidate.yml` and `deploy-staging.yml` able to run on a GitHub-hosted runner (both deleted unused on 2026-11-30, [D-20261130-05](../decisions/log/2026-11.md#d-20261130-05); QA deploys through `deploy-qa.yml`), `release_checks.py` still requiring green `ci.yml` / `e2e.yml` / `integration.yml` at the exact SHA; Log Analytics alerts on API 5xx and restarts | **review** | 1 day |
-| **WP-8** | LP2-04 | Pilot production on the hosted route (section 7), in two PRs ([D-20261216-01](../decisions/log/2026-12.md#d-20261216-01)): the empty foundation (`feat/hosted-production-foundation`), then the release and data copy | **review** | 2–3 days |
+| **WP-8** | LP2-04 | Pilot production on the hosted route (section 7), ([D-20261216-01](../decisions/log/2026-12.md#d-20261216-01)): the empty foundation (#454), the release and data copy (#455) and its guards (#456) merged; live steps owner-run (runbooks 12–16) | **merged; not provisioned** | 2–3 days |
 
 *(WP-1 — the CI pause — was done in WP-0. There is no WP-7.)*
 
