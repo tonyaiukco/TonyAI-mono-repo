@@ -77,3 +77,5 @@ e2e/.fuel-e2e-ledger
 .claude/worktrees/
 .code-review-graph/
 /infra/config/hosted-production.local.json
+/infra/production-permit.json
+/infra/terraform/*/release-inputs.json

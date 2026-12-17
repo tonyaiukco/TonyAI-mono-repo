@@ -1,0 +1,548 @@
+"""Manual command integration with real stage validation and fake providers."""
+
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import production_evidence as proofs
+import production_release as release
+from pooler import SafeFailure
+from test_production_qualification import fixture as evidence
+from test_production_terraform import PRODUCTION, fixture
+
+
+@patch.dict(os.environ, {'PATH': os.environ['PATH']}, clear=True)
+class Release(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        policy = root / 'policy.json'
+        policy.write_text(json.dumps(PRODUCTION))
+        for name, value in [
+            ('hosted_target.PRODUCTION_PATH', policy),
+            ('production_release.PRIVATE', root),
+            ('production_release.invoke', Mock()),
+            ('production_release.verify_runtime', Mock()),
+        ]:
+            mocked = patch(name, value)
+            mocked.start()
+            self.addCleanup(mocked.stop)
+
+    def prepare(self, stage):
+        lane, backend, inputs, permit, journal, review = fixture(stage)
+        review.update(
+            operator_cidr=permit['operator_cidr'],
+            stage=stage,
+            inputs_sha256=release.digest(inputs),
+            previous_stage_verified=True,
+            migrations_verified=True,
+            runtime_privileges_verified=True,
+            access_closed=True,
+        )
+        owner = release.Owner(review, PRODUCTION, backend, journal)
+        owner.verified = True
+        owner.confirm = Mock()
+        candidate = dict(
+            helper_sha='e' * 40,
+            source=dict(source_sha=permit['source_sha'], migrations=[dict(name='fixture', sha256='abc')]),
+            api_digest=permit['api_digest'],
+            web_digest=permit['web_digest'],
+        )
+        release.record('inputs-' + stage, inputs)
+        return owner, candidate
+
+    def proof(self, owner, candidate, gate, subject=None):
+        path = release.PRIVATE / ('proof-' + gate + '.json')
+        data = {'observation': 'synthetic'}
+        if gate in ('rehearsal', 'gotrue_rehearsal'):
+            log = path.with_suffix('.log')
+            from test_production_evidence import rehearsal_data
+
+            raw, data = rehearsal_data(candidate, gate)
+            log.write_bytes(raw)
+            log.chmod(0o600)
+        if not path.exists():
+            release.save_private(
+                path,
+                dict(
+                    candidate=release.digest(candidate),
+                    project_ref=owner.ref,
+                    gate=gate,
+                    subject=release.digest(subject),
+                    evidence=data,
+                ),
+            )
+        owner.review[gate] = hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def flags(self, owner, candidate, scope, record):
+        for gate, subject in proofs.attestations(scope, record):
+            self.proof(owner, candidate, gate, subject)
+
+    def receipts(self, owner, candidate):
+        records = {}
+        for op, status in proofs.STATUS.items():
+            record = proofs.db_receipt(
+                owner,
+                candidate,
+                op,
+                dict(
+                    status=status,
+                    library_skipped=0,
+                    identity='postgres' if op == 'owner-check' else 'tonyai_runtime',
+                ),
+            )
+            if not (release.PRIVATE / ('db-' + op + '.json')).exists():
+                release.record('db-' + op, record)
+            records[op] = release.digest(record)
+        self.proof(owner, candidate, 'runtime_privileges_verified', records)
+        self.proof(owner, candidate, 'migrations_verified', records['migrate'])
+
+    def test_cli_mail_stop_precedes_any_credentials(self):
+        with patch.object(release.Owner, 'load') as load:
+            for op in ('capture', 'import', 'resume', 'verify-copy', 'activate', 'plan', 'apply'):
+                args = ['release', op, '--source', '.']
+                if op in ('plan', 'apply'):
+                    args.extend(['--stage', 'open'])
+                with (
+                    self.subTest(operation=op),
+                    patch.object(sys, 'argv', args),
+                    self.assertRaisesRegex(SafeFailure, 'Hosted mail suppression is unapproved'),
+                ):
+                    release.main()
+            load.assert_not_called()
+
+    def cli_fixture(self):
+        owner, candidate = self.prepare('monitored')
+        acceptance = {'ci': {}, 'apps': {}, 'source_sha': candidate['source']['source_sha']}
+        owner.review.update(helper_sha=candidate['helper_sha'], acceptance_sha256=release.digest(acceptance))
+        release.record('acceptance', acceptance)
+        release.record('seal', {})
+        self.enterContext(patch.object(release.Owner, 'load', return_value=owner))
+        self.enterContext(patch.object(release, 'accepted', return_value={}))
+        self.enterContext(patch.object(release, 'candidate_for', return_value=candidate))
+        self.enterContext(patch.object(release, 'clean'))
+        self.enterContext(patch.object(owner, 'verify'))
+        return owner, candidate
+
+    def test_cli_rehearse_uses_no_live_verification(self):
+        owner, candidate = self.cli_fixture()
+        with (
+            patch.object(sys, 'argv', ['release', 'rehearse', '--source', '.']),
+            patch.object(release, 'rehearse') as run,
+            patch.object(release, 'observe') as live,
+        ):
+            release.main()
+            run.assert_called_once_with(release.PRIVATE, owner, candidate, Path.cwd())
+            owner.verify.assert_not_called()
+            live.assert_not_called()
+
+    def test_missing_restricted_receipt(self):
+        owner, candidate = self.prepare('mail')
+        self.receipts(owner, candidate)
+        with (
+            patch.object(release, 'require_stage', wraps=release.require_stage) as check,
+            self.assertRaisesRegex(SafeFailure, 'private regular owner file'),
+        ):
+            release.terraform(owner, candidate, 'mail', 'apply')
+        check.assert_called_once_with('restricted', candidate)
+        release.invoke.assert_not_called()
+
+    def test_release_lease_requires_both_writer_checks(self):
+        owner, candidate = self.cli_fixture()
+        owner.review.update(
+            cutoff='2020-01-01T00:00:00Z', dispose_by='2099-01-01T00:00:00Z', manifest_sha256='b' * 64
+        )
+        identity = dict(binding=release.digest(release.binding_for(owner, candidate)), manifest='b' * 64)
+        release.record('capture-receipt', identity)
+        with (
+            patch.object(sys, 'argv', ['release', 'release-lease', '--source', '.']),
+            patch.object(release, 'production_db') as db,
+            patch.object(release, 'Receipt') as remote,
+        ):
+            row = dict(identity=identity, lease='synthetic')
+            remote.return_value.recorded.return_value = row
+            db.return_value.query.return_value = False
+            with self.assertRaisesRegex(SafeFailure, 'Missing evidence digest for no_active_writer'):
+                release.main()
+            self.proof(owner, candidate, 'no_active_writer', row)
+            with self.assertRaisesRegex(SafeFailure, 'Destination runtime sessions'):
+                release.main()
+            remote.return_value.release_recorded.assert_not_called()
+            db.return_value.query.return_value = True
+            release.main()
+            remote.return_value.release_recorded.assert_called_once_with(identity, row)
+            release.record('applied-open', dict(candidate=release.digest(candidate), stage='open'))
+            with self.assertRaisesRegex(SafeFailure, 'Transfer window closed'):
+                release.main()
+            self.assertEqual(remote.return_value.release_recorded.call_count, 1, 'lease released after opening')
+
+    def test_second_migrate(self):
+        owner, candidate = self.cli_fixture()
+        owner.review['migration_approved_sha'] = candidate['source']['source_sha']
+        release.record('db-migrate', {})
+        with (
+            patch.object(release, 'db_gates'),
+            patch.object(sys, 'argv', ['release', 'migrate', '--source', '.', '--engine', 'engine']),
+            patch.object(release, 'migrate', side_effect=SafeFailure('unexpected migrate')) as call,
+            self.assertRaisesRegex(SafeFailure, 'Existing database receipt'),
+        ):
+            release.main()
+        call.assert_not_called()
+
+    def test_cli_post_import_requires_remote_proof_before_owner_check(self):
+        owner, candidate = self.cli_fixture()
+        owner.review.update(
+            cutoff='2020-01-01T00:00:00Z', dispose_by='2099-01-01T00:00:00Z', manifest_sha256='b' * 64
+        )
+        identity = dict(binding=release.digest(release.binding_for(owner, candidate)), manifest='b' * 64)
+        release.record('capture-receipt', identity)
+        row = dict(identity=identity, proof='f' * 64, bans_sha256=release.digest({}))
+        release.record('reconciled', row)
+        state = dict(
+            identity=identity,
+            proof='e' * 64,
+            status='complete',
+            units={'relational': 'verified'},
+            original_bans={},
+        )
+        result = dict(status='PRIVILEGES_CHECKED', identity='postgres', library_skipped=0)
+        with (
+            patch.object(
+                sys, 'argv', ['release', 'post-import-owner-check', '--source', '.', '--engine', 'engine']
+            ),
+            patch.object(release, 'Receipt') as remote,
+            patch.object(release, 'production_db') as db,
+            patch.object(release, 'migrate', return_value=result) as check,
+            patch('builtins.print'),
+        ):
+            remote.return_value.read.return_value = state
+            with self.assertRaisesRegex(SafeFailure, 'Reconciliation mismatch'):
+                release.main()
+            check.assert_not_called()
+            state['proof'] = row['proof']
+            db.return_value.query.return_value = True
+            real_local = release.local
+            for changes in (dict(identity={}), dict(bans_sha256='a' * 64)):
+                altered = dict(row, **changes)
+                with (
+                    self.subTest(mismatch=changes),
+                    patch.object(release, 'local', side_effect=lambda key: altered if key == 'reconciled' else real_local(key)),
+                    patch.object(release, 'record') as write,
+                    self.assertRaisesRegex(SafeFailure, 'Reconciliation mismatch'),
+                ):
+                    release.main()
+                check.assert_not_called()
+                write.assert_not_called()
+            with (
+                patch.dict(state, status='started'),
+                self.assertRaisesRegex(SafeFailure, 'Sealed completion receipt'),
+            ):
+                release.main()
+            db.return_value.query.return_value = False
+            with self.assertRaisesRegex(SafeFailure, 'Destination runtime sessions'):
+                release.main()
+            check.assert_not_called()
+            db.return_value.query.return_value = True
+            release.main()
+            self.assertEqual(
+                release.local('db-post-import-owner-check').get('reconciled_sha256'),
+                release.digest(row),
+                'wrong post-import digest',
+            )
+            check.assert_called_once_with(owner, candidate, Path.cwd(), Path('engine'), 'owner-check')
+            self.assertEqual(
+                release.local('db-post-import-owner-check'),
+                proofs.post_import_receipt(owner, candidate, row, result),
+            )
+
+    def test_forged_manual_and_database_evidence(self):
+        owner, candidate = self.prepare('runtime')
+        for fake in (True, '0' * 64):
+            owner.review['legal_basis'] = fake
+            with self.assertRaisesRegex(SafeFailure, 'Missing evidence|private regular'):
+                proofs.artifact(release.PRIVATE, owner, candidate, 'legal_basis')
+        self.proof(owner, candidate, 'legal_basis')
+        owner.review['legal_basis'] = '0' * 64
+        with self.assertRaisesRegex(SafeFailure, 'artifact mismatch'):
+            proofs.artifact(release.PRIVATE, owner, candidate, 'legal_basis')
+        self.receipts(owner, candidate)
+        with self.assertRaisesRegex(SafeFailure, 'Wrong database receipt'):
+            proofs.db_gates(release.PRIVATE, owner, dict(candidate, helper_sha='b' * 40))
+        (release.PRIVATE / 'db-runtime-check.json').unlink()
+        with self.assertRaisesRegex(SafeFailure, 'private regular'):
+            proofs.db_gates(release.PRIVATE, owner, candidate)
+
+    def test_stage_and_duplicates(self):
+        owner, candidate = self.prepare('runtime')
+        self.receipts(owner, candidate)
+        owner.binding = release.digest(owner.review)
+        release.terraform(owner, candidate, 'runtime', 'apply')
+        release.invoke.assert_called_once()
+        with patch.object(release, 'record') as write:
+            with self.assertRaisesRegex(SafeFailure, 'Stage already recorded'):
+                release.terraform(owner, candidate, 'runtime', 'apply')
+            self.assertEqual(release.invoke.call_count, 1, 'duplicate stage reached provider')
+            write.assert_not_called()
+
+    def test_reused_revision_suffix_before_provider(self):
+        owner, candidate = self.prepare('bind')
+        self.receipts(owner, candidate)
+        owner.binding = release.digest(owner.review)
+        old = release.local('inputs-bind')
+        release.record('inputs-restricted', old)
+        release.record('applied-restricted', dict(inputs=release.digest(old)))
+        with self.assertRaisesRegex(SafeFailure, 'Reused or unverified revision suffix'):
+            release.terraform(owner, candidate, 'bind', 'apply')
+        release.invoke.assert_not_called()
+
+    def test_missing_receipt_or_inputs(self):
+        owner, candidate = self.prepare('restricted')
+        with self.assertRaisesRegex(SafeFailure, 'private regular'):
+            release.terraform(owner, candidate, 'restricted', 'plan')
+        release.record('applied-runtime', dict(stage='runtime', candidate=release.digest(candidate)))
+        owner.review['inputs_sha256'] = 'd' * 64
+        with self.assertRaisesRegex(SafeFailure, 'Stage or evidence mismatch'):
+            release.terraform(owner, candidate, 'restricted', 'apply')
+        release.invoke.assert_not_called()
+
+    def test_wrong_candidate_cannot_open(self):
+        owner, candidate = self.prepare('open')
+        owner.review.update(
+            cutoff='2026-01-01T00:00:00Z',
+            dispose_by='2026-02-01T00:00:00Z',
+            manifest_sha256='e' * 64,
+            verification_id='verification',
+        )
+        owner.journal['signing_key_id'] = 'signing'
+        report = evidence()
+        report['target'].update(
+            qa_project=owner.policy['qa_project_ref'],
+            default_domain=owner.review['default_domain'],
+            web_digest='invalid',
+            api_digest=candidate['api_digest'],
+        )
+        owner.review['qualification_sha256'] = release.digest(report)
+        identity = dict(binding=release.digest(release.binding_for(owner, candidate)), manifest='e' * 64)
+        release.record('capture-receipt', identity)
+        release.record('reconciled', dict(identity=identity, proof='b' * 64, bans_sha256=release.digest({})))
+        release.record('qualification', report)
+        with patch.object(release, 'hosted_mail_suppressed'), patch.object(release, 'Receipt') as receipt:
+            receipt.return_value.read.return_value = dict(
+                identity=identity,
+                status='complete',
+                proof='b' * 64,
+                units={'relational': 'verified'},
+                original_bans={},
+            )
+            with self.assertRaisesRegex(SafeFailure, 'Opening image digest mismatch'):
+                release.checked_opening(owner, candidate)
+        owner.confirm.assert_not_called()
+        release.invoke.assert_not_called()
+
+    def test_no_legal_or_closed_access_means_no_qa_read(self):
+        owner, candidate = self.prepare('runtime')
+        owner.review.update(
+            cutoff='2026-01-01T00:00:00Z', dispose_by='2099-01-01T00:00:00Z', legal_basis=False
+        )
+        owner.review['transfer_sha256'] = release.digest(release.binding_for(owner, candidate))
+        observe = Mock()
+        with (
+            patch.object(release, 'hosted_mail_suppressed'),
+            self.assertRaisesRegex(SafeFailure, 'Missing evidence digest for legal_basis'),
+        ):
+            release.transfer(owner, candidate, 'capture', observe)
+        observe.assert_not_called()
+        owner.confirm.assert_not_called()
+
+    def test_staged_release_transfer_and_opening(self):
+        """Actual validation gates with synthetic Terraform, SQL/Storage and ARM receipts."""
+        import test_production_qualification as q
+        from production_qualification import require_rollback
+        from test_production_relational import empty, source
+        from test_production_transfer import GATES, Remote, Store
+
+        self.enterContext(patch.object(release, 'hosted_mail_suppressed'))
+        certificates = self.enterContext(patch.object(release, 'verify_certificates'))
+        report = evidence()
+        policy = PRODUCTION
+        domain = 'example.swedencentral.azurecontainerapps.io'
+        report = json.loads(
+            json.dumps(report)
+            .replace(q.DOMAIN, domain)
+            .replace(q.VAULT, policy['vault_name'])
+            .replace(q.REGISTRY, policy['registry_name'])
+            .replace('q' * 20, policy['qa_project_ref'])
+            .replace(q.SENDER, 'DoNotReply@notify.tonyai.io')
+            .replace('send.tonyai.io', 'notify.tonyai.io')
+        )
+        smtp = report['mail']
+        smtp['mail']['password_secret_version'] = '4' * 32
+        smtp['secret_uri'] = smtp['secret_uri'].rsplit('/', 1)[0] + '/' + '4' * 32
+        release.record('smtp', smtp)
+        remote = Remote()
+        qa, prod = Store(source()), Store(empty())
+        prod.original = qa.snapshot
+        for bucket in ('evidence', 'import-sources', 'company-logos', 'report-artifacts'):
+            qa.files[bucket, 'unreferenced'] = b'example bytes'
+        for stage in release.ORDER:
+            owner, candidate = self.prepare(stage)
+            owner.journal['signing_key_id'] = 'signing'
+            candidate['source']['migrations'] = [dict(name='fixture', sha256='abc')]
+            review = owner.review
+            review.update(
+                GATES,
+                verification_id='verification',
+                smtp_sha256=release.digest(smtp),
+                cutoff='2020-01-01T00:00:00Z',
+                dispose_by='2099-01-01T00:00:00Z',
+                quiet_until='2098-01-01T00:00:00Z',
+                gotrue_rehearsal=True,
+                provider_logging_safe=True,
+                historical_payloads_reviewed=True,
+            )
+            self.receipts(owner, candidate)
+            for gate in proofs.TRANSFER:
+                self.proof(owner, candidate, gate)
+            review['transfer_sha256'] = release.digest(release.binding_for(owner, candidate))
+            dns_stage = {
+                'bind': 'ownership',
+                'certificates': 'disabled',
+                'tls': 'certificates',
+                'monitored': 'bound',
+            }
+            if stage in dns_stage:
+                dns = json.loads(json.dumps(q.records(dns_stage[stage])).replace(q.DOMAIN, domain))
+                release.record('dns-' + stage, dns)
+                review['dns_sha256'] = release.digest(dns)
+                self.flags(owner, candidate, 'dns-' + stage, dns)
+            if stage in ('certificates', 'tls', 'open'):
+                self.flags(owner, candidate, 'smtp', smtp)
+            if stage == 'open':
+                observe = Mock()
+                with (
+                    patch.object(release, 'production_db', return_value=prod),
+                    patch.object(release, 'Database', return_value=qa),
+                    patch.object(release.getpass, 'getpass', return_value=bytes(range(32)).hex()),
+                    patch.object(release, 'Receipt', return_value=remote),
+                ):
+                    release.transfer(owner, candidate, 'capture', observe)
+                    self.assertEqual(observe.call_count, 2)
+                    manifest = release.local('capture-receipt')['manifest']
+                    review['manifest_sha256'] = manifest
+                    prod.interrupt = 'upload'
+                    with self.assertRaisesRegex(SafeFailure, 'lost upload reply'):
+                        release.transfer(owner, candidate, 'import', observe)
+                    prod.interrupt = ''
+                    release.transfer(owner, candidate, 'resume', observe)
+                    self.assertEqual(prod.writes, 1)
+                    self.assertEqual(prod.files, qa.files)
+                    with self.assertRaisesRegex(SafeFailure, 'rollback authorization'):
+                        require_rollback(
+                            None,
+                            current=dict(first_release=True),
+                            project_ref=owner.ref,
+                            registry_name=policy['registry_name'],
+                            approved=True,
+                        )
+                target = dict(source_sha=candidate['source']['source_sha'], manifest_sha256=manifest)
+                report['target'].update(
+                    target, api_digest=candidate['api_digest'], web_digest=candidate['web_digest']
+                )
+                report['probe']['target'].update(target)
+                from test_production_probe import plan
+
+                p = plan()
+                p['target'] = report['probe']['target']
+                release.record('probe-plan', p)
+                review['probe_sha256'] = release.digest(p)
+                probe = report['probe']
+                probe['inventory_sha256'] = probe['cleanup']['removed_inventory_sha256'] = release.digest(
+                    p['created']
+                )
+                release.record('probe-' + p['run'], {k: v for k, v in probe.items() if k != 'cleanup'})
+                report['monitoring'].pop('tests')
+                for gate, section in [
+                    ('dns_chain', 'dns'),
+                    ('alert_receipt', 'monitoring'),
+                    ('restore_drill', 'recovery'),
+                    ('mail_delivery', 'mail'),
+                    ('origin_checks', 'origins'),
+                    ('cleanup', 'probe'),
+                    ('no_demo_loaded', 'after_load'),
+                ]:
+                    self.proof(owner, candidate, gate, report[section])
+                self.flags(owner, candidate, 'qualification', report)
+                post = proofs.post_import_receipt(
+                    owner,
+                    candidate,
+                    release.local('reconciled'),
+                    dict(status='PRIVILEGES_CHECKED', identity='postgres', library_skipped=0),
+                )
+                release.record('db-post-import-owner-check', post)
+                self.proof(owner, candidate, 'post_import_verified', post)
+                db = Mock()
+                db.query.side_effect = (
+                    lambda sql: p['before'] if 'WITH fixture' in sql else report['after_load']
+                )
+                for name, return_value in [
+                    ('production_release.production_db', db),
+                    ('production_release.verify_auth', None),
+                ]:
+                    mocked = patch(name, return_value=return_value)
+                    mocked.start()
+                    self.addCleanup(mocked.stop)
+                review['qualification_sha256'] = release.digest(report)
+                release.record('qualification', report)
+                owner.binding = release.digest(review)
+                with (
+                    patch.object(release, 'Receipt', return_value=remote),
+                    self.assertRaisesRegex(SafeFailure, 'separate customer access approval'),
+                ):
+                    release.terraform(owner, candidate, stage, 'apply')
+                self.assertEqual(release.invoke.call_count, 8)
+                open_owner = owner
+                review['opening_reviewed'] = True
+                with (
+                    patch.object(release, 'Receipt', return_value=remote),
+                    patch.dict(review, legal_basis=True),
+                    self.assertRaisesRegex(SafeFailure, 'Missing evidence digest for legal_basis'),
+                ):
+                    release.checked_opening(owner, candidate)
+            owner.binding = release.digest(review)
+            if stage == 'availability':
+                review['customers_held'] = True
+                owner.binding = release.digest(review)
+            if stage == 'certificates':
+                certificates.side_effect = SafeFailure('Pending certificate')
+                with self.assertRaisesRegex(SafeFailure, 'Pending certificate'):
+                    release.terraform(owner, candidate, stage, 'apply')
+                self.assertFalse((release.PRIVATE / 'applied-certificates.json').exists())
+                certificates.side_effect = None
+            with patch.object(release, 'Receipt', return_value=remote):
+                release.terraform(owner, candidate, stage, 'apply')
+            if stage == 'certificates':
+                self.assertEqual(certificates.call_count, 2)
+                release.require_stage(stage, candidate)
+        self.assertEqual(release.invoke.call_count, 10)
+        identity = release.local('capture-receipt')
+        self.proof(open_owner, candidate, 'disposal_reviewed', identity)
+        with (
+            patch.object(release, 'Receipt', return_value=remote),
+            patch.object(release.getpass, 'getpass', return_value=bytes(range(32)).hex()),
+        ):
+            release.disposal(open_owner, candidate)
+            release.disposal(open_owner, candidate, verify=True)
+        self.assertTrue(remote.state['original_bans'])
+        with self.assertRaisesRegex(SafeFailure, 'disposal started'):
+            release.require_active_archive(release.binding_for(open_owner, candidate))
+        release.require_stage('open', candidate)
+        open_owner.confirm.assert_any_call(
+            'authorize customer access after qualification', release.digest(report)
+        )

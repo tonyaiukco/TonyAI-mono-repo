@@ -1,0 +1,368 @@
+# Production relational transfer
+
+Use the manual release procedure in [runbook 14](14-production-release.md).
+The relational module has no standalone cloud command. A successful rehearsal
+does not authorize real data access. Keep the destination closed to customers,
+direct Auth, email and background writers. Obtain separate approval for every
+read, write, retry and expense. Before collecting any real data, require the
+reviewed legal basis, provider arrangements, owner classification of all test
+accounts and a proven recovery path. Never seed a hosted project.
+
+## Private field mapping
+
+The [field map](../scripts/production_relational_fields.json) lists every
+application column in the 58 migrated public tables. Each field uses its original
+PostgreSQL type through text input and output. Fixed UTC, ISO dates, hexadecimal
+binary and round-trippable floats keep SQL NULL distinct from empty text and
+JSON null. Check the ordered migration names and checksums against the accepted
+revision. Keep the destination's own Prisma ledger. Reject incomplete migrations,
+an unexpected application sequence, an unknown public table, missing columns,
+trigger differences or privilege drift. The reviewed schema has no public
+sequence. Never reset a provider sequence to a QA value.
+
+| Scope | Rule |
+| --- | --- |
+| Organisations, subsidiaries, locations, access, staff, memberships, consents and decisions | Preserve all keys, flags, grants, prior removals, disabled accounts and archived tenants. Verify profile-to-Auth linkage. |
+| Activity, inventory, declarations, bulk uploads, reports and audit history | Preserve each row and value. Keep tenant and object associations. Never recompute snapshots or overwrite prior audit rows. |
+| `fuel_dedupe_keys.secret` | Sole protected organisation key. Require exactly 32 bytes and one row per keyed organisation. Fuel rows and keyed bulk rows require the matching key. Never regenerate it. |
+| `auth.users` | [AUTH and OMIT](../scripts/production_relational.py) list copied and excluded fields. Keep IDs, email, confirmation, invitation and sign-in history, timestamps, restricted email-only metadata and role. Exclude all Auth delivery timestamps ending in `_sent_at`. Keep the original per-user `banned_until` values in the encrypted snapshot and owner-only production control storage after archive disposal. Place every destination account under the temporary Auth hold. |
+| `auth.identities` | Keep email identity and provider IDs, UUID links, verified metadata and timestamps. The provider generates its email field. Require a single matching email identity per user. |
+| Other Auth relations | Exclude `auth.audit_log_entries`, provider infrastructure, sessions, passwords, hashes, tokens, MFA, challenges, OAuth, logs and flow state. Refuse unsupported identity classes and active MFA. Any new provider relation requires classification. |
+| Storage | The transfer uses the four private bucket inventories and verifies bytes independently. The database projection alone cannot recreate a file. Reject outstanding intents, in-progress imports and broken references. Fuel formats that never retained a source and a discarded bulk upload with an audited removal have no source to recover. Keep unreferenced objects. |
+| Factor history and retired invitations | No fresh migration creates these rows. Never run the production factor loader before this copy. Independent IDs, timestamps and sealed events would be irreconcilable and could require rebuilding a fresh project. Preserve all originals. |
+| Reviewed notices | Open classification question. Retain the existing exact comparison for `reviewed_notices` until separately resolved. A clean target starts empty. |
+| Other application and durable Auth rows | Require an empty destination at first import. Never merge with pre-existing rows. |
+
+The owner must inspect additional database schemas and the provider inventories
+for custom extensions, nonstandard grants or durable data outside this mapping.
+Any unexplained content blocks transfer. Check private historical payloads for
+credentials before capture. The automated checks catch known credential fields
+and link patterns but cannot classify arbitrary free text or opaque file content.
+Do not send an encrypted archive, a database URL, raw hashes of organisation
+keys, provider responses or query output to chat, Git, Terraform or logs.
+Check provider logging, private memory and disk capacity against the rehearsal.
+The relational snapshot is materialised in memory. A statement limit, memory
+limit or possible plaintext leakage in provider logs is a stop condition.
+
+## Transaction and verification
+
+1. Under a coordinated quiet window, read one repeatable-read, read-only
+   transaction. Check the hosted demo markers, pending writers, full inventory
+   and encrypted manifest. Repeat the source read and object inventory while
+   the hold is active. Any drift requires a new approved cutoff.
+2. Hold the exclusive production receipt lock. Confirm the same approved
+   project, journal, schema, access boundaries and target baseline. Refuse
+   any unclassified data, open issuance, unsupported provider, pending Auth
+   synchronization or migration drift. Password, session and link credentials
+   must not move. Test direct Auth denial and fresh-access behavior against
+   a disposable matching provider before live use.
+3. Within one owner transaction, lock destination relations against concurrent
+   writers, recheck catalog and contents, and stream escaped COPY input via
+   private stdin into transaction-local staging tables. Let origin triggers run.
+   Order by actual FKs and trigger dependencies. Load historical palette slots
+   before the company tree to avoid fresh audit entries. Write home memberships
+   through the pending membership path and restore exact acceptance fields.
+   Restore archive timestamps last. Never weaken tenant, audit or record guards.
+4. Force immediate constraint checking and compare both directions, including
+   duplicate multiplicity, against every staged table. Scan the actual FK
+   catalog independently, including compound and nullable keys. Reject extra
+   audit events, changed grants, credentials, provider drift or altered values
+   before commit. A failed statement closes the private session and rolls the
+   transaction back. If the response was lost, reconcile from a fresh read
+   against the same sealed snapshot and destination receipt before recovery.
+5. Verify independent destination counts, checksums, identity restrictions,
+   file associations, tenant isolation and the demo checks. Preserve the
+   encrypted source through approved per-account activation and recovery.
+   Respect the approved retention deadline. Resolve any conflict before
+   capture. Disposal needs separate approval. No automatic login or mail.
+
+## Exact-history stop conditions
+
+Before scheduling, seek one approval per project for the read-only
+[version check](../scripts/production_version_check.sql) after migrations.
+Compare PostgreSQL and Auth versions. Require a false pending-migrations
+flag and identical, non-null `catalog_sha256` digests. The preflight hashes
+the full JSONB catalogue used by capture under the same session settings.
+This covers the ordered migration history, public, Auth and Storage columns,
+FK definitions and validity, trigger definitions and function digests,
+sequence count, privilege text and replication mode. Coordinate supported
+upgrades or a fresh matching target with the providers and recheck. Do not
+normalize away ACL differences, edit migration history or downgrade a database.
+
+With separate QA approval run the [history check](../scripts/production_history_check.sql).
+It returns twenty-five booleans and no identifiers or customer payloads.
+Repeat the scan if a previous result had six, twelve or seventeen columns.
+Investigate every true result and verify the actual cutoff snapshot again.
+The independent admission checks also inspect row relationships and period
+overlaps. A clear history query does not authorize a write.
+
+| Flag in SQL order | Meaning |
+| --- | --- |
+| 1 `factor_library_history` | Any of the five library tables has rows |
+| 2 `reviewed_notices_present` | Legal notices require exact comparison pending classification |
+| 3 `retired_invitation_history` | Legacy invitations exist |
+| 4 `retired_parent` | Retired parent with a child |
+| 5 `invalid_location_company` | Site under a retired node or sector group |
+| 6 `closed_activity_entity` | Record on a closed site or ineligible company |
+| 7 `unreportable_boundary_company` | Boundary includes an associate or sector group |
+| 8 `invalid_exclusion_history` | Exclusion without an open organisation closure |
+| 9 `historical_report_guard` | Retained report issuance |
+| 10 `frozen_boundary_guard` | Frozen historical boundary |
+| 11 `outstanding_invitation` | Open or unsettled invitation generation |
+| 12 `unsettled_storage` | Upload or deletion intent |
+| 13 `unvalidated_foreign_keys` | Public or Auth FK marked NOT VALID |
+| 14 `orphan_review_audit` | Review or priced audit evidence without a source organisation |
+| 15 `fuel_batch_activity` | Activity requiring a batch step |
+| 16 `reporting_entity_drift` | Entry party or reporting company would change or be refused |
+| 17 `unassignable_company_grant` | Grant on an associate or sector group |
+| 18 `activity_records_slot_kind` | A live slot has both typed and untyped records |
+| 19 `activity_records_single_entry` | Different entry parties overlap in a month |
+| 20 `report_datasets_guard` | Historical report dataset |
+| 21 `invalid_import_batch` | Foreign source path or unsettled processing state |
+| 22 `guard_declaration_year` | Missing, foreign or unreportable company in a declaration |
+| 23 `boundary_require_live_node` | Company or site missing from its declared parent |
+| 24 `inventory_boundary_sites_frozen` | Missing company declaration or site outside its months |
+| 25 `user_subsidiary_access_role_holder` | Masterkey or auditor holds a company grant, or a super admin lacks an organisation masterkey |
+
+- The entire factor library, even a lone event or unsealed release, reviewed
+  notices and retired invitations require separate comparisons. The ordinary
+  loader will refuse differing history. Never load or reseal factors separately.
+- Detect children of retired parents, locations under ineligible companies,
+  activity against closed or non-reporting entities, outdated boundary
+  membership and exclusions on reopened years. In the last case the exclusion
+  also requires a closure created in the same transaction.
+- The ALWAYS trigger `report_issuances_guard` restamps `issued_at` in
+  origin mode. Its current INSERT path **does** return early in replica mode
+  ([issuance migration](../../packages/db/prisma/migrations/20261201120000_phase3_issuance_final_ticks/migration.sql#L40)).
+  The linked `report_datasets_guard` requires a frozen boundary and the
+  ALWAYS trigger `inventory_boundaries_frozen` has no replica bypass.
+  Refreezing restamps `frozen_at` and, for confirmed versions only, `decided_at`. It also copies
+  `subsidiary_name` and `geography_code` from the current company and
+  `location_name` and `geography_code` from the current location. Install
+  frozen rows verbatim. Never insert unfrozen rows and freeze them again.
+  Block the whole chain
+  until a separately reviewed migration-level restore route is proven.
+- A retained approve, self-approve, reject, decision transition, priced image
+  or reprice must have a source organisation. The trigger permits a NULL
+  organisation. Transfer also refuses this unscoped evidence. Never omit an
+  audit row, manufacture a tenant, synthesize an entry-party selector or
+  declare a fuel batch step to pass a guard.
+- Resolve open invitation generations, including expired ones, and pending
+  uploads and deletes by separately authorized lifecycle operations. Record
+  audited dispositions where applicable. Do not purge queues to pass a gate.
+
+### Restore decisions still required
+
+For retired entities and associates, first evaluate dependency-ordered loading
+followed by exact restoration of retirement, control and reopening fields.
+Compare all effects inside one transaction. If triggers change any value,
+stop. The alternative is a reviewed owner-only restore contract with explicit
+constraint, FK, grant, event and audit verification. Both need a separate
+design decision. No production replica switch exists.
+
+For frozen boundaries, datasets and issuances, request architect, security-rls and data-factors review
+of a separate migration. Prefer an owner-only, transaction-scoped restore
+exception for original boundary rows and exact child declarations validated
+against the sealed manifest. An alternative is a restricted staging procedure
+that verifies the entire version and installs it atomically under a dedicated
+restore role. Neither may depend on a caller-set flag alone, permit runtime
+use, disable triggers, recompute snapshots or weaken normal immutability.
+Prove rollback on any mismatch. No migration is authorized here.
+
+Prefer holding the QA factor loader throughout both captures and include all
+five library tables in the same repeatable-read snapshot. Alternatively bind
+a single transaction to a proven write exclusion mechanism for its full
+lifetime. A separate library export cannot establish a common cutoff.
+For the privilege rehearsal prefer an isolated matching Supabase image with
+the same extensions and non-superuser role. Check identity and parameter
+privilege, test a transaction-local replica setting, roll back and prove
+origin is restored. An alternative is separately approved provider-side
+verification on an isolated provider test project. A vanilla superuser pass
+cannot prove this permission. Do not grant privileges to force a pass.
+
+## Generated SQL boundary
+
+`Database.execute` applies a denylist to internally generated SQL only. It
+cannot validate arbitrary scripts. Never interpolate operator or tenant data
+into non-COPY restore statements. Bind typed rows through escaped COPY payloads.
+The complete fixed auxiliary-store and foreign-key checks contain dynamic
+read-only queries. The guard rejects any other EXECUTE, including in a DO
+block. It rejects trigger mode changes, session authorization changes and
+RESET ALL. Preserve the origin checks before writes and before commit.
+
+## INSERT trigger matrix
+
+The migrated PostgreSQL rehearsal enumerates each non-internal INSERT trigger
+in public and auth with origin or ALWAYS enablement. The synthetic Auth schema
+has no such triggers. Hosted catalog differences still require separate review.
+The matrix is keyed by relation and trigger. The rehearsal also checks that
+each named test exists and rejects an extra ordinary BEFORE INSERT trigger.
+All subsidiaries must be inserted in **one INSERT ... SELECT** in tree order.
+The colour allocator must see the complete set of subsidiaries and the restored
+palette together so that it reaches its fixed point without extra allocations
+or audit events. Never split the statement into batches.
+
+| Relation | Trigger | Class | Named refusal or proven safe in rehearsal | Test |
+| --- | --- | --- | --- | --- |
+| `public.activity_record_evidence` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.activity_record_evidence` | `guard_evidence_reporting_year` | Record, evidence, gas or staged row before year closure | Proven safe in rehearsal | `test_insert_trigger_matrix` |
+| `public.activity_records` | `activity_records_entity_open` | Closed company or site | `activity_records_entity_open` | `test_historical_refusal` |
+| `public.activity_records` | `activity_records_fuel_batch_step` | Packaged activity | `activity_records_fuel_batch_step` | `test_fuel_batch_refusal` |
+| `public.activity_records` | `activity_records_lifecycle_writer` | Locked record under the table owner | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.activity_records` | `activity_records_reporting_entity` | Stored party or reporter would change | `activity_records_reporting_entity` | `test_entry_party_refusal` |
+| `public.activity_records` | `activity_records_single_entry` | Conflicting parties in overlapping periods | `activity_records_single_entry` | `test_additional_insert_guards` |
+| `public.activity_records` | `activity_records_slot_kind` | Mixed typed and untyped slot | `activity_records_slot_kind` | `test_additional_insert_guards` |
+| `public.activity_records` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.activity_records` | `guard_record_reporting_year` | Record, evidence, gas or staged row before year closure | Proven safe in rehearsal | `test_insert_trigger_matrix` |
+| `public.audit_log` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.audit_log` | `lock_review_audit_organisation` | Orphan review or priced evidence | `lock_review_audit_organisation` | `test_audit_restore_and_orphan_refusal` |
+| `public.boundary_declaration_cells` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.boundary_declaration_cells` | `guard_declaration_year` | Ineligible or detached company in current declaration | `guard_declaration_year` | `test_additional_insert_guards` |
+| `public.boundary_declaration_entities` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.boundary_declaration_entities` | `guard_declaration_year` | Ineligible or detached company in current declaration | `guard_declaration_year` | `test_additional_insert_guards` |
+| `public.boundary_declaration_policies` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.boundary_declaration_policies` | `guard_declaration_year` | Ineligible or detached company in current declaration | `guard_declaration_year` | `test_additional_insert_guards` |
+| `public.boundary_declaration_sources` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.boundary_declaration_sources` | `guard_declaration_year` | Ineligible or detached company in current declaration | `guard_declaration_year` | `test_additional_insert_guards` |
+| `public.boundary_declarations` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.boundary_declarations` | `guard_declaration_year` | Ineligible or detached company in current declaration | `guard_declaration_year` | `test_additional_insert_guards` |
+| `public.bulk_mappings` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.bulk_rows` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.bulk_rows` | `guard_packaged_row_reporting_year` | Record, evidence, gas or staged row before year closure | Proven safe in rehearsal | `test_insert_trigger_matrix` |
+| `public.chart_sector_colours` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.emission_factors` | `emission_factors_before_insert` | Compare only, never insert | `public.emission_factors` | `test_named_history_refusals` |
+| `public.emission_factors` | `emission_factors_record_insert` | Compare only, never insert | `public.emission_factors` | `test_named_history_refusals` |
+| `public.evidence` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.evidence_readings` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.factor_parameters` | `factor_parameters_before_insert` | Compare only, never insert | `public.factor_parameters` | `test_named_history_refusals` |
+| `public.factor_parameters` | `factor_parameters_record_insert` | Compare only, never insert | `public.factor_parameters` | `test_named_history_refusals` |
+| `public.factor_release_events` | `factor_release_events_before_insert` | Compare only, never insert | `public.factor_release_events` | `test_named_history_refusals` |
+| `public.factor_releases` | `factor_releases_before_insert` | Compare only, never insert | `public.factor_releases` | `test_named_history_refusals` |
+| `public.factor_releases` | `factor_releases_record_event` | Compare only, never insert | `public.factor_releases` | `test_named_history_refusals` |
+| `public.factor_releases` | `factor_releases_sealed_at_commit` | Compare only, never insert | `public.factor_releases` | `test_named_history_refusals` |
+| `public.factor_releases` | `lock_factor_release_standing` | Compare only, never insert | `public.factor_releases` | `test_named_history_refusals` |
+| `public.fuel_accounts` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.fuel_batches` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.fuel_dedupe_keys` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.fuel_rows` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.fuel_rows` | `guard_packaged_row_reporting_year` | Record, evidence, gas or staged row before year closure | Proven safe in rehearsal | `test_insert_trigger_matrix` |
+| `public.import_batches` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.import_batches` | `import_batches_storage_path_fixed` | Foreign upload path | `import_batches_storage_path_fixed` | `test_additional_insert_guards` |
+| `public.inventory_applicability_cells` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.inventory_applicability_cells` | `guard_legacy_boundary_writer` | Owner-only versioned boundary | Proven safe in rehearsal | `test_insert_trigger_matrix` |
+| `public.inventory_applicability_cells` | `inventory_applicability_cells_frozen` | Frozen version or child | `inventory_boundaries_frozen` | `test_baseline_and_catalog_drift` |
+| `public.inventory_attribution_policies` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.inventory_attribution_policies` | `guard_legacy_boundary_writer` | Owner-only versioned boundary | Proven safe in rehearsal | `test_insert_trigger_matrix` |
+| `public.inventory_attribution_policies` | `inventory_attribution_policies_frozen` | Frozen version or child | `inventory_boundaries_frozen` | `test_baseline_and_catalog_drift` |
+| `public.inventory_boundaries` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.inventory_boundaries` | `guard_legacy_boundary_writer` | Owner-only versioned boundary | Proven safe in rehearsal | `test_insert_trigger_matrix` |
+| `public.inventory_boundaries` | `inventory_boundaries_frozen` | Frozen version or child | `inventory_boundaries_frozen` | `test_baseline_and_catalog_drift` |
+| `public.inventory_boundary_sites` | `boundary_require_live_node` | Detached site or company | `boundary_require_live_node` | `test_additional_insert_guards` |
+| `public.inventory_boundary_sites` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.inventory_boundary_sites` | `guard_legacy_boundary_writer` | Owner-only versioned boundary | Proven safe in rehearsal | `test_insert_trigger_matrix` |
+| `public.inventory_boundary_sites` | `inventory_boundary_sites_frozen` | Detached site or months outside declaration | `inventory_boundary_sites_frozen` | `test_additional_insert_guards` |
+| `public.inventory_boundary_subsidiaries` | `boundary_require_live_node` | Detached site or company | `boundary_require_live_node` | `test_additional_insert_guards` |
+| `public.inventory_boundary_subsidiaries` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.inventory_boundary_subsidiaries` | `guard_legacy_boundary_writer` | Owner-only versioned boundary | Proven safe in rehearsal | `test_insert_trigger_matrix` |
+| `public.inventory_boundary_subsidiaries` | `inventory_boundary_subsidiaries_frozen` | Frozen version or child | `inventory_boundaries_frozen` | `test_baseline_and_catalog_drift` |
+| `public.inventory_boundary_subsidiaries` | `inventory_boundary_subsidiaries_reportable` | Ineligible boundary company | `inventory_boundary_subsidiaries_reportable` | `test_historical_refusal` |
+| `public.inventory_sources` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.inventory_sources` | `guard_legacy_boundary_writer` | Owner-only versioned boundary | Proven safe in rehearsal | `test_insert_trigger_matrix` |
+| `public.inventory_sources` | `inventory_sources_frozen` | Frozen version or child | `inventory_boundaries_frozen` | `test_baseline_and_catalog_drift` |
+| `public.invitation_issuances` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.invitations` | `invitations_retired` | Compare only, never insert | `public.invitations` | `test_named_history_refusals` |
+| `public.locations` | `boundary_preserve_node_identity` | Companies and sites before boundary rows | Proven safe in rehearsal | `test_insert_trigger_matrix` |
+| `public.locations` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.locations` | `locations_company_holds_records` | Closed company or site | `locations_company_holds_records` | `test_historical_refusal` |
+| `public.membership_access_removals` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.membership_notices` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.network_gas_compositions` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.network_gas_compositions` | `guard_gas_reporting_year` | Record, evidence, gas or staged row before year closure | Proven safe in rehearsal | `test_insert_trigger_matrix` |
+| `public.organisation_memberships` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.organisation_memberships` | `organisation_memberships_role_holder` | Home membership before grants | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.organisations` | `claim_organisation_identity` | Organisation before permanent ID reconciliation | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.organisations` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.organisations` | `guard_organisation_archive_state` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.period_locks` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.profiles` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.profiles` | `profiles_home_membership` | Home membership before grants | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.profiles` | `profiles_org_role_holds_no_company` | Home membership before grants | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.report_datasets` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.report_datasets` | `report_datasets_guard` | Dataset requires frozen version | `report_datasets_guard` | `test_additional_insert_guards` |
+| `public.report_issuances` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.report_issuances` | `report_issuances_guard` | Issuance timestamp | `report_issuances_guard` | `test_baseline_and_catalog_drift` |
+| `public.reporting_year_closure_exclusions` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.reporting_year_closure_exclusions` | `guard_year_exclusion_insert` | Exclusion outside an organisation closure | `guard_year_exclusion_insert` | `test_trigger_specific_refusals` |
+| `public.reporting_year_closure_exclusions` | `reporting_year_closure_exclusions_in_scope` | Exclusion outside an organisation closure | `guard_year_exclusion_insert` | `test_trigger_specific_refusals` |
+| `public.reporting_year_closures` | `advance_reporting_year_revision` | Closure before exact revision restoration | Proven safe in rehearsal | `test_insert_trigger_matrix` |
+| `public.reporting_year_closures` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.reporting_year_revisions` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.review_assignments` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.reviewed_notices` | `reviewed_notice_publication` | Compare only, never insert | `public.reviewed_notices` | `test_named_history_refusals` |
+| `public.storage_intents` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.subsidiaries` | `boundary_preserve_node_identity` | Companies and sites before boundary rows | Proven safe in rehearsal | `test_insert_trigger_matrix` |
+| `public.subsidiaries` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.subsidiaries` | `subsidiaries_chart_sectors` | Palette before company tree | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.subsidiaries` | `subsidiaries_parent_active` | Retired parent | `subsidiaries_parent_active` | `test_closed_entities` |
+| `public.subsidiaries` | `subsidiaries_tree_shape` | Holding before child | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.subsidiary_denominators` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.subsidiary_logos` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.targets` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.unit_conversions` | `unit_conversions_before_insert` | Compare only, never insert | `public.unit_conversions` | `test_named_history_refusals` |
+| `public.unit_conversions` | `unit_conversions_record_insert` | Compare only, never insert | `public.unit_conversions` | `test_named_history_refusals` |
+| `public.user_subsidiary_access` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
+| `public.user_subsidiary_access` | `user_subsidiary_access_assignable` | Ineligible company grant | `user_subsidiary_access_assignable` | `test_unassignable_grant_refusal` |
+| `public.user_subsidiary_access` | `user_subsidiary_access_role_holder` | Role conflict or missing masterkey | `user_subsidiary_access_role_holder` | `test_additional_insert_guards` |
+
+
+## Local rehearsal
+
+Run the offline unit tests and the optional cached-image integration checks
+from the repository root.
+
+```bash
+python3 -B -m unittest discover -s infra/tests -p 'test_production_relational.py' -v
+TONYAI_LOCAL_PG_REHEARSAL=1 python3 -B -m unittest discover -s infra/tests -p 'test_production_relational_postgres.py' -v
+```
+
+The Docker harness accepts no database URL, publishes no ports, disables
+networking and image pulls, and uses disposable PostgreSQL 17 storage. It
+runs the application migrations and a small synthetic Auth schema. It checks
+an archived company tree, historical palette audit, disabled user, linked
+identity, access grant, protected key, period lock and locked calculation.
+
+The privileged factor restore in [runbook 04](04-verify.md) is exercised
+only on an isolated test instance, never against production without a separate owner decision.
+The fixture includes all checked-in TR packages, withdrawals and a priced record.
+It restores seals and events
+together, scans all public and Auth FKs before commit, injects a wrong release
+ID and proves rollback. The destination must also pass the owner role and factor library reconciliation. Production exposes no switch for that procedure.
+The synthetic Auth schema cannot prove hosted GoTrue behavior, TLS, delivery,
+credential rejection or the contents of QA. Require independent evidence for
+these before opening.
+
+## Local Auth proof
+
+The separate GoTrue rehearsal uses cached images only and creates a fresh,
+disconnected network namespace on PostgreSQL 17. Two GoTrue v2.197.0 services
+and a Node 22.23.3 client share its loopback interface. The databases have the
+application migrations and GoTrue's own Auth schema. Credentials, users and
+signing keys are generated for that test. No project URL or live token is
+accepted. Run from the repository root.
+
+```bash
+TONYAI_LOCAL_GOTRUE_REHEARSAL=1 python3 -B -m unittest discover -s infra/tests -p 'test_production_gotrue.py' -v
+```
+
+Verify the temporary hold, disabled profile and rejected recovery, old password,
+source bearer and refresh tokens, and old recovery link. After releasing the
+eligible user's hold, require a fresh recovery session for the same UUID.
+The unprotected test is a positive SMTP control. Its success reproduces
+unwanted delivery. The protected case uses a denial hook solely in the
+disposable target. See [runbook 16](16-production-qualification.md) for
+the unresolved hosted protection requirement.
+
+GoTrue expects several unset string fields to contain empty strings. The
+destination insert supplies empty constants for those fields, without reading
+source passwords or token values. Rehearse again on the actual provider version
+before live use. This local proof does not exercise hosted mail, DNS or TLS.

@@ -95,7 +95,7 @@ const operator = (apply = async () => false) => new OnboardingOperator(owner, 'o
 async function deliver(generationId: string): Promise<string> {
   const texts: string[] = [];
   const transport: MailTransport = { sendMail: vi.fn(async (m: { text: string }) => { texts.push(m.text); return {} as never; }) as never };
-  const outcome = await new InvitationDeliveryService({} as never, new MailService(transport, MAIL), {} as never).deliver(runtime, generationId);
+  const outcome = await new InvitationDeliveryService({ isHeld: async () => false } as never, new MailService(transport, MAIL), {} as never).deliver(runtime, generationId);
   expect(outcome).toEqual({ delivered: true });
   return secretIn(texts[0]!);
 }
@@ -309,7 +309,7 @@ describe('1.3 the API is the one writer of invitation generations', () => {
     const person = B.users.auditor;
     const generationId = await inviteInto(A, person, UserRole.auditor);
     const failing: MailTransport = { sendMail: vi.fn(async () => { throw Object.assign(new Error('boom'), { responseCode: 554 }); }) as never };
-    expect(await new InvitationDeliveryService({} as never, new MailService(failing, MAIL), {} as never).deliver(runtime, generationId))
+    expect(await new InvitationDeliveryService({ isHeld: async () => false } as never, new MailService(failing, MAIL), {} as never).deliver(runtime, generationId))
       .toEqual({ delivered: false, step: 'email', code: 'smtp_failed' });
     const [failed] = await generations(person.id, A.organisationId);
     expect(failed).toMatchObject({ attempts: 1, sentAt: null, verifierDigest: null, lastErrorStep: 'email', lastErrorCode: 'smtp_failed' });

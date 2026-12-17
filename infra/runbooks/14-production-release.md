@@ -1,0 +1,426 @@
+# Manual production release
+
+Runbooks 12 and 13 must have passed. Never use the QA workflows, QA credentials
+or a QA rollback to release production. Keep both QA workflows enabled. Use a
+private owner terminal, a clean checkout of the reviewed helper and a second
+clean checkout at the accepted source. Start with umask 077. Keep all input,
+evidence and output files outside Git in the private production directory
+`.infra-local/production`. Do not record passwords, keys, connection strings,
+customer rows or raw provider responses in evidence.
+
+**Transfer and opening are blocked.** The release command rejects `capture`,
+`import`, `resume`, `verify-copy`, both `open` actions and every `activate`
+before provider access. The hosted suppression check has no passing path
+until the owner approves a design and its hosted verification. The local
+GoTrue proof cannot release it. The instructions below describe prerequisites
+for a future authorized run. Keep the current project closed.
+
+## Owner and scope
+
+1. Obtain separate approval for **each** read, write, retry and cost. Stop on
+   any mismatch or unknown result. A review record is not approval. The
+   interactive helper displays the operation and a challenge derived from
+   its scope. Enter it only after the owner approves that exact operation.
+   Never pipe answers, run in CI or reuse an operation after a lost response.
+2. Verify the independent production policy, backend, completed Supabase
+   journal and live owner as in runbooks 12 and 13. Keep QA identities,
+   automation, landing and all their transitive memberships out of both
+   resource groups and inherited access. Check group membership separately
+   before each stage. Never copy unreviewed provider data into an allowlist.
+3. Prepare private `release-review.json`. Use `production_authority.digest`
+   on the parsed independent policy and backend for `policy_sha256` and
+   `backend_sha256`. Set `project_ref`, `versions` and `default_domain` from
+   the verified provider readbacks. Record the denied principal and group
+   IDs as `excluded_principals`. Under `assignments`, set `resource_group`
+   and `backend_resource_group` to separately reviewed, complete ARM assignment
+   lists normalized with `production_authority.role_inventory`. Include
+   inherited and child scopes. Reject unknown users, group grants or role
+   definitions, deployers and secret access beyond the approved stage.
+   Set `effective_access_reviewed` true only after comparison. After each
+   applied stage, review the exact authorized RBAC delta before updating it.
+   No approval covers another operation, activation or customer access.
+
+## Accepted source
+
+Record written QA acceptance in private `acceptance.json`. A redacted example follows.
+Replace each placeholder with observed evidence. Use the exact CI run update time,
+even if different from the owner's acceptance time.
+
+```json
+{
+  "source_sha": "<40 hex>",
+  "source_manifest_sha256": "<digest of source_manifest(source, source_sha)>",
+  "accepted_by": "<owner object id>",
+  "accepted_at": "<UTC timestamp>",
+  "qa_project_ref": "<QA ref>",
+  "ci": {"id": 123, "attempt": 1, "completed": "<UTC timestamp>"},
+  "apps": {
+    "api": {"revision": "tonyaiqt-staging-api--ci1", "traffic": 100, "digest": "sha256:<hex>"},
+    "web": {"revision": "tonyaiqt-staging-web--ci1", "traffic": 100, "digest": "sha256:<hex>"}
+  }
+}
+```
+
+Pin its canonical digest as `acceptance_sha256` in the review, the independent
+reviewed helper commit as `helper_sha` and the QA registry host as `qa_registry`.
+The source manifest covers the lockfile, Prisma schema, CA, migration lock and
+each SQL file in order. Obtain separate approval for the CI run and each QA
+revision read. If QA moves before the snapshot, obtain fresh acceptance. Do
+not pause automated deployment or silently substitute a different revision.
+
+## Build, migrate and verify
+
+The helper and accepted source must have identical tracked Terraform roots,
+locks and release configuration. For `build-api` approve the destination
+repository and tag inventory reads first. An existing source-SHA tag must
+resolve to the reviewed QA API digest. Only an absent tag permits a separately
+approved import. After a lost import reply, review the outcome and authorize
+a fresh invocation. An exact digest match skips import. Stop on any different
+digest, incomplete read or error. Never overwrite a tag. Inspect the accepted revision and
+linux/amd64 provenance. The API receives production settings only at runtime.
+Do not grant either QA automation or a runtime identity import rights.
+For `build-web`, approve ACR login together with logout of this exact
+registry. The helper runs Docker logout in cleanup even after a failed build.
+On interruption or failed logout, review local credentials privately and obtain
+approval for any recovery. Approve the production
+rebuild, push and digest pull. Keep the Buildx plain progress log private
+(mode 0600). Set an owner-approved retention deadline for each `web-build-*.log`
+before the build. Limit access to the incident reviewer, inspect failures
+privately and never copy raw output into a ticket. Once the incident hold
+and retention period end, obtain disposal approval, remove only the identified
+private logs and verify their absence. Retain the disposition receipt and
+image digest. Web needs the public browser key at a hidden prompt.
+Reject a failed negative control, QA origin, unscanned assets or mutable tag.
+The web uses the final production API origin even during restricted rollout.
+Only a previously qualified production digest pair is eligible for rollback.
+
+Use the reviewed Linux schema engine from runbook 03 and a cached API image
+at the exact production digest. Run the read-only probe, migrate the empty
+target once and check the owner privileges. Investigate any finding against
+runbook 05 before proceeding. No seed or manual migration replay is allowed.
+Use runbook 05's initial runtime handoff at the **production** pooler only.
+Store the independently generated runtime URL via the production hidden
+prompt before activating the runtime login. Update the owner review with
+`database_secret_version`. Verify the runtime role after activation.
+The backend version comes from the completed production journal. Only the
+owner can use the direct URL. Obtain separate approvals for password entry,
+login activation, vault operations and role verification.
+
+On interruption keep ingress restricted. Inspect existing images and
+migration history first. Any rebuild needs new acceptance of its resulting
+digests. A rollback requires a previously verified compatible production pair,
+the same schema, working pinned secrets and separately approved restoration.
+An initial deployment has no rollback image. Never reset the database.
+
+## Operator command and receipts
+
+Run one command at a time from the reviewed helper root. Replace `OPERATION`
+with one item from the table. The source directory must remain clean. Use
+Node 22, Python 3.12, the pinned Terraform CLI and PostgreSQL 17 client.
+Read the evidence before entering any challenge. Wait for independent
+approval before every billable step, including data transfer or storage reads.
+
+```bash
+python3 -B infra/scripts/production_release.py OPERATION --source /private/path/to/accepted-checkout
+```
+
+| Operation | Extra arguments and prerequisites | Local result |
+| --- | --- | --- |
+| `seal` | Accepted revision and independently reviewed inputs | `seal.json` |
+| `build-api`, `build-web` | Each separately reviewed | Per-image `build-*.json` |
+| `bind-images` | Fresh CI and QA comparison | `candidate.json`. Record its reviewed digest as `candidate_sha256`. |
+| `rehearse` | Bound candidate, clean helper and source, separately approved disposable offline containers | Exclusive private PostgreSQL and GoTrue logs and proof files |
+| `probe`, `bucket-preflight`, `migrate`, `owner-check`, `runtime-check` | Add `--engine /private/path/to/schema-engine`. For initial migration verify `empty_target_verified`, `access_closed` and exact `migration_approved_sha`. | One redacted `db-OPERATION.json` per check, bound to candidate, project and secret version. |
+| `store-runtime`, `store-smtp`, `verify-runtime` | Owner hidden prompts only. Do not reuse a QA value. | New version IDs for initial storage. A present value blocks replacement. |
+| `plan`, `apply` | Add `--stage STAGE`. Apply obtains a new plan, inspects and hashes it, then prompts again. | `applied-STAGE.json` only after successful apply |
+| `capture` | Agreed quiet window, reviewed restrictions and encrypted temporary space | `capture-receipt.json` |
+| `import`, `resume`, `verify-copy` | Exactly one sealed capture. Verification alone never writes cloud data. | `reconciled.json` |
+| `release-lease` | Verified abandoned writer, private lease record, reviewed `no_active_writer` proof, no runtime sessions, explicit owner approval | Releases only the recorded lease on the original blob |
+| `post-import-owner-check` | Add `--engine /private/path/to/schema-engine` after a completed copy and reconciliation | `db-post-import-owner-check.json` |
+| `dispose`, `verify-disposal` | Independently approved local archive removal and readback | `disposal-started.json` and `disposed.json` |
+| `activate` | One private `activation.json` and verified opening | One redacted receipt per reviewed decision |
+
+All names in this table are under the private production directory. Files
+are created exclusively. Never delete a receipt to work around a refusal.
+On an uncertain apply, preserve the reviewed inputs, read back resources
+and state with separate permission and require recovery review before
+continuing. Commands refuse missing evidence and return a nonzero status
+without dumping provider bodies or local inputs.
+
+Use the [Terraform stage table](../terraform/README.md) in order. Review
+`inputs-STAGE.json` using the same foundation or application input shape as
+the corresponding root. Pin `stage`, `inputs_sha256`, `operator_cidr` and,
+if required, approved `monitor_cidrs`. Require recorded evidence for
+`previous_stage_verified`, `migrations_verified`, `runtime_privileges_verified`
+and `access_closed`. For runtime, the previous stage is the verified empty
+foundation and database handoff. For each later step match its predecessor
+receipt and independently verify actual resources. Reserve a fresh release
+ID for a changed Container Apps template. Plan review permits provider drift
+only in the production app's `output.properties.latestReadyRevisionName` or
+the managed certificate's `output.properties.validationToken`. Stop on
+changes to the resource ID, body, tags or any other output.
+
+Follow [runbook 16](16-production-qualification.md) alongside those stages.
+Bind `dns-STAGE.json` using `dns_sha256` and the independent `verification_id`
+for bind, certificates, tls and monitored. The four corresponding DNS
+states are ownership, disabled, certificates and bound. Bind `smtp.json`
+with `smtp_sha256` at certificates, tls and open. Provision and verify DNS
+and mail outside the command, each change separately approved. If proof of
+a stage is unavailable, stop with ingress restricted. In particular, verify
+the sending domain independently before approving its ACS link. Do not
+proceed to opening immediately after the monitored stage.
+
+## Evidence and independent review
+
+Use the protected owner directory with file mode 0600. Put each named gate's
+lowercase SHA-256 of the **exact bytes** of `proof-GATE.json` in the matching
+review field. Keep evidence private and redacted. The envelope contains
+`gate`, `candidate` (canonical candidate digest), `project_ref`, `subject`
+(canonical digest of the value below, JSON null when unspecified), and a
+nonempty `evidence` object with reviewed results. The canonical digest uses
+`production_authority.digest`. Hashing binds evidence to review. It cannot
+authenticate its author or replace independent inspection of provider records.
+
+- Set `eligibility` to reviewed empty lists under both `resource_group` and
+  `backend_resource_group`. Check PIM with both the unfiltered and
+  `atScope()` reads. Inaccessible results or incomplete pages stop the run.
+  The owner must separately authorize a live read to identify the tenant's
+  actual response. HTTP 200 with a complete empty list uses the normal path.
+  For a failed read the sole licensing exception accepts only the Azure CLI
+  2.91 single-line form `ERROR: <reason>(<JSON body>)` with empty stdout.
+  Pin its independently reviewed HTTP reason in `pim_licence_absent.reason`
+  and the complete `NotLicensed` message in `pim_licence_absent.message`. Require a fresh Graph `subscribedSkus`
+  inventory matching `pim_licence_absent.skus` by SKU ID, each with the
+  SKU part number as `name` and sorted service plan names as `plans`.
+  Independently rule out PIM entitlement before approving the inventory.
+  Stop for a premium P2, governance or privileged plan, unknown SKU, mixed
+  response, free-form CLI error or any mismatch. Never infer absence from
+  denied access. This exception still requires the reviewed empty lists.
+- Under `identities` pin both group keys with the exact lowercase identity
+  names mapped to lowercase `id` (principal object ID) and `client_id`.
+  No identity may have federated credentials. Review group memberships
+  and directory roles separately.
+  Verify the complete `control_assignments` at the release-control container,
+  including inheritance, against the normalized owner-only ARM list.
+- Set `principal_credentials` to a map keyed by each assigned service
+  principal's lowercase object ID, or an empty object if none. Review
+  its lowercase `client_id`, `principal` and `application` credential metadata
+  and `federation` independently. Both metadata objects contain
+  `passwordCredentials` and `keyCredentials` lists with only `keyId`,
+  `startDateTime` and `endDateTime`, sorted by key ID. For a group-managed
+  user-assigned identity pin only `id`, `client_id` and `type` equal to
+  `ManagedIdentity`. Platform key rotations do not change this identity.
+  For a tenant application review the full Graph federation list sorted by
+  ID and the complete `owners` list of lowercase object IDs sorted by ID.
+  Never copy credential values or password hints.
+- Inventory inherited subscription-scope grants on both resource groups and
+  the state account, including first-party and system principals. Verify
+  publisher, owning tenant, exact assignment, role, scope and operational
+  necessity independently. A familiar display name grants no exception.
+  Stop on a foreign, unresolved or unsupported principal and request a
+  separate authority review. Never omit inherited rows to pass this check.
+- For `empty_target_verified`, include actual emptiness checks of application,
+  Auth and Storage data. Bind to a map of `probe` to its database receipt
+  digest. The probe alone tests connectivity. For `migrations_verified` use
+  the migration receipt digest as subject. For `runtime_privileges_verified`
+  bind a map of `probe`, `migrate`, `owner-check` and `runtime-check` to their
+  receipt digests. Inspect all provider default findings independently.
+- After `bind-images`, run `rehearse` locally with cached images. It checks
+  clean helper and accepted source revisions and identical migration, factor,
+  runtime-role and Auth hold inputs. It uses the stored acceptance and
+  performs no cloud verification. It creates `proof-GATE.log` and
+  `proof-GATE.json` exclusively with mode 0600 for `rehearsal` (PostgreSQL)
+  and `gotrue_rehearsal`. Retain both streams in the combined log. Preserve
+  failed or partial evidence for review. Never hand-edit or reuse a result.
+  Verify both SHAs, candidate digest and cached image IDs independently.
+  Pin the exact proof file hashes in the review. Verification rehashes each
+  log and parses its header, the complete ordered suite, test count, final
+  `OK` without skips and zero exit status. Pins attest bytes only. A
+  consistent edit made **before pinning** can pass. The reviewer must
+  observe or independently repeat the rehearsal and compare local image
+  IDs with the config digests from the recorded platform-specific registry
+  manifests. A manifest digest and an image config ID identify different
+  objects. Do not fetch images without separate approval.
+- Use a dedicated helper checkout. Before and after each suite, keep `infra`,
+  migrations, factor releases, the runtime role script, the API HOLD contract
+  and its lock-vector test free of changes, including ignored files.
+  Python runs with the user site disabled and a new private
+  bytecode directory per suite. Keep caches and provider installations
+  elsewhere. If the second suite fails, neither proof is published. For
+  any partial attempt stop the runner, verify its candidate, inventory
+  and hash both gates' existing logs and proofs, and obtain owner approval
+  to move the **entire attempt** to a fresh private 0700 archive directory
+  on the same volume. Use exclusive names, retain 0600 modes and compare
+  hashes after the move. Keep the original review record with the attempt.
+  Confirm no current gate files remain before a separately approved rerun
+  of both suites. Never combine attempts, overwrite or discard evidence.
+- After import or readback, run `post-import-owner-check` against the
+  accepted API digest. The command checks the completed remote proof,
+  identity and original ban digest against `reconciled.json` before the
+  owner runtime-role and factor check. Require `PRIVILEGES_CHECKED` as
+  `postgres` with `library_skipped` zero. Inspect the new receipt's
+  candidate, project, direct URL version and canonical reconciliation digest.
+  Bind `post_import_verified` to the entire receipt. Both opening and every
+  activation recheck the binding. The initial owner check cannot replace it.
+- See [runbook 16](16-production-qualification.md) for the individual
+  predicate proofs required in addition to the grouped evidence.
+- Bind `dns_chain`, `alert_receipt`, `restore_drill`, `mail_delivery`,
+  `origin_checks`, `cleanup` and `no_demo_loaded` respectively to the
+  qualification fields `dns`, `monitoring`, `recovery`, `mail`, `origins`,
+  `probe` and `after_load`. Retain the observed chain, alert receipt, RPO
+  and RTO measurements and delivery evidence. Never include tokens.
+- Keep per-object approvals. A possible later batch would bind exact source
+  and target, operation, manifest digest, ordered paths and hashes, total
+  bytes, maximum cost and expiry. Refuse changes and retries. The owner must
+  first review approved object counts and decide whether to permit batching.
+
+## Destination writer exclusion
+
+Production uses a zero minimum for the API at `restricted`, `bind` and
+`tls`. At `open` the minimum returns to one. The zero minimum permits
+scale-down but HTTP requests can wake the app. A cleanup hold alone cannot
+stop all timers. Finish restricted smoke checks, hold all incoming traffic
+including operator probes, wait for active revisions to drain and separately
+verify zero running API replicas. Keep other workers stopped. Schedule the
+entire operation outside the storage verification job at 02:00 UTC and
+verify no prior execution is active. Never disable the QA workflow.
+
+`import`, `resume`, `verify-copy` and `post-import-owner-check` each read
+`pg_catalog.pg_stat_activity` under owner authority and require zero
+`tonyai_runtime` sessions, including idle connections. The query is a
+point-in-time check. Maintain independent traffic and writer exclusion
+throughout the entire operation. If a replica wakes or another writer can
+connect, stop and reconcile before any resume. Do not copy unsettled intakes.
+
+## One approved cutoff
+
+1. Review [runbook 15](15-production-relational.md) and the admission checks.
+   Run the isolated rehearsal with equivalent provider versions. Separately
+   confirm and record `legal_basis`, `provider_paperwork`, `test_accounts_classified`,
+   `rehearsal`, `gotrue_rehearsal`, `rollback_ready`, `provider_logging_safe`,
+   `historical_payloads_reviewed` as evidence digests. Confirm `access_closed` separately.
+   Never record a pass to bypass an untested provider. Test historical content
+   before any production write. Unsupported rows block the entire transfer.
+2. Obtain approval for a private **separate** `release-control` container
+   in the reviewed production storage account. Do not place it inside the
+   foundation or application state containers. Use owner-only access,
+   audited Blob data access, versioning, retention and recovery checks.
+   Verify container privacy, the scoped owner role and absence of QA or
+   runtime access. Update the independently reviewed assignments and
+   `control_container_private`. Never grant account keys or public access.
+   Budget transactions, temporary disk, recovery and egress separately.
+3. Agree UTC `cutoff`, `quiet_until` and `dispose_by`. Review the exact
+   `binding_for(owner, candidate)` in the helper and pin its canonical
+   digest as `transfer_sha256`. Hold writers across Auth, cleanup, uploads,
+   migrations and application traffic for the window. Obtain evidence
+   for `writers_paused`, `cleanup_held`, `auth_quiet` and `uploads_settled`.
+   Coordinate merges with the owner without disabling QA deployment. If
+   a quiet window cannot be proven, abandon the cutoff.
+4. Run `capture`. Enter a fresh random 32-byte key as 64 lowercase hex
+   characters from the password manager. Keep it separate from the
+   archive. Provide the QA session URL and QA Storage credential only
+   at the private prompts. QA uses read-only SQL transactions and
+   Storage GETs. The encrypted manifest records the actual database snapshot time separately from the agreed cutoff. Without visibility such as `pg_read_all_stats`, other sessions’ `backend_xid` may be hidden. Require independent writer coordination. The helper checks source and migration identity, database
+   writer counters, inventory pages, stable private rows and fresh downloads.
+   Counters can lag. They supplement the operator hold. If anything drifts,
+   retain evidence and agree a new cutoff. Never merge two captures.
+5. Each file in `capture-<binding digest>` is encrypted with AES-256-GCM,
+   an independent random nonce and authenticated binding and unit name.
+   The relational snapshot must fit private RAM. Files are processed one
+   object at a time with the bucket size bound. Stop before capture if
+   the cost or time estimate, including manual confirmations per object,
+   exceeds approval. After sealing, review `capture-receipt.json`, record
+   `manifest_sha256` from its manifest field and release the QA quiet window.
+   Later QA work does not enter this copy.
+6. `import` creates a single conditional destination receipt, then acquires
+   an exclusive Azure blob lease. Before acquisition the owner must approve
+   both acquisition and automatic release of this exact proposed lease ID,
+   including the cost of both operations and one interrupted-release retry.
+   Release runs during cleanup without a second interactive prompt. The
+   helper never breaks another lease. The slot is keyed by production project
+   only. It records pending intent before relational or object writes.
+   Never approve a second writer. Read back each unit after writing.
+   Require original object paths, byte counts, content types, cache policy,
+   user metadata and SHA-256. A generated Storage version or ETag stays
+   provider-specific. Stop on unclassified ownership, undocumented missing
+   files, auxiliary stores with data or any unfinished upload.
+7. A lost reply requires a new decision. Verify no active writer before any
+   separately reviewed lease recovery. Before acquisition the helper writes
+   `lease-<record digest>.json` exclusively with mode 0600. Keep the ID
+   private. After a crash, confirm that the original process has exited
+   and no workstation, storage worker or scheduled job is writing. Review
+   the current journal identity and original blob. Pin the record's canonical
+   digest as `lease_record_sha256` and bind `no_active_writer` to that record.
+   With separate approval run `release-lease`. The command requires zero
+   runtime sessions, rechecks the journal and sends only the saved ID to
+   the original blob. A different or missing lease stops recovery. Never
+   break a lease or infer that a writer died from a timeout alone.
+   `resume` requires the original archive, unchanged binding and pending
+   remote receipt. Previously written units must match on independent
+   readback. No overwrite or deletion is permitted. If the completion
+   acknowledgement was lost, use `verify-copy` before activation to
+   rebuild local proof from the terminal receipt and independent reads.
+   If the receipt itself is missing, stop for recovery. Never initialize
+   again from a different workstation.
+8. Compare table, tenant and bucket counts and SHA-256 in protected memory.
+   Review only redacted totals and the aggregate proof. Preserve the
+   terminal receipt permanently. Record any failure privately without
+   customer payloads. Follow the approved retention and key disposal
+   procedure for the archive, including partial captures. Disposal,
+   renewals and any restored copy require separate owner decisions.
+
+## Opening
+
+Keep the production apps restricted and users held. Complete runbook 16,
+including the independent delivery, restore, isolation and no-demo checks.
+Prepare `qualification.json` from verified results. Its target must include
+the candidate's `api_digest` and `web_digest` in addition to the fields in
+the qualification fixture. Record `qualification_sha256` and `opening_reviewed`
+only after independent comparison with the sealed transfer. Apply the
+`open` stage only with separate customer-access authorization. Inspect the
+actual exposure after apply. Verify `customers_held` before the separate
+paid `availability` stage. Keep the monitored foundation inputs unchanged
+except for enabling availability tests. Bind `availability_verified` to
+`availability-results.json` containing the verified three-location `tests`.
+Use `activate` only for an individually approved
+customer after verifying the opening receipt and current eligibility.
+Never send a bulk activation or reuse the initial transfer for an update.
+
+
+## Retention and incident handling
+
+Store original account deadlines in the encrypted-at-rest, owner-only
+control journal before writes. Verify them against the archive on recovery
+and retain them through disposal. Review legal retention separately.
+Consider version-level time-based immutability for the terminal receipt
+version after completion. Confirm provider support, recovery, duration
+and costs before any lock. Never lock the writable in-progress journal.
+
+Before the retention deadline complete all required account decisions.
+Bind `disposal_reviewed` to the capture receipt after confirming recoverability,
+remaining holds and separate approval. The `dispose` operation confirms the
+terminal journal and authenticates the exact local files before prompting.
+It only unlinks the approved archive. Separately authorize password-manager
+key destruction and disposal of any backups. Verify the disposal receipt
+at the deadline with `verify-disposal`. A late receipt is an incident.
+After disposal starts or retention expires the helper refuses opening and
+activation. Interrupted disposal needs independent recovery review.
+
+If an apply loses its response, stop. Compare the reviewed resource ID,
+provisioning state, dependencies and backend inventory under separate
+read approvals. For an untracked failed certificate or app with no traffic,
+data or dependents, preserve evidence, obtain explicit deletion approval
+for that single ID, verify absence and resolve DNS or RBAC propagation.
+Only then request a fresh reviewed plan and separate retry approval.
+Never remove a working or ambiguous resource. A reviewed import procedure
+would need a separate change. The current runner rejects imports.
+
+For emergency containment stop activations and sends. Obtain separate
+approval to restore the last restricted operator-only IP rule on each
+production app through the owner console. Verify denial on both generated
+and custom hosts from an unlisted address. Contain direct Auth separately.
+Keep secrets and receipts intact. Compare actual state to the restricted
+configuration before any further plan. Stop on replacement or reopening.
+Record the SMTP Entra credential expiry, version and owner reminder in the
+private credential register. Subsequent releases, rollback execution and
+SMTP rotation require separately reviewed tooling.

@@ -1,0 +1,615 @@
+"""Deterministic admission and fidelity tests using only local synthetic data."""
+
+import contextlib
+import hashlib
+import hmac
+import io
+import json
+import re
+import sys
+import unittest
+from copy import deepcopy
+from pathlib import Path
+from unittest.mock import Mock
+from uuid import uuid4
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import production_relational as rel
+from pooler import SafeFailure
+
+
+def add(snapshot, table, **attrs):
+    row = dict.fromkeys(rel.COLUMNS[table])
+    row.update(attrs)
+    snapshot['tables'][table].append(row)
+    return row
+
+
+def empty():
+    cols = {table: dict.fromkeys(fields, 'text') for table, fields in rel.COLUMNS.items()}
+    for key, attributes in rel.OMIT.items():
+        cols['auth.' + key].update(dict.fromkeys(attributes.split(), 'text'))
+    cols['public.audit_log']['diff'] = 'jsonb'
+    cols['public._prisma_migrations'] = {}
+    triggers = [
+        ['public.' + t, name, 'A', 'synthetic']
+        for t, name in (
+            ('organisations', 'claim_organisation_identity'),
+            ('factor_releases', 'factor_releases_before_insert'),
+            ('activity_records', 'activity_records_snapshot_immutable'),
+            ('invitations', 'invitations_retired'),
+        )
+    ]
+    catalog = dict(
+        columns=cols,
+        auth_version='fixture',
+        version='170012',
+        migrations=[['fixture', 'abc']],
+        pending=False,
+        sequences=0,
+        triggers=triggers,
+        origin=True,
+        privileges=['test'],
+        foreign_keys=[['public.profiles', 'public.organisations', 'synthetic', True]],
+    )
+    return dict(
+        snapshot_at='2026-12-16 01:02:03+00',
+        tables={t: [] for t in rel.COLUMNS},
+        catalog=catalog,
+        demo_clear=True,
+        unsupported_auth=False,
+        credentials=False,
+    )
+
+
+def source():
+    data = empty()
+    data['credentials'] = True
+    uid, org = str(uuid4()), str(uuid4())
+    email = 'one@example.invalid'
+    add(
+        data,
+        'auth.users',
+        id=uid,
+        role='authenticated',
+        aud='authenticated',
+        email=email,
+        raw_app_meta_data='{"provider":"email","providers":["email"]}',
+        raw_user_meta_data='{}',
+        is_sso_user='false',
+        is_anonymous='false',
+        banned_until='2030-01-01 00:00:00+00',
+    )
+    add(
+        data,
+        'auth.identities',
+        id=str(uuid4()),
+        provider='email',
+        user_id=uid,
+        provider_id=uid,
+        identity_data=json.dumps(dict(sub=uid, email=email)),
+    )
+    add(data, 'public.profiles', id=uid, email=email, disabled_at='2026-01-01', organisation_id=org)
+    add(data, 'public.organisations', id=org, archived_at='2026-01-01')
+    add(data, 'public.issued_organisation_ids', id=org)
+    add(data, 'public.fuel_dedupe_keys', organisation_id=org, secret=r'\x' + 'a1' * 32)
+    add(data, 'public.audit_log', organisation_id=org, diff='{"marker":"exact"}')
+    return data
+
+
+def key(data):
+    return data['tables']['public.fuel_dedupe_keys'][0]['secret']
+
+
+def restored(data):
+    copy = deepcopy(data)
+    copy['tables'] = deepcopy(rel._expected(data))
+    copy['credentials'] = False
+    return copy
+
+
+class Relational(unittest.TestCase):
+    def test_private_projection(self):
+        query = Mock(return_value=source())
+        rel.capture(query)
+        sql = query.call_args[0][0]
+        self.assertIn('REPEATABLE READ READ ONLY', sql)
+        self.assertIn('t."secret"::text', sql)
+        self.assertNotIn('t."encrypted_password"::text', sql)
+        self.assertIn('seed_auth_users', sql)
+        self.assertEqual(query.call_count, 1)
+        self.assertEqual(len(rel.APP), 58)
+
+    def test_auth_restrictions(self):
+        data = source()
+        actual = restored(data)
+        rel.reconcile(data, actual)
+        self.assertEqual(actual['tables']['auth.users'][0]['banned_until'], rel.HOLD)
+        self.assertEqual(data['tables']['auth.users'][0]['banned_until'], '2030-01-01 00:00:00+00')
+        for table, patch, reason in [
+            ('auth.users', {'role': 'service_role'}, 'Unsupported Auth identity'),
+            ('auth.users', {'encrypted_password': 'should not transfer'}, 'Relational inventory'),
+            ('auth.users', {'raw_user_meta_data': '{"name":{"token":"x"}}'}, 'Relational inventory'),
+            ('auth.users', {'is_sso_user': 'true'}, 'Unsupported Auth identity'),
+            ('auth.identities', {'provider': 'google'}, 'Unsupported provider or broken identity link'),
+            ('auth.identities', {'user_id': str(uuid4())}, 'Unsupported provider or broken identity link'),
+            (
+                'public.profiles',
+                {'auth_sync_pending_since': '2026-01-01'},
+                'Missing Auth user or unsettled profile',
+            ),
+            ('public.audit_log', {'diff': '{"a":[{"access_token":"x"}]}'}, 'Credential-bearing payload'),
+        ]:
+            with self.subTest(table=table):
+                broken = deepcopy(data)
+                broken['tables'][table][0].update(patch)
+                with self.assertRaisesRegex(SafeFailure, reason):
+                    rel.validate_source(broken)
+        add(data, 'public.invitation_issuances', open_key='open')
+        with self.assertRaisesRegex(SafeFailure, 'Outstanding QA invitations'):
+            rel.validate_source(data)
+
+    def test_disallowed_input(self):
+        for mutate, reason in [
+            (lambda d: d.update(demo_clear=False), 'Demo or unsupported'),
+            (lambda d: d.update(unsupported_auth=True), 'Demo or unsupported'),
+            (lambda d: d['catalog'].update(sequences=1), 'Unsupported provider'),
+            (lambda d: d['catalog'].update(origin=False), 'Unsupported provider'),
+            (lambda d: d['catalog']['columns'].update({'public.unknown': {}}), 'Relational inventory'),
+            (
+                lambda d: d['catalog']['columns']['auth.users'].update(new_field='text'),
+                'Unclassified or missing',
+            ),
+            (lambda d: d['catalog']['columns']['public.profiles'].pop('id'), 'Unclassified or missing'),
+            (lambda d: d['catalog']['triggers'][0].__setitem__(2, 'D'), 'Required integrity trigger'),
+            (lambda d: add(d, 'public.storage_intents', kind='upload'), 'Unsettled upload'),
+            (lambda d: add(d, 'public.import_batches', status='processing'), 'Unsettled upload'),
+        ]:
+            data = source()
+            mutate(data)
+            with self.assertRaisesRegex(SafeFailure, reason):
+                rel.validate_source(data)
+
+    def test_baseline_and_catalog_drift(self):
+        for change, reason in [
+            (lambda d: d['catalog'].update(auth_version='new'), 'Database, migration'),
+            (lambda d: d['catalog'].update(version='170011'), 'Database, migration'),
+            (lambda d: d['catalog'].update(privileges=['other']), 'Database, migration'),
+            (lambda d: d.update(credentials=True), 'Database, migration'),
+            (lambda d: add(d, 'public.audit_log'), 'Unexpected target content'),
+            (
+                lambda d: add(d, 'public.reviewed_notices'),
+                'Historical restore blocked by public.reviewed_notices',
+            ),
+        ]:
+            target = empty()
+            change(target)
+            execute = Mock()
+            with self.assertRaisesRegex(SafeFailure, reason):
+                rel.restore(source(), target, execute)
+            execute.assert_not_called()
+        for table, attrs, reason in [
+            ('public.invitations', {}, 'public.invitations'),
+            ('public.factor_releases', {'sealed_at': 'old'}, 'public.factor_releases'),
+            ('public.inventory_boundaries', {'frozen_at': 'old'}, 'inventory_boundaries_frozen'),
+            ('public.report_issuances', {}, 'report_issuances_guard'),
+        ]:
+            data = source()
+            add(data, table, **attrs)
+            with self.assertRaisesRegex(SafeFailure, reason):
+                rel.validate_target(data, empty())
+
+    def test_repeat_digest_and_sole_protected_key(self):
+        data = source()
+        org = data['tables']['public.organisations'][0]['id']
+
+        # Same separator and inner hash as apps/api/src/bulk-uploads/digest.ts.
+        def digest(snapshot):
+            inner = hashlib.sha256(b'bulk\x1fElectricity\x1ffixture').digest()
+            return hmac.digest(bytes.fromhex(key(snapshot)[2:]), inner, 'sha256').hex()
+
+        add(data, 'public.bulk_rows', organisation_id=org, dedupe_digest=digest(data))
+        expected = restored(data)
+        rel.reconcile(data, expected)
+        self.assertEqual(digest(data), digest(expected))
+        expected['tables']['public.fuel_dedupe_keys'][0]['secret'] = r'\x' + 'ab' * 32
+        self.assertNotEqual(digest(data), digest(expected))
+        with self.assertRaisesRegex(SafeFailure, 'Private row reconciliation failed'):
+            rel.reconcile(data, expected)
+        for malformed in [r'\x00', '', None, r'\x' + 'g1' * 32]:
+            bad = deepcopy(data)
+            bad['tables']['public.fuel_dedupe_keys'][0]['secret'] = malformed
+            with self.assertRaisesRegex(SafeFailure, 'Invalid protected organisation data'):
+                rel.validate_source(bad)
+        data['tables']['public.fuel_dedupe_keys'].clear()
+        with self.assertRaisesRegex(SafeFailure, 'Missing protected organisation data'):
+            rel.validate_source(data)
+        data['tables']['public.bulk_rows'].clear()
+        add(data, 'public.fuel_rows', organisation_id=org)
+        with self.assertRaisesRegex(SafeFailure, 'Missing protected organisation data'):
+            rel.validate_source(data)
+
+    def test_private_errors_no_retry_and_no_psql_injection(self):
+        data = source()
+        data['tables']['public.profiles'][0]['full_name'] = '\n\\.\r\n\\echo escaped\t'
+        action = Mock(side_effect=RuntimeError(key(data)))
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output), contextlib.redirect_stdout(output):
+            with self.assertRaisesRegex(SafeFailure, 'Private database operation failed') as failure:
+                rel.restore(data, empty(), action)
+        self.assertNotIn(key(data), str(failure.exception))
+        self.assertEqual(output.getvalue(), '')
+        self.assertEqual(action.call_count, 1)
+        script = action.call_args[0][0]
+        self.assertNotIn('\n\\echo escaped', script)
+        self.assertNotIn('SET LOCAL session_replication_role', script)
+        self.assertIn('EXCEPT ALL', script)
+        self.assertTrue(script.endswith('COMMIT;\n'))
+
+    def test_storage(self):
+        data = source()
+        reference = add(
+            data, 'public.evidence', storage_path='owned', size_bytes='7', sha256='a', mime_type='image/png'
+        )
+        index = {
+            ('evidence', 'owned'): dict(size=7, sha256='a', mime='image/png'),
+            ('evidence', 'unreferenced'): dict(size=2, sha256='b', mime='image/jpeg'),
+        }
+        rel.validate_storage(data, index)
+        for patch in [{'storage_path': 'missing'}, {'size_bytes': '9'}, {'sha256': 'new'}]:
+            original = reference.copy()
+            reference.update(patch)
+            with self.assertRaisesRegex(SafeFailure, 'Missing or inconsistent linked Storage object'):
+                rel.validate_storage(data, index)
+            reference.update(original)
+        add(data, 'public.import_batches', id='old', organisation_id='one', source='bulk', state='discarded')
+        with self.assertRaisesRegex(SafeFailure, 'Undocumented import source removal'):
+            rel.validate_storage(data, index)
+        add(
+            data,
+            'public.audit_log',
+            entity='import_batch',
+            entity_id='old',
+            organisation_id='one',
+            diff='{"bulk":{"reason":"intake_expired","fileRemoved":true}}',
+        )
+        rel.validate_storage(data, index)
+
+    def refused(self, data, reason):
+        execute = Mock()
+        with self.assertRaisesRegex(SafeFailure, reason):
+            rel.restore(data, empty(), execute)
+        execute.assert_not_called()
+
+    def test_trigger_specific_refusals(self):
+        for table, fields, reason in [
+            ('locations', dict(subsidiary_id='group'), 'locations_company_holds_records'),
+            ('activity_records', dict(subsidiary_id='group'), 'activity_records_entity_open'),
+            ('activity_records', dict(fuel_batch_id='batch'), 'activity_records_fuel_batch_step'),
+            ('user_subsidiary_access', dict(subsidiary_id='associate'), 'user_subsidiary_access_assignable'),
+            ('user_subsidiary_access', dict(subsidiary_id='group'), 'user_subsidiary_access_assignable'),
+            ('reporting_year_closure_exclusions', dict(closure_id='c'), 'guard_year_exclusion_insert'),
+            (
+                'invitation_issuances',
+                dict(open_key='pending', used_at='earlier'),
+                'Outstanding QA invitations',
+            ),
+        ]:
+            data = source()
+            add(data, 'public.subsidiaries', id='group', node_type='sector_group')
+            add(data, 'public.subsidiaries', id='associate', control='associate')
+            add(data, 'public.reporting_year_closures', id='c', scope='company')
+            add(data, 'public.' + table, **fields)
+            with self.subTest(table=table, reason=reason):
+                self.refused(data, reason)
+
+    def test_validated_foreign_keys_and_credential_reconciliation(self):
+        data = source()
+        actual = restored(data)
+        actual['credentials'] = True
+        with self.assertRaisesRegex(SafeFailure, 'authorization drift'):
+            rel.reconcile(data, actual)
+        data['catalog']['foreign_keys'][0][-1] = False
+        self.refused(data, 'unvalidated_foreign_keys')
+
+    def test_audit_trigger_predicate_and_parent_order(self):
+        order = rel._order(empty()['catalog'])
+        self.assertLess(order.index('public.organisations'), order.index('public.audit_log'))
+        for entity, action, diff in [
+            ('activity_record', 'approve', {}),
+            ('fuel_batch', 'self_approve', {}),
+            ('fuel_batch', 'reject', {}),
+            ('activity_record', 'update', {'transition': {'to': 'approved'}}),
+            ('activity_record', 'update', {'transition': {'to': 'rejected'}}),
+            ('activity_record', 'update', {'before': {'calculation': {'factorId': 'x', 'tCo2e': 0}}}),
+            ('activity_record', 'create', {'after': {'calculation': {'factorId': 'x', 'tCo2e': 2.5}}}),
+            ('activity_record', 'reprice', {'before': {'tCo2e': 0}}),
+        ]:
+            for org in (None, 'orphan'):
+                with self.subTest(entity=entity, action=action, org=org):
+                    data = source()
+                    add(
+                        data,
+                        'public.audit_log',
+                        entity=entity,
+                        action=action,
+                        organisation_id=org,
+                        diff=json.dumps(diff),
+                    )
+                    self.refused(data, 'lock_review_audit_organisation')
+        data = source()
+        for factor, number in [('', 0), ('x', False), ('x', '0'), (1, 0)]:
+            add(
+                data,
+                'public.audit_log',
+                entity='activity_record',
+                action='update',
+                diff=json.dumps(dict(before=dict(calculation=dict(factorId=factor, tCo2e=number)))),
+            )
+        add(data, 'public.audit_log', entity='profile', action='approve')
+        rel.validate_target(data, empty())
+
+    def test_reporting_entity_matches_insert_only(self):
+        for role, central, party, reporter, valid in [
+            (None, False, None, None, True),
+            (None, False, 'company_user', None, False),
+            ('standard_user', False, None, None, False),
+            ('standard_user', False, 'company_user', None, True),
+            ('standard_user', False, 'central_reporter', None, False),
+            ('standard_user', True, 'central_reporter', None, True),
+            ('standard_user', True, 'company_user', None, True),
+            ('super_admin', True, None, None, True),
+            ('super_admin', True, 'central_reporter', None, True),
+            ('super_admin', False, 'company_user', None, False),
+            (None, True, None, None, False),
+            (None, True, 'central_reporter', None, True),
+            (None, False, 'central_reporter', None, False),
+            (None, False, None, 'company', False),
+            (None, False, None, 'other', False),
+        ]:
+            data = source()
+            company = dict(subsidiary_id='company')
+            add(data, 'public.organisation_memberships', role='masterkey', profile_id='master')
+            if role:
+                add(
+                    data,
+                    'public.user_subsidiary_access',
+                    user_id='author',
+                    kind='assigned',
+                    role=role,
+                    **company,
+                )
+            if central:
+                add(
+                    data,
+                    'public.user_subsidiary_access',
+                    user_id='author',
+                    kind='central_reporter',
+                    **company,
+                )
+            add(
+                data,
+                'public.activity_records',
+                created_by='author',
+                entry_party=party,
+                reported_by_subsidiary_id=reporter,
+                **company,
+            )
+            with self.subTest(role=role, central=central, party=party, reporter=reporter):
+                if valid:
+                    rel.validate_target(data, empty())
+                else:
+                    self.refused(data, 'activity_records_reporting_entity')
+
+    def test_version_query_uses_exact_capture_catalog(self):
+        query = (rel.HERE / 'production_version_check.sql').read_text()
+        self.assertIn(rel.SETTINGS, query)
+        self.assertIn(rel._catalog() + ' AS evidence', query)
+        self.assertIn("sha256(convert_to(evidence::text,'UTF8'))", query)
+
+    def test_additional_insert_guards(self):
+        for table, fields, reason in [
+            ('inventory_boundary_subsidiaries', dict(subsidiary_id='lost'), 'boundary_require_live_node'),
+            ('inventory_boundary_sites', dict(location_id='lost'), 'inventory_boundary_sites_frozen'),
+            ('boundary_declaration_entities', dict(subsidiary_id='lost'), 'guard_declaration_year'),
+            ('import_batches', dict(storage_path='foreign/source.csv'), 'import_batches_storage_path_fixed'),
+            ('report_datasets', {}, 'report_datasets_guard'),
+            ('user_subsidiary_access', dict(role='super_admin'), 'user_subsidiary_access_role_holder'),
+        ]:
+            data = source()
+            add(data, 'public.' + table, **fields)
+            with self.subTest(table=table):
+                self.refused(data, reason)
+        data = source()
+        add(data, 'public.activity_records', activity_type='typed')
+        add(data, 'public.activity_records')
+        self.refused(data, 'activity_records_slot_kind')
+        data = source()
+        for author, kind, party, period, value in [
+            ('one', 'assigned', 'company_user', 'monthly', 'January'),
+            ('two', 'central_reporter', 'central_reporter', 'quarterly', 'Q1'),
+        ]:
+            add(data, 'public.user_subsidiary_access', user_id=author, kind=kind, role='standard_user')
+            add(
+                data,
+                'public.activity_records',
+                created_by=author,
+                entry_party=party,
+                reporting_period=period,
+                period_value=value,
+            )
+        self.refused(data, 'activity_records_single_entry')
+
+    def test_history_flag_contract(self):
+        sql = (rel.HERE / 'production_history_check.sql').read_text()
+        expected = """
+            factor_library_history reviewed_notices_present retired_invitation_history retired_parent
+            invalid_location_company closed_activity_entity unreportable_boundary_company invalid_exclusion_history
+            historical_report_guard frozen_boundary_guard outstanding_invitation unsettled_storage
+            unvalidated_foreign_keys orphan_review_audit fuel_batch_activity reporting_entity_drift
+            unassignable_company_grant activity_records_slot_kind activity_records_single_entry report_datasets_guard
+            invalid_import_batch guard_declaration_year boundary_require_live_node inventory_boundary_sites_frozen
+            user_subsidiary_access_role_holder
+        """.split()
+        self.assertEqual(re.findall(r'\bAS\s+([a-z_]+)\s*[,;]', sql), expected, '25 ordered history flags')
+        # Keep the offline build sensitive to semantic edits. The PostgreSQL
+        # rehearsal independently checks the result vector for each history.
+        compact = ' '.join(sql.split())
+        for clause in (
+            'WHERE p.retired_at IS NOT NULL) AS retired_parent',
+            'HAVING count(DISTINCT entry_party)>1)',
+            "m.role IN ('masterkey','auditor')",
+            'b.first_month>=s.first_month AND b.last_month<=s.last_month',
+        ):
+            with self.subTest(predicate=clause):
+                self.assertIn(clause, compact, 'changed history predicate')
+
+    def test_sql_history_covers_capture_only_classes(self):
+        sql = (rel.HERE / 'production_history_check.sql').read_text()
+        for name in (
+            'activity_records_slot_kind',
+            'activity_records_single_entry',
+            'report_datasets_guard',
+            'invalid_import_batch',
+            'guard_declaration_year',
+            'boundary_require_live_node',
+            'inventory_boundary_sites_frozen',
+            'user_subsidiary_access_role_holder',
+        ):
+            self.assertIn(' AS ' + name, sql, 'missing history flag ' + name)
+
+    def test_matrix_rejects_missing_or_ambiguous_trigger(self):
+        from test_production_relational_postgres import (
+            LocalRelationalRehearsal,
+            validate_matrix,
+        )
+
+        query = Mock(return_value='')
+        with self.assertRaisesRegex(AssertionError, 'matrix mismatch'):
+            LocalRelationalRehearsal.assert_matrix(Mock(database=query))
+        sql = query.call_args.args[1]
+        for clause in (
+            "n.nspname IN ('public','auth')",
+            "t.tgenabled IN ('O','A')",
+            "n.nspname||'.'||c.relname",
+        ):
+            self.assertIn(clause, sql, 'incomplete trigger inventory')
+
+        doc = '| `public.a` | `guard` | class | policy | `test_predicate_boundaries` |'
+        validate_matrix(doc, 'public.a|guard')
+        for altered, observed, reason in [
+            (doc, 'public.a|guard\nauth.users|guard', 'auth.users'),
+            (doc, 'public.a|guard\npublic.b|guard', 'public.b'),
+            (doc.replace('test_predicate_boundaries', 'test_typo'), 'public.a|guard', 'Missing matrix test'),
+        ]:
+            with self.assertRaisesRegex(AssertionError, reason):
+                validate_matrix(altered, observed)
+
+    def test_predicate_boundaries(self):
+        record = dict(
+            status='locked',
+            subsidiary_id='s',
+            category='c',
+            reporting_year='2025',
+            reporting_period='monthly',
+            period_value='April',
+            location_id='l',
+            activity_type=None,
+            entry_party='company_user',
+        )
+        for name, delta, want in [
+            (
+                'quarter',
+                dict(reporting_period='quarterly', period_value='Q2', entry_party='central_reporter'),
+                {'activity_records_single_entry'},
+            ),
+            ('voided', dict(status='voided', activity_type='x', entry_party='central_reporter'), set()),
+            ('different site', dict(location_id='l2', activity_type='x'), set()),
+            ('untyped author', dict(entry_party=None), set()),
+            ('mixed slot', dict(activity_type='x'), {'activity_records_slot_kind'}),
+        ]:
+            with self.subTest(name=name):
+                self.assertEqual(
+                    rel._activity_conflicts([record, dict(record, **delta)]),
+                    want,
+                    'incorrect conflict for ' + name,
+                )
+        data = source()
+        add(data, 'public.subsidiaries', id='s', organisation_id='org')
+        add(data, 'public.boundary_declaration_entities', subsidiary_id='s', organisation_id='wrong')
+        self.refused(data, 'guard_declaration_year')
+        for site, first, last, reason in [
+            ('missing', '2', '10', 'boundary_require_live_node'),
+            ('l', '1', '10', 'inventory_boundary_sites_frozen'),
+            ('l', '2', '12', 'inventory_boundary_sites_frozen'),
+        ]:
+            with self.subTest(site=site, first=first, last=last):
+                data = source()
+                add(data, 'public.subsidiaries', id='s', organisation_id='org')
+                add(data, 'public.locations', id='l', subsidiary_id='s')
+                add(
+                    data,
+                    'public.inventory_boundary_subsidiaries',
+                    subsidiary_id='s',
+                    organisation_id='org',
+                    first_month='2',
+                    last_month='11',
+                )
+                add(
+                    data,
+                    'public.inventory_boundary_sites',
+                    subsidiary_id='s',
+                    location_id=site,
+                    first_month=first,
+                    last_month=last,
+                )
+                self.refused(data, reason)
+        for role in ('masterkey', 'auditor'):
+            with self.subTest(role=role):
+                data = source()
+                add(data, 'public.organisation_memberships', profile_id='u', organisation_id='o', role=role)
+                add(
+                    data,
+                    'public.user_subsidiary_access',
+                    user_id='u',
+                    organisation_id='o',
+                    role='standard_user',
+                )
+                self.refused(data, 'user_subsidiary_access_role_holder')
+        for action in ('reprice', 'update'):
+            with self.subTest(action=action):
+                data = source()
+                audit = data['tables']['public.audit_log'][0]
+                audit.update(
+                    action=action,
+                    entity='activity_record',
+                    organisation_id=None,
+                    diff='{"after":{"tCo2e":0}}',
+                )
+                self.assertEqual(rel._review_event(audit), action == 'reprice', 'wrong reprice-only shape')
+                if action == 'reprice':
+                    self.refused(data, 'lock_review_audit_organisation')
+        data = source()
+        data['catalog']['foreign_keys'] = []
+        self.refused(data, 'unvalidated_foreign_keys')
+        data = source()
+        add(data, 'public.invitation_issuances')
+        self.refused(data, 'Outstanding QA invitations')
+        # Even an invalid parent with NULL ID cannot scope a review decision.
+        impossible = source()
+        add(impossible, 'public.organisations', id=None)
+        add(impossible, 'public.issued_organisation_ids', id=None)
+        add(impossible, 'public.audit_log', organisation_id=None, action='approve', entity='activity_record')
+        self.refused(impossible, 'lock_review_audit_organisation')
+        catalog = empty()['catalog']
+        catalog['foreign_keys'].append(
+            ['public.organisation_memberships', 'public.profiles', 'synthetic', True]
+        )
+        order = rel._order(catalog)
+        for parent, child in [
+            ('organisation_memberships', 'user_subsidiary_access'),
+            ('user_subsidiary_access', 'activity_records'),
+        ]:
+            self.assertLess(
+                order.index('public.' + parent), order.index('public.' + child), 'missing grant load order'
+            )

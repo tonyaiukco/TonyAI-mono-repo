@@ -1,13 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { AUTH_HOLD } from './auth-hold';
 
 /**
  * A failed Supabase Auth step, as the onboarding state records it — a short
  * code, never the provider's message (which can echo the address).
  */
 export class AuthAdminError extends Error {
-  constructor(readonly code: 'email_unavailable' | 'auth_user_mismatch' | 'auth_unavailable' | 'auth_user_missing') {
+  constructor(readonly code: 'email_unavailable' | 'auth_user_mismatch' | 'auth_unavailable' | 'auth_user_missing' | 'activation_hold') {
     super(`Supabase Auth step failed: ${code}`);
     this.name = 'AuthAdminError';
   }
@@ -108,7 +109,23 @@ export class AuthAdminService {
     }
   }
 
+  // GoTrue may serialize the same UTC instant with an offset or fractional seconds.
+  // Only the owner activation transaction can remove the transfer hold.
+  async isHeld(profileId: string): Promise<boolean> {
+    const { data, error } = await this.admin().getUserById(profileId).catch(() => {
+      throw new AuthAdminError('auth_unavailable');
+    });
+    if (error?.code === 'user_not_found') throw new AuthAdminError('auth_user_missing');
+    if (error || data.user?.id !== profileId) throw new AuthAdminError('auth_unavailable');
+    const until = data.user.banned_until;
+    if (until == null) return false;
+    const instant = Date.parse(until);
+    if (!Number.isFinite(instant)) throw new AuthAdminError('auth_unavailable');
+    return instant === Date.parse(AUTH_HOLD);
+  }
+
   private async token(type: 'invite' | 'recovery' | 'magiclink', profileId: string, email: string): Promise<string> {
+    if (await this.isHeld(profileId)) throw new AuthAdminError('activation_hold');
     const { data, error } = await this.admin().generateLink({ type, email });
     if (error) {
       if (error.code === 'email_exists') throw new AuthAdminError('email_unavailable');
@@ -134,6 +151,15 @@ export class AuthAdminService {
    * (an invitation whose Auth step never ran) has nothing to ban.
    */
   async setBanned(profileId: string, banned: boolean): Promise<void> {
+    // AuthSyncService owns TAUS throughout this read and the subsequent write.
+    // A held account already has no usable password or session. Both directions
+    // are successful no-ops so the pending generation can be acknowledged.
+    try {
+      if (await this.isHeld(profileId)) return;
+    } catch (error) {
+      if (error instanceof AuthAdminError && error.code === 'auth_user_missing') return;
+      throw error;
+    }
     const { error } = await this.admin().updateUserById(profileId, {
       ban_duration: banned ? BAN_DURATION : 'none',
       password: unusablePassword(),

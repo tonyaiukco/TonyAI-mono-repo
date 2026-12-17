@@ -31,17 +31,20 @@ function harness(over: Partial<{
     lastErrorCode: null,
   };
   const db = {
+    $queryRaw: vi.fn(async () => [{ linked: true }]),
+    platformStaff: { findUnique: vi.fn(async () => null) },
     invitationIssuance: {
       findUnique: vi.fn(async () => ({
         profileId: 'p',
         openKey: row.openKey,
         expiryBasis: over.expiryBasis ?? 'issuance',
         expiresAt: over.expiresAt ?? new Date(Date.now() + 86_400_000),
-        audience: over.audience ?? 'new_account',
+        audience: over.audience === 'bootstrap' ? 'existing_identity' : over.audience ?? 'new_account',
         language: 'tr',
         issuedBy: null,
         recipientEmail: 'a@x.io',
         membership: {
+          invitationIssuances: over.audience === 'bootstrap' ? [{ id: GEN }] : [],
           acceptedAt: over.acceptedAt ?? null,
           removedAt: over.removedAt ?? null,
           // The generation's own organisation — not the person's home.
@@ -70,12 +73,60 @@ function harness(over: Partial<{
     }),
     send: vi.fn(async () => ({ ok: true })),
   };
-  const authAdmin = { ensureUser: vi.fn(async () => ({ banned: false })) };
-  const service = new InvitationDeliveryService(authAdmin as never, mail as never, { apply: vi.fn(async () => true) } as never);
-  return { db, row, mail, authAdmin, links, service };
+  const authAdmin = { isHeld: vi.fn(async (_id: string) => false), ensureUser: vi.fn(async () => ({ banned: false })) };
+  const authSync = { apply: vi.fn(async () => true) };
+  const service = new InvitationDeliveryService(authAdmin as never, mail as never, authSync as never);
+  return { db, row, mail, authAdmin, authSync, links, service };
 }
 
 describe('InvitationDeliveryService — one generation', () => {
+  it.each(['new_account', 'existing_identity', 'bootstrap'])('checks HOLD before any work for %s', async audience => {
+    const { db, authAdmin, authSync, mail, service } = harness({ audience });
+    authAdmin.isHeld.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('unavailable'));
+    expect(await service.deliver(db as never, GEN)).toEqual({ delivered: false, skipped: 'held' });
+    expect(await service.deliver(db as never, GEN)).toEqual({ delivered: false, step: 'auth', code: 'auth_unavailable' });
+    expect(authAdmin.isHeld).toHaveBeenCalledWith('p');
+    expect(db.profile.updateMany).not.toHaveBeenCalled();
+    expect(db.invitationIssuance.updateMany).not.toHaveBeenCalled();
+    expect(authAdmin.ensureUser).not.toHaveBeenCalled();
+    expect(authSync.apply).not.toHaveBeenCalled();
+    expect(mail.invitationLink).not.toHaveBeenCalled();
+    expect(mail.send).not.toHaveBeenCalled();
+    expect(await service.deliver(db as never, GEN)).toEqual({ delivered: true });
+  });
+
+  it.each([
+    ['new_account', null, 'auth_unavailable'],
+    ['bootstrap', null, 'auth_unavailable'],
+    ['bootstrap', new Date(), 'auth_user_missing'],
+  ] as const)('refuses %s with disabledAt=%s on %s before provisioning', async (audience, disabledAt, code) => {
+    const { db, mail, authAdmin, authSync, service } = harness({ audience, disabledAt });
+    authAdmin.isHeld.mockRejectedValueOnce(new AuthAdminError(code));
+    expect(await service.deliver(db as never, GEN), 'provider failure must not start provisioning').toEqual({
+      delivered: false, step: 'auth', code: 'auth_unavailable',
+    });
+    expect(authAdmin.isHeld).toHaveBeenCalledWith('p');
+    expect(db.invitationIssuance.updateMany).not.toHaveBeenCalled();
+    expect(db.profile.updateMany).not.toHaveBeenCalled();
+    expect(authAdmin.ensureUser).not.toHaveBeenCalled();
+    expect(authSync.apply).not.toHaveBeenCalled();
+    expect(mail.invitationLink).not.toHaveBeenCalled();
+    expect(mail.send).not.toHaveBeenCalled();
+  });
+
+  it.each(['new_account', 'bootstrap', 'existing_identity'])('permits missing Auth only when provisioning %s', async audience => {
+    const { db, authAdmin, service } = harness({ audience });
+    authAdmin.isHeld.mockRejectedValueOnce(new AuthAdminError('auth_user_missing'));
+    const result = await service.deliver(db as never, GEN);
+    if (audience === 'existing_identity') {
+      expect(result).toEqual({ delivered: false, step: 'auth', code: 'auth_unavailable' });
+      expect(db.invitationIssuance.updateMany).not.toHaveBeenCalled();
+    } else {
+      expect(result).toEqual({ delivered: true });
+      expect(authAdmin.ensureUser).toHaveBeenCalledOnce();
+    }
+  });
+
   it("delivers a new account's generation: the Auth user, an application link in its organisation's language, the digest stored once sent", async () => {
     const { db, row, mail, authAdmin, links, service } = harness();
     expect(await service.deliver(db as never, GEN)).toEqual({ delivered: true });

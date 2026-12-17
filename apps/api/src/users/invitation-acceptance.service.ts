@@ -5,7 +5,7 @@ import { AuditService } from '../audit/audit.service';
 import { InvitationNoLongerValidError } from '../auth/access-errors';
 import type { RequestUser } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
-import { AuthAdminService } from './auth-admin.service';
+import { AuthAdminError, AuthAdminService } from './auth-admin.service';
 import { errorBody } from '../common/api-error';
 import { isBootstrapGeneration, closeGeneration, invitationDigest, isInvitationSecret, markMembershipAccepted, openKeyOf } from './invitation-issuances';
 
@@ -95,6 +95,7 @@ export class InvitationAcceptanceService {
       audience = existing ? 'existing_identity' : 'new_account';
       if (!existing) handoff = await this.authAdmin.handoffToken(g.profileId, g.email);
     } catch (error) {
+      if (error instanceof AuthAdminError && error.code === 'activation_hold') throw new InvitationNoLongerValidError();
       this.logger.warn(`Invitation identity provider unavailable: ${(error as Error).name}`);
       throw new ServiceUnavailableException('Sign-in is unavailable right now. Try again in a few minutes.');
     }

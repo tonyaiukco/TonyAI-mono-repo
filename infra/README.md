@@ -196,6 +196,10 @@ access. No local proof authorizes hosted migration, runtime activation or deploy
 Follow the owner procedures for the [Azure foundation](runbooks/12-production-foundation.md)
 and then the [Supabase project](runbooks/13-production-supabase.md).
 Both targets use the protected subscription and Sweden Central.
+Continue with [manual production release](runbooks/14-production-release.md),
+[relational transfer](runbooks/15-production-relational.md) and
+[qualification and activation](runbooks/16-production-qualification.md).
+Each provider operation and expense requires separate owner approval.
 
 | Target | Environment | Group / state group | Prefix | Web / API |
 | --- | --- | --- | --- | --- |

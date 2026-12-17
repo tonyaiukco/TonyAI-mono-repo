@@ -150,6 +150,14 @@ export class PasswordResetService {
       });
       if (!profile || !await this.authAdmin.hasVerifiedEmail(profile.id, email)) return 'skipped';
     }
+    // A held transfer must stay identical to the reviewed profile. Check
+    // before either the cooldown or its audit event can be written.
+    try {
+      if (await this.authAdmin.isHeld(profile.id)) return 'skipped';
+    } catch {
+      this.logger.warn('Password reset Auth status unavailable');
+      return 'failed';
+    }
     // A self-registered account nobody has accepted yet: its name came from
     // the public form, typed by whoever held the registration code — not
     // necessarily the address's owner. It stays out of this email, as it does

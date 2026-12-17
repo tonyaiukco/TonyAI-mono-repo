@@ -19,10 +19,35 @@ variable "config" {
         ]) &&
         var.config.owner_object_id == local.production.owner_object_id &&
         var.config.deployer_object_id == "" &&
-        !var.config.runtime_secrets_ready && !var.config.smtp_secret_ready &&
         !var.config.registration_secret_ready && !var.config.apps_ready &&
-        !var.config.availability_tests && var.config.email == null && var.config.monitoring == null &&
-      !try(var.config.public_hosts.certificates, false), false)
+        (try(
+          local.permit.lane == "foundation" &&
+          local.permit.owner_object_id == local.production.owner_object_id &&
+          local.permit.inputs_sha256 == filesha256("${path.module}/release-inputs.json") &&
+          local.permit.project_ref != local.production.qa_project_ref &&
+          local.permit.source_sha == var.config.release_sha &&
+          contains(["runtime", "mail", "certificates", "monitored", "availability"], local.permit.stage) &&
+          var.config.runtime_secrets_ready &&
+          (local.permit.stage == "runtime" ? var.config.email == null : (
+            can(regex("^[a-z0-9-]+[.]tonyai[.]io$", var.config.email.custom_domain)) &&
+            !contains(["qa.tonyai.io", "app.tonyai.io", "api.tonyai.io"], var.config.email.custom_domain) &&
+            var.config.email.custom_domain_verified == var.config.smtp_secret_ready
+          )) &&
+          contains(["certificates", "monitored", "availability"], local.permit.stage) == var.config.smtp_secret_ready &&
+          contains(["certificates", "monitored", "availability"], local.permit.stage) == try(var.config.public_hosts.certificates, false) &&
+          (local.permit.stage == "availability") == var.config.availability_tests &&
+          contains(["monitored", "availability"], local.permit.stage) == try(var.config.public_hosts.monitored, false) &&
+          (contains(["monitored", "availability"], local.permit.stage) ? (
+            var.config.monitoring.supabase_project_ref == local.permit.project_ref &&
+            alltrue([for key in ["api_digest", "database_secret_version", "backend_secret_version"] :
+              var.config.monitoring[key] == local.permit[key]
+            ])
+          ) : var.config.monitoring == null), false
+          ) || (
+          !var.config.runtime_secrets_ready && !var.config.smtp_secret_ready &&
+          !var.config.availability_tests && var.config.email == null && var.config.monitoring == null &&
+          !try(var.config.public_hosts.certificates, false)
+      )), false)
     )
     error_message = "Hosted resources require an exact reviewed target. Production bootstrap is owner-only."
   }

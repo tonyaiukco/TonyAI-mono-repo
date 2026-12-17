@@ -83,7 +83,7 @@ describe('PasswordResetService — capacity is not an oracle', () => {
       send: async (email: string) => { sends.push(email); await new Promise<void>((r) => holds.push(r)); return { ok: true }; },
     };
     const service = new PasswordResetService(
-      prisma as never, { recoveryToken: async () => 'token' } as never, mail as never,
+      prisma as never, { isHeld: async () => false, recoveryToken: async () => 'token' } as never, mail as never,
       { recordSystem: async () => undefined } as never, limits as never,
     );
     const status = async (ip: string, email: string) => service.request(ip, email).then(() => 202, (e: { getStatus(): number }) => e.getStatus());
@@ -214,7 +214,7 @@ describe('PasswordResetService.run — whose name the email carries', () => {
       send: async (_to: string, content: { name: string | null }) => { contents.push(content); return { ok: true }; },
     };
     const service = new PasswordResetService(
-      prisma as never, { recoveryToken: async () => 'token' } as never, mail as never,
+      prisma as never, { isHeld: async () => false, recoveryToken: async () => 'token' } as never, mail as never,
       { recordSystem: async () => undefined } as never, {} as never,
     );
     expect(await service.run('a@b.test')).toBe('sent');
@@ -255,7 +255,7 @@ describe('PasswordResetService.run — any eligible membership, an identity even
     };
     const mail = { config: {}, confirmLink: () => 'https://example.test/auth/confirm', send: async () => ({ ok: true }) };
     const service = new PasswordResetService(
-      prisma as never, { recoveryToken: async () => 'token' } as never, mail as never,
+      prisma as never, { isHeld: async () => false, recoveryToken: async () => 'token' } as never, mail as never,
       { recordSystem: async (entry: { organisationId: string | null }) => { rows.push(entry); } } as never, {} as never,
     );
     expect(await service.run('a@b.test')).toBe('sent');
@@ -275,5 +275,54 @@ describe('PasswordResetService.run — any eligible membership, an identity even
     });
     expect(JSON.stringify(wheres[0])).not.toContain('organisationId');
     expect(rows).toEqual([expect.objectContaining({ organisationId: null, action: 'password_reset' })]);
+  });
+});
+
+describe('PasswordResetService.run — production transfer HOLD', () => {
+  function fixture(held: boolean) {
+    const tx = { $executeRaw: vi.fn().mockResolvedValue(1) };
+    const prisma = {
+      profile: { findFirst: vi.fn().mockResolvedValue({
+        id: 'profile', email: 'customer@example.invalid', fullName: 'Customer', language: 'en',
+        organisationMemberships: [{ organisationId: 'org' }], consents: [],
+      }) },
+      $transaction: vi.fn((run: (client: typeof tx) => unknown) => run(tx)),
+    };
+    const auth = { isHeld: vi.fn().mockResolvedValue(held), recoveryToken: vi.fn().mockResolvedValue('token') };
+    const mail = { config: {}, confirmLink: () => 'https://example.invalid/auth/confirm', send: vi.fn().mockResolvedValue({ ok: true }) };
+    const audit = { recordSystem: vi.fn() };
+    const service = new PasswordResetService(prisma as never, auth as never, mail as never, audit as never, {} as never);
+    return { service, auth, prisma, tx, audit, mail };
+  }
+
+  it('skips a held user before claiming the cooldown or appending an audit row', async () => {
+    const { service, auth, prisma, tx, audit, mail } = fixture(true);
+    expect(await service.run('customer@example.invalid')).toBe('skipped');
+    expect(auth.isHeld).toHaveBeenCalledWith('profile');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+    expect(audit.recordSystem).not.toHaveBeenCalled();
+    expect(auth.recoveryToken).not.toHaveBeenCalled();
+    expect(mail.send).not.toHaveBeenCalled();
+  });
+
+  it('preserves the cooldown and audit trail on an inconclusive Auth read', async () => {
+    const { service, auth, tx, audit, mail } = fixture(false);
+    auth.isHeld.mockRejectedValueOnce(new Error('unavailable'));
+    expect(await service.run('customer@example.invalid')).toBe('failed');
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+    expect(audit.recordSystem).not.toHaveBeenCalled();
+    expect(auth.recoveryToken).not.toHaveBeenCalled();
+    expect(mail.send).not.toHaveBeenCalled();
+  });
+
+  it('still claims, audits and delivers once for a non-held customer', async () => {
+    const { service, auth, tx, audit, mail } = fixture(false);
+    expect(await service.run('customer@example.invalid')).toBe('sent');
+    expect(auth.isHeld).toHaveBeenCalledWith('profile');
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(audit.recordSystem).toHaveBeenCalledWith(expect.objectContaining({ action: 'password_reset', entityId: 'profile' }), tx);
+    expect(auth.recoveryToken).toHaveBeenCalledWith('profile', 'customer@example.invalid');
+    expect(mail.send).toHaveBeenCalledTimes(1);
   });
 });

@@ -13,14 +13,14 @@ import { newInvitationSecret } from './invitation-issuances';
 export type DeliveryOutcome =
   | { delivered: true }
   | { delivered: false; step: 'auth' | 'email'; code: string }
-  | { delivered: false; skipped: 'not_pending' | 'disabled' | 'missing' };
+  | { delivered: false; skipped: 'not_pending' | 'disabled' | 'missing' | 'held' };
 
 /**
  * The steps of an invitation that run outside the database (K4, K5), for ONE
  * generation (PR2, design Decision 3): for a new account the Supabase Auth
  * user (with the profile's own id, born banned until the sync), then a fresh
  * one-use application link and the TR/EN email carrying it. An existing
- * identity's generation has no Auth step — it is accepted with the person's
+ * identity's generation checks HOLD without provisioning — it is accepted with the person's
  * own credentials. Each attempt is counted on the generation and its outcome
  * recorded there — `sent` with the delivering attempt's own time, or the step
  * it stopped at with a short code — so a partial failure is visible on the
@@ -81,17 +81,28 @@ export class InvitationDeliveryService {
     if (membership.removedAt || membership.organisation.offboardedAt) return { delivered: false, skipped: 'disabled' };
     if (membership.profile.disabledAt && generation.audience !== 'existing_identity') return { delivered: false, skipped: 'disabled' };
 
+    // A previously invited profile can exist before its Auth provisioning
+    // succeeds. Bootstrap recovery provisions that same ID on every retry.
+    const bootstrap = Boolean(membership.invitationIssuances?.length) &&
+      (await db.$queryRaw<{ linked: boolean }[]>`SELECT ${isBootstrapGeneration(Prisma.sql`${generationId}::uuid`)} AS linked`)[0]?.linked;
+    if (bootstrap && await db.platformStaff.findUnique({ where: { userId: profileId } })) return { delivered: false, skipped: 'disabled' };
+    // A missing identity is expected only on a provisioning path. Do not
+    // even count an attempt when a provider lookup cannot establish safety.
+    try {
+      if (await this.authAdmin.isHeld(profileId)) return { delivered: false, skipped: 'held' };
+    } catch (error) {
+      const provisioning = generation.audience === 'new_account' || (bootstrap && !membership.profile.disabledAt);
+      if (!(provisioning && error instanceof AuthAdminError && error.code === 'auth_user_missing')) {
+        return { delivered: false, step: 'auth', code: 'auth_unavailable' };
+      }
+    }
+
     const attemptAt = new Date();
     await db.invitationIssuance.updateMany({
       where: { id: generationId, openKey: { not: null } },
       data: { attempts: { increment: 1 }, lastAttemptAt: attemptAt },
     });
 
-    // A previously invited profile can exist before its Auth provisioning
-    // succeeds. Bootstrap recovery provisions that same ID on every retry.
-    const bootstrap = Boolean(membership.invitationIssuances?.length) &&
-      (await db.$queryRaw<{ linked: boolean }[]>`SELECT ${isBootstrapGeneration(Prisma.sql`${generationId}::uuid`)} AS linked`)[0]?.linked;
-    if (bootstrap && await db.platformStaff.findUnique({ where: { userId: profileId } })) return { delivered: false, skipped: 'disabled' };
     if (generation.audience === 'new_account' || (bootstrap && !membership.profile.disabledAt)) {
       try {
         // Born banned (`ensureUser`): an Auth user exists only banned until

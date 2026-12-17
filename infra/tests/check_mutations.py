@@ -250,6 +250,279 @@ MUTANTS = [
 ]
 
 
+# The production suite has independent SQL ordering, transport and interruption controls.
+PRODUCTION_MUTANTS = [
+    ('production final row proof', 'production_relational.py', 'script.extend(_equal_sql(table) for table in order)', 'pass'),
+    ('production foreign keys', 'production_relational.py', '            CHECK_FKS,', ''),
+    ('production catalog preflight', 'production_relational.py', 'FROM pg_temp.reviewed_catalog)', 'FROM pg_temp.initial_catalog)'),
+    ('production catalog recheck', 'production_relational.py', "            _assert_sql('(' + _catalog() + ') = (SELECT evidence FROM pg_temp.initial_catalog)'),", ''),
+    ('production staging empty', 'production_relational.py', "else _assert_sql(f'NOT EXISTS(SELECT FROM {table})')", "else ''"),
+    ('production archive deferral', 'production_relational.py', "if col == 'archived_at' else", 'if False else'),
+    ('production company tree', 'production_relational.py', 'tree ORDER BY depth;', 'tree;'),
+    ('production inventory recheck', 'production_storage.py', 'first == inventory(query)', 'True'),
+    ('production duplicate object', 'production_storage.py', 'and (bucket, path) not in result', ''),
+    ('production object owner', 'production_storage.py', "and row['owner_id'] is None", ''),
+    ('production download length', 'production_storage.py', "len(value) == attrs['size']", 'True'),
+    ('production migration binding', 'production_capture.py', "digest(source['catalog']['migrations']) == binding['migrations_sha256']", 'True'),
+    ('production destination objects', 'production_capture.py', 'not read_index(target.query, target.objects)', 'True'),
+    ('production stable objects', 'production_capture.py', 'and index == again', ''),
+    ('production resume unexplained', 'production_transfer.py', 'and expected[k] == v and names[k]', 'and names[k]'),
+    ('production resume disappeared', 'production_transfer.py', "all(k in index or units.get(n) != 'verified' for k, n in names.items())", 'True'),
+    ('production resume row drift', 'production_transfer.py', "existing == 'pending' and len(units) == 1", 'True'),
+    ('production fresh download', 'production_transfer.py', 'target.objects.transfer(key, attrs) == archive.frame(key)', 'True'),
+    ('production journal readback', 'production_receipt.py', 'self.read() == state', 'True'),
+    ('production lock state', 'production_receipt.py', 'state == (before if resume else initial)', 'True'),
+    ('production fixture identifiers', 'production_probe.py', "and cleanup['remaining_ids'] == []", ''),
+    ('E1 proof candidate binding', 'production_evidence.py', "and proof.get('candidate') == digest(candidate)", ''),
+    ('E2 proof project binding', 'production_evidence.py', "and proof.get('project_ref') == owner.ref", ''),
+    ('E3 proof subject binding', 'production_evidence.py', "and proof.get('subject') == digest(subject)", ''),
+    ('E4 rehearsal zero skipped', 'production_evidence.py', "and result.get('skipped') == 0", ''),
+    ('E5 rehearsal log hash', 'production_evidence.py', "hashlib.sha256(raw_log).hexdigest() == result['log_sha256']", 'True'),
+    ('E6 rehearsal source sha', 'production_evidence.py', "result.get('source_sha') == candidate['source']['source_sha']", 'True'),
+    ('E7 rehearsal helper sha', 'production_evidence.py', "and result.get('helper_sha') == candidate['helper_sha']", ''),
+    ('E8 rehearsal positive tests', 'production_evidence.py', "and result['tests'] > 0", ''),
+    ('E9 probe saved target', 'production_evidence.py', "and saved['target'] == plan['target']", ''),
+    ('E11 rehearsal exit code', 'production_evidence.py', "and result.get('exit_code') == 0", ''),
+    ('E12 owner-check library skipped', 'production_evidence.py', "and (op != 'owner-check' or result.get('library_skipped') == 0)", ''),
+    ('E13 rehearsal suite name', 'production_evidence.py', "and result.get('suite') == ('postgres' if gate == 'rehearsal' else 'gotrue')", ''),
+    ('R1 qualification pin', 'production_release.py', "and digest(evidence) == owner.review['qualification_sha256']", ''),
+    ('R2 reconciled identity', 'production_release.py', "and local('reconciled')['identity'] == identity", ''),
+    ('R3 opening image digests', 'production_release.py', "all(target[k + '_digest'] == candidate[k + '_digest'] for k in KINDS)", 'True'),
+    ('R4 opening archive active', 'production_release.py', '    require_active_archive(binding)\n    # Revalidate', '    pass\n    # Revalidate'),
+    ('R5 activation availability results', 'production_release.py', '    require_availability(results)\n', '    pass\n'),
+    ('R6 activation availability artifact', 'production_release.py', "artifact(PRIVATE, owner, candidate, 'availability_verified', results)", 'None'),
+    ('R7 activation availability stage', 'production_release.py', "require_stage('availability', candidate)", 'None'),
+    ('R8 availability inputs drift', 'production_release.py', "and inputs == {'config': dict(prior['config'], availability_tests=True)}", 'and True'),
+    ('R9 transfer after open', 'production_release.py', "    require(not (PRIVATE / 'applied-open.json').exists(), 'Transfer window closed.')\n    owner.confirm", '    owner.confirm'),
+    ('R10 availability customers held', 'production_release.py', "review.get('customers_held') is True", 'True'),
+    ('R12 activation target', 'production_release.py', "== dict(project_ref=owner.ref, source_sha=binding['source_sha'], manifest_sha256=manifest),", "== decision['target'],"),
+    ('R13 opening bans digest', 'production_release.py', "and local('reconciled').get('bans_sha256') == digest(state.get('original_bans'))", ''),
+    ('R14 opening verify_probe', 'production_release.py', '    verify_probe(PRIVATE, owner, evidence, production_db(owner))\n', '    pass\n'),
+    ('R15 opening verify_auth', 'production_release.py', "verify_auth(owner, evidence['origins'])", 'pass'),
+    ('Q1 availability frequency', 'production_qualification.py', "and test['frequency_seconds'] == 900", ''),
+    ('Q2 QA project distinct', 'production_qualification.py', "and target['qa_project'] != project_ref,", ','),
+    ('Q3 recovery QA exclusion', 'production_qualification.py', "check(evidence['recovery']['qa_project'] == target['qa_project'], 'QA exclusion')", 'pass'),
+    ('Q5 availability locations', 'production_qualification.py', "and set(test['locations_passed']) == LOCATIONS", ''),
+    ('V5 location in group', 'production_relational.py', "r['subsidiary_id'] in retired | groups for r in tables['public.locations']", "r['subsidiary_id'] in retired for r in tables['public.locations']"),
+    ('V6 exclusion closure scope', 'production_relational.py', "if r['reopened_at'] is None and r['scope'] == 'organisation'", "if r['reopened_at'] is None"),
+    ('V7 outstanding invitation open_key', 'production_relational.py', "row['open_key'] is None and any(", 'any('),
+    ('V9 reconcile credentials', 'production_relational.py', "source['catalog'] == actual['catalog'] and actual['credentials'] is False,", "source['catalog'] == actual['catalog'],"),
+    ('V15 group in activity', 'production_relational.py', 'unreportable = groups |', 'unreportable = set() |'),
+    ('T1 verify index==expected', 'production_transfer.py', 'require(index == expected and observed == wanted,', 'require(observed == wanted,'),
+    ('T2 verify-only proof compare', 'production_transfer.py', "require(proof == state['proof'] and receipt.read() == state, 'Changed completion evidence.')", 'pass'),
+    ('T3 initial target empty', 'production_transfer.py', "require(not units and not index, 'Unexpected initial target.')", 'pass'),
+    ('T4 bans unchanged', 'production_transfer.py', "require(state['original_bans'] == bans, 'Changed account restrictions.')", 'pass'),
+    ('T5 verify-only units', 'production_transfer.py', "require(set(state['units']) == set(names.values()) | {'relational'}, 'Completion unit list mismatch.')", 'pass'),
+    ('RC1 fresh reservation', 'production_receipt.py', "require(before is None, 'Destination already initialized or pending.')", 'pass'),
+    ('RC2 If-None-Match', 'production_receipt.py', "{'x-ms-blob-type': 'BlockBlob', 'If-None-Match': '*'},", "{'x-ms-blob-type': 'BlockBlob'},"),
+    ('RC3 complete all verified', 'production_receipt.py', "and all(v == 'verified' for v in state['units'].values()),", ','),
+    ('S1 x-upsert false', 'production_storage.py', "'x-upsert': 'false'", "'x-upsert': 'true'"),
+    ('S2 upload sha', 'production_storage.py', "and hashlib.sha256(data).hexdigest() == attrs['sha256'],\n                'Refusing", ",\n                'Refusing"),
+    ('S3 bucket private', 'production_storage.py', "b['public'] is False", 'True'),
+    ('C2 snapshot after cutoff', 'production_capture.py', "timestamp(binding['cutoff'])\n        <= timestamp(source['snapshot_at'])", "True or timestamp(binding['cutoff'])\n        <= timestamp(source['snapshot_at'])"),
+    ('C3 manifest source digest', 'production_capture.py', "and digest(source) == manifest['source']", ''),
+    ('C5 archived object hash', 'production_capture.py', "len(data) == attrs['size'] and hashlib.sha256(data).hexdigest() == attrs['sha256'],\n            'Archived", "True,\n            'Archived"),
+    ('C6 capture validate_target', 'production_capture.py', 'relational.validate_target(source, relational.capture(target.query))', 'None'),
+    ('C7 writers zero', 'production_capture.py', "stats['writers'] == 0 and stats['writes']", "stats['writes']"),
+    ('A1 activation decision pin', 'production_qualification_activation.py', "owner.review['activation_sha256'] == decision", 'True'),
+    ('A2 activation qualification pin', 'production_qualification_activation.py', "request['qualification_sha256'] == digest(evidence)", 'True'),
+    ('A4 audit replay guard', 'production_qualification_activation.py', '      AND NOT EXISTS (SELECT FROM public.audit_log WHERE {audit})\n', ''),
+    ('A6 row guard', 'production_qualification_activation.py', 'AND ({restored} IS NULL OR {restored} < now()) AND {guard}', 'AND ({restored} IS NULL OR {restored} < now())'),
+    ('A8 readback', 'production_qualification_activation.py', "check(readback(verify)['verified'] is True, 'activation readback')", 'pass'),
+    ('HOLD instant', 'production_relational.py', "HOLD = '9999-12-31 00:00:00+00'", "HOLD = '9999-12-30 00:00:00+00'"),
+    ('R-30 hosted suppression mandatory', 'production_release.py', 'raise SafeFailure(MAIL_STOP)', 'pass'),
+    ('R-38 post-import owner proof', 'production_release.py', "verify_post_import(PRIVATE, owner, candidate, local('reconciled'))", 'pass'),
+    ('R-27 audit parent order', 'production_relational.py', "edges['public.audit_log'].add('public.organisations')", 'pass'),
+]
+
+# Direct suites keep per-clause mutation controls small while the baseline runs all tests.
+PRODUCTION_TESTS = {}
+for label, filename, original, mutant, suite in [
+    ('F01', 'production_rehearsal.py', '        and set(version) == set(IMAGES[suite])\n', '', 'test_production_evidence.py'),
+    ('F02', 'production_rehearsal.py', '        and all(isinstance(v, str) and re.fullmatch(DIGEST, v) for v in version.values()),', ',', 'test_production_evidence.py'),
+    ('F04', 'production_rehearsal.py', "        len(tail) == 6\n        and tail[0] == b''", "        tail[0] == b''", 'test_production_evidence.py'),
+    ('F07', 'production_rehearsal.py', "int(match[1]) == result['tests'] == len(tests)", "int(match[1]) == result['tests']", 'test_production_evidence.py'),
+    ('F09', 'production_rehearsal.py', "        and candidate['project_ref'] == owner.ref\n", '', 'test_production_evidence.py'),
+    ('F10', 'production_rehearsal.py', "    require(tracked and tracked == tree(source, sha), 'Rehearsal inputs differ from accepted source.')", '    pass', 'test_production_evidence.py'),
+    ('F12', 'production_rehearsal.py', 'run.returncode == 0 and image_digests(suite, env) == version', 'image_digests(suite, env) == version', 'test_production_evidence.py'),
+    ('F13', 'production_rehearsal.py', 'run.returncode == 0 and image_digests(suite, env) == version', 'run.returncode == 0', 'test_production_evidence.py'),
+    ('F14', 'production_rehearsal.py', 'os.O_WRONLY | os.O_CREAT | os.O_EXCL', 'os.O_WRONLY | os.O_CREAT', 'test_production_evidence.py'),
+    ('F15', 'production_rehearsal.py', '        clean(ROOT, helper)\n        clean_infra()\n        clean(source, sha)\n        raw = private_bytes(log)', '        raw = private_bytes(log)', 'test_production_evidence.py'),
+    ('F20', 'production_evidence.py', "    require(digest(live) == digest(origins['public']), 'Public Auth settings differ from review.')", '    pass', 'test_production_release_guards.py'),
+    ('F21', 'production_evidence.py', '    validate_auth_settings(live)\n', '', 'test_production_release_guards.py'),
+    ('F22', 'production_evidence.py', "    require_jwks(keys, owner.journal['signing_key_id'])", '    pass', 'test_production_release_guards.py'),
+    ('F23', 'production_evidence.py', "    require(digest(keys) == digest(origins['jwks']), 'Public signing keys differ from review.')", '    pass', 'test_production_release_guards.py'),
+    ('F24', 'production_evidence.py', "all(k in managed and digest(managed[k]) == digest(v) for k, v in origins['managed'].items())", 'True', 'test_production_release_guards.py'),
+    ('F26', 'production_evidence.py', "all(k in managed for k in fields) and type(managed['hook_send_email_enabled']) is bool", 'all(k in managed for k in fields)', 'test_production_release_guards.py'),
+    ('F27', 'production_evidence.py', "if k in fields or (k.startswith(('external_', 'hook_')) and k.endswith(('_enabled', '_uri')))", 'if k in fields', 'test_production_release_guards.py'),
+    ('F28', 'production_evidence.py', "row == db_receipt(owner, candidate, op, result) and result['status'] == STATUS[op]", 'row == db_receipt(owner, candidate, op, result)', 'test_production_evidence.py'),
+    ('F30', 'production_evidence.py', "        and result.get('identity') == 'postgres'\n", '', 'test_production_release_guards.py'),
+    ('F31', 'production_evidence.py', "db_receipt(owner, candidate, 'post-import-owner-check', result), reconciled_sha256=digest(reconciled)", "db_receipt(owner, candidate, 'post-import-owner-check', result)", 'test_production_release_guards.py'),
+    ('F37', 'production_release.py', "    hosted_mail_suppressed()\n    require_stage('open', candidate)", "    require_stage('open', candidate)", 'test_production_release_guards.py'),
+    ('F43', 'production_release.py', '    if position:\n        require_stage(ORDER[position - 1], candidate)', '    if False:\n        require_stage(ORDER[position - 1], candidate)', 'test_production_release.py'),
+    ('F45', 'production_release.py', "            not (PRIVATE / ('db-' + op + '.json')).exists(),", '            True,', 'test_production_release.py'),
+    ('F46', 'production_release.py', "            timestamp(receipt['completed_at']) <= timestamp(binding['dispose_by']),", '            True,', 'test_production_release_guards.py'),
+    ('F47', 'production_release.py', "        and target['verification_id'] == owner.review['verification_id'],", ',', 'test_production_release_guards.py'),
+    ('F49', 'production_release.py', "    require(datetime.now(timezone.utc) < timestamp(binding['dispose_by']), 'Archive retention expired.')", '    pass', 'test_production_release_guards.py'),
+    ('F52', 'production_terraform.py', "            str(row.get('id')).lower() == resource_id.lower()\n            and props", '            props', 'test_production_terraform.py'),
+    ('F53', 'production_terraform.py', "        or change.get('importing') is not None\n", '', 'test_production_terraform.py'),
+    ('F54', 'production_terraform.py', "        or item.get('previous_address')\n", '', 'test_production_terraform.py'),
+    ('F55', 'production_terraform.py', '    return clean[0] == clean[1] and values[0] != values[1]', '    return clean[0] == clean[1]', 'test_production_terraform.py'),
+    ('F56', 'production_terraform.py', "            or str(row.get('id')).lower() != _resource_id(policy, name, kind).lower()\n", '', 'test_production_terraform.py'),
+    ('F57', 'production_terraform.py', "        or stage not in STAGES['application' if name == 'app' else 'foundation']\n", '', 'test_production_terraform.py'),
+    ('F60b', 'production_terraform.py', "        or item.get('mode') != 'managed'\n", '', 'test_production_terraform.py'),
+    ('F63', 'production_relational.py', "\n        or any(\n            (r['location_id'], r['subsidiary_id']) not in sites\n            for r in tables['public.inventory_boundary_sites']\n        )", '', 'test_production_relational.py'),
+    ('F64', 'production_relational.py', "            or companies[row['subsidiary_id']]['organisation_id'] != row['organisation_id']\n            for suffix", '            for suffix', 'test_production_relational.py'),
+    ('F65', 'production_relational.py', "            memberships.get((r['user_id'], r['organisation_id'])) in ('masterkey', 'auditor')\n            or ", '            ', 'test_production_relational.py'),
+    ('F66', 'production_relational.py', "        if r['status'] == 'voided':\n            continue", '        if False:\n            continue', 'test_production_relational.py'),
+    ('F67', 'production_relational.py', "        if r['entry_party'] is None:\n            continue", '        if False:\n            continue', 'test_production_relational.py'),
+    ('F68', 'production_relational.py', "'Q' + str(1 + i // 3)", "'Q' + str(1 + i // 4)", 'test_production_relational.py'),
+    ('F69', 'production_relational.py', "slot = (*scope, period, value, r['location_id'])", 'slot = (*scope, period, value)', 'test_production_relational.py'),
+    ('F70', 'production_relational.py', "if action == 'reprice' and type(image.get('tCo2e')) in (float, int):", "if type(image.get('tCo2e')) in (float, int):", 'test_production_relational.py'),
+    ('F76', 'production_relational.py', "catalog['foreign_keys'] and all(valid is True", 'all(valid is True', 'test_production_relational.py'),
+    ('F77', 'production_relational.py', "row['open_key'] is None and any(row[k] for k in ('used_at', 'superseded_at', 'cancelled_at'))", "row['open_key'] is None", 'test_production_relational.py'),
+    ('F78', 'production_relational.py', "            or int(r['last_month']) > int(parent['last_month'])\n", '', 'test_production_relational.py'),
+    ('F79', 'production_relational.py', '        "SET LOCAL tonyai.membership_pending = \'on\';",\n', '', 'test_production_failures.py'),
+    ('F80', 'production_relational.py', '        _assert_sql("current_setting(\'session_replication_role\')=\'origin\'"),\n        _assert_sql(f\'NOT ({UNSUPPORTED} OR {CREDENTIALS})\'),', "        _assert_sql(f'NOT ({UNSUPPORTED} OR {CREDENTIALS})'),", 'test_production_failures.py'),
+    ('F81', 'production_relational.py', "' IN SHARE ROW EXCLUSIVE MODE NOWAIT;'", "' IN SHARE MODE NOWAIT;'", 'test_production_failures.py'),
+    ('F82', 'production_relational.py', "    edges['public.activity_records'].add('public.user_subsidiary_access')\n", '', 'test_production_relational.py'),
+    ('F82b', 'production_relational.py', "    edges['public.user_subsidiary_access'].add('public.organisation_memberships')\n", '', 'test_production_relational.py'),
+    ('F88', 'production_receipt.py', "        and state['status'] == 'complete'\n", '', 'test_production_transport.py'),
+    ('F90', 'production_receipt.py', "{'x-ms-blob-type': 'BlockBlob', 'If-Match': '*'},", "{'x-ms-blob-type': 'BlockBlob'},", 'test_production_transport.py'),
+    ('F94', 'production_build.py', "    require(isinstance(repos, list) and all(isinstance(r, str) for r in repos), 'Invalid ACR inventory.')", '    pass', 'test_production_build.py'),
+    ('F97', 'production_qualification_activation.py', "    WHERE m.profile_id='{uid}' FOR SHARE OF o NOWAIT;", "    WHERE m.profile_id='{uid}';", 'test_production_qualification_activation.py'),
+    ('F99', 'production_qualification_activation.py', "        and profile['auth_sync_pending_since'] is None\n", '', 'test_production_qualification_activation.py'),
+    ('F101', 'production_qualification_activation.py', '      AND NOT EXISTS (SELECT FROM public.organisation_memberships m JOIN public.organisations o\n        ON m.organisation_id=o.id WHERE m.profile_id=u.id AND (m.removed_at IS NOT NULL\n        OR m.accepted_at IS NULL OR o.archived_at IS NOT NULL OR o.offboarded_at IS NOT NULL))\n', '', 'test_production_qualification_activation.py'),
+    ('F102', 'production_qualification_activation.py', 'u.deleted_at IS NULL AND u.is_super_admin IS NOT TRUE AND u.phone IS NULL', 'u.deleted_at IS NULL', 'test_production_qualification_activation.py'),
+    ('F110', 'production_capture.py', "        <= timestamp(check['snapshot_at'])\n", '', 'test_production_transport.py'),
+    ('F111', 'production_capture.py', '    relational.validate_storage(source, index)\n    again', '    again', 'test_production_transport.py'),
+    ('F112', 'production_capture.py', "        and measurements(source['tables'], index) == manifest['scope'],", ',', 'test_production_transport.py'),
+    ('F113', 'production_capture.py', "        and manifest['binding'] == binding,", ',', 'test_production_transport.py'),
+    ('F115', 'production_transfer.py', '|\\bset_config\\b', '', 'test_production_failures.py'),
+    ('F116', 'production_transfer.py', '            and not copying\n', '', 'test_production_failures.py'),
+    ('F118', 'production_transfer.py', "            require(not units, 'Missing original account restrictions.')", '            pass', 'test_production_transport.py'),
+    ('F120', 'production_transfer.py', "            set(units) <= set(names.values()) | {'relational'}\n            and all(status in ('pending', 'verified') for status in units.values()),", '            True,', 'test_production_transport.py'),
+    ('F121', 'production_transfer.py', '            relational.reconcile(source, relational.capture(target.query))\n', '', 'test_production_transport.py'),
+    ('F124', 'production_relational.py', "(r['organisation_id'] is None or r['organisation_id'] not in organisations) and _review_event(r)", "r['organisation_id'] not in organisations and _review_event(r)", 'test_production_relational.py'),
+    ('A14', 'apps/api/src/users/auth-admin.service.ts', "if (error || data.user?.id !== profileId) throw new AuthAdminError('auth_unavailable');", "if (error) throw new AuthAdminError('auth_unavailable');", 'test_production_qualification_activation.py'),
+    ('A16', 'apps/api/src/users/auth-admin.service.ts', 'return instant === Date.parse(AUTH_HOLD);', 'return instant >= Date.parse(AUTH_HOLD);', 'test_production_qualification_activation.py'),
+    ('R-47 post-run source', 'production_rehearsal.py', '        clean(source, sha)\n        raw = private_bytes(log)', '        raw = private_bytes(log)', 'test_production_evidence.py'),
+    ('R-47 post-run helper', 'production_rehearsal.py', '        clean(ROOT, helper)\n        clean_infra()', '        clean_infra()', 'test_production_evidence.py'),
+    ('R-49 post-import status', 'production_evidence.py', "result.get('status') == 'PRIVILEGES_CHECKED'", 'True', 'test_production_release_guards.py'),
+    ('R-49 completion', 'production_release.py', '            complete(state, identity)\n            require(', '            require(', 'test_production_release.py'),
+    ('R-51 Unicode identifier', 'production_transfer.py', '|U&"', '', 'test_production_failures.py'),
+    ('R-51 origin before commit', 'production_relational.py', '            _assert_sql("current_setting(\'session_replication_role\')=\'origin\'"),\n            \'COMMIT;\',', "            'COMMIT;',", 'test_production_failures.py'),
+    ('R-52 drift address', 'production_terraform.py', 'or item.get(\'address\') != f\'azapi_resource.{name}["{kind}"]\'', 'or False', 'test_production_terraform.py'),
+    ('R-52 drift actions', 'production_terraform.py', "or change.get('actions') != ['update']", 'or False', 'test_production_terraform.py'),
+    ('R-52 drift type', 'production_terraform.py', "or item.get('type') != 'azapi_resource'", 'or False', 'test_production_terraform.py'),
+    ('R-52 unknown unit state', 'production_transfer.py', "and all(status in ('pending', 'verified') for status in units.values())", 'and True', 'test_production_transport.py'),
+    ('R-52 unknown unit id', 'production_transfer.py', "set(units) <= set(names.values()) | {'relational'}", 'True', 'test_production_transport.py'),
+    ('R-53 held delivery', 'apps/api/src/users/invitation-delivery.service.ts', "if (await this.authAdmin.isHeld(profileId)) return { delivered: false, skipped: 'held' };", '', 'test_production_qualification_activation.py'),
+    ('R-53 read failure', 'apps/api/src/users/invitation-delivery.service.ts', "return { delivered: false, step: 'auth', code: 'auth_unavailable' };", "return this.fail(db, generationId, 'auth', 'auth_unavailable');", 'test_production_qualification_activation.py'),
+    ('R-55 ordinary ban', 'apps/api/src/users/auth-admin.service.ts', 'instant === Date.parse(AUTH_HOLD)', "instant >= Date.parse('2100-01-01')", 'test_production_qualification_activation.py'),
+    ('R-54 required contract', 'production_rehearsal.py', 'ActivationTests.test_api_hold_and_signed_lock_contract', 'ActivationTests.test_missing', 'test_production_evidence.py'),
+    ('R-57 runtime gate', 'production_transfer.py', '    destination_writers_stopped(target)\n', '', 'test_production_transport.py'),
+    ('R-57 post-import sessions', 'production_release.py', '            destination_writers_stopped(production_db(owner))\n', '', 'test_production_release.py'),
+    ('R-58 origin trigger', 'infra/tests/test_production_relational_postgres.py', "t.tgenabled IN ('O','A')", "t.tgenabled IN ('A')", 'test_production_relational.py'),
+    ('R-58 auth schema', 'infra/tests/test_production_relational_postgres.py', "n.nspname IN ('public','auth')", "n.nspname IN ('public')", 'test_production_relational.py'),
+    ('R-58 unknown test', 'infra/tests/test_production_relational_postgres.py', 'if test not in tests or not test.startswith', 'if False or not test.startswith', 'test_production_relational.py'),
+    ('R-58 pair equality', 'infra/tests/test_production_relational_postgres.py', 'if sorted(pairs) != sorted(names.splitlines()):', 'if False:', 'test_production_relational.py'),
+    ('R-59 activity_records_slot_kind', 'production_history_check.sql', ' AS activity_records_slot_kind', ' AS missing', 'test_production_relational.py'),
+    ('R-59 activity_records_single_entry', 'production_history_check.sql', ' AS activity_records_single_entry', ' AS missing', 'test_production_relational.py'),
+    ('R-59 report_datasets_guard', 'production_history_check.sql', ' AS report_datasets_guard', ' AS missing', 'test_production_relational.py'),
+    ('R-59 invalid_import_batch', 'production_history_check.sql', ' AS invalid_import_batch', ' AS missing', 'test_production_relational.py'),
+    ('R-59 guard_declaration_year', 'production_history_check.sql', ' AS guard_declaration_year', ' AS missing', 'test_production_relational.py'),
+    ('R-59 boundary_require_live_node', 'production_history_check.sql', ' AS boundary_require_live_node', ' AS missing', 'test_production_relational.py'),
+    ('R-59 inventory_boundary_sites_frozen', 'production_history_check.sql', ' AS inventory_boundary_sites_frozen', ' AS missing', 'test_production_relational.py'),
+    ('R-59 user_subsidiary_access_role_holder', 'production_history_check.sql', ' AS user_subsidiary_access_role_holder', ' AS missing', 'test_production_relational.py'),
+    ('R-60 reprice missing', 'production_relational.py', "if action == 'reprice' and type(image.get('tCo2e')) in (float, int):", 'if False:', 'test_production_relational.py'),
+    ('R-60 PG requirement', 'production_rehearsal.py', "'test_admission_matches_origin_restore',", "'test_incomplete',", 'test_production_evidence.py'),
+    ('R-61 user site', 'production_rehearsal.py', "                    '-s',", "                    '-B',", 'test_production_evidence.py'),
+    ('R-61 ignored infra', 'production_rehearsal.py', "'--porcelain', '--ignored', '--', 'infra'", "'--porcelain', '--', 'infra'", 'test_production_evidence.py'),
+    ('R-61 isolated bytecode', 'production_rehearsal.py', "'pycache_prefix=' + cache", "'unrelated=' + cache", 'test_production_evidence.py'),
+    ('R-63 send hook off', 'production_evidence.py', "require(managed['hook_send_email_enabled'] is True,", 'require(True,', 'test_production_release_guards.py'),
+    ('R-63 unchanged Auth', 'infra/tests/test_production_gotrue.py', 'if before != after:', 'if False:', 'test_production_gotrue.py'),
+    ('R-64 UAI exact set', 'production_authority.py', "names == review.get('identities', {}).get(key)", 'True', 'test_production_authority.py'),
+    ('R-64 Graph SKU binding', 'production_authority.py', "observed == approval.get('skus')", 'True', 'test_production_authority.py'),
+    ('R-64 exact license error', 'production_authority.py', "and reply == {'error': {'code': 'NotLicensed', 'message': approval['message']}}", 'and True', 'test_production_authority.py'),
+    ('R-64 principal and owners', 'production_authority.py', 'credentials == expected[principal]', 'True', 'test_production_authority.py'),
+    ('R-64 PIM scoped read', 'production_authority.py', "'&$filter=atScope()'", "'&$filter=unscoped()'", 'test_production_authority.py'),
+    ('R-64 CLI error boundary', 'production_authority.py', "if result.returncode and any('/roleEligibilityScheduleInstances?' in arg for arg in args):", "if result.returncode:", 'test_production_authority.py'),
+    ('R-65 lease id before acquire', 'production_receipt.py', 'self.persist_lease(dict(lease=lease, identity=identity, target=digest(self.url)))', 'pass', 'test_production_transport.py'),
+    ('R-65 no writer proof', 'production_release.py', "        artifact(PRIVATE, owner, candidate, 'no_active_writer', lease)\n", '', 'test_production_release.py'),
+    ('R-65 active sessions', 'production_release.py', '        destination_writers_stopped(production_db(owner))\n        return receipt.release_recorded', '        return receipt.release_recorded', 'test_production_release.py'),
+    ('R-66 refresh token before apply', 'production_terraform.py', '        verify_changed_tokens(owner, observed)', '        pass', 'test_production_terraform.py'),
+    ('R-66 token evidence', 'production_qualification.py', "row.get('dnsauth_txt') == row['validation_token']", 'True', 'test_production_qualification.py'),
+    ('R-66 stale TXT', 'production_terraform.py', 'and answers[0][2:] == [\'IN\', \'TXT\', \'"\' + token + \'"\']', 'and True', 'test_production_terraform.py'),
+    ('R-26 logout', 'production_build.py', "['docker', 'logout', seal['registry']]", "['docker', 'version']", 'test_production_build.py'),
+    ('R-44 stray permit', 'terraform_run.py', "os.path.lexists(infra / 'production-permit.json')", 'False', 'test_production_terraform.py'),
+    ('R-44 stray inputs', 'terraform_run.py', "any((infra / 'terraform').glob('*/release-inputs.json'))", 'False', 'test_production_terraform.py'),
+    # Round 4. Each replacement must fail a named assertion in the focused suite.
+    ('R-68 reason', 'production_authority.py', "and reason == approval.get('reason')", 'and True', 'test_production_authority.py'),
+    ('R-68 CLI format', 'production_authority.py', "rb'ERROR: ([A-Za-z ]+)\\((\\{[^\\r\\n]*\\})\\)\\r?\\n?'", "rb'ERROR: ([A-Za-z ]*)\\(?(\\{[^\\r\\n]*\\})\\)?\\r?\\n?'", 'test_production_authority.py'),
+    ('R-68 single line', 'production_authority.py', 'match = re.fullmatch(rb', 'match = re.match(rb', 'test_production_authority.py'),
+    ('R-68 exact body', 'production_authority.py', "set(payload) == {'error'}", "'error' in payload", 'test_production_authority.py'),
+    ('R-68 mixed response', 'production_authority.py', 'if match and not result.stdout:', 'if match:', 'test_production_authority.py'),
+    ('R-68 duplicate fields', 'production_authority.py', ', object_pairs_hook=_unique_fields', '', 'test_production_authority.py'),
+    ('R-69 no digrc', 'production_terraform.py', "'HOME': home, 'PATH': os.defpath", "'HOME': '.', 'PATH': os.defpath", 'test_production_terraform.py'),
+    ('R-69 dig arguments', 'production_terraform.py', "'dig',\n", "'dig', '-r',\n", 'test_production_terraform.py'),
+    ('R-69 both servers', 'production_terraform.py', 'for server in servers:', 'for server in servers[:1]:', 'test_production_terraform.py'),
+    ('R-69 both applications', 'production_terraform.py', "if item['name'] != 'certificate':", "if item['name'] != 'certificate' or item['index']=='api':", 'test_production_terraform.py'),
+    ('R-69 dig exit', 'production_terraform.py', 'result.returncode == 0\n                and', 'True\n                and', 'test_production_terraform.py'),
+    ('R-69 rcode', 'production_terraform.py', "and 'status: NOERROR,' in result.stdout", 'and True', 'test_production_terraform.py'),
+    ('R-69 authoritative', 'production_terraform.py', "and re.search(r'^;; flags: [^;]*\\baa\\b', result.stdout, re.M)", 'and True', 'test_production_terraform.py'),
+    ('R-69 answer count', 'production_terraform.py', "and re.search(r'^;; flags: [^;]+;\\s+QUERY: 1, ANSWER: 1,', result.stdout, re.M)", 'and True', 'test_production_terraform.py'),
+    ('R-69 multiple answers', 'production_terraform.py', 'and len(answers) == 1', 'and len(answers) >= 1', 'test_production_terraform.py'),
+    ('R-69 host', 'production_terraform.py', "and answers[0][0].lower() == host + '.'", 'and True', 'test_production_terraform.py'),
+    ('R-79 logout after success', 'production_build.py', "    finally:\n        subprocess.run(\n            ['docker', 'logout', seal['registry']], env=env, capture_output=True, check=True, timeout=60\n        )", "    except BaseException:\n        subprocess.run(\n            ['docker', 'logout', seal['registry']], env=env, capture_output=True, check=True, timeout=60\n        )\n        raise", 'test_production_build.py'),
+    ('R-79 interactive bootstrap', 'terraform_run.py', 'not sys.stdin.isatty() or ', '', 'test_production_terraform.py'),
+    ('R-79 dangling permit', 'terraform_run.py', "os.path.lexists(infra / 'production-permit.json')", "(infra / 'production-permit.json').is_file()", 'test_production_terraform.py'),
+    ('F42', 'production_release.py', "    require(not (PRIVATE / ('applied-' + stage + '.json')).exists(), 'Stage already recorded.')", '    pass', 'test_production_release.py'),
+    ('R-72 ignored lock vectors', 'production_rehearsal.py', "    'apps/api/src/users/production-hold.spec.ts',\n", '', 'test_production_evidence.py'),
+    ('R-72 ignored inputs', 'production_rehearsal.py', "'infra', *REHEARSAL_INPUTS", "'infra'", 'test_production_evidence.py'),
+    ('N02', 'production_rehearsal.py', "env = {k: os.environ[k] for k in ('PATH', 'HOME')}", 'env = dict(os.environ)', 'test_production_evidence.py'),
+    ('N03', 'production_rehearsal.py', '                stdin=subprocess.DEVNULL,\n', '', 'test_production_evidence.py'),
+    ('N10', 'production_rehearsal.py', "and digest(candidate) == owner.review['candidate_sha256']", 'and True', 'test_production_evidence.py'),
+    ('N11', 'production_rehearsal.py', 'tracked and tracked == tree(source, sha)', 'tracked == tree(source, sha)', 'test_production_evidence.py'),
+    ('N13', 'production_evidence.py', "and type(result.get('library_skipped')) is int", 'and True', 'test_production_release_guards.py'),
+    ('N15', 'production_evidence.py', "k.endswith(('_enabled', '_uri'))", "k.endswith('_enabled')", 'test_production_release_guards.py'),
+    ('R-74 idle', 'production_transfer.py', "usename='tonyai_runtime'", "usename='tonyai_runtime' AND state<>'idle'", 'test_production_transport.py'),
+    ('R-74 database', 'production_transfer.py', "usename='tonyai_runtime'", "usename='tonyai_runtime' AND datname=current_database()", 'test_production_transport.py'),
+    ('R-74 missing result', 'production_transfer.py', 'quiet is True', 'quiet is not False', 'test_production_transport.py'),
+    ('N26', 'production_transfer.py', 'quiet is True', 'bool(quiet)', 'test_production_transport.py'),
+    ('R-76 retired', 'production_history_check.sql', 'WHERE p.retired_at IS NOT NULL', 'WHERE false', 'test_production_relational.py'),
+    ('R-76 periods', 'production_history_check.sql', 'count(DISTINCT entry_party)>1', 'count(DISTINCT entry_party)>2', 'test_production_relational.py'),
+    ('R-76 last month', 'production_history_check.sql', ' AND b.last_month<=s.last_month', '', 'test_production_relational.py'),
+    ('R-76 auditor', 'production_history_check.sql', "m.role IN ('masterkey','auditor')", "m.role IN ('masterkey')", 'test_production_relational.py'),
+    ('R-76 flag name', 'production_history_check.sql', 'AS retired_invitation_history', 'AS invitations', 'test_production_relational.py'),
+    ('N41', 'production_relational.py', "            or int(r['first_month']) < int(parent['first_month'])\n", '', 'test_production_relational.py'),
+    ('N23', 'production_transfer.py', "and sql.startswith('BEGIN ISOLATION LEVEL READ COMMITTED;')", 'and True', 'test_production_failures.py'),
+    ('N24', 'production_transfer.py', '            self.destination\n            and not copying', '            not copying', 'test_production_failures.py'),
+    ('N22', 'production_transfer.py', '|\\bALTER\\s+(?:ROLE|DATABASE)\\b', '', 'test_production_failures.py'),
+    ('R-77 trigger', 'production_transfer.py', '|\\b(?:DISABLE|ENABLE\\s+(?:REPLICA|ALWAYS))\\s+TRIGGER\\b', '', 'test_production_failures.py'),
+    ('R-77 drop', 'production_transfer.py', '|\\bDROP\\s+TRIGGER\\b', '', 'test_production_failures.py'),
+    ('R-77 session', 'production_transfer.py', '|\\bSESSION\\s+AUTHORIZATION\\b', '', 'test_production_failures.py'),
+    ('R-77 reset', 'production_transfer.py', '|\\bRESET\\s+ALL\\b', '', 'test_production_failures.py'),
+    ('R-77 execute', 'production_transfer.py', '|\\bEXECUTE\\b', '', 'test_production_failures.py'),
+    ('R-77 COPY payload', 'production_transfer.py', '            if copying:\n                copying =', '            if copying:\n                statements.append(line)\n                copying =', 'test_production_failures.py'),
+    ('R-79 monitored', 'production_release.py', "    require_stage('monitored', candidate)\n    if operation", '    if operation', 'test_production_release_guards.py'),
+    ('N19', 'production_release.py', "reconciled['identity'] == identity\n                and reconciled['proof']", "reconciled['proof']", 'test_production_release.py'),
+    ('N20', 'production_release.py', "and reconciled['bans_sha256'] == digest(state['original_bans'])", 'and True', 'test_production_release.py'),
+    ('N21', 'production_release.py', "        require(not (PRIVATE / 'applied-open.json').exists(), 'Transfer window closed.')", '        pass', 'test_production_release.py'),
+    ('N30', 'production_receipt.py', "state and state.get('identity') == identity and state.get('status') in ('started', 'complete')", "state and state.get('status') in ('started', 'complete')", 'test_production_transport.py'),
+    ('N31', 'production_receipt.py', "and record.get('target') == digest(self.url)", 'and True', 'test_production_transport.py'),
+    ('N32', 'production_receipt.py', 'self.recorded(identity, digest(record)) == record', 'True', 'test_production_transport.py'),
+    ('N33', 'production_receipt.py', "and state.get('status') in ('started', 'complete')", 'and True', 'test_production_transport.py'),
+    ('F32', 'production_evidence.py', "and digest(inventory) == probe['inventory_sha256'] == probe['cleanup']['removed_inventory_sha256']", "and probe['inventory_sha256'] == probe['cleanup']['removed_inventory_sha256']", 'test_production_failures.py'),
+    ('R-79 cleanup digest', 'production_evidence.py', " == probe['cleanup']['removed_inventory_sha256']", '', 'test_production_failures.py'),
+    ('F106', 'production_capture.py', ' and not any(archive.directory.iterdir())', '', 'test_production_transfer.py'),
+    ('R-79 archive binding', 'production_capture.py', 'archive.binding == digest(binding) and not any(archive.directory.iterdir())', 'not any(archive.directory.iterdir())', 'test_production_transfer.py'),
+ ]:
+    PRODUCTION_MUTANTS.append((label, filename, original, mutant))
+    PRODUCTION_TESTS[label] = suite
+MUTANTS.extend(PRODUCTION_MUTANTS)
+
+
 def main():
     # A green control run prevents existing failures masquerading as killed mutants.
     started = time.monotonic()
@@ -269,6 +542,9 @@ def main():
             # local-only guard test executes its copied script, never the original.
             root = INFRA.parent
             for relative in ('supabase/config.toml', 'pnpm-lock.yaml', 'scripts/rls-probes.mjs', 'scripts/compose-dev.sh', 'packages/db/scripts/runtime-role.mjs',
+                             'apps/api/src/users/auth-hold.ts', 'apps/api/src/users/production-hold.spec.ts',
+                             'apps/api/src/users/auth-admin.service.ts', 'apps/api/src/users/invitation-delivery.service.ts',
+                             'infra/runbooks/15-production-relational.md',
                              'apps/api/src/common/runtime-config.ts', 'apps/api/Dockerfile', 'apps/web/Dockerfile', 'docker-compose.yml',
                              # The registration tests hold the vault's code shape to the API's own, and
                              # refuse for a vault the development code these two files publish.
@@ -330,6 +606,19 @@ def main():
                 'unbound stage from the shell ignored': 'test_qa_autodeploy.py',
             }
             pattern = overrides.get(name, pattern)
+            if filename.startswith('production_'):
+                module = filename.removeprefix('production_')
+                if name.startswith('production '):
+                    pattern = 'test_production_failures.py'
+                elif name.startswith('HOLD '):
+                    pattern = 'test_production_qualification_activation.py'
+                elif module in ('transfer.py', 'storage.py', 'capture.py', 'receipt.py'):
+                    pattern = 'test_production_transport.py'
+                elif module == 'release.py':
+                    pattern = 'test_production_release_guards.py'
+                else:
+                    pattern = 'test_production_' + module
+            if name in PRODUCTION_TESTS: pattern = PRODUCTION_TESTS[name]
             if name.startswith('mail '): pattern = 'test_mail_settings.py'
             if name.startswith('registration '): pattern = 'test_registration_settings.py'
             if name.startswith('evidence assistant '): pattern = 'test_evidence_assistant_settings.py'
@@ -341,7 +630,7 @@ def main():
             if control.returncode:
                 sys.exit('INVALID: unmodified disposable-copy tests do not pass: ' + name)
             control_seconds = time.monotonic() - control_started
-            path = target.parent / filename if filename.startswith('.github/') else target / 'scripts' / filename
+            path = target.parent / filename if filename.startswith(('.github/', 'apps/', 'infra/')) else target / 'scripts' / filename
             source = path.read_text()
             if source.count(before) != 1:
                 sys.exit('FAIL: mutation anchor changed: ' + name)
@@ -355,7 +644,7 @@ def main():
             runner = """import json, sys, unittest
 suite = unittest.defaultTestLoader.discover(sys.argv[1], pattern=sys.argv[2])
 result = unittest.TextTestRunner(stream=sys.stderr).run(suite)
-print(json.dumps({'failures': len(result.failures), 'errors': len(result.errors)}))
+print(json.dumps({'failures': len(result.failures), 'errors': len(result.errors), 'cases': sorted({case.id().split(' ')[0] for case,_ in result.failures})}))
 """
             test_started = time.monotonic()
             result = subprocess.run([sys.executable, '-c', runner, str(target / 'tests'), pattern], cwd=target.parent, capture_output=True, text=True)
@@ -366,6 +655,8 @@ print(json.dumps({'failures': len(result.failures), 'errors': len(result.errors)
                 sys.exit('INVALID: mutation caused a test error, not an assertion failure: ' + name)
             if not summary['failures']:
                 sys.exit('SURVIVED: ' + name)
+            if name in PRODUCTION_TESTS:
+                print('ASSERTIONS ' + json.dumps([name, filename, source.count('\n', 0, source.index(before)) + 1, summary['cases']]), flush=True)
             print(f'KILLED: {name} | control={control_seconds:.2f}s '
                   f'mutant={time.monotonic() - test_started:.2f}s '
                   f'total={time.monotonic() - mutant_started:.2f}s', flush=True)

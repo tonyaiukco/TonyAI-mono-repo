@@ -78,6 +78,35 @@ Run it with `node --test infra/tests/docs_knowledge.test.mjs`. CI runs it in the
 
 **A new edition of a signed source.** A correction to a reviewer-signed source is a new file, a new edition, never an edit of the signed one. Add the new file's path to `FROZEN_PATHS` when something cites it, and when it is signed, its SHA-256 to `SIGNED_DIGESTS`. The old file and its digest never change.
 
+## Production release tests
+
+Run the default production suite from the repository root with Python 3.12
+and the infrastructure test dependencies. The suite uses synthetic records
+and provider doubles. Run the API user tests directly when either side of
+the Python and TypeScript HOLD contract changes.
+
+```bash
+python3 -B -m unittest discover -s infra/tests -p 'test_production_*.py' -v
+pnpm --filter @tonyai/api test src/users
+```
+
+Only with owner approval and the matching cached images, enable the
+disposable PostgreSQL 17 and GoTrue rehearsals. The PostgreSQL cases
+apply the candidate migrations to an isolated database and compare
+admission with real origin-mode SQL. GoTrue uses synthetic accounts
+and an isolated SMTP sink. Neither case needs a running local Supabase
+stack, a hosted URL or a customer export. Keep both flags unset in CI.
+
+```bash
+TONYAI_LOCAL_PG_REHEARSAL=1 TONYAI_LOCAL_GOTRUE_REHEARSAL=1 python3 -B -m unittest discover -s infra/tests -p 'test_production_*.py' -v
+```
+
+The release evidence comes from the [candidate-bound rehearsal](../../infra/runbooks/14-production-release.md#evidence-and-independent-review).
+Use the owner command `rehearse` from the reviewed clean helper checkout.
+It checks the source, helper, image IDs and exact suite transcripts.
+A successful local test run cannot clear the hosted mail stop or grant
+permission to copy data or open the service.
+
 ## Test feedback measurements
 
 ### Baseline

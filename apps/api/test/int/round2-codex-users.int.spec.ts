@@ -90,7 +90,7 @@ const electricity = (subsidiaryId: string): UserAccessGrantDTO => ({ subsidiaryI
 async function deliver(generationId: string): Promise<string> {
   const texts: string[] = [];
   const transport: MailTransport = { sendMail: vi.fn(async (m: { text: string }) => { texts.push(m.text); return {} as never; }) as never };
-  const authAdmin = { ensureUser: vi.fn(async () => ({ banned: false })) };
+  const authAdmin = { isHeld: async () => false, ensureUser: vi.fn(async () => ({ banned: false })) };
   const outcome = await new InvitationDeliveryService(authAdmin as never, new MailService(transport, MAIL), {} as never).deliver(runtime, generationId);
   expect(outcome).toEqual({ delivered: true });
   return /\/invitation#token=([A-Za-z0-9_-]{43})/.exec(texts[0]!)![1]!;

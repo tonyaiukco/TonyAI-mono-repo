@@ -1,15 +1,7 @@
-import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import type { PrismaClient } from '@tonyai/db';
 import { AuthAdminError, AuthAdminService } from './auth-admin.service';
-
-// "TAUS" — the first key of the two-int advisory lock, apart from the tenant
-// admin lock ("TADM") and the period locks ("TPLK").
-const AUTH_SYNC_LOCK_NAMESPACE = 0x54415553;
-
-function authSyncLockKey(profileId: string): number {
-  return createHash('sha256').update(profileId).digest().readInt32BE(0);
-}
+import { AUTH_SYNC_LOCK_NAMESPACE, authSyncLockKey } from './auth-hold';
 
 /**
  * Brings Supabase Auth's ban in line with `profiles.disabled_at` (K4) — after
@@ -45,7 +37,7 @@ export class AuthSyncService {
           if (!profile?.authSyncPendingSince) return true;
           const banned = profile.disabledAt !== null;
           await this.authAdmin.setBanned(profileId, banned);
-          // The call replaced the password, so Auth has just ended every
+          // A transfer hold remains terminal. Otherwise the rotation ended every
           // session the account had — one begun after the enable's commit
           // included, with credentials Auth still accepted. Its access token
           // must die at the API too (Codex re-review, finding 1): the boundary

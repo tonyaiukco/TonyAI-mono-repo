@@ -109,6 +109,8 @@ run "{name}" {{
         if result.returncode:
             raise RuntimeError(result.stdout + result.stderr)
     policy_path.write_text(json.dumps(policy))
+    from production_mock_plans import check_stages
+    check_stages(folder, policy, source, run)
     if foundation:
         tests += scenario('empty_production', fields, checks.replace('GROUP', group))
         tests += scenario('production_hosts', dict(fields, public_hosts=hosts), '')

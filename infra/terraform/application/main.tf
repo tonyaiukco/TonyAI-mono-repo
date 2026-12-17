@@ -20,6 +20,7 @@ resource "azapi_resource" "app" {
       # customDomains only once public hosts are configured, so an unset input plans no change.
       ingress = merge(
         { external = true, allowInsecure = false, targetPort = each.value.port, transport = "auto" },
+        { for key, rules in { ipSecurityRestrictions = local.ingress_rules } : key => rules if var.foundation.environment == "production" },
         { for key, domains in { customDomains = try(local.custom_domains[each.key], []) } : key => domains if length(domains) > 0 }
       )
       registries = [{ server = local.registry, identity = local.identity_ids[each.key] }]
@@ -45,7 +46,7 @@ resource "azapi_resource" "app" {
         }]
       }]
       scale = {
-        minReplicas = each.key == "api" ? 1 : 0
+        minReplicas = each.key == "api" && (var.foundation.environment != "production" || try(local.permit.stage, "") == "open") ? 1 : 0
         maxReplicas = each.key == "api" ? 1 : 2
         rules       = each.key == "api" ? [] : [{ name = "http", http = { metadata = { concurrentRequests = "10" } } }]
       }
