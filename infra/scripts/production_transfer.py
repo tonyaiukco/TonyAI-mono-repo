@@ -15,6 +15,113 @@ from production_receipt import complete
 from production_storage import Objects, read_index
 
 
+_REFUSAL = 'Only a guarded destination transaction is allowed.'
+
+# Independent of the producer. Each placeholder belongs to one specific loop.
+_STORAGE = "EXECUTE format('SELECT EXISTS (SELECT FROM storage.%I)', target) INTO populated;"
+_AUTH = "EXECUTE format('SELECT EXISTS (SELECT FROM auth.%I)', target) INTO populated;"
+_FK = """EXECUTE format('SELECT EXISTS(SELECT FROM %s c WHERE (%s) AND NOT EXISTS
+                   (SELECT FROM %s p WHERE %s))',fk.child,
+                   CASE WHEN fk.match_type='f' THEN fk.any_set ELSE fk.all_set END,
+                   fk.parent,fk.joined) INTO bad;"""
+
+
+def _reviewed(block, expressions, fingerprint):
+    for index, expression in enumerate(expressions):
+        require(block.count(expression) == 1, _REFUSAL)
+        block = block.replace(expression, f'<statement {index}>')
+    require(digest(block) == fingerprint, _REFUSAL)
+
+
+def _templates():
+    # Pin the entire finite vocabulary, including every quoted identifier and
+    # procedural body. Regenerate the digest only after reviewing SQL changes.
+    r = relational
+    origin = r._assert_sql("current_setting('session_replication_role')='origin'")
+    auth = r._assert_sql(f'NOT ({r.UNSUPPORTED} OR {r.CREDENTIALS})')
+    catalog = r._catalog()
+    before = [
+        r.SETTINGS,
+        "SET LOCAL tonyai.membership_pending = 'on';",
+        origin, auth,
+        'CREATE TEMP TABLE initial_catalog ON COMMIT DROP AS ' + catalog + ' AS evidence;',
+        'CREATE TEMP TABLE reviewed_catalog(evidence jsonb) ON COMMIT DROP;',
+        'COPY pg_temp.reviewed_catalog FROM STDIN;',
+        r._assert_sql(
+            '(SELECT evidence FROM pg_temp.initial_catalog) = (SELECT evidence FROM pg_temp.reviewed_catalog)'
+        ),
+    ]
+    after = [
+        """UPDATE public.organisations o SET archived_at=s.archived_at
+       FROM pg_temp.x_public_organisations s WHERE s.id=o.id AND s.archived_at IS NOT NULL;""",
+        'SET CONSTRAINTS ALL IMMEDIATE;',
+        auth, r._assert_sql('(' + catalog + ') = (SELECT evidence FROM pg_temp.initial_catalog)'), origin,
+    ]
+    tables = {}
+    for table, fields in r.COLUMNS.items():
+        check = r._equal_sql(table)
+        reviewed = table in r.REVIEW_ONLY
+        tables[table] = (
+            len(fields), r._stage(table, []).split('\n')[:2],
+            check if reviewed else r._assert_sql(f'NOT EXISTS(SELECT FROM {table})'),
+            None if reviewed else r._insert(table), check,
+        )
+    return before, after, tables
+
+
+def _guard_transaction(sql):
+    before, after, tables = _templates()
+    require(digest([before, after, tables]) == 'cdeb7716cd128e17034a18a1bfa6ac6d8562b7a994765ad1a948d58e52142464', _REFUSAL)
+    require('\r' not in sql and '\x00' not in sql, _REFUSAL)
+    lines = iter(sql.split('\n'))
+
+    def expect(statement):
+        for expected in statement.split('\n'):
+            require(next(lines, None) == expected, _REFUSAL)
+
+    def copy_rows(width):
+        count = 0
+        for line in lines:
+            if line == r'\.':
+                return count
+            cells = line.split('\t')
+            require(len(cells) == width, _REFUSAL)
+            for cell in cells:
+                require(cell == r'\N' or not re.search(r'\\(?![\\tnr])', cell.replace('\\\\', '')), _REFUSAL)
+            count += 1
+        raise SafeFailure(_REFUSAL)
+
+    expect('BEGIN ISOLATION LEVEL READ COMMITTED;')
+    expect(before[0])
+    expect(relational.EMPTY_STORES)
+    expect(before[1])
+    lock = re.fullmatch(r'LOCK TABLE (.+) IN SHARE ROW EXCLUSIVE MODE NOWAIT;', next(lines, ''))
+    require(lock, _REFUSAL)
+    order = lock[1].split(', ')
+    require(sorted(order) == sorted(tables), _REFUSAL)
+    for statement in before[2:-1]:
+        expect(statement)
+    require(copy_rows(1) == 1, _REFUSAL)
+    expect(before[-1])
+    inserts = []
+    for table in order:
+        width, headers, check, insert, _ = tables[table]
+        for header in headers:
+            expect(header)
+        if copy_rows(width) and insert:
+            inserts.append(insert)
+        expect(check)
+    for statement in inserts + after[:2]:
+        expect(statement)
+    for table in order:
+        expect(tables[table][-1])
+    expect(relational.CHECK_FKS)
+    for statement in after[2:]:
+        expect(statement)
+    expect('COMMIT;')
+    require(list(lines) == [''], _REFUSAL)
+
+
 class Database:
     def __init__(self, owner, project, url, key, destination):
         validate_pooler(url, project, 5432)
@@ -59,33 +166,12 @@ class Database:
         return self._psql(sql, False)
 
     def execute(self, sql):
-        # Inspect only the generated statements. COPY payloads are escaped
-        # business data and may legitimately contain SQL examples.
-        statements = []
-        copying = False
-        for line in sql.split('\n'):
-            if copying:
-                copying = line != r'\.'
-                continue
-            if re.fullmatch(r'COPY pg_temp\.(?:x_[a-z_0-9]+|reviewed_catalog) FROM STDIN;', line):
-                copying = True
-            statements.append(line)
-        executable = '\n'.join(statements).replace("current_setting('session_replication_role')", '')
-        # These two fixed checks use dynamic SELECTs for provider stores and FK metadata.
-        # Match entire generated blocks, never just a tag or the first EXECUTE.
-        executable = executable.replace(relational.EMPTY_STORES, '').replace(relational.CHECK_FKS, '')
-        require(
-            self.destination
-            and not copying
-            and sql.startswith('BEGIN ISOLATION LEVEL READ COMMITTED;')
-            and not re.search(
-                r'(?i)session_replication_role|U&"|\bset_config\b|\bALTER\s+(?:ROLE|DATABASE)\b'
-                r'|\b(?:DISABLE|ENABLE\s+(?:REPLICA|ALWAYS))\s+TRIGGER\b'
-                r'|\bDROP\s+TRIGGER\b|\bSESSION\s+AUTHORIZATION\b|\bRESET\s+ALL\b|\bEXECUTE\b',
-                executable,
-            ),
-            'Only a guarded destination transaction is allowed.',
-        )
+        _reviewed(relational.EMPTY_STORES, [_STORAGE, _AUTH],
+                  '828199c8880ebbea43f5d404d0f212b5bc550cc13b8c653f35ed629878359c10')
+        _reviewed(relational.CHECK_FKS, [_FK],
+                  '4e04efce2743e1b0dfbe73bbeb30d7a03c7c890ad805841a8c85641b83712115')
+        require(self.destination, _REFUSAL)
+        _guard_transaction(sql)
         self.owner.confirm('execute guarded production transaction', digest(sql), paid=True)
         return self._psql(sql, True)
 

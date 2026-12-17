@@ -68,6 +68,26 @@ each SQL file in order. Obtain separate approval for the CI run and each QA
 revision read. If QA moves before the snapshot, obtain fresh acceptance. Do
 not pause automated deployment or silently substitute a different revision.
 
+## Plan approval and certificate drift
+
+For the initial [production foundation](12-production-foundation.md), inspect
+the saved plan and confirm interactively with `yes`. The helper checks the
+saved bytes against their pre-inspection SHA-256 before applying that file.
+A pipe, decline or changed plan stops bootstrap. Later release stages use
+their own saved plan and approval. Keep ingress restricted.
+
+Follow [certificate qualification](16-production-qualification.md). Keep
+the CNAME and `asuid.<host>` ownership TXT intact. A changed certificate
+validation token requires fresh `_dnsauth.app.tonyai.io.` or
+`_dnsauth.api.tonyai.io.` TXT evidence. Review every server in the independent
+`dns_authorities` list and approve each affected host and server read separately.
+The helper runs `dig @SERVER HOST. TXT +norecurse +noall +comments +answer +tries=1 +time=5`
+with a fresh empty HOME, system default PATH and LC_ALL=C only. Each process
+has ten seconds. Require one successful, authoritative, untruncated response
+with one question and one IN TXT answer for that host and exact token.
+Timeout, conflicting evidence or any mismatch stops apply. Investigate
+privately and obtain fresh approval before another read or plan.
+
 ## Build, migrate and verify
 
 The helper and accepted source must have identical tracked Terraform roots,
@@ -80,7 +100,13 @@ digest, incomplete read or error. Never overwrite a tag. Inspect the accepted re
 linux/amd64 provenance. The API receives production settings only at runtime.
 Do not grant either QA automation or a runtime identity import rights.
 For `build-web`, approve ACR login together with logout of this exact
-registry. The helper runs Docker logout in cleanup even after a failed build.
+registry. Clear Docker overrides including DOCKER_CONFIG before entering
+the owner shell. Check the local Unix socket, default configuration under
+HOME, credential helper and Buildx plugin privately. ACR login, push,
+digest pull, inspection, asset extraction and logout share the checked
+PATH, HOME and DOCKER_HOST. Only Buildx receives the reviewed public build
+variables. After successful login expect one logout from that registry even
+on archive or build failure. A failed logout blocks success.
 On interruption or failed logout, review local credentials privately and obtain
 approval for any recovery. Approve the production
 rebuild, push and digest pull. Keep the Buildx plain progress log private
@@ -291,6 +317,50 @@ verify no prior execution is active. Never disable the QA workflow.
 point-in-time check. Maintain independent traffic and writer exclusion
 throughout the entire operation. If a replica wakes or another writer can
 connect, stop and reconcile before any resume. Do not copy unsettled intakes.
+
+### Pending work stops capture
+
+Use the database snapshot instant for both queues. History flags 11 and 12
+signal outstanding generations and Storage work. The private check reports
+only category totals. Open issuance links are `unexpired` or `expired_open`
+at and after expiry. Legacy links stay separate. Only one valid terminal
+outcome with no open key clears a generation. Uploads remain in grace through
+15 minutes, then become stale. Delete leases include their endpoint and
+take precedence. Other deletes are due at next_attempt_at or waiting,
+split by initial versus retry. Unknown or inconsistent items count as
+`unclassified`. Every count blocks, including expired links and stale files.
+Processing imports retain their independent check.
+
+Never clear keys, change leases or remove files to pass a check. Require
+separately authorized, audited application resolution and a fresh clean
+snapshot. Check again before sealing and on archive read. Stop on any new
+work, reconcile partial files privately and obtain new approval. A clean
+count releases no other gate.
+
+### Historical fidelity requirements
+
+Historical restore remains blocked. A matching reference comparison permits
+only the existing baseline check. It grants no authority to install history.
+A future design must bind the encrypted manifest to one stable cutoff and
+reviewed migrations, with an empty or exactly matched destination, catalog,
+owner and privilege checks. See [the admission matrix](15-production-relational.md).
+
+| Decision | Originals to compare together |
+| --- | --- |
+| D-01 | Release IDs, editions and seal times with every factor, conversion, parameter and event, including actor, role, order fields and occurrence time. Compare retired invitations separately by profile with their complete delivery and acceptance history. |
+| D-02 | Boundary ID, version, decision, decided_at and frozen_at with company and site snapshots, stored names, geography, months, policies, cells, sources and linked declarations. Follow boundary_id to dataset content and fingerprint, then dataset_id to issuance, issued_at, audit entity links and artifact ID, path, length and SHA-256. |
+| D-03 | Preserve other historical rows including grants, activity calculations and related audit identities and timestamps. |
+| D-07 | Compare published notice versions, timestamps and both language texts. Disposition remains undecided. |
+
+Require complete row multisets and per-table counts and digests. A future
+owner-only transaction must stage originals in dependency order, validate
+all references, grants, events, audit rows and immutable values before
+commit and roll back on any difference. Never regenerate names, reseal,
+refreeze, restamp or bypass triggers. Private objects cannot roll back with
+SQL. Verify their bytes independently and withhold completion on mismatch.
+Reconcile partial outcomes before any separately approved retry, without
+automatic deletion. Require isolated combined rehearsal, injected failures,
+rollback and independent readback. D-04 still blocks real snapshot rehearsal.
 
 ## One approved cutoff
 

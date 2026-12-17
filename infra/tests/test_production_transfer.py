@@ -1,12 +1,13 @@
 """Isolated cutoff, encryption, object inventory and interrupted initialization."""
 
 import hashlib
+import json
 import sys
 import tempfile
 import unittest
 from copy import deepcopy
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
@@ -138,6 +139,67 @@ class Transfer(unittest.TestCase):
 
     def seal(self):
         return capture(BINDING, GATES, self.qa, self.target, self.archive, Mock())
+
+    def test_pending_capture_reads(self):
+        for pending_read in (1, 2):
+            with self.subTest(pending_read=pending_read), tempfile.TemporaryDirectory() as folder:
+                archive = Archive(Path(folder), bytes(range(32)), BINDING)
+                query = self.qa.query
+                reads = 0
+
+                def snapshot(sql):
+                    nonlocal reads
+                    result = query(sql)
+                    if 'snapshot_at' in result:
+                        reads += 1
+                        if reads == pending_read:
+                            add(result, 'public.storage_intents', kind='unknown', object_path='private')
+                    return result
+
+                files = deepcopy(self.qa.files)
+                with (
+                    patch.object(self.qa, 'query', side_effect=snapshot),
+                    patch.object(self.target, 'query', wraps=self.target.query) as target,
+                    patch.object(archive, 'frame', wraps=archive.frame) as frame,
+                    self.assertRaisesRegex(SafeFailure, r'^Unsettled upload, cleanup or import\. unclassified=1$'),
+                ):
+                    capture(BINDING, GATES, self.qa, self.target, archive, Mock())
+                self.assertEqual(reads, pending_read)
+                if pending_read == 1:
+                    target.assert_not_called()
+                self.assertNotIn('manifest', [c.args[0] for c in frame.call_args_list])
+                self.assertEqual(self.qa.files, files)
+                self.assertEqual(self.target.writes, 0)
+        # A fresh source read after simulated external resolution.
+        self.assertEqual(load_capture(self.archive, BINDING, self.seal())[0], self.qa.snapshot)
+
+    def test_pending_archive(self):
+        data = deepcopy(self.qa.snapshot)
+        add(data, 'public.invitation_issuances', open_key='private')
+        manifest = dict(binding=BINDING, source=digest(data), catalog=digest(data['catalog']),
+                        scope=measurements(data['tables'], {}), snapshot_at=data['snapshot_at'])
+        frames = dict(snapshot=data, manifest=manifest, objects=[])
+        archive = Mock(binding=digest(BINDING))
+        archive.frame.side_effect = lambda key: json.dumps(frames[key])
+        with self.assertRaisesRegex(
+            SafeFailure, r'^Outstanding QA invitations require disposition before capture\. unclassified=1$'
+        ):
+            load_capture(archive, BINDING, digest(manifest))
+        self.assertEqual(self.target.writes, 0)
+        self.assertFalse(self.remote.state)
+
+    def test_report_bytes(self):
+        data = source()
+        key = ('report-artifacts', 'historic.pdf')
+        add(data, 'public.report_issuances', storage_path=key[1], size_bytes='4',
+            sha256=hashlib.sha256(b'file').hexdigest())
+        index = {key: dict(size=4, sha256=hashlib.sha256(b'file').hexdigest())}
+        self.assertEqual(verify_copy(data, index, restored(data), index), digest(measurements(restored(data)['tables'], index)))
+        changed = {key: dict(size=4, sha256=hashlib.sha256(b'fake').hexdigest())}
+        with self.assertRaisesRegex(SafeFailure, r'^Missing or inconsistent linked Storage object\.$'):
+            verify_copy(data, changed, restored(data), changed)
+        self.assertEqual(self.target.writes, 0)
+        self.assertFalse(self.remote.state)
 
     def test_end_to_end(self):
         for bucket in BUCKETS:

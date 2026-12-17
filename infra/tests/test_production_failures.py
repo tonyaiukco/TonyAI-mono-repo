@@ -362,6 +362,9 @@ class Failures(unittest.TestCase):
         data = source()
         words = 'ALTER ROLE, set_config, session_replication_role, DISABLE TRIGGER, EXECUTE'
         data['tables']['public.audit_log'][0]['diff'] = '{"example":"' + words + '"}'
+        data['tables']['public.audit_log'][0]['action'] = "line\n\\.\t\r\\copy"
+        expected = []
+        rel.restore(data, empty(), expected.append)
         db = Mock(destination=True)
         try:
             rel.restore(data, empty(), lambda sql: Database.execute(db, sql))
@@ -372,22 +375,87 @@ class Failures(unittest.TestCase):
         self.assertIn(words, sql, 'COPY payload modified or dropped')
         self.assertIn(rel.CHECK_FKS, sql, 'foreign-key check missing')
         self.assertTrue(sql.endswith('COMMIT;\n'), 'restore not committed')
-        db.owner.confirm.assert_called_once()
+        self.assertIn(r'line\n\\.\t\r\\copy', sql)
+        self.assertIn('COPY pg_temp.reviewed_catalog FROM STDIN;', sql)
+        self.assertEqual(sql.count(rel._assert_sql("current_setting('session_replication_role')='origin'")), 2)
+        db.owner.confirm.assert_called_once_with('execute guarded production transaction', digest(expected[0]), paid=True)
+        db._psql.assert_called_once_with(expected[0], True)
+
+    def generated(self):
+        scripts = []
+        rel.restore(source(), empty(), scripts.append)
+        return scripts[0]
+
+    def refused(self, sql, destination=True):
+        from production_transfer import Database
+
+        db = Mock(destination=destination)
+        with self.assertRaises(SafeFailure) as caught:
+            Database.execute(db, sql)
+        self.assertEqual(str(caught.exception), 'Only a guarded destination transaction is allowed.')
+        db.owner.confirm.assert_not_called()
+        db._psql.assert_not_called()
+
+    def test_dynamic_context(self):
+        import re
+
+        for name in ('EMPTY_STORES', 'CHECK_FKS'):
+            block = getattr(rel, name)
+            for expr in re.findall(r'EXECUTE format.*? INTO \w+;', block, re.S):
+                for change in ('', expr * 2, expr.replace('SELECT EXISTS', 'SELECT NOT EXISTS'),
+                               expr + " EXECUTE 'SELECT 1';"):
+                    with self.subTest(name=name, change=change), patch.object(rel, name, block.replace(expr, change)):
+                        self.refused(self.generated())
+                moved = block.replace(expr, '').replace('BEGIN', 'BEGIN ' + expr)
+                with patch.object(rel, name, moved):
+                    self.refused(self.generated())
+
+    def test_copy_framing(self):
+        sql = self.generated()
+        header = 'COPY pg_temp.reviewed_catalog FROM STDIN;'
+        self.refused(sql.replace('COPY pg_temp.x_public_audit_log', 'COPY pg_temp.x_unknown'))
+        for replacement in (
+            r'\gexec', r'\i file', 'COPY pg_temp.x_unknown FROM STDIN;', header + ' ',
+            'DO $$ BEGIN\n' + header + '\nEXECUTE dangerous;\n\\.\nEND $$;',
+            "SELECT 'unterminated\n" + header, '/*\n' + header, '$tag$\n' + header,
+            '\\.\n' + header, header + '\n\\copy', header + '\nextra',
+        ):
+            with self.subTest(replacement=replacement):
+                self.refused(sql.replace(header, replacement))
+        for replacement in ('', '\\. ', '\\.\n\\.', '\\! echo private', '\\.\r'):
+            with self.subTest(terminator=replacement):
+                self.refused(sql.replace('\n\\.\n', '\n' + replacement + '\n', 1))
+        self.refused(sql.replace('\n\\.\n', '\tbad\n\\.\n', 1))
+        self.refused(sql.replace('\n\\.\n', '\\!bad\n\\.\n', 1))
+        self.refused(sql.replace('\n\\.\n', '\rbad\n\\.\n', 1))
+        for cell in ('\x00', r'\.x'):
+            with self.subTest(cell=cell):
+                self.refused(sql.replace(header + '\n', header + '\n' + cell, 1))
+
+    def test_restore_lock(self):
+        sql = self.generated()
+        mode = 'IN SHARE ROW EXCLUSIVE MODE NOWAIT;'
+        for weaker in ('IN ACCESS SHARE MODE NOWAIT;', 'IN SHARE ROW EXCLUSIVE MODE;'):
+            with self.subTest(lock=weaker):
+                self.refused(sql.replace(mode, weaker, 1))
+
+        # Omit both the lock entry and all corresponding staging and verification SQL.
+        order = rel._order(source()['catalog'])
+        order.remove('public.audit_log')
+        with patch.object(rel, '_order', return_value=order):
+            self.refused(self.generated())
 
     def test_destination_only_and_begin_required(self):
-        from production_transfer import Database
-
-        for destination, prefix in [(False, 'BEGIN ISOLATION LEVEL READ COMMITTED;'), (True, 'BEGIN;')]:
-            db = Mock(destination=destination)
-            with self.subTest(destination=destination), self.assertRaisesRegex(SafeFailure, 'guarded destination'):
-                Database.execute(db, prefix + 'SELECT 1; COMMIT;')
-            db._psql.assert_not_called()
-            db.owner.confirm.assert_not_called()
+        sql = self.generated()
+        self.refused(sql, False)
+        self.refused(sql.replace('BEGIN ISOLATION LEVEL READ COMMITTED;', 'BEGIN;'))
+        self.refused(sql.removesuffix('COMMIT;\n'))
+        self.refused(sql + 'COMMIT;\n')
+        self.refused(sql + 'SELECT 1;\n')
+        self.refused(sql.replace('COMMIT;\n', 'ROLLBACK;\n'))
 
     def test_restore_refuses_replica_setting(self):
-        from production_transfer import Database
-
-        db = Mock(destination=True)
+        sql = self.generated()
         for command in [
             ' ALTER TABLE history DISABLE TRIGGER ALL;',
             ' ALTER TABLE history ENABLE REPLICA TRIGGER protected;',
@@ -408,11 +476,26 @@ class Failures(unittest.TestCase):
             'ALTER ROLE postgres SET session_replication_role TO replica;',
             'ALTER DATABASE postgres SET session_replication_role TO replica;',
             '\nSET LOCAL "session_replication_role" TO replica;',
+            'COMMIT; BEGIN;',
+            'END; START TRANSACTION;',
+            'COMMIT/**/AND CHAIN;',
+            'ALTER/**/ROLE postgres RESET ALL;',
+            'CREATE FUNCTION f() RETURNS void LANGUAGE SQL AS $$ SELECT 1 $$;',
+            'CREATE OR REPLACE FUNCTION f() RETURNS void LANGUAGE SQL AS $$ SELECT 1 $$;',
+            'DO $$ BEGIN COMMIT; END $$;',
+            'SET ROLE postgres;',
         ]:
-            with self.subTest(command=command[:62]), self.assertRaisesRegex(SafeFailure, 'guarded destination'):
-                Database.execute(db, 'BEGIN ISOLATION LEVEL READ COMMITTED;' + command)
-        db._psql.assert_not_called()
-        db.owner.confirm.assert_not_called()
+            with self.subTest(command=command[:62]):
+                self.refused(sql.replace('\nCOMMIT;', '\n' + command + '\nCOMMIT;'))
+
+    def test_changed_procedural_guard(self):
+        original = rel._assert_sql
+
+        def changed(condition):
+            return original(condition).replace('BEGIN IF', 'BEGIN COMMIT; IF')
+
+        with patch.object(rel, '_assert_sql', changed):
+            self.refused(self.generated())
 
     def test_low_entropy(self):
         for key in [bytes(32), b'a' * 32, b'abcd' * 8]:
