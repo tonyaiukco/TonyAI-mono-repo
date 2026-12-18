@@ -494,3 +494,16 @@ configuration before any further plan. Stop on replacement or reopening.
 Record the SMTP Entra credential expiry, version and owner reminder in the
 private credential register. Subsequent releases, rollback execution and
 SMTP rotation require separately reviewed tooling.
+
+## D-05 release boundary
+
+R-30 remains unconditional. Capture, import, resume, verify-copy, open plan,
+open apply and activation must stop before owner loading or provider access.
+Expect exactly `Hosted mail suppression is unapproved. Transfer, opening and activation are blocked.`
+Stop on any other result too. No CLI option, environment variable, review
+field, local rehearsal, delivery receipt or hosted observation report can
+authorize these steps. Keep TRANSFER and the independent Auth readback intact.
+Runbooks 15 and 16 describe a local structural consistency check.
+A report that passes this check is never admission input.
+Admission requires a separately reviewed change and fresh target inspection.
+Leave QA deployment, rollback and automation unchanged.

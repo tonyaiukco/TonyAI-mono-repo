@@ -273,6 +273,21 @@ each request, before exercising any separate admin link generation.
 | `/recover` | 403 | 200 |
 | `/resend` for signup | 403 | 200 |
 
+The isolated comparison also uses a loopback HTTP server that refuses both
+requests before lookup. Use separate fresh held and unknown addresses for
+that server and for the original endpoint. The local refusal returns the same
+403, bytes and headers. Direct responses differ in body and headers even
+while the local refusal works. Check cookie and redirect absence, retry and
+quota headers, and elapsed time. These individual observations cannot
+establish timing equivalence or provider quota behavior over time.
+
+For the pinned disposable hook, permission loss and timeout return a 500
+with a hook URI in the message. A raised PostgreSQL exception exposes its
+code and message. Malformed output returns a JSON decoding error. Never
+include user data or credentials in a hook error. A successful discard
+changes both the recovery timestamp and one-time token state without SMTP.
+Reject each of these configurations independently.
+
 The response differences can disclose whether an account exists. This
 denial hook is unsuitable for hosted use. Require indistinguishable
 public responses as well as zero outgoing mail and unchanged Auth state.
@@ -345,3 +360,149 @@ separately reviewed recovery decision.
    On an interrupted reply, reconcile the audit digest and actual state
    before another decision. Never use a retry to override a restriction.
    Any subsequent production recovery message requires separate approval.
+
+## D-05 independent observation protocol
+
+**Stop before data transfer or access.** No provider policy has been
+demonstrated to deny every direct public mail action before lookup while
+retaining eligible password login, refresh, logout, user read, password
+update and single-use verification. The [Send Email Hook](https://supabase.com/docs/guides/auth/auth-hooks/send-email-hook)
+replaces delivery. It cannot normalize a request that never reaches it.
+[Database network restrictions](https://supabase.com/docs/guides/platform/network-restrictions)
+do not isolate the Auth HTTPS endpoint. Browser, SSR and proxy callers use
+the exposed project URL and public key. DNS, CORS, UI hiding and an
+application wrapper cannot establish direct denial. A successful discard
+can still advance recovery time and issue a one-time token. A server-only
+design requires separate proof of upstream isolation and separate review.
+
+1. Require separate owner approval for **each** read, change, send, retry,
+   cleanup, Docker change and cost. Begin with fresh effective access review.
+   Reconcile the deployed Auth build, custom, generated and original hosts,
+   all usable keys including legacy keys, application images, policy,
+   sender and credential versions. Inspect settings after domain binding.
+   Allow only specific grants and bodies. Check password update notifications,
+   email changes and admin isolation. Never forward arbitrary privileged calls.
+2. Require an independently enforced ingress boundary and egress containment
+   during failures. Inspect the effective hook URI, definition digest, owner,
+   grants, invoker rights, fixed search path and non-exposed schema. Only the
+   Auth role needs usage and execution. Reject unknown actions. A hook may
+   never log payloads or tokens. A missing or disabled hook can restore
+   ordinary sending. Do not disable target protections to exercise controls.
+3. Follow [the synthetic inventory](15-production-relational.md#d-05-synthetic-inventory)
+   in isolation first. For a separately authorized lifecycle observe one
+   audited release of the intended UUID, no implicit send, then a fresh
+   authorized reset, exactly one authenticated production message and origin,
+   one successful verification, password setup and login. Reject replay,
+   old links and QA access. Verify a second held account remains unchanged.
+   The live activation command stays blocked.
+4. Inspect source records independently. Reconcile readbacks before, after
+   and at review, and again before any future admission. Revoke the review
+   on drift, uncertain versions, changed controls or lost visibility. Keep
+   the existing positive invitation and recovery receipts separate.
+5. On any doubt keep ingress and dispatch closed. Quarantine uncertain jobs,
+   preserve redacted evidence and seek separate authorization for containment
+   and rollback to a verified closed configuration. Never replay, remove the
+   denial hook as a fallback, erase history or modify QA. For example, a
+   synthetic post-batch control with zero receipts must stop at
+   `Broken transport control.` No retry, cleanup, provider read or opening
+   follows from that result.
+
+### Application blockers
+
+- PasswordResetController returns 202 after client quota. PasswordResetService
+  queues only the address and checks HOLD when the worker runs. A request
+  predating activation can claim cooldown and audit afterward. Check exact
+  normalized email, UUID, regular or exceptional bootstrap eligibility,
+  profile and sync state before any claim, mint and dispatch. Preserve
+  AuthAdminService.isHeld sentinel semantics for sync. It misses ordinary
+  bans and token generation can precede mismatch detection.
+- UserLifecycleService invite and resend via AccessAdminService, registration,
+  OnboardingOperator, OrganisationCreationService and StaffOrganisationsService
+  reach InvitationDeliveryService. An existing identity can receive mail while
+  disabled. A lost generation update can still be followed by MailService.
+  InvitationAcceptanceService.open can mint separately. Check audience, expiry,
+  generation, membership and tenant throughout. UsersQuery exposes attempts,
+  status, times and errors. Keep the entire production flow closed pending
+  D-10 parity for create, resend, list, detail, acceptance, retry and outcomes.
+  No shared contract change is authorized here.
+- AccessAdminService and UserLifecycleService also reach MembershipNoticeService.
+  Pending or failed work can send through MailService independently of Auth.
+  Deny notices including retries. Only individually eligible recovery and
+  invitation delivery may be considered.
+- Require ordering across replicas for disable, enable, sync retry, activation,
+  mint and dispatch. An eligibility generation and fenced lease need separate
+  design review. Drain or invalidate earlier work. Two checks leave a race.
+  Never lock an Auth row over an operation needing it. Reconcile ambiguous
+  outcomes and prove revocation before any authorized retry.
+
+### Local experiment coverage
+
+The mediated side was a local fixed-403 stub; it says nothing about a real mediator.
+
+The disposable GoTrue suite exercises permission loss, a raised error,
+timeout and malformed output. It invokes the unexpected-action check
+directly in SQL. The unprotected control starts without a hook. The suite
+does **not** exercise disabling an installed hook, configuration drift,
+misdirection, sender fallback or an unexpected action through GoTrue.
+These are required matrix slots with no local experiment behind them.
+The same applies to the fallback event. Keep these experiments open until
+separately approved and observed.
+
+### Private observation format
+
+`production_suppression.verify(path, pin, scope)` checks structural
+consistency only. A return of `None` means the supplied values fit the v1
+format and agree with its constraints. A fabricated report and an identical
+replay can both pass. Neither constitutes evidence of suppression. The
+checker cannot authenticate observations, count actual events, reconstruct
+responses, measure elapsed times or establish cleanup. The three readback
+slots compare against `digest(scope)`. Anyone knowing the scope can copy that
+value without reading the provider. This check detects inconsistent fields
+only. Actual provider readbacks, correlating source records and a one-use
+owner ledger would require independent inspection outside this tool.
+
+Use an exclusive new 0600 regular file up to 128 MiB in a private 0700
+directory, with an absolute physical path without links. Pin SHA-256 of
+exact UTF-8 JSON bytes separately. Use compact JSON (about 97–102 MiB
+for the full v1 matrix). Indenting by two spaces produces about 161.8 MiB
+and exceeds the 128 MiB limit. Version 1 uses purpose
+`hosted-production-suppression`. Bind a fresh nonce, UTC expiry within
+24 hours of start, source and helper commit IDs, matrix digest and the
+non-secret SHA-256 bindings in `BINDINGS`. Use field-specific fingerprints
+for body, headers and cookies. See `test_production_suppression.py` for
+synthetic examples. Never retain addresses, personal identifiers, provider
+bodies, links, tokens, secrets or secret-derived hashes.
+
+### Hosted feasibility and the clean destination
+
+Version 1 is a synthetic exercise. Its 2,495 batches require 1,143,402
+fresh fixtures including timing pairs and 4,990 real control emails.
+The 24-hour expiry window is infeasible under the provider and ACS limits
+assumed for this exercise. There is no “not applicable” slot for an origin
+or credential closed by policy. Background sync, dispatch races, retries
+and notices have no observable HTTP status to supply. Do not fabricate
+one or skip a batch. A v2 design requires an owner decision.
+
+A hosted target lifecycle can occur only after a separately reviewed
+R-30 admission change. Keep the live activation command closed.
+Target-clean means that the destination still satisfies every pre-import
+emptiness and reconciliation check in runbook 15, including the absence of
+fixture-created Auth and application audit rows. Deleting synthetic users
+cannot establish this if immutable history remains. Never delete audit
+rows or exempt them from the checks. If a probe would leave such rows,
+stop before creating the fixture. The isolated rehearsal cannot substitute
+for target proof or satisfy [the release stop](14-production-release.md#d-05-release-boundary).
+
+### Application counterexample mutations
+
+The five tests in `apps/api/src/users/hosted-mail.spec.ts` document current
+counterexamples. Invert them when D-05 or D-10 enforcement lands. The
+disposable API mutation run changes one behavior at a time.
+
+| Test | Mutation |
+| --- | --- |
+| Lookup and post-mint mismatch | Replace `auth_user_mismatch` with `auth_unavailable` after mint. |
+| Pre-activation reset | Change the public response from 202 to 200. |
+| Disable during mint | Return before the provider ban when disabling. |
+| Disabled existing identity | Drop the existing-identity delivery exception. |
+| Failed notice retry | Allow only pending notices to reach dispatch. |

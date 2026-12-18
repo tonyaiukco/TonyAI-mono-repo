@@ -170,6 +170,29 @@ class Evidence(unittest.TestCase):
                 runner.rehearse(self.root, self.owner, self.candidate, 'source')
             self.assertEqual(proc.call_count, 2)
 
+    def test_gotrue_inventory(self):
+        import test_production_gotrue as local
+        self.assertEqual(runner.IMAGES['gotrue'], (local.POSTGRES, local.IMAGE, local.CLIENT), 'GoTrue image mismatch')
+        methods = unittest.defaultTestLoader.getTestCaseNames(local.GoTrueProof)
+        self.assertCountEqual(runner.SUITES['gotrue'], [runner.AUTH + name for name in methods],
+                              'GoTrue method mismatch')
+
+    def test_gotrue_transcript(self):
+        raw, result = rehearsal_data(self.candidate, 'gotrue_rehearsal')
+        expected = ['test_held_mail_suppression', 'test_local_gotrue', 'test_unprotected_mail_control',
+                    'test_discard_mutates_recovery', 'test_separate_verification', 'test_hook_faults']
+        self.assertEqual(runner.SUITES['gotrue'], [runner.AUTH + name for name in expected], 'GoTrue transcript inventory')
+        runner.verify_log(raw, self.candidate, result)
+        line = raw.splitlines(keepends=True)[4]
+        for replacement in (b'', line * 2, line.replace(b'ok', b'skipped'), line.replace(b'discard', b'old')):
+            with self.subTest(replacement=replacement):
+                with self.assertRaises(SafeFailure) as caught:
+                    runner.verify_log(raw.replace(line, replacement), self.candidate, result)
+                self.assertEqual(str(caught.exception), 'Missing or unexpected rehearsal tests.')
+        with self.assertRaises(SafeFailure) as caught:
+            runner.verify_log(raw.replace(b'v2.197.0', b'v2.196.0'), self.candidate, result)
+        self.assertEqual(str(caught.exception), 'Rehearsal source or image header mismatch.')
+
     def test_pinned_rehearsal_inventory(self):
         self.assertIn(
             runner.PG + 'test_admission_matches_origin_restore',
