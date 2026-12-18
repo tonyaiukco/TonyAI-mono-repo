@@ -180,7 +180,7 @@ class Evidence(unittest.TestCase):
     def test_gotrue_transcript(self):
         raw, result = rehearsal_data(self.candidate, 'gotrue_rehearsal')
         expected = ['test_held_mail_suppression', 'test_local_gotrue', 'test_unprotected_mail_control',
-                    'test_discard_mutates_recovery', 'test_separate_verification', 'test_hook_faults']
+                    'test_discard_mutates_recovery', 'test_separate_verification', 'test_hook_faults', 'test_hook_configuration']
         self.assertEqual(runner.SUITES['gotrue'], [runner.AUTH + name for name in expected], 'GoTrue transcript inventory')
         runner.verify_log(raw, self.candidate, result)
         line = raw.splitlines(keepends=True)[4]

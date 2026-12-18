@@ -369,7 +369,11 @@ before live use. This local proof does not exercise hosted mail, DNS or TLS.
 
 ## D-05 synthetic inventory
 
-Use the exact six GoTrue cases pinned by `production_rehearsal.SUITES`.
+Use the exact seven GoTrue cases pinned by `production_rehearsal.SUITES`.
+The configuration case uses fresh held accounts against one disposable
+database. Require C and M on both disabled-hook controls and no SMTP
+activity on the intervening fault requests. See runbook 16 for the
+provider state changes and the limits of the local experiment.
 The four unprotected public requests must each produce C (connection) and
 M (completed message). Compare rejection against unknown accounts and
 compare success with discard against recovery issuance. Use separate

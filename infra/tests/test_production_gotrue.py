@@ -182,56 +182,60 @@ class GoTrueProof(unittest.TestCase):
         )
         self.headers = {}
         for name, port in [('source', 9999), ('dest', 9998)]:
-            secret = secrets.token_hex(32)
-            self.headers[port] = admin_header(secret)
-            hooks = []
-            if name == 'dest' and self.suppress_direct_mail:
-                hooks = [
-                    '-e',
-                    'GOTRUE_HOOK_SEND_EMAIL_ENABLED=true',
-                    '-e',
-                    'GOTRUE_HOOK_SEND_EMAIL_URI=pg-functions://postgres/fixture_hooks/no_direct_mail',
-                ]
-            self.start(
-                IMAGE,
-                *hooks,
+            hook = 'no_direct_mail' if name == 'dest' and self.suppress_direct_mail else None
+            self.start_auth(name, port, hook)
+
+    def start_auth(self, name, port, hook, enabled=True):
+        secret = secrets.token_hex(32)
+        self.headers[port] = admin_header(secret)
+        hooks = []
+        if hook:
+            hooks = [
                 '-e',
-                f'GOTRUE_API_PORT={port}',
+                f'GOTRUE_HOOK_SEND_EMAIL_ENABLED={str(enabled).lower()}',
                 '-e',
-                'GOTRUE_API_HOST=127.0.0.1',
-                '-e',
-                f'API_EXTERNAL_URL=http://127.0.0.1:{port}',
-                '-e',
-                f'GOTRUE_SITE_URL=http://127.0.0.1:{port}',
-                '-e',
-                'GOTRUE_DB_DRIVER=postgres',
-                '-e',
-                f'GOTRUE_DB_DATABASE_URL=postgres://auth_admin@127.0.0.1:5432/{name}?sslmode=disable',
-                '-e',
-                'GOTRUE_DISABLE_SIGNUP=true',
-                '-e',
-                'GOTRUE_SMTP_HOST=127.0.0.1',
-                '-e',
-                'GOTRUE_SMTP_PORT=2525',
-                '-e',
-                'GOTRUE_SMTP_ADMIN_EMAIL=sender@example.invalid',
-                '-e',
-                'GOTRUE_EXTERNAL_EMAIL_ENABLED=true',
-                '-e',
-                'GOTRUE_MAILER_AUTOCONFIRM=true',
-                '-e',
-                'GOTRUE_JWT_SECRET=' + secret,
-                '-e',
-                'GOTRUE_JWT_AUD=authenticated',
-                '-e',
-                'GOTRUE_JWT_ADMIN_ROLES=service_role',
-            )
-            for _ in range(12):
-                if self.request(port, '/health', None)[0] == 200:
-                    break
-                time.sleep(0.2)
-            else:
-                self.fail('Isolated GoTrue startup failed.')
+                f'GOTRUE_HOOK_SEND_EMAIL_URI=pg-functions://postgres/fixture_hooks/{hook}',
+            ]
+        self.start(
+            IMAGE,
+            *hooks,
+            '-e',
+            f'GOTRUE_API_PORT={port}',
+            '-e',
+            'GOTRUE_API_HOST=127.0.0.1',
+            '-e',
+            f'API_EXTERNAL_URL=http://127.0.0.1:{port}',
+            '-e',
+            f'GOTRUE_SITE_URL=http://127.0.0.1:{port}',
+            '-e',
+            'GOTRUE_DB_DRIVER=postgres',
+            '-e',
+            f'GOTRUE_DB_DATABASE_URL=postgres://auth_admin@127.0.0.1:5432/{name}?sslmode=disable',
+            '-e',
+            'GOTRUE_DISABLE_SIGNUP=true',
+            '-e',
+            'GOTRUE_SMTP_HOST=127.0.0.1',
+            '-e',
+            'GOTRUE_SMTP_PORT=2525',
+            '-e',
+            'GOTRUE_SMTP_ADMIN_EMAIL=sender@example.invalid',
+            '-e',
+            'GOTRUE_EXTERNAL_EMAIL_ENABLED=true',
+            '-e',
+            'GOTRUE_MAILER_AUTOCONFIRM=true',
+            '-e',
+            'GOTRUE_JWT_SECRET=' + secret,
+            '-e',
+            'GOTRUE_JWT_AUD=authenticated',
+            '-e',
+            'GOTRUE_JWT_ADMIN_ROLES=service_role',
+        )
+        for _ in range(12):
+            if self.request(port, '/health', None)[0] == 200:
+                break
+            time.sleep(0.2)
+        else:
+            self.fail('Isolated GoTrue startup failed.')
 
     def request(self, port, path, body, admin=False, token=None, method=None):
         headers = {'Content-Type': 'application/json'}
@@ -382,6 +386,9 @@ class GoTrueProof(unittest.TestCase):
     def test_hook_faults(self):
         self.exercise_held_mail(faults=True)
 
+    def test_hook_configuration(self):
+        self.exercise_held_mail(configuration=True)
+
     def compare_ingress(self, path, params, direct, mediated):
         # A local pre-lookup denial is a counterexample: even a uniform
         # response there leaves the original provider endpoint reachable.
@@ -459,7 +466,7 @@ class GoTrueProof(unittest.TestCase):
             """
         self.database('dest', sql)
 
-    def exercise_held_mail(self, verification=False, faults=False):
+    def exercise_held_mail(self, verification=False, faults=False, configuration=False):
         # Do not reuse accounts. A previous generate_link changes the provider
         # cooldown and can hide an SMTP send on an otherwise identical call.
         cases = [
@@ -471,13 +478,17 @@ class GoTrueProof(unittest.TestCase):
         ]
         if faults:
             cases = [(fault, {}, 'recovery') for fault in ('permission', 'failure', 'timeout', 'malformed')]
+        elif configuration:
+            cases = [(name, {}, 'recovery') for name in (
+                'installed', 'disabled', 'misdirected', 'invalid', 'unexpected', 'fallback', 'drift', 'control',
+            )]
         elif self.discard:
             cases = [cases[2]]
         elif not verification:
             cases = cases[:-1]
         old = secrets.token_hex(16)
         accounts = {}
-        compare = self.suppress_direct_mail and not (self.discard or verification or faults)
+        compare = self.suppress_direct_mail and not (self.discard or verification or faults or configuration)
         fixtures = list(cases)
         if compare:
             for prefix in ('direct', 'mediated'):
@@ -533,6 +544,9 @@ class GoTrueProof(unittest.TestCase):
             return state
 
         self.assertEqual(attempts(), '')
+        if configuration:
+            self.check_configuration(accounts, attempts, auth_state)
+            return
         for path, params, kind in cases:
             with self.subTest(endpoint=path):
                 email, uid = accounts[path]
@@ -616,3 +630,82 @@ class GoTrueProof(unittest.TestCase):
                 if self.suppress_direct_mail and not self.discard:
                     assert_unchanged(previous, auth_state())
                 self.assertEqual(attempts()[len(before):], '' if self.suppress_direct_mail else 'CM')
+
+    def check_configuration(self, accounts, attempts, auth_state):
+        # All instances share the same isolated target and loopback SMTP sink.
+        # Keep the original function installed even for the disabled instance.
+        self.start_auth('dest', 9997, 'no_direct_mail', enabled=False)
+        self.database('dest', """
+            CREATE FUNCTION fixture_hooks.other(event jsonb) RETURNS jsonb
+            LANGUAGE sql SECURITY INVOKER SET search_path = pg_catalog AS $$
+              SELECT '{"error":{"http_code":403,"message":"Wrong hook target"}}'::jsonb
+            $$;
+            REVOKE ALL ON FUNCTION fixture_hooks.other(jsonb) FROM PUBLIC;
+            GRANT EXECUTE ON FUNCTION fixture_hooks.other(jsonb) TO auth_admin;
+        """)
+        self.start_auth('dest', 9996, 'other')
+        for name, port in [
+            ('installed', 9998), ('disabled', 9997), ('misdirected', 9996),
+            ('invalid', 9998), ('unexpected', 9996), ('fallback', 9998), ('drift', 9998), ('control', 9997),
+        ]:
+            email, uid = accounts[name]
+            if name == 'unexpected':
+                # GoTrue generates only known actions. Inject a future action at
+                # the SQL boundary of a live recovery request, before denial.
+                self.database('dest', """
+                    CREATE OR REPLACE FUNCTION fixture_hooks.other(event jsonb) RETURNS jsonb
+                    LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog AS $$
+                    BEGIN
+                      IF event #>> '{email_data,email_action_type}' IS DISTINCT FROM 'recovery' THEN
+                        RAISE EXCEPTION 'Expected a recovery event';
+                      END IF;
+                      RETURN fixture_hooks.no_direct_mail(
+                        jsonb_set(event, '{email_data,email_action_type}', '"unexpected"'::jsonb));
+                    END;
+                    $$;
+                """)
+            elif name == 'fallback':
+                self.break_hook('failure')
+            elif name == 'drift':
+                # Same URI and enabled setting, different function semantics.
+                self.database('dest', """
+                    CREATE OR REPLACE FUNCTION fixture_hooks.no_direct_mail(event jsonb) RETURNS jsonb
+                    LANGUAGE sql SECURITY INVOKER SET search_path = pg_catalog AS $$
+                      SELECT '{}'::jsonb
+                    $$;
+                """)
+            before = attempts()
+            previous = auth_state()
+            if name == 'invalid':
+                status, body = self.request(port, '/resend', dict(email=email, type='unexpected'))
+            else:
+                status, body = self.request(port, '/recover', dict(email=email))
+            self.assertFalse('access_token' in body or 'refresh_token' in body, 'Configuration issued credentials')
+            sent = name in ('disabled', 'control')
+            if sent or name == 'drift':
+                self.assertTrue(status == 200 and body == {}, 'Unexpected recovery success response')
+                self.assertEqual(self.database('dest', f"""
+                    SELECT recovery_sent_at IS NOT NULL AND EXISTS (
+                      SELECT FROM auth.one_time_tokens WHERE user_id='{uid}' AND token_type='recovery_token'
+                    ) FROM auth.users WHERE id='{uid}';
+                """), 't', 'Missing recovery state')
+            elif name == 'invalid':
+                self.assertTrue(status == 400 and body.get('error_code') == 'validation_failed' and
+                                body.get('msg') == 'Missing one of these types: signup, email_change, sms, phone_change',
+                                'Unexpected resend validation')
+            elif name == 'fallback':
+                self.assertTrue(status == 500 and body.get('code') == 'P0001' and
+                                body.get('message') == 'synthetic failure', 'Missing sender failure')
+            else:
+                reason = 'Wrong hook target' if name == 'misdirected' else 'Direct provider mail disabled'
+                self.assertTrue(status == 403 and body.get('error_code') == 'unknown' and body.get('msg') == reason,
+                                'Unexpected denial for ' + name)
+            current = auth_state()
+            if sent or name == 'drift':
+                for table in ('users', 'one_time_tokens'):
+                    self.assertTrue(current[table] != previous[table], 'Missing mutation for ' + name)
+            else:
+                assert_unchanged(previous, current)
+            time.sleep(0.25)
+            assert_unchanged(current, auth_state())
+            self.assertEqual(attempts(), before + ('CM' if sent else ''), 'Unexpected SMTP for ' + name)

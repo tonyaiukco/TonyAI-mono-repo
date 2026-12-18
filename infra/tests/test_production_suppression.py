@@ -476,6 +476,78 @@ class Observations(unittest.TestCase):
             exercise('deny', 'parity')
         self.assertEqual(str(caught.exception).split(' : ')[-1], 'Mediated denial varies by identity')
 
+    def test_hook_configuration_assertions(self):
+        import test_production_gotrue as local
+
+        routes = {
+            'installed': 9998, 'disabled': 9997, 'misdirected': 9996, 'invalid': 9998,
+            'unexpected': 9996, 'fallback': 9998, 'drift': 9998, 'control': 9997,
+        }
+        accounts = {name: (name, 'fixture') for name in routes}
+
+        def exercise(fault=None):
+            harness = local.GoTrueProof()
+            harness.longMessage = False
+            harness.start_auth = Mock()
+            harness.database = Mock(return_value='t')
+            markers = ''
+            generation = 0
+            calls = []
+
+            def request(port, path, payload):
+                nonlocal markers, generation
+                name = payload['email']
+                calls.append((name, port, path))
+                if name in ('disabled', 'control', 'drift'):
+                    if name != fault:
+                        generation += 1
+                    if name != 'drift':
+                        markers += 'C' if fault == 'partial' and name == 'disabled' else 'CM'
+                    return 200, {}
+                if name == 'invalid':
+                    self.assertEqual(payload['type'], 'unexpected')
+                    return 400, dict(error_code='validation_failed', msg='wrong' if fault == name else
+                                     'Missing one of these types: signup, email_change, sms, phone_change')
+                if name == 'fallback':
+                    if fault == name:
+                        markers += 'CM'
+                    return 500, dict(code='P0001', message='wrong' if fault == 'failure' else 'synthetic failure')
+                message = 'Wrong hook target' if name == 'misdirected' else 'Direct provider mail disabled'
+                body = dict(error_code='unknown', msg='wrong' if fault == name else message)
+                if fault == 'credential':
+                    body['refresh_token'] = 'synthetic'
+                return 403, body
+
+            harness.request = request
+            with patch.object(local.time, 'sleep'):
+                harness.check_configuration(accounts, lambda: markers,
+                                            lambda: dict(users=generation, one_time_tokens=generation))
+            self.assertEqual(calls, [(name, port, '/resend' if name == 'invalid' else '/recover')
+                                     for name, port in routes.items()], 'Configuration route inventory')
+            self.assertEqual(harness.start_auth.call_args_list, [
+                unittest.mock.call('dest', 9997, 'no_direct_mail', enabled=False),
+                unittest.mock.call('dest', 9996, 'other'),
+            ], 'Configuration target inventory')
+            injection = """jsonb_set(event, '{email_data,email_action_type}', '"unexpected"'::jsonb)"""
+            self.assertTrue(any(injection in call.args[1] for call in harness.database.call_args_list),
+                            'Missing unexpected action injection')
+
+        exercise()
+        for fault, message in [
+            ('partial', 'Unexpected SMTP for disabled'),
+            ('misdirected', 'Unexpected denial for misdirected'),
+            ('invalid', 'Unexpected resend validation'),
+            ('unexpected', 'Unexpected denial for unexpected'),
+            ('failure', 'Missing sender failure'),
+            ('fallback', 'Unexpected SMTP for fallback'),
+            ('drift', 'Missing mutation for drift'),
+            ('credential', 'Configuration issued credentials'),
+        ]:
+            with self.subTest(configuration=fault):
+                with self.assertRaises(AssertionError, msg=message) as caught:
+                    exercise(fault)
+                self.assertEqual(str(caught.exception), message)
+
     def test_inviter_observations(self):
         identities = ('org-a', 'org-b')
         batch = self.batch('acs', identities)

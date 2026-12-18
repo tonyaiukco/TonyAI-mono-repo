@@ -760,6 +760,10 @@ for label, filename, original, mutant, expected in [
      'GoTrue image mismatch'),
     ('missing fault method', 'test_production_gotrue.py',
      '    def test_hook_faults(self):\n        self.exercise_held_mail(faults=True)\n', '', 'GoTrue method mismatch'),
+    ('missing configuration method', 'test_production_gotrue.py',
+     '    def test_hook_configuration(self):\n        self.exercise_held_mail(configuration=True)\n', '', 'GoTrue method mismatch'),
+    ('configuration suite omission', 'production_rehearsal.py',
+     ", 'test_hook_configuration'", '', 'GoTrue method mismatch'),
 ]:
     SUPPRESSION.append((label, filename, original, mutant, 'evidence.Evidence.test_gotrue_inventory'))
     EXPECTED_FAILURE[label] = expected
@@ -829,6 +833,31 @@ for label, original, mutant, method, marker in [
 SUPPRESSION.append(('postgres tag', 'production_rehearsal.py', "'postgres:17'", "'postgres:17.1'",
                     'evidence.Evidence.test_gotrue_inventory'))
 EXPECTED_FAILURE['postgres tag'] = 'GoTrue image mismatch'
+
+for label, original, mutant, marker in [
+    ('unchanged hook action', '''jsonb_set(event, '{email_data,email_action_type}', '"unexpected"'::jsonb)''',
+     'event', 'Missing unexpected action injection'),
+    ('disabled flag', "'no_direct_mail', enabled=False", "'no_direct_mail', enabled=True",
+     'Configuration target inventory'),
+    ('skip final control', ", ('control', 9997)", '', 'Configuration route inventory'),
+    ('disabled partial send', "before + ('CM' if sent else '')", "attempts() if name == 'disabled' else before + ('CM' if sent else '')",
+     "configuration='partial'"),
+    ('misdirected denial', "body.get('msg') == reason", "(name == 'misdirected' or body.get('msg') == reason)",
+     "configuration='misdirected'"),
+    ('unexpected denial', "body.get('msg') == reason", "(name == 'unexpected' or body.get('msg') == reason)",
+     "configuration='unexpected'"),
+    ('unexpected resend', "body.get('msg') == 'Missing one of these types: signup, email_change, sms, phone_change'",
+     'True', "configuration='invalid'"),
+    ('fallback failure', "body.get('message') == 'synthetic failure'", 'True', "configuration='failure'"),
+    ('fallback delivery', "before + ('CM' if sent else '')", "attempts() if name == 'fallback' else before + ('CM' if sent else '')",
+     "configuration='fallback'"),
+    ('drift mutation', 'current[table] != previous[table]', 'True', "configuration='drift'"),
+    ('configuration refresh', " or 'refresh_token' in body", '', "configuration='credential'"),
+]:
+    SUPPRESSION.append((label, 'test_production_gotrue.py', original, mutant,
+                        'suppression.Observations.test_hook_configuration_assertions'))
+    EXPECTED_FAILURE[label] = marker
+
 
 # Only these deliberately malformed inputs check the public exception type.
 BOUNDARY_FAILURES = {

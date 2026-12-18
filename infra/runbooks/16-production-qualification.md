@@ -440,13 +440,23 @@ design requires separate proof of upstream isolation and separate review.
 The mediated side was a local fixed-403 stub; it says nothing about a real mediator.
 
 The disposable GoTrue suite exercises permission loss, a raised error,
-timeout and malformed output. It invokes the unexpected-action check
-directly in SQL. The unprotected control starts without a hook. The suite
-does **not** exercise disabling an installed hook, configuration drift,
-misdirection, sender fallback or an unexpected action through GoTrue.
-These are required matrix slots with no local experiment behind them.
-The same applies to the fallback event. Keep these experiments open until
-separately approved and observed.
+timeout and malformed output. In addition to a control without a hook,
+separate GoTrue processes share one isolated database and loopback SMTP
+sink. Each request uses a fresh synthetic held account.
+
+| Local experiment | Observed result |
+| --- | --- |
+| Enabled hook, then a process with the same installed hook disabled | The enabled process returned 403. The disabled process returned 200, issued a recovery token and completed SMTP delivery. A final disabled control repeated the send. |
+| Misdirected URI | A different function returned its own distinct 403 message. No Auth change or SMTP connection occurred. |
+| Unexpected action | GoTrue rejected an unknown resend type with 400. A separate recovery request reached a SQL wrapper that substituted an unknown action before invoking the denial function. The response was 403 with no Auth change or SMTP connection. |
+| Sender fallback | A raised hook error returned 500 with no Auth change or SMTP connection between working delivery controls. |
+| Function drift | Replacing the enabled function at the same URI with a success response produced 200 and issued a recovery token without SMTP activity. |
+
+The action substitution is synthetic. The provider did not generate a
+future action itself. The local 250 ms follow-up cannot exclude delayed
+delivery, retries or fallback in a hosted service. A disabled hook can
+restore sending, and a silent sink can coexist with token issuance.
+R-30 remains unconditional. These observations cannot authorize admission.
 
 ### Private observation format
 
