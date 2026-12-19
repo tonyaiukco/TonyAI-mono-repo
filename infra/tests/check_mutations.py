@@ -460,7 +460,7 @@ for label, filename, original, mutant, suite in [
     ('R-44 stray permit', 'terraform_run.py', "os.path.lexists(infra / 'production-permit.json')", 'False', 'test_production_terraform.py'),
     ('R-44 stray inputs', 'terraform_run.py', "any((infra / 'terraform').glob('*/release-inputs.json'))", 'False', 'test_production_terraform.py'),
     # Round 4. Each replacement must fail a named assertion in the focused suite.
-    ('R-68 reason', 'production_authority.py', "and reason == approval.get('reason')", 'and True', 'test_production_authority.py'),
+    ('R-68 reason', 'production_authority.py', "reason == approval.get('reason') == 'Bad Request'", "reason == 'Bad Request'", 'test_production_authority.py'),
     ('R-68 CLI format', 'production_authority.py', "rb'ERROR: ([A-Za-z ]+)\\((\\{[^\\r\\n]*\\})\\)\\r?\\n?'", "rb'ERROR: ([A-Za-z ]*)\\(?(\\{[^\\r\\n]*\\})\\)?\\r?\\n?'", 'test_production_authority.py'),
     ('R-68 single line', 'production_authority.py', 'match = re.fullmatch(rb', 'match = re.match(rb', 'test_production_authority.py'),
     ('R-68 exact body', 'production_authority.py', "set(payload) == {'error'}", "'error' in payload", 'test_production_authority.py'),

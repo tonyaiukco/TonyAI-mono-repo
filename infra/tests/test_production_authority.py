@@ -215,6 +215,12 @@ class Authority(unittest.TestCase):
                 )
 
         verify(denied, dict(value=[]))
+        # A valid provider reason still needs an independently matching review.
+        with (
+            patch.dict(self.review['pim_licence_absent'], reason='Forbidden'),
+            self.assertRaisesRegex(SafeFailure, 'PIM eligibility unavailable'),
+        ):
+            verify(denied, dict(value=[]))
         for reason in ('Forbidden', None):
             with self.subTest(reason=reason), self.assertRaisesRegex(SafeFailure, 'PIM eligibility unavailable'):
                 verify(denied, dict(value=[]), reason)
