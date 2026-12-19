@@ -89,7 +89,10 @@ even if different from the owner's acceptance time.
 ```
 
 Pin its canonical digest as `acceptance_sha256` in the review, the independent
-reviewed helper commit as `helper_sha` and the QA registry host as `qa_registry`.
+reviewed helper commit as `helper_sha` and `tonyaiacr.azurecr.io` as `qa_registry`.
+Verify the registry resource `tonyaiacr` in `tonyai-qatmp-apps` under the
+reviewed QA subscription. Both serving images and the API import source
+must use this registry. Stop on drift and review any registry change separately.
 The source manifest covers the lockfile, Prisma schema, CA, migration lock and
 each SQL file in order. Obtain separate approval for the CI run and each QA
 revision read. If QA moves before the snapshot, obtain fresh acceptance. Do

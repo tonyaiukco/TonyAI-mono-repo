@@ -11,7 +11,7 @@ from test_production_authority import fixture
 
 SHA = 'a' * 40
 HELPER = 'b' * 40
-REGISTRY = 'tonyaiqtacr.azurecr.io'
+REGISTRY = 'tonyaiacr.azurecr.io'
 
 
 def app(kind):
@@ -92,6 +92,18 @@ class Candidate(unittest.TestCase):
         self.run = ci_run()
         self.ci = c.ci_identity(self.run, SHA, 3)
 
+    def test_only_reviewed_qa_registry(self):
+        for other in ('tonyaiqtacr.azurecr.io', 'tonyaiprodacr.azurecr.io', REGISTRY + '.example.org'):
+            apps = {kind: app(kind) for kind in c.KINDS}
+            for kind in c.KINDS:
+                container = apps[kind]['properties']['template']['containers'][0]
+                container['image'] = container['image'].replace(REGISTRY, other)
+                with self.subTest(kind=kind, host=other), self.assertRaisesRegex(SafeFailure, 'Unpinned QA image'):
+                    c.qa_identity({**self.apps, kind: apps[kind]}, 'sub', REGISTRY, SHA)
+            # Even a review matching both redirected images must fail.
+            with self.subTest(host=other), self.assertRaisesRegex(SafeFailure, 'Expected QA registry'):
+                c.qa_identity(apps, 'sub', other, SHA)
+
     def test_split_traffic(self):
         for app_data in self.apps.values():
             ingress = app_data['properties']['configuration']['ingress']
@@ -140,8 +152,13 @@ class Candidate(unittest.TestCase):
         self.addCleanup(self.start_runtime.stop)
         owner.review.update(qa_registry=REGISTRY, helper_sha=HELPER, acceptance_sha256=digest(record))
         seal = c.accepted(owner, 'source', record, (self.ci, self.qa))
+        self.assertEqual(seal['qa_registry'], REGISTRY)
         clean.assert_called_once_with(c.ROOT, HELPER)
         manifest.assert_called_once_with('source', SHA)
+        with patch.dict(owner.review, qa_registry='tonyaiqtacr.azurecr.io'), self.assertRaisesRegex(
+            SafeFailure, 'Expected QA registry'
+        ):
+            c.accepted(owner, 'source', record, (self.ci, self.qa))
         for key in ('lockfile_sha256', 'migrations'):
             with patch.dict(source, {key: 'changed'}), self.assertRaises(SafeFailure):
                 c.accepted(owner, 'source', record, (self.ci, self.qa))

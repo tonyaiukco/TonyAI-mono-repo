@@ -17,7 +17,7 @@ from migration_binding import copy_engine, migration_sources, write_bundle
 from migration_runner import docker_environment, inspect_image, run
 from pooler import validate_pooler
 from production_authority import DIGEST, PRIVATE, VERSION, azure, digest, require
-from production_candidate import API, KINDS, source_manifest
+from production_candidate import API, KINDS, QA_REGISTRY, source_manifest
 from scan_browser_assets import scan
 from secure_transport import Vault
 from supabase_keys import validate_backend
@@ -58,7 +58,7 @@ def promote_api(owner, seal):
     origin = seal['qa_registry']
     image = seal['qa']['api']['digest']
     require(
-        re.fullmatch(r'tonyaiqt[a-z0-9]{1,42}\.azurecr\.io', origin) and re.fullmatch(DIGEST, image),
+        origin == QA_REGISTRY and re.fullmatch(DIGEST, image),
         'Expected reviewed QA API digest.',
     )
     source_id = (
