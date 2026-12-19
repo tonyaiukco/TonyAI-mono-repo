@@ -215,6 +215,12 @@ class Authority(unittest.TestCase):
                 )
 
         verify(denied, dict(value=[]))
+        # A valid provider reason still needs an independently matching review.
+        with (
+            patch.dict(self.review['pim_licence_absent'], reason='Forbidden'),
+            self.assertRaisesRegex(SafeFailure, 'PIM eligibility unavailable'),
+        ):
+            verify(denied, dict(value=[]))
         for reason in ('Forbidden', None):
             with self.subTest(reason=reason), self.assertRaisesRegex(SafeFailure, 'PIM eligibility unavailable'):
                 verify(denied, dict(value=[]), reason)
@@ -251,6 +257,54 @@ class Authority(unittest.TestCase):
                     ]
                 ),
             )
+
+    @patch.dict(os.environ, {}, clear=True)
+    def test_aad_premium_license_requires_exact_review_and_fresh_graph(self):
+        code = 'AadPremiumLicenseRequired'
+        message = 'Synthetic tenant requires a premium licence'
+        approval = dict(code=code, reason='Bad Request', message=message, skus={})
+        self.review['pim_licence_absent'] = approval
+        error = dict(error=dict(code=code, message=message))
+        page = dict(value=[])
+
+        # Both scopes in both groups must each check Graph, even with no subscribed SKUs.
+        reads = []
+        for index, response in enumerate(self.reads):
+            if index in (3, 4, 7, 8):
+                reads.extend([('Bad Request', error), page])
+            else:
+                reads.append(response)
+        with patch.object(auth, 'azure', side_effect=reads) as command, patch.object(auth, 'approve'):
+            self.owner.verify()
+            self.assertTrue(self.owner.verified)
+            self.assertEqual(sum('/subscribedSkus?' in ' '.join(c.args) for c in command.call_args_list), 4)
+
+        legacy = dict(reason='Bad Request', message=message, skus={})
+        legacy_error = dict(error=dict(code='NotLicensed', message=message))
+        for label, review, reply, inventory in [
+            ('legacy review', legacy, error, page),
+            ('legacy forbidden', dict(legacy, reason='Forbidden'), legacy_error, page),
+            ('explicit unauthorized', dict(legacy, reason='Unauthorized', code='NotLicensed'), legacy_error, page),
+            ('wrong code', approval, legacy_error, page),
+            ('unknown code', dict(approval, code='Forbidden'),
+             dict(error=dict(code='Forbidden', message=message)), page),
+            ('access denied', dict(approval, reason='Forbidden'), error, page),
+            ('message drift', dict(approval, message='changed'), error, page),
+            ('extra fields', approval, dict(error, value=[]), page),
+            ('partial Graph', approval, error, dict(page, nextLink='more')),
+            ('Graph error', approval, error, dict(page, error={})),
+            ('Graph denied', approval, error, SafeFailure('unavailable')),
+        ]:
+            self.review['pim_licence_absent'] = review
+            reads = self.reads[:3] + [(review['reason'], reply), inventory] + self.reads[4:]
+            with (
+                self.subTest(label=label),
+                patch.object(auth, 'azure', side_effect=reads),
+                patch.object(auth, 'approve'),
+                self.assertRaisesRegex(SafeFailure, 'PIM eligibility unavailable'),
+            ):
+                self.owner.verify()
+            self.assertFalse(self.owner.verified)
 
     @patch.dict(os.environ, {}, clear=True)
     def test_unreviewed_identity_even_with_no_federation(self):
