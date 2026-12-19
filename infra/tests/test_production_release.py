@@ -361,15 +361,9 @@ class Release(unittest.TestCase):
         observe.assert_not_called()
         owner.confirm.assert_not_called()
 
-    def test_staged_release_transfer_and_opening(self):
-        """Actual validation gates with synthetic Terraform, SQL/Storage and ARM receipts."""
+    def stage_report(self):
         import test_production_qualification as q
-        from production_qualification import require_rollback
-        from test_production_relational import empty, source
-        from test_production_transfer import GATES, Remote, Store
 
-        self.enterContext(patch.object(release, 'hosted_mail_suppressed'))
-        certificates = self.enterContext(patch.object(release, 'verify_certificates'))
         report = evidence()
         policy = PRODUCTION
         domain = 'example.swedencentral.azurecontainerapps.io'
@@ -386,6 +380,98 @@ class Release(unittest.TestCase):
         smtp['mail']['password_secret_version'] = '4' * 32
         smtp['secret_uri'] = smtp['secret_uri'].rsplit('/', 1)[0] + '/' + '4' * 32
         release.record('smtp', smtp)
+        return report, domain
+
+    def test_restricted_chain(self):
+        import test_production_qualification as q
+        import production_authority as authority
+        from test_production_candidate import restricted_candidate
+
+        def confined(operation):
+            def checked(path, *args):
+                if path.resolve().parent != release.PRIVATE.resolve():
+                    raise AssertionError('Unexpected private file access')
+                return operation(path, *args)
+            return checked
+
+        for module, name in ((authority, 'private_bytes'), (proofs, 'private_bytes'), (release, 'save_private')):
+            self.enterContext(patch.object(module, name, confined(getattr(module, name))))
+
+        for edge in ('subprocess.Popen', 'socket.socket', 'getpass.getpass', 'production_release.Receipt',
+                     'production_release.Owner.load', 'production_release.production_db'):
+            self.enterContext(patch(edge, side_effect=AssertionError('Unexpected external access')))
+        self.enterContext(patch.object(release, 'verify_certificates'))
+        report, domain = self.stage_report()
+        smtp = report['mail']
+        stages = ('runtime', 'restricted', 'mail', 'bind', 'certificates', 'tls', 'monitored')
+        self.assertEqual(release.ORDER[:release.ORDER.index('open')], stages)
+        dns_steps = dict(bind='ownership', certificates='disabled', tls='certificates', monitored='bound')
+        for index, stage in enumerate(stages):
+            owner, _ = self.prepare(stage)
+            if not index:
+                candidate = restricted_candidate(self, owner)
+                binding = release.digest(candidate)
+            self.assertEqual(owner.ref, candidate['project_ref'])
+            owner.review.update(verification_id='verification', smtp_sha256=release.digest(smtp))
+            self.receipts(owner, candidate)
+            if stage in dns_steps:
+                dns = json.loads(json.dumps(q.records(dns_steps[stage])).replace(q.DOMAIN, domain))
+                release.record('dns-' + stage, dns)
+                owner.review['dns_sha256'] = release.digest(dns)
+                self.flags(owner, candidate, 'dns-' + stage, dns)
+            if stage in ('certificates', 'tls'):
+                self.flags(owner, candidate, 'smtp', smtp)
+
+            inputs = release.local('inputs-' + stage)
+
+            def refused(reason):
+                with (patch.object(owner, 'binding', release.digest(owner.review)),
+                      self.assertRaisesRegex(SafeFailure, reason)):
+                    release.terraform(owner, candidate, stage, 'plan')
+                release.invoke.assert_not_called()
+                release.verify_runtime.assert_not_called()
+
+            for change in (dict(access_closed=False), dict(previous_stage_verified=False),
+                           dict(inputs_sha256='changed')):
+                with patch.dict(owner.review, change):
+                    refused('Stage or evidence mismatch')
+            owner.binding = release.digest(owner.review)
+            if index:
+                prior = 'applied-' + stages[index - 1]
+                local = release.local
+                wrong = dict(local(prior), candidate='other')
+                with (patch.object(release, 'local', side_effect=lambda name:
+                                   wrong if name == prior else local(name)),
+                      self.assertRaisesRegex(SafeFailure, 'Stage receipt mismatch')):
+                    release.terraform(owner, candidate, stage, 'plan')
+            if stage == 'restricted':
+                for change in (dict(supabase_project_ref=PRODUCTION['qa_project_ref']),
+                               dict(database_secret_version='1' * 32)):
+                    altered = dict(inputs, release=dict(inputs['release'], **change))
+                    local = release.local
+                    with (patch.object(release, 'local', side_effect=lambda name:
+                                       altered if name == 'inputs-restricted' else local(name)),
+                          patch.dict(owner.review, inputs_sha256=release.digest(altered))):
+                        refused('Release or application stage differs')
+            release.terraform(owner, candidate, stage, 'apply')
+            release.invoke.assert_called_once()
+            release.invoke.reset_mock()
+            release.verify_runtime.reset_mock()
+            self.assertEqual(release.local('applied-' + stage),
+                             dict(stage=stage, candidate=binding, inputs=release.digest(inputs)))
+
+    def test_staged_release_transfer_and_opening(self):
+        """Actual validation gates with synthetic Terraform, SQL/Storage and ARM receipts."""
+        import test_production_qualification as q
+        from production_qualification import require_rollback
+        from test_production_relational import empty, source
+        from test_production_transfer import GATES, Remote, Store
+
+        self.enterContext(patch.object(release, 'hosted_mail_suppressed'))
+        certificates = self.enterContext(patch.object(release, 'verify_certificates'))
+        report, domain = self.stage_report()
+        smtp = report['mail']
+        policy = PRODUCTION
         remote = Remote()
         qa, prod = Store(source()), Store(empty())
         prod.original = qa.snapshot

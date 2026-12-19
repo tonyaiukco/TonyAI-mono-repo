@@ -15,6 +15,7 @@ from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import production_relational as rel
+import production_transfer
 from pooler import SafeFailure
 
 
@@ -791,3 +792,252 @@ class Relational(unittest.TestCase):
             self.assertLess(
                 order.index('public.' + parent), order.index('public.' + child), 'missing grant load order'
             )
+
+
+class ConnectedHistory(unittest.TestCase):
+    historical_refusal = Relational.historical_refusal
+    when = '2025-12-01 01:02:03+00'
+    references = {
+        'public.factor_releases', 'public.emission_factors', 'public.factor_parameters',
+        'public.unit_conversions', 'public.factor_release_events', 'public.invitations',
+    }
+
+    def setUp(self):
+        self.data = source()
+        self.rows = self.data['tables']
+        self.uid = self.rows['auth.users'][0]['id']
+        self.org = self.rows['public.organisations'][0]['id']
+        add(self.data, 'public.factor_releases', id='release', edition='edition', ordinal='1',
+            sealed_at=self.when, reviewed_by=self.uid)
+        for name in ('emission_factors', 'factor_parameters', 'unit_conversions'):
+            add(self.data, 'public.' + name, id=name, release_id='release', created_at=self.when)
+        self.rows['public.emission_factors'][0]['version'] = '1'
+        for i, event in enumerate(('created', 'sealed')):
+            add(self.data, 'public.factor_release_events', id=str(i), release_id='release',
+                edition='edition', actor=self.uid, db_role='publisher', event=event,
+                occurred_at=self.when if i else '2025-11-30 01:02:03+00')
+        add(self.data, 'public.invitations', profile_id=self.uid, invited_by=self.uid,
+            attempts='1', sent_at='2025-11-30 01:02:03+00', accepted_at=self.when)
+        self.baseline = empty()
+        for table in self.references:
+            self.baseline['tables'][table] = deepcopy(self.rows[table])
+
+    def test_reference_baselines(self):
+        self.historical_refusal(self.data, empty(), self.references)
+        rel.validate_target(self.data, self.baseline)
+        for table, fields in [
+            ('public.factor_release_events', 'actor db_role occurred_at'),
+            ('public.factor_releases', 'sealed_at'),
+            ('public.invitations', 'profile_id sent_at accepted_at'),
+        ]:
+            for field in fields.split():
+                target = deepcopy(self.baseline)
+                target['tables'][table][0][field] = 'changed'
+                with self.subTest(table=table, field=field):
+                    self.historical_refusal(self.data, target, [table])
+        events = self.baseline['tables']['public.factor_release_events']
+        events[1] = deepcopy(events[0])
+        self.historical_refusal(self.data, self.baseline, ['public.factor_release_events'])
+
+    frozen = {'inventory_boundaries_frozen', 'report_datasets_guard', 'report_issuances_guard'}
+    artifact = ('report-artifacts', 'issued/document.pdf')
+
+    def link_report(self):
+        company = dict(organisation_id=self.org, subsidiary_id='company')
+        add(self.data, 'public.subsidiaries', id='company', organisation_id=self.org)
+        add(self.data, 'public.locations', id='site', subsidiary_id='company')
+        add(self.data, 'public.inventory_boundaries', id='boundary', organisation_id=self.org,
+            version='1', decision='confirmed', decided_by=self.uid, decided_at=self.when, frozen_at=self.when)
+        months = dict(first_month='1', last_month='12')
+        add(self.data, 'public.inventory_boundary_subsidiaries', **company, **months,
+            boundary_id='boundary', subsidiary_name='Original', geography_code='TR')
+        add(self.data, 'public.inventory_boundary_sites', boundary_id='boundary', **months,
+            location_id='site', subsidiary_id='company', location_name='Historic', geography_code='TR')
+        add(self.data, 'public.boundary_declarations', id='decl', organisation_id=self.org,
+            source_boundary_id='boundary', source_version='1', source_decision='confirmed')
+        for suffix, values in [
+            ('entities', dict(months, location_id='site')),
+            ('cells', dict(location_id='site', category='category', applicability='included')),
+            ('policies', dict(category='category', reporting_period='annual')),
+            ('sources', dict(location_id='site', category='category', source_key='source')),
+        ]:
+            add(self.data, 'public.boundary_declaration_' + suffix, **company, declaration_id='decl', **values)
+        content = '{"boundary":"boundary","version":1}'
+        fingerprint = hashlib.sha256(content.encode()).hexdigest()
+        add(self.data, 'public.report_datasets', id='dataset', organisation_id=self.org,
+            boundary_id='boundary', content=content, fingerprint_hex=fingerprint, captured_by=self.uid)
+        self.files = {(bucket, 'unreferenced'): dict(mime='application/octet-stream', payload=bucket.encode(),
+                                                     metadata={'source': bucket}, cache='private')
+                      for bucket in ('report-artifacts', 'evidence', 'company-logos', 'import-sources')}
+        payload = b'synthetic artifact'
+        self.files[self.artifact] = dict(mime='application/pdf', payload=payload,
+                                         metadata={'kind': 'issued'}, cache='no-store')
+        add(self.data, 'public.report_issuances', id='issue', organisation_id=self.org, issued_by=self.uid,
+            dataset_id='dataset', issued_at=self.when, dataset_fingerprint_hex=fingerprint,
+            artifact_id='document', storage_path=self.artifact[1], size_bytes=str(len(payload)),
+            sha256=hashlib.sha256(payload).hexdigest())
+        self.rows['public.audit_log'][0].update(entity='report_issuance', entity_id='issue',
+                                               user_id=self.uid, created_at=self.when)
+
+    @staticmethod
+    def inventory(files):
+        result = {}
+        for key, item in files.items():
+            payload = item['payload']
+            result[key] = dict(mime=item['mime'], metadata=item['metadata'], cache=item['cache'],
+                               size=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+        return result
+
+    def mutations(self, changes):
+        for name, fields in changes:
+            for field in fields.split():
+                actual = restored(self.data)
+                actual['tables']['public.' + name][0][field] = '{}' if field == 'diff' else 'changed'
+                with self.subTest(name=name, field=field), self.assertRaisesRegex(
+                    SafeFailure, r'^Private row reconciliation failed\.$'
+                ):
+                    rel.reconcile(self.data, actual)
+
+    def test_frozen_chain(self):
+        self.link_report()
+        self.historical_refusal(self.data, self.baseline, self.frozen)
+        self.mutations([
+            ('inventory_boundaries', 'decision decided_at frozen_at version'),
+            ('inventory_boundary_subsidiaries', 'subsidiary_name geography_code'),
+            ('inventory_boundary_sites', 'location_name geography_code first_month'),
+            ('boundary_declarations', 'source_boundary_id source_version'),
+            ('boundary_declaration_entities', 'last_month'),
+            ('boundary_declaration_cells', 'applicability declaration_id'),
+            ('boundary_declaration_policies', 'reporting_period'),
+            ('boundary_declaration_sources', 'source_key'),
+            ('report_datasets', 'boundary_id content fingerprint_hex'),
+            ('report_issuances', 'issued_at dataset_id dataset_fingerprint_hex artifact_id storage_path sha256'),
+            ('audit_log', 'entity_id'),
+        ])
+        rel.validate_storage(self.data, self.inventory(self.files))
+        artifact = self.files[self.artifact]
+        artifact['payload'] = artifact['payload'][::-1]
+        with self.assertRaisesRegex(SafeFailure, 'inconsistent linked Storage'):
+            rel.validate_storage(self.data, self.inventory(self.files))
+
+    def mixed_history(self):
+        self.link_report()
+        add(self.data, 'public.subsidiaries', organisation_id=self.org, id='parent', retired_at=self.when)
+        self.rows['public.subsidiaries'][0]['parent_id'] = 'parent'
+        self.rows['public.locations'][0]['retired_at'] = self.when
+        add(self.data, 'public.user_subsidiary_access', organisation_id=self.org, user_id=self.uid,
+            subsidiary_id='company', kind='assigned', role='standard_user', created_at=self.when)
+        add(self.data, 'public.activity_records', id='activity', subsidiary_id='company', location_id='site',
+            entry_party='central_reporter', created_by=self.uid, calculation='{"factorId":"emission_factors"}')
+        add(self.data, 'public.audit_log', entity='activity_record', entity_id='activity', action='approve',
+            user_id=self.uid, organisation_id=self.org, created_at=self.when)
+
+    def test_mixed_refusal(self):
+        self.mixed_history()
+        reasons = self.frozen | {'subsidiaries_parent_active', 'activity_records_entity_open',
+                                 'activity_records_reporting_entity'}
+        original = deepcopy(self.data)
+        self.historical_refusal(self.data, empty(), self.references | reasons)
+        self.historical_refusal(self.data, self.baseline, reasons)
+        self.assertTrue(original == self.data)
+        self.mutations([
+            ('subsidiaries', 'parent_id'), ('locations', 'retired_at'),
+            ('user_subsidiary_access', 'role user_id kind'),
+            ('activity_records', 'entry_party reported_by_subsidiary_id calculation'),
+            ('audit_log', 'user_id organisation_id created_at diff'),
+        ])
+        self.rows['public.audit_log'][1]['organisation_id'] = None
+        self.rows['public.user_subsidiary_access'][0]['role'] = 'super_admin'
+        self.historical_refusal(self.data, self.baseline, reasons | {
+            'lock_review_audit_organisation', 'user_subsidiary_access_role_holder',
+        })
+
+    def test_independent_stops(self):
+        self.mixed_history()
+        for table, reason in [
+            ('unknown', 'Relational inventory'),
+            ('storage_intents', 'Unsettled upload'),
+            ('invitation_issuances', 'Outstanding QA invitations'),
+            ('import_batches', 'Unsettled upload'),
+        ]:
+            data = deepcopy(self.data)
+            if table == 'unknown':
+                data['tables']['unknown'] = []
+            elif table == 'import_batches':
+                add(data, 'public.import_batches', status='processing')
+            else:
+                add(data, 'public.' + table)
+            execute = Mock(side_effect=AssertionError('Unexpected SQL execution'))
+            with self.subTest(table=table), self.assertRaisesRegex(SafeFailure, '^' + reason):
+                rel.restore(data, self.baseline, execute)
+            execute.assert_not_called()
+
+    @staticmethod
+    def summary(tables):
+        # Keep even synthetic protected-row digests out of assertion diagnostics.
+        def measure(rows):
+            canonical = sorted(json.dumps(row, sort_keys=True) for row in rows)
+            return len(rows), hashlib.sha256(json.dumps(canonical).encode()).digest()
+
+        return {table: measure(rows) for table, rows in tables.items()}
+
+    def test_independent_readback(self):
+        self.mixed_history()
+        expected = deepcopy(self.rows)
+        expected['auth.users'][0]['banned_until'] = '9999-12-31 00:00:00+00'
+        totals = self.summary(expected)
+        actual = deepcopy(self.data)
+        actual['credentials'] = False
+        actual['tables']['auth.users'][0]['banned_until'] = rel.HOLD
+        for rows in actual['tables'].values():
+            rows.reverse()
+        self.assertTrue(totals == self.summary(actual['tables']))
+        rel.reconcile(self.data, actual)
+        for table, field, value in [
+            ('auth.users', 'banned_until', self.rows['auth.users'][0]['banned_until']),
+            ('auth.identities', 'id', str(uuid4())),
+            ('public.profiles', 'disabled_at', None),
+            ('public.organisations', 'archived_at', None),
+            ('public.user_subsidiary_access', 'role', 'super_admin'),
+            ('public.activity_records', 'calculation', '{}'),
+            ('public.audit_log', 'entity_id', 'other'),
+            ('public.factor_release_events', None, None),
+        ]:
+            changed = deepcopy(actual)
+            rows = changed['tables'][table]
+            if field:
+                rows[0][field] = value
+            else:
+                rows[0] = deepcopy(rows[1])
+            count, checksum = self.summary(changed['tables'])[table]
+            self.assertEqual(count, totals[table][0])
+            self.assertTrue(checksum != totals[table][1])
+            with self.subTest(table=table), self.assertRaisesRegex(
+                SafeFailure, r'^Private row reconciliation failed\.$'
+            ):
+                rel.reconcile(self.data, changed)
+
+        broken = deepcopy(actual)
+        broken['tables']['auth.identities'][0]['provider_id'] = 'other'
+        with self.assertRaisesRegex(SafeFailure, r'^Unsupported provider or broken identity link\.$'):
+            rel.reconcile(self.data, broken)
+
+        expected_index = self.inventory(self.files)
+        files = deepcopy(dict(reversed(list(self.files.items()))))
+        production_transfer.verify_copy(self.data, expected_index, actual, self.inventory(files))
+        for key, item in files.items():
+            for field, value in [
+                ('payload', item['payload'][::-1]), ('mime', 'changed'),
+                ('cache', 'public'), ('metadata', {}),
+            ]:
+                changed_index = self.inventory({**files, key: dict(item, **{field: value})})
+                # Linked artifact bytes are checked before the full inventory comparison.
+                reason = (
+                    r'^Missing or inconsistent linked Storage object\.$'
+                    if key == self.artifact and field == 'payload'
+                    else r'^Independent counts or SHA-256 mismatch\.$'
+                )
+                with self.subTest(bucket=key[0], linked=key == self.artifact, field=field), self.assertRaisesRegex(
+                    SafeFailure, reason
+                ):
+                    production_transfer.verify_copy(self.data, expected_index, actual, changed_index)
