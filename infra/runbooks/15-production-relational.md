@@ -366,3 +366,66 @@ GoTrue expects several unset string fields to contain empty strings. The
 destination insert supplies empty constants for those fields, without reading
 source passwords or token values. Rehearse again on the actual provider version
 before live use. This local proof does not exercise hosted mail, DNS or TLS.
+
+## D-05 synthetic inventory
+
+Use the exact seven GoTrue cases pinned by `production_rehearsal.SUITES`.
+The configuration case uses fresh held accounts against one disposable
+database. Require C and M on both disabled-hook controls and no SMTP
+activity on the intervening fault requests. See runbook 16 for the
+provider state changes and the limits of the local experiment.
+The four unprotected public requests must each produce C (connection) and
+M (completed message). Compare rejection against unknown accounts and
+compare success with discard against recovery issuance. Use separate
+sacrificial verification identities. The short local sink wait has no
+bearing on provider queues. Never submit these transcripts as hosted proof.
+
+For independent review, freeze the full `production_suppression.matrix()`
+and the inventory of effective routes, aliases, credential versions and
+transports before observation. Version 1 covers these batches.
+
+| Dimension | Required observations |
+| --- | --- |
+| Public | Direct provider, alias and mediated paths. No key, browser, previous, legacy and JWT. OTP default and without creation, magic link, recovery, signup and email-change resends, signup, invite, reauthentication, email change, security notification, public attempt at admin link creation, PKCE, redirects and alternate methods. |
+| Failure | Normal, denial, lost permission, timeout, malformed response, disabled or misdirected hook, drift, retries, unknown action and provider failure. No fallback. |
+| Identity | Unknown, HOLD, disabled, ordinary ban, pending sync, identity mismatch and eligible. Match confirmation state and prerequisites. |
+| Challenge | Separate valid verification, expired link, password, refresh and old QA credential controls. No customer or real QA material. A deliberately expired link cannot prove denial of a valid challenge. |
+| Application | Reset, invitation, handoff, resend, onboarding, registration, staff, notice, retry, disable, enable, sync retry and dispatch race. Include invalid membership, wrong tenant, stale generation, failed lookup, work queued before release and uncertain dispatch. Check notices even when eligible and compare equivalent inviters in two organisations. |
+
+A matrix slot describes one variant. Refuse qualification if any enabled
+origin, key, method, grant, body, notification or provider store is missing
+or cannot be distinguished by the schema. Extend the reviewed inventory
+and schema first. Require independent evidence of pre-lookup enforcement
+and actual denial at the provider even when the mediated path is closed.
+
+Use fresh random synthetic addresses and UUIDs for every case, control,
+repeat and matched pair. Bind each to one unique random 256-bit tag in the
+private observer ledger. Never derive tags from people or credentials.
+Avoid previous minting and cooldowns. Use one identity across steps only
+inside its own lifecycle. Prove health before and after each batch on the
+same route and transport in an isolated equivalent. Correlate connection,
+DATA, receipt, hook events and provider egress with independent observers.
+A working application sender cannot establish provider health.
+
+Pre-register randomized order, matched quotas and network conditions,
+microsecond resolution and the observation plan. Version 1 requires 32
+fresh independent pairs per case. Record signed elapsed differences, with
+the 10th and 23rd sorted values strictly inside ±1 ms (a nonparametric
+median interval). This is a screening bound. Reject noisy, biased or
+underpowered measurements even within it. Inspect tails independently.
+Require identical response bytes, error code and message, length, headers,
+cookies, redirects, retry and quota behavior after removing only reviewed
+identity-independent noise. Require a generic 202 for application reset
+and fixed 403 denial on the protected test interface elsewhere.
+
+Compare complete canonical records privately before, immediately after and
+after the longest measured provider, queue and retry window. Observe
+continuously for transient issuance and deliveries. Count changed rows in
+each interval for users, identities, one-time tokens, flow state, Auth audit,
+sessions, refresh tokens, MFA, other provider stores, cooldowns, invitations,
+attempts, notices, queues and application audit. Separate authorized lifecycle
+writes. Reject missing visibility, concurrent noise, silent throttling,
+broken controls and incomplete cleanup. Preserve immutable audit and the
+empty destination. Never run a fixture on the target without a separately
+reviewed non-contaminating procedure. An isolated equivalent alone cannot
+establish target safety.

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reproduce reported security mutations in disposable source copies."""
 import ast
+import re
 import yaml
 import json
 from pathlib import Path
@@ -625,7 +626,308 @@ for label, filename, original, mutant, suite in [
 MUTANTS.extend(PRODUCTION_MUTANTS)
 
 
+# Each offline D-05 mutant must fail its own assertion with no skips or errors.
+SUPPRESSION = [
+    ('early access', 'production_release.py', '        hosted_mail_suppressed()\n    owner = Owner.load()',
+     '        Owner.load()\n        hosted_mail_suppressed()\n    owner = Owner.load()', 'release_guards.Guards.test_hosted_gate_cannot_be_satisfied_locally'),
+    ('nested stop', 'production_release.py', '    hosted_mail_suppressed()\n    review = owner.review',
+     '    pass\n    review = owner.review', 'release_guards.Guards.test_hosted_gate_cannot_be_satisfied_locally'),
+    ('suite omission', 'production_rehearsal.py', "'test_discard_mutates_recovery', ", '',
+     'evidence.Evidence.test_gotrue_transcript'),
+    ('inviter status', 'production_suppression.py', "batch['inviter']['org-b']", "batch['inviter']['org-a']",
+     'suppression.Observations.test_inviter_observations'),
+    ('matrix omission', 'production_suppression.py', "'alternate-method',", '',
+     'suppression.Observations.test_full_matrix'),
+]
+
+for label, original, mutant in [
+    ('byte pin', 'hashlib.sha256(raw).hexdigest() == pin', 'True'),
+    ('scope replay', "exact(report['scope'], scope,", "exact(scope, scope,"),
+    ('expired', ' < expiry <= start', ' <= expiry <= start'),
+    ('drift', "exact(report['readbacks'],", "exact([digest(scope)]*3,"),
+    ('cleanup', "exact(report['cleanup'],", "exact(['isolated', 'complete', 'target-clean'],"),
+    ('sensitive field', 'value.keys() == set(names)', 'value.keys() >= set(names)'),
+    ('local evidence', "exact(report['purpose'],", "exact('hosted-production-suppression',"),
+    ('duplicate keys', 'len(result) == len(items)', 'True'),
+    ('permissions', 'stat.S_IMODE(info.st_mode) == 0o600', 'True'),
+    ('recovery replay', "exact(life['events'],", 'exact(LIFECYCLE,'),
+]:
+    SUPPRESSION.append((label, 'production_suppression.py', original, mutant,
+                        'suppression.Observations.test_private_review'))
+
+for label, original, mutant in [
+    ('denial reason', "'Transient issuance.'", "'Unknown outcome.'"),
+    ('reuse', 'tag not in tags', 'True'),
+    ('parity', 'exact(response, baseline,', 'exact(response, response,'),
+    ('telemetry', "exact(case['coverage'],", "exact(['before', 'immediate', 'settled', 'continuous', 'hook', 'provider', 'smtp', 'queue', 'inbox', 'cleanup'],"),
+    ('changed row', "exact(case['changed'][store],", 'exact([0, 0],'),
+    ('transport', "control['transport'] == transport", 'True'),
+    ('timing', '-1000 < differences[9] <= differences[22] < 1000', 'True'),
+    ('control', "exact([control[k] for k in ('connection', 'data', 'received', 'observed')],", 'exact([1]*4,'),
+    *[(event, "exact(case['events'][event],", f"exact(0 if event == '{event}' else case['events'][event],")
+      for event in ('cooldown', 'premint', 'issuance', 'connection', 'data', 'delayed', 'lookup', 'fallback',
+                    'disclosure', 'stale', 'unordered', 'uncertain', 'leak', 'mint', 'dispatch', 'queued',
+                    'auto_resend', 'disabled_exception', 'notice_send', 'hook_unverified', 'ingress_unverified')],
+]:
+    SUPPRESSION.append((label, 'production_suppression.py', original, mutant,
+                        'suppression.Observations.test_faults'))
+
+
+for label, original, mutant in [
+    ('mediated denial', "self.assertTrue(result['mediated'],", "self.assertTrue(True,"),
+    ('partial SMTP', "'' if self.suppress_direct_mail else 'CM'", "'' if self.suppress_direct_mail else attempts()[len(before):]"),
+    ('selective error', "response.get('msg') == 'Direct provider mail disabled'", 'True'),
+    ('discard mutation', 'previous[table] != current[table]', 'True'),
+    ('verification access', "'access_token' in verified", 'False'),
+    ('hook failure', "(500, 'unexpected_failure', message)", "(500, 'unexpected_failure', body.get('msg'))"),
+]:
+    SUPPRESSION.append((label, 'test_production_gotrue.py', original, mutant,
+                        'suppression.Observations.test_provider_assertions'))
+
+
+# Pin each kill to a refusal message, a specific assertion or a named subtest.
+EXPECTED_FAILURE = {
+    'early access': 'Owner access.', 'nested stop': 'Unexpected access.',
+    'suite omission': 'GoTrue transcript inventory', 'inviter status': 'Inviter readback differs.',
+    'matrix omission': 'Batch count', 'byte pin': 'Suppression bytes mismatch.',
+    'scope replay': 'Suppression scope mismatch.', 'expired': 'Stale or unbounded suppression run.',
+    'drift': 'Suppression configuration drift.', 'cleanup': 'Cleanup unverified.',
+    'sensitive field': "field='address'", 'local evidence': 'Wrong suppression purpose.',
+    'duplicate keys': 'Duplicate suppression field.', 'permissions': 'Unsafe suppression file.',
+    'recovery replay': 'Invalid recovery lifecycle.', 'denial reason': 'Transient issuance.',
+    'reuse': 'Reused fixture.', 'parity': 'Account-dependent response.', 'telemetry': 'Missing telemetry.',
+    'changed row': 'Changed protected state: users.', 'transport': 'Control transport mismatch.',
+    'timing': 'Timing outside equivalence bounds.', 'control': 'Broken transport control.',
+    'mediated denial': 'Mediated denial varies by identity', 'partial SMTP': "mode='unprotected'",
+    'selective error': "mode='deny'", 'discard mutation': "mode='discard'",
+    'verification access': "mode='verification'", 'hook failure': "mode='faults'",
+}
+for label, _, _, _, _ in SUPPRESSION:
+    EXPECTED_FAILURE.setdefault(label, f"key='{label}'")
+
+for label, original, mutant, method, expected in [
+    ('drop held', "'unknown', 'held', 'disabled'", "'unknown', 'disabled'", 'contract', 'Matrix inventory'),
+    ('drop eligible', "'mismatch', 'eligible'", "'mismatch',", 'contract', 'Matrix inventory'),
+    ('rename alternate', "'alternate-method'", "'alternate'", 'contract', 'Matrix inventory'),
+    ('drop sessions', "'sessions', ", '', 'contract', 'Store inventory'),
+    ('drop cookies', "'cookies', 'redirects'", "'redirects'", 'contract', 'Parity inventory'),
+    ('drop nonce', "'nonce',", '', 'contract', 'Scope inventory'),
+    ('drop inviter errors', "'times', 'errors'", "'times',", 'contract', 'Inviter inventory'),
+    ('allow replay', 'replay=0', 'replay=1', 'contract', 'Lifecycle inventory'),
+    ('activation sends', 'activation_mail=0', 'activation_mail=1', 'contract', 'Lifecycle inventory'),
+    ('case bypass', 'def check_case(case, tags):', '    return case[\'response\']',
+     'fingerprint_separation', 'Repeated response fingerprint.'),
+    ('route status', "exact(response['status'], 202 if key == 'application/reset' else 403, 'Wrong route status.')",
+     'pass', 'route_status', 'Wrong route status.'),
+    ('status allowlist', "response['status'] in (202, 403)", 'True', 'route_status', 'Invalid denial response.'),
+    ('length bound', "0 <= response['length'] <= 65536", 'True', 'route_status', 'status=403'),
+    ('origin parity', "exact(result, responses.setdefault(route, result), 'Inconsistent route response.')",
+     'pass', 'route_consistency', 'Inconsistent route response.'),
+    ('credential grouping', "key.split('/')[2]", "key.split('/')[1]", 'route_consistency', 'Independent routes'),
+    ('matrix pin', "require(scope['matrix'] == digest(expected), 'Unreviewed matrix.')",
+     'pass', 'scope_and_time', 'Unreviewed matrix.'),
+    ('binding format', 'fingerprint(scope[name])', 'pass', 'scope_and_time', 'Invalid redacted fingerprint.'),
+    ('source format', "re.fullmatch('[0-9a-f]{40}', scope[name])", 'True', 'scope_and_time', 'Invalid source binding.'),
+    ('timing extremes', 'differences[9] <= differences[22]', 'differences[0] <= differences[31]',
+     'timing', 'Nine timing outliers'),
+    ('pair count', 'len(pairs) == 32', 'len(pairs) >= 1', 'timing', 'Insufficient timing pairs.'),
+    ('lower bound', '-1000 < differences[9]', '-10**9 < differences[9]', 'timing', 'lower=-1000'),
+    ('first pair tag', 'register(tags, pair[0])', 'pass', 'timing', 'index=0'),
+    ('second pair tag', 'register(tags, pair[1])', 'pass', 'timing', 'index=1'),
+    ('lifecycle tags', 'register(tags, life[name])', 'pass', 'scope_and_time', 'Reused fixture.'),
+    ('hard link', 'info.st_nlink == 1', 'True', 'paths', 'Hard link'),
+    ('parent permissions', 'stat.S_IMODE(parent.st_mode) == 0o700', 'True', 'paths', 'Public parent'),
+    ('parent owner', 'parent.st_uid == os.getuid()', 'True', 'paths', 'Foreign parent'),
+    ('size limit', 'info.st_size <= MAX_BYTES', 'True', 'paths', 'Oversize file'),
+    ('absolute path', 'path.is_absolute()', 'True', 'paths', 'absolute=False'),
+    ('parent traversal', "'..' not in path.parts", 'True', 'paths', 'absolute=True'),
+    ('read-only file', 'stat.S_IMODE(info.st_mode) == 0o600', 'stat.S_IMODE(info.st_mode) & 0o077 == 0',
+     'paths', 'mode=256'),
+    ('long expiry', 'days=1', 'days=3', 'scope_and_time', "field='expires'"),
+    ('empty interval', 'start < end', 'start <= end', 'scope_and_time', 'Empty interval'),
+    ('escape value error', '(ValueError, OSError,', '(OSError,', 'scope_and_time', 'Unreadable suppression report.'),
+    ('path type', 'isinstance(path, Path)', 'True', 'arguments', 'Unsafe suppression path.'),
+    ('pin type', 'type(pin) is str and re.fullmatch(HASH, pin)', 'True', 'arguments', 'Invalid suppression pin.'),
+    ('clock type', 'isinstance(now, datetime) and now.utcoffset() is not None', 'True',
+     'arguments', 'Invalid suppression clock.'),
+]:
+    SUPPRESSION.append((label, 'production_suppression.py', original, mutant,
+                        'suppression.Observations.test_' + method))
+    EXPECTED_FAILURE[label] = expected
+
+for label, filename, original, mutant, expected in [
+    ('client tag', 'production_rehearsal.py', 'node:22.23.3-bookworm-slim', 'node:22.23.4-bookworm-slim',
+     'GoTrue image mismatch'),
+    ('missing fault method', 'test_production_gotrue.py',
+     '    def test_hook_faults(self):\n        self.exercise_held_mail(faults=True)\n', '', 'GoTrue method mismatch'),
+    ('missing configuration method', 'test_production_gotrue.py',
+     '    def test_hook_configuration(self):\n        self.exercise_held_mail(configuration=True)\n', '', 'GoTrue method mismatch'),
+    ('configuration suite omission', 'production_rehearsal.py',
+     ", 'test_hook_configuration'", '', 'GoTrue method mismatch'),
+]:
+    SUPPRESSION.append((label, filename, original, mutant, 'evidence.Evidence.test_gotrue_inventory'))
+    EXPECTED_FAILURE[label] = expected
+
+
+for label, original, mutant, method, marker in [
+    ('timing sort', '    differences.sort()\n', '', 'timing', 'lower=5000'),
+    ('lower order statistic', 'differences[9]', 'differences[8]', 'timing', 'Nine lower outliers'),
+    *[(f'control {field}', "exact([control[k] for k in ('connection', 'data', 'received', 'observed')], [1]*4,",
+       f"exact([control[k] for k in ('connection', 'data', 'received', 'observed') if k != '{field}'], [1]*3,",
+       'faults', f"key='{field}', side='before'") for field in ('connection', 'data', 'observed')],
+    ('truncate identities', 'for identity in identities:', 'for identity in identities[:2]:',
+     'faults', "identity='eligible', defect='lookup'"),
+    ('eligible parity', 'exact(response, baseline,', "exact(response, response if identity == 'eligible' else baseline,",
+     'faults', "identity='eligible', defect='parity'"),
+    *[(f'skip {position} batch', 'for key, transport, identities in expected:',
+       f'for key, transport, identities in expected[{subset}]:', 'route_consistency', f"batch='{position}'")
+      for position, subset in [('first', '1:'), ('last', ':-1')]],
+    ('late expiry', "expiry = instant(scope['expires'])\n        exact(report['scope'], scope, 'Suppression scope mismatch.')",
+     "exact(report['scope'], scope, 'Suppression scope mismatch.')\n        expiry = instant(scope['expires'])",
+     'expiry_order', "expiry='malformed'"),
+    ('optional UTC suffix', r"\d\dZ', value)", r"\d\dZ?', value)", 'expiry_order', "expiry='missing Z'"),
+    *[(f'expiry {kind}', "expiry = instant(scope['expires'])",
+       f"if isinstance(scope['expires'], {kind}): scope = dict(scope, expires=report['scope']['expires'])\n"
+       "        expiry = instant(scope['expires'])",
+       'arguments', f"expiry='{kind}'") for kind in ('bytes', 'set')],
+    ('expose decoder context', "raise SafeFailure('Unreadable suppression report.') from None",
+     "raise SafeFailure('Unreadable suppression report.')", 'paths', "decoder='json'"),
+    ('extra inviter', "fields(batch['inviter'], identities)", 'pass', 'inviter_observations', "outcome='extra org'"),
+    ('empty outcome', 'fields(outcome, INVITER)', 'pass', 'inviter_observations', "outcome='empty'"),
+    ('inviter hash', '                fingerprint(value)', '                pass',
+     'inviter_observations', "outcome='invalid hash'"),
+    ('extra events', "fields(case['events'], EVENTS)", 'pass', 'case_shape', "extra='events'"),
+    ('extra changes', "fields(case['changed'], STORES)", 'pass', 'case_shape', "extra='changed'"),
+    ('extra response', "fields(response, (*PARITY, 'status', 'length'))", 'pass', 'case_shape', "extra='response'"),
+    ('extra lifecycle', "fields(life, ('tag', 'other', 'events'))", 'pass', 'report_shape', 'Unexpected suppression fields.'),
+    ('partial cleanup', "exact(report['cleanup'], ['isolated', 'complete', 'target-clean'],",
+     "exact(report['cleanup'][:1], ['isolated'],", 'report_shape', 'Cleanup unverified.'),
+    ('unordered coverage', "    exact(case['coverage'],",
+     "    def unordered(actual, expected, reason):\n        exact(sorted(actual), sorted(expected), reason)\n    unordered(case['coverage'],",
+     'case_shape', 'Missing telemetry.'),
+    ('redirect hash', 'fingerprint(response[name])', "if name != 'redirects': fingerprint(response[name])",
+     'case_shape', 'Invalid redacted fingerprint.'),
+    ('boolean length', "type(response['length']) is int", "isinstance(response['length'], int)", 'case_shape', 'length=True'),
+    ('negative length', "0 <= response['length']", "-1 <= response['length']", 'case_shape', 'length=-1'),
+    ('fractional timing', 'type(pair[2]) is int', 'type(pair[2]) in (int, float)', 'case_shape', 'width=3'),
+    ('missing timing', '        require(type(pair) is list', '        if len(pair) == 2: pair = [*pair, 0]\n        require(type(pair) is list',
+     'case_shape', 'width=2'),
+    ('duplicate headers and cookies', "len({response[name] for name in ('body', 'headers', 'cookies')}) == 3",
+     "response['body'] not in (response['headers'], response['cookies'])",
+     'fingerprint_separation', 'Repeated response fingerprint.'),
+    ('nonregular report', 'stat.S_ISREG(info.st_mode)', 'True', 'file_metadata', 'Unsafe suppression file.'),
+    ('foreign report', 'info.st_uid == os.getuid()', 'True', 'file_metadata', "field='st_uid'"),
+    ('matrix type', "type(scope['matrix']) is str and re.fullmatch(HASH, scope['matrix'])",
+     "type(scope['matrix']) is not str or re.fullmatch(HASH, scope['matrix'])", 'report_shape', "kind='bytes'"),
+    ('matrix format', "re.fullmatch(HASH, scope['matrix'])", 'True', 'report_shape', 'Invalid matrix pin.'),
+    ('report size changed', 'len(raw) == info.st_size', 'True', 'file_metadata', 'Suppression file size changed.'),
+    ('unbounded read', 'stream.read(info.st_size + 1)', 'stream.read()', 'file_metadata', 'Bounded report read'),
+    ('decoder recursion', ', RecursionError, OverflowError', ', OverflowError', 'parser_limits', 'Decoder exception escaped: RecursionError'),
+    ('decoder overflow', ', RecursionError, OverflowError', ', RecursionError', 'parser_limits', 'Decoder exception escaped: OverflowError'),
+    ('reset route', "key == 'application/reset'", "key == 'application/invite'", 'route_status', "route='application/reset'"),
+]:
+    SUPPRESSION.append((label, 'production_suppression.py', original, mutant,
+                        'suppression.Observations.test_' + method))
+    EXPECTED_FAILURE[label] = marker
+
+SUPPRESSION.append(('postgres tag', 'production_rehearsal.py', "'postgres:17'", "'postgres:17.1'",
+                    'evidence.Evidence.test_gotrue_inventory'))
+EXPECTED_FAILURE['postgres tag'] = 'GoTrue image mismatch'
+
+for label, original, mutant, marker in [
+    ('unchanged hook action', '''jsonb_set(event, '{email_data,email_action_type}', '"unexpected"'::jsonb)''',
+     'event', 'Missing unexpected action injection'),
+    ('disabled flag', "'no_direct_mail', enabled=False", "'no_direct_mail', enabled=True",
+     'Configuration target inventory'),
+    ('skip final control', ", ('control', 9997)", '', 'Configuration route inventory'),
+    ('disabled partial send', "before + ('CM' if sent else '')", "attempts() if name == 'disabled' else before + ('CM' if sent else '')",
+     "configuration='partial'"),
+    ('misdirected denial', "body.get('msg') == reason", "(name == 'misdirected' or body.get('msg') == reason)",
+     "configuration='misdirected'"),
+    ('unexpected denial', "body.get('msg') == reason", "(name == 'unexpected' or body.get('msg') == reason)",
+     "configuration='unexpected'"),
+    ('unexpected resend', "body.get('msg') == 'Missing one of these types: signup, email_change, sms, phone_change'",
+     'True', "configuration='invalid'"),
+    ('fallback failure', "body.get('message') == 'synthetic failure'", 'True', "configuration='failure'"),
+    ('fallback delivery', "before + ('CM' if sent else '')", "attempts() if name == 'fallback' else before + ('CM' if sent else '')",
+     "configuration='fallback'"),
+    ('drift mutation', 'current[table] != previous[table]', 'True', "configuration='drift'"),
+    ('configuration refresh', " or 'refresh_token' in body", '', "configuration='credential'"),
+]:
+    SUPPRESSION.append((label, 'test_production_gotrue.py', original, mutant,
+                        'suppression.Observations.test_hook_configuration_assertions'))
+    EXPECTED_FAILURE[label] = marker
+
+
+# Only these deliberately malformed inputs check the public exception type.
+BOUNDARY_FAILURES = {
+    'path type': 'AttributeError',
+    'clock type': 'TypeError',
+    'escape value error': 'ValueError',
+}
+
+
+def expected_failure(stderr, test, marker, label=None):
+    escaped = set(re.findall(r"<class '([^']*Error)'> is not <class '[^']*SafeFailure'>", stderr))
+    if escaped != ({BOUNDARY_FAILURES[label]} if label in BOUNDARY_FAILURES else set()):
+        return False
+    # Only inspect the failing subtest label and assertion text. Source lines in
+    # tracebacks can contain an expected string even on an unrelated failure.
+    for block in stderr.split('\nFAIL: ')[1:]:
+        header, _, detail = block.partition('\n')
+        if not header.startswith(test.split('.')[-1] + ' (' + test + ')'):
+            continue
+        assertion = detail.partition('\nAssertionError: ')[2].partition('\n----------------------------------------------------------------------')[0]
+        if assertion and (marker in header or marker in assertion):
+            return True
+    return False
+
+
+def suppression_checks():
+    for label, filename, original, mutant, case in SUPPRESSION:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for folder in ('tests', 'scripts'):
+                (root / folder).mkdir()
+                for file in (INFRA / folder).glob('*.py'):
+                    shutil.copyfile(file, root / folder / file.name)
+            (root / "config").mkdir()
+            for config in ("runtime-limits.json", "deployment-policy.json", "hosted-production.example.json", "hosted-qa-exception.json", "public-hosts.json"):
+                shutil.copyfile(INFRA / "config" / config, root / "config" / config)
+            shutil.copyfile(INFRA / "scripts/production_relational_fields.json", root / "scripts/production_relational_fields.json")
+            path = root / ('tests' if filename.startswith('test_') else 'scripts') / filename
+            source = path.read_text()
+            if label == 'case bypass':
+                function = next(n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)
+                                and n.name == 'check_case')
+                original = '\n'.join(source.splitlines()[function.body[0].lineno - 1:function.end_lineno])
+            if source.count(original) != 1 or original == mutant:
+                sys.exit('INVALID anchor: ' + label)
+            test = 'test_production_' + case
+            for control in (True, False):
+                if not control:
+                    changed = source.replace(original, mutant)
+                    ast.parse(changed)
+                    path.write_text(changed)
+                run = subprocess.run(
+                    [sys.executable, '-B', '-m', 'unittest', test], cwd=root / 'tests',
+                    capture_output=True, text=True, timeout=30,
+                )
+                if control:
+                    if run.returncode or not run.stderr.strip().endswith('OK'):
+                        sys.exit('INVALID baseline: ' + label + '\n' + run.stderr)
+                elif (run.returncode != 1 or 'FAIL: ' + case.split('.')[-1] + ' ' not in run.stderr
+                      or not expected_failure(run.stderr, test, EXPECTED_FAILURE[label], label)
+                      or 'FAILED (failures=' not in run.stderr
+                      or 'errors=' in run.stderr or 'skipped=' in run.stderr):
+                    sys.exit('INVALID kill: ' + label + '\n' + run.stderr)
+            print('KILLED:', label, test, flush=True)
+
+
 def main():
+    suppression_checks()
+    if sys.argv[1:] == ['--suppression-only']:
+        return
     # A green control run prevents existing failures masquerading as killed mutants.
     started = time.monotonic()
     print('START: full unmodified infrastructure baseline', flush=True)

@@ -112,24 +112,31 @@ class Guards(unittest.TestCase):
         release.record(key, data)
 
     def test_hosted_gate_cannot_be_satisfied_locally(self):
-        for action in ('capture', 'import', 'resume'):
-            with (
-                self.subTest(action=action),
-                self.assertRaisesRegex(SafeFailure, 'Hosted mail suppression is unapproved'),
-            ):
-                release.transfer(self.o, self.c, action, Mock())
-        with (
-            patch.object(release, 'require_stage', side_effect=SafeFailure('stage called before mail stop')),
-            self.assertRaisesRegex(SafeFailure, 'Hosted mail suppression is unapproved'),
-        ):
-            release.activate(self.o, self.c)
-        for call in [
-            release.checked_opening,
-            release.activate,
-            lambda o, c: release.terraform(o, c, 'open', 'apply'),
-        ]:
-            with self.assertRaisesRegex(SafeFailure, 'Hosted mail suppression is unapproved'):
-                call(self.o, self.c)
+        stop = 'Hosted mail suppression is unapproved. Transfer, opening and activation are blocked.'
+        self.o.review['hosted_suppression'] = {'schema': 1, 'approved': True}
+        self.enterContext(patch.dict(os.environ, HOSTED_MAIL_SUPPRESSED='true'))
+        edges = [
+            self.enterContext(patch.object(release, name, side_effect=SafeFailure('Unexpected access.')))
+            for name in ('record', 'local', 'binding_for', 'require_stage', 'production_db')
+        ]
+        load = self.enterContext(patch.object(release.Owner, 'load', side_effect=SafeFailure('Owner access.')))
+        observe = Mock()
+        for op in ('capture', 'import', 'resume', 'verify-copy', 'activate', 'plan', 'apply'):
+            args = ['release', op, '--source', '.']
+            if op in ('plan', 'apply'):
+                args.extend(['--stage', 'open'])
+                nested = lambda: release.terraform(self.o, self.c, 'open', op)
+            elif op == 'activate':
+                nested = lambda: release.activate(self.o, self.c)
+            else:
+                nested = lambda: release.transfer(self.o, self.c, op, observe)
+            for call in (release.main, nested, lambda: release.checked_opening(self.o, self.c)):
+                with self.subTest(op=op, entry=call.__name__), patch.object(sys, 'argv', args):
+                    with self.assertRaises(SafeFailure) as caught:
+                        call()
+                    self.assertEqual(str(caught.exception), stop)
+        for edge in [*edges, load, observe, self.auth, self.verify]:
+            edge.assert_not_called()
         self.o.confirm.assert_not_called()
         self.hold.assert_not_called()
 
