@@ -241,8 +241,12 @@ authenticate its author or replace independent inspection of provider records.
   actual response. HTTP 200 with a complete empty list uses the normal path.
   For a failed read the sole licensing exception accepts only the Azure CLI
   2.91 single-line form `ERROR: <reason>(<JSON body>)` with empty stdout.
-  Pin its independently reviewed HTTP reason in `pim_licence_absent.reason`
-  and the complete `NotLicensed` message in `pim_licence_absent.message`. Require a fresh Graph `subscribedSkus`
+  Pin the independently reviewed HTTP reason, exact error code and complete
+  message in `pim_licence_absent.reason`, `.code` and `.message`. Require
+  `Bad Request` for both `NotLicensed` and `AadPremiumLicenseRequired`.
+  Omitting the code permits only `NotLicensed`. Stop on any
+  discrepancy, extra response field or denied access. For each matching
+  licence error require a fresh Graph `subscribedSkus`
   inventory matching `pim_licence_absent.skus` by SKU ID, each with the
   SKU part number as `name` and sorted service plan names as `plans`.
   Independently rule out PIM entitlement before approving the inventory.

@@ -373,12 +373,15 @@ def absent_pim(read, reason, reply, review, failure):
     # The owner independently pins the provider message and every subscribed plan.
     # Missing/extra fields, a mixed result and partial pages all stop the exception.
     approval = review.get('pim_licence_absent')
+    require(isinstance(approval, dict), failure)
+    # Existing reviews without a code authorize only the original response.
+    code = approval.get('code', 'NotLicensed')
     require(
-        isinstance(approval, dict)
-        and reason == approval.get('reason')
+        code in ('NotLicensed', 'AadPremiumLicenseRequired')
+        and reason == approval.get('reason') == 'Bad Request'
         and isinstance(approval.get('message'), str)
         and approval.get('message')
-        and reply == {'error': {'code': 'NotLicensed', 'message': approval['message']}},
+        and reply == {'error': {'code': code, 'message': approval['message']}},
         failure,
     )
     page = read(
@@ -393,9 +396,9 @@ def absent_pim(read, reason, reply, review, failure):
     require(
         isinstance(page, dict)
         and isinstance(page.get('value'), list)
-        and not page.get('error')
-        and not page.get('@odata.nextLink')
-        and not page.get('nextLink'),
+        and 'error' not in page
+        and '@odata.nextLink' not in page
+        and 'nextLink' not in page,
         failure,
     )
     observed = {}
