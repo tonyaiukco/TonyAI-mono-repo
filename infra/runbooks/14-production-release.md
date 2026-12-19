@@ -40,6 +40,33 @@ for a future authorized run. Keep the current project closed.
    applied stage, review the exact authorized RBAC delta before updating it.
    No approval covers another operation, activation or customer access.
 
+## Restricted release review
+
+All observations below are outstanding. R-08 accepted an empty foundation only.
+Before **every** row, the owner must separately approve each observation,
+plan, apply and retry. An independent reviewer checks the preceding applied
+stage, candidate and input digests, fresh revision suffix where applicable,
+closed access and the following evidence. Stop on any missing approval,
+unknown result or drift and re-establish the affected bindings before continuing.
+
+| Step | Required input | Independent observation and stop condition |
+| --- | --- | --- |
+| Access | Production owner, backend, project, journal and pinned Key Vault versions | Repeat the effective-access review above including inherited, group, elevated and alternate paths. Exclude QA principals. Resolve legacy signing-key trust separately. Version metadata cannot establish contents. No secret reads or rotations in this review. |
+| Source | Written owner acceptance after successful main CI run and attempt | Both ready QA revisions must still serve 100% each. Match SHA, source manifest, lockfile, ordered migrations and reviewed helper tree. Rebind after any change. |
+| Images and database | Promoted QA API digest and same-source web rebuild for production API and project | Reject QA assets or credentials in web. Require initial empty-target proof before migration, exact migrated baseline, owner and runtime privilege checks. No seed or separate library load. |
+| runtime | Verified migration evidence and production-only secret versions | Verify runtime identity and grants against the approved plan. Stop on excess access or version drift. |
+| restricted | Runtime readback and pinned pair | Confirm both revisions, operator-only ingress and blocked public access. |
+| mail | Restricted pair and independent European ACS setup | Check [sender isolation](16-production-qualification.md#sender-and-availability), domain and separate credentials. Configuration proves neither delivery nor suppression. |
+| bind | Mail stage and [ownership evidence](16-production-qualification.md#dns-managed-certificates-and-origins) | Verify app.tonyai.io and api.tonyai.io CNAME and asuid, preserve QA and mail DNS. Require both bindings Disabled after apply. |
+| certificates | Disabled bindings and verified SMTP evidence | Check both managed certificates and authoritative validation TXT. On drift repeat every authority check in runbook 16. |
+| tls | Issued certificates and pinned SMTP version | Verify both SNI bindings, chains, production CORS, issuer and redirects, disabled signup and continued restriction. |
+| monitored | Bound hosts and restricted monitoring inputs | Require [independent observations](16-production-qualification.md#live-reads-and-owner-evidence) of health, readiness, operator login and alert receipt. Stop before opening or public availability. |
+
+Keep a failed first release restricted and preserve evidence. A later
+[rollback](16-production-qualification.md#recovery-opening-and-rollback)
+needs separate approval and a known compatible production pair, schema
+and secret versions. Never reset the database or fall back to QA.
+
 ## Accepted source
 
 Record written QA acceptance in private `acceptance.json`. A redacted example follows.
@@ -361,6 +388,43 @@ SQL. Verify their bytes independently and withhold completion on mismatch.
 Reconcile partial outcomes before any separately approved retry, without
 automatic deletion. Require isolated combined rehearsal, injected failures,
 rollback and independent readback. D-04 still blocks real snapshot rehearsal.
+
+## D-04 prerequisite review
+
+All items are outstanding. Before any real access, treat QA as potentially
+personal data. Stop on a missing or uncertain item, unresolved R-30 or
+[historical restore decision](15-production-relational.md#restore-decisions-still-required).
+Even a complete paper review grants no authority.
+
+| Evidence | Responsible reviewer and required record |
+| --- | --- |
+| legal_basis | Counsel documents KVKK transfer basis and applicable UK GDPR processing, purpose, location and retention limits. |
+| provider_paperwork | Counsel and owner verify provider agreements, subprocessors and coverage of the isolated destination, logs and backups. |
+| test_accounts_classified | Data owner classifies accounts, tenants and files, including test and potential demo data. Never silently omit rows. |
+| provider_logging_safe | Security reviewer verifies containment and redaction of provider, database and application logs, including failure paths. |
+| historical_payloads_reviewed | Data owner and security reviewer approve handling of historic JSON, audit and files, encrypted private storage, separate key custody, retention and verified disposal including backups. |
+| rollback_ready | Recovery owner records an isolated restore plan, failure injection, rollback criteria, RPO and RTO limits and a separately approved cost ceiling for compute, storage, reads, egress and cleanup. |
+| access_closed | Owner and independent security reviewer verify a version-compatible isolated destination distinct from both QA and production, restricted writers, blocked customer access, Auth HOLD and outbound containment. |
+
+Before any future attempt, independently bind source, candidate, migrations,
+provider versions, isolated target and one UTC cutoff across database, Auth,
+evidence, import-sources, company-logos and report-artifacts. Obtain separate
+owner approval per operation. A mismatched target, stale cutoff, gap in
+continuous writer exclusion, unsettled upload or expired `quiet_until`
+invalidates the attempt. Preserve evidence and seek fresh approval. Record
+actual snapshot time separately and reconcile it against the agreed window.
+`dispose_by` limits retention. Never shift the cutoff, combine attempts,
+delete QA data, disable QA automation or schedule recurring synchronization.
+
+**Evidence still owed.** Neither `rehearsal` nor `gotrue_rehearsal` is
+proved. Require an authorized exact rehearsal, independent identity and
+HOLD checks, injected failure and rollback, isolated recovery and measured
+[RPO and RTO](16-production-qualification.md#recovery-opening-and-rollback).
+Independently read back grants, audit, full row counts and digests and all
+object metadata and bytes. Preserve the single destination receipt and
+reconcile before any retry. G5 no-demo, synthetic production RLS probes,
+independent mail proof and separate owner opening and activation decisions
+remain downstream. No rehearsal or live operation is authorized here.
 
 ## One approved cutoff
 

@@ -153,6 +153,22 @@ overlaps. A clear history query does not authorize a write.
 
 ### Restore decisions still required
 
+Use the flag numbers above with the independent checks in
+[relational admission](../scripts/production_relational.py). These are
+options for separate owner review. One unresolved class stops the copy.
+
+| Decision and flags | Current stop | Preservation option and required review |
+| --- | --- | --- |
+| D-01 · 1 | An empty migrated target lacks releases, factors, conversions, parameters and events. Any full-row multiset difference blocks admission. | Review atomic installation of original rows with data-factors and security, including versions, seals, actors, roles, order and times. Loading independently or resealing changes provenance. |
+| D-01 · 3 | Retired invitations require their own matching baseline even when all library rows match. | Review original profile links, inviter, attempts, delivery errors and acceptance times with Auth and privacy reviewers. Never reissue. Matching both baselines clears only these comparisons. |
+| D-02 · 7, 9, 10, 20, 22–24 | Frozen versions, datasets and issuances each block. Also check reportability, same-tenant parents for every declaration child, site membership and nested months. | Review the two migration options below. Preserve decisions, names, geography, policies, cells and sources through dataset content and fingerprint, issuance time, audit links and artifact identity, path, length and bytes. |
+| D-03 · 4–6, 8 | Parent retirement, company eligibility, site closure and missing or reopened organisation closures can prevent insert. | Review parent-first and closure-before-exclusion order in one transaction with original final states. Require a separate contract if any effect changes. |
+| D-03 · 15, 16, 18, 19 | Batch steps, recomputed entry party or reporting company, mixed typed slots and different parties in overlapping months block independently. | Compare creator and assigned or central grants, including historical nulls. Review a dedicated path preserving original periods, calculation snapshots and batch links without replay or repricing. |
+| D-03 · 17, 25 | Check company eligibility and membership roles including the organisation masterkey prerequisite. | Security review must prove exact grant and restriction restoration without temporary access expansion. |
+| D-03 · 13, 14 | Unvalidated keys or unscoped review evidence including priced JSON images block. | Require database review of validated FKs, origin triggers and RLS and independent comparison of all append-only audit owners, actors, times and associations. Never backfill audit. |
+| Pending work · 11, 12, 21 | Independently classify invitation lifetimes, upload and cleanup intents, processing states and fixed import paths. | Obtain reviewed lifecycle dispositions described above and repeat admission. Verify linked bytes and documented removals as well as unreferenced objects. Unknown classes or effects stop review. |
+| D-07 · 2 | A different notice baseline blocks even with all other flags clear. | Compare exact versions, both texts and publication times. Legal classification and owner disposition remain outstanding. |
+
 For retired entities and associates, first evaluate dependency-ordered loading
 followed by exact restoration of retirement, control and reopening fields.
 Compare all effects inside one transaction. If triggers change any value,

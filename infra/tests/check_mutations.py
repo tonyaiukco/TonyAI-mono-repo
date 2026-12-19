@@ -619,6 +619,9 @@ for label, filename, original, mutant, suite in [
     ('X8 snapshot precision', 'production_relational.py', 'classify(row, _instant(snapshot_at))', 'classify(row, _instant(snapshot_at).replace(microsecond=0))', 'test_production_relational.py'),
     ('X9 leased upload', 'production_relational.py', "if attempts != '0' or row['claimed_until'] is not None:", "if attempts != '0':", 'test_production_relational.py'),
     ('X10 future issuance', 'production_relational.py', "    if issued > now:\n        return 'unclassified'\n", '', 'test_production_relational.py'),
+    ('SHA-only verify_copy', 'production_transfer.py', 'index == expected and observed == wanted',
+     "{k: v['sha256'] for k, v in index.items()} == {k: v['sha256'] for k, v in expected.items()}",
+     'test_production_relational.py'),
     ('X11 premature retry', 'production_relational.py', 'created > now or due < created or', 'created > now or', 'test_production_relational.py'),
  ]:
     PRODUCTION_MUTANTS.append((label, filename, original, mutant))
