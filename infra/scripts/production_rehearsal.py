@@ -8,6 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import hosted_target
 from migration_binding import clean, git
 from pooler import ROOT
 from production_authority import (
@@ -131,10 +132,22 @@ REHEARSAL_INPUTS = (
 )
 
 
-def clean_infra():
+def clean_infra(owner):
+    # Require exactly one ignored file. Never exclude its path from Git's tracked checks.
+    policy = hosted_target.PRODUCTION_PATH
+    status = git(
+        ROOT, 'status', '-z', '--untracked-files=all', '--porcelain', '--ignored', '--', 'infra', *REHEARSAL_INPUTS
+    )
     require(
-        not git(ROOT, 'status', '--porcelain', '--ignored', '--', 'infra', *REHEARSAL_INPUTS).strip(),
-        'Rehearsal requires a pristine infra and rehearsal inputs including ignored files.',
+        status == b'!! infra/config/hosted-production.local.json\0',
+        'Rehearsal requires a pristine infra and rehearsal inputs except the reviewed policy.',
+    )
+    require(
+        policy == ROOT / 'infra/config/hosted-production.local.json'
+        and policy.resolve() == policy
+        and policy.is_file()
+        and digest(hosted_target.production_target()) == owner.review['policy_sha256'],
+        'Rehearsal requires the reviewed production policy.',
     )
 
 
@@ -148,7 +161,7 @@ def rehearse(root, owner, candidate, source):
         'Unreviewed rehearsal candidate.',
     )
     clean(ROOT, helper)
-    clean_infra()
+    clean_infra(owner)
     clean(source, sha)
 
     def tree(path, revision):
@@ -198,7 +211,7 @@ def rehearse(root, owner, candidate, source):
             run.returncode == 0 and image_digests(suite, env) == version, 'Failed rehearsal or image drift.'
         )
         clean(ROOT, helper)
-        clean_infra()
+        clean_infra(owner)
         clean(source, sha)
         raw = private_bytes(log)
         result = dict(

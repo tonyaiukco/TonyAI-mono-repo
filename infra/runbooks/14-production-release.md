@@ -304,6 +304,11 @@ authenticate its author or replace independent inspection of provider records.
 - Use a dedicated helper checkout. Before and after each suite, keep `infra`,
   migrations, factor releases, the runtime role script, the API HOLD contract
   and its lock-vector test free of changes, including ignored files.
+  The sole required ignored file is `infra/config/hosted-production.local.json`.
+  Use a regular file at that exact path with no symlinks. The runner validates
+  the policy and compares its canonical digest with the reviewed `policy_sha256`
+  before the first suite and after each suite. Keep local Terraform state and
+  recovery files in their original checkout, outside the rehearsal checkout.
   Python runs with the user site disabled and a new private
   bytecode directory per suite. Keep caches and provider installations
   elsewhere. If the second suite fails, neither proof is published. For

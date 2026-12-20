@@ -11,10 +11,12 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import hosted_target
 import production_evidence as ev
 import production_rehearsal as runner
 from pooler import SafeFailure
 from production_authority import canonical, digest, save_private
+from test_hosted_target import PRODUCTION
 from test_production_probe import plan
 from test_production_qualification import fixture
 
@@ -55,7 +57,7 @@ class Evidence(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
-        self.root = Path(work.name)
+        self.root = Path(work.name).resolve()
         self.owner = SimpleNamespace(
             ref='p' * 20, review={'helper_sha': 'b' * 40}, journal={'versions': {'direct_url_version': 'v'}}
         )
@@ -71,6 +73,17 @@ class Evidence(unittest.TestCase):
             subject=digest(None),
             evidence=self.result,
         )
+
+    def policy_checkout(self, ignored=''):
+        subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
+        path = self.root / 'infra/config/hosted-production.local.json'
+        path.parent.mkdir(parents=True)
+        path.write_bytes(canonical(PRODUCTION))
+        (self.root / '.gitignore').write_text('/infra/config/hosted-production.local.json\n' + ignored)
+        self.owner.review['policy_sha256'] = digest(PRODUCTION)
+        self.enterContext(patch.object(runner, 'ROOT', self.root))
+        self.enterContext(patch.object(hosted_target, 'PRODUCTION_PATH', path))
+        return path
 
     def check_proof(self, raw=None, proof=None):
         path = self.root / 'proof-rehearsal.json'
@@ -124,6 +137,8 @@ class Evidence(unittest.TestCase):
 
     @patch.dict(os.environ, {'PATH': os.defpath, 'HOME': '/synthetic', 'PYTHONPATH': 'untrusted', 'PYTHONSTARTUP': 'untrusted'}, clear=True)
     def test_rehearse_offline_and_exclusive(self):
+        self.policy_checkout()
+
         def run(argv, **options):
             self.assertEqual(options.get('env'), {
                 'PATH': os.environ['PATH'], 'HOME': os.environ['HOME'], 'PYTHON_COLORS': '0',
@@ -148,7 +163,7 @@ class Evidence(unittest.TestCase):
             patch.object(
                 runner,
                 'git',
-                side_effect=lambda _, cmd, *args: b'' if cmd == 'status' else b'same tracked tree',
+                side_effect=lambda _, cmd, *args: b'!! infra/config/hosted-production.local.json\0' if cmd == 'status' else b'same tracked tree',
             ),
             patch.object(
                 runner,
@@ -222,37 +237,78 @@ class Evidence(unittest.TestCase):
             )
         self.assertFalse(list(self.root.glob('proof-*.json')), 'invalid transcript created proof')
 
+    def assert_policy_checkout_clean(self):
+        try:
+            runner.clean_infra(self.owner)
+        except SafeFailure as error:
+            self.fail(f'Reviewed policy alone must pass: {error}')
+
+    def test_only_reviewed_policy_allowed(self):
+        policy = self.policy_checkout('*.local.json\n')
+        self.assert_policy_checkout_clean()
+        sibling = policy.with_name('other.local.json')
+        sibling.write_bytes(policy.read_bytes())
+        with self.assertRaisesRegex(SafeFailure, 'pristine infra'):
+            runner.clean_infra(self.owner)
+        sibling.unlink()
+        policy.write_bytes(canonical(dict(PRODUCTION, supabase_slug='changed')))
+        with self.assertRaisesRegex(SafeFailure, 'reviewed production policy'):
+            runner.clean_infra(self.owner)
+        policy.unlink()
+        with self.assertRaisesRegex(SafeFailure, 'pristine infra'):
+            runner.clean_infra(self.owner)
+        outside = self.root / 'outside.json'
+        outside.write_bytes(canonical(PRODUCTION))
+        policy.symlink_to(outside)
+        with self.assertRaisesRegex(SafeFailure, 'reviewed production policy'):
+            runner.clean_infra(self.owner)
+        policy.unlink()
+        policy.write_bytes(outside.read_bytes())
+        subprocess.run(['git', 'add', '-f', str(policy)], cwd=self.root, check=True)
+        with self.assertRaisesRegex(SafeFailure, 'pristine infra'):
+            runner.clean_infra(self.owner)
+
+    def test_policy_drift_stops_before_approval(self):
+        policy = self.policy_checkout()
+        policy.write_bytes(canonical(dict(PRODUCTION, supabase_slug='changed')))
+        with (
+            patch.object(runner, 'approve') as approve,
+            patch.object(runner, 'clean'),
+            self.assertRaisesRegex(SafeFailure, 'reviewed production policy'),
+        ):
+            runner.rehearse(self.root, self.owner, self.candidate, 'source')
+        approve.assert_not_called()
+        self.assertFalse(list(self.root.glob('proof-*')))
+
     def test_ignored_pyc_refused(self):
-        subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
-        (self.root / '.gitignore').write_text('*.pyc\n')
+        self.policy_checkout('*.pyc\n')
         folder = self.root / 'infra/tests'
         folder.mkdir(parents=True)
-        with patch.object(runner, 'ROOT', self.root):
-            runner.clean_infra()
-            (folder / 'planted.pyc').write_bytes(b'untrusted')
-            with self.assertRaisesRegex(SafeFailure, 'pristine infra'):
-                runner.clean_infra()
+        self.assert_policy_checkout_clean()
+        (folder / 'planted.pyc').write_bytes(b'untrusted')
+        with self.assertRaisesRegex(SafeFailure, 'pristine infra'):
+            runner.clean_infra(self.owner)
 
     def test_ignored_release_inputs_refused(self):
-        subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
-        (self.root / '.gitignore').write_text('build/\n*.plan.json\nproduction-hold.spec.ts\n')
-        with patch.object(runner, 'ROOT', self.root):
-            runner.clean_infra()
-            for name in (
-                'packages/db/prisma/migrations/build/migration.sql',
-                'packages/db/factor-releases/tr-example/x.plan.json',
-                'apps/api/src/users/production-hold.spec.ts',
-            ):
-                with self.subTest(path=name):
-                    path = self.root / name
-                    path.parent.mkdir(parents=True)
-                    path.write_text('untracked')
-                    with self.assertRaisesRegex(SafeFailure, 'pristine infra and rehearsal inputs'):
-                        runner.clean_infra()
-                    path.unlink()
+        self.policy_checkout('build/\n*.plan.json\nproduction-hold.spec.ts\n')
+        self.assert_policy_checkout_clean()
+        for name in (
+            'packages/db/prisma/migrations/build/migration.sql',
+            'packages/db/factor-releases/tr-example/x.plan.json',
+            'apps/api/src/users/production-hold.spec.ts',
+        ):
+            with self.subTest(path=name):
+                path = self.root / name
+                path.parent.mkdir(parents=True)
+                path.write_text('untracked')
+                with self.assertRaisesRegex(SafeFailure, 'pristine infra and rehearsal inputs'):
+                    runner.clean_infra(self.owner)
+                path.unlink()
 
     def test_rehearse_stops_without_proof(self):
+        self.policy_checkout()
         for case, message in [
+            ('policy', 'reviewed production policy'),
             ('tree', 'inputs differ'),
             ('empty', 'inputs differ'),
             ('candidate', 'Unreviewed rehearsal'),
@@ -266,6 +322,7 @@ class Evidence(unittest.TestCase):
         ]:
             with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
+                hosted_target.PRODUCTION_PATH.write_bytes(canonical(PRODUCTION))
                 candidate = dict(self.candidate)
                 if case == 'ref':
                     candidate['project_ref'] = 'q' * 20
@@ -278,7 +335,9 @@ class Evidence(unittest.TestCase):
                     (root / 'proof-rehearsal.json').symlink_to('absent')
 
                 def tracked(path, command, *args):
-                    if command == 'status' or case == 'empty':
+                    if command == 'status':
+                        return b'!! infra/config/hosted-production.local.json\0'
+                    if case == 'empty':
                         return b''
                     return b'changed' if path == 'source' and case == 'tree' else b'tree'
 
@@ -299,6 +358,8 @@ class Evidence(unittest.TestCase):
                     }
 
                 def process(argv, **kwargs):
+                    if case == 'policy':
+                        hosted_target.PRODUCTION_PATH.write_bytes(canonical(dict(PRODUCTION, supabase_slug='changed')))
                     suite = 'postgres' if runner.PG in ' '.join(argv) else 'gotrue'
                     data, _ = rehearsal_data(
                         candidate, 'rehearsal' if suite == 'postgres' else 'gotrue_rehearsal'
