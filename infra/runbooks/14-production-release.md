@@ -211,8 +211,12 @@ if required, approved `monitor_cidrs`. Require recorded evidence for
 and `access_closed`. For runtime, the previous stage is the verified empty
 foundation and database handoff. For each later step match its predecessor
 receipt and independently verify actual resources. Reserve a fresh release
-ID for a changed Container Apps template. Plan review permits provider drift
-only in the production app's `output.properties.latestReadyRevisionName` or
+ID for a changed Container Apps template. At `runtime` only, the existing
+production environment's `container-logs` diagnostic setting may report
+`location` changing from explicit null to `swedencentral` as the sole drift.
+Verify the workspace and log categories. Any planned write to this setting
+still blocks the release. Other stages permit provider drift only in
+the production app's `output.properties.latestReadyRevisionName` or
 the managed certificate's `output.properties.validationToken`. Stop on
 changes to the resource ID, body, tags or any other output.
 
