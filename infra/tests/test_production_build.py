@@ -110,18 +110,29 @@ class Build(unittest.TestCase):
         self.owner.policy['subscription_id'] = 'sub'
         image = 'sha256:' + 'e' * 64
         seal = dict(
-            qa_registry='tonyaiqtacr.azurecr.io',
+            qa_registry='tonyaiacr.azurecr.io',
             qa={'api': {'digest': image}},
             source={'source_sha': 'a' * 40},
             registry='tonyaiprodacr.azurecr.io',
         )
+        for other in ('tonyaiqtacr.azurecr.io', seal['registry'], seal['qa_registry'] + '.example.org'):
+            with self.subTest(host=other), self.assertRaisesRegex(SafeFailure, 'Expected reviewed QA API digest'):
+                b.promote_api(self.owner, dict(seal, qa_registry=other))
+        self.owner.confirm.assert_not_called()
+        read.assert_not_called()
+        runner.assert_not_called()
         read.side_effect = [dict(invalid=True), image]
         with self.assertRaisesRegex(SafeFailure, 'Invalid ACR inventory'):
             b.promote_api(self.owner, seal)
         runner.assert_not_called()
         read.side_effect = [[], image]
         self.assertEqual(b.promote_api(self.owner, seal)['digest'], image)
-        self.assertIn('tonyai/api@' + image, runner.call_args_list[0].args[0])
+        args = runner.call_args.args[0]
+        self.assertEqual(
+            args[args.index('--registry') + 1],
+            '/subscriptions/sub/resourceGroups/tonyai-qatmp-apps/providers/Microsoft.ContainerRegistry/registries/tonyaiacr',
+        )
+        self.assertEqual(args[args.index('--source') + 1], 'tonyai/api@' + image)
         self.assertNotIn('--force', runner.call_args_list[0].args[0])
         self.assertEqual(read.call_args.args[:3], ('acr', 'repository', 'show'))
         read.side_effect = [['tonyai/api'], ['a' * 40], 'sha256:' + 'b' * 64]
@@ -140,7 +151,7 @@ class Build(unittest.TestCase):
         self.owner.policy['subscription_id'] = 'sub'
         image = 'sha256:' + 'e' * 64
         seal = dict(
-            qa_registry='tonyaiqtacr.azurecr.io',
+            qa_registry='tonyaiacr.azurecr.io',
             qa={'api': {'digest': image}},
             source={'source_sha': 'a' * 40},
             registry='tonyaiprodacr.azurecr.io',

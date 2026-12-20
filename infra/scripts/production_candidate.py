@@ -13,6 +13,7 @@ from production_authority import DIGEST, SHA, azure, digest, require, timestamp
 
 REPO = 'tonyaiukco/TonyAI-mono-repo'
 KINDS = ('api', 'web')
+QA_REGISTRY = 'tonyaiacr.azurecr.io'
 API = 'https://api.tonyai.io/api/v1'
 WEB = 'https://app.tonyai.io'
 
@@ -38,7 +39,7 @@ def source_manifest(source, sha):
 
 
 def qa_identity(apps, sub, registry, sha):
-    require(re.fullmatch(r'tonyaiqt[a-z0-9]{1,42}\.azurecr\.io', registry), 'Expected QA registry.')
+    require(registry == QA_REGISTRY, 'Expected QA registry.')
     base = (
         '/subscriptions/' + sub + '/resourceGroups/tonyai-qatmp-apps/providers/Microsoft.App/containerApps/'
     )
@@ -127,6 +128,8 @@ def runtime_tree(root, revision):
 
 
 def accepted(owner, source, acceptance, observed):
+    # Reconstructed seals also pass here without a live QA observation.
+    require(owner.review.get('qa_registry') == QA_REGISTRY, 'Expected QA registry.')
     sha = acceptance['source_sha']
     helper = owner.review['helper_sha']
     clean(ROOT, helper)
