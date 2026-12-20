@@ -143,6 +143,128 @@ class Release(unittest.TestCase):
             owner.verify.assert_not_called()
             live.assert_not_called()
 
+    def test_runtime_runner_scope_and_tree(self):
+        owner, _ = self.prepare('runtime')
+        owner.review.update(helper_sha='b' * 40, runtime_seal_helper_sha=release.SEALED_HELPER)
+        paths = (
+            b'infra/scripts/production_release.py\0infra/tests/test_production_release.py\0'
+            b'infra/runbooks/14-production-release.md\0'
+        )
+        with (
+            patch.object(release, 'clean_infra') as pristine,
+            patch.object(release, 'git', return_value=paths) as git,
+            patch.object(release, 'committed', return_value=Path(release.__file__).read_bytes()) as script,
+        ):
+            release.check_runtime_runner(owner, 'plan', 'runtime')
+            pristine.assert_called_once_with(owner)
+            self.assertEqual(git.call_args_list[0].args, (
+                release.ROOT, 'merge-base', '--is-ancestor', release.DIAGNOSTICS_HELPER, 'b' * 40,
+            ))
+            self.assertEqual(git.call_args.args[-2:], (release.DIAGNOSTICS_HELPER, 'b' * 40))
+            for unexpected in (
+                paths + b'infra/scripts/production_terraform.py\0',
+                paths + b'apps/api/Dockerfile\0',
+                paths.split(b'\0', 1)[1],
+            ):
+                git.return_value = unexpected
+                with self.assertRaisesRegex(SafeFailure, 'Unexpected changes'):
+                    release.check_runtime_runner(owner, 'apply', 'runtime')
+            git.return_value = paths
+            script.return_value = b'other'
+            with self.assertRaisesRegex(SafeFailure, 'Unexpected changes'):
+                release.check_runtime_runner(owner, 'plan', 'runtime')
+            with self.assertRaisesRegex(SafeFailure, 'scope'):
+                release.check_runtime_runner(owner, 'seal', 'runtime')
+            for key, value in (
+                ('stage', 'restricted'), ('access_closed', False), ('runtime_seal_helper_sha', 'c' * 40),
+            ):
+                with patch.dict(owner.review, {key: value}), self.assertRaisesRegex(SafeFailure, 'scope'):
+                    release.check_runtime_runner(owner, 'plan', 'runtime')
+
+    def test_cli_runtime_runner_keeps_original_evidence(self):
+        from test_production_candidate import restricted_candidate
+
+        owner, _ = self.prepare('runtime')
+        candidate = restricted_candidate(self, owner)
+        candidate['helper_sha'] = release.SEALED_HELPER
+        seal = {k: v for k, v in candidate.items() if k not in ('api_digest', 'web_digest')}
+        acceptance = dict(source_sha=seal['source']['source_sha'], ci={}, apps=seal['qa'])
+        seal['acceptance_sha256'] = candidate['acceptance_sha256'] = release.digest(acceptance)
+        owner.review.update(
+            runtime_seal_helper_sha=release.SEALED_HELPER,
+            acceptance_sha256=release.digest(acceptance),
+            candidate_sha256=release.digest(candidate),
+        )
+        for kind in release.KINDS:
+            release.record('build-' + kind, dict(
+                digest=candidate[kind + '_digest'], kind=kind, seal=release.digest(seal), browser_scan=True,
+            ))
+        release.record('acceptance', acceptance)
+        release.record('candidate', candidate)
+        release.record('seal', seal)
+        self.receipts(owner, candidate)
+        for gate in release.GATES:
+            self.proof(owner, candidate, gate)
+        before = {p: p.read_bytes() for p in release.PRIVATE.iterdir()}
+        owner = release.Owner(owner.review, owner.policy, owner.backend, owner.journal)
+        self.enterContext(patch.object(release.Owner, 'load', return_value=owner))
+        self.enterContext(patch.object(release, 'clean'))
+        verify = self.enterContext(
+            patch.object(owner, 'verify', side_effect=lambda: setattr(owner, 'verified', True))
+        )
+
+        def run(op, *args):
+            with patch.object(sys, 'argv', ['release', op, '--source', '.', *args]):
+                release.main()
+
+        with patch.object(release, 'observe', side_effect=AssertionError('Unexpected live read')):
+            for args in [('seal',), ('migrate', '--engine', '.'), ('plan', '--stage', 'restricted')]:
+                with self.assertRaisesRegex(SafeFailure, 'scope'):
+                    run(*args)
+        verify.assert_not_called()
+        scope = self.enterContext(patch.object(release, 'check_runtime_runner'))
+        fresh = dict(seal, helper_sha=owner.review['helper_sha'])
+
+        def observed(*args):
+            self.assertTrue(owner.verified)
+            return fresh
+
+        live = self.enterContext(patch.object(release, 'check_release', side_effect=observed))
+        for key, value in [('helper_sha', release.SEALED_HELPER), ('schema', True), ('qa', {}), ('source', {})]:
+            with patch.dict(fresh, {key: value}), self.assertRaisesRegex(SafeFailure, 'original seal'):
+                run('plan', '--stage', 'runtime')
+        for gate, reason in (
+            ('candidate_sha256', 'Candidate does not match'),
+            ('rehearsal', 'Private artifact mismatch for rehearsal'),
+            ('gotrue_rehearsal', 'Private artifact mismatch for gotrue_rehearsal'),
+            ('runtime_privileges_verified', 'Private artifact mismatch for runtime_privileges_verified'),
+        ):
+            with patch.dict(owner.review, {gate: '0' * 64}), self.assertRaisesRegex(SafeFailure, reason):
+                run('apply', '--stage', 'runtime')
+        local = release.local
+        for name, updates, reason in (
+            ('seal', dict(helper_sha='d' * 40), 'original seal'),
+            ('build-web', dict(seal=release.digest(fresh)), 'Expected promoted QA API'),
+        ):
+            def altered(key):
+                return dict(local(key), **updates) if key == name else local(key)
+
+            with patch.object(release, 'local', side_effect=altered), self.assertRaisesRegex(SafeFailure, reason):
+                run('plan', '--stage', 'runtime')
+        release.invoke.assert_not_called()
+        for op in ('plan', 'apply'):
+            live.reset_mock()
+            verify.reset_mock()
+            scope.reset_mock()
+            run(op, '--stage', 'runtime')
+            scope.assert_called_once_with(owner, op, 'runtime')
+            verify.assert_called_once_with()
+            live.assert_called_once_with(owner, Path.cwd(), acceptance)
+            self.assertEqual(release.invoke.call_args.args[3], op)
+            self.assertEqual({p: p.read_bytes() for p in before}, before)
+            self.assertEqual((release.PRIVATE / 'applied-runtime.json').exists(), op == 'apply')
+        self.assertEqual(release.local('applied-runtime')['candidate'], release.digest(candidate))
+
     def test_missing_restricted_receipt(self):
         owner, candidate = self.prepare('mail')
         self.receipts(owner, candidate)

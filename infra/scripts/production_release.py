@@ -9,11 +9,12 @@ import warnings
 from datetime import datetime, timezone
 from pathlib import Path
 
-from migration_binding import clean
+from migration_binding import clean, committed, git
 from pooler import ROOT, SafeFailure
 from production_authority import (
     PRIVATE,
     Owner,
+    canonical,
     digest,
     load_private,
     require,
@@ -41,7 +42,7 @@ from production_qualification import (
     require_smtp,
 )
 from production_receipt import Receipt, complete
-from production_rehearsal import rehearse
+from production_rehearsal import GATES, clean_infra, rehearse
 from production_terraform import STAGES, invoke, verify_certificates
 from production_transfer import Database, destination_writers_stopped, restore
 
@@ -95,6 +96,55 @@ def candidate_for(owner, seal):
         candidate == local('candidate') and owner.review['candidate_sha256'] == digest(candidate),
         'Candidate does not match the independent review.',
     )
+    return candidate
+
+
+# The original seal predates the reviewed diagnostic location fix.
+SEALED_HELPER = '8ce85b00c7cac1548b8c602b4e0b672d13ef9cd6'
+DIAGNOSTICS_HELPER = '50d1c254712f8a8040d51fcc956f5cb13af9507d'
+
+
+def check_runtime_runner(owner, op, stage):
+    review = owner.review
+    require(
+        op in ('plan', 'apply')
+        and stage == review.get('stage') == 'runtime'
+        and review.get('access_closed') is True
+        and review['runtime_seal_helper_sha'] == SEALED_HELPER,
+        'Invalid runtime runner scope.',
+    )
+    clean_infra(owner)
+    runner = review['helper_sha']
+    git(ROOT, 'merge-base', '--is-ancestor', DIAGNOSTICS_HELPER, runner)
+    paths = git(
+        ROOT, 'diff-tree', '--no-commit-id', '--no-renames', '--ignore-submodules=none',
+        '--name-only', '-r', '-z', DIAGNOSTICS_HELPER, runner,
+    ).split(b'\0')
+    allowed = {
+        b'infra/scripts/production_release.py',
+        b'infra/tests/test_production_release.py',
+        b'infra/runbooks/14-production-release.md',
+    }
+    require(
+        set(filter(None, paths)) == allowed
+        and committed(ROOT, runner, 'infra/scripts/production_release.py') == Path(__file__).read_bytes(),
+        'Unexpected changes since the reviewed diagnostics fix.',
+    )
+
+
+def original_runtime_candidate(owner, source, acceptance):
+    # Compare the fresh observation with the original seal without rebinding any receipt.
+    current = check_release(owner, source, acceptance)
+    original = local('seal')
+    require(
+        current['helper_sha'] == owner.review['helper_sha']
+        and original['helper_sha'] == SEALED_HELPER
+        and canonical(dict(current, helper_sha=SEALED_HELPER)) == canonical(original),
+        'Runtime release differs from the original seal.',
+    )
+    candidate = candidate_for(owner, original)
+    for gate in GATES:
+        artifact(PRIVATE, owner, candidate, gate)
     return candidate
 
 
@@ -463,6 +513,11 @@ def main():
     clean(ROOT, owner.review['helper_sha'])
     clean(source, acceptance['source_sha'])
     require(owner.review['acceptance_sha256'] == digest(acceptance), 'Acceptance changed.')
+    if 'runtime_seal_helper_sha' in owner.review:
+        check_runtime_runner(owner, op, args.stage)
+        owner.verify()
+        candidate = original_runtime_candidate(owner, source, acceptance)
+        return terraform(owner, candidate, args.stage, op)
     if op != 'rehearse':
         owner.verify()
 

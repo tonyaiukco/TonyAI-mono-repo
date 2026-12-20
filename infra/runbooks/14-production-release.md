@@ -98,6 +98,33 @@ each SQL file in order. Obtain separate approval for the CI run and each QA
 revision read. If QA moves before the snapshot, obtain fresh acceptance. Do
 not pause automated deployment or silently substitute a different revision.
 
+## Existing candidate and the runtime diagnostics fix
+
+For the closed production candidate sealed by helper
+`8ce85b00c7cac1548b8c602b4e0b672d13ef9cd6`, use a separately reviewed runner
+only for `plan --stage runtime` and `apply --stage runtime`. Keep the original
+evidence intact. Use the dedicated helper checkout with full Git history,
+the reviewed local policy and the same private release directory. Before
+switching commits, confirm the checkout is clean and preserve the original
+review privately. Verify all evidence hashes again after switching. Never
+repeat a completed or uncertain apply from an older snapshot.
+
+Review the exact runner commit against the diagnostics fix
+`50d1c254712f8a8040d51fcc956f5cb13af9507d`. Only the release command, its
+test and this runbook may differ. In the private review, set `helper_sha`
+to the reviewed runner commit and `runtime_seal_helper_sha` to the original
+full helper commit above. Keep the candidate, acceptance and all evidence
+pins unchanged. Never edit a seal, image receipt, rehearsal or database proof.
+Both operations recheck live CI and QA, compare the full seal except for the
+reviewed helper transition, and validate the original candidate and proofs.
+Stop on any other difference. Separate approvals still apply to all reads,
+plans and writes.
+
+After successful apply, retain the original candidate's `applied-runtime.json`
+and independently verify the grants before the next stage. Resume the
+original helper with the complete updated records, restore its `helper_sha`
+and remove `runtime_seal_helper_sha` from the reviewed configuration.
+
 ## Plan approval and certificate drift
 
 For the initial [production foundation](12-production-foundation.md), inspect
