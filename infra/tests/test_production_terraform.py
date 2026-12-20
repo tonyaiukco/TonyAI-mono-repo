@@ -260,6 +260,74 @@ class ProductionTerraform(unittest.TestCase):
             with self.assertRaises(SafeFailure):
                 plan(*args)
 
+    def test_runtime_only_accepts_container_logs_location_backfill(self):
+        parent = (
+            f'/subscriptions/{PRODUCTION["subscription_id"]}/resourceGroups/{PRODUCTION["resource_group"]}'
+            '/providers/Microsoft.App/managedEnvironments/tonyaiprod-production-env'
+        )
+        before = dict(
+            id=parent + '/providers/Microsoft.Insights/diagnosticSettings/container-logs',
+            parent_id=parent,
+            name='container-logs',
+            location=None,
+            type='Microsoft.Insights/diagnosticSettings@2021-05-01-preview',
+            body=dict(properties=dict(workspaceId='original', logs=[dict(enabled=True)])),
+            output={},
+        )
+        after = deepcopy(before)
+        after['location'] = 'swedencentral'
+        change = dict(actions=['update'], before=before, after=after)
+        drift = dict(
+            mode='managed',
+            type='azapi_resource',
+            name='diagnostics',
+            address='azapi_resource.diagnostics',
+            change=change,
+        )
+        plan = dict(complete=True, resource_changes=[], resource_drift=[drift])
+
+        def reject(stage='runtime'):
+            with self.assertRaisesRegex(SafeFailure, 'provider drift'):
+                tf.inspect_plan(plan, stage, PRODUCTION)
+
+        tf.inspect_plan(plan, 'runtime', PRODUCTION)
+        for stage in ('mail', 'restricted', 'monitored', 'open'):
+            reject(stage)
+        for key, value in (
+            ('address', 'azapi_resource.other'), ('name', 'other'), ('type', 'other'),
+            ('mode', 'data'), ('index', 0), ('module_address', 'module.other'),
+            ('previous_address', 'azapi_resource.old'),
+        ):
+            with self.subTest(key=key), patch.dict(drift, {key: value}):
+                reject()
+        for updates in (dict(actions=['delete', 'create']), dict(importing={}), dict(actions=['create'])):
+            with patch.dict(change, updates):
+                reject()
+        for key in ('id', 'parent_id', 'type', 'name'):
+            with patch.dict(before, {key: 'other'}), patch.dict(after, {key: 'other'}):
+                reject()
+        with patch.dict(before, location=''):
+            reject()
+        with patch.dict(before):
+            del before['location']
+            reject()
+        for value in ('northeurope', None, ''):
+            with patch.dict(after, location=value):
+                reject()
+        with patch.dict(after, location='northeurope'), self.assertRaisesRegex(SafeFailure, 'provider drift'):
+            tf.inspect_plan(plan, 'runtime', dict(PRODUCTION, location='northeurope'))
+        for updates in (dict(id='other'), dict(output={'changed': True}), dict(tags={})):
+            with patch.dict(after, updates):
+                reject()
+        with patch.dict(after['body']['properties'], workspaceId='other'):
+            reject()
+        with patch.dict(after['body']['properties']['logs'][0], enabled=1):
+            reject()
+        with patch.dict(plan, resource_drift=[drift, drift]):
+            reject()
+        with patch.dict(plan, resource_changes=[drift]), self.assertRaisesRegex(SafeFailure, 'foundation'):
+            tf.inspect_plan(plan, 'runtime', PRODUCTION)
+
     def test_provider_drift_is_limited_to_named_computed_leaves(self):
         group = (
             f'/subscriptions/{PRODUCTION["subscription_id"]}/resourceGroups/{PRODUCTION["resource_group"]}'
@@ -291,6 +359,8 @@ class ProductionTerraform(unittest.TestCase):
             )
             plan = dict(complete=True, resource_changes=[], resource_drift=[drift])
             tf.inspect_plan(plan, stage, PRODUCTION)
+            with self.assertRaisesRegex(SafeFailure, 'provider drift'):
+                tf.inspect_plan(plan, 'runtime', PRODUCTION)
             for change in (
                 dict(id=before['id'] + '-moved'),
                 dict(tags=dict(releaseSha='unknown')),

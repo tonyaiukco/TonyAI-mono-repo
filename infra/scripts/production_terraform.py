@@ -325,14 +325,47 @@ def _allowed_output_drift(item, stage, policy):
     return clean[0] == clean[1] and values[0] != values[1]
 
 
+def _diagnostics_location_backfill(item, policy):
+    """Azure now reports the region of the existing production log setting."""
+    parent = (
+        f'/subscriptions/{policy["subscription_id"]}/resourceGroups/{policy["resource_group"]}'
+        '/providers/Microsoft.App/managedEnvironments/tonyaiprod-production-env'
+    )
+    change = item.get('change') or {}
+    before = change.get('before')
+    return (
+        item.get('address') == 'azapi_resource.diagnostics'
+        and item.get('mode') == 'managed'
+        and item.get('type') == 'azapi_resource'
+        and item.get('name') == 'diagnostics'
+        and all(item.get(key) is None for key in ('index', 'module_address', 'previous_address'))
+        and change.get('actions') == ['update']
+        and change.get('importing') is None
+        and isinstance(before, dict)
+        and before.get('id') == parent + '/providers/Microsoft.Insights/diagnosticSettings/container-logs'
+        and before.get('parent_id') == parent
+        and before.get('type') == 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview'
+        and before.get('name') == 'container-logs'
+        and 'location' in before
+        and before['location'] is None
+        and policy.get('location') == 'swedencentral'
+        and canonical(change.get('after')) == canonical(dict(before, location=policy['location']))
+    )
+
+
 def inspect_plan(plan, stage, policy):
     """Only additions explicitly scoped to this stage, no imports, destroys or replacements."""
+    drift = plan.get('resource_drift', [])
     require(
         plan.get('complete') is True
         and not plan.get('errored')
         and not plan.get('deferred_changes')
-        and isinstance(plan.get('resource_drift', []), list)
-        and all(_allowed_output_drift(item, stage, policy) for item in plan.get('resource_drift', [])),
+        and isinstance(drift, list)
+        and (
+            not drift
+            or (stage == 'runtime' and len(drift) == 1 and _diagnostics_location_backfill(drift[0], policy))
+            or (stage != 'runtime' and all(_allowed_output_drift(item, stage, policy) for item in drift))
+        ),
         'Incomplete Terraform plan or provider drift. Reconcile first.',
     )
     allowed = {

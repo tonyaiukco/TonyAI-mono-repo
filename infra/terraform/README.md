@@ -73,7 +73,10 @@ Keep the separately reviewed infrastructure SHA in the owner review.
 Revalidate inherited access, resource IDs, state and the exact candidate
 before every stage. Inspect each saved plan. Init, plan and apply require
 separate approvals, including cost approval before apply. Stop on an unknown
-diff, incomplete plan, import, move, deletion or replacement. Drift stops
+diff, incomplete plan, import, move, deletion or replacement. At `runtime`,
+the sole permitted drift is the production environment's `container-logs`
+diagnostic setting reporting `location` from explicit null to `swedencentral`.
+The plan must leave that setting unchanged. At other stages, drift stops
 the operation except for a change exclusively to the named production app's
 `output.properties.latestReadyRevisionName` or the production managed
 certificate's `output.properties.validationToken`. A token change requires
