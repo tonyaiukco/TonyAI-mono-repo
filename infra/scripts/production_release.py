@@ -61,6 +61,8 @@ ACTIONS = (
     'build-web',
     'build-api',
     'bind-images',
+    'recover-plan',
+    'recover-apply',
     'store-runtime',
     'store-smtp',
     'verify-runtime',
@@ -129,6 +131,39 @@ def check_runtime_runner(owner, op, stage):
         set(filter(None, paths)) == allowed
         and committed(ROOT, runner, 'infra/scripts/production_release.py') == Path(__file__).read_bytes(),
         'Unexpected changes since the reviewed diagnostics fix.',
+    )
+
+
+RECOVERY_BASE = '309492f3b736307b63653fad07737fc07ecdc185'
+
+
+def check_recovery_runner(owner, op):
+    review = owner.review
+    require(
+        op in ('recover-plan', 'recover-apply')
+        and review.get('api_recovery')
+        and 'runtime_seal_helper_sha' not in review
+        and review.get('stage') == 'restricted'
+        and review.get('access_closed') is True
+        and not (PRIVATE / 'recovery-attempt.json').exists(),
+        'Invalid or consumed API recovery review.',
+    )
+    clean_infra(owner)
+    runner = review['helper_sha']
+    git(ROOT, 'merge-base', '--is-ancestor', RECOVERY_BASE, runner)
+    paths = git(
+        ROOT, 'diff-tree', '--no-commit-id', '--no-renames', '--ignore-submodules=none',
+        '--name-only', '-r', '-z', RECOVERY_BASE, runner,
+    ).split(b'\0')
+    require(
+        set(filter(None, paths)) == {
+            b'infra/scripts/production_release.py',
+            b'infra/scripts/production_terraform.py',
+            b'infra/scripts/production_recovery.py',
+            b'infra/tests/test_production_recovery.py',
+            b'infra/runbooks/14-production-release.md',
+        },
+        'Unexpected changes in API recovery runner.',
     )
 
 
@@ -454,6 +489,9 @@ def terraform(owner, candidate, stage, action):
     verify_runtime(
         owner, smtp['mail']['password_secret_version'] if stage in ('certificates', 'tls', 'open') else None
     )
+    if 'api_recovery' in review:
+        invoke(lane, owner.backend, inputs, action, permit, owner=owner, recovery=candidate)
+        return  # Recovery is not evidence of a successful restricted rollout.
     invoke(lane, owner.backend, inputs, action, permit, owner=owner)
     if action == 'apply':
         if stage == 'certificates':
@@ -513,6 +551,11 @@ def main():
     clean(ROOT, owner.review['helper_sha'])
     clean(source, acceptance['source_sha'])
     require(owner.review['acceptance_sha256'] == digest(acceptance), 'Acceptance changed.')
+    if op.startswith('recover-') or 'api_recovery' in owner.review:
+        check_recovery_runner(owner, op)
+        owner.verify()
+        candidate = original_runtime_candidate(owner, source, acceptance)
+        return terraform(owner, candidate, 'restricted', op.removeprefix('recover-'))
     if 'runtime_seal_helper_sha' in owner.review:
         check_runtime_runner(owner, op, args.stage)
         owner.verify()

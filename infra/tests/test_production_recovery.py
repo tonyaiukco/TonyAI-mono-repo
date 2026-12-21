@@ -1,0 +1,285 @@
+"""Offline recovery with synthetic state, ARM responses and Terraform plans."""
+
+import json
+import sys
+import tempfile
+import unittest
+from copy import deepcopy
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import production_recovery as rec
+import production_release as release
+from pooler import SafeFailure
+from production_authority import digest, save_private
+from test_production_terraform import PRODUCTION, fixture, tf
+
+
+def application(kind, permit):
+    target = tf._resource_id(PRODUCTION, 'app', kind)
+    group = target.split('/providers/')[0]
+    name = target.split('/')[-1]
+    identity = group + '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/' + name
+    registry = PRODUCTION['registry_name'] + '.azurecr.io'
+    project = 'https://' + permit['project_ref'] + '.supabase.co'
+    ingress = dict(external=True, allowInsecure=False,
+                   ipSecurityRestrictions=[dict(action='Allow', ipAddressRange=permit['allowed_ips'][0])])
+    config = dict(ingress=ingress, activeRevisionsMode='Single', secrets=[],
+                  registries=[dict(server=registry, identity=identity)])
+    if kind == 'api':
+        env = [dict(name='STORAGE_CLEANUP_HOLD', value='1'),
+               dict(name='STORAGE_SWEEP_INTERVAL_SECONDS', value='300'),
+               dict(name='REVIEW_ANCESTOR_ROUTING', value='true'), dict(name='SUPABASE_URL', value=project)]
+        for secret, version in [('database-url', 'database'), ('supabase-service-role-key', 'backend')]:
+            env.append(dict(name=secret.upper().replace('-', '_'), secretRef=secret))
+            url = 'https://' + PRODUCTION['vault_name'] + '.vault.azure.net/secrets/' + secret + '/'
+            config['secrets'].append(dict(name=secret, keyVaultUrl=url + permit[version + '_secret_version'],
+                                          identity=identity))
+    else:
+        env = [dict(name='SUPABASE_URL_INTERNAL', value=project)]
+        ingress.update(fqdn='web.invalid', traffic=[dict(weight=100, latestRevision=True)])
+    container = dict(name=kind, env=env, image=registry + '/tonyai/' + kind + '@' + permit[kind + '_digest'])
+    props = dict(configuration=config, template=dict(revisionSuffix='r001', containers=[container]),
+                 environmentId=group + '/providers/Microsoft.App/managedEnvironments/tonyaiprod-production-env')
+    row = dict(id=target, name=name, location='swedencentral', parent_id=group, body=dict(properties=props),
+               tags=dict(source=permit['source_sha'], release='r001'), type='Microsoft.App/containerApps@2025-01-01',
+               identity=[dict(type='UserAssigned', identity_ids=[identity])])
+    live = dict(id=target, name=name, location=row['location'], properties=deepcopy(props),
+                identity=dict(type='UserAssigned', userAssignedIdentities={identity: {}}))
+    if kind == 'api':
+        live['properties'].update(provisioningState='Failed')
+        change = dict(actions=['delete', 'create'], before=dict(id=target), after=row,
+                      after_unknown=dict(id=True, output=True, identity=[dict(principal_id=True)]))
+        del row['id']
+    else:
+        live['properties'].update(provisioningState='Succeeded', latestReadyRevisionName=name + '--r001',
+                                  latestRevisionName=name + '--r001')
+        change = dict(actions=['no-op'], before=deepcopy(row), after=row, after_unknown={})
+    resource = dict(address=f'azapi_resource.app["{kind}"]', type='azapi_resource', mode='managed',
+                    name='app', index=kind, change=change)
+    if kind == 'api':
+        resource['action_reason'] = 'replace_because_tainted'
+    return resource, live
+
+
+class Recovery(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for module in (rec, release):
+            private = patch.object(module, 'PRIVATE', self.root)
+            private.start()
+            self.addCleanup(private.stop)
+        lane, backend, inputs, permit, journal, review = fixture('restricted')
+        inputs['release']['review_ancestor_routing'] = True
+        self.inputs = inputs
+        self.permit = dict(permit, lane=lane, allowed_ips=[permit.pop('operator_cidr')], inputs_sha256=digest(inputs))
+        self.api, self.failed = application('api', self.permit)
+        self.web, self.healthy = application('web', self.permit)
+        self.rows = [self.api, self.web]
+        self.plan = dict(resource_changes=self.rows, complete=True, applyable=True, errored=False)
+        self.file = self.root / 'saved'
+        self.file.write_bytes(b'plan')
+        self.call = Mock()
+        self.candidate = dict(helper_sha=release.SEALED_HELPER)
+        self.original = dict(review, helper_sha=release.SEALED_HELPER, stage='restricted', access_closed=True,
+                             operator_cidr=self.permit['allowed_ips'][0], candidate_sha256=digest(self.candidate))
+        self.owner = SimpleNamespace(policy=PRODUCTION, backend=backend, ref=journal['project_ref'], confirm=Mock())
+        self.instances = [dict(index_key=r['index'], attributes=r['change']['before']) for r in self.rows]
+        self.instances[0]['status'] = 'tainted'
+        self.state = dict(serial=3, resources=[dict(type='azapi_resource', name='app', mode='managed',
+                                                  instances=self.instances)])
+        self.proof = dict(observed_at=datetime.now(timezone.utc).isoformat(), state_sha256=rec.sha(self.raw()),
+                          api_sha256=digest(self.failed), web_sha256=digest(self.healthy), changes_sha256=digest(self.rows),
+                          exclusive_writer=True, state_retained=True, no_dependencies=True, no_traffic_or_replicas=True,
+                          environment_ready=True, quota_verified=True, pull_verified=True, web_login_verified=True)
+        self.revisions = dict(value=[])
+        self.ready = dict(value=[dict(name=self.healthy['name'] + '--r001', properties=dict(healthState='Healthy', active=True))])
+        mock = patch.object(rec, 'azure', side_effect=self.read)
+        mock.start()
+        self.addCleanup(mock.stop)
+
+    def raw(self):
+        return json.dumps(self.state).encode()
+
+    def read(self, *args):
+        if args[0] == 'storage':
+            if args[2] == 'show':
+                return dict(properties=dict(lease=dict(status='unlocked', state='available'), etag='tag'))
+            Path(args[args.index('--file') + 1]).write_bytes(self.raw())
+        elif '/revisions?' in args[-1]:
+            return self.revisions if '-api/' in args[-1] else self.ready
+        else:
+            return self.failed if '-api?' in args[-1] else self.healthy
+
+    def session(self):
+        partial = dict(review=digest(self.original), candidate=digest(self.candidate), serial=3,
+                       operation='restricted apply', failed_kind='api', error='ContainerAppOperationError',
+                       state_sha256=self.proof['state_sha256'])
+        runtime = dict(stage='runtime', candidate=digest(self.candidate), inputs='fixture')
+        subject = dict(helper='f' * 40, permit=self.permit, api=self.failed['id'],
+                       partial=digest(partial), runtime=digest(runtime))
+        evidence = dict(candidate=digest(self.candidate), project_ref=self.owner.ref, gate='api_recovery',
+                        subject=digest(subject), evidence=self.proof)
+        self.owner.review = dict(self.original, helper_sha=subject['helper'], api_recovery=digest(evidence))
+        self.owner.binding = digest(self.owner.review)
+        for name, data in [('recovery-original', self.original), ('recovery-partial', partial),
+                           ('inputs-restricted', self.inputs), ('release-review', self.owner.review),
+                           ('proof-api_recovery', evidence), ('applied-runtime', runtime)]:
+            save_private(self.root / (name + '.json'), data)
+        return rec.Recovery(self.owner, self.candidate, self.permit, self.inputs)
+
+    def finish(self, session, action='apply'):
+        session.finish(self.plan, self.file, rec.sha(b'plan'), action, self.call)
+
+    def inspect(self):
+        return rec.inspect_recovery(self.plan, PRODUCTION, self.permit)
+
+    def test_plan_and_isolated_module(self):
+        source = Path(__file__).resolve().parents[1] / 'terraform/application/main.tf'
+        path = self.root / 'main.tf'
+        path.write_bytes(source.read_bytes())
+        session = self.session()
+        session.prepare(self.root)
+        self.assertIn('prevent_destroy = true', source.read_text())
+        self.assertNotIn('prevent_destroy', path.read_text())
+        self.assertIn('each.key == "web" ? "Auto"', path.read_text())
+        self.assertIn('["Liveness", "Readiness", "Startup"]', path.read_text())
+        with self.assertRaisesRegex(SafeFailure, 'Unexpected application module'):
+            rec.render(path)
+        self.finish(session, 'plan')
+        self.call.assert_not_called()
+        self.assertFalse((self.root / 'recovery-attempt.json').exists())
+        with self.assertRaisesRegex(SafeFailure, 'Unapproved resource action'):
+            tf.inspect_plan(self.plan, 'restricted', PRODUCTION)
+
+    def test_refuse_plan_mutations(self):
+        api, web = self.api['change'], self.web['change']
+        props = api['after']['body']['properties']
+        container = props['template']['containers'][0]
+        config = props['configuration']
+        for row, key, value, error in [
+            (self.plan, 'resource_changes', self.rows + [self.web], 'two-app'),
+            (self.plan, 'resource_changes', [self.api], 'two-app'),
+            (self.plan, 'resource_drift', [self.api], 'without drift'),
+            (self.plan, 'deferred_changes', [self.api], 'without drift'),
+            (self.api, 'previous_address', 'other', 'move'),
+            (api, 'importing', {}, 'import'),
+            (api['before'], 'id', self.healthy['id'], 'ID'),
+            (web['before']['body']['properties']['configuration']['ingress'], 'external', 1, 'no-op'),
+            (web, 'actions', ['update'], 'no-op'),
+            (web['after'], 'location', 'elsewhere', 'no-op'),
+            (web, 'after_unknown', {'body': True}, 'no-op'),
+            (api, 'actions', ['create', 'delete'], 'tainted'),
+            (self.api, 'action_reason', 'replace_by_request', 'tainted'),
+            (api, 'after_unknown', {'body': {'properties': True}}, 'Unknown recovery'),
+            (api, 'after_unknown', {'identity': [{'identity_ids': [True]}]}, 'Unknown identity'),
+            (container, 'image', 'other', 'restricted production'),
+            (config['ingress'], 'ipSecurityRestrictions', [], 'restricted production'),
+            (config['secrets'][0], 'keyVaultUrl', 'changed', 'secret references'),
+            (container['env'][3], 'value', 'https://qa.supabase.co', 'environment'),
+            (container['env'][4], 'secretRef', 'other', 'environment'),
+        ]:
+            with self.subTest(key=key), patch.dict(row, {key: value}), self.assertRaisesRegex(SafeFailure, error):
+                self.inspect()
+
+    def test_changed_api_after_approval(self):
+        session = self.session()
+        session.preflight()
+        self.failed['properties']['template']['containers'][0]['command'] = ['changed']
+        with self.assertRaisesRegex(SafeFailure, 'Live application changed'):
+            self.finish(session)
+        self.call.assert_not_called()
+        self.assertFalse((self.root / 'recovery-attempt.json').exists())
+
+    def test_refuse_stale_or_unhealthy_baseline(self):
+        session = self.session()
+        for row, key, value, error in [
+            (session.proof, 'observed_at', '2020-01-01T00:00:00Z', 'Stale'),
+            (self.state, 'serial', 4, 'baseline'),
+            (self.healthy, 'tags', {}, 'Live application'),
+            (self.revisions, 'value', [{}], 'serving'),
+            (self.ready, 'nextLink', 'more', 'Incomplete'),
+            (self.ready['value'][0]['properties'], 'active', False, 'Web baseline'),
+        ]:
+            with self.subTest(key=key), patch.dict(row, {key: value}), self.assertRaisesRegex(SafeFailure, error):
+                session.preflight()
+
+    def test_wrong_taint(self):
+        self.instances[0]['status'] = 'normal'
+        self.proof['state_sha256'] = rec.sha(self.raw())
+        with self.assertRaisesRegex(SafeFailure, 'Unexpected taint'):
+            self.session().preflight()
+
+    def test_wrong_plan_pin(self):
+        self.proof['changes_sha256'] = '0' * 64
+        with self.assertRaisesRegex(SafeFailure, 'Unreviewed recovery plan'):
+            self.finish(self.session())
+        self.call.assert_not_called()
+
+    def test_changed_file(self):
+        session = self.session()
+        self.file.write_bytes(b'changed')
+        with self.assertRaisesRegex(SafeFailure, 'Saved recovery plan changed'):
+            self.finish(session)
+        self.call.assert_not_called()
+
+    def test_recovery_never_falls_through_to_normal_apply(self):
+        self.session()
+        self.owner.review.update(inputs_sha256=digest(self.inputs), previous_stage_verified=True)
+        self.candidate.update(source=dict(source_sha=self.permit['source_sha']),
+                              api_digest=self.permit['api_digest'], web_digest=self.permit['web_digest'])
+        self.owner.journal = dict(versions=self.owner.review['versions'])
+        (self.root / 'applied-runtime.json').write_text(json.dumps(
+            dict(stage='runtime', candidate=digest(self.candidate))))
+        with (
+            patch.object(release, 'db_gates') as db,
+            patch.object(release, 'verify_runtime') as runtime,
+            patch.object(tf, 'validate') as validate,
+            patch.object(release, 'invoke') as invoke,
+        ):
+            release.terraform(self.owner, self.candidate, 'restricted', 'apply')
+        db.assert_called_once()
+        validate.assert_called_once()
+        runtime.assert_called_once()
+        invoke.assert_called_once()
+        self.assertEqual(invoke.call_args.kwargs['recovery'], self.candidate)
+        self.assertFalse((self.root / 'applied-restricted.json').exists())
+
+    def test_success_is_not_restricted_receipt(self):
+        self.finish(self.session())
+        self.call.assert_called_once_with('apply', '-input=false', '-lock-timeout=60s', str(self.file))
+        self.assertTrue((self.root / 'recovery-returned.json').exists())
+        self.assertFalse((self.root / 'applied-restricted.json').exists())
+        self.assertTrue(self.owner.confirm.call_args_list[1].kwargs['paid'])
+
+    def test_failed_call_consumes_attempt(self):
+        session = self.session()
+
+        def timeout(*args):
+            self.assertTrue((self.root / 'recovery-attempt.json').exists())
+            raise TimeoutError
+
+        self.call.side_effect = timeout
+        with self.assertRaises(TimeoutError):
+            self.finish(session)
+        with self.assertRaisesRegex(SafeFailure, 'consumed'):
+            release.check_recovery_runner(self.owner, 'recover-apply')
+        with self.assertRaises(FileExistsError):
+            self.finish(session)
+        self.call.assert_called_once()
+        self.assertFalse((self.root / 'recovery-returned.json').exists())
+
+    def test_runner_scope(self):
+        self.session()
+        for op, delta in [('apply', {}), ('recover-plan', {'stage': 'open'}),
+                          ('recover-apply', {'runtime_seal_helper_sha': release.SEALED_HELPER})]:
+            with patch.dict(self.owner.review, delta), self.assertRaisesRegex(SafeFailure, 'Invalid'):
+                release.check_recovery_runner(self.owner, op)
+        with patch.object(release, 'clean_infra'), patch.object(release, 'git', return_value=b'other'):
+            with self.assertRaisesRegex(SafeFailure, 'Unexpected changes'):
+                release.check_recovery_runner(self.owner, 'recover-plan')
