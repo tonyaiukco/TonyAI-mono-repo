@@ -65,6 +65,8 @@ ACTIONS = (
     'recover-apply',
     'recover-ip-plan',
     'recover-ip-apply',
+    'recover-pair-plan',
+    'recover-pair-apply',
     'store-runtime',
     'store-smtp',
     'verify-runtime',
@@ -142,7 +144,9 @@ RECOVERY_BASE = '309492f3b736307b63653fad07737fc07ecdc185'
 def check_recovery_runner(owner, op):
     review = owner.review
     require(
-        op in ('recover-plan', 'recover-apply', 'recover-ip-plan', 'recover-ip-apply')
+        op in ('recover-plan', 'recover-apply', 'recover-ip-plan', 'recover-ip-apply',
+               'recover-pair-plan', 'recover-pair-apply')
+        and op.startswith('recover-pair-') == ('additional_operator_cidr' in review)
         and op.startswith('recover-ip-') == ('previous_operator_cidr' in review)
         and review.get('api_recovery')
         and 'runtime_seal_helper_sha' not in review
@@ -554,7 +558,9 @@ def main():
     clean(ROOT, owner.review['helper_sha'])
     clean(source, acceptance['source_sha'])
     require(owner.review['acceptance_sha256'] == digest(acceptance), 'Acceptance changed.')
-    if op.startswith('recover-') or 'api_recovery' in owner.review or 'previous_operator_cidr' in owner.review:
+    if op.startswith('recover-') or any(
+        key in owner.review for key in ('api_recovery', 'previous_operator_cidr', 'additional_operator_cidr')
+    ):
         check_recovery_runner(owner, op)
         owner.verify()
         candidate = original_runtime_candidate(owner, source, acceptance)
