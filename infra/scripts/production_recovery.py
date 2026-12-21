@@ -1,0 +1,281 @@
+"""Single-use recovery of the tainted restricted r001 API."""
+
+import hashlib
+import json
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from production_authority import (
+    PRIVATE, azure, digest, load_private, private_bytes, require, save_private, timestamp,
+)
+from production_evidence import artifact
+from production_terraform import _resource_id
+
+MODULE = '1ae48c003cdaebb1667b71e1d14f50bfba1320b67e9de73e47d365778cf45a2f'
+KINDS = ('api', 'web')
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def render(path):
+    # Lifecycle is static across for_each. Only this disposable plan root
+    # can propose replacement. The saved-plan gate protects both instances.
+    raw = path.read_bytes()
+    require(sha(raw) == MODULE, 'Unexpected application module.')
+    path.write_text(
+        raw.decode().replace('    prevent_destroy = true\n', '')
+        .replace('transport = "auto"', 'transport = each.key == "web" ? "Auto" : "auto"')
+        .replace(
+            'in ["Startup", "Liveness", "Readiness"]',
+            'in (each.key == "web" ? ["Liveness", "Readiness", "Startup"] : ["Startup", "Liveness", "Readiness"])',
+        )
+    )
+
+
+def known(mask):
+    if isinstance(mask, dict):
+        return all(map(known, mask.values()))
+    if isinstance(mask, list):
+        return all(map(known, mask))
+    return mask is False
+
+
+def check_app(row, kind, policy, permit, *, live=False):
+    target = _resource_id(policy, 'app', kind)
+    group = target.split('/providers/')[0]
+    name = target.rsplit('/', 1)[1]
+    identity = group + '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/' + name
+    registry = policy['registry_name'] + '.azurecr.io'
+    props = row['properties'] if live else row['body']['properties']
+    config = props['configuration']
+    ingress = config['ingress']
+    template = props['template']
+    containers = template['containers']
+    if live:
+        ids = list(row['identity']['userAssignedIdentities'])
+        require(row['id'].lower() == target.lower() and row['identity']['type'] == 'UserAssigned',
+                'Wrong live app or identity type.')
+    else:
+        ids = row['identity'][0]['identity_ids']
+        require(
+            row['parent_id'].lower() == group.lower()
+            and row['type'] == 'Microsoft.App/containerApps@2025-01-01'
+            and len(row['identity']) == 1 and row['identity'][0]['type'] == 'UserAssigned'
+            and ('id' not in row or row['id'].lower() == target.lower())
+            and row['tags']['source'] == permit['source_sha'] and row['tags']['release'] == 'r001',
+            'Wrong planned app target.',
+        )
+    rules = ingress['ipSecurityRestrictions']
+    require(
+        row['name'] == name and row['location'].lower().replace(' ', '') == 'swedencentral'
+        and [v.lower() for v in ids] == [identity.lower()]
+        and props['environmentId'].lower() == (group + '/providers/Microsoft.App/managedEnvironments/tonyaiprod-production-env').lower()
+        and config['activeRevisionsMode'] == 'Single'
+        and ingress['external'] is True and ingress['allowInsecure'] is False
+        and not ingress.get('customDomains') and not ingress.get('additionalPortMappings')
+        and [(r['action'], r['ipAddressRange']) for r in rules] == [('Allow', permit['allowed_ips'][0])]
+        and len(config['registries']) == 1 and config['registries'][0]['server'] == registry
+        and config['registries'][0]['identity'].lower() == identity.lower()
+        and template['revisionSuffix'] == 'r001' and not template.get('volumes')
+        and not template.get('initContainers') and len(containers) == 1
+        and containers[0]['name'] == kind
+        and containers[0]['image'] == registry + '/tonyai/' + kind + '@' + permit[kind + '_digest'],
+        'App differs from restricted production.',
+    )
+    versions = {'database-url': permit['database_secret_version'],
+                'supabase-service-role-key': permit['backend_secret_version']} if kind == 'api' else {}
+    secrets = config.get('secrets') or []
+    require(
+        len(secrets) == len(versions) and {s['name'] for s in secrets} == set(versions)
+        and all(s['identity'].lower() == identity.lower() and not s.get('value')
+                and s['keyVaultUrl'] == 'https://' + policy['vault_name'] + '.vault.azure.net/secrets/'
+                + s['name'] + '/' + versions[s['name']] for s in secrets),
+        'Unexpected secret references.',
+    )
+    env = containers[0]['env']
+    values = {v['name']: v.get('value') for v in env}
+    refs = {v['name']: v['secretRef'] for v in env if v.get('secretRef')}
+    expected = {'DATABASE_URL': 'database-url', 'SUPABASE_SERVICE_ROLE_KEY': 'supabase-service-role-key'}
+    project = 'SUPABASE_URL' if kind == 'api' else 'SUPABASE_URL_INTERNAL'
+    require(
+        len(values) == len(env) and refs == (expected if kind == 'api' else {})
+        and not any(values[k] for k in refs)
+        and values.get(project) == 'https://' + permit['project_ref'] + '.supabase.co'
+        and not any(k.startswith(('SMTP_', 'REGISTRATION_')) for k in values)
+        and (kind == 'web' or (
+            values.get('STORAGE_CLEANUP_HOLD') == '1'
+            and values.get('REVIEW_ANCESTOR_ROUTING') == 'true'
+            and values.get('STORAGE_SWEEP_INTERVAL_SECONDS') == '300'
+        )),
+        'Unsafe recovery environment.',
+    )
+
+
+def inspect_recovery(plan, policy, permit):
+    rows = plan['resource_changes']
+    require(
+        plan['complete'] is True and plan['applyable'] is True and plan['errored'] is False
+        and not any(plan.get(k) for k in ('resource_drift', 'deferred_changes', 'action_invocations', 'output_changes'))
+        and len(rows) == 2 and {r['index'] for r in rows} == set(KINDS),
+        'Expected a complete two-app plan without drift.',
+    )
+    for row in rows:
+        kind = row['index']
+        change = row['change']
+        before, after = change['before'], change['after']
+        require(
+            row['address'] == f'azapi_resource.app["{kind}"]'
+            and row['type'] == 'azapi_resource' and row['name'] == 'app' and row['mode'] == 'managed'
+            and not any(k in row for k in ('module_address', 'previous_address', 'deposed'))
+            and 'importing' not in change
+            and before['id'].lower() == _resource_id(policy, 'app', kind).lower(),
+            'Unexpected resource, move, import or ID.',
+        )
+        mask = change['after_unknown']
+        if kind == 'web':
+            require(change['actions'] == ['no-op'] and digest(before) == digest(after) and known(mask),
+                    'Web must be an explicit unchanged no-op.')
+        else:
+            require(change['actions'] == ['delete', 'create']
+                    and row.get('action_reason') == 'replace_because_tainted',
+                    'Only the tainted API may be replaced.')
+            for key, value in mask.items():
+                if key == 'identity' and not known(value):
+                    require(len(value) == 1 and known({k: v for k, v in value[0].items()
+                                                      if k not in ('principal_id', 'tenant_id')}),
+                            'Unknown identity.')
+                elif key not in ('id', 'output'):
+                    require(known(value), 'Unknown recovery setting.')
+        check_app(after, kind, policy, permit)
+    return digest(rows)
+
+
+class Recovery:
+    def __init__(self, owner, candidate, permit, inputs):
+        self.owner, self.permit = owner, permit
+        release = inputs['release']
+        require(
+            permit['lane'] == 'application' and permit['stage'] == 'restricted'
+            and permit['allowed_ips'] == [owner.review['operator_cidr']]
+            and release['release_id'] == 'r001' and release['storage_cleanup_hold'] is True
+            and release['review_ancestor_routing'] is True and release['storage_sweep_interval_seconds'] == 300
+            and digest(candidate) == owner.review['candidate_sha256'],
+            'Wrong recovery scope.',
+        )
+        partial = load_private(PRIVATE / 'recovery-partial.json')
+        original = load_private(PRIVATE / 'recovery-original.json')
+        require(
+            original['helper_sha'] == candidate['helper_sha']
+            and digest(dict(original, helper_sha=owner.review['helper_sha'], api_recovery=owner.review['api_recovery']))
+            == owner.binding
+            and partial['review'] == digest(original) and partial['candidate'] == digest(candidate)
+            and partial['operation'] == 'restricted apply' and partial['failed_kind'] == 'api'
+            and partial['error'] == 'ContainerAppOperationError' and partial['serial'] == 3,
+            'Original restricted review or failure changed.',
+        )
+        self.target = _resource_id(owner.policy, 'app', 'api')
+        self.subject = dict(helper=owner.review['helper_sha'], permit=permit, api=self.target,
+                            partial=digest(partial), runtime=digest(load_private(PRIVATE / 'applied-runtime.json')))
+        pin = artifact(PRIVATE, owner, candidate, 'api_recovery', self.subject)
+        raw = private_bytes(PRIVATE / 'proof-api_recovery.json')
+        require(sha(raw) == pin, 'Recovery proof changed.')
+        self.proof = json.loads(raw)['evidence']
+        require(self.proof['state_sha256'] == partial['state_sha256'], 'Wrong failed state.')
+        require(all(self.proof[k] is True for k in (
+            'exclusive_writer', 'state_retained', 'no_dependencies', 'no_traffic_or_replicas',
+            'environment_ready', 'quota_verified', 'pull_verified', 'web_login_verified',
+        )), 'Missing recovery prerequisites.')
+
+    def fresh(self):
+        age = datetime.now(timezone.utc) - timestamp(self.proof['observed_at'])
+        require(timedelta() <= age <= timedelta(minutes=30), 'Stale recovery evidence.')
+
+    def state(self):
+        backend = self.owner.backend
+        args = ['-c', 'application', '-n', 'production.tfstate', '--auth-mode', 'login',
+                '--subscription', backend['subscription_id'], '--account-name', backend['storage_account']]
+        blob = azure('storage', 'blob', 'show', *args)
+        props = blob['properties']
+        require(props['lease']['status'] == 'unlocked' and props['lease']['state'] == 'available'
+                and not blob.get('metadata'), 'Application state locked.')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'state'
+            azure('storage', 'blob', 'download', *args, '--file', str(path), '--no-progress',
+                  '--if-match', props['etag'])
+            raw = path.read_bytes()
+        state = json.loads(raw)
+        require(sha(raw) == self.proof['state_sha256'] and state['serial'] == 3
+                and len(state['resources']) == 1, 'Changed application baseline.')
+        resource = state['resources'][0]
+        rows = resource['instances']
+        require(resource['type'] == 'azapi_resource' and resource['name'] == 'app'
+                and resource['mode'] == 'managed' and 'module' not in resource
+                and len(rows) == 2 and {r['index_key'] for r in rows} == set(KINDS),
+                'Unexpected application state.')
+        for row in rows:
+            kind = row['index_key']
+            require('deposed' not in row and row.get('status', 'normal') == ('tainted' if kind == 'api' else 'normal')
+                    and row['attributes']['id'].lower() == _resource_id(self.owner.policy, 'app', kind).lower(),
+                    'Unexpected taint or state ID.')
+
+    def preflight(self):
+        self.fresh()
+        self.owner.confirm('read recovery state, apps and revisions', self.subject)
+        self.state()
+        for kind in KINDS:
+            target = _resource_id(self.owner.policy, 'app', kind)
+
+            def read(suffix):
+                return azure('rest', '--method', 'get', '--subscription', self.owner.policy['subscription_id'],
+                             '--url', 'https://management.azure.com' + target + suffix + '?api-version=2025-01-01')
+
+            app = read('')
+            revisions = read('/revisions')
+            require(not revisions.get('nextLink'), 'Incomplete revision list.')
+            require(digest(app) == self.proof[kind + '_sha256'], 'Live application changed.')
+            check_app(app, kind, self.owner.policy, self.permit, live=True)
+            props = app['properties']
+            ingress = props['configuration']['ingress']
+            if kind == 'api':
+                require(props['provisioningState'] == 'Failed' and revisions['value'] == []
+                        and not props.get('latestReadyRevisionName') and not props.get('latestRevisionFqdn')
+                        and not ingress.get('fqdn'), 'API may be serving.')
+            else:
+                ready = props['latestReadyRevisionName']
+                traffic = ingress['traffic']
+                require(props['provisioningState'] == 'Succeeded' and ingress['fqdn']
+                        and ready == app['name'] + '--r001' == props['latestRevisionName']
+                        and len(revisions['value']) == 1 and revisions['value'][0]['name'] == ready
+                        and revisions['value'][0]['properties']['healthState'] == 'Healthy'
+                        and revisions['value'][0]['properties']['active'] is True
+                        and len(traffic) == 1 and traffic[0]['weight'] == 100
+                        and (traffic[0].get('latestRevision') is True or traffic[0].get('revisionName') == ready)
+                        and traffic[0].get('revisionName', ready) == ready, 'Web baseline changed.')
+        self.fresh()
+
+    def prepare(self, root):
+        self.preflight()
+        render(root / 'main.tf')
+
+    def finish(self, observed, plan, checksum, action, call):
+        changes = inspect_recovery(observed, self.owner.policy, self.permit)
+        print('Recovery resource changes SHA-256:', changes)
+        print('Saved plan SHA-256:', checksum)
+        if action == 'plan':
+            return
+        require(action == 'apply' and changes == self.proof['changes_sha256'], 'Unreviewed recovery plan.')
+        attempt = dict(review=self.owner.binding, target=self.target, plan=checksum, changes=changes)
+        self.owner.confirm('delete failed API and recreate ' + self.target + ' (may remain unavailable)', attempt)
+        self.owner.confirm('apply saved API recovery plan ' + checksum, attempt, paid=True)
+        self.preflight()
+        require(self.owner.binding == digest(load_private(PRIVATE / 'release-review.json'))
+                and sha(private_bytes(PRIVATE / 'proof-api_recovery.json')) == self.owner.review['api_recovery']
+                and digest(load_private(PRIVATE / 'inputs-restricted.json')) == self.permit['inputs_sha256'],
+                'Recovery approval or inputs changed.')
+        require(sha(plan.read_bytes()) == checksum, 'Saved recovery plan changed.')
+        save_private(PRIVATE / 'recovery-attempt.json', dict(attempt, started=datetime.now(timezone.utc).isoformat()))
+        call('apply', '-input=false', '-lock-timeout=60s', str(plan))
+        save_private(PRIVATE / 'recovery-returned.json', dict(attempt, ended=datetime.now(timezone.utc).isoformat()))

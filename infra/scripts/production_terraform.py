@@ -534,12 +534,17 @@ def verify_changed_tokens(owner, plan):
             )
 
 
-def invoke(lane, backend, inputs, action, authorization, *, owner):
+def invoke(lane, backend, inputs, action, authorization, *, owner, recovery=None):
     """No standalone CLI or automated apply. Bind each owner confirmation to this exact snapshot."""
     inputs = json.loads(canonical(inputs))
     permit = validate(lane, backend, inputs, action, authorization, owner)
     with tempfile.TemporaryDirectory(prefix='tonyai-release-') as directory:
         root = isolated_root(Path(directory), lane, owner.policy, inputs, permit)
+        if recovery is not None:
+            from production_recovery import Recovery
+
+            session = Recovery(owner, recovery, permit, inputs)
+            session.prepare(root)
         env = {k: os.environ[k] for k in ('PATH', 'HOME', 'TMPDIR', 'LANG') if k in os.environ}
         env.update(
             ARM_SUBSCRIPTION_ID=backend['subscription_id'],
@@ -560,6 +565,8 @@ def invoke(lane, backend, inputs, action, authorization, *, owner):
             return result.stdout
 
         scope = 'production ' + lane + ' ' + permit['stage']
+        if recovery is not None:
+            scope += ' API recovery'
         owner.confirm('init ' + scope, permit)
         call(
             'init',
@@ -580,6 +587,8 @@ def invoke(lane, backend, inputs, action, authorization, *, owner):
         )
         checksum = hashlib.sha256(plan.read_bytes()).hexdigest()
         observed = json.loads(call('show', '-json', str(plan), capture=True))
+        if recovery is not None:
+            return session.finish(observed, plan, checksum, action, call)
         inspect_plan(observed, permit['stage'], owner.policy)
         verify_changed_tokens(owner, observed)
         if action == 'apply':

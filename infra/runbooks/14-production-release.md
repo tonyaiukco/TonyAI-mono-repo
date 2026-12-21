@@ -125,6 +125,71 @@ and independently verify the grants before the next stage. Resume the
 original helper with the complete updated records, restore its `helper_sha`
 and remove `runtime_seal_helper_sha` from the reviewed configuration.
 
+## Tracked failed restricted API (r001 only)
+
+Stop normal retries when the application state tracks a tainted API.
+Never untaint, edit state, import, target one instance, force-unlock or
+delete the app manually. Prefer supported in-place repair. The following
+exception requires a separate decision to replace the failed app. Keep
+customer access and transfer closed throughout.
+
+1. Preserve the original private directory, including the partial apply,
+   retry refusal, state version, ETag, lineage and evidence index. Verify
+   their hashes independently. Work in the same dedicated clean helper
+   checkout and private directory. Verify the reviewed merge commit against
+   `309492f3b736307b63653fad07737fc07ecdc185`. Only the release, Terraform
+   and recovery Python scripts, the recovery test and this runbook may
+   differ. Keep the original source, seals, receipts, proofs and inputs.
+   Preserve byte copies of the original restricted review and matching
+   partial failure as `recovery-original.json` and `recovery-partial.json`.
+   Change only `helper_sha` and add `api_recovery` in the active review.
+   Do not set the runtime exception. Use private owner files throughout.
+2. With separate read approval, exclude concurrent writers, verify state
+   retention and compare the unlocked application state with the original
+   serial 3 failure. Check environment health, capacity, registry access,
+   identities, secret versions and grants. Establish absence of dependents,
+   active requests, traffic, replicas, revisions, storage attachments and
+   custom bindings for the API. Check the web revision, routing, probes and
+   HTTPS login (200). Stop on uncertainty, suspension or any recovery.
+3. Independently review and pin the raw SHA-256 of
+   `proof-api_recovery.json` under `api_recovery`. Use the standard artifact
+   envelope for the original candidate and production project. Its subject
+   is the canonical digest of an object with `helper` (runner SHA),
+   `permit` (validated restricted application permit including allowed_ips),
+   `api` (exact ARM ID), `partial` and `runtime` (canonical digests of the
+   partial record and applied runtime receipt). Include in evidence:
+   - UTC `observed_at` within 30 minutes, raw blob `state_sha256` and
+     canonical `api_sha256` and `web_sha256` of the complete ARM GETs
+     at API version 2025-01-01.
+   - Independently verified true flags `exclusive_writer`, `state_retained`,
+     `no_dependencies`, `no_traffic_or_replicas`, `environment_ready`,
+     `quota_verified`, `pull_verified` and `web_login_verified`.
+4. Run the release command with `recover-plan --source <accepted-checkout>`
+   after plan approval. Inspect the complete plan privately. The pinned
+   disposable copy alone omits the shared static lifecycle guard and matches
+   web transport casing and probe order to Azure. Both checked-in apps keep
+   prevent_destroy. The saved-plan validator requires exactly one tainted
+   API delete then create and one unchanged web no-op. Reject drift, moves,
+   imports, unknown security settings and every other action. Stop on any
+   mismatch. Never invoke Terraform directly in the disposable copy.
+5. Only after independent review, add the printed resource changes digest
+   as `changes_sha256` in the evidence and repin the proof. With separate
+   authorization use `recover-apply --source <accepted-checkout>`. It builds
+   a fresh locked plan and requires the same full resource changes digest.
+   Inspect the new saved plan, checksum, target, cost and outage risk before
+   confirming deletion, cost and exact apply separately. The runner repeats
+   state and live checks and exclusively records `recovery-attempt.json`
+   before applying that saved file. Never remove or reset this marker.
+6. Failure, timeout or lost response consumes the attempt. Stop for separately
+   approved readback. Distinguish a surviving failed API, a missing API and a
+   new API. Escalate recurrent provisioning failure for owner support review.
+   Even a `recovery-returned.json` records only a successful Terraform return.
+   Verify both normal tracked IDs, released lock, web baseline, API readiness,
+   health endpoints, image, grants, routing, allowed and denied access and
+   a full follow-up plan. Require separate reviewed reconciliation before
+   recording restricted completion or resuming the original helper. Never
+   fabricate an applied receipt or repeat restricted apply to obtain one.
+
 ## Plan approval and certificate drift
 
 For the initial [production foundation](12-production-foundation.md), inspect
