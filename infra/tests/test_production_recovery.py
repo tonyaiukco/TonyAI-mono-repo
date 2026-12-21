@@ -442,6 +442,23 @@ class Recovery(unittest.TestCase):
                 self.finish(session, 'plan')
         self.call.assert_not_called()
 
+    def test_creation_container_app_not_found(self):
+        self.absent()
+        session = self.session()
+        for status, code in [
+            (403, 'ContainerAppNotFound'), (500, 'ContainerAppNotFound'),
+            (404, 'ResourceGroupNotFound'), (404, 'ContainerAppNotFoundExtra'),
+            (404, 'containerappnotfound'),
+        ]:
+            body = io.BytesIO(json.dumps({'error': {'code': code}}).encode())
+            self.direct.side_effect = rec.HTTPError('url', status, 'error', {}, body)
+            with self.subTest(status=status, code=code), self.assertRaisesRegex(SafeFailure, 'absence not confirmed'):
+                session.preflight()
+        body = io.BytesIO(b'{"error":{"code":"ContainerAppNotFound"}}')
+        self.direct.side_effect = rec.HTTPError('url', 404, 'missing', {}, body)
+        session.preflight()
+        self.call.assert_not_called()
+
     def test_creation_live_rechecks(self):
         self.absent()
         session = self.session()

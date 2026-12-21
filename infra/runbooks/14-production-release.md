@@ -283,7 +283,8 @@ apply, edit state or change web to work around this failure.
    approval repeat the prerequisites and both-address checks. Pin serial 4
    bytes and the unchanged web GET in the fresh proof. Omit `api_sha256`.
    Require complete web-only ARM inventory and a direct API GET returning
-   HTTP 404 with `ResourceNotFound`. Stop on any ambiguity.
+   HTTP 404 with exactly `ResourceNotFound` or `ContainerAppNotFound` in
+   `error.code`. Stop on any ambiguity.
 3. Separately authorize `recover-create-plan --source <accepted-checkout>`.
    Keep prevent_destroy even in the temporary root. Require one API create,
    unchanged web no-op, both ordered rules and zero drift. Review the full
