@@ -180,11 +180,46 @@ def inspect_web_transition(change, previous, current):
     require(digest(expected) == digest(change['after']), 'Web changes beyond the operator /32.')
 
 
+def inspect_refresh(drift, rows):
+    """Reconstruct the recorded r001 values from the two refreshed plan inputs."""
+    require(
+        isinstance(drift, list) and len(drift) == 2 and {d.get('index') for d in drift} == set(KINDS),
+        'Expected exactly one refresh per app.',
+    )
+    for item in drift:
+        kind = item['index']
+        planned = next(row for row in rows if row['index'] == kind)
+        change = item['change']
+        require(
+            all(item.get(k) == planned[k] for k in ('address', 'index', 'mode', 'type', 'name'))
+            and item.get('provider_name') == planned.get('provider_name') == 'registry.terraform.io/azure/azapi'
+            and not any(k in item for k in ('module_address', 'previous_address', 'deposed', 'action_reason'))
+            and change['actions'] == ['update'] and 'importing' not in change
+            and known(change.get('after_unknown', {}))
+            and digest(change['after']) == digest(planned['change']['before']),
+            'Unexpected refresh identity, action or plan baseline.',
+        )
+        expected = deepcopy(change['after'])
+        props = expected['body']['properties']
+        ingress = props['configuration']['ingress']
+        require(ingress.get('transport') == 'Auto', 'Unexpected refreshed transport.')
+        ingress['transport'] = 'auto'
+        if kind == 'web':
+            probes = props['template']['containers'][0]['probes']
+            require([probe['type'] for probe in probes] == ['Liveness', 'Readiness', 'Startup'],
+                    'Unexpected refreshed web probe order.')
+            # Move the whole object, including every nested setting.
+            probes.insert(0, probes.pop())
+        require(digest(expected) == digest(change['before']), 'Unexpected drift beyond Azure normalization.')
+
+
 def inspect_recovery(plan, policy, permit, *, previous=None):
     rows = plan['resource_changes']
+    drift = plan.get('resource_drift', [])
     require(
         plan['complete'] is True and plan['applyable'] is True and plan['errored'] is False
-        and not any(plan.get(k) for k in ('resource_drift', 'deferred_changes', 'action_invocations', 'output_changes'))
+        and isinstance(drift, list) and (not drift or previous is not None)
+        and not any(plan.get(k) for k in ('deferred_changes', 'action_invocations', 'output_changes'))
         and len(rows) == 2 and {r['index'] for r in rows} == set(KINDS),
         'Expected a complete two-app plan without drift.',
     )
@@ -222,6 +257,9 @@ def inspect_recovery(plan, policy, permit, *, previous=None):
                 elif key not in ('id', 'output'):
                     require(known(value), 'Unknown recovery setting.')
         check_app(after, kind, policy, permit)
+    if drift:
+        inspect_refresh(drift, rows)
+        return digest(dict(resource_changes=rows, resource_drift=drift))
     return digest(rows)
 
 

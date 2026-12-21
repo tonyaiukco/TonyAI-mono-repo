@@ -172,6 +172,148 @@ class Recovery(unittest.TestCase):
                                              ipRules=[dict(action='Allow', value='1.1.1.1')])),
         )
 
+    def normalized_plan(self):
+        self.rotate()
+        drift = []
+        for row in self.rows:
+            kind = row['index']
+            row['provider_name'] = 'registry.terraform.io/azure/azapi'
+            recorded = deepcopy(row['change']['before'])
+            props = recorded['body']['properties']
+            props['configuration']['ingress']['transport'] = 'auto'
+            probes = [
+                dict(type=name, failureThreshold=60 if name == 'Startup' else 3,
+                     periodSeconds=5 if name == 'Startup' else 10, timeoutSeconds=5,
+                     httpGet=dict(path='/login' if kind == 'web' else '/api/v1/health',
+                                  port=3000 if kind == 'web' else 3001, scheme='HTTP'))
+                for name in ('Startup', 'Liveness', 'Readiness')
+            ]
+            props['template']['containers'][0]['probes'] = probes
+            refreshed = deepcopy(recorded)
+            body = refreshed['body']['properties']
+            body['configuration']['ingress']['transport'] = 'Auto'
+            if kind == 'web':
+                body['template']['containers'][0]['probes'] = deepcopy(probes[1:] + probes[:1])
+            row['change']['before'] = deepcopy(refreshed)
+            desired = row['change']['after']['body']['properties']
+            desired['configuration']['ingress']['transport'] = 'Auto' if kind == 'web' else 'auto'
+            desired['template'] = deepcopy(body['template'])
+            drift.append(dict(
+                {k: row[k] for k in ('provider_name', 'address', 'index', 'mode', 'type', 'name')},
+                change=dict(actions=['update'], before=recorded, after=refreshed, after_unknown={}),
+            ))
+        self.plan['resource_drift'] = drift
+        self.proof['changes_sha256'] = digest(dict(resource_changes=self.rows, resource_drift=drift))
+        return drift
+
+    def inspect_rotation(self):
+        return rec.inspect_recovery(self.plan, PRODUCTION, self.permit,
+                                    previous=self.transition['previous_operator_cidr'])
+
+    def test_normalization_requires_rotation_and_binds_full_refresh(self):
+        drift = self.normalized_plan()
+        snapshot = deepcopy(self.plan)
+        self.assertEqual(self.inspect_rotation(), self.proof['changes_sha256'])
+        self.assertEqual(self.plan, snapshot)
+        with self.assertRaisesRegex(SafeFailure, 'without drift'):
+            self.inspect()
+        with self.assertRaisesRegex(SafeFailure, 'provider drift'):
+            tf.inspect_plan(self.plan, 'restricted', PRODUCTION)
+        session = self.session()
+        with patch.dict(self.plan, resource_drift=[]), self.assertRaisesRegex(SafeFailure, 'Unreviewed recovery plan'):
+            self.finish(session)
+        self.call.assert_not_called()
+        self.assertEqual(drift, self.plan['resource_drift'])
+        self.finish(session)
+        self.call.assert_called_once()
+
+    def test_normalization_cannot_reuse_rows_only_approval(self):
+        self.normalized_plan()
+        self.proof['changes_sha256'] = digest(self.rows)
+        with self.assertRaisesRegex(SafeFailure, 'Unreviewed recovery plan'):
+            self.finish(self.session())
+        self.call.assert_not_called()
+        self.assertFalse((self.root / 'recovery-attempt.json').exists())
+
+    def test_normalization_refuses_extra_partial_or_unbound_refresh(self):
+        drift = self.normalized_plan()
+        api, web = drift
+        for obj, key, value, reason in [
+            (self.plan, 'resource_drift', [api], 'one refresh'),
+            (self.plan, 'resource_drift', [api, web, api], 'one refresh'),
+            (self.plan, 'resource_drift', [web, web], 'one refresh'),
+            (api, 'address', web['address'], 'refresh identity'),
+            (api, 'mode', 'data', 'refresh identity'),
+            (web, 'type', 'other_type', 'refresh identity'),
+            (web, 'name', 'other_name', 'refresh identity'),
+            (self.api['change']['before']['body']['properties']['configuration']['ingress'],
+             'external', 1, 'plan baseline'),
+            (api, 'provider_name', 'foreign', 'refresh identity'),
+            (self.web, 'provider_name', 'foreign', 'refresh identity'),
+            (web, 'action_reason', 'replace_by_request', 'refresh identity'),
+            (web, 'module_address', 'module.other', 'refresh identity'),
+            (web, 'previous_address', 'other', 'refresh identity'),
+            (api, 'deposed', 'old', 'refresh identity'),
+            (api['change'], 'actions', ['delete'], 'refresh identity'),
+            (web['change'], 'importing', {}, 'refresh identity'),
+            (web['change'], 'after_unknown', {'body': True}, 'refresh identity'),
+            (api['change']['after'], 'location', 'elsewhere', 'plan baseline'),
+            (web['change']['before'], 'output', {}, 'beyond Azure'),
+            (api['change']['before'], 'id', self.healthy['id'], 'beyond Azure'),
+            (rec.operator_rule(web['change']['before']), 'ipAddressRange', '9.9.9.9/32', 'beyond Azure'),
+        ]:
+            with self.subTest(key=key, reason=reason), patch.dict(obj, {key: value}), self.assertRaisesRegex(SafeFailure, reason):
+                self.inspect_rotation()
+
+    def test_matching_foreign_providers_are_not_authorized(self):
+        api, _ = self.normalized_plan()
+        api['provider_name'] = self.api['provider_name'] = 'registry.terraform.io/other/azapi'
+        with self.assertRaisesRegex(SafeFailure, 'refresh identity'):
+            self.inspect_rotation()
+
+    def test_normalization_preserves_probe_settings_and_other_fields(self):
+        api, web = self.normalized_plan()
+        props = web['change']['before']['body']['properties']
+        probes = props['template']['containers'][0]['probes']
+        api_container = api['change']['before']['body']['properties']['template']['containers'][0]
+        for obj, key, value in [
+            (props['configuration']['ingress'], 'transport', 'AUTO'),
+            (props['configuration']['ingress'], 'external', 1),
+            (api['change']['before']['body']['properties']['configuration']['ingress'], 'transport', 'Auto'),
+            (api_container, 'probes', api_container['probes'][::-1]),
+            (api_container, 'image', 'other'),
+            (probes[0], 'type', 'Liveness'),
+            (probes[1], 'failureThreshold', 5),
+            (probes[2], 'periodSeconds', 11),
+            (probes[0], 'timeoutSeconds', 3),
+            (probes[1]['httpGet'], 'path', '/other'),
+            (probes[2]['httpGet'], 'port', 3001),
+            (probes[0]['httpGet'], 'scheme', 'HTTPS'),
+            (probes[1]['httpGet'], 'httpHeaders', []),
+        ]:
+            with self.subTest(key=key), patch.dict(obj, {key: value}), self.assertRaisesRegex(SafeFailure, 'beyond Azure'):
+                self.inspect_rotation()
+
+    def test_refresh_requires_observed_direction_and_exact_probe_order(self):
+        api, web = self.normalized_plan()
+        for obj in [api, web]:
+            kind = obj['index']
+            change = next(r for r in self.rows if r['index'] == kind)['change']
+            records = [obj['change']['after'], change['before']]
+            if kind == 'web':
+                records.append(change['after'])
+            for row in records:
+                row['body']['properties']['configuration']['ingress']['transport'] = 'auto'
+            with self.assertRaisesRegex(SafeFailure, 'refreshed transport'):
+                self.inspect_rotation()
+            for row in records:
+                row['body']['properties']['configuration']['ingress']['transport'] = 'Auto'
+        for row in (web['change']['after'], self.web['change']['before'], self.web['change']['after']):
+            probes = row['body']['properties']['template']['containers'][0]['probes']
+            probes[0], probes[1] = probes[1], probes[0]
+        with self.assertRaisesRegex(SafeFailure, 'probe order'):
+            self.inspect_rotation()
+
     def test_rotation_saved_apply_is_separately_confirmed(self):
         self.rotate()
         session = self.session()

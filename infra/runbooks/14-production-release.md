@@ -217,7 +217,15 @@ ingress rule. Do not run a targeted plan to hide the tainted API.
    source and the separate approvals above. Review the entire saved plan.
    Require the same tainted API replacement with the new operator rule
    and exactly one in-place web update changing only that rule's address.
-   Only the computed web output may become unknown. Confirm this ingress
+   Only the computed web output may become unknown. For these two IP
+   commands only, the refresh may show the following exact pair of updates:
+   both apps report ingress transport `auto` as `Auto`, and web reports
+   its three probes in Liveness, Readiness, Startup order instead of
+   Startup, Liveness, Readiness. Compare every probe setting by type.
+   Require all other fields unchanged and the refreshed values identical
+   to the plan's starting values. Stop on partial or additional drift.
+   When present, the reviewed changes digest covers both `resource_changes`
+   and `resource_drift` in a single object. Confirm this ingress
    change separately from deletion, costs and the exact saved apply.
 5. Terraform can execute both actions concurrently. Even on failure verify
    each app independently after separate read approval. Check both rules,
@@ -343,7 +351,8 @@ ID for a changed Container Apps template. At `runtime` only, the existing
 production environment's `container-logs` diagnostic setting may report
 `location` changing from explicit null to `swedencentral` as the sole drift.
 Verify the workspace and log categories. Any planned write to this setting
-still blocks the release. Other stages permit provider drift only in
+still blocks the release. Outside the explicit operator IPv4 recovery
+exception above, other stages permit provider drift only in
 the production app's `output.properties.latestReadyRevisionName` or
 the managed certificate's `output.properties.validationToken`. Stop on
 changes to the resource ID, body, tags or any other output.
