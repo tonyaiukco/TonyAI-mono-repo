@@ -67,6 +67,8 @@ ACTIONS = (
     'recover-ip-apply',
     'recover-pair-plan',
     'recover-pair-apply',
+    'recover-create-plan',
+    'recover-create-apply',
     'store-runtime',
     'store-smtp',
     'verify-runtime',
@@ -143,16 +145,21 @@ RECOVERY_BASE = '309492f3b736307b63653fad07737fc07ecdc185'
 
 def check_recovery_runner(owner, op):
     review = owner.review
+    create = op in ('recover-create-plan', 'recover-create-apply')
     require(
-        op in ('recover-plan', 'recover-apply', 'recover-ip-plan', 'recover-ip-apply',
-               'recover-pair-plan', 'recover-pair-apply')
-        and op.startswith('recover-pair-') == ('additional_operator_cidr' in review)
+        (create or op in ('recover-plan', 'recover-apply', 'recover-ip-plan', 'recover-ip-apply',
+               'recover-pair-plan', 'recover-pair-apply'))
+        and create == ('absent_api_sha256' in review)
+        and (create or op.startswith('recover-pair-')) == ('additional_operator_cidr' in review)
         and op.startswith('recover-ip-') == ('previous_operator_cidr' in review)
         and review.get('api_recovery')
         and 'runtime_seal_helper_sha' not in review
         and review.get('stage') == 'restricted'
         and review.get('access_closed') is True
-        and not (PRIVATE / 'recovery-attempt.json').exists(),
+        and (PRIVATE / 'recovery-attempt.json').exists() == create
+        and not any((PRIVATE / name).exists() for name in (
+            'recovery-returned.json', 'creation-attempt.json', 'creation-returned.json', 'applied-restricted.json',
+        )),
         'Invalid or consumed API recovery review.',
     )
     clean_infra(owner)
@@ -559,7 +566,7 @@ def main():
     clean(source, acceptance['source_sha'])
     require(owner.review['acceptance_sha256'] == digest(acceptance), 'Acceptance changed.')
     if op.startswith('recover-') or any(
-        key in owner.review for key in ('api_recovery', 'previous_operator_cidr', 'additional_operator_cidr')
+        key in owner.review for key in ('api_recovery', 'previous_operator_cidr', 'additional_operator_cidr', 'absent_api_sha256')
     ):
         check_recovery_runner(owner, op)
         owner.verify()

@@ -1,4 +1,4 @@
-"""Single-use recovery of the tainted restricted r001 API."""
+"""Single-use recovery of the failed restricted r001 API."""
 
 import hashlib
 import ipaddress
@@ -7,12 +7,15 @@ import tempfile
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, build_opener
 
 from production_authority import (
-    PRIVATE, azure, digest, load_private, private_bytes, require, save_private, timestamp,
+    PRIVATE, _unique_fields, azure, digest, load_private, private_bytes, require, save_private, timestamp,
 )
 from production_evidence import artifact
 from production_terraform import _resource_id
+from secure_transport import NoRedirect, azure_token
 
 MODULE = '1ae48c003cdaebb1667b71e1d14f50bfba1320b67e9de73e47d365778cf45a2f'
 KINDS = ('api', 'web')
@@ -22,14 +25,16 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def render(path):
+def render(path, *, create=False):
     # Lifecycle is static across for_each. Only this disposable plan root
     # can propose replacement. The saved-plan gate protects both instances.
     raw = path.read_bytes()
     require(sha(raw) == MODULE, 'Unexpected application module.')
+    source = raw.decode()
+    if not create:
+        source = source.replace('    prevent_destroy = true\n', '')
     path.write_text(
-        raw.decode().replace('    prevent_destroy = true\n', '')
-        .replace('transport = "auto"', 'transport = each.key == "web" ? "Auto" : "auto"')
+        source.replace('transport = "auto"', 'transport = each.key == "web" ? "Auto" : "auto"')
         .replace(
             'in ["Startup", "Liveness", "Readiness"]',
             'in (each.key == "web" ? ["Liveness", "Readiness", "Startup"] : ["Startup", "Liveness", "Readiness"])',
@@ -236,16 +241,17 @@ def inspect_refresh(drift, rows):
         require(digest(expected) == digest(change['before']), 'Unexpected drift beyond Azure normalization.')
 
 
-def inspect_recovery(plan, policy, permit, *, previous=None):
+def inspect_recovery(plan, policy, permit, *, previous=None, create=False):
     addresses = permit['allowed_ips']
     pair = len(addresses) == 2
     require(len(addresses) == 1 or (pair and addresses[0] == previous and previous != addresses[1]),
             'Unexpected recovery address set.')
+    require(not create or pair, 'Creation requires both operators.')
     rows = plan['resource_changes']
     drift = plan.get('resource_drift', [])
     require(
         plan['complete'] is True and plan['applyable'] is True and plan['errored'] is False
-        and isinstance(drift, list) and (not drift or previous is not None)
+        and isinstance(drift, list) and (not drift or (previous is not None and not create))
         and not any(plan.get(k) for k in ('deferred_changes', 'action_invocations', 'output_changes'))
         and len(rows) == 2 and {r['index'] for r in rows} == set(KINDS),
         'Expected a complete two-app plan without drift.',
@@ -254,32 +260,41 @@ def inspect_recovery(plan, policy, permit, *, previous=None):
         kind = row['index']
         change = row['change']
         before, after = change['before'], change['after']
+        missing = create and kind == 'api'
+        if create:
+            require(row.get('provider_name') == 'registry.terraform.io/azure/azapi'
+                    and 'action_reason' not in row, 'Unexpected creation provider or action reason.')
         require(
             row['address'] == f'azapi_resource.app["{kind}"]'
             and row['type'] == 'azapi_resource' and row['name'] == 'app' and row['mode'] == 'managed'
             and not any(k in row for k in ('module_address', 'previous_address', 'deposed'))
             and 'importing' not in change
-            and before['id'].lower() == _resource_id(policy, 'app', kind).lower(),
+            and (before is None if missing else isinstance(before, dict)
+                 and before['id'].lower() == _resource_id(policy, 'app', kind).lower()),
             'Unexpected resource, move, import or ID.',
         )
         mask = change['after_unknown']
         if pair:
             rules = after['body']['properties']['configuration']['ingress']['ipSecurityRestrictions']
-            require(operator_rule(before)['ipAddressRange'] == previous and rules == operator_pair(addresses),
+            require((create or operator_rule(before)['ipAddressRange'] == previous) and rules == operator_pair(addresses),
                     'Expected both named operator rules.')
         elif previous is not None:
             require(operator_rule(before)['ipAddressRange'] == previous
                     and operator_rule(after)['ipAddressRange'] == permit['allowed_ips'][0],
                     'Unexpected planned operator transition.')
-        if kind == 'web' and previous is not None:
+        if kind == 'web' and previous is not None and not create:
             inspect_web_transition(change, previous, addresses)
         elif kind == 'web':
             require(change['actions'] == ['no-op'] and digest(before) == digest(after) and known(mask),
                     'Web must be an explicit unchanged no-op.')
         else:
-            require(change['actions'] == ['delete', 'create']
-                    and row.get('action_reason') == 'replace_because_tainted',
-                    'Only the tainted API may be replaced.')
+            if create:
+                require(change['actions'] == ['create'] and mask.get('id') is True and 'id' not in after,
+                        'Only the missing API may be created.')
+            else:
+                require(change['actions'] == ['delete', 'create']
+                        and row.get('action_reason') == 'replace_because_tainted',
+                        'Only the tainted API may be replaced.')
             for key, value in mask.items():
                 if key == 'identity' and not known(value):
                     require(len(value) == 1 and known({k: v for k, v in value[0].items()
@@ -292,6 +307,54 @@ def inspect_recovery(plan, policy, permit, *, previous=None):
         inspect_refresh(drift, rows)
         return digest(dict(resource_changes=rows, resource_drift=drift))
     return digest(rows)
+
+
+def creation_baseline(owner, candidate, original, transition, target):
+    """Bind the failed pair attempt and the independent post-conflict readback."""
+    attempt = load_private(PRIVATE / 'recovery-attempt.json')
+    result = load_private(PRIVATE / 'recovery-conflict.json')
+    observed = load_private(PRIVATE / 'recovery-absence.json')
+    require(
+        attempt['target'] == target and attempt['operator_transition'] == transition
+        and result['attempt'] == observed['attempt'] == digest(attempt)
+        and result['api_delete'] == 'complete' and result['api_create'] == 'FailedIdentityOperation'
+        and result['http'] == 409 and result['exit_code'] == 1
+        and observed['review'] == digest(original) and observed['candidate'] == digest(candidate)
+        and observed['serial'] == 4 and observed['tracked'] == {'web': 'normal'}
+        and observed['api'].get('absent') is True and observed['api'].get('read_error') is False
+        and observed['web']['configuration'] is True
+        and observed['web']['both_rules'] is True and observed['web']['/login'] == 200
+        and observed['version'] and observed['lineage']
+        and owner.review['absent_api_sha256'] == digest(observed),
+        'Missing verified API absence after pair recovery.',
+    )
+    return observed, dict(attempt=digest(attempt), conflict=digest(result), readback=digest(observed))
+
+
+def verify_absence(policy):
+    """Require both a complete web-only inventory and a separate API 404."""
+    origin = 'https://management.azure.com'
+    api = _resource_id(policy, 'app', 'api')
+    web = _resource_id(policy, 'app', 'web')
+    version = '?api-version=2025-01-01'
+    inventory = azure('rest', '--method', 'get', '--subscription', policy['subscription_id'],
+                      '--url', origin + api.rsplit('/', 1)[0] + version)
+    require(
+        not inventory.get('nextLink') and 'error' not in inventory
+        and [item['id'].lower() for item in inventory['value']] == [web.lower()],
+        'Expected a complete web-only application inventory.',
+    )
+    token = azure_token(origin + '/')
+    request = Request(origin + api + version, headers={'Authorization': 'Bearer ' + token})
+    try:
+        with build_opener(NoRedirect).open(request, timeout=60):
+            pass
+    except HTTPError as error:
+        with error:
+            if (error.code == 404
+                    and json.load(error, object_pairs_hook=_unique_fields).get('error', {}).get('code') == 'ResourceNotFound'):
+                return
+    require(False, 'API absence not confirmed. Reconcile before creating.')
 
 
 class Recovery:
@@ -308,6 +371,7 @@ class Recovery:
         )
         partial = load_private(PRIVATE / 'recovery-partial.json')
         original = load_private(PRIVATE / 'recovery-original.json')
+        self.create = 'absent_api_sha256' in owner.review
         self.pair = 'additional_operator_cidr' in owner.review
         transition = operator_transition(owner, original) if self.pair or 'previous_operator_cidr' in owner.review else {}
         self.previous = transition.get('previous_operator_cidr')
@@ -315,6 +379,9 @@ class Recovery:
             self.previous = original['operator_cidr']
             self.permit = dict(permit, allowed_ips=[self.previous, transition['additional_operator_cidr']])
         expected = dict(original, helper_sha=owner.review['helper_sha'], api_recovery=owner.review['api_recovery'])
+        if self.create:
+            require(self.pair, 'Creation requires both operator rules.')
+            expected['absent_api_sha256'] = owner.review['absent_api_sha256']
         require(
             original['helper_sha'] == candidate['helper_sha']
             and digest(dict(expected, **transition)) == owner.binding
@@ -328,11 +395,17 @@ class Recovery:
                             partial=digest(partial), runtime=digest(load_private(PRIVATE / 'applied-runtime.json')))
         if transition:
             self.subject['operator_transition'] = transition
+        if self.create:
+            self.baseline_args = (owner, candidate, original, transition, self.target)
+            self.observed, self.subject['creation'] = creation_baseline(*self.baseline_args)
         pin = artifact(PRIVATE, owner, candidate, 'api_recovery', self.subject)
         raw = private_bytes(PRIVATE / 'proof-api_recovery.json')
         require(sha(raw) == pin, 'Recovery proof changed.')
         self.proof = json.loads(raw)['evidence']
-        require(self.proof['state_sha256'] == partial['state_sha256'], 'Wrong failed state.')
+        baseline = self.observed if self.create else partial
+        require(self.proof['state_sha256'] == baseline['state_sha256'], 'Wrong failed state.')
+        if self.create:
+            require(self.proof['web_sha256'] == baseline['web']['app_sha256'], 'Wrong post-conflict web.')
         if self.pair:
             require(self.proof.get('both_operators_verified') is True
                     and self.proof.get('web_login_verified') is True, 'Missing dual operator or login evidence.')
@@ -364,13 +437,15 @@ class Recovery:
                   '--if-match', props['etag'])
             raw = path.read_bytes()
         state = json.loads(raw)
-        require(sha(raw) == self.proof['state_sha256'] and state['serial'] == 3
+        require(sha(raw) == self.proof['state_sha256'] and state['serial'] == (4 if self.create else 3)
+                and (not self.create or state['lineage'] == self.observed['lineage'])
                 and len(state['resources']) == 1, 'Changed application baseline.')
         resource = state['resources'][0]
+        kinds = ('web',) if self.create else KINDS
         rows = resource['instances']
         require(resource['type'] == 'azapi_resource' and resource['name'] == 'app'
                 and resource['mode'] == 'managed' and 'module' not in resource
-                and len(rows) == 2 and {r['index_key'] for r in rows} == set(KINDS),
+                and len(rows) == len(kinds) and {r['index_key'] for r in rows} == set(kinds),
                 'Unexpected application state.')
         for row in rows:
             kind = row['index_key']
@@ -384,10 +459,18 @@ class Recovery:
         if self.previous:
             self.owner.confirm('read production Storage firewall for operator transition', self.subject)
             verify_firewall(self.owner)
-            live_permit = dict(self.permit, allowed_ips=[self.previous])
+            if not self.create:
+                live_permit = dict(self.permit, allowed_ips=[self.previous])
         self.owner.confirm('read recovery state, apps and revisions', self.subject)
         self.state()
-        for kind in KINDS:
+        if self.create:
+            _, binding = creation_baseline(*self.baseline_args)
+            require(binding == self.subject['creation'] and not any(
+                (PRIVATE / name).exists() for name in ('recovery-returned.json', 'creation-attempt.json',
+                                                       'creation-returned.json', 'applied-restricted.json')
+            ), 'Changed or consumed creation evidence.')
+            verify_absence(self.owner.policy)
+        for kind in (('web',) if self.create else KINDS):
             target = _resource_id(self.owner.policy, 'app', kind)
 
             def read(suffix):
@@ -401,7 +484,10 @@ class Recovery:
             check_app(app, kind, self.owner.policy, live_permit, live=True)
             props = app['properties']
             ingress = props['configuration']['ingress']
-            if self.previous:
+            if self.create:
+                require(ingress['ipSecurityRestrictions'] == operator_pair(self.permit['allowed_ips']),
+                        'Unexpected live web rules.')
+            elif self.previous:
                 require(ingress['ipSecurityRestrictions'][0].get('name') == 'operator-0',
                         'Unexpected live operator rule.')
             if kind == 'api':
@@ -423,10 +509,10 @@ class Recovery:
 
     def prepare(self, root):
         self.preflight()
-        render(root / 'main.tf')
+        render(root / 'main.tf', create=self.create)
 
     def finish(self, observed, plan, checksum, action, call):
-        changes = inspect_recovery(observed, self.owner.policy, self.permit, previous=self.previous)
+        changes = inspect_recovery(observed, self.owner.policy, self.permit, previous=self.previous, create=self.create)
         print('Recovery resource changes SHA-256:', changes)
         print('Saved plan SHA-256:', checksum)
         if action == 'plan':
@@ -435,11 +521,14 @@ class Recovery:
         attempt = dict(review=self.owner.binding, target=self.target, plan=checksum, changes=changes)
         if self.previous:
             attempt['operator_transition'] = self.subject['operator_transition']
-            if self.pair:
+            if self.create:
+                attempt['creation'] = self.subject['creation']
+            elif self.pair:
                 self.owner.confirm('retain operator-0 and add operator-1 on web and API', attempt)
             else:
                 self.owner.confirm('replace the sole web and API operator /32 in the recovery plan', attempt)
-        self.owner.confirm('delete failed API and recreate ' + self.target + ' (may remain unavailable)', attempt)
+        operation = 'create missing API only, preserve web ' if self.create else 'delete failed API and recreate '
+        self.owner.confirm(operation + self.target + ' (may remain unavailable)', attempt)
         self.owner.confirm('apply saved API recovery plan ' + checksum, attempt, paid=True)
         self.preflight()
         if self.previous:
@@ -450,6 +539,7 @@ class Recovery:
                 and digest(load_private(PRIVATE / 'inputs-restricted.json')) == self.permit['inputs_sha256'],
                 'Recovery approval or inputs changed.')
         require(sha(plan.read_bytes()) == checksum, 'Saved recovery plan changed.')
-        save_private(PRIVATE / 'recovery-attempt.json', dict(attempt, started=datetime.now(timezone.utc).isoformat()))
+        prefix = 'creation' if self.create else 'recovery'
+        save_private(PRIVATE / f'{prefix}-attempt.json', dict(attempt, started=datetime.now(timezone.utc).isoformat()))
         call('apply', '-input=false', '-lock-timeout=60s', str(plan))
-        save_private(PRIVATE / 'recovery-returned.json', dict(attempt, ended=datetime.now(timezone.utc).isoformat()))
+        save_private(PRIVATE / f'{prefix}-returned.json', dict(attempt, ended=datetime.now(timezone.utc).isoformat()))
