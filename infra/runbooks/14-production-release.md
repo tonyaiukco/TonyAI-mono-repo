@@ -296,6 +296,34 @@ apply, edit state or change web to work around this failure.
    `creation-returned.json` requires independent readback and the same
    reconciliation, network checks and separate completion review above.
 
+### Verify the recovered restricted pair
+
+Use `recover-verify-plan --source <accepted-checkout>` only for the complete
+r001 pair after a successful missing-API creation. This command has no apply
+counterpart. It never records restricted completion or authorizes a later stage.
+
+1. Retain the original review, partial record, pair conflict, absence evidence
+   and both attempts. Preserve the successful creation return. Copy the
+   independent post-creation readback byte for byte to `recovery-pair.json`.
+   Verify its original review, candidate, creation attempt, unlocked serial 5,
+   unchanged lineage, two normal IDs, routing, images, grants, healthy revisions,
+   HTTPS 200 responses and unchanged web. Keep the independent network checks
+   separate. A plan cannot demonstrate reachability from a different network.
+2. Reconstruct the two-address creation review with the reviewed helper.
+   Keep `absent_api_sha256` and add `recovered_pair_sha256` for the canonical
+   readback. Use the same recovery proof subject but replace `creation` with
+   `recovered` containing the canonical digests of the creation attempt,
+   creation return and new readback under `attempt`, `returned` and `readback`.
+   Independently pin fresh `observed_at`, `state_sha256`, `api_sha256`,
+   `web_sha256`, `exclusive_writer` and `state_retained` in the proof.
+3. Obtain separate plan approval. The complete plan must show exactly two
+   unchanged resources with the same ordered operator rules. Preserve
+   prevent_destroy. Match Azure transport casing for both apps and the
+   existing web probe order in the temporary module. The only permitted
+   refresh is the new API transport changing from auto to Auto with all
+   other fields identical. Stop on any proposed action or unexpected drift.
+   Retain both printed digests for independent reconciliation.
+
 ## Plan approval and certificate drift
 
 For the initial [production foundation](12-production-foundation.md), inspect

@@ -25,16 +25,17 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def render(path, *, create=False):
+def render(path, *, create=False, verify=False):
     # Lifecycle is static across for_each. Only this disposable plan root
     # can propose replacement. The saved-plan gate protects both instances.
     raw = path.read_bytes()
     require(sha(raw) == MODULE, 'Unexpected application module.')
     source = raw.decode()
-    if not create:
+    transport = 'transport = "Auto"' if verify else 'transport = each.key == "web" ? "Auto" : "auto"'
+    if not (create or verify):
         source = source.replace('    prevent_destroy = true\n', '')
     path.write_text(
-        source.replace('transport = "auto"', 'transport = each.key == "web" ? "Auto" : "auto"')
+        source.replace('transport = "auto"', transport)
         .replace(
             'in ["Startup", "Liveness", "Readiness"]',
             'in (each.key == "web" ? ["Liveness", "Readiness", "Startup"] : ["Startup", "Liveness", "Readiness"])',
@@ -208,10 +209,10 @@ def inspect_web_transition(change, previous, addresses):
     require(digest(expected) == digest(change['after']), 'Web changes beyond the operator /32.')
 
 
-def inspect_refresh(drift, rows):
+def inspect_refresh(drift, rows, *, kinds=KINDS):
     """Reconstruct the recorded r001 values from the two refreshed plan inputs."""
     require(
-        isinstance(drift, list) and len(drift) == 2 and {d.get('index') for d in drift} == set(KINDS),
+        isinstance(drift, list) and len(drift) == len(kinds) and {d.get('index') for d in drift} == set(kinds),
         'Expected exactly one refresh per app.',
     )
     for item in drift:
@@ -309,6 +310,64 @@ def inspect_recovery(plan, policy, permit, *, previous=None, create=False):
     return digest(rows)
 
 
+def inspect_recovered(plan, policy, permit):
+    """Accept two unchanged managed apps. The new API may refresh transport casing once."""
+    rows = plan['resource_changes']
+    drift = plan.get('resource_drift', [])
+    require(
+        plan['complete'] is True and plan['applyable'] is False and plan['errored'] is False
+        and not any(plan.get(k) for k in ('deferred_changes', 'action_invocations', 'output_changes'))
+        and isinstance(drift, list) and len(permit['allowed_ips']) == 2
+        and len(rows) == 2 and {row['index'] for row in rows} == set(KINDS),
+        'Expected a complete non-applyable plan for the recovered pair.',
+    )
+    for row in rows:
+        kind = row['index']
+        change = row['change']
+        app = change['after']
+        require(
+            row['address'] == f'azapi_resource.app["{kind}"]'
+            and row['type'] == 'azapi_resource' and row['name'] == 'app' and row['mode'] == 'managed'
+            and row['provider_name'] == 'registry.terraform.io/azure/azapi'
+            and not any(k in row for k in ('module_address', 'previous_address', 'deposed', 'action_reason'))
+            and 'importing' not in change and change['actions'] == ['no-op']
+            and known(change['after_unknown']) and digest(change['before']) == digest(app)
+            and app['id'].lower() == _resource_id(policy, 'app', kind).lower()
+            and app['body']['properties']['configuration']['ingress']['ipSecurityRestrictions']
+            == operator_pair(permit['allowed_ips']),
+            'Both recovered applications must be explicit unchanged no-ops.',
+        )
+        check_app(app, kind, policy, permit)
+    if drift:
+        inspect_refresh(drift, rows, kinds=('api',))
+    return digest(dict(resource_changes=rows, resource_drift=drift))
+
+
+def recovered_baseline(owner, candidate, original, transition, target):
+    previous, history = creation_baseline(owner, candidate, original, transition, target)
+    attempt = load_private(PRIVATE / 'creation-attempt.json')
+    returned = load_private(PRIVATE / 'creation-returned.json')
+    observed = load_private(PRIVATE / 'recovery-pair.json')
+    require(
+        attempt['target'] == target and attempt['operator_transition'] == transition
+        and attempt['creation'] == history and attempt['plan'] and attempt['changes'] and attempt['review']
+        and timestamp(attempt['started']) <= timestamp(returned['ended']) <= timestamp(observed['observed_at'])
+        and digest({k: v for k, v in attempt.items() if k != 'started'})
+        == digest({k: v for k, v in returned.items() if k != 'ended'})
+        and observed['attempt'] == digest(attempt) and observed['review'] == digest(original)
+        and observed['candidate'] == digest(candidate) and observed['serial'] == 5
+        and observed['version'] and observed['lineage'] == previous['lineage']
+        and observed['tracked'] == {'api': 'normal', 'web': 'normal'}
+        and observed['web']['app_sha256'] == previous['web']['app_sha256']
+        and observed['web']['/login'] == observed['api']['/api/v1/health'] == observed['api']['/api/v1/health/ready'] == 200
+        and all(observed[k]['configuration'] is True and observed[k]['both_rules'] is True
+                and observed[k]['routing'] is True for k in KINDS)
+        and digest(observed) == owner.review['recovered_pair_sha256'],
+        'Unverified recovery result.',
+    )
+    return observed, dict(attempt=digest(attempt), returned=digest(returned), readback=digest(observed))
+
+
 def creation_baseline(owner, candidate, original, transition, target):
     """Bind the failed pair attempt and the independent post-conflict readback."""
     attempt = load_private(PRIVATE / 'recovery-attempt.json')
@@ -372,7 +431,9 @@ class Recovery:
         )
         partial = load_private(PRIVATE / 'recovery-partial.json')
         original = load_private(PRIVATE / 'recovery-original.json')
-        self.create = 'absent_api_sha256' in owner.review
+        self.verify = 'recovered_pair_sha256' in owner.review
+        self.create = 'absent_api_sha256' in owner.review and not self.verify
+        self.paired_live = self.create or self.verify
         self.pair = 'additional_operator_cidr' in owner.review
         transition = operator_transition(owner, original) if self.pair or 'previous_operator_cidr' in owner.review else {}
         self.previous = transition.get('previous_operator_cidr')
@@ -380,7 +441,9 @@ class Recovery:
             self.previous = original['operator_cidr']
             self.permit = dict(permit, allowed_ips=[self.previous, transition['additional_operator_cidr']])
         expected = dict(original, helper_sha=owner.review['helper_sha'], api_recovery=owner.review['api_recovery'])
-        if self.create:
+        if self.verify:
+            expected['recovered_pair_sha256'] = owner.review['recovered_pair_sha256']
+        if self.paired_live:
             require(self.pair, 'Creation requires both operator rules.')
             expected['absent_api_sha256'] = owner.review['absent_api_sha256']
         require(
@@ -396,15 +459,24 @@ class Recovery:
                             partial=digest(partial), runtime=digest(load_private(PRIVATE / 'applied-runtime.json')))
         if transition:
             self.subject['operator_transition'] = transition
-        if self.create:
+        if self.paired_live:
             self.baseline_args = (owner, candidate, original, transition, self.target)
-            self.observed, self.subject['creation'] = creation_baseline(*self.baseline_args)
+            if self.verify:
+                self.observed, self.subject['recovered'] = recovered_baseline(*self.baseline_args)
+            else:
+                self.observed, self.subject['creation'] = creation_baseline(*self.baseline_args)
         pin = artifact(PRIVATE, owner, candidate, 'api_recovery', self.subject)
         raw = private_bytes(PRIVATE / 'proof-api_recovery.json')
         require(sha(raw) == pin, 'Recovery proof changed.')
         self.proof = json.loads(raw)['evidence']
-        baseline = self.observed if self.create else partial
+        baseline = self.observed if self.paired_live else partial
         require(self.proof['state_sha256'] == baseline['state_sha256'], 'Wrong failed state.')
+        if self.verify:
+            require(all(self.proof[k + '_sha256'] == baseline[k]['app_sha256'] for k in KINDS)
+                    and timestamp(baseline['observed_at']) <= timestamp(self.proof['observed_at'])
+                    and self.proof['exclusive_writer'] is True and self.proof['state_retained'] is True,
+                    'Wrong recovered app or state evidence.')
+            return
         if self.create:
             require(self.proof['web_sha256'] == baseline['web']['app_sha256'], 'Wrong post-conflict web.')
         if self.pair:
@@ -438,8 +510,9 @@ class Recovery:
                   '--if-match', props['etag'])
             raw = path.read_bytes()
         state = json.loads(raw)
-        require(sha(raw) == self.proof['state_sha256'] and state['serial'] == (4 if self.create else 3)
-                and (not self.create or state['lineage'] == self.observed['lineage'])
+        serial = 5 if self.verify else (4 if self.create else 3)
+        require(sha(raw) == self.proof['state_sha256'] and state['serial'] == serial
+                and (not self.paired_live or state['lineage'] == self.observed['lineage'])
                 and len(state['resources']) == 1, 'Changed application baseline.')
         resource = state['resources'][0]
         kinds = ('web',) if self.create else KINDS
@@ -450,7 +523,7 @@ class Recovery:
                 'Unexpected application state.')
         for row in rows:
             kind = row['index_key']
-            require('deposed' not in row and row.get('status', 'normal') == ('tainted' if kind == 'api' else 'normal')
+            require('deposed' not in row and row.get('status', 'normal') == ('tainted' if kind == 'api' and not self.verify else 'normal')
                     and row['attributes']['id'].lower() == _resource_id(self.owner.policy, 'app', kind).lower(),
                     'Unexpected taint or state ID.')
 
@@ -460,10 +533,12 @@ class Recovery:
         if self.previous:
             self.owner.confirm('read production Storage firewall for operator transition', self.subject)
             verify_firewall(self.owner)
-            if not self.create:
+            if not self.paired_live:
                 live_permit = dict(self.permit, allowed_ips=[self.previous])
         self.owner.confirm('read recovery state, apps and revisions', self.subject)
         self.state()
+        if self.verify:
+            self.recheck_result()
         if self.create:
             _, binding = creation_baseline(*self.baseline_args)
             require(binding == self.subject['creation'] and not any(
@@ -485,13 +560,13 @@ class Recovery:
             check_app(app, kind, self.owner.policy, live_permit, live=True)
             props = app['properties']
             ingress = props['configuration']['ingress']
-            if self.create:
+            if self.paired_live:
                 require(ingress['ipSecurityRestrictions'] == operator_pair(self.permit['allowed_ips']),
-                        'Unexpected live web rules.')
+                        'Unexpected live operator rules.')
             elif self.previous:
                 require(ingress['ipSecurityRestrictions'][0].get('name') == 'operator-0',
                         'Unexpected live operator rule.')
-            if kind == 'api':
+            if kind == 'api' and not self.verify:
                 require(props['provisioningState'] == 'Failed' and revisions['value'] == []
                         and not props.get('latestReadyRevisionName') and not props.get('latestRevisionFqdn')
                         and not ingress.get('fqdn'), 'API may be serving.')
@@ -505,14 +580,33 @@ class Recovery:
                         and revisions['value'][0]['properties']['active'] is True
                         and len(traffic) == 1 and traffic[0]['weight'] == 100
                         and (traffic[0].get('latestRevision') is True or traffic[0].get('revisionName') == ready)
-                        and traffic[0].get('revisionName', ready) == ready, 'Web baseline changed.')
+                        and traffic[0].get('revisionName', ready) == ready, f'{kind.title()} baseline changed.')
         self.fresh()
+
+    def recheck_result(self):
+        _, binding = recovered_baseline(*self.baseline_args)
+        require(binding == self.subject['recovered']
+                and not (PRIVATE / 'applied-restricted.json').exists()
+                and not (PRIVATE / 'recovery-returned.json').exists()
+                and self.owner.binding == digest(load_private(PRIVATE / 'release-review.json'))
+                and digest(load_private(PRIVATE / 'backend.json')) == self.owner.review['backend_sha256']
+                and sha(private_bytes(PRIVATE / 'proof-api_recovery.json')) == self.owner.review['api_recovery']
+                and digest(load_private(PRIVATE / 'inputs-restricted.json')) == self.permit['inputs_sha256'],
+                'Recovered pair evidence changed.')
 
     def prepare(self, root):
         self.preflight()
-        render(root / 'main.tf', create=self.create)
+        render(root / 'main.tf', create=self.create, verify=self.verify)
 
     def finish(self, observed, plan, checksum, action, call):
+        if self.verify:
+            require(action == 'plan' and sha(plan.read_bytes()) == checksum, 'Verification is plan only.')
+            self.fresh()
+            self.recheck_result()
+            changes = inspect_recovered(observed, self.owner.policy, self.permit)
+            print('Verified recovered pair, no changes. SHA-256:', changes)
+            print('Saved plan SHA-256:', checksum)
+            return
         changes = inspect_recovery(observed, self.owner.policy, self.permit, previous=self.previous, create=self.create)
         print('Recovery resource changes SHA-256:', changes)
         print('Saved plan SHA-256:', checksum)

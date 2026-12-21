@@ -137,12 +137,17 @@ class Recovery(unittest.TestCase):
             partial['state_sha256'] = 'original'
             subject['partial'] = digest(partial)
             self.creation_records(subject)
+            if self.state['serial'] == 5:
+                self.recovered_records(subject)
         evidence = dict(candidate=digest(self.candidate), project_ref=self.owner.ref, gate='api_recovery',
                         subject=digest(subject), evidence=self.proof)
         self.owner.review = dict(self.original, helper_sha=subject['helper'], api_recovery=digest(evidence))
         self.owner.review.update(getattr(self, 'transition', {}))
         if 'creation' in subject:
             self.owner.review['absent_api_sha256'] = subject['creation']['readback']
+        if 'recovered' in subject:
+            self.owner.review['absent_api_sha256'] = digest(rec.load_private(self.root / 'recovery-absence.json'))
+            self.owner.review['recovered_pair_sha256'] = subject['recovered']['readback']
         self.owner.binding = digest(self.owner.review)
         for name, data in [('recovery-original', self.original), ('recovery-partial', partial),
                            ('inputs-restricted', self.inputs), ('release-review', self.owner.review),
@@ -378,6 +383,178 @@ class Recovery(unittest.TestCase):
         for name, data in [('attempt', attempt), ('conflict', result), ('absence', observed)]:
             save_private(self.root / ('recovery-' + name + '.json'), data)
         subject['creation'] = dict(attempt=digest(attempt), conflict=digest(result), readback=digest(observed))
+
+    def recovered(self):
+        self.absent()
+        self.plan['applyable'] = False
+        api = self.api['change']['after']
+        api['id'] = self.failed['id']
+        api['body']['properties']['configuration']['ingress']['transport'] = 'Auto'
+        self.api['change'].update(actions=['no-op'], before=deepcopy(api), after_unknown={})
+        self.instances.append(dict(index_key='api', attributes=deepcopy(api)))
+        self.state['serial'] = 5
+        props = self.failed['properties']
+        props['configuration'] = deepcopy(api['body']['properties']['configuration'])
+        props['configuration']['ingress'].update(fqdn='api.invalid', traffic=[dict(weight=100, latestRevision=True)])
+        ready = self.failed['name'] + '--r001'
+        props.update(provisioningState='Succeeded', latestReadyRevisionName=ready, latestRevisionName=ready)
+        self.revisions = deepcopy(self.ready)
+        self.revisions['value'][0]['name'] = ready
+        self.proof = dict(observed_at=datetime.now(timezone.utc).isoformat(), state_sha256=rec.sha(self.raw()),
+                          api_sha256=digest(self.failed), web_sha256=digest(self.healthy),
+                          exclusive_writer=True, state_retained=True)
+
+    def recovered_records(self, subject):
+        common = dict(target=self.failed['id'], operator_transition=self.transition, review='creation',
+                      changes='create-only', plan='plan', creation=subject.pop('creation'))
+        attempt = dict(common, started='2026-01-01T00:00:00Z')
+        returned = dict(common, ended='2026-01-01T00:01:00Z')
+        app = dict(configuration=True, routing=True, both_rules=True)
+        observed = dict(attempt=digest(attempt), review=digest(self.original), candidate=digest(self.candidate),
+                        observed_at='2026-01-01T00:02:00Z', version='v5', serial=5, lineage='original',
+                        tracked=dict(api='normal', web='normal'), state_sha256=self.proof['state_sha256'],
+                        api={**app, 'app_sha256': digest(self.failed), '/api/v1/health': 200, '/api/v1/health/ready': 200},
+                        web={**app, 'app_sha256': digest(self.healthy), '/login': 200})
+        for name, data in [('creation-attempt', attempt), ('creation-returned', returned), ('recovery-pair', observed)]:
+            save_private(self.root / (name + '.json'), data)
+        subject['recovered'] = dict(attempt=digest(attempt), returned=digest(returned), readback=digest(observed))
+
+    def test_recovered_dispatch(self):
+        self.assert_cli_dispatch('recover-verify-', self.recovered, actions=('plan',))
+        self.assertNotIn('recover-verify-apply', release.ACTIONS)
+        for cmd in ('recover-create-apply', 'recover-create-plan', 'recover-pair-apply', 'recover-verify-apply', 'apply'):
+            with self.assertRaisesRegex(SafeFailure, 'Invalid or consumed'):
+                release.check_recovery_runner(self.owner, cmd)
+
+    def test_recovered_plan_only(self):
+        self.recovered()
+        session = self.session()
+        path = self.root / 'main.tf'
+        path.write_bytes((Path(__file__).resolve().parents[1] / 'terraform/application/main.tf').read_bytes())
+        session.prepare(self.root)
+        self.assertIn('prevent_destroy = true', path.read_text())
+        self.assertIn('transport = "Auto"', path.read_text())
+        self.direct.assert_not_called()
+        self.finish(session, 'plan')
+        with self.assertRaisesRegex(SafeFailure, 'plan only'):
+            self.finish(session)
+        self.file.write_bytes(b'other')
+        with self.assertRaisesRegex(SafeFailure, 'plan only'):
+            self.finish(session, 'plan')
+        self.call.assert_not_called()
+        self.assertFalse((self.root / 'applied-restricted.json').exists())
+
+    def test_recovered_requires_two_noops(self):
+        self.recovered()
+        session = self.session()
+        for obj, fields in [
+            (self.plan, dict(applyable=True)), (self.plan, dict(complete=False)),
+            (self.plan, dict(output_changes={'api': {}})), (self.plan, dict(resource_changes=[self.web])),
+            (self.web, dict(previous_address='other')), (self.api, dict(provider_name='other')),
+            (self.api['change'], dict(importing={})), (self.web['change'], dict(after_unknown=dict(output=True))),
+            (self.api['change']['after'], dict(extra=True)), (self.api['change'], dict(actions=['create'])),
+            (self.web['change'], dict(actions=['update'])), (self.api['change'], dict(actions=['delete'])),
+        ]:
+            with self.subTest(keys=list(fields)), patch.dict(obj, fields), self.assertRaisesRegex(SafeFailure, 'no-ops|non-applyable'):
+                self.finish(session, 'plan')
+        for row in self.rows:
+            change = row['change']
+            after = deepcopy(change['after'])
+            after['body']['properties']['configuration']['ingress']['ipSecurityRestrictions'].pop()
+            with patch.dict(change, before=after, after=after), self.assertRaisesRegex(SafeFailure, 'no-ops'):
+                self.finish(session, 'plan')
+        self.call.assert_not_called()
+
+    def test_recovered_only_new_api_transport_refresh(self):
+        self.recovered()
+        session = self.session()
+        drift = deepcopy(self.api)
+        drift['change']['actions'] = ['update']
+        old = drift['change']['before']['body']['properties']['configuration']['ingress']
+        old['transport'] = 'auto'
+        self.plan['resource_drift'] = [drift]
+        self.assertEqual(rec.inspect_recovered(self.plan, PRODUCTION, session.permit),
+                         digest(dict(resource_changes=self.rows, resource_drift=[drift])))
+        self.finish(session, 'plan')
+        with patch.dict(old, external=False), self.assertRaisesRegex(SafeFailure, 'beyond Azure'):
+            self.finish(session, 'plan')
+        with patch.dict(drift, index='web'), self.assertRaisesRegex(SafeFailure, 'one refresh'):
+            self.finish(session, 'plan')
+        with patch.dict(drift['change']['after'], extra=True), self.assertRaisesRegex(SafeFailure, 'refresh identity'):
+            self.finish(session, 'plan')
+
+    def test_recovered_state_and_readback(self):
+        self.recovered()
+        session = self.session()
+        for obj, change, reason in [
+            (self.state, dict(serial=4), 'baseline'), (self.state, dict(lineage='other'), 'baseline'),
+            (self.instances[1], dict(status='tainted'), 'taint'), (self.instances[0], dict(deposed='old'), 'taint'),
+        ]:
+            with (patch.dict(obj, change), patch.dict(session.proof, state_sha256=rec.sha(self.raw())),
+                  self.assertRaisesRegex(SafeFailure, reason)):
+                session.state()
+        for revisions in (self.revisions, self.ready):
+            with patch.dict(revisions, value=[]), self.assertRaisesRegex(SafeFailure, 'baseline'):
+                session.preflight()
+        for app in (self.failed, self.healthy):
+            with patch.dict(app, extra=True), self.assertRaisesRegex(SafeFailure, 'Live application'):
+                session.preflight()
+
+    def test_recovered_requires_pinned_image_even_on_noop(self):
+        self.recovered()
+        session = self.session()
+        for side in ('before', 'after'):
+            self.api['change'][side]['body']['properties']['template']['containers'][0]['image'] = 'wrong'
+        with self.assertRaisesRegex(SafeFailure, 'App differs'):
+            self.finish(session, 'plan')
+
+    def test_recovered_rejects_repinned_readback(self):
+        self.recovered()
+        session = self.session()
+        path = self.root / 'recovery-pair.json'
+        original = rec.load_private(path)
+        for key, fields in [('api', {'/api/v1/health/ready': 503}), ('web', {'/login': 403}),
+                            ('api', dict(routing=False)), ('web', dict(both_rules=False)),
+                            (None, dict(observed_at='2026-01-01T00:00:30Z'))]:
+            changed = deepcopy(original)
+            (changed[key] if key else changed).update(fields)
+            path.write_text(json.dumps(changed))
+            with (self.subTest(fields=fields), patch.dict(self.owner.review, recovered_pair_sha256=digest(changed)),
+                  self.assertRaisesRegex(SafeFailure, 'Unverified recovery result')):
+                rec.recovered_baseline(*session.baseline_args)
+
+    def test_recovered_requires_exclusive_writer(self):
+        self.recovered()
+        self.proof['exclusive_writer'] = False
+        with self.assertRaisesRegex(SafeFailure, 'Wrong recovered'):
+            self.session()
+
+    def test_recovered_requires_retention(self):
+        self.recovered()
+        self.proof['state_retained'] = False
+        with self.assertRaisesRegex(SafeFailure, 'Wrong recovered'):
+            self.session()
+
+    def test_recovered_requires_proof_after_readback(self):
+        self.recovered()
+        self.proof['observed_at'] = '2026-01-01T00:01:59Z'
+        with self.assertRaisesRegex(SafeFailure, 'Wrong recovered'):
+            self.session()
+
+    def test_recovered_history_is_bound(self):
+        self.recovered()
+        session = self.session()
+        for name, fields in [('creation-attempt', dict(changes='other')), ('creation-returned', dict(plan='other')),
+                             ('recovery-pair', dict(extra=True)), ('recovery-conflict', dict(http=500)),
+                             ('release-review', dict(extra=True)), ('backend', dict(extra=True)),
+                             ('proof-api_recovery', dict(extra=True)), ('inputs-restricted', dict(extra=True))]:
+            path = self.root / (name + '.json')
+            raw = path.read_bytes()
+            path.write_text(json.dumps(dict(json.loads(raw), **fields)))
+            with self.subTest(name=name), self.assertRaisesRegex(SafeFailure, 'recovery result|API absence|evidence changed'):
+                self.finish(session, 'plan')
+            path.write_bytes(raw)
+        self.call.assert_not_called()
 
     def test_creation_dispatch(self):
         self.assert_cli_dispatch('recover-create-', self.absent)
@@ -663,7 +840,7 @@ class Recovery(unittest.TestCase):
     def test_pair_cli_only_dispatches_restricted_action(self):
         self.assert_cli_dispatch('recover-pair-', self.pair)
 
-    def assert_cli_dispatch(self, prefix, setup):
+    def assert_cli_dispatch(self, prefix, setup, actions=('plan', 'apply')):
         setup()
         acceptance = dict(source_sha=self.permit['source_sha'])
         self.original['acceptance_sha256'] = digest(acceptance)
@@ -674,7 +851,7 @@ class Recovery(unittest.TestCase):
             b'infra/scripts/production_recovery.py', b'infra/tests/test_production_recovery.py',
             b'infra/runbooks/14-production-release.md',
         ])
-        for action in ('plan', 'apply'):
+        for action in actions:
             self.owner.verify = Mock()
             with (
                 self.subTest(action=action),
