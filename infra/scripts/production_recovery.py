@@ -1,8 +1,10 @@
 """Single-use recovery of the tainted restricted r001 API."""
 
 import hashlib
+import ipaddress
 import json
 import tempfile
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -114,7 +116,71 @@ def check_app(row, kind, policy, permit, *, live=False):
     )
 
 
-def inspect_recovery(plan, policy, permit):
+def operator_transition(owner, original):
+    previous = owner.review['previous_operator_cidr']
+    current = owner.review['operator_cidr']
+    for address in (previous, current):
+        try:
+            network = ipaddress.IPv4Network(address)
+        except (TypeError, ValueError):
+            network = None
+        require(network and network.prefixlen == 32 and network.is_global
+                and not network.is_multicast and str(network) == address, 'Invalid operator /32.')
+    backend = owner.backend
+    require(
+        original['operator_cidr'] == previous != current
+        and 'previous_operator_cidr' not in original and 'api_recovery' not in original
+        and backend['allowed_ipv4'] == [current]
+        and original['backend_sha256'] == digest(dict(backend, allowed_ipv4=[previous]))
+        and owner.review['backend_sha256'] == digest(backend),
+        'Operator change must replace only the original backend /32.',
+    )
+    return dict(previous_operator_cidr=previous, operator_cidr=current, backend_sha256=digest(backend))
+
+
+def verify_firewall(owner):
+    backend = owner.backend
+    sub = backend['subscription_id']
+    target = (f"/subscriptions/{sub}/resourceGroups/{backend['resource_group']}"
+              f"/providers/Microsoft.Storage/storageAccounts/{backend['storage_account']}")
+    account = azure('rest', '--method', 'get', '--subscription', sub, '--url',
+                    'https://management.azure.com' + target + '?api-version=2023-05-01')
+    props = account['properties']
+    acl = props['networkAcls']
+    require(
+        account['id'].lower() == target.lower() and props['provisioningState'] == 'Succeeded'
+        and props['publicNetworkAccess'] == 'Enabled' and acl['defaultAction'] == 'Deny'
+        and acl['bypass'] == 'None' and not acl.get('virtualNetworkRules') and not acl.get('resourceAccessRules')
+        and acl['ipRules'] == [dict(action='Allow', value=owner.review['operator_cidr'].split('/')[0])],
+        'Storage firewall differs from reviewed operator.',
+    )
+
+
+def operator_rule(row):
+    rules = row['body']['properties']['configuration']['ingress']['ipSecurityRestrictions']
+    require(len(rules) == 1 and rules[0].get('name') == 'operator-0' and rules[0]['action'] == 'Allow',
+            'Expected one named operator rule.')
+    return rules[0]
+
+
+def inspect_web_transition(change, previous, current):
+    expected = deepcopy(change['before'])
+    mask = change['after_unknown']
+    require(change['actions'] == ['update'] and previous != current
+            and known({k: v for k, v in mask.items() if k != 'output'}),
+            'Expected a known in-place web operator update.')
+    rule = operator_rule(expected)
+    require(rule['ipAddressRange'] == previous, 'Wrong previous web operator.')
+    rule['ipAddressRange'] = current
+    # The provider recomputes the exported FQDN and ready revision on update.
+    if mask.get('output') is True and 'output' not in change['after']:
+        expected.pop('output', None)
+    else:
+        require(known(mask), 'Unexpected unknown web output.')
+    require(digest(expected) == digest(change['after']), 'Web changes beyond the operator /32.')
+
+
+def inspect_recovery(plan, policy, permit, *, previous=None):
     rows = plan['resource_changes']
     require(
         plan['complete'] is True and plan['applyable'] is True and plan['errored'] is False
@@ -135,7 +201,13 @@ def inspect_recovery(plan, policy, permit):
             'Unexpected resource, move, import or ID.',
         )
         mask = change['after_unknown']
-        if kind == 'web':
+        if previous is not None:
+            require(operator_rule(before)['ipAddressRange'] == previous
+                    and operator_rule(after)['ipAddressRange'] == permit['allowed_ips'][0],
+                    'Unexpected planned operator transition.')
+        if kind == 'web' and previous is not None:
+            inspect_web_transition(change, previous, permit['allowed_ips'][0])
+        elif kind == 'web':
             require(change['actions'] == ['no-op'] and digest(before) == digest(after) and known(mask),
                     'Web must be an explicit unchanged no-op.')
         else:
@@ -167,10 +239,12 @@ class Recovery:
         )
         partial = load_private(PRIVATE / 'recovery-partial.json')
         original = load_private(PRIVATE / 'recovery-original.json')
+        transition = operator_transition(owner, original) if 'previous_operator_cidr' in owner.review else {}
+        self.previous = transition.get('previous_operator_cidr')
+        expected = dict(original, helper_sha=owner.review['helper_sha'], api_recovery=owner.review['api_recovery'])
         require(
             original['helper_sha'] == candidate['helper_sha']
-            and digest(dict(original, helper_sha=owner.review['helper_sha'], api_recovery=owner.review['api_recovery']))
-            == owner.binding
+            and digest(dict(expected, **transition)) == owner.binding
             and partial['review'] == digest(original) and partial['candidate'] == digest(candidate)
             and partial['operation'] == 'restricted apply' and partial['failed_kind'] == 'api'
             and partial['error'] == 'ContainerAppOperationError' and partial['serial'] == 3,
@@ -179,14 +253,21 @@ class Recovery:
         self.target = _resource_id(owner.policy, 'app', 'api')
         self.subject = dict(helper=owner.review['helper_sha'], permit=permit, api=self.target,
                             partial=digest(partial), runtime=digest(load_private(PRIVATE / 'applied-runtime.json')))
+        if transition:
+            self.subject['operator_transition'] = transition
         pin = artifact(PRIVATE, owner, candidate, 'api_recovery', self.subject)
         raw = private_bytes(PRIVATE / 'proof-api_recovery.json')
         require(sha(raw) == pin, 'Recovery proof changed.')
         self.proof = json.loads(raw)['evidence']
         require(self.proof['state_sha256'] == partial['state_sha256'], 'Wrong failed state.')
+        if transition:
+            require(self.proof.get('web_denied_before_rotation') is True
+                    and self.proof.get('operator_verified') is True, 'Missing prior denial or operator evidence.')
+        else:
+            require(self.proof['web_login_verified'] is True, 'Missing web login evidence.')
         require(all(self.proof[k] is True for k in (
             'exclusive_writer', 'state_retained', 'no_dependencies', 'no_traffic_or_replicas',
-            'environment_ready', 'quota_verified', 'pull_verified', 'web_login_verified',
+            'environment_ready', 'quota_verified', 'pull_verified',
         )), 'Missing recovery prerequisites.')
 
     def fresh(self):
@@ -223,6 +304,11 @@ class Recovery:
 
     def preflight(self):
         self.fresh()
+        live_permit = self.permit
+        if self.previous:
+            self.owner.confirm('read production Storage firewall for operator transition', self.subject)
+            verify_firewall(self.owner)
+            live_permit = dict(self.permit, allowed_ips=[self.previous])
         self.owner.confirm('read recovery state, apps and revisions', self.subject)
         self.state()
         for kind in KINDS:
@@ -236,9 +322,12 @@ class Recovery:
             revisions = read('/revisions')
             require(not revisions.get('nextLink'), 'Incomplete revision list.')
             require(digest(app) == self.proof[kind + '_sha256'], 'Live application changed.')
-            check_app(app, kind, self.owner.policy, self.permit, live=True)
+            check_app(app, kind, self.owner.policy, live_permit, live=True)
             props = app['properties']
             ingress = props['configuration']['ingress']
+            if self.previous:
+                require(ingress['ipSecurityRestrictions'][0].get('name') == 'operator-0',
+                        'Unexpected live operator rule.')
             if kind == 'api':
                 require(props['provisioningState'] == 'Failed' and revisions['value'] == []
                         and not props.get('latestReadyRevisionName') and not props.get('latestRevisionFqdn')
@@ -261,16 +350,22 @@ class Recovery:
         render(root / 'main.tf')
 
     def finish(self, observed, plan, checksum, action, call):
-        changes = inspect_recovery(observed, self.owner.policy, self.permit)
+        changes = inspect_recovery(observed, self.owner.policy, self.permit, previous=self.previous)
         print('Recovery resource changes SHA-256:', changes)
         print('Saved plan SHA-256:', checksum)
         if action == 'plan':
             return
         require(action == 'apply' and changes == self.proof['changes_sha256'], 'Unreviewed recovery plan.')
         attempt = dict(review=self.owner.binding, target=self.target, plan=checksum, changes=changes)
+        if self.previous:
+            attempt['operator_transition'] = self.subject['operator_transition']
+            self.owner.confirm('replace the sole web and API operator /32 in the recovery plan', attempt)
         self.owner.confirm('delete failed API and recreate ' + self.target + ' (may remain unavailable)', attempt)
         self.owner.confirm('apply saved API recovery plan ' + checksum, attempt, paid=True)
         self.preflight()
+        if self.previous:
+            require(digest(load_private(PRIVATE / 'backend.json')) == self.owner.review['backend_sha256'],
+                    'Backend changed during operator transition.')
         require(self.owner.binding == digest(load_private(PRIVATE / 'release-review.json'))
                 and sha(private_bytes(PRIVATE / 'proof-api_recovery.json')) == self.owner.review['api_recovery']
                 and digest(load_private(PRIVATE / 'inputs-restricted.json')) == self.permit['inputs_sha256'],

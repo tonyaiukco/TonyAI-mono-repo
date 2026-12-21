@@ -26,7 +26,7 @@ def application(kind, permit):
     registry = PRODUCTION['registry_name'] + '.azurecr.io'
     project = 'https://' + permit['project_ref'] + '.supabase.co'
     ingress = dict(external=True, allowInsecure=False,
-                   ipSecurityRestrictions=[dict(action='Allow', ipAddressRange=permit['allowed_ips'][0])])
+                   ipSecurityRestrictions=[dict(name='operator-0', action='Allow', ipAddressRange=permit['allowed_ips'][0])])
     config = dict(ingress=ingress, activeRevisionsMode='Single', secrets=[],
                   registries=[dict(server=registry, identity=identity)])
     if kind == 'api':
@@ -107,6 +107,8 @@ class Recovery(unittest.TestCase):
         return json.dumps(self.state).encode()
 
     def read(self, *args):
+        if '/providers/Microsoft.Storage/' in args[-1]:
+            return self.firewall
         if args[0] == 'storage':
             if args[2] == 'show':
                 return dict(properties=dict(lease=dict(status='unlocked', state='available'), etag='tag'))
@@ -123,9 +125,13 @@ class Recovery(unittest.TestCase):
         runtime = dict(stage='runtime', candidate=digest(self.candidate), inputs='fixture')
         subject = dict(helper='f' * 40, permit=self.permit, api=self.failed['id'],
                        partial=digest(partial), runtime=digest(runtime))
+        if hasattr(self, 'transition'):
+            subject['operator_transition'] = self.transition
+            save_private(self.root / 'backend.json', self.owner.backend)
         evidence = dict(candidate=digest(self.candidate), project_ref=self.owner.ref, gate='api_recovery',
                         subject=digest(subject), evidence=self.proof)
         self.owner.review = dict(self.original, helper_sha=subject['helper'], api_recovery=digest(evidence))
+        self.owner.review.update(getattr(self, 'transition', {}))
         self.owner.binding = digest(self.owner.review)
         for name, data in [('recovery-original', self.original), ('recovery-partial', partial),
                            ('inputs-restricted', self.inputs), ('release-review', self.owner.review),
@@ -138,6 +144,175 @@ class Recovery(unittest.TestCase):
 
     def inspect(self):
         return rec.inspect_recovery(self.plan, PRODUCTION, self.permit)
+
+    def rotate(self):
+        previous = self.original['operator_cidr']
+        current = '1.1.1.1/32'
+        self.owner.backend = dict(self.owner.backend, allowed_ipv4=[current])
+        self.transition = dict(previous_operator_cidr=previous, operator_cidr=current,
+                               backend_sha256=digest(self.owner.backend))
+        self.permit['allowed_ips'] = [current]
+        self.api['change']['before'] = dict(deepcopy(self.api['change']['after']), id=self.failed['id'])
+        self.instances[0]['attributes'] = self.api['change']['before']
+        for row in self.rows:
+            rec.operator_rule(row['change']['after'])['ipAddressRange'] = current
+        web = self.web['change']
+        web['actions'] = ['update']
+        web['before']['output'] = {'properties': {'latestReadyRevisionName': 'web--r001'}}
+        web['after_unknown'] = {'output': True}
+        self.proof.pop('web_login_verified')
+        self.proof.update(web_denied_before_rotation=True, operator_verified=True,
+                          state_sha256=rec.sha(self.raw()), changes_sha256=digest(self.rows))
+        backend = self.owner.backend
+        self.firewall = dict(
+            id=(f"/subscriptions/{backend['subscription_id']}/resourceGroups/{backend['resource_group']}"
+                f"/providers/Microsoft.Storage/storageAccounts/{backend['storage_account']}"),
+            properties=dict(provisioningState='Succeeded', publicNetworkAccess='Enabled',
+                            networkAcls=dict(defaultAction='Deny', bypass='None',
+                                             ipRules=[dict(action='Allow', value='1.1.1.1')])),
+        )
+
+    def test_rotation_saved_apply_is_separately_confirmed(self):
+        self.rotate()
+        session = self.session()
+        session.preflight()
+        self.owner.confirm.reset_mock()
+        self.finish(session)
+        labels = [c.args[0] for c in self.owner.confirm.call_args_list]
+        self.assertIn('replace the sole web and API operator', labels[0])
+        self.assertIn('delete failed API', labels[1])
+        self.assertTrue(self.owner.confirm.call_args_list[2].kwargs['paid'])
+        self.assertIn('Storage firewall', labels[3])
+        self.call.assert_called_once()
+        self.assertFalse((self.root / 'applied-restricted.json').exists())
+
+    def test_rotation_cli_only_dispatches_restricted_action(self):
+        self.rotate()
+        acceptance = dict(source_sha=self.permit['source_sha'])
+        self.original['acceptance_sha256'] = digest(acceptance)
+        save_private(self.root / 'acceptance.json', acceptance)
+        self.session()
+        paths = b'\0'.join([
+            b'infra/scripts/production_release.py', b'infra/scripts/production_terraform.py',
+            b'infra/scripts/production_recovery.py', b'infra/tests/test_production_recovery.py',
+            b'infra/runbooks/14-production-release.md',
+        ])
+        for action in ('plan', 'apply'):
+            self.owner.verify = Mock()
+            with (
+                self.subTest(action=action),
+                patch.object(sys, 'argv', ['release', 'recover-ip-' + action, '--source', '.']),
+                patch.object(release.Owner, 'load', return_value=self.owner),
+                patch.object(release, 'clean'),
+                patch.object(release, 'clean_infra'),
+                patch.object(release, 'git', return_value=paths),
+                patch.object(release, 'original_runtime_candidate', return_value=self.candidate) as original,
+                patch.object(release, 'terraform') as terraform,
+            ):
+                release.main()
+                self.owner.verify.assert_called_once()
+                original.assert_called_once_with(self.owner, Path.cwd().resolve(), acceptance)
+                terraform.assert_called_once_with(self.owner, self.candidate, 'restricted', action)
+
+    def test_rotation_is_never_implicit(self):
+        self.rotate()
+        self.session()
+        with self.assertRaisesRegex(SafeFailure, 'explicit unchanged no-op'):
+            self.inspect()
+        for op in ('recover-plan', 'recover-apply', 'apply'):
+            with self.assertRaisesRegex(SafeFailure, 'Invalid or consumed'):
+                release.check_recovery_runner(self.owner, op)
+        del self.owner.review['previous_operator_cidr']
+        for op in ('recover-ip-plan', 'recover-ip-apply'):
+            with self.assertRaisesRegex(SafeFailure, 'Invalid or consumed'):
+                release.check_recovery_runner(self.owner, op)
+
+    def test_rotation_refuses_unrelated_changes(self):
+        self.rotate()
+        session = self.session()
+        web = self.web['change']
+        api = self.api['change']
+        ingress = web['after']['body']['properties']['configuration']['ingress']
+        for row, key, value, reason in [
+            (web, 'actions', ['delete', 'create'], 'in-place'),
+            (web, 'actions', ['no-op'], 'in-place'),
+            (web, 'after_unknown', {'body': True}, 'in-place'),
+            (web['after'], 'output', {}, 'unknown web output'),
+            (web['after']['tags'], 'extra', 'change', 'beyond'),
+            (ingress, 'external', 1, 'beyond'),
+            (ingress, 'traffic', [], 'beyond'),
+            (rec.operator_rule(web['before']), 'ipAddressRange', '9.9.9.9/32', 'planned operator'),
+            (rec.operator_rule(api['before']), 'ipAddressRange', '9.9.9.9/32', 'planned operator'),
+            (rec.operator_rule(api['after']), 'ipAddressRange', '0.0.0.0/0', 'planned operator'),
+            (rec.operator_rule(web['after']), 'name', 'other', 'named operator'),
+            (ingress, 'ipSecurityRestrictions', [], 'named operator'),
+        ]:
+            with self.subTest(key=key), patch.dict(row, {key: value}), self.assertRaisesRegex(SafeFailure, reason):
+                self.finish(session)
+        self.call.assert_not_called()
+
+    def test_original_path_still_requires_login(self):
+        self.proof.update(web_login_verified=False, web_denied_before_rotation=True, operator_verified=True)
+        with self.assertRaisesRegex(SafeFailure, 'web login evidence'):
+            self.session()
+
+    def test_rotation_checks_live_rule_name_even_when_pinned(self):
+        self.rotate()
+        self.failed['properties']['configuration']['ingress']['ipSecurityRestrictions'][0]['name'] = 'other'
+        self.proof['api_sha256'] = digest(self.failed)
+        with self.assertRaisesRegex(SafeFailure, 'live operator rule'):
+            self.session().preflight()
+
+    def test_rotation_rejects_wider_networks_and_reused_address(self):
+        self.rotate()
+        self.session()
+        for address, reason in [('1.1.1.0/24', 'Invalid operator'), ('8.8.8.8/32', 'original backend')]:
+            with patch.dict(self.owner.review, operator_cidr=address), self.assertRaisesRegex(SafeFailure, reason):
+                rec.operator_transition(self.owner, self.original)
+
+    def test_rotation_binds_original_backend(self):
+        self.rotate()
+        self.original['backend_sha256'] = digest(dict(self.owner.backend, storage_account='different'))
+        with self.assertRaisesRegex(SafeFailure, 'original backend'):
+            self.session()
+
+    def test_rotation_requires_denial_evidence(self):
+        self.rotate()
+        self.proof['web_denied_before_rotation'] = False
+        with self.assertRaisesRegex(SafeFailure, 'prior denial'):
+            self.session()
+
+    def test_rotation_requires_verified_operator(self):
+        self.rotate()
+        self.proof['operator_verified'] = False
+        with self.assertRaisesRegex(SafeFailure, 'operator evidence'):
+            self.session()
+
+    def test_rotation_refuses_firewall_bypass(self):
+        self.rotate()
+        self.firewall['properties']['networkAcls']['bypass'] = 'AzureServices'
+        with self.assertRaisesRegex(SafeFailure, 'Storage firewall'):
+            self.session().preflight()
+
+    def test_rotation_refuses_backend_change_at_apply(self):
+        self.rotate()
+        session = self.session()
+        session.preflight()
+        (self.root / 'backend.json').write_text('{}')
+        with self.assertRaisesRegex(SafeFailure, 'Backend changed'):
+            self.finish(session)
+        self.call.assert_not_called()
+        self.assertFalse((self.root / 'recovery-attempt.json').exists())
+
+    def test_rotation_refuses_firewall_change_at_apply(self):
+        self.rotate()
+        session = self.session()
+        session.preflight()
+        self.firewall['properties']['networkAcls']['ipRules'].append(dict(action='Allow', value='8.8.8.8'))
+        with self.assertRaisesRegex(SafeFailure, 'Storage firewall'):
+            self.finish(session)
+        self.call.assert_not_called()
+        self.assertFalse((self.root / 'recovery-attempt.json').exists())
 
     def test_plan_and_isolated_module(self):
         source = Path(__file__).resolve().parents[1] / 'terraform/application/main.tf'
