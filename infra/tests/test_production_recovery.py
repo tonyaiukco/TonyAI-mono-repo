@@ -127,6 +127,8 @@ class Recovery(unittest.TestCase):
                        partial=digest(partial), runtime=digest(runtime))
         if hasattr(self, 'transition'):
             subject['operator_transition'] = self.transition
+            if 'additional_operator_cidr' in self.transition:
+                subject['permit'] = dict(self.permit, allowed_ips=self.owner.backend['allowed_ipv4'])
             save_private(self.root / 'backend.json', self.owner.backend)
         evidence = dict(candidate=digest(self.candidate), project_ref=self.owner.ref, gate='api_recovery',
                         subject=digest(subject), evidence=self.proof)
@@ -314,6 +316,147 @@ class Recovery(unittest.TestCase):
         with self.assertRaisesRegex(SafeFailure, 'probe order'):
             self.inspect_rotation()
 
+    def pair(self):
+        self.normalized_plan()
+        first = self.original['operator_cidr']
+        second = self.transition['operator_cidr']
+        self.owner.backend['allowed_ipv4'] = [first, second]
+        self.transition = dict(additional_operator_cidr=second, backend_sha256=digest(self.owner.backend))
+        self.permit['allowed_ips'] = [first]
+        self.firewall['properties']['networkAcls']['ipRules'].append(dict(action='Allow', value='8.8.8.8'))
+        for row in self.rows:
+            rules = row['change']['after']['body']['properties']['configuration']['ingress']['ipSecurityRestrictions']
+            rules[0]['ipAddressRange'] = first
+            rules.append(dict(name='operator-1', action='Allow', ipAddressRange=second))
+        self.proof.pop('web_denied_before_rotation')
+        self.proof.update(both_operators_verified=True, web_login_verified=True,
+                          changes_sha256=digest(dict(resource_changes=self.rows, resource_drift=self.plan['resource_drift'])))
+
+    def test_pair_preserves_first_operator_and_binds_plan(self):
+        self.pair()
+        session = self.session()
+        self.assertEqual(session.permit['allowed_ips'], ['8.8.8.8/32', '1.1.1.1/32'])
+        self.assertEqual(self.permit['allowed_ips'], ['8.8.8.8/32'])
+        self.finish(session, 'plan')
+        self.call.assert_not_called()
+        self.finish(session)
+        self.assertIn('retain operator-0', self.owner.confirm.call_args_list[0].args[0])
+        self.call.assert_called_once()
+        self.assertFalse((self.root / 'applied-restricted.json').exists())
+
+    def test_pair_permit_reaches_isolated_root(self):
+        self.pair()
+        self.session()
+        class StopBeforeInit(Exception):
+            pass
+
+        def inspect(directory, lane, policy, inputs, permit):
+            self.assertEqual(permit['allowed_ips'], ['8.8.8.8/32', '1.1.1.1/32'])
+            raise StopBeforeInit
+
+        with (
+            patch.object(tf, 'validate', return_value=self.permit),
+            patch.object(tf, 'isolated_root', side_effect=inspect),
+            self.assertRaises(StopBeforeInit),
+        ):
+            tf.invoke('application', self.owner.backend, self.inputs, 'plan', {}, owner=self.owner,
+                      recovery=self.candidate)
+
+    def test_pair_requires_matching_command(self):
+        self.pair()
+        self.session()
+        for op in ('recover-plan', 'recover-apply', 'recover-ip-plan', 'recover-ip-apply', 'apply'):
+            with self.subTest(op=op), self.assertRaisesRegex(SafeFailure, 'Invalid or consumed'):
+                release.check_recovery_runner(self.owner, op)
+        del self.owner.review['additional_operator_cidr']
+        with self.assertRaisesRegex(SafeFailure, 'Invalid or consumed'):
+            release.check_recovery_runner(self.owner, 'recover-pair-plan')
+
+    def test_pair_rejects_changes_to_either_rule(self):
+        self.pair()
+        session = self.session()
+        for row in self.rows:
+            ingress = row['change']['after']['body']['properties']['configuration']['ingress']
+            first, second = ingress['ipSecurityRestrictions']
+            for rules in ([first], [second], [second, first], [first, second, first],
+                          [first, dict(second, action='Deny')], [first, dict(second, name='operator-0')],
+                          [dict(first, ipAddressRange='9.9.9.9/32'), second],
+                          [first, dict(second, ipAddressRange='1.1.1.0/24')]):
+                with (self.subTest(app=row['index'], rules=rules),
+                      patch.dict(ingress, ipSecurityRestrictions=rules),
+                      self.assertRaisesRegex(SafeFailure, 'both named operator rules')):
+                    self.finish(session)
+        self.call.assert_not_called()
+
+    def test_pair_cannot_change_other_web_fields(self):
+        self.pair()
+        session = self.session()
+        self.web['change']['after']['tags']['extra'] = 'drift'
+        with self.assertRaisesRegex(SafeFailure, 'beyond the operator'):
+            self.finish(session)
+        self.call.assert_not_called()
+
+    def test_pair_checks_both_storage_rules_again(self):
+        self.pair()
+        session = self.session()
+        session.preflight()
+        acl = self.firewall['properties']['networkAcls']
+        acl['ipRules'].reverse()
+        try:
+            session.preflight()
+        except SafeFailure as error:
+            self.fail(f'Firewall rule order must not affect membership: {error}')
+        first, second = acl['ipRules']
+        for rules in ([first], [second], [first, first], [first, second, first],
+                      [first, dict(second, action='Deny')]):
+            with patch.dict(acl, ipRules=rules), self.assertRaisesRegex(SafeFailure, 'Storage firewall'):
+                self.finish(session)
+        self.call.assert_not_called()
+
+    def test_pair_requires_both_verified(self):
+        self.pair()
+        self.proof['both_operators_verified'] = False
+        with self.assertRaisesRegex(SafeFailure, 'dual operator'):
+            self.session()
+
+    def test_pair_requires_successful_login(self):
+        self.pair()
+        self.proof['web_login_verified'] = False
+        with self.assertRaisesRegex(SafeFailure, 'dual operator'):
+            self.session()
+
+    def test_pair_requires_exact_backend_even_when_repinned(self):
+        self.pair()
+        self.session()
+        first, second = self.owner.backend['allowed_ipv4']
+        for addresses, extra in [
+            ([first, first], first), ([second, first], second), ([first, second, '9.9.9.9/32'], second),
+            ([second], second), ([first], second),
+        ]:
+            backend = dict(self.owner.backend, allowed_ipv4=addresses)
+            with (
+                self.subTest(addresses=addresses), patch.object(self.owner, 'backend', backend),
+                patch.dict(self.owner.review, additional_operator_cidr=extra, backend_sha256=digest(backend)),
+                self.assertRaisesRegex(SafeFailure, 'original backend'),
+            ):
+                rec.operator_transition(self.owner, self.original)
+
+    def test_pair_requires_original_api_address(self):
+        self.pair()
+        session = self.session()
+        rec.operator_rule(self.api['change']['before'])['ipAddressRange'] = '9.9.9.9/32'
+        with self.assertRaisesRegex(SafeFailure, 'both named operator rules'):
+            self.finish(session)
+        self.call.assert_not_called()
+
+    def test_pair_rejects_invalid_second_address(self):
+        self.pair()
+        self.session()
+        for value in ('8.8.8.8/32', '1.1.1.0/24', '127.0.0.1/32', '::1/128', '0.0.0.0/0'):
+            with (patch.dict(self.owner.review, additional_operator_cidr=value),
+                  self.assertRaisesRegex(SafeFailure, 'original backend|Invalid operator')):
+                rec.operator_transition(self.owner, self.original)
+
     def test_rotation_saved_apply_is_separately_confirmed(self):
         self.rotate()
         session = self.session()
@@ -329,7 +472,13 @@ class Recovery(unittest.TestCase):
         self.assertFalse((self.root / 'applied-restricted.json').exists())
 
     def test_rotation_cli_only_dispatches_restricted_action(self):
-        self.rotate()
+        self.assert_cli_dispatch('recover-ip-', self.rotate)
+
+    def test_pair_cli_only_dispatches_restricted_action(self):
+        self.assert_cli_dispatch('recover-pair-', self.pair)
+
+    def assert_cli_dispatch(self, prefix, setup):
+        setup()
         acceptance = dict(source_sha=self.permit['source_sha'])
         self.original['acceptance_sha256'] = digest(acceptance)
         save_private(self.root / 'acceptance.json', acceptance)
@@ -343,7 +492,7 @@ class Recovery(unittest.TestCase):
             self.owner.verify = Mock()
             with (
                 self.subTest(action=action),
-                patch.object(sys, 'argv', ['release', 'recover-ip-' + action, '--source', '.']),
+                patch.object(sys, 'argv', ['release', prefix + action, '--source', '.']),
                 patch.object(release.Owner, 'load', return_value=self.owner),
                 patch.object(release, 'clean'),
                 patch.object(release, 'clean_infra'),

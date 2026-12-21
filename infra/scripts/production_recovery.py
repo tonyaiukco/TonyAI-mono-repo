@@ -78,7 +78,7 @@ def check_app(row, kind, policy, permit, *, live=False):
         and config['activeRevisionsMode'] == 'Single'
         and ingress['external'] is True and ingress['allowInsecure'] is False
         and not ingress.get('customDomains') and not ingress.get('additionalPortMappings')
-        and [(r['action'], r['ipAddressRange']) for r in rules] == [('Allow', permit['allowed_ips'][0])]
+        and [(r['action'], r['ipAddressRange']) for r in rules] == [('Allow', ip) for ip in permit['allowed_ips']]
         and len(config['registries']) == 1 and config['registries'][0]['server'] == registry
         and config['registries'][0]['identity'].lower() == identity.lower()
         and template['revisionSuffix'] == 'r001' and not template.get('volumes')
@@ -117,8 +117,14 @@ def check_app(row, kind, policy, permit, *, live=False):
 
 
 def operator_transition(owner, original):
-    previous = owner.review['previous_operator_cidr']
-    current = owner.review['operator_cidr']
+    pair = 'additional_operator_cidr' in owner.review
+    if pair:
+        require('previous_operator_cidr' not in owner.review, 'Conflicting operator transitions.')
+        previous = owner.review['operator_cidr']
+        current = owner.review['additional_operator_cidr']
+    else:
+        previous = owner.review['previous_operator_cidr']
+        current = owner.review['operator_cidr']
     for address in (previous, current):
         try:
             network = ipaddress.IPv4Network(address)
@@ -130,11 +136,14 @@ def operator_transition(owner, original):
     require(
         original['operator_cidr'] == previous != current
         and 'previous_operator_cidr' not in original and 'api_recovery' not in original
-        and backend['allowed_ipv4'] == [current]
+        and 'additional_operator_cidr' not in original
+        and backend['allowed_ipv4'] == ([previous, current] if pair else [current])
         and original['backend_sha256'] == digest(dict(backend, allowed_ipv4=[previous]))
         and owner.review['backend_sha256'] == digest(backend),
-        'Operator change must replace only the original backend /32.',
+        'Operator change must match the original backend /32.',
     )
+    if pair:
+        return dict(additional_operator_cidr=current, backend_sha256=digest(backend))
     return dict(previous_operator_cidr=previous, operator_cidr=current, backend_sha256=digest(backend))
 
 
@@ -147,11 +156,15 @@ def verify_firewall(owner):
                     'https://management.azure.com' + target + '?api-version=2023-05-01')
     props = account['properties']
     acl = props['networkAcls']
+    expected = [owner.review['operator_cidr']]
+    if 'additional_operator_cidr' in owner.review:
+        expected.append(owner.review['additional_operator_cidr'])
     require(
         account['id'].lower() == target.lower() and props['provisioningState'] == 'Succeeded'
         and props['publicNetworkAccess'] == 'Enabled' and acl['defaultAction'] == 'Deny'
         and acl['bypass'] == 'None' and not acl.get('virtualNetworkRules') and not acl.get('resourceAccessRules')
-        and acl['ipRules'] == [dict(action='Allow', value=owner.review['operator_cidr'].split('/')[0])],
+        and sorted(acl['ipRules'], key=lambda rule: rule['value'])
+        == [dict(action='Allow', value=ip.split('/')[0]) for ip in sorted(expected)],
         'Storage firewall differs from reviewed operator.',
     )
 
@@ -163,15 +176,25 @@ def operator_rule(row):
     return rules[0]
 
 
-def inspect_web_transition(change, previous, current):
+def operator_pair(addresses):
+    return [dict(name=f'operator-{i}', action='Allow', ipAddressRange=ip)
+            for i, ip in enumerate(addresses)]
+
+
+def inspect_web_transition(change, previous, addresses):
     expected = deepcopy(change['before'])
     mask = change['after_unknown']
-    require(change['actions'] == ['update'] and previous != current
+    require(change['actions'] == ['update'] and previous != addresses[-1]
             and known({k: v for k, v in mask.items() if k != 'output'}),
             'Expected a known in-place web operator update.')
     rule = operator_rule(expected)
     require(rule['ipAddressRange'] == previous, 'Wrong previous web operator.')
-    rule['ipAddressRange'] = current
+    if len(addresses) == 2:
+        expected['body']['properties']['configuration']['ingress']['ipSecurityRestrictions'].append(
+            operator_pair(addresses)[1]
+        )
+    else:
+        rule['ipAddressRange'] = addresses[0]
     # The provider recomputes the exported FQDN and ready revision on update.
     if mask.get('output') is True and 'output' not in change['after']:
         expected.pop('output', None)
@@ -214,6 +237,10 @@ def inspect_refresh(drift, rows):
 
 
 def inspect_recovery(plan, policy, permit, *, previous=None):
+    addresses = permit['allowed_ips']
+    pair = len(addresses) == 2
+    require(len(addresses) == 1 or (pair and addresses[0] == previous and previous != addresses[1]),
+            'Unexpected recovery address set.')
     rows = plan['resource_changes']
     drift = plan.get('resource_drift', [])
     require(
@@ -236,12 +263,16 @@ def inspect_recovery(plan, policy, permit, *, previous=None):
             'Unexpected resource, move, import or ID.',
         )
         mask = change['after_unknown']
-        if previous is not None:
+        if pair:
+            rules = after['body']['properties']['configuration']['ingress']['ipSecurityRestrictions']
+            require(operator_rule(before)['ipAddressRange'] == previous and rules == operator_pair(addresses),
+                    'Expected both named operator rules.')
+        elif previous is not None:
             require(operator_rule(before)['ipAddressRange'] == previous
                     and operator_rule(after)['ipAddressRange'] == permit['allowed_ips'][0],
                     'Unexpected planned operator transition.')
         if kind == 'web' and previous is not None:
-            inspect_web_transition(change, previous, permit['allowed_ips'][0])
+            inspect_web_transition(change, previous, addresses)
         elif kind == 'web':
             require(change['actions'] == ['no-op'] and digest(before) == digest(after) and known(mask),
                     'Web must be an explicit unchanged no-op.')
@@ -277,8 +308,12 @@ class Recovery:
         )
         partial = load_private(PRIVATE / 'recovery-partial.json')
         original = load_private(PRIVATE / 'recovery-original.json')
-        transition = operator_transition(owner, original) if 'previous_operator_cidr' in owner.review else {}
+        self.pair = 'additional_operator_cidr' in owner.review
+        transition = operator_transition(owner, original) if self.pair or 'previous_operator_cidr' in owner.review else {}
         self.previous = transition.get('previous_operator_cidr')
+        if self.pair:
+            self.previous = original['operator_cidr']
+            self.permit = dict(permit, allowed_ips=[self.previous, transition['additional_operator_cidr']])
         expected = dict(original, helper_sha=owner.review['helper_sha'], api_recovery=owner.review['api_recovery'])
         require(
             original['helper_sha'] == candidate['helper_sha']
@@ -289,7 +324,7 @@ class Recovery:
             'Original restricted review or failure changed.',
         )
         self.target = _resource_id(owner.policy, 'app', 'api')
-        self.subject = dict(helper=owner.review['helper_sha'], permit=permit, api=self.target,
+        self.subject = dict(helper=owner.review['helper_sha'], permit=self.permit, api=self.target,
                             partial=digest(partial), runtime=digest(load_private(PRIVATE / 'applied-runtime.json')))
         if transition:
             self.subject['operator_transition'] = transition
@@ -298,7 +333,10 @@ class Recovery:
         require(sha(raw) == pin, 'Recovery proof changed.')
         self.proof = json.loads(raw)['evidence']
         require(self.proof['state_sha256'] == partial['state_sha256'], 'Wrong failed state.')
-        if transition:
+        if self.pair:
+            require(self.proof.get('both_operators_verified') is True
+                    and self.proof.get('web_login_verified') is True, 'Missing dual operator or login evidence.')
+        elif transition:
             require(self.proof.get('web_denied_before_rotation') is True
                     and self.proof.get('operator_verified') is True, 'Missing prior denial or operator evidence.')
         else:
@@ -397,7 +435,10 @@ class Recovery:
         attempt = dict(review=self.owner.binding, target=self.target, plan=checksum, changes=changes)
         if self.previous:
             attempt['operator_transition'] = self.subject['operator_transition']
-            self.owner.confirm('replace the sole web and API operator /32 in the recovery plan', attempt)
+            if self.pair:
+                self.owner.confirm('retain operator-0 and add operator-1 on web and API', attempt)
+            else:
+                self.owner.confirm('replace the sole web and API operator /32 in the recovery plan', attempt)
         self.owner.confirm('delete failed API and recreate ' + self.target + ' (may remain unavailable)', attempt)
         self.owner.confirm('apply saved API recovery plan ' + checksum, attempt, paid=True)
         self.preflight()

@@ -538,12 +538,14 @@ def invoke(lane, backend, inputs, action, authorization, *, owner, recovery=None
     """No standalone CLI or automated apply. Bind each owner confirmation to this exact snapshot."""
     inputs = json.loads(canonical(inputs))
     permit = validate(lane, backend, inputs, action, authorization, owner)
+    if recovery is not None:
+        from production_recovery import Recovery
+
+        session = Recovery(owner, recovery, permit, inputs)
+        permit = session.permit
     with tempfile.TemporaryDirectory(prefix='tonyai-release-') as directory:
         root = isolated_root(Path(directory), lane, owner.policy, inputs, permit)
         if recovery is not None:
-            from production_recovery import Recovery
-
-            session = Recovery(owner, recovery, permit, inputs)
             session.prepare(root)
         env = {k: os.environ[k] for k in ('PATH', 'HOME', 'TMPDIR', 'LANG') if k in os.environ}
         env.update(

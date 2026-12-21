@@ -217,8 +217,8 @@ ingress rule. Do not run a targeted plan to hide the tainted API.
    source and the separate approvals above. Review the entire saved plan.
    Require the same tainted API replacement with the new operator rule
    and exactly one in-place web update changing only that rule's address.
-   Only the computed web output may become unknown. For these two IP
-   commands only, the refresh may show the following exact pair of updates:
+   Only the computed web output may become unknown. For IP replacement and
+   two-address recovery only, the refresh may show this exact pair of updates:
    both apps report ingress transport `auto` as `Auto`, and web reports
    its three probes in Liveness, Readiness, Startup order instead of
    Startup, Liveness, Readiness. Compare every probe setting by type.
@@ -233,6 +233,35 @@ ingress rule. Do not run a targeted plan to hide the tainted API.
    revision, identity and traffic, login 200 from the new address and API
    health and readiness. Preserve the attempt marker. Stop on any partial
    result and reconcile before considering any further operation.
+
+### Retain both operator networks during tracked recovery
+
+For the separately approved two-address case, use only `recover-pair-plan`
+and `recover-pair-apply`. The operator is back on the original network and
+wants the second network retained. Follow the same r001 evidence, review,
+locking, saved plan and one-attempt procedure with these differences.
+
+1. Independently verify ownership of both public IPv4 /32 addresses. Keep
+   `operator_cidr` unchanged. Add `additional_operator_cidr` for the second
+   network and omit `previous_operator_cidr`. Preserve the original backend
+   and review. Set the working backend's `allowed_ipv4` to the original
+   address followed by the second, with only `backend_sha256` updated for
+   that backend change. Verify that Storage allows exactly the two addresses
+   with default deny and no bypass. Never add a subnet or a third address.
+2. Bind both ordered addresses in the proof subject's permit. Use
+   `additional_operator_cidr` and `backend_sha256` as the only fields in
+   `operator_transition`. Record `both_operators_verified` and
+   `web_login_verified` only after verifying both addresses and a fresh
+   HTTPS 200 on the generated login URL from the original address.
+   Both apps must still have only the original operator-0 rule before apply.
+3. Require an in-place web update that keeps operator-0 and appends only
+   operator-1. The replacement API must have exactly the same ordered
+   pair. The exact paired Azure refresh exception above also applies.
+   Confirm retaining both rules separately from deletion, cost and apply.
+4. After any outcome inspect both apps independently. Verify both allowed
+   networks and denial from a third, unlisted network before advancement.
+   Subsequent stages do not inherit this recovery exception. Stop if any
+   later plan would remove either rule without separate owner authorization.
 
 ## Plan approval and certificate drift
 
