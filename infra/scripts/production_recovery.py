@@ -351,9 +351,10 @@ def verify_absence(policy):
             pass
     except HTTPError as error:
         with error:
-            if (error.code == 404
-                    and json.load(error, object_pairs_hook=_unique_fields).get('error', {}).get('code') == 'ResourceNotFound'):
-                return
+            if error.code == 404:
+                code = json.load(error, object_pairs_hook=_unique_fields).get('error', {}).get('code')
+                if code in ('ResourceNotFound', 'ContainerAppNotFound'):
+                    return
     require(False, 'API absence not confirmed. Reconcile before creating.')
 
 
