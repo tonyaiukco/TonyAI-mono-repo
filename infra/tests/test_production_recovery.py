@@ -1,5 +1,6 @@
 """Offline recovery with synthetic state, ARM responses and Terraform plans."""
 
+import io
 import json
 import sys
 import tempfile
@@ -8,7 +9,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import production_recovery as rec
@@ -107,6 +108,8 @@ class Recovery(unittest.TestCase):
         return json.dumps(self.state).encode()
 
     def read(self, *args):
+        if '/containerApps?' in args[-1]:
+            return self.inventory
         if '/providers/Microsoft.Storage/' in args[-1]:
             return self.firewall
         if args[0] == 'storage':
@@ -130,10 +133,16 @@ class Recovery(unittest.TestCase):
             if 'additional_operator_cidr' in self.transition:
                 subject['permit'] = dict(self.permit, allowed_ips=self.owner.backend['allowed_ipv4'])
             save_private(self.root / 'backend.json', self.owner.backend)
+        if hasattr(self, 'inventory'):
+            partial['state_sha256'] = 'original'
+            subject['partial'] = digest(partial)
+            self.creation_records(subject)
         evidence = dict(candidate=digest(self.candidate), project_ref=self.owner.ref, gate='api_recovery',
                         subject=digest(subject), evidence=self.proof)
         self.owner.review = dict(self.original, helper_sha=subject['helper'], api_recovery=digest(evidence))
         self.owner.review.update(getattr(self, 'transition', {}))
+        if 'creation' in subject:
+            self.owner.review['absent_api_sha256'] = subject['creation']['readback']
         self.owner.binding = digest(self.owner.review)
         for name, data in [('recovery-original', self.original), ('recovery-partial', partial),
                            ('inputs-restricted', self.inputs), ('release-review', self.owner.review),
@@ -331,6 +340,166 @@ class Recovery(unittest.TestCase):
         self.proof.pop('web_denied_before_rotation')
         self.proof.update(both_operators_verified=True, web_login_verified=True,
                           changes_sha256=digest(dict(resource_changes=self.rows, resource_drift=self.plan['resource_drift'])))
+
+    def absent(self):
+        self.pair()
+        del self.plan['resource_drift'], self.api['action_reason'], self.proof['api_sha256']
+        self.api['change'].update(before=None, actions=['create'])
+        web = self.web['change']['after']
+        self.web['change'].update(before=deepcopy(web), actions=['no-op'], after_unknown={})
+        self.healthy['properties']['configuration'] = deepcopy(web['body']['properties']['configuration'])
+        self.instances[:] = [dict(index_key='web', attributes=deepcopy(web))]
+        self.state.update(serial=4, lineage='original')
+        self.proof.update(state_sha256=rec.sha(self.raw()), web_sha256=digest(self.healthy),
+                          changes_sha256=digest(self.rows))
+        self.inventory = dict(value=[dict(id=self.healthy['id'])])
+        for name in ('azure_token', 'build_opener'):
+            mock = patch.object(rec, name, return_value='fixture' if name == 'azure_token' else Mock())
+            setattr(self, name, mock.start())
+            self.addCleanup(mock.stop)
+        self.direct = self.build_opener.return_value.open
+        self.direct.side_effect = self.missing
+
+    @staticmethod
+    def missing(request, timeout):
+        body = io.BytesIO(b'{"error":{"code":"ResourceNotFound"}}')
+        raise rec.HTTPError(request.full_url, 404, 'missing', {}, body)
+
+    def creation_records(self, subject):
+        attempt = dict(target=self.failed['id'], operator_transition=self.transition, review='prior',
+                       plan='saved', changes='pair', started='prior')
+        result = dict(attempt=digest(attempt), api_delete='complete', api_create='FailedIdentityOperation',
+                      http=409, exit_code=1)
+        observed = dict(attempt=digest(attempt), candidate=digest(self.candidate), review=digest(self.original),
+                        serial=4, lineage='original', version='version', tracked={'web': 'normal'},
+                        state_sha256=self.proof['state_sha256'], api=dict(absent=True, read_error=False),
+                        web={'both_rules': True, 'configuration': True, '/login': 200,
+                             'app_sha256': self.proof['web_sha256']})
+        for name, data in [('attempt', attempt), ('conflict', result), ('absence', observed)]:
+            save_private(self.root / ('recovery-' + name + '.json'), data)
+        subject['creation'] = dict(attempt=digest(attempt), conflict=digest(result), readback=digest(observed))
+
+    def test_creation_dispatch(self):
+        self.assert_cli_dispatch('recover-create-', self.absent)
+        for command in ('recover-pair-plan', 'recover-pair-apply', 'recover-apply'):
+            with self.assertRaisesRegex(SafeFailure, 'Invalid or consumed'):
+                release.check_recovery_runner(self.owner, command)
+
+    def test_creation_one_shot(self):
+        self.absent()
+        session = self.session()
+        previous = (self.root / 'recovery-attempt.json').read_bytes()
+        source = Path(__file__).resolve().parents[1] / 'terraform/application/main.tf'
+        path = self.root / 'main.tf'
+        path.write_bytes(source.read_bytes())
+        session.prepare(self.root)
+        self.assertIn('prevent_destroy = true', path.read_text())
+        self.finish(session, 'plan')
+        self.call.assert_not_called()
+        self.assertFalse((self.root / 'creation-attempt.json').exists())
+        self.finish(session)
+        self.assertEqual(self.direct.call_count, 2)
+        self.assertEqual(self.direct.call_args.args[0].full_url,
+                         'https://management.azure.com' + self.failed['id'] + '?api-version=2025-01-01')
+        self.call.assert_called_once_with('apply', '-input=false', '-lock-timeout=60s', str(self.file))
+        self.assertEqual((self.root / 'recovery-attempt.json').read_bytes(), previous)
+        self.assertTrue((self.root / 'creation-returned.json').exists())
+        self.assertFalse((self.root / 'applied-restricted.json').exists())
+        with self.assertRaisesRegex(SafeFailure, 'Invalid or consumed'):
+            release.check_recovery_runner(self.owner, 'recover-create-apply')
+
+    def test_creation_failed_call_consumes_attempt(self):
+        self.absent()
+        session = self.session()
+        self.call.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            self.finish(session)
+        self.assertTrue((self.root / 'creation-attempt.json').exists())
+        self.assertFalse((self.root / 'creation-returned.json').exists())
+        with self.assertRaisesRegex(SafeFailure, 'consumed'):
+            self.finish(session)
+        self.call.assert_called_once()
+
+    def test_creation_plan_scope(self):
+        self.absent()
+        session = self.session()
+        for obj, fields, reason in [
+            (self.plan, dict(resource_drift=[self.web]), 'without drift'),
+            (self.api, dict(provider_name='other'), 'provider'),
+            (self.web, dict(action_reason='other'), 'action reason'),
+            (self.api, dict(previous_address='other'), 'move'),
+            (self.api['change'], dict(importing={}), 'import'),
+            (self.api['change'], dict(before=self.failed), 'resource'),
+            (self.api['change'], dict(actions=['delete', 'create']), 'missing API'),
+            (self.api['change']['after_unknown'], dict(id=False), 'missing API'),
+            (self.api['change']['after'], dict(id=self.failed['id']), 'missing API'),
+            (self.api['change']['after_unknown'], dict(body=True), 'Unknown recovery'),
+            (self.web['change'], dict(actions=['update']), 'no-op'),
+            (self.web['change']['after'], dict(extra=True), 'no-op'),
+            (self.web['change'], dict(after_unknown=dict(output=True)), 'no-op'),
+        ]:
+            with self.subTest(reason=reason), patch.dict(obj, fields), self.assertRaisesRegex(SafeFailure, reason):
+                self.finish(session, 'plan')
+        self.call.assert_not_called()
+
+    def test_creation_live_rechecks(self):
+        self.absent()
+        session = self.session()
+        session.preflight()
+        for obj, fields, reason in [
+            (self.inventory, dict(value=[self.healthy, self.failed]), 'inventory'),
+            (self.inventory, dict(nextLink='more'), 'inventory'),
+            (self.state, dict(serial=5), 'baseline'),
+            (self.healthy, dict(extra=True), 'Live application'),
+        ]:
+            with self.subTest(reason=reason), patch.dict(obj, fields), self.assertRaisesRegex(SafeFailure, reason):
+                self.finish(session)
+        self.direct.side_effect = None
+        self.direct.return_value = MagicMock()
+        with self.assertRaisesRegex(SafeFailure, 'absence not confirmed'):
+            self.finish(session)
+        missing = b'{"error":{"code":"ResourceNotFound"}}'
+        for code, body in [(403, missing), (404, b'{}'), (500, missing)]:
+            self.direct.side_effect = rec.HTTPError('url', code, 'error', {}, io.BytesIO(body))
+            with self.assertRaisesRegex(SafeFailure, 'absence not confirmed'):
+                self.finish(session)
+        ambiguous = b'{"error":{"code":"Forbidden","code":"ResourceNotFound"}}'
+        self.direct.side_effect = rec.HTTPError('url', 404, 'error', {}, io.BytesIO(ambiguous))
+        with self.assertRaisesRegex(SafeFailure, 'Duplicate error fields'):
+            self.finish(session)
+        self.call.assert_not_called()
+        self.assertFalse((self.root / 'creation-attempt.json').exists())
+
+    def test_creation_independent_pins(self):
+        self.absent()
+        session = self.session()
+        with patch.dict(session.proof, changes_sha256='wrong'), self.assertRaisesRegex(SafeFailure, 'Unreviewed'):
+            self.finish(session)
+        with patch.dict(self.state, extra=True), self.assertRaisesRegex(SafeFailure, 'baseline'):
+            session.state()
+        for field in [dict(lineage='other'), dict(serial=5)]:
+            with patch.dict(self.state, field), patch.dict(session.proof, state_sha256=rec.sha(self.raw())):
+                with self.assertRaisesRegex(SafeFailure, 'baseline'):
+                    session.state()
+        with patch.dict(self.instances[0], status='tainted'), patch.dict(session.proof, state_sha256=rec.sha(self.raw())):
+            with self.assertRaisesRegex(SafeFailure, 'taint'):
+                session.state()
+        self.call.assert_not_called()
+
+    def test_creation_rejects_changed_history(self):
+        self.absent()
+        session = self.session()
+        for name, change in [('attempt', dict(plan='other')), ('absence', dict(serial=5)),
+                             ('conflict', dict(http=500)), ('conflict', dict(api_create='other')),
+                             ('conflict', dict(api_delete='failed')), ('conflict', dict(extra=True))]:
+            path = self.root / ('recovery-' + name + '.json')
+            raw = path.read_bytes()
+            path.write_text(json.dumps(dict(json.loads(raw), **change)))
+            reason = 'consumed creation' if 'extra' in change else 'verified API absence'
+            with self.assertRaisesRegex(SafeFailure, reason):
+                self.finish(session)
+            path.write_bytes(raw)
+        self.call.assert_not_called()
 
     def test_pair_preserves_first_operator_and_binds_plan(self):
         self.pair()

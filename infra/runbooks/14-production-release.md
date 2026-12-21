@@ -263,6 +263,38 @@ locking, saved plan and one-attempt procedure with these differences.
    Subsequent stages do not inherit this recovery exception. Stop if any
    later plan would remove either rule without separate owner authorization.
 
+### Create the missing restricted API after the pair conflict
+
+Use this once only for the recorded pair deletion followed by HTTP 409
+`FailedIdentityOperation`. A missing API does not prove that Azure has
+released its identity. Stop if the conflict recurs. Never retry the pair
+apply, edit state or change web to work around this failure.
+
+1. Preserve `recovery-attempt.json` and all prior evidence. Copy the private
+   pair result and independent post-attempt readback byte for byte to
+   `recovery-conflict.json` and `recovery-absence.json`. Both must identify
+   that attempt. Require completed deletion, failed creation, unlocked
+   serial 4 with only normal web, confirmed API absence, both rules and
+   successful login. Keep the original serial 3 partial record.
+2. Rebuild the two-address review and subject above with the reviewed
+   runner. Add the canonical readback digest as `absent_api_sha256` in the
+   review. Add `creation` to the subject with `attempt`, `conflict` and
+   `readback` set to the respective canonical digests. With fresh read
+   approval repeat the prerequisites and both-address checks. Pin serial 4
+   bytes and the unchanged web GET in the fresh proof. Omit `api_sha256`.
+   Require complete web-only ARM inventory and a direct API GET returning
+   HTTP 404 with `ResourceNotFound`. Stop on any ambiguity.
+3. Separately authorize `recover-create-plan --source <accepted-checkout>`.
+   Keep prevent_destroy even in the temporary root. Require one API create,
+   unchanged web no-op, both ordered rules and zero drift. Review the full
+   plan and repin `changes_sha256` as above. Only with separate approval use
+   `recover-create-apply --source <accepted-checkout>`. Confirm creation,
+   cost and the exact saved plan. The runner rechecks live evidence and
+   exclusively records `creation-attempt.json` before calling Terraform.
+4. Any outcome consumes this attempt. Keep both attempt markers. Even
+   `creation-returned.json` requires independent readback and the same
+   reconciliation, network checks and separate completion review above.
+
 ## Plan approval and certificate drift
 
 For the initial [production foundation](12-production-foundation.md), inspect
