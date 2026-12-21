@@ -190,6 +190,42 @@ customer access and transfer closed throughout.
    recording restricted completion or resuming the original helper. Never
    fabricate an applied receipt or repeat restricted apply to obtain one.
 
+### Operator IPv4 change during tracked recovery
+
+Use this exception only if the sole authorized operator address changed
+after the failed apply. The original commands still require unchanged web
+and verified login. Never patch Container Apps directly or remove the last
+ingress rule. Do not run a targeted plan to hide the tainted API.
+
+1. Retain the original review, backend, failed state and all recovery
+   evidence. Verify the new public IPv4 independently. Separately authorize
+   and verify the production state firewall replacement, including the
+   single new address, default deny, no bypass and unchanged state bytes.
+2. In the private working copy change only `allowed_ipv4` in the backend
+   to the single new /32. In addition to the normal recovery review fields,
+   pin the new `backend_sha256`, set `previous_operator_cidr` to the exact
+   original /32 and `operator_cidr` to the new /32. The runner reconstructs
+   the old backend hash. Keep the original input and candidate pins.
+3. Use the same recovery artifact with an additional `operator_transition`
+   object in its subject containing exactly those three review fields.
+   Verify both live apps still use the old operator-0 rule, web is healthy
+   and the new operator gets HTTPS 403 on the generated web login URL.
+   Require independent evidence flags `operator_verified` and
+   `web_denied_before_rotation` instead of `web_login_verified`. A timeout,
+   DNS failure or unrelated denial does not qualify. Keep all other checks.
+4. Use only `recover-ip-plan` and `recover-ip-apply` with the accepted
+   source and the separate approvals above. Review the entire saved plan.
+   Require the same tainted API replacement with the new operator rule
+   and exactly one in-place web update changing only that rule's address.
+   Only the computed web output may become unknown. Confirm this ingress
+   change separately from deletion, costs and the exact saved apply.
+5. Terraform can execute both actions concurrently. Even on failure verify
+   each app independently after separate read approval. Check both rules,
+   old address removal, denial from an unlisted address, unchanged web
+   revision, identity and traffic, login 200 from the new address and API
+   health and readiness. Preserve the attempt marker. Stop on any partial
+   result and reconcile before considering any further operation.
+
 ## Plan approval and certificate drift
 
 For the initial [production foundation](12-production-foundation.md), inspect

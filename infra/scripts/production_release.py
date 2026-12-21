@@ -63,6 +63,8 @@ ACTIONS = (
     'bind-images',
     'recover-plan',
     'recover-apply',
+    'recover-ip-plan',
+    'recover-ip-apply',
     'store-runtime',
     'store-smtp',
     'verify-runtime',
@@ -140,7 +142,8 @@ RECOVERY_BASE = '309492f3b736307b63653fad07737fc07ecdc185'
 def check_recovery_runner(owner, op):
     review = owner.review
     require(
-        op in ('recover-plan', 'recover-apply')
+        op in ('recover-plan', 'recover-apply', 'recover-ip-plan', 'recover-ip-apply')
+        and op.startswith('recover-ip-') == ('previous_operator_cidr' in review)
         and review.get('api_recovery')
         and 'runtime_seal_helper_sha' not in review
         and review.get('stage') == 'restricted'
@@ -551,11 +554,11 @@ def main():
     clean(ROOT, owner.review['helper_sha'])
     clean(source, acceptance['source_sha'])
     require(owner.review['acceptance_sha256'] == digest(acceptance), 'Acceptance changed.')
-    if op.startswith('recover-') or 'api_recovery' in owner.review:
+    if op.startswith('recover-') or 'api_recovery' in owner.review or 'previous_operator_cidr' in owner.review:
         check_recovery_runner(owner, op)
         owner.verify()
         candidate = original_runtime_candidate(owner, source, acceptance)
-        return terraform(owner, candidate, 'restricted', op.removeprefix('recover-'))
+        return terraform(owner, candidate, 'restricted', op.rsplit('-', 1)[1])
     if 'runtime_seal_helper_sha' in owner.review:
         check_runtime_runner(owner, op, args.stage)
         owner.verify()
