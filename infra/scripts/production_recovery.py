@@ -32,14 +32,14 @@ def render(path, *, create=False, verify=False):
     require(sha(raw) == MODULE, 'Unexpected application module.')
     source = raw.decode()
     transport = 'transport = "Auto"' if verify else 'transport = each.key == "web" ? "Auto" : "auto"'
+    original = '["Startup", "Liveness", "Readiness"]'
+    refreshed = '["Liveness", "Readiness", "Startup"]'
+    order = refreshed if verify else f'(each.key == "web" ? {refreshed} : {original})'
     if not (create or verify):
         source = source.replace('    prevent_destroy = true\n', '')
     path.write_text(
         source.replace('transport = "auto"', transport)
-        .replace(
-            'in ["Startup", "Liveness", "Readiness"]',
-            'in (each.key == "web" ? ["Liveness", "Readiness", "Startup"] : ["Startup", "Liveness", "Readiness"])',
-        )
+        .replace('in ' + original, 'in ' + order)
     )
 
 
@@ -209,8 +209,9 @@ def inspect_web_transition(change, previous, addresses):
     require(digest(expected) == digest(change['after']), 'Web changes beyond the operator /32.')
 
 
-def inspect_refresh(drift, rows, *, kinds=KINDS):
-    """Reconstruct the recorded r001 values from the two refreshed plan inputs."""
+def inspect_refresh(drift, rows, *, recovered=False):
+    """Reconstruct the recorded r001 values from the refreshed plan inputs."""
+    kinds = ('api',) if recovered else KINDS
     require(
         isinstance(drift, list) and len(drift) == len(kinds) and {d.get('index') for d in drift} == set(kinds),
         'Expected exactly one refresh per app.',
@@ -233,10 +234,10 @@ def inspect_refresh(drift, rows, *, kinds=KINDS):
         ingress = props['configuration']['ingress']
         require(ingress.get('transport') == 'Auto', 'Unexpected refreshed transport.')
         ingress['transport'] = 'auto'
-        if kind == 'web':
+        if kind == 'web' or recovered:
             probes = props['template']['containers'][0]['probes']
             require([probe['type'] for probe in probes] == ['Liveness', 'Readiness', 'Startup'],
-                    'Unexpected refreshed web probe order.')
+                    f'Unexpected refreshed {kind} probe order.')
             # Move the whole object, including every nested setting.
             probes.insert(0, probes.pop())
         require(digest(expected) == digest(change['before']), 'Unexpected drift beyond Azure normalization.')
@@ -311,7 +312,7 @@ def inspect_recovery(plan, policy, permit, *, previous=None, create=False):
 
 
 def inspect_recovered(plan, policy, permit):
-    """Accept two unchanged managed apps. The new API may refresh transport casing once."""
+    """Accept two unchanged managed apps and only the observed API normalization."""
     rows = plan['resource_changes']
     drift = plan.get('resource_drift', [])
     require(
@@ -339,7 +340,7 @@ def inspect_recovered(plan, policy, permit):
         )
         check_app(app, kind, policy, permit)
     if drift:
-        inspect_refresh(drift, rows, kinds=('api',))
+        inspect_refresh(drift, rows, recovered=True)
     return digest(dict(resource_changes=rows, resource_drift=drift))
 
 

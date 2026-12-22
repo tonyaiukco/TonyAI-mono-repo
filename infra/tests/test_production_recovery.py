@@ -390,6 +390,9 @@ class Recovery(unittest.TestCase):
         api = self.api['change']['after']
         api['id'] = self.failed['id']
         api['body']['properties']['configuration']['ingress']['transport'] = 'Auto'
+        probes = api['body']['properties']['template']['containers'][0]['probes']
+        probes[2]['httpGet']['path'] = '/api/v1/health/ready'
+        probes.append(probes.pop(0))
         self.api['change'].update(actions=['no-op'], before=deepcopy(api), after_unknown={})
         self.instances.append(dict(index_key='api', attributes=deepcopy(api)))
         self.state['serial'] = 5
@@ -434,6 +437,7 @@ class Recovery(unittest.TestCase):
         session.prepare(self.root)
         self.assertIn('prevent_destroy = true', path.read_text())
         self.assertIn('transport = "Auto"', path.read_text())
+        self.assertIn('for kind in ["Liveness", "Readiness", "Startup"]', path.read_text())
         self.direct.assert_not_called()
         self.finish(session, 'plan')
         with self.assertRaisesRegex(SafeFailure, 'plan only'):
@@ -465,14 +469,22 @@ class Recovery(unittest.TestCase):
                 self.finish(session, 'plan')
         self.call.assert_not_called()
 
-    def test_recovered_only_new_api_transport_refresh(self):
+    def recovered_refresh(self):
         self.recovered()
-        session = self.session()
         drift = deepcopy(self.api)
         drift['change']['actions'] = ['update']
-        old = drift['change']['before']['body']['properties']['configuration']['ingress']
-        old['transport'] = 'auto'
+        old = drift['change']['before']['body']['properties']
+        old['configuration']['ingress']['transport'] = 'auto'
+        probes = old['template']['containers'][0]['probes']
+        probes.insert(0, probes.pop())
         self.plan['resource_drift'] = [drift]
+        return drift, probes
+
+    def test_recovered_only_new_api_normalization(self):
+        drift, probes = self.recovered_refresh()
+        session = self.session()
+        old = drift['change']['before']['body']['properties']['configuration']['ingress']
+        self.assertEqual([p['type'] for p in probes], ['Startup', 'Liveness', 'Readiness'])
         self.assertEqual(rec.inspect_recovered(self.plan, PRODUCTION, session.permit),
                          digest(dict(resource_changes=self.rows, resource_drift=[drift])))
         self.finish(session, 'plan')
@@ -482,6 +494,43 @@ class Recovery(unittest.TestCase):
             self.finish(session, 'plan')
         with patch.dict(drift['change']['after'], extra=True), self.assertRaisesRegex(SafeFailure, 'refresh identity'):
             self.finish(session, 'plan')
+
+    def test_recovered_refuses_partial_or_reversed_normalization(self):
+        drift, probes = self.recovered_refresh()
+        session = self.session()
+        old = drift['change']['before']['body']['properties']
+        container = old['template']['containers'][0]
+        ingress = old['configuration']['ingress']
+        with patch.dict(container, probes=probes[1:] + probes[:1]), self.assertRaisesRegex(SafeFailure, 'beyond Azure'):
+            self.finish(session, 'plan')
+        with patch.dict(ingress, transport='Auto'), self.assertRaisesRegex(SafeFailure, 'beyond Azure'):
+            self.finish(session, 'plan')
+        for row in (drift['change']['after'], self.api['change']['before'], self.api['change']['after']):
+            row['body']['properties']['configuration']['ingress']['transport'] = 'auto'
+        with self.assertRaisesRegex(SafeFailure, 'refreshed transport'):
+            self.finish(session, 'plan')
+        self.call.assert_not_called()
+
+    def test_recovered_preserves_complete_api_probes(self):
+        drift, probes = self.recovered_refresh()
+        session = self.session()
+        for obj, fields in [
+            (probes[0], dict(failureThreshold=3)), (probes[1], dict(periodSeconds=5)),
+            (probes[2], dict(timeoutSeconds=1)), (probes[2]['httpGet'], dict(path='/api/v1/health')),
+            (probes[1]['httpGet'], dict(port=3000)), (probes[0]['httpGet'], dict(scheme='HTTPS')),
+            (probes[2]['httpGet'], dict(httpHeaders=[])),
+        ]:
+            with self.subTest(fields=fields), patch.dict(obj, fields), self.assertRaisesRegex(SafeFailure, 'beyond Azure'):
+                self.finish(session, 'plan')
+        probes[1], probes[2] = probes[2], probes[1]
+        with self.assertRaisesRegex(SafeFailure, 'beyond Azure'):
+            self.finish(session, 'plan')
+        for row in (drift['change']['after'], self.api['change']['before'], self.api['change']['after']):
+            refreshed = row['body']['properties']['template']['containers'][0]['probes']
+            refreshed[0], refreshed[1] = refreshed[1], refreshed[0]
+        with self.assertRaisesRegex(SafeFailure, 'probe order'):
+            self.finish(session, 'plan')
+        self.call.assert_not_called()
 
     def test_recovered_state_and_readback(self):
         self.recovered()
@@ -571,6 +620,8 @@ class Recovery(unittest.TestCase):
         path.write_bytes(source.read_bytes())
         session.prepare(self.root)
         self.assertIn('prevent_destroy = true', path.read_text())
+        self.assertIn('each.key == "web" ? ["Liveness", "Readiness", "Startup"] : ["Startup", "Liveness", "Readiness"]',
+                      path.read_text())
         self.finish(session, 'plan')
         self.call.assert_not_called()
         self.assertFalse((self.root / 'creation-attempt.json').exists())

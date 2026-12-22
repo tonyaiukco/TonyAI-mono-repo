@@ -318,10 +318,12 @@ counterpart. It never records restricted completion or authorizes a later stage.
    `web_sha256`, `exclusive_writer` and `state_retained` in the proof.
 3. Obtain separate plan approval. The complete plan must show exactly two
    unchanged resources with the same ordered operator rules. Preserve
-   prevent_destroy. Match Azure transport casing for both apps and the
-   existing web probe order in the temporary module. The only permitted
-   refresh is the new API transport changing from auto to Auto with all
-   other fields identical. Stop on any proposed action or unexpected drift.
+   prevent_destroy. In the temporary verification module match Azure's
+   transport casing and probe order for both apps. The only permitted
+   refresh is on the newly created API. It must change transport from
+   `auto` to `Auto` and move the entire Startup probe from first to last,
+   leaving Liveness before Readiness. Require every nested probe setting
+   and all other fields to match. Stop on any proposed action or other drift.
    Retain both printed digests for independent reconciliation.
 
 ## Plan approval and certificate drift
