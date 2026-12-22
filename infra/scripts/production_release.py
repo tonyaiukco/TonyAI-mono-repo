@@ -144,6 +144,45 @@ def check_runtime_runner(owner, op, stage):
 RECOVERY_BASE = '309492f3b736307b63653fad07737fc07ecdc185'
 
 
+BIND_BASE = '777682a2f81be206cfca51a206a7469d4f64baf7'
+
+
+def check_bind_runner(owner, op, stage):
+    review = owner.review
+    closure = local('restricted-recovery-closure')
+    receipt = local('applied-restricted')
+    require(
+        op in ('plan', 'apply') and stage == review.get('stage') == 'bind'
+        and review.get('access_closed') is True
+        and not any(k in review for k in ('api_recovery', 'runtime_seal_helper_sha', 'previous_operator_cidr',
+                                         'additional_operator_cidr', 'absent_api_sha256', 'recovered_pair_sha256'))
+        and review['bind_recovery_sha256'] == receipt['recovery_sha256'] == digest(closure)
+        and closure['verification_helper'] == BIND_BASE and closure['serial'] == 5
+        and closure['access_closed'] is True and closure['preserve_both_rules'] is True
+        and closure['candidate'] == receipt['candidate'] == review['candidate_sha256']
+        and receipt['stage'] == 'restricted' and receipt['inputs'] == closure['inputs']
+        and not (PRIVATE / 'applied-bind.json').exists(),
+        'Invalid recovered bind review.',
+    )
+    clean_infra(owner)
+    runner = review['helper_sha']
+    git(ROOT, 'merge-base', '--is-ancestor', BIND_BASE, runner)
+    paths = git(
+        ROOT, 'diff-tree', '--no-commit-id', '--no-renames', '--ignore-submodules=none',
+        '--name-only', '-r', '-z', BIND_BASE, runner,
+    ).split(b'\0')
+    require(
+        set(filter(None, paths)) == {
+            b'infra/scripts/production_release.py',
+            b'infra/scripts/production_terraform.py',
+            b'infra/scripts/production_recovery.py',
+            b'infra/tests/test_production_recovery.py',
+            b'infra/runbooks/14-production-release.md',
+        },
+        'Unexpected changes in recovered bind runner.',
+    )
+
+
 def check_recovery_runner(owner, op):
     review = owner.review
     verify = op == 'recover-verify-plan'
@@ -567,6 +606,11 @@ def main():
     clean(ROOT, owner.review['helper_sha'])
     clean(source, acceptance['source_sha'])
     require(owner.review['acceptance_sha256'] == digest(acceptance), 'Acceptance changed.')
+    if 'bind_recovery_sha256' in owner.review:
+        check_bind_runner(owner, op, args.stage)
+        owner.verify()
+        candidate = original_runtime_candidate(owner, source, acceptance)
+        return terraform(owner, candidate, args.stage, op)
     if op.startswith('recover-') or any(
         key in owner.review for key in ('api_recovery', 'previous_operator_cidr', 'additional_operator_cidr',
                                         'absent_api_sha256', 'recovered_pair_sha256')

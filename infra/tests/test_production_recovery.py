@@ -480,6 +480,100 @@ class Recovery(unittest.TestCase):
         self.plan['resource_drift'] = [drift]
         return drift, probes
 
+    def bind_plan(self):
+        drift, probes = self.recovered_refresh()
+        permit = dict(self.session().permit, stage='bind')
+        self.plan['applyable'] = True
+        for row in self.rows:
+            change = row['change']
+            change.update(actions=['update'], after=deepcopy(change['before']), after_unknown=dict(output=True))
+            app = change['after']
+            props = app['body']['properties']
+            props['configuration']['ingress']['customDomains'] = [
+                dict(name=tf.HOSTS[row['index']], bindingType='Disabled')
+            ]
+            props['template']['revisionSuffix'] = app['tags']['release'] = 'r002'
+        return permit, drift, probes
+
+    def test_recovered_bind_exact_refresh(self):
+        permit, drift, probes = self.bind_plan()
+
+        def inspect():
+            tf.inspect_plan(self.plan, 'bind', PRODUCTION, recovered_bind=permit)
+
+        inspect()
+        with self.assertRaisesRegex(SafeFailure, 'provider drift'):
+            tf.inspect_plan(self.plan, 'bind', PRODUCTION)
+        with self.assertRaisesRegex(SafeFailure, 'bind stage'):
+            tf.inspect_plan(self.plan, 'tls', PRODUCTION, recovered_bind=permit)
+        for obj, fields, reason in [
+            (self.plan, dict(resource_drift=[]), 'one refresh'),
+            (self.plan, dict(resource_drift=[drift, self.web]), 'one refresh'),
+            (drift, dict(index='web'), 'one refresh'),
+            (drift, dict(provider_name='other'), 'refresh identity'),
+            (probes[0], dict(timeoutSeconds=9), 'beyond Azure'),
+            (self.plan, dict(complete=False), 'Incomplete'),
+            (self.plan, dict(resource_changes=[self.api]), 'two-app'),
+            (permit, dict(allowed_ips=permit['allowed_ips'][:1]), 'two-app'),
+        ]:
+            with self.subTest(fields=list(fields)), patch.dict(obj, fields), self.assertRaisesRegex(SafeFailure, reason):
+                inspect()
+        for row in self.rows:
+            change = row['change']
+            props = change['after']['body']['properties']
+            ing = props['configuration']['ingress']
+            for obj, fields, reason in [
+                (row, dict(address='other'), 'refresh identity' if row is self.api else 'bind action'),
+                (change, dict(actions=['delete', 'create']), 'bind action'),
+                (change, dict(after_unknown=dict(body=True)), 'bind action'),
+                (change, dict(importing={}), 'bind action'),
+                (ing, dict(ipSecurityRestrictions=[]), 'beyond disabled'),
+                (ing['customDomains'][0], dict(bindingType='SniEnabled'), 'beyond disabled'),
+                (ing['customDomains'][0], dict(name='other'), 'beyond disabled'),
+                (props['template'], dict(revisionSuffix='r003'), 'beyond disabled'),
+                (props['template']['containers'][0], dict(image='other'), 'beyond disabled'),
+            ]:
+                with self.subTest(app=row['index'], fields=list(fields)), patch.dict(obj, fields), self.assertRaisesRegex(SafeFailure, reason):
+                    inspect()
+
+    def test_recovered_bind_runner(self):
+        closure = dict(verification_helper=release.BIND_BASE, serial=5, candidate=digest(self.candidate),
+                       access_closed=True, preserve_both_rules=True, inputs=digest(self.inputs))
+        receipt = dict(candidate=digest(self.candidate), inputs=digest(self.inputs),
+                       stage='restricted', recovery_sha256=digest(closure))
+        acceptance = dict(source_sha=self.permit['source_sha'])
+        for key, data in [('restricted-recovery-closure', closure), ('applied-restricted', receipt),
+                          ('acceptance', acceptance)]:
+            save_private(self.root / (key + '.json'), data)
+        self.owner.review = dict(self.original, stage='bind', bind_recovery_sha256=digest(closure),
+                                 acceptance_sha256=digest(acceptance))
+        paths = b'\0'.join([
+            b'infra/scripts/production_release.py', b'infra/scripts/production_terraform.py',
+            b'infra/scripts/production_recovery.py', b'infra/tests/test_production_recovery.py',
+            b'infra/runbooks/14-production-release.md',
+        ])
+        for action in ('plan', 'apply'):
+            self.owner.verify = Mock()
+            with (
+                patch.object(sys, 'argv', ['release', action, '--stage', 'bind', '--source', '.']),
+                patch.object(release.Owner, 'load', return_value=self.owner),
+                patch.object(release, 'clean'), patch.object(release, 'clean_infra'),
+                patch.object(release, 'git', return_value=paths),
+                patch.object(release, 'original_runtime_candidate', return_value=self.candidate),
+                patch.object(release, 'terraform') as terraform,
+            ):
+                release.main()
+                self.owner.verify.assert_called_once()
+                terraform.assert_called_once_with(self.owner, self.candidate, 'bind', action)
+        for op, stage, fields in [('plan', 'tls', {}), ('recover-plan', 'bind', {}),
+                                  ('plan', 'bind', dict(bind_recovery_sha256='stale')),
+                                  ('plan', 'bind', dict(api_recovery=True))]:
+            with patch.dict(self.owner.review, fields), self.assertRaisesRegex(SafeFailure, 'Invalid recovered'):
+                release.check_bind_runner(self.owner, op, stage)
+        with patch.object(release, 'clean_infra'), patch.object(release, 'git', return_value=paths + b'\0other'):
+            with self.assertRaisesRegex(SafeFailure, 'Unexpected changes'):
+                release.check_bind_runner(self.owner, 'plan', 'bind')
+
     def test_recovered_only_new_api_normalization(self):
         drift, probes = self.recovered_refresh()
         session = self.session()

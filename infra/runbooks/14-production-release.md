@@ -326,6 +326,28 @@ counterpart. It never records restricted completion or authorizes a later stage.
    and all other fields to match. Stop on any proposed action or other drift.
    Retain both printed digests for independent reconciliation.
 
+## Bind after the restricted r001 recovery
+
+Only for the closed serial 5 recovery verified by the runner at
+`777682a2f81be206cfca51a206a7469d4f64baf7`, pin the independently approved
+`restricted-recovery-closure.json` canonical digest as `bind_recovery_sha256`
+in a separate bind review. Match the restricted receipt and the original
+candidate. Use the reviewed bind commit as `helper_sha`. Preserve the
+original seal, application images, QA acceptance and all receipts. Include
+the verified SMTP grant in the access review. Keep the two operator addresses
+in their original order using `operator_cidr` and one approved `monitor_cidrs`
+entry. Require fresh DNS ownership evidence and all normal bind gates.
+
+Use separate approvals for `plan --stage bind` and `apply --stage bind`.
+The disposable module preserves prevent_destroy and the verified Azure
+transport and probe order on both apps. Require exactly the API refresh
+described above. Both updates must preserve the restricted configuration
+and add only their own Disabled hostname and r002 revision suffix and tag.
+Review the new saved plan and cost before applying. Stop on any other
+drift, replacement or additional action. Independently verify both Disabled
+hosts and both IP rules after apply. Restore the original sealed helper
+review for subsequent stages. Never carry the bind exception forward.
+
 ## Plan approval and certificate drift
 
 For the initial [production foundation](12-production-foundation.md), inspect

@@ -353,8 +353,13 @@ def _diagnostics_location_backfill(item, policy):
     )
 
 
-def inspect_plan(plan, stage, policy):
+def inspect_plan(plan, stage, policy, *, recovered_bind=None):
     """Only additions explicitly scoped to this stage, no imports, destroys or replacements."""
+    if recovered_bind is not None:
+        from production_recovery import inspect_bind
+
+        require(stage == 'bind', 'Recovered bindings require the bind stage.')
+        inspect_bind(plan, policy, recovered_bind)
     drift = plan.get('resource_drift', [])
     require(
         plan.get('complete') is True
@@ -362,7 +367,7 @@ def inspect_plan(plan, stage, policy):
         and not plan.get('deferred_changes')
         and isinstance(drift, list)
         and (
-            not drift
+            recovered_bind is not None or not drift
             or (stage == 'runtime' and len(drift) == 1 and _diagnostics_location_backfill(drift[0], policy))
             or (stage != 'runtime' and all(_allowed_output_drift(item, stage, policy) for item in drift))
         ),
@@ -538,6 +543,10 @@ def invoke(lane, backend, inputs, action, authorization, *, owner, recovery=None
     """No standalone CLI or automated apply. Bind each owner confirmation to this exact snapshot."""
     inputs = json.loads(canonical(inputs))
     permit = validate(lane, backend, inputs, action, authorization, owner)
+    recovered_bind = 'bind_recovery_sha256' in owner.review
+    if recovered_bind:
+        require(recovery is None and lane == 'application' and permit['stage'] == 'bind'
+                and inputs['release']['release_id'] == 'r002', 'Invalid recovered binding scope.')
     if recovery is not None:
         from production_recovery import Recovery
 
@@ -547,6 +556,10 @@ def invoke(lane, backend, inputs, action, authorization, *, owner, recovery=None
         root = isolated_root(Path(directory), lane, owner.policy, inputs, permit)
         if recovery is not None:
             session.prepare(root)
+        elif recovered_bind:
+            from production_recovery import render
+
+            render(root / 'main.tf', verify=True)
         env = {k: os.environ[k] for k in ('PATH', 'HOME', 'TMPDIR', 'LANG') if k in os.environ}
         env.update(
             ARM_SUBSCRIPTION_ID=backend['subscription_id'],
@@ -591,7 +604,7 @@ def invoke(lane, backend, inputs, action, authorization, *, owner, recovery=None
         observed = json.loads(call('show', '-json', str(plan), capture=True))
         if recovery is not None:
             return session.finish(observed, plan, checksum, action, call)
-        inspect_plan(observed, permit['stage'], owner.policy)
+        inspect_plan(observed, permit['stage'], owner.policy, recovered_bind=permit if recovered_bind else None)
         verify_changed_tokens(owner, observed)
         if action == 'apply':
             owner.confirm('apply saved plan ' + scope, [permit, checksum], paid=True)
