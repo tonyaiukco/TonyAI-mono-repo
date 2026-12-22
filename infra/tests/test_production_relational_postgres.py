@@ -210,7 +210,12 @@ class LocalRelationalRehearsal(unittest.TestCase):
                                      CREATE DATABASE base;""",
         )
         files = sorted((ROOT / 'packages/db/prisma/migrations').glob('*/migration.sql'))
-        self.database('base', '\n'.join('BEGIN;\n' + f.read_text() + '\nCOMMIT;' for f in files))
+        migrations = ['BEGIN;\n' + f.read_text() + '\nCOMMIT;' for f in files]
+        split = len(files)
+        if self._testMethodName == 'test_historical_refusal':
+            # Create genuine historical rows while the invitation bridge still exists.
+            split = [f.parent.name for f in files].index('20261206120000_phase3_round2_identity')
+        self.database('base', '\n'.join(migrations[:split]))
         self.database('base', _provider_fixture())
         self.database('postgres', 'CREATE DATABASE source TEMPLATE base; CREATE DATABASE dest TEMPLATE base;')
         if self._testMethodName == 'test_isolated_factor_restore':
@@ -225,6 +230,18 @@ class LocalRelationalRehearsal(unittest.TestCase):
             )
         elif self._testMethodName == 'test_historical_refusal':
             sql = FIXTURE.split('UPDATE public.organisations')[0]
+            account, sql = sql.split('INSERT INTO public.subsidiaries', 1)
+            self.database(
+                'source',
+                account + """
+                INSERT INTO public.invitations(profile_id,language,status,attempts,sent_at,updated_at)
+                  SELECT id,'en','sent',1,now(),now() FROM public.profiles;
+                UPDATE public.invitations SET status='accepted',accepted_at=now(),updated_at=now();
+                """,
+            )
+            for database in ('source', 'dest'):
+                self.database(database, '\n'.join(migrations[split:]))
+            sql = 'INSERT INTO public.subsidiaries' + sql
             sql = (
                 sql.replace(
                     'INSERT INTO public.activity_records',
@@ -340,6 +357,7 @@ class LocalRelationalRehearsal(unittest.TestCase):
         SELECT gen_random_uuid(),organisation_id,2024,1,id FROM profiles;
         INSERT INTO inventory_boundary_subsidiaries(boundary_id,organisation_id,subsidiary_id,first_month,last_month)
         SELECT id,organisation_id,'30000000-0000-4000-8000-000000000003',1,12 FROM inventory_boundaries;
+        UPDATE inventory_boundaries SET frozen_at=now(),decision='confirmed',decided_by=created_by;
         INSERT INTO inventory_boundaries(id,organisation_id,reporting_year,version,created_by)
         SELECT gen_random_uuid(),organisation_id,2024,2,id FROM profiles;
         UPDATE subsidiaries SET control='associate' WHERE legal_name='Other';
@@ -364,6 +382,176 @@ class LocalRelationalRehearsal(unittest.TestCase):
         ):
             rel.restore(self.snapshot('source'), self.snapshot('dest'), execute)
         execute.assert_not_called()
+        self.assert_mixed_history()
+
+    def assert_mixed_history(self):
+        self.database('source', _library())
+        # Synthetic dataset and partial issuance linked to the original frozen declaration.
+        stamped = self.database(
+            'source',
+            """
+            INSERT INTO reviewed_notices(kind,version,published_at,tr,en)
+              VALUES ('kvkk_disclosure','fixture',now(),'Synthetic disclosure','Synthetic disclosure');
+            INSERT INTO reviewed_notices(kind,version,published_at,tr,en)
+              VALUES ('kvkk_explicit_consent','fixture',now(),'Synthetic consent','Synthetic consent');
+            WITH capture AS (
+              SELECT b.*,gen_random_uuid() dataset_id,ARRAY[s.subsidiary_id] refs,
+                     jsonb_build_object('year',b.reporting_year) context,now() captured
+              FROM inventory_boundaries b JOIN inventory_boundary_subsidiaries s ON s.boundary_id=b.id
+              WHERE b.frozen_at IS NOT NULL
+            )
+            INSERT INTO report_datasets(id,organisation_id,boundary_id,reporting_year,selection,context,
+              schema_version,canonicalization,fingerprint_hex,referenced_subsidiary_ids,captured_by,captured_at,content)
+            SELECT dataset_id,organisation_id,id,reporting_year,'inventory',context,1,'tonyai-report-dataset-v1',
+              repeat('a',64),refs,created_by,captured,jsonb_build_object(
+                'datasetId',dataset_id,'organisationId',organisation_id,'context',context,'selection','inventory',
+                'schemaVersion',1,'capturedAt',to_char(captured AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                'fingerprint',jsonb_build_object('algorithm','sha256','canonicalization','tonyai-report-dataset-v1',
+                                                'hex',repeat('a',64)),
+                'boundary',jsonb_build_object('id',id,'organisationId',organisation_id,'reportingYear',reporting_year,
+                  'version',version,'decision',decision,'subsidiaryIds',refs),'resolvedSubsidiaryIds',refs
+              )::text FROM capture;
+            INSERT INTO report_issuances(id,organisation_id,dataset_id,reporting_year,canonicalization,
+              dataset_fingerprint_hex,status,gaps,language,template,include_methodology_notes,include_evidence_summary,
+              renderer_version,artifact_id,storage_path,size_bytes,sha256,referenced_subsidiary_ids,issued_by,issued_at)
+            SELECT gen_random_uuid(),organisation_id,id,reporting_year,canonicalization,fingerprint_hex,
+              'partial','[{"code":"coverage_gap"}]','en','executive_summary',false,false,'fixture',artifact,
+              organisation_id::text||'/'||artifact::text||'.pdf',1,repeat('b',64),referenced_subsidiary_ids,
+              captured_by,'2000-01-01' FROM report_datasets CROSS JOIN (SELECT gen_random_uuid() artifact) a
+            RETURNING issued_at=now();
+            """,
+        )
+        self.assertEqual(stamped, 't', 'expected report_issuances_guard to replace the supplied time')
+        flags = self.database('source', (rel.HERE / 'production_history_check.sql').read_text()).split('|')
+        self.assertEqual([i for i, flag in enumerate(flags, 1) if flag == 't'], [1, 2, 3, 5, 6, 7, 8, 9, 10, 20])
+        source, target = self.snapshot('source'), self.snapshot('dest')
+        reasons = {
+            'public.factor_releases', 'public.emission_factors', 'public.factor_parameters',
+            'public.unit_conversions', 'public.factor_release_events', 'public.invitations',
+            'public.reviewed_notices', 'inventory_boundaries_frozen', 'report_datasets_guard',
+            'report_issuances_guard', 'activity_records_entity_open', 'guard_year_exclusion_insert',
+            'inventory_boundary_subsidiaries_reportable', 'locations_company_holds_records',
+        }
+        execute = Mock()
+        with self.assertRaises(SafeFailure) as refused:
+            rel.restore(source, target, execute)
+        execute.assert_not_called()
+        expected = 'Historical restore blocked by ' + ', '.join(sorted(reasons)) + '.'
+        self.assertEqual(str(refused.exception), expected)
+        self.assert_matrix('dest')
+        self.assert_origin_history(source['tables'])
+        rel.reconcile(target, self.snapshot('dest'))
+        self.assert_install_history(source, target)
+
+    def assert_install_history(self, source, target):
+        history = {
+            'factor_releases', 'emission_factors', 'unit_conversions', 'factor_parameters',
+            'factor_release_events', 'invitations', 'reviewed_notices', 'inventory_boundaries',
+            'inventory_boundary_subsidiaries', 'inventory_boundary_sites', 'inventory_attribution_policies',
+            'inventory_applicability_cells', 'inventory_sources', 'report_datasets', 'report_issuances',
+        }
+        parents = ['organisations', 'profiles', 'chart_sector_colours', 'subsidiaries']
+        script = ['BEGIN;', rel.SETTINGS]
+        for table in ('auth.users', 'auth.identities'):
+            script.extend([rel._stage(table, rel._expected(source)[table]), rel._insert(table)])
+        for name in parents:
+            table = 'public.' + name
+            script.extend([rel._stage(table, source['tables'][table]), rel._insert(table)])
+        install = 'SELECT owner_transfer.install_history();'
+        for role in ['anon', 'authenticated', 'service_role', 'tonyai_runtime', 'tonyai_factor_loader']:
+            with self.subTest(role=role), self.assertRaisesRegex(RuntimeError, 'permission denied'):
+                self.database('dest', f'BEGIN; SET LOCAL ROLE {role}; ' + install)
+
+        def staged(tables):
+            statements = list(script)
+            manifest = [
+                'CREATE TEMP TABLE x_history_manifest(relation text PRIMARY KEY, value text NOT NULL) ON COMMIT DROP;',
+                'COPY pg_temp.x_history_manifest FROM STDIN;',
+            ]
+            for name in sorted(history):
+                table = 'public.' + name
+                statements.append(rel._stage(table, tables[table]))
+                hashes = []
+                for row in tables[table]:
+                    serial = ':'.join('-' if v is None else v.encode().hex() for _, v in sorted(row.items()))
+                    hashes.append(hashlib.sha256(serial.encode()).hexdigest())
+                value = hashlib.sha256(''.join(sorted(hashes)).encode()).hexdigest()
+                manifest.append(f'{name}\t{value}')
+            return '\n'.join([*statements, *manifest, r'\.'])
+
+        original = staged(source['tables'])
+        with self.assertRaisesRegex(RuntimeError, 'invitations_retired'):
+            self.database('dest', '\n'.join([
+                original, "SET LOCAL tonyai.history_table='invitations';", rel._insert('public.invitations'),
+            ]))
+        with self.assertRaisesRegex(RuntimeError, 'History manifest mismatch'):
+            self.database('dest', '\n'.join([
+                original, "UPDATE pg_temp.x_public_report_issuances SET issued_at=issued_at+interval '1 second';",
+                install,
+            ]))
+        rel.reconcile(target, self.snapshot('dest'))
+        invalid = deepcopy(source['tables'])
+        event = next(e for e in invalid['public.factor_release_events'] if e['event'] == 'rows_added')
+        event['row_count'] = str(int(event['row_count']) + 1)
+        with self.assertRaisesRegex(RuntimeError, 'Incomplete factor provenance'):
+            self.database('dest', staged(invalid) + '\n' + install)
+        rel.reconcile(target, self.snapshot('dest'))
+        self.database('dest', '\n'.join([
+            original, install, 'SET CONSTRAINTS ALL IMMEDIATE;', rel.CHECK_FKS,
+            *(rel._equal_sql('public.' + name) for name in sorted(history)),
+            rel._assert_sql("current_setting('session_replication_role')='origin'"), 'COMMIT;',
+        ]))
+        actual = self.snapshot('dest')
+        for name in sorted(history):
+            table = 'public.' + name
+            self.assertTrue(rel._bag(actual['tables'][table]) == rel._bag(source['tables'][table]), name)
+        with self.assertRaisesRegex(RuntimeError, 'unused destination'):
+            self.database('dest', install)
+
+    def assert_origin_history(self, tables):
+        # Probe individual INSERTs independently of admission. Return only the
+        # expected SQLSTATE and trigger function match, never the row or error.
+        begin = ['BEGIN;', rel.SETTINGS, rel._assert_sql("current_setting('session_replication_role')='origin'")]
+        for name, trigger, state in (
+            ('factor_releases', 'factor_releases_before_insert', 'TA011'),
+            ('factor_release_events', 'factor_release_events_before_insert', 'TA010'),
+            ('invitations', 'invitations_retired', '55000'),
+            ('inventory_boundaries', 'inventory_boundaries_frozen', 'TA014'),
+            ('report_datasets', 'report_datasets_guard', 'TA016'),
+            ('report_issuances', 'report_issuances_guard', 'TA017'),
+        ):
+            with self.subTest(trigger=trigger):
+                table = 'public.' + name
+                rows = tables[table]
+                if name == 'inventory_boundaries':
+                    rows = [r for r in rows if r['frozen_at']]
+                check = f"""
+                    DO $probe$
+                    DECLARE trace text;
+                    BEGIN
+                      BEGIN
+                        {rel._insert(table)}
+                      EXCEPTION WHEN OTHERS THEN
+                        GET STACKED DIAGNOSTICS trace = PG_EXCEPTION_CONTEXT;
+                        IF SQLSTATE = '{state}' AND strpos(trace, '{trigger}()') > 0 THEN RETURN; END IF;
+                        RAISE EXCEPTION 'Unexpected origin refusal';
+                      END;
+                      RAISE EXCEPTION 'Expected origin refusal';
+                    END $probe$;"""
+                self.database('dest', '\n'.join([*begin, rel._stage(table, rows), check, 'ROLLBACK;']))
+
+        # D-07 is a baseline mismatch. The actual publication guard permits
+        # original effective editions when disclosure precedes consent.
+        table = 'public.reviewed_notices'
+        notices = [
+            *begin,
+            rel._stage(table, tables[table]),
+            'INSERT INTO public.reviewed_notices SELECT * FROM pg_temp.x_public_reviewed_notices '
+            "ORDER BY (kind='kvkk_explicit_consent');",
+            rel._equal_sql(table),
+            'ROLLBACK;',
+        ]
+        self.database('dest', '\n'.join(notices))
 
     def test_numeric_fidelity(self):
         for literal in ['0.30000000000000004', '1e-310', '-0', '1e300']:
@@ -615,9 +803,9 @@ class LocalRelationalRehearsal(unittest.TestCase):
             't',
         )
 
-    def assert_matrix(self):
+    def assert_matrix(self, database='source'):
         names = self.database(
-            'source',
+            database,
             """
             SELECT n.nspname||'.'||c.relname,t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
               JOIN pg_namespace n ON n.oid=c.relnamespace

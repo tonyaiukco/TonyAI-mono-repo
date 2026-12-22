@@ -196,6 +196,71 @@ origin is restored. An alternative is separately approved provider-side
 verification on an isolated provider test project. A vanilla superuser pass
 cannot prove this permission. Do not grant privileges to force a pass.
 
+### Mixed history on an empty destination
+
+At #475 (`171ef0a8`), the release helper still stops capture, import,
+resume, verification, opening and activation at R-30. The relational
+projection covers 58 public tables and two Auth tables. The disposable
+PostgreSQL 17 test [test_historical_refusal](../tests/test_production_relational_postgres.py)
+applies the 113 baseline migrations and the owner history migration to both
+databases. Only the source receives a
+sent and accepted invitation before the identity migration retires the table.
+The mixed snapshot raises flags 1–3, 5–10 and 20. Admission refuses all 14
+affected classes before calling the writer.
+
+Separate rollback-only INSERT probes with origin triggers active distinguish
+the database restrictions from the admission checks.
+
+- D-01. `factor_releases_before_insert` rejects original sealed or withdrawn
+  releases (TA011). `factor_release_events_before_insert` rejects direct
+  event insertion (TA010). `invitations_retired` rejects even a completed
+  invitation (55000). Changing the insert order cannot resolve these refusals.
+- D-02. `inventory_boundaries_frozen` rejects the frozen version (TA014).
+  Without its parent, `report_datasets_guard` refuses the dataset (TA016)
+  and `report_issuances_guard` refuses the issuance (TA017). With the dataset
+  present on the source, the issuance guard replaces the supplied timestamp.
+- D-03. Admission also names `locations_company_holds_records`,
+  `activity_records_entity_open`, `inventory_boundary_subsidiaries_reportable`
+  and `guard_year_exclusion_insert` for the retired company and site,
+  associate and reopened year. The fixture does not prove a safe ordering.
+- D-07. Admission requires an identical notice baseline. In isolation,
+  `reviewed_notice_publication` accepts the effective disclosure followed by
+  consent with exact row equality. This grants no publication approval.
+
+The destination reconciles to its empty baseline after the probes.
+
+### Owner history migration
+
+The [history installer](../../packages/db/prisma/migrations/20261223010000_owner_history_install/migration.sql)
+has no client or application grant. Its test calls it directly after loading
+synthetic parent rows in the same transaction. The released writer still
+refuses the mixed snapshot. Keep the copy blocked until the guarded writer
+and independent readback have passed an isolated end-to-end rehearsal.
+
+The installer covers 15 relations, including the five factor tables, retired
+invitations, reviewed notices, versioned boundaries with their declarations,
+datasets and issuances. It preserves an exact reference baseline and refuses
+a partial library. It requires staging and a separate manifest from the same
+authenticated source. For each row order the fields by column name, encode
+non-null text as UTF-8 hex, encode NULL as a single hyphen and join with a
+colon. Hash each result with SHA-256. Hash the concatenation of all sorted
+lowercase hex digests, including duplicates, once per table. Keep the manifest
+private. The test checks rollback on changed issuance time and inconsistent
+factor event totals, then compares all 15 relations after commit.
+
+Use a direct owner login with no role switch, READ COMMITTED, origin mode
+and a top-level call in the locked transaction. Verify table ownership,
+private schema and function definitions, privileges and the English PostgreSQL
+call context on the matching isolated provider. A wrapper or different
+diagnostic format can cause refusal. Do not expand privileges to force a pass.
+The transaction must still reconcile every other table and check all keys.
+
+Stop before writing on unsupported history, including a legacy release sealed
+without a recorded seal event, a detached boundary declaration, or an old
+final that fails the current issuance rule. Do not invent events, replace an
+issuance, or discard these rows. The installer proof does not cover the
+retired site, locked activity or reopened-year ordering in the full writer.
+
 ## Generated SQL boundary
 
 `Database.execute` applies a denylist to internally generated SQL only. It
