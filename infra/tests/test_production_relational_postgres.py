@@ -348,6 +348,23 @@ class LocalRelationalRehearsal(unittest.TestCase):
         self.database(
             'source',
             """
+        BEGIN;
+        SET LOCAL tonyai.actor_id='10000000-0000-4000-8000-000000000001';
+        WITH granted AS (
+          INSERT INTO user_subsidiary_access(user_id,subsidiary_id,organisation_id,role,categories,kind)
+          SELECT user_id,subsidiary_id,organisation_id,role,categories,'central_reporter' FROM user_subsidiary_access
+          RETURNING *
+        )
+        INSERT INTO audit_log(id,user_id,organisation_id,action,entity,entity_id,diff)
+        SELECT gen_random_uuid(),user_id,organisation_id,'create','subsidiary_access',subsidiary_id::text,
+               jsonb_build_object('after',to_jsonb(granted)) FROM granted;
+        WITH removed AS (
+          DELETE FROM user_subsidiary_access WHERE kind='central_reporter' RETURNING *
+        )
+        INSERT INTO audit_log(id,user_id,organisation_id,action,entity,entity_id,diff)
+        SELECT gen_random_uuid(),user_id,organisation_id,'delete','subsidiary_access',subsidiary_id::text,
+               jsonb_build_object('before',to_jsonb(removed)) FROM removed;
+        COMMIT;
         UPDATE public.locations SET retired_at=now(),retired_by=(SELECT id FROM profiles);
         UPDATE public.subsidiaries SET retired_at=now(),retired_by=(SELECT id FROM profiles) WHERE node_type='company';
         INSERT INTO subsidiaries(id,organisation_id,legal_name,geography_code,node_type,parent_id,updated_at,sector)
@@ -369,6 +386,11 @@ class LocalRelationalRehearsal(unittest.TestCase):
           FROM reporting_year_closures;
         UPDATE reporting_year_closures SET reopened_at=now(),reopened_by=(SELECT id FROM profiles),
                                           reopen_reason='Synthetic reopening',open_key=NULL;
+        INSERT INTO reporting_year_closures(organisation_id,reporting_year,scope,closed_by,open_key)
+        SELECT organisation_id,2024,'organisation',id,organisation_id::text||':2024:organisation' FROM profiles;
+        INSERT INTO reporting_year_closure_exclusions(closure_id,organisation_id,subsidiary_id,category,reason)
+        SELECT id,organisation_id,'30000000-0000-4000-8000-000000000002','Electricity','Second exclusion'
+          FROM reporting_year_closures WHERE reopened_at IS NULL;
         COMMIT;""",
         )
         history = (ROOT / 'infra/scripts/production_history_check.sql').read_text()
@@ -425,6 +447,8 @@ class LocalRelationalRehearsal(unittest.TestCase):
         flags = self.database('source', (rel.HERE / 'production_history_check.sql').read_text()).split('|')
         self.assertEqual([i for i, flag in enumerate(flags, 1) if flag == 't'], [1, 2, 3, 5, 6, 7, 8, 9, 10, 20])
         source, target = self.snapshot('source'), self.snapshot('dest')
+        self.assertEqual(len(source['tables']['public.membership_access_removals']), 1)
+        self.assertEqual([r['kind'] for r in source['tables']['public.user_subsidiary_access']], ['assigned'])
         reasons = {
             'public.factor_releases', 'public.emission_factors', 'public.factor_parameters',
             'public.unit_conversions', 'public.factor_release_events', 'public.invitations',
@@ -450,13 +474,28 @@ class LocalRelationalRehearsal(unittest.TestCase):
             'inventory_boundary_subsidiaries', 'inventory_boundary_sites', 'inventory_attribution_policies',
             'inventory_applicability_cells', 'inventory_sources', 'report_datasets', 'report_issuances',
         }
-        parents = ['organisations', 'profiles', 'chart_sector_colours', 'subsidiaries']
-        script = ['BEGIN;', rel.SETTINGS]
+        parents = ['organisations', 'profiles', 'chart_sector_colours', 'subsidiaries', 'locations']
+        script = ['BEGIN;', rel.SETTINGS, "SET LOCAL tonyai.membership_pending = 'on';"]
         for table in ('auth.users', 'auth.identities'):
             script.extend([rel._stage(table, rel._expected(source)[table]), rel._insert(table)])
         for name in parents:
             table = 'public.' + name
-            script.extend([rel._stage(table, source['tables'][table]), rel._insert(table)])
+            script.append(rel._stage(table, source['tables'][table]))
+            if name in ('subsidiaries', 'locations'):
+                # Draft ordering fixture. Defer retirement until dependent
+                # history exists, keeping the original typed projection intact.
+                deferred = {'retired_at', 'retired_by', 'last_operating_month'}
+                cols = ','.join(c for c in rel.COLUMNS[table] if c not in deferred)
+                order = ' ORDER BY parent_id IS NOT NULL' if name == 'subsidiaries' else ''
+                # Keep a retired company's sector inactive at both steps.
+                # Otherwise the palette allocator appends two fresh audit events.
+                projection = cols.replace(
+                    'reporting_status',
+                    "CASE WHEN retired_at IS NULL THEN reporting_status ELSE 'inactive' END",
+                )
+                script.append(f'INSERT INTO {table} ({cols}) SELECT {projection} FROM pg_temp.x_public_{name}{order};')
+            else:
+                script.append(rel._insert(table))
         install = 'SELECT owner_transfer.install_history();'
         for role in ['anon', 'authenticated', 'service_role', 'tonyai_runtime', 'tonyai_factor_loader']:
             with self.subTest(role=role), self.assertRaisesRegex(RuntimeError, 'permission denied'):
@@ -496,17 +535,67 @@ class LocalRelationalRehearsal(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Incomplete factor provenance'):
             self.database('dest', staged(invalid) + '\n' + install)
         rel.reconcile(target, self.snapshot('dest'))
-        self.database('dest', '\n'.join([
-            original, install, 'SET CONSTRAINTS ALL IMMEDIATE;', rel.CHECK_FKS,
-            *(rel._equal_sql('public.' + name) for name in sorted(history)),
-            rel._assert_sql("current_setting('session_replication_role')='origin'"), 'COMMIT;',
-        ]))
+        self.assert_draft_order(source, history, parents, original, install)
         actual = self.snapshot('dest')
         for name in sorted(history):
             table = 'public.' + name
             self.assertTrue(rel._bag(actual['tables'][table]) == rel._bag(source['tables'][table]), name)
         with self.assertRaisesRegex(RuntimeError, 'unused destination'):
             self.database('dest', install)
+
+    def assert_draft_order(self, source, history, parents, original, install):
+        # Test-only D-03 fixture for the proposed transaction. No live adapter.
+        statements = [original, install]
+        expected = rel._expected(source)
+        order = rel._order(source['catalog'])
+        order.remove('public.reporting_year_revisions')
+        for table in [*order, 'public.reporting_year_revisions']:
+            if table.startswith('auth.') or table.removeprefix('public.') in history.union(parents):
+                continue
+            statements.append(rel._stage(table, expected[table]))
+            if table == 'public.reporting_year_closures':
+                continue
+            if table == 'public.reporting_year_closure_exclusions':
+                statements.append("""
+                    DO $closures$
+                    DECLARE s record;
+                    BEGIN
+                      FOR s IN SELECT * FROM pg_temp.x_public_reporting_year_closures
+                               ORDER BY reopened_at IS NULL, closed_at, id LOOP
+                        INSERT INTO public.reporting_year_closures
+                          (id,organisation_id,reporting_year,scope,subsidiary_id,closed_by,closed_at,open_key)
+                        VALUES (s.id,s.organisation_id,s.reporting_year,s.scope,s.subsidiary_id,
+                                s.closed_by,s.closed_at,s.organisation_id::text||':'||s.reporting_year||':'||
+                                coalesce(s.subsidiary_id::text,'organisation'));
+                        INSERT INTO public.reporting_year_closure_exclusions
+                          (closure_id,organisation_id,subsidiary_id,category,reason)
+                        SELECT closure_id,organisation_id,subsidiary_id,category,reason
+                          FROM pg_temp.x_public_reporting_year_closure_exclusions WHERE closure_id=s.id;
+                        IF s.reopened_at IS NOT NULL THEN
+                          UPDATE public.reporting_year_closures SET reopened_at=s.reopened_at,
+                            reopened_by=s.reopened_by,reopen_reason=s.reopen_reason,open_key=NULL WHERE id=s.id;
+                        END IF;
+                      END LOOP;
+                    END $closures$;
+                """)
+            elif expected[table]:
+                statements.append(rel._insert(table))
+        statements.extend([
+            """
+            UPDATE public.locations l SET retired_at=s.retired_at,retired_by=s.retired_by,
+              last_operating_month=s.last_operating_month FROM pg_temp.x_public_locations s
+              WHERE l.id=s.id AND s.retired_at IS NOT NULL;
+            UPDATE public.subsidiaries c SET retired_at=s.retired_at,retired_by=s.retired_by,
+              reporting_status=s.reporting_status
+              FROM pg_temp.x_public_subsidiaries s WHERE c.id=s.id AND s.retired_at IS NOT NULL;
+            """,
+            'SET CONSTRAINTS ALL IMMEDIATE;', rel.CHECK_FKS,
+            *(rel._equal_sql(table).replace('Relational verification failed', 'Mismatch in ' + table)
+              for table in expected),
+            rel._assert_sql("current_setting('session_replication_role')='origin'"), 'COMMIT;',
+        ])
+        self.database('dest', '\n'.join(statements))
+        rel.reconcile(source, self.snapshot('dest'))
 
     def assert_origin_history(self, tables):
         # Probe individual INSERTs independently of admission. Return only the

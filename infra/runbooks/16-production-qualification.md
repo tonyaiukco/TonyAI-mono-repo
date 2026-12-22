@@ -13,6 +13,21 @@ before provider access. No local rehearsal, flag or artifact can clear this
 stop. The checks below describe the required process once a hosted design
 and its enforcement have been separately approved and implemented.
 
+## Disposable provider check
+
+`test_restricted_provider` runs GoTrue v2.197.0 with signup disabled, no
+Send Email Hook and an isolated SMTP sink. With the target email provider
+disabled, direct password, signup, OTP, magic link, recovery and resend
+requests failed. The test observed no session, refresh token, one-time token,
+flow state or SMTP connection. With email enabled on the same synthetic
+database and signup still disabled, password login succeeded and an explicit
+recovery reached the sink once. The source kept its normal email setting.
+
+This test uses separate processes. It cannot prove managed settings, an
+in-place hosted transition, propagation to every instance or revocation of
+existing sessions. Verify the actual provider version, clean destination,
+managed and public policy and restricted access before any copy.
+
 ## DNS, managed certificates and origins
 
 1. Before changes, capture authoritative DNS for the QA pair, their ownership

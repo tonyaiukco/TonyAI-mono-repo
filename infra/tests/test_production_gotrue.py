@@ -105,7 +105,8 @@ class GoTrueProof(unittest.TestCase):
         self.database('postgres', 'CREATE DATABASE source TEMPLATE base; CREATE DATABASE dest TEMPLATE base;')
         # Only the disposable target uses this proof. No production DDL or
         # hosted Auth setting is emitted by the release command.
-        self.suppress_direct_mail = self._testMethodName != 'test_unprotected_mail_control'
+        restricted = self._testMethodName == 'test_restricted_provider'
+        self.suppress_direct_mail = not restricted and self._testMethodName != 'test_unprotected_mail_control'
         self.discard = self._testMethodName == 'test_discard_mutates_recovery'
         if self.suppress_direct_mail:
             self.database(
@@ -181,12 +182,13 @@ class GoTrueProof(unittest.TestCase):
         """,
         )
         self.headers = {}
+        self.keys = {}
         for name, port in [('source', 9999), ('dest', 9998)]:
             hook = 'no_direct_mail' if name == 'dest' and self.suppress_direct_mail else None
-            self.start_auth(name, port, hook)
+            self.start_auth(name, port, hook, email_enabled=not (restricted and name == 'dest'))
 
-    def start_auth(self, name, port, hook, enabled=True):
-        secret = secrets.token_hex(32)
+    def start_auth(self, name, port, hook, enabled=True, *, email_enabled=True):
+        secret = self.keys.setdefault(name, secrets.token_hex(32))
         self.headers[port] = admin_header(secret)
         hooks = []
         if hook:
@@ -220,7 +222,7 @@ class GoTrueProof(unittest.TestCase):
             '-e',
             'GOTRUE_SMTP_ADMIN_EMAIL=sender@example.invalid',
             '-e',
-            'GOTRUE_EXTERNAL_EMAIL_ENABLED=true',
+            f'GOTRUE_EXTERNAL_EMAIL_ENABLED={str(email_enabled).lower()}',
             '-e',
             'GOTRUE_MAILER_AUTOCONFIRM=true',
             '-e',
@@ -236,6 +238,54 @@ class GoTrueProof(unittest.TestCase):
             time.sleep(0.2)
         else:
             self.fail('Isolated GoTrue startup failed.')
+
+    def test_restricted_provider(self):
+        # The production switch must never become a new default for QA.
+        from auth_settings import managed_auth_settings, validate_auth_settings
+
+        self.assertIs(managed_auth_settings('https://qa.example.invalid')['external_email_enabled'], True)
+        credentials = dict(email=EMAIL, password=secrets.token_hex(24))
+        status, user = self.request(9998, '/admin/users', dict(credentials, email_confirm=True), True)
+        self.assertEqual(status, 200)
+        status, qa = self.request(9999, '/settings', None)
+        self.assertEqual(status, 200)
+        validate_auth_settings(qa)
+        status, closed = self.request(9998, '/settings', None)
+        self.assertEqual(status, 200)
+        self.assertIs(closed['disable_signup'], True)
+        self.assertIs(closed['external']['email'], False)
+        self.assertTrue(all(value is False for value in closed['external'].values()))
+        self.assertIs(closed['saml_enabled'], False)
+        self.assertIs(closed.get('passkeys_enabled', False), False)
+        for path, body in [
+            ('/token?grant_type=password', credentials),
+            ('/signup', credentials),
+            ('/otp', dict(email=EMAIL, create_user=False)),
+            ('/magiclink', dict(email=EMAIL)),
+            ('/recover', dict(email=EMAIL)),
+            ('/resend', dict(email=EMAIL, type='signup')),
+        ]:
+            with self.subTest(path=path):
+                status, response = self.request(9998, path, body)
+                self.assertIn(status, (400, 403, 422))
+                self.assertFalse('access_token' in response)
+        self.assertEqual(self.docker('exec', self.client, 'cat', '/tmp/attempts'), '')
+        self.assertEqual(self.database('dest', """
+            SELECT (SELECT count(*) FROM auth.sessions) + (SELECT count(*) FROM auth.refresh_tokens)
+                 + (SELECT count(*) FROM auth.one_time_tokens) + (SELECT count(*) FROM auth.flow_state)
+                 + (SELECT count(*) FROM auth.users WHERE last_sign_in_at IS NOT NULL
+                    OR nullif(recovery_token,'') IS NOT NULL OR nullif(confirmation_token,'') IS NOT NULL);
+        """), '0')
+        self.start_auth('dest', 9997, None)
+        status, settings = self.request(9997, '/settings', None)
+        self.assertEqual(status, 200)
+        validate_auth_settings(settings)
+        self.assertTrue(self.request(9999, '/settings', None) == [200, qa])
+        status, login = self.request(9997, '/token?grant_type=password', credentials)
+        self.assertEqual(status, 200)
+        self.assertTrue(login['user']['id'] == user['id'])
+        self.assertEqual(self.request(9997, '/recover', dict(email=EMAIL))[0], 200)
+        self.assertEqual(self.docker('exec', self.client, 'cat', '/tmp/attempts'), 'CM')
 
     def request(self, port, path, body, admin=False, token=None, method=None):
         headers = {'Content-Type': 'application/json'}

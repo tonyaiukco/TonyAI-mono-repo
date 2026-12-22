@@ -54,7 +54,7 @@ SUITES = {
         AUTH + name
         for name in (
             'test_held_mail_suppression', 'test_local_gotrue', 'test_unprotected_mail_control',
-            'test_discard_mutates_recovery', 'test_separate_verification', 'test_hook_faults', 'test_hook_configuration',
+            'test_discard_mutates_recovery', 'test_separate_verification', 'test_hook_faults', 'test_hook_configuration', 'test_restricted_provider',
         )
     ],
 }
