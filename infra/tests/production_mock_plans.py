@@ -37,6 +37,13 @@ def checks(stage):
             assertions.append(
                 'azapi_resource.communication["enabled"].body.properties.dataLocation == "Europe"'
             )
+        if stage in ('monitored', 'availability'):
+            assertions += [
+                'azapi_resource.storage_verify["enabled"].name == "tonyaiprod-production-verify"',
+                'azapi_resource.storage_verify_alert["enabled"].name == "tonyaiprod-production-storage-verify"',
+                'strcontains(azapi_resource.storage_verify_alert["enabled"].body.properties.criteria.allOf[0].query, '
+                'format("JobName startswith %s", jsonencode(azapi_resource.storage_verify["enabled"].name)))',
+            ]
         if stage == 'availability':
             assertions.extend(
                 [
@@ -80,6 +87,8 @@ def check_stages(folder, policy, source, run):
     test = folder / 'manual-release.tftest.hcl'
     permit_file = folder.parents[1] / 'production-permit.json'
     inputs_file = folder / 'release-inputs.json'
+    template = folder / 'monitoring.tf'
+    original = template.read_bytes() if folder.name == 'foundation' else None
     try:
         for stage in STAGES[folder.name]:
             lane, _, inputs, permit, _, _ = fixture(stage, policy)
@@ -115,10 +124,17 @@ def check_stages(folder, policy, source, run):
                 '}',
             ]
             test.write_text('\n'.join(lines))
+            if stage in ('monitored', 'availability'):
+                from production_monitoring import render
+
+                template.write_bytes(original)
+                render(template)
             result = run(folder, 'test', '-no-color', '-filter=' + test.name)
             if result.returncode:
                 raise RuntimeError(result.stdout + result.stderr)
             print('PASS: synthetic production stage ' + stage)
     finally:
+        if original is not None:
+            template.write_bytes(original)
         for path in (test, permit_file, inputs_file):
             path.unlink(missing_ok=True)

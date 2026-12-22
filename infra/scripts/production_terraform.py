@@ -232,6 +232,10 @@ def isolated_root(directory, lane, policy, inputs, permit):
     for name in expected | {'.terraform.lock.hcl'}:
         require(not (source / name).is_symlink(), 'Unexpected module symlink.')
         shutil.copyfile(source / name, root / name)
+    if lane == 'foundation' and permit['stage'] in ('monitored', 'availability'):
+        from production_monitoring import render
+
+        render(root / 'monitoring.tf')
     config = directory / 'config'
     config.mkdir()
     for name in CONFIG_FILES:
@@ -353,8 +357,13 @@ def _diagnostics_location_backfill(item, policy):
     )
 
 
-def inspect_plan(plan, stage, policy, *, recovered_bind=None):
+def inspect_plan(plan, stage, policy, *, recovered_bind=None, monitoring_repair=None):
     """Only additions explicitly scoped to this stage, no imports, destroys or replacements."""
+    if monitoring_repair is not None:
+        from production_monitoring import check_repair
+
+        require(stage == 'monitored', 'Monitoring repair requires the monitored stage.')
+        check_repair(plan, policy, monitoring_repair)
     if recovered_bind is not None:
         from production_recovery import inspect_bind
 
@@ -452,6 +461,7 @@ def inspect_plan(plan, stage, policy, *, recovered_bind=None):
                     actions == ['create']
                     or (name == 'communication' and stage == 'certificates')
                     or (name == 'storage_verify' and stage == 'monitored')
+                    or (name == 'storage_verify_alert' and monitoring_repair is not None)
                 ),
                 'Unexpected foundation change for this stage.',
             )
@@ -604,7 +614,10 @@ def invoke(lane, backend, inputs, action, authorization, *, owner, recovery=None
         observed = json.loads(call('show', '-json', str(plan), capture=True))
         if recovery is not None:
             return session.finish(observed, plan, checksum, action, call)
-        inspect_plan(observed, permit['stage'], owner.policy, recovered_bind=permit if recovered_bind else None)
+        if 'monitoring_repair_sha256' in owner.review:
+            inspect_plan(observed, permit['stage'], owner.policy, monitoring_repair=permit)
+        else:
+            inspect_plan(observed, permit['stage'], owner.policy, recovered_bind=permit if recovered_bind else None)
         verify_changed_tokens(owner, observed)
         if action == 'apply':
             owner.confirm('apply saved plan ' + scope, [permit, checksum], paid=True)

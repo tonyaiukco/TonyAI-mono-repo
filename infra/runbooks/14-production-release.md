@@ -481,6 +481,35 @@ a stage is unavailable, stop with ingress restricted. In particular, verify
 the sending domain independently before approving its ACS link. Do not
 proceed to opening immediately after the monitored stage.
 
+## Resume the partial monitoring stage
+
+Use this procedure only for `ContainerAppInvalidName` after the operator group
+and all three alerts were created. Keep ingress restricted. Verify both unlocked
+states, version retention, the four healthy state entries and their live ARM
+identities, the intended recipient and routing, and the absence of the job.
+Stop on any other outcome. A missing verification can trigger the storage alert.
+
+Keep the original accepted source, seal, candidate, inputs, proofs and receipts.
+Copy the previous private monitoring review verbatim to
+`monitoring-original-review.json`. In a clean helper checkout descended from
+`04d027fb365e2987725028a207ec3fe96a8f47f2` review the six-file repair diff.
+Change only `helper_sha` to that reviewed commit and add
+`monitoring_repair_sha256` with the canonical digest of the original review.
+Repeat the access, CI, QA and monitoring prerequisites. Separately approve
+`plan --stage monitored` and `apply --stage monitored` with the original
+`--source`, including fresh cost and saved-plan approvals.
+
+The production helper renders the pinned monitoring template in its isolated
+foundation copy for monitored and availability. Keep that rendering for later
+availability work. Expect exactly one new job `tonyaiprod-production-verify`
+and one in-place change to the JobName filter on the existing
+`tonyaiprod-production-storage-verify` alert. No other resource may change.
+Never rename the rule, import resources or edit state. After either outcome
+verify both states and locks again. Check the job image, pinned secret
+references, cleanup hold, 02:00 UTC schedule, alert query and operator routing.
+Verify execution and actual alert receipt under runbook 16 before claiming
+monitoring works. Do not open ingress or release any customer hold.
+
 ## Evidence and independent review
 
 Use the protected owner directory with file mode 0600. Put each named gate's
