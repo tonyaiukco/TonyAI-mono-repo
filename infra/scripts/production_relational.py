@@ -4,6 +4,7 @@ No network or file transport. Both adapters own their credentials and swallow
 all subprocess output on failure. Treat even a partial snapshot as sensitive.
 """
 
+import hashlib
 import json
 import re
 from collections import Counter
@@ -18,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 APP = json.loads((HERE / 'production_relational_fields.json').read_text())
 AUTH = {
     'users': (
-        'instance_id id aud role email email_confirmed_at invited_at last_sign_in_at '
+        'instance_id id aud role email encrypted_password email_confirmed_at invited_at last_sign_in_at '
         'raw_app_meta_data raw_user_meta_data created_at updated_at banned_until '
         'is_sso_user deleted_at is_anonymous'
     ),
@@ -27,7 +28,7 @@ AUTH = {
 # Never select these fields. The SQL readback counts any remaining credentials.
 OMIT = {
     'users': (
-        'encrypted_password confirmation_token confirmation_sent_at recovery_token '
+        'confirmation_token confirmation_sent_at recovery_token '
         'recovery_sent_at email_change_token_new email_change email_change_sent_at '
         'is_super_admin phone phone_confirmed_at phone_change phone_change_token '
         'phone_change_sent_at confirmed_at email_change_token_current '
@@ -67,7 +68,44 @@ REVIEW_ONLY = {
     'public.unit_conversions',
     'public.factor_parameters',
 }
-HOLD = '9999-12-31 00:00:00+00'
+LIBRARY = REVIEW_ONLY - {'public.invitations', 'public.reviewed_notices'}
+HISTORY = REVIEW_ONLY | {
+    'public.inventory_boundaries', 'public.inventory_boundary_subsidiaries',
+    'public.inventory_boundary_sites', 'public.inventory_attribution_policies',
+    'public.inventory_applicability_cells', 'public.inventory_sources',
+    'public.report_datasets', 'public.report_issuances',
+}
+MANIFEST = """CREATE TEMP TABLE x_history_manifest(relation text PRIMARY KEY, value text NOT NULL) ON COMMIT DROP;
+COPY pg_temp.x_history_manifest FROM STDIN;"""
+INSTALL = 'SELECT owner_transfer.install_history();'
+# Exclusions require an open organisation closure created in this transaction.
+CLOSURES = """DO $closures$
+DECLARE s record;
+BEGIN
+  FOR s IN SELECT * FROM pg_temp.x_public_reporting_year_closures
+           ORDER BY reopened_at IS NULL, closed_at, id LOOP
+    INSERT INTO public.reporting_year_closures
+      (id,organisation_id,reporting_year,scope,subsidiary_id,closed_by,closed_at,open_key)
+    VALUES (s.id,s.organisation_id,s.reporting_year,s.scope,s.subsidiary_id,
+            s.closed_by,s.closed_at,s.organisation_id::text||':'||s.reporting_year||':'||
+            coalesce(s.subsidiary_id::text,'organisation'));
+    INSERT INTO public.reporting_year_closure_exclusions
+      (closure_id,organisation_id,subsidiary_id,category,reason)
+    SELECT closure_id,organisation_id,subsidiary_id,category,reason
+      FROM pg_temp.x_public_reporting_year_closure_exclusions WHERE closure_id=s.id;
+    IF s.reopened_at IS NOT NULL THEN
+      UPDATE public.reporting_year_closures SET reopened_at=s.reopened_at,
+        reopened_by=s.reopened_by,reopen_reason=s.reopen_reason,open_key=NULL WHERE id=s.id;
+    END IF;
+  END LOOP;
+END $closures$;"""
+RETIRE = """UPDATE public.locations l SET retired_at=s.retired_at,retired_by=s.retired_by,
+  last_operating_month=s.last_operating_month FROM pg_temp.x_public_locations s
+  WHERE l.id=s.id AND s.retired_at IS NOT NULL;
+UPDATE public.subsidiaries c SET retired_at=s.retired_at,retired_by=s.retired_by,
+  reporting_status=s.reporting_status
+  FROM pg_temp.x_public_subsidiaries s WHERE c.id=s.id AND s.retired_at IS NOT NULL;"""
+FORMAT = 'tonyai-account-transfer-v2'
 SETTINGS = """SET LOCAL search_path = pg_catalog, public;
 SET LOCAL TIME ZONE 'UTC';
 SET LOCAL DateStyle = 'ISO, YMD';
@@ -77,8 +115,7 @@ SET LOCAL lock_timeout = '5s';"""
 UNSUPPORTED = """EXISTS(SELECT FROM auth.users WHERE phone IS NOT NULL OR is_super_admin IS TRUE
                    OR nullif(email_change,'') IS NOT NULL OR nullif(phone_change,'') IS NOT NULL)
               OR EXISTS(SELECT FROM auth.mfa_factors)"""
-CREDENTIALS = """EXISTS(SELECT FROM auth.users WHERE coalesce(encrypted_password,'') <> ''
-                   OR coalesce(confirmation_token,'') <> '' OR coalesce(recovery_token,'') <> ''
+CREDENTIALS = """EXISTS(SELECT FROM auth.users WHERE coalesce(confirmation_token,'') <> '' OR coalesce(recovery_token,'') <> ''
                    OR coalesce(email_change_token_current,'') <> '' OR coalesce(email_change_token_new,'') <> ''
                    OR coalesce(reauthentication_token,'') <> '' OR coalesce(phone_change_token,'') <> '')
               OR EXISTS(SELECT FROM auth.sessions) OR EXISTS(SELECT FROM auth.refresh_tokens)
@@ -113,6 +150,18 @@ def _invoke(adapter, sql):
 def _catalog():
     # No credentials, session contents, provider logs or Storage object bytes.
     return """SELECT jsonb_build_object(
+      'history', (SELECT count(*)=2 AND bool_and(
+              n.nspowner=session_user::regrole AND p.proowner=n.nspowner AND NOT p.prosecdef
+              AND l.lanname='plpgsql' AND p.proconfig IS NOT DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp']
+              AND NOT EXISTS (SELECT FROM aclexplode(coalesce(n.nspacl,acldefault('n',n.nspowner))) a
+                              WHERE a.grantee<>n.nspowner)
+              AND NOT EXISTS (SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+                              WHERE a.grantee<>p.proowner)
+              AND (p.oid::regprocedure::text,encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')) IN (
+                ('owner_transfer.installing(oid)','a1a02aaf53ed4fb60fb6dd179759b7e437110b2b80c41b8c033dda0ed1e778f7'),
+                ('owner_transfer.install_history()','1fe4799f7c352f19603edc755ba4acb00fd4b9c79b00bdd67513761d5c62ce20')))
+            FROM pg_namespace n JOIN pg_proc p ON p.pronamespace=n.oid JOIN pg_language l ON l.oid=p.prolang
+            WHERE n.nspname='owner_transfer'),
       'version', current_setting('server_version_num'),
       'auth_version', (SELECT max(version) FROM auth.schema_migrations),
       'migrations', (SELECT jsonb_agg(jsonb_build_array(migration_name, checksum)
@@ -188,6 +237,7 @@ def capture(query):
 {SETTINGS}
 {EMPTY_STORES}
 SELECT jsonb_build_object(
+ 'format', '{FORMAT}',
  'snapshot_at', now()::text,
  'catalog', ({_catalog()}),
  'demo_clear', (SELECT bool_and(found=0 AND verdict='PASS') FROM ({checks}) demo),
@@ -203,6 +253,7 @@ COMMIT;"""
 def _inventory(catalog):
     _require(
         catalog['origin'] is True
+        and catalog['history'] is True
         and catalog['pending'] is False
         and catalog['sequences'] == 0
         and catalog['auth_version']
@@ -250,6 +301,14 @@ def _auth(tables):
     _require(len(users) == len(tables['auth.users']))
     linked = set()
     for uid, user in users.items():
+        verifier = user['encrypted_password']
+        _require(
+            verifier in (None, '') or re.fullmatch(r'\$2[aby]\$(?:0[4-9]|1[0-5])\$[./A-Za-z0-9]{53}', verifier),
+            'Unsupported password verifier.',
+        )
+        if user['banned_until'] is not None:
+            _require(_instant(user['banned_until']) != _instant('9999-12-31 00:00:00+00'),
+                     'Legacy transfer hold is unsupported.')
         _require(
             str(UUID(uid)) == uid
             and user['role'] == user['aud'] == 'authenticated'
@@ -362,6 +421,8 @@ def _pending(snapshot):
     invitations = _counts(tables['public.invitation_issuances'], _invitation, snapshot['snapshot_at'])
     storage = _counts(tables['public.storage_intents'], _storage, snapshot['snapshot_at'])
     refusals = []
+    if any(r['status'] != 'sent' or not r['sent_at'] for r in tables['public.membership_notices']):
+        refusals.append('Pending or retryable membership delivery.')
     if invitations:
         refusals.append('Outstanding QA invitations require disposition before capture. ' + invitations)
     if storage:
@@ -373,7 +434,8 @@ def _pending(snapshot):
 @_guard
 def validate_source(snapshot):
     _require(
-        set(snapshot) == {'snapshot_at', 'catalog', 'demo_clear', 'unsupported_auth', 'credentials', 'tables'}
+        snapshot.get('format') == FORMAT
+        and set(snapshot) == {'format', 'snapshot_at', 'catalog', 'demo_clear', 'unsupported_auth', 'credentials', 'tables'}
         and type(snapshot['credentials']) is bool
     )
     _require(
@@ -497,14 +559,6 @@ def validate_storage(snapshot, index):
             )
 
 
-def _expected(source):
-    # No old session, password or live invitation can be used. Keep original
-    # restriction timestamps in the encrypted source until approved activation.
-    tables = dict(source['tables'])
-    tables['auth.users'] = [dict(row, banned_until=HOLD) for row in tables['auth.users']]
-    return tables
-
-
 def _bag(rows):
     return Counter(tuple(sorted(row.items())) for row in rows)
 
@@ -517,7 +571,7 @@ def reconcile(source, actual):
         source['catalog'] == actual['catalog'] and actual['credentials'] is False,
         'Provider, migration, privilege or authorization drift.',
     )
-    for table, rows in _expected(source).items():
+    for table, rows in source['tables'].items():
         _require(_bag(rows) == _bag(actual['tables'][table]), 'Private row reconciliation failed.')
 
 
@@ -535,6 +589,8 @@ def _order(catalog):
     edges['public.audit_log'].add('public.organisations')
     # The sector allocator must see historical slots or it will append fresh audit rows.
     edges['public.subsidiaries'].add('public.chart_sector_colours')
+    for table in HISTORY:
+        edges[table].update({'public.profiles', 'public.locations', 'public.organisations'})
     edges['public.inventory_boundary_subsidiaries'].add('public.subsidiaries')
     edges['public.inventory_boundary_sites'].add('public.locations')
     edges['public.period_locks'].add('public.activity_records')
@@ -586,7 +642,23 @@ def _stage(table, rows):
     return '\n'.join(lines + [r'\.'])
 
 
+def _manifest(tables):
+    lines = [MANIFEST]
+    for table in sorted(HISTORY):
+        hashes = []
+        for row in tables[table]:
+            serial = ':'.join('-' if v is None else v.encode().hex() for _, v in sorted(row.items()))
+            hashes.append(hashlib.sha256(serial.encode()).hexdigest())
+        value = hashlib.sha256(''.join(sorted(hashes)).encode()).hexdigest()
+        lines.append(table.split('.')[1] + '\t' + value)
+    return '\n'.join(lines + [r'\.'])
+
+
 def _insert(table):
+    if table == 'public.reporting_year_closures':
+        return CLOSURES
+    if table == 'public.reporting_year_closure_exclusions':
+        return None
     fields = ','.join(f'"{col}"' for col in COLUMNS[table])
     temp = 'pg_temp.x_' + table.replace('.', '_')
     # The issued-ID registry, revisions and home membership
@@ -612,17 +684,26 @@ def _insert(table):
             'phone_change',
             'phone_change_token',
             'reauthentication_token',
-            'encrypted_password',
         )
         fields_read = fields + ", ''" * len(blank)
         fields += ',' + ','.join(blank)
     elif table == 'public.organisations':
         fields_read = ','.join('NULL' if col == 'archived_at' else f'"{col}"' for col in COLUMNS[table])
+    elif table == 'public.locations':
+        fields_read = ','.join(
+            'NULL' if col in ('retired_at', 'retired_by', 'last_operating_month') else f'"{col}"'
+            for col in COLUMNS[table]
+        )
     elif table == 'public.subsidiaries':
+        # Keep a retired company inactive to avoid new sector allocation and audit events.
+        fields_read = ','.join({
+            'retired_at': 'NULL', 'retired_by': 'NULL',
+            'reporting_status': "CASE WHEN retired_at IS NULL THEN reporting_status ELSE 'inactive' END",
+        }.get(col, f'"{col}"') for col in COLUMNS[table])
         return f"""WITH RECURSIVE tree AS (
            SELECT s.*,0 depth FROM {temp} s WHERE parent_id IS NULL
            UNION ALL SELECT s.*,t.depth+1 FROM {temp} s JOIN tree t ON s.parent_id=t.id)
-           INSERT INTO {table} ({fields}) SELECT {fields} FROM tree ORDER BY depth;"""
+           INSERT INTO {table} ({fields}) SELECT {fields_read} FROM tree ORDER BY depth;"""
     else:
         fields_read = fields
     return f'INSERT INTO {table} ({fields}) SELECT {fields_read} FROM {temp} {tail};'
@@ -743,6 +824,76 @@ def _activity_conflicts(records):
     return conflicts
 
 
+def _supported_final(dataset):
+    doc = json.loads(dataset['content'])
+    coverage = doc.get('coverage', {})
+    obligations = coverage.get('obligations')
+    return (
+        dataset['selection'] == 'inventory' and doc['boundary']['decision'] == 'confirmed'
+        and coverage.get('gaps') == []
+        and ((isinstance(obligations, list) and bool(obligations)) or (
+            type(doc.get('schemaVersion')) is int and doc['schemaVersion'] >= 5 and any(
+                str(scope.get('scope')) in ('1', '2') and isinstance(scope.get('countedRecordIds'), list)
+                and scope['countedRecordIds'] for scope in doc.get('scopes', [])
+            )
+        ))
+    )
+
+
+def _invalid_library(tables):
+    # Match the owner installer's provenance refusal before reserving the receipt.
+    releases = {r['id']: r for r in tables['public.factor_releases'] if r['id']}
+    invalid = set()
+    loaded, sealed, withdrawn = set(), set(), set()
+    recorded, held = Counter(), Counter()
+    for event in tables['public.factor_release_events']:
+        key = event['release_id']
+        release = releases.get(key)
+        if not release:
+            invalid.add('public.factor_release_events')
+            continue
+        action = event['event']
+        if action == 'loaded' and release['publisher'] and all(
+            event[k] == release[k] for k in ('publisher', 'edition')
+        ):
+            loaded.add(key)
+        if action in ('sealed', 'withdrawn'):
+            field = action + '_at'
+            stamp = json.loads(event['detail'] or '{}').get(field)
+            if stamp and release[field] and _instant(stamp) == _instant(release[field]):
+                (sealed if action == 'sealed' else withdrawn).add(key)
+        if action in ('rows_added', 'rows_deleted'):
+            recorded[key, event['table_name']] += int(event['row_count']) * (1 if action == 'rows_added' else -1)
+    for row in tables['public.factor_releases']:
+        key = row['id']
+        if key not in loaded or key not in sealed or (row['status'] == 'withdrawn' and key not in withdrawn):
+            invalid.add('public.factor_releases')
+    for table in LIBRARY - {'public.factor_releases', 'public.factor_release_events'}:
+        for row in tables[table]:
+            if row['release_id'] not in releases:
+                invalid.add(table)
+            else:
+                held[row['release_id'], table.split('.')[1]] += 1
+    if held != recorded:
+        invalid.add('public.factor_release_events')
+    return invalid
+
+
+def _settled_legacy(row, tables):
+    if row['status'] in ('accepted', 'revoked'):
+        return bool(row['accepted_at'] if row['status'] == 'accepted' else row['revoked_at'])
+    if row['status'] not in ('pending', 'sent'):
+        return False
+    # The legacy row never changes after retirement. All generations have
+    # already passed the terminal-state and timestamp checks in _pending.
+    home = next((p['organisation_id'] for p in tables['public.profiles'] if p['id'] == row['profile_id']), None)
+    return bool(home and any(
+        r['profile_id'] == row['profile_id'] and r['organisation_id'] == home
+        and r['expiry_basis'] == 'auth_link' and r['issued_at'] == row['created_at']
+        for r in tables['public.invitation_issuances']
+    ))
+
+
 @_guard
 def validate_target(source, target):
     validate_source(source)
@@ -753,14 +904,12 @@ def validate_target(source, target):
     )
     tables = source['tables']
     companies = {r['id']: r for r in tables['public.subsidiaries']}
-    retired = {k for k, v in companies.items() if v['retired_at'] is not None}
     groups = {k for k, v in companies.items() if v['node_type'] == 'sector_group'}
     unreportable = groups | {k for k, v in companies.items() if v['control'] == 'associate'}
-    closed = {r['id'] for r in tables['public.locations'] if r['retired_at'] is not None}
     valid_closures = {
         (r['id'], r['organisation_id'])
         for r in tables['public.reporting_year_closures']
-        if r['reopened_at'] is None and r['scope'] == 'organisation'
+        if r['scope'] == 'organisation' and (r['reopened_at'] is None or r['reopened_by'])
     }
     organisations = {r['id'] for r in tables['public.organisations']}
     records = tables['public.activity_records']
@@ -773,11 +922,26 @@ def validate_target(source, target):
     declared = {
         (r['boundary_id'], r['subsidiary_id']): r for r in tables['public.inventory_boundary_subsidiaries']
     }
+    boundaries = {r['id']: r for r in tables['public.inventory_boundaries']}
+    datasets = {r['id']: r for r in tables['public.report_datasets']}
+    superseded = {
+        b['id'] for b in boundaries.values() if b['frozen_at'] and any(
+            (v['organisation_id'], v['reporting_year']) == (b['organisation_id'], b['reporting_year'])
+            and int(v['version']) > int(b['version']) for v in boundaries.values() if v is not b
+        )
+    }
     conflicts = _activity_conflicts(records)
+    invalid_sites = {
+        site['id'] for site in tables['public.locations'] if site['retired_at'] and not site['retired_by']
+    }
     blockers = {
         'activity_records_slot_kind': 'activity_records_slot_kind' in conflicts,
         'activity_records_single_entry': 'activity_records_single_entry' in conflicts,
-        'report_datasets_guard': bool(tables['public.report_datasets']),
+        'report_datasets_guard': any(
+            not r['captured_at'] or not (b := boundaries.get(r['boundary_id'])) or not b['frozen_at']
+            or (r['organisation_id'], r['reporting_year']) != (b['organisation_id'], b['reporting_year'])
+            for r in datasets.values()
+        ),
         'import_batches_storage_path_fixed': any(
             row['storage_path'] is not None
             and row['storage_path']
@@ -792,6 +956,12 @@ def validate_target(source, target):
             or companies[row['subsidiary_id']]['organisation_id'] != row['organisation_id']
             for suffix in ('entities', 'cells', 'policies', 'sources')
             for row in tables['public.boundary_declaration_' + suffix]
+        ) or any(
+            r['source_boundary_id'] is not None and (
+                not (b := boundaries.get(r['source_boundary_id']))
+                or (r['organisation_id'], r['reporting_year'], r['source_version'], r['source_decision'])
+                != (b['organisation_id'], b['reporting_year'], b['version'], b['decision'])
+            ) for r in tables['public.boundary_declarations']
         ),
         'boundary_require_live_node': any(
             r['subsidiary_id'] not in companies
@@ -821,29 +991,51 @@ def validate_target(source, target):
             or (r['role'] == 'super_admin' and r['organisation_id'] not in masters)
             for r in grants
         ),
-        'subsidiaries_parent_active': any(r['parent_id'] in retired for r in companies.values()),
+        'subsidiaries_parent_active': any(
+            r['parent_id'] and (not (parent := companies.get(r['parent_id']))
+            or parent['organisation_id'] != r['organisation_id']
+            or (parent['retired_at'] and not parent['retired_by'])) for r in companies.values()
+        ),
         'locations_company_holds_records': any(
-            r['subsidiary_id'] in retired | groups for r in tables['public.locations']
+            r['subsidiary_id'] in groups or (
+                (company := companies.get(r['subsidiary_id'])) and company['retired_at'] and not company['retired_by']
+            ) for r in tables['public.locations']
         ),
         'activity_records_entity_open': any(
-            r['subsidiary_id'] in retired | unreportable or r['location_id'] in closed
+            r['subsidiary_id'] in unreportable or r['location_id'] in invalid_sites
             for r in tables['public.activity_records']
         ),
         'inventory_boundary_subsidiaries_reportable': any(
-            r['subsidiary_id'] in unreportable for r in tables['public.inventory_boundary_subsidiaries']
+            r['subsidiary_id'] in groups or (r['subsidiary_id'] in unreportable and r['boundary_id'] not in superseded)
+            for r in tables['public.inventory_boundary_subsidiaries']
         ),
         'guard_year_exclusion_insert': any(
             (r['closure_id'], r['organisation_id']) not in valid_closures
             for r in tables['public.reporting_year_closure_exclusions']
         ),
-        'report_issuances_guard': bool(tables['public.report_issuances']),
+        'report_issuances_guard': any(
+            not r['issued_by'] or not r['reporting_year'] or not (d := datasets.get(r['dataset_id']))
+            or (r['organisation_id'], r['reporting_year'], r['dataset_fingerprint_hex'])
+            != (d['organisation_id'], d['reporting_year'], d['fingerprint_hex'])
+            or (r['status'] == 'final' and not _supported_final(d))
+            for r in tables['public.report_issuances']
+        ),
         'inventory_boundaries_frozen': any(
-            r['frozen_at'] is not None for r in tables['public.inventory_boundaries']
+            r['frozen_at'] is not None and (not r['reporting_year'] or not r['created_by'])
+            for r in boundaries.values()
         ),
     }
+    library_present = any(target['tables'][t] for t in LIBRARY)
+    invalid = _invalid_library(tables)
+    if any(not _settled_legacy(r, tables) for r in tables['public.invitations']):
+        invalid.add('public.invitations')
+    if any(not all(r.values()) for r in tables['public.reviewed_notices']):
+        invalid.add('public.reviewed_notices')
     for table, rows in target['tables'].items():
         if table in REVIEW_ONLY:
-            blockers[table] = _bag(rows) != _bag(tables[table])
+            blockers[table] = table in invalid or (
+                (rows or (table in LIBRARY and library_present)) and _bag(rows) != _bag(tables[table])
+            )
         else:
             _require(not rows, 'Unexpected target content.')
     reasons = [name for name, failed in blockers.items() if failed]
@@ -854,7 +1046,7 @@ def validate_target(source, target):
 def restore(source, target, execute):
     """Call only inside the owner-confirmed transfer lock with sealed inputs."""
     validate_target(source, target)
-    expected = _expected(source)
+    expected = source['tables']
     order = _order(source['catalog'])
     script = [
         'BEGIN ISOLATION LEVEL READ COMMITTED;',
@@ -880,11 +1072,18 @@ def restore(source, target, execute):
     for table in order:
         script.append(_stage(table, expected[table]))
         script.append(
-            _equal_sql(table) if table in REVIEW_ONLY else _assert_sql(f'NOT EXISTS(SELECT FROM {table})')
+            _equal_sql(table) if target['tables'][table] else _assert_sql(f'NOT EXISTS(SELECT FROM {table})')
         )
+    script.append(_manifest(expected))
+    installed = False
     for table in order:
-        if expected[table] and table not in REVIEW_ONLY:
-            script.append(_insert(table))
+        if table in HISTORY:
+            if not installed:
+                script.append(INSTALL)
+                installed = True
+        elif expected[table] and (statement := _insert(table)):
+            script.append(statement)
+    script.append(RETIRE)
     script.append("""UPDATE public.organisations o SET archived_at=s.archived_at
        FROM pg_temp.x_public_organisations s WHERE s.id=o.id AND s.archived_at IS NOT NULL;""")
     script.append('SET CONSTRAINTS ALL IMMEDIATE;')

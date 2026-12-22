@@ -9,12 +9,10 @@ import secrets
 import sys
 import time
 import unittest
-from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-import production_qualification_activation as activation
 import production_relational as rel
 import test_production_relational_postgres as pg
 
@@ -99,13 +97,16 @@ class GoTrueProof(unittest.TestCase):
         ledger = pg._provider_fixture().split('CREATE TABLE public._prisma_migrations', 1)[1]
         self.database(
             'base',
+            # Replace the synthetic NULL callback with the provider JWT subject projection.
+            "CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS "
+            "$$ SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$; "
             'ALTER SCHEMA auth OWNER TO auth_admin; ALTER FUNCTION auth.uid() OWNER TO auth_admin; '
             'CREATE TABLE public._prisma_migrations' + ledger,
         )
         self.database('postgres', 'CREATE DATABASE source TEMPLATE base; CREATE DATABASE dest TEMPLATE base;')
         # Only the disposable target uses this proof. No production DDL or
         # hosted Auth setting is emitted by the release command.
-        restricted = self._testMethodName == 'test_restricted_provider'
+        restricted = self._testMethodName in ('test_restricted_provider', 'test_local_gotrue')
         self.suppress_direct_mail = not restricted and self._testMethodName != 'test_unprotected_mail_control'
         self.discard = self._testMethodName == 'test_discard_mutates_recovery'
         if self.suppress_direct_mail:
@@ -331,13 +332,22 @@ class GoTrueProof(unittest.TestCase):
         VALUES ('20000000-0000-4000-8000-000000000001','Isolated test','TR','TR',now());
         INSERT INTO public.profiles (id,email,full_name,role,organisation_id,updated_at,disabled_at)
         SELECT id,email,'Fixture','standard_user','20000000-0000-4000-8000-000000000001',now(),
-               CASE WHEN email='disabled@example.invalid' THEN now() END FROM auth.users;""",
+               CASE WHEN email='disabled@example.invalid' THEN now() END FROM auth.users;
+        UPDATE auth.users SET banned_until=now()+interval '1 year' WHERE email='disabled@example.invalid';
+        INSERT INTO public.subsidiaries (id,organisation_id,legal_name,geography_code,node_type,updated_at)
+        SELECT '30000000-0000-4000-8000-000000000001',id,'Holding','TR','holding',now() FROM organisations;
+        INSERT INTO public.user_subsidiary_access(user_id,subsidiary_id,organisation_id,role,categories)
+        SELECT id,'30000000-0000-4000-8000-000000000001',organisation_id,role,ARRAY['Electricity'] FROM profiles;
+        INSERT INTO public.organisations (id,legal_name,country,geography_code,updated_at)
+        VALUES ('20000000-0000-4000-8000-000000000002','Denied tenant','TR','TR',now());""",
         )
         inventory = self.database('source', "select tablename from pg_tables where schemaname='auth';")
         self.assertEqual(set(inventory.splitlines()) - rel.PROVIDER['auth'], set())
         source = self.snapshot('source')
         dest = self.snapshot('dest')
-        rel.restore(source, dest, lambda sql: self.database('dest', sql))
+        # Commit succeeded but the reply was lost. Resume must only read the same rows.
+        from test_production_transfer import rehearsal_copy
+        rehearsal_copy(self, source)
         rel.reconcile(source, self.snapshot('dest'))
         self.assertTrue(source['credentials'])
         uid = tokens['user']['id']
@@ -351,73 +361,63 @@ class GoTrueProof(unittest.TestCase):
         check = dict(type='recovery', token_hash=link['hashed_token'])
         self.assertIn(self.request(9998, '/verify', check)[0], (400, 403))
         code = self.request(9998, '/token?grant_type=password', dict(email=EMAIL, password=old))[0]
-        self.assertEqual(code, 400)
-        with self.assertRaises(rel.SafeFailure):
-            activation._eligible(source, user['id'])
-        status, blocked = self.request(
-            9998, '/admin/generate_link', dict(type='recovery', email=DISABLED), True
-        )
-        if status == 200:
-            status, _ = self.request(
-                9998, '/verify', dict(type='recovery', token_hash=blocked['hashed_token'])
-            )
-        self.assertIn(status, (400, 403, 422))
-        self.assert_held_through_sync(uid, old, EMAIL)
-        tx, audit_check = activation._statements(source, uid, 'f' * 64)
-        self.database('dest', tx)
-        self.assertEqual(json.loads(self.database('dest', audit_check)), {'verified': True})
+        self.assertIn(code, (400, 403, 422))
         self.assertEqual(self.docker('exec', self.client, 'cat', '/tmp/attempts'), '')
-        code = self.request(9998, '/token?grant_type=password', dict(email=EMAIL, password=old))[0]
-        self.assertEqual(code, 400)
-        self.assertIn(self.request(9998, '/verify', check)[0], (400, 403))
-        status, new = self.request(9998, '/admin/generate_link', dict(type='recovery', email=EMAIL), True)
+        self.start_auth('dest', 9997, None)
+        self.assertEqual(self.docker('exec', self.client, 'cat', '/tmp/attempts'), '')
+        status, original = self.request(9997, '/token?grant_type=password', dict(email=EMAIL, password=old))
         self.assertEqual(status, 200)
-        status, fresh = self.request(9998, '/verify', dict(type='recovery', token_hash=new['hashed_token']))
+        self.assertTrue(original['user']['id'] == uid)
+        self.assertIn(self.request(9997, '/user', None, token=tokens['access_token'])[0], (401, 403))
+        self.assertEqual(self.request(9997, '/token?grant_type=refresh_token',
+                                      dict(refresh_token=tokens['refresh_token']))[0], 400)
+        self.assertIn(self.request(9997, '/verify', check)[0], (400, 403))
+        self.assertIn(self.request(9997, '/token?grant_type=password', dict(email=DISABLED, password=old))[0],
+                      (400, 403))
+        for database in ('source', 'dest'):
+            for subject, expected in ((uid, '1|0'), (user['id'], '0|0')):
+                self.assertEqual(self.database(database, f"""
+                    BEGIN;
+                    SET LOCAL request.jwt.claim.sub='{subject}';
+                    SELECT count(*) FILTER (WHERE p.organisation_id='20000000-0000-4000-8000-000000000001'
+                              AND a.subsidiary_id='30000000-0000-4000-8000-000000000001'
+                              AND a.categories=ARRAY['Electricity']::text[] AND p.role='standard_user'),
+                           count(*) FILTER (WHERE p.organisation_id='20000000-0000-4000-8000-000000000002')
+                      FROM public.tenant_principal() p LEFT JOIN public.user_subsidiary_access a
+                        ON a.user_id=p.id AND a.organisation_id=p.organisation_id;
+                    ROLLBACK;
+                """), expected)
+        status, new = self.request(9997, '/admin/generate_link', dict(type='recovery', email=EMAIL), True)
+        self.assertEqual(status, 200)
+        status, fresh = self.request(9997, '/verify', dict(type='recovery', token_hash=new['hashed_token']))
         self.assertEqual(status, 200)
         self.assertTrue(fresh['user']['id'] == uid, 'Unexpected recovered identity')
-        self.assertEqual(self.request(9998, '/user', None, token=fresh['access_token'])[0], 200)
+        self.assertEqual(self.request(9997, '/user', None, token=fresh['access_token'])[0], 200)
 
-        replay = self.request(9998, '/verify', dict(type='recovery', token_hash=new['hashed_token']))
+        replay = self.request(9997, '/verify', dict(type='recovery', token_hash=new['hashed_token']))
         self.assertIn(replay[0], (400, 403))
         self.assertFalse('access_token' in replay[1], 'Replay issued access')
         password = secrets.token_hex(24)
-        self.assertEqual(self.request(9998, '/user', dict(password=password),
+        self.assertEqual(self.request(9997, '/user', dict(password=password),
                                       token=fresh['access_token'], method='PUT')[0], 200)
-        status, login = self.request(9998, '/token?grant_type=password', dict(email=EMAIL, password=password))
+        status, login = self.request(9997, '/token?grant_type=password', dict(email=EMAIL, password=password))
         self.assertEqual(status, 200)
         self.assertTrue(login['user']['id'] == uid, 'Unexpected login identity')
-        self.assertEqual(self.database('dest', "SELECT banned_until FROM auth.users WHERE id='" +
-                                       user['id'] + "';"), rel.HOLD)
+        self.assertEqual(self.request(9999, '/token?grant_type=password', dict(email=EMAIL, password=old))[0], 200)
+        self.assertEqual(self.request(9999, '/token?grant_type=password', dict(email=EMAIL, password=password))[0], 400)
+        self.assertEqual(self.request(9997, '/token?grant_type=password', dict(email=EMAIL, password=old))[0], 400)
         self.assertEqual(self.docker('exec', self.client, 'cat', '/tmp/attempts'), '')
 
-    def assert_held_through_sync(self, uid, old, email):
-        for disabled in (True, False):
-            status, account = self.request(9998, '/admin/users/' + uid, None, True)
-            self.assertEqual(status, 200)
-            # Mirror the app's read-before-write under the per-user lock.
-            if datetime.fromisoformat(account['banned_until']) != datetime.fromisoformat(rel.HOLD):
-                self.request(
-                    9998,
-                    '/admin/users/' + uid,
-                    dict(ban_duration='876000h' if disabled else 'none', password=secrets.token_hex(32)),
-                    True,
-                    method='PUT',
-                )
-            # At HOLD the API's disable and enable are terminal no-ops.
-            self.database(
-                'dest',
-                'UPDATE public.profiles SET disabled_at='
-                + ('now()' if disabled else 'NULL')
-                + " WHERE id='"
-                + uid
-                + "';",
-            )
-            self.assertEqual(
-                self.database('dest', "SELECT banned_until FROM auth.users WHERE id='" + uid + "';"), rel.HOLD
-            )
-            self.assertEqual(
-                self.request(9998, '/token?grant_type=password', dict(email=email, password=old))[0], 400
-            )
+
+@unittest.skipUnless(os.getenv('TONYAI_LOCAL_GOTRUE_REHEARSAL') == '1', 'historical hook experiment only')
+class HistoricalHookProof(unittest.TestCase):
+    docker = GoTrueProof.docker
+    database = GoTrueProof.database
+    snapshot = GoTrueProof.snapshot
+    start = GoTrueProof.start
+    setUp = GoTrueProof.setUp
+    start_auth = GoTrueProof.start_auth
+    request = GoTrueProof.request
 
     def test_unprotected_mail_control(self):
         # Characterize this cached provider without suppression. This is an
@@ -570,6 +570,8 @@ class GoTrueProof(unittest.TestCase):
         source = self.snapshot('source')
         rel.restore(source, self.snapshot('dest'), lambda sql: self.database('dest', sql))
         rel.reconcile(source, self.snapshot('dest'))
+        # Standalone historical hook experiment, outside the release path.
+        self.database('dest', "UPDATE auth.users SET banned_until='9999-12-31 00:00:00+00';")
 
         def attempts():
             return self.docker('exec', self.client, 'cat', '/tmp/attempts')
@@ -636,8 +638,6 @@ class GoTrueProof(unittest.TestCase):
                     self.assertEqual(attempts(), '')
                     continue
 
-                if kind == 'recovery':
-                    self.assert_held_through_sync(uid, old, email)
                 before = attempts()
                 previous = auth_state()
                 status, response = self.request(9998, path, dict(email=email, **params))

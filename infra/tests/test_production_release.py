@@ -50,11 +50,13 @@ class Release(unittest.TestCase):
         owner.verified = True
         owner.confirm = Mock()
         candidate = dict(
+            project_ref=owner.ref,
             helper_sha='e' * 40,
             source=dict(source_sha=permit['source_sha'], migrations=[dict(name='fixture', sha256='abc')]),
             api_digest=permit['api_digest'],
             web_digest=permit['web_digest'],
         )
+        review.update(candidate_sha256=release.digest(candidate), approved_operation=stage)
         release.record('inputs-' + stage, inputs)
         return owner, candidate
 
@@ -104,19 +106,12 @@ class Release(unittest.TestCase):
         self.proof(owner, candidate, 'runtime_privileges_verified', records)
         self.proof(owner, candidate, 'migrations_verified', records['migrate'])
 
-    def test_cli_mail_stop_precedes_any_credentials(self):
-        with patch.object(release.Owner, 'load') as load:
-            for op in ('capture', 'import', 'resume', 'verify-copy', 'activate', 'plan', 'apply'):
-                args = ['release', op, '--source', '.']
-                if op in ('plan', 'apply'):
-                    args.extend(['--stage', 'open'])
-                with (
-                    self.subTest(operation=op),
-                    patch.object(sys, 'argv', args),
-                    self.assertRaisesRegex(SafeFailure, 'Hosted mail suppression is unapproved'),
-                ):
-                    release.main()
-            load.assert_not_called()
+    def test_cli_activation_retired(self):
+        with (patch.object(release.Owner, 'load') as load,
+              patch.object(sys, 'argv', ['release', 'activate', '--source', '.']),
+              patch.object(sys, 'stderr'), self.assertRaises(SystemExit)):
+            release.main()
+        load.assert_not_called()
 
     def cli_fixture(self):
         owner, candidate = self.prepare('monitored')
@@ -281,7 +276,7 @@ class Release(unittest.TestCase):
         owner.review.update(
             cutoff='2020-01-01T00:00:00Z', dispose_by='2099-01-01T00:00:00Z', manifest_sha256='b' * 64
         )
-        identity = dict(binding=release.digest(release.binding_for(owner, candidate)), manifest='b' * 64)
+        identity = dict(format='tonyai-account-transfer-v2', binding=release.digest(release.binding_for(owner, candidate)), manifest='b' * 64)
         release.record('capture-receipt', identity)
         with (
             patch.object(sys, 'argv', ['release', 'release-lease', '--source', '.']),
@@ -323,7 +318,7 @@ class Release(unittest.TestCase):
         owner.review.update(
             cutoff='2020-01-01T00:00:00Z', dispose_by='2099-01-01T00:00:00Z', manifest_sha256='b' * 64
         )
-        identity = dict(binding=release.digest(release.binding_for(owner, candidate)), manifest='b' * 64)
+        identity = dict(format='tonyai-account-transfer-v2', binding=release.digest(release.binding_for(owner, candidate)), manifest='b' * 64)
         release.record('capture-receipt', identity)
         row = dict(identity=identity, proof='f' * 64, bans_sha256=release.digest({}))
         release.record('reconciled', row)
@@ -451,11 +446,12 @@ class Release(unittest.TestCase):
             api_digest=candidate['api_digest'],
         )
         owner.review['qualification_sha256'] = release.digest(report)
-        identity = dict(binding=release.digest(release.binding_for(owner, candidate)), manifest='e' * 64)
+        identity = dict(format='tonyai-account-transfer-v2', binding=release.digest(release.binding_for(owner, candidate)), manifest='e' * 64)
         release.record('capture-receipt', identity)
         release.record('reconciled', dict(identity=identity, proof='b' * 64, bans_sha256=release.digest({})))
         release.record('qualification', report)
-        with patch.object(release, 'hosted_mail_suppressed'), patch.object(release, 'Receipt') as receipt:
+        owner.review.update(opening_reviewed=True, approved_operation='open')
+        with patch.object(release, 'Receipt') as receipt:
             receipt.return_value.read.return_value = dict(
                 identity=identity,
                 status='complete',
@@ -476,7 +472,7 @@ class Release(unittest.TestCase):
         owner.review['transfer_sha256'] = release.digest(release.binding_for(owner, candidate))
         observe = Mock()
         with (
-            patch.object(release, 'hosted_mail_suppressed'),
+            patch.dict(owner.review, approved_operation='capture'),
             self.assertRaisesRegex(SafeFailure, 'Missing evidence digest for legal_basis'),
         ):
             release.transfer(owner, candidate, 'capture', observe)
@@ -582,6 +578,73 @@ class Release(unittest.TestCase):
             self.assertEqual(release.local('applied-' + stage),
                              dict(stage=stage, candidate=binding, inputs=release.digest(inputs)))
 
+    def test_live_pair_requires_both_ready_production_images(self):
+        owner, candidate = self.prepare('open')
+        deployment = release.local('inputs-open')['release']
+
+        def app(kind):
+            resource = release._resource_id(owner.policy, 'app', kind)
+            revision = resource.split('/')[-1] + '--' + deployment['release_id']
+            image = owner.policy['registry_name'] + '.azurecr.io/tonyai/' + kind + '@' + candidate[kind + '_digest']
+            return dict(id=resource, tags=dict(source=deployment['source_sha']), properties=dict(
+                provisioningState='Succeeded', latestRevisionName=revision, latestReadyRevisionName=revision,
+                configuration=dict(activeRevisionsMode='Single', ingress=dict(traffic=[dict(weight=100, latestRevision=True)])),
+                template=dict(containers=[dict(image=image)]),
+            ))
+
+        with patch.object(release, 'azure', side_effect=[app('api'), app('web')]):
+            release.live_pair(owner, deployment)
+        for key, value in [('latestReadyRevisionName', 'old'), ('template', dict(containers=[dict(image='qa')]))]:
+            changed = app('web')
+            changed['properties'][key] = value
+            with (patch.object(release, 'azure', side_effect=[app('api'), changed]),
+                  self.assertRaisesRegex(SafeFailure, 'Live production pair')):
+                release.live_pair(owner, deployment)
+
+    def test_later_promotion_without_archive(self):
+        owner, candidate = self.prepare('open')
+        candidate.update(environment='production', registry=owner.policy['registry_name'] + '.azurecr.io')
+        source = candidate['source']
+        prior = dict(format='tonyai-account-transfer-v2', binding='5' * 64, manifest='4' * 64)
+        initial = dict(identity=prior, proof='3' * 64)
+        inputs = release.local('inputs-open')
+        old = dict(inputs['release'], source_sha='b' * 40, release_id='r000')
+        previous = dict(project_ref=owner.ref, candidate='c' * 64, inputs=dict(inputs, release=old),
+                        migrations=source['migrations'], initialization=initial)
+        release.record('previous-production', previous)
+        self.receipts(owner, candidate)
+        self.proof(owner, candidate, 'promotion_ready', previous)
+        smtp = self.stage_report()[0]['mail']
+        self.flags(owner, candidate, 'smtp', smtp)
+        owner.review.update(opening_verified=True, candidate_sha256=release.digest(candidate),
+                            previous_production_sha256=release.digest(previous), access_closed=False,
+                            approved_operation='promote-apply', migration_approved_sha=source['source_sha'],
+                            migration_chain_sha256=release.digest(source['migrations']),
+                            smtp_sha256=release.digest(smtp), dispose_by='2000-01-01T00:00:00Z')
+        owner.binding = release.digest(owner.review)
+        receipt = self.enterContext(patch.object(release, 'Receipt')).return_value
+        receipt.read.return_value = dict(initial, status='complete', units={'relational': 'verified'})
+        db = self.enterContext(patch.object(release, 'production_db')).return_value
+        db.query.return_value = [dict(source['migrations'][0], finished=True)]
+        self.enterContext(patch.object(release, 'private_archive', side_effect=AssertionError))
+        self.enterContext(patch.object(release, 'restore', side_effect=AssertionError))
+        self.enterContext(patch.object(release, 'json_request', side_effect=AssertionError))
+        live = self.enterContext(patch.object(release, 'live_pair'))
+        with patch.dict(owner.review, migration_chain_sha256='bad'), self.assertRaisesRegex(SafeFailure, 'promotion'):
+            release.terraform(owner, candidate, 'open', 'apply', promotion=True)
+        with patch.object(db, 'query', return_value=[]), self.assertRaisesRegex(SafeFailure, 'migration history'):
+            release.terraform(owner, candidate, 'open', 'apply', promotion=True)
+        with patch.object(receipt, 'read', return_value=None), self.assertRaisesRegex(SafeFailure, 'receipt'):
+            release.terraform(owner, candidate, 'open', 'apply', promotion=True)
+        with patch.dict(owner.review, approved_operation='promote-migrate'):
+            release.promotion_baseline(owner, candidate, 'promote-migrate', before_migration=True)
+        release.invoke.assert_not_called()
+        release.terraform(owner, candidate, 'open', 'apply', promotion=True)
+        release.invoke.assert_called_once()
+        live.assert_called_with(owner, inputs['release'])
+        self.assertEqual(release.local('production-release')['initialization'], initial)
+        self.assertFalse((release.PRIVATE / 'capture-receipt.json').exists())
+
     def test_staged_release_transfer_and_opening(self):
         """Actual validation gates with synthetic Terraform, SQL/Storage and ARM receipts."""
         import test_production_qualification as q
@@ -589,7 +652,6 @@ class Release(unittest.TestCase):
         from test_production_relational import empty, source
         from test_production_transfer import GATES, Remote, Store
 
-        self.enterContext(patch.object(release, 'hosted_mail_suppressed'))
         certificates = self.enterContext(patch.object(release, 'verify_certificates'))
         report, domain = self.stage_report()
         smtp = report['mail']
@@ -634,20 +696,28 @@ class Release(unittest.TestCase):
                 self.flags(owner, candidate, 'smtp', smtp)
             if stage == 'open':
                 observe = Mock()
+                release.record('restricted-origins', report['origins'])
+                self.proof(owner, candidate, 'restricted_auth', report['origins'])
+                self.enterContext(patch.object(release, 'live_pair'))
+                auth_open = self.enterContext(patch.object(release, 'json_request'))
                 with (
+                    patch.object(release, 'verify_auth'),
                     patch.object(release, 'production_db', return_value=prod),
                     patch.object(release, 'Database', return_value=qa),
                     patch.object(release.getpass, 'getpass', return_value=bytes(range(32)).hex()),
                     patch.object(release, 'Receipt', return_value=remote),
                 ):
+                    review['approved_operation'] = 'capture'
                     release.transfer(owner, candidate, 'capture', observe)
                     self.assertEqual(observe.call_count, 2)
                     manifest = release.local('capture-receipt')['manifest']
                     review['manifest_sha256'] = manifest
                     prod.interrupt = 'upload'
                     with self.assertRaisesRegex(SafeFailure, 'lost upload reply'):
+                        review['approved_operation'] = 'import'
                         release.transfer(owner, candidate, 'import', observe)
                     prod.interrupt = ''
+                    review['approved_operation'] = 'resume'
                     release.transfer(owner, candidate, 'resume', observe)
                     self.assertEqual(prod.writes, 1)
                     self.assertEqual(prod.files, qa.files)
@@ -671,6 +741,14 @@ class Release(unittest.TestCase):
                 release.record('probe-plan', p)
                 review['probe_sha256'] = release.digest(p)
                 probe = report['probe']
+                retained = []
+                from test_production_relational import add
+                for tenant in p['tenants']:
+                    org = tenant['organisation']
+                    add(prod.snapshot, 'public.issued_organisation_ids', id=org)
+                    retained.append(add(prod.snapshot, 'public.audit_log', id=tenant['user'],
+                                        organisation_id=org, action='create', entity='organisation'))
+                probe['cleanup']['retained_audit_sha256'] = release.digest(sorted(retained, key=lambda r: r['id']))
                 probe['inventory_sha256'] = probe['cleanup']['removed_inventory_sha256'] = release.digest(
                     p['created']
                 )
@@ -695,10 +773,12 @@ class Release(unittest.TestCase):
                 )
                 release.record('db-post-import-owner-check', post)
                 self.proof(owner, candidate, 'post_import_verified', post)
-                db = Mock()
-                db.query.side_effect = (
-                    lambda sql: p['before'] if 'WITH fixture' in sql else report['after_load']
+                db = Mock(objects=prod.objects)
+                db.query.side_effect = lambda sql: (
+                    p['before'] if 'WITH fixture' in sql else report['after_load']
+                    if 'seed_auth_users' in sql and 'snapshot_at' not in sql else prod.query(sql)
                 )
+                self.enterContext(patch.object(release.getpass, 'getpass', return_value=bytes(range(32)).hex()))
                 for name, return_value in [
                     ('production_release.production_db', db),
                     ('production_release.verify_auth', None),
@@ -706,6 +786,7 @@ class Release(unittest.TestCase):
                     mocked = patch(name, return_value=return_value)
                     mocked.start()
                     self.addCleanup(mocked.stop)
+                review['approved_operation'] = 'open'
                 review['qualification_sha256'] = release.digest(report)
                 release.record('qualification', report)
                 owner.binding = release.digest(review)
@@ -717,6 +798,17 @@ class Release(unittest.TestCase):
                 self.assertEqual(release.invoke.call_count, 8)
                 open_owner = owner
                 review['opening_reviewed'] = True
+                owner.binding = release.digest(review)
+                with (patch.object(release, 'Receipt', return_value=remote),
+                      patch.dict(prod.files, {('evidence', 'unreferenced'): b'setyb elpmaxe'}),
+                      self.assertRaisesRegex(SafeFailure, 'Independent counts or SHA-256 mismatch')):
+                    release.terraform(owner, candidate, stage, 'apply')
+                with (patch.object(release, 'Receipt', return_value=remote),
+                      patch.dict(retained[0], action='changed'),
+                      self.assertRaisesRegex(SafeFailure, 'Unexpected post-probe')):
+                    release.terraform(owner, candidate, stage, 'apply')
+                auth_open.assert_not_called()
+                self.assertEqual(release.invoke.call_count, 8)
                 with (
                     patch.object(release, 'Receipt', return_value=remote),
                     patch.dict(review, legal_basis=True),
@@ -725,7 +817,7 @@ class Release(unittest.TestCase):
                     release.checked_opening(owner, candidate)
             owner.binding = release.digest(review)
             if stage == 'availability':
-                review['customers_held'] = True
+                review['opening_verified'] = True
                 owner.binding = release.digest(review)
             if stage == 'certificates':
                 certificates.side_effect = SafeFailure('Pending certificate')
@@ -733,12 +825,26 @@ class Release(unittest.TestCase):
                     release.terraform(owner, candidate, stage, 'apply')
                 self.assertFalse((release.PRIVATE / 'applied-certificates.json').exists())
                 certificates.side_effect = None
+            if stage == 'open':
+                with (patch.object(release, 'Receipt', return_value=remote),
+                      patch.object(release, 'live_pair', side_effect=SafeFailure('pair drift')),
+                      self.assertRaisesRegex(SafeFailure, 'pair drift')):
+                    release.terraform(owner, candidate, stage, 'apply')
+                auth_open.assert_not_called()
+                auth_open.side_effect = TimeoutError
+                with (patch.object(release, 'Receipt', return_value=remote), self.assertRaises(TimeoutError)):
+                    release.terraform(owner, candidate, stage, 'apply')
+                auth_open.assert_called_once()
+                self.assertFalse((release.PRIVATE / 'applied-open.json').exists())
+                auth_open.reset_mock(side_effect=True)
             with patch.object(release, 'Receipt', return_value=remote):
                 release.terraform(owner, candidate, stage, 'apply')
             if stage == 'certificates':
                 self.assertEqual(certificates.call_count, 2)
                 release.require_stage(stage, candidate)
-        self.assertEqual(release.invoke.call_count, 10)
+        self.assertEqual(release.invoke.call_count, 12)
+        auth_open.assert_called_once()
+        self.assertEqual(auth_open.call_args.kwargs['body'], {'external_email_enabled': True})
         identity = release.local('capture-receipt')
         self.proof(open_owner, candidate, 'disposal_reviewed', identity)
         with (

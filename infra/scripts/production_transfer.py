@@ -52,6 +52,7 @@ def _templates():
         ),
     ]
     after = [
+        r.RETIRE,
         """UPDATE public.organisations o SET archived_at=s.archived_at
        FROM pg_temp.x_public_organisations s WHERE s.id=o.id AND s.archived_at IS NOT NULL;""",
         'SET CONSTRAINTS ALL IMMEDIATE;',
@@ -60,18 +61,17 @@ def _templates():
     tables = {}
     for table, fields in r.COLUMNS.items():
         check = r._equal_sql(table)
-        reviewed = table in r.REVIEW_ONLY
         tables[table] = (
             len(fields), r._stage(table, []).split('\n')[:2],
-            check if reviewed else r._assert_sql(f'NOT EXISTS(SELECT FROM {table})'),
-            None if reviewed else r._insert(table), check,
+            r._assert_sql(f'NOT EXISTS(SELECT FROM {table})'),
+            None if table in r.HISTORY else r._insert(table), check,
         )
-    return before, after, tables
+    return before, after, tables, r.MANIFEST, r.INSTALL
 
 
 def _guard_transaction(sql):
-    before, after, tables = _templates()
-    require(digest([before, after, tables]) == 'cdeb7716cd128e17034a18a1bfa6ac6d8562b7a994765ad1a948d58e52142464', _REFUSAL)
+    before, after, tables, manifest, install = _templates()
+    require(digest([before, after, tables, manifest, install]) == '8f833de11811bfdfe335b9f75bb0b1147cd3ab5d6625caeb450a60b622967174', _REFUSAL)
     require('\r' not in sql and '\x00' not in sql, _REFUSAL)
     lines = iter(sql.split('\n'))
 
@@ -104,19 +104,32 @@ def _guard_transaction(sql):
     require(copy_rows(1) == 1, _REFUSAL)
     expect(before[-1])
     inserts = []
+    installed = False
     for table in order:
         width, headers, check, insert, _ = tables[table]
         for header in headers:
             expect(header)
-        if copy_rows(width) and insert:
+        count = copy_rows(width)
+        if table in relational.HISTORY and not installed:
+            require({'public.locations', 'public.profiles', 'public.organisations'} <= set(order[:order.index(table)]), _REFUSAL)
+            inserts.append(install)
+            installed = True
+        if count and insert:
             inserts.append(insert)
-        expect(check)
-    for statement in inserts + after[:2]:
+        allowed = {check}
+        if table in relational.REVIEW_ONLY:
+            allowed.add(tables[table][-1])
+        require(next(lines, None) in allowed, _REFUSAL)
+    expect(manifest)
+    for table in sorted(relational.HISTORY):
+        require(re.fullmatch(table.split('.')[1] + r'\t[0-9a-f]{64}', next(lines, '')), _REFUSAL)
+    expect(r'\.')
+    for statement in inserts + after[:3]:
         expect(statement)
     for table in order:
         expect(tables[table][-1])
     expect(relational.CHECK_FKS)
-    for statement in after[2:]:
+    for statement in after[3:]:
         expect(statement)
     expect('COMMIT;')
     require(list(lines) == [''], _REFUSAL)
@@ -187,20 +200,40 @@ def destination_writers_stopped(target):
 def verify_copy(source, expected, actual, index):
     relational.reconcile(source, actual)
     relational.validate_storage(actual, index)
-    wanted = measurements(relational._expected(source), expected)
+    wanted = measurements(source['tables'], expected)
     observed = measurements(actual['tables'], index)
     require(index == expected and observed == wanted, 'Independent counts or SHA-256 mismatch.')
     return digest(observed)
 
 
-def restore(archive, binding, manifest, target, receipt, resume=False, verify_only=False):
+def _before_probe(source, actual, probe):
+    # Only the signed-off synthetic additions can be subtracted in memory.
+    # The original proof must still match, including every original audit row.
+    tenants, audit_pin = probe
+    ids = 'public.issued_organisation_ids'
+    audit = 'public.audit_log'
+    tables = dict(actual['tables'])
+    added = [row for row in tables[audit] if row['organisation_id'] in tenants]
+    require(
+        len(tenants) == 2 and not any(row['id'] in tenants for row in source['tables'][ids])
+        and sorted(row['id'] for row in tables[ids] if row['id'] in tenants) == sorted(tenants)
+        and {row['organisation_id'] for row in added} == tenants
+        and digest(sorted(added, key=lambda row: row['id'])) == audit_pin,
+        'Unexpected post-probe audit or issued identity.',
+    )
+    tables[ids] = [row for row in tables[ids] if row['id'] not in tenants]
+    tables[audit] = [row for row in tables[audit] if row['organisation_id'] not in tenants]
+    return dict(actual, tables=tables)
+
+
+def restore(archive, binding, manifest, target, receipt, resume=False, verify_only=False, *, probe=None):
     require(
         timestamp(binding['cutoff']) <= datetime.now(timezone.utc) < timestamp(binding['dispose_by']),
         'Capture outside authorized retention interval.',
     )
     source, expected = load_capture(archive, binding, manifest)
     destination_writers_stopped(target)
-    identity = dict(binding=digest(binding), manifest=manifest)
+    identity = dict(format=binding['format'], binding=digest(binding), manifest=manifest)
     bans = {row['id']: row['banned_until'] for row in source['tables']['auth.users']}
     names = {key: digest([manifest, key]) for key in expected}
     if verify_only:
@@ -209,7 +242,10 @@ def restore(archive, binding, manifest, target, receipt, resume=False, verify_on
         require(state.get('original_bans') == bans, 'Original account restrictions differ.')
         require(set(state['units']) == set(names.values()) | {'relational'}, 'Completion unit list mismatch.')
         final = read_index(target.query, target.objects)
-        proof = verify_copy(source, expected, relational.capture(target.query), final)
+        actual = relational.capture(target.query)
+        if probe is not None:
+            actual = _before_probe(source, actual, probe)
+        proof = verify_copy(source, expected, actual, final)
         require(proof == state['proof'] and receipt.read() == state, 'Changed completion evidence.')
         return dict(
             identity=identity,

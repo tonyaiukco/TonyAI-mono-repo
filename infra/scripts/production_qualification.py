@@ -89,10 +89,28 @@ def require_dns(stage, records, *, default_domain, verification_id):
             require_checks(row, 'chain_valid', 'renewal_enabled', 'managed_binding_verified')
 
 
+def require_cutover(owner, candidate, operation):
+    from production_authority import digest
+
+    review = owner.review
+    check(
+        owner.verified is True and review.get('project_ref') == owner.journal.get('project_ref') == owner.ref
+        and owner.ref != owner.policy['qa_project_ref']
+        and candidate.get('project_ref') == owner.ref
+        and review.get('candidate_sha256') == digest(candidate)
+        and review.get('approved_operation') == operation
+        and review.get('access_closed') is True
+        and 'activation_sha256' not in review,
+        'approved operation on restricted production target',
+    )
+    if operation == 'open':
+        check(review.get('opening_reviewed') is True, 'separate customer access approval')
+
+
 def auth_after_binding(records, *, default_domain, verification_id):
     """Only derive the public Auth allowlist once both chains have passed."""
     require_dns('bound', records, default_domain=default_domain, verification_id=verification_id)
-    return managed_auth_settings(_generated(default_domain)['web'], HOSTS['web'])
+    return dict(managed_auth_settings(_generated(default_domain)['web'], HOSTS['web']), external_email_enabled=False)
 
 
 def require_origins(readback, *, project_ref, default_domain, signing_key_id):
@@ -109,8 +127,8 @@ def require_origins(readback, *, project_ref, default_domain, signing_key_id):
         and readback['jwks_url'] == project + '/auth/v1/.well-known/jwks.json',
         'origin and issuer',
     )
-    validate_managed_auth_settings(readback['managed'], generated, HOSTS['web'])
-    validate_auth_settings(readback['public'])
+    validate_managed_auth_settings(readback['managed'], generated, HOSTS['web'], email_enabled=False)
+    validate_auth_settings(readback['public'], email_enabled=False)
     require_jwks(readback['jwks'], signing_key_id)
     require_checks(
         readback,
@@ -315,6 +333,14 @@ def require_qualification(
             'test_accounts_classified',
             'rollout_verified',
             'closed_until_authorized',
+            'writers_paused',
+            'cleanup_held',
+            'dispatch_paused',
+            'retries_paused',
+            'delivery_control_passed',
+            'silent_import_verified',
+            'silent_resume_verified',
+            'silent_opening_rehearsed',
         )
         require_dns(
             'bound',

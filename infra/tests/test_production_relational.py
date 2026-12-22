@@ -50,10 +50,12 @@ def empty():
         sequences=0,
         triggers=triggers,
         origin=True,
+        history=True,
         privileges=['test'],
         foreign_keys=[['public.profiles', 'public.organisations', 'synthetic', True]],
     )
     return dict(
+        format=rel.FORMAT,
         snapshot_at='2026-12-16 01:02:03+00',
         tables={t: [] for t in rel.COLUMNS},
         catalog=catalog,
@@ -79,6 +81,7 @@ def source():
         raw_user_meta_data='{}',
         is_sso_user='false',
         is_anonymous='false',
+        encrypted_password='$2a$10$' + '.' * 53,
         banned_until='2030-01-01 00:00:00+00',
     )
     add(
@@ -104,7 +107,6 @@ def key(data):
 
 def restored(data):
     copy = deepcopy(data)
-    copy['tables'] = deepcopy(rel._expected(data))
     copy['credentials'] = False
     return copy
 
@@ -129,7 +131,7 @@ class Relational(unittest.TestCase):
                 row = add(data, table, **{field: 'original'})
                 self.historical_refusal(data, target, [table])
                 target['tables'][table] = [deepcopy(row)]
-                rel.validate_target(data, target)
+                self.historical_refusal(data, target, [table])
                 target['tables'][table].append(deepcopy(row))
                 self.historical_refusal(data, target, [table])
                 target['tables'][table].pop()
@@ -294,7 +296,7 @@ class Relational(unittest.TestCase):
         sql = query.call_args[0][0]
         self.assertIn('REPEATABLE READ READ ONLY', sql)
         self.assertIn('t."secret"::text', sql)
-        self.assertNotIn('t."encrypted_password"::text', sql)
+        self.assertIn('t."encrypted_password"::text', sql)
         self.assertIn('seed_auth_users', sql)
         self.assertEqual(query.call_count, 1)
         self.assertEqual(len(rel.APP), 58)
@@ -303,11 +305,11 @@ class Relational(unittest.TestCase):
         data = source()
         actual = restored(data)
         rel.reconcile(data, actual)
-        self.assertEqual(actual['tables']['auth.users'][0]['banned_until'], rel.HOLD)
+        self.assertEqual(actual['tables']['auth.users'][0]['banned_until'], '2030-01-01 00:00:00+00')
         self.assertEqual(data['tables']['auth.users'][0]['banned_until'], '2030-01-01 00:00:00+00')
         for table, patch, reason in [
             ('auth.users', {'role': 'service_role'}, 'Unsupported Auth identity'),
-            ('auth.users', {'encrypted_password': 'should not transfer'}, 'Relational inventory'),
+            ('auth.users', {'encrypted_password': 'should not transfer'}, 'Unsupported password verifier'),
             ('auth.users', {'raw_user_meta_data': '{"name":{"token":"x"}}'}, 'Relational inventory'),
             ('auth.users', {'is_sso_user': 'true'}, 'Unsupported Auth identity'),
             ('auth.identities', {'provider': 'google'}, 'Unsupported provider or broken identity link'),
@@ -327,6 +329,28 @@ class Relational(unittest.TestCase):
         add(data, 'public.invitation_issuances', open_key='open')
         with self.assertRaisesRegex(SafeFailure, 'Outstanding QA invitations'):
             rel.validate_source(data)
+
+    def test_verifier_and_restrictions(self):
+        for ban in (None, '2000-01-01 00:00:00+00', '2035-01-01 00:00:00+00'):
+            for password in (None, '', '$2b$10$' + '.' * 53):
+                data = source()
+                data['tables']['auth.users'][0].update(encrypted_password=password, banned_until=ban)
+                rel.reconcile(data, restored(data))
+                scripts = []
+                rel.restore(data, empty(), scripts.append)
+                try:
+                    production_transfer._guard_transaction(scripts[0])
+                except SafeFailure as error:
+                    self.fail(str(error))
+                changed = restored(data)
+                changed['tables']['auth.users'][0]['encrypted_password'] = '' if password is None else None
+                with self.assertRaisesRegex(SafeFailure, 'Private row reconciliation'):
+                    rel.reconcile(data, changed)
+        data['tables']['auth.users'][0]['banned_until'] = '9999-12-31 00:00:00+00'
+        with self.assertRaisesRegex(SafeFailure, 'Legacy transfer'):
+            rel.validate_source(data)
+        with self.assertRaises(SafeFailure):
+            rel.validate_source(dict(source(), format='v1'))
 
     def test_disallowed_input(self):
         for mutate, reason in [
@@ -411,12 +435,14 @@ class Relational(unittest.TestCase):
     def test_private_errors_no_retry_and_no_psql_injection(self):
         data = source()
         data['tables']['public.profiles'][0]['full_name'] = '\n\\.\r\n\\echo escaped\t'
-        action = Mock(side_effect=RuntimeError(key(data)))
+        verifier = data['tables']['auth.users'][0]['encrypted_password']
+        action = Mock(side_effect=RuntimeError(key(data) + verifier))
         output = io.StringIO()
         with contextlib.redirect_stderr(output), contextlib.redirect_stdout(output):
             with self.assertRaisesRegex(SafeFailure, 'Private database operation failed') as failure:
                 rel.restore(data, empty(), action)
         self.assertNotIn(key(data), str(failure.exception))
+        self.assertFalse(verifier in str(failure.exception))
         self.assertEqual(output.getvalue(), '')
         self.assertEqual(action.call_count, 1)
         script = action.call_args[0][0]
@@ -807,27 +833,49 @@ class ConnectedHistory(unittest.TestCase):
         self.rows = self.data['tables']
         self.uid = self.rows['auth.users'][0]['id']
         self.org = self.rows['public.organisations'][0]['id']
-        add(self.data, 'public.factor_releases', id='release', edition='edition', ordinal='1',
+        add(self.data, 'public.factor_releases', id='release', publisher='fixture', edition='edition', ordinal='1',
             sealed_at=self.when, reviewed_by=self.uid)
         for name in ('emission_factors', 'factor_parameters', 'unit_conversions'):
             add(self.data, 'public.' + name, id=name, release_id='release', created_at=self.when)
         self.rows['public.emission_factors'][0]['version'] = '1'
-        for i, event in enumerate(('created', 'sealed')):
+        for i, event in enumerate(('loaded', 'sealed')):
             add(self.data, 'public.factor_release_events', id=str(i), release_id='release',
-                edition='edition', actor=self.uid, db_role='publisher', event=event,
+                edition='edition', publisher='fixture', actor=self.uid, db_role='publisher', event=event,
+                detail=json.dumps(dict(sealed_at=self.when)) if i else '{}',
                 occurred_at=self.when if i else '2025-11-30 01:02:03+00')
-        add(self.data, 'public.invitations', profile_id=self.uid, invited_by=self.uid,
+        for name in ('emission_factors', 'factor_parameters', 'unit_conversions'):
+            add(self.data, 'public.factor_release_events', id=name, release_id='release',
+                event='rows_added', table_name=name, row_count='1')
+        add(self.data, 'public.invitations', profile_id=self.uid, invited_by=self.uid, status='accepted',
             attempts='1', sent_at='2025-11-30 01:02:03+00', accepted_at=self.when)
         self.baseline = empty()
         for table in self.references:
             self.baseline['tables'][table] = deepcopy(self.rows[table])
 
+    def test_provenance_before_writes(self):
+        for table, index, delta in [
+            ('factor_releases', 0, dict(status='withdrawn', withdrawn_at=self.when)),
+            ('factor_release_events', 0, dict(publisher='changed')),
+            ('factor_release_events', 1, dict(detail='{}')),
+            ('factor_release_events', 2, dict(row_count='2')),
+        ]:
+            data = deepcopy(self.data)
+            data['tables']['public.' + table][index].update(delta)
+            matched = deepcopy(self.baseline)
+            matched['tables']['public.' + table][index].update(delta)
+            for target in (empty(), matched):
+                execute = Mock()
+                with self.assertRaisesRegex(SafeFailure, 'public.factor_release'):
+                    rel.restore(data, target, execute)
+                execute.assert_not_called()
+
     def test_reference_baselines(self):
-        self.historical_refusal(self.data, empty(), self.references)
+        rel.validate_target(self.data, empty())
         rel.validate_target(self.data, self.baseline)
         for table, fields in [
             ('public.factor_release_events', 'actor db_role occurred_at'),
             ('public.factor_releases', 'sealed_at'),
+            ('public.emission_factors', 'id'), ('public.unit_conversions', 'id'), ('public.factor_parameters', 'id'),
             ('public.invitations', 'profile_id sent_at accepted_at'),
         ]:
             for field in fields.split():
@@ -835,6 +883,9 @@ class ConnectedHistory(unittest.TestCase):
                 target['tables'][table][0][field] = 'changed'
                 with self.subTest(table=table, field=field):
                     self.historical_refusal(self.data, target, [table])
+        duplicate = deepcopy(self.baseline)
+        duplicate['tables']['public.factor_release_events'] *= 2
+        self.historical_refusal(self.data, duplicate, ['public.factor_release_events'])
         events = self.baseline['tables']['public.factor_release_events']
         events[1] = deepcopy(events[0])
         self.historical_refusal(self.data, self.baseline, ['public.factor_release_events'])
@@ -937,7 +988,7 @@ class ConnectedHistory(unittest.TestCase):
         reasons = self.frozen | {'subsidiaries_parent_active', 'activity_records_entity_open',
                                  'activity_records_reporting_entity'}
         original = deepcopy(self.data)
-        self.historical_refusal(self.data, empty(), self.references | reasons)
+        self.historical_refusal(self.data, empty(), reasons)
         self.historical_refusal(self.data, self.baseline, reasons)
         self.assertTrue(original == self.data)
         self.mutations([
@@ -984,17 +1035,17 @@ class ConnectedHistory(unittest.TestCase):
     def test_independent_readback(self):
         self.mixed_history()
         expected = deepcopy(self.rows)
-        expected['auth.users'][0]['banned_until'] = '9999-12-31 00:00:00+00'
         totals = self.summary(expected)
         actual = deepcopy(self.data)
         actual['credentials'] = False
-        actual['tables']['auth.users'][0]['banned_until'] = rel.HOLD
         for rows in actual['tables'].values():
             rows.reverse()
         self.assertTrue(totals == self.summary(actual['tables']))
         rel.reconcile(self.data, actual)
         for table, field, value in [
-            ('auth.users', 'banned_until', self.rows['auth.users'][0]['banned_until']),
+            ('auth.users', 'banned_until', None),
+            ('auth.users', 'encrypted_password', '$2a$10$' + 'B' * 53),
+            ('auth.users', 'email_confirmed_at', self.when),
             ('auth.identities', 'id', str(uuid4())),
             ('public.profiles', 'disabled_at', None),
             ('public.organisations', 'archived_at', None),

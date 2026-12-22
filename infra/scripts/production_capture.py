@@ -87,7 +87,8 @@ def measurements(tables, index):
 
 def preflight(binding, gates):
     require(
-        binding['source'] != binding['destination']
+        binding.get('format') == relational.FORMAT
+        and binding['source'] != binding['destination']
         and all(re.fullmatch('[a-z]{20}', binding[k]) for k in ('source', 'destination'))
         and re.fullmatch(SHA, binding['source_sha'])
         and re.fullmatch(HASH, binding['candidate'])
@@ -105,6 +106,8 @@ def preflight(binding, gates):
         'access_closed',
         'cleanup_held',
         'writers_paused',
+        'dispatch_paused',
+        'retries_paused',
         'uploads_settled',
         'auth_quiet',
     ):
@@ -177,7 +180,8 @@ def capture(binding, gates, qa, target, archive, observe):
 def load_capture(archive, binding, expected):
     manifest = json.loads(archive.frame('manifest'))
     require(
-        archive.binding == digest(binding)
+        binding.get('format') == relational.FORMAT
+        and archive.binding == digest(binding)
         and digest(manifest) == expected
         and manifest['binding'] == binding,
         'Capture binding mismatch.',

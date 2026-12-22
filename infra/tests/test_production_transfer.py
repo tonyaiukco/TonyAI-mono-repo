@@ -30,6 +30,8 @@ GATES = dict.fromkeys(
         'test_accounts_classified',
         'cleanup_held',
         'writers_paused',
+        'dispatch_paused',
+        'retries_paused',
         'uploads_settled',
         'auth_quiet',
         'rollback_ready',
@@ -40,6 +42,7 @@ from production_evidence import TRANSFER
 
 GATES.update({k: digest(k) for k in TRANSFER})
 BINDING = dict(
+    format='tonyai-account-transfer-v2',
     source='q' * 20,
     destination='p' * 20,
     source_sha='a' * 40,
@@ -126,6 +129,52 @@ class Store:
         return self.files[key]
 
 
+def rehearsal_copy(case, source, files=None):
+    """Disposable SQL databases, synthetic private objects and a leased in-memory receipt."""
+    from production_transfer import _guard_transaction
+
+    class Local(Store):
+        def query(self, sql):
+            if 'snapshot_at' in sql:
+                return json.loads(case.database(self.snapshot, sql))
+            return super().query(sql)
+
+        def execute(self, sql):
+            case.assertEqual(self.snapshot, 'dest')
+            _guard_transaction(sql)
+            case.database('dest', sql)
+            self.writes += 1
+            raise SafeFailure('lost transaction reply')
+
+    qa, target, receipt = Local('source'), Local('dest'), Remote()
+    qa.files = deepcopy(files or {})
+    binding = dict(BINDING, migrations_sha256=digest(source['catalog']['migrations']))
+    with tempfile.TemporaryDirectory() as directory:
+        archive = Archive(Path(directory), bytes(range(32)), binding)
+        manifest = capture(binding, GATES, qa, target, archive, Mock())
+        with case.assertRaisesRegex(SafeFailure, 'Private database operation failed'):
+            restore(archive, binding, manifest, target, receipt)
+        case.assertEqual(target.writes, 1)
+        result = restore(archive, binding, manifest, target, receipt, resume=True)
+        case.assertEqual(target.writes, 1)
+        case.assertTrue(result == restore(archive, binding, manifest, target, receipt, verify_only=True))
+        case.assertTrue(qa.files == target.files)
+        if files:
+            # Same name, object count, byte count and metadata. Only the bytes differ.
+            key = ('evidence', 'unreferenced')
+            target.files[key] = target.files[key][::-1]
+            with case.assertRaisesRegex(SafeFailure, 'Independent counts or SHA-256 mismatch'):
+                restore(archive, binding, manifest, target, receipt, verify_only=True)
+            case.assertEqual(target.writes, 1)
+            case.assertEqual(len(target.files), len(files))
+            case.assertEqual(receipt.read()['status'], 'complete')
+        case.assertEqual(qa.writes, 0)
+        case.assertTrue(all(sorted(json.dumps(r, sort_keys=True) for r in rows) ==
+                            sorted(json.dumps(r, sort_keys=True) for r in source['tables'][name])
+                            for name, rows in case.snapshot('source')['tables'].items()))
+        case.assertTrue(qa.files == (files or {}))
+
+
 class Transfer(unittest.TestCase):
     def setUp(self):
         self.work = tempfile.TemporaryDirectory()
@@ -139,6 +188,17 @@ class Transfer(unittest.TestCase):
 
     def seal(self):
         return capture(BINDING, GATES, self.qa, self.target, self.archive, Mock())
+
+    def test_notices_require_final_delivery(self):
+        row = add(self.qa.snapshot, 'public.membership_notices', status='pending')
+        for status in ('pending', 'failed', 'unknown', 'sent'):
+            row['status'] = status
+            with self.assertRaisesRegex(SafeFailure, 'retryable membership'):
+                self.seal()
+        row['sent_at'] = self.qa.snapshot['snapshot_at']
+        manifest = self.seal()
+        restore(self.archive, BINDING, manifest, self.target, self.remote)
+        self.assertEqual(self.target.snapshot['tables']['public.membership_notices'], [row])
 
     def test_pending_capture_reads(self):
         for pending_read in (1, 2):
@@ -209,6 +269,17 @@ class Transfer(unittest.TestCase):
             any(b'private bytes' in file.read_bytes() for file in self.archive.directory.iterdir())
         )
         result = restore(self.archive, BINDING, manifest, self.target, self.remote)
+        password = self.qa.snapshot['tables']['auth.users'][0]['encrypted_password']
+        self.assertFalse(any(password.encode() in f.read_bytes() for f in self.archive.directory.iterdir()))
+        self.assertFalse(password in json.dumps([self.remote.read(), result]))
+        legacy = dict(BINDING)
+        del legacy['format']
+        with self.assertRaisesRegex(SafeFailure, 'Capture binding mismatch'):
+            load_capture(self.archive, legacy, manifest)
+        old = deepcopy(self.remote.read())
+        del old['identity']['format']
+        with self.assertRaisesRegex(SafeFailure, 'completion receipt'):
+            complete(old, old['identity'])
         self.assertEqual(result['objects'], 5)
         self.assertEqual(self.qa.files, self.target.files)
         complete(self.remote.read(), result['identity'])
@@ -250,7 +321,7 @@ class Transfer(unittest.TestCase):
         self.assertEqual(self.target.writes, 1)
 
     def test_no_replay_without_local_evidence(self):
-        identity = dict(binding=digest(BINDING), manifest='e' * 64)
+        identity = dict(format='tonyai-account-transfer-v2', binding=digest(BINDING), manifest='e' * 64)
         with self.remote.locked(identity, False) as state:
             with self.assertRaisesRegex(SafeFailure, 'busy'), self.remote.locked(identity, True):
                 self.fail()

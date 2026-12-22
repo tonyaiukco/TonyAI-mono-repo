@@ -23,7 +23,7 @@ from secure_transport import Vault
 from supabase_keys import validate_backend
 
 
-def browser(owner):
+def browser(owner, *, email_enabled=True):
     ref = owner.ref
     key = getpass.getpass('Production browser key: ')
     require(validate(key, ref), 'Wrong browser key type or project.')
@@ -35,7 +35,7 @@ def browser(owner):
         'Auth accepted invalid control.',
     )
     owner.confirm('read production Auth with browser key')
-    validate_auth_settings(json.loads(require_success(request(endpoint, key=key))))
+    validate_auth_settings(json.loads(require_success(request(endpoint, key=key))), email_enabled=email_enabled)
     return dict(NEXT_PUBLIC_SUPABASE_URL=url, NEXT_PUBLIC_SUPABASE_ANON_KEY=key, NEXT_PUBLIC_API_BASE_URL=API)
 
 

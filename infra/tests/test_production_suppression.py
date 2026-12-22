@@ -349,8 +349,7 @@ class Observations(unittest.TestCase):
         self.assertLessEqual(self.path.stat().st_size, 128 * 1024**2)
         self.assertIsNone(self.accept('Full structural matrix', proof.verify, self.path, pin,
                                       report['scope'], now=self.now))
-        self.refusal('Hosted mail suppression is unapproved. Transfer, opening and activation are blocked.',
-                     release.hosted_mail_suppressed)
+        self.assertNotIn('activate', release.ACTIONS)
 
     def test_private_review(self):
         report = self.small_report()
@@ -394,7 +393,7 @@ class Observations(unittest.TestCase):
         import test_production_gotrue as local
 
         def exercise(mode, fault=None):
-            harness = local.GoTrueProof()
+            harness = local.HistoricalHookProof()
             harness.client = 'synthetic'
             harness.suppress_direct_mail = mode != 'unprotected'
             harness.discard = mode == 'discard'
@@ -486,7 +485,7 @@ class Observations(unittest.TestCase):
         accounts = {name: (name, 'fixture') for name in routes}
 
         def exercise(fault=None):
-            harness = local.GoTrueProof()
+            harness = local.HistoricalHookProof()
             harness.longMessage = False
             harness.start_auth = Mock()
             harness.database = Mock(return_value='t')
