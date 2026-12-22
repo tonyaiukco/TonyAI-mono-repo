@@ -14,7 +14,7 @@ from production_authority import (
     PRIVATE, _unique_fields, azure, digest, load_private, private_bytes, require, save_private, timestamp,
 )
 from production_evidence import artifact
-from production_terraform import _resource_id
+from production_terraform import HOSTS, _resource_id
 from secure_transport import NoRedirect, azure_token
 
 MODULE = '1ae48c003cdaebb1667b71e1d14f50bfba1320b67e9de73e47d365778cf45a2f'
@@ -342,6 +342,49 @@ def inspect_recovered(plan, policy, permit):
     if drift:
         inspect_refresh(drift, rows, recovered=True)
     return digest(dict(resource_changes=rows, resource_drift=drift))
+
+
+def inspect_bind(plan, policy, permit):
+    """Require the exact API refresh and only the two restricted r001 to r002 bindings."""
+    rows = plan['resource_changes']
+    require(
+        permit['stage'] == 'bind' and len(permit['allowed_ips']) == 2
+        and plan['applyable'] is True and plan['errored'] is False
+        and not any(plan.get(k) for k in ('action_invocations', 'output_changes'))
+        and len(rows) == 2 and {row['index'] for row in rows} == set(KINDS),
+        'Expected a restricted two-app bind.',
+    )
+    inspect_refresh(plan.get('resource_drift'), rows, recovered=True)
+    for row in rows:
+        kind = row['index']
+        change = row['change']
+        before = change['before']
+        require(
+            row['address'] == f'azapi_resource.app["{kind}"]'
+            and row['type'] == 'azapi_resource' and row['name'] == 'app' and row['mode'] == 'managed'
+            and row['provider_name'] == 'registry.terraform.io/azure/azapi'
+            and not any(k in row for k in ('module_address', 'previous_address', 'deposed', 'action_reason'))
+            and 'importing' not in change and change['actions'] == ['update']
+            and before['id'].lower() == _resource_id(policy, 'app', kind).lower()
+            and known({k: v for k, v in change['after_unknown'].items() if k != 'output'}),
+            'Unexpected recovered bind action.',
+        )
+        check_app(before, kind, policy, permit)
+        expected = deepcopy(before)
+        props = expected['body']['properties']
+        ingress = props['configuration']['ingress']
+        require(ingress['ipSecurityRestrictions'] == operator_pair(permit['allowed_ips']),
+                'Recovered bind must preserve both operator rules.')
+        ingress['customDomains'] = [dict(name=HOSTS[kind], bindingType='Disabled')]
+        props['template']['revisionSuffix'] = expected['tags']['release'] = 'r002'
+        # AzAPI recomputes response_export_values on update.
+        mask = change['after_unknown']
+        if mask.get('output') is True and 'output' not in change['after']:
+            expected.pop('output', None)
+        else:
+            require(known(mask), 'Unexpected unknown bind output.')
+        require(digest(expected) == digest(change['after']),
+                'Unexpected change beyond disabled host and revision.')
 
 
 def recovered_baseline(owner, candidate, original, transition, target):
