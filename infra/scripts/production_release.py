@@ -147,6 +147,42 @@ RECOVERY_BASE = '309492f3b736307b63653fad07737fc07ecdc185'
 BIND_BASE = '777682a2f81be206cfca51a206a7469d4f64baf7'
 
 
+MONITORING_BASE = '04d027fb365e2987725028a207ec3fe96a8f47f2'
+
+
+def check_monitoring_runner(owner, op, stage):
+    review = owner.review
+    original = local('monitoring-original-review')
+    runner = review['helper_sha']
+    require(
+        op in ('plan', 'apply') and stage == review.get('stage') == 'monitored'
+        and review.get('access_closed') is True and original['helper_sha'] == SEALED_HELPER
+        and not any(k in original for k in ('api_recovery', 'runtime_seal_helper_sha', 'bind_recovery_sha256',
+                                            'monitoring_repair_sha256', 'previous_operator_cidr',
+                                            'additional_operator_cidr', 'absent_api_sha256', 'recovered_pair_sha256'))
+        and canonical(review) == canonical(dict(original, helper_sha=runner, monitoring_repair_sha256=digest(original)))
+        and not (PRIVATE / 'applied-monitored.json').exists(),
+        'Invalid monitoring repair scope.',
+    )
+    clean_infra(owner)
+    git(ROOT, 'merge-base', '--is-ancestor', MONITORING_BASE, runner)
+    paths = git(
+        ROOT, 'diff-tree', '--no-commit-id', '--no-renames', '--ignore-submodules=none',
+        '--name-only', '-r', '-z', MONITORING_BASE, runner,
+    ).split(b'\0')
+    require(
+        set(filter(None, paths)) == {
+            b'infra/scripts/production_release.py',
+            b'infra/scripts/production_terraform.py',
+            b'infra/scripts/production_monitoring.py',
+            b'infra/tests/test_production_monitoring.py',
+            b'infra/tests/production_mock_plans.py',
+            b'infra/runbooks/14-production-release.md',
+        },
+        'Unexpected changes in monitoring repair runner.',
+    )
+
+
 def check_bind_runner(owner, op, stage):
     review = owner.review
     closure = local('restricted-recovery-closure')
@@ -606,6 +642,11 @@ def main():
     clean(ROOT, owner.review['helper_sha'])
     clean(source, acceptance['source_sha'])
     require(owner.review['acceptance_sha256'] == digest(acceptance), 'Acceptance changed.')
+    if 'monitoring_repair_sha256' in owner.review:
+        check_monitoring_runner(owner, op, args.stage)
+        owner.verify()
+        candidate = original_runtime_candidate(owner, source, acceptance)
+        return terraform(owner, candidate, args.stage, op)
     if 'bind_recovery_sha256' in owner.review:
         check_bind_runner(owner, op, args.stage)
         owner.verify()
