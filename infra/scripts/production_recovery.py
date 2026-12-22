@@ -378,8 +378,12 @@ def inspect_bind(plan, policy, permit):
         ingress['customDomains'] = [dict(name=HOSTS[kind], bindingType='Disabled')]
         props['template']['revisionSuffix'] = expected['tags']['release'] = 'r002'
         # AzAPI recomputes response_export_values on update.
-        expected.pop('output', None)
-        require(digest(expected) == digest({k: v for k, v in change['after'].items() if k != 'output'}),
+        mask = change['after_unknown']
+        if mask.get('output') is True and 'output' not in change['after']:
+            expected.pop('output', None)
+        else:
+            require(known(mask), 'Unexpected unknown bind output.')
+        require(digest(expected) == digest(change['after']),
                 'Unexpected change beyond disabled host and revision.')
 
 

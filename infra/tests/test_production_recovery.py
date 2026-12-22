@@ -507,6 +507,10 @@ class Recovery(unittest.TestCase):
         with self.assertRaisesRegex(SafeFailure, 'bind stage'):
             tf.inspect_plan(self.plan, 'tls', PRODUCTION, recovered_bind=permit)
         for obj, fields, reason in [
+            (self.plan, dict(applyable=False), 'two-app'),
+            (self.plan, dict(errored=True), 'two-app'),
+            (self.plan, dict(action_invocations=[{}]), 'two-app'),
+            (self.plan, dict(output_changes={'api': {}}), 'two-app'),
             (self.plan, dict(resource_drift=[]), 'one refresh'),
             (self.plan, dict(resource_drift=[drift, self.web]), 'one refresh'),
             (drift, dict(index='web'), 'one refresh'),
@@ -535,6 +539,39 @@ class Recovery(unittest.TestCase):
             ]:
                 with self.subTest(app=row['index'], fields=list(fields)), patch.dict(obj, fields), self.assertRaisesRegex(SafeFailure, reason):
                     inspect()
+
+            with patch.dict(change['after'], output={'properties': {'latestReadyRevisionName': 'other'}}):
+                with self.assertRaisesRegex(SafeFailure, 'unknown bind output'):
+                    inspect()
+                with patch.dict(change, after_unknown={}), self.assertRaisesRegex(SafeFailure, 'beyond disabled'):
+                    inspect()
+        for side in ('before', 'after'):
+            self.web['change'][side]['body']['properties']['template']['containers'][0]['image'] = 'other'
+        with self.assertRaisesRegex(SafeFailure, 'restricted production'):
+            inspect()
+
+    def test_recovered_bind_invocation(self):
+        permit, _, _ = self.bind_plan()
+        self.owner.review = dict(bind_recovery_sha256='reviewed')
+        self.inputs['release']['release_id'] = 'r002'
+        module = self.root / 'main.tf'
+        module.write_bytes((Path(__file__).resolve().parents[1] / 'terraform/application/main.tf').read_bytes())
+
+        def run(args, **kwargs):
+            if args[2] == 'plan':
+                self.assertIn('prevent_destroy = true', module.read_text())
+                self.assertIn('transport = "Auto"', module.read_text())
+                self.assertIn('for kind in ["Liveness", "Readiness", "Startup"]', module.read_text())
+                (self.root / 'release.tfplan').write_bytes(b'plan')
+            return SimpleNamespace(returncode=0, stdout=json.dumps(self.plan).encode())
+
+        with (
+            patch.object(tf, 'validate', return_value=permit),
+            patch.object(tf, 'isolated_root', return_value=self.root),
+            patch.object(tf.subprocess, 'run', side_effect=run) as execute,
+        ):
+            tf.invoke('application', self.owner.backend, self.inputs, 'plan', {}, owner=self.owner)
+            self.assertEqual([call.args[0][2] for call in execute.call_args_list], ['init', 'plan', 'show'])
 
     def test_recovered_bind_runner(self):
         closure = dict(verification_helper=release.BIND_BASE, serial=5, candidate=digest(self.candidate),
@@ -565,6 +602,15 @@ class Recovery(unittest.TestCase):
                 release.main()
                 self.owner.verify.assert_called_once()
                 terraform.assert_called_once_with(self.owner, self.candidate, 'bind', action)
+        stale = dict(closure, serial=6)
+        pin = digest(stale)
+        records = {'restricted-recovery-closure': stale, 'applied-restricted': dict(receipt, recovery_sha256=pin)}
+        with (
+            patch.object(release, 'local', side_effect=records.__getitem__),
+            patch.dict(self.owner.review, bind_recovery_sha256=pin),
+            self.assertRaisesRegex(SafeFailure, 'Invalid recovered'),
+        ):
+            release.check_bind_runner(self.owner, 'plan', 'bind')
         for op, stage, fields in [('plan', 'tls', {}), ('recover-plan', 'bind', {}),
                                   ('plan', 'bind', dict(bind_recovery_sha256='stale')),
                                   ('plan', 'bind', dict(api_recovery=True))]:
