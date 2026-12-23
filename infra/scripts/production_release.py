@@ -118,6 +118,38 @@ def candidate_for(owner, seal):
     return candidate
 
 
+# The first copy was already built before the receipt access fix.
+CONTROL_BASE = '4b3bb1e31f56b6469e7e1372afa1fa3ef28c2248'
+CONTROL_CANDIDATE = '04322a5bab15a26880d17998b603f7489b83c6de52e871d237a56e4a2fcba440'
+
+
+def check_control_runner(owner, op, reduced):
+    review = owner.review
+    require(
+        reduced and op not in ('seal', 'build-api', 'build-web', 'bind-images')
+        and review['control_seal_helper_sha'] == CONTROL_BASE
+        and review.get('candidate_sha256') == CONTROL_CANDIDATE,
+        'Invalid first-copy control runner scope.',
+    )
+    clean_infra(owner)
+    runner = review['helper_sha']
+    git(ROOT, 'merge-base', '--is-ancestor', CONTROL_BASE, runner)
+    paths = git(
+        ROOT, 'diff-tree', '--no-commit-id', '--no-renames', '--ignore-submodules=none',
+        '--name-only', '-r', '-z', CONTROL_BASE, runner,
+    ).split(b'\0')
+    require(
+        set(filter(None, paths)) == {
+            b'infra/scripts/production_receipt.py',
+            b'infra/scripts/production_release.py',
+            b'infra/tests/test_production_failures.py',
+            b'infra/tests/test_production_first_copy.py',
+            b'infra/runbooks/14-production-release.md',
+        },
+        'Unexpected changes in first-copy control runner.',
+    )
+
+
 # The original seal predates the reviewed diagnostic location fix.
 SEALED_HELPER = '8ce85b00c7cac1548b8c602b4e0b672d13ef9cd6'
 DIAGNOSTICS_HELPER = '50d1c254712f8a8040d51fcc956f5cb13af9507d'
@@ -848,6 +880,9 @@ def main():
     clean(source, acceptance['source_sha'])
     require(owner.review['acceptance_sha256'] == digest(acceptance), 'Acceptance changed.')
     reduced = first_copy(owner.review, acceptance['source_sha'])
+    control_runner = 'control_seal_helper_sha' in owner.review
+    if control_runner:
+        check_control_runner(owner, op, reduced)
     if reduced:
         require(op in ('seal', 'build-api', 'build-web', 'bind-images', 'plan', 'apply', 'release-lease',
                        'dispose', 'verify-disposal', *DB_ACTIONS, *TRANSFER_OPERATIONS),
@@ -889,7 +924,11 @@ def main():
         return record('seal', seal)
     # After capture, later QA work must not alter this sealed release.
     seal = accepted(owner, source, acceptance, (acceptance['ci'], acceptance['apps']))
-    require(local('seal') == seal, 'Source seal mismatch.')
+    if control_runner:
+        # accepted() checked the current runner and runtime tree. Compare every
+        # other field to the original seal before checking both build receipts.
+        seal = dict(seal, helper_sha=CONTROL_BASE)
+    require(canonical(local('seal')) == canonical(seal), 'Source seal mismatch.')
     if op.startswith('build-'):
         return record(op, build(owner, seal, source, op.split('-')[1]))
     if op == 'bind-images':

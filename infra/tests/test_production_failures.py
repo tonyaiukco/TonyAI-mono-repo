@@ -506,18 +506,58 @@ class Failures(unittest.TestCase):
     def test_container_rbac(self):
         import production_receipt as control
         from production_authority import role_inventory
-        from test_production_authority import fixture
 
-        review, policy, _, _, rows = fixture()
-        owner = Mock(review=review, policy=policy)
-        owner.policy['owner_object_id'] = 'operator'
-        owner.review['control_assignments'] = role_inventory(rows)
-        with patch.object(control, 'azure', return_value=rows):
-            control.verify_container_roles(owner)
-            rows['value'][0]['properties']['principalId'] = 'qa'
-            owner.review['control_assignments'] = role_inventory(rows)
-            with self.assertRaisesRegex(SafeFailure, 'not owner-only'):
+        policy = dict(subscription_id='sub', backend_resource_group='rg', backend_storage_account='store',
+                      owner_object_id='operator')
+        owner = Mock(review={}, policy=policy)
+        sub = '/subscriptions/sub'
+        scope = sub + '/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/store/blobServices/default/containers/release-control'
+        provider = '/providers/Microsoft.Authorization/'
+
+        def row(target, user, role, digit):
+            return dict(id=target + provider + 'roleAssignments/00000000-0000-0000-0000-' + digit * 12,
+                        properties=dict(scope=target, principalId=user, principalType='User',
+                                        roleDefinitionId=sub + provider + 'roleDefinitions/' + role))
+
+        owners = [row(sub, user, '8e3af657-a8ff-443c-a75c-2fe8c4bcb635', digit)
+                  for user, digit in [('operator', '1'), ('second', '2')]]
+        grant = row(scope, 'operator', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe', '3')
+        pin = digest(dict(operator='operator', owners=role_inventory(dict(value=owners))))
+        self.enterContext(patch.object(control, 'CONTROL_OWNERS', pin))
+
+        def verify(items, *, refresh=True):
+            response = dict(value=items)
+            if refresh:
+                owner.review['control_assignments'] = role_inventory(response)
+            with patch.object(control, 'azure', return_value=response) as read:
                 control.verify_container_roles(owner)
+                self.assertIn(scope + provider + 'roleAssignments?api-version=2022-04-01&$filter=atScope()',
+                              read.call_args.args[-1])
+
+        verify([grant, *reversed(owners)])
+        with self.assertRaisesRegex(SafeFailure, 'differ from review'):
+            verify([*owners, row(scope, 'operator', control.BLOB_CONTRIBUTOR, '4')], refresh=False)
+        with self.assertRaisesRegex(SafeFailure, 'Missing operator'):
+            verify(owners)
+        for items in ([owners[0], grant], [*owners, owners[1], grant], [*owners, grant, grant],
+                      [*owners, grant, row(scope, 'qa', control.BLOB_CONTRIBUTOR, '4')]):
+            with self.assertRaises(SafeFailure):
+                verify(items)
+        for index in (0, 1, 2):
+            for key, value in [('principalId', 'qa'), ('principalType', 'ServicePrincipal'),
+                               ('roleDefinitionId', 'other'), ('scope', sub + '/other'),
+                               ('delegatedManagedIdentityResourceId', 'qa'), ('condition', 'unexpected'),
+                               ('conditionVersion', '2.0')]:
+                changed = deepcopy([*owners, grant])
+                changed[index]['properties'][key] = value
+                with self.subTest(index=index, key=key), self.assertRaises(SafeFailure):
+                    verify(changed)
+            changed = deepcopy([*owners, grant])
+            changed[index]['id'] = 'other'
+            with self.assertRaises(SafeFailure):
+                verify(changed)
+        with patch.dict(policy, owner_object_id='second'), self.assertRaises(SafeFailure):
+            verify([*owners, row(scope, 'second', control.BLOB_CONTRIBUTOR, '3')])
 
     def test_snapshot_clock_and_restriction_retention(self):
         manifest = self.seal()

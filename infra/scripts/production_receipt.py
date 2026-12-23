@@ -9,6 +9,7 @@ from urllib.request import Request, build_opener
 from uuid import uuid4
 
 from production_authority import (
+    GUID,
     HASH,
     PRIVATE,
     azure,
@@ -23,9 +24,14 @@ from production_relational import FORMAT
 from secure_transport import NoRedirect, azure_token
 
 
-def verify_container_roles(owner):
-    p = owner.policy
-    scope = (
+# Canonical commitment to the operating user and both previously reviewed
+# subscription Owner assignments (including assignment IDs). No principal IDs in Git.
+CONTROL_OWNERS = 'c8d492f52993a0a0db1cd02dac45d2acd043129c5550fdd9f9827213163a6c07'
+BLOB_CONTRIBUTOR = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
+
+
+def control_scope(p):
+    return (
         '/subscriptions/'
         + p['subscription_id']
         + '/resourceGroups/'
@@ -34,6 +40,36 @@ def verify_container_roles(owner):
         + p['backend_storage_account']
         + '/blobServices/default/containers/release-control'
     )
+
+
+def check_control_roles(policy, roles):
+    subscription = '/subscriptions/' + policy['subscription_id']
+    operator = policy['owner_object_id']
+    owners = [r for r in roles if r['scope'].lower() == subscription.lower()]
+    require(
+        len(owners) == 2 and digest(dict(operator=operator, owners=owners)) == CONTROL_OWNERS,
+        'Unexpected inherited production Owners.',
+    )
+    grants = [r for r in roles if r not in owners]
+    require(grants, 'Missing operator Blob Data Contributor on release-control.')
+    grant = grants[0]
+    scope = control_scope(policy).lower()
+    authorization = '/providers/microsoft.authorization/'
+    require(
+        len(grants) == 1
+        and grant['scope'].lower() == scope
+        and re.fullmatch(re.escape(scope + authorization + 'roleassignments/') + GUID, grant['id'].lower())
+        and grant['principalType'] == 'User'
+        and grant['principalId'].lower() == operator.lower()
+        and grant['roleDefinitionId'].lower() == subscription.lower() + authorization + 'roledefinitions/' + BLOB_CONTRIBUTOR
+        and all(grant[k] is None for k in ('condition', 'conditionVersion', 'delegatedManagedIdentityResourceId')),
+        'Unexpected production control grant.',
+    )
+
+
+def verify_container_roles(owner):
+    p = owner.policy
+    scope = control_scope(p)
     owner.confirm('verify effective control container assignments', scope)
     roles = role_inventory(
         azure(
@@ -48,16 +84,8 @@ def verify_container_roles(owner):
             + '/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&$filter=atScope()',
         )
     )
-    require(
-        roles == owner.review.get('control_assignments')
-        and all(
-            r['principalType'] == 'User'
-            and r['principalId'].lower() == p['owner_object_id'].lower()
-            and not r['delegatedManagedIdentityResourceId']
-            for r in roles
-        ),
-        'Control storage is not owner-only.',
-    )
+    check_control_roles(p, roles)
+    require(roles == owner.review.get('control_assignments'), 'Control assignments differ from review.')
 
 
 class Receipt:

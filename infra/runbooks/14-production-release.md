@@ -12,7 +12,7 @@ Use a private owner terminal and the [operator commands](#operator-command-and-r
 1. Pin the [QA acceptance](#accepted-source), helper and project in the
    private release review. Set `first_copy` to `D-20261223-02`. Confirm the
    waiver at the prompt. Keep the signed-in owner, environment, exact secret
-   versions and private owner-only `release-control` container checks.
+   versions and private `release-control` container checks described below.
    `access_closed` records the restricted starting state of this transfer.
    Retain that original value for receipt recovery and archive disposal.
    Do not create proof of waived access reviews, legal checks, rehearsals,
@@ -24,6 +24,11 @@ Use a private owner terminal and the [operator commands](#operator-command-and-r
    review. Use canonical digests throughout. Run `seal`, `build-api`,
    `build-web` and `bind-images` while the web build can still check the
    original email provider setting. Pin the candidate. Never reuse old images.
+   For the already bound first copy from `4b3bb1e3`, preserve the original
+   seal, both builds and candidate unchanged. Pin that full helper SHA in
+   `control_seal_helper_sha` and the reviewed control fix in `helper_sha`.
+   This path accepts only the original candidate and the control fix diff.
+   Do not seal, build or bind again.
 3. Verify both TLS bindings, then follow the [Auth transition](16-production-qualification.md#live-reads-and-owner-evidence)
    with `approved_operation=restrict-auth`. Pin `restricted_origins_sha256`
    from the closed `restricted-origins.json`. Keep email login off until
@@ -608,8 +613,15 @@ authenticate its author or replace independent inspection of provider records.
   names mapped to lowercase `id` (principal object ID) and `client_id`.
   No identity may have federated credentials. Review group memberships
   and directory roles separately.
-  Verify the complete `control_assignments` at the release-control container,
-  including inheritance, against the normalized owner-only ARM list.
+  Pin the complete normalized ARM list as `control_assignments` at
+  `release-control`. The two inherited subscription Owner assignments
+  must match the previously accepted pair exactly. Verify the independent
+  `CONTROL_OWNERS` digest over `{operator, owners}` using the operating
+  user ID and the two original subscription rows in `role_inventory` order.
+  The only additional assignment must be Storage Blob Data Contributor for
+  that operator on this container alone, without conditions or delegation.
+  Reject any missing, changed or extra row. Do not grant the second Owner
+  blob access. Subscription Owners retain authority to change role assignments.
 - Set `principal_credentials` to a map keyed by each assigned service
   principal's lowercase object ID, or an empty object if none. Review
   its lowercase `client_id`, `principal` and `application` credential metadata
@@ -796,7 +808,7 @@ remain downstream. No rehearsal or live operation is authorized here.
    before any production write. Unsupported rows block the entire transfer.
 2. Obtain approval for a private **separate** `release-control` container
    in the reviewed production storage account. Do not place it inside the
-   foundation or application state containers. Use owner-only access,
+   foundation or application state containers. Use operator-only blob access,
    audited Blob data access, versioning, retention and recovery checks.
    Verify container privacy, the scoped owner role and absence of QA or
    runtime access. Update the independently reviewed assignments and
