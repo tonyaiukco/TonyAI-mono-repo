@@ -413,6 +413,98 @@ class ProductionTerraform(unittest.TestCase):
             ):
                 tf.inspect_plan(plan, stage, PRODUCTION)
 
+    def paired_refresh(self):
+        plan = dict(complete=True, resource_drift=[], resource_changes=[])
+        for kind in ('api', 'web'):
+            row = dict(
+                mode='managed', type='azapi_resource', name='app', index=kind,
+                address=f'azapi_resource.app["{kind}"]', provider_name='registry.terraform.io/azure/azapi',
+            )
+            probes = [dict(type=name, httpGet=dict(path='/health', port=3001), timeoutSeconds=2)
+                      for name in ('Startup', 'Liveness', 'Readiness')]
+            props = dict(configuration=dict(ingress=dict(transport='auto', ipSecurityRestrictions=['operator'])),
+                         template=dict(containers=[dict(image='prior', probes=probes)], revisionSuffix='r003'))
+            original = dict(id=tf._resource_id(PRODUCTION, 'app', kind), body=dict(properties=props),
+                            tags=dict(release='r003'), output=dict(properties=dict(latestReadyRevisionName='prior')))
+            refreshed = deepcopy(original)
+            live = refreshed['body']['properties']
+            live['configuration']['ingress']['transport'] = 'Auto'
+            live['template']['containers'][0]['probes'] = deepcopy(probes[1:] + probes[:1])
+            refreshed['output']['properties']['latestReadyRevisionName'] = 'current'
+            desired = deepcopy(original)
+            desired.pop('output')
+            desired['tags']['release'] = 'r004'
+            template = desired['body']['properties']['template']
+            template['revisionSuffix'] = 'r004'
+            template['containers'][0]['image'] = 'candidate'
+            plan['resource_drift'].append(dict(row, change=dict(actions=['update'], before=original, after=refreshed)))
+            update = dict(actions=['update'], before=deepcopy(refreshed), after=desired, after_unknown={'output': True})
+            plan['resource_changes'].insert(0, dict(row, change=update))
+        return plan
+
+    def test_paired_refresh_preserves_plan_and_every_probe_setting(self):
+        plan = self.paired_refresh()
+        for stage in ('tls', 'open'):
+            before = deepcopy(plan)
+            tf.inspect_plan(plan, stage, PRODUCTION)
+            self.assertEqual(plan, before)
+        for stage in ('bind', 'restricted', 'runtime', 'monitored'):
+            with self.assertRaisesRegex(SafeFailure, 'provider drift'):
+                tf.inspect_plan(plan, stage, PRODUCTION)
+        for row in plan['resource_drift'] + plan['resource_changes']:
+            side = 'after' if row in plan['resource_drift'] else 'before'
+            row['change'][side]['output']['properties']['latestReadyRevisionName'] = 'prior'
+        tf.inspect_plan(plan, 'open', PRODUCTION)
+
+    def test_reject_partial_or_unbound_refresh(self):
+        plan = self.paired_refresh()
+        for key in ('action_invocations', 'output_changes'):
+            with patch.dict(plan, {key: ['other']}), self.assertRaises(SafeFailure):
+                tf.inspect_plan(plan, 'tls', PRODUCTION)
+        for key in ('resource_drift', 'resource_changes'):
+            rows = plan[key]
+            for subset in (rows[:1], rows * 2, [rows[0], rows[0]]):
+                with patch.dict(plan, {key: subset}), self.assertRaises(SafeFailure):
+                    tf.inspect_plan(plan, 'tls', PRODUCTION)
+            for row in rows:
+                for update in (dict(previous_address='moved'), dict(provider_name='other'), dict(deposed='old'),
+                               dict(mode='data'), dict(address='another'), dict(module_address='elsewhere')):
+                    with patch.dict(row, update), self.assertRaises(SafeFailure):
+                        tf.inspect_plan(plan, 'tls', PRODUCTION)
+                for update in (dict(actions=['create']), dict(importing={}), dict(after_unknown={'body': True})):
+                    with patch.dict(row['change'], update), self.assertRaises(SafeFailure):
+                        tf.inspect_plan(plan, 'tls', PRODUCTION)
+        with patch.dict(plan['resource_changes'][0]['change']['before'], tags={}), self.assertRaises(SafeFailure):
+            tf.inspect_plan(plan, 'tls', PRODUCTION)
+
+    def test_reject_additional_refresh_even_when_it_matches_plan_start(self):
+        plan = self.paired_refresh()
+        for refreshed, update in zip(plan['resource_drift'], reversed(plan['resource_changes'])):
+            live = refreshed['change']['after']
+            props = live['body']['properties']
+            container = props['template']['containers'][0]
+            probes = container['probes']
+            with patch.dict(update['change'], before=live):
+                for obj, change in (
+                    (live, dict(tags={})), (live, dict(id='other')),
+                    (live['output']['properties'], dict(fqdn='other')),
+                    (props['configuration']['ingress'], dict(transport='auto')),
+                    (props['configuration']['ingress'], dict(ipSecurityRestrictions=[])),
+                    (container, dict(image='other')), (container, dict(probes=probes[::-1])),
+                    (probes[-1]['httpGet'], dict(path='/other')), (probes[0], dict(timeoutSeconds=5)),
+                ):
+                    with patch.dict(obj, change), self.assertRaisesRegex(SafeFailure, 'provider drift'):
+                        tf.inspect_plan(plan, 'open', PRODUCTION)
+            desired = update['change']['after']['body']['properties']
+            containers = desired['template']['containers']
+            for obj, change in (
+                (desired['configuration']['ingress'], dict(transport='http')),
+                (desired['template'], dict(containers=containers * 2)),
+                (containers[0]['probes'][1], dict(timeoutSeconds=8)),
+            ):
+                with patch.dict(obj, change), self.assertRaises(SafeFailure):
+                    tf.inspect_plan(plan, 'tls', PRODUCTION)
+
     def test_changed_token_requires_fresh_authoritative_txt(self):
         *_, owner = self.prepare('monitored')
         servers = ['ns1.synthetic.invalid', 'ns2.synthetic.invalid']

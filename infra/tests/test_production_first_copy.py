@@ -244,8 +244,8 @@ class Rebind(unittest.TestCase):
         self.enterContext(patch.object(release, 'clean'))
         self.enterContext(patch.object(owner, 'verify'))
         self.enterContext(patch.object(release, 'clean_infra'))
-        paths = (b'infra/scripts/production_receipt.py\0infra/scripts/production_release.py\0'
-                 b'infra/tests/test_production_failures.py\0infra/tests/test_production_first_copy.py\0'
+        paths = (b'infra/scripts/production_terraform.py\0infra/scripts/production_release.py\0'
+                 b'infra/tests/test_production_terraform.py\0infra/tests/test_production_first_copy.py\0'
                  b'infra/runbooks/14-production-release.md\0')
         git = self.enterContext(patch.object(release, 'git', return_value=paths))
         current = dict(seal, helper_sha=owner.review['helper_sha'])
@@ -254,7 +254,8 @@ class Rebind(unittest.TestCase):
         self.enterContext(patch.object(sys, 'argv', ['release', 'plan', '--source', '.', '--stage', 'tls']))
         release.main()
         plan.assert_called_once_with(owner, candidate, 'tls', 'plan')
-        git.assert_any_call(ROOT, 'merge-base', '--is-ancestor', release.CONTROL_BASE, owner.review['helper_sha'])
+        git.assert_any_call(ROOT, 'merge-base', '--is-ancestor', release.CONTROL_RUNNER, owner.review['helper_sha'])
+        self.assertEqual(git.call_args.args[-2:], (release.CONTROL_RUNNER, owner.review['helper_sha']))
         for op in ('seal', 'build-api', 'build-web', 'bind-images'):
             with self.assertRaisesRegex(SafeFailure, 'scope'):
                 release.check_control_runner(owner, op, True)
