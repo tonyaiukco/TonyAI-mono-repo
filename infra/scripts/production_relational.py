@@ -350,9 +350,9 @@ def _auth(tables):
 
 
 def _instant(value):
-    # PostgreSQL timestamptz text under the snapshot's ISO, UTC settings.
+    # Event details can retain their original offset even when the snapshot uses UTC.
     if not isinstance(value, str) or not re.fullmatch(
-        r'\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00(?::00)?)', value
+        r'\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3])(?::?[0-5]\d)?)', value
     ):
         raise ValueError
     return datetime.fromisoformat(value)

@@ -852,6 +852,16 @@ class ConnectedHistory(unittest.TestCase):
         for table in self.references:
             self.baseline['tables'][table] = deepcopy(self.rows[table])
 
+    def test_event_offsets_compare_as_instants(self):
+        stamp = '2025-12-01T04:02:03+03:00'
+        self.rows['public.factor_release_events'][1]['detail'] = json.dumps(dict(sealed_at=stamp))
+        self.rows['public.factor_releases'][0].update(status='withdrawn', withdrawn_at=self.when)
+        withdrawal = add(self.data, 'public.factor_release_events', id='withdrawal', release_id='release',
+                         event='withdrawn', detail=json.dumps(dict(withdrawn_at=stamp)))
+        rel.validate_target(self.data, empty())
+        withdrawal['detail'] = json.dumps(dict(withdrawn_at='2025-12-01T04:02:03Z'))
+        self.historical_refusal(self.data, empty(), ['public.factor_releases'])
+
     def test_provenance_before_writes(self):
         for table, index, delta in [
             ('factor_releases', 0, dict(status='withdrawn', withdrawn_at=self.when)),
