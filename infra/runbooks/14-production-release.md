@@ -14,6 +14,8 @@ production project and exact `approved_operation` in the private review for
 each of `restrict-auth`, `capture`, `import`, `resume`, `verify-copy` and `open`.
 Use the [restricted Auth procedure](16-production-qualification.md#live-reads-and-owner-evidence)
 before exposing any real identity to the target. Never issue a legacy activation.
+The owner requires all QA accounts with their existing passwords and all
+`platform_staff` rows to transfer unchanged.
 
 ## Owner and scope
 
@@ -398,7 +400,6 @@ private logs and verify their absence. Retain the disposition receipt and
 image digest. Web needs the public browser key at a hidden prompt.
 Reject a failed negative control, QA origin, unscanned assets or mutable tag.
 The web uses the final production API origin even during restricted rollout.
-Only a previously qualified production digest pair is eligible for rollback.
 
 Use the reviewed Linux schema engine from runbook 03 and a cached API image
 at the exact production digest. Run the read-only probe, migrate the empty
@@ -414,9 +415,8 @@ login activation, vault operations and role verification.
 
 On interruption keep ingress restricted. Inspect existing images and
 migration history first. Any rebuild needs new acceptance of its resulting
-digests. A rollback requires a previously verified compatible production pair,
-the same schema, working pinned secrets and separately approved restoration.
-An initial deployment has no rollback image. Never reset the database.
+digests. Follow the containment and forward fix procedure in runbook 16.
+Never reset the database.
 
 ## Operator command and receipts
 
@@ -632,10 +632,11 @@ verify zero running API replicas. Keep other workers stopped. Schedule the
 entire operation outside the storage verification job at 02:00 UTC and
 verify no prior execution is active. Never disable the QA workflow.
 
-`import`, `resume`, `verify-copy` and `post-import-owner-check` each read
-`pg_catalog.pg_stat_activity` under owner authority and require zero
-`tonyai_runtime` sessions, including idle connections. The query is a
-point-in-time check. Maintain independent traffic and writer exclusion
+`import`, `resume`, `verify-copy`, `post-import-owner-check` and the initial
+opening plan and apply each read `pg_catalog.pg_stat_activity` under owner
+authority and require zero `tonyai_runtime` sessions, including idle
+connections. Drain again after probes and before each opening check.
+The query is a point-in-time check. Maintain independent traffic and writer exclusion
 throughout the entire operation. If a replica wakes or another writer can
 connect, stop and reconcile before any resume. Do not copy unsettled intakes.
 
@@ -899,6 +900,7 @@ credentials are used. QA keeps its automatic deployment and rollback.
    promotion operations. Require separate approval for each invocation.
 4. Verify the new production pair and preserve its new record. Stop on
    stale receipts, ledger or production drift. This path neither opens Auth
-   nor reads the initial archive. Never repeat initial transfer or merge QA
-   changes into production data. A rollback requires the independently
-   verified compatible production pair in runbook 16.
+   nor reads the initial archive. There is no image rollback helper.
+   Use a forward fix or contain the incident in the console by restricting
+   ingress and turning off email login. Never reinitialise production or
+   replay QA.

@@ -10,6 +10,8 @@ Synthetic tests validate the gates locally. They cannot certify a live deploymen
 Restrict the entire production Auth project during the copy. Retain the
 production project's signing keys and source account restrictions. Keep
 QA unchanged and treat any uncertain transition as possible exposure.
+By owner decision, all QA accounts with their existing passwords and all
+`platform_staff` rows transfer unchanged.
 
 ## Disposable provider check
 
@@ -324,10 +326,7 @@ attempt, missing evidence, failed delivery control or change to QA.
   `require_qualification` also requires a separate customer opening decision.
   Passing this local check makes no cloud change.
 - On the first failed release keep both origins restricted and retain evidence.
-  For later rollbacks use `require_rollback` only after separate approval.
-  Verify the previous production release receipt, project, source, registry,
-  web/API digests and credential compatibility. Require the same verified
-  schema and intact data. Restore both images together, then requalify under
-  restricted access. A database or file incident requires a reviewed forward
-  fix or isolated recovery. Never reset data, repeat the QA import, redirect
-  to QA or reuse QA credentials.
+  There is no image rollback helper. Use a forward fix or contain the
+  incident in the console by restricting ingress and turning off email
+  login. Never reinitialise production, replay QA, redirect to QA or reuse
+  QA credentials.

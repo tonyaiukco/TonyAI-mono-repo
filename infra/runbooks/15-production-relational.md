@@ -166,9 +166,7 @@ admission and readback proof. Never independently load or reseal the library.
 
 ### Mixed history on an empty destination
 
-At #475 (`171ef0a8`), the release helper still stops capture, import,
-resume, verification, opening and activation at R-30. The relational
-projection covers 58 public tables and two Auth tables. The disposable
+The relational projection covers 58 public tables and two Auth tables. The disposable
 PostgreSQL 17 test [test_historical_refusal](../tests/test_production_relational_postgres.py)
 applies the 113 baseline migrations and the owner history migration to both
 databases. Only the source receives a
