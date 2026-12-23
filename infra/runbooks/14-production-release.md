@@ -62,7 +62,8 @@ Use a private owner terminal and the [operator commands](#operator-command-and-r
    complete copy again before allowing public access. Follow [opening](#opening)
    for a lost PATCH reply. Preserve both final records and the remote receipt.
 
-Remove the first-copy setting for [later manual promotions](#later-production-releases).
+Omit both `first_copy` and `control_seal_helper_sha` from reviews for
+[later manual promotions](#later-production-releases).
 Merges continue to deploy eligible releases to QA only. Never copy QA again.
 
 ## General release procedure
