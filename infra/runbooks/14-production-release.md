@@ -878,6 +878,14 @@ credentials are used. QA keeps its automatic deployment and rollback.
    Bind `promotion_ready` to the previous record for this candidate. Pin
    `candidate_sha256`, `migration_approved_sha` and `migration_chain_sha256`
    (the canonical digest of the candidate's ordered migration list).
+   Save the independently reviewed current production `public`, redacted
+   `managed` and `jwks` fields in `promotion-origins.json` with email login
+   enabled. Pin its canonical digest as `promotion_origins_sha256` and
+   refresh both management configuration digests as in runbook 16.
+   Derive `auth_config_sha256` with email disabled in memory and
+   `open_auth_config_sha256` with email enabled. Keep live email login on.
+   Each promotion operation rechecks live Auth and signing keys before
+   proceeding. Stop on drift and keep provider settings unchanged.
 2. Run a fresh `probe`, then `promote-migrate --engine ENGINE` from the
    accepted source. The previous ledger must be an exact prefix, all
    migrations finished. Never use empty-target evidence on this path.

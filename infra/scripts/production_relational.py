@@ -889,7 +889,9 @@ def _settled_legacy(row, tables):
     home = next((p['organisation_id'] for p in tables['public.profiles'] if p['id'] == row['profile_id']), None)
     return bool(home and any(
         r['profile_id'] == row['profile_id'] and r['organisation_id'] == home
-        and r['expiry_basis'] == 'auth_link' and r['issued_at'] == row['created_at']
+        and r['expiry_basis'] == 'auth_link' and r['issued_at'] in {
+            row['created_at'], row['last_attempt_at'] or row['sent_at']
+        }
         for r in tables['public.invitation_issuances']
     ))
 

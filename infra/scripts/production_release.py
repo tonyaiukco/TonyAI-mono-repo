@@ -40,6 +40,7 @@ from production_qualification import (
     require_dns,
     require_qualification,
     require_cutover,
+    require_origins,
     require_smtp,
 )
 from secure_transport import json_request
@@ -332,6 +333,8 @@ def transfer(owner, candidate, operation, observe_again):
     preflight(binding, review)
     origins = local('restricted-origins')
     artifact(PRIVATE, owner, candidate, 'restricted_auth', origins)
+    require_origins(origins, project_ref=owner.ref, default_domain=review['default_domain'],
+                    signing_key_id=owner.journal['signing_key_id'])
     verify_auth(owner, origins)
     if operation == 'capture':
         require(Receipt(owner).read(missing=True) is None, 'Destination already initialized or pending.')
@@ -555,6 +558,12 @@ def promotion_baseline(owner, candidate, operation, *, before_migration=False):
     require(previous['initialization']['proof'] == state['proof'], 'Different production initialization.')
     live_pair(owner, old)
     artifact(PRIVATE, owner, candidate, 'promotion_ready', previous)
+    origins = local('promotion-origins')
+    require(digest(origins) == review.get('promotion_origins_sha256')
+            and origins['public']['external']['email'] is True
+            and origins['managed']['external_email_enabled'] is True,
+            'Unreviewed production Auth policy.')
+    verify_auth(owner, origins, opened=True)
     ledger = production_db(owner).query("""SELECT jsonb_agg(jsonb_build_object(
         'name',migration_name,'sha256',checksum,'finished',finished_at IS NOT NULL) ORDER BY migration_name)
         FROM public._prisma_migrations WHERE rolled_back_at IS NULL;""")

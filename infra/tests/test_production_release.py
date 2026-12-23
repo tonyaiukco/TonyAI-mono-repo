@@ -614,7 +614,14 @@ class Release(unittest.TestCase):
         release.record('previous-production', previous)
         self.receipts(owner, candidate)
         self.proof(owner, candidate, 'promotion_ready', previous)
-        smtp = self.stage_report()[0]['mail']
+        report = self.stage_report()[0]
+        origins = report['origins']
+        origins['managed']['external_email_enabled'] = True
+        origins['public']['external']['email'] = True
+        release.record('promotion-origins', origins)
+        owner.review.update(promotion_origins_sha256=release.digest(origins))
+        verify = self.enterContext(patch.object(release, 'verify_auth'))
+        smtp = report['mail']
         self.flags(owner, candidate, 'smtp', smtp)
         owner.review.update(opening_verified=True, candidate_sha256=release.digest(candidate),
                             previous_production_sha256=release.digest(previous), access_closed=False,
@@ -636,10 +643,21 @@ class Release(unittest.TestCase):
             release.terraform(owner, candidate, 'open', 'apply', promotion=True)
         with patch.object(receipt, 'read', return_value=None), self.assertRaisesRegex(SafeFailure, 'receipt'):
             release.terraform(owner, candidate, 'open', 'apply', promotion=True)
+        with patch.dict(owner.review, promotion_origins_sha256='bad'), self.assertRaisesRegex(SafeFailure, 'Auth'):
+            release.terraform(owner, candidate, 'open', 'apply', promotion=True)
+        with patch.dict(owner.review, approved_operation='promote-plan'):
+            with patch.object(release, 'verify_auth', side_effect=SafeFailure('Auth drift')), self.assertRaisesRegex(
+                SafeFailure, 'Auth drift'
+            ):
+                release.terraform(owner, candidate, 'open', 'plan', promotion=True)
+        verify.reset_mock()
         with patch.dict(owner.review, approved_operation='promote-migrate'):
             release.promotion_baseline(owner, candidate, 'promote-migrate', before_migration=True)
+        verify.assert_called_once_with(owner, origins, opened=True)
+        verify.reset_mock()
         release.invoke.assert_not_called()
         release.terraform(owner, candidate, 'open', 'apply', promotion=True)
+        verify.assert_called_once_with(owner, origins, opened=True)
         release.invoke.assert_called_once()
         live.assert_called_with(owner, inputs['release'])
         self.assertEqual(release.local('production-release')['initialization'], initial)
@@ -708,6 +726,18 @@ class Release(unittest.TestCase):
                     patch.object(release, 'Receipt', return_value=remote),
                 ):
                     review['approved_operation'] = 'capture'
+                    for flag in ('direct_customer_auth_denied', 'registration_disabled',
+                                 'alternate_origins_restricted', 'unattended_email_off'):
+                        for value in (False, True):
+                            observed = dict(report['origins'], **{flag: value})
+                            (release.PRIVATE / 'restricted-origins.json').unlink()
+                            (release.PRIVATE / 'proof-restricted_auth.json').unlink()
+                            release.record('restricted-origins', observed)
+                            self.proof(owner, candidate, 'restricted_auth', observed)
+                            if not value:
+                                with self.assertRaisesRegex(SafeFailure, flag):
+                                    release.transfer(owner, candidate, 'capture', observe)
+                    observe.assert_not_called()
                     release.transfer(owner, candidate, 'capture', observe)
                     self.assertEqual(observe.call_count, 2)
                     manifest = release.local('capture-receipt')['manifest']

@@ -237,8 +237,9 @@ class LocalRelationalRehearsal(unittest.TestCase):
                 'source',
                 account + """
                 INSERT INTO public.invitations(profile_id,language,status,attempts,sent_at,updated_at)
-                  SELECT id,'en','sent',1,now(),now() FROM public.profiles;
-
+                  SELECT id,'en','pending',0,NULL,now() FROM public.profiles;
+                UPDATE public.invitations SET status='sent',attempts=1,last_attempt_at=now(),
+                    sent_at=now(),updated_at=now();
                 """,
             )
             for database in ('source', 'dest'):

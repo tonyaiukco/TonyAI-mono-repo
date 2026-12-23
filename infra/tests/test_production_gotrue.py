@@ -277,6 +277,23 @@ class GoTrueProof(unittest.TestCase):
                  + (SELECT count(*) FROM auth.users WHERE last_sign_in_at IS NOT NULL
                     OR nullif(recovery_token,'') IS NOT NULL OR nullif(confirmation_token,'') IS NOT NULL);
         """), '0')
+        # Separate owner-issued session for an isolated synthetic containment probe.
+        fixture = dict(email='probe@example.invalid', email_confirm=True)
+        status, created = self.request(9998, '/admin/users', fixture, True)
+        self.assertEqual(status, 200)
+        status, link = self.request(9998, '/admin/generate_link', dict(type='recovery', email=fixture['email']), True)
+        self.assertEqual(status, 200)
+        status, probe = self.request(9998, '/verify', dict(type='recovery', token_hash=link['hashed_token']))
+        self.assertEqual(status, 200)
+        self.assertTrue(probe['user']['id'] == created['id'] != user['id'])
+        self.assertEqual(self.request(9998, '/logout', None, token=probe['access_token'], method='POST')[0], 204)
+        self.assertIn(self.request(9998, '/admin/users/' + created['id'], None, True, method='DELETE')[0],
+                      (200, 204))
+        self.assertEqual(self.database('dest', """
+            SELECT (SELECT count(*) FROM auth.users) = 1 AND NOT EXISTS (SELECT FROM auth.sessions)
+                AND NOT EXISTS (SELECT FROM auth.refresh_tokens) AND NOT EXISTS (SELECT FROM auth.one_time_tokens);
+        """), 't')
+        self.assertEqual(self.docker('exec', self.client, 'cat', '/tmp/attempts'), '')
         self.start_auth('dest', 9997, None)
         status, settings = self.request(9997, '/settings', None)
         self.assertEqual(status, 200)
@@ -297,7 +314,7 @@ class GoTrueProof(unittest.TestCase):
         script = """const req = JSON.parse(require('fs').readFileSync(0,'utf8'));
           fetch('http://127.0.0.1:'+req.port+req.path,{method:req.method||(req.body?'POST':'GET'),headers:req.headers,
             redirect:'error',body:req.body?JSON.stringify(req.body):undefined})
-            .then(async r=>console.log(JSON.stringify([r.status,await r.json()])))
+            .then(async r=>console.log(JSON.stringify([r.status,r.status===204?{}:await r.json()])))
             .catch(()=>console.log('[0,{}]'));"""
         return json.loads(
             self.docker(
@@ -339,12 +356,18 @@ class GoTrueProof(unittest.TestCase):
         INSERT INTO public.user_subsidiary_access(user_id,subsidiary_id,organisation_id,role,categories)
         SELECT id,'30000000-0000-4000-8000-000000000001',organisation_id,role,ARRAY['Electricity'] FROM profiles;
         INSERT INTO public.organisations (id,legal_name,country,geography_code,updated_at)
-        VALUES ('20000000-0000-4000-8000-000000000002','Denied tenant','TR','TR',now());""",
+        VALUES ('20000000-0000-4000-8000-000000000002','Denied tenant','TR','TR',now());
+        INSERT INTO public.subsidiaries (id,organisation_id,legal_name,geography_code,node_type,updated_at)
+        VALUES ('30000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000002',
+                'Other','TR','holding',now());
+        INSERT INTO public.organisation_memberships
+            (profile_id,organisation_id,role,accepted_at,acceptance,removed_at,removed_by)
+        SELECT id,'20000000-0000-4000-8000-000000000002',role,now(),'direct',now(),id
+          FROM profiles WHERE disabled_at IS NULL;""",
         )
         inventory = self.database('source', "select tablename from pg_tables where schemaname='auth';")
         self.assertEqual(set(inventory.splitlines()) - rel.PROVIDER['auth'], set())
         source = self.snapshot('source')
-        dest = self.snapshot('dest')
         # Commit succeeded but the reply was lost. Resume must only read the same rows.
         from test_production_transfer import rehearsal_copy
         rehearsal_copy(self, source)
@@ -375,6 +398,11 @@ class GoTrueProof(unittest.TestCase):
         self.assertIn(self.request(9997, '/token?grant_type=password', dict(email=DISABLED, password=old))[0],
                       (400, 403))
         for database in ('source', 'dest'):
+            self.assertEqual(self.database(database, f"""
+                SELECT count(*) FROM public.organisation_memberships WHERE profile_id='{uid}'
+                  AND organisation_id='20000000-0000-4000-8000-000000000002'
+                  AND removed_at IS NOT NULL AND accepted_at IS NOT NULL AND removed_by='{uid}';
+            """), '1')
             for subject, expected in ((uid, '1|0'), (user['id'], '0|0')):
                 self.assertEqual(self.database(database, f"""
                     BEGIN;
@@ -385,8 +413,12 @@ class GoTrueProof(unittest.TestCase):
                            count(*) FILTER (WHERE p.organisation_id='20000000-0000-4000-8000-000000000002')
                       FROM public.tenant_principal() p LEFT JOIN public.user_subsidiary_access a
                         ON a.user_id=p.id AND a.organisation_id=p.organisation_id;
+                    SET LOCAL ROLE authenticated;
+                    SELECT count(*) FILTER (WHERE id='30000000-0000-4000-8000-000000000001'),
+                           count(*) FILTER (WHERE id='30000000-0000-4000-8000-000000000002')
+                      FROM public.subsidiaries;
                     ROLLBACK;
-                """), expected)
+                """), expected + '\n' + expected)
         status, new = self.request(9997, '/admin/generate_link', dict(type='recovery', email=EMAIL), True)
         self.assertEqual(status, 200)
         status, fresh = self.request(9997, '/verify', dict(type='recovery', token_hash=new['hashed_token']))

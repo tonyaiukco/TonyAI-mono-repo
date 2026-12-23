@@ -172,8 +172,12 @@ restricted. Never aim the local seed or loopback RLS suite at a hosted project.
    two synthetic organisations, each with two independent companies and one
    active, accepted user granted only the allowed company. Use a standard user
    in one and a super admin in the other. Ensure required notices are accepted.
-   Prepare an additional synthetic user and retain its unexpired session
-   privately across account disable. Never change a copied account. If the
+   Prepare an additional synthetic user. Only after the original readback,
+   use a separately approved administrator-generated recovery link for each
+   new synthetic identity. Verify it privately to obtain a short-lived
+   session with public email login still disabled. Retain the third session
+   privately across account disable. Stop if the reviewed provider cannot
+   do this without sending email. Never target a copied account. If the
    supported lifecycle cannot create or clean up the exact inventory, stop.
 3. Create a small synthetic object in each private bucket at the path returned
    by `production_probe.fixture_inventory`. Read back successful owner downloads
@@ -190,7 +194,9 @@ restricted. Never aim the local seed or loopback RLS suite at a hosted project.
 5. On success or interruption reconcile every fixture. Verify all four objects
    still exist before cleanup to exclude false denials. Remove only the exact
    recorded objects and synthetic accounts, grants, memberships and companies
-   through separately approved audited operations. Verify absence through
+   through separately approved audited operations. Revoke the fixture
+   sessions, discard credentials and links and verify no session, refresh
+   token or one-time token remains. Verify absence through
    both Storage and the same SQL query. Preserve all audit entries, including
    those for setup and cleanup. Recheck baseline rows and objects separately
    from the new audited events. Stop on extra activity or remaining fixtures.
