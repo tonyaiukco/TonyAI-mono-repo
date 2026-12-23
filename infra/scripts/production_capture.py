@@ -10,7 +10,7 @@ from pathlib import Path
 
 import production_relational as relational
 from cloud_ops import BUCKETS
-from production_authority import HASH, SHA, canonical, digest, require, timestamp
+from production_authority import FIRST_LEDGER, HASH, SHA, canonical, digest, first_copy, require, timestamp
 from production_storage import read_index
 
 
@@ -85,6 +85,13 @@ def measurements(tables, index):
     )
 
 
+def read_snapshot(query, binding):
+    if 'first_copy' in binding:
+        require(binding['migrations_sha256'] == FIRST_LEDGER, 'Unexpected first-copy migration chain.')
+        return relational.capture(query, first_copy=True)
+    return relational.capture(query)
+
+
 def preflight(binding, gates):
     require(
         binding.get('format') == relational.FORMAT
@@ -98,8 +105,15 @@ def preflight(binding, gates):
     )
     from production_evidence import TRANSFER
 
+    reduced = first_copy(gates, binding['source_sha'])
     require(
-        all(isinstance(gates.get(k), str) and re.fullmatch(HASH, gates[k]) for k in TRANSFER),
+        binding.get('first_copy') == gates.get('first_copy')
+        and ('first_copy' in binding) == reduced
+        and (not reduced or binding['migrations_sha256'] == FIRST_LEDGER),
+        'First-copy decision or migration binding mismatch.',
+    )
+    require(
+        reduced or all(isinstance(gates.get(k), str) and re.fullmatch(HASH, gates[k]) for k in TRANSFER),
         'Missing transfer evidence pins.',
     )
     for gate in (
@@ -138,17 +152,17 @@ def capture(binding, gates, qa, target, archive, observe):
     )
     observe()
     before = writer_counters(qa.query)
-    source = relational.capture(qa.query)
+    source = read_snapshot(qa.query, binding)
     require(
         digest(source['catalog']['migrations']) == binding['migrations_sha256'],
         'QA migration history differs from the candidate.',
     )
-    relational.validate_target(source, relational.capture(target.query))
+    relational.validate_target(source, read_snapshot(target.query, binding))
     require(not read_index(target.query, target.objects), 'Target object inventory is not empty.')
     index = read_index(qa.query, qa.objects, archive.frame)
     relational.validate_storage(source, index)
     again = read_index(qa.query, qa.objects)
-    check = relational.capture(qa.query)
+    check = read_snapshot(qa.query, binding)
     observe()
     require(
         {k: v for k, v in source.items() if k != 'snapshot_at'}
@@ -195,6 +209,7 @@ def load_capture(archive, binding, expected):
         and measurements(source['tables'], index) == manifest['scope'],
         'Archive differs from manifest.',
     )
+    require((source['demo_clear'] is None) == ('first_copy' in binding), 'Different capture policy.')
     relational.validate_source(source)
     relational.validate_storage(source, index)
     for key, attrs in index.items():

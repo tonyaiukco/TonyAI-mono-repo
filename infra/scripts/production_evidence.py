@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 
-from production_authority import HASH, digest, load_private, private_bytes, require
+from production_authority import HASH, digest, first_copy, load_private, private_bytes, require
 from production_probe import absence_query, fixture_inventory, require_absence
 from production_qualification import require_jwks, require_no_demo
 
@@ -96,6 +96,11 @@ def db_gates(root, owner, candidate, *, before_migration=False):
                 'Wrong database identity or incomplete check.',
             )
         records[op] = digest(row)
+    if 'first_copy' in owner.review and first_copy(owner.review, candidate['source']['source_sha']):
+        if not before_migration:
+            require(load_private(root / 'db-migrate.json')['result']['applied_count'] == 1,
+                    'Expected exactly one first-copy migration.')
+        return
     if before_migration:
         # The engine probe only establishes connectivity.
         artifact(root, owner, candidate, 'empty_target_verified', records)

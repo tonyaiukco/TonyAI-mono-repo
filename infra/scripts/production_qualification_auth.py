@@ -5,7 +5,7 @@ import sys
 import warnings
 
 from auth_settings import validate_managed_auth_settings
-from production_authority import PRIVATE, Owner, digest, load_private
+from production_authority import FIRST_SHA, PRIVATE, Owner, digest, load_private
 from production_evidence import auth_config_digest, verify_auth
 from production_qualification import HOSTS, auth_after_binding, check, require_cutover
 from public_hosts import generated_origins
@@ -44,15 +44,31 @@ def reconcile(owner, records, token, candidate, origins):
     verify_auth(owner, origins, token=token)
 
 
+def check_first_candidate(owner, candidate, acceptance):
+    check(
+        candidate['project_ref'] == owner.ref
+        and candidate['source']['source_sha'] == acceptance['source_sha'] == FIRST_SHA
+        and candidate['acceptance_sha256'] == digest(acceptance) == owner.review['acceptance_sha256']
+        and digest(candidate['source']) == acceptance['source_manifest_sha256']
+        and digest(candidate) == owner.review['candidate_sha256'],
+        'first-copy candidate',
+    )
+
+
 def main():
     try:
         owner = Owner.load()
-        owner.verify()
+        candidate = load_private(PRIVATE / 'candidate.json')
+        if 'first_copy' in owner.review:
+            check_first_candidate(owner, candidate, load_private(PRIVATE / 'acceptance.json'))
+            owner.verify(first_copy_source=candidate['source']['source_sha'])
+        else:
+            owner.verify()
         records = load_private(PRIVATE / 'certified-dns.json')
         with warnings.catch_warnings():
             warnings.simplefilter('error', getpass.GetPassWarning)
             token = getpass.getpass('Production management token: ')
-        reconcile(owner, records, token, load_private(PRIVATE / 'candidate.json'),
+        reconcile(owner, records, token, candidate,
                   load_private(PRIVATE / 'restricted-origins.json'))
         print('PASS: restricted production Auth verified.')
     except (Exception, KeyboardInterrupt):

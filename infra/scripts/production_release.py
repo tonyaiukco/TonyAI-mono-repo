@@ -13,7 +13,9 @@ from time import sleep
 
 from migration_binding import clean, committed, git
 from pooler import ROOT, SafeFailure
+import production_first_copy as initial
 from production_authority import (
+    first_copy,
     PRIVATE,
     Owner,
     azure,
@@ -285,6 +287,7 @@ def original_runtime_candidate(owner, source, acceptance):
 def binding_for(owner, candidate):
     review = owner.review
     return dict(
+        **({'first_copy': review['first_copy']} if first_copy(review, candidate['source']['source_sha']) else {}),
         format=FORMAT,
         source=owner.policy['qa_project_ref'],
         destination=owner.ref,
@@ -327,14 +330,22 @@ def transfer(owner, candidate, operation, observe_again):
         and timestamp(binding['cutoff']) <= datetime.now(timezone.utc) < timestamp(binding['dispose_by']),
         'Missing legal, rehearsal, safety or cutoff evidence.',
     )
-    for gate in TRANSFER:
-        artifact(PRIVATE, owner, candidate, gate)
+    reduced = 'first_copy' in binding
+    if not reduced:
+        for gate in TRANSFER:
+            artifact(PRIVATE, owner, candidate, gate)
     db_gates(PRIVATE, owner, candidate)
-    require_stage('monitored', candidate)
+    if reduced:
+        restricted_pair(owner, candidate)
+    else:
+        require_stage('monitored', candidate)
     require(not (PRIVATE / 'applied-open.json').exists(), 'Transfer window closed.')
     preflight(binding, review)
     origins = local('restricted-origins')
-    artifact(PRIVATE, owner, candidate, 'restricted_auth', origins)
+    if reduced:
+        require(digest(origins) == review['restricted_origins_sha256'], 'Unreviewed restricted origins.')
+    else:
+        artifact(PRIVATE, owner, candidate, 'restricted_auth', origins)
     require_origins(origins, project_ref=owner.ref, default_domain=review['default_domain'],
                     signing_key_id=owner.journal['signing_key_id'])
     verify_auth(owner, origins)
@@ -475,6 +486,21 @@ def checked_opening(owner, candidate):
     # Revalidate the original private proof before opening.
     # An operator's summary cannot substitute for a missing candidate receipt.
     db_gates(PRIVATE, owner, candidate)
+    if 'first_copy' in binding:
+        restricted_pair(owner, candidate)
+        initial.check_open_evidence(owner, candidate, evidence, local('restricted-origins'))
+        additions = None
+    else:
+        additions = qualification_proofs(owner, candidate, evidence)
+    verify_auth(owner, evidence['origins'])
+    # Re-read all rows and bytes against the original receipt.
+    proof = restore(private_archive(binding), binding, identity['manifest'], production_db(owner),
+                    Receipt(owner), verify_only=True, probe=additions)
+    require(proof == local('reconciled'), 'Independent opening verification differs.')
+    return evidence, binding
+
+
+def qualification_proofs(owner, candidate, evidence):
     for gate in TRANSFER:
         artifact(PRIVATE, owner, candidate, gate)
     for gate, section in [
@@ -490,12 +516,7 @@ def checked_opening(owner, candidate):
     verify_post_import(PRIVATE, owner, candidate, local('reconciled'))
     attest(PRIVATE, owner, candidate, 'qualification', evidence)
     additions = verify_probe(PRIVATE, owner, evidence, production_db(owner))
-    verify_auth(owner, evidence['origins'])
-    # Re-read all rows and bytes with the original receipt after synthetic cleanup.
-    proof = restore(private_archive(binding), binding, identity['manifest'], production_db(owner),
-                    Receipt(owner), verify_only=True, probe=additions)
-    require(proof == local('reconciled'), 'Independent opening verification differs.')
-    return evidence, binding
+    return additions
 
 
 def require_active_archive(binding):
@@ -523,11 +544,41 @@ def retry_readback(read, *args, **kwargs):
             sleep(3)
 
 
-def live_pair(owner, release):
-    retry_readback(_read_pair, owner, release)
+def live_pair(owner, release, *, opened=False):
+    retry_readback(_read_pair, owner, release, opened=opened)
 
 
-def _read_pair(owner, release):
+def previous_pair(owner):
+    prior = local('restricted-baseline')
+    require(
+        digest(prior) == owner.review['restricted_baseline_sha256']
+        and prior['source_sha'] == initial.RESTRICTED_SHA and prior['supabase_project_ref'] == owner.ref
+        and not (PRIVATE / 'production-release.json').exists()
+        and not (PRIVATE / 'applied-open.json').exists()
+        and Receipt(owner).read(missing=True) is None,
+        'Unreviewed baseline or production already initialized.',
+    )
+    live_pair(owner, prior)
+    return prior
+
+
+def restricted_pair(owner, candidate, *, read=True):
+    require_stage('tls', candidate)
+    inputs = local('inputs-tls')
+    release = inputs['release']
+    require(
+        local('applied-tls')['inputs'] == digest(inputs) == owner.review['tls_inputs_sha256']
+        and release['supabase_project_ref'] == owner.ref
+        and release['source_sha'] == candidate['source']['source_sha']
+        and all(release[k + '_digest'] == candidate[k + '_digest'] for k in KINDS),
+        'Restricted pair does not match the accepted candidate.',
+    )
+    if read:
+        live_pair(owner, release)
+    return inputs
+
+
+def _read_pair(owner, release, *, opened=False):
     for kind in KINDS:
         resource = _resource_id(owner.policy, 'app', kind)
         owner.confirm('read production ' + kind + ' image and traffic', resource)
@@ -537,6 +588,14 @@ def _read_pair(owner, release):
         config = props['configuration']
         traffic = config['ingress']['traffic']
         revision = resource.split('/')[-1] + '--' + release['release_id']
+        if 'first_copy' in owner.review:
+            addresses = owner.review['restricted_ips']
+            require(addresses, 'Missing restricted addresses.')
+            if opened:
+                addresses = []
+            initial.check_pair(config['ingress'], kind, addresses)
+            initial.check_environment(props['template'], kind, owner.ref,
+                                      release['storage_cleanup_hold'] if opened else True)
         images = [c['image'] for c in props['template']['containers']]
         require(
             row['id'].lower() == resource.lower() and row['tags']['source'] == release['source_sha']
@@ -603,6 +662,9 @@ def promotion_baseline(owner, candidate, operation, *, before_migration=False):
 
 
 def terraform(owner, candidate, stage, action, *, promotion=False):
+    reduced = first_copy(owner.review, candidate['source']['source_sha'])
+    if reduced:
+        require(not promotion and stage in ('tls', 'open'), 'Only restricted rebind and first opening allowed.')
     if promotion:
         require(stage == 'open' and action in ('plan', 'apply'), 'Invalid promotion stage.')
         previous_release = promotion_baseline(owner, candidate, 'promote-' + action)
@@ -640,6 +702,13 @@ def terraform(owner, candidate, stage, action, *, promotion=False):
                 **{key: current[key] for key in ('release_id', 'source_sha', 'api_digest', 'web_digest')})),
             'Unexpected production configuration change.',
         )
+    elif reduced:
+        if stage == 'tls':
+            require_cutover(owner, candidate, 'tls')
+            previous = previous_pair(owner)
+            require(previous['release_id'] != inputs['release']['release_id'], 'Reused revision suffix.')
+        else:
+            initial.check_open_inputs(restricted_pair(owner, candidate, read=False), inputs)
     elif stage in STAGES['application']:
         for previous in STAGES['application'][: STAGES['application'].index(stage)]:
             old = local('inputs-' + previous)
@@ -648,7 +717,7 @@ def terraform(owner, candidate, stage, action, *, promotion=False):
                 and old['release']['release_id'] != inputs['release']['release_id'],
                 'Reused or unverified revision suffix.',
             )
-    if position and not promotion:
+    if position and not promotion and not reduced:
         require_stage(ORDER[position - 1], candidate)
     require(not (PRIVATE / ('applied-' + stage + '.json')).exists(), 'Stage already recorded.')
     (lane,) = [k for k, v in STAGES.items() if stage in v]
@@ -668,14 +737,17 @@ def terraform(owner, candidate, stage, action, *, promotion=False):
     )
     from production_terraform import validate
 
-    validate(lane, owner.backend, inputs, action, permit, owner)
+    validated = validate(lane, owner.backend, inputs, action, permit, owner)
+    if reduced and stage == 'tls':
+        require(validated['allowed_ips'] == review['restricted_ips'], 'Restricted addresses changed.')
     dns_stage = {'bind': 'ownership', 'certificates': 'disabled', 'tls': 'certificates', 'monitored': 'bound'}
     if stage in dns_stage:
         dns = local('dns-' + stage)
         require(review['dns_sha256'] == digest(dns), 'DNS evidence differs from review.')
-        attest(PRIVATE, owner, candidate, 'dns-' + stage, dns)
+        if not reduced:
+            attest(PRIVATE, owner, candidate, 'dns-' + stage, dns)
         require_dns(
-            dns_stage[stage],
+            'bound' if reduced else dns_stage[stage],
             dns,
             default_domain=review['default_domain'],
             verification_id=review['verification_id'],
@@ -683,7 +755,8 @@ def terraform(owner, candidate, stage, action, *, promotion=False):
     if stage in ('certificates', 'tls', 'open'):
         smtp = local('smtp')
         require(digest(smtp) == review['smtp_sha256'], 'Mail evidence changed.')
-        attest(PRIVATE, owner, candidate, 'smtp', smtp)
+        if not reduced:
+            attest(PRIVATE, owner, candidate, 'smtp', smtp)
         require_smtp(smtp, vault_name=owner.policy['vault_name'])
         if stage != 'certificates':
             require(smtp['mail'] == inputs['release']['mail'], 'Unexpected sender or version.')
@@ -706,21 +779,22 @@ def terraform(owner, candidate, stage, action, *, promotion=False):
                     'Missing or mismatched opening PATCH record.',
                 )
                 retry_readback(verify_auth, owner, evidence['origins'], opened=True, token=token)
-                live_pair(owner, inputs['release'])
+                live_pair(owner, inputs['release'], opened=True)
                 released(owner, candidate, inputs, dict(identity=identity, proof=proof), resume=True)
                 return record('applied-open', dict(stage=stage, candidate=digest(candidate), inputs=digest(inputs)))
             require(enabled is False, 'Unknown production email login policy.')
         evidence, binding = checked_opening(owner, candidate)
         require(evidence['mail']['mail'] == inputs['release']['mail'], 'Mail drift before opening.')
-        require_qualification(
-            evidence,
-            project_ref=owner.ref,
-            source_sha=permit['source_sha'],
-            manifest_sha256=review['manifest_sha256'],
-            vault_name=owner.policy['vault_name'],
-            registry_name=owner.policy['registry_name'],
-            opening_approved=review.get('opening_reviewed') is True,
-        )
+        if not reduced:
+            require_qualification(
+                evidence,
+                project_ref=owner.ref,
+                source_sha=permit['source_sha'],
+                manifest_sha256=review['manifest_sha256'],
+                vault_name=owner.policy['vault_name'],
+                registry_name=owner.policy['registry_name'],
+                opening_approved=review.get('opening_reviewed') is True,
+            )
         if action == 'apply':
             owner.confirm('authorize customer access after qualification', digest(evidence))
     verify_runtime(
@@ -731,10 +805,12 @@ def terraform(owner, candidate, stage, action, *, promotion=False):
         return  # Recovery is not evidence of a successful restricted rollout.
     invoke(lane, owner.backend, inputs, action, permit, owner=owner)
     if action == 'apply':
+        if reduced and stage == 'tls':
+            live_pair(owner, inputs['release'])
         if stage == 'certificates':
             verify_certificates(owner)
         if stage == 'open':
-            live_pair(owner, inputs['release'])
+            live_pair(owner, inputs['release'], opened=True)
             if promotion:
                 initialization = previous_release['initialization']
             else:
@@ -771,6 +847,11 @@ def main():
     clean(ROOT, owner.review['helper_sha'])
     clean(source, acceptance['source_sha'])
     require(owner.review['acceptance_sha256'] == digest(acceptance), 'Acceptance changed.')
+    reduced = first_copy(owner.review, acceptance['source_sha'])
+    if reduced:
+        require(op in ('seal', 'build-api', 'build-web', 'bind-images', 'plan', 'apply', 'release-lease',
+                       'dispose', 'verify-disposal', *DB_ACTIONS, *TRANSFER_OPERATIONS),
+                'Unsupported first-copy operation.')
     if 'monitoring_repair_sha256' in owner.review:
         check_monitoring_runner(owner, op, args.stage)
         owner.verify()
@@ -794,7 +875,9 @@ def main():
         owner.verify()
         candidate = original_runtime_candidate(owner, source, acceptance)
         return terraform(owner, candidate, args.stage, op)
-    if op != 'rehearse':
+    if reduced:
+        owner.verify(first_copy_source=acceptance['source_sha'])
+    elif op != 'rehearse':
         owner.verify()
 
     def live():
@@ -862,7 +945,18 @@ def main():
             result = migrate(owner, candidate, source, args.engine, 'owner-check')
             record('db-' + op, post_import_receipt(owner, candidate, reconciled, result))
         else:
+            if reduced and op == 'migrate':
+                require_cutover(owner, candidate, op)
+                previous_pair(owner)
+                origins = local('restricted-origins')
+                require(digest(origins) == owner.review['restricted_origins_sha256'], 'Unreviewed restricted origins.')
+                verify_auth(owner, origins)
+                db = production_db(owner)
+                initial.check_empty(db, candidate['source'], migrated=False)
             result = migrate(owner, candidate, source, args.engine, op)
+            if reduced and op == 'migrate':
+                require(result == dict(status='MIGRATIONS_CURRENT', applied_count=1), 'Expected one migration.')
+                initial.check_empty(db, candidate['source'], migrated=True)
             record('db-' + op, db_receipt(owner, candidate, op, result))
         print(json.dumps(result))
     elif op in ('store-runtime', 'store-smtp'):
