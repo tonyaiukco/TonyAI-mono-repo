@@ -680,7 +680,7 @@ class Release(unittest.TestCase):
         release.terraform(owner, candidate, 'open', 'apply', promotion=True)
         verify.assert_called_once_with(owner, origins, opened=True)
         release.invoke.assert_called_once()
-        live.assert_called_with(owner, inputs['release'])
+        live.assert_called_with(owner, inputs['release'], opened=True)
         self.assertEqual(release.local('production-release')['initialization'], initial)
         self.assertFalse((release.PRIVATE / 'capture-receipt.json').exists())
 
@@ -949,7 +949,7 @@ class Release(unittest.TestCase):
                             release.terraform(owner, candidate, stage, 'apply')
                         verify.assert_called_once()
                         self.assertIs(verify.call_args.kwargs['opened'], True)
-                        pair.assert_called_once_with(owner, release.local('inputs-open')['release'])
+                        pair.assert_called_once_with(owner, release.local('inputs-open')['release'], opened=True)
                         self.assertEqual(release.local('production-release')['initialization']['proof'],
                                          remote.state['proof'])
                         # Also recover a crash between the two exclusive record writes.

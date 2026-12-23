@@ -1,5 +1,27 @@
 # Production relational transfer
 
+## First-copy exceptions
+
+The [approved first copy](14-production-release.md#first-copy-of-the-accepted-qa-release)
+uses the exact 114-migration ledger. Compare all catalog fields. The only
+permitted version difference is PostgreSQL 17.11 on QA and 17.12 on production.
+Both auxiliary Storage lifecycle tables must be empty. Keep the eight
+profile-only masterkey memberships as recorded, without creating logins.
+All existing Auth identities and password verifiers must still match.
+The waived demo check records a null result.
+
+Preserve delivered application invitations as issued, including open ones.
+Keep each verifier digest and expiry unchanged. No email or new invitation
+is issued. An existing application code may work independently in both
+environments until expiry. Preserve legacy history without transferring
+provider links or session material. Keep the eleven due, unclaimed
+deletion records and all eleven files under a production cleanup hold,
+including after opening. This also queues new production deletions until
+the owner separately releases the hold. Stop for a missing or linked file, a lease,
+an upload or a changed queue. Never clear a queue to make the copy pass.
+
+## General admission rules
+
 Use the manual release procedure in [runbook 14](14-production-release.md).
 The relational module has no standalone cloud command. A successful rehearsal
 does not authorize real data access. Keep the destination closed to customers,

@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlparse
 import production_relational as relational
 from pooler import CA_RELATIVE_PATH, ROOT, SafeFailure, validate_pooler
 from production_authority import digest, require, timestamp
-from production_capture import load_capture, measurements
+from production_capture import load_capture, measurements, read_snapshot
 from production_receipt import complete
 from production_storage import Objects, read_index
 
@@ -180,7 +180,7 @@ class Database:
 
     def execute(self, sql):
         _reviewed(relational.EMPTY_STORES, [_STORAGE, _AUTH],
-                  '828199c8880ebbea43f5d404d0f212b5bc550cc13b8c653f35ed629878359c10')
+                  '2c45040865f0e310291399cc692f135cd19b9aa2fbf9bbc726f4a92e29ef9ddd')
         _reviewed(relational.CHECK_FKS, [_FK],
                   '4e04efce2743e1b0dfbe73bbeb30d7a03c7c890ad805841a8c85641b83712115')
         require(self.destination, _REFUSAL)
@@ -242,7 +242,7 @@ def restore(archive, binding, manifest, target, receipt, resume=False, verify_on
         require(state.get('original_bans') == bans, 'Original account restrictions differ.')
         require(set(state['units']) == set(names.values()) | {'relational'}, 'Completion unit list mismatch.')
         final = read_index(target.query, target.objects)
-        actual = relational.capture(target.query)
+        actual = read_snapshot(target.query, binding)
         if probe is not None:
             actual = _before_probe(source, actual, probe)
         proof = verify_copy(source, expected, actual, final)
@@ -272,7 +272,7 @@ def restore(archive, binding, manifest, target, receipt, resume=False, verify_on
             units[name] = status
             receipt.record(state)
 
-        current = relational.capture(target.query)
+        current = read_snapshot(target.query, binding)
         index = read_index(target.query, target.objects)
         require(
             all(k in expected and expected[k] == v and names[k] in units for k, v in index.items()),
@@ -297,7 +297,7 @@ def restore(archive, binding, manifest, target, receipt, resume=False, verify_on
                 existing = 'verified'
         if existing != 'verified':
             relational.restore(source, current, target.execute)
-            relational.reconcile(source, relational.capture(target.query))
+            relational.reconcile(source, read_snapshot(target.query, binding))
         if units['relational'] != 'verified':
             mark('relational', 'verified')
         for key, attrs in expected.items():
@@ -310,7 +310,7 @@ def restore(archive, binding, manifest, target, receipt, resume=False, verify_on
                 require(target.objects.transfer(key, attrs) == archive.frame(key), 'Object bytes changed.')
                 mark(name, 'verified')
         final = read_index(target.query, target.objects)
-        proof = verify_copy(source, expected, relational.capture(target.query), final)
+        proof = verify_copy(source, expected, read_snapshot(target.query, binding), final)
         state.update(status='complete', proof=proof)
         receipt.record(state)
         return dict(

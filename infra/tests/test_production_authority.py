@@ -118,6 +118,21 @@ class Authority(unittest.TestCase):
             dict(properties=dict(defaultDomain=self.review['default_domain'], provisioningState='Succeeded')),
         ]
 
+    @patch.dict(os.environ, {}, clear=True)
+    def test_first_copy_requires_explicit_scope_and_owner(self):
+        acceptance = dict(source_sha=auth.FIRST_SHA, accepted_by='operator', qa_project_ref='q' * 20)
+        self.review.update(first_copy=auth.FIRST_COPY, access_closed=True, acceptance_sha256=auth.digest(acceptance))
+        with patch.object(auth, 'approve') as confirm, patch.object(auth, 'load_private', return_value=acceptance):
+            with patch.object(auth, 'azure', side_effect=self.reads[:2]), self.assertRaises(SafeFailure):
+                self.owner.verify()
+            with patch.object(auth, 'azure', side_effect=[*self.reads[:2], self.reads[-1]]):
+                self.owner.verify(first_copy_source=auth.FIRST_SHA)
+                self.assertTrue(self.owner.verified)
+                confirm.assert_any_call('use D-20261223-02 waivers for first copy only', self.owner.binding)
+            with patch.object(auth, 'azure', side_effect=[self.reads[0], dict(id='wrong')]), self.assertRaises(SafeFailure):
+                self.owner.verify(first_copy_source=auth.FIRST_SHA)
+            self.assertFalse(self.owner.verified)
+
     def test_pim_command_error_only_accepts_structured_reply(self):
         body = b'{"error":{"code":"NotLicensed","message":"exact"}}'
         line = b'ERROR: Bad Request(' + body + b')'

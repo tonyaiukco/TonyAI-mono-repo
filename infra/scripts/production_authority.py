@@ -426,6 +426,27 @@ def absent_pim(read, reason, reply, review, failure):
     require(observed == approval.get('skus'), failure)
 
 
+FIRST_COPY = 'D-20261223-02'
+FIRST_SHA = '55059c184abbe7f9e42d2852f856a028837bb9b9'
+FIRST_LEDGER = '48f2126100c0fd5ad82a694d35b5e43440c203177afea59faab25accd180088f'
+
+
+def first_copy(review, sha):
+    if 'first_copy' not in review:
+        return False
+    require(
+        review['first_copy'] == FIRST_COPY and sha == FIRST_SHA
+        and review.get('access_closed') is True
+        and not set(review).intersection({
+            'api_recovery', 'previous_operator_cidr', 'additional_operator_cidr',
+            'absent_api_sha256', 'recovered_pair_sha256', 'bind_recovery_sha256',
+            'monitoring_repair_sha256', 'runtime_seal_helper_sha', 'activation_sha256',
+        }),
+        'First copy is limited to the approved restricted release.',
+    )
+    return True
+
+
 class Owner:
     def __init__(self, review, policy, backend, journal):
         check_target(policy, backend, journal, review)
@@ -441,7 +462,7 @@ class Owner:
             approve('cost approval for ' + operation, ['cost', *scope])
         approve(operation, scope)
 
-    def verify(self):
+    def verify(self, *, first_copy_source=None):
         self.verified = False
         check_shell(os.environ)
         policy, review = self.policy, self.review
@@ -466,6 +487,39 @@ class Owner:
         )
         identity = read('signed-in Entra owner', 'ad', 'signed-in-user', 'show')
         require(identity['id'] == policy['owner_object_id'], 'Signed-in owner mismatch.')
+        if 'first_copy' in review:
+            acceptance = load_private(PRIVATE / 'acceptance.json')
+            first_copy(review, acceptance['source_sha'])
+            require(
+                first_copy_source == FIRST_SHA
+                and digest(acceptance) == review['acceptance_sha256']
+                and acceptance['accepted_by'] == policy['owner_object_id']
+                and acceptance['qa_project_ref'] == policy['qa_project_ref'] != self.ref,
+                'First-copy acceptance changed.',
+            )
+            approve('use D-20261223-02 waivers for first copy only', self.binding)
+        else:
+            self._verify_access(read, policy, review, sub)
+        env = read(
+            'production Container Apps environment',
+            'containerapp',
+            'env',
+            'show',
+            '--subscription',
+            sub,
+            '--resource-group',
+            policy['resource_group'],
+            '--name',
+            'tonyaiprod-production-env',
+        )
+        require(
+            env['properties']['defaultDomain'] == review['default_domain']
+            and env['properties']['provisioningState'] == 'Succeeded',
+            'Environment changed or not ready.',
+        )
+        self.verified = True
+
+    def _verify_access(self, read, policy, review, sub):
         denied = {v.lower() for v in review['excluded_principals']}
         require(
             denied and review['effective_access_reviewed'] is True,
@@ -542,24 +596,6 @@ class Owner:
                 credentials['client_id'] not in denied and credentials == expected[principal],
                 'Service principal credentials differ from independent review.',
             )
-        env = read(
-            'production Container Apps environment',
-            'containerapp',
-            'env',
-            'show',
-            '--subscription',
-            sub,
-            '--resource-group',
-            policy['resource_group'],
-            '--name',
-            'tonyaiprod-production-env',
-        )
-        require(
-            env['properties']['defaultDomain'] == review['default_domain']
-            and env['properties']['provisioningState'] == 'Succeeded',
-            'Environment changed or not ready.',
-        )
-        self.verified = True
 
     @classmethod
     def load(cls):

@@ -1,5 +1,11 @@
 # Qualify a restricted production release
 
+For the [approved first copy](14-production-release.md#first-copy-of-the-accepted-qa-release),
+use the bound DNS and Auth checks below. The owner waived the rehearsals,
+synthetic production probes, restore drill, monitoring and general
+qualification checklist for that release. Keep the independent full copy
+readback and the separate opening approval.
+
 Follow [the owner release boundary](14-production-release.md). Every provider read,
 change, paid operation, repeat and cleanup requires its own owner approval.
 Keep inputs and receipts in the private production directory with mode 0600.

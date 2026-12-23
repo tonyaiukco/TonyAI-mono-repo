@@ -14,6 +14,7 @@ from pathlib import Path
 from uuid import UUID
 
 from pooler import SafeFailure
+from production_authority import FIRST_LEDGER, digest
 
 HERE = Path(__file__).resolve().parent
 APP = json.loads((HERE / 'production_relational_fields.json').read_text())
@@ -55,7 +56,8 @@ PROVIDER = {
     'storage': set(
         (
             'buckets buckets_analytics buckets_vectors iceberg_tables iceberg_namespaces migrations objects prefixes '
-            's3_multipart_uploads s3_multipart_uploads_parts vector_indexes'
+            's3_multipart_uploads s3_multipart_uploads_parts vector_indexes '
+            'bucket_lifecycle_states lifecycle_abandoned_artifacts'
         ).split()
     ),
 }
@@ -212,7 +214,8 @@ DO $stores$
 DECLARE target text; populated boolean;
 BEGIN
   FOREACH target IN ARRAY ARRAY['iceberg_tables','iceberg_namespaces','buckets_vectors',
-      'buckets_analytics','vector_indexes','s3_multipart_uploads','s3_multipart_uploads_parts']
+      'buckets_analytics','vector_indexes','bucket_lifecycle_states','lifecycle_abandoned_artifacts',
+      's3_multipart_uploads','s3_multipart_uploads_parts']
   LOOP
     IF to_regclass(format('storage.%I', target)) IS NOT NULL THEN
       EXECUTE format('SELECT EXISTS (SELECT FROM storage.%I)', target) INTO populated;
@@ -230,9 +233,10 @@ BEGIN
 END $stores$;"""
 
 
-def capture(query):
+def capture(query, *, first_copy=False):
     projections = '\nUNION ALL\n'.join(map(_projection, COLUMNS))
     checks = (HERE / 'hosted_no_demo_check.sql').read_text().strip().rstrip(';')
+    demo = 'NULL::boolean' if first_copy else f"(SELECT bool_and(found=0 AND verdict='PASS') FROM ({checks}) demo)"
     sql = f"""BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 {SETTINGS}
 {EMPTY_STORES}
@@ -240,12 +244,13 @@ SELECT jsonb_build_object(
  'format', '{FORMAT}',
  'snapshot_at', now()::text,
  'catalog', ({_catalog()}),
- 'demo_clear', (SELECT bool_and(found=0 AND verdict='PASS') FROM ({checks}) demo),
+ 'demo_clear', {demo},
  'unsupported_auth', {UNSUPPORTED},
  'credentials', {CREDENTIALS},
  'tables', (SELECT jsonb_object_agg(name,rows) FROM ({projections}) data));
 COMMIT;"""
     snapshot = _invoke(query, sql)
+    _require((snapshot['demo_clear'] is None) == first_copy)
     validate_source(snapshot)
     return snapshot
 
@@ -296,7 +301,7 @@ def _metadata(data):
     _require(not data.get('phone_verified'))
 
 
-def _auth(tables):
+def _auth(tables, *, first_copy=False):
     users = {u['id']: u for u in tables['auth.users']}
     _require(len(users) == len(tables['auth.users']))
     linked = set()
@@ -340,7 +345,26 @@ def _auth(tables):
         )
         linked.add(uid)
     _require(set(users) == linked, 'Auth identity coverage mismatch.')
-    for profile in tables['public.profiles']:
+    profiles = tables['public.profiles']
+    if first_copy and (profiles or users):
+        # A profile is an application record. Never synthesize login access for it.
+        missing = {p['id'] for p in profiles if p['id'] not in users}
+        memberships = [m for m in tables['public.organisation_memberships'] if m['profile_id'] in missing]
+        _require(
+            len(missing) == len(memberships) == 8
+            and users.keys() <= {p['id'] for p in profiles}
+            and {(m['profile_id'], m['organisation_id'], m['role']) for m in memberships}
+            == {(p['id'], p['organisation_id'], 'masterkey') for p in profiles if p['id'] in missing},
+            'Unexpected profile-only memberships.',
+        )
+    for profile in profiles:
+        if first_copy and profile['id'] not in users:
+            _require(
+                profile['organisation_id'] and profile['auth_sync_pending_since'] is None
+                and all(profile['email'].casefold() != user['email'].casefold() for user in users.values()),
+                'Unsettled or conflicting profile-only identity.',
+            )
+            continue
         _require(
             profile['id'] in users
             and profile['auth_sync_pending_since'] is None
@@ -404,22 +428,36 @@ def _storage(row, now):
     return 'delete_' + phase + ('_due' if due <= now else '_waiting')
 
 
-def _counts(rows, classify, snapshot_at):
+def _counts(rows, classify, snapshot_at, *, retained=()):
     counts = Counter()
     for row in rows:
         try:
             category = classify(row, _instant(snapshot_at))
         except (ValueError, TypeError, KeyError):
             category = 'unclassified'
-        if category is not None:
+        if category is not None and category not in retained:
             counts[category] += 1
     return ', '.join(f'{key}={counts[key]}' for key in sorted(counts))
 
 
 def _pending(snapshot):
     tables = snapshot['tables']
-    invitations = _counts(tables['public.invitation_issuances'], _invitation, snapshot['snapshot_at'])
-    storage = _counts(tables['public.storage_intents'], _storage, snapshot['snapshot_at'])
+    issuances = tables['public.invitation_issuances']
+    intents = tables['public.storage_intents']
+    first_copy = snapshot['demo_clear'] is None
+    if first_copy:
+        # The owner preserves delivered application invitations, including their original expiry.
+        # Provider sessions, links and tokens remain excluded.
+        _require(all(r['sent_at'] and re.fullmatch('[a-f0-9]{64}', r['verifier_digest'] or '')
+                     for r in issuances if r['open_key'] and r['expiry_basis'] == 'issuance'),
+                 'Unsettled application invitation.')
+        _require(all(r['verifier_digest'] is None for r in issuances if r['expiry_basis'] == 'auth_link'),
+                 'Unexpected legacy invitation verifier.')
+        _require(all(r['claimed_until'] is None for r in intents), 'Storage claim present.')
+    invitations = _counts(issuances, _invitation, snapshot['snapshot_at'],
+                          retained=('legacy', 'expired_open', 'unexpired') if first_copy else ())
+    storage = _counts(intents, _storage, snapshot['snapshot_at'],
+                      retained=('delete_initial_due', 'delete_retry_due') if first_copy else ())
     refusals = []
     if any(r['status'] != 'sent' or not r['sent_at'] for r in tables['public.membership_notices']):
         refusals.append('Pending or retryable membership delivery.')
@@ -438,8 +476,10 @@ def validate_source(snapshot):
         and set(snapshot) == {'format', 'snapshot_at', 'catalog', 'demo_clear', 'unsupported_auth', 'credentials', 'tables'}
         and type(snapshot['credentials']) is bool
     )
+    # NULL records a waived check, never a successful no-demo observation.
+    first_copy = snapshot['demo_clear'] is None and digest(snapshot['catalog']['migrations']) == FIRST_LEDGER
     _require(
-        snapshot['demo_clear'] is True and snapshot['unsupported_auth'] is False,
+        (snapshot['demo_clear'] is True or first_copy) and snapshot['unsupported_auth'] is False,
         'Demo or unsupported Auth data.',
     )
     _inventory(snapshot['catalog'])
@@ -455,7 +495,7 @@ def validate_source(snapshot):
             for col, value in row.items():
                 if value is not None and snapshot['catalog']['columns'][table][col] in ('json', 'jsonb'):
                     _no_credentials(json.loads(value))
-    _auth(tables)
+    _auth(tables, first_copy=first_copy)
     _pending(snapshot)
     _require(
         all(
@@ -526,6 +566,12 @@ def _no_credentials(value):
 @_guard
 def validate_storage(snapshot, index):
     tables = snapshot['tables']
+    held = set()
+    if snapshot['demo_clear'] is None:
+        intents = tables['public.storage_intents']
+        held = {(r['bucket'], r['object_path']) for r in intents}
+        _require(len(held) == len(intents) == 11 and held <= index.keys(),
+                 'Expected every held delete and its original file.')
     for table, bucket in [
         ('evidence', 'evidence'),
         ('subsidiary_logos', 'company-logos'),
@@ -549,6 +595,7 @@ def validate_storage(snapshot, index):
                     'Undocumented import source removal.',
                 )
                 continue
+            _require((bucket, path) not in held, 'Held delete references an active file.')
             item = index.get((bucket, path))
             _require(
                 item
@@ -563,12 +610,21 @@ def _bag(rows):
     return Counter(tuple(sorted(row.items())) for row in rows)
 
 
+def compatible_catalog(source, target):
+    if source['demo_clear'] is not target['demo_clear']:
+        return False
+    return source['catalog'] == target['catalog'] or (
+        source['demo_clear'] is None and source['catalog']['version'] == '170011'
+        and dict(source['catalog'], version='170012') == target['catalog']
+    )
+
+
 @_guard
 def reconcile(source, actual):
     validate_source(source)
     validate_source(actual)
     _require(
-        source['catalog'] == actual['catalog'] and actual['credentials'] is False,
+        compatible_catalog(source, actual) and actual['credentials'] is False,
         'Provider, migration, privilege or authorization drift.',
     )
     for table, rows in source['tables'].items():
@@ -885,7 +941,7 @@ def _settled_legacy(row, tables):
     if row['status'] not in ('pending', 'sent'):
         return False
     # The legacy row never changes after retirement. All generations have
-    # already passed the terminal-state and timestamp checks in _pending.
+    # already passed the applicable status and timestamp checks in _pending.
     home = next((p['organisation_id'] for p in tables['public.profiles'] if p['id'] == row['profile_id']), None)
     return bool(home and any(
         r['profile_id'] == row['profile_id'] and r['organisation_id'] == home
@@ -901,7 +957,7 @@ def validate_target(source, target):
     validate_source(source)
     validate_source(target)
     _require(
-        source['catalog'] == target['catalog'] and target['credentials'] is False,
+        compatible_catalog(source, target) and target['credentials'] is False,
         'Database, migration, provider or privilege difference.',
     )
     tables = source['tables']

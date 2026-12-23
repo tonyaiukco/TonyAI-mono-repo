@@ -1,5 +1,67 @@
 # Manual production release
 
+## First copy of the accepted QA release
+
+For [D-20261223-02](../../docs/decisions/log/2026-12.md#d-20261223-02)
+follow this sequence. It supersedes the general stage order and evidence
+lists below only for the first copy of `55059c18`. Work in a fresh clean
+helper checkout with the existing private production backend, project
+journal and target policy. Preserve the earlier checkout and all receipts.
+Use a private owner terminal and the [operator commands](#operator-command-and-receipts).
+
+1. Pin the [QA acceptance](#accepted-source), helper and project in the
+   private release review. Set `first_copy` to `D-20261223-02`. Confirm the
+   waiver at the prompt. Keep the signed-in owner, environment, exact secret
+   versions and private owner-only `release-control` container checks.
+   `access_closed` records the restricted starting state of this transfer.
+   Retain that original value for receipt recovery and archive disposal.
+   Do not create proof of waived access reviews, legal checks, rehearsals,
+   restore drills, synthetic probes, no-demo checks or monitoring.
+2. Read both restricted apps. Save the observed `source_sha` (full
+   `a0b4a9e2` revision), common `release_id`, `supabase_project_ref`,
+   `api_digest` and `web_digest` as `restricted-baseline.json`. Pin its
+   `restricted_baseline_sha256` and the actual `restricted_ips` in the
+   review. Use canonical digests throughout. Run `seal`, `build-api`,
+   `build-web` and `bind-images` while the web build can still check the
+   original email provider setting. Pin the candidate. Never reuse old images.
+3. Verify both TLS bindings, then follow the [Auth transition](16-production-qualification.md#live-reads-and-owner-evidence)
+   with `approved_operation=restrict-auth`. Pin `restricted_origins_sha256`
+   from the closed `restricted-origins.json`. Keep email login off until
+   opening. Run the database connectivity `probe`, then `migrate` with
+   `approved_operation=migrate` and the accepted `migration_approved_sha`.
+   Only the empty, idle target with the exact first 113 migrations and no
+   initialization receipt qualifies. Check the single applied migration and
+   all 114 checksums. Run `owner-check` and `runtime-check`. No reset or seed.
+4. With `approved_operation=tls`, use the bound DNS readback as
+   `dns-tls.json` and pin it and `smtp.json`. Use the same restricted /32
+   addresses in order (operator then any additional addresses in
+   `monitor_cidrs`). Plan and apply `--stage tls` with a fresh suffix and
+   cleanup held. Pin `tls_inputs_sha256` to `inputs-tls.json`. This rebind
+   updates the apps in place. The real TLS receipt replaces earlier stage
+   receipts. Set `previous_stage_verified` only after checking the live
+   baseline for TLS and the new restricted pair for opening.
+5. Check [pending work](15-production-relational.md#first-copy-exceptions)
+   before pausing QA. Follow [the cutoff](#one-approved-cutoff) from step 2.
+   Include `first_copy` in the transfer binding. Existing delivered application
+   invitations remain unchanged. No invitation is needed to sign in with
+   an existing password. Use one capture and import,
+   then `verify-copy`. Keep the original manifest, receipt and reconciliation.
+   Never reinitialize the project. Resume QA after a stable sealed capture.
+6. Pin `qualification.json` with just `target` (the QA and production
+   projects, source SHA, manifest, both image digests, default domain,
+   signing key ID and verification ID), bound `dns`, closed `origins` and
+   `mail`. Set `approved_operation=open` and `opening_reviewed` only with
+   owner approval. Clear `monitor_cidrs` for this stage. Use the same TLS
+   inputs with only a new revision suffix. Keep `storage_cleanup_hold=true`.
+   Drain production before each opening plan and apply. Each verifies the
+   complete copy again before allowing public access. Follow [opening](#opening)
+   for a lost PATCH reply. Preserve both final records and the remote receipt.
+
+Remove the first-copy setting for [later manual promotions](#later-production-releases).
+Merges continue to deploy eligible releases to QA only. Never copy QA again.
+
+## General release procedure
+
 Runbooks 12 and 13 must have passed. Never use the QA workflows, QA credentials
 or a QA rollback to release production. Keep both QA workflows enabled. Use a
 private owner terminal, a clean checkout of the reviewed helper and a second
