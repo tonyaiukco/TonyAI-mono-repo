@@ -236,10 +236,11 @@ class Transport(unittest.TestCase):
         self.assertIsNone(self.receipt.active)
 
     def test_pending_status_blocks_completion(self):
+        result = self.restore(self.capture())
+        state = self.receipt.read()
+        complete(state, result['identity'])
         with self.assertRaisesRegex(SafeFailure, 'Sealed completion'):
-            complete(
-                dict(identity={}, proof='e' * 64, units={'relational': 'verified'}, status='started'), {}
-            )
+            complete(dict(state, status='started'), result['identity'])
 
     def test_completion_refuses_pending_file(self):
         manifest = self.capture()
