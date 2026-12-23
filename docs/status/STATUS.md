@@ -32,7 +32,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 - **Owner/QA:** Round 2 S7, S9, S11 answered from QA data in #412; S11's legacy items: run `pnpm onboarding routing` as a dry run on QA (owner-authorised) before any reconciliation.
 - **Owner:** phase3 follow-up 27 (a disabled central reporter's records), after talking with the team: who receives a draft, which records move, whether a grant withdrawal counts ([open question](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)).
 - **Owner:** when LP5-02 (the external penetration test and the lawyer) is planned ([D-20261130-04](../decisions/log/2026-11.md#d-20261130-04)).
-- **Owner:** LP2-04: restricted-release readback, the new migration's path, D-04 (KVKK basis), D-07; each runbook 14–16 step approved.
+- **Owner:** LP2-04 ([D-20261223-02](../decisions/log/2026-12.md#d-20261223-02)): only the QA-to-`app` copy and opening remain.
 - **Owner:** a trial database-plus-Storage restore in an isolated Supabase project (LP5-03).
 - **Owner:** LP0-02's D20, D21 and D23 are provisional on legal review; D24 (the lawyer) and D08 (certificates) are open.
 - **Counsel:** item 18's approved TR/EN notice text and the ruling on a separate explicit consent; the notice gate stays closed until then.
