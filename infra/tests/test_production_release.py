@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -602,6 +603,13 @@ class Release(unittest.TestCase):
             release.live_pair(owner, deployment)
         wait.assert_called_once()
 
+    def test_live_pair_retries_azure_timeout(self):
+        owner, deployment, api, web = self.live_apps()
+        with (patch.object(release, 'azure', side_effect=[subprocess.TimeoutExpired('az', 90), api, web]),
+              patch.object(release, 'sleep') as wait):
+            release.live_pair(owner, deployment)
+        wait.assert_called_once()
+
     def test_live_pair_requires_both_ready_production_images(self):
         owner, deployment, api, web = self.live_apps()
         with patch.object(release, 'azure', side_effect=[api, web]):
@@ -744,10 +752,13 @@ class Release(unittest.TestCase):
                 review['auth_config_sha256'] = proofs.auth_config_digest(managed)
                 review['open_auth_config_sha256'] = proofs.auth_config_digest(dict(managed, external_email_enabled=True))
                 patches = []
-                public_after_patch = iter([lost_reply, True])
+                public_after_patch = iter([lost_reply])
 
                 def management(url, method='GET', *, token, body=None):
                     if method == 'PATCH':
+                        self.assertEqual(release.local('opening-patch-sent'), dict(
+                            candidate=release.digest(candidate), inputs=release.digest(release.local('inputs-open')),
+                            origins=release.digest(origins)))
                         patches.append(body)
                         managed.update(body)
                         if lost_reply:
@@ -759,7 +770,7 @@ class Release(unittest.TestCase):
                         return 200, json.dumps(dict(keys=origins['jwks']))
                     settings = origins['public']
                     # The public view lags the successful management write by one read.
-                    enabled = managed['external_email_enabled'] and next(public_after_patch)
+                    enabled = managed['external_email_enabled'] and next(public_after_patch, True)
                     return 200, json.dumps(dict(settings, external=dict(settings['external'], email=enabled)))
 
                 self.enterContext(patch.object(release, 'json_request', side_effect=management))
@@ -905,6 +916,11 @@ class Release(unittest.TestCase):
                     release.terraform(owner, candidate, stage, 'apply')
                 self.assertFalse(patches)
                 if lost_reply:
+                    with (self.subTest(case='manually opened Auth'),
+                          patch.object(release, 'Receipt', return_value=remote),
+                          patch.dict(managed, external_email_enabled=True),
+                          self.assertRaisesRegex(SafeFailure, 'Missing or mismatched opening PATCH')):
+                        release.terraform(owner, candidate, stage, 'apply')
                     with patch.object(release, 'Receipt', return_value=remote), self.assertRaises(TimeoutError):
                         release.terraform(owner, candidate, stage, 'apply')
                     self.assertIs(managed['external_email_enabled'], True)
@@ -913,6 +929,18 @@ class Release(unittest.TestCase):
                     with (patch.object(release, 'Receipt', return_value=remote),
                           patch.object(release, 'restore', side_effect=AssertionError),
                           patch.object(release, 'invoke', side_effect=AssertionError)):
+                        with (self.subTest(case='API recovery'), patch.dict(review, api_recovery=False),
+                              patch.object(owner, 'binding', release.digest(review)),
+                              self.assertRaisesRegex(SafeFailure, 'API recovery cannot record')):
+                            release.terraform(owner, candidate, stage, 'apply')
+                        with self.subTest(case='different PATCH origins'):
+                            marker = release.PRIVATE / 'opening-patch-sent.json'
+                            original = marker.read_bytes()
+                            changed = dict(release.local('opening-patch-sent'), origins='0' * 64)
+                            marker.write_bytes(release.canonical(changed))
+                            with self.assertRaisesRegex(SafeFailure, 'Missing or mismatched opening PATCH'):
+                                release.terraform(owner, candidate, stage, 'apply')
+                            marker.write_bytes(original)
                         with (patch.dict(remote.state, status='started'),
                               self.assertRaisesRegex(SafeFailure, 'Sealed completion receipt')):
                             release.terraform(owner, candidate, stage, 'apply')
@@ -926,6 +954,15 @@ class Release(unittest.TestCase):
                                          remote.state['proof'])
                         # Also recover a crash between the two exclusive record writes.
                         (release.PRIVATE / 'applied-open.json').unlink()
+                        with self.subTest(case='different production release'):
+                            path = release.PRIVATE / 'production-release.json'
+                            original = path.read_bytes()
+                            changed = dict(release.local('production-release'), candidate='0' * 64)
+                            path.write_bytes(release.canonical(changed))
+                            with self.assertRaisesRegex(SafeFailure, 'Different production release already recorded'):
+                                release.terraform(owner, candidate, stage, 'apply')
+                            self.assertFalse((release.PRIVATE / 'applied-open.json').exists())
+                            path.write_bytes(original)
                         release.terraform(owner, candidate, stage, 'apply')
                     release.require_stage('open', candidate)
                     continue

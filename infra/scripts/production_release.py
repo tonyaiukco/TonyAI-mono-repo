@@ -4,6 +4,7 @@ import argparse
 import getpass
 import json
 import re
+import subprocess
 import sys
 import warnings
 from datetime import datetime, timezone
@@ -438,6 +439,10 @@ def disposal(owner, candidate, verify=False):
     record('disposed', dict(intent=intent, completed_at=datetime.now(timezone.utc).isoformat()))
 
 
+def opening_patch(candidate, inputs, origins):
+    return dict(candidate=digest(candidate), inputs=digest(inputs), origins=digest(origins))
+
+
 def opening_receipt(owner, candidate):
     require_cutover(owner, candidate, 'open')
     binding = binding_for(owner, candidate)
@@ -512,7 +517,7 @@ def retry_readback(read, *args, **kwargs):
     for remaining in range(4, -1, -1):
         try:
             return read(*args, **kwargs)
-        except (SafeFailure, TimeoutError) as error:
+        except (SafeFailure, TimeoutError, subprocess.TimeoutExpired) as error:
             if not remaining or str(error) == 'Operation not approved.':
                 raise
             sleep(3)
@@ -692,9 +697,14 @@ def terraform(owner, candidate, stage, action, *, promotion=False):
             owner.confirm('read production email login policy before opening', url)
             enabled = json_request(url, token=token)['external_email_enabled']
             if enabled is True:
-                # A previous PATCH landed. Customer activity can already have
-                # changed the imported rows, so only recover the local records.
+                # An open provider alone does not prove this release sent the PATCH.
+                require('api_recovery' not in review, 'API recovery cannot record an opening.')
                 evidence, _, identity, proof = opening_receipt(owner, candidate)
+                require(
+                    (PRIVATE / 'opening-patch-sent.json').is_file()
+                    and local('opening-patch-sent') == opening_patch(candidate, inputs, evidence['origins']),
+                    'Missing or mismatched opening PATCH record.',
+                )
                 retry_readback(verify_auth, owner, evidence['origins'], opened=True, token=token)
                 live_pair(owner, inputs['release'])
                 released(owner, candidate, inputs, dict(identity=identity, proof=proof), resume=True)
@@ -736,6 +746,7 @@ def terraform(owner, candidate, stage, action, *, promotion=False):
                 require(state['proof'] == local('reconciled')['proof'], 'Changed initialization proof.')
                 verify_auth(owner, origins, token=token)
                 owner.confirm('apply approved production email login policy', [url, digest(candidate), digest(origins)])
+                record('opening-patch-sent', opening_patch(candidate, inputs, origins))
                 json_request(url, 'PATCH', token=token, body={'external_email_enabled': True})
                 retry_readback(verify_auth, owner, origins, opened=True, token=token)
                 initialization = {key: local('reconciled')[key] for key in ('identity', 'proof')}
