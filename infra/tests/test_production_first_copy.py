@@ -67,6 +67,12 @@ class Data(unittest.TestCase):
 
     def test_copy_keeps_profiles_without_creating_logins(self):
         qa, dest = snapshots()
+        profile = qa['tables']['public.profiles'][0]
+        org, uid = profile['organisation_id'], profile['id']
+        add(qa, 'public.invitation_issuances', profile_id=uid, organisation_id=org, open_key=uid + ':' + org,
+            issued_at='2026-12-15 00:00:00+00', sent_at='2026-12-15 00:00:01+00', expiry_basis='issuance',
+            expires_at='2026-12-21 00:00:00+00', verifier_digest='a' * 64)
+
         class Target(Store):
             def execute(self, sql):
                 _guard_transaction(sql)
@@ -83,6 +89,10 @@ class Data(unittest.TestCase):
             manifest = capture(self.binding, self.gates, store, target, archive, Mock())
             result = restore(archive, self.binding, manifest, target, receipt)
             self.assertEqual(result, restore(archive, self.binding, manifest, target, receipt, verify_only=True))
+            invites = target.snapshot['tables']['public.invitation_issuances']
+            self.assertEqual(invites, qa['tables']['public.invitation_issuances'])
+            with patch.dict(invites[0], verifier_digest='b' * 64), self.assertRaises(SafeFailure):
+                restore(archive, self.binding, manifest, target, receipt, verify_only=True)
             self.assertEqual(target.files, store.files)
             self.assertEqual(target.writes, 1)
             self.assertEqual(len(target.snapshot['tables']['auth.users']), 1)
@@ -122,11 +132,14 @@ class Data(unittest.TestCase):
         rel.validate_source(qa)
         with patch.dict(row, verifier_digest='f' * 64), self.assertRaisesRegex(SafeFailure, 'legacy'):
             rel.validate_source(qa)
-        row.update(expiry_basis='issuance', expires_at=qa['snapshot_at'], verifier_digest='a' * 64)
+        row.update(expiry_basis='issuance', expires_at=qa['snapshot_at'], verifier_digest='a' * 64,
+                   sent_at=row['issued_at'])
         rel.validate_source(qa)
         row['expires_at'] = '2026-12-16 01:02:03.000001+00'
-        with self.assertRaisesRegex(SafeFailure, 'unexpired'):
-            rel.validate_source(qa)
+        rel.validate_source(qa)
+        for change in [dict(sent_at=None), dict(verifier_digest=None), dict(open_key='wrong')]:
+            with patch.dict(row, change), self.assertRaises(SafeFailure):
+                rel.validate_source(qa)
         row.update(used_at=qa['snapshot_at'], open_key=None)
         rel.validate_source(qa)
         with self.assertRaisesRegex(SafeFailure, 'held delete'):

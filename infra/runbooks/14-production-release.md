@@ -42,7 +42,9 @@ Use a private owner terminal and the [operator commands](#operator-command-and-r
    baseline for TLS and the new restricted pair for opening.
 5. Check [pending work](15-production-relational.md#first-copy-exceptions)
    before pausing QA. Follow [the cutoff](#one-approved-cutoff) from step 2.
-   Include `first_copy` in the transfer binding. Use one capture and import,
+   Include `first_copy` in the transfer binding. Existing delivered application
+   invitations remain unchanged. No invitation is needed to sign in with
+   an existing password. Use one capture and import,
    then `verify-copy`. Keep the original manifest, receipt and reconciliation.
    Never reinitialize the project. Resume QA after a stable sealed capture.
 6. Pin `qualification.json` with just `target` (the QA and production

@@ -10,9 +10,11 @@ profile-only masterkey memberships as recorded, without creating logins.
 All existing Auth identities and password verifiers must still match.
 The waived demo check records a null result.
 
-Before pausing QA, wait for any live application invitation to be used or
-expire. Preserve expired generations and legacy provider history. Do not
-transfer provider links or session material. Keep the eleven due, unclaimed
+Preserve delivered application invitations as issued, including open ones.
+Keep each verifier digest and expiry unchanged. No email or new invitation
+is issued. An existing application code may work independently in both
+environments until expiry. Preserve legacy history without transferring
+provider links or session material. Keep the eleven due, unclaimed
 deletion records and all eleven files under a production cleanup hold,
 including after opening. This also queues new production deletions until
 the owner separately releases the hold. Stop for a missing or linked file, a lease,

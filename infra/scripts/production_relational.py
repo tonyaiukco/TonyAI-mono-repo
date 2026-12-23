@@ -446,12 +446,16 @@ def _pending(snapshot):
     intents = tables['public.storage_intents']
     first_copy = snapshot['demo_clear'] is None
     if first_copy:
-        # Provider links never cross projects. Only expired application links may remain open.
+        # The owner preserves delivered application invitations, including their original expiry.
+        # Provider sessions, links and tokens remain excluded.
+        _require(all(r['sent_at'] and re.fullmatch('[a-f0-9]{64}', r['verifier_digest'] or '')
+                     for r in issuances if r['open_key'] and r['expiry_basis'] == 'issuance'),
+                 'Unsettled application invitation.')
         _require(all(r['verifier_digest'] is None for r in issuances if r['expiry_basis'] == 'auth_link'),
                  'Unexpected legacy invitation verifier.')
         _require(all(r['claimed_until'] is None for r in intents), 'Storage claim present.')
     invitations = _counts(issuances, _invitation, snapshot['snapshot_at'],
-                          retained=('legacy', 'expired_open') if first_copy else ())
+                          retained=('legacy', 'expired_open', 'unexpired') if first_copy else ())
     storage = _counts(intents, _storage, snapshot['snapshot_at'],
                       retained=('delete_initial_due', 'delete_retry_due') if first_copy else ())
     refusals = []
