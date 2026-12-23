@@ -254,12 +254,18 @@ For both opening actions obtain approval for each provider read.
   public signup prohibition and all other providers remaining disabled.
   QA continues to use the original enabled email policy.
 - Complete all other gates before opening ingress. The final step of the
-  approved open apply enables email login once. On loss of reply or drift,
-  restrict ingress and reapply the closed policy under the approved
-  `restrict-auth` procedure. If the helper refuses, obtain emergency owner
-  containment at the provider. Verify both views and inspect sessions
-  already issued, queued sends and production writes. Never repeat a PATCH
-  on the assumption that it failed.
+  approved open apply enables email login once. Each Auth readback retry
+  asks again for the browser key and approvals. If the opening PATCH reply
+  is lost, check the management policy. If email login is on and there is
+  no incident, leave Auth as found and rerun the same approved
+  `apply --stage open` once. With a matching `opening-patch-sent.json` and
+  no `api_recovery` in the review, the rerun only re-verifies Auth, the live
+  pair and the receipt and writes `production-release.json` and
+  `applied-open.json`. It sends no PATCH, reads no archive and requires no
+  drain. Stop on a mismatch or unknown outcome.
+- Close Auth only to contain a real incident. Restrict ingress, disable
+  email login and inspect sessions, queued sends and production writes.
+  Recovery after containment requires a separate owner decision.
 
 Owner-attested evidence includes DNS and TLS observations, inbox results,
 alert delivery, three-location availability, recovery measurements, legal

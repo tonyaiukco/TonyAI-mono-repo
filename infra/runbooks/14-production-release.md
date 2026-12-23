@@ -23,7 +23,10 @@ The owner requires all QA accounts with their existing passwords and all
    any mismatch or unknown result. A review record is not approval. The
    interactive helper displays the operation and a challenge derived from
    its scope. Enter it only after the owner approves that exact operation.
-   Never pipe answers, run in CI or reuse an operation after a lost response.
+   Never pipe answers or run in CI. After a lost response, do not repeat
+   the operation except for the [record-only opening rerun](#opening) in
+   step 5. Each Auth readback retry asks again for the browser key and
+   approvals.
 2. Verify the independent production policy, backend, completed Supabase
    journal and live owner as in runbooks 12 and 13. Keep QA identities,
    automation, landing and all their transitive memberships out of both
@@ -64,10 +67,10 @@ unknown result or drift and re-establish the affected bindings before continuing
 | tls | Issued certificates and pinned SMTP version | Verify both SNI bindings, chains, production CORS, issuer and redirects, disabled signup and continued restriction. |
 | monitored | Bound hosts and restricted monitoring inputs | Require [independent observations](16-production-qualification.md#live-reads-and-owner-evidence) of health, readiness, operator login and alert receipt. Stop before opening or public availability. |
 
-Keep a failed first release restricted and preserve evidence. A later
-[rollback](16-production-qualification.md#recovery-opening-and-rollback)
-needs separate approval and a known compatible production pair, schema
-and secret versions. Never reset the database or fall back to QA.
+Preserve evidence on failure. There is no image rollback helper.
+Use a forward fix or [console containment](16-production-qualification.md#recovery-opening-and-rollback)
+by restricting ingress and turning off email login. Never reinitialise
+production or replay QA.
 
 ## Accepted source
 
@@ -635,7 +638,8 @@ verify no prior execution is active. Never disable the QA workflow.
 `import`, `resume`, `verify-copy`, `post-import-owner-check` and the initial
 opening plan and apply each read `pg_catalog.pg_stat_activity` under owner
 authority and require zero `tonyai_runtime` sessions, including idle
-connections. Drain again after probes and before each opening check.
+connections. Drain again after probes and before each opening check,
+except the record-only rerun after email login is on.
 The query is a point-in-time check. Maintain independent traffic and writer exclusion
 throughout the entire operation. If a replica wakes or another writer can
 connect, stop and reconcile before any resume. Do not copy unsettled intakes.
@@ -807,18 +811,27 @@ remain downstream. No rehearsal or live operation is authorized here.
    `opening_reviewed` and `approved_operation=open`. Run the reviewed plan.
 3. Apply the same candidate. Treat ingress as the first potential exposure.
    Keep email login disabled through the Terraform operation. The owner
-   helper checks both Auth views again, changes only `external_email_enabled`
-   and verifies the open managed and public policies with signup still off.
-   It records the applied stage only after success. No account update runs.
+   helper checks both Auth views again and creates `opening-patch-sent.json`
+   with the candidate, inputs and origins digests immediately before the
+   PATCH. It refuses to overwrite the file. The PATCH changes only
+   `external_email_enabled`. Each Auth
+   readback retry asks again for the browser key and approvals. The helper
+   verifies both policies with signup still off before recording success.
+   If the opening PATCH reply is lost, follow step 5 before continuing.
 4. With controlled identities verify the original UUID, password, company
    grants, a denied tenant, disabled accounts and rejection of QA tokens.
    Verify no automatic messages, then test one approved fresh recovery.
    Record `opening_verified` before separately approving paid availability
    checks. Retain the unchanged monitored inputs except for availability.
-5. On interruption assume possible exposure. Immediately follow the approved
-   containment procedure below. Restrict both apps, close Auth, pause workers
-   and inspect production sessions and sends before any new decision. Never
-   treat a missing local file as permission to start over.
+5. After a lost opening PATCH reply, check the management policy. If email
+   login is on and there is no incident, leave Auth as found and rerun the
+   same approved `apply --stage open` once. With a matching PATCH record and
+   no `api_recovery` in the review, it only re-verifies Auth, the live pair
+   and the receipt and writes `production-release.json` and `applied-open.json`.
+   It sends no PATCH, reads no archive and requires no drain. Stop on any
+   mismatch or unknown outcome. Close Auth only to contain a real incident
+   using the procedure below. Recovery after containment requires a
+   separate owner decision.
 
 ## Retention and incident handling
 
