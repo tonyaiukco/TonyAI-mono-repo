@@ -89,7 +89,9 @@ def fixture():
         ),
         **yes(
             'legal_basis_verified provider_paperwork transfer_sealed counts_and_hashes_match qa_unchanged '
-            'test_accounts_classified rollout_verified closed_until_authorized'
+            'test_accounts_classified rollout_verified closed_until_authorized writers_paused cleanup_held '
+            'dispatch_paused retries_paused delivery_control_passed silent_import_verified '
+            'silent_resume_verified silent_opening_rehearsed'
         ),
         dns=records(),
         origins=dict(
@@ -100,11 +102,11 @@ def fixture():
             issuer=PROJECT + '/auth/v1',
             audience='authenticated',
             jwks_url=PROJECT + '/auth/v1/.well-known/jwks.json',
-            managed=managed_auth_settings(WEB, q.HOSTS['web']),
+            managed=dict(managed_auth_settings(WEB, q.HOSTS['web']), external_email_enabled=False),
             public=dict(
                 disable_signup=True,
                 saml_enabled=False,
-                external=dict(email=True, anonymous_users=False, phone=False),
+                external=dict(email=False, anonymous_users=False, phone=False),
             ),
             jwks=[dict(kid='signing', kty='EC', alg='ES256')],
             **yes(
@@ -161,7 +163,7 @@ def fixture():
                 absence=dict.fromkeys(
                     'organisations companies users identities profiles memberships grants objects'.split(), 0
                 ),
-                removed_inventory_sha256='5' * 64,
+                retained_audit_sha256='a' * 64, removed_inventory_sha256='5' * 64,
                 remaining_ids=[],
                 remaining_objects=[],
                 **yes(
@@ -323,37 +325,38 @@ class QualificationTests(unittest.TestCase):
             if stage != 'bound':
                 with self.assertRaisesRegex(SafeFailure, 'host binding'):
                     q.auth_after_binding(records(stage), **args)
-        self.assertEqual(q.auth_after_binding(records(), **args), managed_auth_settings(WEB, 'app.tonyai.io'))
+        self.assertEqual(q.auth_after_binding(records(), **args), dict(managed_auth_settings(WEB, 'app.tonyai.io'), external_email_enabled=False))
 
     def test_auth_patch_only_after_tls_and_managed_readback(self):
+        candidate = dict(project_ref=REF)
+        before = dict(managed_auth_settings(WEB), smtp_host=None, smtp_user=None, smtp_port=None,
+                      smtp_admin_email=None, smtp_sender_name=None, hook_send_email_enabled=False,
+                      hook_send_email_uri=None)
+        after = dict(before, **q.auth_after_binding(records(), default_domain=DOMAIN, verification_id='verification'))
         owner = SimpleNamespace(
-            verified=True,
-            ref=REF,
-            policy={'qa_project_ref': 'q' * 20},
-            confirm=Mock(),
-            review=dict(
-                default_domain=DOMAIN, verification_id='verification', certified_dns_sha256=digest(records())
-            ),
+            verified=True, ref=REF, policy={'qa_project_ref': 'q' * 20}, journal=dict(project_ref=REF), confirm=Mock(),
+            review=dict(default_domain=DOMAIN, verification_id='verification', certified_dns_sha256=digest(records()),
+                        access_closed=True, approved_operation='restrict-auth', project_ref=REF,
+                        candidate_sha256=digest(candidate), auth_config_sha256=transition.auth_config_digest(after),
+                        open_auth_config_sha256=transition.auth_config_digest(before)),
         )
-        before = managed_auth_settings(WEB)
-        after = managed_auth_settings(WEB, 'app.tonyai.io')
-        with patch.object(transition, 'json_request', side_effect=[before, {}, after]) as api:
-            transition.reconcile(owner, records(), 'private')
-            self.assertEqual(api.call_count, 3)
-            self.assertEqual(owner.confirm.call_count, 3)
-            self.assertEqual(
-                api.call_args_list[1].kwargs['body'], {k: after[k] for k in ('site_url', 'uri_allow_list')}
-            )
+        origins = fixture()['origins']
+        verify = self.enterContext(patch.object(transition, 'verify_auth'))
+        with patch.object(transition, 'json_request', side_effect=[before, {}]) as api:
+            transition.reconcile(owner, records(), 'private', candidate, origins)
+            verify.assert_called_once_with(owner, origins, token='private')
+            self.assertEqual(api.call_args.kwargs['body'],
+                             {k: after[k] for k in ('site_url', 'uri_allow_list', 'external_email_enabled')})
         with patch.object(transition, 'json_request', return_value=after) as api:
-            transition.reconcile(owner, records(), 'private')
+            transition.reconcile(owner, records(), 'private', candidate, origins)
             self.assertEqual(api.call_count, 1)
         with patch.object(transition, 'json_request', return_value=dict(before, disable_signup=False)) as api:
             with self.assertRaisesRegex(SafeFailure, 'Auth lifecycle setting drift'):
-                transition.reconcile(owner, records(), 'private')
+                transition.reconcile(owner, records(), 'private', candidate, origins)
             self.assertEqual(api.call_count, 1)
         with patch.object(transition, 'json_request') as api:
             with self.assertRaisesRegex(SafeFailure, 'approved TLS input'):
-                transition.reconcile(owner, records('disabled'), 'private')
+                transition.reconcile(owner, records('disabled'), 'private', candidate, origins)
             api.assert_not_called()
 
     def test_links_never_return_tokens(self):

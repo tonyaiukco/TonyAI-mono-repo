@@ -4,16 +4,19 @@ import argparse
 import getpass
 import json
 import re
+import subprocess
 import sys
 import warnings
 from datetime import datetime, timezone
 from pathlib import Path
+from time import sleep
 
 from migration_binding import clean, committed, git
 from pooler import ROOT, SafeFailure
 from production_authority import (
     PRIVATE,
     Owner,
+    azure,
     canonical,
     digest,
     load_private,
@@ -36,14 +39,17 @@ from production_evidence import (
     verify_probe,
 )
 from production_qualification import (
-    require_availability,
     require_dns,
     require_qualification,
+    require_cutover,
+    require_origins,
     require_smtp,
 )
+from secure_transport import json_request
+from production_relational import FORMAT
 from production_receipt import Receipt, complete
 from production_rehearsal import GATES, clean_infra, rehearse
-from production_terraform import STAGES, invoke, verify_certificates
+from production_terraform import STAGES, _resource_id, invoke, verify_certificates
 from production_transfer import Database, destination_writers_stopped, restore
 
 ORDER = ('runtime', 'restricted', 'mail', 'bind', 'certificates', 'tls', 'monitored', 'open', 'availability')
@@ -75,6 +81,9 @@ ACTIONS = (
     'verify-runtime',
     'plan',
     'apply',
+    'promote-plan',
+    'promote-apply',
+    'promote-migrate',
     'capture',
     'import',
     'resume',
@@ -82,7 +91,6 @@ ACTIONS = (
     'release-lease',
     'dispose',
     'verify-disposal',
-    'activate',
     *DB_ACTIONS,
 )
 
@@ -277,6 +285,7 @@ def original_runtime_candidate(owner, source, acceptance):
 def binding_for(owner, candidate):
     review = owner.review
     return dict(
+        format=FORMAT,
         source=owner.policy['qa_project_ref'],
         destination=owner.ref,
         source_sha=candidate['source']['source_sha'],
@@ -304,16 +313,12 @@ def production_db(owner):
     )
 
 
-MAIL_STOP = 'Hosted mail suppression is unapproved. Transfer, opening and activation are blocked.'
-
-
-def hosted_mail_suppressed():
-    # No operator flag or local GoTrue fixture can authorize hosted delivery.
-    raise SafeFailure(MAIL_STOP)
+TRANSFER_OPERATIONS = ('capture', 'import', 'resume', 'verify-copy')
 
 
 def transfer(owner, candidate, operation, observe_again):
-    hosted_mail_suppressed()
+    require(operation in TRANSFER_OPERATIONS, 'Unsupported transfer operation.')
+    require_cutover(owner, candidate, operation)
     binding = binding_for(owner, candidate)
     review = owner.review
     require(
@@ -326,8 +331,15 @@ def transfer(owner, candidate, operation, observe_again):
         artifact(PRIVATE, owner, candidate, gate)
     db_gates(PRIVATE, owner, candidate)
     require_stage('monitored', candidate)
+    require(not (PRIVATE / 'applied-open.json').exists(), 'Transfer window closed.')
+    preflight(binding, review)
+    origins = local('restricted-origins')
+    artifact(PRIVATE, owner, candidate, 'restricted_auth', origins)
+    require_origins(origins, project_ref=owner.ref, default_domain=review['default_domain'],
+                    signing_key_id=owner.journal['signing_key_id'])
+    verify_auth(owner, origins)
     if operation == 'capture':
-        preflight(binding, review)
+        require(Receipt(owner).read(missing=True) is None, 'Destination already initialized or pending.')
         require(datetime.now(timezone.utc) < timestamp(review['quiet_until']), 'Quiet window ended.')
         owner.confirm('one-time QA cutoff', binding)
         directory = PRIVATE / ('capture-' + digest(binding))
@@ -346,10 +358,9 @@ def transfer(owner, candidate, operation, observe_again):
             False,
         )
         manifest = capture(binding, review, qa, production_db(owner), archive, checked)
-        record('capture-receipt', dict(binding=digest(binding), manifest=manifest))
+        record('capture-receipt', dict(format=binding['format'], binding=digest(binding), manifest=manifest))
         return
     identity = transfer_identity(owner, binding)
-    require(not (PRIVATE / 'applied-open.json').exists(), 'Transfer window closed.')
     owner.confirm('one-time production ' + operation, identity, paid=True)
     result = restore(
         private_archive(binding),
@@ -367,7 +378,7 @@ def transfer(owner, candidate, operation, observe_again):
 
 
 def transfer_identity(owner, binding):
-    identity = dict(binding=digest(binding), manifest=owner.review['manifest_sha256'])
+    identity = dict(format=binding['format'], binding=digest(binding), manifest=owner.review['manifest_sha256'])
     require(identity == local('capture-receipt'), 'Missing or altered capture receipt.')
     return identity
 
@@ -428,8 +439,12 @@ def disposal(owner, candidate, verify=False):
     record('disposed', dict(intent=intent, completed_at=datetime.now(timezone.utc).isoformat()))
 
 
-def checked_opening(owner, candidate):
-    hosted_mail_suppressed()
+def opening_patch(candidate, inputs, origins):
+    return dict(candidate=digest(candidate), inputs=digest(inputs), origins=digest(origins))
+
+
+def opening_receipt(owner, candidate):
+    require_cutover(owner, candidate, 'open')
     binding = binding_for(owner, candidate)
     identity = transfer_identity(owner, binding)
     state = Receipt(owner).read()
@@ -451,8 +466,13 @@ def checked_opening(owner, candidate):
         all(target[k + '_digest'] == candidate[k + '_digest'] for k in KINDS),
         'Opening image digest mismatch.',
     )
+    return evidence, binding, identity, state['proof']
+
+
+def checked_opening(owner, candidate):
+    evidence, binding, identity, _ = opening_receipt(owner, candidate)
     require_active_archive(binding)
-    # Revalidate the original private proof before opening and each activation.
+    # Revalidate the original private proof before opening.
     # An operator's summary cannot substitute for a missing candidate receipt.
     db_gates(PRIVATE, owner, candidate)
     for gate in TRANSFER:
@@ -469,8 +489,12 @@ def checked_opening(owner, candidate):
         artifact(PRIVATE, owner, candidate, gate, evidence[section])
     verify_post_import(PRIVATE, owner, candidate, local('reconciled'))
     attest(PRIVATE, owner, candidate, 'qualification', evidence)
-    verify_probe(PRIVATE, owner, evidence, production_db(owner))
+    additions = verify_probe(PRIVATE, owner, evidence, production_db(owner))
     verify_auth(owner, evidence['origins'])
+    # Re-read all rows and bytes with the original receipt after synthetic cleanup.
+    proof = restore(private_archive(binding), binding, identity['manifest'], production_db(owner),
+                    Receipt(owner), verify_only=True, probe=additions)
+    require(proof == local('reconciled'), 'Independent opening verification differs.')
     return evidence, binding
 
 
@@ -489,9 +513,102 @@ def require_stage(stage, candidate):
     )
 
 
-def terraform(owner, candidate, stage, action):
-    if stage == 'open':
-        hosted_mail_suppressed()
+def retry_readback(read, *args, **kwargs):
+    for remaining in range(4, -1, -1):
+        try:
+            return read(*args, **kwargs)
+        except (SafeFailure, TimeoutError, subprocess.TimeoutExpired) as error:
+            if not remaining or str(error) == 'Operation not approved.':
+                raise
+            sleep(3)
+
+
+def live_pair(owner, release):
+    retry_readback(_read_pair, owner, release)
+
+
+def _read_pair(owner, release):
+    for kind in KINDS:
+        resource = _resource_id(owner.policy, 'app', kind)
+        owner.confirm('read production ' + kind + ' image and traffic', resource)
+        row = azure('rest', '--method', 'get', '--subscription', owner.policy['subscription_id'],
+                    '--url', 'https://management.azure.com' + resource + '?api-version=2025-01-01')
+        props = row['properties']
+        config = props['configuration']
+        traffic = config['ingress']['traffic']
+        revision = resource.split('/')[-1] + '--' + release['release_id']
+        images = [c['image'] for c in props['template']['containers']]
+        require(
+            row['id'].lower() == resource.lower() and row['tags']['source'] == release['source_sha']
+            and props['provisioningState'] == 'Succeeded'
+            and 'latestReadyRevisionName' in props
+            and props['latestRevisionName'] == props['latestReadyRevisionName'] == revision
+            and config['activeRevisionsMode'] == 'Single'
+            and len(traffic) == 1 and traffic[0]['weight'] == 100
+            and (traffic[0].get('latestRevision') is True or traffic[0].get('revisionName') == revision)
+            and traffic[0].get('revisionName', revision) in (None, revision)
+            and images == [owner.policy['registry_name'] + '.azurecr.io/tonyai/' + kind + '@' + release[kind + '_digest']],
+            'Live production pair differs from release record.',
+        )
+
+
+def released(owner, candidate, inputs, initialization, *, resume=False):
+    data = dict(
+        project_ref=owner.ref, candidate=digest(candidate), inputs=inputs,
+        migrations=candidate['source']['migrations'], initialization=initialization,
+    )
+    if resume and (PRIVATE / 'production-release.json').exists():
+        require(local('production-release') == data, 'Different production release already recorded.')
+    else:
+        record('production-release', data)
+
+
+def promotion_baseline(owner, candidate, operation, *, before_migration=False):
+    review = owner.review
+    previous = local('previous-production')
+    old = previous['inputs']['release']
+    source = candidate['source']
+    prior = previous['migrations']
+    require(
+        owner.verified and review.get('approved_operation') == operation
+        and review.get('previous_production_sha256') == digest(previous)
+        and previous['project_ref'] == candidate['project_ref'] == owner.ref == owner.journal['project_ref']
+        and old['supabase_project_ref'] == owner.ref != owner.policy['qa_project_ref']
+        and candidate['registry'] == owner.policy['registry_name'] + '.azurecr.io'
+        and candidate['environment'] == 'production'
+        and review.get('candidate_sha256') == digest(candidate)
+        and review.get('migration_approved_sha') == source['source_sha'] != old['source_sha']
+        and prior and source['migrations'][:len(prior)] == prior
+        and review.get('migration_chain_sha256') == digest(source['migrations'])
+        and 'activation_sha256' not in review,
+        'Unapproved production promotion or migration chain.',
+    )
+    state = Receipt(owner).read()
+    complete(state, previous['initialization']['identity'])
+    require(previous['initialization']['proof'] == state['proof'], 'Different production initialization.')
+    live_pair(owner, old)
+    artifact(PRIVATE, owner, candidate, 'promotion_ready', previous)
+    origins = local('promotion-origins')
+    require(digest(origins) == review.get('promotion_origins_sha256')
+            and origins['public']['external']['email'] is True
+            and origins['managed']['external_email_enabled'] is True,
+            'Unreviewed production Auth policy.')
+    verify_auth(owner, origins, opened=True)
+    ledger = production_db(owner).query("""SELECT jsonb_agg(jsonb_build_object(
+        'name',migration_name,'sha256',checksum,'finished',finished_at IS NOT NULL) ORDER BY migration_name)
+        FROM public._prisma_migrations WHERE rolled_back_at IS NULL;""")
+    expected = prior if before_migration else source['migrations']
+    require(ledger == [dict(m, finished=True) for m in expected], 'Production migration history differs.')
+    return previous
+
+
+def terraform(owner, candidate, stage, action, *, promotion=False):
+    if promotion:
+        require(stage == 'open' and action in ('plan', 'apply'), 'Invalid promotion stage.')
+        previous_release = promotion_baseline(owner, candidate, 'promote-' + action)
+    elif stage == 'open':
+        require(action in ('plan', 'apply'), 'Unsupported opening operation.')
+        require_cutover(owner, candidate, 'open')
     review = owner.review
     inputs = local('inputs-' + stage)
     position = ORDER.index(stage)
@@ -500,8 +617,8 @@ def terraform(owner, candidate, stage, action):
         and review['inputs_sha256'] == digest(inputs)
         and review['previous_stage_verified'] is True
         and (
-            review.get('customers_held') is True
-            if stage == 'availability'
+            review.get('opening_verified') is True
+            if stage == 'availability' or promotion
             else review['access_closed'] is True
         ),
         'Stage or evidence mismatch.',
@@ -514,7 +631,16 @@ def terraform(owner, candidate, stage, action):
             and inputs == {'config': dict(prior['config'], availability_tests=True)},
             'Unapproved post-open drift.',
         )
-    if stage in STAGES['application']:
+    if promotion:
+        prior = previous_release['inputs']
+        current = inputs['release']
+        require(
+            current['release_id'] != prior['release']['release_id']
+            and inputs == dict(prior, release=dict(prior['release'],
+                **{key: current[key] for key in ('release_id', 'source_sha', 'api_digest', 'web_digest')})),
+            'Unexpected production configuration change.',
+        )
+    elif stage in STAGES['application']:
         for previous in STAGES['application'][: STAGES['application'].index(stage)]:
             old = local('inputs-' + previous)
             require(
@@ -522,7 +648,7 @@ def terraform(owner, candidate, stage, action):
                 and old['release']['release_id'] != inputs['release']['release_id'],
                 'Reused or unverified revision suffix.',
             )
-    if position:
+    if position and not promotion:
         require_stage(ORDER[position - 1], candidate)
     require(not (PRIVATE / ('applied-' + stage + '.json')).exists(), 'Stage already recorded.')
     (lane,) = [k for k, v in STAGES.items() if stage in v]
@@ -563,7 +689,27 @@ def terraform(owner, candidate, stage, action):
             require(smtp['mail'] == inputs['release']['mail'], 'Unexpected sender or version.')
         else:
             require(smtp['domain'] == inputs['config']['email']['custom_domain'], 'Unexpected sender domain.')
-    if stage == 'open':
+    if stage == 'open' and not promotion:
+        if action == 'apply':
+            url = 'https://api.supabase.com/v1/projects/' + owner.ref + '/config/auth'
+            token = getpass.getpass('Production management token: ')
+            require(token, 'Missing management access.')
+            owner.confirm('read production email login policy before opening', url)
+            enabled = json_request(url, token=token)['external_email_enabled']
+            if enabled is True:
+                # An open provider alone does not prove this release sent the PATCH.
+                require('api_recovery' not in review, 'API recovery cannot record an opening.')
+                evidence, _, identity, proof = opening_receipt(owner, candidate)
+                require(
+                    (PRIVATE / 'opening-patch-sent.json').is_file()
+                    and local('opening-patch-sent') == opening_patch(candidate, inputs, evidence['origins']),
+                    'Missing or mismatched opening PATCH record.',
+                )
+                retry_readback(verify_auth, owner, evidence['origins'], opened=True, token=token)
+                live_pair(owner, inputs['release'])
+                released(owner, candidate, inputs, dict(identity=identity, proof=proof), resume=True)
+                return record('applied-open', dict(stage=stage, candidate=digest(candidate), inputs=digest(inputs)))
+            require(enabled is False, 'Unknown production email login policy.')
         evidence, binding = checked_opening(owner, candidate)
         require(evidence['mail']['mail'] == inputs['release']['mail'], 'Mail drift before opening.')
         require_qualification(
@@ -587,40 +733,25 @@ def terraform(owner, candidate, stage, action):
     if action == 'apply':
         if stage == 'certificates':
             verify_certificates(owner)
+        if stage == 'open':
+            live_pair(owner, inputs['release'])
+            if promotion:
+                initialization = previous_release['initialization']
+            else:
+                # No independently callable provider-opening command. Require the
+                # qualified apply, successful pair readback and the same receipt.
+                origins = evidence['origins']
+                state = Receipt(owner).read()
+                complete(state, local('reconciled')['identity'])
+                require(state['proof'] == local('reconciled')['proof'], 'Changed initialization proof.')
+                verify_auth(owner, origins, token=token)
+                owner.confirm('apply approved production email login policy', [url, digest(candidate), digest(origins)])
+                record('opening-patch-sent', opening_patch(candidate, inputs, origins))
+                json_request(url, 'PATCH', token=token, body={'external_email_enabled': True})
+                retry_readback(verify_auth, owner, origins, opened=True, token=token)
+                initialization = {key: local('reconciled')[key] for key in ('identity', 'proof')}
+            released(owner, candidate, inputs, initialization)
         record('applied-' + stage, dict(stage=stage, candidate=digest(candidate), inputs=digest(inputs)))
-
-
-def activate(owner, candidate):
-    from production_qualification_activation import activate as release_hold
-
-    hosted_mail_suppressed()
-    require_stage('open', candidate)
-    require_stage('availability', candidate)
-    results = local('availability-results')
-    require_availability(results)
-    artifact(PRIVATE, owner, candidate, 'availability_verified', results)
-    attest(PRIVATE, owner, candidate, 'availability', results)
-    evidence, binding = checked_opening(owner, candidate)
-    require(datetime.now(timezone.utc) < timestamp(binding['dispose_by']), 'Archive retention expired.')
-    manifest = owner.review['manifest_sha256']
-    decision = local('activation')
-    require(
-        decision['target']
-        == dict(project_ref=owner.ref, source_sha=binding['source_sha'], manifest_sha256=manifest),
-        'Activation target mismatch.',
-    )
-    attest(PRIVATE, owner, candidate, 'activation-' + digest(decision), decision)
-    source, _ = load_capture(private_archive(binding), binding, manifest)
-    target = production_db(owner)
-    result = release_hold(
-        owner,
-        source,
-        evidence,
-        decision,
-        execute=target.execute,
-        readback=target.query,
-    )
-    record('activated-' + digest(decision), result)
 
 
 def main():
@@ -632,11 +763,9 @@ def main():
     args = parser.parse_args()
     op, source = args.operation, args.source.resolve()
     require(
-        (op in ('plan', 'apply')) == bool(args.stage) and (op in DB_ACTIONS) == bool(args.engine),
+        (op in ('plan', 'apply')) == bool(args.stage) and (op in (*DB_ACTIONS, 'promote-migrate')) == bool(args.engine),
         'Inconsistent operation inputs.',
     )
-    if op in ('capture', 'import', 'resume', 'verify-copy', 'activate') or args.stage == 'open':
-        hosted_mail_suppressed()
     owner = Owner.load()
     acceptance = local('acceptance')
     clean(ROOT, owner.review['helper_sha'])
@@ -686,6 +815,16 @@ def main():
     candidate = candidate_for(owner, seal)
     if op == 'rehearse':
         return rehearse(PRIVATE, owner, candidate, source)
+    if op in ('promote-plan', 'promote-apply'):
+        return terraform(owner, candidate, 'open', op.removeprefix('promote-'), promotion=True)
+    if op == 'promote-migrate':
+        promotion_baseline(owner, candidate, op, before_migration=True)
+        require(not (PRIVATE / 'db-migrate.json').exists(), 'Existing migration receipt.')
+        probe = local('db-probe')
+        require(probe == db_receipt(owner, candidate, 'probe', probe['result'])
+                and probe['result']['status'] == 'READ_ONLY_QUERY_SUCCEEDED', 'Missing production probe.')
+        result = migrate(owner, candidate, source, args.engine, 'migrate')
+        return record('db-migrate', db_receipt(owner, candidate, 'migrate', result))
     if op == 'release-lease':
         identity = transfer_identity(owner, binding_for(owner, candidate))
         require(not (PRIVATE / 'applied-open.json').exists(), 'Transfer window closed.')
@@ -733,8 +872,6 @@ def main():
         verify_runtime(owner)
     elif op in ('plan', 'apply'):
         terraform(owner, candidate, args.stage, op)
-    elif op == 'activate':
-        activate(owner, candidate)
     else:
         transfer(owner, candidate, op, live)
 
@@ -745,7 +882,7 @@ if __name__ == '__main__':
         main()
         print('PASS: requested step completed. No further operation authorized.')
     except SafeFailure as error:
-        if str(error) in {MAIL_STOP, 'PIM eligibility unavailable or not licensed. Stop for access review.'}:
+        if str(error) == 'PIM eligibility unavailable or not licensed. Stop for access review.':
             sys.exit('STOP: ' + str(error))
         sys.exit('STOP: production step refused. Review protected evidence.')
     except (Exception, KeyboardInterrupt):

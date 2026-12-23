@@ -9,6 +9,18 @@ SET LOCAL extra_float_digits = 3;
 SET LOCAL lock_timeout = '5s';
 WITH inventory AS (
 SELECT jsonb_build_object(
+      'history', (SELECT count(*)=2 AND bool_and(
+              n.nspowner=session_user::regrole AND p.proowner=n.nspowner AND NOT p.prosecdef
+              AND l.lanname='plpgsql' AND p.proconfig IS NOT DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp']
+              AND NOT EXISTS (SELECT FROM aclexplode(coalesce(n.nspacl,acldefault('n',n.nspowner))) a
+                              WHERE a.grantee<>n.nspowner)
+              AND NOT EXISTS (SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+                              WHERE a.grantee<>p.proowner)
+              AND (p.oid::regprocedure::text,encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')) IN (
+                ('owner_transfer.installing(oid)','a1a02aaf53ed4fb60fb6dd179759b7e437110b2b80c41b8c033dda0ed1e778f7'),
+                ('owner_transfer.install_history()','1fe4799f7c352f19603edc755ba4acb00fd4b9c79b00bdd67513761d5c62ce20')))
+            FROM pg_namespace n JOIN pg_proc p ON p.pronamespace=n.oid JOIN pg_language l ON l.oid=p.prolang
+            WHERE n.nspname='owner_transfer'),
       'version', current_setting('server_version_num'),
       'auth_version', (SELECT max(version) FROM auth.schema_migrations),
       'migrations', (SELECT jsonb_agg(jsonb_build_array(migration_name, checksum)

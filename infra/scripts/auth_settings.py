@@ -5,13 +5,13 @@ import json
 from pooler import SafeFailure
 
 
-def validate_auth_settings(settings):
+def validate_auth_settings(settings, *, email_enabled=True):
     external = settings.get('external')
     if (settings.get('disable_signup') is not True
             or settings.get('saml_enabled') is not False
             or settings.get('passkeys_enabled', False) is not False
             or not isinstance(external, dict)
-            or external.get('email') is not True
+            or external.get('email') is not email_enabled
             or external.get('anonymous_users') is not False
             or external.get('phone') is not False
             or any(value is not False for name, value in external.items() if name != 'email')):
@@ -69,9 +69,11 @@ def auth_policy_digest():
     return AUTH_POLICY_DIGEST_PREFIX + hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def validate_managed_auth_settings(settings, origin, public_web_host=None):
+def validate_managed_auth_settings(settings, origin, public_web_host=None, *, email_enabled=True):
     """Private management readback, never the reduced public /settings response."""
-    for key, expected in managed_auth_settings(origin, public_web_host).items():
+    expected_policy = managed_auth_settings(origin, public_web_host)
+    expected_policy['external_email_enabled'] = email_enabled
+    for key, expected in expected_policy.items():
         if type(settings.get(key)) is not type(expected) or settings[key] != expected:
             raise SafeFailure('Auth lifecycle setting drift: ' + key + '.')
     if any(value is not False for key, value in settings.items()

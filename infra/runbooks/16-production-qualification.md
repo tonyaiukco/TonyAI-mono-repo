@@ -7,11 +7,26 @@ Use a separate directory for each rehearsal. Never log a token, Authorization
 header, connection string, raw management response, confirmation URL or email.
 Synthetic tests validate the gates locally. They cannot certify a live deployment.
 
-**Blocked pending hosted mail protection.** The command unconditionally
-refuses capture, import, resume, copy verification, opening and activation
-before provider access. No local rehearsal, flag or artifact can clear this
-stop. The checks below describe the required process once a hosted design
-and its enforcement have been separately approved and implemented.
+Restrict the entire production Auth project during the copy. Retain the
+production project's signing keys and source account restrictions. Keep
+QA unchanged and treat any uncertain transition as possible exposure.
+By owner decision, all QA accounts with their existing passwords and all
+`platform_staff` rows transfer unchanged.
+
+## Disposable provider check
+
+`test_restricted_provider` runs GoTrue v2.197.0 with signup disabled, no
+Send Email Hook and an isolated SMTP sink. With the target email provider
+disabled, direct password, signup, OTP, magic link, recovery and resend
+requests failed. The test observed no session, refresh token, one-time token,
+flow state or SMTP connection. With email enabled on the same synthetic
+database and signup still disabled, password login succeeded and an explicit
+recovery reached the sink once. The source kept its normal email setting.
+
+This test uses separate processes. It cannot prove managed settings, an
+in-place hosted transition, propagation to every instance or revocation of
+existing sessions. Verify the actual provider version, clean destination,
+managed and public policy and restricted access before any copy.
 
 ## DNS, managed certificates and origins
 
@@ -76,7 +91,7 @@ and its enforcement have been separately approved and implemented.
    independently verified TXT value as `verification_id` in `release-review.json`.
    Run `python3 infra/scripts/production_qualification_auth.py` from the root in
    the private owner terminal. After owner checks, each Auth read and the
-   optional URL-only PATCH has a separate challenge. A failed or lost reply
+   optional redirect and email-provider PATCH has a separate challenge. A failed or lost reply
    requires a fresh read before retry. Unrelated drift stops the command.
 5. Read public Auth settings, signing ID, JWKS and provider issuer independently.
    Compare the browser API base `https://api.tonyai.io/api/v1`, Supabase project,
@@ -128,8 +143,8 @@ and its enforcement have been separately approved and implemented.
   every 900 seconds, SSL, alert routing
   and observed controlled alerts for both `/login` and `/api/v1/health`.
   Use the `tests` shape from the qualification fixture. Require the applied
-  stage receipt and reviewed results before any activation. On failure
-  maintain holds and follow runbook 14 containment. Preserve QA monitoring.
+  stage receipt and reviewed results. On failure
+  restrict access and follow runbook 14 containment. Preserve QA monitoring.
 - Proposed cost controls at `monitored` are a resource-group
   `Microsoft.Consumption/budgets` monthly budget with actual and forecast
   notifications to the operator action group, plus a Log Analytics daily
@@ -159,8 +174,12 @@ restricted. Never aim the local seed or loopback RLS suite at a hosted project.
    two synthetic organisations, each with two independent companies and one
    active, accepted user granted only the allowed company. Use a standard user
    in one and a super admin in the other. Ensure required notices are accepted.
-   Prepare an additional synthetic user and retain its unexpired session
-   privately across account disable. Never change a copied account. If the
+   Prepare an additional synthetic user. Only after the original readback,
+   use a separately approved administrator-generated recovery link for each
+   new synthetic identity. Verify it privately to obtain a short-lived
+   session with public email login still disabled. Retain the third session
+   privately across account disable. Stop if the reviewed provider cannot
+   do this without sending email. Never target a copied account. If the
    supported lifecycle cannot create or clean up the exact inventory, stop.
 3. Create a small synthetic object in each private bucket at the path returned
    by `production_probe.fixture_inventory`. Read back successful owner downloads
@@ -177,19 +196,35 @@ restricted. Never aim the local seed or loopback RLS suite at a hosted project.
 5. On success or interruption reconcile every fixture. Verify all four objects
    still exist before cleanup to exclude false denials. Remove only the exact
    recorded objects and synthetic accounts, grants, memberships and companies
-   through separately approved audited operations. Verify absence through
+   through separately approved audited operations. Revoke the fixture
+   sessions, discard credentials and links and verify no session, refresh
+   token or one-time token remains. Verify absence through
    both Storage and the same SQL query. Preserve all audit entries, including
    those for setup and cleanup. Recheck baseline rows and objects separately
    from the new audited events. Stop on extra activity or remaining fixtures.
    Append a `cleanup` record to the evidence copy of `probe-<run>.json`.
    Include remaining ID and object lists and the
-   digest of the independently reconciled removed inventory. Repeat the
+   digest of the independently reconciled removed inventory. Separately
+   reconcile each retained setup and cleanup audit against the reviewed
+   operations. Pin their complete projected rows for the two reserved
+   tenant IDs as `cleanup.retained_audit_sha256` using the canonical digest
+   of the list sorted by audit ID. The opening readback verifies these rows
+   and the two issued IDs exactly before comparing the original snapshot.
+   Any orphan, unrelated change or missing audit stops the release. Repeat the
    no-demo query before requesting customer access.
 
 ## Live reads and owner evidence
 
-Once hosted suppression is enforced, both `open` actions and **each**
-activation run the following checks. Obtain approval for each provider read.
+Before capture save the redacted closed origins as `restricted-origins.json`
+and bind `restricted_auth` to that document for this project and candidate.
+Pin the canonical configuration digests for both states as described below.
+After verified TLS use `approved_operation=restrict-auth` and the transition
+helper. It accepts only the reviewed generated or bound policy and writes
+the two bound redirect fields and `external_email_enabled=false`. Confirm
+both readbacks. Recheck on capture, import, resume and verification. Keep
+the target free of other sessions or ways to issue credentials.
+
+For both opening actions obtain approval for each provider read.
 
 - Read the terminal transfer receipt and compare its identity, proof and
   original ban digest with the sealed local reconciliation. Reload the
@@ -197,7 +232,7 @@ activation run the following checks. Obtain approval for each provider read.
   digest. Query fixture absence and `hosted_no_demo_check.sql` through the
   owner database connection. Typed cleanup counts cannot replace those reads.
 - Run the public key negative and positive controls. Read
-  `/auth/v1/settings` again, require signup disabled, email enabled and all
+  `/auth/v1/settings` again, require signup disabled, email disabled and all
   other providers off, and compare the complete response with
   `origins.public`. Read `/auth/v1/.well-known/jwks.json`, validate the
   signing key ID and compare the full key list with `origins.jwks`.
@@ -211,9 +246,26 @@ activation run the following checks. Obtain approval for each provider read.
   `hook_send_email_uri` and every `external_*` or `hook_*` field ending in
   `_enabled` or `_uri`. Never persist the raw response or include tokens,
   passwords, hook secrets or provider credentials in the reviewed data.
-  The reviewed configuration must have `hook_send_email_enabled` equal
-  to the boolean true. Matching configuration alone cannot prove delivery
-  suppression or enable any blocked command.
+  Require the Send Email Hook disabled with no URI. Pin the reviewed SMTP
+  values and unused provider flags even when unset. Derive
+  `open_auth_config_sha256` from the same settings with only
+  `external_email_enabled=true`. Verify managed and public responses after
+  the switch, including the unchanged redirects, issuer, signing key,
+  public signup prohibition and all other providers remaining disabled.
+  QA continues to use the original enabled email policy.
+- Complete all other gates before opening ingress. The final step of the
+  approved open apply enables email login once. Each Auth readback retry
+  asks again for the browser key and approvals. If the opening PATCH reply
+  is lost, check the management policy. If email login is on and there is
+  no incident, leave Auth as found and rerun the same approved
+  `apply --stage open` once. With a matching `opening-patch-sent.json` and
+  no `api_recovery` in the review, the rerun only re-verifies Auth, the live
+  pair and the receipt and writes `production-release.json` and
+  `applied-open.json`. It sends no PATCH, reads no archive and requires no
+  drain. Stop on a mismatch or unknown outcome.
+- Close Auth only to contain a real incident. Restrict ingress, disable
+  email login and inspect sessions, queued sends and production writes.
+  Recovery after containment requires a separate owner decision.
 
 Owner-attested evidence includes DNS and TLS observations, inbox results,
 alert delivery, three-location availability, recovery measurements, legal
@@ -236,68 +288,30 @@ qualification document.
 | `dns-STAGE.json` for bind, certificates, tls or monitored | `dns-STAGE` |
 | `smtp.json`, `probe-plan.json`, `qualification.json` | Corresponding filename without extension |
 | `availability-results.json` | `availability` |
-| `activation.json` | `activation-` followed by the canonical digest of this individual decision |
 
-Each of the six individual activation claims below needs a separate proof.
-A decision for a different user or a prior candidate cannot be reused.
+## Silent transfer and delivery
 
-## Hosted HOLD verification
+Keep the API drained and both apps restricted through independent verification.
+Confirm no runtime sessions, running dispatch, retry workers, Auth sync, cleanup
+jobs or verification jobs. Stop on pending or failed membership notices,
+open invitations (even expired ones), unsettled Auth sync or cleanup work.
+Resolve these at source with independent authorization. Keep original sent
+records and terminal issuances. Never drain a queue by sending customer mail.
 
-Before opening repeat the isolated HOLD tests on the exact hosted GoTrue
-version under separate approvals. Use only synthetic controlled addresses.
-Check password, recovery, OTP, magic link, resend and invite generation.
-Require denial on verification (400 or 403), zero outgoing messages and
-no session. Exercise disable, enable, sync retry, invitation handoff and
-concurrent owner activation. Check the ordinary profile audit trail and
-verify that only a separately approved owner transaction releases a hold.
-A failed test or inability to prove mail suppression blocks opening.
+In an isolated rehearsal count connections and completed messages separately.
+Use a working synthetic recipient as a delivery control. Require zero attempts
+and zero messages during import, same-receipt resume and opening. The provider
+fixture loses a commit acknowledgement, reconciles without a second write,
+and proves silence before and after the switch. An explicitly requested new
+recovery must arrive once. Exercise a fresh single-use link and reject replay
+and old QA links. Bind the results, writer pauses and live pre-opening
+observations to qualification. Keep any historical hook experiment outside
+release authority.
 
-**Known blocker before transfer.** On the isolated v2.197.0 fixture, HOLD
-alone allowed all four public mail requests (OTP, magic link, recovery and
-resend) to reach the SMTP sink. Verification still refused sign-in. Use a
-fresh controlled identity per route and test before generating a link.
-A previous request can rate-limit the test and hide delivery. A rate limit,
-unavailable SMTP server or expired link cannot prove suppression.
-
-The isolated v2.197.0 denial hook produced the following public responses.
-Each row used its own synthetic held account. The existing-account request
-and the unknown-address control each left the complete `auth.users`,
-`auth.one_time_tokens`, `auth.flow_state`, `auth.identities` and
-`auth.audit_log_entries` snapshots unchanged. Compare before and after
-each request, before exercising any separate admin link generation.
-
-| Request | Held address | Unknown address |
-| --- | --- | --- |
-| `/otp` with account creation disabled | 403 | 422 |
-| `/magiclink` | 403 | 422 |
-| `/recover` | 403 | 200 |
-| `/resend` for signup | 403 | 200 |
-
-The isolated comparison also uses a loopback HTTP server that refuses both
-requests before lookup. Use separate fresh held and unknown addresses for
-that server and for the original endpoint. The local refusal returns the same
-403, bytes and headers. Direct responses differ in body and headers even
-while the local refusal works. Check cookie and redirect absence, retry and
-quota headers, and elapsed time. These individual observations cannot
-establish timing equivalence or provider quota behavior over time.
-
-For the pinned disposable hook, permission loss and timeout return a 500
-with a hook URI in the message. A raised PostgreSQL exception exposes its
-code and message. Malformed output returns a JSON decoding error. Never
-include user data or credentials in a hook error. A successful discard
-changes both the recovery timestamp and one-time token state without SMTP.
-Reject each of these configurations independently.
-
-The response differences can disclose whether an account exists. This
-denial hook is unsuitable for hosted use. Require indistinguishable
-public responses as well as zero outgoing mail and unchanged Auth state.
-The test-only hook leaves the application's admin-generated recovery
-path available after activation.
-No hosted hook or migration is included. Require separately reviewed,
-owner-approved protection and proof on the actual target before any copy.
-Check zero deliveries with a working positive control, verify no new
-session and confirm controlled recovery after individual activation.
-Do not use a local hook result as evidence of hosted protection.
+After verification and opening approval restore normal delivery only for new
+eligible requests. Independently check no automatic sends on the actual
+opening before testing controlled mail. Stop and contain on any unexpected
+attempt, missing evidence, failed delivery control or change to QA.
 
 ## Recovery, opening and rollback
 
@@ -318,201 +332,7 @@ Do not use a local hook result as evidence of hosted protection.
   `require_qualification` also requires a separate customer opening decision.
   Passing this local check makes no cloud change.
 - On the first failed release keep both origins restricted and retain evidence.
-  For later rollbacks use `require_rollback` only after separate approval.
-  Verify the previous production release receipt, project, source, registry,
-  web/API digests and credential compatibility. Require the same verified
-  schema and intact data. Restore both images together, then requalify under
-  restricted access. A database or file incident requires a reviewed forward
-  fix or isolated recovery. Never reset data, repeat the QA import, redirect
-  to QA or reuse QA credentials.
-
-## Activate one copied customer after opening
-
-Opening the endpoints does not automatically unban imported accounts. Do not
-run bulk activation or send mail as part of this step. During the approved
-retention window, reconcile the completed opening and transfer receipts and
-authenticate the original encrypted snapshot against its sealed manifest.
-If the snapshot is unavailable or expired, keep the hold and obtain a
-separately reviewed recovery decision.
-
-1. Confirm the individual request and current identity through a fresh,
-   independent channel. Verify refusal of QA tokens, old links and passwords
-   with controlled synthetic checks. Never collect a customer's password.
-   Confirm no copied credentials or sessions and no pending lifecycle work.
-2. Prepare one private request with `user_id`, a target containing the
-   production project_ref, source_sha and manifest_sha256, and the digest of
-   the original successful qualification record as `qualification_sha256`.
-   Require evidence for `opening_completed`, `credentials_excluded`,
-   `qa_session_denied`, `old_links_denied`, `fresh_identity_confirmed` and
-   `sealed_source_verified`. Bind the canonical digest of this request as
-   `activation_sha256` in the owner review. The digest cannot authorize a write.
-3. Use the verified production-only SQL adapter with
-   `production_qualification_activation.activate`. The separately approved
-   transaction acquires the Auth sync advisory lock in its own statement
-   under READ COMMITTED, then locks the rows before comparing the held user,
-   full profile, identity, memberships and grants to the protected snapshot.
-   Contention requires a stop and fresh review. Existing bans, unconfirmed or disabled
-   accounts, removed or pending memberships, archived or offboarded
-   organisations, staff identities and outstanding authorizations block
-   activation. It restores only the original, already expired or absent ban
-   and appends one immutable audit event. It never sets a password.
-4. Approve the independent readback of that single hold and audit result.
-   On an interrupted reply, reconcile the audit digest and actual state
-   before another decision. Never use a retry to override a restriction.
-   Any subsequent production recovery message requires separate approval.
-
-## D-05 independent observation protocol
-
-**Stop before data transfer or access.** No provider policy has been
-demonstrated to deny every direct public mail action before lookup while
-retaining eligible password login, refresh, logout, user read, password
-update and single-use verification. The [Send Email Hook](https://supabase.com/docs/guides/auth/auth-hooks/send-email-hook)
-replaces delivery. It cannot normalize a request that never reaches it.
-[Database network restrictions](https://supabase.com/docs/guides/platform/network-restrictions)
-do not isolate the Auth HTTPS endpoint. Browser, SSR and proxy callers use
-the exposed project URL and public key. DNS, CORS, UI hiding and an
-application wrapper cannot establish direct denial. A successful discard
-can still advance recovery time and issue a one-time token. A server-only
-design requires separate proof of upstream isolation and separate review.
-
-1. Require separate owner approval for **each** read, change, send, retry,
-   cleanup, Docker change and cost. Begin with fresh effective access review.
-   Reconcile the deployed Auth build, custom, generated and original hosts,
-   all usable keys including legacy keys, application images, policy,
-   sender and credential versions. Inspect settings after domain binding.
-   Allow only specific grants and bodies. Check password update notifications,
-   email changes and admin isolation. Never forward arbitrary privileged calls.
-2. Require an independently enforced ingress boundary and egress containment
-   during failures. Inspect the effective hook URI, definition digest, owner,
-   grants, invoker rights, fixed search path and non-exposed schema. Only the
-   Auth role needs usage and execution. Reject unknown actions. A hook may
-   never log payloads or tokens. A missing or disabled hook can restore
-   ordinary sending. Do not disable target protections to exercise controls.
-3. Follow [the synthetic inventory](15-production-relational.md#d-05-synthetic-inventory)
-   in isolation first. For a separately authorized lifecycle observe one
-   audited release of the intended UUID, no implicit send, then a fresh
-   authorized reset, exactly one authenticated production message and origin,
-   one successful verification, password setup and login. Reject replay,
-   old links and QA access. Verify a second held account remains unchanged.
-   The live activation command stays blocked.
-4. Inspect source records independently. Reconcile readbacks before, after
-   and at review, and again before any future admission. Revoke the review
-   on drift, uncertain versions, changed controls or lost visibility. Keep
-   the existing positive invitation and recovery receipts separate.
-5. On any doubt keep ingress and dispatch closed. Quarantine uncertain jobs,
-   preserve redacted evidence and seek separate authorization for containment
-   and rollback to a verified closed configuration. Never replay, remove the
-   denial hook as a fallback, erase history or modify QA. For example, a
-   synthetic post-batch control with zero receipts must stop at
-   `Broken transport control.` No retry, cleanup, provider read or opening
-   follows from that result.
-
-### Application blockers
-
-- PasswordResetController returns 202 after client quota. PasswordResetService
-  queues only the address and checks HOLD when the worker runs. A request
-  predating activation can claim cooldown and audit afterward. Check exact
-  normalized email, UUID, regular or exceptional bootstrap eligibility,
-  profile and sync state before any claim, mint and dispatch. Preserve
-  AuthAdminService.isHeld sentinel semantics for sync. It misses ordinary
-  bans and token generation can precede mismatch detection.
-- UserLifecycleService invite and resend via AccessAdminService, registration,
-  OnboardingOperator, OrganisationCreationService and StaffOrganisationsService
-  reach InvitationDeliveryService. An existing identity can receive mail while
-  disabled. A lost generation update can still be followed by MailService.
-  InvitationAcceptanceService.open can mint separately. Check audience, expiry,
-  generation, membership and tenant throughout. UsersQuery exposes attempts,
-  status, times and errors. Keep the entire production flow closed pending
-  D-10 parity for create, resend, list, detail, acceptance, retry and outcomes.
-  No shared contract change is authorized here.
-- AccessAdminService and UserLifecycleService also reach MembershipNoticeService.
-  Pending or failed work can send through MailService independently of Auth.
-  Deny notices including retries. Only individually eligible recovery and
-  invitation delivery may be considered.
-- Require ordering across replicas for disable, enable, sync retry, activation,
-  mint and dispatch. An eligibility generation and fenced lease need separate
-  design review. Drain or invalidate earlier work. Two checks leave a race.
-  Never lock an Auth row over an operation needing it. Reconcile ambiguous
-  outcomes and prove revocation before any authorized retry.
-
-### Local experiment coverage
-
-The mediated side was a local fixed-403 stub; it says nothing about a real mediator.
-
-The disposable GoTrue suite exercises permission loss, a raised error,
-timeout and malformed output. In addition to a control without a hook,
-separate GoTrue processes share one isolated database and loopback SMTP
-sink. Each request uses a fresh synthetic held account.
-
-| Local experiment | Observed result |
-| --- | --- |
-| Enabled hook, then a process with the same installed hook disabled | The enabled process returned 403. The disabled process returned 200, issued a recovery token and completed SMTP delivery. A final disabled control repeated the send. |
-| Misdirected URI | A different function returned its own distinct 403 message. No Auth change or SMTP connection occurred. |
-| Unexpected action | GoTrue rejected an unknown resend type with 400. A separate recovery request reached a SQL wrapper that substituted an unknown action before invoking the denial function. The response was 403 with no Auth change or SMTP connection. |
-| Sender fallback | A raised hook error returned 500 with no Auth change or SMTP connection between working delivery controls. |
-| Function drift | Replacing the enabled function at the same URI with a success response produced 200 and issued a recovery token without SMTP activity. |
-
-The action substitution is synthetic. The provider did not generate a
-future action itself. The local 250 ms follow-up cannot exclude delayed
-delivery, retries or fallback in a hosted service. A disabled hook can
-restore sending, and a silent sink can coexist with token issuance.
-R-30 remains unconditional. These observations cannot authorize admission.
-
-### Private observation format
-
-`production_suppression.verify(path, pin, scope)` checks structural
-consistency only. A return of `None` means the supplied values fit the v1
-format and agree with its constraints. A fabricated report and an identical
-replay can both pass. Neither constitutes evidence of suppression. The
-checker cannot authenticate observations, count actual events, reconstruct
-responses, measure elapsed times or establish cleanup. The three readback
-slots compare against `digest(scope)`. Anyone knowing the scope can copy that
-value without reading the provider. This check detects inconsistent fields
-only. Actual provider readbacks, correlating source records and a one-use
-owner ledger would require independent inspection outside this tool.
-
-Use an exclusive new 0600 regular file up to 128 MiB in a private 0700
-directory, with an absolute physical path without links. Pin SHA-256 of
-exact UTF-8 JSON bytes separately. Use compact JSON (about 97–102 MiB
-for the full v1 matrix). Indenting by two spaces produces about 161.8 MiB
-and exceeds the 128 MiB limit. Version 1 uses purpose
-`hosted-production-suppression`. Bind a fresh nonce, UTC expiry within
-24 hours of start, source and helper commit IDs, matrix digest and the
-non-secret SHA-256 bindings in `BINDINGS`. Use field-specific fingerprints
-for body, headers and cookies. See `test_production_suppression.py` for
-synthetic examples. Never retain addresses, personal identifiers, provider
-bodies, links, tokens, secrets or secret-derived hashes.
-
-### Hosted feasibility and the clean destination
-
-Version 1 is a synthetic exercise. Its 2,495 batches require 1,143,402
-fresh fixtures including timing pairs and 4,990 real control emails.
-The 24-hour expiry window is infeasible under the provider and ACS limits
-assumed for this exercise. There is no “not applicable” slot for an origin
-or credential closed by policy. Background sync, dispatch races, retries
-and notices have no observable HTTP status to supply. Do not fabricate
-one or skip a batch. A v2 design requires an owner decision.
-
-A hosted target lifecycle can occur only after a separately reviewed
-R-30 admission change. Keep the live activation command closed.
-Target-clean means that the destination still satisfies every pre-import
-emptiness and reconciliation check in runbook 15, including the absence of
-fixture-created Auth and application audit rows. Deleting synthetic users
-cannot establish this if immutable history remains. Never delete audit
-rows or exempt them from the checks. If a probe would leave such rows,
-stop before creating the fixture. The isolated rehearsal cannot substitute
-for target proof or satisfy [the release stop](14-production-release.md#d-05-release-boundary).
-
-### Application counterexample mutations
-
-The five tests in `apps/api/src/users/hosted-mail.spec.ts` document current
-counterexamples. Invert them when D-05 or D-10 enforcement lands. The
-disposable API mutation run changes one behavior at a time.
-
-| Test | Mutation |
-| --- | --- |
-| Lookup and post-mint mismatch | Replace `auth_user_mismatch` with `auth_unavailable` after mint. |
-| Pre-activation reset | Change the public response from 202 to 200. |
-| Disable during mint | Return before the provider ban when disabling. |
-| Disabled existing identity | Drop the existing-identity delivery exception. |
-| Failed notice retry | Allow only pending notices to reach dispatch. |
+  There is no image rollback helper. Use a forward fix or contain the
+  incident in the console by restricting ingress and turning off email
+  login. Never reinitialise production, replay QA, redirect to QA or reuse
+  QA credentials.

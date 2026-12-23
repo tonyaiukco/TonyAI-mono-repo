@@ -110,7 +110,7 @@ export class AuthAdminService {
   }
 
   // GoTrue may serialize the same UTC instant with an offset or fractional seconds.
-  // Only the owner activation transaction can remove the transfer hold.
+  // This is a legacy hold. The production transfer refuses it.
   async isHeld(profileId: string): Promise<boolean> {
     const { data, error } = await this.admin().getUserById(profileId).catch(() => {
       throw new AuthAdminError('auth_unavailable');

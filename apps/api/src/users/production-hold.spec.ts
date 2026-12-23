@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@tonyai/db';
 import { AuthAdminService } from './auth-admin.service';
@@ -10,7 +8,6 @@ import { InvitationAcceptanceService } from './invitation-acceptance.service';
 const admin = { getUserById: vi.fn(), updateUserById: vi.fn(), generateLink: vi.fn() };
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ auth: { admin } }) }));
 
-// Also asserted by test_production_qualification_activation.py.
 const id = 'a0b00000-0000-4000-8000-000000000001';
 const mixedCaseId = 'A0b00000-0000-4000-8000-000000000001';
 const signedKey = -330522801;
@@ -30,7 +27,7 @@ function database(disabled: boolean) {
   return { db, tx };
 }
 
-describe('owner-only production activation', () => {
+describe('legacy Auth hold and sync lock', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.stubEnv('SUPABASE_URL', 'http://127.0.0.1:54321');
@@ -40,16 +37,7 @@ describe('owner-only production activation', () => {
     return () => vi.unstubAllEnvs();
   });
 
-  it('pins the Python activation protocol in the required API suite', () => {
-    const read = (name: string) => readFileSync(resolve(__dirname, '../../../../infra/scripts', name), 'utf8');
-    const python = read('production_qualification_activation.py');
-    const held = read('production_relational.py').match(/^HOLD = '([^']+)'$/m)?.[1];
-    expect(held, 'Python HOLD instant').toBe(AUTH_HOLD.replace('T', ' ').replace('Z', '+00'));
-    expect(Number(python.match(/^AUTH_SYNC_LOCK_NAMESPACE = (0x[\da-fA-F]+)$/m)?.[1]), 'TAUS namespace').toBe(AUTH_SYNC_LOCK_NAMESPACE);
-    expect(python, 'lock key derivation').toMatch(/def auth_sync_lock_key\(uid\):\s+(?:"{3}[^\n]+\s+)?return int\.from_bytes\(sha256\(uid\.lower\(\)\.encode\(\)\)\.digest\(\)\[:4\], 'big', signed=True\)/);
-  });
-
-  it('matches the owner activation lock keys for canonical and mixed-case IDs', () => {
+  it('matches the signed sync lock keys for canonical and mixed-case IDs', () => {
     expect(AUTH_SYNC_LOCK_NAMESPACE).toBe(0x54415553);
     expect(authSyncLockKey(id)).toBe(signedKey);
     expect(authSyncLockKey(mixedCaseId)).toBe(signedKey);

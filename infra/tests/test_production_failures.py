@@ -250,9 +250,9 @@ class Failures(unittest.TestCase):
             patch.object(self.remote, 'read', side_effect=[None, {'other': True}]),
             self.assertRaisesRegex(SafeFailure, 'changed before lock'),
         ):
-            with self.remote.locked({}, False):
+            with self.remote.locked({'format': 'tonyai-account-transfer-v2'}, False):
                 self.fail('wrong journal')
-        with self.remote.locked({}, True) as state:
+        with self.remote.locked({'format': 'tonyai-account-transfer-v2'}, True) as state:
             with (
                 patch.object(self.remote, 'read', return_value={}),
                 self.assertRaisesRegex(SafeFailure, 'Uncertain journal outcome'),
@@ -270,10 +270,10 @@ class Failures(unittest.TestCase):
             return request(label, method, headers, *args, **kwargs)
 
         remote.request = interrupted
-        with self.assertRaises(KeyboardInterrupt), remote.locked({}, False):
+        with self.assertRaises(KeyboardInterrupt), remote.locked({'format': 'tonyai-account-transfer-v2'}, False):
             self.assertTrue(remote.active)
         self.assertIsNone(remote.active)
-        with remote.locked({}, True) as state:
+        with remote.locked({'format': 'tonyai-account-transfer-v2'}, True) as state:
             self.assertEqual(state['status'], 'started')
 
     def test_release_own_lease_has_no_prompt(self):
@@ -293,7 +293,7 @@ class Failures(unittest.TestCase):
             receipt.owner.confirm.assert_called_once()
 
     def test_manual_lease_recovery(self):
-        identity = {'project': 'synthetic'}
+        identity = {'format': 'tonyai-account-transfer-v2', 'project': 'synthetic'}
         remote = self.remote
         remote.state = dict(identity=identity, status='started', units={})
         remote.active = 'abandoned'
@@ -348,7 +348,8 @@ class Failures(unittest.TestCase):
             proof.verify_probe(self.root, owner, q, db)
 
     def test_public_settings_changed(self):
-        owner = Mock(ref='p' * 20)
+        owner = Mock(ref='p' * 20, verified=True, review=dict(project_ref='p' * 20),
+                     policy=dict(qa_project_ref='q' * 20))
         with (
             patch('production_build.getpass.getpass', return_value='sb_publishable_synthetic'),
             patch('production_build.request', side_effect=[(401, b''), (200, b'{"disable_signup":false}')]),

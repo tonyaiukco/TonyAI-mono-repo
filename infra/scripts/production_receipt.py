@@ -19,6 +19,7 @@ from production_authority import (
     role_inventory,
     save_private,
 )
+from production_relational import FORMAT
 from secure_transport import NoRedirect, azure_token
 
 
@@ -170,6 +171,7 @@ class Receipt:
 
     @contextmanager
     def locked(self, identity, resume):
+        require(identity.get('format') == FORMAT, 'Unsupported transfer receipt.')
         initial = dict(identity=identity, status='started', units={})
         before = self.read(missing=True)
         if resume:
@@ -219,6 +221,7 @@ class Receipt:
 def complete(state, identity):
     require(
         state
+        and identity.get('format') == FORMAT
         and state['identity'] == identity
         and state['status'] == 'complete'
         and re.fullmatch(HASH, state['proof'])

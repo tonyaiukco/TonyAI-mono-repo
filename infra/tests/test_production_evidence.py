@@ -194,12 +194,11 @@ class Evidence(unittest.TestCase):
 
     def test_gotrue_transcript(self):
         raw, result = rehearsal_data(self.candidate, 'gotrue_rehearsal')
-        expected = ['test_held_mail_suppression', 'test_local_gotrue', 'test_unprotected_mail_control',
-                    'test_discard_mutates_recovery', 'test_separate_verification', 'test_hook_faults', 'test_hook_configuration']
+        expected = ['test_local_gotrue', 'test_restricted_provider']
         self.assertEqual(runner.SUITES['gotrue'], [runner.AUTH + name for name in expected], 'GoTrue transcript inventory')
         runner.verify_log(raw, self.candidate, result)
-        line = raw.splitlines(keepends=True)[4]
-        for replacement in (b'', line * 2, line.replace(b'ok', b'skipped'), line.replace(b'discard', b'old')):
+        line = raw.splitlines(keepends=True)[1]
+        for replacement in (b'', line * 2, line.replace(b'ok', b'skipped'), line.replace(b'local', b'old')):
             with self.subTest(replacement=replacement):
                 with self.assertRaises(SafeFailure) as caught:
                     runner.verify_log(raw.replace(line, replacement), self.candidate, result)
@@ -214,11 +213,7 @@ class Evidence(unittest.TestCase):
             runner.SUITES['postgres'],
             'differential check absent',
         )
-        self.assertIn(
-            'test_production_qualification_activation.ActivationTests.test_api_hold_and_signed_lock_contract',
-            runner.SUITES['postgres'],
-            'required Python/TypeScript contract missing',
-        )
+        self.assertIn(runner.PG + 'test_historical_refusal', runner.SUITES['postgres'])
         for version in ({'unexpected': 'sha256:' + 'a' * 64}, {'postgres:17': 'latest'}):
             with self.subTest(version=version), self.assertRaisesRegex(SafeFailure, 'Invalid cached image'):
                 runner.verify_log(

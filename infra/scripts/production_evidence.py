@@ -123,9 +123,10 @@ def verify_probe(root, owner, evidence, db):
     require_absence(db.query('SELECT to_jsonb(x) FROM (' + absence + ') x;'))
     demo = Path(__file__).with_name('hosted_no_demo_check.sql').read_text().strip().rstrip(';')
     require_no_demo(db.query('SELECT jsonb_agg(to_jsonb(x)) FROM (' + demo + ') x;'))
+    return {tenant['organisation'] for tenant in plan['tenants']}, probe['cleanup']['retained_audit_sha256']
 
 
-def verify_auth(owner, origins):
+def verify_auth(owner, origins, *, opened=False, token=None):
     """Read only at the reviewed project. Never persist raw management settings."""
     import getpass
 
@@ -135,12 +136,19 @@ def verify_auth(owner, origins):
     from production_qualification import HOSTS, _generated
     from secure_transport import json_request
 
-    public = browser(owner)
+    require(owner.verified and owner.ref == owner.review['project_ref'] != owner.policy['qa_project_ref'],
+            'Wrong Auth target.')
+    public = browser(owner, email_enabled=opened)
+    require(public['NEXT_PUBLIC_SUPABASE_URL'] == 'https://' + owner.ref + '.supabase.co',
+            'Unexpected production Auth origin.')
+    if opened:
+        origins = dict(origins, public=dict(origins['public'], external=dict(origins['public']['external'], email=True)),
+                       managed=dict(origins['managed'], external_email_enabled=True))
     url = public['NEXT_PUBLIC_SUPABASE_URL'] + '/auth/v1/'
     key = public['NEXT_PUBLIC_SUPABASE_ANON_KEY']
     owner.confirm('compare production public Auth settings', url + 'settings')
     live = json.loads(require_success(request(url + 'settings', key=key)))
-    validate_auth_settings(live)
+    validate_auth_settings(live, email_enabled=opened)
     require(digest(live) == digest(origins['public']), 'Public Auth settings differ from review.')
     owner.confirm('verify production public signing keys', url + '.well-known/jwks.json')
     keys = json.loads(require_success(request(url + '.well-known/jwks.json', key=key)))['keys']
@@ -148,10 +156,11 @@ def verify_auth(owner, origins):
     require(digest(keys) == digest(origins['jwks']), 'Public signing keys differ from review.')
     endpoint = 'https://api.supabase.com/v1/projects/' + owner.ref + '/config/auth'
     owner.confirm('read management Auth, SMTP and hook configuration', endpoint)
-    token = getpass.getpass('Production management token: ')
+    token = token or getpass.getpass('Production management token: ')
     require(token, 'Missing management access.')
     managed = json_request(endpoint, token=token)
-    validate_managed_auth_settings(managed, _generated(owner.review['default_domain'])['web'], HOSTS['web'])
+    validate_managed_auth_settings(managed, _generated(owner.review['default_domain'])['web'], HOSTS['web'],
+                                   email_enabled=opened)
     require(
         all(k in managed and digest(managed[k]) == digest(v) for k, v in origins['managed'].items()),
         'Managed Auth settings differ from review.',
@@ -159,7 +168,8 @@ def verify_auth(owner, origins):
     # Bind exact provider and delivery settings in memory. Passwords, hook
     # signing keys and provider secrets never enter the evidence directory.
     require(
-        auth_config_digest(managed) == owner.review.get('auth_config_sha256'),
+        auth_config_digest(dict(managed, external_email_enabled=False)) == owner.review.get('auth_config_sha256')
+        and auth_config_digest(dict(managed, external_email_enabled=True)) == owner.review.get('open_auth_config_sha256'),
         'Management provider, SMTP or hook drift.',
     )
 
@@ -179,7 +189,8 @@ def auth_config_digest(managed):
         all(k in managed for k in fields) and type(managed['hook_send_email_enabled']) is bool,
         'Incomplete management Auth mail settings.',
     )
-    require(managed['hook_send_email_enabled'] is True, 'SMTP or hook drift. Send Email Hook required.')
+    require(managed['hook_send_email_enabled'] is False and not managed['hook_send_email_uri'],
+            'SMTP or hook drift. Unexpected Send Email Hook.')
     return digest(
         {
             k: v

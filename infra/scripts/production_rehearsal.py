@@ -45,18 +45,8 @@ SUITES = {
             'test_insert_trigger_matrix',
             'test_admission_matches_origin_restore',
         )
-    ]
-    + [
-        'test_production_qualification_activation.ActivationTests.test_api_hold_and_signed_lock_contract',
-        'test_production_qualification_activation.ActivationTests.test_disposable_database_activation_and_replay_refusal',
     ],
-    'gotrue': [
-        AUTH + name
-        for name in (
-            'test_held_mail_suppression', 'test_local_gotrue', 'test_unprotected_mail_control',
-            'test_discard_mutates_recovery', 'test_separate_verification', 'test_hook_faults', 'test_hook_configuration',
-        )
-    ],
+    'gotrue': [AUTH + name for name in ('test_local_gotrue', 'test_restricted_provider')],
 }
 GATES = {'rehearsal': 'postgres', 'gotrue_rehearsal': 'gotrue'}
 

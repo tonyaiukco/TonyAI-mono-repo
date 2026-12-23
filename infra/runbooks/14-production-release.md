@@ -8,12 +8,14 @@ evidence and output files outside Git in the private production directory
 `.infra-local/production`. Do not record passwords, keys, connection strings,
 customer rows or raw provider responses in evidence.
 
-**Transfer and opening are blocked.** The release command rejects `capture`,
-`import`, `resume`, `verify-copy`, both `open` actions and every `activate`
-before provider access. The hosted suppression check has no passing path
-until the owner approves a design and its hosted verification. The local
-GoTrue proof cannot release it. The instructions below describe prerequisites
-for a future authorized run. Keep the current project closed.
+Keep production closed until every live prerequisite is verified. A rehearsal
+or merge grants no access. For the first copy pin the reviewed candidate,
+production project and exact `approved_operation` in the private review for
+each of `restrict-auth`, `capture`, `import`, `resume`, `verify-copy` and `open`.
+Use the [restricted Auth procedure](16-production-qualification.md#live-reads-and-owner-evidence)
+before exposing any real identity to the target. Never issue a legacy activation.
+The owner requires all QA accounts with their existing passwords and all
+`platform_staff` rows to transfer unchanged.
 
 ## Owner and scope
 
@@ -21,7 +23,10 @@ for a future authorized run. Keep the current project closed.
    any mismatch or unknown result. A review record is not approval. The
    interactive helper displays the operation and a challenge derived from
    its scope. Enter it only after the owner approves that exact operation.
-   Never pipe answers, run in CI or reuse an operation after a lost response.
+   Never pipe answers or run in CI. After a lost response, do not repeat
+   the operation except for the [record-only opening rerun](#opening) in
+   step 5. Each Auth readback retry asks again for the browser key and
+   approvals.
 2. Verify the independent production policy, backend, completed Supabase
    journal and live owner as in runbooks 12 and 13. Keep QA identities,
    automation, landing and all their transitive memberships out of both
@@ -38,7 +43,7 @@ for a future authorized run. Keep the current project closed.
    definitions, deployers and secret access beyond the approved stage.
    Set `effective_access_reviewed` true only after comparison. After each
    applied stage, review the exact authorized RBAC delta before updating it.
-   No approval covers another operation, activation or customer access.
+   No approval covers another operation or customer access.
 
 ## Restricted release review
 
@@ -62,10 +67,10 @@ unknown result or drift and re-establish the affected bindings before continuing
 | tls | Issued certificates and pinned SMTP version | Verify both SNI bindings, chains, production CORS, issuer and redirects, disabled signup and continued restriction. |
 | monitored | Bound hosts and restricted monitoring inputs | Require [independent observations](16-production-qualification.md#live-reads-and-owner-evidence) of health, readiness, operator login and alert receipt. Stop before opening or public availability. |
 
-Keep a failed first release restricted and preserve evidence. A later
-[rollback](16-production-qualification.md#recovery-opening-and-rollback)
-needs separate approval and a known compatible production pair, schema
-and secret versions. Never reset the database or fall back to QA.
+Preserve evidence on failure. There is no image rollback helper.
+Use a forward fix or [console containment](16-production-qualification.md#recovery-opening-and-rollback)
+by restricting ingress and turning off email login. Never reinitialise
+production or replay QA.
 
 ## Accepted source
 
@@ -398,7 +403,6 @@ private logs and verify their absence. Retain the disposition receipt and
 image digest. Web needs the public browser key at a hidden prompt.
 Reject a failed negative control, QA origin, unscanned assets or mutable tag.
 The web uses the final production API origin even during restricted rollout.
-Only a previously qualified production digest pair is eligible for rollback.
 
 Use the reviewed Linux schema engine from runbook 03 and a cached API image
 at the exact production digest. Run the read-only probe, migrate the empty
@@ -414,9 +418,8 @@ login activation, vault operations and role verification.
 
 On interruption keep ingress restricted. Inspect existing images and
 migration history first. Any rebuild needs new acceptance of its resulting
-digests. A rollback requires a previously verified compatible production pair,
-the same schema, working pinned secrets and separately approved restoration.
-An initial deployment has no rollback image. Never reset the database.
+digests. Follow the containment and forward fix procedure in runbook 16.
+Never reset the database.
 
 ## Operator command and receipts
 
@@ -444,7 +447,6 @@ python3 -B infra/scripts/production_release.py OPERATION --source /private/path/
 | `release-lease` | Verified abandoned writer, private lease record, reviewed `no_active_writer` proof, no runtime sessions, explicit owner approval | Releases only the recorded lease on the original blob |
 | `post-import-owner-check` | Add `--engine /private/path/to/schema-engine` after a completed copy and reconciliation | `db-post-import-owner-check.json` |
 | `dispose`, `verify-disposal` | Independently approved local archive removal and readback | `disposal-started.json` and `disposed.json` |
-| `activate` | One private `activation.json` and verified opening | One redacted receipt per reviewed decision |
 
 All names in this table are under the private production directory. Files
 are created exclusively. Never delete a receipt to work around a refusal.
@@ -508,7 +510,7 @@ Never rename the rule, import resources or edit state. After either outcome
 verify both states and locks again. Check the job image, pinned secret
 references, cleanup hold, 02:00 UTC schedule, alert query and operator routing.
 Verify execution and actual alert receipt under runbook 16 before claiming
-monitoring works. Do not open ingress or release any customer hold.
+monitoring works. Do not open ingress or enable direct Auth.
 
 ## Evidence and independent review
 
@@ -571,7 +573,7 @@ authenticate its author or replace independent inspection of provider records.
   receipt digests. Inspect all provider default findings independently.
 - After `bind-images`, run `rehearse` locally with cached images. It checks
   clean helper and accepted source revisions and identical migration, factor,
-  runtime-role and Auth hold inputs. It uses the stored acceptance and
+  runtime-role and Auth restriction inputs. It uses the stored acceptance and
   performs no cloud verification. It creates `proof-GATE.log` and
   `proof-GATE.json` exclusively with mode 0600 for `rehearsal` (PostgreSQL)
   and `gotrue_rehearsal`. Retain both streams in the combined log. Preserve
@@ -609,8 +611,7 @@ authenticate its author or replace independent inspection of provider records.
   owner runtime-role and factor check. Require `PRIVILEGES_CHECKED` as
   `postgres` with `library_skipped` zero. Inspect the new receipt's
   candidate, project, direct URL version and canonical reconciliation digest.
-  Bind `post_import_verified` to the entire receipt. Both opening and every
-  activation recheck the binding. The initial owner check cannot replace it.
+  Bind `post_import_verified` to the entire receipt. Opening rechecks the binding. The initial owner check cannot replace it.
 - See [runbook 16](16-production-qualification.md) for the individual
   predicate proofs required in addition to the grouped evidence.
 - Bind `dns_chain`, `alert_receipt`, `restore_drill`, `mail_delivery`,
@@ -634,10 +635,12 @@ verify zero running API replicas. Keep other workers stopped. Schedule the
 entire operation outside the storage verification job at 02:00 UTC and
 verify no prior execution is active. Never disable the QA workflow.
 
-`import`, `resume`, `verify-copy` and `post-import-owner-check` each read
-`pg_catalog.pg_stat_activity` under owner authority and require zero
-`tonyai_runtime` sessions, including idle connections. The query is a
-point-in-time check. Maintain independent traffic and writer exclusion
+`import`, `resume`, `verify-copy`, `post-import-owner-check` and the initial
+opening plan and apply each read `pg_catalog.pg_stat_activity` under owner
+authority and require zero `tonyai_runtime` sessions, including idle
+connections. Drain again after probes and before each opening check,
+except the record-only rerun after email login is on.
+The query is a point-in-time check. Maintain independent traffic and writer exclusion
 throughout the entire operation. If a replica wakes or another writer can
 connect, stop and reconcile before any resume. Do not copy unsettled intakes.
 
@@ -662,9 +665,7 @@ count releases no other gate.
 
 ### Historical fidelity requirements
 
-Historical restore remains blocked. A matching reference comparison permits
-only the existing baseline check. It grants no authority to install history.
-A future design must bind the encrypted manifest to one stable cutoff and
+The guarded owner installer binds the encrypted manifest to one stable cutoff and
 reviewed migrations, with an empty or exactly matched destination, catalog,
 owner and privilege checks. See [the admission matrix](15-production-relational.md).
 
@@ -675,7 +676,7 @@ owner and privilege checks. See [the admission matrix](15-production-relational.
 | D-03 | Preserve other historical rows including grants, activity calculations and related audit identities and timestamps. |
 | D-07 | Compare published notice versions, timestamps and both language texts. Disposition remains undecided. |
 
-Require complete row multisets and per-table counts and digests. A future
+Require complete row multisets and per-table counts and digests. The
 owner-only transaction must stage originals in dependency order, validate
 all references, grants, events, audit rows and immutable values before
 commit and roll back on any difference. Never regenerate names, reseal,
@@ -688,8 +689,8 @@ rollback and independent readback. D-04 still blocks real snapshot rehearsal.
 ## D-04 prerequisite review
 
 All items are outstanding. Before any real access, treat QA as potentially
-personal data. Stop on a missing or uncertain item, unresolved R-30 or
-[historical restore decision](15-production-relational.md#restore-decisions-still-required).
+personal data. Stop on a missing or uncertain item, unresolved Auth containment or
+[unsupported history](15-production-relational.md#supported-ordering-and-hard-stops).
 Even a complete paper review grants no authority.
 
 | Evidence | Responsible reviewer and required record |
@@ -700,7 +701,7 @@ Even a complete paper review grants no authority.
 | provider_logging_safe | Security reviewer verifies containment and redaction of provider, database and application logs, including failure paths. |
 | historical_payloads_reviewed | Data owner and security reviewer approve handling of historic JSON, audit and files, encrypted private storage, separate key custody, retention and verified disposal including backups. |
 | rollback_ready | Recovery owner records an isolated restore plan, failure injection, rollback criteria, RPO and RTO limits and a separately approved cost ceiling for compute, storage, reads, egress and cleanup. |
-| access_closed | Owner and independent security reviewer verify a version-compatible isolated destination distinct from both QA and production, restricted writers, blocked customer access, Auth HOLD and outbound containment. |
+| access_closed | Owner and independent security reviewer verify a version-compatible isolated destination distinct from both QA and production, restricted writers, blocked customer access, restricted Auth and outbound containment. |
 
 Before any future attempt, independently bind source, candidate, migrations,
 provider versions, isolated target and one UTC cutoff across database, Auth,
@@ -714,12 +715,12 @@ delete QA data, disable QA automation or schedule recurring synchronization.
 
 **Evidence still owed.** Neither `rehearsal` nor `gotrue_rehearsal` is
 proved. Require an authorized exact rehearsal, independent identity and
-HOLD checks, injected failure and rollback, isolated recovery and measured
+closed-provider checks, injected failure and rollback, isolated recovery and measured
 [RPO and RTO](16-production-qualification.md#recovery-opening-and-rollback).
 Independently read back grants, audit, full row counts and digests and all
 object metadata and bytes. Preserve the single destination receipt and
 reconcile before any retry. G5 no-demo, synthetic production RLS probes,
-independent mail proof and separate owner opening and activation decisions
+independent mail proof and a separate owner opening decision
 remain downstream. No rehearsal or live operation is authorized here.
 
 ## One approved cutoff
@@ -743,7 +744,7 @@ remain downstream. No rehearsal or live operation is authorized here.
    `binding_for(owner, candidate)` in the helper and pin its canonical
    digest as `transfer_sha256`. Hold writers across Auth, cleanup, uploads,
    migrations and application traffic for the window. Obtain evidence
-   for `writers_paused`, `cleanup_held`, `auth_quiet` and `uploads_settled`.
+   for `writers_paused`, `cleanup_held`, `dispatch_paused`, `retries_paused`, `auth_quiet` and `uploads_settled`.
    Coordinate merges with the owner without disabling QA deployment. If
    a quiet window cannot be proven, abandon the cutoff.
 4. Run `capture`. Enter a fresh random 32-byte key as 64 lowercase hex
@@ -788,7 +789,7 @@ remain downstream. No rehearsal or live operation is authorized here.
    `resume` requires the original archive, unchanged binding and pending
    remote receipt. Previously written units must match on independent
    readback. No overwrite or deletion is permitted. If the completion
-   acknowledgement was lost, use `verify-copy` before activation to
+   acknowledgement was lost, use `verify-copy` before opening to
    rebuild local proof from the terminal receipt and independent reads.
    If the receipt itself is missing, stop for recovery. Never initialize
    again from a different workstation.
@@ -801,21 +802,36 @@ remain downstream. No rehearsal or live operation is authorized here.
 
 ## Opening
 
-Keep the production apps restricted and users held. Complete runbook 16,
-including the independent delivery, restore, isolation and no-demo checks.
-Prepare `qualification.json` from verified results. Its target must include
-the candidate's `api_digest` and `web_digest` in addition to the fields in
-the qualification fixture. Record `qualification_sha256` and `opening_reviewed`
-only after independent comparison with the sealed transfer. Apply the
-`open` stage only with separate customer-access authorization. Inspect the
-actual exposure after apply. Verify `customers_held` before the separate
-paid `availability` stage. Keep the monitored foundation inputs unchanged
-except for enabling availability tests. Bind `availability_verified` to
-`availability-results.json` containing the verified three-location `tests`.
-Use `activate` only for an individually approved
-customer after verifying the opening receipt and current eligibility.
-Never send a bulk activation or reuse the initial transfer for an update.
-
+1. Keep both apps restricted and all providers closed. Confirm the separate
+   `verify-copy` result, original restrictions, exact objects, no demo rows,
+   probe cleanup, rollback readiness and the post-import owner check. Verify
+   the same managed and public Auth state and signing keys as before import.
+2. Assemble `qualification.json` per runbook 16 including both image digests.
+   Pin `qualification_sha256`. Separately approve customer access with
+   `opening_reviewed` and `approved_operation=open`. Run the reviewed plan.
+3. Apply the same candidate. Treat ingress as the first potential exposure.
+   Keep email login disabled through the Terraform operation. The owner
+   helper checks both Auth views again and creates `opening-patch-sent.json`
+   with the candidate, inputs and origins digests immediately before the
+   PATCH. It refuses to overwrite the file. The PATCH changes only
+   `external_email_enabled`. Each Auth
+   readback retry asks again for the browser key and approvals. The helper
+   verifies both policies with signup still off before recording success.
+   If the opening PATCH reply is lost, follow step 5 before continuing.
+4. With controlled identities verify the original UUID, password, company
+   grants, a denied tenant, disabled accounts and rejection of QA tokens.
+   Verify no automatic messages, then test one approved fresh recovery.
+   Record `opening_verified` before separately approving paid availability
+   checks. Retain the unchanged monitored inputs except for availability.
+5. After a lost opening PATCH reply, check the management policy. If email
+   login is on and there is no incident, leave Auth as found and rerun the
+   same approved `apply --stage open` once. With a matching PATCH record and
+   no `api_recovery` in the review, it only re-verifies Auth, the live pair
+   and the receipt and writes `production-release.json` and `applied-open.json`.
+   It sends no PATCH, reads no archive and requires no drain. Stop on any
+   mismatch or unknown outcome. Close Auth only to contain a real incident
+   using the procedure below. Recovery after containment requires a
+   separate owner decision.
 
 ## Retention and incident handling
 
@@ -826,15 +842,14 @@ Consider version-level time-based immutability for the terminal receipt
 version after completion. Confirm provider support, recovery, duration
 and costs before any lock. Never lock the writable in-progress journal.
 
-Before the retention deadline complete all required account decisions.
+Complete independent verification before the retention deadline.
 Bind `disposal_reviewed` to the capture receipt after confirming recoverability,
-remaining holds and separate approval. The `dispose` operation confirms the
+recovery evidence and separate approval. The `dispose` operation confirms the
 terminal journal and authenticates the exact local files before prompting.
 It only unlinks the approved archive. Separately authorize password-manager
 key destruction and disposal of any backups. Verify the disposal receipt
 at the deadline with `verify-disposal`. A late receipt is an incident.
-After disposal starts or retention expires the helper refuses opening and
-activation. Interrupted disposal needs independent recovery review.
+After disposal starts or retention expires the helper refuses first opening. Interrupted disposal needs independent recovery review.
 
 If an apply loses its response, stop. Compare the reviewed resource ID,
 provisioning state, dependencies and backend inventory under separate
@@ -845,25 +860,60 @@ Only then request a fresh reviewed plan and separate retry approval.
 Never remove a working or ambiguous resource. A reviewed import procedure
 would need a separate change. The current runner rejects imports.
 
-For emergency containment stop activations and sends. Obtain separate
+For emergency containment stop dispatch and retries. Obtain separate
 approval to restore the last restricted operator-only IP rule on each
 production app through the owner console. Verify denial on both generated
 and custom hosts from an unlisted address. Contain direct Auth separately.
 Keep secrets and receipts intact. Compare actual state to the restricted
 configuration before any further plan. Stop on replacement or reopening.
 Record the SMTP Entra credential expiry, version and owner reminder in the
-private credential register. Subsequent releases, rollback execution and
-SMTP rotation require separately reviewed tooling.
+private credential register. Review rollback and SMTP rotation independently.
 
-## D-05 release boundary
 
-R-30 remains unconditional. Capture, import, resume, verify-copy, open plan,
-open apply and activation must stop before owner loading or provider access.
-Expect exactly `Hosted mail suppression is unapproved. Transfer, opening and activation are blocked.`
-Stop on any other result too. No CLI option, environment variable, review
-field, local rehearsal, delivery receipt or hosted observation report can
-authorize these steps. Keep TRANSFER and the independent Auth readback intact.
-Runbooks 15 and 16 describe a local structural consistency check.
-A report that passes this check is never admission input.
-Admission requires a separately reviewed change and fresh target inspection.
-Leave QA deployment, rollback and automation unchanged.
+## Later production releases
+
+The first successful opening records `production-release.json` after reading
+both live production images, revision names and traffic. Preserve it with the
+private release evidence. The project-scoped terminal receipt remains in
+owner-only remote storage. A missing workstation file, lost reply or rollback
+never resets that slot. Recover evidence separately and never run a new copy.
+
+For each promotion use a fresh private release worktree. Preserve the previous
+review bundle separately. Supply the last verified record as
+`previous-production.json` and pin its canonical digest as
+`previous_production_sha256`. Keep the same production journal and backend.
+Use `seal`, both builds and `bind-images` for a new owner-accepted SHA after
+successful main CI and QA rollout. The API uses the tested digest and the
+web rebuild uses the production project and API. No QA database or Storage
+credentials are used. QA keeps its automatic deployment and rollback.
+
+1. Review the existing project, complete remote initialization identity and
+   proof, ready production pair, current schema, backup and compatibility.
+   Bind `promotion_ready` to the previous record for this candidate. Pin
+   `candidate_sha256`, `migration_approved_sha` and `migration_chain_sha256`
+   (the canonical digest of the candidate's ordered migration list).
+   Save the independently reviewed current production `public`, redacted
+   `managed` and `jwks` fields in `promotion-origins.json` with email login
+   enabled. Pin its canonical digest as `promotion_origins_sha256` and
+   refresh both management configuration digests as in runbook 16.
+   Derive `auth_config_sha256` with email disabled in memory and
+   `open_auth_config_sha256` with email enabled. Keep live email login on.
+   Each promotion operation rechecks live Auth and signing keys before
+   proceeding. Stop on drift and keep provider settings unchanged.
+2. Run a fresh `probe`, then `promote-migrate --engine ENGINE` from the
+   accepted source. The previous ledger must be an exact prefix, all
+   migrations finished. Never use empty-target evidence on this path.
+   Verify the resulting migration receipt and run fresh owner and runtime
+   checks. Pin both database proofs as for first opening.
+3. Use `inputs-open.json` with a new release ID, new source SHA and both
+   image digests. Keep the production configuration unchanged. Verify SMTP,
+   runtime, current access and `opening_verified`. Use `stage=open` in the
+   review. Run `promote-plan` and then `promote-apply` without a stage argument.
+   Set `approved_operation` to the exact command for each of the three
+   promotion operations. Require separate approval for each invocation.
+4. Verify the new production pair and preserve its new record. Stop on
+   stale receipts, ledger or production drift. This path neither opens Auth
+   nor reads the initial archive. There is no image rollback helper.
+   Use a forward fix or contain the incident in the console by restricting
+   ingress and turning off email login. Never reinitialise production or
+   replay QA.

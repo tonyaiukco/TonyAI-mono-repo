@@ -25,12 +25,12 @@ sequence. Never reset a provider sequence to a QA value.
 | Organisations, subsidiaries, locations, access, staff, memberships, consents and decisions | Preserve all keys, flags, grants, prior removals, disabled accounts and archived tenants. Verify profile-to-Auth linkage. |
 | Activity, inventory, declarations, bulk uploads, reports and audit history | Preserve each row and value. Keep tenant and object associations. Never recompute snapshots or overwrite prior audit rows. |
 | `fuel_dedupe_keys.secret` | Sole protected organisation key. Require exactly 32 bytes and one row per keyed organisation. Fuel rows and keyed bulk rows require the matching key. Never regenerate it. |
-| `auth.users` | [AUTH and OMIT](../scripts/production_relational.py) list copied and excluded fields. Keep IDs, email, confirmation, invitation and sign-in history, timestamps, restricted email-only metadata and role. Exclude all Auth delivery timestamps ending in `_sent_at`. Keep the original per-user `banned_until` values in the encrypted snapshot and owner-only production control storage after archive disposal. Place every destination account under the temporary Auth hold. |
+| `auth.users` | [AUTH and OMIT](../scripts/production_relational.py) list copied and excluded fields. Keep IDs, email, confirmation, invitation and sign-in history, timestamps, restricted email-only metadata and role. Exclude all Auth delivery timestamps ending in `_sent_at`. Keep the original per-user `banned_until` values in the encrypted snapshot and owner-only production control storage after archive disposal. Keep every original restriction including expired bans. Copy only an existing supported bcrypt verifier in `encrypted_password` byte for byte. Preserve NULL or empty text exactly. Reject legacy transfer holds. |
 | `auth.identities` | Keep email identity and provider IDs, UUID links, verified metadata and timestamps. The provider generates its email field. Require a single matching email identity per user. |
-| Other Auth relations | Exclude `auth.audit_log_entries`, provider infrastructure, sessions, passwords, hashes, tokens, MFA, challenges, OAuth, logs and flow state. Refuse unsupported identity classes and active MFA. Any new provider relation requires classification. |
+| Other Auth relations | Exclude `auth.audit_log_entries`, provider infrastructure, sessions, plaintext passwords, tokens, MFA, challenges, OAuth, logs and flow state. Refuse unsupported identity classes and active MFA. Any new provider relation requires classification. |
 | Storage | The transfer uses the four private bucket inventories and verifies bytes independently. The database projection alone cannot recreate a file. Reject outstanding intents, in-progress imports and broken references. Fuel formats that never retained a source and a discarded bulk upload with an audited removal have no source to recover. Keep unreferenced objects. |
 | Factor history and retired invitations | No fresh migration creates these rows. Never run the production factor loader before this copy. Independent IDs, timestamps and sealed events would be irreconcilable and could require rebuilding a fresh project. Preserve all originals. |
-| Reviewed notices | Open classification question. Retain the existing exact comparison for `reviewed_notices` until separately resolved. A clean target starts empty. |
+| Reviewed notices | Install disclosure before consent on an empty target or match every existing row. Require owner review of the publication scope. |
 | Other application and durable Auth rows | Require an empty destination at first import. Never merge with pre-existing rows. |
 
 The owner must inspect additional database schemas and the provider inventories
@@ -49,11 +49,11 @@ limit or possible plaintext leakage in provider logs is a stop condition.
 1. Under a coordinated quiet window, read one repeatable-read, read-only
    transaction. Check the hosted demo markers, pending writers, full inventory
    and encrypted manifest. Repeat the source read and object inventory while
-   the hold is active. Any drift requires a new approved cutoff.
+   writers are paused. Any drift requires a new approved cutoff.
 2. Hold the exclusive production receipt lock. Confirm the same approved
    project, journal, schema, access boundaries and target baseline. Refuse
    any unclassified data, open issuance, unsupported provider, pending Auth
-   synchronization or migration drift. Password, session and link credentials
+   synchronization or migration drift. Session and link credentials
    must not move. Test direct Auth denial and fresh-access behavior against
    a disposable matching provider before live use.
 3. Within one owner transaction, lock destination relations against concurrent
@@ -72,9 +72,19 @@ limit or possible plaintext leakage in provider logs is a stop condition.
    against the same sealed snapshot and destination receipt before recovery.
 5. Verify independent destination counts, checksums, identity restrictions,
    file associations, tenant isolation and the demo checks. Preserve the
-   encrypted source through approved per-account activation and recovery.
-   Respect the approved retention deadline. Resolve any conflict before
-   capture. Disposal needs separate approval. No automatic login or mail.
+   encrypted source through first verification and recovery preparation.
+   Use the owner-approved disposal operation by the retention deadline.
+   Verify deletion of all authenticated frames and dispose of the key and
+   any authorized temporary copies. Keep only private completion evidence.
+
+The `tonyai-account-transfer-v2` format binds capture and receipt to the
+project pair, accepted SHA, migration list, candidate and UTC cutoff.
+The authenticated manifest also binds the complete catalog and row inventory.
+Reject prior formats. Never output a verifier or its individual digest.
+Use encrypted frames, private stdin and in-memory comparisons. Stop before
+capture if statement or error logging could reveal COPY input. Keep the
+organisation deduplication key separate from Auth credentials. Inspect
+session, refresh, one-time and flow stores independently on the destination.
 
 ## Exact-history stop conditions
 
@@ -124,24 +134,9 @@ overlaps. A clear history query does not authorize a write.
 | 24 `inventory_boundary_sites_frozen` | Missing company declaration or site outside its months |
 | 25 `user_subsidiary_access_role_holder` | Masterkey or auditor holds a company grant, or a super admin lacks an organisation masterkey |
 
-- The entire factor library, even a lone event or unsealed release, reviewed
-  notices and retired invitations require separate comparisons. The ordinary
-  loader will refuse differing history. Never load or reseal factors separately.
-- Detect children of retired parents, locations under ineligible companies,
-  activity against closed or non-reporting entities, outdated boundary
-  membership and exclusions on reopened years. In the last case the exclusion
-  also requires a closure created in the same transaction.
-- The ALWAYS trigger `report_issuances_guard` restamps `issued_at` in
-  origin mode. Its current INSERT path **does** return early in replica mode
-  ([issuance migration](../../packages/db/prisma/migrations/20261201120000_phase3_issuance_final_ticks/migration.sql#L40)).
-  The linked `report_datasets_guard` requires a frozen boundary and the
-  ALWAYS trigger `inventory_boundaries_frozen` has no replica bypass.
-  Refreezing restamps `frozen_at` and, for confirmed versions only, `decided_at`. It also copies
-  `subsidiary_name` and `geography_code` from the current company and
-  `location_name` and `geography_code` from the current location. Install
-  frozen rows verbatim. Never insert unfrozen rows and freeze them again.
-  Block the whole chain
-  until a separately reviewed migration-level restore route is proven.
+The flags identify classes for review. A positive flag needs the corresponding
+admission and readback proof. Never independently load or reseal the library.
+
 - A retained approve, self-approve, reject, decision transition, priced image
   or reprice must have a source organisation. The trigger permits a NULL
   organisation. Transfer also refuses this unscoped evidence. Never omit an
@@ -151,62 +146,33 @@ overlaps. A clear history query does not authorize a write.
   uploads and deletes by separately authorized lifecycle operations. Record
   audited dispositions where applicable. Do not purge queues to pass a gate.
 
-### Restore decisions still required
+### Supported ordering and hard stops
 
-Use the flag numbers above with the independent checks in
-[relational admission](../scripts/production_relational.py). These are
-options for separate owner review. One unresolved class stops the copy.
-
-| Decision and flags | Current stop | Preservation option and required review |
-| --- | --- | --- |
-| D-01 · 1 | An empty migrated target lacks releases, factors, conversions, parameters and events. Any full-row multiset difference blocks admission. | Review atomic installation of original rows with data-factors and security, including versions, seals, actors, roles, order and times. Loading independently or resealing changes provenance. |
-| D-01 · 3 | Retired invitations require their own matching baseline even when all library rows match. | Review original profile links, inviter, attempts, delivery errors and acceptance times with Auth and privacy reviewers. Never reissue. Matching both baselines clears only these comparisons. |
-| D-02 · 7, 9, 10, 20, 22–24 | Frozen versions, datasets and issuances each block. Also check reportability, same-tenant parents for every declaration child, site membership and nested months. | Review the two migration options below. Preserve decisions, names, geography, policies, cells and sources through dataset content and fingerprint, issuance time, audit links and artifact identity, path, length and bytes. |
-| D-03 · 4–6, 8 | Parent retirement, company eligibility, site closure and missing or reopened organisation closures can prevent insert. | Review parent-first and closure-before-exclusion order in one transaction with original final states. Require a separate contract if any effect changes. |
-| D-03 · 15, 16, 18, 19 | Batch steps, recomputed entry party or reporting company, mixed typed slots and different parties in overlapping months block independently. | Compare creator and assigned or central grants, including historical nulls. Review a dedicated path preserving original periods, calculation snapshots and batch links without replay or repricing. |
-| D-03 · 17, 25 | Check company eligibility and membership roles including the organisation masterkey prerequisite. | Security review must prove exact grant and restriction restoration without temporary access expansion. |
-| D-03 · 13, 14 | Unvalidated keys or unscoped review evidence including priced JSON images block. | Require database review of validated FKs, origin triggers and RLS and independent comparison of all append-only audit owners, actors, times and associations. Never backfill audit. |
-| Pending work · 11, 12, 21 | Independently classify invitation lifetimes, upload and cleanup intents, processing states and fixed import paths. | Obtain reviewed lifecycle dispositions described above and repeat admission. Verify linked bytes and documented removals as well as unreferenced objects. Unknown classes or effects stop review. |
-| D-07 · 2 | A different notice baseline blocks even with all other flags clear. | Compare exact versions, both texts and publication times. Legal classification and owner disposition remain outstanding. |
-
-For retired entities and associates, first evaluate dependency-ordered loading
-followed by exact restoration of retirement, control and reopening fields.
-Compare all effects inside one transaction. If triggers change any value,
-stop. The alternative is a reviewed owner-only restore contract with explicit
-constraint, FK, grant, event and audit verification. Both need a separate
-design decision. No production replica switch exists.
-
-For frozen boundaries, datasets and issuances, request architect, security-rls and data-factors review
-of a separate migration. Prefer an owner-only, transaction-scoped restore
-exception for original boundary rows and exact child declarations validated
-against the sealed manifest. An alternative is a restricted staging procedure
-that verifies the entire version and installs it atomically under a dedicated
-restore role. Neither may depend on a caller-set flag alone, permit runtime
-use, disable triggers, recompute snapshots or weaken normal immutability.
-Prove rollback on any mismatch. No migration is authorized here.
-
-Prefer holding the QA factor loader throughout both captures and include all
-five library tables in the same repeatable-read snapshot. Alternatively bind
-a single transaction to a proven write exclusion mechanism for its full
-lifetime. A separate library export cannot establish a common cutoff.
-For the privilege rehearsal prefer an isolated matching Supabase image with
-the same extensions and non-superuser role. Check identity and parameter
-privilege, test a transaction-local replica setting, roll back and prove
-origin is restored. An alternative is separately approved provider-side
-verification on an isolated provider test project. A vanilla superuser pass
-cannot prove this permission. Do not grant privileges to force a pass.
+- D-01 and D-07. Install the full original sealed library with its events,
+  retired invitations with terminal outcomes and reviewed notice texts through
+  the owner installer. An existing library must match as a whole. Independently
+  compare any existing invitation or notice baseline with full multiplicity.
+- D-02. Install frozen versions and children verbatim, including a historical
+  associate superseded in the same tenant and year. Preserve dataset content,
+  fingerprints, issuance times and referenced artifacts. Current declarations
+  require valid parents and current reportability. No refreeze or reissue.
+- D-03. In one transaction restore palette, tree and sites before dependants.
+  Keep retired companies inactive until restoring exact retirement fields.
+  Insert each closure with its exclusions before restoring any reopening,
+  then reconcile revisions. Preserve assigned grants, removals, disabled
+  profiles, locked records and audit associations. Reject a grant the current
+  role cannot hold, a fuel batch step, a change of reporting entity or party,
+  or slot and period conflicts. Abort on any extra audit or other side effect.
 
 ### Mixed history on an empty destination
 
-At #475 (`171ef0a8`), the release helper still stops capture, import,
-resume, verification, opening and activation at R-30. The relational
-projection covers 58 public tables and two Auth tables. The disposable
+The relational projection covers 58 public tables and two Auth tables. The disposable
 PostgreSQL 17 test [test_historical_refusal](../tests/test_production_relational_postgres.py)
 applies the 113 baseline migrations and the owner history migration to both
 databases. Only the source receives a
-sent and accepted invitation before the identity migration retires the table.
-The mixed snapshot raises flags 1–3, 5–10 and 20. Admission refuses all 14
-affected classes before calling the writer.
+sent invitation before retirement and a terminal acceptance on its linked issuance afterwards.
+The mixed snapshot raises flags 1–3, 5–10 and 20. The old admission refused 14 classes. The guarded
+writer now installs this fixture with exact independent readback.
 
 Separate rollback-only INSERT probes with origin triggers active distinguish
 the database restrictions from the admission checks.
@@ -219,11 +185,11 @@ the database restrictions from the admission checks.
   Without its parent, `report_datasets_guard` refuses the dataset (TA016)
   and `report_issuances_guard` refuses the issuance (TA017). With the dataset
   present on the source, the issuance guard replaces the supplied timestamp.
-- D-03. Admission also names `locations_company_holds_records`,
+- D-03. The original admission named `locations_company_holds_records`,
   `activity_records_entity_open`, `inventory_boundary_subsidiaries_reportable`
   and `guard_year_exclusion_insert` for the retired company and site,
-  associate and reopened year. The fixture does not prove a safe ordering.
-- D-07. Admission requires an identical notice baseline. In isolation,
+  associate and reopened year. The ordered transaction now preserves both rounds of exclusions.
+- D-07. An existing notice baseline must match. In isolation,
   `reviewed_notice_publication` accepts the effective disclosure followed by
   consent with exact row equality. This grants no publication approval.
 
@@ -232,10 +198,9 @@ The destination reconciles to its empty baseline after the probes.
 ### Owner history migration
 
 The [history installer](../../packages/db/prisma/migrations/20261223010000_owner_history_install/migration.sql)
-has no client or application grant. Its test calls it directly after loading
-synthetic parent rows in the same transaction. The released writer still
-refuses the mixed snapshot. Keep the copy blocked until the guarded writer
-and independent readback have passed an isolated end-to-end rehearsal.
+has no client or application grant. Catalog admission checks both function
+bodies, ownership, invoker mode, search path and private grants before transfer.
+Keep the live copy blocked until isolated rehearsal and separate approval.
 
 The installer covers 15 relations, including the five factor tables, retired
 invitations, reviewed notices, versioned boundaries with their declarations,
@@ -258,8 +223,7 @@ The transaction must still reconcile every other table and check all keys.
 Stop before writing on unsupported history, including a legacy release sealed
 without a recorded seal event, a detached boundary declaration, or an old
 final that fails the current issuance rule. Do not invent events, replace an
-issuance, or discard these rows. The installer proof does not cover the
-retired site, locked activity or reopened-year ordering in the full writer.
+issuance, or discard these rows.
 
 ## Generated SQL boundary
 
@@ -311,17 +275,17 @@ or audit events. Never split the statement into batches.
 | `public.bulk_rows` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
 | `public.bulk_rows` | `guard_packaged_row_reporting_year` | Record, evidence, gas or staged row before year closure | Proven safe in rehearsal | `test_insert_trigger_matrix` |
 | `public.chart_sector_colours` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
-| `public.emission_factors` | `emission_factors_before_insert` | Compare only, never insert | `public.emission_factors` | `test_named_history_refusals` |
-| `public.emission_factors` | `emission_factors_record_insert` | Compare only, never insert | `public.emission_factors` | `test_named_history_refusals` |
+| `public.emission_factors` | `emission_factors_before_insert` | Owner installer or exact baseline | `public.emission_factors` | `test_named_history_refusals` |
+| `public.emission_factors` | `emission_factors_record_insert` | Owner installer or exact baseline | `public.emission_factors` | `test_named_history_refusals` |
 | `public.evidence` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
 | `public.evidence_readings` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
-| `public.factor_parameters` | `factor_parameters_before_insert` | Compare only, never insert | `public.factor_parameters` | `test_named_history_refusals` |
-| `public.factor_parameters` | `factor_parameters_record_insert` | Compare only, never insert | `public.factor_parameters` | `test_named_history_refusals` |
-| `public.factor_release_events` | `factor_release_events_before_insert` | Compare only, never insert | `public.factor_release_events` | `test_named_history_refusals` |
-| `public.factor_releases` | `factor_releases_before_insert` | Compare only, never insert | `public.factor_releases` | `test_named_history_refusals` |
-| `public.factor_releases` | `factor_releases_record_event` | Compare only, never insert | `public.factor_releases` | `test_named_history_refusals` |
-| `public.factor_releases` | `factor_releases_sealed_at_commit` | Compare only, never insert | `public.factor_releases` | `test_named_history_refusals` |
-| `public.factor_releases` | `lock_factor_release_standing` | Compare only, never insert | `public.factor_releases` | `test_named_history_refusals` |
+| `public.factor_parameters` | `factor_parameters_before_insert` | Owner installer or exact baseline | `public.factor_parameters` | `test_named_history_refusals` |
+| `public.factor_parameters` | `factor_parameters_record_insert` | Owner installer or exact baseline | `public.factor_parameters` | `test_named_history_refusals` |
+| `public.factor_release_events` | `factor_release_events_before_insert` | Owner installer or exact baseline | `public.factor_release_events` | `test_named_history_refusals` |
+| `public.factor_releases` | `factor_releases_before_insert` | Owner installer or exact baseline | `public.factor_releases` | `test_named_history_refusals` |
+| `public.factor_releases` | `factor_releases_record_event` | Owner installer or exact baseline | `public.factor_releases` | `test_named_history_refusals` |
+| `public.factor_releases` | `factor_releases_sealed_at_commit` | Owner installer or exact baseline | `public.factor_releases` | `test_named_history_refusals` |
+| `public.factor_releases` | `lock_factor_release_standing` | Owner installer or exact baseline | `public.factor_releases` | `test_named_history_refusals` |
 | `public.fuel_accounts` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
 | `public.fuel_batches` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
 | `public.fuel_dedupe_keys` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
@@ -351,7 +315,7 @@ or audit events. Never split the statement into batches.
 | `public.inventory_sources` | `guard_legacy_boundary_writer` | Owner-only versioned boundary | Proven safe in rehearsal | `test_insert_trigger_matrix` |
 | `public.inventory_sources` | `inventory_sources_frozen` | Frozen version or child | `inventory_boundaries_frozen` | `test_baseline_and_catalog_drift` |
 | `public.invitation_issuances` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
-| `public.invitations` | `invitations_retired` | Compare only, never insert | `public.invitations` | `test_named_history_refusals` |
+| `public.invitations` | `invitations_retired` | Owner installer or exact baseline | `public.invitations` | `test_named_history_refusals` |
 | `public.locations` | `boundary_preserve_node_identity` | Companies and sites before boundary rows | Proven safe in rehearsal | `test_insert_trigger_matrix` |
 | `public.locations` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
 | `public.locations` | `locations_company_holds_records` | Closed company or site | `locations_company_holds_records` | `test_historical_refusal` |
@@ -379,7 +343,7 @@ or audit events. Never split the statement into batches.
 | `public.reporting_year_closures` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
 | `public.reporting_year_revisions` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
 | `public.review_assignments` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
-| `public.reviewed_notices` | `reviewed_notice_publication` | Compare only, never insert | `public.reviewed_notices` | `test_named_history_refusals` |
+| `public.reviewed_notices` | `reviewed_notice_publication` | Owner installer or exact baseline | `public.reviewed_notices` | `test_named_history_refusals` |
 | `public.storage_intents` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
 | `public.subsidiaries` | `boundary_preserve_node_identity` | Companies and sites before boundary rows | Proven safe in rehearsal | `test_insert_trigger_matrix` |
 | `public.subsidiaries` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
@@ -389,8 +353,8 @@ or audit events. Never split the statement into batches.
 | `public.subsidiary_denominators` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
 | `public.subsidiary_logos` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
 | `public.targets` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
-| `public.unit_conversions` | `unit_conversions_before_insert` | Compare only, never insert | `public.unit_conversions` | `test_named_history_refusals` |
-| `public.unit_conversions` | `unit_conversions_record_insert` | Compare only, never insert | `public.unit_conversions` | `test_named_history_refusals` |
+| `public.unit_conversions` | `unit_conversions_before_insert` | Owner installer or exact baseline | `public.unit_conversions` | `test_named_history_refusals` |
+| `public.unit_conversions` | `unit_conversions_record_insert` | Owner installer or exact baseline | `public.unit_conversions` | `test_named_history_refusals` |
 | `public.user_subsidiary_access` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
 | `public.user_subsidiary_access` | `user_subsidiary_access_assignable` | Ineligible company grant | `user_subsidiary_access_assignable` | `test_unassignable_grant_refusal` |
 | `public.user_subsidiary_access` | `user_subsidiary_access_role_holder` | Role conflict or missing masterkey | `user_subsidiary_access_role_holder` | `test_additional_insert_guards` |
@@ -412,12 +376,10 @@ runs the application migrations and a small synthetic Auth schema. It checks
 an archived company tree, historical palette audit, disabled user, linked
 identity, access grant, protected key, period lock and locked calculation.
 
-The privileged factor restore in [runbook 04](04-verify.md) is exercised
-only on an isolated test instance, never against production without a separate owner decision.
+The isolated factor restore uses the same guarded origin transaction.
 The fixture includes all checked-in TR packages, withdrawals and a priced record.
 It restores seals and events
-together, scans all public and Auth FKs before commit, injects a wrong release
-ID and proves rollback. The destination must also pass the owner role and factor library reconciliation. Production exposes no switch for that procedure.
+together, scans all public and Auth FKs before commit, rejects a wrong release ID and proves rollback on altered history. The destination must also pass the owner role and factor library reconciliation. Production exposes no switch for that procedure.
 The synthetic Auth schema cannot prove hosted GoTrue behavior, TLS, delivery,
 credential rejection or the contents of QA. Require independent evidence for
 these before opening.
@@ -435,78 +397,25 @@ accepted. Run from the repository root.
 TONYAI_LOCAL_GOTRUE_REHEARSAL=1 python3 -B -m unittest discover -s infra/tests -p 'test_production_gotrue.py' -v
 ```
 
-Verify the temporary hold, disabled profile and rejected recovery, old password,
-source bearer and refresh tokens, and old recovery link. After releasing the
-eligible user's hold, require a fresh recovery session for the same UUID.
-The unprotected test is a positive SMTP control. Its success reproduces
-unwanted delivery. The protected case uses a denial hook solely in the
-disposable target. See [runbook 16](16-production-qualification.md) for
-the unresolved hosted protection requirement.
+Test direct denial while closed. After opening check the original password,
+UUID, scoped access, disabled profile and rejection of QA tokens and links.
+Verify independent password changes and a fresh recovery at the local sink.
 
 GoTrue expects several unset string fields to contain empty strings. The
 destination insert supplies empty constants for those fields, without reading
-source passwords or token values. Rehearse again on the actual provider version
+source token values. Rehearse again on the actual provider version
 before live use. This local proof does not exercise hosted mail, DNS or TLS.
 
-## D-05 synthetic inventory
+## Integrated synthetic results
 
-Use the exact seven GoTrue cases pinned by `production_rehearsal.SUITES`.
-The configuration case uses fresh held accounts against one disposable
-database. Require C and M on both disabled-hook controls and no SMTP
-activity on the intervening fault requests. See runbook 16 for the
-provider state changes and the limits of the local experiment.
-The four unprotected public requests must each produce C (connection) and
-M (completed message). Compare rejection against unknown accounts and
-compare success with discard against recovery issuance. Use separate
-sacrificial verification identities. The short local sink wait has no
-bearing on provider queues. Never submit these transcripts as hosted proof.
-
-For independent review, freeze the full `production_suppression.matrix()`
-and the inventory of effective routes, aliases, credential versions and
-transports before observation. Version 1 covers these batches.
-
-| Dimension | Required observations |
-| --- | --- |
-| Public | Direct provider, alias and mediated paths. No key, browser, previous, legacy and JWT. OTP default and without creation, magic link, recovery, signup and email-change resends, signup, invite, reauthentication, email change, security notification, public attempt at admin link creation, PKCE, redirects and alternate methods. |
-| Failure | Normal, denial, lost permission, timeout, malformed response, disabled or misdirected hook, drift, retries, unknown action and provider failure. No fallback. |
-| Identity | Unknown, HOLD, disabled, ordinary ban, pending sync, identity mismatch and eligible. Match confirmation state and prerequisites. |
-| Challenge | Separate valid verification, expired link, password, refresh and old QA credential controls. No customer or real QA material. A deliberately expired link cannot prove denial of a valid challenge. |
-| Application | Reset, invitation, handoff, resend, onboarding, registration, staff, notice, retry, disable, enable, sync retry and dispatch race. Include invalid membership, wrong tenant, stale generation, failed lookup, work queued before release and uncertain dispatch. Check notices even when eligible and compare equivalent inviters in two organisations. |
-
-A matrix slot describes one variant. Refuse qualification if any enabled
-origin, key, method, grant, body, notification or provider store is missing
-or cannot be distinguished by the schema. Extend the reviewed inventory
-and schema first. Require independent evidence of pre-lookup enforcement
-and actual denial at the provider even when the mediated path is closed.
-
-Use fresh random synthetic addresses and UUIDs for every case, control,
-repeat and matched pair. Bind each to one unique random 256-bit tag in the
-private observer ledger. Never derive tags from people or credentials.
-Avoid previous minting and cooldowns. Use one identity across steps only
-inside its own lifecycle. Prove health before and after each batch on the
-same route and transport in an isolated equivalent. Correlate connection,
-DATA, receipt, hook events and provider egress with independent observers.
-A working application sender cannot establish provider health.
-
-Pre-register randomized order, matched quotas and network conditions,
-microsecond resolution and the observation plan. Version 1 requires 32
-fresh independent pairs per case. Record signed elapsed differences, with
-the 10th and 23rd sorted values strictly inside ±1 ms (a nonparametric
-median interval). This is a screening bound. Reject noisy, biased or
-underpowered measurements even within it. Inspect tails independently.
-Require identical response bytes, error code and message, length, headers,
-cookies, redirects, retry and quota behavior after removing only reviewed
-identity-independent noise. Require a generic 202 for application reset
-and fixed 403 denial on the protected test interface elsewhere.
-
-Compare complete canonical records privately before, immediately after and
-after the longest measured provider, queue and retry window. Observe
-continuously for transient issuance and deliveries. Count changed rows in
-each interval for users, identities, one-time tokens, flow state, Auth audit,
-sessions, refresh tokens, MFA, other provider stores, cooldowns, invitations,
-attempts, notices, queues and application audit. Separate authorized lifecycle
-writes. Reject missing visibility, concurrent noise, silent throttling,
-broken controls and incomplete cleanup. Preserve immutable audit and the
-empty destination. Never run a fixture on the target without a separately
-reviewed non-contaminating procedure. An isolated equivalent alone cannot
-establish target safety.
+The disposable PostgreSQL rehearsal used the guarded writer and an encrypted
+archive with an in-memory receipt and object transport. The mixed fixture
+covered all 60 projected relations, the four private bucket inventories,
+one linked report artifact and four unreferenced objects. A lost SQL commit
+reply resumed against the same receipt with a single destination write.
+The independent comparison accepted the exact bytes and rejected a changed
+object of the same length and count. No source rows or files changed.
+The separate GoTrue fixture exercised the same resume path and a working
+mail sink. Hosted versions, storage service behavior, owner privileges,
+real account classification, delivery, containment and recovery still need
+separately authorized live evidence.

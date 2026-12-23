@@ -55,7 +55,7 @@ class Transport(unittest.TestCase):
     def start(self, manifest):
         users = self.qa.snapshot['tables']['auth.users']
         self.receipt.state = dict(
-            identity=dict(binding=digest(BINDING), manifest=manifest),
+            identity=dict(format='tonyai-account-transfer-v2', binding=digest(BINDING), manifest=manifest),
             status='started',
             original_bans={u['id']: u['banned_until'] for u in users},
             units={},
@@ -109,7 +109,7 @@ class Transport(unittest.TestCase):
     def test_crash_after_acquire_preserves_private_release_id(self):
         import production_receipt as journal
 
-        identity = {'binding': 'synthetic'}
+        identity = {'format': 'tonyai-account-transfer-v2', 'binding': 'synthetic'}
         remote = self.receipt
         remote.persist_lease = journal.Receipt.persist_lease.__get__(remote)
         original = remote.request
@@ -229,17 +229,18 @@ class Transport(unittest.TestCase):
         with (
             patch.object(self.receipt, 'read', return_value=None),
             self.assertRaisesRegex(SafeFailure, 'already exists'),
-            self.receipt.locked({'project': 'ours'}, False),
+            self.receipt.locked({'format': 'tonyai-account-transfer-v2', 'project': 'ours'}, False),
         ):
             self.fail('Overwrote the competing writer')
         self.assertEqual(self.receipt.state, existing)
         self.assertIsNone(self.receipt.active)
 
     def test_pending_status_blocks_completion(self):
+        result = self.restore(self.capture())
+        state = self.receipt.read()
+        complete(state, result['identity'])
         with self.assertRaisesRegex(SafeFailure, 'Sealed completion'):
-            complete(
-                dict(identity={}, proof='e' * 64, units={'relational': 'verified'}, status='started'), {}
-            )
+            complete(dict(state, status='started'), result['identity'])
 
     def test_completion_refuses_pending_file(self):
         manifest = self.capture()
