@@ -578,7 +578,7 @@ class Release(unittest.TestCase):
             self.assertEqual(release.local('applied-' + stage),
                              dict(stage=stage, candidate=binding, inputs=release.digest(inputs)))
 
-    def test_live_pair_requires_both_ready_production_images(self):
+    def live_apps(self):
         owner, candidate = self.prepare('open')
         deployment = release.local('inputs-open')['release']
 
@@ -592,14 +592,27 @@ class Release(unittest.TestCase):
                 template=dict(containers=[dict(image=image)]),
             ))
 
-        with patch.object(release, 'azure', side_effect=[app('api'), app('web')]):
+        return owner, deployment, app('api'), app('web')
+
+    def test_live_pair_waits_for_ready_revision(self):
+        owner, deployment, api, web = self.live_apps()
+        starting = dict(web, properties=dict(web['properties'], latestReadyRevisionName='old'))
+        with (patch.object(release, 'azure', side_effect=[api, starting, api, web]),
+              patch.object(release, 'sleep') as wait):
+            release.live_pair(owner, deployment)
+        wait.assert_called_once()
+
+    def test_live_pair_requires_both_ready_production_images(self):
+        owner, deployment, api, web = self.live_apps()
+        with patch.object(release, 'azure', side_effect=[api, web]):
             release.live_pair(owner, deployment)
         for key, value in [('latestReadyRevisionName', 'old'), ('template', dict(containers=[dict(image='qa')]))]:
-            changed = app('web')
-            changed['properties'][key] = value
-            with (patch.object(release, 'azure', side_effect=[app('api'), changed]),
+            changed = dict(web, properties=dict(web['properties'], **{key: value}))
+            with (patch.object(release, 'azure', side_effect=[api, changed] * 5),
+                  patch.object(release, 'sleep') as wait,
                   self.assertRaisesRegex(SafeFailure, 'Live production pair')):
                 release.live_pair(owner, deployment)
+            self.assertEqual(wait.call_count, 4)
 
     def test_later_promotion_without_archive(self):
         owner, candidate = self.prepare('open')
@@ -664,6 +677,12 @@ class Release(unittest.TestCase):
         self.assertFalse((release.PRIVATE / 'capture-receipt.json').exists())
 
     def test_staged_release_transfer_and_opening(self):
+        self.staged_opening(lost_reply=False)
+
+    def test_record_only_rerun_after_opening_patch_landed(self):
+        self.staged_opening(lost_reply=True)
+
+    def staged_opening(self, *, lost_reply):
         """Actual validation gates with synthetic Terraform, SQL/Storage and ARM receipts."""
         import test_production_qualification as q
         from production_qualification import require_rollback
@@ -716,8 +735,38 @@ class Release(unittest.TestCase):
                 observe = Mock()
                 release.record('restricted-origins', report['origins'])
                 self.proof(owner, candidate, 'restricted_auth', report['origins'])
-                self.enterContext(patch.object(release, 'live_pair'))
-                auth_open = self.enterContext(patch.object(release, 'json_request'))
+                pair = self.enterContext(patch.object(release, 'live_pair'))
+                wait = self.enterContext(patch.object(release, 'sleep'))
+                origins = report['origins']
+                managed = dict(origins['managed'], smtp_host=None, smtp_user=None, smtp_port=None,
+                               smtp_sender_name=None, smtp_admin_email=None, hook_send_email_enabled=False,
+                               hook_send_email_uri=None)
+                review['auth_config_sha256'] = proofs.auth_config_digest(managed)
+                review['open_auth_config_sha256'] = proofs.auth_config_digest(dict(managed, external_email_enabled=True))
+                patches = []
+                public_after_patch = iter([lost_reply, True])
+
+                def management(url, method='GET', *, token, body=None):
+                    if method == 'PATCH':
+                        patches.append(body)
+                        managed.update(body)
+                        if lost_reply:
+                            raise TimeoutError
+                    return managed.copy()
+
+                def public(url, *, key):
+                    if url.endswith('jwks.json'):
+                        return 200, json.dumps(dict(keys=origins['jwks']))
+                    settings = origins['public']
+                    # The public view lags the successful management write by one read.
+                    enabled = managed['external_email_enabled'] and next(public_after_patch)
+                    return 200, json.dumps(dict(settings, external=dict(settings['external'], email=enabled)))
+
+                self.enterContext(patch.object(release, 'json_request', side_effect=management))
+                self.enterContext(patch('secure_transport.json_request', side_effect=management))
+                self.enterContext(patch('production_build.browser', return_value=dict(
+                    NEXT_PUBLIC_SUPABASE_URL=q.PROJECT, NEXT_PUBLIC_SUPABASE_ANON_KEY='synthetic')))
+                self.enterContext(patch('cloud_ops.request', side_effect=public))
                 with (
                     patch.object(release, 'verify_auth'),
                     patch.object(release, 'production_db', return_value=prod),
@@ -809,13 +858,7 @@ class Release(unittest.TestCase):
                     if 'seed_auth_users' in sql and 'snapshot_at' not in sql else prod.query(sql)
                 )
                 self.enterContext(patch.object(release.getpass, 'getpass', return_value=bytes(range(32)).hex()))
-                for name, return_value in [
-                    ('production_release.production_db', db),
-                    ('production_release.verify_auth', None),
-                ]:
-                    mocked = patch(name, return_value=return_value)
-                    mocked.start()
-                    self.addCleanup(mocked.stop)
+                self.enterContext(patch.object(release, 'production_db', return_value=db))
                 review['approved_operation'] = 'open'
                 review['qualification_sha256'] = release.digest(report)
                 release.record('qualification', report)
@@ -837,7 +880,7 @@ class Release(unittest.TestCase):
                       patch.dict(retained[0], action='changed'),
                       self.assertRaisesRegex(SafeFailure, 'Unexpected post-probe')):
                     release.terraform(owner, candidate, stage, 'apply')
-                auth_open.assert_not_called()
+                self.assertFalse(patches)
                 self.assertEqual(release.invoke.call_count, 8)
                 with (
                     patch.object(release, 'Receipt', return_value=remote),
@@ -860,21 +903,40 @@ class Release(unittest.TestCase):
                       patch.object(release, 'live_pair', side_effect=SafeFailure('pair drift')),
                       self.assertRaisesRegex(SafeFailure, 'pair drift')):
                     release.terraform(owner, candidate, stage, 'apply')
-                auth_open.assert_not_called()
-                auth_open.side_effect = TimeoutError
-                with (patch.object(release, 'Receipt', return_value=remote), self.assertRaises(TimeoutError)):
-                    release.terraform(owner, candidate, stage, 'apply')
-                auth_open.assert_called_once()
-                self.assertFalse((release.PRIVATE / 'applied-open.json').exists())
-                auth_open.reset_mock(side_effect=True)
+                self.assertFalse(patches)
+                if lost_reply:
+                    with patch.object(release, 'Receipt', return_value=remote), self.assertRaises(TimeoutError):
+                        release.terraform(owner, candidate, stage, 'apply')
+                    self.assertIs(managed['external_email_enabled'], True)
+                    self.assertFalse((release.PRIVATE / 'applied-open.json').exists())
+                    self.assertFalse((release.PRIVATE / 'production-release.json').exists())
+                    with (patch.object(release, 'Receipt', return_value=remote),
+                          patch.object(release, 'restore', side_effect=AssertionError),
+                          patch.object(release, 'invoke', side_effect=AssertionError)):
+                        with (patch.dict(remote.state, status='started'),
+                              self.assertRaisesRegex(SafeFailure, 'Sealed completion receipt')):
+                            release.terraform(owner, candidate, stage, 'apply')
+                        pair.reset_mock()
+                        with patch.object(release, 'verify_auth', wraps=proofs.verify_auth) as verify:
+                            release.terraform(owner, candidate, stage, 'apply')
+                        verify.assert_called_once()
+                        self.assertIs(verify.call_args.kwargs['opened'], True)
+                        pair.assert_called_once_with(owner, release.local('inputs-open')['release'])
+                        self.assertEqual(release.local('production-release')['initialization']['proof'],
+                                         remote.state['proof'])
+                        # Also recover a crash between the two exclusive record writes.
+                        (release.PRIVATE / 'applied-open.json').unlink()
+                        release.terraform(owner, candidate, stage, 'apply')
+                    release.require_stage('open', candidate)
+                    continue
             with patch.object(release, 'Receipt', return_value=remote):
                 release.terraform(owner, candidate, stage, 'apply')
             if stage == 'certificates':
                 self.assertEqual(certificates.call_count, 2)
                 release.require_stage(stage, candidate)
-        self.assertEqual(release.invoke.call_count, 12)
-        auth_open.assert_called_once()
-        self.assertEqual(auth_open.call_args.kwargs['body'], {'external_email_enabled': True})
+        self.assertEqual(release.invoke.call_count, 11)
+        self.assertEqual(patches, [{'external_email_enabled': True}])
+        self.assertEqual(wait.call_count, 0 if lost_reply else 1)
         identity = release.local('capture-receipt')
         self.proof(open_owner, candidate, 'disposal_reviewed', identity)
         with (

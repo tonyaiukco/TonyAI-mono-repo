@@ -8,6 +8,7 @@ import sys
 import warnings
 from datetime import datetime, timezone
 from pathlib import Path
+from time import sleep
 
 from migration_binding import clean, committed, git
 from pooler import ROOT, SafeFailure
@@ -437,7 +438,7 @@ def disposal(owner, candidate, verify=False):
     record('disposed', dict(intent=intent, completed_at=datetime.now(timezone.utc).isoformat()))
 
 
-def checked_opening(owner, candidate):
+def opening_receipt(owner, candidate):
     require_cutover(owner, candidate, 'open')
     binding = binding_for(owner, candidate)
     identity = transfer_identity(owner, binding)
@@ -460,6 +461,11 @@ def checked_opening(owner, candidate):
         all(target[k + '_digest'] == candidate[k + '_digest'] for k in KINDS),
         'Opening image digest mismatch.',
     )
+    return evidence, binding, identity, state['proof']
+
+
+def checked_opening(owner, candidate):
+    evidence, binding, identity, _ = opening_receipt(owner, candidate)
     require_active_archive(binding)
     # Revalidate the original private proof before opening.
     # An operator's summary cannot substitute for a missing candidate receipt.
@@ -502,7 +508,21 @@ def require_stage(stage, candidate):
     )
 
 
+def retry_readback(read, *args, **kwargs):
+    for remaining in range(4, -1, -1):
+        try:
+            return read(*args, **kwargs)
+        except (SafeFailure, TimeoutError) as error:
+            if not remaining or str(error) == 'Operation not approved.':
+                raise
+            sleep(3)
+
+
 def live_pair(owner, release):
+    retry_readback(_read_pair, owner, release)
+
+
+def _read_pair(owner, release):
     for kind in KINDS:
         resource = _resource_id(owner.policy, 'app', kind)
         owner.confirm('read production ' + kind + ' image and traffic', resource)
@@ -516,6 +536,7 @@ def live_pair(owner, release):
         require(
             row['id'].lower() == resource.lower() and row['tags']['source'] == release['source_sha']
             and props['provisioningState'] == 'Succeeded'
+            and 'latestReadyRevisionName' in props
             and props['latestRevisionName'] == props['latestReadyRevisionName'] == revision
             and config['activeRevisionsMode'] == 'Single'
             and len(traffic) == 1 and traffic[0]['weight'] == 100
@@ -526,11 +547,15 @@ def live_pair(owner, release):
         )
 
 
-def released(owner, candidate, inputs, initialization):
-    record('production-release', dict(
+def released(owner, candidate, inputs, initialization, *, resume=False):
+    data = dict(
         project_ref=owner.ref, candidate=digest(candidate), inputs=inputs,
         migrations=candidate['source']['migrations'], initialization=initialization,
-    ))
+    )
+    if resume and (PRIVATE / 'production-release.json').exists():
+        require(local('production-release') == data, 'Different production release already recorded.')
+    else:
+        record('production-release', data)
 
 
 def promotion_baseline(owner, candidate, operation, *, before_migration=False):
@@ -660,6 +685,21 @@ def terraform(owner, candidate, stage, action, *, promotion=False):
         else:
             require(smtp['domain'] == inputs['config']['email']['custom_domain'], 'Unexpected sender domain.')
     if stage == 'open' and not promotion:
+        if action == 'apply':
+            url = 'https://api.supabase.com/v1/projects/' + owner.ref + '/config/auth'
+            token = getpass.getpass('Production management token: ')
+            require(token, 'Missing management access.')
+            owner.confirm('read production email login policy before opening', url)
+            enabled = json_request(url, token=token)['external_email_enabled']
+            if enabled is True:
+                # A previous PATCH landed. Customer activity can already have
+                # changed the imported rows, so only recover the local records.
+                evidence, _, identity, proof = opening_receipt(owner, candidate)
+                retry_readback(verify_auth, owner, evidence['origins'], opened=True, token=token)
+                live_pair(owner, inputs['release'])
+                released(owner, candidate, inputs, dict(identity=identity, proof=proof), resume=True)
+                return record('applied-open', dict(stage=stage, candidate=digest(candidate), inputs=digest(inputs)))
+            require(enabled is False, 'Unknown production email login policy.')
         evidence, binding = checked_opening(owner, candidate)
         require(evidence['mail']['mail'] == inputs['release']['mail'], 'Mail drift before opening.')
         require_qualification(
@@ -694,13 +734,10 @@ def terraform(owner, candidate, stage, action, *, promotion=False):
                 state = Receipt(owner).read()
                 complete(state, local('reconciled')['identity'])
                 require(state['proof'] == local('reconciled')['proof'], 'Changed initialization proof.')
-                token = getpass.getpass('Production management token: ')
-                require(token, 'Missing management access.')
                 verify_auth(owner, origins, token=token)
-                url = 'https://api.supabase.com/v1/projects/' + owner.ref + '/config/auth'
                 owner.confirm('apply approved production email login policy', [url, digest(candidate), digest(origins)])
                 json_request(url, 'PATCH', token=token, body={'external_email_enabled': True})
-                verify_auth(owner, origins, opened=True, token=token)
+                retry_readback(verify_auth, owner, origins, opened=True, token=token)
                 initialization = {key: local('reconciled')[key] for key in ('identity', 'proof')}
             released(owner, candidate, inputs, initialization)
         record('applied-' + stage, dict(stage=stage, candidate=digest(candidate), inputs=digest(inputs)))
