@@ -221,6 +221,54 @@ class Rebind(unittest.TestCase):
     prepare = integration.Release.prepare
     stage_report = integration.Release.stage_report
 
+    def test_control_fix_keeps_the_original_candidate(self):
+        from test_production_candidate import restricted_candidate
+
+        owner, _ = self.prepare('tls')
+        candidate = restricted_candidate(self, owner)
+        candidate['source']['source_sha'] = auth.FIRST_SHA
+        candidate['helper_sha'] = release.CONTROL_BASE
+        acceptance = dict(source_sha=auth.FIRST_SHA, ci={}, apps=candidate['qa'])
+        candidate['acceptance_sha256'] = auth.digest(acceptance)
+        seal = {k: v for k, v in candidate.items() if k not in ('api_digest', 'web_digest')}
+        release.record('acceptance', acceptance)
+        release.record('candidate', candidate)
+        release.record('seal', seal)
+        for kind in release.KINDS:
+            release.record('build-' + kind, dict(kind=kind, seal=auth.digest(seal), browser_scan=True,
+                                                digest=candidate[kind + '_digest']))
+        owner.review.update(first_copy=auth.FIRST_COPY, control_seal_helper_sha=release.CONTROL_BASE,
+                            acceptance_sha256=auth.digest(acceptance), candidate_sha256=auth.digest(candidate))
+        self.enterContext(patch.object(release, 'CONTROL_CANDIDATE', auth.digest(candidate)))
+        self.enterContext(patch.object(release.Owner, 'load', return_value=owner))
+        self.enterContext(patch.object(release, 'clean'))
+        self.enterContext(patch.object(owner, 'verify'))
+        self.enterContext(patch.object(release, 'clean_infra'))
+        paths = (b'infra/scripts/production_receipt.py\0infra/scripts/production_release.py\0'
+                 b'infra/tests/test_production_failures.py\0infra/tests/test_production_first_copy.py\0'
+                 b'infra/runbooks/14-production-release.md\0')
+        git = self.enterContext(patch.object(release, 'git', return_value=paths))
+        current = dict(seal, helper_sha=owner.review['helper_sha'])
+        self.enterContext(patch.object(release, 'accepted', return_value=current))
+        plan = self.enterContext(patch.object(release, 'terraform'))
+        self.enterContext(patch.object(sys, 'argv', ['release', 'plan', '--source', '.', '--stage', 'tls']))
+        release.main()
+        plan.assert_called_once_with(owner, candidate, 'tls', 'plan')
+        git.assert_any_call(ROOT, 'merge-base', '--is-ancestor', release.CONTROL_BASE, owner.review['helper_sha'])
+        for op in ('seal', 'build-api', 'build-web', 'bind-images'):
+            with self.assertRaisesRegex(SafeFailure, 'scope'):
+                release.check_control_runner(owner, op, True)
+        with self.assertRaisesRegex(SafeFailure, 'scope'):
+            release.check_control_runner(owner, 'plan', False)
+        for key in ('candidate_sha256', 'control_seal_helper_sha'):
+            with patch.dict(owner.review, {key: 'wrong'}), self.assertRaisesRegex(SafeFailure, 'scope'):
+                release.main()
+        with patch.dict(current, schema=True), self.assertRaisesRegex(SafeFailure, 'seal mismatch'):
+            release.main()
+        git.return_value = paths + b'infra/scripts/production_transfer.py\0'
+        with self.assertRaisesRegex(SafeFailure, 'Unexpected changes'):
+            release.main()
+
     def test_tls_apply_then_open_without_fictional_predecessors(self):
         owner, candidate = self.prepare('tls')
         review = owner.review
