@@ -1,4 +1,4 @@
-"""One interactive, ordered Storage approval per first-copy phase. No retry or resume."""
+"""One interactive, ordered Storage approval per first-copy phase."""
 
 from collections import deque
 from contextlib import contextmanager
@@ -33,20 +33,25 @@ class _Batch:
 
 
 @contextmanager
-def storage_phase(binding, db, *, expected=None, receipt=None, state=None, manifest=None):
+def storage_phase(binding, db, *, expected=None, receipt=None, state=None, manifest=None, storage_only=False):
     """Limit the grant to exact Storage requests and their leased unit checkpoints."""
     owner = getattr(db, 'owner', None)
+    if storage_only:
+        require('first_copy' in binding and owner is not None and 'storage_batch_sha256' in owner.review
+                and owner.review.get('approved_operation') == 'resume-storage'
+                and expected is not None and state is not None and receipt is not None, REFUSAL)
     if 'first_copy' not in binding or owner is None or 'storage_batch_sha256' not in owner.review:
         yield
         return
     review = owner.review
     operation = review['approved_operation']
     if operation == 'resume':
-        # Keep the source pin in the sealed identity. Recovery always prompts per object.
+        # Ordinary resume still prompts per object.
         yield
         return
     capture = expected is None
     write = state is not None
+    write_operation = 'resume-storage' if storage_only else 'import'
     objects = db.objects
     require(not (capture and write), REFUSAL)
     project = binding['source' if capture else 'destination']
@@ -59,7 +64,7 @@ def storage_phase(binding, db, *, expected=None, receipt=None, state=None, manif
         and objects.owner is owner and objects.destination is (not capture)
         and objects.base == 'https://' + project + '.supabase.co/storage/v1/object/'
         and objects.batch is None
-        and (operation == 'capture' if capture else operation == 'import' if write
+        and (operation == 'capture' if capture else operation == write_operation if write
              else operation in ('verify-copy', 'open'))
         and (capture or manifest == review['manifest_sha256']),
         REFUSAL,

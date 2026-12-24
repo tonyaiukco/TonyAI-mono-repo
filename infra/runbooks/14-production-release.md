@@ -50,6 +50,7 @@ Use a private owner terminal and the [operator commands](#operator-command-and-r
    invitations remain unchanged. No invitation is needed to sign in with
    an existing password. Use one capture and import,
    then `verify-copy`. Keep the original manifest, receipt and reconciliation.
+   For the interrupted first import see [storage-only recovery](#storage-only-recovery).
    Never reinitialize the project. Resume QA after a stable sealed capture.
 6. Pin `qualification.json` with just `target` (the QA and production
    projects, source SHA, manifest, both image digests, default domain,
@@ -78,7 +79,7 @@ customer rows or raw provider responses in evidence.
 Keep production closed until every live prerequisite is verified. A rehearsal
 or merge grants no access. For the first copy pin the reviewed candidate,
 production project and exact `approved_operation` in the private review for
-each of `restrict-auth`, `capture`, `import`, `resume`, `verify-copy` and `open`.
+each of `restrict-auth`, `capture`, `import`, `resume`, `resume-storage`, `verify-copy` and `open`.
 Use the [restricted Auth procedure](16-production-qualification.md#live-reads-and-owner-evidence)
 before exposing any real identity to the target. Never issue a legacy activation.
 The owner requires all QA accounts with their existing passwords and all
@@ -510,7 +511,7 @@ python3 -B infra/scripts/production_release.py OPERATION --source /private/path/
 | `store-runtime`, `store-smtp`, `verify-runtime` | Owner hidden prompts only. Do not reuse a QA value. | New version IDs for initial storage. A present value blocks replacement. |
 | `plan`, `apply` | Add `--stage STAGE`. Apply obtains a new plan, inspects and hashes it, then prompts again. | `applied-STAGE.json` only after successful apply |
 | `capture` | Agreed quiet window, reviewed restrictions and encrypted temporary space | `capture-receipt.json` |
-| `import`, `resume`, `verify-copy` | Exactly one sealed capture. Verification alone never writes cloud data. | `reconciled.json` |
+| `import`, `resume`, `resume-storage`, `verify-copy` | Exactly one sealed capture. Verification alone never writes cloud data. | `reconciled.json` |
 | `release-lease` | Verified abandoned writer, private lease record, reviewed `no_active_writer` proof, no runtime sessions, explicit owner approval | Releases only the recorded lease on the original blob |
 | `post-import-owner-check` | Add `--engine /private/path/to/schema-engine` after a completed copy and reconciliation | `db-post-import-owner-check.json` |
 | `dispose`, `verify-disposal` | Independently approved local archive removal and readback | `disposal-started.json` and `disposed.json` |
@@ -724,8 +725,36 @@ Database writes, lease operations, final proof and access changes stay separate.
 
 The batch expires within one hour, earlier at the disposal deadline or the
 end of the QA quiet window for capture. Stop on mismatch or interruption.
-A new attempt needs fresh approval. Keep the binding intact for a separately reviewed
-resume, which always uses per-object approvals. Never batch a resume or reinitialize.
+A new attempt needs fresh approval. Ordinary `resume` always uses per-object
+approvals. Never reinitialize production.
+
+### Storage-only recovery
+
+Only the sealed first import interrupted during database readback on helper
+`e1220c3d2e3eaaaa6bc76fdbf412cfa023d97dea` qualifies. Leave QA running.
+Confirm the previous process ended, the lease is free and production remains
+restricted with email login off. Follow [writer exclusion](#destination-writer-exclusion).
+Keep the archive, its key, the original private import review and all receipts.
+Do not repeat `capture` or `import`.
+
+1. In the same clean, dedicated helper checkout, switch detached to the reviewed
+   recovery commit. Only the release, transfer and batch scripts, the storage
+   recovery test and this runbook may differ from the original helper. Change
+   only `helper_sha` to that commit and `approved_operation` to `resume-storage`
+   in the active review. Check the remaining archive and credential lifetimes.
+2. Run `python3 -B infra/scripts/production_release.py resume-storage --source <accepted-checkout>`
+   in a private terminal. Under the existing receipt's exclusive lease, the
+   helper requires the original restrictions and only a pending relational
+   checkpoint. It checks empty Storage before and after comparing production
+   rows with the sealed archive. It never writes database rows. After recording
+   the match it requests fresh cost and operation approvals for the same
+   317-file, 2,219-request import batch. The one-hour limit still applies.
+3. On any interruption stop and inspect the receipt. A verified relational
+   checkpoint or any file progress disqualifies another storage-only run.
+   After success keep `reconciled.json`, switch detached to the original helper
+   and restore the original import review with only `approved_operation` changed
+   to `verify-copy`. Run independent verification before `post-import-owner-check`
+   and opening.
 
 ## Destination writer exclusion
 
@@ -738,7 +767,7 @@ verify zero running API replicas. Keep other workers stopped. Schedule the
 entire operation outside the storage verification job at 02:00 UTC and
 verify no prior execution is active. Never disable the QA workflow.
 
-`import`, `resume`, `verify-copy`, `post-import-owner-check` and the initial
+`import`, `resume`, `resume-storage`, `verify-copy`, `post-import-owner-check` and the initial
 opening plan and apply each read `pg_catalog.pg_stat_activity` under owner
 authority and require zero `tonyai_runtime` sessions, including idle
 connections. Drain again after probes and before each opening check,
