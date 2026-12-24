@@ -10,6 +10,7 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261225-02](log/2026-12.md#d-20261225-02) | 2026-12-25 | `dnzbekts` may approve production deploys beside `tonyaiukco`; one approval is enough; `main` only and no administrator bypass stay (owner; amends D-20261225-01 (2)) |  |
 | [D-20261225-01](log/2026-12.md#d-20261225-01) | 2026-12-25 | Production is open; ordinary production releases run from a manually started, owner-approved GitHub workflow with its own Azure identity: QA's API image, a web rebuild, pending migrations; no QA data copied; configuration unchanged by the workflow (owner; amends D-20261223-02 (4)) |  |
 | [D-20261223-02](log/2026-12.md#d-20261223-02) | 2026-12-23 | LP2-04 reduced to copying QA's running release with its data to `app.tonyai.io` and opening it; access review, D-04 (KVKK basis included), D-07, rest of D-01–D-10, rehearsals, restore drill, production probes, no-demo check and availability stage waived at the owner's risk; QA auto-deploys from `main`, production only by manual owner promotion (owner) |  |
 | [D-20261223-01](log/2026-12.md#d-20261223-01) | 2026-12-23 | LP2-04 first production cutover: QA data, existing passwords, UUIDs and `platform_staff` rows preserved; R-30 and D-05 removed; no per-account activation; no image rollback helper (contain and fix forward); production Auth closed until the opening; no live operation authorised (owner; #476, #477) |  |

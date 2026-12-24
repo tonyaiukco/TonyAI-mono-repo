@@ -2,7 +2,7 @@
 """Deploy Production: one release the owner tested on QA -> production, from GitHub Actions.
 
 Runs only from .github/workflows/deploy-production.yml, started by hand. The first job shows
-what would change; the second waits for the owner's approval on the GitHub environment
+what would change; the second waits for an approval on the GitHub environment
 `production`, then signs in to Azure with that environment's own identity (OIDC, no stored
 password). It serves the exact API image QA served, rebuilds the web image from the same
 commit with production's public settings, applies pending migrations and moves both apps with
@@ -49,6 +49,8 @@ WORKFLOWS = 'repos/' + qa.REPOSITORY + '/actions/workflows/'
 # The release the owner opened by hand (revision r006, PR #483), read from Azure on
 # 2026-12-25. It describes production only until this workflow has succeeded once.
 FIRST_RELEASE = 'c7a2eac00a70a217018c9cf189e547bcb6e8bbc3'
+# The accounts the owner lets approve a production deploy; either one is enough (D-20261225-02).
+APPROVERS = ('tonyaiukco', 'dnzbekts')
 # This workflow never applies a change here, so the summary names it for the owner.
 CONFIGURATION = ('infra/terraform/', 'infra/config/')
 # Code an approved run executes from main itself, which may be newer than the release.
@@ -215,12 +217,13 @@ def verify_environment(read=qa.gh_api):
     return environment, [row for rule in rules for row in rule.get('reviewers') or []]
 
 
-def check_owner_approval(read=qa.gh_api):
-    """Owner preflight, stricter than `prepare`: only the owner approves, and nobody skips it."""
+def check_approvers(read=qa.gh_api):
+    """Owner preflight, stricter than `prepare`: only the named accounts approve, and nobody skips it."""
     environment, reviewers = verify_environment(read)
-    logins = [(row.get('type'), (row.get('reviewer') or {}).get('login')) for row in reviewers]
-    if logins != [('User', qa.REPOSITORY.split('/')[0])] or environment.get('can_admins_bypass') is not False:
-        raise SafeFailure('Environment production must be approved by the repository owner alone, without administrator bypass.')
+    if any(row.get('type') != 'User' or (row.get('reviewer') or {}).get('login') not in APPROVERS for row in reviewers):
+        raise SafeFailure('Environment production may be approved only by ' + ' or '.join(APPROVERS) + '.')
+    if environment.get('can_admins_bypass') is not False:
+        raise SafeFailure('Environment production must not let administrators bypass the approval.')
 
 
 def auth_policy_at(sha, read_git=qa.git_bytes):
@@ -382,8 +385,8 @@ def main(argv=None, env=os.environ):
     args = parser.parse_args(argv)
     if args.operation == 'check-github':
         qa.verify_main_ruleset()
-        check_owner_approval()
-        print('PASS: main is ruleset-protected; environment production admits main only and needs the owner\'s approval.')
+        check_approvers()
+        print('PASS: main is ruleset-protected; environment production admits main only and needs approval by ' + ' or '.join(APPROVERS) + '.')
         return
     if args.operation == 'prepare':
         verify_environment()
