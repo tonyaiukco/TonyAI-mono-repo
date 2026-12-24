@@ -1033,6 +1033,13 @@ private credential register. Review rollback and SMTP rotation independently.
 
 ## Later production releases
 
+Ordinary releases go through the approved GitHub workflow in
+[runbook 17](17-production-deploy.md). The terminal path below also moves only the
+release ID, source and images; it refuses a configuration change. After a workflow
+deploy it refuses altogether, because `previous-production.json` and the Terraform state
+still name the older release. No supported path changes production's configuration yet
+([open question](../../docs/plan/open-questions/2026-12-16-lp2-04-production-foundation.md)).
+
 The first successful opening records `production-release.json` after reading
 both live production images, revision names and traffic. Preserve it with the
 private release evidence. The project-scoped terminal receipt remains in

@@ -111,6 +111,13 @@ def stem(foundation):
     return foundation['prefix'] + '-' + foundation['environment']
 
 
+def lane(foundation):
+    """(environment, workflow) as messages name them; production_deploy.py reuses this rollout."""
+    if foundation['environment'] == 'production':
+        return 'Production', 'Deploy Production workflow'
+    return 'QA', 'QA deploy'
+
+
 # ---------------------------------------------------------------- ARM access
 
 # A read (GET) is tried this many times in all when `az` exits non-zero
@@ -230,7 +237,7 @@ class Arm:
         if (args[args.index('--subscription') + 1] != self.foundation['subscription_id']
                 or args[args.index('-g') + 1] != self.foundation['resource_group']
                 or name not in (stem(self.foundation) + '-api', stem(self.foundation) + '-web')):
-            raise SafeFailure('Container Apps call outside the QA target refused.')
+            raise SafeFailure('Container Apps call outside the ' + lane(self.foundation)[0] + ' target refused.')
         return self.group + '/' + name
 
     def __call__(self, *args):
@@ -254,7 +261,7 @@ class Arm:
 
     def patch(self, app, body):
         if not self.owns(app):
-            raise SafeFailure('PATCH target outside the QA resource group refused.')
+            raise SafeFailure('PATCH target outside the ' + lane(self.foundation)[0] + ' resource group refused.')
         with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as handle:
             json.dump(body, handle)
         try:
@@ -684,8 +691,11 @@ def fetch_engine(destination, opener=urlopen):
 
 
 def migrate(inputs, candidate, direct_version, work, read_secret=secret, runner=run,
-            inspect=inspect_image, pull=None, engine_source=fetch_engine):
-    """hosted_migrate.py's transport without the owner's local journal (QA CI identity).
+            inspect=inspect_image, pull=None, engine_source=fetch_engine, bundle_source=None, approved=None):
+    """hosted_migrate.py's transport without the owner's local journal (the deploy's CI identity).
+
+    `bundle_source` writes the migration bundle and names the image; production_deploy.py
+    passes its own, bound to the production candidate. `approved` limits what may be applied.
 
     After `migrate`, the same owner URL runs runbook 03's read-only `owner-check`:
     any privilege problem, PUBLIC exposure or factor-library notice stops the deploy
@@ -699,7 +709,7 @@ def migrate(inputs, candidate, direct_version, work, read_secret=secret, runner=
     bundle, engine = work / 'bundle', work / 'engine'
     bundle.mkdir(mode=0o755)
     engine.mkdir(mode=0o755)
-    image = prepare(ROOT, inputs, candidate, bundle)
+    image = (bundle_source or prepare)(ROOT, inputs, candidate, bundle)
     copy_engine(engine_source(work / 'schema-engine.download'), engine)
     for path in bundle.rglob('*'):
         path.chmod(0o755 if path.is_dir() else 0o444)
@@ -713,7 +723,8 @@ def migrate(inputs, candidate, direct_version, work, read_secret=secret, runner=
     query['sslcert'] = ['/migration/ca.crt']
     adjusted = parsed._replace(query=urlencode(query, doseq=True)).geturl()
     runner(image, bundle, engine, adjusted, 'bucket-preflight', env=docker_env)
-    applied = runner(image, bundle, engine, adjusted, 'migrate', env=docker_env)
+    limit = {} if approved is None else {'approved': approved}
+    applied = runner(image, bundle, engine, adjusted, 'migrate', env=docker_env, **limit)
     checked = runner(image, bundle, engine, adjusted, 'owner-check', env=docker_env)
     return applied, checked
 
@@ -819,11 +830,12 @@ def rollout(foundation, candidate, sha, rid, read, patch, owns, sleep=time.sleep
     """`forward_only(before)` names the forward-only migrations this release crosses (the
     deploy passes it; a rollback never crosses a migration). With any, a failure is NOT
     rolled back: the previous images cannot run on the migrated schema."""
+    place, workflow = lane(foundation)
     registry = foundation['registry_name'] + '.azurecr.io/tonyai/'
     before = {kind: show(foundation, kind, read) for kind in ('api', 'web')}
     # Refuse an unpatchable target before the API is drained, never after.
     if not all(owns(before[kind]) for kind in ('api', 'web')):
-        raise SafeFailure('Live app identifiers differ from the QA target; nothing was changed.')
+        raise SafeFailure('Live app identifiers differ from the ' + place + ' target; nothing was changed.')
     crossed = forward_only(before) if forward_only else []
     attempts = grace_attempts(before['api'])
     images = {kind: registry + kind + '@' + candidate[kind + '_digest'] for kind in ('api', 'web')}
@@ -845,7 +857,8 @@ def rollout(foundation, candidate, sha, rid, read, patch, owns, sleep=time.sleep
                 + ', '.join(crossed) + '.')
             raise SafeFailure('Deploy failed (' + reason + ') and was NOT rolled back: the previous images '
                               'cannot run on the schema of ' + ', '.join(crossed)
-                              + '. QA is down until the QA deploy is re-run forward from main.') from None
+                              + '. ' + place + ' is down until the ' + workflow
+                              + ' is re-run forward from main.') from None
         log('FAIL: ' + reason + ' Rolling back to the previous images.')
         incomplete = []
         # Reverse order: web never depends on the API rollback succeeding.
@@ -859,7 +872,8 @@ def rollout(foundation, candidate, sha, rid, read, patch, owns, sleep=time.sleep
                 incomplete.append(kind)
         if incomplete:
             raise SafeFailure('Deploy failed (' + reason + ') and ROLLBACK INCOMPLETE for '
-                              + ', '.join(incomplete) + '; re-run QA deploy from main or recover manually.') from None
+                              + ', '.join(incomplete) + '; re-run ' + workflow
+                              + ' from main or recover manually.') from None
         try:
             smoke(foundation, fetch, sleep, attempts=6)
             log('PASS: smoke after rollback.')
@@ -946,13 +960,20 @@ def verify_main_ruleset(repo=REPOSITORY, read=gh_api):
 def verify_qa_environment(repo=REPOSITORY, read=gh_api):
     """Before the federated credential exists: `qa` must admit deployments from main only."""
     verify_main_ruleset(repo, read)
-    environment = read('repos/' + repo + '/environments/qa')
+    verify_main_only('qa', repo, read)
+
+
+def verify_main_only(name, repo=REPOSITORY, read=gh_api):
+    """The GitHub environment `name`, once its deployment branches are exactly `main`."""
+    base = 'repos/' + repo + '/environments/' + name
+    environment = read(base)
     if environment.get('deployment_branch_policy') != {'protected_branches': False, 'custom_branch_policies': True}:
-        raise SafeFailure('Environment qa must use a custom deployment-branch policy.')
-    policies = read('repos/' + repo + '/environments/qa/deployment-branch-policies')
+        raise SafeFailure('Environment ' + name + ' must use a custom deployment-branch policy.')
+    policies = read(base + '/deployment-branch-policies')
     rows = [(p.get('name'), p.get('type', 'branch')) for p in policies.get('branch_policies', [])]
     if policies.get('total_count') != 1 or rows != [('main', 'branch')]:
-        raise SafeFailure('Environment qa must admit exactly the main branch.')
+        raise SafeFailure('Environment ' + name + ' must admit exactly the main branch.')
+    return environment
 
 
 # ---------------------------------------------------------------- CLI

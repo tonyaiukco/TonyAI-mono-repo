@@ -12,7 +12,8 @@ export const safeCode = (value) => {
 
 /** The one report a stop prints: a Prisma code at most, never a message (the runner re-checks it). */
 export const stopReport = (error) => ({ status: 'STOPPED',
-  prisma_code: typeof error?.prismaCode === 'string' && /^P[1-3][0-9]{3}$/.test(error.prismaCode) ? error.prismaCode : null, retry: false });
+  prisma_code: typeof error?.prismaCode === 'string' && /^P[1-3][0-9]{3}$/.test(error.prismaCode) ? error.prismaCode : null, retry: false,
+  ...(Array.isArray(error?.unapproved) ? { unapproved: error.unapproved } : {}) });
 
 export class Engine {
   constructor(binary, schema, url) {
@@ -93,7 +94,9 @@ export const checkHistory = (result, expected, complete = false) => {
   return [];
 };
 
-export const execute = async (engine, bundle, operation) => {
+/** `approved`, when given, names every migration the caller may apply; the database decides what is pending. */
+export const execute = async (engine, bundle, operation, approved) => {
+  if (approved !== undefined && (!Array.isArray(approved) || operation !== 'migrate')) throw fail();
   if (!['probe', 'migrate'].includes(operation)) throw fail();
   if (operation === 'probe') {
     await engine.request('dbExecute', {
@@ -111,6 +114,8 @@ export const execute = async (engine, bundle, operation) => {
   const names = bundle.migrations.map(({ name }) => name);
   const diagnostic = { ...params, optInToShadowDatabase: false };
   const pending = checkHistory(await engine.request('diagnoseMigrationHistory', diagnostic), names);
+  const unapproved = approved ? pending.filter((name) => !approved.includes(name)) : [];
+  if (unapproved.length) throw Object.assign(fail(), { unapproved });
   const applied = await engine.request('applyMigrations', params);
   if (!Array.isArray(applied?.appliedMigrationNames)
       || applied.appliedMigrationNames.some((name) => !names.includes(name))
@@ -137,7 +142,7 @@ const main = async () => {
     }
     const bundle = JSON.parse(readFileSync('/migration/bundle.json', 'utf8'));
     engine = new Engine('/engine/schema-engine', '/migration/schema.prisma', input.url);
-    console.log(JSON.stringify(await execute(engine, bundle, input.operation)));
+    console.log(JSON.stringify(await execute(engine, bundle, input.operation, input.approved)));
   } catch (error) {
     console.log(JSON.stringify(stopReport(error)));
     process.exitCode = 1;

@@ -39,7 +39,8 @@ class WorkflowGateTests(unittest.TestCase):
         # The self-hosted Supabase route was retired (D-20261210-03): its
         # dispatch-only workflows are gone and no active gate names it.
         self.assertEqual({path.name for path in (ROOT / '.github/workflows').iterdir()},
-                         {'ci.yml', 'deploy-qa.yml', 'e2e.yml', 'infra.yml', 'integration.yml', 'rollback-qa.yml'})
+                         {'ci.yml', 'deploy-production.yml', 'deploy-qa.yml', 'e2e.yml', 'infra.yml', 'integration.yml',
+                          'rollback-qa.yml'})
         active = workflow('infra.yml')
         self.assertEqual(set(active['jobs']), {'validation', 'infra'})
         for event in ('pull_request', 'push'):

@@ -121,6 +121,75 @@ class WorkflowTests(unittest.TestCase):
         for forbidden in ('migrate', 'build-images.sh', 'rollout'):
             self.assertFalse(any(forbidden in r for r in runs), forbidden)
 
+    def test_production_deploys_only_by_hand_from_main_after_approval(self):
+        doc = workflow('deploy-production.yml')
+        self.assertEqual(set(doc['on']), {'workflow_dispatch'})
+        self.assertEqual(set(doc['on']['workflow_dispatch']['inputs']), {'qa_run_id'})
+        self.assertEqual(doc['permissions'], {'contents': 'read'})
+        self.assertEqual(doc['concurrency'], {'group': 'production-deploy', 'cancel-in-progress': 'false'})
+        self.assertEqual(set(doc['jobs']), {'prepare', 'deploy'})
+        prepare, deploy = doc['jobs']['prepare'], doc['jobs']['deploy']
+        for job in (prepare, deploy):
+            self.assertEqual(' '.join(job['if'].split()), "github.repository == 'tonyaiukco/TonyAI-mono-repo' && "
+                             "github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'")
+            self.assertEqual(job['runs-on'], 'ubuntu-latest')
+            self.assertTrue(job['steps'][0]['uses'].startswith('actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09'))
+            self.assertEqual(job['steps'][0]['with'], {'ref': '${{ github.sha }}', 'fetch-depth': '0', 'persist-credentials': 'false'})
+            for step in job['steps']:
+                # Inputs and variables reach the scripts only through env.
+                self.assertNotIn('${{', step.get('run', ''))
+                self.assertNotIn('if', step)
+                self.assertNotIn('continue-on-error', step)
+        # No password anywhere, and nothing of QA's Azure environment.
+        self.assertNotIn('secrets.', json.dumps(doc))
+        self.assertNotIn('vars.QA_', json.dumps(doc))
+        # Before approval: no environment, no variable, no token for Azure.
+        self.assertNotIn('environment', prepare)
+        self.assertEqual(prepare['permissions'], {'contents': 'read', 'actions': 'read'})
+        self.assertNotIn('vars.', json.dumps(prepare))
+        self.assertFalse(any(step.get('uses', '').startswith('azure/') for step in prepare['steps']))
+        self.assertEqual(prepare['outputs'], {name: '${{ steps.release.outputs.' + name + ' }}'
+                                              for name in ('run_id', 'source_sha', 'api_digest', 'described')})
+        self.assertEqual([s.get('run') for s in prepare['steps']][1:],
+                         ['python3 infra/scripts/production_deploy.py prepare --run-id "$QA_RUN_ID"'])
+        # After approval: exactly the run that was described.
+        self.assertEqual(deploy.get('needs'), 'prepare')
+        self.assertEqual(deploy.get('environment'), {'name': 'production', 'url': 'https://app.tonyai.io'})
+        self.assertEqual(deploy['permissions'], {'contents': 'read', 'actions': 'read', 'id-token': 'write'})
+        for name, output in {'QA_RUN_ID': 'run_id', 'APPROVED_SOURCE': 'source_sha', 'APPROVED_API_DIGEST': 'api_digest',
+                             'DESCRIBED_SOURCE': 'described'}.items():
+            self.assertEqual(deploy['env'][name], '${{ needs.prepare.outputs.' + output + ' }}')
+        steps = deploy['steps']
+        order = ['fetch-candidate', 'auth-policy', 'azure/login@', 'production_deploy.py check', 'setup-buildx',
+                 'production_deploy.py images', 'azure/login@', 'production_deploy.py migrate',
+                 'azure/login@', 'production_deploy.py rollout', 'upload-artifact']
+        self.assertEqual(len(steps), len(order) + 1)
+        for step, expected in zip(steps[1:], order):
+            self.assertIn(expected, step.get('uses', '') + step.get('run', ''))
+        for step in steps:
+            if step.get('uses', '').startswith('azure/login@'):
+                self.assertEqual(step['uses'], 'azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6')
+        # Later sign-ins must drop the cached token, or they are not fresh.
+        self.assertEqual([step.get('env') for step in steps if step.get('uses', '').startswith('azure/login@')],
+                         [None, {'AZURE_LOGIN_PRE_CLEANUP': 'true'}, {'AZURE_LOGIN_PRE_CLEANUP': 'true'}])
+        # Time to restore after the 35-minute forward budget, inside the job's own limit.
+        limits = [int(step.get('timeout-minutes', 0)) for step in steps]
+        self.assertGreaterEqual(limits[-2], 110)
+        self.assertLess(sum(limits), int(deploy['timeout-minutes']))
+        self.assertNotIn('DIRECT_URL_SECRET_VERSION', deploy['env'])
+        holders = [s['run'].split()[2] for s in steps if 'DIRECT_URL_SECRET_VERSION' in s.get('env', {})]
+        self.assertEqual(holders, ['check', 'migrate'])
+        self.assertEqual(steps[-1]['with']['name'], 'production-release-${{ github.run_number }}-${{ github.run_attempt }}')
+
+    def test_only_the_production_workflow_may_use_the_production_environment(self):
+        users = set()
+        for path in [*(ROOT / '.github/workflows').glob('*.yml'), *(ROOT / '.github/workflows').glob('*.yaml')]:
+            for name, job in (workflow(path.name).get('jobs') or {}).items():
+                environment = job.get('environment')
+                if (environment.get('name') if isinstance(environment, dict) else environment) == 'production':
+                    users.add((path.name, name))
+        self.assertEqual(users, {('deploy-production.yml', 'deploy')})
+
     def test_only_the_qa_deploy_workflow_may_use_the_qa_environment(self):
         users = set()
         for path in [*(ROOT / '.github/workflows').glob('*.yml'), *(ROOT / '.github/workflows').glob('*.yaml')]:
@@ -146,7 +215,8 @@ class WorkflowTests(unittest.TestCase):
                 if permissions == 'write-all' or (isinstance(permissions, dict) and permissions.get('id-token') == 'write'):
                     oidc.add((path.name, name))
         self.assertEqual(staging, set())
-        self.assertEqual(oidc, {('deploy-qa.yml', 'deploy'), ('rollback-qa.yml', 'rollback')})
+        self.assertEqual(oidc, {('deploy-qa.yml', 'deploy'), ('rollback-qa.yml', 'rollback'),
+                                ('deploy-production.yml', 'deploy')})
 
     def test_guard_changes_trigger_infra_and_integration_can_be_dispatched(self):
         doc = workflow('infra.yml')

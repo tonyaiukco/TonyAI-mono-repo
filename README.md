@@ -118,7 +118,7 @@ Full model: [`docs/architecture/security.md`](docs/architecture/security.md).
 | --- | --- | --- | --- |
 | Local | Supabase CLI stack (Docker) | `pnpm dev` | — |
 | QA | Supabase Cloud Pro, `eu-north-1` | Azure Container Apps, `swedencentral` | Automatically when changes since the deployed revision affect an image and CI passes for the current `main` commit ([runbook](infra/runbooks/11-qa-hosted.md#automatic-deploy-on-merge)) |
-| Production | Planned | Planned | — |
+| Production | Supabase Cloud Pro, `eu-north-1` | Azure Container Apps, `swedencentral` | By hand: the **Deploy Production** workflow serves a QA-tested release after the owner's approval ([runbook](infra/runbooks/17-production-deploy.md)) |
 
 Infrastructure and runbooks: [`infra/README.md`](infra/README.md).
 

@@ -1,0 +1,143 @@
+name: Deploy Production
+run-name: Deploy Production (${{ inputs.qa_run_id != '' && format('QA deploy run {0}', inputs.qa_run_id) || 'the release QA serves' }})
+# Started by hand only (D-20261225-01): a merge never changes production. `prepare` shows what would
+# change, without any cloud access; `deploy` then waits for the owner's approval on the environment
+# `production`. It serves the API image QA served and a web image rebuilt from the same commit,
+# applies pending migrations and moves the two apps' images. No QA data is copied, and Terraform
+# keeps owning every setting (infra/scripts/production_deploy.py).
+# Runbook: infra/runbooks/17-production-deploy.md.
+on:
+  workflow_dispatch:
+    inputs:
+      qa_run_id:
+        description: Run ID of the QA deploy you tested (the number in its URL). Leave empty for the release QA serves now.
+        required: false
+        default: ''
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: >-
+      github.repository == 'tonyaiukco/TonyAI-mono-repo'
+      && github.ref == 'refs/heads/main'
+      && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_id: ${{ steps.release.outputs.run_id }}
+      source_sha: ${{ steps.release.outputs.source_sha }}
+      api_digest: ${{ steps.release.outputs.api_digest }}
+      described: ${{ steps.release.outputs.described }}
+    steps:
+      # Full history: releases are compared through git objects.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find the QA release and describe what would change
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_RUN_ID: ${{ inputs.qa_run_id }}
+        run: python3 infra/scripts/production_deploy.py prepare --run-id "$QA_RUN_ID"
+  deploy:
+    needs: prepare
+    if: >-
+      github.repository == 'tonyaiukco/TonyAI-mono-repo'
+      && github.ref == 'refs/heads/main'
+      && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    # Required reviewer and main-only: nothing below runs, and no Azure token exists, before approval.
+    environment:
+      name: production
+      url: https://app.tonyai.io
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      # Each step's progress appears in the log as it happens.
+      PYTHONUNBUFFERED: '1'
+      # What the approver was shown; every step below refuses anything else.
+      QA_RUN_ID: ${{ needs.prepare.outputs.run_id }}
+      APPROVED_SOURCE: ${{ needs.prepare.outputs.source_sha }}
+      APPROVED_API_DIGEST: ${{ needs.prepare.outputs.api_digest }}
+      DESCRIBED_SOURCE: ${{ needs.prepare.outputs.described }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ACA_DEFAULT_DOMAIN: ${{ vars.PRODUCTION_ACA_DEFAULT_DOMAIN }}
+      ACR_NAME: ${{ vars.PRODUCTION_ACR_NAME }}
+      VAULT_NAME: ${{ vars.PRODUCTION_VAULT_NAME }}
+      SUPABASE_PROJECT_REF: ${{ vars.PRODUCTION_SUPABASE_PROJECT_REF }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the approved QA release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 infra/scripts/qa_autodeploy.py fetch-candidate --run-id "$QA_RUN_ID" --out "$RUNNER_TEMP/qa"
+      - name: Require the owner-applied production Auth policy to be this release's
+        env:
+          PRODUCTION_AUTH_POLICY_DIGEST: ${{ vars.PRODUCTION_AUTH_POLICY_DIGEST }}
+        run: python3 infra/scripts/production_deploy.py auth-policy --qa "$RUNNER_TEMP/qa/candidate.json"
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Compare with live production (read-only)
+        env:
+          # An exact Key Vault version identifier, not the secret value.
+          DIRECT_URL_SECRET_VERSION: ${{ vars.PRODUCTION_DIRECT_URL_SECRET_VERSION }}
+        run: python3 infra/scripts/production_deploy.py check --qa "$RUNNER_TEMP/qa/candidate.json"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Import the tested API image; build, push and scan the production web image
+        timeout-minutes: 80
+        env:
+          # Public, build-time browser key; never a backend/service-role key.
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.PRODUCTION_SUPABASE_PUBLIC_KEY }}
+        run: python3 infra/scripts/production_deploy.py images --qa "$RUNNER_TEMP/qa/candidate.json" --release "$RUNNER_TEMP/production.json"
+      # A new sign-in after the build and again before the rollout, which must keep a valid token
+      # until it has restored. Without the cleanup the CLI goes on using its old cached token.
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
+        env:
+          AZURE_LOGIN_PRE_CLEANUP: 'true'
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Apply pending database migrations, then the owner privilege check
+        timeout-minutes: 25
+        env:
+          DIRECT_URL_SECRET_VERSION: ${{ vars.PRODUCTION_DIRECT_URL_SECRET_VERSION }}
+        run: python3 infra/scripts/production_deploy.py migrate --qa "$RUNNER_TEMP/qa/candidate.json" --release "$RUNNER_TEMP/production.json"
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
+        env:
+          AZURE_LOGIN_PRE_CLEANUP: 'true'
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      # The forward rollout has a 35-minute budget inside the script; the rest of
+      # this step's time is reserved for restoring. Never cancel it midway.
+      - name: Roll out API then web, verify and smoke (restores on failure)
+        timeout-minutes: 110
+        run: python3 infra/scripts/production_deploy.py rollout --qa "$RUNNER_TEMP/qa/candidate.json" --release "$RUNNER_TEMP/production.json"
+      - name: Publish the production release record (public digests and migration hashes only)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: production-release-${{ github.run_number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/production.json
+          retention-days: 90

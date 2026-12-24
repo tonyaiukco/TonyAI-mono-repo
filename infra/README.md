@@ -199,6 +199,8 @@ Both targets use the protected subscription and Sweden Central.
 Continue with [manual production release](runbooks/14-production-release.md),
 [relational transfer](runbooks/15-production-relational.md) and
 [qualification and activation](runbooks/16-production-qualification.md).
+Ordinary production releases use the approved GitHub workflow
+[Deploy Production](runbooks/17-production-deploy.md).
 Each provider operation and expense requires separate owner approval.
 
 | Target | Environment | Group / state group | Prefix | Web / API |

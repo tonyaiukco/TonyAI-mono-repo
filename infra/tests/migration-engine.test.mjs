@@ -45,6 +45,26 @@ test('apply requires exact pending list, preserves SQL, and verifies final histo
   }
 });
 
+test('a pending migration outside the approved list stops before anything is applied', async () => {
+  for (const approved of [[], [names[0]], ['other']]) {
+    const calls = [];
+    const error = await execute({ request: async (method) => { calls.push(method); return behind; } }, bundle, 'migrate', approved)
+      .then(() => assert.fail('applied'), (caught) => caught);
+    assert.deepEqual(calls, ['diagnoseMigrationHistory']);
+    const unapproved = names.filter((name) => !approved.includes(name));
+    assert.deepEqual(stopReport(error), { status: 'STOPPED', prisma_code: null, retry: false, unapproved });
+  }
+  // The approved list may name more than the database lacks.
+  const responses = [behind, { appliedMigrationNames: names }, current];
+  assert.equal((await execute({ request: async () => responses.shift() }, bundle, 'migrate', ['000_older', ...names])).applied_count, 2);
+  assert.equal((await execute({ request: async (method) => method === 'applyMigrations' ? { appliedMigrationNames: [] } : current }, bundle, 'migrate', [])).applied_count, 0);
+  for (const invalid of ['x', null, {}]) {
+    const calls = [];
+    await assert.rejects(execute({ request: async (method) => { calls.push(method); return behind; } }, bundle, 'migrate', invalid));
+    assert.deepEqual(calls, []);
+  }
+});
+
 test('failed history prevents apply; failed apply is never retried', async () => {
   const calls = [];
   await assert.rejects(execute({ request: async (method) => { calls.push(method); return { ...current, failedMigrationNames: ['x'] }; } }, bundle, 'migrate'));
