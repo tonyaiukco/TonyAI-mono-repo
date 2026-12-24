@@ -12,7 +12,7 @@ from pooler import CA_RELATIVE_PATH, ROOT, SafeFailure, validate_pooler
 from production_authority import digest, require, timestamp
 from production_capture import load_capture, measurements, read_snapshot
 from production_receipt import complete
-from production_storage import Objects, read_index
+from production_storage import Objects, inventory, read_index
 from production_batch import storage_phase
 
 
@@ -231,7 +231,18 @@ def _before_probe(source, actual, probe):
     return dict(actual, tables=tables)
 
 
-def restore(archive, binding, manifest, target, receipt, resume=False, verify_only=False, *, probe=None):
+def restore(archive, binding, manifest, target, receipt, resume=False, verify_only=False, *, probe=None,
+            storage_only=False):
+    if storage_only:
+        require(resume and not verify_only and probe is None and 'first_copy' in binding
+                and 'storage_batch_sha256' in binding
+                and target.owner is receipt.owner and target.owner.verified
+                and target.owner.binding == digest(target.owner.review)
+                and target.owner.review.get('approved_operation') == 'resume-storage'
+                and target.owner.review.get('transfer_sha256') == digest(binding)
+                and target.owner.review.get('manifest_sha256') == manifest
+                and target.owner.review.get('storage_batch_sha256') == binding['storage_batch_sha256'],
+                'Storage recovery requires the approved first-copy resume.')
     require(
         timestamp(binding['cutoff']) <= datetime.now(timezone.utc) < timestamp(binding['dispose_by']),
         'Capture outside authorized retention interval.',
@@ -262,6 +273,10 @@ def restore(archive, binding, manifest, target, receipt, resume=False, verify_on
             objects=len(final),
         )
     with receipt.locked(identity, resume) as state:
+        if storage_only:
+            require(state == dict(identity=identity, status='started', original_bans=bans,
+                                  units={'relational': 'pending'}),
+                    'Expected only the interrupted database checkpoint.')
         units = state['units']
         if 'original_bans' not in state:
             require(not units, 'Missing original account restrictions.')
@@ -278,8 +293,10 @@ def restore(archive, binding, manifest, target, receipt, resume=False, verify_on
             units[name] = status
             receipt.record(state)
 
+        if storage_only:
+            require(not inventory(target.query), 'Storage recovery requires empty buckets.')
         current = read_snapshot(target.query, binding)
-        index = read_index(target.query, target.objects)
+        index = {} if storage_only else read_index(target.query, target.objects)
         require(
             all(k in expected and expected[k] == v and names[k] in units for k, v in index.items()),
             'Unexplained or changed production object.',
@@ -289,7 +306,11 @@ def restore(archive, binding, manifest, target, receipt, resume=False, verify_on
             'A verified production object disappeared.',
         )
         existing = units.get('relational')
-        if not existing:
+        if storage_only:
+            # No fallback to a database write, even if the target looks empty.
+            relational.reconcile(source, current)
+            require(not inventory(target.query), 'Storage changed during recovery.')
+        elif not existing:
             relational.validate_target(source, current)
             require(not units and not index, 'Unexpected initial target.')
             mark('relational', 'pending')
@@ -301,12 +322,13 @@ def restore(archive, binding, manifest, target, receipt, resume=False, verify_on
                 relational.validate_target(source, current)
             else:
                 existing = 'verified'
-        if existing != 'verified':
+        if not storage_only and existing != 'verified':
             relational.restore(source, current, target.execute)
             relational.reconcile(source, read_snapshot(target.query, binding))
         if units['relational'] != 'verified':
             mark('relational', 'verified')
-        with storage_phase(binding, target, expected=expected, receipt=receipt, state=state, manifest=manifest):
+        with storage_phase(binding, target, expected=expected, receipt=receipt, state=state, manifest=manifest,
+                           storage_only=storage_only):
             for key, attrs in sorted(expected.items()):
                 name = names[key]
                 if key not in index:
