@@ -434,8 +434,10 @@ class LocalRelationalRehearsal(unittest.TestCase):
             'factor_release_events', 'invitations', 'reviewed_notices', 'inventory_boundaries',
             'inventory_boundary_subsidiaries', 'inventory_boundary_sites', 'inventory_attribution_policies',
             'inventory_applicability_cells', 'inventory_sources', 'report_datasets', 'report_issuances',
+            'activity_records',
         }
-        parents = ['organisations', 'profiles', 'chart_sector_colours', 'subsidiaries', 'locations']
+        parents = ['organisations', 'profiles', 'chart_sector_colours', 'subsidiaries', 'locations',
+                   'user_subsidiary_access']
         script = ['BEGIN;', rel.SETTINGS, "SET LOCAL tonyai.membership_pending = 'on';"]
         for table in ('auth.users', 'auth.identities'):
             script.extend([rel._stage(table, source['tables'][table]), rel._insert(table)])
@@ -464,6 +466,56 @@ class LocalRelationalRehearsal(unittest.TestCase):
                 value = hashlib.sha256(''.join(sorted(hashes)).encode()).hexdigest()
                 manifest.append(f'{name}\t{value}')
             return '\n'.join([*statements, *manifest, r'\.'])
+
+        # Build both pre-rule cases using synthetic typed staging. No trigger is
+        # disabled to manufacture old rows. The transaction always rolls back.
+        legacy = deepcopy(source['tables'])
+        dataset, = legacy['public.report_datasets']
+        doc = json.loads(dataset['content'])
+        doc.update(schemaVersion=2, capturedAt='2026-11-07T00:00:00.000Z',
+                   coverage={'obligations': [], 'gaps': []})
+        dataset.update(content=json.dumps(doc), schema_version='2', captured_at='2026-11-07 00:00:00+00')
+        issue, = legacy['public.report_issuances']
+        issue.update(status='final', gaps='[]', issued_at='2026-11-08 00:00:00+00')
+        activity, = legacy['public.activity_records']
+        batch, upload = str(uuid4()), str(uuid4())
+        activity.update(fuel_batch_id=batch, scope='1', category='Mobile Combustion', activity_type='fixture')
+        parents_sql = f"""
+            WITH upload AS (
+              INSERT INTO public.import_batches(id,organisation_id,uploaded_by,file_name,file_format,
+                size_bytes,sha256,storage_path,status,total_rows,updated_at,source,state,category)
+              SELECT '{upload}',organisation_id,id,'x.xlsx','xlsx',1,repeat('a',64),
+                organisation_id::text||'/{upload}/source.xlsx',
+                'completed',1,now(),'bulk','sent','Mobile Combustion' FROM public.profiles
+              RETURNING *
+            )
+            INSERT INTO public.fuel_batches(id,organisation_id,subsidiary_id,source,category,created_by,
+                                            updated_at,import_batch_id,location_id)
+            SELECT '{batch}',u.organisation_id,g.subsidiary_id,u.source,u.category,u.uploaded_by,
+              now(),u.id,l.id FROM upload u JOIN public.user_subsidiary_access g USING(organisation_id)
+              JOIN public.locations l USING(subsidiary_id);
+        """
+        def load(tables, after=''):
+            return self.database('dest', '\n'.join([staged(tables), parents_sql, install, after, 'ROLLBACK;']))
+
+        self.assertEqual(load(legacy, """
+            SELECT (SELECT count(*) FROM public.activity_records WHERE fuel_batch_id IS NOT NULL),
+              (SELECT count(*) FROM public.report_issuances WHERE status='final'
+                 AND issued_at=timestamptz '2026-11-08 00:00:00+00');
+        """), '1|1')
+        with self.assertRaisesRegex(RuntimeError, 'record_in_batch'):
+            load(legacy, 'UPDATE public.activity_records SET updated_at=now();')
+        with self.assertRaisesRegex(RuntimeError, 'a final issues'):
+            load(legacy, 'INSERT INTO public.report_issuances SELECT * FROM pg_temp.x_public_report_issuances;')
+        invalid = deepcopy(legacy)
+        invalid['public.report_issuances'][0]['issued_at'] = '2026-11-09 00:00:00+00'
+        with self.assertRaisesRegex(RuntimeError, 'a final issues'):
+            load(invalid)
+        invalid = deepcopy(legacy)
+        invalid['public.activity_records'][0]['location_id'] = None
+        with self.assertRaisesRegex(RuntimeError, 'Unmatched bulk activity'):
+            load(invalid)
+        rel.reconcile(target, self.snapshot('dest'))
 
         original = staged(source['tables'])
         with self.assertRaisesRegex(RuntimeError, 'invitations_retired'):
